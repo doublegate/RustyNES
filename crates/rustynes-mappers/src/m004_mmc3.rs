@@ -1067,7 +1067,7 @@ impl Mapper for Mmc3 {
         out
     }
 
-    #[allow(clippy::too_many_lines)] // tagged-blob deserializer + v1/v2 fork
+    #[allow(clippy::too_many_lines)] // tagged-blob deserializer
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
         // Tagged scalars laid out below. Only the current version is read
@@ -1094,6 +1094,19 @@ impl Mapper for Mmc3 {
                 got: data.len(),
             });
         }
+        // `fixed_4screen` is construction-time: it is set once from the initial
+        // mirroring (and sizes `vram`), and no register can change it. A blob
+        // that flips it would silently move a two-screen board to four-screen
+        // or back, so reject it before touching any state. Only the current
+        // layout reaches here; older versions are refused by the version check
+        // above (ADR 0042), so the byte is always present.
+        if (data[13] != 0) != self.fixed_4screen {
+            return Err(MapperError::Invalid(format!(
+                "MMC3 save state changes fixed_4screen from {} to {}",
+                self.fixed_4screen,
+                data[13] != 0
+            )));
+        }
         self.regs.copy_from_slice(&data[1..9]);
         self.bank_select = data[9];
         self.prg_mode = data[10] != 0;
@@ -1103,7 +1116,7 @@ impl Mapper for Mmc3 {
         // never leaves the tables describing different registers.
         self.update_prg_offsets();
         self.update_chr_offsets();
-        self.mirroring = match data[12] {
+        let mirroring = match data[12] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
             2 => Mirroring::SingleScreenA,
@@ -1116,7 +1129,25 @@ impl Mapper for Mmc3 {
                 )));
             }
         };
-        self.fixed_4screen = data[13] != 0;
+        // The pair must stay consistent with the construction-time identity: a
+        // four-screen board is always `FourScreen`, and a two-screen board can
+        // never be (it has only 2 KiB of vram and `$A000` only writes H/V).
+        // This also keeps `nametable_offset`'s fixed/normal branch agreeing
+        // with the reported `current_mirroring`.
+        if (mirroring == Mirroring::FourScreen) != self.fixed_4screen {
+            return Err(MapperError::Invalid(
+                "MMC3 save state has a mirroring tag inconsistent with fixed_4screen".into(),
+            ));
+        }
+        // A hardwired-mirroring MMC3C ignores `$A000`, so its mirroring is
+        // construction-time too: the live value never moves from the initial
+        // one, and a blob must not move it.
+        if self.variant == Mmc3Variant::HardwiredMirroring && mirroring != self.mirroring {
+            return Err(MapperError::Invalid(
+                "MMC3 save state changes a hardwired board's mirroring".into(),
+            ));
+        }
+        self.mirroring = mirroring;
         self.prg_ram_enabled = data[14] != 0;
         self.prg_ram_protect = data[15] != 0;
         self.irq_counter = data[16];
@@ -1679,6 +1710,132 @@ mod tests {
         assert_eq!(other.bank_select, m.bank_select);
         assert_eq!(other.irq_reload_value, m.irq_reload_value);
         assert_eq!(other.irq_enabled, m.irq_enabled);
+    }
+
+    /// `fixed_4screen` is construction-time (it also sizes `vram`), so a blob
+    /// that flips it must be refused in both directions. Same-board states
+    /// still round-trip.
+    #[test]
+    fn fixed_4screen_cannot_be_changed_by_a_blob() {
+        let two = |mirroring| {
+            Mmc3::new(
+                synth_prg(8),
+                synth_chr(8),
+                mirroring,
+                0,
+                Mmc3Revision::Sharp,
+            )
+            .unwrap()
+        };
+
+        let two_screen = two(Mirroring::Horizontal);
+        let two_blob = two_screen.save_state();
+        let mut flipped = two_blob.clone();
+        flipped[13] = 1; // fixed_4screen
+        let mut victim = two(Mirroring::Horizontal);
+        assert!(matches!(
+            victim.load_state(&flipped),
+            Err(MapperError::Invalid(_))
+        ));
+        let mut same = two(Mirroring::Horizontal);
+        same.load_state(&two_blob).unwrap();
+
+        let four_screen = two(Mirroring::FourScreen);
+        let four_blob = four_screen.save_state();
+        let mut flipped = four_blob.clone();
+        flipped[13] = 0;
+        let mut victim = two(Mirroring::FourScreen);
+        assert!(matches!(
+            victim.load_state(&flipped),
+            Err(MapperError::Invalid(_))
+        ));
+        let mut same = two(Mirroring::FourScreen);
+        same.load_state(&four_blob).unwrap();
+    }
+
+    /// The mirroring tag must agree with the construction-time
+    /// `fixed_4screen`: a two-screen board can never restore `FourScreen`, and
+    /// a four-screen board can never restore a two-screen arrangement.
+    #[test]
+    fn mirroring_tag_must_be_consistent_with_fixed_4screen() {
+        let make = |mirroring| {
+            Mmc3::new(
+                synth_prg(8),
+                synth_chr(8),
+                mirroring,
+                0,
+                Mmc3Revision::Sharp,
+            )
+            .unwrap()
+        };
+
+        let mut bad = make(Mirroring::Horizontal).save_state();
+        bad[12] = 4; // FourScreen on a two-screen board
+        let mut victim = make(Mirroring::Horizontal);
+        assert!(matches!(
+            victim.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+
+        let mut bad = make(Mirroring::FourScreen).save_state();
+        bad[12] = 0; // Horizontal on a four-screen board
+        let mut victim = make(Mirroring::FourScreen);
+        assert!(matches!(
+            victim.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+    }
+
+    /// A hardwired-mirroring MMC3C ignores `$A000`, so its mirroring is
+    /// construction-time; a blob must not move it. A normal MMC3 board is
+    /// register-controlled and must still accept a restored H/V change.
+    #[test]
+    fn hardwired_mirroring_cannot_be_changed_by_a_blob() {
+        let hardwired = || {
+            Mmc3::new(
+                synth_prg(8),
+                synth_chr(8),
+                Mirroring::Vertical,
+                0,
+                Mmc3Revision::Sharp,
+            )
+            .unwrap()
+            .with_variant(Mmc3Variant::HardwiredMirroring)
+        };
+        let blob = hardwired().save_state();
+        let mut flipped = blob.clone();
+        flipped[12] = 0; // Horizontal
+        let mut victim = hardwired();
+        assert!(matches!(
+            victim.load_state(&flipped),
+            Err(MapperError::Invalid(_))
+        ));
+        let mut same = hardwired();
+        same.load_state(&blob).unwrap();
+        assert_eq!(same.current_mirroring(), Mirroring::Vertical);
+
+        // Control: the same tag change is legitimate on a register-controlled
+        // board, where `$A000` can switch H/V at runtime.
+        let mut normal = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::Vertical,
+            0,
+            Mmc3Revision::Sharp,
+        )
+        .unwrap();
+        normal.cpu_write(0xA000, 1); // Horizontal
+        let blob = normal.save_state();
+        let mut target = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::Vertical,
+            0,
+            Mmc3Revision::Sharp,
+        )
+        .unwrap();
+        target.load_state(&blob).unwrap();
+        assert_eq!(target.current_mirroring(), Mirroring::Horizontal);
     }
 
     // T-ORACLE-001 (v2.9.9): a clocking A12 rise raises the IRQ line at the
