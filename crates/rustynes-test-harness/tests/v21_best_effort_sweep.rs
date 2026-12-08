@@ -199,9 +199,12 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // notes and its model chooses the power-on mode and the reset behaviour;
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
+    // 27 -> 28 in v3.8.0: 224 (Jncota KT-008 / AA6023) joined as a
+    // doc-derived board with register-decode tests but no redistributable
+    // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
     assert_eq!(
         ids.len(),
-        27,
+        28,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

@@ -1073,6 +1073,21 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
+### v3.8.0 batch: mapper 224 (Jncota KT-008 / AA6023)
+
+The current [INES Mapper 224](https://www.nesdev.org/wiki/INES_Mapper_224)
+page is a stub pointing at
+[NES 2.0 Mapper 268](https://www.nesdev.org/wiki/NES_2.0_Mapper_268): mapper
+224 is the Jncota KT-008, which uses the AA6023 MMC3-superset ASIC in its
+submapper-1 configuration. Because iNES has no submapper field, every
+mapper-224 image gets the submapper-1 register window. Written from those two
+public pages and the repository's own MMC3 core; no reference-emulator source
+was read.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 224 | — | Jncota KT-008 / AA6023 (`INES_Mapper_224` → `NES_2.0_Mapper_268` submapper 1) | BestEffort | MMC3 A12 (NEC) | `m224_kt008.rs`. Six write-only outer registers at `$5000-$5FFF` (mask `$F007`, so A11-A3 alias), CHR-RAM only, up to 32 MiB PRG. Normal "oversize MMC3" mode: the MMC3's raw 8-bit bank supplies PRG A20..A13; the `I`/`H`/`G`/`B` mask bits choose, per address line, between the MMC3 bit and the documented `J`/`EEE` literal; `CCKK` supplies PRG A24..A21. At power-on every outer register is `$00`, so the MMC3's fixed `$FE/$FF` outputs compose to physical banks `$3E/$3F`, the last two banks of the first 512 KiB half (the pre-rewrite mapper-224 page's boot note, used as an independent check). `$xxx3` bit 7 locks every outer register but `$xxx2`; RESET clears the outer file. 8 KiB WRAM at `$6000-$7FFF` is gated by MMC3 `$A001`. **Not modelled:** GNROM mode (`$xxx3` bit 4), the unused "weird" MMC3 mode (bit 6), the 64 MiB YH2018A SC0/SC1 mapping, and mixed CHR-ROM/CHR-RAM (`$xxx4`). The legacy pre-rewrite page described a simplified "outer 512 KiB bank at `$5000`"; the current page supersedes it. BestEffort (ADR 0011): register-decode unit-tested, but no redistributable dump is in the tree and the unmodelled modes keep it out of the oracle gate. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by

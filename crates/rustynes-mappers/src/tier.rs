@@ -218,7 +218,13 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // or what a console reset does to its register; the model chooses
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
-        | 230 => {
+        | 230
+        // --- v3.8.0: 224 (Jncota KT-008 / AA6023). Written from the NESdev
+        // mapper-224 stub and its NES 2.0 mapper 268 page, register-decode
+        // unit-tested, but no redistributable dump is in the tree and the
+        // GNROM / "weird" / 64 MiB modes are deliberately unmodelled, so it
+        // cannot be honestly oracle-gated. BestEffort under ADR 0011.
+        | 224 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -328,7 +334,8 @@ mod tests {
         29, 39, 50, 81, 104, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306, 312,
         320, 336, 348, 349, 366, 513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
-        230,
+        230, // v3.2.0: reset-switched 22-in-1.
+        224, // v3.8.0: Jncota KT-008 (AA6023); see the classifier arm.
     ];
 
     #[test]
