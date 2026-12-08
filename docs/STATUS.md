@@ -1981,7 +1981,8 @@ ROM dumps under `tests/roms/external/`, not committed):
 > **v1.8.9 "Backlog" beta.6 to 172** (the final NTDEC/TXC/BMC multicart batch —
 > m193/204/221/299 — plus a UNIF board-map breadth pass), **v2.3.4 to 174**
 > (154 NAMCOT-3453 and 243 Sachen SA-020A), **v2.9.6 "Roster" to 191** (the
-> "Tenth batch" in `docs/mappers.md`), and **v3.2.0 to 208**, the current count
+> "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** and the unreleased
+> mapper 319 to **209**, the current count
 > (its three v3.2.0 sections there: the Datach, the MMC3-derived boards and the
 > TXC / Tengen / Taito / Waixing / multicart / FFE batch). See
 > `docs/mappers.md` §Mapper coverage matrix +

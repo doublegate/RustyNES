@@ -72,13 +72,16 @@
 //!
 //! # Not modelled
 //!
-//! * **The UNIF bank order.** The page notes that the publicly available UNIF
-//!   image of *Prima Soft 9999999-in-1* stores its 16 KiB PRG banks in a mixed
-//!   order (so the A14 mode bit operates on A16); the correct order is UNIF
-//!   banks 0, 4, 1, 5, 2, 6, 3, 7. That is an image-layout repair for one
-//!   dump, not board logic: this crate's UNIF loader does not apply the
-//!   permutation, and this mapper assumes the PRG bytes are already in the
-//!   board's order.
+//! * **UNIF images.** `BMC-HP898F` is **not** in this crate's UNIF board
+//!   lookup (`unif::board_to_mapper`): the loader strips the `BMC-` prefix and
+//!   finds no `HP898F` entry, so a `.unf` carrying that board name is
+//!   rejected with the "not a known/implemented board" error during board
+//!   resolution, before a mapper is constructed. Adding that mapping is a
+//!   separate loader change. Even with a mapping, the page's bank-order repair
+//!   for the public *Prima Soft 9999999-in-1* image (16 KiB PRG banks stored
+//!   in a mixed order; correct order UNIF banks 0, 4, 1, 5, 2, 6, 3, 7) is
+//!   unmodelled: this mapper assumes the PRG bytes are already in the board's
+//!   order.
 //! * Bus conflicts. The page does not mention them and the registers are in
 //!   the `$6000-$7FFF` window, so none are added speculatively.
 //! * PRG-RAM / battery saves. The page describes CHR-ROM and no work RAM; none

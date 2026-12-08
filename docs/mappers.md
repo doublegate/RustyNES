@@ -1076,11 +1076,18 @@ this moves commercial-ROM output, so the release must raise
 ### Mapper 319 — HP-898F / KD-7/9-E (unreleased, BestEffort)
 
 Written from the NESdev page `NES_2.0_Mapper_319`; no reference-emulator source
-was read. **HP-898F** / **KD-7/9-E**, UNIF board name **BMC-HP898F**. The page
-warns that the public *Prima Soft 9999999-in-1* UNIF image stores its 16 KiB PRG
-banks in a mixed order (the A14 mode bit then acts on A16); the correct order is
-UNIF banks 0, 4, 1, 5, 2, 6, 3, 7. That is an image-layout repair, not board
-logic: the UNIF loader does not apply it, so that dump is **unmodelled**.
+was read. **HP-898F** / **KD-7/9-E**, UNIF board name **BMC-HP898F**.
+
+**UNIF images are not usable as-is.** `BMC-HP898F` is not in the loader's
+`board_to_mapper` table (`unif.rs` strips the `BMC-` prefix and finds no
+`HP898F`), so a `.unf` with that board name is rejected with the "not a
+known/implemented board" error at board resolution, before mapper 319 is
+reached; adding the mapping is a separate loader change. Separately, the page
+warns that the public *Prima Soft 9999999-in-1* image stores its 16 KiB PRG
+banks in a mixed order (the A14 mode bit then acts on A16), and the correct
+order is UNIF banks 0, 4, 1, 5, 2, 6, 3, 7. That bank-order repair is
+**unmodelled**: the mapper assumes the PRG bytes are already in the board's
+order.
 
 | iNES | Sub | Board (page) | Tier | IRQ | Notes |
 |------|-----|--------------|------|-----|-------|
@@ -1303,6 +1310,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (208 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (209 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

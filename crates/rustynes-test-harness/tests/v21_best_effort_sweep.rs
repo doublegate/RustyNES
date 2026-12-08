@@ -69,10 +69,15 @@ const SWEEP_FRAMES: usize = 60;
 /// iNES 1.0 header is emitted, matching the sibling `v21_coverage_mappers.rs`
 /// synth exactly so the two suites stay byte-comparable.
 ///
-/// The PRG image is filled so the CPU spins harmlessly: every 16 KiB bank opens
-/// with `JMP $C000`, and the NMI / RESET / IRQ vectors in the last bank all
-/// point at `$C000`, so the reset handler and any mapper IRQ are serviced into
-/// the same infinite loop.
+/// The PRG image is filled so the CPU runs a known, observable program: every
+/// 4 KiB block opens with `LDA #$A5 / STA $10 / JMP $C000` and ends with NMI /
+/// RESET / IRQ vectors pointing at `$C000`. Writing the routine and vectors at
+/// every 4 KiB boundary (the smallest PRG window any of these boards maps) is
+/// what makes the fixture board-agnostic: whatever bank a board powers on with
+/// at `$C000` and `$F000`, the CPU finds a real reset vector and the routine.
+/// A single JMP loop was not enough to verify: a zero reset vector BRKs in RAM
+/// and the framebuffer still looks fine, so the test also checks the routine's
+/// zero-page sentinel (see `every_best_effort_mapper_boot_smokes`).
 fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
     let prg_size = prg_banks_16k * 16 * 1024;
     let chr_size = chr_banks_8k * 8 * 1024;
@@ -115,21 +120,30 @@ fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usi
     // CHR-RAM shift in byte 11 (index 2 of this seven-byte tail: 9,10,[11],…).
     bytes.extend_from_slice(&[0, 0, chr_ram_shift, 0, 0, 0, 0]);
 
-    // PRG payload: JMP $C000 at every bank base; vectors in the last bank.
+    // PRG payload: the sentinel routine at every 4 KiB block base and the
+    // tri-vector at the end of every 4 KiB block. The routine is
+    // `LDA #$A5 / STA $10 / JMP $C000`, so whichever bank is mapped at $C000
+    // it runs a fixed program and leaves a readable mark in RAM; the vectors
+    // are at $C000, so whichever bank is mapped at $F000 the CPU starts there.
+    // The last 6 bytes of a block cannot collide with the 7-byte routine.
     let mut prg = vec![0u8; prg_size];
-    for bank in 0..prg_banks_16k {
-        let base = bank * 16 * 1024;
-        prg[base] = 0x4C; // JMP abs
-        prg[base + 1] = 0x00;
-        prg[base + 2] = 0xC0;
+    for block in 0..prg_size / 0x1000 {
+        let base = block * 0x1000;
+        prg[base] = 0xA9; // LDA #$A5
+        prg[base + 1] = 0xA5;
+        prg[base + 2] = 0x85; // STA $10
+        prg[base + 3] = 0x10;
+        prg[base + 4] = 0x4C; // JMP $C000
+        prg[base + 5] = 0x00;
+        prg[base + 6] = 0xC0;
+        let vectors = base + 0x1000 - 6;
+        prg[vectors] = 0x00; // NMI low
+        prg[vectors + 1] = 0xC0; // NMI high
+        prg[vectors + 2] = 0x00; // RESET low
+        prg[vectors + 3] = 0xC0; // RESET high
+        prg[vectors + 4] = 0x00; // IRQ low
+        prg[vectors + 5] = 0xC0; // IRQ high
     }
-    let len = prg.len();
-    prg[len - 6] = 0x00; // NMI low
-    prg[len - 5] = 0xC0; // NMI high
-    prg[len - 4] = 0x00; // RESET low
-    prg[len - 3] = 0xC0; // RESET high
-    prg[len - 2] = 0x00; // IRQ low
-    prg[len - 1] = 0xC0; // IRQ high
     bytes.extend_from_slice(&prg);
 
     // CHR-ROM (if any); when `chr_banks_8k == 0` the cart is CHR-RAM.
@@ -254,6 +268,31 @@ fn every_best_effort_mapper_boot_smokes() {
                 nes.framebuffer().len(),
                 FRAMEBUFFER_LEN,
                 "mapper {id}: framebuffer geometry wrong"
+            );
+
+            // Prove the fixture's reset vector actually ran, not merely that
+            // nothing panicked. The routine writes `$A5` to zero-page `$10`;
+            // a zero reset vector (the bug this pins) BRKs in RAM forever and
+            // never touches it. The PC check then pins that the CPU is parked
+            // in the routine, and the byte at `$C000` is its `LDA`.
+            let snap = nes.cpu_snapshot();
+            let sentinel = nes.cpu_bus_peek(0x0010);
+            assert_eq!(
+                sentinel, 0xA5,
+                "mapper {id}: RAM $10 = {sentinel:#04x} — the reset vector at \
+                 $FFFC never ran the $C000 routine (PC {:#06x})",
+                snap.pc
+            );
+            assert!(
+                (0xC000..=0xC006).contains(&snap.pc),
+                "mapper {id}: PC {:#06x} is outside the fixture routine at \
+                 $C000-$C006",
+                snap.pc
+            );
+            assert_eq!(
+                nes.cpu_bus_peek(0xC000),
+                0xA9,
+                "mapper {id}: $C000 does not hold the fixture's `LDA #$A5`"
             );
         }));
 
