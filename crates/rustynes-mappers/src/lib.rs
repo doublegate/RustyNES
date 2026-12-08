@@ -140,6 +140,7 @@ mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
+mod m319_hp898f;
 mod m513_sachen_9602;
 mod mapper;
 mod mmc3_boards;
@@ -261,6 +262,7 @@ pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
+pub use m319_hp898f::Hp898f;
 pub use m513_sachen_9602::new_m513;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
@@ -1701,6 +1703,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // sockets (`m235_golden_game.rs`).
         235 => Box::new(
             GoldenGame235::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 319: HP-898F / KD-7/9-E, two 16 KiB PRG windows plus NROM-128/256
+        // A14 mode, 8 KiB CHR-ROM and H/V mirroring (`m319_hp898f.rs`).
+        // Written from NESdev `NES_2.0_Mapper_319`; CHR-ROM only.
+        319 => Box::new(
+            Hp898f::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 6 / 8 / 17: games extracted from FFE Magic Card / Super Magic Card

@@ -1073,6 +1073,19 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
+### Mapper 319 — HP-898F / KD-7/9-E (unreleased, BestEffort)
+
+Written from the NESdev page `NES_2.0_Mapper_319`; no reference-emulator source
+was read. **HP-898F** / **KD-7/9-E**, UNIF board name **BMC-HP898F**. The page
+warns that the public *Prima Soft 9999999-in-1* UNIF image stores its 16 KiB PRG
+banks in a mixed order (the A14 mode bit then acts on A16); the correct order is
+UNIF banks 0, 4, 1, 5, 2, 6, 3, 7. That is an image-layout repair, not board
+logic: the UNIF loader does not apply it, so that dump is **unmodelled**.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 319 | — | HP-898F / KD-7/9-E (`NES_2.0_Mapper_319`) | BestEffort | — | `m319_hp898f.rs`. Two 16 KiB PRG windows (`$8000`, `$C000`), an 8 KiB CHR-ROM bank, and H/V mirroring. `$6004` = `MDaB C...`: bit 7 mirroring (0 = H, 1 = V), bit 6 A14 mode (0 = NROM-128, A14 = bit 5; 1 = NROM-256, A14 = CPU A14), bit 5 A14 when mode 0, bit 4 PRG A16, bit 3 PRG A15; bits 2-0 ignored. `$6000` = `CCCC ....`, an 8 KiB CHR bank from the high nibble. Both registers live in `$6000-$7FFF` and alias every 8 bytes (A2 selects; A12:A3 and A1:A0 are not decoded), and the PRG/CHR stretches are the two complementary halves of `(addr & $6004)`. `$5FF0` (mask "probably `$F000`", so the whole `$5000-$5FFF` window) is a read-only solder-pad bit on D6, driven as **0** and with no modelled banking effect. Choices the page does not make: power-on seeds `$6004` bit 7 from the header mirroring and pins the rest at 0 (NROM-128, bank 0 in both windows; pinned by `power_on_maps_bank_zero_to_both_windows`); the CHR register's printed "Mask: `$6004`" is read as the complementary `(addr & $6004) == $6000` decode (A2 = 0), because the two registers cannot share the PRG register's `== $6004` decode and still be distinct addresses. The register window is confined to `$6000-$7FFF`: read literally, the mask does not compare A15 and would alias into `$E000-$FFFF`, which is not modelled. No PRG-RAM; `$6000-$7FFF` reads are open bus. **BestEffort**: page-only evidence with a chosen power-on value and a pad effect the page does not state; no dump is staged. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1085,22 +1098,25 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **208 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-27 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
+154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
+mapper 319 adds HP-898F as BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **27** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **28** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
-jams at boot; and 2 notes-only boards whose unstated choices were never tested
-against an alternative (194, and 230 since v3.2.0). 111 left the list at v2.9.6
+jams at boot; 2 notes-only boards whose unstated choices were never tested
+against an alternative (194, and 230 since v3.2.0); and 319 (HP-898F /
+KD-7/9-E, unreleased), a page-only board with a chosen power-on state and an
+unspecified solder pad. 111 left the list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1112,9 +1128,9 @@ minimal iNES / NES 2.0 image for each, and runs ~60 headless frames asserting no
 panic and a well-formed framebuffer. It gates *integration robustness only*
 (register/bank/tick decode never panics or divides by zero), promotes nothing,
 and adds no oracle claim — accuracy stays defined by the Core/Curated gate. The
-two NTDEC boards **81**/**174** validate a non-zero-multiple-of-8-KiB CHR-ROM and
-honestly reject a CHR-RAM header with a typed `RomError` (not a panic), so the
-sweep hands them CHR-ROM geometry. The mapper *implementations* described below
+two NTDEC boards **81**/**174** and the CHR-ROM-only HP-898F **319** validate a
+non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a CHR-RAM header with a
+typed `RomError` (not a panic), so the sweep hands them CHR-ROM geometry. The mapper *implementations* described below
 (reference-ported across v1.2.0-v1.8.9) are unchanged by the promotion — only the
 tier marker moved. The
 v1.6.0 batch ports MMC3-clone variants

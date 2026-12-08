@@ -155,17 +155,19 @@ fn best_effort_ids() -> Vec<u16> {
 /// (zero CHR-ROM banks): most `BestEffort` families fall back to an
 /// internally-allocated CHR-RAM bank when the cart provides none.
 ///
-/// Two families are the documented exception: the NTDEC boards **81** (Super
+/// Three families are the documented exception: the NTDEC boards **81** (Super
 /// Gun) and **174** validate that the cart carries a non-zero multiple of 8 KiB
 /// of CHR-**ROM** and honestly reject a CHR-RAM header with a typed
-/// `RomError::InvalidConfig` (not a panic). They are given 32 KiB of CHR-ROM so
-/// the sweep exercises their real boot path instead of tripping that guard. Any
-/// future family needing a distinct shape gets a documented arm here rather than
-/// a silent skip.
+/// `RomError::InvalidConfig` (not a panic), and **319** (HP-898F) is a CHR-ROM
+/// board with no CHR-RAM fallback on its page. They are given 32 KiB of CHR-ROM
+/// so the sweep exercises their real boot path instead of tripping that guard.
+/// Any future family needing a distinct shape gets a documented arm here rather
+/// than a silent skip.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
-        // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
-        81 | 174 => synth_rom(id, 0, 16, 4),
+        // NTDEC 81 / 174 and HP-898F 319 require CHR-ROM (a non-zero multiple
+        // of 8 KiB).
+        81 | 174 | 319 => synth_rom(id, 0, 16, 4),
         _ => synth_rom(id, 0, 16, 0),
     }
 }
@@ -199,9 +201,13 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // notes and its model chooses the power-on mode and the reset behaviour;
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
+    //
+    // 27 -> 28 in the unreleased mapper-319 change: HP-898F / KD-7/9-E is a
+    // page-only board (chosen power-on state, an unspecified solder pad) with
+    // no staged dump, so it stays BestEffort.
     assert_eq!(
         ids.len(),
-        27,
+        28,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
