@@ -1093,6 +1093,21 @@ order.
 |------|-----|--------------|------|-----|-------|
 | 319 | — | HP-898F / KD-7/9-E (`NES_2.0_Mapper_319`) | BestEffort | — | `m319_hp898f.rs`. Two 16 KiB PRG windows (`$8000`, `$C000`), an 8 KiB CHR-ROM bank, and H/V mirroring. `$6004` = `MDaB C...`: bit 7 mirroring (0 = H, 1 = V), bit 6 A14 mode (0 = NROM-128, A14 = bit 5; 1 = NROM-256, A14 = CPU A14), bit 5 A14 when mode 0, bit 4 PRG A16, bit 3 PRG A15; bits 2-0 ignored (a 3-bit PRG bank, so at most 128 KiB of PRG-ROM). `$6000` = `CCCC ....`, an 8 KiB CHR bank from the high nibble (a 4-bit bank, at most 128 KiB of CHR-ROM; a smaller ROM wraps modulo its bank count). Both tables print "Mask: `$6004`", which in NESdev notation means a register answers where `(addr & mask) == (base & mask)`: with bases `$6000` and `$6004` that is `(addr & $6004) == $6000` for CHR and `== $6004` for PRG, two distinct registers exactly as the page decodes them, told apart by A2. Both therefore alias every 8 bytes across `$6000-$7FFF` (A12:A3 and A1:A0 are not compared). `$5FF0` (mask "probably `$F000`", so the whole `$5000-$5FFF` window) is the read-back of a physical solder pad on D6, a per-cartridge board option: it powers up **0** (unbridged), `Hp898f::set_solder_pad` bridges it (the same inherent-setter shape as the `set_dip` boards 83, 105 and the MMC3 multicarts), it is part of the save-state, and it has no modelled banking effect because the page describes none. Choices the page does not make: power-on seeds `$6004` bit 7 from the header mirroring and pins the rest at 0 (NROM-128, bank 0 in both windows; pinned by `power_on_maps_bank_zero_to_both_windows`); reset behaviour is undocumented, so the trait default applies: `Mapper::reset` is a no-op and both registers and the nametable RAM keep their values across a soft reset (only a power cycle returns to the power-on state). That is the default for an undocumented board, not a hardware claim; pinned by `console_reset_keeps_the_registers`. The register window is confined to `$6000-$7FFF`: read literally, the mask does not compare A15 and would alias into `$E000-$FFFF`, which is not modelled. No PRG-RAM; `$6000-$7FFF` reads are open bus. **BestEffort**: page-only evidence with a chosen power-on value and a pad effect the page does not state; no dump is staged. |
 
+### v3.8.0 batch: mapper 224 (Jncota KT-008 / AA6023)
+
+The current [INES Mapper 224](https://www.nesdev.org/wiki/INES_Mapper_224)
+page is a stub pointing at
+[NES 2.0 Mapper 268](https://www.nesdev.org/wiki/NES_2.0_Mapper_268): mapper
+224 is the Jncota KT-008, which uses the AA6023 MMC3-superset ASIC in its
+submapper-1 configuration. Because iNES has no submapper field, every
+mapper-224 image gets the submapper-1 register window. Written from those two
+public pages and the repository's own MMC3 core; no reference-emulator source
+was read.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 224 | — | Jncota KT-008 / AA6023 (`INES_Mapper_224` → `NES_2.0_Mapper_268` submapper 1) | BestEffort | MMC3 A12 (NEC) | `m224_kt008.rs`. Six write-only outer registers at `$5000-$5FFF` (mask `$F007`, so A11-A3 alias), CHR-RAM only, up to 32 MiB PRG. Normal "oversize MMC3" mode: the MMC3's raw 8-bit bank supplies PRG A20..A13; the `I`/`H`/`G`/`B` mask bits choose, per address line, between the MMC3 bit and the documented `J`/`EEE` literal; `CCKK` supplies PRG A24..A21. At power-on every outer register is `$00`, so the MMC3's fixed `$FE/$FF` outputs compose to physical banks `$3E/$3F`, the last two banks of the first 512 KiB half (the pre-rewrite mapper-224 page's boot note, used as an independent check). `$xxx3` bit 7 locks every outer register but `$xxx2`; RESET clears the outer file. 8 KiB WRAM at `$6000-$7FFF` is gated by MMC3 `$A001`. **Not modelled:** GNROM mode (`$xxx3` bit 4), the unused "weird" MMC3 mode (bit 6), the 64 MiB YH2018A SC0/SC1 mapping, and mixed CHR-ROM/CHR-RAM (`$xxx4`). The legacy pre-rewrite page described a simplified "outer 512 KiB bank at `$5000`"; the current page supersedes it. BestEffort (ADR 0011): register-decode unit-tested, but no redistributable dump is in the tree and the unmodelled modes keep it out of the oracle gate. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by

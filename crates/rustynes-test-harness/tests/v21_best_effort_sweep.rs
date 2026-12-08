@@ -214,9 +214,13 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 27 -> 28 in the unreleased mapper-319 change: HP-898F / KD-7/9-E is a
     // page-only board (chosen power-on state, an unspecified solder pad) with
     // no staged dump, so it stays BestEffort.
+    //
+    // 28 -> 29 in v3.8.0: 224 (Jncota KT-008 / AA6023) joined as a
+    // doc-derived board with register-decode tests but no redistributable
+    // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
     assert_eq!(
         ids.len(),
-        28,
+        29,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

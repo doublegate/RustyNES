@@ -40,6 +40,19 @@ cycle-accurate core later replaced.
   unmodelled. Classified **BestEffort** (register-decode and save-state tests,
   no staged dump); the boot-smoke sweep count moves 27 → 28.
 
+- **iNES mapper 224 (Jncota KT-008 / AA6023).** The board was previously
+  rejected as an unsupported mapper, so every mapper-224 image failed to load.
+  `m224_kt008.rs` implements the AA6023's submapper-1 configuration (the
+  chipset is shared with NES 2.0 mapper 268 submapper 1): six write-only outer
+  registers at `$5000-$5FFF` with mask `$F007`, the normal oversize-MMC3
+  PRG composition over A24..A13, CHR-RAM, 8 KiB `$A001`-gated work RAM, and
+  the MMC3 scanline IRQ in its NEC revision. At power-on the cleared registers
+  place the fixed banks at `$3E/$3F`, the last two banks of the first 512 KiB
+  half. Register decode, bank mapping, mirroring, WRAM gating and save-state
+  round-trip are unit-tested on synthetic fixtures. BestEffort (ADR 0011); the
+  GNROM, "weird" MMC3, 64 MiB YH2018A and mixed CHR-ROM/CHR-RAM modes are
+  deliberately not modelled (see `docs/mappers.md`).
+
 ### Fixed
 
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
