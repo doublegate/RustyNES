@@ -696,6 +696,29 @@ mod tests {
         ));
     }
 
+    /// The KT-008 is a two-screen board (`fixed_4screen` cleared at
+    /// construction), and the shared MMC3 loader now rejects a blob that flips
+    /// that byte. Seen through the board under review: the wrapper passes the
+    /// revision check, then the core refuses the inconsistent state.
+    #[test]
+    fn flipped_fixed_4screen_is_refused() {
+        const CORE_OFFSET: usize = 1 + 6 + 4;
+        const MMC3_FIXED_4SCREEN_OFFSET: usize = 13;
+        let m = new_m(128);
+        let blob = m.save_state();
+
+        let mut fresh = new_m(128);
+        fresh.load_state(&blob).unwrap();
+
+        let mut tampered = blob.clone();
+        tampered[CORE_OFFSET + MMC3_FIXED_4SCREEN_OFFSET] = 1;
+        let mut victim = new_m(128);
+        assert!(matches!(
+            victim.load_state(&tampered),
+            Err(MapperError::Invalid(_))
+        ));
+    }
+
     /// A truncated or over-long state is refused with a typed error.
     #[test]
     fn bad_save_state_length_is_refused() {
