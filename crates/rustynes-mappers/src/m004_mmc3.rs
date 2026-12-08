@@ -1087,7 +1087,9 @@ impl Mapper for Mmc3 {
         }
         let tail = 3;
         let scalar_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 8 + 8 + 1 + 1;
-        let expected = scalar_len + self.prg_ram.len() + self.vram.len() + chr_part + tail;
+        let prg_ram_len = self.prg_ram.len();
+        let vram_len = self.vram.len();
+        let expected = scalar_len + prg_ram_len + vram_len + chr_part + tail;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -1107,15 +1109,15 @@ impl Mapper for Mmc3 {
                 data[13] != 0
             )));
         }
-        self.regs.copy_from_slice(&data[1..9]);
-        self.bank_select = data[9];
-        self.prg_mode = data[10] != 0;
-        self.chr_mode = data[11] != 0;
-        // The offset tables depend on exactly these fields. Rebuild them now,
-        // before any later check can return an error, so a refused state
-        // never leaves the tables describing different registers.
-        self.update_prg_offsets();
-        self.update_chr_offsets();
+        // --- Phase 1: parse and validate every scalar into locals. --------
+        // A rejected blob must not leave the mapper as a hybrid of its old
+        // state and the blob's registers, so no `self.` field is written until
+        // every check below has passed.
+        let mut regs = [0u8; 8];
+        regs.copy_from_slice(&data[1..9]);
+        let bank_select = data[9];
+        let prg_mode = data[10] != 0;
+        let chr_mode = data[11] != 0;
         let mirroring = match data[12] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
@@ -1147,35 +1149,34 @@ impl Mapper for Mmc3 {
                 "MMC3 save state changes a hardwired board's mirroring".into(),
             ));
         }
-        self.mirroring = mirroring;
-        self.prg_ram_enabled = data[14] != 0;
-        self.prg_ram_protect = data[15] != 0;
-        self.irq_counter = data[16];
-        self.irq_reload_value = data[17];
-        self.irq_reload_pending = data[18] != 0;
+        let prg_ram_enabled = data[14] != 0;
+        let prg_ram_protect = data[15] != 0;
+        let irq_counter = data[16];
+        let irq_reload_value = data[17];
+        let irq_reload_pending = data[18] != 0;
         let mut cur = 19usize;
-        self.irq_assert_pending_next_cycle = data[cur] != 0;
+        let irq_assert_pending_next_cycle = data[cur] != 0;
         cur += 1;
-        self.irq_enabled = data[cur] != 0;
+        let irq_enabled = data[cur] != 0;
         cur += 1;
-        self.irq_pending_line = data[cur] != 0;
+        let irq_pending_line = data[cur] != 0;
         cur += 1;
-        self.last_a12 = data[cur] != 0;
+        let last_a12 = data[cur] != 0;
         cur += 1;
-        self.a12_low_cycle = u64::from_le_bytes(
+        let a12_low_cycle = u64::from_le_bytes(
             data[cur..cur + 8]
                 .try_into()
                 .map_err(|_| MapperError::Invalid("a12_low_cycle truncated".into()))?,
         );
         cur += 8;
-        self.cpu_cycle = u64::from_le_bytes(
+        let cpu_cycle = u64::from_le_bytes(
             data[cur..cur + 8]
                 .try_into()
                 .map_err(|_| MapperError::Invalid("cpu_cycle truncated".into()))?,
         );
         cur += 8;
         debug_assert_eq!(cur, SAVE_REVISION_OFFSET);
-        self.revision = match data[cur] {
+        let revision = match data[cur] {
             REVISION_TAG_SHARP => Mmc3Revision::Sharp,
             REVISION_TAG_NEC => Mmc3Revision::Nec,
             other => {
@@ -1185,18 +1186,49 @@ impl Mapper for Mmc3 {
             }
         };
         cur += 1;
+        let prg_ram_start = cur;
+        cur += prg_ram_len;
+        let vram_start = cur;
+        cur += vram_len;
+        let chr_start = cur;
+        cur += chr_part;
+        let mmc6_ram_enabled = data[cur] != 0;
+        let mmc6_protect = data[cur + 1] & 0xF0;
+        let mcacc_prescaler = data[cur + 2] & 0x07;
+
+        // --- Phase 2: commit. Nothing below can fail. ----------------------
+        self.regs = regs;
+        self.bank_select = bank_select;
+        self.prg_mode = prg_mode;
+        self.chr_mode = chr_mode;
+        self.mirroring = mirroring;
+        self.prg_ram_enabled = prg_ram_enabled;
+        self.prg_ram_protect = prg_ram_protect;
+        self.irq_counter = irq_counter;
+        self.irq_reload_value = irq_reload_value;
+        self.irq_reload_pending = irq_reload_pending;
+        self.irq_assert_pending_next_cycle = irq_assert_pending_next_cycle;
+        self.irq_enabled = irq_enabled;
+        self.irq_pending_line = irq_pending_line;
+        self.last_a12 = last_a12;
+        self.a12_low_cycle = a12_low_cycle;
+        self.cpu_cycle = cpu_cycle;
+        self.revision = revision;
+        // The offset tables depend on the registers and modes committed just
+        // above; rebuild them once, after the commit.
+        self.update_prg_offsets();
+        self.update_chr_offsets();
         self.prg_ram
-            .copy_from_slice(&data[cur..cur + self.prg_ram.len()]);
-        cur += self.prg_ram.len();
-        self.vram.copy_from_slice(&data[cur..cur + self.vram.len()]);
-        cur += self.vram.len();
+            .copy_from_slice(&data[prg_ram_start..prg_ram_start + prg_ram_len]);
+        self.vram
+            .copy_from_slice(&data[vram_start..vram_start + vram_len]);
         if self.chr_is_ram {
-            self.chr.copy_from_slice(&data[cur..cur + self.chr.len()]);
-            cur += self.chr.len();
+            self.chr
+                .copy_from_slice(&data[chr_start..chr_start + chr_part]);
         }
-        self.mmc6_ram_enabled = data[cur] != 0;
-        self.mmc6_protect = data[cur + 1] & 0xF0;
-        self.mcacc_prescaler = data[cur + 2] & 0x07;
+        self.mmc6_ram_enabled = mmc6_ram_enabled;
+        self.mmc6_protect = mmc6_protect;
+        self.mcacc_prescaler = mcacc_prescaler;
         Ok(())
     }
 }
@@ -1836,6 +1868,104 @@ mod tests {
         .unwrap();
         target.load_state(&blob).unwrap();
         assert_eq!(target.current_mirroring(), Mirroring::Horizontal);
+    }
+
+    /// A rejected load must leave the mapper byte-for-byte unchanged. Before
+    /// the two-phase parse/commit split, a blob that passed the
+    /// `fixed_4screen` check but failed a mirroring check had already replaced
+    /// the register file, the mode bits and both offset tables, leaving a
+    /// hybrid of the old state and the rejected blob.
+    #[test]
+    fn refused_load_is_atomic() {
+        fn expect_refused(m: &mut Mmc3, before: &[u8], blob: &[u8], what: &str) {
+            assert!(
+                m.load_state(blob).is_err(),
+                "{what}: the loader must reject the blob"
+            );
+            assert_eq!(m.save_state(), before, "{what}: the mapper changed");
+        }
+
+        // Register-controlled two-screen board in a non-default state.
+        let mut normal = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::Vertical,
+            0,
+            Mmc3Revision::Nec,
+        )
+        .unwrap();
+        normal.cpu_write(0x8000, 6);
+        normal.cpu_write(0x8001, 5);
+        normal.cpu_write(0xC000, 0x42);
+        normal.cpu_write(0xC001, 0);
+        normal.cpu_write(0xE001, 0);
+        normal.cpu_write(0xA000, 1); // Horizontal
+        let before = normal.save_state();
+        let bank = normal.cpu_read(0x8000);
+        assert_eq!(normal.current_mirroring(), Mirroring::Horizontal);
+
+        let mut flipped = before.clone();
+        flipped[13] = 1; // fixed_4screen
+        expect_refused(&mut normal, &before, &flipped, "flipped fixed_4screen");
+
+        let mut pair = before.clone();
+        pair[12] = 4; // FourScreen on a two-screen board
+        expect_refused(&mut normal, &before, &pair, "inconsistent pair");
+
+        let mut tag = before.clone();
+        tag[12] = 0xFF;
+        expect_refused(&mut normal, &before, &tag, "unknown mirroring tag");
+
+        let mut short = before.clone();
+        short.pop();
+        expect_refused(&mut normal, &before, &short, "truncated");
+
+        assert_eq!(normal.cpu_read(0x8000), bank);
+        // Still a working register-controlled board: `$A000` moves mirroring.
+        normal.cpu_write(0xA000, 0);
+        assert_eq!(normal.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(normal.cpu_read(0x8000), bank);
+
+        // Four-screen board: the reverse flip and a two-screen tag are refused.
+        let mut four = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::FourScreen,
+            0,
+            Mmc3Revision::Sharp,
+        )
+        .unwrap();
+        four.cpu_write(0x8000, 6);
+        four.cpu_write(0x8001, 2);
+        let before = four.save_state();
+        let mut flipped = before.clone();
+        flipped[13] = 0;
+        expect_refused(&mut four, &before, &flipped, "four-screen flipped");
+        let mut pair = before.clone();
+        pair[12] = 0; // Horizontal on a four-screen board
+        expect_refused(&mut four, &before, &pair, "four-screen pair");
+        assert_eq!(four.current_mirroring(), Mirroring::FourScreen);
+
+        // Hardwired board: a different mirroring tag is refused, and the
+        // hardwired layout still ignores `$A000`.
+        let mut hardwired = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::Vertical,
+            0,
+            Mmc3Revision::Sharp,
+        )
+        .unwrap()
+        .with_variant(Mmc3Variant::HardwiredMirroring);
+        hardwired.cpu_write(0x8000, 6);
+        hardwired.cpu_write(0x8001, 3);
+        let before = hardwired.save_state();
+        let mut swapped = before.clone();
+        swapped[12] = 0; // Horizontal
+        expect_refused(&mut hardwired, &before, &swapped, "hardwired mirroring");
+        assert_eq!(hardwired.current_mirroring(), Mirroring::Vertical);
+        hardwired.cpu_write(0xA000, 0);
+        assert_eq!(hardwired.current_mirroring(), Mirroring::Vertical);
     }
 
     // T-ORACLE-001 (v2.9.9): a clocking A12 rise raises the IRQ line at the
