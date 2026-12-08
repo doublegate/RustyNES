@@ -88,6 +88,21 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// later fields at defaults.
 const SAVE_STATE_VERSION: u8 = 4;
 
+/// Byte offset of the revision tag in the tagged blob `save_state` emits.
+///
+/// Derived from the scalar layout in `save_state` (version, eight bank
+/// registers, the scalar flags, the two `u64` cycle counters, then the
+/// revision). `save_state` and `load_state` both `debug_assert` against
+/// it, so a layout change cannot leave a stale number behind silently.
+pub(crate) const SAVE_REVISION_OFFSET: usize = 39;
+
+/// Revision tag values in that blob. Kept beside the code that writes and
+/// reads them; a board that pins its MMC3 revision (mapper 224 fixes `Nec`)
+/// checks the tag through these instead of repeating the literals.
+pub(crate) const REVISION_TAG_SHARP: u8 = 0;
+/// See [`REVISION_TAG_SHARP`].
+pub(crate) const REVISION_TAG_NEC: u8 = 1;
+
 /// MMC6 internal PRG-RAM: 1 KiB, two 512-byte halves (`MMC6.md`).
 const MMC6_RAM: usize = 0x0400;
 
@@ -1035,9 +1050,10 @@ impl Mapper for Mmc3 {
         out.push(u8::from(self.last_a12));
         out.extend_from_slice(&self.a12_low_cycle.to_le_bytes());
         out.extend_from_slice(&self.cpu_cycle.to_le_bytes());
+        debug_assert_eq!(out.len(), SAVE_REVISION_OFFSET);
         out.push(match self.revision {
-            Mmc3Revision::Sharp => 0,
-            Mmc3Revision::Nec => 1,
+            Mmc3Revision::Sharp => REVISION_TAG_SHARP,
+            Mmc3Revision::Nec => REVISION_TAG_NEC,
         });
         out.extend_from_slice(&self.prg_ram);
         out.extend_from_slice(&self.vram);
@@ -1127,9 +1143,10 @@ impl Mapper for Mmc3 {
                 .map_err(|_| MapperError::Invalid("cpu_cycle truncated".into()))?,
         );
         cur += 8;
+        debug_assert_eq!(cur, SAVE_REVISION_OFFSET);
         self.revision = match data[cur] {
-            0 => Mmc3Revision::Sharp,
-            1 => Mmc3Revision::Nec,
+            REVISION_TAG_SHARP => Mmc3Revision::Sharp,
+            REVISION_TAG_NEC => Mmc3Revision::Nec,
             other => {
                 return Err(MapperError::Invalid(format!(
                     "unknown MMC3 revision tag {other}"

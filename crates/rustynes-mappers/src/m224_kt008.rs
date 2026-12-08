@@ -24,12 +24,13 @@
 //!   A19/A18/A17.
 //! - `$xxx1` `GHIJ KKLS` -- G/H/I: PRG A18/A19/A20 masks (see below); J:
 //!   PRG A20 offset; KK: PRG A22/A21; L: GNROM bank size; S: SC0.
-//! - `$xxx2` `STTT MMMM` -- GNROM CHR offset and mask (not used here; this
-//!   board is CHR-RAM only).
+//! - `$xxx2` `STTT MMMM` -- GNROM CHR offset and mask (not used here; the
+//!   physical board is CHR-RAM only and GNROM mode is not modelled).
 //! - `$xxx3` `NPZP QQRS` -- N: lockout; P: PRG-RAM enable; Z: "weird" MMC3
 //!   mode; P: GNROM mode; QQR: GNROM PRG offset; S: SC1.
 //! - `$xxx4`, `$xxx5` -- mixed CHR-ROM/RAM select and the mega-UNROM bit.
-//!   Tracked for save-state fidelity, not acted on (CHR-RAM only).
+//!   Tracked for save-state fidelity, not acted on (the physical board is
+//!   CHR-RAM only, and a CHR-ROM image is treated as all-ROM).
 //!
 //! # PRG banking
 //!
@@ -45,10 +46,12 @@
 //!
 //! At power-on every outer register is `$00`, so A20 and A19 are forced low
 //! while A18 and A17 follow the MMC3. The MMC3 drives its fixed banks as
-//! `$FE`/`$FF`, which compose to physical banks `$3E`/`$3F` -- the last two
-//! banks of the **first** 512 KiB half. That matches the pre-rewrite
-//! mapper-224 page's note ("these games boot with the `$E000` bank from the
-//! first 512 KiB half"), which is the independent check on this model.
+//! `$FE`/`$FF`, which compose to bank outputs `$3E`/`$3F` -- the last two
+//! banks of the **first** 512 KiB half before `mirror_bank` reduces them onto
+//! the installed image (on the 256 KiB boot-smoke fixture that lands at
+//! physical `$1E`/`$1F`). That matches the pre-rewrite mapper-224 page's note
+//! ("these games boot with the `$E000` bank from the first 512 KiB half"),
+//! which is the independent check on this model.
 //!
 //! # What is modelled, and what is not
 //!
@@ -57,6 +60,13 @@
 //! CHR-RAM, header mirroring switched by MMC3 `$A000`, 8 KiB of work RAM at
 //! `$6000-$7FFF` gated by MMC3 `$A001`, and the MMC3 scanline IRQ in its
 //! **NEC** revision (the 268 page: "a latch value of zero disables IRQ").
+//!
+//! The physical KT-008 is CHR-RAM only, but the constructor also accepts a
+//! non-empty CHR-ROM image (some headers mislabel the board) and reads it
+//! through the documented CHR-ROM banking path: `CC` is CHR A19/A18, the
+//! `A` mask chooses the alternate CHR A17 (`D`) or the MMC3's own bit, and
+//! the low seven bits come from the MMC3. A CHR-RAM image ignores the outer
+//! CHR bits because the ASIC wires only the MMC3's CHR outputs to the RAM.
 //!
 //! Not modelled, because the pages describe them but mapper-224 images do not
 //! need them and guessing would be worse than an honest gap:
@@ -68,7 +78,9 @@
 //!   uses it.
 //! - **64 MiB YH2018A mapping** (SC0/SC1): a different PCB variant; the KT-008
 //!   tops out at 32 MiB PRG.
-//! - **Mixed CHR-ROM/CHR-RAM** (`$xxx4`): the KT-008 is CHR-RAM only.
+//! - **Mixed CHR-ROM/CHR-RAM** (`$xxx4`): the physical KT-008 is CHR-RAM
+//!   only, and a CHR-ROM image is treated as all-ROM; the `$xxx4` register's
+//!   per-bank RAM/ROM selection is not implemented.
 //!
 //! # Provenance
 //!
@@ -95,7 +107,7 @@
 )]
 
 use crate::cartridge::Mirroring;
-use crate::m004_mmc3::{Mmc3, Mmc3Revision};
+use crate::m004_mmc3::{Mmc3, Mmc3Revision, REVISION_TAG_NEC, SAVE_REVISION_OFFSET};
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
 use crate::mmc3_boards::mirror_bank;
 use alloc::string::ToString;
@@ -131,9 +143,10 @@ impl Kt008 {
     /// Construct a KT-008 from a parsed image.
     ///
     /// `prg_rom` must be a non-zero multiple of 8 KiB. `chr_rom` must be empty
-    /// (CHR-RAM, the KT-008's only configuration) or a multiple of 1 KiB (a
-    /// mislabelled CHR-ROM image, mapped with the documented CHR A17/A18/A19
-    /// outer bits so the synthetic-ROM tests and the debugger agree).
+    /// (CHR-RAM, the physical board's only configuration) or a multiple of
+    /// 1 KiB (a mislabelled CHR-ROM image, mapped with the documented CHR
+    /// A17/A18/A19 outer bits so the synthetic-ROM tests and the debugger
+    /// agree).
     ///
     /// # Errors
     ///
@@ -434,6 +447,17 @@ impl Mapper for Kt008 {
                 got: data.len(),
             });
         }
+        // Construction fixes the MMC3 to the NEC revision and no outer register
+        // can change it. A blob tagged Sharp would silently restore the other
+        // zero-latch IRQ behaviour, so refuse it rather than let the board's
+        // fixed identity disagree with its core state. The length check above
+        // guarantees the tag lies inside the core section.
+        if core_len <= SAVE_REVISION_OFFSET || data[HEAD + SAVE_REVISION_OFFSET] != REVISION_TAG_NEC
+        {
+            return Err(MapperError::Invalid(
+                "mapper 224 save state carries a non-NEC MMC3 revision tag".into(),
+            ));
+        }
         self.core.load_state(&data[HEAD..HEAD + core_len])?;
         self.regs.copy_from_slice(&data[1..7]);
         let mut cur = HEAD + core_len;
@@ -461,6 +485,7 @@ pub fn new_m224(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::m004_mmc3::REVISION_TAG_SHARP;
 
     fn synth_prg(banks: usize) -> Box<[u8]> {
         // Each 8 KiB bank starts with its own bank number so a read identifies
@@ -480,8 +505,9 @@ mod tests {
 
     /// Power-on: every outer register is 0, so A20/A19 are forced low, A18/A17
     /// follow the MMC3, and the MMC3's fixed `$FE/$FF` banks compose to `$3E`
-    /// and `$3F` -- the last two banks of the first 512 KiB half. This is the
-    /// pre-rewrite mapper-224 page's own boot note.
+    /// and `$3F` -- the last two banks of the first 512 KiB half. The fixture
+    /// is 128 banks (a power of two), so `mirror_bank` is the identity here.
+    /// This is the pre-rewrite mapper-224 page's own boot note.
     #[test]
     fn power_on_fixed_banks_are_the_first_512k_half() {
         let mut m = new_m(128);
@@ -643,6 +669,31 @@ mod tests {
         assert_eq!(n.cpu_read(0xE000), m.cpu_read(0xE000));
         assert_eq!(n.cpu_read(0x6000), 0x5A);
         assert_eq!(n.ppu_read(0x1234), 0x77);
+    }
+
+    /// The KT-008 fixes the MMC3 to its NEC revision at construction. A state
+    /// tagged Sharp would silently change the zero-latch IRQ behaviour (a latch
+    /// of 0 fires every scanline on Sharp, stops IRQs on NEC), so it must be
+    /// refused. The wrapper's own header is version(1) + outer regs(6) +
+    /// core-length(4), then the embedded MMC3 blob.
+    #[test]
+    fn non_nec_mmc3_revision_is_refused() {
+        const CORE_OFFSET: usize = 1 + 6 + 4;
+        let m = new_m(128);
+        let blob = m.save_state();
+
+        // A freshly generated state is NEC and loads.
+        let mut fresh = new_m(128);
+        fresh.load_state(&blob).unwrap();
+
+        // Point the embedded MMC3 revision tag at Sharp (0).
+        let mut tampered = blob.clone();
+        tampered[CORE_OFFSET + SAVE_REVISION_OFFSET] = REVISION_TAG_SHARP;
+        let mut victim = new_m(128);
+        assert!(matches!(
+            victim.load_state(&tampered),
+            Err(MapperError::Invalid(_))
+        ));
     }
 
     /// A truncated or over-long state is refused with a typed error.
