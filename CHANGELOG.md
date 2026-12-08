@@ -45,13 +45,17 @@ cycle-accurate core later replaced.
   `m224_kt008.rs` implements the AA6023's submapper-1 configuration (the
   chipset is shared with NES 2.0 mapper 268 submapper 1): six write-only outer
   registers at `$5000-$5FFF` with mask `$F007`, the normal oversize-MMC3
-  PRG composition over A24..A13, CHR-RAM, 8 KiB `$A001`-gated work RAM, and
-  the MMC3 scanline IRQ in its NEC revision. At power-on the cleared registers
-  place the fixed banks at `$3E/$3F`, the last two banks of the first 512 KiB
-  half. Register decode, bank mapping, mirroring, WRAM gating and save-state
-  round-trip are unit-tested on synthetic fixtures. BestEffort (ADR 0011); the
-  GNROM, "weird" MMC3, 64 MiB YH2018A and mixed CHR-ROM/CHR-RAM modes are
-  deliberately not modelled (see `docs/mappers.md`).
+  PRG composition over A24..A13, CHR-RAM (and, for a mislabelled CHR-ROM
+  image, the documented CHR-ROM banking path), 8 KiB `$A001`-gated work RAM,
+  and the MMC3 scanline IRQ in its NEC revision. At power-on the cleared
+  registers compose the fixed banks to `$3E/$3F`, the last two banks of the
+  first 512 KiB half before `mirror_bank` reduces them onto the image
+  (`$1E/$1F` on the 256 KiB smoke fixture). Register decode, bank mapping,
+  mirroring, WRAM gating and save-state round-trip are unit-tested on synthetic
+  fixtures; a state whose embedded MMC3 revision is not NEC is refused, since
+  the board fixes that revision at construction. BestEffort (ADR 0011); the
+  GNROM, "weird" MMC3, 64 MiB YH2018A and `$xxx4` mixed CHR-ROM/CHR-RAM
+  selection are deliberately not modelled (see `docs/mappers.md`).
 
 ### Fixed
 
