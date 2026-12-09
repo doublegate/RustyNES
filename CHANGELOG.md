@@ -37,7 +37,8 @@ cycle-accurate core later replaced.
   this crate stays the reset-based NROM-128 4-in-1 the page's Errata says T3H53
   displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
   **BestEffort** (register-decode and save-state tests, no staged dump); the
-  boot-smoke sweep gains one BestEffort family.
+  boot-smoke sweep gains one BestEffort family. The latched CHR-ROM bank is
+  reported to HD packs (`chr_phys`), so `<tile>` replacements key on it.
 - **Mapper 196 (MRCM MMC3 clone).** The clone's CPU `A0` input is wired to
   `A1` or `A2` instead of `A0`, so every even/odd MMC3 register pair moves, and
   one variant also banks PRG in mapper-189-style 32 KiB amounts. Written from
@@ -58,7 +59,9 @@ cycle-accurate core later replaced.
   tests — submapper 3 powers on in 32 KiB bank 0, the heuristic's trigger write
   also latches its bank, the 189 register is not gated by `$A001`, `$6000-$7FFF`
   stays 8 KiB of PRG-RAM, a 32 KiB bank number wraps modulo the image, and the
-  IRQ revision is Sharp. No expansion audio. Mapper 196 images previously failed
+  IRQ revision is Sharp. No expansion audio. A save state from another wiring, or
+  one naming a 189 mode or bank that wiring cannot reach, is refused whole. Mapper
+  196 images previously failed
   to load with `UnsupportedMapper`; loading is not a claim about how any one
   title renders.
 - **Mapper 108 (FDS-to-cartridge conversions).** Four PCBs share one shape: one
@@ -99,7 +102,9 @@ cycle-accurate core later replaced.
   board boots in 32 KiB bank #3. **The 93C66 serial EEPROM protocol is not
   modelled** — the page documents the ports but not the command/response
   cycles — so the Yànchéng save is not implemented and no save support is
-  claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM.
+  claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM. A
+  four-screen header is refused: the board has only the console's two
+  nametables.
   Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
   (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
   by one, and 558 gets a `synth_for` arm that builds four 32 KiB banks
@@ -116,7 +121,9 @@ cycle-accurate core later replaced.
   that needs them is a documented gap. Which 12 KiB of the 32 KiB chip the
   window is, and whether the window follows `$A001`, are not stated on the page;
   this model uses the low 12 KiB and applies `$A001`, and unit tests pin both
-  choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM.
+  choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM, and
+  no unused copy inside the embedded MMC3. The IRQ revision is Sharp, and the
+  MMC3 revision override reaches it as it does on mappers 4 and 196.
   Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
   `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
 
