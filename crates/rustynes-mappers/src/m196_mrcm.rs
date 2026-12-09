@@ -102,10 +102,28 @@
 //!
 //! Save state v1 carries the three wrapper fields ahead of the embedded MMC3's
 //! blob; only v1 is read (ADR 0042). The loader validates the wrapper the way
-//! the write path does -- an unknown `A0` code or a 189 bank above 15 (the
-//! largest `(value & $0F) | (value >> 4)` can latch) is refused with
-//! `MapperError::Invalid` before anything is assigned, so an edited blob cannot
-//! restore a state no write sequence produces.
+//! the write path does, and refuses with `MapperError::Invalid` -- before
+//! anything is assigned, so a refused blob leaves the board untouched -- every
+//! state no write sequence on *this* board produces:
+//!
+//! * an unknown `A0` code, or one that differs from this board's. The `A0`
+//!   wiring is the submapper, fixed when the board is built; no write changes
+//!   it, so a blob from another variant describes a different cartridge (the
+//!   same rule mapper 108 applies to its submapper);
+//! * a 189-mode flag other than 0 or 1 (the field is a boolean);
+//! * 189 mode on the `A2` board (submapper 2): only submapper 3 starts in it
+//!   and only the submapper-0 heuristic enters it, so `ChipA2` never holds it.
+//!   More generally, on the two fixed wirings (`ChipA1`, `ChipA2`) the mode is
+//!   whatever the board was built with: no write flips it, so a blob that
+//!   flips it is refused;
+//! * a non-zero 189 bank while 189 mode is off: the latch is written only in
+//!   189 mode, and the mode never turns off once on, so it is still 0;
+//! * a 189 bank above 15, the largest `(value & $0F) | (value >> 4)` can
+//!   latch.
+//!
+//! The constructor refuses the one wiring no submapper describes (`ChipA2`
+//! with 189 mode at power-on), so every board it builds can restore its own
+//! state.
 
 use crate::cartridge::Mirroring;
 use crate::m004_mmc3::Mmc3;
@@ -187,7 +205,9 @@ impl Mrcm196 {
     /// # Errors
     ///
     /// Returns [`MapperError::Invalid`] on a PRG/CHR size mismatch, propagated
-    /// from the embedded MMC3.
+    /// from the embedded MMC3, and for `a0 == A0Source::ChipA2` with
+    /// `legacy_prg`: the `A2` board is submapper 2, which the page gives
+    /// normal MMC3 PRG banking, so no submapper describes that combination.
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
@@ -196,6 +216,13 @@ impl Mrcm196 {
         a0: A0Source,
         legacy_prg: bool,
     ) -> Result<Self, MapperError> {
+        if a0 == A0Source::ChipA2 && legacy_prg {
+            return Err(MapperError::Invalid(
+                "mapper 196: the A2-wired board (submapper 2) uses normal MMC3 PRG \
+                 banking; no submapper starts it in 189-style banking"
+                    .into(),
+            ));
+        }
         let inner = Mmc3::new(
             prg_rom,
             chr_rom,
@@ -407,6 +434,23 @@ impl Mapper for Mrcm196 {
                 "MMC3".into()
             },
         ));
+        if self.legacy_prg {
+            // In 189 mode R6 / R7 still latch but no longer drive PRG, so the
+            // core's PRG rows (layout bit, R6, R7) would describe banks the
+            // board is not mapping. Report the one 32 KiB window instead, both
+            // as latched and as wrapped onto the image (`legacy_read`). CHR,
+            // mirroring and the IRQ stay the MMC3's and keep the core's rows.
+            let banks = (self.inner.prg_rom_slice().len() / PRG_BANK_32K).max(1);
+            info.prg_banks.clear();
+            info.prg_banks.push((
+                "$8000-$FFFF".into(),
+                format!(
+                    "189-style 32K bank {:#04x} (image bank {:#04x})",
+                    self.legacy_bank,
+                    usize::from(self.legacy_bank) % banks
+                ),
+            ));
+        }
         info
     }
 
@@ -435,6 +479,52 @@ impl Mapper for Mrcm196 {
         // so a refused blob leaves the mapper exactly as it was.
         let a0 = A0Source::from_save_code(data[1])
             .ok_or_else(|| MapperError::Invalid(format!("A0 source {}", data[1])))?;
+        // The A0 wiring is the submapper, chosen when the board is built; no
+        // write changes it. A blob for another wiring describes a different
+        // cartridge, so it is refused rather than allowed to rewire this one.
+        if a0 != self.a0 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 196 state is for A0 wiring {a0:?}, this board is {:?}",
+                self.a0
+            )));
+        }
+        // The 189-mode flag is a boolean; any other byte is a corrupt blob,
+        // not "true".
+        let legacy_prg = match data[2] {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "mapper 196 189-mode flag {other} is not 0 or 1"
+                )));
+            }
+        };
+        // Only submapper 3 starts in 189 mode and only the submapper-0
+        // heuristic enters it (on a $6000-$7FFF write). On the fixed wirings
+        // no write flips the mode (submapper 1 never enters it, submapper 3
+        // never leaves it), so it must be the one the board was built with.
+        // That also refuses 189 mode on the A2 board (submapper 2): the
+        // constructor never builds an A2 board in 189 mode, so the A2 board's
+        // own value is always `false`. Only the heuristic board moves the
+        // mode, false to true, and an earlier state of that board
+        // legitimately has false.
+        if a0 != A0Source::Heuristic && legacy_prg != self.legacy_prg {
+            return Err(MapperError::Invalid(format!(
+                "mapper 196 189 mode {legacy_prg} on a {a0:?} board built with {}: \
+                 no write changes it on this wiring",
+                self.legacy_prg
+            )));
+        }
+        // The 189 latch is written only while 189 mode is on, and the mode
+        // never turns off, so with the mode off the latch still holds its
+        // power-on 0.
+        if !legacy_prg && data[3] != 0 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 196 189-style bank {} is latched but 189 mode is off: \
+                 the latch is written only in 189 mode",
+                data[3]
+            )));
+        }
         // The 189 register is `(value & $0F) | (value >> 4)` on every write in
         // $4020-$7FFF, so the write path can only latch 0-15. A larger saved
         // byte would restore a 32 KiB bank no write sequence produces (bank 16
@@ -445,10 +535,11 @@ impl Mapper for Mrcm196 {
                 data[3]
             )));
         }
-        let legacy_prg = data[2] != 0;
         let legacy_bank = data[3];
-        // The embedded MMC3 validates its own blob; run it first so a corrupt
-        // inner blob cannot leave the wrapper half-loaded either.
+        // The embedded MMC3 validates its own blob; run it after every wrapper
+        // check and before any wrapper assignment, so a refusal on either side
+        // leaves the wrapper untouched. (`a0` is already known equal; it is
+        // assigned for symmetry with the save path.)
         self.inner.load_state(&data[HEADER_LEN..])?;
         self.a0 = a0;
         self.legacy_prg = legacy_prg;
@@ -505,7 +596,7 @@ mod tests {
         m.cpu_write(0x8002, 3); // R6 = 3 through the mirrored address
         assert_eq!(m.cpu_read(0x8000), 3, "R6 must be 3 after $8002");
         // The stock data address $8001 is the bank select under this wiring:
-        // writing 7 there selects R7, so $8003 now writes R7.
+        // writing 7 there selects R7, so the next $8002 write lands in R7.
         m.cpu_write(0x8001, 7);
         m.cpu_write(0x8002, 4);
         assert_eq!(m.cpu_read(0xA000), 4, "R7 must be 4 after $8002");
@@ -765,7 +856,9 @@ mod tests {
         m.cpu_write(0x6000, 0x05);
         m.cpu_write(0xC000, 0x10);
         let blob = m.save_state();
-        let mut m2 = fresh(A0Source::ChipA2, false);
+        // A fresh board of the same wiring, still in MMC3 mode: the load must
+        // carry the 189 mode and bank across.
+        let mut m2 = fresh(A0Source::Heuristic, false);
         m2.load_state(&blob).unwrap();
         assert_eq!(m2.a0_source(), A0Source::Heuristic);
         assert!(m2.uses_189_banking());
@@ -852,6 +945,138 @@ mod tests {
         );
     }
 
+    /// Assert that `blob` is refused with `Invalid` and that the refusal left
+    /// the board exactly as it was: same wrapper fields, same PRG window,
+    /// and a save that still reproduces `before`.
+    fn assert_refused_whole(m: &mut Mrcm196, blob: &[u8], what: &str) {
+        let before = m.save_state();
+        let window = m.cpu_read(0x8000);
+        let fields = (m.a0_source(), m.uses_189_banking(), m.prg_bank_32k());
+        assert!(
+            matches!(m.load_state(blob), Err(MapperError::Invalid(_))),
+            "{what}: must be refused as Invalid"
+        );
+        assert_eq!(
+            (m.a0_source(), m.uses_189_banking(), m.prg_bank_32k()),
+            fields,
+            "{what}: a refused load must leave the wrapper fields alone"
+        );
+        assert_eq!(m.cpu_read(0x8000), window, "{what}: PRG window moved");
+        assert_eq!(m.save_state(), before, "{what}: the board changed");
+    }
+
+    /// The `A0` wiring is the submapper, fixed at construction; no write
+    /// changes it. A blob for another wiring is a different cartridge.
+    #[test]
+    fn load_state_refuses_another_boards_a0_wiring() {
+        let source = fresh(A0Source::ChipA1, false);
+        let blob = source.save_state();
+        for target_a0 in [A0Source::ChipA2, A0Source::Heuristic] {
+            let mut target = fresh(target_a0, false);
+            target.cpu_write(0x8000, 6);
+            target.cpu_write(
+                if target_a0 == A0Source::ChipA2 {
+                    0x8004
+                } else {
+                    0x8002
+                },
+                5,
+            );
+            assert_refused_whole(&mut target, &blob, "foreign A0 wiring");
+            assert_eq!(target.a0_source(), target_a0);
+        }
+        // The same wiring loads.
+        let mut same = fresh(A0Source::ChipA1, false);
+        same.load_state(&blob).unwrap();
+    }
+
+    /// The 189-mode flag is a boolean byte: 0 and 1 only.
+    #[test]
+    fn load_state_refuses_a_non_boolean_189_flag() {
+        let source = fresh(A0Source::Heuristic, false);
+        let blob = source.save_state();
+        for flag in [2u8, 0x80, 0xFF] {
+            let mut bad = blob.clone();
+            bad[2] = flag;
+            let mut target = fresh(A0Source::Heuristic, false);
+            assert_refused_whole(&mut target, &bad, "non-boolean 189 flag");
+        }
+    }
+
+    /// Write-path check behind the refusal: `legacy_prg` is set only by the
+    /// constructor (submapper 3, `ChipA1`) and by a `$6000-$7FFF` write on
+    /// the heuristic board. On the `A2` board nothing in `$4020-$FFFF` turns
+    /// it on, so a blob saying it is on is unreachable.
+    #[test]
+    fn load_state_refuses_189_mode_on_the_a2_board() {
+        let mut a2 = fresh(A0Source::ChipA2, false);
+        for addr in [0x4020u16, 0x5000, 0x6000, 0x7FFF, 0x8000, 0xE003] {
+            a2.cpu_write(addr, 0x33);
+        }
+        assert!(!a2.uses_189_banking(), "no write enters 189 mode on A2");
+
+        let mut blob = fresh(A0Source::ChipA2, false).save_state();
+        blob[2] = 1;
+        let mut target = fresh(A0Source::ChipA2, false);
+        assert_refused_whole(&mut target, &blob, "189 mode on the A2 board");
+
+        // The constructor refuses the same combination, so no board it builds
+        // could save one.
+        assert!(
+            Mrcm196::new(
+                synth_prg(16),
+                synth_chr(64),
+                Mirroring::Vertical,
+                0,
+                A0Source::ChipA2,
+                true
+            )
+            .is_err()
+        );
+    }
+
+    /// On the fixed `A1` wiring the mode is whatever the board was built
+    /// with: submapper 1 never enters 189 mode, submapper 3 never leaves it.
+    #[test]
+    fn load_state_refuses_a_flipped_mode_on_the_a1_board() {
+        let sub3 = fresh(A0Source::ChipA1, true).save_state();
+        let mut sub1 = fresh(A0Source::ChipA1, false);
+        assert_refused_whole(&mut sub1, &sub3, "submapper-3 state on submapper 1");
+
+        let sub1_blob = fresh(A0Source::ChipA1, false).save_state();
+        let mut sub3_board = fresh(A0Source::ChipA1, true);
+        assert_refused_whole(
+            &mut sub3_board,
+            &sub1_blob,
+            "submapper-1 state on submapper 3",
+        );
+    }
+
+    /// Write-path check behind the refusal: the 189 latch is written only in
+    /// 189 mode, and the mode never turns off, so with the mode off the latch
+    /// is still its power-on 0 however many window writes the board saw.
+    #[test]
+    fn load_state_refuses_a_latched_bank_with_189_mode_off() {
+        let mut sub1 = fresh(A0Source::ChipA1, false);
+        for addr in [0x4020u16, 0x5000, 0x6000, 0x7FFF] {
+            sub1.cpu_write(addr, 0x77);
+        }
+        assert_eq!(sub1.prg_bank_32k(), 0, "no latch outside 189 mode");
+
+        let source = fresh(A0Source::Heuristic, false);
+        let mut bad = source.save_state();
+        bad[3] = 5;
+        let mut target = fresh(A0Source::Heuristic, false);
+        assert_refused_whole(&mut target, &bad, "bank with 189 mode off");
+
+        // With the mode on, the same bank is a reachable state and loads.
+        let mut good = source.save_state();
+        good[2] = 1;
+        good[3] = 5;
+        target.load_state(&good).unwrap();
+        assert_eq!(target.prg_bank_32k(), 5);
+    }
+
     // --- Delegation ---------------------------------------------------------
 
     #[test]
@@ -865,6 +1090,52 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "A0 input" && v.contains("A2")),
             "the debug view must name the wiring"
+        );
+    }
+
+    /// In 189 mode the PRG rows must name the 32 KiB window the board maps,
+    /// not the MMC3's R6 / R7 (which still latch but no longer drive PRG);
+    /// in MMC3 mode the core's rows stay. CHR rows are the MMC3's either way.
+    #[test]
+    fn debug_info_reports_the_prg_banking_actually_in_force() {
+        let mut mmc3 = fresh(A0Source::Heuristic, false);
+        mmc3.cpu_write(0x8000, 6);
+        mmc3.cpu_write(0x8002, 3);
+        let info = mmc3.debug_info();
+        assert!(
+            info.prg_banks.iter().any(|(k, v)| k == "R6" && v == "0x03"),
+            "MMC3 mode keeps the core's R6 row: {:?}",
+            info.prg_banks
+        );
+
+        // 96 KiB image (three 32 KiB banks), so the latched and the wrapped
+        // bank differ: latch 4 maps image bank 1.
+        let mut m = Mrcm196::new(
+            synth_prg(12),
+            synth_chr(64),
+            Mirroring::Vertical,
+            0,
+            A0Source::ChipA1,
+            true,
+        )
+        .unwrap();
+        m.cpu_write(0x8000, 6);
+        m.cpu_write(0x8002, 3); // R6 latches but does not drive PRG
+        m.cpu_write(0x6000, 0x04);
+        assert_eq!(m.cpu_read(0x8000), 4, "image bank 1 = 8 KiB bank 4");
+        let info = m.debug_info();
+        assert_eq!(
+            info.prg_banks,
+            vec![(
+                "$8000-$FFFF".into(),
+                "189-style 32K bank 0x04 (image bank 0x01)".into()
+            )],
+            "189 mode reports only the 32 KiB window"
+        );
+        assert!(
+            info.chr_banks.iter().any(|(k, _)| k == "R0"),
+            "CHR is still the MMC3's: {:?}",
+            info.chr_banks
         );
     }
 

@@ -1545,11 +1545,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 3 => (MrcmA0Source::ChipA1, true),
                 _ => (MrcmA0Source::Heuristic, false),
             };
-            let prg_ram_bytes = if h.prg_ram_window() == 0 {
-                0
-            } else {
-                h.prg_ram_window() as usize
-            };
+            // 0 (no PRG-RAM declared) selects the MMC3 core's default 8 KiB
+            // inside `Mmc3::new`; any other size passes through unchanged.
+            let prg_ram_bytes = h.prg_ram_window() as usize;
             Box::new(
                 Mrcm196::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes, a0, legacy_prg)
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
