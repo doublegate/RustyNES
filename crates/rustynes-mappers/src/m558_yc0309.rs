@@ -58,7 +58,8 @@
 //!
 //! ## Bank composition
 //!
-//! The 32 KiB window is built from the seven documented address lines:
+//! The 32 KiB window is built from the six documented address lines,
+//! A15-A20:
 //!
 //! ```text
 //! A15/A16 = force ? 1 : $5000.bit0/.bit1   (post-swap)
@@ -79,11 +80,14 @@
 //!   cycles, ready/busy), so the Yànchéng variant's save cannot be implemented
 //!   from this page. The $5200 latch is stored (post-swap) so a save-state is
 //!   complete, the $5500 read is left to open bus, and **no save support is
-//!   claimed**. The Wàixīng variant's 8 KiB WRAM *is* provided at $6000-$7FFF
+//!   claimed**. Open bus needs no override here: the trait's default
+//!   [Mapper::cpu_read_unmapped] already reports the whole $4020-$5FFF
+//!   expansion window as undriven, $5500 included, so the CPU bus keeps its
+//!   own latch for that read (pinned by `the_5500_read_is_open_bus`). The Wàixīng variant's 8 KiB WRAM *is* provided at $6000-$7FFF
 //!   and is exposed through `sram()`; the header's PRG-NVRAM field is not used
 //!   to tell the variants apart, because doing so needs the EEPROM protocol to
 //!   be worth anything. This is the explicit follow-up the campaign scoped out.
-//! * **97C66 word size.** The page fixes ORG to GND (8-bit words); no other
+//! * **93C66 word size.** The page fixes ORG to GND (8-bit words); no other
 //!   width is selectable, so there is nothing to model.
 //!
 //! # Tier
@@ -96,18 +100,11 @@
 //! See `docs/mappers.md` §Mapper coverage matrix and
 //! `docs/adr/0011-mapper-tiering.md`.
 
-#![allow(
-    clippy::bool_to_int_with_if,
-    clippy::cast_lossless,
-    clippy::cast_possible_truncation,
-    clippy::doc_markdown,
-    clippy::match_same_arms,
-    clippy::missing_const_for_fn,
-    clippy::similar_names,
-    clippy::struct_excessive_bools,
-    clippy::too_many_lines,
-    clippy::unreadable_literal
-)]
+// The module docs quote the page's register names ($5000, $5300.0, ...) and
+// the boards' romanised names as prose, the way the page writes them;
+// backticking every one would bury the text. This is the only lint the module
+// needs: the other nine the first draft allowed never fired, so they are gone.
+#![allow(clippy::doc_markdown)]
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
@@ -167,7 +164,12 @@ impl Yc0309 {
     /// # Errors
     ///
     /// Returns [`MapperError::Invalid`] when `prg_rom` is empty or not a
-    /// multiple of 32 KiB (the window is one 32 KiB bank).
+    /// multiple of 32 KiB (the window is one 32 KiB bank), or when `mirroring`
+    /// is [`Mirroring::FourScreen`]: the page says the mirroring is hard-wired
+    /// and lists no nametable RAM among the board's memories, so it has only
+    /// the console's two 1 KiB nametables, and a four-screen header describes a
+    /// cartridge this board is not (the rule mapper 108 applies to the same
+    /// header).
     pub fn new(
         prg_rom: Box<[u8]>,
         _chr_rom: &[u8],
@@ -178,6 +180,18 @@ impl Yc0309 {
                 "mapper 558 PRG-ROM size {} is not a non-zero multiple of 32 KiB",
                 prg_rom.len()
             )));
+        }
+        // Without this the board would report `FourScreen` from
+        // `current_mirroring` while `Mirroring::physical_bank` silently folded
+        // the four logical tables onto the two 1 KiB banks as vertical (its
+        // documented fallback, so never an out-of-bounds index): a layout the
+        // board claims but does not produce.
+        if matches!(mirroring, Mirroring::FourScreen) {
+            return Err(MapperError::Invalid(
+                "mapper 558 hard-wires two nametables; a four-screen header is not \
+                 this board"
+                    .into(),
+            ));
         }
         Ok(Self {
             prg_rom,
@@ -475,8 +489,10 @@ mod tests {
             (0x12, 0x80),
             "the reset vector must come from bank #3 after a console reset"
         );
-        // A write after the reset is literal again (no swap) and moves the
-        // window, proving the registers are live rather than frozen.
+        // The reset cleared $5300 bit 0, so the D0/D1 swap is ON again. Turn
+        // it off ($5300 = $05, which also stops forcing A15/A16) and write
+        // $5000 literally: the window moves to bank 0, proving the registers
+        // are live after the reset rather than frozen.
         m.cpu_write(0x5300, 0x05);
         m.cpu_write(0x5000, 0x00);
         assert_eq!(m.prg_bank(), 0);
@@ -670,6 +686,135 @@ mod tests {
             0x4C,
             "the fixture's JMP must be at $C000"
         );
+    }
+
+    /// The page's prose puts the swap on `$5300` bit 0 ("if $5300.0 is 0, the
+    /// two lowest bits are swapped"; "0: Swap D0,D1 on all register writes to
+    /// $5000-$5200") and exempts `$5300` itself ("not subject to D0/D1
+    /// bit-swapping"). `$5000` is covered by
+    /// `mode_bit_zero_swaps_d0_d1_on_latched_writes`; this pins the other two
+    /// swapped registers and the exempt one.
+    #[test]
+    fn the_swap_reaches_5100_and_5200_but_not_5300() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        // Swap ON (bit 0 = 0), A15/A16 from $5000 (bit 2 = 1), low bank 0.
+        m.cpu_write(0x5300, 0x04);
+        m.cpu_write(0x5000, 0x00);
+
+        // $5100: D0 written lands on D1 -> A20 -> bank 32, not A19 (16).
+        m.cpu_write(0x5100, 0x01);
+        assert_eq!(m.high, 0x02, "$5100 latches the swapped value");
+        assert_eq!(m.cpu_read(0x8000), 32, "swapped $5100 D0 selects A20");
+        // ...and D1 written lands on D0 -> A19 -> bank 16.
+        m.cpu_write(0x5100, 0x02);
+        assert_eq!(m.cpu_read(0x8000), 16, "swapped $5100 D1 selects A19");
+
+        // $5200: the Microwire latch swaps the same way (CLK and DAT trade
+        // places, the page's "CLK ($5300.0=0)/DAT ($5300.0=1)").
+        m.cpu_write(0x5200, 0x05); // CS + D0
+        assert_eq!(m.microwire, 0x06, "$5200 latches D0 on D1 with the swap on");
+        m.cpu_write(0x5200, 0x02);
+        assert_eq!(m.microwire, 0x01, "$5200 latches D1 on D0 with the swap on");
+
+        // $5300 is exempt: writing $06 (bit 0 clear, bit 1 set) must store $06,
+        // not the swapped $05 (which would turn the swap OFF).
+        m.cpu_write(0x5300, 0x06);
+        assert_eq!(m.mode, 0x06, "$5300 is not subject to its own swap");
+        m.cpu_write(0x5000, 0x01); // still swapped: -> $02 -> A16 -> bank 2
+        assert_eq!(m.low, 0x02, "the swap is still on after the $5300 write");
+
+        // Swap OFF: the same writes are literal on all three.
+        m.cpu_write(0x5300, 0x05);
+        assert_eq!(m.mode, 0x05);
+        m.cpu_write(0x5100, 0x01);
+        assert_eq!(m.high, 0x01, "$5100 literal with the swap off");
+        m.cpu_write(0x5200, 0x05);
+        assert_eq!(m.microwire, 0x05, "$5200 literal with the swap off");
+    }
+
+    /// The `$5500` DAT input is not modelled, and the board relies on the
+    /// trait's default `cpu_read_unmapped` (true for all of `$4020-$5FFF`)
+    /// rather than an override. This makes that reliance explicit: the read
+    /// floats to the CPU bus's open-bus latch, like the rest of the window
+    /// that has no readable register.
+    #[test]
+    fn the_5500_read_is_open_bus() {
+        let m = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        assert!(m.cpu_read_unmapped(0x5500), "$5500 (93C66 DAT) floats");
+        for addr in [0x4020u16, 0x5000, 0x5100, 0x5300, 0x55FF, 0x5FFF] {
+            assert!(
+                m.cpu_read_unmapped(addr),
+                "${addr:04X} has no readable register"
+            );
+        }
+        assert!(!m.cpu_read_unmapped(0x6000), "the WRAM drives $6000-$7FFF");
+        assert!(!m.cpu_read_unmapped(0x8000), "PRG-ROM drives $8000-$FFFF");
+    }
+
+    #[test]
+    fn load_state_refuses_a_wrong_length_or_version_and_changes_nothing() {
+        let mut source = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        source.cpu_write(0x5300, 0x05);
+        source.cpu_write(0x5000, 0x03);
+        source.cpu_write(0x6000, 0x99);
+        let blob = source.save_state();
+
+        let mut live = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        live.cpu_write(0x6001, 0x42);
+        let before = live.save_state();
+
+        let mut short = blob.clone();
+        short.pop();
+        let mut long = blob.clone();
+        long.push(0);
+        for (bad, what) in [
+            (&short[..], "short"),
+            (&long[..], "long"),
+            (&[][..], "empty"),
+        ] {
+            assert!(
+                matches!(live.load_state(bad), Err(MapperError::WrongLength { .. })),
+                "{what} blob must be WrongLength"
+            );
+            assert_eq!(
+                live.save_state(),
+                before,
+                "{what}: a refused load changed the board"
+            );
+        }
+        let mut bad_version = blob.clone();
+        bad_version[0] = SAVE_STATE_VERSION.wrapping_add(1);
+        assert!(matches!(
+            live.load_state(&bad_version),
+            Err(MapperError::UnsupportedVersion(v)) if v == SAVE_STATE_VERSION.wrapping_add(1)
+        ));
+        assert_eq!(
+            live.save_state(),
+            before,
+            "version: a refused load changed the board"
+        );
+
+        live.load_state(&blob).unwrap();
+        assert_eq!(live.save_state(), blob);
+    }
+
+    #[test]
+    fn rejects_a_four_screen_header() {
+        assert!(matches!(
+            Yc0309::new(synth_prg_32k(4), &[], Mirroring::FourScreen),
+            Err(MapperError::Invalid(_))
+        ));
+        // Every two-nametable layout is accepted, and the hard-wired one is
+        // what the board reports.
+        for mirroring in [
+            Mirroring::Horizontal,
+            Mirroring::Vertical,
+            Mirroring::SingleScreenA,
+            Mirroring::SingleScreenB,
+        ] {
+            let m = Yc0309::new(synth_prg_32k(4), &[], mirroring).unwrap();
+            assert_eq!(m.current_mirroring(), mirroring);
+        }
     }
 
     #[test]
