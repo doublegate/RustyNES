@@ -50,8 +50,10 @@ cycle-accurate core later replaced.
 - **MMC3 save-state loading (every MMC3-based board).** The shared
   `Mmc3::load_state` now refuses a blob that would change construction-time
   state: a `fixed_4screen` byte that differs from the board's, a mirroring
-  tag inconsistent with it, or a new mirroring on a hardwired-mirroring
-  board. It is also atomic on refusal: every field is parsed and checked
+  tag inconsistent with it, a new mirroring on a hardwired-mirroring
+  board, or a single-screen / mapper-controlled tag that `$A000` cannot
+  produce (only Horizontal, Vertical and the board's constructed mirroring
+  are reachable). It is also atomic on refusal: every field is parsed and checked
   before any is written, so a rejected state leaves the mapper exactly as it
   was instead of a hybrid of the old state and the rejected blob's registers.
   Valid states load as before.
