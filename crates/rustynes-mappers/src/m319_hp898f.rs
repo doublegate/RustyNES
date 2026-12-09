@@ -25,8 +25,10 @@
 //!                           C = PRG A15
 //!                           bits 2-0 ignored
 //!
-//! $6000  (see "CHR register decode" below)   CCCC ....
+//! $6000  Mask: $6004        CCCC ....
 //!                           C = 8 KiB CHR-ROM bank at PPU $0000-$1FFF
+//!                           (four bits: up to 16 x 8 KiB = 128 KiB)
+//!                           bits 3-0 ignored
 //!
 //! $5FF0  Mask: probably $F000   .P.. ....
 //!                           P = solder-pad value
@@ -34,7 +36,28 @@
 //!
 //! D = 0 is NROM-128: both 16 KiB windows show the same bank (A14 comes from
 //! register bit 5). D = 1 is NROM-256: the two windows are the low and high
-//! halves of one 32 KiB region (A14 comes from the CPU address line).
+//! halves of one 32 KiB region (A14 comes from the CPU address line). The PRG
+//! bank is therefore three bits (`A16 A15 A14`), so the board addresses at most
+//! 8 x 16 KiB = 128 KiB of PRG-ROM; the CHR bank is four bits (`CCCC`), at most
+//! 16 x 8 KiB = 128 KiB of CHR-ROM. A smaller ROM wraps the bank number modulo
+//! its own bank count.
+//!
+//! # Register decode
+//!
+//! Both register tables print "Mask: `$6004`". In NESdev notation a register
+//! with base `B` and mask `M` responds to every address where
+//! `(addr & M) == (B & M)`. With the one mask `$6004` and the two bases
+//! `$6000` and `$6004`, that gives two distinct registers, exactly as the page
+//! lists them:
+//!
+//! * `(addr & $6004) == $6000` (A14:A13 = 11, A2 = 0): the CHR register;
+//! * `(addr & $6004) == $6004` (A14:A13 = 11, A2 = 1): the PRG register.
+//!
+//! The mask is the same on both because A2 is the bit that tells them apart,
+//! not because one table was copied from the other. A12:A3 and A1:A0 are not
+//! compared, so each register aliases every 8 bytes across `$6000-$7FFF`.
+//! `cpu_write` therefore branches on A2 alone once the address is inside the
+//! window. Pinned by `register_window_aliases_every_eight_bytes`.
 //!
 //! # Decisions the page does not make
 //!
@@ -46,15 +69,15 @@
 //!   as horizontal. This is a choice pinned by
 //!   `power_on_maps_bank_zero_to_both_windows`; the page documents no power-on
 //!   value.
-//! * **CHR register decode.** The page prints "Mask: `$6004`" on the `$6000`
-//!   register too, which is a copy-paste artifact: the PRG register already
-//!   decodes `(addr & $6004) == $6004`. The two registers cannot share that
-//!   decode and still be distinct addresses, so, reading the register table
-//!   ($6000 and $6004) together with the mask, the CHR register is the
-//!   complementary half of the same window: `(addr & $6004) == $6000`
-//!   (i.e. A14:A13 = 11 and A2 = 0). The PRG register is
-//!   `(addr & $6004) == $6004`. Both therefore alias every 8 bytes across
-//!   `$6000-$7FFF` (A12:A3, A1:A0 are not decoded).
+//! * **Console reset.** The page says nothing about the RESET button. This
+//!   model keeps the [`Mapper::reset`] default (a no-op): `$6000`, `$6004`
+//!   and the nametable RAM all keep their values across a soft reset, and
+//!   only a power cycle (which rebuilds the mapper) returns to the power-on
+//!   state above. That is the trait's documented rule for every board whose
+//!   page does not wire reset into its logic, and a multicart menu that wants
+//!   a known bank after RESET has to write the registers itself, as it does at
+//!   power-on. Inventing a reset-to-zero would be a behaviour the page does
+//!   not describe. Pinned by `console_reset_keeps_the_registers`.
 //! * **Register-window extent.** The decode is confined to `$6000-$7FFF`.
 //!   Read literally, mask `$6004` does not compare A15, which would alias the
 //!   registers into `$E000-$FFFF`; that is almost certainly the wiki's
@@ -235,11 +258,15 @@ impl Mapper for Hp898f {
     }
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
+        // Inside $6000-$7FFF, A14:A13 are already 11, so of the mask $6004
+        // only A2 is left to compare: A2 = 0 is the CHR register (base
+        // $6000), A2 = 1 the PRG register (base $6004). See the module's
+        // "Register decode" section.
         if (0x6000..=0x7FFF).contains(&addr) {
-            match addr & 0x6004 {
-                0x6000 => self.chr_reg = value,
-                0x6004 => self.prg_reg = value,
-                _ => {}
+            if addr & 0x0004 == 0 {
+                self.chr_reg = value;
+            } else {
+                self.prg_reg = value;
             }
         }
     }
@@ -332,6 +359,9 @@ impl Mapper for Hp898f {
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
+        // Length before version, the order most of this crate's boards use.
+        // The length check also guards the `data[0]` read below, so an empty
+        // slice is a `WrongLength`, never an out-of-bounds panic.
         let expected = 3 + self.vram.len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
@@ -350,7 +380,6 @@ impl Mapper for Hp898f {
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
 
@@ -379,16 +408,21 @@ mod tests {
         Hp898f::new(synth_prg(8), synth_chr(4), mirroring).unwrap()
     }
 
-    /// A NES 2.0 image declaring mapper 319, 16 x 16 KiB PRG and 2 x 8 KiB CHR.
+    /// A NES 2.0 image declaring mapper 319, 8 x 16 KiB PRG and 2 x 8 KiB CHR.
+    ///
+    /// Eight PRG banks is the board's whole address space: the PRG bank is
+    /// three bits (`A16 A15 A14`), so a ninth bank could never be selected.
+    /// Bank wrapping for smaller images is covered by the unit tests on
+    /// `board` and `chr_wraps_modulo_a_non_power_of_two_bank_count`.
     fn synth_rom_319() -> Vec<u8> {
         let mut v = vec![0u8; 16];
         v[0..4].copy_from_slice(b"NES\x1A");
-        v[4] = 16; // 16 x 16 KiB PRG
+        v[4] = 8; // 8 x 16 KiB PRG: all the board can address
         v[5] = 2; // 2 x 8 KiB CHR
         v[6] = 0xF0 | 0x01; // mapper low nibble F, vertical mirroring
         v[7] = 0x30 | 0x08; // mapper mid nibble 3 + NES 2.0 identifier
         v[8] = 0x01; // mapper high nibble 1 -> 319, submapper 0
-        for b in 0..16u8 {
+        for b in 0..8u8 {
             let mut page = vec![0u8; PRG_BANK_16K];
             page[0] = b;
             v.extend_from_slice(&page);
@@ -493,6 +527,131 @@ mod tests {
         assert_eq!(m.ppu_read(0x0000), 3);
     }
 
+    /// The page's CHR register is `CCCC ....`: four bank bits, D7-D4. With
+    /// only 4 (or 2) CHR banks, bits 6 and 7 fold away under the modulo, so a
+    /// decode truncated to two or three bits would still pass the test above.
+    /// A full 16-bank (128 KiB) CHR-ROM makes every one of the four bits
+    /// observable: D7 alone, D7+D6, and all four must each land on a distinct
+    /// bank, and every one of the 16 values must reach its own bank.
+    #[test]
+    fn chr_register_has_four_bank_bits() {
+        let mut m = Hp898f::new(synth_prg(8), synth_chr(16), Mirroring::Horizontal).unwrap();
+
+        m.cpu_write(0x6000, 0x80); // D7 only -> bank 8
+        assert_eq!(m.ppu_read(0x0000), 8);
+        assert_eq!(m.ppu_read(0x1FFF), 8);
+
+        m.cpu_write(0x6000, 0xC0); // D7 + D6 -> bank 12
+        assert_eq!(m.ppu_read(0x0000), 12);
+
+        m.cpu_write(0x6000, 0xF0); // all four -> bank 15, the last
+        assert_eq!(m.ppu_read(0x0000), 15);
+        assert_eq!(m.ppu_read(0x1FFF), 15);
+
+        // Every bank is reachable, and the low nibble never leaks in.
+        for bank in 0..16u8 {
+            m.cpu_write(0x6000, (bank << 4) | 0x0F);
+            assert_eq!(m.ppu_read(0x0000), bank, "CCCC = {bank}");
+        }
+    }
+
+    /// A CHR-ROM smaller than the 16 banks the register can name wraps the
+    /// bank modulo its own count. Six banks is not a power of two, so the
+    /// wrap is not congruent with any bit mask: 11 % 6 = 5 where `11 & 3 = 3`
+    /// and `11 & 7 = 3`, and 15 % 6 = 3 where `15 & 7 = 7` (out of range). A
+    /// reduction by masking instead of modulo fails at least one row below.
+    #[test]
+    fn chr_wraps_modulo_a_non_power_of_two_bank_count() {
+        let mut m = Hp898f::new(synth_prg(8), synth_chr(6), Mirroring::Horizontal).unwrap();
+        for (value, bank) in [(0x50u8, 5u8), (0x60, 0), (0xB0, 5), (0xF0, 3)] {
+            m.cpu_write(0x6000, value);
+            assert_eq!(
+                m.ppu_read(0x0000),
+                bank,
+                "$6000 = {value:#04x} with 6 CHR banks"
+            );
+        }
+    }
+
+    /// CHR is ROM on this board: a PPU write to the pattern tables is ignored
+    /// and never reaches the ROM image, in any bank.
+    #[test]
+    fn pattern_table_writes_leave_chr_rom_unchanged() {
+        let mut m = board(Mirroring::Horizontal);
+        m.cpu_write(0x6000, 0x20); // CHR bank 2
+        m.ppu_write(0x0000, 0xEE);
+        m.ppu_write(0x1FFF, 0xEE);
+        assert_eq!(m.ppu_read(0x0000), 2);
+        assert_eq!(m.ppu_read(0x1FFF), 2);
+        // Switching banks shows the other banks are untouched too.
+        m.cpu_write(0x6000, 0x00);
+        assert_eq!(m.ppu_read(0x0000), 0);
+        assert_eq!(m.ppu_read(0x1FFF), 0);
+    }
+
+    /// Nametable aliasing under the two mirrorings `$6004` bit 7 selects.
+    ///
+    /// Horizontal: `$2000`/`$2400` share one 1 KiB page and `$2800`/`$2C00`
+    /// the other. Vertical: `$2000`/`$2800` and `$2400`/`$2C00`. In both,
+    /// `$3000-$3EFF` mirrors `$2000-$2EFF`. Each case writes through one
+    /// address and reads back through all four logical tables and the
+    /// `$3xxx` mirror, at an offset inside the table so the 1 KiB local
+    /// address is exercised as well as the table select.
+    #[test]
+    fn nametables_alias_by_mirroring() {
+        // (mirroring value for $6004, the two physical-page groups)
+        let cases = [
+            (0x00u8, [[0x2000u16, 0x2400], [0x2800, 0x2C00]]), // horizontal
+            (0x80, [[0x2000, 0x2800], [0x2400, 0x2C00]]),      // vertical
+        ];
+        for (reg, groups) in cases {
+            let mut m = board(Mirroring::Horizontal);
+            m.cpu_write(0x6004, reg);
+            for (page, group) in groups.iter().enumerate() {
+                let tag = 0x11 * (page as u8 + 1);
+                m.ppu_write(group[0] + 0x123, tag);
+                for &base in group {
+                    assert_eq!(m.ppu_read(base + 0x123), tag, "reg {reg:#04x} {base:#06x}");
+                    // $3000-$3EFF is the $2000-$2EFF mirror.
+                    assert_eq!(
+                        m.ppu_read(base + 0x1000 + 0x123),
+                        tag,
+                        "reg {reg:#04x} {:#06x}",
+                        base + 0x1000
+                    );
+                }
+            }
+            // The two pages are distinct: the second write did not clobber
+            // the first.
+            assert_eq!(m.ppu_read(groups[0][0] + 0x123), 0x11);
+            assert_eq!(m.ppu_read(groups[1][0] + 0x123), 0x22);
+            // A write through the $3xxx mirror lands in the same RAM.
+            m.ppu_write(0x3EFF, 0x77); // = $2EFF, table 3
+            assert_eq!(m.ppu_read(0x2EFF), 0x77);
+        }
+    }
+
+    /// The page is silent on the RESET button, and this model keeps the
+    /// `Mapper::reset` default: both registers and the nametable RAM survive
+    /// a soft reset (see the module's "Console reset" decision).
+    #[test]
+    fn console_reset_keeps_the_registers() {
+        let mut m = board(Mirroring::Horizontal);
+        m.cpu_write(0x6004, 0xC8); // vertical, NROM-256, banks 2 / 3
+        m.cpu_write(0x6000, 0x30); // CHR bank 3
+        m.ppu_write(0x2000, 0x5A);
+        let before = m.save_state();
+
+        m.reset();
+
+        assert_eq!(m.save_state(), before, "reset changed mapper state");
+        assert_eq!(m.cpu_read(0x8000), 2);
+        assert_eq!(m.cpu_read(0xC000), 3);
+        assert_eq!(m.ppu_read(0x0000), 3);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(m.ppu_read(0x2000), 0x5A);
+    }
+
     #[test]
     fn register_window_aliases_every_eight_bytes() {
         let mut m = board(Mirroring::Horizontal);
@@ -550,6 +709,11 @@ mod tests {
         assert!(matches!(
             c.load_state(&blob[..blob.len() - 1]),
             Err(MapperError::WrongLength { .. })
+        ));
+        // An empty blob is a length error, not a panic on the version byte.
+        assert!(matches!(
+            c.load_state(&[]),
+            Err(MapperError::WrongLength { got: 0, .. })
         ));
         let mut wrong_version = blob.clone();
         wrong_version[0] = 0xFF;
