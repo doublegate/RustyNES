@@ -144,6 +144,7 @@ mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
 mod m513_sachen_9602;
+mod m558_yc0309;
 mod mapper;
 mod mmc3_boards;
 mod mmc3_boards_ext;
@@ -268,6 +269,7 @@ pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
 pub use m513_sachen_9602::new_m513;
+pub use m558_yc0309::Yc0309;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
     load_save_data_exact, mirroring_name,
@@ -1760,6 +1762,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // sockets (`m235_golden_game.rs`).
         235 => Box::new(
             GoldenGame235::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 558: Yànchéng YC-03-09 / Wàixīng-compatible board, 32 KiB PRG at
+        // $8000-$FFFF, 8 KiB unbanked CHR-RAM and 8 KiB PRG-RAM at $6000
+        // (`m558_yc0309.rs`). Written from NESdev `NES_2.0_Mapper_558`; the
+        // 93C66 EEPROM protocol is not modelled, so the Yànchéng save is not
+        // implemented (see the module docs).
+        558 => Box::new(
+            Yc0309::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 6 / 8 / 17: games extracted from FFE Magic Card / Super Magic Card

@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Mapper 558: the Yànchéng **YC-03-09** and its Wàixīng-compatible board
+//! (NES 2.0).
+//!
+//! Written from the NESdev page
+//! [NES 2.0 Mapper 558](https://www.nesdev.org/wiki/NES_2.0_Mapper_558)
+//! (fetched 2026-12-08). Yànchéng's YC-03-09 is used for `口袋精靈: 水晶`
+//! (*Pokémon: Crystal Edition*) and `大話三國` (*Dàhuà Sānguó*); a compatible
+//! board with an unknown PCB code carries the Wàixīng originals (`宠物大家族`,
+//! `宠物进化史`, `口袋妖怪: 鑽石版`, `口袋精靈: 紅`, `数码暴龙 4`,
+//! `盟军敢死队`). The two variants differ only in their save hardware: the
+//! Yànchéng games save to a 512-byte 93C66 serial EEPROM (ORG pin grounded, so
+//! 8-bit words), the Wàixīng games to 8 KiB battery-backed WRAM.
+//!
+//! ```text
+//! CPU $6000-$7FFF  up to 8 KiB unbanked PRG-RAM, can be battery-backed
+//! CPU $8000-$FFFF  32 KiB switchable PRG-ROM bank
+//! PPU $0000-$1FFF   8 KiB unbanked CHR-RAM
+//! Nametable mirroring: hard-wired
+//! ```
+//!
+//! # Registers
+//!
+//! All registers reset to $00. The $5000/$5100 values are *latched after* the
+//! mode register's D0/D1 swap is applied, so a later change of the swap bit
+//! does not alter banks already selected (the page says so explicitly).
+//!
+//! ```text
+//! $5000 (mask $FF00)  .... PPPP   PRG A18..A15
+//! $5100 (mask $FB00)  .... ..PP   PRG A20..A19
+//! $5200 (mask $FF00)  .... .SDC   93C66 Microwire: S = CS, D/C = DAT/CLK
+//! $5300 (mask $FF00)  .... .Ab.   bit0 = D0/D1 swap, bit2 = A15/A16 force
+//!                                (bit1 is documented only by the diagram)
+//! $5500 (mask $FF00, read)  .... .A..   93C66 DAT input (not inverted)
+//! ```
+//!
+//! ## The mode register ($5300)
+//!
+//! * **bit 0 — D0/D1 swap.** 0 swaps D0 and D1 of every value written to
+//!   $5000-$5200 before it is latched; 1 leaves the value unmodified. The page
+//!   states this three separate ways (`$5000` note, `$5100` note, and
+//!   "Changing the value of $5300.0 ... does not change the latched bits"),
+//!   and the mode register itself is exempt from its own swap.
+//! * **bit 2 — PRG A15/A16 force.** 0 holds A15 and A16 high regardless of
+//!   $5000; 1 takes them from $5000. Because it powers up at 0, the board boots
+//!   in 32 KiB PRG-ROM bank **#3**.
+//!
+//! The page's ASCII diagram draws the swap marker one column right of where the
+//! prose puts it (under D1 rather than D0), but the prose is unambiguous and is
+//! repeated, so the swap is implemented on **bit 0**. Bit 1's function is not
+//! described anywhere on the page (the dumping recipe uses $5300=$07 to get a
+//! native readout, but never says what the bit does), so bit 1 is ignored and
+//! saved verbatim; a game that depends on an effect the page does not document
+//! would not reproduce here.
+//!
+//! ## Bank composition
+//!
+//! The 32 KiB window is built from the seven documented address lines:
+//!
+//! ```text
+//! A15/A16 = force ? 1 : $5000.bit0/.bit1   (post-swap)
+//! A17     = $5000.bit2
+//! A18     = $5000.bit3
+//! A19     = $5100.bit0
+//! A20     = $5100.bit1
+//! bank    = A15 | A16<<1 | A17<<2 | A18<<3 | A19<<4 | A20<<5
+//! ```
+//!
+//! Reset is $00 everywhere, so A15=A16=1 and the rest 0: bank #3.
+//!
+//! # Not modelled
+//!
+//! * **The 93C66 serial EEPROM protocol.** The page documents the Microwire
+//!   *ports* ($5200 drives CS/CLK/DAT, $5500 reads DAT) but not the 93C66
+//!   command/response protocol (start bit, opcode, address, data, erase/write
+//!   cycles, ready/busy), so the Yànchéng variant's save cannot be implemented
+//!   from this page. The $5200 latch is stored (post-swap) so a save-state is
+//!   complete, the $5500 read is left to open bus, and **no save support is
+//!   claimed**. The Wàixīng variant's 8 KiB WRAM *is* provided at $6000-$7FFF
+//!   and is exposed through `sram()`; the header's PRG-NVRAM field is not used
+//!   to tell the variants apart, because doing so needs the EEPROM protocol to
+//!   be worth anything. This is the explicit follow-up the campaign scoped out.
+//! * **97C66 word size.** The page fixes ORG to GND (8-bit words); no other
+//!   width is selectable, so there is nothing to model.
+//!
+//! # Tier
+//!
+//! **BestEffort** (`tier.rs`): page-only evidence, a chosen power-on value (the
+//! page's own statement makes bank #3 a fact, but no dump is staged), and the
+//! EEPROM gap above. Register-decode and save-state unit tests only; not
+//! accuracy-gated.
+//!
+//! See `docs/mappers.md` §Mapper coverage matrix and
+//! `docs/adr/0011-mapper-tiering.md`.
+
+#![allow(
+    clippy::bool_to_int_with_if,
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::doc_markdown,
+    clippy::match_same_arms,
+    clippy::missing_const_for_fn,
+    clippy::similar_names,
+    clippy::struct_excessive_bools,
+    clippy::too_many_lines,
+    clippy::unreadable_literal
+)]
+
+use crate::cartridge::Mirroring;
+use crate::mapper::{Mapper, MapperCaps, MapperError};
+use alloc::{boxed::Box, format, vec, vec::Vec};
+
+const PRG_BANK_32K: usize = 0x8000;
+const CHR_BANK_8K: usize = 0x2000;
+const PRG_RAM_8K: usize = 0x2000;
+const NAMETABLE_SIZE: usize = 0x0400;
+const NAMETABLE_SIZE_U16: u16 = 0x0400;
+
+const SAVE_STATE_VERSION: u8 = 1;
+
+/// Swap CPU D0 and D1, the transformation the mode register's bit 0 enables on
+/// writes to $5000-$5200.
+const fn swap_d0_d1(value: u8) -> u8 {
+    (value & 0xFC) | ((value & 0x01) << 1) | ((value >> 1) & 0x01)
+}
+
+const fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
+    let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
+    let local = (addr as usize) & (NAMETABLE_SIZE - 1);
+    let physical = mirroring.physical_bank(table);
+    physical * NAMETABLE_SIZE + local
+}
+
+/// Mapper 558: Yànchéng YC-03-09 / Wàixīng-compatible board.
+pub struct Yc0309 {
+    prg_rom: Box<[u8]>,
+    /// 8 KiB unbanked CHR-RAM at PPU $0000-$1FFF.
+    chr_ram: Box<[u8]>,
+    /// Two physical nametables; the header's hard-wired mirroring maps them.
+    vram: Box<[u8]>,
+    /// 8 KiB PRG-RAM at CPU $6000-$7FFF (the Wàixīng save window; the
+    /// Yànchéng EEPROM is not modelled).
+    prg_ram: Box<[u8]>,
+    /// $5000 latched, **post-swap**: PRG A18..A15 in bits 3..0.
+    low: u8,
+    /// $5100 latched, **post-swap**: PRG A20..A19 in bits 1..0.
+    high: u8,
+    /// $5200 latched, **post-swap**: the 93C66 Microwire control latch. Stored
+    /// for a complete save-state; the EEPROM protocol is not modelled.
+    microwire: u8,
+    /// $5300, stored verbatim (the mode register is exempt from its own swap).
+    mode: u8,
+    /// Hard-wired nametable layout from the header.
+    mirroring: Mirroring,
+}
+
+impl Yc0309 {
+    /// Construct a new mapper 558 board.
+    ///
+    /// `chr_rom` is accepted but ignored: the board's pattern tables are 8 KiB
+    /// of unbanked CHR-RAM, so an image's CHR data is discarded (documented in
+    /// `docs/mappers.md`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MapperError::Invalid`] when `prg_rom` is empty or not a
+    /// multiple of 32 KiB (the window is one 32 KiB bank).
+    pub fn new(
+        prg_rom: Box<[u8]>,
+        _chr_rom: &[u8],
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_32K) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 558 PRG-ROM size {} is not a non-zero multiple of 32 KiB",
+                prg_rom.len()
+            )));
+        }
+        Ok(Self {
+            prg_rom,
+            chr_ram: vec![0u8; CHR_BANK_8K].into_boxed_slice(),
+            vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
+            prg_ram: vec![0u8; PRG_RAM_8K].into_boxed_slice(),
+            low: 0,
+            high: 0,
+            microwire: 0,
+            mode: 0,
+            mirroring,
+        })
+    }
+
+    /// Apply the mode register's D0/D1 swap to a value being latched into
+    /// $5000-$5200. Bit 0 = 0 swaps, bit 0 = 1 leaves the value alone.
+    const fn latch(&self, value: u8) -> u8 {
+        if self.mode & 0x01 == 0 {
+            swap_d0_d1(value)
+        } else {
+            value
+        }
+    }
+
+    /// The composed 32 KiB PRG bank (A20..A15). See the module docs for the
+    /// bit layout; reset composes bank #3.
+    const fn prg_bank(&self) -> usize {
+        // Bit 2 of the mode register forces A15/A16 high when clear.
+        let forced = self.mode & 0x04 == 0;
+        let a15 = if forced {
+            1
+        } else {
+            (self.low & 0x01) as usize
+        };
+        let a16 = if forced {
+            1
+        } else {
+            ((self.low >> 1) & 0x01) as usize
+        };
+        let a17 = ((self.low >> 2) & 0x01) as usize;
+        let a18 = ((self.low >> 3) & 0x01) as usize;
+        let a19 = (self.high & 0x01) as usize;
+        let a20 = ((self.high >> 1) & 0x01) as usize;
+        a15 | (a16 << 1) | (a17 << 2) | (a18 << 3) | (a19 << 4) | (a20 << 5)
+    }
+}
+
+impl Mapper for Yc0309 {
+    fn debug_prg_rom_mut(&mut self) -> Option<&mut [u8]> {
+        crate::mapper::debug_rom_slice(&mut self.prg_rom, true)
+    }
+
+    fn sram(&self) -> &[u8] {
+        &self.prg_ram
+    }
+
+    fn sram_mut(&mut self) -> &mut [u8] {
+        &mut self.prg_ram
+    }
+
+    fn caps(&self) -> MapperCaps {
+        MapperCaps::NONE
+    }
+
+    fn cpu_read(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize],
+            0x8000..=0xFFFF => {
+                let count = (self.prg_rom.len() / PRG_BANK_32K).max(1);
+                let bank = self.prg_bank() % count;
+                self.prg_rom[bank * PRG_BANK_32K + (addr as usize & 0x7FFF)]
+            }
+            _ => 0,
+        }
+    }
+
+    fn cpu_write(&mut self, addr: u16, value: u8) {
+        if (0x6000..=0x7FFF).contains(&addr) {
+            self.prg_ram[(addr - 0x6000) as usize] = value;
+        } else if (0x5000..=0x53FF).contains(&addr) || (0x5500..=0x55FF).contains(&addr) {
+            // The page's masks, literally: $5000/$5200/$5300 compare
+            // A15..A8 ($FF00), and $5100 clears A10 ($FB00), so a write to
+            // $5500-$55FF lands in the high-bank latch too. The mode register
+            // is latched verbatim; the others go through the D0/D1 swap.
+            if (addr & 0xFF00) == 0x5000 {
+                self.low = self.latch(value);
+            } else if (addr & 0xFB00) == 0x5100 {
+                self.high = self.latch(value);
+            } else if (addr & 0xFF00) == 0x5200 {
+                self.microwire = self.latch(value);
+            } else if (addr & 0xFF00) == 0x5300 {
+                // Not subject to its own bit-0 swap.
+                self.mode = value;
+            }
+        }
+    }
+
+    fn ppu_read(&mut self, addr: u16) -> u8 {
+        let addr = addr & 0x3FFF;
+        match addr {
+            0x0000..=0x1FFF => self.chr_ram[addr as usize],
+            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
+            _ => 0,
+        }
+    }
+
+    fn ppu_peek(&self, addr: u16) -> u8 {
+        let addr = addr & 0x3FFF;
+        match addr {
+            0x0000..=0x1FFF => self.chr_ram[addr as usize],
+            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
+            _ => 0,
+        }
+    }
+
+    fn ppu_write(&mut self, addr: u16, value: u8) {
+        let addr = addr & 0x3FFF;
+        match addr {
+            0x0000..=0x1FFF => self.chr_ram[addr as usize] = value,
+            0x2000..=0x3EFF => {
+                let off = nametable_offset(addr, self.mirroring);
+                self.vram[off] = value;
+            }
+            _ => {}
+        }
+    }
+
+    fn current_mirroring(&self) -> Mirroring {
+        self.mirroring
+    }
+
+    fn has_hardwired_mirroring(&self) -> bool {
+        true
+    }
+
+    fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
+        let mut info = crate::mapper::MapperDebugInfo {
+            mapper_id: 558,
+            name: "Yànchéng YC-03-09 (mapper 558)".into(),
+            mirroring: crate::mapper::mirroring_name(self.mirroring),
+            ..Default::default()
+        };
+        info.prg_banks
+            .push(("bank".into(), format!("${:02X} (32 KiB)", self.prg_bank())));
+        info.prg_banks
+            .push(("$5000".into(), format!("${:02X}", self.low)));
+        info.prg_banks
+            .push(("$5100".into(), format!("${:02X}", self.high)));
+        info.extra
+            .push(("$5300 mode".into(), format!("${:02X}", self.mode)));
+        info.extra
+            .push(("$5200 microwire".into(), format!("${:02X}", self.microwire)));
+        info
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        let mut out =
+            Vec::with_capacity(5 + self.prg_ram.len() + self.vram.len() + self.chr_ram.len());
+        out.push(SAVE_STATE_VERSION);
+        out.push(self.low);
+        out.push(self.high);
+        out.push(self.microwire);
+        out.push(self.mode);
+        out.extend_from_slice(&self.prg_ram);
+        out.extend_from_slice(&self.vram);
+        out.extend_from_slice(&self.chr_ram);
+        out
+    }
+
+    fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
+        let expected = 5 + self.prg_ram.len() + self.vram.len() + self.chr_ram.len();
+        if data.len() != expected {
+            return Err(MapperError::WrongLength {
+                expected,
+                got: data.len(),
+            });
+        }
+        if data[0] != SAVE_STATE_VERSION {
+            return Err(MapperError::UnsupportedVersion(data[0]));
+        }
+        self.low = data[1];
+        self.high = data[2];
+        self.microwire = data[3];
+        self.mode = data[4];
+        let mut cursor = 5;
+        self.prg_ram
+            .copy_from_slice(&data[cursor..cursor + self.prg_ram.len()]);
+        cursor += self.prg_ram.len();
+        self.vram
+            .copy_from_slice(&data[cursor..cursor + self.vram.len()]);
+        cursor += self.vram.len();
+        self.chr_ram
+            .copy_from_slice(&data[cursor..cursor + self.chr_ram.len()]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_possible_truncation)]
+mod tests {
+    use super::*;
+
+    /// Four 32 KiB banks; byte 0 of each bank holds its index, so
+    /// `cpu_read(0x8000)` names the selected bank.
+    fn synth_prg_32k(banks: usize) -> Box<[u8]> {
+        let mut v = vec![0xFFu8; banks * PRG_BANK_32K];
+        for b in 0..banks {
+            v[b * PRG_BANK_32K] = b as u8;
+        }
+        v.into_boxed_slice()
+    }
+
+    #[test]
+    fn reset_boots_in_bank_three_and_the_vector_comes_from_it() {
+        // 4 x 32 KiB: bank #3 is the last bank, so a vector written at the end
+        // of the image lands in the bank reset selects. This is the boot-sweep
+        // fixture's shape for mapper 558, and it pins that the power-on bank
+        // is #3 (not #0, which is the usual pirate-board default).
+        let mut prg = vec![0u8; 4 * PRG_BANK_32K];
+        // Bank 0's reset vector differs from bank 3's, so a read of $FFFC can
+        // only return bank 3's bytes if the right bank is mapped.
+        prg[0x7FFC] = 0xAA;
+        prg[3 * PRG_BANK_32K + 0x7FFC] = 0x12;
+        prg[3 * PRG_BANK_32K + 0x7FFD] = 0x80;
+        let mut m = Yc0309::new(prg.into_boxed_slice(), &[], Mirroring::Vertical).unwrap();
+
+        assert_eq!(m.prg_bank(), 3, "reset mode must select bank #3");
+        assert_eq!(m.cpu_read(0x8000), 0x00); // bank 3's base byte is 0 here
+        assert_eq!(
+            (m.cpu_read(0xFFFC), m.cpu_read(0xFFFD)),
+            (0x12, 0x80),
+            "the reset vector must be read from bank #3"
+        );
+
+        // Force A15/A16 from $5000 with no swap and select bank 0: the vector
+        // read now comes from bank 0, proving the two banks are distinguishable.
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x00);
+        assert_eq!(m.prg_bank(), 0);
+        assert_eq!(m.cpu_read(0xFFFC), 0xAA);
+    }
+
+    #[test]
+    fn window_decode_and_register_aliases() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        // No swap, A15/A16 from $5000.
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x00);
+        assert_eq!(m.cpu_read(0x8000), 0, "low bank cleared");
+
+        // $5500 write aliases $5100 through the $FB00 mask: A19 -> bank 16.
+        m.cpu_write(0x5500, 0x01);
+        assert_eq!(
+            m.cpu_read(0x8000),
+            16,
+            "$5500 write must reach the high bank"
+        );
+        // $5100's own page alias ($5100-$51FF).
+        m.cpu_write(0x51FF, 0x02);
+        assert_eq!(m.cpu_read(0x8000), 32, "$51FF must decode as $5100");
+        // $5000's page alias ($5000-$50FF): A15+A16 -> +3.
+        m.cpu_write(0x50FF, 0x03);
+        assert_eq!(m.cpu_read(0x8000), 3 + 32, "$50FF must decode as $5000");
+        // $5200 is the Microwire latch, not a bank: writing $FF there must not
+        // move the bank, and the latch is stored (post-swap).
+        m.cpu_write(0x5200, 0xFF);
+        assert_eq!(m.cpu_read(0x8000), 3 + 32, "$5200 must not bank PRG");
+        assert_eq!(m.microwire, 0xFF, "$5200 must latch its value");
+        // $5300's page alias ($5300-$53FF): force A15/A16 high -> +3 again,
+        // and the mode is stored raw.
+        m.cpu_write(0x53FE, 0x00);
+        assert_eq!(m.mode, 0x00, "$53FE must decode as $5300");
+        assert_eq!(m.cpu_read(0x8000), 3 + 32);
+    }
+
+    #[test]
+    fn address_lines_a15_through_a20_compose() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        // No swap, A15/A16 from $5000 (mode bit 2 set, bit 0 set).
+        m.cpu_write(0x5300, 0x05);
+        let cases: [(u8, u8, u8); 8] = [
+            (0x00, 0x00, 0),
+            (0x01, 0x00, 1 << 0),
+            (0x02, 0x00, 1 << 1),
+            (0x04, 0x00, 1 << 2),
+            (0x08, 0x00, 1 << 3),
+            (0x00, 0x01, 1 << 4),
+            (0x00, 0x02, 1 << 5),
+            (0x0F, 0x03, 0b0011_1111),
+        ];
+        for (low, high, bank) in cases {
+            m.cpu_write(0x5000, low);
+            m.cpu_write(0x5100, high);
+            assert_eq!(m.cpu_read(0x8000), bank, "low={low:#04x} high={high:#04x}");
+        }
+    }
+
+    #[test]
+    fn mode_bit_two_forces_a15_and_a16_high() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x5300, 0x05); // no swap, force OFF: A15/A16 from $5000
+        m.cpu_write(0x5000, 0x00);
+        assert_eq!(m.cpu_read(0x8000), 0);
+        // Clear bit 2: A15/A16 are now forced high -> bank 3.
+        m.cpu_write(0x5300, 0x01);
+        assert_eq!(m.cpu_read(0x8000), 3);
+    }
+
+    #[test]
+    fn mode_bit_zero_swaps_d0_d1_on_latched_writes() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        // Swap ON (bit 0 = 0), force OFF (bit 2 = 1): mode = 0x04.
+        m.cpu_write(0x5300, 0x04);
+        m.cpu_write(0x5000, 0x01); // swapped to 0x02 -> A16 = 1 -> bank 2
+        assert_eq!(m.cpu_read(0x8000), 2);
+        m.cpu_write(0x5000, 0x02); // swapped to 0x01 -> A15 = 1 -> bank 1
+        assert_eq!(m.cpu_read(0x8000), 1);
+        // Turning the swap OFF does not change already-latched bits.
+        m.cpu_write(0x5300, 0x05);
+        assert_eq!(
+            m.cpu_read(0x8000),
+            1,
+            "latched bank must survive a swap change"
+        );
+        // A fresh write with the swap off is literal.
+        m.cpu_write(0x5000, 0x02);
+        assert_eq!(m.cpu_read(0x8000), 2);
+    }
+
+    #[test]
+    fn chr_ram_is_unbanked_and_writable() {
+        let mut m = Yc0309::new(synth_prg_32k(16), &[], Mirroring::Vertical).unwrap();
+        m.ppu_write(0x0000, 0x5E);
+        m.ppu_write(0x0123, 0x3C);
+        m.ppu_write(0x1FFF, 0xA5);
+        // Banking writes must not remap the pattern tables (they are RAM).
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x0F);
+        m.cpu_write(0x5100, 0x03);
+        assert_eq!(m.ppu_read(0x0000), 0x5E);
+        assert_eq!(m.ppu_read(0x0123), 0x3C);
+        assert_eq!(m.ppu_read(0x1FFF), 0xA5);
+        assert_eq!(m.ppu_peek(0x1FFF), 0xA5);
+    }
+
+    #[test]
+    fn prg_ram_window_and_hardwired_mirroring() {
+        let mut m = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x6000, 0x11);
+        m.cpu_write(0x7FFF, 0x22);
+        assert_eq!(m.cpu_read(0x6000), 0x11);
+        assert_eq!(m.cpu_read(0x7FFF), 0x22);
+        assert_eq!(m.sram().len(), 0x2000);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        assert!(m.has_hardwired_mirroring());
+
+        // Nametable mirroring: vertical folds table 0 into table 2, so $2000
+        // and $2800 are the same byte while $2400 is a distinct table.
+        m.ppu_write(0x2000, 0x77);
+        assert_eq!(m.ppu_read(0x2800), 0x77);
+        assert_eq!(m.ppu_read(0x2400), 0x00);
+        // Horizontal folds table 0 into table 1 instead, proving the layout is
+        // the header's, not a fixed one.
+        let mut h = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Horizontal).unwrap();
+        h.ppu_write(0x2000, 0x33);
+        assert_eq!(h.ppu_read(0x2400), 0x33);
+        assert_eq!(h.ppu_read(0x2800), 0x00);
+        assert_eq!(h.current_mirroring(), Mirroring::Horizontal);
+    }
+
+    #[test]
+    fn save_state_round_trips_the_banking_state() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x03);
+        m.cpu_write(0x5100, 0x02);
+        m.cpu_write(0x5200, 0x6A);
+        m.cpu_write(0x6000, 0x99);
+        m.ppu_write(0x0123, 0x44);
+        let bank = m.cpu_read(0x8000);
+        let blob = m.save_state();
+
+        let mut m2 = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        m2.load_state(&blob).unwrap();
+        assert_eq!(m2.cpu_read(0x8000), bank);
+        assert_eq!(m2.cpu_read(0x6000), 0x99);
+        assert_eq!(m2.ppu_read(0x0123), 0x44);
+        assert_eq!(m2.mode, 0x05);
+        assert_eq!(m2.microwire, 0x6A);
+        assert_eq!(m2.prg_bank(), m.prg_bank());
+    }
+
+    #[test]
+    fn sweep_fixture_reset_vector_is_reachable_in_bank_three() {
+        // Reproduce `v21_best_effort_sweep::synth_for(558)` (8 x 16 KiB PRG):
+        // the board's own synth_rom puts `JMP $C000` at every 16 KiB bank base
+        // and the tri-vector in the last six bytes of the image. Because reset
+        // maps 32 KiB bank #3 and 128 KiB is exactly four 32 KiB banks, bank #3
+        // is the last bank, so that vector is in the bank reset selects. If the
+        // arm were left at the default 256 KiB, the vector would sit in bank #7
+        // -- a bank this board never maps at power-on -- and the CPU would BRK
+        // in RAM while the sweep still saw a valid framebuffer. This pins the
+        // shape the sweep relies on.
+        let mut prg = vec![0u8; 8 * 0x4000];
+        for block in 0..prg.len() / 0x1000 {
+            let base = block * 0x1000;
+            prg[base] = 0x4C; // JMP abs
+            prg[base + 1] = 0x00;
+            prg[base + 2] = 0xC0;
+        }
+        let len = prg.len();
+        prg[len - 6] = 0x00; // NMI
+        prg[len - 5] = 0xC0;
+        prg[len - 4] = 0x00; // RESET
+        prg[len - 3] = 0xC0;
+        prg[len - 2] = 0x00; // IRQ
+        prg[len - 1] = 0xC0;
+        let mut m = Yc0309::new(prg.into_boxed_slice(), &[], Mirroring::Vertical).unwrap();
+
+        assert_eq!(m.prg_bank() % 4, 3, "reset must map 32 KiB bank #3");
+        assert_eq!(
+            (m.cpu_read(0xFFFC), m.cpu_read(0xFFFD)),
+            (0x00, 0xC0),
+            "the fixture's reset vector must be reachable through bank #3"
+        );
+        assert_eq!(
+            m.cpu_read(0xC000),
+            0x4C,
+            "the fixture's JMP must be at $C000"
+        );
+    }
+
+    #[test]
+    fn rejects_a_non_multiple_of_32k_prg() {
+        assert!(
+            Yc0309::new(
+                vec![0u8; PRG_BANK_32K - 1].into_boxed_slice(),
+                &[],
+                Mirroring::Vertical
+            )
+            .is_err()
+        );
+        assert!(
+            Yc0309::new(
+                vec![0u8; PRG_BANK_32K].into_boxed_slice(),
+                &[],
+                Mirroring::Vertical
+            )
+            .is_ok()
+        );
+    }
+}

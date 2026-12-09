@@ -221,6 +221,11 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // with four PCBs, an iNES 1.0 path that runs the page's own
         // disambiguation heuristic, and no staged dump.
         | 108
+        // --- v3.7.x BestEffort: 558 (Yànchéng YC-03-09 / Wàixīng-compatible)
+        // is a page-only board whose 93C66 EEPROM protocol the page does not
+        // describe; the banking is implemented, the save is not, and no dump is
+        // staged.
+        | 558
         // --- v3.2.0 BestEffort: 230 (reset-switched 22-in-1). Its page is
         // Disch's notes and does not say which mode the board powers on in
         // or what a console reset does to its register; the model chooses
@@ -348,6 +353,7 @@ mod tests {
         513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
         59,  // v3.7.x: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
+        558, // v3.7.x: page-only, EEPROM protocol unmodelled.
         230,
         // v3.7.x: the MRCM MMC3 clone (submapper-0 heuristic; see the
         // classifier arm above and `m196_mrcm.rs`).

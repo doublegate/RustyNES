@@ -179,6 +179,16 @@ fn synth_for(id: u16) -> Vec<u8> {
         // NTDEC 81 / 174 and BMC-T3H53 59 require CHR-ROM (a non-zero multiple
         // of 8 KiB).
         59 | 81 | 174 => synth_rom(id, 0, 16, 4),
+        // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
+        // register clears bit 2 on reset, which holds PRG A15/A16 high. With
+        // 8 x 16 KiB (4 x 32 KiB) of PRG, bank #3 is the LAST bank, so the
+        // reset vector `synth_rom` writes at the end of the image lands in the
+        // bank reset maps. The default 256 KiB image puts that vector in bank
+        // #7, which 558 never maps at power-on: the CPU would BRK in RAM and
+        // the sweep would still see a well-formed framebuffer. This arm makes
+        // the vector reachable; `reset_boots_in_bank_three_and_the_vector_
+        // comes_from_it` in `m558_yc0309.rs` pins the same shape.
+        558 => synth_rom(id, 0, 8, 0),
         _ => synth_rom(id, 0, 16, 0),
     }
 }
@@ -220,10 +230,12 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // model runs the page's submapper-0 heuristic. Both stay BestEffort. Then
     // 28 -> 29: the four FDS-to-cartridge PCBs of 108 are page-only boards too
     // (the scan/heuristic choice and the power-on registers are the model's),
-    // with no staged dump.
+    // with no staged dump. 29 -> 30: 558, Yànchéng YC-03-09, is page-only as
+    // well, and its 93C66 EEPROM protocol is undocumented, so its save is not
+    // implemented.
     assert_eq!(
         ids.len(),
-        29,
+        30,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

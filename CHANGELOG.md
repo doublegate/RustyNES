@@ -88,6 +88,22 @@ cycle-accurate core later replaced.
   fixture is shown to reach this board's reset vector, which the fixed tail
   serves in every submapper. Mapper 108 images previously failed to load with
   `UnsupportedMapper`; loading is not a claim about how any one title renders.
+- **Mapper 558 (Yànchéng YC-03-09 / Wàixīng-compatible), a NES 2.0
+  single-game board.** One 32 KiB switchable PRG-ROM bank at `$8000-$FFFF`
+  (PRG A20..A15), 8 KiB unbanked CHR-RAM, hard-wired mirroring, and 8 KiB
+  PRG-RAM at `$6000-$7FFF`. Registers: `$5000` (PRG A18..A15), `$5100`
+  (PRG A20..A19; its `$FB00` mask leaves A10 undecoded, so a write to
+  `$5500-$55FF` lands in the high bank too), `$5200`/`$5500` (93C66
+  Microwire ports) and `$5300` (bit 0 = D0/D1 swap on writes to
+  `$5000-$5200`; bit 2 = A15/A16 force). Reset holds A15/A16 high, so the
+  board boots in 32 KiB bank #3. **The 93C66 serial EEPROM protocol is not
+  modelled** — the page documents the ports but not the command/response
+  cycles — so the Yànchéng save is not implemented and no save support is
+  claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM.
+  Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
+  (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
+  27 → 28, and 558 gets a `synth_for` arm that builds four 32 KiB banks
+  (8 × 16 KiB) so its bank-#3 reset vector is reachable.
 
 ### Fixed
 
