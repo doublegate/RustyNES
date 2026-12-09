@@ -741,8 +741,11 @@ impl Mmc3 {
         }
         // A hardwired-mirroring MMC3C ignores `$A000`, so its mirroring is
         // construction-time too: the live value never moves from the initial
-        // one, and a blob must not move it.
-        if self.variant == Mmc3Variant::HardwiredMirroring && mirroring != self.mirroring {
+        // one, and a blob must not move it. Compared against the recorded
+        // constructor value rather than the live field, so the check states
+        // the invariant itself instead of relying on the live value having
+        // stayed put.
+        if self.variant == Mmc3Variant::HardwiredMirroring && mirroring != self.initial_mirroring {
             return Err(MapperError::Invalid(
                 "MMC3 save state changes a hardwired board's mirroring".into(),
             ));
@@ -1289,6 +1292,7 @@ impl Mapper for Mmc3 {
         out.push(u8::from(self.prg_mode));
         out.push(u8::from(self.chr_mode));
         out.push(self.mirroring as u8);
+        debug_assert_eq!(out.len(), SAVE_FIXED_4SCREEN_OFFSET);
         out.push(u8::from(self.fixed_4screen));
         out.push(u8::from(self.prg_ram_enabled));
         out.push(u8::from(self.prg_ram_protect));
@@ -1853,7 +1857,7 @@ mod tests {
         let two_screen = two(Mirroring::Horizontal);
         let two_blob = two_screen.save_state();
         let mut flipped = two_blob.clone();
-        flipped[13] = 1; // fixed_4screen
+        flipped[SAVE_FIXED_4SCREEN_OFFSET] = 1;
         let mut victim = two(Mirroring::Horizontal);
         assert!(matches!(
             victim.load_state(&flipped),
@@ -1865,7 +1869,7 @@ mod tests {
         let four_screen = two(Mirroring::FourScreen);
         let four_blob = four_screen.save_state();
         let mut flipped = four_blob.clone();
-        flipped[13] = 0;
+        flipped[SAVE_FIXED_4SCREEN_OFFSET] = 0;
         let mut victim = two(Mirroring::FourScreen);
         assert!(matches!(
             victim.load_state(&flipped),
@@ -2071,7 +2075,7 @@ mod tests {
         assert_eq!(control.save_state(), perturbed(&before));
 
         let mut flipped = perturbed(&before);
-        flipped[13] = 1; // fixed_4screen
+        flipped[SAVE_FIXED_4SCREEN_OFFSET] = 1;
         expect_refused(&mut normal, &before, &flipped, "flipped fixed_4screen");
 
         let mut pair = perturbed(&before);
@@ -2132,7 +2136,7 @@ mod tests {
         four.cpu_write(0x8001, 2);
         let before = four.save_state();
         let mut flipped = perturbed(&before);
-        flipped[13] = 0;
+        flipped[SAVE_FIXED_4SCREEN_OFFSET] = 0;
         expect_refused(&mut four, &before, &flipped, "four-screen flipped");
         let mut pair = perturbed(&before);
         pair[12] = 0; // Horizontal on a four-screen board
