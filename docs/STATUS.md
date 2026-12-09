@@ -1981,10 +1981,11 @@ ROM dumps under `tests/roms/external/`, not committed):
 > **v1.8.9 "Backlog" beta.6 to 172** (the final NTDEC/TXC/BMC multicart batch —
 > m193/204/221/299 — plus a UNIF board-map breadth pass), **v2.3.4 to 174**
 > (154 NAMCOT-3453 and 243 Sachen SA-020A), **v2.9.6 "Roster" to 191** (the
-> "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** and the unreleased
-> mappers 59, 196, 108, 558 and 199 to **213**, the current count (its three
-> v3.2.0 sections there: the Datach, the MMC3-derived boards and the TXC /
-> Tengen / Taito / Waixing / multicart / FFE batch). See
+> "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** (the v3.2.0 sections
+> there: the Datach, the MMC3-derived boards and the TXC / Tengen / Taito /
+> Waixing / multicart / FFE batch), and **v3.7.2 to 215**, the current count,
+> with mappers 319 (HP-898F / KD-7/9-E), 224 (the Jncota KT-008 / AA6023
+> oversize MMC3) and the unreleased 59, 196, 108, 558 and 199. See
 > `docs/mappers.md` §Mapper coverage matrix +
 > §Mapper accuracy tiering for the full current list. The "out of scope" notes
 > below were the early-engine scoping; they are retained as history and
@@ -2007,29 +2008,31 @@ surfaced once the coverage harness applied the per-game database) → **191
 families at v2.9.6 "Roster"** (MMC3 boards 12/37/45/47/74/
 121/191/192/194/195/249, Cony 83, J.Y. 91, NES-EVENT 105, Bandai 153, Nanjing
 163 and Action 52 228, all written from their NESdev pages; see
-`docs/mappers.md` "Tenth batch") → **208 families at v3.2.0** and
-**213** with the unreleased mappers 59, 196, 108, 558 and 199 (the current
+`docs/mappers.md` "Tenth batch") → **208 families at v3.2.0** (the v3.2.0
 count: the Bandai Datach 157, MMC3-derived 114/116/165/182/197/215, FFE 6/8/17,
-Tengen 158, TXC 172/173, Taito 207, the 230 and 235 multicarts, Waixing 252,
-BMC-T3H53 59, the MRCM MMC3 clone 196, the FDS-conversion family 108, Yànchéng
-YC-03-09 558 and Waixing FS309 199), tiered for accuracy honesty
-(`crates/rustynes-mappers/src/tier.rs`):
+Tengen 158, TXC 172/173, Taito 207, the 230 and 235 multicarts and Waixing 252)
+→ **210 families at v3.7.2** (mapper 319, the HP-898F / KD-7/9-E, and mapper
+224, the Jncota KT-008 / AA6023) → **215** with the unreleased mappers 59, 196,
+108, 558 and 199 (the current count: BMC-T3H53 59, the MRCM MMC3 clone 196, the
+FDS-conversion family 108, Yànchéng YC-03-09 558 and Waixing FS309 199), tiered
+for accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
 | Tier | Families | Accuracy-gated? | Evidence |
 |------|----------|-----------------|----------|
 | **Core** | 51 | Yes (AccuracyCoin + commercial oracle) | spec-implemented, oracle-locked |
 | **Curated** (v1.2.0 + **v2.1.0 "Fathom" F3** + v2.9.6 + v3.2.0) | 130 | Yes | notable games + decode spec; register-decode unit tests **+ byte-identity boot-snapshot oracle** (`external_extended.rs`). The 14 added at v2.9.6 (13 new families and GTROM) have no redistributable dump; their evidence is a precise register table on the NESdev page, unit tests and a synthetic CC0 boot fixture (`roster_boards.rs`). v3.2.0 adds 16 families booted from real dumps or written from a precise page, and promotes 47, 121, 154, 191 and 243 on local-dump evidence (D23, `docs/compatibility.md`) |
-| **BestEffort** | 32 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.2.0: 17 NES 2.0 high-id boards, 261-513 including 290; 29, 39, 81, 104, 174, 179 and 238, with no matching cart; 50, whose only dump jams at boot; 194 from v2.9.6, whose page gives only Disch's notes; 230 from v3.2.0, whose page leaves a choice the boot does not settle; 59, unreleased, a page-only address-latched multicart with an unstated jumper value; 196, unreleased, whose variant an iNES 1.0 header cannot name so it runs the NESdev page's submapper-0 heuristic; 108, unreleased, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558, unreleased, whose page documents the 93C66 ports but not the EEPROM protocol, so its save is not implemented; and 199, unreleased, whose page omits the FS309-specific extra bank registers); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
+| **BestEffort** | 34 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.7.2, grouped as in `docs/mappers.md`: 16 NES 2.0 high-id boards, 268-513 including 290; 8 boards with no matching cart, 29, 39, 81, 104, 174, 179, 238 and 261; 50, whose only dump jams at boot; 2 notes-only boards, 194 from v2.9.6 and 230 from v3.2.0, whose unstated choices the boot does not settle; 319 (HP-898F / KD-7/9-E, unreleased), a page-only board with a chosen power-on state and a solder pad whose purpose the page does not state; 224 (Jncota KT-008, unreleased), written from the mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately unmodelled; and five unreleased additions — 59 (BMC-T3H53 / BMC-D1038), a page-only address-latched multicart with an unstated jumper value; 196, the MRCM MMC3 clone whose variant an iNES 1.0 header cannot name, so it runs the page's submapper-0 heuristic; 108, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558 (Yànchéng YC-03-09), whose page documents the 93C66 ports but not the EEPROM protocol, so its save is not implemented; and 199 (Waixing FS309), whose page omits the FS309-specific extra bank registers; 16 + 8 + 1 + 2 + 1 + 1 + 5 = 34); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
 
 The **v2.1.0 "Fathom" F3** sweep promoted **86** families BestEffort → Curated
 (57 already-staged + 29 sourced from GoodNES v3.23b), taking accuracy-gated
 coverage from **60 → 146** of the then 172 families. With v2.3.4's two additions
 the count was **146 accuracy-gated of 174**. v2.9.6 made it **160 of 191**: 13
 new families and GTROM (111) are Curated on a precise decode spec, and 4 new
-families are BestEffort. v3.2.0 makes it **181 of 208**; with the unreleased
-BestEffort mappers 59, 196, 108, 558 and 199 it is **181 of 213**: 16 new
-families are Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were
-promoted.
+families are BestEffort. v3.2.0 makes it **181 of 208**: 16 new families are
+Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted.
+v3.7.2 (unreleased) adds mappers 319 and 224, both BestEffort (**181 of 210**),
+and the unreleased mappers 59, 196, 108, 558 and 199, taking it to
+**181 of 215**.
 
 A CI-checkable invariant forbids any `BestEffort` mapper from backing an oracle
 ROM (`rustynes-mappers::mapper_tier`; ADR 0011). The remaining tail (unlicensed

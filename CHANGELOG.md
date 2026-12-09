@@ -129,8 +129,52 @@ cycle-accurate core later replaced.
   that carries CHR-ROM is refused rather than having its CHR silently dropped.
   Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
   `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
+- **Mapper 319 (HP-898F / KD-7/9-E), a NES 2.0 multicart.** Two 16 KiB PRG-ROM
+  windows with the page's NROM-128/256 A14 mode, an 8 KiB CHR-ROM bank, and H/V
+  mirroring, driven by `$6004` (PRG A14-A16, mode and mirroring) and `$6000`
+  (CHR high nibble). `$5FF0` is a read-only solder-pad bit on D6; the page does
+  not state its value or effect, so it powers up 0 (open pad), is settable per
+  cartridge with `Hp898f::set_solder_pad`, is carried in the save state, and
+  has no banking effect.
+  Written from NESdev `NES_2.0_Mapper_319`; no IRQ, no on-cart audio, no
+  PRG-RAM. The page's UNIF bank-order repair for the public *Prima Soft
+  `9999999-in-1`* image is not applied by the loader and is documented as
+  unmodelled. Classified **BestEffort** (register-decode and save-state tests,
+  no staged dump); the boot-smoke sweep count moves 27 → 28.
+
+- **iNES mapper 224 (Jncota KT-008 / AA6023).** The board was previously
+  rejected as an unsupported mapper, so every mapper-224 image failed to load.
+  `m224_kt008.rs` implements the AA6023's submapper-1 configuration (the
+  chipset is shared with NES 2.0 mapper 268 submapper 1): six write-only outer
+  registers at `$5000-$5FFF` with mask `$F007`, the normal oversize-MMC3
+  PRG composition over A24..A13, CHR-RAM (and, for a mislabelled CHR-ROM
+  image, the documented CHR-ROM banking path), 8 KiB `$A001`-gated work RAM,
+  and the MMC3 scanline IRQ in its NEC revision. At power-on the cleared
+  registers compose the fixed banks to `$3E/$3F`, the last two banks of the
+  first 512 KiB half before `mirror_bank` reduces them onto the image
+  (`$1E/$1F` on the 256 KiB smoke fixture). Register decode, bank mapping,
+  mirroring, WRAM gating and save-state round-trip are unit-tested on synthetic
+  fixtures; a state whose embedded MMC3 revision is not NEC is refused, since
+  the board fixes that revision at construction. BestEffort (ADR 0011); the
+  GNROM, "weird" MMC3, `$5000-$5FFF` PRG RAM, 64 MiB YH2018A and `$xxx4`
+  mixed CHR-ROM/CHR-RAM selection are deliberately not modelled (see
+  `docs/mappers.md`). The boot-smoke sweep count moves 28 → 29 on this
+  change; with mapper 319 above and the batch's five more BestEffort mappers
+  (59, 108, 196, 199, 558), the supported set is 215 families (51 Core, 130
+  Curated, 34 BestEffort; 181 accuracy-gated).
 
 ### Fixed
+
+- **MMC3 save-state loading (every MMC3-based board).** The shared
+  `Mmc3::load_state` now refuses a blob that would change construction-time
+  state: a `fixed_4screen` byte that differs from the board's, a mirroring
+  tag inconsistent with it, a new mirroring on a hardwired-mirroring
+  board, or a single-screen / mapper-controlled tag that `$A000` cannot
+  produce (only Horizontal, Vertical and the board's constructed mirroring
+  are reachable). It is also atomic on refusal: every field is parsed and checked
+  before any is written, so a rejected state leaves the mapper exactly as it
+  was instead of a hybrid of the old state and the rejected blob's registers.
+  Valid states load as before.
 
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were
