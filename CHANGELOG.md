@@ -68,11 +68,33 @@ cycle-accurate core later replaced.
   open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and
   RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
   in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011),
-  taking the mapper count to **209 families** (51 Core + 130 Curated + 28
+  taking the mapper count to **210 families** (51 Core + 130 Curated + 29
   BestEffort). All six local images load; four reach 600 frames with a real
   screen, including *Magic Jewelry II*, matching the measurement. No emulator
   source or HDL was consulted and no code was copied; the record is
   `docs/originality-and-provenance.md` §3 and `NOTICE`.
+
+- **Mapper 222, CTC-31 / *Dragon Ninja*, from measured behaviour**
+  (`crates/rustynes-mappers/src/m222_ctc31.rs`, BestEffort). NESdev's page for
+  the board carries no register table of its own and defers to a reference
+  emulator's source, which the provenance firewall forbids reading, so the
+  behaviour was taken from a black-box measurement recorded in the Unko project
+  (MIT) and validated by rendering: eight 1 KiB CHR banks across `$B000-$E002`,
+  two switchable 8 KiB PRG banks at `$8000`/`$A000` with the last 16 KiB fixed,
+  a `$9000` mirroring register, and an A12-rise IRQ that counts rendered
+  scanlines and fires after 240 with `$F000` as its reload. No emulator source,
+  no HDL and no Unko code was read or copied; the record is §3 of
+  `docs/originality-and-provenance.md` and `NOTICE`, not §1, because no code is
+  derived. One rule was measured off the ROMs rather than guessed: a write of
+  `$F000 = 0` turns the counter off, which is what makes *Dragon Ninja*'s
+  handler banks land where the game expects.
+  Verified against the measurement's own oracle: all six local images load and
+  render, *Dragon Ninja* is **byte-identical** at frame 600 (0 of 61 440
+  pixels), and *Super Bros. 8* is byte-identical through frame 430 with a
+  documented residual past it — a mid-frame split the reference places on a
+  different scanline, while CPU and PPU state match through frame 442. Mapper
+  breadth 208 → 210 families; the accuracy-gated count stays 181 of 210
+  (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
 
 ### Fixed
 

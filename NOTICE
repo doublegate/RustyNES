@@ -95,6 +95,14 @@ cross-check documented hardware behavior (no code incorporated):
   return 0). RustyNES's mapper 216 was written from that measurement. No Unko
   source was read, no emulator source and no HDL was consulted, and no code was
   copied.
+* Unko -- MIT -- behaviour specification for mapper 222 (CTC-31 / Dragon Ninja).
+  Its `docs/mapper-audit.md` records a black-box measurement of six local
+  images (eight 1 KiB CHR banks across `$B000-$E002`, two switchable 8 KiB PRG
+  banks with the last 16 KiB fixed, a `$9000` mirroring register, and an
+  A12-rise IRQ that counts rendered scanlines and fires after 240 with `$F000`
+  as its reload). RustyNES's mapper 222 was written from that measurement. No
+  Unko source was read, no emulator source and no HDL was consulted, and no code
+  was copied.
 * higan -- GPL-3.0-or-later -- scheduler-structure reference / oracle.
 * ares -- ISC -- palette-integration reference and oracle; code derived from it is
   listed, with its notice, under "Incorporated third-party components" below.

@@ -131,6 +131,7 @@ mod m185_cnrom185;
 mod m210_namco175;
 mod m224_kt008;
 mod m216_bonza;
+mod m222_ctc31;
 mod m228_action52;
 mod m230_reset_multicart;
 mod m232_camerica_bf9096;
@@ -255,6 +256,7 @@ pub use m185_cnrom185::CnRom185;
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m224_kt008::Kt008;
 pub use m216_bonza::Bonza216;
+pub use m222_ctc31::Ctc31;
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
 pub use m232_camerica_bf9096::Camerica232;
@@ -1729,6 +1731,21 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // Written from NESdev `NES_2.0_Mapper_319`; CHR-ROM only.
         319 => Box::new(
             Hp898f::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // --- Unreleased: 222, CTC-31 (*Dragon Ninja*), written from a
+        // black-box measurement recorded in the Unko project's
+        // docs/mapper-audit.md rather than from any emulator's source
+        // (`m222_ctc31.rs`, whose "Behaviour source" comment records this, §3
+        // of docs/originality-and-provenance.md). The measurement gives eight
+        // 1 KiB CHR banks, two switchable 8 KiB PRG banks with the last 16 KiB
+        // fixed, a `$9000` mirroring register and an A12-rise IRQ that counts
+        // rendered scanlines and fires after 240.
+        // BestEffort: measured behaviour with no redistributable fixture and no
+        // page register table, and the counter's mid-frame placement is still
+        // open (see the Super Bros. 8 residual in docs/mappers.md).
+        222 => Box::new(
+            Ctc31::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 6 / 8 / 17: games extracted from FFE Magic Card / Super Magic Card

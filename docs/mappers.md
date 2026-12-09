@@ -1124,6 +1124,75 @@ and `NOTICE`, not §1.
 |------|-----|--------------|------|-----|-------|
 | 216 | — | Bonza / Magic Jewelry II (no page; a measurement) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the measurement's 6/6 and 4/6. |
 
+### Mapper 222 — CTC-31 / *Dragon Ninja* (unreleased, BestEffort)
+
+**The specification is a measurement, not the wiki.** NESdev's mapper 222 page
+carries no register table of its own; its only named source is FCEUX's
+implementation, which the project's reference firewall forbids reading. The
+behaviour modelled here was instead **measured inside the Unko project** (MIT,
+same maintainer) by observing six local mapper-222 images and validating the
+result by rendering, and written down as prose in its
+`docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"). That is escalation
+rung 3 of `docs/agents/provenance-firewall.md` ("black-box comparison"), not
+rung 4: no emulator source, no HDL and no Unko code was read or copied, and
+`m222_ctc31.rs` is independent Rust written from that prose. The record is §3
+of `docs/originality-and-provenance.md` and a `NOTICE` bullet, not §1, because
+no code is derived.
+
+What the measurement fixes, and what the module implements:
+
+| iNES | Sub | Board | Tier | IRQ | Notes |
+|---:|---:|---|---|---|---|
+| 222 | 0-2 | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | A12 rise, one clock per rendered scanline | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are the eight **even** addresses in `$B000-$E002` (page picks the pair, A1 the member); `$F000-$FFFF` is the IRQ reload. |
+
+The prose is a behavioural sentence, not a register dump, so every field it
+leaves open is a documented choice pinned by a test: registers power on cleared
+with the header's mirroring; the counter powers on **enabled** with a reload of
+240; a write to `$F000` latches the value, reloads the running counter and
+clears a pending IRQ; bank numbers are the register's whole byte wrapped modulo
+the image's bank count (the odd address beside each CHR register is not
+decoded); and the two switchable PRG registers may name the fixed tail.
+
+**One rule was measured off the ROMs rather than guessed.** *Dragon Ninja*
+writes `$F000 = 0` before it renders and switches CHR banks from its IRQ
+handler. With a counter that loads 0 and then counts 256 lines the handler's
+bank write lands on a screen the game does not expect and the top of the title
+screen draws a character chart out of the wrong pattern banks. Treating a write
+of **0 as "counter off"** (any non-zero write re-enables) reproduces the
+oracle's frame exactly, and leaves *Super Bros. 8* — which arms 240 — untouched.
+
+**Verification against the measurement's own oracle.** All six local images
+load and render at 600 frames; `load`/`render` are the sweep's bar, and the
+game-level check is a pixel diff against the Unko build rendering the same
+dump:
+
+- *Dragon Ninja* (the CTC-31 dump) is **byte-identical** at frame 600 — 0 of
+  61 440 pixels differ.
+- *Super Bros. 8* (the JY211 dump) is byte-identical at frames 100, 200, 300,
+  400, 410, 420 and 430, and **diverges from ~frame 435** in a stable 64-row
+  band (rows 161-224, 9 109 pixels). The other three dumps render identically
+  to that one at 600 frames.
+
+**The residual, stated plainly.** The *Super Bros. 8* divergence is a
+**mid-frame split that the reference build places on a different scanline**, not
+a bank-decode error: CPU and PPU state (`pc`, `a`/`x`/`y`/`s`/`p`,
+`scanline`/`dot`/`ctrl`/`mask`/`v`/`t`) match the reference **exactly through
+frame 442**, the eight CHR bank registers hold the same banks, and mirroring is
+stable at `$9000 = $41` for the whole run. The game's attract sequence starts a
+raster split around frame 435 and the two builds put it on different lines. It
+is unresolved. The one experiment to run next is to instrument the reference's
+band boundary (row 161) against this model's free-running 240-line counter
+phase and test whether the counter is also clocked on the pre-render line, or
+whether the boot write of `$F000 = $F0` loads the counter somewhere other than
+"now".
+
+**BestEffort** on purpose: measured behaviour with no redistributable fixture
+and no page register table, and the counter's mid-frame placement is still open
+as the residual above shows. The boot-smoke sweep's generic fixture reaches
+this board's reset vector — the last 16 KiB is fixed, so no PRG register can
+move it, pinned by `the_reset_vector_always_comes_from_the_fixed_tail` in the
+module rather than by the sweep's no-panic check.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
