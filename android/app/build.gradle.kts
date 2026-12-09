@@ -95,7 +95,16 @@ android {
     // comment here said "Android 16 QPR" until v3.6.0, but the SDK platform's
     // own source.properties reads "Android SDK Platform 17", API 37.0), so the
     // latest AndroidX (core 1.19 / lifecycle 2.11, which require compileSdk 37) link.
-    compileSdk = 37
+    // v3.7.2: minor API level 37.1. Compose 1.13.1 (BOM 2026.12.00) and Coil
+    // 3.7.0 declare in their AAR metadata that consumers must compile against
+    // 37.1 or later, and checkAarMetadata fails the build against 37.0. This
+    // changes only the compile-time API surface; targetSdk stays 37, so no
+    // runtime behaviour opts in.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.doublegate.rustynes"
