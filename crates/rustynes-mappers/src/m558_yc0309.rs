@@ -21,9 +21,12 @@
 //!
 //! # Registers
 //!
-//! All registers reset to $00. The $5000/$5100 values are *latched after* the
-//! mode register's D0/D1 swap is applied, so a later change of the swap bit
-//! does not alter banks already selected (the page says so explicitly).
+//! All registers are initialized to $00 **on reset** (the page's wording), so
+//! a console RESET -- not just a power cycle -- returns the board to the
+//! documented power-on bank #3 ([Yc0309::reset]). The $5000/$5100 values are
+//! *latched after* the mode register's D0/D1 swap is applied, so a later change
+//! of the swap bit does not alter banks already selected (the page says so
+//! explicitly).
 //!
 //! ```text
 //! $5000 (mask $FF00)  .... PPPP   PRG A18..A15
@@ -302,6 +305,20 @@ impl Mapper for Yc0309 {
         }
     }
 
+    /// "All registers are initialized to $00 on reset."
+    ///
+    /// A console RESET therefore restores the documented power-on banking: the
+    /// mode register's bit 2 returns to 0, which holds PRG A15/A16 high and
+    /// selects 32 KiB PRG-ROM bank #3, the bank the board boots in. Only the
+    /// registers are cleared; CHR-RAM, PRG-RAM and the nametables are memory,
+    /// not registers, and survive as they do on the console.
+    fn reset(&mut self) {
+        self.low = 0;
+        self.high = 0;
+        self.microwire = 0;
+        self.mode = 0;
+    }
+
     fn current_mirroring(&self) -> Mirroring {
         self.mirroring
     }
@@ -415,6 +432,54 @@ mod tests {
         m.cpu_write(0x5000, 0x00);
         assert_eq!(m.prg_bank(), 0);
         assert_eq!(m.cpu_read(0xFFFC), 0xAA);
+    }
+
+    #[test]
+    fn console_reset_restores_the_power_on_bank_three() {
+        // "All registers are initialized to $00 on reset." Bank 0's reset
+        // vector differs from bank 3's, so $FFFC names the bank that is mapped;
+        // 128 KiB is exactly four 32 KiB banks, so the image's last bank is the
+        // one a reset must select.
+        let mut prg = vec![0u8; 4 * PRG_BANK_32K];
+        prg[0x7FFC] = 0xAA;
+        prg[0x7FFD] = 0xBB;
+        prg[3 * PRG_BANK_32K + 0x7FFC] = 0x12;
+        prg[3 * PRG_BANK_32K + 0x7FFD] = 0x80;
+        let mut m = Yc0309::new(prg.into_boxed_slice(), &[], Mirroring::Vertical).unwrap();
+        assert_eq!(m.prg_bank(), 3, "power-on state is bank #3");
+
+        // Move the board off its power-on state: no swap, A15/A16 from $5000,
+        // and both bank registers cleared so the window selects bank 0.
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x00);
+        m.cpu_write(0x5100, 0x00);
+        m.cpu_write(0x5200, 0x6A);
+        assert_eq!(m.prg_bank(), 0);
+        assert_eq!(
+            (m.cpu_read(0xFFFC), m.cpu_read(0xFFFD)),
+            (0xAA, 0xBB),
+            "bank 0 is the one mapped before the reset"
+        );
+
+        m.reset();
+
+        assert_eq!(m.mode, 0, "RESET must clear $5300 to its reset value");
+        assert_eq!(m.microwire, 0, "RESET must clear $5200 to its reset value");
+        assert_eq!(
+            m.prg_bank(),
+            3,
+            "RESET must clear bit 2, which forces A15/A16 high -> bank #3"
+        );
+        assert_eq!(
+            (m.cpu_read(0xFFFC), m.cpu_read(0xFFFD)),
+            (0x12, 0x80),
+            "the reset vector must come from bank #3 after a console reset"
+        );
+        // A write after the reset is literal again (no swap) and moves the
+        // window, proving the registers are live rather than frozen.
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x00);
+        assert_eq!(m.prg_bank(), 0);
     }
 
     #[test]
