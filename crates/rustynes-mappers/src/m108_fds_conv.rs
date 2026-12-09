@@ -298,9 +298,10 @@ impl FdsConv108 {
     /// # Errors
     ///
     /// [`MapperError::Invalid`] when PRG-ROM is empty, smaller than 32 KiB, or
-    /// not a multiple of 8 KiB; when a CHR-ROM PCB is given no CHR-ROM; when a
-    /// CHR-RAM PCB is given CHR-ROM; or when CHR-ROM is not a multiple of
-    /// 8 KiB.
+    /// not a multiple of 8 KiB; when `mirroring` is [`Mirroring::FourScreen`]
+    /// (every PCB hard-wires the console's two nametables); when a CHR-ROM
+    /// PCB is given no CHR-ROM; when a CHR-RAM PCB is given CHR-ROM; or when
+    /// CHR-ROM is not a multiple of 8 KiB.
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
