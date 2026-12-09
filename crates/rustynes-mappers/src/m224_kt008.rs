@@ -108,7 +108,6 @@
 //! [NES 2.0 Mapper 268]: https://www.nesdev.org/wiki/NES_2.0_Mapper_268
 
 #![allow(
-    clippy::cast_possible_truncation,
     clippy::cast_lossless,
     clippy::missing_const_for_fn,
     clippy::doc_markdown
@@ -333,7 +332,8 @@ impl Mapper for Kt008 {
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
             0x6000..=0x7FFF if self.core.prg_ram_enabled() => {
-                self.wram[usize::from(addr - 0x6000) % self.wram.len()]
+                // `wram` is exactly 8 KiB, the size of this window.
+                self.wram[usize::from(addr - 0x6000)]
             }
             0x8000..=0xFFFF => {
                 let bank = self.prg_bank_index(addr);
@@ -347,7 +347,7 @@ impl Mapper for Kt008 {
         match addr {
             0x5000..=0x5FFF => self.write_outer(addr, value),
             0x6000..=0x7FFF if self.core.prg_ram_writable() => {
-                self.wram[usize::from(addr - 0x6000) % self.wram.len()] = value;
+                self.wram[usize::from(addr - 0x6000)] = value;
             }
             0x8000..=0xFFFF => self.core.cpu_write(addr, value),
             _ => {}
@@ -432,7 +432,8 @@ impl Mapper for Kt008 {
             ));
         }
         for slot in 0..8u16 {
-            let addr = slot * CHR_BANK_1K as u16;
+            // 1 KiB slots: `$0000`, `$0400`, ... `$1C00`.
+            let addr = slot * 0x0400;
             info.chr_banks.push((
                 format!("${addr:04X}"),
                 format!("{:#05x}", self.chr_offset(addr) / CHR_BANK_1K),
@@ -450,7 +451,12 @@ impl Mapper for Kt008 {
         let mut out = Vec::with_capacity(1 + 6 + 4 + core.len() + chr + self.wram.len());
         out.push(SAVE_STATE_VERSION);
         out.extend_from_slice(&self.regs);
-        out.extend_from_slice(&(core.len() as u32).to_le_bytes());
+        // The MMC3 blob is a few KiB (scalars, 8 KiB of PRG-RAM at most, the
+        // nametable RAM), so it always fits the u32 length field. Should that
+        // ever stop being true, `u32::MAX` makes `load_state` refuse the state
+        // as the wrong length rather than this side panicking or truncating.
+        let core_len = u32::try_from(core.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&core_len.to_le_bytes());
         out.extend_from_slice(&core);
         if self.chr_is_ram {
             out.extend_from_slice(&self.chr);
@@ -513,19 +519,10 @@ impl Mapper for Kt008 {
     }
 }
 
-/// Mapper 224 (Jncota KT-008).
-///
-/// # Errors
-/// [`MapperError::Invalid`] on a bad PRG/CHR size.
-pub fn new_m224(
-    prg_rom: Box<[u8]>,
-    chr_rom: Box<[u8]>,
-    mirroring: Mirroring,
-) -> Result<Kt008, MapperError> {
-    Kt008::new(prg_rom, chr_rom, mirroring)
-}
-
 #[cfg(test)]
+// The fixtures write masked bank numbers (`b & 0xFF`, `(b >> 8) & 0x0F`) into
+// bytes and rebuild a length field from a few-KiB blob; none can truncate.
+#[allow(clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
     use crate::m004_mmc3::{REVISION_TAG_SHARP, SAVE_FIXED_4SCREEN_OFFSET, SAVE_REVISION_OFFSET};
@@ -546,7 +543,7 @@ mod tests {
     }
 
     fn new_m(banks: usize) -> Kt008 {
-        new_m224(synth_prg(banks), Box::new([]), Mirroring::Vertical).unwrap()
+        Kt008::new(synth_prg(banks), Box::new([]), Mirroring::Vertical).unwrap()
     }
 
     /// Power-on: every outer register is 0, so A20/A19 are forced low, A18/A17
@@ -759,9 +756,10 @@ mod tests {
         ));
     }
 
-    /// The KT-008 is a two-screen board (`fixed_4screen` cleared at
-    /// construction), and the shared MMC3 loader now rejects a blob that flips
-    /// that byte. Seen through the board under review: the core refuses the
+    /// `Kt008::new` forwards whatever mirroring the header gives to the core,
+    /// so `fixed_4screen` is set only by a four-screen header; this fixture is
+    /// built Vertical, so it is cleared. The shared MMC3 loader rejects a blob
+    /// that flips that byte, and through this board the core refuses the
     /// inconsistent state before it reaches the revision check.
     #[test]
     fn flipped_fixed_4screen_is_refused() {
@@ -843,7 +841,7 @@ mod tests {
     /// two, so `mirror_bank` is the identity.
     #[test]
     fn chr_rom_banks_through_cc_a_and_d() {
-        let mut m = new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+        let mut m = Kt008::new(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
         // CHR mode 0: R2 drives the 1 KiB slot at $1000.
         m.cpu_write(0x8000, 0x02);
         m.cpu_write(0x8001, 0x05);
@@ -869,7 +867,7 @@ mod tests {
     /// CHR-ROM is read-only: a PPU write to `$0000-$1FFF` is ignored.
     #[test]
     fn chr_rom_ignores_ppu_writes() {
-        let mut m = new_m224(synth_prg(128), synth_chr(8), Mirroring::Vertical).unwrap();
+        let mut m = Kt008::new(synth_prg(128), synth_chr(8), Mirroring::Vertical).unwrap();
         m.cpu_write(0x8000, 0x02);
         m.cpu_write(0x8001, 0x05);
         assert_eq!(m.ppu_read(0x1000), 0x05);
@@ -884,7 +882,7 @@ mod tests {
     #[test]
     fn chr_rom_save_state_round_trips_without_chr() {
         let chr_rom_board =
-            || new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+            || Kt008::new(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
         let mut m = chr_rom_board();
         m.cpu_write(0x5000, 0x80 | 0x20 | 0x08);
         m.cpu_write(0x8000, 0x02);
@@ -1039,7 +1037,7 @@ mod tests {
     #[test]
     fn constructor_rejects_bad_sizes() {
         let build = |prg: usize, chr: usize| {
-            new_m224(
+            Kt008::new(
                 vec![0u8; prg].into_boxed_slice(),
                 vec![0u8; chr].into_boxed_slice(),
                 Mirroring::Vertical,
@@ -1160,7 +1158,7 @@ mod tests {
     /// R0 = `$10` gives the pair 0x290 / 0x291.
     #[test]
     fn chr_mode_1_composes_with_the_outer_bits() {
-        let mut m = new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+        let mut m = Kt008::new(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
         m.cpu_write(0x5000, 0x80 | 0x20 | 0x08);
         m.cpu_write(0x8000, 0x80 | 0x02); // CHR mode 1, select R2
         m.cpu_write(0x8001, 0x05);
@@ -1256,5 +1254,22 @@ mod tests {
             m.load_state(&[SAVE_STATE_VERSION, 0, 0]),
             Err(MapperError::WrongLength { got: 3, .. })
         ));
+    }
+
+    /// The 268 page documents six registers, `$xxx0`-`$xxx5`; with mask
+    /// `$F007` the remaining two decodes, `$xxx6` and `$xxx7`, name nothing.
+    /// Writes there (and through their A11-A3 aliases) change no state at all,
+    /// including the registers they would index past.
+    #[test]
+    fn writes_to_xxx6_and_xxx7_are_no_ops() {
+        let mut m = new_m(128);
+        m.cpu_write(0x5001, 0x40);
+        let before = m.save_state();
+        for addr in [0x5006u16, 0x5007, 0x500E, 0x5FFF] {
+            m.cpu_write(addr, 0xFF);
+        }
+        assert_eq!(m.save_state(), before);
+        assert_eq!(m.regs, [0, 0x40, 0, 0, 0, 0]);
+        assert_eq!(m.cpu_read(0xE000), 0x7F);
     }
 }

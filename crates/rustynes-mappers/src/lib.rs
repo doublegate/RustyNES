@@ -252,7 +252,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m210_namco175::{Namco175, Namco175Board};
-pub use m224_kt008::{Kt008, new_m224};
+pub use m224_kt008::Kt008;
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
 pub use m232_camerica_bf9096::Camerica232;
@@ -1701,7 +1701,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // image is also accepted (mislabelled headers) and banked through the
         // documented CHR-ROM path. Up to 32 MiB PRG, NEC IRQ.
         224 => Box::new(
-            new_m224(prg_rom, chr_rom, h.mirroring)
+            Kt008::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 230: the reset-switched 22-in-1 (Contra + multicart); the console
