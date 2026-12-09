@@ -41,10 +41,20 @@ cycle-accurate core later replaced.
   mirroring, WRAM gating and save-state round-trip are unit-tested on synthetic
   fixtures; a state whose embedded MMC3 revision is not NEC is refused, since
   the board fixes that revision at construction. BestEffort (ADR 0011); the
-  GNROM, "weird" MMC3, 64 MiB YH2018A and `$xxx4` mixed CHR-ROM/CHR-RAM
-  selection are deliberately not modelled (see `docs/mappers.md`).
+  GNROM, "weird" MMC3, `$5000-$5FFF` PRG RAM, 64 MiB YH2018A and `$xxx4`
+  mixed CHR-ROM/CHR-RAM selection are deliberately not modelled (see
+  `docs/mappers.md`).
 
 ### Fixed
+
+- **MMC3 save-state loading (every MMC3-based board).** The shared
+  `Mmc3::load_state` now refuses a blob that would change construction-time
+  state: a `fixed_4screen` byte that differs from the board's, a mirroring
+  tag inconsistent with it, or a new mirroring on a hardwired-mirroring
+  board. It is also atomic on refusal: every field is parsed and checked
+  before any is written, so a rejected state leaves the mapper exactly as it
+  was instead of a hybrid of the old state and the rejected blob's registers.
+  Valid states load as before.
 
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were

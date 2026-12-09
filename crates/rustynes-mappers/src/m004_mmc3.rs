@@ -634,6 +634,224 @@ impl Mmc3 {
         }
         would_assert
     }
+
+    /// Parse and validate a tagged blob, then commit it (the body of
+    /// [`Mapper::load_state`]).
+    ///
+    /// Two phases: every scalar is parsed and checked into locals first, and
+    /// no `self.` field is written until all checks have passed, so a refused
+    /// blob leaves the mapper byte-for-byte unchanged (`refused_load_is_atomic`
+    /// pins that). `required`, when set, refuses a blob whose revision tag
+    /// differs from it; see [`Self::load_state_pinned_revision`].
+    #[allow(clippy::too_many_lines)] // tagged-blob deserializer
+    fn load_state_inner(
+        &mut self,
+        data: &[u8],
+        required: Option<Mmc3Revision>,
+    ) -> Result<(), MapperError> {
+        let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
+        // Tagged scalars laid out below. Only the current version is read
+        // (v2.9.8, ADR 0042): v1 and v2 used to load with defaults. v3
+        // (v2.9.8) is refused too: its byte 19 was the retired
+        // `irq_reload_pending_with_nonzero_clear` latch, which v4 replaces
+        // with `irq_assert_pending_next_cycle` (T-ORACLE-001).
+        if data.is_empty() {
+            return Err(MapperError::WrongLength {
+                expected: 1,
+                got: 0,
+            });
+        }
+        let version = data[0];
+        if version != SAVE_STATE_VERSION {
+            return Err(MapperError::UnsupportedVersion(version));
+        }
+        let tail = 3;
+        let scalar_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 8 + 8 + 1 + 1;
+        let prg_ram_len = self.prg_ram.len();
+        let vram_len = self.vram.len();
+        let expected = scalar_len + prg_ram_len + vram_len + chr_part + tail;
+        if data.len() != expected {
+            return Err(MapperError::WrongLength {
+                expected,
+                got: data.len(),
+            });
+        }
+        // `fixed_4screen` is construction-time: it is set once from the initial
+        // mirroring (and sizes `vram`), and no register can change it. A blob
+        // that flips it would silently move a two-screen board to four-screen
+        // or back, so reject it before touching any state. Only the current
+        // layout reaches here; older versions are refused by the version check
+        // above (ADR 0042), so the byte is always present.
+        if (data[13] != 0) != self.fixed_4screen {
+            return Err(MapperError::Invalid(format!(
+                "MMC3 save state changes fixed_4screen from {} to {}",
+                self.fixed_4screen,
+                data[13] != 0
+            )));
+        }
+        // --- Phase 1: parse and validate every scalar into locals. --------
+        // A rejected blob must not leave the mapper as a hybrid of its old
+        // state and the blob's registers, so no `self.` field is written until
+        // every check below has passed.
+        let mut regs = [0u8; 8];
+        regs.copy_from_slice(&data[1..9]);
+        let bank_select = data[9];
+        let prg_mode = data[10] != 0;
+        let chr_mode = data[11] != 0;
+        let mirroring = match data[12] {
+            0 => Mirroring::Horizontal,
+            1 => Mirroring::Vertical,
+            2 => Mirroring::SingleScreenA,
+            3 => Mirroring::SingleScreenB,
+            4 => Mirroring::FourScreen,
+            5 => Mirroring::MapperControlled,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "unknown mirroring tag {other}"
+                )));
+            }
+        };
+        // The pair must stay consistent with the construction-time identity: a
+        // four-screen board is always `FourScreen`, and a two-screen board can
+        // never be (it has only 2 KiB of vram and `$A000` only writes H/V).
+        // This also keeps `nametable_offset`'s fixed/normal branch agreeing
+        // with the reported `current_mirroring`.
+        if (mirroring == Mirroring::FourScreen) != self.fixed_4screen {
+            return Err(MapperError::Invalid(
+                "MMC3 save state has a mirroring tag inconsistent with fixed_4screen".into(),
+            ));
+        }
+        // A hardwired-mirroring MMC3C ignores `$A000`, so its mirroring is
+        // construction-time too: the live value never moves from the initial
+        // one, and a blob must not move it.
+        if self.variant == Mmc3Variant::HardwiredMirroring && mirroring != self.mirroring {
+            return Err(MapperError::Invalid(
+                "MMC3 save state changes a hardwired board's mirroring".into(),
+            ));
+        }
+        let prg_ram_enabled = data[14] != 0;
+        let prg_ram_protect = data[15] != 0;
+        let irq_counter = data[16];
+        let irq_reload_value = data[17];
+        let irq_reload_pending = data[18] != 0;
+        let mut cur = 19usize;
+        let irq_assert_pending_next_cycle = data[cur] != 0;
+        cur += 1;
+        let irq_enabled = data[cur] != 0;
+        cur += 1;
+        let irq_pending_line = data[cur] != 0;
+        cur += 1;
+        let last_a12 = data[cur] != 0;
+        cur += 1;
+        let a12_low_cycle = u64::from_le_bytes(
+            data[cur..cur + 8]
+                .try_into()
+                .map_err(|_| MapperError::Invalid("a12_low_cycle truncated".into()))?,
+        );
+        cur += 8;
+        let cpu_cycle = u64::from_le_bytes(
+            data[cur..cur + 8]
+                .try_into()
+                .map_err(|_| MapperError::Invalid("cpu_cycle truncated".into()))?,
+        );
+        cur += 8;
+        debug_assert_eq!(cur, SAVE_REVISION_OFFSET);
+        let revision = match data[cur] {
+            REVISION_TAG_SHARP => Mmc3Revision::Sharp,
+            REVISION_TAG_NEC => Mmc3Revision::Nec,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "unknown MMC3 revision tag {other}"
+                )));
+            }
+        };
+        // A board that fixes its revision at construction (mapper 224 pins
+        // `Nec`) must not adopt a different one from a blob. The check sits
+        // here, after the version and length checks and inside phase 1, so a
+        // malformed blob still reports `UnsupportedVersion` / `WrongLength`
+        // rather than a misleading revision error, and a refusal commits
+        // nothing.
+        if let Some(required) = required
+            && revision != required
+        {
+            return Err(MapperError::Invalid(format!(
+                "MMC3 save state carries the {revision:?} revision; this board is fixed to {required:?}"
+            )));
+        }
+        cur += 1;
+        let prg_ram_start = cur;
+        cur += prg_ram_len;
+        let vram_start = cur;
+        cur += vram_len;
+        let chr_start = cur;
+        cur += chr_part;
+        let mmc6_ram_enabled = data[cur] != 0;
+        let mmc6_protect = data[cur + 1] & 0xF0;
+        let mcacc_prescaler = data[cur + 2] & 0x07;
+
+        // --- Phase 2: commit. Nothing below can fail. ----------------------
+        self.regs = regs;
+        self.bank_select = bank_select;
+        self.prg_mode = prg_mode;
+        self.chr_mode = chr_mode;
+        self.mirroring = mirroring;
+        self.prg_ram_enabled = prg_ram_enabled;
+        self.prg_ram_protect = prg_ram_protect;
+        self.irq_counter = irq_counter;
+        self.irq_reload_value = irq_reload_value;
+        self.irq_reload_pending = irq_reload_pending;
+        self.irq_assert_pending_next_cycle = irq_assert_pending_next_cycle;
+        self.irq_enabled = irq_enabled;
+        self.irq_pending_line = irq_pending_line;
+        self.last_a12 = last_a12;
+        self.a12_low_cycle = a12_low_cycle;
+        self.cpu_cycle = cpu_cycle;
+        self.revision = revision;
+        // The offset tables depend on the registers and modes committed just
+        // above; rebuild them once, after the commit.
+        self.update_prg_offsets();
+        self.update_chr_offsets();
+        self.prg_ram
+            .copy_from_slice(&data[prg_ram_start..prg_ram_start + prg_ram_len]);
+        self.vram
+            .copy_from_slice(&data[vram_start..vram_start + vram_len]);
+        if self.chr_is_ram {
+            self.chr
+                .copy_from_slice(&data[chr_start..chr_start + chr_part]);
+        }
+        self.mmc6_ram_enabled = mmc6_ram_enabled;
+        self.mmc6_protect = mmc6_protect;
+        self.mcacc_prescaler = mcacc_prescaler;
+        Ok(())
+    }
+
+    /// [`Mapper::load_state`] for a board whose MMC3 revision is fixed at
+    /// construction and cannot change at runtime.
+    ///
+    /// The generic loader adopts whatever revision tag the blob carries, which
+    /// is right for mapper 4 (the revision is a user-selectable override) but
+    /// wrong for a board such as the KT-008 (mapper 224), whose ASIC is always
+    /// the NEC revision: a Sharp-tagged blob would silently change what a latch
+    /// of 0 does to the IRQ. This variant refuses such a blob with
+    /// [`MapperError::Invalid`].
+    ///
+    /// The revision is checked inside the same atomic parse as every other
+    /// field, after the version and length checks, so a wrong version still
+    /// reports [`MapperError::UnsupportedVersion`], a wrong length
+    /// [`MapperError::WrongLength`], and any refusal leaves the core unchanged.
+    /// Callers therefore need no knowledge of the blob's byte layout.
+    ///
+    /// # Errors
+    ///
+    /// Everything [`Mapper::load_state`] returns, plus
+    /// [`MapperError::Invalid`] when the blob's revision is not `required`.
+    pub(crate) fn load_state_pinned_revision(
+        &mut self,
+        data: &[u8],
+        required: Mmc3Revision,
+    ) -> Result<(), MapperError> {
+        self.load_state_inner(data, Some(required))
+    }
 }
 
 impl Mapper for Mmc3 {
@@ -1067,169 +1285,8 @@ impl Mapper for Mmc3 {
         out
     }
 
-    #[allow(clippy::too_many_lines)] // tagged-blob deserializer
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
-        let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
-        // Tagged scalars laid out below. Only the current version is read
-        // (v2.9.8, ADR 0042): v1 and v2 used to load with defaults. v3
-        // (v2.9.8) is refused too: its byte 19 was the retired
-        // `irq_reload_pending_with_nonzero_clear` latch, which v4 replaces
-        // with `irq_assert_pending_next_cycle` (T-ORACLE-001).
-        if data.is_empty() {
-            return Err(MapperError::WrongLength {
-                expected: 1,
-                got: 0,
-            });
-        }
-        let version = data[0];
-        if version != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(version));
-        }
-        let tail = 3;
-        let scalar_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 8 + 8 + 1 + 1;
-        let prg_ram_len = self.prg_ram.len();
-        let vram_len = self.vram.len();
-        let expected = scalar_len + prg_ram_len + vram_len + chr_part + tail;
-        if data.len() != expected {
-            return Err(MapperError::WrongLength {
-                expected,
-                got: data.len(),
-            });
-        }
-        // `fixed_4screen` is construction-time: it is set once from the initial
-        // mirroring (and sizes `vram`), and no register can change it. A blob
-        // that flips it would silently move a two-screen board to four-screen
-        // or back, so reject it before touching any state. Only the current
-        // layout reaches here; older versions are refused by the version check
-        // above (ADR 0042), so the byte is always present.
-        if (data[13] != 0) != self.fixed_4screen {
-            return Err(MapperError::Invalid(format!(
-                "MMC3 save state changes fixed_4screen from {} to {}",
-                self.fixed_4screen,
-                data[13] != 0
-            )));
-        }
-        // --- Phase 1: parse and validate every scalar into locals. --------
-        // A rejected blob must not leave the mapper as a hybrid of its old
-        // state and the blob's registers, so no `self.` field is written until
-        // every check below has passed.
-        let mut regs = [0u8; 8];
-        regs.copy_from_slice(&data[1..9]);
-        let bank_select = data[9];
-        let prg_mode = data[10] != 0;
-        let chr_mode = data[11] != 0;
-        let mirroring = match data[12] {
-            0 => Mirroring::Horizontal,
-            1 => Mirroring::Vertical,
-            2 => Mirroring::SingleScreenA,
-            3 => Mirroring::SingleScreenB,
-            4 => Mirroring::FourScreen,
-            5 => Mirroring::MapperControlled,
-            other => {
-                return Err(MapperError::Invalid(format!(
-                    "unknown mirroring tag {other}"
-                )));
-            }
-        };
-        // The pair must stay consistent with the construction-time identity: a
-        // four-screen board is always `FourScreen`, and a two-screen board can
-        // never be (it has only 2 KiB of vram and `$A000` only writes H/V).
-        // This also keeps `nametable_offset`'s fixed/normal branch agreeing
-        // with the reported `current_mirroring`.
-        if (mirroring == Mirroring::FourScreen) != self.fixed_4screen {
-            return Err(MapperError::Invalid(
-                "MMC3 save state has a mirroring tag inconsistent with fixed_4screen".into(),
-            ));
-        }
-        // A hardwired-mirroring MMC3C ignores `$A000`, so its mirroring is
-        // construction-time too: the live value never moves from the initial
-        // one, and a blob must not move it.
-        if self.variant == Mmc3Variant::HardwiredMirroring && mirroring != self.mirroring {
-            return Err(MapperError::Invalid(
-                "MMC3 save state changes a hardwired board's mirroring".into(),
-            ));
-        }
-        let prg_ram_enabled = data[14] != 0;
-        let prg_ram_protect = data[15] != 0;
-        let irq_counter = data[16];
-        let irq_reload_value = data[17];
-        let irq_reload_pending = data[18] != 0;
-        let mut cur = 19usize;
-        let irq_assert_pending_next_cycle = data[cur] != 0;
-        cur += 1;
-        let irq_enabled = data[cur] != 0;
-        cur += 1;
-        let irq_pending_line = data[cur] != 0;
-        cur += 1;
-        let last_a12 = data[cur] != 0;
-        cur += 1;
-        let a12_low_cycle = u64::from_le_bytes(
-            data[cur..cur + 8]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("a12_low_cycle truncated".into()))?,
-        );
-        cur += 8;
-        let cpu_cycle = u64::from_le_bytes(
-            data[cur..cur + 8]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("cpu_cycle truncated".into()))?,
-        );
-        cur += 8;
-        debug_assert_eq!(cur, SAVE_REVISION_OFFSET);
-        let revision = match data[cur] {
-            REVISION_TAG_SHARP => Mmc3Revision::Sharp,
-            REVISION_TAG_NEC => Mmc3Revision::Nec,
-            other => {
-                return Err(MapperError::Invalid(format!(
-                    "unknown MMC3 revision tag {other}"
-                )));
-            }
-        };
-        cur += 1;
-        let prg_ram_start = cur;
-        cur += prg_ram_len;
-        let vram_start = cur;
-        cur += vram_len;
-        let chr_start = cur;
-        cur += chr_part;
-        let mmc6_ram_enabled = data[cur] != 0;
-        let mmc6_protect = data[cur + 1] & 0xF0;
-        let mcacc_prescaler = data[cur + 2] & 0x07;
-
-        // --- Phase 2: commit. Nothing below can fail. ----------------------
-        self.regs = regs;
-        self.bank_select = bank_select;
-        self.prg_mode = prg_mode;
-        self.chr_mode = chr_mode;
-        self.mirroring = mirroring;
-        self.prg_ram_enabled = prg_ram_enabled;
-        self.prg_ram_protect = prg_ram_protect;
-        self.irq_counter = irq_counter;
-        self.irq_reload_value = irq_reload_value;
-        self.irq_reload_pending = irq_reload_pending;
-        self.irq_assert_pending_next_cycle = irq_assert_pending_next_cycle;
-        self.irq_enabled = irq_enabled;
-        self.irq_pending_line = irq_pending_line;
-        self.last_a12 = last_a12;
-        self.a12_low_cycle = a12_low_cycle;
-        self.cpu_cycle = cpu_cycle;
-        self.revision = revision;
-        // The offset tables depend on the registers and modes committed just
-        // above; rebuild them once, after the commit.
-        self.update_prg_offsets();
-        self.update_chr_offsets();
-        self.prg_ram
-            .copy_from_slice(&data[prg_ram_start..prg_ram_start + prg_ram_len]);
-        self.vram
-            .copy_from_slice(&data[vram_start..vram_start + vram_len]);
-        if self.chr_is_ram {
-            self.chr
-                .copy_from_slice(&data[chr_start..chr_start + chr_part]);
-        }
-        self.mmc6_ram_enabled = mmc6_ram_enabled;
-        self.mmc6_protect = mmc6_protect;
-        self.mcacc_prescaler = mcacc_prescaler;
-        Ok(())
+        self.load_state_inner(data, None)
     }
 }
 
@@ -1875,7 +1932,16 @@ mod tests {
     /// `fixed_4screen` check but failed a mirroring check had already replaced
     /// the register file, the mode bits and both offset tables, leaving a
     /// hybrid of the old state and the rejected blob.
+    ///
+    /// Every rejected blob starts from [`perturbed`], not from `before`
+    /// itself: a blob cloned unchanged from the live state carries the same
+    /// registers, bank select, modes, IRQ counter and RAM, so a loader that
+    /// committed them before refusing would still compare equal and the test
+    /// could not fail. The `bad revision tag` case reaches the last fallible
+    /// check before the commit, so it is the one that catches a write hoisted
+    /// anywhere ahead of it.
     #[test]
+    #[allow(clippy::too_many_lines)] // one scenario per board identity
     fn refused_load_is_atomic() {
         fn expect_refused(m: &mut Mmc3, before: &[u8], blob: &[u8], what: &str) {
             assert!(
@@ -1883,6 +1949,25 @@ mod tests {
                 "{what}: the loader must reject the blob"
             );
             assert_eq!(m.save_state(), before, "{what}: the mapper changed");
+        }
+        /// A copy of `before` that differs in every field the commit phase
+        /// writes from the scalar area (R0-R7 at bytes 1..9, bank select at 9,
+        /// PRG/CHR mode at 10/11, IRQ counter at 16) and in the first RAM byte
+        /// after the revision tag. Each case then plants exactly one defect.
+        fn perturbed(before: &[u8]) -> Vec<u8> {
+            let mut b = before.to_vec();
+            for byte in &mut b[1..9] {
+                *byte ^= 0x5A;
+            }
+            b[9] ^= 0x07;
+            b[10] = u8::from(before[10] == 0);
+            b[11] = u8::from(before[11] == 0);
+            b[16] ^= 0xFF;
+            b[SAVE_REVISION_OFFSET + 1] ^= 0xFF;
+            for i in [1, 8, 9, 10, 11, 16, SAVE_REVISION_OFFSET + 1] {
+                assert_ne!(b[i], before[i], "byte {i} must differ from the live state");
+            }
+            b
         }
 
         // Register-controlled two-screen board in a non-default state.
@@ -1904,21 +1989,53 @@ mod tests {
         let bank = normal.cpu_read(0x8000);
         assert_eq!(normal.current_mirroring(), Mirroring::Horizontal);
 
-        let mut flipped = before.clone();
+        // Control: the perturbed blob itself is valid and loads elsewhere, so
+        // each refusal below is caused by its one planted defect.
+        let mut control = Mmc3::new(
+            synth_prg(8),
+            synth_chr(8),
+            Mirroring::Vertical,
+            0,
+            Mmc3Revision::Nec,
+        )
+        .unwrap();
+        control.load_state(&perturbed(&before)).unwrap();
+        assert_eq!(control.save_state(), perturbed(&before));
+
+        let mut flipped = perturbed(&before);
         flipped[13] = 1; // fixed_4screen
         expect_refused(&mut normal, &before, &flipped, "flipped fixed_4screen");
 
-        let mut pair = before.clone();
+        let mut pair = perturbed(&before);
         pair[12] = 4; // FourScreen on a two-screen board
         expect_refused(&mut normal, &before, &pair, "inconsistent pair");
 
-        let mut tag = before.clone();
+        let mut tag = perturbed(&before);
         tag[12] = 0xFF;
         expect_refused(&mut normal, &before, &tag, "unknown mirroring tag");
 
-        let mut short = before.clone();
+        let mut short = perturbed(&before);
         short.pop();
         expect_refused(&mut normal, &before, &short, "truncated");
+
+        let mut revision = perturbed(&before);
+        revision[SAVE_REVISION_OFFSET] = 0xFF;
+        expect_refused(&mut normal, &before, &revision, "bad revision tag");
+
+        // The pinned loader's revision refusal is atomic too: a valid,
+        // perturbed blob whose only fault is carrying Sharp on a board pinned
+        // to NEC.
+        let mut sharp = perturbed(&before);
+        sharp[SAVE_REVISION_OFFSET] = REVISION_TAG_SHARP;
+        assert!(matches!(
+            normal.load_state_pinned_revision(&sharp, Mmc3Revision::Nec),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            normal.save_state(),
+            before,
+            "pinned revision: the mapper changed"
+        );
 
         assert_eq!(normal.cpu_read(0x8000), bank);
         // Still a working register-controlled board: `$A000` moves mirroring.
@@ -1938,10 +2055,10 @@ mod tests {
         four.cpu_write(0x8000, 6);
         four.cpu_write(0x8001, 2);
         let before = four.save_state();
-        let mut flipped = before.clone();
+        let mut flipped = perturbed(&before);
         flipped[13] = 0;
         expect_refused(&mut four, &before, &flipped, "four-screen flipped");
-        let mut pair = before.clone();
+        let mut pair = perturbed(&before);
         pair[12] = 0; // Horizontal on a four-screen board
         expect_refused(&mut four, &before, &pair, "four-screen pair");
         assert_eq!(four.current_mirroring(), Mirroring::FourScreen);
@@ -1960,7 +2077,7 @@ mod tests {
         hardwired.cpu_write(0x8000, 6);
         hardwired.cpu_write(0x8001, 3);
         let before = hardwired.save_state();
-        let mut swapped = before.clone();
+        let mut swapped = perturbed(&before);
         swapped[12] = 0; // Horizontal
         expect_refused(&mut hardwired, &before, &swapped, "hardwired mirroring");
         assert_eq!(hardwired.current_mirroring(), Mirroring::Vertical);

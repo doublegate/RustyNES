@@ -24,10 +24,15 @@
 //!   A19/A18/A17.
 //! - `$xxx1` `GHIJ KKLS` -- G/H/I: PRG A18/A19/A20 masks (see below); J:
 //!   PRG A20 offset; KK: PRG A22/A21; L: GNROM bank size; S: SC0.
-//! - `$xxx2` `STTT MMMM` -- GNROM CHR offset and mask (not used here; the
-//!   physical board is CHR-RAM only and GNROM mode is not modelled).
-//! - `$xxx3` `NPZP QQRS` -- N: lockout; P: PRG-RAM enable; Z: "weird" MMC3
-//!   mode; P: GNROM mode; QQR: GNROM PRG offset; S: SC1.
+//! - `$xxx2` `STTT MMMM` -- GNROM CHR offset and mask (not used here:
+//!   GNROM mode is not modelled).
+//! - `$xxx3` `NPZP QQRS` -- bit 7 N: lockout (freezes every register but
+//!   `$xxx2`; the page adds "only works in MMC3 mode"); bit 6 P: "weird MMC3
+//!   mode", the high bit of the two-bit banking mode (`$40`); bit 5 Z: "also
+//!   enable PRG RAM in `$5000-$5FFF`"; bit 4 P: GNROM mode, the low banking
+//!   mode bit (`$10`); QQR (bits 3-1): GNROM PRG offset (A16/A15/A14); S
+//!   (bit 0): SC1. Of these only N is acted on; bits 6-4 are stored but
+//!   their modes are not modelled (see below).
 //! - `$xxx4`, `$xxx5` -- mixed CHR-ROM/RAM select and the mega-UNROM bit.
 //!   Tracked for save-state fidelity, not acted on (the physical board is
 //!   CHR-RAM only, and a CHR-ROM image is treated as all-ROM).
@@ -76,6 +81,10 @@
 //! - **"Weird" MMC3 mode** (`$xxx3` bit 6): fixed banks become 0 and the top
 //!   half of each 2 KiB CHR bank is replaced. The 268 page says no known cart
 //!   uses it.
+//! - **PRG-RAM in `$5000-$5FFF`** (`$xxx3` bit 5): on this submapper-1 board
+//!   the outer registers already occupy that window; work RAM is modelled only
+//!   at `$6000-$7FFF`, gated by MMC3 `$A001`, and reads of `$5000-$5FFF` stay
+//!   open bus whatever bit 5 says.
 //! - **64 MiB YH2018A mapping** (SC0/SC1): a different PCB variant; the KT-008
 //!   tops out at 32 MiB PRG.
 //! - **Mixed CHR-ROM/CHR-RAM** (`$xxx4`): the physical KT-008 is CHR-RAM
@@ -107,7 +116,7 @@
 )]
 
 use crate::cartridge::Mirroring;
-use crate::m004_mmc3::{Mmc3, Mmc3Revision, REVISION_TAG_NEC, SAVE_REVISION_OFFSET};
+use crate::m004_mmc3::{Mmc3, Mmc3Revision};
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
 use crate::mmc3_boards::mirror_bank;
 use alloc::string::ToString;
@@ -175,7 +184,9 @@ impl Kt008 {
             chr_rom
         };
         let prg_count_8k = prg_rom.len() / PRG_BANK_8K;
-        let chr_count_1k = (chr.len() / CHR_BANK_1K).max(1);
+        // Never zero: CHR-RAM is 8 KiB, and an empty `chr_rom` selects CHR-RAM,
+        // so a CHR-ROM image here is at least 1 KiB (a non-empty multiple).
+        let chr_count_1k = chr.len() / CHR_BANK_1K;
         Ok(Self {
             core: Mmc3::register_core(mirroring, Mmc3Revision::Nec),
             prg_rom,
@@ -398,10 +409,29 @@ impl Mapper for Kt008 {
     }
 
     fn debug_info(&self) -> MapperDebugInfo {
+        // The core reports its own register file (`mode`, `R0`-`R7`), which
+        // is true of the MMC3 but is not what this board maps: the core has no
+        // view of the outer registers, so an `R6` of `$05` can sit in any of
+        // 256 128 KiB pages. Keep the register rows and append the composed
+        // physical banks the board actually reads, as 8 KiB PRG bank numbers
+        // per CPU window and 1 KiB CHR bank numbers per PPU slot.
         let mut info = self.core.debug_info();
         info.mapper_id = 224;
         info.name = "Jncota KT-008 (224)".to_string();
         info.irq_kind = "PPU A12 (MMC3, NEC)";
+        for window in [0x8000u16, 0xA000, 0xC000, 0xE000] {
+            info.prg_banks.push((
+                format!("${window:04X}"),
+                format!("{:#05x}", self.prg_bank_index(window)),
+            ));
+        }
+        for slot in 0..8u16 {
+            let addr = slot * CHR_BANK_1K as u16;
+            info.chr_banks.push((
+                format!("${addr:04X}"),
+                format!("{:#05x}", self.chr_offset(addr) / CHR_BANK_1K),
+            ));
+        }
         for (i, r) in self.regs.iter().enumerate() {
             info.extra.push((format!("outer{i}"), format!("{r:#04x}")));
         }
@@ -449,16 +479,13 @@ impl Mapper for Kt008 {
         }
         // Construction fixes the MMC3 to the NEC revision and no outer register
         // can change it. A blob tagged Sharp would silently restore the other
-        // zero-latch IRQ behaviour, so refuse it rather than let the board's
-        // fixed identity disagree with its core state. The length check above
-        // guarantees the tag lies inside the core section.
-        if core_len <= SAVE_REVISION_OFFSET || data[HEAD + SAVE_REVISION_OFFSET] != REVISION_TAG_NEC
-        {
-            return Err(MapperError::Invalid(
-                "mapper 224 save state carries a non-NEC MMC3 revision tag".into(),
-            ));
-        }
-        self.core.load_state(&data[HEAD..HEAD + core_len])?;
+        // zero-latch IRQ behaviour, so the core is loaded through its pinned
+        // variant: it checks the revision after its own version and length
+        // checks, inside the same atomic parse, so a malformed core section is
+        // reported as what it is and any refusal leaves the core unchanged.
+        // That is the last fallible step; everything below only copies.
+        self.core
+            .load_state_pinned_revision(&data[HEAD..HEAD + core_len], Mmc3Revision::Nec)?;
         self.regs.copy_from_slice(&data[1..7]);
         let mut cur = HEAD + core_len;
         if self.chr_is_ram {
@@ -485,7 +512,10 @@ pub fn new_m224(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::m004_mmc3::REVISION_TAG_SHARP;
+    use crate::m004_mmc3::{REVISION_TAG_SHARP, SAVE_REVISION_OFFSET};
+
+    /// Wrapper header: version(1) + outer regs(6) + core-length(4).
+    const CORE_OFFSET: usize = 1 + 6 + 4;
 
     fn synth_prg(banks: usize) -> Box<[u8]> {
         // Each 8 KiB bank starts with its own bank number so a read identifies
@@ -674,11 +704,10 @@ mod tests {
     /// The KT-008 fixes the MMC3 to its NEC revision at construction. A state
     /// tagged Sharp would silently change the zero-latch IRQ behaviour (a latch
     /// of 0 fires every scanline on Sharp, stops IRQs on NEC), so it must be
-    /// refused. The wrapper's own header is version(1) + outer regs(6) +
-    /// core-length(4), then the embedded MMC3 blob.
+    /// refused. The wrapper's own header ([`CORE_OFFSET`] bytes) precedes the
+    /// embedded MMC3 blob.
     #[test]
     fn non_nec_mmc3_revision_is_refused() {
-        const CORE_OFFSET: usize = 1 + 6 + 4;
         let m = new_m(128);
         let blob = m.save_state();
 
@@ -698,11 +727,10 @@ mod tests {
 
     /// The KT-008 is a two-screen board (`fixed_4screen` cleared at
     /// construction), and the shared MMC3 loader now rejects a blob that flips
-    /// that byte. Seen through the board under review: the wrapper passes the
-    /// revision check, then the core refuses the inconsistent state.
+    /// that byte. Seen through the board under review: the core refuses the
+    /// inconsistent state before it reaches the revision check.
     #[test]
     fn flipped_fixed_4screen_is_refused() {
-        const CORE_OFFSET: usize = 1 + 6 + 4;
         const MMC3_FIXED_4SCREEN_OFFSET: usize = 13;
         let m = new_m(128);
         let blob = m.save_state();
@@ -734,5 +762,341 @@ mod tests {
         let mut long = blob;
         long.push(0);
         assert!(n.load_state(&long).is_err());
+    }
+
+    /// A 1 KiB-banked CHR-ROM fixture: each bank starts with its own bank
+    /// number, low byte then high byte, like [`synth_prg`].
+    fn synth_chr(banks: usize) -> Box<[u8]> {
+        let mut v = vec![0u8; banks * CHR_BANK_1K];
+        for b in 0..banks {
+            v[b * CHR_BANK_1K] = (b & 0xFF) as u8;
+            v[b * CHR_BANK_1K + 1] = ((b >> 8) & 0x0F) as u8;
+        }
+        v.into_boxed_slice()
+    }
+
+    /// Read the two-byte bank marker at the start of the PRG bank mapped at
+    /// `addr`.
+    fn prg_marker(m: &mut Kt008, addr: u16) -> usize {
+        usize::from(m.cpu_read(addr)) | (usize::from(m.cpu_read(addr + 1)) << 8)
+    }
+
+    /// Read the two-byte bank marker at the start of the CHR bank mapped at
+    /// `addr`.
+    fn chr_marker(m: &mut Kt008, addr: u16) -> usize {
+        usize::from(m.ppu_read(addr)) | (usize::from(m.ppu_read(addr + 1)) << 8)
+    }
+
+    /// Split a Kt008 blob into its wrapper fields, let `edit` change the
+    /// embedded MMC3 section, and reassemble it with the length field matching
+    /// the edited section, so the wrapper's own length check passes and the
+    /// core sees exactly the defect under test.
+    fn with_core_edited(blob: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let core_len = u32::from_le_bytes(blob[7..11].try_into().unwrap()) as usize;
+        let mut core = blob[CORE_OFFSET..CORE_OFFSET + core_len].to_vec();
+        edit(&mut core);
+        let mut out = blob[..7].to_vec();
+        out.extend_from_slice(&(core.len() as u32).to_le_bytes());
+        out.extend_from_slice(&core);
+        out.extend_from_slice(&blob[CORE_OFFSET + core_len..]);
+        out
+    }
+
+    /// CHR-ROM path, from the 268 page's `$xxx0` diagram: `CC` (bits 5-4) is
+    /// "CHR offset (CHR A19, A18) on CHR-ROM-having boards", `A` (bit 7) is
+    /// "CHR mask (CHR A17 from 0: MMC3; 1: alternate)", and `D` (bit 3) is the
+    /// alternate CHR A17. A 1 KiB bank is CHR A19..A10, so the bank number is
+    /// `CC << 8 | A17 << 7 | MMC3 bits 6-0`. The 1 MiB fixture is a power of
+    /// two, so `mirror_bank` is the identity.
+    #[test]
+    fn chr_rom_banks_through_cc_a_and_d() {
+        let mut m = new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+        // CHR mode 0: R2 drives the 1 KiB slot at $1000.
+        m.cpu_write(0x8000, 0x02);
+        m.cpu_write(0x8001, 0x05);
+        // Power-on: CC = 0, A = 0, so the bank is the MMC3's own 0x05.
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x005);
+
+        // CC = 2, A = 1, D = 1: A19..A17 = 1,0,1, low seven bits 0x05.
+        m.cpu_write(0x5000, 0x80 | 0x20 | 0x08);
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x285);
+
+        // A = 0: CHR A17 comes from the MMC3 again, so D is ignored. With
+        // R2 = 0x05 (bit 7 clear) the bank is 0x205; with R2 = 0x85 it is 0x285.
+        m.cpu_write(0x5000, 0x20 | 0x08);
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x205);
+        m.cpu_write(0x8001, 0x85);
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x285);
+
+        // A = 1, D = 0 overrides the MMC3's bit 7 with 0.
+        m.cpu_write(0x5000, 0x80 | 0x20);
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x205);
+    }
+
+    /// CHR-ROM is read-only: a PPU write to `$0000-$1FFF` is ignored.
+    #[test]
+    fn chr_rom_ignores_ppu_writes() {
+        let mut m = new_m224(synth_prg(128), synth_chr(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x8000, 0x02);
+        m.cpu_write(0x8001, 0x05);
+        assert_eq!(m.ppu_read(0x1000), 0x05);
+        m.ppu_write(0x1000, 0xEE);
+        assert_eq!(m.ppu_read(0x1000), 0x05);
+        assert!(m.debug_chr_rom_mut().is_some(), "CHR-ROM is exposed as ROM");
+    }
+
+    /// A CHR-ROM board saves no CHR bytes (`chr_is_ram == false`), so its blob
+    /// is 8 KiB shorter than a CHR-RAM board's, round-trips through another
+    /// CHR-ROM board, and is refused by a CHR-RAM board as the wrong length.
+    #[test]
+    fn chr_rom_save_state_round_trips_without_chr() {
+        let chr_rom_board =
+            || new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+        let mut m = chr_rom_board();
+        m.cpu_write(0x5000, 0x80 | 0x20 | 0x08);
+        m.cpu_write(0x8000, 0x02);
+        m.cpu_write(0x8001, 0x05);
+        m.cpu_write(0x6000, 0x5A);
+        let blob = m.save_state();
+        assert_eq!(blob.len() + 8 * CHR_BANK_1K, new_m(128).save_state().len());
+
+        let mut n = chr_rom_board();
+        n.load_state(&blob).unwrap();
+        assert_eq!(chr_marker(&mut n, 0x1000), 0x285);
+        assert_eq!(n.cpu_read(0x6000), 0x5A);
+        assert_eq!(n.save_state(), blob);
+
+        let mut ram_board = new_m(128);
+        assert!(matches!(
+            ram_board.load_state(&blob),
+            Err(MapperError::WrongLength { .. })
+        ));
+    }
+
+    /// PRG A20, from the `$xxx1` diagram: `I` (bit 5) is "PRG mask (PRG A20
+    /// from 0: offset; 1: MMC3)" and `J` (bit 4) is the A20 offset. A20 is
+    /// bit 7 of the 8 KiB bank number. 2 MiB fixture (256 banks).
+    #[test]
+    fn prg_a20_follows_i_and_j() {
+        let mut m = new_m(256);
+        m.cpu_write(0x8000, 0x06);
+        m.cpu_write(0x8001, 0x80); // MMC3 bit 7 set
+        // I = 0, J = 0: A20 is the offset, 0. H = 0 and E2 = 0 force A19 low.
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x00);
+        // I = 0, J = 1: A20 is the offset, 1, whatever the MMC3 says.
+        m.cpu_write(0x5001, 0x10);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x80);
+        m.cpu_write(0x8001, 0x00);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x80);
+        // I = 1, J = 1: A20 is the MMC3's bit 7 (now 0); J is ignored.
+        m.cpu_write(0x5001, 0x30);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x00);
+        m.cpu_write(0x8001, 0x80);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x80);
+    }
+
+    /// PRG A19 and A17 literals, from the `$xxx0` diagram: `EEE` is "PRG
+    /// offset (PRG A19, A18, A17)". E2 (bit 2) is A19 while `H` is 0 (the
+    /// power-on value); E0 (bit 0) is A17 while `B` (bit 6) is 1.
+    #[test]
+    fn prg_e2_and_e0_offsets() {
+        let mut m = new_m(256);
+        m.cpu_write(0x8000, 0x06);
+        m.cpu_write(0x8001, 0x40); // MMC3 bit 6 (A19) set
+        // H = 0, E2 = 0: the MMC3's A19 is ignored.
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x00);
+        // E2 = 1: A19 = 1 -> bank 0x40, independent of the MMC3 bit.
+        m.cpu_write(0x5000, 0x04);
+        m.cpu_write(0x8001, 0x00);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x40);
+        // B = 1, E0 = 1, E2 = 0: A17 = 1 -> bank 0x10.
+        m.cpu_write(0x5000, 0x40 | 0x01);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x10);
+        // B = 1, E0 = 0: the MMC3's bit 4 is ignored while B is set.
+        m.cpu_write(0x8001, 0x10);
+        m.cpu_write(0x5000, 0x40);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x00);
+    }
+
+    /// PRG A24..A21, from "The CCKK bits are always connected to PRG
+    /// A24..A21": `CC` (`$xxx0` bits 5-4) is A24/A23 (bank bits 11/10) and
+    /// `KK` (`$xxx1` bits 3-2) is A22/A21 (bank bits 9/8). The 32 MiB fixture
+    /// (4096 banks, the KT-008's documented maximum) is a power of two, so no
+    /// bit is reduced away.
+    #[test]
+    fn prg_cc_and_kk_select_the_2mib_window() {
+        let mut m = new_m(4096);
+        m.cpu_write(0x5000, 0x10); // CC = 1: A23
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x400);
+        m.cpu_write(0x5000, 0x30); // CC = 3: A24, A23
+        assert_eq!(prg_marker(&mut m, 0x8000), 0xC00);
+        // The fixed $E000 bank keeps its power-on low bits ($3F) inside the
+        // selected window.
+        assert_eq!(prg_marker(&mut m, 0xE000), 0xC3F);
+        m.cpu_write(0x5000, 0x20); // CC = 2
+        m.cpu_write(0x5001, 0x0C); // KK = 3
+        assert_eq!(prg_marker(&mut m, 0x8000), 0xB00);
+    }
+
+    /// With `H` = 1 and `I` = 1 the MMC3 drives PRG A19 and A20 from bits 6
+    /// and 7 of R6/R7, so the bank value must reach the composition as all
+    /// eight bits (the page's "Supports MMC3 anywhere between 128 KiB and
+    /// 2 MiB", i.e. 256 8 KiB banks). A core that masked R6/R7 to the stock
+    /// MMC3's six bits would map these to 0x05 and 0x03.
+    #[test]
+    fn r6_r7_bits_6_and_7_reach_a19_a20() {
+        let mut m = new_m(256);
+        m.cpu_write(0x5001, 0x40 | 0x20); // H = 1, I = 1
+        m.cpu_write(0x8000, 0x06);
+        m.cpu_write(0x8001, 0xC5); // R6: A20 = 1, A19 = 1, A18/A17 = 0, low 5
+        m.cpu_write(0x8000, 0x07);
+        m.cpu_write(0x8001, 0x83); // R7: A20 = 1, A19 = 0, low 3
+        assert_eq!(prg_marker(&mut m, 0x8000), 0xC5);
+        assert_eq!(prg_marker(&mut m, 0xA000), 0x83);
+        m.cpu_write(0x8000, 0x06);
+        m.cpu_write(0x8001, 0x40);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x40);
+    }
+
+    /// The board's MMC3 is the NEC revision: an explicit `$C001` reload to a
+    /// latch of 0 raises one IRQ, and the counter's natural reload to 0 on
+    /// later scanlines stays silent (Sharp would fire on every one).
+    #[test]
+    fn nec_zero_latch_irq_through_the_board() {
+        fn a12_rise(m: &mut Kt008) {
+            m.notify_a12(false);
+            for _ in 0..4 {
+                m.notify_cpu_cycle();
+            }
+            m.notify_a12(true);
+            m.notify_cpu_cycle();
+        }
+        let mut m = new_m(128);
+        m.cpu_write(0xC000, 0);
+        m.cpu_write(0xC001, 0);
+        m.cpu_write(0xE001, 0);
+        a12_rise(&mut m);
+        assert!(m.irq_pending(), "the $C001 reload to 0 asserts once");
+        m.cpu_write(0xE000, 0);
+        m.cpu_write(0xE001, 0);
+        assert!(!m.irq_pending());
+        for _ in 0..3 {
+            a12_rise(&mut m);
+            assert!(!m.irq_pending(), "NEC: a latch of 0 does not repeat");
+        }
+    }
+
+    /// MMC3 `$A001` = `$C0`: work RAM enabled but write-protected, so reads
+    /// return the stored byte and writes are dropped.
+    #[test]
+    fn wram_write_protect_via_a001() {
+        let mut m = new_m(128);
+        m.cpu_write(0x6000, 0x11);
+        m.cpu_write(0xA001, 0xC0);
+        assert!(!m.cpu_read_unmapped(0x6000));
+        m.cpu_write(0x6000, 0x22);
+        assert_eq!(m.cpu_read(0x6000), 0x11);
+        m.cpu_write(0xA001, 0x80);
+        m.cpu_write(0x6000, 0x22);
+        assert_eq!(m.cpu_read(0x6000), 0x22);
+    }
+
+    /// The constructor refuses an empty PRG-ROM, a PRG-ROM that is not a
+    /// multiple of 8 KiB, and a CHR-ROM that is not a multiple of 1 KiB.
+    #[test]
+    fn constructor_rejects_bad_sizes() {
+        let build = |prg: usize, chr: usize| {
+            new_m224(
+                vec![0u8; prg].into_boxed_slice(),
+                vec![0u8; chr].into_boxed_slice(),
+                Mirroring::Vertical,
+            )
+        };
+        assert!(matches!(build(0, 0), Err(MapperError::Invalid(_))));
+        assert!(matches!(build(0x1000, 0), Err(MapperError::Invalid(_))));
+        assert!(matches!(build(0x2000, 0x200), Err(MapperError::Invalid(_))));
+        assert!(build(0x2000, 0).is_ok());
+        assert!(build(0x2000, 0x400).is_ok());
+    }
+
+    /// The debugger reports the banks the board maps, not just the core's
+    /// registers. `KK` = 1 moves every PRG window into the second 2 MiB page
+    /// (bank bit 8), which the core cannot see: `$8000` (R6 = 0) is 0x100 and
+    /// the fixed `$E000` is 0x13F. CHR-RAM ignores the outer bits, so `$0000`
+    /// (R0 = 2) reports bank 2.
+    #[test]
+    fn debug_info_reports_composed_banks() {
+        fn row<'a>(
+            rows: &'a [(alloc::string::String, alloc::string::String)],
+            key: &str,
+        ) -> &'a str {
+            match rows.iter().find(|(k, _)| k == key) {
+                Some((_, v)) => v,
+                None => panic!("missing row {key}"),
+            }
+        }
+        let mut m = new_m(512);
+        m.cpu_write(0x5001, 0x04);
+        m.cpu_write(0x8000, 0x00);
+        m.cpu_write(0x8001, 0x02);
+        let info = m.debug_info();
+        assert_eq!(row(&info.prg_banks, "$8000"), "0x100");
+        assert_eq!(row(&info.prg_banks, "$E000"), "0x13f");
+        assert_eq!(row(&info.chr_banks, "$0000"), "0x002");
+        // The composed rows agree with what the CPU actually reads.
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x100);
+        assert_eq!(prg_marker(&mut m, 0xE000), 0x13F);
+    }
+
+    /// A malformed core section is reported as what it is. The revision is
+    /// checked inside the core's own parse, after its version and length
+    /// checks, so a short core is `WrongLength` and a bad version is
+    /// `UnsupportedVersion`; only a well-formed Sharp-tagged core is the
+    /// revision refusal. Every refusal leaves the board unchanged.
+    #[test]
+    fn core_section_errors_keep_their_kind() {
+        let mut src = new_m(128);
+        src.cpu_write(0x5001, 0x40);
+        src.cpu_write(0x8000, 0x06);
+        src.cpu_write(0x8001, 0x09);
+        let blob = src.save_state();
+
+        let mut victim = new_m(128);
+        victim.cpu_write(0x6000, 0x33);
+        let before = victim.save_state();
+
+        let short = with_core_edited(&blob, |c| c.truncate(20));
+        assert!(matches!(
+            victim.load_state(&short),
+            Err(MapperError::WrongLength { .. })
+        ));
+        let empty = with_core_edited(&blob, Vec::clear);
+        assert!(matches!(
+            victim.load_state(&empty),
+            Err(MapperError::WrongLength { .. })
+        ));
+        let version = with_core_edited(&blob, |c| {
+            c[0] = 0xEE;
+            c.truncate(20);
+        });
+        assert!(matches!(
+            victim.load_state(&version),
+            Err(MapperError::UnsupportedVersion(0xEE))
+        ));
+        let sharp = with_core_edited(&blob, |c| c[SAVE_REVISION_OFFSET] = REVISION_TAG_SHARP);
+        assert!(matches!(
+            victim.load_state(&sharp),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            victim.save_state(),
+            before,
+            "a refused load changed the board"
+        );
+
+        // Control: the unedited blob reassembles byte-identically and loads.
+        assert_eq!(with_core_edited(&blob, |_| {}), blob);
+        victim.load_state(&blob).unwrap();
+        assert_eq!(victim.save_state(), blob);
     }
 }
