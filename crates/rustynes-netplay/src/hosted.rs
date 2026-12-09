@@ -576,6 +576,30 @@ impl Parser<'_> {
     }
 }
 
+/// The TLS settings every `ureq` agent in this module is built with: rustls
+/// over *ring*.
+///
+/// ureq 3.6 made aws-lc-rs its default rustls provider. With only its
+/// `rustls-no-provider` feature enabled (see `Cargo.toml`) it has no provider to
+/// fall back on and fails the request instead, so each agent names *ring*, the
+/// provider every target has built since v1.8. Per agent, not through a
+/// process-wide `CryptoProvider::install_default` that another crate could race.
+///
+/// `allow(deprecated)`: rustls 0.23.48 deprecates `ring::default_provider`
+/// because *ring* has no post-quantum key exchange. Adopting aws-lc-rs (and the
+/// C build it brings to every desktop, mobile and libretro target) is a
+/// maintainer decision recorded in `docs/agents/dependencies.md`, not one a
+/// dependency sweep takes on its own.
+#[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
+#[allow(deprecated)]
+fn ring_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build()
+}
+
 /// Fetch credentials from a hosted base (native, blocking, one request).
 ///
 /// The request is a `POST` with an empty body: the Worker refuses `GET`.
@@ -587,6 +611,7 @@ impl Parser<'_> {
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
 pub fn fetch_ice(base: &str, timeout: std::time::Duration) -> Result<HostedIce, HostedIceError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(ring_tls())
         .timeout_global(Some(timeout))
         // Refusals (429, 503) carry the JSON reason the caller reports.
         .http_status_as_error(false)
@@ -623,6 +648,30 @@ pub fn turn_config(ice: &HostedIce) -> Option<crate::relay::TurnConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs; the agent here must name
+    /// *ring* explicitly (see [`ring_tls`]). A provider is set, and it is
+    /// *ring*'s: no post-quantum (ML-KEM) key-exchange group, which aws-lc-rs's
+    /// default provider offers first.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
+    #[allow(deprecated)]
+    #[test]
+    fn agents_use_the_ring_provider() {
+        let tls = ring_tls();
+        let provider = tls
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("ring_tls() names a provider");
+        let ring = rustls::crypto::ring::default_provider();
+        let names = |p: &rustls::crypto::CryptoProvider| {
+            p.kx_groups
+                .iter()
+                .map(|g| format!("{:?}", g.name()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(provider), names(&ring));
+        assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+    }
 
     /// The Worker's success answer, as `services/hosted/test/turn.test.ts`
     /// pins it (port-53 URLs already dropped).

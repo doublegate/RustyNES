@@ -250,7 +250,7 @@ pub fn render(ctx: &egui::Context) {
             return;
         };
         let pane = ctx.content_rect().size() * 0.5;
-        let [iw, ih] = tex.size();
+        let [iw, ih] = tex.resolution();
         let img_w = pane.x * 0.82;
         let img_h = img_w * (ih as f32 / iw as f32);
         let mut open = s.open;

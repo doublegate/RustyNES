@@ -230,6 +230,7 @@ fn http_config(
     builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
 ) -> ureq::config::Config {
     builder
+        .tls_config(crate::ring_tls())
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         // Report the real status + body for non-2xx instead of an `Err` (ureq 3's
         // `StatusCode` error drops the body the script wants).

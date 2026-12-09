@@ -219,6 +219,7 @@ fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
 /// bytes back. Exits when the job sender is dropped (cache Drop).
 fn worker_loop(job_rx: &Receiver<String>, fetch_tx: &Sender<BadgeFetch>) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(crate::ring_tls())
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         .build()
         .into();
@@ -321,10 +322,12 @@ mod tests {
                 .expect("png data");
         }
         let image = decode_png(&out).expect("decode");
-        assert_eq!(image.size, [1, 1]);
-        assert_eq!(image.pixels.len(), 1);
+        // egui 0.38 made `ColorImage`'s fields private (`size` is now the
+        // `resolution()` accessor, `pixels` the `pixels()` one).
+        assert_eq!(image.resolution(), [1, 1]);
+        assert_eq!(image.pixels().len(), 1);
         assert_eq!(
-            image.pixels[0],
+            image.pixels()[0],
             egui::Color32::from_rgba_unmultiplied(0xFF, 0, 0, 0xFF)
         );
     }

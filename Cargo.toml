@@ -169,13 +169,14 @@ winit = "0.30"
 # wasm32 (for browsers without WebGPU: Linux Firefox, pre-A12 iOS).
 # No effect on native builds. WebGPU-primary is on by default.
 #
-# MOVES WITH THE egui TIER BELOW: `egui-wgpu` 0.37 requires wgpu ^30, and a graph
-# holding two wgpu majors fails every device/queue handoff, so wgpu, naga and
-# egui are one atomic bump.
+# MOVES WITH THE egui TIER BELOW: `egui-wgpu` 0.38 still requires wgpu ^30, and a
+# graph holding two wgpu majors fails every device/queue handoff, so wgpu, naga
+# and egui are one atomic bump. wgpu 31 (2026-12-04) waits for an egui-wgpu that
+# accepts it (checked at v3.7.2: egui-wgpu 0.38.0 declares `wgpu ^30.0`).
 wgpu = { version = "30", features = ["webgl"] }
 cpal = "0.18"
 # ---------------------------------------------------------------------------
-# egui / egui-wgpu / egui-winit 0.37 -- straight from crates.io (v3.4.0).
+# egui / egui-wgpu / egui-winit 0.38 -- straight from crates.io (since v3.4.0).
 #
 # From 2026-09-28 to v3.4.0 egui-winit was VENDORED at `vendor/egui-winit/`,
 # because egui-winit 0.36.2 did not compile for wasm32, and RustyNES ships a wasm
@@ -225,12 +226,12 @@ cpal = "0.18"
 #   proportional family only through them. Enabling it keeps the exact font
 #   set 0.36's defaults loaded. Pinned by the frontend test
 #   `icons::tests::the_shell_font_set_covers_every_glyph_the_ui_draws`.
-egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
-egui-wgpu = "0.37"
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+egui-wgpu = "0.38"
 # `links` enables egui-winit's URL opener (webbrowser) so hyperlinks (e.g. the
 # About window's GitHub link) actually launch the default browser; without it
 # (default-features = false drops it) hyperlink_to is inert.
-egui-winit = { version = "0.37", default-features = false, features = ["links", "wayland", "x11"] }
+egui-winit = { version = "0.38", default-features = false, features = ["links", "wayland", "x11"] }
 gilrs = "0.11"
 rfd = "0.18"
 directories = "6"

@@ -335,10 +335,34 @@ pub const RA_USER_AGENT: &str = concat!(
     env!("RCHEEVOS_VERSION")
 );
 
+/// The TLS settings every `ureq` agent in this crate is built with: rustls
+/// over *ring*.
+///
+/// ureq 3.6 made aws-lc-rs its default rustls provider. With only its
+/// `rustls-no-provider` feature enabled (see `Cargo.toml`) it has no provider to
+/// fall back on and fails the request instead, so each agent names *ring*, the
+/// provider every target has built since v1.8. Per agent, not through a
+/// process-wide `CryptoProvider::install_default` that another crate could race.
+///
+/// `allow(deprecated)`: rustls 0.23.48 deprecates `ring::default_provider`
+/// because *ring* has no post-quantum key exchange. Adopting aws-lc-rs (and the
+/// C build it brings to every desktop, mobile and libretro target) is a
+/// maintainer decision recorded in `docs/agents/dependencies.md`, not one a
+/// dependency sweep takes on its own.
+#[allow(deprecated)]
+fn ring_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build()
+}
+
 /// The shipped [`Fetch`]: one `ureq::Agent` with RA's User-Agent and a 30 s
 /// request timeout.
 fn ureq_fetch() -> Fetch {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(ring_tls())
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .user_agent(RA_USER_AGENT)
         // We hand rcheevos the real status code + body for 4xx/5xx, so do NOT turn
@@ -468,6 +492,30 @@ pub extern "C" fn server_call_trampoline(
 
 #[cfg(test)]
 mod tests {
+    use super::ring_tls;
+
+    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs; the agent here must name
+    /// *ring* explicitly (see [`ring_tls`]). A provider is set, and it is
+    /// *ring*'s: no post-quantum (ML-KEM) key-exchange group, which aws-lc-rs's
+    /// default provider offers first.
+    #[allow(deprecated)]
+    #[test]
+    fn agents_use_the_ring_provider() {
+        let tls = ring_tls();
+        let provider = tls
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("ring_tls() names a provider");
+        let ring = rustls::crypto::ring::default_provider();
+        let names = |p: &rustls::crypto::CryptoProvider| {
+            p.kx_groups
+                .iter()
+                .map(|g| format!("{:?}", g.name()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(provider), names(&ring));
+        assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+    }
 
     /// v2.7.4 (MOB-04): a worker still busy is detached after the grace period
     /// instead of joined; one that finishes in time is joined.

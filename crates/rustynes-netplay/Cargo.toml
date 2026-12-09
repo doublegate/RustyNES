@@ -25,7 +25,7 @@ workspace = true
 # pure-session builds never see it. Pulls a SYNC WebSocket client (`tungstenite`
 # + rustls) — NO tokio — so it cross-compiles to aarch64-linux-android.
 default = ["netplay-client"]
-netplay-client = ["dep:tungstenite", "dep:ureq"]
+netplay-client = ["dep:tungstenite", "dep:ureq", "dep:rustls"]
 signaling-server = ["dep:tokio", "dep:tokio-tungstenite", "dep:futures-util", "dep:serde_json"]
 
 [dependencies]
@@ -59,7 +59,13 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # (`src/hosted.rs`, `fetch_ice`). The same pure-Rust TLS stack (`rustls`, no
 # OpenSSL) the RetroAchievements client already pulls into the mobile bridge,
 # so it adds no new crates to the Android/iOS builds. Part of `netplay-client`.
-ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+# ureq 3.6 made aws-lc-rs (C, via `aws-lc-sys`) its default rustls provider
+# behind the `rustls` feature. v3.7.2 keeps *ring*, the provider every target
+# has built since v1.8: `rustls-no-provider` + `rustls-webpki-roots` is exactly
+# 3.5's `rustls` minus the provider, and the direct `rustls` (`ring`) below is
+# handed to each agent through `TlsConfig::unversioned_rustls_crypto_provider`.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 
 # v2.5.0 Phase C — WebRTC transport scaffold for the browser (wasm32 only).
 # The native build (UDP/std::net) needs none of these; on wasm they back the
