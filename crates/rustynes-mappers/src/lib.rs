@@ -131,6 +131,7 @@ mod m180_nichibutsu180;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m196_mrcm;
+mod m199_fs309;
 mod m210_namco175;
 mod m228_action52;
 mod m230_reset_multicart;
@@ -256,6 +257,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
+pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
@@ -1750,6 +1752,17 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // `m252_waixing_vrc4.rs`).
         252 => Box::new(
             Waixing252::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 199: Waixing FS309, the documented subset only (`m199_fs309.rs`).
+        // The NESdev 199 page is a stub pointing at 176/TNROM: it documents an
+        // MMC3, the 12 KiB `$5000-$7FFF` window inside 32 KiB battery PRG-RAM,
+        // unbanked 8 KiB CHR-RAM and >512 KiB PRG, but not the FS309-specific
+        // extra bank registers. Those are deliberately not modelled (firewall:
+        // no other emulator's source). Tier BestEffort, and a game that needs
+        // the missing registers is a documented gap rather than a guess.
+        199 => Box::new(
+            Fs309::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 230: the reset-switched 22-in-1 (Contra + multicart); the console

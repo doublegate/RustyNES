@@ -223,19 +223,23 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
     //
-    // 27 -> 28 in the unreleased mapper change: 59, BMC-T3H53 / BMC-D1038,
-    // is a page-only address-latched multicart with a jumper value the page
-    // does not state and no staged dump; 196, the MRCM MMC3 clone, gives no
-    // register masks of its own, and iNES 1.0 cannot name a submapper, so its
-    // model runs the page's submapper-0 heuristic. Both stay BestEffort. Then
-    // 28 -> 29: the four FDS-to-cartridge PCBs of 108 are page-only boards too
-    // (the scan/heuristic choice and the power-on registers are the model's),
-    // with no staged dump. 29 -> 30: 558, Yànchéng YC-03-09, is page-only as
-    // well, and its 93C66 EEPROM protocol is undocumented, so its save is not
-    // implemented.
+    // Then 27 -> 32 across the five unreleased mappers: 59, BMC-T3H53 /
+    // BMC-D1038, is a page-only address-latched multicart with a jumper value
+    // the page does not state and no staged dump; 196, the MRCM MMC3 clone,
+    // gives no register masks of its own, and iNES 1.0 cannot name a
+    // submapper, so its model runs the page's submapper-0 heuristic; 108, the
+    // four FDS-to-cartridge PCBs, is page-only as well (the scan/heuristic
+    // choice and the power-on registers are the model's); 558, Yànchéng
+    // YC-03-09, is page-only and its 93C66 EEPROM protocol is undocumented, so
+    // its save is not implemented; and 199 (Waixing FS309) arrived BestEffort
+    // on the documented MMC3/RAM-window subset, its NESdev page omitting the
+    // FS309-specific extra bank registers. The 256 KiB synthetic geometry and
+    // CHR-RAM default suit 199, so no `synth_for` arm is needed: the MMC3 fixes
+    // the last 8 KiB bank at $E000, which carries the reset vector, and the
+    // board's CHR memory is RAM.
     assert_eq!(
         ids.len(),
-        30,
+        32,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

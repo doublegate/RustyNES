@@ -241,7 +241,16 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // That is a documented approximation, not the board any one dump
         // runs on, so the family is register-decode tested only and stays out
         // of the accuracy gate (`m196_mrcm.rs`, module docs).
-        | 230 | 196 => {
+        //
+        // --- v3.8.0 BestEffort: 199 (Waixing FS309). Its NESdev page is a
+        // stub pointing at 176/TNROM and documents only the MMC3 subset, the
+        // 12 KiB `$5000-$7FFF` window inside 32 KiB battery PRG-RAM and
+        // unbanked CHR-RAM; the FS309-specific extra bank registers are
+        // missing. The documented subset is implemented and unit-tested
+        // (`m199_fs309.rs`), but a page with a known documentation gap cannot
+        // back an accuracy claim, and the missing registers are not guessed
+        // from another emulator. No redistributable dump is staged either.
+        | 230 | 196 | 199 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -357,7 +366,7 @@ mod tests {
         230,
         // v3.7.x: the MRCM MMC3 clone (submapper-0 heuristic; see the
         // classifier arm above and `m196_mrcm.rs`).
-        196,
+        196, 199, // v3.8.0: NESdev stub; the FS309 extra registers are undocumented.
     ];
 
     #[test]

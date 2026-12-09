@@ -1172,6 +1172,19 @@ originals (*Pet Family*, *Pet Evolve*, *Pokémon: Diamond*, *Pokémon: Red*,
 |------|-----|--------------|------|-----|-------|
 | 558 | — | Yànchéng YC-03-09 / Wàixīng (`NES_2.0_Mapper_558`) | BestEffort | — | `m558_yc0309.rs`. One 32 KiB switchable PRG bank at `$8000-$FFFF`, 8 KiB unbanked CHR-RAM (`$0000-$1FFF`), hard-wired mirroring, 8 KiB PRG-RAM at `$6000-$7FFF`. `$5000` = `.... PPPP` (PRG A18..A15), `$5100` = `.... ..PP` (PRG A20..A19). `$5300` bit 0 swaps D0/D1 on writes to `$5000-$5200` (0 = swap, 1 = leave); bit 2 forces PRG A15/A16 high when 0, so reset (`$00`) selects 32 KiB bank #3; bit 1 has no effect the page describes and is ignored. `$5200` = 93C66 Microwire CS/CLK/DAT and `$5500` read = DAT input, not modelled. The `$5100` mask `$FB00` leaves A10 undecoded, so a write to `$5500-$55FF` lands in the high bank too. **Not modelled: the 93C66 serial EEPROM protocol** (the page gives the ports, not the command/response cycles), so the Yànchéng save is not implemented; the Wàixīng WRAM is provided and exposed as `sram()`. BestEffort: page-only, no staged dump, EEPROM gap. |
 
+### v3.8.0 batch: Waixing FS309 (mapper 199) — documented subset
+
+The `INES_Mapper_199` page is a stub that points at `INES_Mapper_176`/TNROM.
+It specifies a TNROM-compatible MMC3, 32 KiB of battery PRG-RAM of which 12 KiB
+is visible at `$5000-$7FFF`, 8 KiB of unbanked CHR-RAM, and an MMC3 clone that
+addresses more than 512 KiB of PRG. It does **not** give the FS309-specific
+extra bank-register map, and that map is not inferred from another emulator's
+source under the project firewall.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 199 | — | Waixing FS309 (`INES_Mapper_199`, stub → `INES_Mapper_176`/TNROM) | BestEffort | MMC3 A12 | `m199_fs309.rs`, the documented subset only. A TNROM-compatible MMC3: R0-R7 and the `$8000` mode bits, `$A000` H/V mirroring, `$A001` RAM enable/protect, and the `$C000`/`$C001`/`$E000`/`$E001` A12 scanline counter. The 32 KiB battery PRG-RAM is exposed whole through `sram()`; its **low 12 KiB** is the `$5000-$7FFF` window, so `$6000-$7FFF` is the top 8 KiB of that window (not a stock MMC3's 8 KiB at RAM offset 0). The page does not say which 12 KiB of the chip the window is, nor whether the window follows `$A001`; this model chooses the low 12 KiB and applies `$A001` enable/protect, both pinned by unit tests. CHR is 8 KiB of unbanked RAM: R0-R5 and `$8000` bit 7 do not affect it (the page says games do not initialise the CHR registers contiguously). >512 KiB PRG works through the MMC3 core's selector masking, so a 1 MiB image uses seven bank bits. A write of `$02` to `$5FF3` is battery RAM here; mapper-176 detection and reassignment are not implemented. **Not modelled:** the FS309-specific extra PRG/CHR bank registers, because no NESdev page gives a register map. A game that needs them will bank wrongly; that is a reported gap, not a guess. Tier BestEffort: the page has a documented hole and no redistributable dump is staged. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1184,20 +1197,20 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **212 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-31 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **213 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+32 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
 mappers 59 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108 (the
-FDS-to-cartridge conversions) and 558 (Yànchéng YC-03-09) add four more
-BestEffort families; see above). Submapper-level exceptions: 91.1 and 176.2 are
-BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
-unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
+FDS-to-cartridge conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309)
+add five more BestEffort families; see above). Submapper-level exceptions: 91.1
+and 176.2 are BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and
+12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **31** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **32** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
@@ -1208,12 +1221,14 @@ unreleased), a page-only address-latched multicart with an unstated jumper
 value; 196 (the MRCM MMC3 clone, unreleased), whose variant an iNES-1.0 header
 cannot name, so it runs the page's submapper-0 heuristic; 108 (FDS-to-cartridge
 conversions, unreleased), whose iNES 1.0 path runs the page's own
-disambiguation heuristic and whose power-on registers are the model's; and 558
+disambiguation heuristic and whose power-on registers are the model's; 558
 (Yànchéng YC-03-09, unreleased), page-only with its 93C66 EEPROM protocol
-unmodelled. 558 needs its own boot-smoke arm: it resets into 32 KiB bank #3, so
-the sweep builds it as four 32 KiB banks (8 x 16 KiB) to put the fixture's reset
-vector in the bank the board actually maps. 111 left the list at v2.9.6
-(its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
+unmodelled, which needs its own boot-smoke arm because it resets into 32 KiB
+bank #3, so the sweep builds it as four 32 KiB banks (8 x 16 KiB) to put the
+fixture's reset vector in the bank the board actually maps; and 199 from v3.8.0,
+whose NESdev page omits the FS309-specific extra bank registers. 111 left the
+list at v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board;
+GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
 (`crates/rustynes-test-harness/tests/v21_best_effort_sweep.rs`) exercises the

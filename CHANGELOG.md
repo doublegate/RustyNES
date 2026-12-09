@@ -37,7 +37,7 @@ cycle-accurate core later replaced.
   this crate stays the reset-based NROM-128 4-in-1 the page's Errata says T3H53
   displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
   **BestEffort** (register-decode and save-state tests, no staged dump); the
-  boot-smoke sweep count moves 27 → 28.
+  boot-smoke sweep gains one BestEffort family.
 - **Mapper 196 (MRCM MMC3 clone).** The clone's CPU `A0` input is wired to
   `A1` or `A2` instead of `A0`, so every even/odd MMC3 register pair moves, and
   one variant also banks PRG in mapper-189-style 32 KiB amounts. Written from
@@ -52,7 +52,7 @@ cycle-accurate core later replaced.
   nibble, the whole `$8000-$FFFF` window from that one 32 KiB bank). That is an
   approximation of either wired board rather than the identity of one, so an
   exact run needs the NES 2.0 submapper; the module docs say what it does when
-  the header is silent. `BestEffort` (`BEST_EFFORT_IDS` 27 → 28): register-decode
+  the header is silent. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode
   and save-state tests only, no redistributable dump, and excluded from the
   accuracy gate. The page's silent points are recorded assumptions pinned by
   tests — submapper 3 powers on in 32 KiB bank 0, the heuristic's trigger write
@@ -77,7 +77,7 @@ cycle-accurate core later replaced.
   4; NES 2.0 submapper 0 and undefined values take the same path. The page's
   FCEUX/Mesen write-address snippet is documented as the alternative it is, not
   used as the decode, because it leaves the fixed-PRG board's `$6000` window
-  undefined. `BestEffort` (`BEST_EFFORT_IDS` 27 → 28): register-decode,
+  undefined. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode,
   bank-window, CHR-RAM/ROM and save-state tests only, no staged dump, and
   excluded from the accuracy gate. The page's silent points are recorded
   assumptions pinned by tests: both bank registers power on at 0, bank numbers
@@ -102,8 +102,23 @@ cycle-accurate core later replaced.
   claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM.
   Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
   (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
-  27 → 28, and 558 gets a `synth_for` arm that builds four 32 KiB banks
+  by one, and 558 gets a `synth_for` arm that builds four 32 KiB banks
   (8 × 16 KiB) so its bank-#3 reset vector is reachable.
+- **iNES mapper 199 (Waixing FS309), the documented subset.** The board now
+  loads: a TNROM-compatible MMC3 (R0-R7, `$A000` mirroring, `$A001` RAM
+  enable/protect, the A12 scanline counter), the 32 KiB battery PRG-RAM with
+  its low 12 KiB at `$5000-$7FFF`, and 8 KiB of unbanked CHR-RAM that ignores
+  the MMC3 CHR bank registers. PRG images above 512 KiB bank through the MMC3
+  clone's extra selector bits (a 1 MiB image uses seven). The board is
+  **BestEffort**: the NESdev 199 page points at 176/TNROM and does not give the
+  FS309-specific extra PRG/CHR bank-register map, so those registers are
+  deliberately not modelled rather than inferred from another emulator. A game
+  that needs them is a documented gap. Which 12 KiB of the 32 KiB chip the
+  window is, and whether the window follows `$A001`, are not stated on the page;
+  this model uses the low 12 KiB and applies `$A001`, and unit tests pin both
+  choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM.
+  Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
+  `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
 
 ### Fixed
 
