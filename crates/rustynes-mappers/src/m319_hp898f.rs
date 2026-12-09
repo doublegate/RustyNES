@@ -69,15 +69,13 @@
 //!   as horizontal. This is a choice pinned by
 //!   `power_on_maps_bank_zero_to_both_windows`; the page documents no power-on
 //!   value.
-//! * **Console reset.** The page says nothing about the RESET button. This
-//!   model keeps the [`Mapper::reset`] default (a no-op): `$6000`, `$6004`
-//!   and the nametable RAM all keep their values across a soft reset, and
-//!   only a power cycle (which rebuilds the mapper) returns to the power-on
-//!   state above. That is the trait's documented rule for every board whose
-//!   page does not wire reset into its logic, and a multicart menu that wants
-//!   a known bank after RESET has to write the registers itself, as it does at
-//!   power-on. Inventing a reset-to-zero would be a behaviour the page does
-//!   not describe. Pinned by `console_reset_keeps_the_registers`.
+//! * **Console reset.** The page does not document what the RESET button does
+//!   to this board, so the trait default applies: [`Mapper::reset`] is a
+//!   no-op, and `$6000`, `$6004` and the nametable RAM keep their values
+//!   across a soft reset. Only a power cycle (which rebuilds the mapper)
+//!   returns to the power-on state above. This is the default for an
+//!   undocumented board, not a claim about the hardware. Pinned by
+//!   `console_reset_keeps_the_registers`.
 //! * **Register-window extent.** The decode is confined to `$6000-$7FFF`.
 //!   Read literally, mask `$6004` does not compare A15, which would alias the
 //!   registers into `$E000-$FFFF`; that is almost certainly the wiki's
@@ -85,13 +83,20 @@
 //!   a write to a PRG-ROM address changing CHR banking would be a bug, so it
 //!   is not modelled. Pinned by
 //!   `register_window_aliases_every_eight_bytes`.
-//! * **Solder pad.** The page gives the register as "probably `$F000`" and
-//!   does not say what the pad changes. The pad is modelled as **0**, the
-//!   unbridged factory state (a bridged pad is the variant the page does not
-//!   describe), is read back in bit 6 of any `$5000-$5FFF` read, and has no
-//!   modelled effect on banking (the page describes none). Only bit 6 is
-//!   driven; the rest of the byte is open bus (`cpu_read_driven_mask` =
-//!   `$40` there). Pinned by `solder_pad_reads_zero_and_drives_only_bit_six`.
+//! * **Solder pad.** The page documents `$5FF0` (mask "probably `$F000`") as
+//!   the read-back of a physical solder pad on D6: a per-cartridge board
+//!   option, like the DIP switches other multicarts expose. It does not say
+//!   what a bridged pad is for, nor which state a given cart ships in. The
+//!   pad therefore powers up **0** (unbridged) and can be set with
+//!   [`Hp898f::set_solder_pad`], the same inherent-setter shape as the
+//!   crate's `set_dip` boards (mappers 83 and 105, the MMC3 multicarts). It
+//!   reads back in bit 6 of any `$5000-$5FFF` read and has no modelled effect
+//!   on banking, because the page describes none; a menu that reads it decides
+//!   what to do. Only bit 6 is driven; the rest of the byte is open bus
+//!   (`cpu_read_driven_mask` = `$40` there). Like those boards' switches, the
+//!   pad is part of the save-state, so a restored state reads the same pad it
+//!   was saved with. Pinned by `solder_pad_reads_zero_and_drives_only_bit_six`
+//!   and `bridged_solder_pad_reads_bit_six`.
 //!
 //! # Not modelled
 //!
@@ -112,11 +117,7 @@
 //!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::doc_markdown,
-    clippy::missing_const_for_fn
-)]
+#![allow(clippy::doc_markdown, clippy::missing_const_for_fn)]
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError, mirroring_name};
@@ -129,9 +130,17 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 const SAVE_STATE_VERSION: u8 = 1;
 
-/// Solder-pad value at `$5FF0` bit 6. The page does not state it; 0 is the
-/// choice recorded in the module docs and pinned by a test.
+/// Power-on solder-pad value at `$5FF0` bit 6: unbridged. The page does not
+/// say which state a cart ships in; 0 is the choice recorded in the module
+/// docs, and [`Hp898f::set_solder_pad`] selects the other.
 const SOLDER_PAD_DEFAULT: bool = false;
+
+/// Save-state scalar header: version, `$6004`, `$6000`, solder pad.
+///
+/// The pad byte joined the layout before mapper 319 first shipped (v3.7.2),
+/// so no released build ever wrote a version-1 blob without it and the
+/// version stays 1.
+const SAVE_STATE_HEADER: usize = 4;
 
 /// HP-898F / KD-7/9-E multicart (NES 2.0 mapper 319). See the module docs.
 pub struct Hp898f {
@@ -142,7 +151,8 @@ pub struct Hp898f {
     prg_reg: u8,
     /// The `$6000` register. Only the high nibble is a bank.
     chr_reg: u8,
-    /// The `$5FF0` solder-pad input. A hardware constant, not mutable state.
+    /// The `$5FF0` solder-pad input (`true` = bridged). A per-cartridge board
+    /// option set by [`Hp898f::set_solder_pad`]; the CPU cannot change it.
     solder_pad: bool,
 }
 
@@ -201,9 +211,33 @@ impl Hp898f {
         (usize::from((self.prg_reg >> 3) & 0x03) << 1) | a14
     }
 
-    /// The 8 KiB CHR bank from the `$6000` high nibble.
+    /// The 8 KiB CHR bank from the `$6000` high nibble. `>> 4` on a `u8`
+    /// already leaves exactly the four `CCCC` bits.
     fn chr_bank(&self) -> usize {
-        usize::from((self.chr_reg >> 4) & 0x0F)
+        usize::from(self.chr_reg >> 4)
+    }
+
+    /// The PRG bank actually mapped at `addr`: [`Self::prg_bank`] wrapped
+    /// modulo the ROM's 16 KiB bank count (a ROM smaller than the board's
+    /// 128 KiB space repeats).
+    fn effective_prg_bank(&self, addr: u16) -> usize {
+        self.prg_bank(addr) % (self.prg_rom.len() / PRG_BANK_16K).max(1)
+    }
+
+    /// The CHR bank actually mapped: [`Self::chr_bank`] wrapped modulo the
+    /// ROM's 8 KiB bank count.
+    fn effective_chr_bank(&self) -> usize {
+        self.chr_bank() % (self.chr_rom.len() / CHR_BANK_8K).max(1)
+    }
+
+    /// Set the solder pad read back at `$5FF0` bit 6 (`true` = bridged).
+    ///
+    /// A per-cartridge board option, not something the CPU can change: the
+    /// same shape as the `set_dip` setters on the crate's DIP-switch boards.
+    /// The page describes no banking effect, so this changes only the value
+    /// a `$5000-$5FFF` read returns.
+    pub fn set_solder_pad(&mut self, bridged: bool) {
+        self.solder_pad = bridged;
     }
 
     /// Live mirroring from `$6004` bit 7.
@@ -221,9 +255,13 @@ impl Hp898f {
     }
 
     fn nametable_offset(&self, addr: u16) -> usize {
-        let table = ((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03;
+        // The `& 0x03` leaves a logical table index 0-3, so narrowing it to
+        // the `u8` that `physical_bank` takes cannot truncate. A local allow
+        // keeps this PPU hot path free of a fallible conversion.
+        #[allow(clippy::cast_possible_truncation)]
+        let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
         let local = usize::from(addr) & (NAMETABLE_SIZE - 1);
-        let physical = self.mirroring().physical_bank(table as u8);
+        let physical = self.mirroring().physical_bank(table);
         physical * NAMETABLE_SIZE + local
     }
 }
@@ -248,8 +286,7 @@ impl Mapper for Hp898f {
             // Solder pad, mask "probably $F000".
             0x5000..=0x5FFF => self.pad_value(),
             0x8000..=0xFFFF => {
-                let count = (self.prg_rom.len() / PRG_BANK_16K).max(1);
-                let bank = self.prg_bank(addr) % count;
+                let bank = self.effective_prg_bank(addr);
                 self.prg_rom[bank * PRG_BANK_16K + (usize::from(addr) & 0x3FFF)]
             }
             // $6000-$7FFF holds write-only registers; reads stay open bus.
@@ -298,8 +335,7 @@ impl Mapper for Hp898f {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = self.chr_bank() % count;
+                let bank = self.effective_chr_bank();
                 self.chr_rom[bank * CHR_BANK_8K + usize::from(addr)]
             }
             0x2000..=0x3EFF => self.vram[self.nametable_offset(addr)],
@@ -327,12 +363,28 @@ impl Mapper for Hp898f {
             mirroring: mirroring_name(self.mirroring()),
             ..Default::default()
         };
-        info.prg_banks
-            .push(("$8000".into(), format!("{:#04x}", self.prg_bank(0x8000))));
-        info.prg_banks
-            .push(("$C000".into(), format!("{:#04x}", self.prg_bank(0xC000))));
-        info.chr_banks
-            .push(("CHR".into(), format!("{:#04x}", self.chr_bank())));
+        // Each window shows the bank the register names and, after the
+        // arrow, the bank actually mapped once it wraps modulo the ROM's bank
+        // count. They differ only on a ROM smaller than the board's 128 KiB
+        // PRG / CHR space, which is exactly when a debugger user needs both.
+        for (label, addr) in [("$8000", 0x8000u16), ("$C000", 0xC000)] {
+            info.prg_banks.push((
+                label.into(),
+                format!(
+                    "{:#04x} -> {:#04x}",
+                    self.prg_bank(addr),
+                    self.effective_prg_bank(addr)
+                ),
+            ));
+        }
+        info.chr_banks.push((
+            "CHR".into(),
+            format!(
+                "{:#04x} -> {:#04x}",
+                self.chr_bank(),
+                self.effective_chr_bank()
+            ),
+        ));
         info.extra.push((
             "mode".into(),
             if self.prg_reg & 0x40 != 0 {
@@ -350,10 +402,11 @@ impl Mapper for Hp898f {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(3 + self.vram.len());
+        let mut out = Vec::with_capacity(SAVE_STATE_HEADER + self.vram.len());
         out.push(SAVE_STATE_VERSION);
         out.push(self.prg_reg);
         out.push(self.chr_reg);
+        out.push(u8::from(self.solder_pad));
         out.extend_from_slice(&self.vram);
         out
     }
@@ -362,7 +415,7 @@ impl Mapper for Hp898f {
         // Length before version, the order most of this crate's boards use.
         // The length check also guards the `data[0]` read below, so an empty
         // slice is a `WrongLength`, never an out-of-bounds panic.
-        let expected = 3 + self.vram.len();
+        let expected = SAVE_STATE_HEADER + self.vram.len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -374,7 +427,10 @@ impl Mapper for Hp898f {
         }
         self.prg_reg = data[1];
         self.chr_reg = data[2];
-        self.vram.copy_from_slice(&data[3..]);
+        // Any non-zero byte is a bridged pad, so a hand-edited blob cannot
+        // put the pad in a third state.
+        self.solder_pad = data[3] != 0;
+        self.vram.copy_from_slice(&data[SAVE_STATE_HEADER..]);
         Ok(())
     }
 }
@@ -388,8 +444,9 @@ mod tests {
     fn synth_prg(banks: usize) -> Box<[u8]> {
         let mut v = vec![0u8; banks * PRG_BANK_16K];
         for b in 0..banks {
-            v[b * PRG_BANK_16K] = b as u8;
-            v[b * PRG_BANK_16K + PRG_BANK_16K - 1] = b as u8;
+            let tag = u8::try_from(b).unwrap();
+            v[b * PRG_BANK_16K] = tag;
+            v[b * PRG_BANK_16K + PRG_BANK_16K - 1] = tag;
         }
         v.into_boxed_slice()
     }
@@ -398,8 +455,9 @@ mod tests {
     fn synth_chr(banks: usize) -> Box<[u8]> {
         let mut v = vec![0u8; banks * CHR_BANK_8K];
         for b in 0..banks {
-            v[b * CHR_BANK_8K] = b as u8;
-            v[b * CHR_BANK_8K + CHR_BANK_8K - 1] = b as u8;
+            let tag = u8::try_from(b).unwrap();
+            v[b * CHR_BANK_8K] = tag;
+            v[b * CHR_BANK_8K + CHR_BANK_8K - 1] = tag;
         }
         v.into_boxed_slice()
     }
@@ -607,8 +665,7 @@ mod tests {
         for (reg, groups) in cases {
             let mut m = board(Mirroring::Horizontal);
             m.cpu_write(0x6004, reg);
-            for (page, group) in groups.iter().enumerate() {
-                let tag = 0x11 * (page as u8 + 1);
+            for (tag, group) in [0x11u8, 0x22].into_iter().zip(groups.iter()) {
                 m.ppu_write(group[0] + 0x123, tag);
                 for &base in group {
                     assert_eq!(m.ppu_read(base + 0x123), tag, "reg {reg:#04x} {base:#06x}");
@@ -678,6 +735,7 @@ mod tests {
     #[test]
     fn solder_pad_reads_zero_and_drives_only_bit_six() {
         let mut m = board(Mirroring::Horizontal);
+        assert_eq!(m.pad_value(), 0, "the pad powers up unbridged");
         assert_eq!(m.cpu_read(0x5FF0) & 0x40, 0, "the pad powers up 0");
         // Mask "probably $F000": the whole $5000-$5FFF window aliases.
         assert_eq!(m.cpu_read(0x5000) & 0x40, 0);
@@ -721,6 +779,112 @@ mod tests {
             c.load_state(&wrong_version),
             Err(MapperError::UnsupportedVersion(0xFF))
         ));
+    }
+
+    /// Mirroring lives in `$6004` bit 7, so a restored state must bring its
+    /// own mirroring with it rather than keep the receiving board's. Saved
+    /// Vertical over a Horizontal board, and the reverse, both directions
+    /// must win over the header-seeded power-on value.
+    #[test]
+    fn save_state_restores_mirroring_over_the_receiving_board() {
+        for (saved, receiver) in [
+            (Mirroring::Vertical, Mirroring::Horizontal),
+            (Mirroring::Horizontal, Mirroring::Vertical),
+        ] {
+            let a = board(saved);
+            let blob = a.save_state();
+            let mut b = board(receiver);
+            assert_eq!(b.current_mirroring(), receiver);
+            b.load_state(&blob).unwrap();
+            assert_eq!(b.current_mirroring(), saved, "restoring {saved:?}");
+
+            // The restored mirroring drives the nametable aliasing too:
+            // $2400 shares $2000's page under horizontal, not vertical.
+            b.ppu_write(0x2000, 0x3C);
+            let shared = b.ppu_read(0x2400) == 0x3C;
+            assert_eq!(shared, saved == Mirroring::Horizontal, "{saved:?}");
+        }
+    }
+
+    /// D4 and D3 together are PRG A16 and A15, the top of the board's
+    /// three-bit bank: NROM-256 maps banks 6 / 7 and NROM-128 the selected
+    /// one of them in both windows. With only `& 0x01` (or one of the two
+    /// bits) decoded, these would land on 2 / 3 or 4 / 5.
+    #[test]
+    fn prg_reaches_banks_six_and_seven() {
+        let mut m = board(Mirroring::Horizontal);
+        m.cpu_write(0x6004, 0x58); // D6 | D4 | D3: NROM-256 -> 6 / 7
+        assert_eq!(m.cpu_read(0x8000), 6);
+        assert_eq!(m.cpu_read(0xBFFF), 6);
+        assert_eq!(m.cpu_read(0xC000), 7);
+        assert_eq!(m.cpu_read(0xFFFF), 7);
+
+        m.cpu_write(0x6004, 0x38); // D5 | D4 | D3: NROM-128 -> 7 / 7
+        assert_eq!(m.cpu_read(0x8000), 7);
+        assert_eq!(m.cpu_read(0xC000), 7);
+        m.cpu_write(0x6004, 0x18); // D4 | D3, A14 = 0: NROM-128 -> 6 / 6
+        assert_eq!(m.cpu_read(0x8000), 6);
+        assert_eq!(m.cpu_read(0xC000), 6);
+    }
+
+    /// `board` carries the full eight PRG banks, so it never wraps. A
+    /// six-bank (96 KiB) PRG-ROM is smaller than the board's 128 KiB space
+    /// and not a power of two, so the wrap is modulo, congruent with no mask:
+    /// bank 6 -> 0 and 7 -> 1, where reducing by `& 5` (count - 1) would give
+    /// 4 and 5, and `& 7` would index past the ROM.
+    #[test]
+    fn prg_wraps_modulo_a_non_power_of_two_bank_count() {
+        let mut m = Hp898f::new(synth_prg(6), synth_chr(4), Mirroring::Horizontal).unwrap();
+        // (value, bank at $8000, bank at $C000)
+        for (value, lo, hi) in [
+            (0x50u8, 4u8, 5u8), // banks 4 / 5: inside the ROM, no wrap
+            (0x58, 0, 1),       // banks 6 / 7 wrap to 0 / 1
+            (0x38, 1, 1),       // NROM-128 bank 7 -> 1 in both windows
+            (0x18, 0, 0),       // NROM-128 bank 6 -> 0 in both windows
+        ] {
+            m.cpu_write(0x6004, value);
+            assert_eq!(m.cpu_read(0x8000), lo, "$6004 = {value:#04x} at $8000");
+            assert_eq!(m.cpu_read(0xC000), hi, "$6004 = {value:#04x} at $C000");
+            assert_eq!(m.cpu_read(0xFFFF), hi, "$6004 = {value:#04x} at $FFFF");
+        }
+    }
+
+    /// The pad's other state: bridged, every `$5000-$5FFF` read returns
+    /// `$40` on the driven bit, it survives a save-state round trip, and
+    /// banking is unaffected (the page describes no effect).
+    #[test]
+    fn bridged_solder_pad_reads_bit_six() {
+        let mut m = board(Mirroring::Horizontal);
+        m.set_solder_pad(true);
+        assert_eq!(m.pad_value(), 0x40);
+        assert_eq!(m.cpu_read(0x5FF0), 0x40);
+        assert_eq!(m.cpu_read(0x5000), 0x40);
+        assert_eq!(m.cpu_read(0x5FFF), 0x40);
+        assert_eq!(m.cpu_read(0x8000), 0, "the pad does not move PRG");
+        assert_eq!(m.ppu_read(0x0000), 0, "the pad does not move CHR");
+
+        let blob = m.save_state();
+        let mut n = board(Mirroring::Horizontal);
+        assert_eq!(n.pad_value(), 0, "a fresh board is unbridged");
+        n.load_state(&blob).unwrap();
+        assert_eq!(n.cpu_read(0x5FF0), 0x40, "the pad is in the save-state");
+
+        m.set_solder_pad(false);
+        assert_eq!(m.pad_value(), 0);
+        assert_eq!(m.cpu_read(0x5FF0), 0);
+    }
+
+    /// `debug_info` shows the register's bank and the bank actually mapped.
+    /// On the six-bank ROM, `$6004 = $58` names 6 / 7 but maps 0 / 1.
+    #[test]
+    fn debug_info_shows_the_raw_and_wrapped_banks() {
+        let mut m = Hp898f::new(synth_prg(6), synth_chr(6), Mirroring::Horizontal).unwrap();
+        m.cpu_write(0x6004, 0x58);
+        m.cpu_write(0x6000, 0xB0); // CHR 11 -> 11 % 6 = 5
+        let info = m.debug_info();
+        assert_eq!(info.prg_banks[0].1, "0x06 -> 0x00");
+        assert_eq!(info.prg_banks[1].1, "0x07 -> 0x01");
+        assert_eq!(info.chr_banks[0].1, "0x0b -> 0x05");
     }
 
     #[test]
