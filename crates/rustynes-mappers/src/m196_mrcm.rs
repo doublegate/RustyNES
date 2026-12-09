@@ -101,7 +101,11 @@
 //!    fields, so a later refactor cannot change the contract quietly.
 //!
 //! Save state v1 carries the three wrapper fields ahead of the embedded MMC3's
-//! blob; only v1 is read (ADR 0042).
+//! blob; only v1 is read (ADR 0042). The loader validates the wrapper the way
+//! the write path does -- an unknown `A0` code or a 189 bank above 15 (the
+//! largest `(value & $0F) | (value >> 4)` can latch) is refused with
+//! `MapperError::Invalid` before anything is assigned, so an edited blob cannot
+//! restore a state no write sequence produces.
 
 use crate::cartridge::Mirroring;
 use crate::m004_mmc3::Mmc3;
@@ -427,11 +431,29 @@ impl Mapper for Mrcm196 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
-        self.a0 = A0Source::from_save_code(data[1])
+        // Decode and validate every wrapper field before the board is touched,
+        // so a refused blob leaves the mapper exactly as it was.
+        let a0 = A0Source::from_save_code(data[1])
             .ok_or_else(|| MapperError::Invalid(format!("A0 source {}", data[1])))?;
-        self.legacy_prg = data[2] != 0;
-        self.legacy_bank = data[3];
-        self.inner.load_state(&data[HEADER_LEN..])
+        // The 189 register is `(value & $0F) | (value >> 4)` on every write in
+        // $4020-$7FFF, so the write path can only latch 0-15. A larger saved
+        // byte would restore a 32 KiB bank no write sequence produces (bank 16
+        // on a 1 MiB image, for instance).
+        if data[3] > 0x0F {
+            return Err(MapperError::Invalid(format!(
+                "189-style PRG bank {} is outside the 0-15 the write path can latch",
+                data[3]
+            )));
+        }
+        let legacy_prg = data[2] != 0;
+        let legacy_bank = data[3];
+        // The embedded MMC3 validates its own blob; run it first so a corrupt
+        // inner blob cannot leave the wrapper half-loaded either.
+        self.inner.load_state(&data[HEADER_LEN..])?;
+        self.a0 = a0;
+        self.legacy_prg = legacy_prg;
+        self.legacy_bank = legacy_bank;
+        Ok(())
     }
 }
 
@@ -774,6 +796,60 @@ mod tests {
             m2.load_state(&bad_a0),
             Err(MapperError::Invalid(_))
         ));
+    }
+
+    /// The 189 register can only ever hold 0-15: every write in `$4020-$7FFF`
+    /// latches `(value & $0F) | (value >> 4)`, whose maximum is 15. A blob that
+    /// names a larger bank (bank 16 is a real bank on a 1 MiB image) restores a
+    /// state no write sequence produces, so it must be refused whole.
+    #[test]
+    fn load_state_rejects_a_189_bank_the_write_path_cannot_latch() {
+        // 128 x 8 KiB = 1 MiB = 32 x 32 KiB banks, so bank 16 exists on the
+        // image and would be visible in the PRG window if it were accepted.
+        let board = || {
+            Mrcm196::new(
+                synth_prg(128),
+                synth_chr(64),
+                Mirroring::Vertical,
+                0,
+                A0Source::ChipA1,
+                true,
+            )
+            .unwrap()
+        };
+        let mut source = board();
+        source.cpu_write(0x6000, 0x0F); // reachable: the top of the range
+        let blob = source.save_state();
+
+        let mut target = board();
+        target.cpu_write(0x6000, 0x03); // 32 KiB bank 3 -> 8 KiB bank 12
+        assert_eq!(target.cpu_read(0x8000), 12);
+
+        let mut bad = blob.clone();
+        bad[3] = 16;
+        assert!(matches!(
+            target.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            target.prg_bank_32k(),
+            3,
+            "a refused load must leave the 189 latch alone"
+        );
+        assert_eq!(
+            target.cpu_read(0x8000),
+            12,
+            "a refused load must leave the PRG window alone"
+        );
+
+        // 15 is the largest reachable value and must still load.
+        target.load_state(&blob).unwrap();
+        assert_eq!(target.prg_bank_32k(), 15);
+        assert_eq!(
+            target.cpu_read(0x8000),
+            60,
+            "32 KiB bank 15 -> 8 KiB bank 60"
+        );
     }
 
     // --- Delegation ---------------------------------------------------------
