@@ -81,6 +81,7 @@ mod m041_caltron41;
 mod m042_fds_conv_bio_miracle;
 mod m048_taito_tc0690;
 mod m050_fds_conv_smb2j;
+mod m059_bmc_t3h53;
 mod m064_rambo1;
 mod m065_irem_h3001;
 mod m066_gxrom;
@@ -202,6 +203,7 @@ pub use m041_caltron41::Caltron41;
 pub use m042_fds_conv_bio_miracle::Mapper42;
 pub use m048_taito_tc0690::TaitoTc0690;
 pub use m050_fds_conv_smb2j::Mapper50;
+pub use m059_bmc_t3h53::T3h53;
 pub use m064_rambo1::Rambo1;
 pub use m065_irem_h3001::IremH3001;
 pub use m066_gxrom::GxRom;
@@ -1168,6 +1170,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         58 => Box::new(
             Multicart58::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 59: BMC-T3H53 / BMC-D1038, a single address-latched multicart
+        // (`m059_bmc_t3h53.rs`). Written from NESdev `INES_Mapper_059`. The
+        // page's Errata records that some emulators moved T3H53 to mapper 60;
+        // the arm below is the reset-based NROM-128 4-in-1, a different board.
+        59 => Box::new(
+            T3h53::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         60 => Box::new(
             Multicart60::new(prg_rom, chr_rom, h.mirroring)

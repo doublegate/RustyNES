@@ -1073,6 +1073,22 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
+### Mapper 59 — BMC-T3H53 / BMC-D1038 (unreleased, BestEffort)
+
+Written from the NESdev page `INES_Mapper_059`; no reference-emulator source
+was read. The UNIF names **BMC-T3H53** and **BMC-D1038** share one register
+table. A write anywhere in `$8000-$FFFF` (mask `$8000`) latches the
+**address bus** — the page's write table is headed `A~FEDC BA98 7654 3210`,
+so the data byte is ignored and the fields are address lines. That is the only
+reading under which A8 (jumper read) and A9 (lock) exist: a byte-wide data
+register has no bits 8-9. The page's Errata records that FCEUX and others moved
+T3H53 to iNES mapper 60; this crate's mapper 60 is the reset-based NROM-128
+4-in-1 (`Multicart60`), a different board, so the two are separate arms.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 59 | — | BMC-T3H53 / BMC-D1038 (`INES_Mapper_059`) | BestEffort | — | `m059_bmc_t3h53.rs`. Address latch: A9 lock (1 = ignore further writes until reset; RESET clears it), A8 jumper-read control (1 = `$8000-$FFFF` returns `OOOO OOJJ`), A7 PRG A14 mode (0 = NROM-256, A14 from CPU; 1 = NROM-128, A14 = A4), A6-A4 16 KiB PRG bank, A3 mirroring (0 = V, 1 = H), A2-A0 8 KiB CHR bank (three bits), A15 = 1; A14-A10 don't care. A jumper read drives D1-D0 and leaves D7-D2 open bus; the page does not state the jumper value, so it defaults to 0 (`T3h53::with_jumper`). Power-on clears the latch (CHR 0, vertical, NROM-256 banks 0/1, jumper read off, unlocked) — the page is silent, so this is a pinned choice (`power_on_is_register_zero`). No PRG-RAM; `$4020-$7FFF` is open bus. **BestEffort**: page-only evidence with a stated power-on choice and an unstated board input; no dump is staged. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1085,22 +1101,25 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **208 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-27 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
+154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
+mapper 59 adds BMC-T3H53 as BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **27** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **28** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
-jams at boot; and 2 notes-only boards whose unstated choices were never tested
-against an alternative (194, and 230 since v3.2.0). 111 left the list at v2.9.6
+jams at boot; 2 notes-only boards whose unstated choices were never tested
+against an alternative (194, and 230 since v3.2.0); and 59 (BMC-T3H53 /
+BMC-D1038, unreleased), a page-only address-latched multicart with an unstated
+jumper value. 111 left the list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1112,9 +1131,10 @@ minimal iNES / NES 2.0 image for each, and runs ~60 headless frames asserting no
 panic and a well-formed framebuffer. It gates *integration robustness only*
 (register/bank/tick decode never panics or divides by zero), promotes nothing,
 and adds no oracle claim — accuracy stays defined by the Core/Curated gate. The
-two NTDEC boards **81**/**174** validate a non-zero-multiple-of-8-KiB CHR-ROM and
-honestly reject a CHR-RAM header with a typed `RomError` (not a panic), so the
-sweep hands them CHR-ROM geometry. The mapper *implementations* described below
+two NTDEC boards **81**/**174** and the CHR-ROM-only BMC-T3H53 **59** validate a
+non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a CHR-RAM header with a
+typed `RomError` (not a panic), so the sweep hands those boards CHR-ROM
+geometry. The mapper *implementations* described below
 (reference-ported across v1.2.0-v1.8.9) are unchanged by the promotion — only the
 tier marker moved. The
 v1.6.0 batch ports MMC3-clone variants

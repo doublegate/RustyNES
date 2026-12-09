@@ -25,6 +25,20 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **Mapper 59 (BMC-T3H53 / BMC-D1038), an address-latched multicart.** A write
+  anywhere in `$8000-$FFFF` latches the address: A9 is a lock that freezes
+  further writes until reset, A8 makes reads return the jumper/DIP value
+  (`OOOO OOJJ`, D1-D0 driven, D7-D2 open bus), A7 selects NROM-128 or NROM-256,
+  A6-A4 a 16 KiB PRG bank, A3 H/V mirroring, and A2-A0 an 8 KiB CHR bank.
+  Written from NESdev `INES_Mapper_059`; the page names both BMC-T3H53 and
+  BMC-D1038 and documents no difference, so one board serves both. Mapper 60 in
+  this crate stays the reset-based NROM-128 4-in-1 the page's Errata says T3H53
+  displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
+  **BestEffort** (register-decode and save-state tests, no staged dump); the
+  boot-smoke sweep count moves 27 → 28.
+
 ### Fixed
 
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
