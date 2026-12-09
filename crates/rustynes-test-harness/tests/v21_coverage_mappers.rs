@@ -5,7 +5,8 @@
 //! (`holy_mapperel` covers only the already-implemented set, and no committed
 //! commercial ROM uses them). Verification here is therefore **boot-smoke
 //! only**: build a synthetic minimal iNES ROM declaring the mapper, run it
-//! through the full `Nes` for ~60 frames, and assert no panic. Per-mapper
+//! through the full `Nes` for ~60 frames, and assert no panic and that the
+//! fixture's reset routine actually ran (a RAM sentinel and the parked PC). Per-mapper
 //! register/IRQ behaviour is unit-tested in `rustynes-mappers` against the nesdev
 //! spec; this file proves the parse + dispatch + run-loop integration.
 #![cfg(feature = "test-roms")]
@@ -14,9 +15,11 @@
 use rustynes_core::Nes;
 
 /// Build a minimal iNES 1.0 ROM for `mapper_num` with `prg_banks_16k` 16 KiB
-/// PRG banks and either CHR-ROM (`chr_banks_8k > 0`) or CHR-RAM (0). The PRG
-/// is filled with `JMP $C000` at the reset vector target so the CPU spins
-/// harmlessly. `submapper` is written into the NES 2.0 byte 8 high nibble and
+/// PRG banks and either CHR-ROM (`chr_banks_8k > 0`) or CHR-RAM (0). Every
+/// 4 KiB PRG block carries a `LDA #$A5 / STA $10 / JMP $C000` routine and
+/// NMI / RESET / IRQ vectors at `$C000`, so whatever bank a board powers up
+/// with, the CPU runs that routine and `boot_smoke` can check it did.
+/// `submapper` is written into the NES 2.0 byte 8 high nibble and
 /// byte 7 is flagged NES 2.0 when `submapper != 0`.
 fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
     let prg_size = prg_banks_16k * 16 * 1024;
@@ -38,23 +41,34 @@ fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k:
     bytes.push(submapper << 4);
     bytes.extend_from_slice(&[0u8; 7]); // bytes 9-15
 
-    // PRG payload: every bank starts with JMP $C000; both the reset and IRQ
-    // vectors (in the last bank) point at $C000 so the CPU loops forever and
-    // any mapper-driven IRQ is serviced into the same spin.
+    // PRG payload: the sentinel routine at every 4 KiB block base and the
+    // tri-vector at the end of every 4 KiB block, the same payload as
+    // `v21_best_effort_sweep.rs`. The routine is `LDA #$A5 / STA $10 /
+    // JMP $C000`, so whichever bank is mapped at $C000 it runs a fixed program
+    // and leaves a readable mark in RAM; the vectors point at $C000, so
+    // whichever bank is mapped at $F000 the CPU starts there. Previously only
+    // the LAST 16 KiB bank carried vectors: a board powering up with any other
+    // bank at $E000-$FFFF read a zero reset vector, BRKed through zero-filled
+    // RAM forever, and still passed, because nothing checked that the program
+    // ran. The last 6 bytes of a block cannot collide with the 7-byte routine.
     let mut prg = vec![0u8; prg_size];
-    for bank in 0..prg_banks_16k {
-        let base = bank * 16 * 1024;
-        prg[base] = 0x4C; // JMP abs
-        prg[base + 1] = 0x00;
-        prg[base + 2] = 0xC0;
+    for block in 0..prg_size / 0x1000 {
+        let base = block * 0x1000;
+        prg[base] = 0xA9; // LDA #$A5
+        prg[base + 1] = 0xA5;
+        prg[base + 2] = 0x85; // STA $10
+        prg[base + 3] = 0x10;
+        prg[base + 4] = 0x4C; // JMP $C000
+        prg[base + 5] = 0x00;
+        prg[base + 6] = 0xC0;
+        let vectors = base + 0x1000 - 6;
+        prg[vectors] = 0x00; // NMI low
+        prg[vectors + 1] = 0xC0; // NMI high
+        prg[vectors + 2] = 0x00; // RESET low
+        prg[vectors + 3] = 0xC0; // RESET high
+        prg[vectors + 4] = 0x00; // IRQ low
+        prg[vectors + 5] = 0xC0; // IRQ high
     }
-    let len = prg.len();
-    prg[len - 6] = 0x00; // NMI low
-    prg[len - 5] = 0xC0; // NMI high
-    prg[len - 4] = 0x00; // RESET low
-    prg[len - 3] = 0xC0; // RESET high
-    prg[len - 2] = 0x00; // IRQ low
-    prg[len - 1] = 0xC0; // IRQ high
     bytes.extend_from_slice(&prg);
 
     // CHR-ROM (if any).
@@ -69,6 +83,24 @@ fn boot_smoke(rom: &[u8], expected_mapper: u16) {
     for _ in 0..60 {
         nes.run_frame();
     }
+
+    // Prove the reset vector ran the fixture program, not merely that nothing
+    // panicked. The routine writes `$A5` to zero-page `$10`; a zero reset
+    // vector BRKs through RAM and never touches it. `run_frame` steps whole
+    // instructions, so PC is at one of the routine's three opcodes
+    // (`LDA` at $C000, `STA` at $C002, `JMP` at $C004), never mid-instruction.
+    let pc = nes.cpu_snapshot().pc;
+    let sentinel = nes.cpu_bus_peek(0x0010);
+    assert_eq!(
+        sentinel, 0xA5,
+        "mapper {expected_mapper}: RAM $10 = {sentinel:#04x}; the reset vector \
+         never ran the $C000 routine (PC {pc:#06x})"
+    );
+    assert!(
+        matches!(pc, 0xC000 | 0xC002 | 0xC004),
+        "mapper {expected_mapper}: PC {pc:#06x} is not an instruction of the \
+         fixture routine ($C000 / $C002 / $C004)"
+    );
 }
 
 #[test]

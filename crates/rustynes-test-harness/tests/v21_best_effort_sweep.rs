@@ -66,8 +66,15 @@ const SWEEP_FRAMES: usize = 60;
 /// An **NES 2.0** header is emitted whenever the mapper number exceeds the 8-bit
 /// iNES range (`> 255`) or a submapper is requested — those cases need the byte-8
 /// mapper-MSB / submapper nibble that only NES 2.0 carries. Otherwise a plain
-/// iNES 1.0 header is emitted, matching the sibling `v21_coverage_mappers.rs`
-/// synth exactly so the two suites stay byte-comparable.
+/// iNES 1.0 header is emitted.
+///
+/// Comparability with the sibling `v21_coverage_mappers.rs` synth: both share
+/// the PRG payload below (the per-4 KiB sentinel routine and vectors, adopted
+/// there in the same change that added it here), and for a plain iNES 1.0
+/// image (mapper <= 255, no submapper) the two emit byte-identical ROMs. They
+/// differ for NES 2.0 images: only this synth writes the mapper-MSB nibble in
+/// byte 8 and the CHR-RAM shift in byte 11, because only this suite reaches
+/// the high-id boards that need them.
 ///
 /// The PRG image is filled so the CPU runs a known, observable program: every
 /// 4 KiB block opens with `LDA #$A5 / STA $10 / JMP $C000` and ends with NMI /
@@ -274,7 +281,10 @@ fn every_best_effort_mapper_boot_smokes() {
             // nothing panicked. The routine writes `$A5` to zero-page `$10`;
             // a zero reset vector (the bug this pins) BRKs in RAM forever and
             // never touches it. The PC check then pins that the CPU is parked
-            // in the routine, and the byte at `$C000` is its `LDA`.
+            // in the routine, and the byte at `$C000` is its `LDA`. `run_frame`
+            // steps whole instructions, so PC is exactly one of the three
+            // opcode addresses (`LDA` $C000, `STA` $C002, `JMP` $C004); a range
+            // would also admit the operand bytes $C001/$C003/$C005-$C006.
             let snap = nes.cpu_snapshot();
             let sentinel = nes.cpu_bus_peek(0x0010);
             assert_eq!(
@@ -284,9 +294,9 @@ fn every_best_effort_mapper_boot_smokes() {
                 snap.pc
             );
             assert!(
-                (0xC000..=0xC006).contains(&snap.pc),
-                "mapper {id}: PC {:#06x} is outside the fixture routine at \
-                 $C000-$C006",
+                matches!(snap.pc, 0xC000 | 0xC002 | 0xC004),
+                "mapper {id}: PC {:#06x} is not an instruction of the fixture \
+                 routine ($C000 / $C002 / $C004)",
                 snap.pc
             );
             assert_eq!(
