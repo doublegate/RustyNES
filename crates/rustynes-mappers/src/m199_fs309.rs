@@ -66,9 +66,27 @@
 //! | CIRAM | 2 KiB | MMC3 `$A000` mirroring |
 //!
 //! The embedded [`Mmc3`] is used as the MMC3 register file, PRG bank table,
-//! mirroring control and A12 IRQ counter. Its own CHR and PRG-RAM allocations
-//! are unused: this wrapper owns the linear CHR-RAM and the 32 KiB battery RAM,
-//! because both differ from a stock MMC3 board.
+//! mirroring control and A12 IRQ counter. This wrapper owns the linear CHR-RAM
+//! and the 32 KiB battery RAM, because both differ from a stock MMC3 board, so
+//! the core is built with `Mmc3::with_board_owned_chr_and_ram`: a 1 KiB
+//! placeholder CHR-ROM it never reads and no PRG-RAM at all. A plain
+//! `Mmc3::new` would have allocated 8 KiB of CHR-RAM and 8 KiB of PRG-RAM that
+//! nothing reaches, and serialised both into every save state (16 KiB of dead
+//! bytes per state, pinned out by `save_state_carries_no_dead_inner_ram`).
+//!
+//! # What the wrapper forwards, and why
+//!
+//! * **The MMC3 revision.** The page does not name the clone's IRQ revision,
+//!   so the core starts on the project default (Sharp) and
+//!   `Mapper::set_mmc3_revision_override` reaches it, as it does for mapper 4
+//!   and mapper 196; without the forward a user's override would be silently
+//!   ignored on this board.
+//! * **The capability set**, by delegation to the core: the board adds no
+//!   IRQ source, audio or per-cycle state of its own, so it advertises exactly
+//!   what the embedded MMC3 does.
+//! * **Not `Mapper::reset`.** The embedded [`Mmc3`] has no reset action (the
+//!   trait default is a no-op; MMC3 registers survive a console reset), so
+//!   there is nothing to forward, and the trait default here is identical.
 
 use crate::cartridge::Mirroring;
 use crate::m004_mmc3::{Mmc3, Mmc3Revision};
@@ -116,18 +134,12 @@ impl Fs309 {
         _chr_rom: Box<[u8]>,
         initial_mirroring: Mirroring,
     ) -> Result<Self, MapperError> {
-        // An empty CHR slice selects the MMC3's internal CHR-RAM; the wrapper
-        // never reads it. `prg_ram_bytes == 0` asks for the core's default
-        // 8 KiB, also unused. Passing zero rather than 32 KiB keeps the
-        // embedded core's own RAM and the board RAM from disagreeing about
-        // which bytes they are.
-        let inner = Mmc3::new(
-            prg_rom,
-            Box::new([]),
-            initial_mirroring,
-            0,
-            Mmc3Revision::Sharp,
-        )?;
+        // The core gets the real PRG-ROM but neither CHR-RAM nor PRG-RAM: the
+        // wrapper owns both, so the core's copies would only be dead bytes in
+        // every save state (and a second, disagreeing notion of which RAM
+        // bytes the window names).
+        let inner =
+            Mmc3::with_board_owned_chr_and_ram(prg_rom, initial_mirroring, Mmc3Revision::Sharp)?;
         Ok(Self {
             inner,
             ram: vec![0u8; BATTERY_RAM_LEN].into_boxed_slice(),
@@ -159,9 +171,19 @@ impl Mapper for Fs309 {
         &mut self.ram
     }
 
-    // MMC3 A12 scanline IRQ, clocked by PPU A12; no on-cart audio.
+    /// The embedded MMC3's own capabilities (its A12 scanline IRQ and the
+    /// CPU-cycle hook its M2 filter needs). The FS309 adds no IRQ source,
+    /// audio or per-cycle state of its own, so delegating keeps the two from
+    /// drifting if the core's set ever changes.
     fn caps(&self) -> MapperCaps {
-        MapperCaps::CYCLE_IRQ
+        self.inner.caps()
+    }
+
+    /// Forwarded to the embedded MMC3: the page does not name the clone's
+    /// revision, so the core starts on the project default (Sharp) and a
+    /// user's override must reach it, as it does for mappers 4 and 196.
+    fn set_mmc3_revision_override(&mut self, revision: Option<crate::Mmc3Revision>) -> bool {
+        self.inner.set_mmc3_revision_override(revision)
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
@@ -256,6 +278,14 @@ impl Mapper for Fs309 {
         let mut info = self.inner.debug_info();
         info.mapper_id = 199;
         info.name = "Waixing FS309 (199, documented subset)".into();
+        // The core reports its CHR layout bit and R0-R5, but none of them
+        // reaches the pattern tables here: the 8 KiB CHR-RAM is unbanked.
+        // Showing those rows would describe a mapping the board does not
+        // make, so the CHR view is the one window it actually has. The PRG
+        // rows (layout bit, R6, R7) stay: the MMC3 does bank PRG.
+        info.chr_banks.clear();
+        info.chr_banks
+            .push(("$0000-$1FFF".into(), "8K CHR-RAM, unbanked".into()));
         info.extra.push((
             "prg_ram_window".into(),
             "$5000-$7FFF, low 12K of 32K".into(),
@@ -649,6 +679,110 @@ mod tests {
                 .any(|(k, v)| k == "fs309_extra_regs" && v.contains("not modelled")),
             "the missing FS309 register map is reported: {:?}",
             info.extra
+        );
+    }
+
+    /// The debug view reports the banks the board actually maps. The CHR-RAM
+    /// is unbanked, so the core's CHR layout bit and R0-R5 must not appear
+    /// as if they selected pattern memory, even after a game writes them; the
+    /// PRG rows (R6 / R7) stay because the MMC3 really banks PRG here.
+    #[test]
+    fn debug_info_reports_the_unbanked_chr_not_r0_to_r5() {
+        let mut m = fresh(8);
+        for reg in 0..6u8 {
+            select(&mut m, reg, 0x40 | reg);
+        }
+        select(&mut m, 6, 3);
+        let info = m.debug_info();
+        assert_eq!(
+            info.chr_banks,
+            vec![("$0000-$1FFF".into(), "8K CHR-RAM, unbanked".into())],
+            "only the one unbanked CHR window"
+        );
+        assert!(
+            info.prg_banks.iter().any(|(k, v)| k == "R6" && v == "0x03"),
+            "the PRG rows still show the MMC3's R6: {:?}",
+            info.prg_banks
+        );
+    }
+
+    /// The core's capability set, unchanged: the board adds no IRQ source,
+    /// audio or per-cycle state, so it must advertise exactly the embedded
+    /// MMC3's set rather than a hard-coded copy that could drift from it.
+    #[test]
+    fn caps_are_the_embedded_mmc3s() {
+        let m = fresh(8);
+        assert_eq!(m.caps(), m.inner.caps());
+    }
+
+    /// Whether a second, natural reload to 0 (counter already 0, latch 0)
+    /// asserts the IRQ. That is the one observable difference between the
+    /// revisions: Sharp asserts every time the counter is reloaded to 0, the
+    /// alternate (`Nec`) chip only on a `$C001`-requested reload.
+    fn natural_zero_reload_asserts(m: &mut Fs309) -> bool {
+        m.cpu_write(0xC000, 0); // latch 0
+        m.cpu_write(0xC001, 0); // request a reload
+        m.cpu_write(0xE001, 0); // enable
+        a12_rise(m); // the $C001 reload to 0: asserts on both revisions
+        assert!(m.irq_pending(), "the $C001 reload to 0 asserts on both");
+        m.cpu_write(0xE000, 0); // acknowledge (and disable)
+        m.cpu_write(0xE001, 0); // re-enable
+        a12_rise(m); // counter 0 -> natural reload to 0
+        a12_rise(m);
+        m.irq_pending()
+    }
+
+    /// `Mapper::set_mmc3_revision_override` must reach the embedded core: the
+    /// page names no revision, so a user's choice is the only way to run an
+    /// FS309 image under the alternate behaviour, and `None` returns to the
+    /// constructor's Sharp.
+    #[test]
+    fn mmc3_revision_override_reaches_the_embedded_core() {
+        let mut sharp = fresh(8);
+        assert!(
+            natural_zero_reload_asserts(&mut sharp),
+            "Sharp is the default"
+        );
+
+        let mut nec = fresh(8);
+        assert!(
+            nec.set_mmc3_revision_override(Some(Mmc3Revision::Nec)),
+            "the board reports that it applied the override"
+        );
+        assert!(
+            !natural_zero_reload_asserts(&mut nec),
+            "the override must switch the embedded MMC3 to the alternate revision"
+        );
+
+        let mut back = fresh(8);
+        back.set_mmc3_revision_override(Some(Mmc3Revision::Nec));
+        assert!(back.set_mmc3_revision_override(None));
+        assert!(
+            natural_zero_reload_asserts(&mut back),
+            "`None` restores the constructor's revision"
+        );
+    }
+
+    /// The embedded MMC3 carries no CHR-RAM and no PRG-RAM of its own, so the
+    /// save state holds the board's 32 KiB battery RAM and 8 KiB CHR-RAM once
+    /// each and no 16 KiB of dead core memory. The core's blob is its
+    /// registers plus the 2 KiB nametable VRAM, comfortably under 4 KiB; a
+    /// core built with `Mmc3::new` would carry another 8 KiB CHR-RAM and
+    /// 8 KiB PRG-RAM and fail both bounds.
+    #[test]
+    fn save_state_carries_no_dead_inner_ram() {
+        let m = fresh(8);
+        assert!(m.inner.sram().is_empty(), "the core has no PRG-RAM");
+        let blob = m.save_state();
+        let inner_len = u32::from_le_bytes(blob[1..5].try_into().unwrap()) as usize;
+        assert!(
+            inner_len < 0x1000,
+            "the core blob is registers + 2 KiB VRAM, got {inner_len} bytes"
+        );
+        assert_eq!(
+            blob.len(),
+            1 + 4 + inner_len + BATTERY_RAM_LEN + CHR_RAM_LEN,
+            "header, core, 32 KiB battery RAM and 8 KiB CHR-RAM, nothing else"
         );
     }
 

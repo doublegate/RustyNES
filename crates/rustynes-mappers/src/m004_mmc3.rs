@@ -406,6 +406,39 @@ impl Mmc3 {
         core
     }
 
+    /// An MMC3 that banks the board's real PRG-ROM but leaves the pattern
+    /// memory and the PRG-RAM to the board (v3.7.2, mapper 199's FS309).
+    ///
+    /// The FS309 keeps the MMC3's PRG banking, mirroring and A12 IRQ, but its
+    /// 8 KiB of CHR-RAM is unbanked and its 32 KiB of battery RAM sits behind
+    /// a 12 KiB window the stock chip does not decode, so the wrapper owns
+    /// both. A plain [`Self::new`] would still allocate an 8 KiB CHR-RAM (for
+    /// an empty CHR argument) and an 8 KiB PRG-RAM (`prg_ram_bytes == 0`)
+    /// that nothing ever reads, and both would ride along in every save state.
+    /// Here, as in [`Self::register_core`], the CHR is a 1 KiB placeholder
+    /// ROM (CHR-ROM is never serialised) and the PRG-RAM is empty, so the
+    /// embedded blob carries only the registers and the nametable VRAM.
+    ///
+    /// # Errors
+    ///
+    /// [`MapperError::Invalid`] when `prg_rom` is empty or not a multiple of
+    /// 8 KiB, exactly as [`Self::new`].
+    pub(crate) fn with_board_owned_chr_and_ram(
+        prg_rom: Box<[u8]>,
+        mirroring: Mirroring,
+        revision: Mmc3Revision,
+    ) -> Result<Self, MapperError> {
+        let mut core = Self::new(
+            prg_rom,
+            vec![0u8; CHR_BANK_1K].into_boxed_slice(),
+            mirroring,
+            PRG_RAM_DEFAULT,
+            revision,
+        )?;
+        core.prg_ram = Box::new([]);
+        Ok(core)
+    }
+
     /// The MMC3's raw 8 KiB PRG bank output for the CPU address `addr`
     /// (`$8000-$FFFF`), before any board masking: R6 / R7 as written, and
     /// the fixed banks as the chip drives them, all-ones (`$FF`) for the last
