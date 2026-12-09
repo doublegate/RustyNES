@@ -64,20 +64,25 @@
 )]
 
 use crate::cartridge::Mirroring;
-use crate::mapper::{Mapper, MapperCaps, MapperError};
+use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
 const PRG_PAGE_32K: usize = 0x8000;
 const CHR_PAGE_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
-const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 /// Version byte this board writes in its mapper save-state section.
 const BONZA_SECTION_VERSION: u8 = 1;
 
+/// Resolve a PPU address to an offset in the board's 2 KiB of nametable RAM.
+///
+/// Total over the whole `u16` space, like mapper 222's helper: the quadrant is
+/// A10-A11 (`(addr >> 10) & 3`), identical to `(addr - $2000) / $400` across
+/// `$2000-$3EFF` but free of the underflow below `$2000`. `physical_bank`
+/// returns 0 or 1 for every [`Mirroring`], so the offset is below `0x800`.
 fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
-    let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
+    let table = ((addr >> 10) & 0x03) as u8;
     let local = (addr as usize) & (NAMETABLE_SIZE - 1);
     let physical = mirroring.physical_bank(table);
     physical * NAMETABLE_SIZE + local
@@ -252,6 +257,33 @@ impl Mapper for Bonza216 {
         true
     }
 
+    /// The debugger's view of the latch: the raw selects as written (A0 and
+    /// A3-A1 of the last `$8000-$FFFF` write) and the page each resolves to
+    /// after wrapping modulo the image, since a small image can hold a select
+    /// that names a page it does not have.
+    fn debug_info(&self) -> MapperDebugInfo {
+        let mut info = MapperDebugInfo {
+            mapper_id: 216,
+            name: "Bonza / Magic Jewelry II (216)".into(),
+            mirroring: crate::mapper::mirroring_name(self.mirroring),
+            ..Default::default()
+        };
+        info.prg_banks.push((
+            "PRG 32K".into(),
+            format!("select {:#04x} -> page {}", self.prg_bank, self.prg_page()),
+        ));
+        info.chr_banks.push((
+            if self.chr_is_ram {
+                "CHR-RAM 8K"
+            } else {
+                "CHR 8K"
+            }
+            .into(),
+            format!("select {:#04x} -> page {}", self.chr_bank, self.chr_page()),
+        ));
+        info
+    }
+
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(3 + self.vram.len() + self.ram_block_len());
         out.push(BONZA_SECTION_VERSION);
@@ -265,10 +297,9 @@ impl Mapper for Bonza216 {
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
-        let version = data.first().copied().unwrap_or(0);
-        if version != BONZA_SECTION_VERSION {
-            return Err(MapperError::UnsupportedVersion(version));
-        }
+        // Length first, then version, as most of the crate's boards order it
+        // (and mapper 222 beside this one): a truncated blob is reported as
+        // the wrong length rather than read for a version byte it may not have.
         let ram_len = self.ram_block_len();
         let core_len = 3 + self.vram.len();
         let expected = core_len + ram_len;
@@ -278,8 +309,27 @@ impl Mapper for Bonza216 {
                 got: data.len(),
             });
         }
-        self.prg_bank = data[1];
-        self.chr_bank = data[2];
+        if data[0] != BONZA_SECTION_VERSION {
+            return Err(MapperError::UnsupportedVersion(data[0]));
+        }
+        // The latch is four address lines, so the PRG select is one bit (A0)
+        // and the CHR select three (A3-A1). A byte above either range is one
+        // no write can produce: refuse the blob before assigning anything, so
+        // a corrupt or foreign state never leaves the board half-loaded with a
+        // select the hardware cannot hold.
+        let (prg_bank, chr_bank) = (data[1], data[2]);
+        if prg_bank > 1 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 216 PRG select {prg_bank:#04x} is wider than the latch's one bit (A0)"
+            )));
+        }
+        if chr_bank > 7 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 216 CHR select {chr_bank:#04x} is wider than the latch's three bits (A3-A1)"
+            )));
+        }
+        self.prg_bank = prg_bank;
+        self.chr_bank = chr_bank;
         self.vram.copy_from_slice(&data[3..core_len]);
         if self.chr_is_ram {
             self.chr_rom.copy_from_slice(&data[core_len..]);
@@ -457,6 +507,115 @@ mod tests {
             .load_state(&blob[..blob.len() - 1])
             .expect_err("a short blob must be rejected");
         assert!(matches!(err, MapperError::WrongLength { .. }), "{err:?}");
+    }
+
+    /// The latch is four address lines: PRG is one bit (A0) and CHR three
+    /// (A3-A1). A blob whose PRG byte is above 1 or whose CHR byte is above 7
+    /// names a value no write can produce, so it is refused rather than
+    /// loaded (the crate rule for `load_state`), and the board is left as it
+    /// was.
+    #[test]
+    fn save_state_refuses_selects_the_latch_cannot_produce() {
+        let mut m = bonza();
+        m.cpu_write(0x8005, 0xFF); // PRG page 1, CHR page 2
+        let good = m.save_state();
+        for (index, value) in [(1usize, 2u8), (1, 0xFF), (2, 8), (2, 0xFF)] {
+            let mut bad = good.clone();
+            bad[index] = value;
+            let mut fresh = bonza();
+            assert!(
+                matches!(fresh.load_state(&bad), Err(MapperError::Invalid(_))),
+                "byte {index} = {value:#04x} must be refused"
+            );
+            assert_eq!(
+                (fresh.prg_bank, fresh.chr_bank),
+                (0, 0),
+                "a refused blob leaves the board untouched"
+            );
+        }
+        // The edges of the legal range load.
+        let mut edge = good;
+        edge[1] = 1;
+        edge[2] = 7;
+        let mut fresh = bonza();
+        fresh
+            .load_state(&edge)
+            .expect("PRG 1 / CHR 7 is a legal latch");
+        assert_eq!((fresh.prg_bank, fresh.chr_bank), (1, 7));
+    }
+
+    /// Save-state round trip on a CHR-ROM board: the selects and the
+    /// nametable RAM travel, and no CHR bytes do (the blob is exactly the
+    /// three header bytes plus 2 KiB of VRAM).
+    #[test]
+    fn save_state_round_trip_on_a_chr_rom_board() {
+        let mut m = bonza();
+        m.cpu_write(0x800B, 0x00); // PRG page 1, CHR page 5
+        m.ppu_write(0x2C10, 0x3C);
+        let blob = m.save_state();
+        assert_eq!(blob.len(), 3 + 2 * NAMETABLE_SIZE, "no CHR-ROM in the blob");
+
+        let mut m2 = bonza();
+        m2.load_state(&blob).expect("round-trip");
+        assert_eq!(m2.save_state(), blob);
+        assert_eq!((m2.prg_bank, m2.chr_bank), (1, 5));
+        assert_eq!(m2.cpu_read(0x8000), 0x10);
+        assert_eq!(m2.ppu_read(0x0000), 0x50);
+        assert_eq!(m2.ppu_read(0x2C10), 0x3C);
+        assert_eq!(m2.chr_phys(0x0000), Some(5 * 0x2000));
+        // A CHR-RAM-sized blob does not fit a CHR-ROM board.
+        let ram_board = Bonza216::new(synth_prg_64k(), Box::new([]), Mirroring::Vertical).unwrap();
+        assert!(matches!(
+            m2.load_state(&ram_board.save_state()),
+            Err(MapperError::WrongLength { .. })
+        ));
+    }
+
+    /// The debugger panel reports the latch the way mapper 222 reports its
+    /// registers: the raw select and the page it resolves to.
+    #[test]
+    fn debug_info_reports_the_latched_selects() {
+        let mut m = bonza();
+        m.cpu_write(0x800D, 0x00); // PRG page 1, CHR page 6
+        let info = m.debug_info();
+        assert_eq!(info.mapper_id, 216);
+        assert_eq!(
+            info.prg_banks,
+            vec![("PRG 32K".into(), "select 0x01 -> page 1".into())]
+        );
+        assert_eq!(
+            info.chr_banks,
+            vec![("CHR 8K".into(), "select 0x06 -> page 6".into())]
+        );
+        // On CHR-RAM the select wraps to the single page, and the label says so.
+        let mut r = Bonza216::new(synth_prg_64k(), Box::new([]), Mirroring::Vertical).unwrap();
+        r.cpu_write(0x800E, 0x00);
+        assert_eq!(
+            r.debug_info().chr_banks,
+            vec![("CHR-RAM 8K".into(), "select 0x07 -> page 0".into())]
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_prg_image() {
+        let err = Bonza216::new(Box::new([]), synth_chr_64k(), Mirroring::Vertical)
+            .err()
+            .expect("an empty PRG image has no page to map");
+        assert!(matches!(err, MapperError::Invalid(_)), "{err:?}");
+    }
+
+    #[test]
+    fn rejects_a_chr_rom_that_is_not_a_multiple_of_8_kib() {
+        for len in [0x0400usize, 0x1FFF, 0x2001, 0x3000] {
+            let err = Bonza216::new(
+                synth_prg_64k(),
+                vec![0u8; len].into_boxed_slice(),
+                Mirroring::Vertical,
+            )
+            .err()
+            .expect("CHR off the 8 KiB grid is refused");
+            assert!(matches!(err, MapperError::Invalid(_)), "{len:#x}: {err:?}");
+        }
     }
 
     #[test]
