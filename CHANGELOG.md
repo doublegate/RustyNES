@@ -67,9 +67,9 @@ cycle-accurate core later replaced.
   data byte is ignored, and `$5000` reads return 0. The choices the prose leaves
   open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and
   RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
-  in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011),
-  taking the mapper count to **210 families** (51 Core + 130 Curated + 29
-  BestEffort). All six local images load; four reach 600 frames with a real
+  in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011);
+  with 319, 224 and 222 in this release the mapper count is **212 families**
+  (51 Core + 130 Curated + 31 BestEffort). All six local images load; four reach 600 frames with a real
   screen, including *Magic Jewelry II*, matching Unko's record. That prose
   describes Unko's own implementation, checked by rendering in Unko, not a
   measurement of hardware, and since Unko states its boards were added against
@@ -102,8 +102,9 @@ cycle-accurate core later replaced.
   a documented residual past it — a mid-frame split the reference places on a
   different scanline, while CPU and PPU state match at the sampled checkpoints
   through frame 442 (pixels can differ inside a frame whose sampled state
-  matches). Mapper
-  breadth 208 → 210 families; the accuracy-gated count stays 181 of 210
+  matches). With 319, 224 and 216, mapper breadth goes 208 → 212 families in
+  this release; the accuracy-gated count stays 181 of 212, and the boot-smoke
+  sweep count moves 29 → 31 with 216 and 222
   (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
 
 ### Fixed
