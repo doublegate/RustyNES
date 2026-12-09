@@ -222,7 +222,17 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // or what a console reset does to its register; the model chooses
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
-        | 230 => {
+        //
+        // --- v3.7.x BestEffort: 196 (MRCM MMC3 clone). The 196 page gives
+        // the submapper table but no register masks of its own, and the
+        // variant for any given dump is unknown without an NES 2.0 header
+        // (iNES 1.0 has no submapper field), so the model runs the page's
+        // submapper-0 heuristic ("the MMC3's A0 input is (A1 or A2 or A3) and
+        // not A0; normal PRG until $6000-$7FFF is written, then 189-style").
+        // That is a documented approximation, not the board any one dump
+        // runs on, so the family is register-decode tested only and stays out
+        // of the accuracy gate (`m196_mrcm.rs`, module docs).
+        | 230 | 196 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -334,6 +344,9 @@ mod tests {
         194, // v3.2.0: notes-only with chosen behaviour.
         59,  // v3.7.x: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
         230,
+        // v3.7.x: the MRCM MMC3 clone (submapper-0 heuristic; see the
+        // classifier arm above and `m196_mrcm.rs`).
+        196,
     ];
 
     #[test]

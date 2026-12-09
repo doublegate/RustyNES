@@ -1089,6 +1089,20 @@ T3H53 to iNES mapper 60; this crate's mapper 60 is the reset-based NROM-128
 |------|-----|--------------|------|-----|-------|
 | 59 | — | BMC-T3H53 / BMC-D1038 (`INES_Mapper_059`) | BestEffort | — | `m059_bmc_t3h53.rs`. Address latch: A9 lock (1 = ignore further writes until reset; RESET clears it), A8 jumper-read control (1 = `$8000-$FFFF` returns `OOOO OOJJ`), A7 PRG A14 mode (0 = NROM-256, A14 from CPU; 1 = NROM-128, A14 = A4), A6-A4 16 KiB PRG bank, A3 mirroring (0 = V, 1 = H), A2-A0 8 KiB CHR bank (three bits), A15 = 1; A14-A10 don't care. A jumper read drives D1-D0 and leaves D7-D2 open bus; the page does not state the jumper value, so it defaults to 0 (`T3h53::with_jumper`). Power-on clears the latch (CHR 0, vertical, NROM-256 banks 0/1, jumper read off, unlocked) — the page is silent, so this is a pinned choice (`power_on_is_register_zero`). No PRG-RAM; `$4020-$7FFF` is open bus. **BestEffort**: page-only evidence with a stated power-on choice and an unstated board input; no dump is staged. |
 
+### Mapper 196 — MRCM MMC3 clone (BestEffort)
+
+Written from <https://www.nesdev.org/wiki/INES_Mapper_196>, plus the
+<https://www.nesdev.org/wiki/INES_Mapper_189> page it links for the 32 KiB PRG
+register; no reference-emulator source was read. The module is
+`crates/rustynes-mappers/src/m196_mrcm.rs` and embeds the project's own `Mmc3`
+for the register file, CHR banking, mirroring and the A12 scanline IRQ. It is
+kept out of `mmc3_clones.rs` and away from `m176_bmc_fk23c.rs` on purpose: both
+carry Mesen2 derivation records, and nothing in this board came from them.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 196 | 0-3 | MRCM MMC3 clone (`INES_Mapper_196`, `INES_Mapper_189`) | BestEffort | MMC3 (PPU A12) | The clone's MMC3 **A0 input** is wired to CPU A1 (submappers 1 and 3) or A2 (2), so every even/odd register pair moves: submapper 1 writes the bank select to `$8000` and the data to `$8002`, submapper 2 to `$8000`/`$8004` with `$8001-$8003` aliasing the select, and the same remap applies to `$A000` (mirroring vs PRG-RAM protect), `$C000` and `$E000` (IRQ). Submappers 3 and 0 bank PRG in mapper-189-style 32 KiB units: the 189 page's "Generalized definition for emulation" — every write in `$4020-$7FFF`, bank = upper nibble OR lower nibble, the whole `$8000-$FFFF` window from that one bank — which is the page's own recipe for covering the A-37 / K-3086 / pirate variants without telling them apart. Submapper 0 is the page's heuristic: the chip's A0 input is `(A1 or A2 or A3) and not A0`, and PRG stays normal MMC3 until `$6000-$7FFF` is written. **An iNES 1.0 image has no submapper field, so it runs the submapper-0 heuristic** — as does an NES 2.0 image that leaves submapper 0, and any submapper above 3 (the page defines 0-3 only). That is an approximation of both wired variants, not the identity of either; an exact run needs the NES 2.0 submapper. The page's silent points, each pinned by a test: submapper 3 powers on in 32 KiB bank 0; the write that flips the heuristic also latches its bank; the 189 register is not gated by `$A001`; `$6000-$7FFF` is still 8 KiB of PRG-RAM (the A0 swap is scoped to the register pairs, not the RAM's addressing); a bank number wraps modulo the image's 32 KiB count; the IRQ revision is Sharp. No expansion audio. `sram()` is the MMC3's PRG-RAM, so a battery header reaches the `.srm` path. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1101,25 +1115,29 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **210 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+29 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
-mapper 59 adds BMC-T3H53 as BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
-(MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
+mappers 59 (BMC-T3H53 / BMC-D1038) and 196 (the MRCM MMC3 clone) add two more
+BestEffort families; see above). Submapper-level exceptions: 91.1 and 176.2 are
+BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
+unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **28** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **29** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
 jams at boot; 2 notes-only boards whose unstated choices were never tested
-against an alternative (194, and 230 since v3.2.0); and 59 (BMC-T3H53 /
-BMC-D1038, unreleased), a page-only address-latched multicart with an unstated
-jumper value. 111 left the list at v2.9.6
+against an alternative (194, and 230 since v3.2.0); 59 (BMC-T3H53 / BMC-D1038,
+unreleased), a page-only address-latched multicart with an unstated jumper
+value; and 196 (the MRCM MMC3 clone, unreleased), whose variant an iNES-1.0
+header cannot name, so it runs the page's submapper-0 heuristic. 111 left the
+list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1307,6 +1325,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (208 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (209 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

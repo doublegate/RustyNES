@@ -422,6 +422,15 @@ impl Mmc3 {
         }
     }
 
+    /// The installed PRG-ROM image, for variant boards that map it themselves
+    /// instead of through R6 / R7 (mapper 196's mapper-189-style 32 KiB window
+    /// reads straight from here while that mode is active). Read-only: the
+    /// embedded boards that own these bytes still resolve every normal access
+    /// through `prg_offset`.
+    pub(crate) fn prg_rom_slice(&self) -> &[u8] {
+        &self.prg_rom
+    }
+
     /// `$A001` bit 7: the PRG-RAM chip enable. Boards that put a register in
     /// the PRG-RAM window (mappers 37 and 47) accept a write only while the
     /// MMC3 would let it reach RAM.

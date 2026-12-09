@@ -129,6 +129,7 @@ mod m179_hengedianzi;
 mod m180_nichibutsu180;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m196_mrcm;
 mod m210_namco175;
 mod m228_action52;
 mod m230_reset_multicart;
@@ -251,6 +252,7 @@ pub use m179_hengedianzi::Hengedianzi179;
 pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
@@ -1521,6 +1523,32 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             new_m366(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // MRCM MMC3 clone (`m196_mrcm.rs`): <https://www.nesdev.org/wiki/INES_Mapper_196>.
+        // The clone rewires the MMC3's A0 input to A1 (submappers 1 and 3) or
+        // A2 (2), moving every even/odd register pair; submapper 3, and
+        // submapper 0 once `$6000-$7FFF` has been written, bank PRG in
+        // mapper-189-style 32 KiB units. iNES 1.0 has no submapper field, so
+        // those images cannot name a variant and run the page's submapper-0
+        // heuristic (`Mrcm196`, module docs). An NES 2.0 submapper above 3 is
+        // not defined by the page and is treated as 0 as well.
+        196 => {
+            let sub = if h.is_nes2 { h.submapper } else { 0 };
+            let (a0, legacy_prg) = match sub {
+                1 => (MrcmA0Source::ChipA1, false),
+                2 => (MrcmA0Source::ChipA2, false),
+                3 => (MrcmA0Source::ChipA1, true),
+                _ => (MrcmA0Source::Heuristic, false),
+            };
+            let prg_ram_bytes = if h.prg_ram_window() == 0 {
+                0
+            } else {
+                h.prg_ram_window() as usize
+            };
+            Box::new(
+                Mrcm196::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes, a0, legacy_prg)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         // Sachen 8259 A/B/C (the 2 KiB-CHR variants; 8259D is mapper 137).
         141 => Box::new(
             Sachen8259::new(Sachen8259Variant::A, prg_rom, chr_rom, h.mirroring)
@@ -1919,6 +1947,54 @@ mod tests {
         // Default PRG mode is 3 (4x8K) and $5117 = last bank ROM, so
         // $E000 reads the last 8 KiB. Just exercise the read path.
         let _ = mapper.cpu_read(0xE000);
+    }
+
+    /// An iNES 1.0 or NES 2.0 image of mapper 196 (32 KiB PRG, 8 KiB CHR).
+    fn mapper_196_rom(submapper: Option<u8>) -> Vec<u8> {
+        let mut rom = synth_nrom_rom(32, 8);
+        rom[6] = 0x40; // byte 6 high nibble: mapper low nibble (196 = $C4)
+        rom[7] = 0xC0; // byte 7 high nibble: mapper high nibble
+        if let Some(sub) = submapper {
+            rom[7] |= 0x08; // NES 2.0 identifier (byte 7 bits 2-3 = 0b10)
+            rom[8] = (sub & 0x0F) << 4; // byte 8 high nibble: submapper
+        }
+        rom
+    }
+
+    #[test]
+    fn parse_mapper_196_dispatches_by_submapper_with_an_ines1_fallback() {
+        let variant = |sub: Option<u8>| {
+            let rom = mapper_196_rom(sub);
+            let (_cart, mapper) = parse(&rom).expect("mapper 196 parses");
+            let info = mapper.debug_info();
+            let a0 = info
+                .extra
+                .iter()
+                .find(|(k, _)| k == "A0 input")
+                .map(|(_, v)| v.clone())
+                .expect("the 196 debug view names its A0 wiring");
+            let prg = info
+                .extra
+                .iter()
+                .find(|(k, _)| k == "PRG banking")
+                .map(|(_, v)| v.clone())
+                .expect("the 196 debug view names its PRG banking");
+            (a0, prg)
+        };
+        // iNES 1.0 has no submapper field: the page's submapper-0 heuristic,
+        // with normal MMC3 PRG banking until $6000-$7FFF is written.
+        assert!(variant(None).0.contains("heuristic"));
+        assert_eq!(variant(None).1, "MMC3");
+        assert!(variant(Some(0)).0.contains("heuristic"));
+        assert!(variant(Some(1)).0.contains("CPU A1"));
+        assert_eq!(variant(Some(1)).1, "MMC3");
+        assert!(variant(Some(2)).0.contains("CPU A2"));
+        assert_eq!(variant(Some(2)).1, "MMC3");
+        // Submapper 3 is the A1 wiring on the mapper-189-style PRG latch.
+        assert!(variant(Some(3)).0.contains("CPU A1"));
+        assert!(variant(Some(3)).1.starts_with("189-style"));
+        // The page defines 0-3 only; anything else falls back to 0.
+        assert!(variant(Some(9)).0.contains("heuristic"));
     }
 
     #[test]

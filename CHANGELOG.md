@@ -38,6 +38,29 @@ cycle-accurate core later replaced.
   displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
   **BestEffort** (register-decode and save-state tests, no staged dump); the
   boot-smoke sweep count moves 27 → 28.
+- **Mapper 196 (MRCM MMC3 clone).** The clone's CPU `A0` input is wired to
+  `A1` or `A2` instead of `A0`, so every even/odd MMC3 register pair moves, and
+  one variant also banks PRG in mapper-189-style 32 KiB amounts. Written from
+  the NESdev `INES_Mapper_196` page and the `INES_Mapper_189` page it links, as
+  `m196_mrcm.rs`: a wrapper around the project's own `Mmc3`, so the register
+  file, CHR banking, mirroring and the A12 scanline IRQ are the stock chip and
+  nothing is re-derived. Submappers 1-3 take their wiring and PRG mode from the
+  NES 2.0 header. **An iNES 1.0 image has no submapper field**, so it runs the
+  page's submapper-0 heuristic: the chip's `A0` input is `(A1 or A2 or A3) and
+  not A0`, and PRG stays the normal MMC3 until `$6000-$7FFF` is written, then
+  becomes 189-style (every write in `$4020-$7FFF`, bank = upper nibble OR lower
+  nibble, the whole `$8000-$FFFF` window from that one 32 KiB bank). That is an
+  approximation of either wired board rather than the identity of one, so an
+  exact run needs the NES 2.0 submapper; the module docs say what it does when
+  the header is silent. `BestEffort` (`BEST_EFFORT_IDS` 27 → 28): register-decode
+  and save-state tests only, no redistributable dump, and excluded from the
+  accuracy gate. The page's silent points are recorded assumptions pinned by
+  tests — submapper 3 powers on in 32 KiB bank 0, the heuristic's trigger write
+  also latches its bank, the 189 register is not gated by `$A001`, `$6000-$7FFF`
+  stays 8 KiB of PRG-RAM, a 32 KiB bank number wraps modulo the image, and the
+  IRQ revision is Sharp. No expansion audio. Mapper 196 images previously failed
+  to load with `UnsupportedMapper`; loading is not a claim about how any one
+  title renders.
 
 ### Fixed
 

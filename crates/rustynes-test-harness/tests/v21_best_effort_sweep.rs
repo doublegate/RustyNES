@@ -202,11 +202,11 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
     //
-    // 27 -> 28 in the unreleased mapper-59 change: BMC-T3H53 / BMC-D1038 is a
-    // page-only address-latched multicart with a jumper value the page does not
-    // state and no staged dump, so it stays BestEffort. (The open mapper-224
-    // and mapper-319 changes move this same count; the merge order decides the
-    // final value.)
+    // 27 -> 28 in the unreleased mapper change: 59, BMC-T3H53 / BMC-D1038,
+    // is a page-only address-latched multicart with a jumper value the page
+    // does not state and no staged dump; 196, the MRCM MMC3 clone, gives no
+    // register masks of its own, and iNES 1.0 cannot name a submapper, so its
+    // model runs the page's submapper-0 heuristic. Both stay BestEffort.
     assert_eq!(
         ids.len(),
         28,
