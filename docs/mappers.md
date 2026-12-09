@@ -1124,7 +1124,7 @@ and `NOTICE`, not §1.
 |------|-----|--------------|------|-----|-------|
 | 216 | — | Bonza / Magic Jewelry II (no page; a measurement) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the measurement's 6/6 and 4/6. |
 
-### Mapper 222 — CTC-31 / *Dragon Ninja* (unreleased, BestEffort)
+### Mapper 222 — CTC-31 / *Dragon Ninja* (v3.7.2, BestEffort)
 
 **The specification is a measurement, not the wiki.** NESdev's mapper 222 page
 carries no register table of its own; its only named source is FCEUX's
@@ -1143,7 +1143,7 @@ What the measurement fixes, and what the module implements:
 
 | iNES | Sub | Board | Tier | IRQ | Notes |
 |---:|---:|---|---|---|---|
-| 222 | 0-2 | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | A12 rise, one clock per rendered scanline | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are the eight **even** addresses in `$B000-$E002` (page picks the pair, A1 the member); `$F000-$FFFF` is the IRQ reload. |
+| 222 | — | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | A12 rise, one clock per rendered scanline | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are `$B000`/`$B002`, `$C000`/`$C002`, `$D000`/`$D002` and `$E000`/`$E002` (A12-A13 pick the pair, A1 the member, A0 must be 0, A2-A11 are not decoded, so every even address in `$B000-$EFFF` mirrors one of the eight and odd addresses are not registers); no code distinguishes submappers, so the Sub column is `—`; `$F000-$FFFF` is the IRQ reload. |
 
 The prose is a behavioural sentence, not a register dump, so every field it
 leaves open is a documented choice pinned by a test: registers power on cleared
@@ -1185,6 +1185,17 @@ band boundary (row 161) against this model's free-running 240-line counter
 phase and test whether the counter is also clocked on the pre-render line, or
 whether the boot write of `$F000 = $F0` loads the counter somewhere other than
 "now".
+
+A second open hypothesis sits beside it: **the reload register's `$F000-$FFFF`
+alias.** The measurement names only `$F000`; the model decodes the whole 4 KiB
+page (A0-A11 ignored), as it does for `$8000`, `$9000` and `$A000`. *Dragon
+Ninja*'s boot writes both `$F000` and `$F001`, so a board that decodes only
+`$F000` (or splits the page, as its CHR registers split on A1) would treat
+those two stores differently, and a *Super Bros. 8* write elsewhere in the page
+could move or not move the split. Nothing the six images do has been shown to
+distinguish the two readings; the alias is recorded here as unverified, with no
+behaviour change, and is the second thing to check when the residual is
+instrumented.
 
 **BestEffort** on purpose: measured behaviour with no redistributable fixture
 and no page register table, and the counter's mid-frame placement is still open

@@ -224,7 +224,7 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // measurement whose open questions (write window, power-on select, reset)
     // the module documents and its tests pin.
     //
-    // 30 -> 31 (unreleased): 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
+    // 30 -> 31 in v3.7.2: 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
     // Its NESdev page defers to a reference emulator's source, so the model is
     // written from a black-box measurement recorded in the Unko project, which
     // fixes the register set and the IRQ cadence but leaves the power-on banks,
