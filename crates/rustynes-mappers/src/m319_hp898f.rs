@@ -425,11 +425,21 @@ impl Mapper for Hp898f {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
+        // The pad is a bool; `save_state` writes only 0 or 1, so any other
+        // byte is a value this board cannot produce. Refuse it before
+        // touching any field, so a rejected blob leaves the board as it was.
+        let solder_pad = match data[3] {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "mapper 319 save state has solder-pad byte {other:#04x}, not 0 or 1"
+                )));
+            }
+        };
         self.prg_reg = data[1];
         self.chr_reg = data[2];
-        // Any non-zero byte is a bridged pad, so a hand-edited blob cannot
-        // put the pad in a third state.
-        self.solder_pad = data[3] != 0;
+        self.solder_pad = solder_pad;
         self.vram.copy_from_slice(&data[SAVE_STATE_HEADER..]);
         Ok(())
     }
@@ -773,6 +783,16 @@ mod tests {
             c.load_state(&[]),
             Err(MapperError::WrongLength { got: 0, .. })
         ));
+        // A solder-pad byte other than 0/1 cannot come from `save_state`; it
+        // is refused, and the refusal leaves the receiving board untouched.
+        let before = c.save_state();
+        let mut bad_pad = blob.clone();
+        bad_pad[3] = 0xFF;
+        assert!(matches!(
+            c.load_state(&bad_pad),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(c.save_state(), before, "a refused blob changes nothing");
         let mut wrong_version = blob.clone();
         wrong_version[0] = 0xFF;
         assert!(matches!(

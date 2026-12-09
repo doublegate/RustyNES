@@ -42,6 +42,15 @@ use rustynes_core::Nes;
 /// Zero-page address the routine writes.
 pub const SENTINEL_ADDR: u16 = 0x0010;
 
+/// The same address as the routine's one-byte zero-page operand. Derived from
+/// [`SENTINEL_ADDR`] at compile time, so the routine and the check cannot
+/// drift apart; the assertion fails the build if the address leaves page 0.
+const SENTINEL_ZP: u8 = {
+    let [low, high] = SENTINEL_ADDR.to_le_bytes();
+    assert!(high == 0, "the sentinel must live in zero page");
+    low
+};
+
 /// Value the routine writes there.
 pub const SENTINEL_VALUE: u8 = 0xA5;
 
@@ -70,7 +79,7 @@ pub fn sentinel_prg(prg_size: usize) -> Vec<u8> {
             0xA9,
             SENTINEL_VALUE, // LDA #$A5
             0x85,
-            0x10, // STA $10
+            SENTINEL_ZP, // STA $10
             0x4C,
             0x00,
             0xC0, // JMP $C000
