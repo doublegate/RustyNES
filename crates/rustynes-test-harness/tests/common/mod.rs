@@ -17,6 +17,9 @@
 //! - [`snapshot_line`]: stable one-line snapshot format
 //!   (`rom=… frames=… fb_bytes=… fnv1a64=…`) matching the
 //!   `visual_regression.rs` convention.
+//! - [`boot_sentinel`]: the per-4 KiB sentinel PRG payload and the
+//!   post-boot check that it ran, shared by the synthetic-ROM boot smokes
+//!   (`v21_best_effort_sweep`, `v21_coverage_mappers`).
 //!
 //! All helpers are deliberately `pub` so any test file can call them;
 //! Rust warns about unused items per-test-binary if the test file only
@@ -36,6 +39,8 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use rustynes_core::Nes;
+
+pub mod boot_sentinel;
 
 /// Standard NES framebuffer width (RGBA8).
 pub const FB_WIDTH: u32 = 256;

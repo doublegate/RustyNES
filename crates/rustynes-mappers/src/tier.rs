@@ -186,7 +186,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         #[allow(clippy::match_same_arms)]
         6 | 8 | 17 | 158 | 172 | 173 | 207 | 235 | 252 => Some(MapperTier::Curated),
 
-        // --- Tier 2 / BestEffort: the 26 reference-ported long-tail families
+        // --- Tier 2 / BestEffort: the reference-ported long-tail families
         // that lack a *cleanly-booting* redistributable ROM dump (so they cannot
         // be honestly oracle-gated and stay register-decode + save-state
         // unit-tested only). After the v2.1.0 "Fathom" F3 sweep promoted the 86
@@ -213,6 +213,10 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // (194; 47 and 191 until v3.2.0) or register masks marked "probably"
         // (121 until v3.2.0).
         | 194
+        // --- v3.7.x: 319 (HP-898F / KD-7/9-E) is a page-only board with a
+        // chosen power-on state and a solder pad whose effect the page does
+        // not describe; no dump is staged.
+        | 319
         // --- v3.2.0 BestEffort: 230 (reset-switched 22-in-1). Its page is
         // Disch's notes and does not say which mode the board powers on in
         // or what a console reset does to its register; the model chooses
@@ -326,7 +330,8 @@ mod tests {
     /// NTDEC/TXC/BMC multicart batch (193/204/221/299).
     const BEST_EFFORT_IDS: &[u16] = &[
         29, 39, 50, 81, 104, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306, 312,
-        320, 336, 348, 349, 366, 513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
+        319, 320, 336, 348, 349, 366,
+        513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
         230,
     ];

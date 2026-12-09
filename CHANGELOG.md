@@ -25,6 +25,21 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **Mapper 319 (HP-898F / KD-7/9-E), a NES 2.0 multicart.** Two 16 KiB PRG-ROM
+  windows with the page's NROM-128/256 A14 mode, an 8 KiB CHR-ROM bank, and H/V
+  mirroring, driven by `$6004` (PRG A14-A16, mode and mirroring) and `$6000`
+  (CHR high nibble). `$5FF0` is a read-only solder-pad bit on D6; the page does
+  not state its value or effect, so it powers up 0 (open pad), is settable per
+  cartridge with `Hp898f::set_solder_pad`, is carried in the save state, and
+  has no banking effect.
+  Written from NESdev `NES_2.0_Mapper_319`; no IRQ, no on-cart audio, no
+  PRG-RAM. The page's UNIF bank-order repair for the public *Prima Soft
+  `9999999-in-1`* image is not applied by the loader and is documented as
+  unmodelled. Classified **BestEffort** (register-decode and save-state tests,
+  no staged dump); the boot-smoke sweep count moves 27 → 28.
+
 ### Fixed
 
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
