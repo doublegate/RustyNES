@@ -272,13 +272,16 @@ impl Kt008 {
 
     /// The outer register file. Mask `$F007`: register number is the low three
     /// address bits, and A11-A3 alias. Lockout (`$xxx3` bit 7) freezes every
-    /// register except `$xxx2`.
+    /// register except `$xxx2`, but it "only works in MMC3 mode"
+    /// (`NES_2.0_Mapper_268`): with `$xxx3` bit 4 (GNROM mode) also set, the
+    /// lock bit has no effect. GNROM banking itself is not modelled, but this
+    /// write gate is, because it decides which later writes land.
     fn write_outer(&mut self, addr: u16, value: u8) {
         let index = (addr & 0x0007) as usize;
         if index >= self.regs.len() {
             return;
         }
-        if self.regs[3] & 0x80 != 0 && index != 2 {
+        if self.regs[3] & 0x90 == 0x80 && index != 2 {
             return;
         }
         self.regs[index] = value;
@@ -646,6 +649,19 @@ mod tests {
         assert_eq!(m.cpu_read(0xE000), 0x7F);
         // The register also reaches the save state (byte 1 + index).
         assert_eq!(m.save_state()[1 + 2], 0x5A);
+    }
+
+    /// Lockout "only works in MMC3 mode": with `$xxx3` bit 4 (GNROM mode) set
+    /// alongside bit 7, every outer register stays writable.
+    #[test]
+    fn lockout_is_inert_in_gnrom_mode() {
+        let mut m = new_m(128);
+        m.cpu_write(0x5003, 0x90); // lock bit + GNROM mode
+        m.cpu_write(0x5001, 0x40); // must land: lockout is inert
+        assert_eq!(m.regs[1], 0x40, "$xxx1 writable while GNROM mode is set");
+        m.cpu_write(0x5003, 0x80); // back to MMC3 mode with the lock bit
+        m.cpu_write(0x5001, 0x00); // now ignored
+        assert_eq!(m.regs[1], 0x40, "lockout effective again in MMC3 mode");
     }
 
     /// Reset clears the outer file (but not the MMC3's registers).
