@@ -14,11 +14,15 @@
 
 use rustynes_core::Nes;
 
+mod common;
+use common::boot_sentinel;
+
 /// Build a minimal iNES 1.0 ROM for `mapper_num` with `prg_banks_16k` 16 KiB
 /// PRG banks and either CHR-ROM (`chr_banks_8k > 0`) or CHR-RAM (0). Every
 /// 4 KiB PRG block carries a `LDA #$A5 / STA $10 / JMP $C000` routine and
-/// NMI / RESET / IRQ vectors at `$C000`, so whatever bank a board powers up
-/// with, the CPU runs that routine and `boot_smoke` can check it did.
+/// NMI / RESET / IRQ vectors at `$C000` (`common::boot_sentinel`, shared with
+/// `v21_best_effort_sweep.rs`), so whatever bank a board powers up with, the
+/// CPU runs that routine and `boot_smoke` can check it did.
 /// `submapper` is written into the NES 2.0 byte 8 high nibble and
 /// byte 7 is flagged NES 2.0 when `submapper != 0`.
 fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
@@ -41,35 +45,11 @@ fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k:
     bytes.push(submapper << 4);
     bytes.extend_from_slice(&[0u8; 7]); // bytes 9-15
 
-    // PRG payload: the sentinel routine at every 4 KiB block base and the
-    // tri-vector at the end of every 4 KiB block, the same payload as
-    // `v21_best_effort_sweep.rs`. The routine is `LDA #$A5 / STA $10 /
-    // JMP $C000`, so whichever bank is mapped at $C000 it runs a fixed program
-    // and leaves a readable mark in RAM; the vectors point at $C000, so
-    // whichever bank is mapped at $F000 the CPU starts there. Previously only
-    // the LAST 16 KiB bank carried vectors: a board powering up with any other
-    // bank at $E000-$FFFF read a zero reset vector, BRKed through zero-filled
-    // RAM forever, and still passed, because nothing checked that the program
-    // ran. The last 6 bytes of a block cannot collide with the 7-byte routine.
-    let mut prg = vec![0u8; prg_size];
-    for block in 0..prg_size / 0x1000 {
-        let base = block * 0x1000;
-        prg[base] = 0xA9; // LDA #$A5
-        prg[base + 1] = 0xA5;
-        prg[base + 2] = 0x85; // STA $10
-        prg[base + 3] = 0x10;
-        prg[base + 4] = 0x4C; // JMP $C000
-        prg[base + 5] = 0x00;
-        prg[base + 6] = 0xC0;
-        let vectors = base + 0x1000 - 6;
-        prg[vectors] = 0x00; // NMI low
-        prg[vectors + 1] = 0xC0; // NMI high
-        prg[vectors + 2] = 0x00; // RESET low
-        prg[vectors + 3] = 0xC0; // RESET high
-        prg[vectors + 4] = 0x00; // IRQ low
-        prg[vectors + 5] = 0xC0; // IRQ high
-    }
-    bytes.extend_from_slice(&prg);
+    // PRG payload: the shared boot sentinel (`common::boot_sentinel`): the
+    // routine at every 4 KiB block base and the tri-vector at every block end,
+    // so whatever bank a board powers up with, the reset vector is real and
+    // the post-boot check can prove the routine ran.
+    bytes.extend_from_slice(&boot_sentinel::sentinel_prg(prg_size));
 
     // CHR-ROM (if any).
     bytes.extend(core::iter::repeat_n(0u8, chr_size));
@@ -85,22 +65,8 @@ fn boot_smoke(rom: &[u8], expected_mapper: u16) {
     }
 
     // Prove the reset vector ran the fixture program, not merely that nothing
-    // panicked. The routine writes `$A5` to zero-page `$10`; a zero reset
-    // vector BRKs through RAM and never touches it. `run_frame` steps whole
-    // instructions, so PC is at one of the routine's three opcodes
-    // (`LDA` at $C000, `STA` at $C002, `JMP` at $C004), never mid-instruction.
-    let pc = nes.cpu_snapshot().pc;
-    let sentinel = nes.cpu_bus_peek(0x0010);
-    assert_eq!(
-        sentinel, 0xA5,
-        "mapper {expected_mapper}: RAM $10 = {sentinel:#04x}; the reset vector \
-         never ran the $C000 routine (PC {pc:#06x})"
-    );
-    assert!(
-        matches!(pc, 0xC000 | 0xC002 | 0xC004),
-        "mapper {expected_mapper}: PC {pc:#06x} is not an instruction of the \
-         fixture routine ($C000 / $C002 / $C004)"
-    );
+    // panicked (see `common::boot_sentinel` for what is checked and why).
+    boot_sentinel::assert_sentinel_ran(&mut nes, &format!("mapper {expected_mapper}"));
 }
 
 #[test]

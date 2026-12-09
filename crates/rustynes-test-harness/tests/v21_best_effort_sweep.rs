@@ -43,6 +43,9 @@
 use rustynes_core::Nes;
 use rustynes_core::rustynes_mappers::{MapperTier, mapper_tier};
 
+mod common;
+use common::boot_sentinel;
+
 /// Upper bound (inclusive) of the iNES / NES 2.0 mapper-number space we probe
 /// when enumerating the `BestEffort` set. The NES 2.0 mapper field is 12 bits,
 /// so we scan the FULL space (0..=4095) — a future high-id BestEffort board is
@@ -68,9 +71,9 @@ const SWEEP_FRAMES: usize = 60;
 /// mapper-MSB / submapper nibble that only NES 2.0 carries. Otherwise a plain
 /// iNES 1.0 header is emitted.
 ///
-/// Comparability with the sibling `v21_coverage_mappers.rs` synth: both share
-/// the PRG payload below (the per-4 KiB sentinel routine and vectors, adopted
-/// there in the same change that added it here), and for a plain iNES 1.0
+/// Comparability with the sibling `v21_coverage_mappers.rs` synth: both take
+/// their PRG payload from `common::boot_sentinel` (the per-4 KiB sentinel
+/// routine and vectors), and for a plain iNES 1.0
 /// image (mapper <= 255, no submapper) the two emit byte-identical ROMs. They
 /// differ for NES 2.0 images: only this synth writes the mapper-MSB nibble in
 /// byte 8 and the CHR-RAM shift in byte 11, because only this suite reaches
@@ -82,9 +85,11 @@ const SWEEP_FRAMES: usize = 60;
 /// every 4 KiB boundary (the smallest PRG window any of these boards maps) is
 /// what makes the fixture board-agnostic: whatever bank a board powers on with
 /// at `$C000` and `$F000`, the CPU finds a real reset vector and the routine.
-/// A single JMP loop was not enough to verify: a zero reset vector BRKs in RAM
-/// and the framebuffer still looks fine, so the test also checks the routine's
-/// zero-page sentinel (see `every_best_effort_mapper_boot_smokes`).
+/// A single JMP loop was not enough to verify: a bank with zero vectors BRKs in
+/// RAM forever and the framebuffer still looks fine, so the test also checks the routine's
+/// zero-page sentinel (see `every_best_effort_mapper_boot_smokes`). Payload and
+/// check both live in `common::boot_sentinel`, shared with
+/// `v21_coverage_mappers.rs`.
 fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
     let prg_size = prg_banks_16k * 16 * 1024;
     let chr_size = chr_banks_8k * 8 * 1024;
@@ -127,31 +132,11 @@ fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usi
     // CHR-RAM shift in byte 11 (index 2 of this seven-byte tail: 9,10,[11],…).
     bytes.extend_from_slice(&[0, 0, chr_ram_shift, 0, 0, 0, 0]);
 
-    // PRG payload: the sentinel routine at every 4 KiB block base and the
-    // tri-vector at the end of every 4 KiB block. The routine is
-    // `LDA #$A5 / STA $10 / JMP $C000`, so whichever bank is mapped at $C000
-    // it runs a fixed program and leaves a readable mark in RAM; the vectors
-    // are at $C000, so whichever bank is mapped at $F000 the CPU starts there.
-    // The last 6 bytes of a block cannot collide with the 7-byte routine.
-    let mut prg = vec![0u8; prg_size];
-    for block in 0..prg_size / 0x1000 {
-        let base = block * 0x1000;
-        prg[base] = 0xA9; // LDA #$A5
-        prg[base + 1] = 0xA5;
-        prg[base + 2] = 0x85; // STA $10
-        prg[base + 3] = 0x10;
-        prg[base + 4] = 0x4C; // JMP $C000
-        prg[base + 5] = 0x00;
-        prg[base + 6] = 0xC0;
-        let vectors = base + 0x1000 - 6;
-        prg[vectors] = 0x00; // NMI low
-        prg[vectors + 1] = 0xC0; // NMI high
-        prg[vectors + 2] = 0x00; // RESET low
-        prg[vectors + 3] = 0xC0; // RESET high
-        prg[vectors + 4] = 0x00; // IRQ low
-        prg[vectors + 5] = 0xC0; // IRQ high
-    }
-    bytes.extend_from_slice(&prg);
+    // PRG payload: the shared boot sentinel (`common::boot_sentinel`): the
+    // routine at every 4 KiB block base and the tri-vector at every block end,
+    // so whatever bank a board powers up with, the reset vector is real and
+    // the post-boot check can prove the routine ran.
+    bytes.extend_from_slice(&boot_sentinel::sentinel_prg(prg_size));
 
     // CHR-ROM (if any); when `chr_banks_8k == 0` the cart is CHR-RAM.
     bytes.extend(core::iter::repeat_n(0u8, chr_size));
@@ -182,13 +167,16 @@ fn best_effort_ids() -> Vec<u16> {
 /// `RomError::InvalidConfig` (not a panic), and **319** (HP-898F) is a CHR-ROM
 /// board with no CHR-RAM fallback on its page. They are given 32 KiB of CHR-ROM
 /// so the sweep exercises their real boot path instead of tripping that guard.
+/// 319 also gets 128 KiB of PRG rather than 256: its PRG bank is three bits
+/// (`A16 A15 A14`), so eight 16 KiB banks are all the board can address.
 /// Any future family needing a distinct shape gets a documented arm here rather
 /// than a silent skip.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
-        // NTDEC 81 / 174 and HP-898F 319 require CHR-ROM (a non-zero multiple
-        // of 8 KiB).
-        81 | 174 | 319 => synth_rom(id, 0, 16, 4),
+        // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
+        81 | 174 => synth_rom(id, 0, 16, 4),
+        // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG.
+        319 => synth_rom(id, 0, 8, 4),
         _ => synth_rom(id, 0, 16, 0),
     }
 }
@@ -278,32 +266,10 @@ fn every_best_effort_mapper_boot_smokes() {
             );
 
             // Prove the fixture's reset vector actually ran, not merely that
-            // nothing panicked. The routine writes `$A5` to zero-page `$10`;
-            // a zero reset vector (the bug this pins) BRKs in RAM forever and
-            // never touches it. The PC check then pins that the CPU is parked
-            // in the routine, and the byte at `$C000` is its `LDA`. `run_frame`
-            // steps whole instructions, so PC is exactly one of the three
-            // opcode addresses (`LDA` $C000, `STA` $C002, `JMP` $C004); a range
-            // would also admit the operand bytes $C001/$C003/$C005-$C006.
-            let snap = nes.cpu_snapshot();
-            let sentinel = nes.cpu_bus_peek(0x0010);
-            assert_eq!(
-                sentinel, 0xA5,
-                "mapper {id}: RAM $10 = {sentinel:#04x} — the reset vector at \
-                 $FFFC never ran the $C000 routine (PC {:#06x})",
-                snap.pc
-            );
-            assert!(
-                matches!(snap.pc, 0xC000 | 0xC002 | 0xC004),
-                "mapper {id}: PC {:#06x} is not an instruction of the fixture \
-                 routine ($C000 / $C002 / $C004)",
-                snap.pc
-            );
-            assert_eq!(
-                nes.cpu_bus_peek(0xC000),
-                0xA9,
-                "mapper {id}: $C000 does not hold the fixture's `LDA #$A5`"
-            );
+            // nothing panicked: a bank with zero vectors (the bug this pins)
+            // BRKs in RAM forever and never writes the sentinel. The check is the
+            // one `v21_coverage_mappers.rs` makes, from `common::boot_sentinel`.
+            boot_sentinel::assert_sentinel_ran(&mut nes, &format!("mapper {id}"));
         }));
 
         if let Err(payload) = outcome {
