@@ -161,8 +161,11 @@ fn best_effort_ids() -> Vec<u16> {
 /// `RomError::InvalidConfig` (not a panic), and **59** (BMC-T3H53) is a
 /// CHR-ROM board with no CHR-RAM fallback on its page. They are given 32 KiB of
 /// CHR-ROM so the sweep exercises their real boot path instead of tripping that
-/// guard. Any future family needing a distinct shape gets a documented arm here
-/// rather than a silent skip.
+/// guard. **59** also needs a smaller PRG image: it powers on in NROM-256 with
+/// PRG banks 0/1 at `$8000`/`$C000`, so only a 32 KiB (2 x 16 KiB) image puts
+/// the fixture's tri-vector -- written at the end of the image -- in a bank the
+/// board maps at power-on. Any future family needing a distinct shape gets a
+/// documented arm here rather than a silent skip.
 ///
 /// **Mapper 108** (FDS-to-cartridge conversions) needs no distinct shape, and
 /// that is checked rather than assumed: all four of its PCBs fix the last
@@ -176,9 +179,18 @@ fn best_effort_ids() -> Vec<u16> {
 /// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
-        // NTDEC 81 / 174 and BMC-T3H53 59 require CHR-ROM (a non-zero multiple
-        // of 8 KiB).
-        59 | 81 | 174 => synth_rom(id, 0, 16, 4),
+        // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
+        81 | 174 => synth_rom(id, 0, 16, 4),
+        // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
+        // banks 0/1 at $8000/$C000. With 2 x 16 KiB of PRG the image's last bank
+        // is bank 1, so the tri-vector `synth_rom` writes at the end of the image
+        // is reachable from $FFFC and the `JMP $C000` at bank 1's base keeps the
+        // CPU in the fixture. The 256 KiB default leaves the vector in bank 15,
+        // which this board never maps at power-on: the CPU would BRK in RAM and
+        // the sweep would still see a well-formed framebuffer. (`fix/mapper-319`
+        // carries a stronger sentinel proof for the whole sweep; this arm fixes
+        // reachability in the meantime.)
+        59 => synth_rom(id, 0, 2, 4),
         // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
         // register clears bit 2 on reset, which holds PRG A15/A16 high. With
         // 8 x 16 KiB (4 x 32 KiB) of PRG, bank #3 is the LAST bank, so the

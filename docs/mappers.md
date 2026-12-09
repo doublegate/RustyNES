@@ -1242,7 +1242,11 @@ and adds no oracle claim — accuracy stays defined by the Core/Curated gate. Th
 two NTDEC boards **81**/**174** and the CHR-ROM-only BMC-T3H53 **59**
 validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a CHR-RAM
 header with a typed `RomError` (not a panic), so the sweep hands those boards
-CHR-ROM geometry. Mapper **108** needs no shape change: all four of its PCBs fix
+CHR-ROM geometry. **59** is also given a 32 KiB PRG image rather than the
+256 KiB default: it powers on in NROM-256 with PRG banks 0/1 at
+`$8000`/`$C000`, so only that shape puts the fixture's tri-vector (written at
+the end of the image) in a bank the board maps at power-on. Mapper **108**
+needs no shape change: all four of its PCBs fix
 the last 32 KiB at `$8000-$FFFF`, so the fixture's reset vector (written in the
 last 8 KiB bank) is read from that tail under the iNES 1.0 heuristic's choice
 (submapper 3, CHR-RAM and vertical), and the module's
