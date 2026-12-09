@@ -1073,7 +1073,7 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
-### v3.8.0 batch: mapper 224 (Jncota KT-008 / AA6023)
+### v3.7.2 batch: mapper 224 (Jncota KT-008 / AA6023)
 
 The current [INES Mapper 224](https://www.nesdev.org/wiki/INES_Mapper_224)
 page is a stub pointing at
@@ -1103,7 +1103,7 @@ construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
 Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
 28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.8.0 added
+154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2 added
 224, BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
