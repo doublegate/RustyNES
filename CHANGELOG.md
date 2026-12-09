@@ -129,6 +129,11 @@ cycle-accurate core later replaced.
   that carries CHR-ROM is refused rather than having its CHR silently dropped.
   Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
   `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
+- **Mapper count after the 59 / 108 / 196 / 199 / 558 batch.** With these
+  five BestEffort families on top of this release's 319, 224, 216 and 222,
+  the supported set is **217 families**: 51 Core + 130 Curated (181
+  accuracy-gated) + 36 BestEffort, recounted from `mapper_tier` over every
+  mapper id; the boot-smoke sweep count moves 31 → 36.
 - **Mapper 319 (HP-898F / KD-7/9-E), a NES 2.0 multicart.** Two 16 KiB PRG-ROM
   windows with the page's NROM-128/256 A14 mode, an 8 KiB CHR-ROM bank, and H/V
   mirroring, driven by `$6004` (PRG A14-A16, mode and mirroring) and `$6000`
@@ -158,10 +163,9 @@ cycle-accurate core later replaced.
   the board fixes that revision at construction. BestEffort (ADR 0011); the
   GNROM, "weird" MMC3, `$5000-$5FFF` PRG RAM, 64 MiB YH2018A and `$xxx4`
   mixed CHR-ROM/CHR-RAM selection are deliberately not modelled (see
-  `docs/mappers.md`). The boot-smoke sweep count moves 28 → 29 on this
-  change; with mapper 319 above and the batch's five more BestEffort mappers
-  (59, 108, 196, 199, 558), the supported set is 215 families (51 Core, 130
-  Curated, 34 BestEffort; 181 accuracy-gated).
+  `docs/mappers.md`). The boot-smoke sweep count moves 28 → 29; with mapper
+  319 above, the supported set is 210 families (51 Core, 130 Curated, 29
+  BestEffort; 181 accuracy-gated).
 
 - **Mapper 216 (Bonza / Magic Jewelry II) loads and runs.** NESdev publishes no
   register map for this board, so it was written from behavioural prose
