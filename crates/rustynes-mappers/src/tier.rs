@@ -219,7 +219,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
         | 230
-        // --- v3.8.0 BestEffort: 216 (Bonza / Magic Jewelry II). NESdev has no
+        // --- v3.7.2 BestEffort: 216 (Bonza / Magic Jewelry II). NESdev has no
         // register map for it; the model is written from a black-box
         // measurement (Unko's `docs/mapper-audit.md`) whose write window,
         // power-on select and reset behaviour the prose leaves open. Those
@@ -344,7 +344,7 @@ mod tests {
         320, 336, 348, 349, 366, 513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
         230, // v3.2.0: notes-only with chosen behaviour.
-        216, // v3.8.0: no published register map; measured behaviour.
+        216, // v3.7.2: no published register map; measured behaviour.
         // Unreleased: 222 (CTC-31), measured behaviour only — the page is a
         // reference-emulator pointer and the model chooses what the
         // measurement leaves open.

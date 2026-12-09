@@ -95,6 +95,10 @@ cross-check documented hardware behavior (no code incorporated):
   return 0). RustyNES's mapper 216 was written from that measurement. No Unko
   source was read, no emulator source and no HDL was consulted, and no code was
   copied.
+  Lineage (maintainer decision, 2026-12-09): the audit describes Unko's own
+  implementation, and Unko's documentation states its boards were added against
+  the RustyNES and Mesen2 references, so the lineage may include
+  reference-emulator source; see docs/originality-and-provenance.md section 3.
 * Unko -- MIT -- behaviour specification for mapper 222 (CTC-31 / Dragon Ninja).
   Its `docs/mapper-audit.md` records a black-box measurement of six local
   images (eight 1 KiB CHR banks across `$B000-$E002`, two switchable 8 KiB PRG
@@ -103,6 +107,10 @@ cross-check documented hardware behavior (no code incorporated):
   as its reload). RustyNES's mapper 222 was written from that measurement. No
   Unko source was read, no emulator source and no HDL was consulted, and no code
   was copied.
+  Lineage (maintainer decision, 2026-12-09): the audit describes Unko's own
+  implementation, and Unko's documentation states its boards were added against
+  the RustyNES and Mesen2 references, so the lineage may include
+  reference-emulator source; see docs/originality-and-provenance.md section 3.
 * higan -- GPL-3.0-or-later -- scheduler-structure reference / oracle.
 * ares -- ISC -- palette-integration reference and oracle; code derived from it is
   listed, with its notice, under "Incorporated third-party components" below.

@@ -5,6 +5,11 @@
 // no emulator source and no HDL was consulted, and no code was copied; this module is independent Rust written from
 // that prose. Recorded under docs/originality-and-provenance.md Section 3 (behavioural oracles, no code derived) and
 // NOTICE, not Section 1, because no code is derived.
+// Lineage (maintainer decision, 2026-12-09): Unko's audit describes Unko's own implementation of
+// this board, checked by rendering in Unko, not a measurement of hardware; Unko's documentation
+// states its boards were added against the RustyNES and Mesen2 references, so this
+// specification's lineage may include reference-emulator source. Disclosed, not filed under
+// Section 1: no code was copied. See docs/originality-and-provenance.md Section 3.
 //! Bonza / Magic Jewelry II (iNES mapper 216) — a write-address bank latch.
 //!
 //! `NESdev` publishes no register map for this board. The behaviour modelled here

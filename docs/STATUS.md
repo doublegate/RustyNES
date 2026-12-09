@@ -1983,7 +1983,7 @@ ROM dumps under `tests/roms/external/`, not committed):
 > (154 NAMCOT-3453 and 243 Sachen SA-020A), **v2.9.6 "Roster" to 191** (the
 > "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** (its three v3.2.0
 > sections there: the Datach, the MMC3-derived boards and the
-> TXC / Tengen / Taito / Waixing / multicart / FFE batch), and **v3.8.0 to 209**
+> TXC / Tengen / Taito / Waixing / multicart / FFE batch), and **v3.7.2 to 209**
 > (216, Bonza / Magic Jewelry II, BestEffort), the current count. See
 > `docs/mappers.md` §Mapper coverage matrix +
 > §Mapper accuracy tiering for the full current list. The "out of scope" notes
@@ -2010,7 +2010,7 @@ families at v2.9.6 "Roster"** (MMC3 boards 12/37/45/47/74/
 `docs/mappers.md` "Tenth batch") → **208 families at v3.2.0** (the Bandai
 Datach 157, MMC3-derived 114/116/165/182/197/215, FFE 6/8/17, Tengen 158, TXC
 172/173, Taito 207, the 230 and 235 multicarts and Waixing 252) → **210 families
-at v3.8.0** (216, Bonza / Magic Jewelry II, and the unreleased 222, CTC-31 /
+at v3.7.2** (216, Bonza / Magic Jewelry II, and the unreleased 222, CTC-31 /
 *Dragon Ninja*, both written from black-box measurements), the current count,
 tiered for accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
@@ -2018,7 +2018,7 @@ tiered for accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 |------|----------|-----------------|----------|
 | **Core** | 51 | Yes (AccuracyCoin + commercial oracle) | spec-implemented, oracle-locked |
 | **Curated** (v1.2.0 + **v2.1.0 "Fathom" F3** + v2.9.6 + v3.2.0) | 130 | Yes | notable games + decode spec; register-decode unit tests **+ byte-identity boot-snapshot oracle** (`external_extended.rs`). The 14 added at v2.9.6 (13 new families and GTROM) have no redistributable dump; their evidence is a precise register table on the NESdev page, unit tests and a synthetic CC0 boot fixture (`roster_boards.rs`). v3.2.0 adds 16 families booted from real dumps or written from a precise page, and promotes 47, 121, 154, 191 and 243 on local-dump evidence (D23, `docs/compatibility.md`) |
-| **BestEffort** | 29 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.8.0: 17 NES 2.0 high-id boards, 261-513 including 290; 29, 39, 81, 104, 174, 179 and 238, with no matching cart; 50, whose only dump jams at boot; 194 from v2.9.6, whose page gives only Disch's notes; 230 from v3.2.0, whose page leaves a choice the boot does not settle; 216 from v3.8.0, which has no published register map and is written from a black-box measurement; and the unreleased 222, whose NESdev page defers to a reference emulator's source and whose model is written from a black-box measurement, with one measured residual); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
+| **BestEffort** | 29 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.7.2: 17 NES 2.0 high-id boards, 261-513 including 290; 29, 39, 81, 104, 174, 179 and 238, with no matching cart; 50, whose only dump jams at boot; 194 from v2.9.6, whose page gives only Disch's notes; 230 from v3.2.0, whose page leaves a choice the boot does not settle; 216 from v3.7.2, which has no published register map and is written from a black-box measurement; and the unreleased 222, whose NESdev page defers to a reference emulator's source and whose model is written from a black-box measurement, with one measured residual); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
 
 The **v2.1.0 "Fathom" F3** sweep promoted **86** families BestEffort → Curated
 (57 already-staged + 29 sourced from GoodNES v3.23b), taking accuracy-gated
@@ -2026,7 +2026,7 @@ coverage from **60 → 146** of the then 172 families. With v2.3.4's two additio
 the count was **146 accuracy-gated of 174**. v2.9.6 made it **160 of 191**: 13
 new families and GTROM (111) are Curated on a precise decode spec, and 4 new
 families are BestEffort. v3.2.0 makes it **181 of 208**: 16 new families are
-Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted. v3.8.0
+Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted. v3.7.2
 makes it **181 of 210**: 216 and the unreleased 222 are BestEffort, so the
 accuracy-gated count does not move.
 

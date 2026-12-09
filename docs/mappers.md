@@ -1073,7 +1073,7 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
-### v3.8.0: Bonza / Magic Jewelry II (mapper 216)
+### v3.7.2: Bonza / Magic Jewelry II (mapper 216)
 
 NESdev publishes no register map for this board — the page carries only names
 and a Dendy-timing warning — so its behaviour comes from a different kind of
@@ -1095,7 +1095,7 @@ and `NOTICE`, not §1.
 carries no register table of its own; its only named source is FCEUX's
 implementation, which the project's reference firewall forbids reading. The
 behaviour modelled here was instead **measured inside the Unko project** (MIT,
-same maintainer) by observing six local mapper-222 images and validating the
+by this contribution's author) by observing six local mapper-222 images and validating the
 result by rendering, and written down as prose in its
 `docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"). That is escalation
 rung 3 of `docs/agents/provenance-firewall.md` ("black-box comparison"), not
@@ -1173,7 +1173,7 @@ construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
 Current split: **210 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
 29 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.8.0 added
+154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2 added
 216 and the unreleased 222, both BestEffort on measured behaviour; see above).
 Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
@@ -1188,7 +1188,7 @@ v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
 jams at boot; and 4 boards with no published register map or whose unstated
 choices were never tested against an alternative (194; 230 since v3.2.0; 216
-since v3.8.0 and 222 unreleased, both written from a measurement). 111 left the
+since v3.7.2 and 222 unreleased, both written from a measurement). 111 left the
 list at v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board;
 GTROM is Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
