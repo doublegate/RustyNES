@@ -53,9 +53,20 @@
 //!
 //! The page is silent on power-on. This model clears the latch (register 0):
 //! CHR bank 0, vertical mirroring, NROM-256 with the $8000/$C000 windows on PRG
-//! banks 0 and 1, jumper read off, unlocked. A console RESET (Mapper::reset)
-//! clears only the lock, because the page says a locked latch ignores writes
-//! "until reset" and never says the bank/mirroring bits are cleared.
+//! banks 0 and 1, jumper read off, unlocked.
+//!
+//! **RESET is an assumption, stated with its consequence.** The page's only
+//! word on reset is the lock bit's "Ignore further writes to the latch until
+//! reset". It does not say what RESET does to the rest of the latch (the PRG
+//! bank, mode, mirroring, CHR bank or jumper-read bit), and no other NESdev
+//! page describes BMC-T3H53 or BMC-D1038. So this model's console RESET
+//! (Mapper::reset) clears **only** the lock -- the one effect the page
+//! states -- and leaves the latch as it was. Consequence: a menu that locks
+//! the latch on a sub-game keeps that sub-game mapped across RESET, so the
+//! game restarts from its own reset vector instead of returning to the menu,
+//! until the next latch write. A board whose RESET also clears the latch
+//! would return to the menu; the page gives no basis for choosing that, so it
+//! is not invented. Pinned by `lock_freezes_writes_until_reset`.
 //!
 //! # Mapper 60 is a different board
 //!
@@ -92,7 +103,7 @@ const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-const SAVE_STATE_VERSION: u8 = 2;
+const SAVE_STATE_VERSION: u8 = 1;
 
 /// The latch keeps address bits A9-A0. A15 is always 1 on a write; A14-A10
 /// (and A15's fixed value) do not reach the fields.
@@ -198,7 +209,7 @@ impl T3h53 {
         }
     }
 
-    /// The PRG-ROM byte for addr, without touching the open-bus shadow.
+    /// The PRG-ROM byte for addr.
     fn prg_byte(&self, addr: u16) -> u8 {
         let count = (self.prg_rom.len() / PRG_BANK_16K).max(1);
         let bank = self.prg_bank(addr) % count;
@@ -271,8 +282,9 @@ impl Mapper for T3h53 {
 
     /// A jumper read drives D1-D0 and leaves D7-D2 open bus.
     ///
-    /// Above `$6000` the bus merges this mask only because the board declares
-    /// [Mapper::may_drive_partial_prg]; it composes D7-D2 from the CPU bus
+    /// The bus merges this mask for `$8000-$FFFF` only because the board
+    /// declares [Mapper::may_drive_partial_prg] (it merges `$4020-$5FFF`
+    /// always and `$6000-$7FFF` never); it composes D7-D2 from the CPU bus
     /// latch, which is what a RAM-executed read of the window needs.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
         if (0x8000..=0xFFFF).contains(&addr) && self.jumper_read_enabled() {
@@ -318,7 +330,8 @@ impl Mapper for T3h53 {
 
     fn reset(&mut self) {
         // "Ignore further writes to the latch until reset": RESET clears the
-        // lock. The page does not say it clears the bank/mirroring latch.
+        // lock. The page says nothing about the rest of the latch, so it is
+        // kept (an assumption; module docs, "Power-on, reset and the lock").
         self.locked = false;
     }
 
@@ -360,8 +373,10 @@ impl Mapper for T3h53 {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        // Version 2 dropped the mapper-local open-bus shadow: the CPU bus
-        // supplies the undriven bits of a jumper read now.
+        // Version 1, the only layout this board has shipped with (it is new
+        // in v3.7.2): the latch, the lock and the nametable VRAM. There is no
+        // open-bus shadow -- the CPU bus supplies the undriven bits of a
+        // jumper read.
         let mut out = Vec::with_capacity(4 + self.vram.len());
         out.push(SAVE_STATE_VERSION);
         out.extend_from_slice(&self.reg.to_le_bytes());
@@ -591,9 +606,12 @@ mod tests {
         assert_eq!(m.cpu_read(0xC000), 2);
         assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
 
-        // RESET clears the lock; the bank/mirroring latch stays.
+        // RESET clears the lock; the bank/mirroring latch stays (an
+        // assumption, module docs): the locked sub-game stays mapped, so it
+        // restarts rather than returning to the menu.
         m.reset();
         assert_eq!(m.cpu_read(0x8000), 2);
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
         m.cpu_write(0x8000 | 0x0040, 0x00);
         assert_eq!(m.cpu_read(0x8000), 4);
         assert_eq!(m.cpu_read(0xC000), 5);
@@ -619,7 +637,7 @@ mod tests {
         assert_eq!(m.cpu_read_driven_mask(0xFFFF), 0x03);
         assert!(
             m.may_drive_partial_prg(),
-            "the bus must merge the mask above $6000 for this board"
+            "the bus must merge the mask for $8000-$FFFF on this board"
         );
         assert!(!m.cpu_read_unmapped(0x8000), "the read drives D1-D0");
 
@@ -660,6 +678,7 @@ mod tests {
         a.cpu_write(0x8000 | 0x0080 | 0x0050 | 0x0008 | 0x0002, 0x00);
         a.ppu_write(0x2400, 0x5A);
         let blob = a.save_state();
+        assert_eq!(blob[0], 1, "the board ships with save-state version 1");
 
         let mut b = board();
         b.load_state(&blob).unwrap();
@@ -680,6 +699,12 @@ mod tests {
         assert!(matches!(
             c.load_state(&wrong_version),
             Err(MapperError::UnsupportedVersion(0xFF))
+        ));
+        // The pre-release draft's version 2 is not a shipped layout either.
+        wrong_version[0] = 2;
+        assert!(matches!(
+            c.load_state(&wrong_version),
+            Err(MapperError::UnsupportedVersion(2))
         ));
     }
 
