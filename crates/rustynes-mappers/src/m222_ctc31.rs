@@ -40,17 +40,22 @@
 //!   $8000-$8FFF  [PPPP PPPP]  8 KiB PRG bank into $8000-$9FFF
 //!   $9000-$9FFF  [...... M]   M = 0 Vertical, 1 Horizontal (other bits ignored)
 //!   $A000-$AFFF  [PPPP PPPP]  8 KiB PRG bank into $A000-$BFFF
-//!   $B000-$E002  [CCCC CCCC]  eight 1 KiB CHR banks, at even addresses only:
-//!                             $B000/$B002 -> CHR page 0, $C000/$C002 -> 1,
-//!                             $D000/$D002 -> 2, $E000/$E002 -> 3 (A1 picks
-//!                             the member of each pair)
+//!   $B000-$EFFF  [CCCC CCCC]  eight 1 KiB CHR banks, even addresses only:
+//!                             $B000/$B002 -> CHR slots 0/1, $C000/$C002 ->
+//!                             2/3, $D000/$D002 -> 4/5, $E000/$E002 -> 6/7
+//!                             (A12-A13 pick the pair, A1 the member)
 //!   $F000-$FFFF  [RRRR RRRR]  IRQ reload value; also reloads the counter
 //! ```
 //!
 //! `$C000-$FFFF` is never switchable: it is the image's last 16 KiB. The CHR
-//! register addresses are the eight even addresses in `$B000-$E002`, exactly
-//! the range the measurement names; A0 = 1 is not a register, and A2-A11 are
-//! not decoded.
+//! decode is A12-A13 (which 4 KiB page of `$B000-$EFFF`), A1 (which member of
+//! the pair) and A0 (must be 0); A2-A11 are not decoded. So the eight
+//! registers are the measurement's `$B000`, `$B002`, `$C000`, `$C002`,
+//! `$D000`, `$D002`, `$E000` and `$E002`, every other even address in
+//! `$B000-$EFFF` mirrors one of them (`$B004` is `$B000`, `$B006` is `$B002`),
+//! and an odd address in that range is not a register at all. The
+//! measurement names only the eight canonical addresses; the mirroring is the
+//! model's reading of "A2-A11 not decoded", pinned by a test.
 //!
 //! # The IRQ
 //!
@@ -127,7 +132,10 @@
 //! (0 of 61 440 pixels differ), as are *Super Bros. 8*'s frames 100-430. See
 //! `docs/mappers.md` for the residual: past frame 434 the *Super Bros. 8*
 //! attract sequence starts a raster split that the two builds place on
-//! different scanlines.
+//! different scanlines. Recorded there beside it, as an open hypothesis with
+//! no behaviour change: the measurement names only `$F000`, and the model's
+//! whole-page `$F000-$FFFF` alias for the reload register is a choice nothing
+//! in the six images has yet been shown to confirm.
 //!
 //! See `tier.rs` (`MapperTier::BestEffort`), `docs/adr/0011-mapper-tiering.md`
 //! and `docs/mappers.md`.
@@ -142,7 +150,6 @@ use alloc::{boxed::Box, format, vec, vec::Vec};
 const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
 const NAMETABLE_SIZE: usize = 0x0400;
-const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 /// The value the measurement reports: the IRQ fires after 240 rendered
 /// scanlines, and this is the counter's power-on and default reload value.
@@ -150,8 +157,17 @@ const DEFAULT_RELOAD: u8 = 240;
 
 const SAVE_STATE_VERSION: u8 = 1;
 
+/// Resolve a PPU address to an offset in the board's 2 KiB of nametable RAM.
+///
+/// Total over the whole `u16` space: the logical quadrant is A10-A11
+/// (`(addr >> 10) & 3`), which for `$2000-$3EFF` is exactly the
+/// `(addr - $2000) / $400` quadrant (`$2000` is a multiple of `$1000`) but
+/// cannot underflow for an address below `$2000`. `physical_bank` returns 0
+/// or 1 for every [`Mirroring`], including a four-screen or mapper-controlled
+/// header (both fold to the vertical arrangement), so the result is always
+/// below `0x800`.
 const fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
-    let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
+    let table = ((addr >> 10) & 0x03) as u8;
     let local = (addr as usize) & (NAMETABLE_SIZE - 1);
     let physical = mirroring.physical_bank(table);
     physical * NAMETABLE_SIZE + local
@@ -165,7 +181,8 @@ pub struct Ctc31 {
     vram: Box<[u8]>,
     /// The two 8 KiB PRG bank registers (`$8000`, `$A000`).
     prg_bank: [u8; 2],
-    /// The eight 1 KiB CHR bank registers (`$B000-$E002`, even addresses).
+    /// The eight 1 KiB CHR bank registers (canonically `$B000`/`$B002` ...
+    /// `$E000`/`$E002`; see the module's register map for the decode).
     chr_1k: [u8; 8],
     mirroring: Mirroring,
     /// `$F000`: the value the counter reloads from.
@@ -265,9 +282,10 @@ impl Ctc31 {
     /// The register index for a write in `$B000-$EFFF`, or `None` when the
     /// address is not a CHR register (an odd address in that range).
     ///
-    /// The eight even addresses the measurement names are `$B000`, `$B002`,
-    /// `$C000`, `$C002`, `$D000`, `$D002`, `$E000` and `$E002`; the 4 KiB page
-    /// (bits 12-13 of the address) picks the pair and A1 the member.
+    /// The 4 KiB page (A12-A13) picks the pair and A1 the member; A0 must be
+    /// 0 and A2-A11 are ignored, so the eight canonical addresses `$B000`,
+    /// `$B002`, `$C000`, `$C002`, `$D000`, `$D002`, `$E000` and `$E002` each
+    /// answer across their page's even addresses.
     fn chr_reg_index(addr: u16) -> Option<usize> {
         if !(0xB000..=0xEFFF).contains(&addr) || addr & 1 != 0 {
             return None;
@@ -597,7 +615,7 @@ mod tests {
         }
         assert_eq!(m.cpu_read(0xC000), 14, "$C000 ignores the registers");
         assert_eq!(m.cpu_read(0xE000), 15, "$E000 ignores the registers");
-        // A register may name the fixed tail (assumption 7): the whole byte is
+        // A register may name the fixed tail (assumption 6): the whole byte is
         // wrapped modulo the bank count, never clipped.
         m.cpu_write(0x8000, 0xFE);
         assert_eq!(m.cpu_read(0x8000), 14, "0xFE wraps to bank 14 (= -2)");
@@ -616,12 +634,19 @@ mod tests {
         assert_eq!(m.cpu_read(0x8000), 6);
         m.cpu_write(0xA7FF, 9);
         assert_eq!(m.cpu_read(0xA000), 9);
-        m.cpu_write(0x9FFF, 0x01);
+        // The board powers on Horizontal (the header), so the probe writes 0
+        // and expects Vertical: a write the page ignored would leave the
+        // power-on value standing and fail here, where a write of 1 could not.
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+        m.cpu_write(0x9FFF, 0x00);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        m.cpu_write(0x9ABC, 0x01);
         assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
     }
 
-    /// Each of the eight 1 KiB CHR banks is reachable at its own address, and
-    /// the eight addresses are exactly the even addresses in `$B000-$E002`.
+    /// Each of the eight 1 KiB CHR banks is reachable at its canonical address,
+    /// the other even addresses of each page mirror them (A2-A11 are not
+    /// decoded), and odd addresses are not registers.
     #[test]
     fn each_of_the_eight_chr_bank_registers() {
         let mut m = dragon_ninja();
@@ -656,7 +681,7 @@ mod tests {
         // Odd addresses are not registers at all.
         m.cpu_write(0xB001, 0x7F);
         assert_eq!(m.ppu_read(0x0000), 0x21, "an odd address is not a register");
-        // The whole byte is the bank number, wrapped (assumption 6).
+        // The whole byte is the bank number, wrapped (assumption 5).
         m.cpu_write(0xC000, 0xFF);
         assert_eq!(m.ppu_read(0x0800), 0x7F, "0xFF wraps to bank 127");
     }
@@ -699,7 +724,7 @@ mod tests {
     }
 
     /// A write to `$F000` latches the reload value and reloads the running
-    /// counter at once (assumption 3), so the next IRQ comes exactly that many
+    /// counter at once (assumption 2), so the next IRQ comes exactly that many
     /// lines later — and the write acknowledges a pending IRQ.
     #[test]
     fn an_f000_write_reloads_the_running_counter() {
@@ -711,9 +736,14 @@ mod tests {
         assert_eq!(irqs_over(&mut m, 1), 1, "10 lines after the write");
         assert_eq!(m.irq_counter, 10, "the latch is now 10");
         assert_eq!(irqs_over(&mut m, 20), 2, "and the period stays 10");
-        // The same write is the model's acknowledgement path.
+        // The same write is the model's acknowledgement path. Drive the lines
+        // with `scanline` rather than `irqs_over`, which acknowledges through
+        // the trait and would leave nothing pending for the write to clear.
         let mut m = dragon_ninja();
-        assert_eq!(irqs_over(&mut m, 240), 1);
+        for _ in 0..240 {
+            scanline(&mut m);
+        }
+        assert!(m.irq_pending(), "the 240th line leaves the IRQ asserted");
         m.cpu_write(0xF000, 240); // as an IRQ handler would
         assert!(!m.irq_pending(), "a write to $F000 clears the line");
         assert!(m.irq_enabled);
@@ -722,8 +752,10 @@ mod tests {
         assert_eq!(m.irq_counter, 7);
     }
 
-    /// Assumption 4: a reload of 0 is not "fire every line"; the 8-bit counter
-    /// walks all 256 values.
+    /// Assumption 3: a write of 0 to `$F000` turns the counter off. It does not
+    /// "fire every line", and it does not run the 8-bit counter through all 256
+    /// values either: the counter holds, no IRQ asserts, and only a non-zero
+    /// write starts it again.
     #[test]
     fn a_write_of_zero_to_f000_disables_the_counter() {
         // The measured rule: Dragon Ninja writes 0 here and its handler must
@@ -750,7 +782,7 @@ mod tests {
         assert!(!m.irq_enabled);
     }
 
-    /// Assumption 5: with rendering off the PPU makes no pattern fetch, so A12
+    /// Assumption 4: with rendering off the PPU makes no pattern fetch, so A12
     /// never rises and the counter stands still.
     #[test]
     fn rendering_off_counts_nothing() {
@@ -848,6 +880,38 @@ mod tests {
         assert_eq!(a.irq_counter, b.irq_counter);
     }
 
+    /// Save-state round trip on a CHR-RAM board: the 8 KiB of CHR-RAM rides in
+    /// the blob's tail behind the nametable RAM, every bank of it survives, and
+    /// a CHR-ROM board's (shorter) blob does not fit.
+    #[test]
+    fn state_round_trips_on_a_chr_ram_board() {
+        let mut a = board(16, 0, Mirroring::Vertical);
+        for bank in 0..8u8 {
+            a.cpu_write(0xB000, bank);
+            a.ppu_write(0x0011, 0xC0 | bank);
+        }
+        a.cpu_write(0xB000, 3);
+        a.cpu_write(0xE002, 6);
+        a.ppu_write(0x2C22, 0x77);
+        let blob = a.save_state();
+        assert_eq!(blob.len(), 17 + 2 * NAMETABLE_SIZE + 8 * CHR_BANK_1K);
+
+        let mut b = board(16, 0, Mirroring::Vertical);
+        b.load_state(&blob).unwrap();
+        assert_eq!(b.save_state(), blob);
+        assert_eq!(b.ppu_read(0x0011), 0xC3, "slot 0 shows RAM bank 3");
+        assert_eq!(b.ppu_read(0x1C11), 0xC6, "slot 7 shows RAM bank 6");
+        for bank in 0..8u8 {
+            b.cpu_write(0xB000, bank);
+            assert_eq!(b.ppu_read(0x0011), 0xC0 | bank, "RAM bank {bank}");
+        }
+        assert_eq!(b.ppu_read(0x2C22), 0x77);
+        assert!(matches!(
+            b.load_state(&dragon_ninja().save_state()),
+            Err(MapperError::WrongLength { .. })
+        ));
+    }
+
     /// A blob of another length or version is refused, not reinterpreted.
     #[test]
     fn a_wrong_length_or_version_state_is_refused() {
@@ -917,5 +981,55 @@ mod tests {
         m.cpu_write(0xB000, 0);
         assert_eq!(m.ppu_read(0x0000), 0xA1);
         assert!(m.chr_phys(0x0000).is_none(), "CHR-RAM has no ROM offset");
+    }
+
+    /// A header that claims four-screen (or mapper-controlled) mirroring must
+    /// not index past the board's 2 KiB of nametable RAM. The board keeps the
+    /// header's mirroring verbatim, so every nametable path — `ppu_read`,
+    /// `ppu_peek`, `ppu_write` and `nametable_address` — has to stay inside
+    /// `0..0x800` for every address in `$2000-$3EFF`, including the
+    /// `$2800-$2FFF` quadrants a true four-screen board would back with extra
+    /// RAM this board does not have.
+    #[test]
+    fn a_four_screen_header_stays_inside_two_kib_of_nametable_ram() {
+        for mirroring in [Mirroring::FourScreen, Mirroring::MapperControlled] {
+            let mut m = board(16, 8, mirroring);
+            for addr in 0x2000..=0x3EFFu16 {
+                m.ppu_write(addr, addr as u8);
+                let _ = m.ppu_read(addr);
+                let _ = m.ppu_peek(addr);
+                assert!(
+                    m.nametable_address(addr) < 0x0800,
+                    "{mirroring:?} ${addr:04X} resolves outside 2 KiB"
+                );
+            }
+            // The four quadrants fold onto two physical tables (the crate's
+            // fallback for a four-screen header on a two-screen board is the
+            // vertical arrangement): $2800 aliases $2000, $2C00 aliases $2400.
+            m.ppu_write(0x2000, 0x11);
+            m.ppu_write(0x2400, 0x22);
+            assert_eq!(m.ppu_read(0x2800), 0x11, "{mirroring:?}");
+            assert_eq!(m.ppu_read(0x2C00), 0x22, "{mirroring:?}");
+        }
+    }
+
+    /// `nametable_address` is a public trait hook, so it must be total: an
+    /// address below `$2000` (a debugger probe, a stray caller) resolves to
+    /// some in-range offset instead of underflowing `addr - 0x2000`, which
+    /// panics in a debug build and wraps in release.
+    #[test]
+    fn nametable_address_is_total_over_the_whole_address_space() {
+        let m = board(16, 8, Mirroring::Vertical);
+        for addr in [0x0000u16, 0x03FF, 0x1000, 0x1FFF, 0x3F00, 0xFFFF] {
+            assert!(m.nametable_address(addr) < 0x0800, "${addr:04X}");
+        }
+        // In range it is unchanged: the quadrant comes from A10-A11.
+        let h = board(16, 8, Mirroring::Horizontal);
+        assert_eq!(h.nametable_address(0x2000), 0x0000);
+        assert_eq!(h.nametable_address(0x2401), 0x0001);
+        assert_eq!(h.nametable_address(0x2802), 0x0402);
+        assert_eq!(h.nametable_address(0x3C03), 0x0403);
+        assert_eq!(m.nametable_address(0x2404), 0x0404);
+        assert_eq!(m.nametable_address(0x3805), 0x0005);
     }
 }
