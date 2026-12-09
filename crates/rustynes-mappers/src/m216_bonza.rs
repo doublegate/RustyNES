@@ -37,7 +37,7 @@
 //! ```
 //!
 //! A single write therefore sets **both** selects, because the board decodes
-//! one 4-bit value off the address lines. The measured prose does not give the
+//! one 4-bit value off the address lines. The prose does not give the
 //! rest of the decode, so the model makes these choices (each pinned by a
 //! unit test below):
 //!
@@ -71,8 +71,7 @@
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
-use alloc::{boxed::Box, vec::Vec};
-use alloc::{format, vec};
+use alloc::{boxed::Box, format, vec, vec::Vec};
 
 const PRG_PAGE_32K: usize = 0x8000;
 const CHR_PAGE_8K: usize = 0x2000;
@@ -97,7 +96,8 @@ const fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 /// Bonza / Magic Jewelry II (mapper 216).
 pub struct Bonza216 {
     prg_rom: Box<[u8]>,
-    chr_rom: Box<[u8]>,
+    /// CHR-ROM, or the 8 KiB of CHR-RAM an image without CHR-ROM gets.
+    chr: Box<[u8]>,
     vram: Box<[u8]>,
     chr_is_ram: bool,
     /// 32 KiB PRG page, from write-address bit 0.
@@ -138,7 +138,7 @@ impl Bonza216 {
         };
         Ok(Self {
             prg_rom,
-            chr_rom: chr,
+            chr,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             chr_is_ram,
             prg_bank: 0,
@@ -147,26 +147,25 @@ impl Bonza216 {
         })
     }
 
-    /// The PRG page a select currently resolves to.
+    /// The PRG page a select currently resolves to: always below the page
+    /// count, so `page * 32 KiB + (addr - $8000)` is inside `prg_rom` and the
+    /// read paths index it directly.
     fn prg_page(&self) -> usize {
         let pages = self.prg_rom.len() / PRG_PAGE_32K;
         usize::from(self.prg_bank) % pages
     }
 
-    /// The CHR page a select currently resolves to.
+    /// The CHR page a select currently resolves to: always below the page
+    /// count, so `page * 8 KiB + addr` (`addr <= $1FFF`) is inside `chr`.
     fn chr_page(&self) -> usize {
-        let pages = self.chr_rom.len() / CHR_PAGE_8K;
+        let pages = self.chr.len() / CHR_PAGE_8K;
         usize::from(self.chr_bank) % pages
     }
 
     /// Bytes the save-state tail adds: the 8 KiB CHR-RAM when the cartridge has
     /// no CHR-ROM, else nothing.
     fn ram_block_len(&self) -> usize {
-        if self.chr_is_ram {
-            self.chr_rom.len()
-        } else {
-            0
-        }
+        if self.chr_is_ram { self.chr.len() } else { 0 }
     }
 }
 
@@ -176,7 +175,7 @@ impl Mapper for Bonza216 {
     }
 
     fn debug_chr_rom_mut(&mut self) -> Option<&mut [u8]> {
-        crate::mapper::debug_rom_slice(&mut self.chr_rom, !self.chr_is_ram)
+        crate::mapper::debug_rom_slice(&mut self.chr, !self.chr_is_ram)
     }
 
     /// No IRQ, no audio, no per-cycle hook.
@@ -188,9 +187,9 @@ impl Mapper for Bonza216 {
         match addr {
             0x8000..=0xFFFF => {
                 let off = self.prg_page() * PRG_PAGE_32K + (usize::from(addr) - 0x8000);
-                self.prg_rom[off % self.prg_rom.len()]
+                self.prg_rom[off]
             }
-            // The board drives 0 in its $5000 window (measurement); everything
+            // The board drives 0 in its $5000 window (Unko's prose); everything
             // else the CPU can ask for here has nothing on the cartridge.
             _ => 0,
         }
@@ -231,9 +230,9 @@ impl Mapper for Bonza216 {
         match addr {
             0x0000..=0x1FFF => {
                 let off = self.chr_page() * CHR_PAGE_8K + usize::from(addr);
-                self.chr_rom[off % self.chr_rom.len()]
+                self.chr[off]
             }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring) % self.vram.len()],
+            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
             _ => 0,
         }
     }
@@ -241,11 +240,11 @@ impl Mapper for Bonza216 {
     fn ppu_write(&mut self, addr: u16, value: u8) {
         let addr = addr & 0x3FFF;
         if let 0x2000..=0x3EFF = addr {
-            let off = nametable_offset(addr, self.mirroring) % self.vram.len();
+            let off = nametable_offset(addr, self.mirroring);
             self.vram[off] = value;
         } else if (0x0000..=0x1FFF).contains(&addr) && self.chr_is_ram {
             let off = self.chr_page() * CHR_PAGE_8K + usize::from(addr);
-            self.chr_rom[off % self.chr_rom.len()] = value;
+            self.chr[off] = value;
         }
     }
 
@@ -291,7 +290,7 @@ impl Mapper for Bonza216 {
         out.push(self.chr_bank);
         out.extend_from_slice(&self.vram);
         if self.chr_is_ram {
-            out.extend_from_slice(&self.chr_rom);
+            out.extend_from_slice(&self.chr);
         }
         out
     }
@@ -332,7 +331,7 @@ impl Mapper for Bonza216 {
         self.chr_bank = chr_bank;
         self.vram.copy_from_slice(&data[3..core_len]);
         if self.chr_is_ram {
-            self.chr_rom.copy_from_slice(&data[core_len..]);
+            self.chr.copy_from_slice(&data[core_len..]);
         }
         Ok(())
     }
@@ -647,6 +646,21 @@ mod tests {
         r.load_state(&blob).unwrap();
         assert_eq!(r.current_mirroring(), Mirroring::FourScreen);
         assert_eq!(r.ppu_read(0x2C00), 0x22);
+    }
+
+    /// On a CHR-ROM board the pattern space is read-only: PPU writes to
+    /// `$0000-$1FFF` change neither the byte read back nor any page.
+    #[test]
+    fn ppu_writes_to_chr_rom_are_ignored() {
+        let mut m = bonza();
+        m.cpu_write(0x8006, 0x00); // CHR page 3
+        let rom = m.chr.clone();
+        for addr in [0x0000u16, 0x0123, 0x1000, 0x1FFF] {
+            let before = m.ppu_read(addr);
+            m.ppu_write(addr, !before);
+            assert_eq!(m.ppu_read(addr), before, "${addr:04X}");
+        }
+        assert_eq!(m.chr, rom, "no CHR-ROM byte changed on any page");
     }
 
     #[test]
