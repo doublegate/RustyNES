@@ -341,7 +341,8 @@ pub trait Mapper: Send {
 
     /// Whether [`Self::cpu_read`] can leave some data bits of an
     /// `$8000-$FFFF` read undriven, so the bus must merge
-    /// [`Self::cpu_read_driven_mask`] above `$6000` too.
+    /// [`Self::cpu_read_driven_mask`] for `$8000-$FFFF` too. (`$6000-$7FFF`
+    /// is never merged.)
     ///
     /// The bus always merges the mask for `$4020-$5FFF`, but `$8000-$FFFF`
     /// is the hottest read path in the machine, so it asks there only a board

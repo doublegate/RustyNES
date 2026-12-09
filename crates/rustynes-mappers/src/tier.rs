@@ -213,15 +213,15 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // (194; 47 and 191 until v3.2.0) or register masks marked "probably"
         // (121 until v3.2.0).
         | 194
-        // --- v3.7.x: 59 (BMC-T3H53 / BMC-D1038) latches the write address;
+        // --- v3.7.2: 59 (BMC-T3H53 / BMC-D1038) latches the write address;
         // its page gives a complete register table but no dump is staged, and
         // the jumper value is a board input the page does not state.
         | 59
-        // --- v3.7.x: 108 (FDS-to-cartridge conversions) is a page-only family
+        // --- v3.7.2: 108 (FDS-to-cartridge conversions) is a page-only family
         // with four PCBs, an iNES 1.0 path that runs the page's own
         // disambiguation heuristic, and no staged dump.
         | 108
-        // --- v3.7.x BestEffort: 558 (Yànchéng YC-03-09 / Wàixīng-compatible)
+        // --- v3.7.2 BestEffort: 558 (Yànchéng YC-03-09 / Wàixīng-compatible)
         // is a page-only board whose 93C66 EEPROM protocol the page does not
         // describe; the banking is implemented, the save is not, and no dump is
         // staged.
@@ -232,7 +232,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
         //
-        // --- v3.7.x BestEffort: 196 (MRCM MMC3 clone). The 196 page gives
+        // --- v3.7.2 BestEffort: 196 (MRCM MMC3 clone). The 196 page gives
         // the submapper table but no register masks of its own, and the
         // variant for any given dump is unknown without an NES 2.0 header
         // (iNES 1.0 has no submapper field), so the model runs the page's
@@ -361,10 +361,10 @@ mod tests {
         312, 320, 336, 348, 349, 366,
         513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
-        59,  // v3.7.x: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
-        558, // v3.7.x: page-only, EEPROM protocol unmodelled.
+        59,  // v3.7.2: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
+        558, // v3.7.2: page-only, EEPROM protocol unmodelled.
         230,
-        // v3.7.x: the MRCM MMC3 clone (submapper-0 heuristic; see the
+        // v3.7.2: the MRCM MMC3 clone (submapper-0 heuristic; see the
         // classifier arm above and `m196_mrcm.rs`).
         196, 199, // v3.7.2: NESdev stub; the FS309 extra registers are undocumented.
     ];

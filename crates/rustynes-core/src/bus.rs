@@ -354,7 +354,8 @@ pub struct SystemBus {
     /// [`Self::mapper_caps`] with the same refresh points. When `false` (every
     /// board but mapper 59) the `$8000-$FFFF` read path skips the per-read
     /// `cpu_read_driven_mask` dispatch, as it always has; when `true` the bus
-    /// merges the mask above `$6000` exactly as it does for `$4020-$5FFF`.
+    /// also merges the mask for `$8000-$FFFF`, exactly as it always does for
+    /// `$4020-$5FFF`. `$6000-$7FFF` is never merged, capability or not.
     /// Constant per mapper type; NOT part of the save-state.
     prg_partial_mask: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
@@ -3999,7 +4000,7 @@ impl SystemBus {
                     // Register-window reads may drive only some data bits; the
                     // rest keep the floating latch (v2.7.2, core audit §4.5).
                     // Shared with `debug_peek_cpu` so the peek cannot drift
-                    // from the read (mapper 59's jumper window, PR #689).
+                    // from the read (mapper 59's jumper window).
                     let raw = self.compose_cpu_bus_latch(addr, raw);
                     self.apply_genie(addr, raw)
                 }
@@ -5627,8 +5628,8 @@ mod partial_drive_tests {
     /// Negative control for the cached `may_drive_partial_prg` gate: a board
     /// that does not declare it keeps its mask out of the PRG path. Mapper
     /// 163's `cpu_read_driven_mask` returns `$04` for *every* address (its
-    /// register window is `$5100`), so an unconditional merge above `$6000`
-    /// would strip D2 from every PRG byte. This is the blast-radius check for
+    /// register window is `$5100`), so merging it for `$8000-$FFFF` without
+    /// the capability would strip D2 from every PRG byte. This is the blast-radius check for
     /// the mapper-59 bus change.
     #[test]
     fn a_board_without_the_capability_keeps_its_mask_out_of_the_prg_path() {
@@ -5654,12 +5655,12 @@ mod partial_drive_tests {
         assert_eq!(
             bus.raw_cpu_read(0x8000),
             0xFF,
-            "PRG bytes above $6000 are not masked for this board"
+            "PRG bytes at $8000-$FFFF are not masked for this board"
         );
     }
 
     /// The debugger sample must agree with the CPU read on a partial-drive
-    /// window (PR #689 review finding): mapper 59's jumper read needs the
+    /// window: mapper 59's jumper read needs the
     /// bus to compose D7-D2 from the floating latch, and `debug_peek_cpu` used
     /// to return only the board's two driven bits, so the hex viewer showed
     /// `$00` where the CPU saw `$80`. The peek must compose the same byte and

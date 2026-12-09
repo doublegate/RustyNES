@@ -187,9 +187,7 @@ fn synth_for(id: u16) -> Vec<u8> {
         // is reachable from $FFFC and the `JMP $C000` at bank 1's base keeps the
         // CPU in the fixture. The 256 KiB default leaves the vector in bank 15,
         // which this board never maps at power-on: the CPU would BRK in RAM and
-        // the sweep would still see a well-formed framebuffer. (`fix/mapper-319`
-        // carries a stronger sentinel proof for the whole sweep; this arm fixes
-        // reachability in the meantime.)
+        // the sweep would still see a well-formed framebuffer.
         59 => synth_rom(id, 0, 2, 4),
         // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
         // register clears bit 2 on reset, which holds PRG A15/A16 high. With
