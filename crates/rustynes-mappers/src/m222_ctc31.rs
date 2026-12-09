@@ -234,7 +234,9 @@ pub struct Ctc31 {
     /// False once a program has written 0 to `$F000`.
     irq_enabled: bool,
     /// The A12 rise filter that turns the PPU's per-line rise train into one
-    /// clock per rendered scanline.
+    /// clock per rendered scanline, on lines that fetch patterns from `$1000`
+    /// (with both pattern tables at `$0000`, A12 never rises and nothing
+    /// clocks).
     a12: A12RiseFilter,
 }
 

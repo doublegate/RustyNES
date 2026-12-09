@@ -377,6 +377,20 @@ mod tests {
         assert_eq!(m.ppu_read(0x0000), 0x00);
     }
 
+    /// Power-on selects 0/0, but a console RESET keeps the latch: the board
+    /// has no reset hook (the trait default is a no-op) and the prose says
+    /// nothing about RESET, so a sub-game selected before RESET stays mapped.
+    #[test]
+    fn a_console_reset_keeps_the_latch() {
+        let mut m = bonza();
+        m.cpu_write(0x8007, 0x00); // A0 = 1 -> PRG 1, A3-A1 = 3 -> CHR 3
+        assert_eq!((m.prg_bank, m.chr_bank), (1, 3));
+        let before = m.save_state();
+        m.reset();
+        assert_eq!((m.prg_bank, m.chr_bank), (1, 3), "RESET keeps the latch");
+        assert_eq!(m.save_state(), before, "and changes nothing else");
+    }
+
     #[test]
     fn prg_page_comes_from_write_address_bit_0() {
         let mut m = bonza();

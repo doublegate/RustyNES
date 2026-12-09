@@ -86,7 +86,8 @@ cycle-accurate core later replaced.
   contribution's author) checked by rendering in Unko: eight 1 KiB CHR banks
   across `$B000-$E002`, two switchable 8 KiB PRG banks at `$8000`/`$A000` with
   the last 16 KiB fixed, a `$9000` mirroring register, and an A12-rise IRQ that
-  counts rendered scanlines and fires after 240 with `$F000` as its reload.
+  fires after 240 counted rises with `$F000` as its reload. A rise is one
+  rendered scanline only when that line fetches patterns from `$1000`.
   That prose describes Unko's own implementation, not hardware, and its lineage
   may include reference-emulator source (Unko states its boards were added
   against the RustyNES and Mesen2 references). The contributor read no emulator
