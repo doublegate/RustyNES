@@ -367,24 +367,24 @@ fn run_emulator(
     // window opens on the always-on egui shell with no cartridge (the bare
     // launch, `App::new_without_rom`), so a desktop entry's `Exec=rustynes %f`
     // started without a file works. Until v3.7.2 this printed the long help
-    // and exited 2. `--splits` / `--memif` without a ROM stay a usage error.
-    let rom_path = match launch {
-        Ok(cli::WindowedLaunch::Rom(path)) => Some(path),
-        Ok(cli::WindowedLaunch::Empty) => None,
+    // and exited 2. `--splits` / `--memif` without a ROM stay a usage error,
+    // and `app::run_without_rom` takes no speedrun options at all.
+    let result = match launch {
+        Ok(cli::WindowedLaunch::Rom(rom_path)) => {
+            if !rom_path.exists() {
+                eprintln!("rustynes: ROM file not found: {}", rom_path.display());
+                return ExitCode::from(1);
+            }
+            app::run_with(&rom_path, speedrun)
+        }
+        Ok(cli::WindowedLaunch::Empty) => app::run_without_rom(),
         Err(e) => {
             eprintln!("rustynes: {e}");
             return ExitCode::from(2);
         }
     };
 
-    if let Some(rom_path) = rom_path.as_deref()
-        && !rom_path.exists()
-    {
-        eprintln!("rustynes: ROM file not found: {}", rom_path.display());
-        return ExitCode::from(1);
-    }
-
-    match app::run_with(rom_path.as_deref(), speedrun) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rustynes: {e}");

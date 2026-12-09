@@ -34,14 +34,23 @@ cycle-accurate core later replaced.
   window on the always-on shell with no cartridge, the same state File >
   Close ROM leaves, and the File menu, F12 or drag-and-drop load one. A ROM
   argument works as before; `--splits` and `--memif` without a ROM are a
-  usage error (exit 2), and every subcommand that reads a cartridge (`verify`,
-  `speedrun`, `dump-check`, `patch-regress`, `stems`, `nsf-rip`) still
-  refuses to run without one. With no ROM the title is plain "RustyNES".
+  usage error (exit 2) whose hint names the flag given, and every subcommand
+  that reads a cartridge (`verify`, `speedrun`, `dump-check`,
+  `patch-regress`, `stems`, `nsf-rip`) still refuses to run without one. A
+  ROM argument naming an empty or invalid file still fails as before ("rom is
+  truncated"), rather than opening the empty shell. The first game opened
+  from the menu after a bare launch gets the configured pacing regime
+  (`pacing_mode`), not the wall-clock fallback. The empty shell shows black
+  even with the Bisqwit filter or an index-reading shader configured. With no
+  ROM, and after File > Close ROM, the title is plain "RustyNES".
 - **The desktop shell recognises the window.** Every native window now sets
   the Wayland app_id and X11 `WM_CLASS` to `rustynes` (it had no app_id on
   Wayland), so KWin and other shells match it to the desktop entry: the right
   taskbar icon, and pinning targets the launcher. Detached debugger panels
-  carry the same id.
+  carry the same id. The main window also hands the launcher's
+  startup-notification token back (Wayland `XDG_ACTIVATION_TOKEN`, X11
+  `DESKTOP_STARTUP_ID`), so it is activated on launch and the launcher's busy
+  cursor stops, then clears it so child processes cannot reuse it.
 - **The shipped desktop entry** adds `application/x-fds-disk` to its MIME types
   (beside `application/x-nes-rom`), `StartupNotify=true` and
   `StartupWMClass=rustynes`; it passes `desktop-file-validate`.

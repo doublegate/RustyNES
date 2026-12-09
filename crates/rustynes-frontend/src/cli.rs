@@ -420,9 +420,15 @@ impl Cli {
     pub fn windowed_launch(&self) -> Result<WindowedLaunch, WindowedLaunchError> {
         match &self.rom {
             Some(rom) => Ok(WindowedLaunch::Rom(rom.clone())),
-            None if self.splits.is_some() || self.memif => Err(WindowedLaunchError(
-                "--splits and --memif time a run from its first frame, so they need a ROM: \
+            // The hint names the flag actually given (`--splits` first when
+            // both are).
+            None if self.splits.is_some() => Err(WindowedLaunchError(
+                "--splits times a run from its first frame, so it needs a ROM: \
                  rustynes <ROM> --splits <FILE>",
+            )),
+            None if self.memif => Err(WindowedLaunchError(
+                "--memif publishes a run's memory from its first frame, so it needs a ROM: \
+                 rustynes <ROM> --memif",
             )),
             None => Ok(WindowedLaunch::Empty),
         }
@@ -755,18 +761,35 @@ mod tests {
 
     /// `--splits` / `--memif` time a run from its first frame; without a ROM
     /// there is no run, so the windowed launch refuses them rather than
-    /// opening a shell with a timer attached to nothing.
+    /// opening a shell with a timer attached to nothing. The hint names the
+    /// flag that was actually passed (review round 1 on #695).
     #[test]
     fn speedrun_flags_without_a_rom_are_refused() {
-        for argv in [
-            &["rustynes", "--splits", "s.toml"][..],
-            &["rustynes", "--memif"][..],
-            &["rustynes", "--splits", "s.toml", "--splits-json", "o.json"][..],
+        for (argv, flag) in [
+            (&["rustynes", "--splits", "s.toml"][..], "--splits"),
+            (&["rustynes", "--memif"][..], "--memif"),
+            (
+                &["rustynes", "--splits", "s.toml", "--splits-json", "o.json"][..],
+                "--splits",
+            ),
+            (
+                &["rustynes", "--memif", "--splits", "s.toml"][..],
+                "--splits",
+            ),
         ] {
             let cli = Cli::try_parse_from(argv).unwrap();
-            let err = cli.windowed_launch().unwrap_err();
-            assert!(err.to_string().contains("need a ROM"), "{argv:?}: {err}");
+            let err = cli.windowed_launch().unwrap_err().to_string();
+            assert!(err.contains("needs a ROM"), "{argv:?}: {err}");
+            assert!(err.starts_with(flag), "{argv:?}: {err}");
+            assert!(
+                err.contains(&format!("rustynes <ROM> {flag}")),
+                "{argv:?}: {err}"
+            );
         }
+        // `--memif` alone must not be told about `--splits`.
+        let cli = Cli::try_parse_from(["rustynes", "--memif"]).unwrap();
+        let err = cli.windowed_launch().unwrap_err().to_string();
+        assert!(!err.contains("--splits"), "{err}");
     }
 
     /// Every subcommand that reads a cartridge still refuses to run without

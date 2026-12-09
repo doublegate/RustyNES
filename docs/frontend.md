@@ -53,38 +53,70 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 `rustynes` with no ROM argument opens the window on the always-on egui shell
 with no cartridge. The decision is the pure `Cli::windowed_launch` (`cli.rs`),
 which returns `WindowedLaunch::Rom(path)` or `WindowedLaunch::Empty`, or a
-usage error (exit 2) for `--splits` / `--memif` without a ROM: both time a run
-from its first frame, and with no ROM there is no run. `main.rs` maps the result
-onto `app::run_with(Option<&Path>, ..)`, which builds `App::new_without_rom()`
-for `Empty`. That constructor shares `App::new`'s struct literal
-(`App::new_native`) and produces exactly the state File > Close ROM
-(`close_rom`) returns to: empty ROM bytes and label, no `Nes` in the core, a
-zeroed full-size present frame. `on_gfx_ready` spawns the emulation thread idle
-and skips `start_nes`; `pace_frames` then keeps the shell redrawing at ~30 Hz,
-and the first ROM arrives through `load_rom_from_path` (File menu, F12,
-drag-and-drop). The game-database overlay directory is configured on both paths,
-so a menu-loaded ROM sees the same overlay a command-line ROM would. The window
-title is plain `RustyNES` with no ROM and `RustyNES - <game>` with one. Until
-v3.7.2 a bare run printed the long help and exited 2, which made the Linux
-desktop entry fail when a launcher started it with no file.
+usage error (exit 2) for `--splits` / `--memif` without a ROM, naming the flag
+given: both time a run from its first frame, and with no ROM there is no run.
+`main.rs` maps `Rom` onto `app::run_with(&Path, &SpeedrunOptions)` (unchanged)
+and `Empty` onto `app::run_without_rom()`, which takes no speedrun options at
+all; both drive the same private event-loop helper.
+
+`App::new` and `App::new_without_rom` share one constructor,
+`App::new_native(Option<StartupRom>, config, data_dir)`. The `StartupRom` (path,
+bytes after zip / bundle / soft-patch, label, bundle) is the single record of
+whether the session started with a ROM, kept as `startup_rom_path`; every
+startup decision reads it, never `rom_bytes.is_empty()`. So a supplied ROM
+that is empty or invalid still reaches `start_nes` and fails there with its
+reason (for a 0-byte file, "rom is truncated"), as in v3.7.1, and only a true
+bare launch opens the shell. The bare state is exactly what File > Close ROM
+(`close_rom`) returns to: empty ROM bytes and label, no `Nes` in the core, and
+a black present frame. The frame is staged in both halves, RGBA zeros and the
+palette-index half at `0x0F`, and re-staged by `on_gfx_ready` once the `Gfx`
+can say whether an index consumer (the Bisqwit NTSC filter, an index-reading
+shader stack) is active, so a persisted Bisqwit config shows black rather than
+index 0's gray. `on_gfx_ready` spawns the emulation thread idle and skips
+`start_nes`; `pace_frames` keeps the shell redrawing at ~30 Hz, and the first
+ROM arrives through `load_rom_from_path` (File menu, F12, drag-and-drop).
+
+A menu load that finds no console installed (the first ROM after a bare launch
+or after Close ROM) calls `resolve_pacing` itself, after the install has set
+`frame_duration` and before `set_has_rom(true)` lets the thread produce. The
+startup path's `resolve_pacing` lives in `finish_start_nes`, which a bare launch
+never reaches, so before this the first game kept the constructor's
+`Wallclock` placeholder whatever `[graphics] pacing_mode` said. A reload over a
+running game keeps its regime, as before. The game-database overlay directory
+is configured on both constructor paths, so a menu-loaded ROM sees the same
+overlay a command-line ROM would. The window title is plain `RustyNES` with no
+ROM (also after Close ROM) and `RustyNES - <game>` with one.
 
 The subcommands that read a cartridge (`verify`, `speedrun`, `dump-check`,
 `patch-regress`, `stems`, `nsf-rip`) declare it as a required clap argument, so
-clap refuses them without one (exit 2); `cli::tests` pins that, and the
-bare-launch decision, without needing a display.
+clap refuses them without one (exit 2). `cli::tests` pins that and the
+launch decision; `app::tests` builds `App`s from `Config::default()` with no
+data directory (no display, GPU or audio) to pin the bare state, the 0-byte
+startup ROM, first-load pacing and Close ROM.
 
 Every native window (the main one and each detached tool window) carries the
 desktop application ID `rustynes` (`app::DESKTOP_APP_ID`): the Wayland
-`xdg_toplevel` app_id and the X11 `WM_CLASS`. It is set through winit 0.30's
-`WindowAttributesExtWayland::with_name`, gated on winit's own Wayland/X11
-platform predicate (unix, not Apple, Android, Redox or wasm); in winit 0.30 the
-Wayland and X11 `with_name` write the same field, so one call covers whichever
-backend the session uses. It must equal the shipped
+`xdg_toplevel` app_id and the X11 `WM_CLASS`, set by `with_desktop_app_id`
+through both `WindowAttributesExtWayland::with_name` and
+`WindowAttributesExtX11::with_name`. The `cfg` inside it is winit 0.30's own
+Wayland / X11 predicate (unix, not Apple, Android, Emscripten or Redox); on
+every other target it returns the attributes unchanged. The MAIN window also
+takes the launcher's startup-notification token (`XDG_ACTIVATION_TOKEN` on
+Wayland, `DESKTOP_STARTUP_ID` on X11) through winit's
+`EventLoopExtStartupNotify::read_token_from_env` and
+`WindowAttributesExtStartupNotify::with_activation_token`, then clears it from
+the environment (`reset_activation_token_env`) so no child process can replay
+it. That hand-back is what `StartupNotify=true` in the desktop entry asks for:
+it activates the new window and ends the launcher's busy cursor.
+
+The app_id must equal the shipped
 `assets/RustyNES_Icon_Pack/linux/rustynes.desktop`'s `StartupWMClass`, which a
-test reads with `include_str!`. That entry (copied into the Linux release
-archive by `release.yml`, generated by `generate_icons.py`) carries
-`Exec=rustynes %f`, `MimeType=application/x-nes-rom;application/x-fds-disk;`,
-`StartupNotify=true` and `StartupWMClass=rustynes`.
+test reads at run time from `CARGO_MANIFEST_DIR` (not `include_str!`, which
+would reach outside this publishable crate's package). That entry (copied into
+the Linux release archive by `release.yml`, generated by `generate_icons.py`)
+carries `Exec=rustynes %f`,
+`MimeType=application/x-nes-rom;application/x-fds-disk;`, `StartupNotify=true`
+and `StartupWMClass=rustynes`.
 
 Help topics (`controls`, `hotkeys`, `gamepad`, `features`, `mappers`, `config`,
 `scripting`, `netplay`, `about`) come from a single structured registry

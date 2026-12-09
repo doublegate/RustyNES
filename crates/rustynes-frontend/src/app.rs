@@ -178,40 +178,105 @@ const INITIAL_SCALE: u32 = 3;
 /// `the_desktop_entry_names_the_app_id` pins the two together.
 pub const DESKTOP_APP_ID: &str = "rustynes";
 
-/// Tag a window's attributes with [`DESKTOP_APP_ID`].
+/// Tag a window's attributes with [`DESKTOP_APP_ID`], on the platforms that
+/// have a desktop application ID, and return them unchanged elsewhere.
 ///
-/// Compiled only where the platform has such a concept; the call sites carry
-/// the same `cfg`, so Windows, macOS and the browser build keep their window
-/// attributes untouched (and no identity stub exists there to trip
-/// `clippy::missing_const_for_fn`). The `cfg` is winit 0.30's own `free_unix` predicate (its `build.rs`: unix,
-/// not Apple, not Android, not Redox, not wasm), the same one
-/// `wayland_presentation` is gated on: exactly the targets where winit
-/// compiles its Wayland and X11 backends. In winit 0.30.13
+/// The `cfg` inside is winit 0.30.13's own predicate for its Wayland and X11
+/// backends, verbatim from its `build.rs` (`free_unix`, plus `not(redox)`):
+/// unix, not Apple, not Android, not Emscripten, not Redox. On every other
+/// target this is the identity, written as a non-`const` `fn` on purpose (the
+/// winit calls below are not `const`), hence the `allow`.
+///
+/// Both setters are called. In winit 0.30.13
 /// `WindowAttributesExtWayland::with_name` and `WindowAttributesExtX11::with_name`
-/// write the SAME field (`platform_specific.name`), which the Wayland backend
-/// sends as the `app_id` and the X11 backend as `WM_CLASS`, so the one call
-/// covers whichever backend the session picks at runtime. The second argument
-/// is the X11 instance name (a no-op on Wayland).
+/// happen to write the same field (`platform_specific.name`), which the Wayland
+/// backend sends as the `xdg_toplevel` `app_id` and the X11 backend as
+/// `WM_CLASS`, so one would do today; calling each through its own trait
+/// keeps both backends tagged without relying on that shared field. The
+/// frontend's `winit` dependency uses winit's default features, which
+/// include both `wayland` and `x11`, so both traits exist on these targets.
+/// The second argument is the X11 instance name (a no-op on Wayland).
 ///
 /// Shared by the main window ([`App::create_window`]) and the detached tool
 /// windows (`detached.rs`), so a detached debugger panel groups under the same
 /// taskbar entry as the game.
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "redox",
-        target_family = "wasm",
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos"
-    ))
-))]
 #[must_use]
+#[cfg_attr(
+    not(all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten"),
+        not(target_os = "redox")
+    )),
+    allow(clippy::missing_const_for_fn)
+)]
 pub(crate) fn with_desktop_app_id(
     attrs: winit::window::WindowAttributes,
 ) -> winit::window::WindowAttributes {
-    use winit::platform::wayland::WindowAttributesExtWayland;
-    attrs.with_name(DESKTOP_APP_ID, DESKTOP_APP_ID)
+    #[cfg(all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten"),
+        not(target_os = "redox")
+    ))]
+    let attrs = {
+        use winit::platform::wayland::WindowAttributesExtWayland;
+        use winit::platform::x11::WindowAttributesExtX11;
+        let attrs = WindowAttributesExtWayland::with_name(attrs, DESKTOP_APP_ID, DESKTOP_APP_ID);
+        WindowAttributesExtX11::with_name(attrs, DESKTOP_APP_ID, DESKTOP_APP_ID)
+    };
+    attrs
+}
+
+/// v3.7.2 — hand the launcher's startup-notification activation token to the
+/// MAIN window, on the platforms that have one, and clear it from the
+/// environment.
+///
+/// The shipped desktop entry says `StartupNotify=true`, which tells the
+/// launcher (KDE's, GNOME's, `gtk-launch`) to mint a token and pass it in
+/// `XDG_ACTIVATION_TOKEN` (Wayland) or `DESKTOP_STARTUP_ID` (X11). The app
+/// must hand it back when it maps its window, or the launch-feedback cursor
+/// spins until it times out and a focus-stealing-prevention policy may leave
+/// the new window unfocused. winit 0.30.13's `platform::startup_notify` does
+/// both halves: `read_token_from_env` picks the variable for the backend in
+/// use, and `with_activation_token` makes window creation activate the
+/// surface with it (`xdg_activation_v1.activate` on Wayland; on X11 the
+/// `_NET_STARTUP_INFO` "remove" message for that ID).
+///
+/// The token is single-use, so the environment is cleared afterwards, as the
+/// module documents, so a child process (a script host, an `ffmpeg` encoder,
+/// the browser the About links open) cannot inherit and replay it. That uses
+/// winit's `reset_activation_token_env`, i.e. `std::env::remove_var`. This
+/// runs inside `resumed`, before the emulation thread, the audio stream and
+/// the debugger exist; Rust's own environment accessors serialise on std's
+/// environment lock, and nothing in the process reads the environment from C
+/// concurrently at that point.
+///
+/// Only the main window takes the token: a detached tool window is opened by
+/// the user from inside the running app, not by a launcher.
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_os = "android"),
+    not(target_os = "emscripten"),
+    not(target_os = "redox")
+))]
+fn with_launch_activation_token(
+    attrs: winit::window::WindowAttributes,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    use winit::platform::startup_notify::{
+        EventLoopExtStartupNotify, WindowAttributesExtStartupNotify, reset_activation_token_env,
+    };
+    match event_loop.read_token_from_env() {
+        Some(token) => {
+            reset_activation_token_env();
+            attrs.with_activation_token(token)
+        }
+        None => attrs,
+    }
 }
 
 /// The main window's title: `RustyNES - <game>` with a ROM loaded, plain
@@ -300,16 +365,39 @@ fn extract_rom_from_zip(zip_bytes: &[u8]) -> Option<(String, Vec<u8>)> {
 /// zip / patch behaviour.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 fn load_and_preprocess_rom(rom_path: &Path) -> std::io::Result<(Vec<u8>, String)> {
-    load_startup_rom(rom_path).map(|(bytes, label, _)| (bytes, label))
+    load_startup_rom(rom_path).map(|rom| (rom.bytes, rom.label))
+}
+
+/// v3.7.2 — the ROM named on the command line, as read from disk: the single
+/// source of truth for "this native session was started WITH a ROM".
+///
+/// `App::new_native` takes an `Option<StartupRom>`, and every startup decision
+/// derives from that one `Option` (stored as [`App`]'s `startup_rom_path`):
+/// the blank first frame, the window title, and whether `on_gfx_ready` starts
+/// the console. Review round 1 on #695 found the first cut deciding the frame
+/// on "was a path given" but the console on "are there bytes", so an existing
+/// 0-byte `empty.nes` fell between them: titled `RustyNES - empty.nes`, then
+/// silently shown as the no-ROM shell instead of failing in `start_nes` with
+/// "rom is truncated" as v3.7.1 did. A supplied ROM, valid or not, now always
+/// goes through `start_nes`, empty or not.
+#[cfg(not(target_arch = "wasm32"))]
+struct StartupRom {
+    /// The path as given (the per-game overlay resolves `<rom>.json` beside it).
+    path: PathBuf,
+    /// The image after bundle / zip extraction and soft-patching; may be empty
+    /// or invalid, which `start_nes` reports.
+    bytes: Vec<u8>,
+    /// The window-title / status label.
+    label: String,
+    /// The Multi-Disk bundle the image came from, if any (v3.5.0, `FE-04`).
+    bundle: Option<crate::bundle::LoadedBundle>,
 }
 
 /// [`load_and_preprocess_rom`], also returning the Multi-Disk bundle when
 /// `rom_path` is a `.rnbundle` manifest (v3.5.0, `FE-04`): its merged FDS disk
 /// set or its first cartridge slot is the image, and the bundle names the label.
 #[cfg(not(target_arch = "wasm32"))]
-fn load_startup_rom(
-    rom_path: &Path,
-) -> std::io::Result<(Vec<u8>, String, Option<crate::bundle::LoadedBundle>)> {
+fn load_startup_rom(rom_path: &Path) -> std::io::Result<StartupRom> {
     let (mut bytes, bundle) = crate::bundle::read_rom_or_bundle(rom_path, 0)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
     let mut label = bundle.as_ref().map_or_else(
@@ -364,7 +452,12 @@ fn load_startup_rom(
         }
         break;
     }
-    Ok((bytes, label, bundle))
+    Ok(StartupRom {
+        path: rom_path.to_path_buf(),
+        bytes,
+        label,
+        bundle,
+    })
 }
 
 /// Rewrite an iNES header with every load-time correction, in the order the
@@ -1020,8 +1113,12 @@ pub struct App {
     /// v2.9.9 (NF-23) — the command-line ROM's path, so the startup load
     /// resolves the per-game overlay (`<rom>.json` beside the ROM) with it, as
     /// the menu load does and as its own header stage already did.
+    ///
+    /// v3.7.2 — `None` for a bare launch ([`App::new_without_rom`]). This is
+    /// the one record of whether the session STARTED with a ROM; see
+    /// `StartupRom` for why nothing may re-derive that from `rom_bytes`.
     #[cfg(not(target_arch = "wasm32"))]
-    startup_rom_path: PathBuf,
+    startup_rom_path: Option<PathBuf>,
     rom_label: String,
     /// v3.5.0 (`FE-04`) — the Multi-Disk bundle the loaded image came from, if
     /// any: its side names label the FDS menu, its slots fill Emulation →
@@ -1452,15 +1549,21 @@ impl App {
         // The CLI / initial-ROM path must run the same `.zip` extraction +
         // same-stem soft-patching as `load_rom_from_path` (see the helper).
         let startup = load_startup_rom(rom_path)?;
-        Ok(Self::new_native(Some(rom_path), startup))
+        Ok(Self::new_native(
+            Some(startup),
+            Config::load_or_default(),
+            Config::default_data_dir(),
+        ))
     }
 
     /// v3.7.2 — build a native app with NO cartridge: the bare launch
     /// (`rustynes` with no ROM argument, as a desktop launcher starts it).
     ///
     /// The result is the same state `close_rom` returns a running
-    /// session to: empty `rom_bytes`, an empty label, no `Nes` in the
-    /// [`crate::emu::EmuCore`], and a zeroed full-size present frame. Nothing
+    /// session to: no startup ROM, empty `rom_bytes`, an empty label, no `Nes`
+    /// in the [`crate::emu::EmuCore`], and a zeroed full-size present frame
+    /// (re-staged in `on_gfx_ready` with its palette-index half once the
+    /// active filter is known). Nothing
     /// downstream needs a special case for it, because that no-ROM state has
     /// been a first-class native state since v1.3.0 (the File → Close ROM
     /// item): `on_gfx_ready` skips `start_nes`, the emulation thread is
@@ -1476,9 +1579,8 @@ impl App {
     #[must_use]
     pub fn new_without_rom() -> Self {
         // Infallible: the only fallible step of a native start is reading the
-        // startup ROM, and there is none. Empty bytes, an empty label and no
-        // bundle are exactly the fields `close_rom` resets.
-        Self::new_native(None, (Vec::new(), String::new(), None))
+        // startup ROM, and there is none.
+        Self::new_native(None, Config::load_or_default(), Config::default_data_dir())
     }
 
     /// The shared native constructor behind [`Self::new`] (a startup ROM,
@@ -1487,37 +1589,54 @@ impl App {
     /// cannot be initialised on one path and forgotten on the other. Taking
     /// the already-read `startup` image rather than reading it here keeps this
     /// infallible, so the bare launch needs no impossible error arm.
+    ///
+    /// `config` and `data_dir` are parameters rather than read here so a unit
+    /// test can build an `App` from `Config::default()` and no data directory:
+    /// `Config::load_or_default` reads (and may migrate in place) the
+    /// developer's real config, and a data directory would install the
+    /// process-wide game-DB overlay for every other test in the binary.
     #[cfg(not(target_arch = "wasm32"))]
     // One line per `App` field in the struct literal below; splitting the
     // literal up would scatter the field list rather than shorten anything.
     #[allow(clippy::too_many_lines)]
-    fn new_native(
-        rom_path: Option<&std::path::Path>,
-        startup: (Vec<u8>, String, Option<crate::bundle::LoadedBundle>),
-    ) -> Self {
-        let (rom_bytes, rom_label, bundle) = startup;
-        let config = Config::load_or_default();
+    fn new_native(startup: Option<StartupRom>, config: Config, data_dir: Option<PathBuf>) -> Self {
+        // `startup_rom_path` is the ONE record of whether this session starts
+        // with a ROM; every decision below and `on_gfx_ready`'s
+        // `has_startup_rom` read it, never `rom_bytes.is_empty()` (a supplied
+        // 0-byte file must still reach `start_nes` and fail there).
+        let (startup_rom_path, mut rom_bytes, rom_label, bundle) = match startup {
+            Some(rom) => (Some(rom.path), rom.bytes, rom.label, rom.bundle),
+            None => (None, Vec::new(), String::new(), None),
+        };
         let input = InputState::from_config(&config.input);
-        let data_dir = Config::default_data_dir();
         // v2.3.4 — hand the game-DB crate the overlay directory. It no longer
         // reaches for the user's config dir itself, so that a test harness can
         // link it without inheriting whatever the developer has saved locally.
-        let mut rom_bytes = rom_bytes;
-        configure_game_db_and_patch_startup_rom(data_dir.clone(), &mut rom_bytes, rom_path);
+        configure_game_db_and_patch_startup_rom(
+            data_dir.clone(),
+            &mut rom_bytes,
+            startup_rom_path.as_deref(),
+        );
+        // Built before `config` moves into the struct literal below.
+        #[cfg(feature = "retroachievements")]
+        let ra = Self::init_ra_session(&config);
         let ui = crate::ui_shell::UiShell::new(&config);
         let prev_par_correction = config.ui.pixel_aspect_correction;
         // A bare launch presents a zeroed full-size frame from the first
         // redraw, exactly as `close_rom` stages one (`blank_present_staging`):
-        // never an empty slice. No `Gfx` exists yet, so no index consumer can
-        // be active and the palette-index half stays empty.
+        // never an empty slice. The palette-index half is staged too (0x0F,
+        // the palette's black, not index 0's gray) because a persisted Bisqwit / index-consuming shader
+        // config may be active; `on_gfx_ready` re-stages both once the `Gfx`
+        // can say whether an index consumer really is
+        // (`stage_no_rom_present`).
         let mut present_staging = Vec::new();
         let mut present_index_staging = Vec::new();
-        if rom_path.is_none() {
-            Self::blank_present_staging(&mut present_staging, &mut present_index_staging, false);
+        if startup_rom_path.is_none() {
+            Self::blank_present_staging(&mut present_staging, &mut present_index_staging, true);
         }
         Self {
             rom_bytes,
-            startup_rom_path: rom_path.map_or_else(PathBuf::new, std::path::Path::to_path_buf),
+            startup_rom_path,
             rom_label,
             bundle,
             emu: crate::emu::EmuHandle::new(crate::emu::EmuCore::new()),
@@ -1610,7 +1729,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             family_keyboard: [0; 9],
             #[cfg(feature = "retroachievements")]
-            ra: Some(Self::init_ra_session()),
+            ra: Some(ra),
         }
     }
 
@@ -1623,11 +1742,10 @@ impl App {
     /// drive idles cheaply when no user is logged in / no game is loaded.
     /// Native-only + feature-gated.
     #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
-    fn init_ra_session() -> rustynes_ra::RaSession {
-        // The config used here is loaded freshly so the helper is callable from
-        // the struct literal (it cannot borrow `self.config`); the caller has
-        // the same config in hand. Keeping it a free read keeps `new` simple.
-        let config = Config::load_or_default();
+    fn init_ra_session(config: &Config) -> rustynes_ra::RaSession {
+        // v3.7.2 — the constructor's own config, passed in (it used to be
+        // re-read from disk here), so a test-built `App` never reads the
+        // developer's saved RetroAchievements login.
         // v1.8.6 — map the frontend's `RetroAchievementsConfig` onto the
         // host-agnostic `rustynes_ra::RaConfig` (the `host` field is not part of
         // the session's config surface — rcheevos uses its default host).
@@ -1729,19 +1847,17 @@ impl App {
                 NES_H * INITIAL_SCALE,
             ));
         // v3.7.2 — the Wayland `app_id` / X11 `WM_CLASS`, so the desktop shell
-        // matches this window to the shipped `rustynes.desktop`. The `cfg` is
-        // `with_desktop_app_id`'s own (winit's Wayland / X11 platforms).
+        // matches this window to the shipped `rustynes.desktop`, and the
+        // launcher's activation token, which ends its launch feedback.
+        let attrs = with_desktop_app_id(attrs);
         #[cfg(all(
             unix,
-            not(any(
-                target_os = "redox",
-                target_family = "wasm",
-                target_os = "android",
-                target_os = "ios",
-                target_os = "macos"
-            ))
+            not(target_vendor = "apple"),
+            not(target_os = "android"),
+            not(target_os = "emscripten"),
+            not(target_os = "redox")
         ))]
-        let attrs = with_desktop_app_id(attrs);
+        let attrs = with_launch_activation_token(attrs, event_loop);
 
         // v1.1.0 — set the taskbar / title-bar icon from the embedded app icon
         // (native only; a browser tab has no window icon). `None` if decode
@@ -2066,9 +2182,33 @@ impl App {
         // `NES_W*NES_H*4` frame so the next upload uploads black, not nothing.
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         self.present_buffer.reset();
-        // v3.0.1 — the palette-index half is blanked the same way when an index
-        // consumer is active, not merely cleared: an empty slice makes `Gfx`
-        // skip the upload and keep the last game frame in the index texture.
+        self.stage_no_rom_present();
+        // Drop the sibling presentation buffers too, so a stale frame can't be
+        // re-presented after the ROM is closed.
+        #[cfg(feature = "hd-pack")]
+        {
+            self.present_hd_tiles.clear();
+            self.present_chr_snapshot.clear();
+        }
+        // v3.7.2 — and the title says so, as on a bare launch (it kept the
+        // closed game's name before).
+        if let Some(gfx) = self.gfx.as_ref() {
+            gfx.window.set_title(&window_title(&self.rom_label));
+        }
+        self.ui.set_status(StatusMessage::info("ROM closed"));
+    }
+
+    /// Stage the no-ROM present frame: a zeroed full-size RGBA frame and, when
+    /// the active filter consumes palette indices, a zeroed (black) index
+    /// frame. Shared by `close_rom` and, v3.7.2, by `on_gfx_ready` on a bare
+    /// launch, which is the first point the `Gfx` can say whether an index
+    /// consumer (the Bisqwit NTSC filter, an index-reading shader stack) is
+    /// active.
+    ///
+    /// v3.0.1 — the palette-index half is blanked, not merely cleared: an
+    /// empty slice makes `Gfx` skip the upload and keep the last game frame
+    /// (or, on a bare launch, an uninitialised index-0 texture) on screen.
+    fn stage_no_rom_present(&mut self) {
         let want_index = self
             .gfx
             .as_ref()
@@ -2079,14 +2219,16 @@ impl App {
             &mut self.present_index_staging,
             want_index,
         );
-        // Drop the sibling presentation buffers too, so a stale frame can't be
-        // re-presented after the ROM is closed.
-        #[cfg(feature = "hd-pack")]
-        {
-            self.present_hd_tiles.clear();
-            self.present_chr_snapshot.clear();
-        }
-        self.ui.set_status(StatusMessage::info("ROM closed"));
+    }
+
+    /// v3.7.2 — whether this native session was started WITH a ROM argument,
+    /// whatever its bytes turn out to be. `on_gfx_ready` starts the console
+    /// exactly when this is true, so an empty or invalid file fails in
+    /// `start_nes` as it did in v3.7.1, and only a true bare launch opens the
+    /// no-ROM shell. Read from `startup_rom_path`, the one record of it.
+    #[cfg(not(target_arch = "wasm32"))]
+    const fn has_startup_rom(&self) -> bool {
+        self.startup_rom_path.is_some()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2338,9 +2480,19 @@ impl App {
         let data_dir = self.data_dir.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let battery_notice;
+        // v3.7.2 — whether a console was installed before this load. When none
+        // was (the first ROM after a bare launch, or after File > Close ROM),
+        // this load is the session's first install and must resolve the
+        // pacing regime itself; see below.
+        #[cfg(not(target_arch = "wasm32"))]
+        let had_console;
         {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                had_console = emu.nes.is_some() || emu.dual.is_some();
+            }
             // v2.7.3 (FE-01) — the outgoing cartridge's final battery write,
             // before its `Nes` is replaced.
             #[cfg(not(target_arch = "wasm32"))]
@@ -2411,6 +2563,23 @@ impl App {
             // loaded: a Latency Oracle report with its Apply button still live
             // (PR #385 review), or a 2,048-entry RAM Atlas that looks like a map.
             d.clear_rom_bound_analysis();
+        }
+        // v3.7.2 — with no console before this load, no regime has been
+        // resolved for ANY game: after a bare launch `active_pacing` is still
+        // the constructor's `Wallclock` placeholder, because the startup
+        // path's `resolve_pacing` (in `finish_start_nes`) never ran. Without
+        // this the first menu-loaded game kept wall-clock pacing whatever
+        // `[graphics] pacing_mode` said (on Windows with "vrr", VRR never
+        // engaged; on Wayland only the presentation-clock re-resolve rescued
+        // it by coincidence). Resolved here: AFTER the install lock above set
+        // `frame_duration` from the new console (the rate `resolve_pacing`
+        // matches against the refresh), and BEFORE `set_has_rom(true)` below
+        // lets the emulation thread produce (`resolve_pacing` publishes the
+        // regime to it). A reload over a running game keeps its regime, as
+        // before.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !had_console {
+            self.resolve_pacing();
         }
         // v2.8.0 Phase 5 increment 3 — a reload keeps the pacing regime but
         // may change the region (NTSC<->PAL frame duration); refresh the
@@ -10255,14 +10424,17 @@ impl App {
             // to start: leave the console uninstalled and the thread idle, the
             // state `close_rom` returns to. `pace_frames` then keeps the egui
             // shell drawing, and the menu / F12 / drag-and-drop load the first
-            // ROM through `load_rom_from_path`. (Calling `start_nes` here would
-            // hand empty bytes to `Nes::from_rom_with_sample_rate`, whose error
-            // is fatal at native startup.)
-            if self.rom_bytes.is_empty() {
+            // ROM through `load_rom_from_path`. The test is `has_startup_rom`
+            // (was a ROM GIVEN), never `rom_bytes.is_empty()`: a supplied 0-byte
+            // or invalid file must still reach `start_nes` and fail there with
+            // its reason, as in v3.7.1, not fall into the no-ROM shell.
+            if self.has_startup_rom() {
+                self.start_nes(sample_rate, event_loop);
+            } else {
+                // The index half can only be decided now that `Gfx` exists.
+                self.stage_no_rom_present();
                 self.ui
                     .set_status(StatusMessage::info("No ROM loaded: File > Open or F12"));
-            } else {
-                self.start_nes(sample_rate, event_loop);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -10541,7 +10713,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let per_game = crate::game_db::rom_crc32(&self.rom_bytes)
-                .and_then(|crc| crate::per_game::resolve(crc, Some(&self.startup_rom_path)));
+                .and_then(|crc| crate::per_game::resolve(crc, self.startup_rom_path.as_deref()));
             apply_per_game_overlay(&mut nes, per_game.as_ref());
         }
         // v2.9.8 — every power-on setting and the persisted cheats go onto the
@@ -13018,30 +13190,54 @@ impl ApplicationHandler<AppEvent> for App {
 /// Propagates the winit run error.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(rom_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    run_with(
-        Some(rom_path),
-        &crate::speedrun_host::SpeedrunOptions::default(),
-    )
+    run_with(rom_path, &crate::speedrun_host::SpeedrunOptions::default())
 }
 
 /// [`run`], with the v3.5.0 speedrun options (`--splits`, `--memif`): the
 /// timer and the memory-export block are installed on the emulation core
 /// before the first frame (`EmuCore::speedrun`).
 ///
-/// v3.7.2 — `rom_path` is optional. `None` is the bare launch: the window
-/// opens on the always-on egui shell with no cartridge
-/// ([`App::new_without_rom`]) and the first ROM comes from the File menu, F12
-/// or drag-and-drop. The caller (`main.rs`, via
-/// [`crate::cli::Cli::windowed_launch`]) refuses the speedrun options without a
-/// ROM, since a timer needs a run to time.
-///
 /// # Errors
 ///
 /// As [`run`], plus a splits file or block that cannot be set up.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_with(
-    rom_path: Option<&Path>,
+    rom_path: &Path,
     speedrun: &crate::speedrun_host::SpeedrunOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    drive_native(|| {
+        let app = App::new(rom_path)?;
+        if speedrun.is_active() {
+            app.emu.lock().speedrun = Some(crate::speedrun_host::SpeedrunHost::new(speedrun)?);
+        }
+        Ok(app)
+    })
+}
+
+/// v3.7.2 — the bare launch: run the native loop with NO cartridge. The
+/// window opens on the always-on egui shell ([`App::new_without_rom`]) and
+/// the first ROM comes from the File menu, F12 or drag-and-drop.
+///
+/// A separate entry point rather than an `Option` on [`run_with`], so the
+/// speedrun options cannot be passed without a ROM: they time a run from its
+/// first frame, and with no startup ROM there is no run
+/// ([`crate::cli::Cli::windowed_launch`] refuses `--splits` / `--memif` with
+/// no ROM for the same reason).
+///
+/// # Errors
+///
+/// Propagates the winit run error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_without_rom() -> Result<(), Box<dyn std::error::Error>> {
+    drive_native(|| Ok(App::new_without_rom()))
+}
+
+/// The native run loop shared by [`run_with`] and [`run_without_rom`]: build
+/// the typed event loop first (as before v3.7.2), then the `App`, then hand it
+/// the emulation thread's proxy and run.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_native(
+    make_app: impl FnOnce() -> Result<App, Box<dyn std::error::Error>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use winit::event_loop::EventLoop;
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
@@ -13049,13 +13245,7 @@ pub fn run_with(
     // after the ROM is loaded, the wall-clock pacer switches to
     // `WaitUntil(next_frame_time)` to avoid burning CPU between frames.
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = match rom_path {
-        Some(path) => App::new(path)?,
-        None => App::new_without_rom(),
-    };
-    if speedrun.is_active() {
-        app.emu.lock().speedrun = Some(crate::speedrun_host::SpeedrunHost::new(speedrun)?);
-    }
+    let mut app = make_app()?;
     // v2.8.0 Phase 5 increment 3 — hand the app the proxy the emulation
     // thread uses to deliver `AppEvent::EmuFrame` back into this loop.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
@@ -13101,11 +13291,20 @@ mod tests {
 
     /// v3.7.2 — the window's `app_id` and the shipped desktop entry must agree,
     /// or `KWin` / Mutter cannot match the open window to its launcher (wrong
-    /// taskbar icon, a launch spinner that never ends). The entry is read
-    /// from the file the release workflow copies into the Linux archive.
+    /// taskbar icon, a launch spinner that never ends). The entry is the file
+    /// the release workflow copies into the Linux archive.
+    ///
+    /// Read at RUN time from `CARGO_MANIFEST_DIR`, not with `include_str!`: the
+    /// asset lives outside this crate's directory, and this crate is not
+    /// `publish = false`, so an `include_str!` reaching out of the package
+    /// would break `cargo package`'s verification build (review round 1 on
+    /// #695).
     #[test]
     fn the_desktop_entry_names_the_app_id() {
-        let entry = include_str!("../../../assets/RustyNES_Icon_Pack/linux/rustynes.desktop");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/RustyNES_Icon_Pack/linux/rustynes.desktop");
+        let entry = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let value = |key: &str| {
             entry
                 .lines()
@@ -13126,6 +13325,104 @@ mod tests {
             mime.split(';').any(|m| m == "application/x-fds-disk"),
             "{mime}"
         );
+    }
+
+    /// An `App` built from defaults only: `Config::default()` and no data
+    /// directory, so the test neither reads the developer's config nor
+    /// installs the process-wide game-DB overlay (see `App::new_native`).
+    /// No window, GPU or audio device is involved; `on_gfx_ready` never runs.
+    fn test_app(startup: Option<super::StartupRom>) -> super::App {
+        super::App::new_native(startup, crate::config::Config::default(), None)
+    }
+
+    /// The repository's nestest image, for the tests that load a real ROM
+    /// through the menu path.
+    fn nestest_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/roms/nestest/nestest.nes")
+    }
+
+    /// v3.7.2 — a bare launch starts in exactly the state File > Close ROM
+    /// leaves: no startup ROM, no bytes, no label, no console, and a BLACK
+    /// full-size present frame in both halves (RGBA zeros and, so a persisted
+    /// Bisqwit / index-shader config shows black rather than index 0's gray,
+    /// the palette-index half at 0x0F).
+    #[test]
+    fn a_bare_app_starts_in_the_close_rom_state() {
+        use crate::gfx::{NES_H, NES_W};
+        let app = test_app(None);
+        assert!(!app.has_startup_rom());
+        assert!(app.startup_rom_path.is_none());
+        assert!(app.rom_bytes.is_empty(), "no ROM bytes");
+        assert!(app.rom_label.is_empty(), "no label");
+        assert!(app.bundle.is_none());
+        assert_eq!(super::window_title(&app.rom_label), "RustyNES");
+        {
+            let emu = app.emu.lock();
+            assert!(emu.nes.is_none() && emu.dual.is_none(), "no console");
+        }
+        let n = (NES_W * NES_H) as usize;
+        assert_eq!(app.present_staging.len(), n * 4, "a full RGBA frame");
+        assert!(app.present_staging.iter().all(|&b| b == 0), "black");
+        assert_eq!(app.present_index_staging.len(), n, "a full index frame");
+        // 0x0F is the palette's black, the index `blank_present_staging`
+        // fills with (index 0 is the backdrop gray).
+        assert!(app.present_index_staging.iter().all(|&i| i == 0x0F));
+    }
+
+    /// v3.7.2 (review round 1 on #695) — a SUPPLIED ROM is a startup ROM even
+    /// when the file is empty. `on_gfx_ready` must start the console for it so
+    /// `start_nes` fails with "rom is truncated" as v3.7.1 did, rather than
+    /// the session silently opening the no-ROM shell under the title
+    /// `RustyNES - empty.nes`. The first cut decided on `rom_bytes.is_empty()`.
+    #[test]
+    fn a_zero_byte_startup_rom_is_still_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.nes");
+        std::fs::write(&path, b"").unwrap();
+        let rom = super::load_startup_rom(&path).unwrap();
+        assert!(rom.bytes.is_empty(), "the file really is empty");
+        let app = test_app(Some(rom));
+        assert!(
+            app.has_startup_rom(),
+            "a given ROM goes to start_nes, which reports it"
+        );
+        assert_eq!(app.startup_rom_path.as_deref(), Some(path.as_path()));
+        assert_eq!(super::window_title(&app.rom_label), "RustyNES - empty.nes");
+        // Not staged as the no-ROM shell either.
+        assert!(app.present_staging.is_empty(), "not the no-ROM frame");
+    }
+
+    /// v3.7.2 (`CodeRabbit` on #695) — the first ROM loaded from the menu after
+    /// a bare launch resolves the pacing regime. Before, nothing did: the
+    /// startup path's `resolve_pacing` lives in `finish_start_nes`, which a
+    /// bare launch never reaches, so the game kept the constructor's
+    /// `Wallclock` placeholder whatever `pacing_mode` said. "vrr" is the case
+    /// that needs no display to decide (it does not consult the refresh).
+    #[test]
+    fn the_first_menu_loaded_rom_resolves_pacing() {
+        let mut app = test_app(None);
+        app.config.graphics.pacing_mode = "vrr".to_string();
+        assert_eq!(app.active_pacing, super::ActivePacing::Wallclock);
+        app.load_rom_at(&nestest_path(), 0);
+        assert!(app.emu.lock().nes.is_some(), "nestest installed");
+        assert_eq!(app.active_pacing, super::ActivePacing::Vrr);
+    }
+
+    /// v3.7.2 — closing a ROM returns the label (hence the window title, which
+    /// `close_rom` now re-applies) to plain `RustyNES`.
+    #[test]
+    fn close_rom_returns_to_the_untitled_shell() {
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        assert_eq!(
+            super::window_title(&app.rom_label),
+            "RustyNES - nestest.nes"
+        );
+        app.close_rom();
+        assert!(app.rom_label.is_empty(), "the label is cleared");
+        assert_eq!(super::window_title(&app.rom_label), "RustyNES");
+        assert!(app.emu.lock().nes.is_none());
     }
 
     /// A bare launch (empty label) titles the window plain `RustyNES`.
