@@ -111,8 +111,7 @@
     clippy::cast_possible_truncation,
     clippy::cast_lossless,
     clippy::missing_const_for_fn,
-    clippy::doc_markdown,
-    clippy::match_same_arms
+    clippy::doc_markdown
 )]
 
 use crate::cartridge::Mirroring;
@@ -309,9 +308,13 @@ impl Mapper for Kt008 {
 
     fn reset(&mut self) {
         // "All registers are write-only and set to $00 at power-up and/or
-        // reset" (`NES_2.0_Mapper_268`). The MMC3's own registers are not reset
-        // by a console reset, so only the outer file is cleared here.
+        // reset" (`NES_2.0_Mapper_268`): the outer file is cleared here.
         self.regs = [0; 6];
+        // The MMC3's own registers survive a console reset, and `Mmc3` keeps
+        // the trait's no-op `reset`, so this changes nothing today. It is
+        // forwarded anyway so that a reset behaviour the core gains later
+        // reaches this board without anyone remembering to wire it.
+        self.core.reset();
     }
 
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
@@ -455,14 +458,24 @@ impl Mapper for Kt008 {
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         const HEAD: usize = 1 + 6 + 4;
+        // Same order as the MMC3 core's loader: an empty blob is a length
+        // error, otherwise the version byte is judged first, so a blob from
+        // another layout version reports `UnsupportedVersion` even when it is
+        // also too short for this layout's header.
+        let Some(&version) = data.first() else {
+            return Err(MapperError::WrongLength {
+                expected: HEAD,
+                got: 0,
+            });
+        };
+        if version != SAVE_STATE_VERSION {
+            return Err(MapperError::UnsupportedVersion(version));
+        }
         if data.len() < HEAD {
             return Err(MapperError::WrongLength {
                 expected: HEAD,
                 got: data.len(),
             });
-        }
-        if data[0] != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(data[0]));
         }
         let core_len = u32::from_le_bytes([data[7], data[8], data[9], data[10]]) as usize;
         let chr = if self.chr_is_ram { self.chr.len() } else { 0 };
@@ -512,7 +525,7 @@ pub fn new_m224(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::m004_mmc3::{REVISION_TAG_SHARP, SAVE_REVISION_OFFSET};
+    use crate::m004_mmc3::{REVISION_TAG_SHARP, SAVE_FIXED_4SCREEN_OFFSET, SAVE_REVISION_OFFSET};
 
     /// Wrapper header: version(1) + outer regs(6) + core-length(4).
     const CORE_OFFSET: usize = 1 + 6 + 4;
@@ -624,10 +637,15 @@ mod tests {
         m.cpu_write(0x5003, 0x80); // lockout
         m.cpu_write(0x5001, 0x00); // ignored
         assert_eq!(m.cpu_read(0xE000), 0x7F, "R1 write after lockout ignored");
-        // R2 remains writable; nothing this board reads depends on it, but the
-        // write must not panic and must not change the locked state.
+        // R2 remains writable. Nothing this board maps depends on it (GNROM
+        // mode is not modelled), so observe the register itself, and check
+        // the write did not disturb the locked registers.
         m.cpu_write(0x5002, 0x5A);
+        assert_eq!(m.regs[2], 0x5A, "$xxx2 stays writable under lockout");
+        assert_eq!(m.regs[1], 0x40, "$xxx1 kept its pre-lockout value");
         assert_eq!(m.cpu_read(0xE000), 0x7F);
+        // The register also reaches the save state (byte 1 + index).
+        assert_eq!(m.save_state()[1 + 2], 0x5A);
     }
 
     /// Reset clears the outer file (but not the MMC3's registers).
@@ -731,7 +749,6 @@ mod tests {
     /// inconsistent state before it reaches the revision check.
     #[test]
     fn flipped_fixed_4screen_is_refused() {
-        const MMC3_FIXED_4SCREEN_OFFSET: usize = 13;
         let m = new_m(128);
         let blob = m.save_state();
 
@@ -739,7 +756,7 @@ mod tests {
         fresh.load_state(&blob).unwrap();
 
         let mut tampered = blob.clone();
-        tampered[CORE_OFFSET + MMC3_FIXED_4SCREEN_OFFSET] = 1;
+        tampered[CORE_OFFSET + SAVE_FIXED_4SCREEN_OFFSET] = 1;
         let mut victim = new_m(128);
         assert!(matches!(
             victim.load_state(&tampered),
@@ -1098,5 +1115,130 @@ mod tests {
         assert_eq!(with_core_edited(&blob, |_| {}), blob);
         victim.load_state(&blob).unwrap();
         assert_eq!(victim.save_state(), blob);
+    }
+
+    /// MMC3 PRG mode 1 (`$8000` bit 6) swaps R6 to `$C000` and the fixed
+    /// `$FE` to `$8000`; the outer composition applies to whichever raw bank
+    /// the MMC3 drives. With `KK` = 1 (bank bit 8) and every mask at its
+    /// power-on value: R6 = `$05` composes to 0x105 at `$C000`, the fixed
+    /// `$FE` to 0x13E at `$8000` (A18/A17 from the MMC3, A20/A19 forced low),
+    /// and `$E000` stays the fixed `$FF`, 0x13F.
+    #[test]
+    fn prg_mode_1_composes_with_the_outer_page() {
+        let mut m = new_m(512);
+        m.cpu_write(0x5001, 0x04); // KK = 1
+        m.cpu_write(0x8000, 0x40 | 0x06); // PRG mode 1, select R6
+        m.cpu_write(0x8001, 0x05);
+        assert_eq!(prg_marker(&mut m, 0xC000), 0x105);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x13E);
+        assert_eq!(prg_marker(&mut m, 0xE000), 0x13F);
+        // Back to mode 0: R6 returns to $8000 and the fixed $FE to $C000.
+        m.cpu_write(0x8000, 0x06);
+        assert_eq!(prg_marker(&mut m, 0x8000), 0x105);
+        assert_eq!(prg_marker(&mut m, 0xC000), 0x13E);
+    }
+
+    /// MMC3 CHR mode 1 (`$8000` bit 7) puts the 1 KiB R2 at `$0000` and the
+    /// 2 KiB R0 at `$1000`; the CHR-ROM outer bits (`CC` = 2, `A` = 1, `D` =
+    /// 1, so bank bits 9-7 = 1,0,1) apply to both. R2 = `$05` gives 0x285;
+    /// R0 = `$10` gives the pair 0x290 / 0x291.
+    #[test]
+    fn chr_mode_1_composes_with_the_outer_bits() {
+        let mut m = new_m224(synth_prg(128), synth_chr(1024), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x5000, 0x80 | 0x20 | 0x08);
+        m.cpu_write(0x8000, 0x80 | 0x02); // CHR mode 1, select R2
+        m.cpu_write(0x8001, 0x05);
+        m.cpu_write(0x8000, 0x80); // CHR mode 1, select R0
+        m.cpu_write(0x8001, 0x10);
+        assert_eq!(chr_marker(&mut m, 0x0000), 0x285);
+        assert_eq!(chr_marker(&mut m, 0x1000), 0x290);
+        assert_eq!(chr_marker(&mut m, 0x1400), 0x291);
+    }
+
+    /// A smaller or non-power-of-two image is reduced with the repository's
+    /// `mirror_bank` rule. 256 KiB (32 banks, a power of two): the power-on
+    /// fixed banks 0x3E/0x3F land at 0x1E/0x1F, the pre-rewrite mapper-224
+    /// page's "boot with the `$E000` bank" note on the smoke fixture. 384 KiB
+    /// (48 banks = 256 + 128 KiB, the 128 KiB tail filling the top quarter of
+    /// the 512 KiB address space twice): 0x3E/0x3F fold to 0x2E/0x2F, still
+    /// the image's last two banks. No outer value can index out of bounds:
+    /// CCKK = 15 composes to 0xF00 + R6, which reduces into the image.
+    #[test]
+    fn small_and_non_power_of_two_images_are_reduced() {
+        let mut small = new_m(32);
+        assert_eq!(prg_marker(&mut small, 0xC000), 0x1E);
+        assert_eq!(prg_marker(&mut small, 0xE000), 0x1F);
+
+        let mut odd = new_m(48);
+        assert_eq!(prg_marker(&mut odd, 0xC000), 0x2E);
+        assert_eq!(prg_marker(&mut odd, 0xE000), 0x2F);
+        odd.cpu_write(0x5000, 0x30); // CC = 3
+        odd.cpu_write(0x5001, 0x0C); // KK = 3
+        odd.cpu_write(0x8000, 0x06);
+        odd.cpu_write(0x8001, 0x0F);
+        // 0xF0F masked to the 64-bank address space is 0x0F, inside the image.
+        assert_eq!(prg_marker(&mut odd, 0x8000), 0x0F);
+        for addr in [0xA000u16, 0xC000, 0xE000] {
+            assert!(prg_marker(&mut odd, addr) < 48);
+        }
+    }
+
+    /// The outer registers are write-only: `$5000-$5FFF` reads as open bus,
+    /// before and after a write, and the write lands only in the register.
+    #[test]
+    fn outer_window_reads_as_open_bus() {
+        let mut m = new_m(128);
+        for addr in [0x5000u16, 0x5001, 0x5007, 0x5FFF] {
+            assert!(m.cpu_read_unmapped(addr), "{addr:#06x} must be open bus");
+        }
+        m.cpu_write(0x5001, 0x40);
+        assert!(m.cpu_read_unmapped(0x5001));
+        assert_eq!(m.regs[1], 0x40);
+        // The ROM window is never open bus.
+        assert!(!m.cpu_read_unmapped(0x8000));
+    }
+
+    /// Lockout is a register bit, so `reset()` (which zeroes the outer file,
+    /// "set to $00 at power-up and/or reset") releases it, and a save state
+    /// carries it: a locked board restored into a fresh one stays locked.
+    #[test]
+    fn lockout_is_cleared_by_reset_and_kept_by_save_state() {
+        let mut m = new_m(128);
+        m.cpu_write(0x5001, 0x40);
+        m.cpu_write(0x5003, 0x80); // lockout
+        let blob = m.save_state();
+
+        let mut restored = new_m(128);
+        restored.load_state(&blob).unwrap();
+        restored.cpu_write(0x5001, 0x00); // ignored: still locked
+        assert_eq!(restored.regs[1], 0x40);
+        assert_eq!(restored.cpu_read(0xE000), 0x7F);
+
+        m.reset();
+        assert_eq!(m.regs, [0; 6]);
+        m.cpu_write(0x5001, 0x40); // accepted: lockout released
+        assert_eq!(m.regs[1], 0x40);
+        assert_eq!(m.cpu_read(0xE000), 0x7F);
+    }
+
+    /// The loader judges the version before the length, like the MMC3 core:
+    /// an empty blob is `WrongLength`, a short blob with a foreign version
+    /// byte is `UnsupportedVersion`, and a short blob with this version is
+    /// `WrongLength`.
+    #[test]
+    fn version_is_checked_before_length() {
+        let mut m = new_m(128);
+        assert!(matches!(
+            m.load_state(&[]),
+            Err(MapperError::WrongLength { got: 0, .. })
+        ));
+        assert!(matches!(
+            m.load_state(&[0xEE, 0, 0]),
+            Err(MapperError::UnsupportedVersion(0xEE))
+        ));
+        assert!(matches!(
+            m.load_state(&[SAVE_STATE_VERSION, 0, 0]),
+            Err(MapperError::WrongLength { got: 3, .. })
+        ));
     }
 }
