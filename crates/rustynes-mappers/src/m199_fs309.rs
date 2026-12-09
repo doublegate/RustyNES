@@ -84,9 +84,22 @@
 //! * **The capability set**, by delegation to the core: the board adds no
 //!   IRQ source, audio or per-cycle state of its own, so it advertises exactly
 //!   what the embedded MMC3 does.
-//! * **Not `Mapper::reset`.** The embedded [`Mmc3`] has no reset action (the
-//!   trait default is a no-op; MMC3 registers survive a console reset), so
-//!   there is nothing to forward, and the trait default here is identical.
+//! * **`Mapper::reset`.** The embedded [`Mmc3`] has no reset action today
+//!   (the trait default is a no-op; MMC3 registers survive a console reset),
+//!   so the forward changes nothing now. It is there so that if the core ever
+//!   gains one, this board follows it, as [`crate::Mrcm196`] already does.
+//!   `Mapper::has_hardwired_mirroring` is not forwarded: `Mmc3` does not
+//!   override it (the trait default `false` is the MMC3's answer, since
+//!   `$A000` switches the layout), so the default here is the same answer.
+//!
+//! # CHR-ROM in the image
+//!
+//! The page says the 8 KiB of CHR is RAM and says nothing of dumps that carry
+//! CHR-ROM, so an image declaring CHR-ROM is refused with
+//! [`MapperError::Invalid`] rather than having its CHR bytes silently
+//! dropped: those bytes would have no socket on the board, so such a header
+//! describes some other cartridge (the rule mapper 108 applies to a CHR-RAM
+//! PCB given CHR-ROM).
 
 use crate::cartridge::Mirroring;
 use crate::m004_mmc3::{Mmc3, Mmc3Revision};
@@ -119,21 +132,27 @@ pub struct Fs309 {
 impl Fs309 {
     /// Construct an FS309 board.
     ///
-    /// `chr_rom` is accepted for symmetry with the other board constructors
-    /// but ignored: the page says the board's 8 KiB pattern memory is RAM, so
-    /// a header that declares CHR-ROM still gets a fresh, zeroed 8 KiB
-    /// CHR-RAM (the dump's CHR bytes have no socket on the real board).
+    /// `chr_rom` is the image's CHR-ROM and must be empty: the page says the
+    /// board's 8 KiB pattern memory is RAM, which the board gets fresh and
+    /// zeroed.
     ///
     /// # Errors
     ///
-    /// Propagates [`MapperError::Invalid`] when `prg_rom` is empty or not a
-    /// multiple of 8 KiB.
-    #[allow(clippy::boxed_local)] // signature mirrors the sibling constructors; CHR is dropped
+    /// [`MapperError::Invalid`] when `chr_rom` is not empty (see the module
+    /// docs, "CHR-ROM in the image"), and, propagated from the embedded MMC3,
+    /// when `prg_rom` is empty or not a multiple of 8 KiB.
     pub fn new(
         prg_rom: Box<[u8]>,
-        _chr_rom: Box<[u8]>,
+        chr_rom: &[u8],
         initial_mirroring: Mirroring,
     ) -> Result<Self, MapperError> {
+        if !chr_rom.is_empty() {
+            return Err(MapperError::Invalid(alloc::format!(
+                "mapper 199 (FS309) has 8 KiB of unbanked CHR-RAM only, but the image \
+                 carries {} bytes of CHR-ROM",
+                chr_rom.len()
+            )));
+        }
         // The core gets the real PRG-ROM but neither CHR-RAM nor PRG-RAM: the
         // wrapper owns both, so the core's copies would only be dead bytes in
         // every save state (and a second, disagreeing notion of which RAM
@@ -254,6 +273,12 @@ impl Mapper for Fs309 {
         self.inner.current_mirroring()
     }
 
+    /// Forwarded so the board follows the core if it ever gains a reset
+    /// action; today `Mmc3` has none and this is a no-op (module docs).
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+
     fn notify_a12(&mut self, level: bool) {
         self.inner.notify_a12(level);
     }
@@ -366,7 +391,7 @@ mod tests {
     }
 
     fn fresh(banks_8k: usize) -> Fs309 {
-        Fs309::new(synth_prg(banks_8k), Box::new([]), Mirroring::Vertical).unwrap()
+        Fs309::new(synth_prg(banks_8k), &[], Mirroring::Vertical).unwrap()
     }
 
     /// One MMC3 bank-select / bank-data write pair.
@@ -434,7 +459,7 @@ mod tests {
         let len = prg.len();
         prg[len - 4] = 0x34; // RESET low at $FFFC
         prg[len - 3] = 0xF0; // RESET high at $FFFD
-        let mut m = Fs309::new(prg.into_boxed_slice(), Box::new([]), Mirroring::Vertical).unwrap();
+        let mut m = Fs309::new(prg.into_boxed_slice(), &[], Mirroring::Vertical).unwrap();
         assert_eq!(m.cpu_read(0xFFFC), 0x34);
         assert_eq!(m.cpu_read(0xFFFD), 0xF0);
         // R6 cannot move the fixed bank that carries the vector.
@@ -786,13 +811,42 @@ mod tests {
         );
     }
 
+    /// The page gives the board 8 KiB of unbanked CHR-RAM and mentions no
+    /// dump with CHR-ROM, so an image that carries some is refused rather than
+    /// having its CHR bytes silently dropped.
+    #[test]
+    fn constructor_rejects_an_image_that_carries_chr_rom() {
+        let chr = vec![0xAAu8; 0x2000];
+        assert!(matches!(
+            Fs309::new(synth_prg(8), &chr, Mirroring::Vertical),
+            Err(MapperError::Invalid(_))
+        ));
+        assert!(Fs309::new(synth_prg(8), &[], Mirroring::Vertical).is_ok());
+    }
+
+    /// A console reset is forwarded to the core, which (like the MMC3 on
+    /// hardware) keeps its registers, so banking, mirroring and the RAM
+    /// window are all unchanged across it.
+    #[test]
+    fn reset_keeps_the_mmc3_state() {
+        let mut m = fresh(8);
+        select(&mut m, 6, 3);
+        m.cpu_write(0xA000, 1);
+        m.cpu_write(0x5000, 0x5A);
+        let before = m.save_state();
+        m.reset();
+        assert_eq!(m.save_state(), before);
+        assert_eq!(m.cpu_read(0x8000), 3);
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+    }
+
     #[test]
     fn constructor_rejects_a_bad_prg_size() {
-        assert!(Fs309::new(Box::new([]), Box::new([]), Mirroring::Vertical).is_err());
+        assert!(Fs309::new(Box::new([]), &[], Mirroring::Vertical).is_err());
         assert!(
             Fs309::new(
                 vec![0u8; 0x1000].into_boxed_slice(),
-                Box::new([]),
+                &[],
                 Mirroring::Vertical
             )
             .is_err()

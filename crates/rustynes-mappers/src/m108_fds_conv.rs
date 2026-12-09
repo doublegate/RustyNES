@@ -58,6 +58,10 @@
 //! its CHR size or mirroring gets the wrong window, which no iNES 1.0 header
 //! can rule out. An NES 2.0 submapper above 4 is not defined by the page; it
 //! takes the same heuristic, because inventing a fifth PCB would be a guess.
+//! That is also the crate's convention for an undefined NES 2.0 submapper:
+//! the dispatch falls back to the board's default reading instead of refusing
+//! the image (mapper 4 runs an unknown submapper as the standard MMC3, mapper
+//! 16 as the combined FCG/LZ93D50 board, mapper 196 as its submapper 0).
 //!
 //! The page also prints FCEUX's and Mesen's write-address snippet, which runs
 //! all four PCBs without disambiguating:
@@ -298,8 +302,9 @@ impl FdsConv108 {
     /// # Errors
     ///
     /// [`MapperError::Invalid`] when PRG-ROM is empty, smaller than 32 KiB, or
-    /// not a multiple of 8 KiB; when `mirroring` is [`Mirroring::FourScreen`]
-    /// (every PCB hard-wires the console's two nametables); when a CHR-ROM
+    /// not a multiple of 8 KiB; when `mirroring` is anything but
+    /// [`Mirroring::Horizontal`] or [`Mirroring::Vertical`] (every PCB
+    /// hard-wires the console's two nametables in one of those); when a CHR-ROM
     /// PCB is given no CHR-ROM; when a CHR-RAM PCB is given CHR-ROM; or when
     /// CHR-ROM is not a multiple of 8 KiB.
     pub fn new(
@@ -322,16 +327,18 @@ impl FdsConv108 {
             )));
         }
         // "All have nametable mirroring hard-wired." The board has the PPU's
-        // two physical nametables, so a four-screen header describes a
-        // cartridge none of the four PCBs is; refuse it rather than report a
-        // layout the board cannot produce (the same rule as a CHR backing that
-        // contradicts its submapper).
-        if matches!(mirroring, Mirroring::FourScreen) {
-            return Err(MapperError::Invalid(
-                "mapper 108 hard-wires two nametables; a four-screen header is not \
-                 one of its PCBs"
-                    .into(),
-            ));
+        // two physical nametables in a layout an iNES header names: horizontal
+        // or vertical (the page's own heuristic keys on exactly that bit). An
+        // allowlist, not a four-screen denylist: four-screen needs nametable
+        // RAM no PCB has, `MapperControlled` is the opposite of hard-wired,
+        // and the page names no single-screen PCB. Refuse the rest rather than
+        // report a layout the board cannot produce (the same rule as a CHR
+        // backing that contradicts its submapper).
+        if !matches!(mirroring, Mirroring::Horizontal | Mirroring::Vertical) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 108 hard-wires horizontal or vertical mirroring over two \
+                 nametables; {mirroring:?} is not one of its PCBs"
+            )));
         }
         let (chr, chr_is_ram) = if variant.chr_is_ram() {
             if !chr_rom.is_empty() {
@@ -1117,13 +1124,26 @@ mod tests {
                 "{variant:?} must refuse a four-screen header"
             );
         }
-        // H/V and single-screen headers keep working unchanged.
+        // Mapper-controlled and single-screen are refused too: the
+        // constructor takes an allowlist of the two hard-wired layouts.
         for mirroring in [
-            Mirroring::Horizontal,
-            Mirroring::Vertical,
+            Mirroring::MapperControlled,
             Mirroring::SingleScreenA,
             Mirroring::SingleScreenB,
         ] {
+            assert!(
+                FdsConv108::new(
+                    vec![0u8; 32 * 1024].into_boxed_slice(),
+                    vec![].into_boxed_slice(),
+                    mirroring,
+                    FdsConvSubmapper::Submapper3,
+                )
+                .is_err(),
+                "{mirroring:?} must be refused"
+            );
+        }
+        // H and V keep working unchanged.
+        for mirroring in [Mirroring::Horizontal, Mirroring::Vertical] {
             assert!(
                 FdsConv108::new(
                     vec![0u8; 32 * 1024].into_boxed_slice(),

@@ -279,6 +279,26 @@ impl Mmc3 {
         prg_ram_bytes: usize,
         revision: Mmc3Revision,
     ) -> Result<Self, MapperError> {
+        let prg_ram_size = if prg_ram_bytes == 0 {
+            PRG_RAM_DEFAULT
+        } else {
+            prg_ram_bytes
+        };
+        Self::with_prg_ram_size(prg_rom, chr_rom, initial_mirroring, prg_ram_size, revision)
+    }
+
+    /// [`Self::new`] with the PRG-RAM size taken literally: `0` here means
+    /// *no* PRG-RAM, not the 8 KiB default. Every public construction goes
+    /// through `new`, which maps its `0` to the default before calling this;
+    /// [`Self::with_board_owned_chr_and_ram`] calls it with `0` so a board
+    /// that owns its RAM never allocates (and then discards) an 8 KiB block.
+    fn with_prg_ram_size(
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        initial_mirroring: Mirroring,
+        prg_ram_size: usize,
+        revision: Mmc3Revision,
+    ) -> Result<Self, MapperError> {
         if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_8K) {
             return Err(MapperError::Invalid(format!(
                 "MMC3 PRG-ROM size {} is not a non-zero multiple of 8 KiB",
@@ -295,11 +315,6 @@ impl Mmc3 {
                 "MMC3 CHR-ROM size {} is not a multiple of 1 KiB",
                 chr_rom.len()
             )));
-        };
-        let prg_ram_size = if prg_ram_bytes == 0 {
-            PRG_RAM_DEFAULT
-        } else {
-            prg_ram_bytes
         };
         let fixed_4screen = matches!(initial_mirroring, Mirroring::FourScreen);
         // For four-screen, allocate the full 4 KiB nametable VRAM region.
@@ -415,9 +430,11 @@ impl Mmc3 {
     /// both. A plain [`Self::new`] would still allocate an 8 KiB CHR-RAM (for
     /// an empty CHR argument) and an 8 KiB PRG-RAM (`prg_ram_bytes == 0`)
     /// that nothing ever reads, and both would ride along in every save state.
-    /// Here, as in [`Self::register_core`], the CHR is a 1 KiB placeholder
-    /// ROM (CHR-ROM is never serialised) and the PRG-RAM is empty, so the
-    /// embedded blob carries only the registers and the nametable VRAM.
+    /// Here the CHR is a 1 KiB placeholder ROM (CHR-ROM is never
+    /// serialised) and the PRG-RAM is empty from the start -- built through
+    /// `with_prg_ram_size(.., 0, ..)`, so no 8 KiB block is allocated and
+    /// thrown away -- and the embedded blob carries only the registers and
+    /// the nametable VRAM.
     ///
     /// # Errors
     ///
@@ -428,15 +445,13 @@ impl Mmc3 {
         mirroring: Mirroring,
         revision: Mmc3Revision,
     ) -> Result<Self, MapperError> {
-        let mut core = Self::new(
+        Self::with_prg_ram_size(
             prg_rom,
             vec![0u8; CHR_BANK_1K].into_boxed_slice(),
             mirroring,
-            PRG_RAM_DEFAULT,
+            0,
             revision,
-        )?;
-        core.prg_ram = Box::new([]);
-        Ok(core)
+        )
     }
 
     /// The MMC3's raw 8 KiB PRG bank output for the CPU address `addr`

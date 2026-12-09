@@ -52,7 +52,10 @@
 //!
 //! An NES 2.0 submapper above 3 is not defined by the page; this model treats
 //! it as submapper 0 (the page's stated value for "unknown"), because inventing
-//! a fifth board would be a guess.
+//! a fifth board would be a guess. Falling back rather than refusing the image
+//! is the crate's convention for an undefined NES 2.0 submapper (mapper 4 runs
+//! one as the standard MMC3, mapper 16 as the combined FCG/LZ93D50 board,
+//! mapper 108 through its header heuristic).
 //!
 //! # Mapper-189-style PRG banking
 //!
@@ -429,7 +432,7 @@ impl Mapper for Mrcm196 {
         info.extra.push((
             "PRG banking".into(),
             if self.legacy_prg {
-                format!("189-style 32 KiB bank {}", self.legacy_bank)
+                format!("189-style 32K bank {:#04x}", self.legacy_bank)
             } else {
                 "MMC3".into()
             },

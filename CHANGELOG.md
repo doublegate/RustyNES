@@ -86,8 +86,9 @@ cycle-accurate core later replaced.
   assumptions pinned by tests: both bank registers power on at 0, bank numbers
   wrap modulo the image's bank count, submapper 4's CHR register keeps all eight
   bits (indistinguishable on Pro Wrestling's two banks), and a header whose CHR
-  backing contradicts its submapper, or a PRG-ROM smaller than the fixed 32 KiB,
-  is refused with `RomError::InvalidConfig` rather than guessed. The boot-smoke
+  backing contradicts its submapper, a PRG-ROM smaller than the fixed 32 KiB,
+  or mirroring other than horizontal or vertical (the PCBs hard-wire two
+  nametables) is refused with `RomError::InvalidConfig` rather than guessed. The boot-smoke
   fixture is shown to reach this board's reset vector, which the fixed tail
   serves in every submapper. Mapper 108 images previously failed to load with
   `UnsupportedMapper`; loading is not a claim about how any one title renders.
@@ -103,8 +104,9 @@ cycle-accurate core later replaced.
   modelled** — the page documents the ports but not the command/response
   cycles — so the Yànchéng save is not implemented and no save support is
   claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM. A
-  four-screen header is refused: the board has only the console's two
-  nametables.
+  header whose mirroring is not horizontal or vertical (the board hard-wires
+  the console's two nametables), or an image that carries CHR-ROM (the board
+  has CHR-RAM only), is refused.
   Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
   (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
   by one, and 558 gets a `synth_for` arm that builds four 32 KiB banks
@@ -123,7 +125,8 @@ cycle-accurate core later replaced.
   this model uses the low 12 KiB and applies `$A001`, and unit tests pin both
   choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM, and
   no unused copy inside the embedded MMC3. The IRQ revision is Sharp, and the
-  MMC3 revision override reaches it as it does on mappers 4 and 196.
+  MMC3 revision override reaches it as it does on mappers 4 and 196. An image
+  that carries CHR-ROM is refused rather than having its CHR silently dropped.
   Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
   `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
 

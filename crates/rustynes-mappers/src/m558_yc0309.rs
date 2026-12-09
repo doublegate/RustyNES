@@ -48,9 +48,10 @@
 //!   $5000; 1 takes them from $5000. Because it powers up at 0, the board boots
 //!   in 32 KiB PRG-ROM bank **#3**.
 //!
-//! The page's ASCII diagram draws the swap marker one column right of where the
-//! prose puts it (under D1 rather than D0), but the prose is unambiguous and is
-//! repeated, so the swap is implemented on **bit 0**. Bit 1's function is not
+//! The page's ASCII diagram (`.... .AB.`) draws the swap field at bit 1, one
+//! column *left* of bit 0 where the prose puts it, but the prose is
+//! unambiguous and is repeated (`$5300.0` three times), so the swap is
+//! implemented on **bit 0**. Bit 1's function is not
 //! described anywhere on the page (the dumping recipe uses $5300=$07 to get a
 //! native readout, but never says what the bit does), so bit 1 is ignored and
 //! saved verbatim; a game that depends on an effect the page does not document
@@ -157,22 +158,26 @@ pub struct Yc0309 {
 impl Yc0309 {
     /// Construct a new mapper 558 board.
     ///
-    /// `chr_rom` is accepted but ignored: the board's pattern tables are 8 KiB
-    /// of unbanked CHR-RAM, so an image's CHR data is discarded (documented in
-    /// `docs/mappers.md`).
+    /// `chr_rom` is the image's CHR-ROM and must be empty: the board's
+    /// pattern tables are 8 KiB of unbanked CHR-RAM, and the page mentions no
+    /// dump that carries CHR-ROM, so a header that declares some describes
+    /// another cartridge (the rule mapper 108 applies to its CHR-RAM PCBs).
     ///
     /// # Errors
     ///
     /// Returns [`MapperError::Invalid`] when `prg_rom` is empty or not a
-    /// multiple of 32 KiB (the window is one 32 KiB bank), or when `mirroring`
-    /// is [`Mirroring::FourScreen`]: the page says the mirroring is hard-wired
-    /// and lists no nametable RAM among the board's memories, so it has only
-    /// the console's two 1 KiB nametables, and a four-screen header describes a
-    /// cartridge this board is not (the rule mapper 108 applies to the same
-    /// header).
+    /// multiple of 32 KiB (the window is one 32 KiB bank); when `mirroring`
+    /// is anything but [`Mirroring::Horizontal`] or [`Mirroring::Vertical`];
+    /// or when `chr_rom` is not empty. The page says the mirroring is
+    /// hard-wired and lists no nametable RAM among the board's memories, so
+    /// the board has the console's two 1 KiB nametables in one of the two
+    /// layouts an iNES header can name: four-screen needs RAM it lacks,
+    /// `MapperControlled` is the opposite of hard-wired, and the page names
+    /// no single-screen wiring (nor can a header express one). The same
+    /// allowlist as mapper 108.
     pub fn new(
         prg_rom: Box<[u8]>,
-        _chr_rom: &[u8],
+        chr_rom: &[u8],
         mirroring: Mirroring,
     ) -> Result<Self, MapperError> {
         if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_32K) {
@@ -181,17 +186,24 @@ impl Yc0309 {
                 prg_rom.len()
             )));
         }
-        // Without this the board would report `FourScreen` from
-        // `current_mirroring` while `Mirroring::physical_bank` silently folded
-        // the four logical tables onto the two 1 KiB banks as vertical (its
-        // documented fallback, so never an out-of-bounds index): a layout the
-        // board claims but does not produce.
-        if matches!(mirroring, Mirroring::FourScreen) {
-            return Err(MapperError::Invalid(
-                "mapper 558 hard-wires two nametables; a four-screen header is not \
-                 this board"
-                    .into(),
-            ));
+        // An allowlist, not a FourScreen denylist: without it the board would
+        // report `FourScreen` or `MapperControlled` from `current_mirroring`
+        // while `Mirroring::physical_bank` silently folded the logical tables
+        // onto the two 1 KiB banks as vertical (its documented fallback, so
+        // never an out-of-bounds index): a layout the board claims but does
+        // not produce.
+        if !matches!(mirroring, Mirroring::Horizontal | Mirroring::Vertical) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 558 hard-wires horizontal or vertical mirroring over two \
+                 nametables; {mirroring:?} is not this board"
+            )));
+        }
+        if !chr_rom.is_empty() {
+            return Err(MapperError::Invalid(format!(
+                "mapper 558 has 8 KiB of unbanked CHR-RAM only, but the image carries \
+                 {} bytes of CHR-ROM",
+                chr_rom.len()
+            )));
         }
         Ok(Self {
             prg_rom,
@@ -271,20 +283,20 @@ impl Mapper for Yc0309 {
     fn cpu_write(&mut self, addr: u16, value: u8) {
         if (0x6000..=0x7FFF).contains(&addr) {
             self.prg_ram[(addr - 0x6000) as usize] = value;
-        } else if (0x5000..=0x53FF).contains(&addr) || (0x5500..=0x55FF).contains(&addr) {
+        } else {
             // The page's masks, literally: $5000/$5200/$5300 compare
-            // A15..A8 ($FF00), and $5100 clears A10 ($FB00), so a write to
-            // $5500-$55FF lands in the high-bank latch too. The mode register
-            // is latched verbatim; the others go through the D0/D1 swap.
-            if (addr & 0xFF00) == 0x5000 {
-                self.low = self.latch(value);
-            } else if (addr & 0xFB00) == 0x5100 {
-                self.high = self.latch(value);
-            } else if (addr & 0xFF00) == 0x5200 {
-                self.microwire = self.latch(value);
-            } else if (addr & 0xFF00) == 0x5300 {
+            // A15..A8 ($FF00), and $5100 clears A10 ($FB00), so its page
+            // $5100-$51FF and its A10 alias $5500-$55FF both land in the
+            // high-bank latch. The mode register is latched verbatim; the
+            // others go through the D0/D1 swap. Every other page ($4020-$4FFF,
+            // $5400-$54FF, $5600-$5FFF, $8000-$FFFF) has no register.
+            match addr & 0xFF00 {
+                0x5000 => self.low = self.latch(value),
+                0x5100 | 0x5500 => self.high = self.latch(value),
+                0x5200 => self.microwire = self.latch(value),
                 // Not subject to its own bit-0 swap.
-                self.mode = value;
+                0x5300 => self.mode = value,
+                _ => {}
             }
         }
     }
@@ -348,16 +360,22 @@ impl Mapper for Yc0309 {
             mirroring: crate::mapper::mirroring_name(self.mirroring),
             ..Default::default()
         };
+        // Values in the crate's `{:#04x}` debug convention (as mappers 4, 59,
+        // 196 and 199 print them).
+        info.prg_banks.push((
+            "$8000-$FFFF".into(),
+            format!("32K bank {:#04x}", self.prg_bank()),
+        ));
         info.prg_banks
-            .push(("bank".into(), format!("${:02X} (32 KiB)", self.prg_bank())));
+            .push(("$5000".into(), format!("{:#04x}", self.low)));
         info.prg_banks
-            .push(("$5000".into(), format!("${:02X}", self.low)));
-        info.prg_banks
-            .push(("$5100".into(), format!("${:02X}", self.high)));
+            .push(("$5100".into(), format!("{:#04x}", self.high)));
+        info.chr_banks
+            .push(("$0000-$1FFF".into(), "8K CHR-RAM, unbanked".into()));
         info.extra
-            .push(("$5300 mode".into(), format!("${:02X}", self.mode)));
+            .push(("$5300 mode".into(), format!("{:#04x}", self.mode)));
         info.extra
-            .push(("$5200 microwire".into(), format!("${:02X}", self.microwire)));
+            .push(("$5200 microwire".into(), format!("{:#04x}", self.microwire)));
         info
     }
 
@@ -799,22 +817,73 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_four_screen_header() {
-        assert!(matches!(
-            Yc0309::new(synth_prg_32k(4), &[], Mirroring::FourScreen),
-            Err(MapperError::Invalid(_))
-        ));
-        // Every two-nametable layout is accepted, and the hard-wired one is
-        // what the board reports.
+    fn mirroring_is_an_allowlist_of_horizontal_and_vertical() {
+        // Everything but the two hard-wired layouts the page and an iNES
+        // header can name is refused: four-screen (no nametable RAM),
+        // mapper-controlled (the opposite of hard-wired) and the two
+        // single-screen wirings (the page names neither).
         for mirroring in [
-            Mirroring::Horizontal,
-            Mirroring::Vertical,
+            Mirroring::FourScreen,
+            Mirroring::MapperControlled,
             Mirroring::SingleScreenA,
             Mirroring::SingleScreenB,
         ] {
+            assert!(
+                matches!(
+                    Yc0309::new(synth_prg_32k(4), &[], mirroring),
+                    Err(MapperError::Invalid(_))
+                ),
+                "{mirroring:?} must be refused"
+            );
+        }
+        // H and V are accepted, and the hard-wired one is what the board
+        // reports.
+        for mirroring in [Mirroring::Horizontal, Mirroring::Vertical] {
             let m = Yc0309::new(synth_prg_32k(4), &[], mirroring).unwrap();
             assert_eq!(m.current_mirroring(), mirroring);
         }
+    }
+
+    /// The page gives the board 8 KiB of CHR-RAM and mentions no dump with
+    /// CHR-ROM, so an image that carries some is refused rather than having
+    /// its CHR bytes silently dropped.
+    #[test]
+    fn rejects_an_image_that_carries_chr_rom() {
+        let chr = vec![0x55u8; CHR_BANK_8K];
+        assert!(matches!(
+            Yc0309::new(synth_prg_32k(4), &chr, Mirroring::Vertical),
+            Err(MapperError::Invalid(_))
+        ));
+        assert!(Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).is_ok());
+    }
+
+    /// The debug view follows the crate's conventions: the unbanked CHR-RAM
+    /// is reported as one window (as on mapper 199), and register values are
+    /// printed `{:#04x}`.
+    #[test]
+    fn debug_info_reports_the_unbanked_chr_window_in_hex() {
+        let mut m = Yc0309::new(synth_prg_32k(64), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x5300, 0x05);
+        m.cpu_write(0x5000, 0x03);
+        let info = m.debug_info();
+        assert_eq!(
+            info.chr_banks,
+            vec![("$0000-$1FFF".into(), "8K CHR-RAM, unbanked".into())]
+        );
+        assert!(
+            info.prg_banks
+                .iter()
+                .any(|(k, v)| k == "$8000-$FFFF" && v == "32K bank 0x03"),
+            "{:?}",
+            info.prg_banks
+        );
+        assert!(
+            info.extra
+                .iter()
+                .any(|(k, v)| k == "$5300 mode" && v == "0x05"),
+            "{:?}",
+            info.extra
+        );
     }
 
     #[test]

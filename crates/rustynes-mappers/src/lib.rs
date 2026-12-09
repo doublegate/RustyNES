@@ -1760,7 +1760,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // no other emulator's source). Tier BestEffort, and a game that needs
         // the missing registers is a documented gap rather than a guess.
         199 => Box::new(
-            Fs309::new(prg_rom, chr_rom, h.mirroring)
+            Fs309::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 230: the reset-switched 22-in-1 (Contra + multicart); the console
