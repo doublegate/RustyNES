@@ -101,7 +101,7 @@ env:
   # wasm and its JS glue by their own contents (two hashes where 0.21 used
   # one); nothing here or in sw.js matches on the hash, and the size budget
   # globs the files.
-  TRUNK_VERSION: "0.22.1"
+  TRUNK_VERSION: "0.22.2"
   # Repository ("project") Pages serve under /<repo>/, so every asset
   # URL trunk emits must be prefixed. Overrides Trunk.toml's local "/"
   # without editing it (local `trunk serve` stays root-mounted).
@@ -197,7 +197,7 @@ jobs:
         # notice, so an uncapped install would break the handbook on the day it
         # resolved. Moving off MkDocs 1.x (Zensical is the drop-in they name) is
         # a decision for its own PR.
-        run: pip install "mkdocs-material[imaging]>=9.7.5,<10"
+        run: pip install "mkdocs-material[imaging]>=9.8.2,<10"
 
       - name: Build the MkDocs documentation handbook
         # --strict (2026-09-23): any WARNING fails the build. It could not be
@@ -236,10 +236,10 @@ jobs:
           set -euo pipefail
           rm -rf _site
           mkdir -p _site/api _site/docs
-          cp -r crates/rustynes-frontend/web/dist/. _site/
-          cp -r target/doc/. _site/api/
-          cp -r mkdocs-site/. _site/docs/
-          cp -r privacy-site/. _site/
+          cp -R crates/rustynes-frontend/web/dist/. _site/
+          cp -R target/doc/. _site/api/
+          cp -R mkdocs-site/. _site/docs/
+          cp -R privacy-site/. _site/
           # The repository-root LICENSE (GPL-3.0 text) and NOTICE (third-party
           # attributions, including the MIT and ISC notices of the code the
           # core derives from), copied at build time so the site that serves

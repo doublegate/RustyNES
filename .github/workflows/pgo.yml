@@ -133,7 +133,7 @@ jobs:
           cache-key: pgo
 
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --locked
+        run: cargo install cargo-pgo --version 0.3.0 --locked
 
       # ---- Stage 1: plain-release baseline -------------------------------
       # Same bench the ci.yml gate + docs/performance.md use. Save a Criterion
@@ -310,7 +310,7 @@ jobs:
           components: llvm-tools-preview
           cache-key: pgo-bolt
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --locked
+        run: cargo install cargo-pgo --version 0.3.0 --locked
 
       # Probe for llvm-bolt by LOCATING THE BINARY, never by trusting a package
       # manager's exit code.
