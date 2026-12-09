@@ -1126,7 +1126,7 @@ and `NOTICE`, not §1.
 
 | iNES | Sub | Board (page) | Tier | IRQ | Notes |
 |------|-----|--------------|------|-----|-------|
-| 216 | — | Bonza / Magic Jewelry II (no page; a measurement) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the measurement's 6/6 and 4/6. |
+| 216 | — | Bonza / Magic Jewelry II (no page; Unko's prose) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the 6/6 and 4/6 Unko's prose reports. |
 
 ### Mapper 222 — CTC-31 / *Dragon Ninja* (v3.7.2, BestEffort)
 
@@ -1145,7 +1145,7 @@ read no emulator source, no HDL and no Unko code, and copied none;
 the lineage disclosed, is §3 of `docs/originality-and-provenance.md` and a
 `NOTICE` bullet, not §1, because no code is copied.
 
-What the measurement fixes, and what the module implements:
+What the prose fixes, and what the module implements:
 
 | iNES | Sub | Board | Tier | IRQ | Notes |
 |---:|---:|---|---|---|---|
@@ -1165,16 +1165,16 @@ clears a pending IRQ; bank numbers are the register's whole byte wrapped modulo
 the image's bank count (the odd address beside each CHR register is not
 decoded); and the two switchable PRG registers may name the fixed tail.
 
-**One rule was measured off the ROMs rather than guessed.** *Dragon Ninja*
-writes `$F000 = 0` before it renders and switches CHR banks from its IRQ
+**One rule was settled by running the ROMs against Unko's rendering rather
+than guessed.** *Dragon Ninja* writes `$F000 = 0` before it renders and switches CHR banks from its IRQ
 handler. With a counter that loads 0 and then counts 256 lines the handler's
 bank write lands on a screen the game does not expect and the top of the title
 screen draws a character chart out of the wrong pattern banks. Treating a write
 of **0 as "counter off"** (any non-zero write re-enables) reproduces the
 oracle's frame exactly, and leaves *Super Bros. 8* — which arms 240 — untouched.
 
-**Verification against the measurement's own oracle.** All six local images
-load and render at 600 frames; `load`/`render` are the sweep's bar, and the
+**Verification against Unko's rendering of the same dumps.** All six local
+images load and render at 600 frames; `load`/`render` are the sweep's bar, and the
 game-level check is a pixel diff against the Unko build rendering the same
 dump:
 
@@ -1201,7 +1201,7 @@ whether the boot write of `$F000 = $F0` loads the counter somewhere other than
 "now".
 
 A second open hypothesis sits beside it: **the reload register's `$F000-$FFFF`
-alias.** The measurement names only `$F000`; the model decodes the whole 4 KiB
+alias.** The prose names only `$F000`; the model decodes the whole 4 KiB
 page (A0-A11 ignored), as it does for `$8000`, `$9000` and `$A000`. *Dragon
 Ninja*'s boot writes both `$F000` and `$F001`, so a board that decodes only
 `$F000` (or splits the page, as its CHR registers split on A1) would treat
@@ -1211,7 +1211,7 @@ distinguish the two readings; the alias is recorded here as unverified, with no
 behaviour change, and is the second thing to check when the residual is
 instrumented.
 
-**BestEffort** on purpose: measured behaviour with no redistributable fixture
+**BestEffort** on purpose: documented behaviour with no redistributable fixture
 and no page register table, and the counter's mid-frame placement is still open
 as the residual above shows. The boot-smoke sweep's generic fixture reaches
 this board's reset vector — the last 16 KiB is fixed, so no PRG register can

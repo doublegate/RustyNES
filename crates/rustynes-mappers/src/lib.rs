@@ -1733,15 +1733,17 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Hp898f::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
-        // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from a
-        // black-box measurement recorded in the Unko project's
-        // docs/mapper-audit.md rather than from any emulator's source
-        // (`m222_ctc31.rs`, whose "Behaviour source" comment records this, §3
-        // of docs/originality-and-provenance.md). The measurement gives eight
+        // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from behavioural
+        // prose in the Unko project's docs/mapper-audit.md (describing Unko's
+        // own implementation, checked by rendering in Unko; its lineage may
+        // include reference-emulator source) rather than from any emulator's
+        // source (`m222_ctc31.rs`, whose "Behaviour source" and "Lineage"
+        // comments record this, §3 of docs/originality-and-provenance.md).
+        // The prose gives eight
         // 1 KiB CHR banks, two switchable 8 KiB PRG banks with the last 16 KiB
         // fixed, a `$9000` mirroring register and an A12-rise IRQ that counts
         // rendered scanlines and fires after 240.
-        // BestEffort: measured behaviour with no redistributable fixture and no
+        // BestEffort: documented behaviour with no redistributable fixture and no
         // page register table, and the counter's mid-frame placement is still
         // open (see the Super Bros. 8 residual in docs/mappers.md).
         222 => Box::new(
