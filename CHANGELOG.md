@@ -61,6 +61,33 @@ cycle-accurate core later replaced.
   IRQ revision is Sharp. No expansion audio. Mapper 196 images previously failed
   to load with `UnsupportedMapper`; loading is not a claim about how any one
   title renders.
+- **Mapper 108 (FDS-to-cartridge conversions).** Four PCBs share one shape: one
+  8 KiB PRG bank at `$6000-$7FFF` (fixed to the last 8 KiB on PCB 4), the last
+  32 KiB of PRG fixed at `$8000-$FFFF`, hard-wired mirroring, and either 8 KiB
+  of CHR-RAM or one 8 KiB CHR-ROM bank; no IRQ, timer, on-cart audio or PRG-RAM.
+  Written from the NESdev `INES_Mapper_108` page as `m108_fds_conv.rs`.
+  Submappers 1-4 take their PCB and register window from the NES 2.0 header: 1
+  (DH-08) switches the `$6000` bank from writes at `$F000-$FFFF` with CHR-RAM; 2
+  switches the `$6000` PRG bank and the CHR bank together from `$E000-$FFFF`; 3
+  answers across the full `$8000-$FFFF` with CHR-RAM (*Falsion*, *Meikyuu Jiin
+  Dababa*); 4 switches CHR only from `$8000-$FFFF` and keeps `$6000` at the last
+  8 KiB (*Pro Wrestling*). **An iNES 1.0 image has no submapper field**, so it
+  runs the page's own disambiguation rule on its header: CHR-RAM + horizontal →
+  1, CHR-RAM otherwise → 3, CHR-ROM over 16 KiB → 2, CHR-ROM of at most 16 KiB →
+  4; NES 2.0 submapper 0 and undefined values take the same path. The page's
+  FCEUX/Mesen write-address snippet is documented as the alternative it is, not
+  used as the decode, because it leaves the fixed-PRG board's `$6000` window
+  undefined. `BestEffort` (`BEST_EFFORT_IDS` 27 → 28): register-decode,
+  bank-window, CHR-RAM/ROM and save-state tests only, no staged dump, and
+  excluded from the accuracy gate. The page's silent points are recorded
+  assumptions pinned by tests: both bank registers power on at 0, bank numbers
+  wrap modulo the image's bank count, submapper 4's CHR register keeps all eight
+  bits (indistinguishable on Pro Wrestling's two banks), and a header whose CHR
+  backing contradicts its submapper, or a PRG-ROM smaller than the fixed 32 KiB,
+  is refused with `RomError::InvalidConfig` rather than guessed. The boot-smoke
+  fixture is shown to reach this board's reset vector, which the fixed tail
+  serves in every submapper. Mapper 108 images previously failed to load with
+  `UnsupportedMapper`; loading is not a claim about how any one title renders.
 
 ### Fixed
 

@@ -112,6 +112,7 @@ mod m097_irem_tam_s1;
 mod m099_vs_system;
 mod m105_nes_event;
 mod m107_magic_dragon107;
+mod m108_fds_conv;
 mod m113_ave_nina006;
 mod m116_somari;
 mod m118_txsrom;
@@ -235,6 +236,7 @@ pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
 pub use m107_magic_dragon107::MagicDragon107;
+pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
 pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
 pub use m118_txsrom::TxSrom;
@@ -1562,6 +1564,26 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Sachen8259::new(Sachen8259Variant::C, prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // FDS-to-cartridge conversions (m108_fds_conv.rs):
+        // <https://www.nesdev.org/wiki/INES_Mapper_108>. Four PCBs share the
+        // shape -- one 8 KiB PRG bank at $6000-$7FFF (fixed to the last 8 KiB
+        // on submapper 4), the last 32 KiB fixed at $8000-$FFFF, and either an
+        // 8 KiB CHR-RAM or one 8 KiB CHR-ROM bank. NES 2.0 names the PCB in
+        // the submapper; an iNES 1.0 image (or NES 2.0 submapper 0 / undefined)
+        // takes the page's disambiguation heuristic on the header's CHR size
+        // and mirroring (`FdsConvSubmapper::heuristic`, module docs).
+        108 => {
+            let variant = if h.is_nes2 {
+                FdsConvSubmapper::from_submapper(h.submapper)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| FdsConvSubmapper::heuristic(chr_rom.len(), h.mirroring));
+            Box::new(
+                FdsConv108::new(prg_rom, chr_rom, h.mirroring, variant)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         // Discrete unlicensed / multicart boards. m42 + m50 carry a CPU-cycle
         // IRQ; the rest are hook-free.
         42 => Box::new(
@@ -1961,6 +1983,22 @@ mod tests {
         rom
     }
 
+    /// An iNES 1.0 or NES 2.0 image of mapper 108: 128 KiB PRG, `chr_kib` of
+    /// CHR-ROM (0 = CHR-RAM), with the requested mirroring.
+    fn mapper_108_rom(chr_kib: usize, vertical: bool, submapper: Option<u8>) -> Vec<u8> {
+        let mut rom = synth_nrom_rom(128, chr_kib);
+        rom[6] = 0xC0 | u8::from(vertical); // mapper 108 low nibble = 0xC
+        rom[7] = 0x60; // mapper 108 high nibble = 0x6
+        if let Some(sub) = submapper {
+            rom[7] |= 0x08; // NES 2.0 identifier (byte 7 bits 2-3 = 0b10)
+            rom[8] = (sub & 0x0F) << 4;
+            if chr_kib == 0 {
+                rom[11] = 0x07; // 8 KiB CHR-RAM
+            }
+        }
+        rom
+    }
+
     #[test]
     fn parse_mapper_196_dispatches_by_submapper_with_an_ines1_fallback() {
         let variant = |sub: Option<u8>| {
@@ -1995,6 +2033,36 @@ mod tests {
         assert!(variant(Some(3)).1.starts_with("189-style"));
         // The page defines 0-3 only; anything else falls back to 0.
         assert!(variant(Some(9)).0.contains("heuristic"));
+    }
+
+    #[test]
+    fn parse_mapper_108_dispatches_by_submapper_with_an_ines1_heuristic() {
+        let variant = |chr_kib: usize, vertical: bool, sub: Option<u8>| {
+            let rom = mapper_108_rom(chr_kib, vertical, sub);
+            let (cart, mapper) = parse(&rom).expect("mapper 108 parses");
+            assert_eq!(cart.mapper_id, 108);
+            mapper
+                .debug_info()
+                .extra
+                .iter()
+                .find(|(k, _)| k == "variant")
+                .map(|(_, v)| v.clone())
+                .expect("the mapper-108 debug view names its PCB")
+        };
+        // iNES 1.0 has no submapper field: the page's disambiguation heuristic
+        // reads the header's CHR size and mirroring.
+        assert!(variant(0, false, None).contains("submapper 1"));
+        assert!(variant(0, true, None).contains("submapper 3"));
+        assert!(variant(8, false, None).contains("submapper 4"));
+        assert!(variant(32, true, None).contains("submapper 2"));
+        // A NES 2.0 submapper wins over the header's traits: submapper 1 is a
+        // CHR-RAM PCB even under a vertical header, which alone would pick 3.
+        assert!(variant(0, true, Some(1)).contains("submapper 1"));
+        assert!(variant(32, false, Some(4)).contains("submapper 4"));
+        // Submapper 0 (the page's "unknown") and values the page does not
+        // define take the same heuristic.
+        assert!(variant(0, true, Some(0)).contains("submapper 3"));
+        assert!(variant(0, false, Some(9)).contains("submapper 1"));
     }
 
     #[test]

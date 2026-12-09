@@ -217,6 +217,10 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // its page gives a complete register table but no dump is staged, and
         // the jumper value is a board input the page does not state.
         | 59
+        // --- v3.7.x: 108 (FDS-to-cartridge conversions) is a page-only family
+        // with four PCBs, an iNES 1.0 path that runs the page's own
+        // disambiguation heuristic, and no staged dump.
+        | 108
         // --- v3.2.0 BestEffort: 230 (reset-switched 22-in-1). Its page is
         // Disch's notes and does not say which mode the board powers on in
         // or what a console reset does to its register; the model chooses
@@ -339,8 +343,9 @@ mod tests {
     /// multicarts 261/289/320/336/349), and the v1.8.9 "Backlog" beta.6
     /// NTDEC/TXC/BMC multicart batch (193/204/221/299).
     const BEST_EFFORT_IDS: &[u16] = &[
-        29, 39, 50, 81, 104, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306, 312,
-        320, 336, 348, 349, 366, 513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
+        29, 39, 50, 81, 104, 108, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306,
+        312, 320, 336, 348, 349, 366,
+        513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
         59,  // v3.7.x: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
         230,

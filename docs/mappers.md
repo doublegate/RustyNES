@@ -1103,6 +1103,63 @@ carry Mesen2 derivation records, and nothing in this board came from them.
 |------|-----|--------------|------|-----|-------|
 | 196 | 0-3 | MRCM MMC3 clone (`INES_Mapper_196`, `INES_Mapper_189`) | BestEffort | MMC3 (PPU A12) | The clone's MMC3 **A0 input** is wired to CPU A1 (submappers 1 and 3) or A2 (2), so every even/odd register pair moves: submapper 1 writes the bank select to `$8000` and the data to `$8002`, submapper 2 to `$8000`/`$8004` with `$8001-$8003` aliasing the select, and the same remap applies to `$A000` (mirroring vs PRG-RAM protect), `$C000` and `$E000` (IRQ). Submappers 3 and 0 bank PRG in mapper-189-style 32 KiB units: the 189 page's "Generalized definition for emulation" — every write in `$4020-$7FFF`, bank = upper nibble OR lower nibble, the whole `$8000-$FFFF` window from that one bank — which is the page's own recipe for covering the A-37 / K-3086 / pirate variants without telling them apart. Submapper 0 is the page's heuristic: the chip's A0 input is `(A1 or A2 or A3) and not A0`, and PRG stays normal MMC3 until `$6000-$7FFF` is written. **An iNES 1.0 image has no submapper field, so it runs the submapper-0 heuristic** — as does an NES 2.0 image that leaves submapper 0, and any submapper above 3 (the page defines 0-3 only). That is an approximation of both wired variants, not the identity of either; an exact run needs the NES 2.0 submapper. The page's silent points, each pinned by a test: submapper 3 powers on in 32 KiB bank 0; the write that flips the heuristic also latches its bank; the 189 register is not gated by `$A001`; `$6000-$7FFF` is still 8 KiB of PRG-RAM (the A0 swap is scoped to the register pairs, not the RAM's addressing); a bank number wraps modulo the image's 32 KiB count; the IRQ revision is Sharp. No expansion audio. `sram()` is the MMC3's PRG-RAM, so a battery header reaches the `.srm` path. |
 
+### Mapper 108 — FDS-to-cartridge conversions (unreleased, BestEffort)
+
+Written from NESdev `INES_Mapper_108`; no reference-emulator source was read.
+The page calls mapper 108 "at least four different PCBs used for
+FDS-to-cartridge conversions". All four fix the last 32 KiB of PRG at
+`$8000-$FFFF`, put one 8 KiB PRG bank at `$6000-$7FFF` (PCB 4 fixes that to the
+last 8 KiB too), and hard-wire nametable mirroring; the pattern tables are
+8 KiB of CHR-RAM (PCBs 1 and 3) or one 8 KiB CHR-ROM bank (PCBs 2 and 4). There
+is no IRQ, no timer, no on-cart audio and no PRG-RAM.
+
+An NES 2.0 submapper names the PCB. **An iNES 1.0 image has no submapper
+field**, so it gets the page's own disambiguation rule from its header's CHR
+size and mirroring bit: CHR-RAM + horizontal → submapper 1, CHR-RAM + anything
+else → 3, CHR-ROM over 16 KiB → 2, CHR-ROM of at most 16 KiB → 4. NES 2.0
+submapper 0 and undefined submapper values take the same rule. Each image then
+runs its PCB's exact register window, so a dump whose header misdescribes its
+CHR size or mirroring gets the wrong window; that is the limit of the iNES 1.0
+header, not a board ambiguity.
+
+The page's FCEUX/Mesen write-address snippet (`(addr & $9000) == $8000` or
+`addr >= $F000` loads a shared PRG/CHR latch, otherwise the CHR latch takes
+`value & 1`) is the compatibility fallback for emulators that do not
+disambiguate. It is not used here: it does not say what the fixed-PRG Pro
+Wrestling board does with the `$6000` window its shared branch still loads, and
+it disagrees with the PCB descriptions where a submapper-3 write lands in
+`$9000-$9FFF`, `$B000-$BFFF` or `$D000-$EFFF`, or a submapper-2 write lands in
+`$E000-$EFFF`: the snippet would set no PRG bank, while the PCB's own window
+answers the whole range. The page's next section provides a complete
+disambiguation, after which each image uses its PCB's exact window; which decode
+is right for a particular game's write addresses is not something the page
+states.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|---:|---:|---|---|---|---|
+| 108 | 1 | DH-08 (*Bubble Bobble* LH31, first release) | BestEffort | — | `m108_fds_conv.rs`. CHR-RAM; a write to `$F000-$FFFF` selects the `$6000` PRG bank, writes below `$F000` are ignored. |
+| 108 | 2 | UNL-BB (*Bubble Bobble* LH31, CHR-ROM) | BestEffort | — | CHR-ROM; a write to `$E000-$FFFF` selects the `$6000` PRG bank **and** the 8 KiB CHR bank. |
+| 108 | 3 | as PCB 1, full window (*Falsion* LH54, *Meikyuu Jiin Dababa* LH28) | BestEffort | — | CHR-RAM; the same PRG register answers across all of `$8000-$FFFF`, which both games require. |
+| 108 | 4 | as PCB 2, CHR only (*Pro Wrestling* LE05) | BestEffort | — | CHR-ROM; a write to `$8000-$FFFF` selects the CHR bank only, and `$6000-$7FFF` is the fixed last 8 KiB. |
+
+Choices the page does not make, each pinned by a module test: the bank registers
+power on at 0 (submappers 1-3 show PRG bank 0 in `$6000-$7FFF`; submapper 4's
+window is the last 8 KiB by definition); both bank numbers wrap modulo the
+image's bank count rather than masking invented address lines; submapper 4's
+CHR register keeps all eight bits (the page's heuristic's `value & 1` is
+indistinguishable on Pro Wrestling's two CHR banks); and an image whose header
+contradicts its submapper's CHR backing (CHR-ROM on a CHR-RAM PCB, or none on a
+CHR-ROM PCB) is refused with `RomError::InvalidConfig` rather than guessed, as is
+a PRG-ROM smaller than the fixed 32 KiB. PCB 4's register list has only the CHR
+select, so its `$8000-$FFFF` write changes no PRG bank; whether the hardware also
+latches a PRG value nothing reads is unobservable and not modelled.
+
+**BestEffort**: page-only evidence with chosen power-on values and no staged
+dump. The boot-smoke sweep's generic fixture does reach this board's reset
+vector: every PCB's fixed tail holds the vector the fixture writes in its last
+8 KiB bank, pinned by `the_reset_vector_always_comes_from_the_fixed_tail` in the
+module rather than by the sweep's no-panic check.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1115,19 +1172,20 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **210 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-29 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **211 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+30 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
-mappers 59 (BMC-T3H53 / BMC-D1038) and 196 (the MRCM MMC3 clone) add two more
-BestEffort families; see above). Submapper-level exceptions: 91.1 and 176.2 are
-BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
-unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
+mappers 59 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone) and 108 (the
+FDS-to-cartridge conversions) add three more BestEffort families; see above).
+Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3 (MC-ACC) is
+Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0
+"Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **29** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **30** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
@@ -1135,9 +1193,11 @@ v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 jams at boot; 2 notes-only boards whose unstated choices were never tested
 against an alternative (194, and 230 since v3.2.0); 59 (BMC-T3H53 / BMC-D1038,
 unreleased), a page-only address-latched multicart with an unstated jumper
-value; and 196 (the MRCM MMC3 clone, unreleased), whose variant an iNES-1.0
-header cannot name, so it runs the page's submapper-0 heuristic. 111 left the
-list at v2.9.6
+value; 196 (the MRCM MMC3 clone, unreleased), whose variant an iNES-1.0 header
+cannot name, so it runs the page's submapper-0 heuristic; and 108
+(FDS-to-cartridge conversions, unreleased), whose iNES 1.0 path runs the page's
+own disambiguation heuristic and whose power-on registers are the model's. 111
+left the list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1149,10 +1209,15 @@ minimal iNES / NES 2.0 image for each, and runs ~60 headless frames asserting no
 panic and a well-formed framebuffer. It gates *integration robustness only*
 (register/bank/tick decode never panics or divides by zero), promotes nothing,
 and adds no oracle claim — accuracy stays defined by the Core/Curated gate. The
-two NTDEC boards **81**/**174** and the CHR-ROM-only BMC-T3H53 **59** validate a
-non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a CHR-RAM header with a
-typed `RomError` (not a panic), so the sweep hands those boards CHR-ROM
-geometry. The mapper *implementations* described below
+two NTDEC boards **81**/**174** and the CHR-ROM-only BMC-T3H53 **59**
+validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a CHR-RAM
+header with a typed `RomError` (not a panic), so the sweep hands those boards
+CHR-ROM geometry. Mapper **108** needs no shape change: all four of its PCBs fix
+the last 32 KiB at `$8000-$FFFF`, so the fixture's reset vector (written in the
+last 8 KiB bank) is read from that tail under the iNES 1.0 heuristic's choice
+(submapper 3, CHR-RAM and vertical), and the module's
+`the_reset_vector_always_comes_from_the_fixed_tail` proves it rather than leaving
+boot to the sweep's no-panic check. The mapper *implementations* described below
 (reference-ported across v1.2.0-v1.8.9) are unchanged by the promotion — only the
 tier marker moved. The
 v1.6.0 batch ports MMC3-clone variants

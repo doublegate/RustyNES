@@ -163,6 +163,17 @@ fn best_effort_ids() -> Vec<u16> {
 /// CHR-ROM so the sweep exercises their real boot path instead of tripping that
 /// guard. Any future family needing a distinct shape gets a documented arm here
 /// rather than a silent skip.
+///
+/// **Mapper 108** (FDS-to-cartridge conversions) needs no distinct shape, and
+/// that is checked rather than assumed: all four of its PCBs fix the last
+/// 32 KiB of PRG at `$8000-$FFFF`, so the generic fixture's NMI / RESET / IRQ
+/// vectors (written in the last 8 KiB bank) and the `JMP $C000` they reach are
+/// both inside the fixed tail. The iNES 1.0 heuristic picks submapper 3 for this
+/// image (CHR-RAM, vertical), whose `$8000-$FFFF` register is write-only, so the
+/// reset vector is read from the fixed tail and boot proceeds. The module's
+/// `the_reset_vector_always_comes_from_the_fixed_tail` test proves the vector's
+/// bytes come from the fixed tail in every submapper, rather than relying on
+/// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
         // NTDEC 81 / 174 and BMC-T3H53 59 require CHR-ROM (a non-zero multiple
@@ -206,10 +217,13 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // is a page-only address-latched multicart with a jumper value the page
     // does not state and no staged dump; 196, the MRCM MMC3 clone, gives no
     // register masks of its own, and iNES 1.0 cannot name a submapper, so its
-    // model runs the page's submapper-0 heuristic. Both stay BestEffort.
+    // model runs the page's submapper-0 heuristic. Both stay BestEffort. Then
+    // 28 -> 29: the four FDS-to-cartridge PCBs of 108 are page-only boards too
+    // (the scan/heuristic choice and the power-on registers are the model's),
+    // with no staged dump.
     assert_eq!(
         ids.len(),
-        28,
+        29,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
