@@ -1077,11 +1077,15 @@ this moves commercial-ROM output, so the release must raise
 
 NESdev publishes no register map for this board — the page carries only names
 and a Dendy-timing warning — so its behaviour comes from a different kind of
-oracle: a **black-box measurement recorded as prose** in Unko (MIT, same
-maintainer), `docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)". That
-measurement observed six local images and validated them by rendering. No
-emulator source and no HDL was consulted, and no code was copied; the module is
-independent Rust written from that prose. The provenance record is
+source: **behavioural prose** in Unko (MIT, by this contribution's author),
+`docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)", checked there by
+rendering six local images. That prose describes Unko's own implementation of
+the board, not a measurement of hardware, and Unko states its boards were added
+against the RustyNES and Mesen2 references, so the specification's lineage may
+include reference-emulator source (the maintainer's 2026-12-09 decision). The
+contributor read no Unko source, no emulator source and no HDL for this code,
+and copied none; the module is independent Rust written from that prose. The
+provenance record, with the lineage disclosed, is
 `docs/originality-and-provenance.md` §3 (behavioural oracles, no code derived)
 and `NOTICE`, not §1.
 
@@ -1091,18 +1095,20 @@ and `NOTICE`, not §1.
 
 ### Mapper 222 — CTC-31 / *Dragon Ninja* (v3.7.2, BestEffort)
 
-**The specification is a measurement, not the wiki.** NESdev's mapper 222 page
+**The specification is Unko's prose, not the wiki.** NESdev's mapper 222 page
 carries no register table of its own; its only named source is FCEUX's
 implementation, which the project's reference firewall forbids reading. The
-behaviour modelled here was instead **measured inside the Unko project** (MIT,
-by this contribution's author) by observing six local mapper-222 images and validating the
-result by rendering, and written down as prose in its
-`docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"). That is escalation
-rung 3 of `docs/agents/provenance-firewall.md` ("black-box comparison"), not
-rung 4: no emulator source, no HDL and no Unko code was read or copied, and
-`m222_ctc31.rs` is independent Rust written from that prose. The record is §3
-of `docs/originality-and-provenance.md` and a `NOTICE` bullet, not §1, because
-no code is derived.
+behaviour modelled here comes instead from prose in the Unko project's
+`docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"; MIT, by this
+contribution's author), checked there by rendering six local mapper-222 images.
+That prose describes Unko's own implementation of the board, not a measurement
+of hardware, and Unko states its boards were added against the RustyNES and
+Mesen2 references, so the specification's lineage may include reference-emulator
+source (the maintainer's 2026-12-09 decision). For this code the contributor
+read no emulator source, no HDL and no Unko code, and copied none;
+`m222_ctc31.rs` is independent Rust written from that prose. The record, with
+the lineage disclosed, is §3 of `docs/originality-and-provenance.md` and a
+`NOTICE` bullet, not §1, because no code is copied.
 
 What the measurement fixes, and what the module implements:
 
@@ -1112,7 +1118,13 @@ What the measurement fixes, and what the module implements:
 
 The prose is a behavioural sentence, not a register dump, so every field it
 leaves open is a documented choice pinned by a test: registers power on cleared
-with the header's mirroring; the counter powers on **enabled** with a reload of
+with the header's mirroring, normalised to the two arrangements `$9000` can
+select (a four-screen or mapper-controlled header reports Vertical, the layout
+its 2 KiB of nametable RAM already used, so a save and load reproduce it
+exactly); a console RESET changes nothing; `load_state` refuses flag bytes
+other than 0/1 and any IRQ state the write paths cannot reach (enabled with a
+zero reload, a zero counter or a counter above its reload; disabled with
+anything left over); the counter powers on **enabled** with a reload of
 240; a write to `$F000` latches the value, reloads the running counter and
 clears a pending IRQ; bank numbers are the register's whole byte wrapped modulo
 the image's bank count (the odd address beside each CHR register is not
@@ -1141,8 +1153,10 @@ dump:
 **The residual, stated plainly.** The *Super Bros. 8* divergence is a
 **mid-frame split that the reference build places on a different scanline**, not
 a bank-decode error: CPU and PPU state (`pc`, `a`/`x`/`y`/`s`/`p`,
-`scanline`/`dot`/`ctrl`/`mask`/`v`/`t`) match the reference **exactly through
-frame 442**, the eight CHR bank registers hold the same banks, and mirroring is
+`scanline`/`dot`/`ctrl`/`mask`/`v`/`t`) match the reference **exactly at the
+sampled checkpoints through frame 442** (state was compared at sampled points,
+not continuously, so pixels can diverge from ~frame 435 inside frames whose
+sampled state still matches), the eight CHR bank registers hold the same banks, and mirroring is
 stable at `$9000 = $41` for the whole run. The game's attract sequence starts a
 raster split around frame 435 and the two builds put it on different lines. It
 is unresolved. The one experiment to run next is to instrument the reference's
