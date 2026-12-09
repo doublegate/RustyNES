@@ -60,6 +60,54 @@ cycle-accurate core later replaced.
   319 above, the supported set is 210 families (51 Core, 130 Curated, 29
   BestEffort; 181 accuracy-gated).
 
+- **Mapper 216 (Bonza / Magic Jewelry II) loads and runs.** NESdev publishes no
+  register map for this board, so it was written from behavioural prose
+  recorded in Unko (MIT, by this contribution's author): the 32 KiB PRG page is
+  selected by bit 0 of the write address, the 8 KiB CHR page by bits 1-3, the
+  data byte is ignored, and `$5000` reads return 0. The choices the prose leaves
+  open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and
+  RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
+  in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011);
+  with 319, 224 and 222 in this release the mapper count is **212 families**
+  (51 Core + 130 Curated + 31 BestEffort). All six local images load; four reach 600 frames with a real
+  screen, including *Magic Jewelry II*, matching Unko's record. That prose
+  describes Unko's own implementation, checked by rendering in Unko, not a
+  measurement of hardware, and since Unko states its boards were added against
+  the RustyNES and Mesen2 references its lineage may include reference-emulator
+  source; the contributor read no Unko source, no emulator source and no HDL
+  for this code and copied none. The record, with that lineage disclosed, is
+  `docs/originality-and-provenance.md` §3 and `NOTICE`.
+
+- **Mapper 222, CTC-31 / *Dragon Ninja*, from documented behavioural prose**
+  (`crates/rustynes-mappers/src/m222_ctc31.rs`, BestEffort). NESdev's page for
+  the board carries no register table of its own and defers to a reference
+  emulator's source, which the provenance firewall forbids reading, so the
+  behaviour was taken from prose in the Unko project (MIT, by this
+  contribution's author) checked by rendering in Unko: eight 1 KiB CHR banks
+  across `$B000-$E002`, two switchable 8 KiB PRG banks at `$8000`/`$A000` with
+  the last 16 KiB fixed, a `$9000` mirroring register, and an A12-rise IRQ that
+  fires after 240 counted rises with `$F000` as its reload. A rise is one
+  rendered scanline only when that line fetches patterns from `$1000`.
+  That prose describes Unko's own implementation, not hardware, and its lineage
+  may include reference-emulator source (Unko states its boards were added
+  against the RustyNES and Mesen2 references). The contributor read no emulator
+  source, no HDL and no Unko code for this module and copied none; the record,
+  with the lineage disclosed, is §3 of `docs/originality-and-provenance.md` and
+  `NOTICE`, not §1, because no code is copied. One rule was settled by running
+  the ROMs against Unko's rendering rather than guessed: a write of
+  `$F000 = 0` turns the counter off, which is what makes *Dragon Ninja*'s
+  handler banks land where the game expects.
+  Verified against Unko's rendering of the same dumps: all six local images
+  load and render, *Dragon Ninja* is **byte-identical** at frame 600 (0 of
+  61 440 pixels), and *Super Bros. 8* is byte-identical through frame 430 with
+  a documented residual past it — a mid-frame split the reference places on a
+  different scanline, while CPU and PPU state match at the sampled checkpoints
+  through frame 442 (pixels can differ inside a frame whose sampled state
+  matches). With 319, 224 and 216, mapper breadth goes 208 → 212 families in
+  this release; the accuracy-gated count stays 181 of 212, and the boot-smoke
+  sweep count moves 29 → 31 with 216 and 222
+  (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
+
 ### Fixed
 
 - **MMC3 save-state loading (every MMC3-based board).** The shared
