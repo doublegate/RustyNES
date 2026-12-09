@@ -56,7 +56,9 @@ cycle-accurate core later replaced.
   the board fixes that revision at construction. BestEffort (ADR 0011); the
   GNROM, "weird" MMC3, `$5000-$5FFF` PRG RAM, 64 MiB YH2018A and `$xxx4`
   mixed CHR-ROM/CHR-RAM selection are deliberately not modelled (see
-  `docs/mappers.md`).
+  `docs/mappers.md`). The boot-smoke sweep count moves 28 → 29; with mapper
+  319 above, the supported set is 210 families (51 Core, 130 Curated, 29
+  BestEffort; 181 accuracy-gated).
 
 ### Fixed
 
