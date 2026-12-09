@@ -4633,7 +4633,6 @@ dependencies = [
 name = "rustynes-apu"
 version = "3.7.1"
 dependencies = [
- "bitflags 2.13.2",
  "criterion",
  "libm",
  "pretty_assertions",
@@ -4804,7 +4803,6 @@ dependencies = [
 name = "rustynes-mappers"
 version = "3.7.1"
 dependencies = [
- "bitflags 2.13.2",
  "criterion",
  "pretty_assertions",
  "proptest",
