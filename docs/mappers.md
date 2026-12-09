@@ -1073,6 +1073,22 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
+### v3.8.0: Bonza / Magic Jewelry II (mapper 216)
+
+NESdev publishes no register map for this board — the page carries only names
+and a Dendy-timing warning — so its behaviour comes from a different kind of
+oracle: a **black-box measurement recorded as prose** in Unko (MIT, same
+maintainer), `docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)". That
+measurement observed six local images and validated them by rendering. No
+emulator source and no HDL was consulted, and no code was copied; the module is
+independent Rust written from that prose. The provenance record is
+`docs/originality-and-provenance.md` §3 (behavioural oracles, no code derived)
+and `NOTICE`, not §1.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 216 | — | Bonza / Magic Jewelry II (no page; a measurement) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the measurement's 6/6 and 4/6. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1085,22 +1101,24 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **208 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-27 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
+154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.8.0 added
+216, BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **27** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **28** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
-jams at boot; and 2 notes-only boards whose unstated choices were never tested
-against an alternative (194, and 230 since v3.2.0). 111 left the list at v2.9.6
+jams at boot; and 3 boards with no published register map or whose unstated
+choices were never tested against an alternative (194; 230 since v3.2.0; 216
+since v3.8.0, written from a measurement). 111 left the list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1287,6 +1305,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (208 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (209 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

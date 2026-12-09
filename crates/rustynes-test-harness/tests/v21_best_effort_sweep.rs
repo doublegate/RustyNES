@@ -166,6 +166,20 @@ fn synth_for(id: u16) -> Vec<u8> {
     match id {
         // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
         81 | 174 => synth_rom(id, 0, 16, 4),
+        // Mapper 216 (Bonza) powers on with PRG page 0 selected and fetches the
+        // reset vector from that mapped page. `synth_rom` writes the vectors
+        // only into the image's LAST 32 KiB page, so patch a copy into page 0
+        // too; otherwise the CPU would read a $0000 vector and loop on BRK in
+        // RAM without ever running the fixture's handler. Every 16 KiB bank
+        // already opens with `JMP $C000`, so the patched vector lands in code.
+        216 => {
+            let mut rom = synth_rom(id, 0, 16, 0);
+            let vectors = 16 + 32 * 1024 - 6; // $FFFA in the mapped page 0
+            for i in 0..6 {
+                rom[vectors + i] = if i % 2 == 0 { 0x00 } else { 0xC0 };
+            }
+            rom
+        }
         _ => synth_rom(id, 0, 16, 0),
     }
 }
@@ -199,9 +213,14 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // notes and its model chooses the power-on mode and the reset behaviour;
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
+    //
+    // 27 -> 28 in v3.8.0: 216 (Bonza / Magic Jewelry II) arrived. NESdev
+    // publishes no register map; the model is written from a black-box
+    // measurement whose open questions (write window, power-on select, reset)
+    // the module documents and its tests pin.
     assert_eq!(
         ids.len(),
-        27,
+        28,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

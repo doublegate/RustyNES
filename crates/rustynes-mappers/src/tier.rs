@@ -218,7 +218,14 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // or what a console reset does to its register; the model chooses
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
-        | 230 => {
+        | 230
+        // --- v3.8.0 BestEffort: 216 (Bonza / Magic Jewelry II). NESdev has no
+        // register map for it; the model is written from a black-box
+        // measurement (Unko's `docs/mapper-audit.md`) whose write window,
+        // power-on select and reset behaviour the prose leaves open. Those
+        // choices are pinned by unit tests but were never tested against an
+        // alternative, so the boot is not Curated evidence (ADR 0011).
+        | 216 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -328,7 +335,8 @@ mod tests {
         29, 39, 50, 81, 104, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306, 312,
         320, 336, 348, 349, 366, 513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
-        230,
+        230, // v3.2.0: notes-only with chosen behaviour.
+        216, // v3.8.0: no published register map; measured behaviour.
     ];
 
     #[test]

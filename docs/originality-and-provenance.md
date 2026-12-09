@@ -214,6 +214,22 @@ sources. `m035_jy_asic.rs`, which also quotes Mesen2 in comments (`// Mesen: ...
 is a different case: it is a declared §1 derivation with a `// Provenance:`
 header, and those comments sit inside the derived region.
 
+**Mapper 216 (Bonza / Magic Jewelry II), written from a measurement (v3.8.0).**
+NESdev publishes no register map for this board, so its behaviour comes from a
+different kind of oracle: a **black-box measurement recorded as prose** in Unko
+(MIT, same maintainer), `docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)".
+That measurement — 32 KiB PRG page from write-address bit 0, 8 KiB CHR page from
+bits 1-3, data byte ignored, `$5000` reads return 0 — was produced by observing
+six local images and validated by rendering (6/6 load, 4/6 reach 600 frames,
+including the *Magic Jewelry II* title screen). No Unko source was read, no
+emulator source and no HDL was consulted, and no code was copied:
+`crates/rustynes-mappers/src/m216_bonza.rs` is independent Rust written from that
+sentence, in the crate's board idioms. The module's top comment says so at the
+site, and it is recorded here in §3 rather than §1 because no code is derived.
+The module also states, and its tests pin, every choice the prose left open (the
+write window, the `$5000` mirror, power-on and RESET, mirroring, CHR-RAM and
+bank wrapping).
+
 **Status, not a verdict.** The paragraphs above record what was examined and what
 was found; they are deliberately not a clearance. This project's provenance rules
 (`docs/ai-emulator-provenance-guardrails.md`) forbid self-certifying license

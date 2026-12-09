@@ -89,6 +89,12 @@ cross-check documented hardware behavior (no code incorporated):
   who disagrees should be treated as authoritative. See
   docs/originality-and-provenance.md sec. 3 for the evidence and the residual
   uncertainties.
+* Unko -- MIT -- behaviour specification for mapper 216 (Bonza / Magic Jewelry
+  II). Its `docs/mapper-audit.md` records a black-box measurement of six local
+  images (the write-address bits that bank PRG and CHR, and that `$5000` reads
+  return 0). RustyNES's mapper 216 was written from that measurement. No Unko
+  source was read, no emulator source and no HDL was consulted, and no code was
+  copied.
 * higan -- GPL-3.0-or-later -- scheduler-structure reference / oracle.
 * ares -- ISC -- palette-integration reference and oracle; code derived from it is
   listed, with its notice, under "Incorporated third-party components" below.
