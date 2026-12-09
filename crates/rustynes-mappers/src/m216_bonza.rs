@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Behaviour source: the specification for this board is a black-box measurement recorded in Unko (MIT),
-// `docs/mapper-audit.md` — six local mapper-216 images observed and validated by rendering. No Unko source was read,
-// no emulator source and no HDL was consulted, and no code was copied; this module is independent Rust written from
+// Behaviour source: the specification for this board is behavioural prose recorded in Unko (MIT),
+// `docs/mapper-audit.md` — six local mapper-216 images checked by rendering in Unko (see the lineage note below:
+// the prose describes Unko's implementation, not hardware). For this module the contributor read no Unko source,
+// consulted no emulator source and no HDL, and copied no code; this module is independent Rust written from
 // that prose. Recorded under docs/originality-and-provenance.md Section 3 (behavioural oracles, no code derived) and
 // NOTICE, not Section 1, because no code is derived.
 // Lineage (maintainer decision, 2026-12-09): Unko's audit describes Unko's own implementation of
@@ -13,12 +14,19 @@
 //! Bonza / Magic Jewelry II (iNES mapper 216) — a write-address bank latch.
 //!
 //! `NESdev` publishes no register map for this board. The behaviour modelled here
-//! is a **black-box measurement** recorded in Unko's `docs/mapper-audit.md`
-//! (§"Bonza / Magic Jewelry II (216)", MIT project): the 32 KiB PRG page is
-//! selected by bit 0 of the **write address**, the 8 KiB CHR page by bits 1-3,
-//! and the data byte is ignored; `$5000` reads return 0. That measurement was
-//! validated by rendering — 6/6 local images load and 4/6 reach 600 frames,
-//! including the *Magic Jewelry II* title screen.
+//! comes from **prose** in Unko's `docs/mapper-audit.md` (§"Bonza / Magic
+//! Jewelry II (216)", MIT, by this contribution's author): the 32 KiB PRG page
+//! is selected by bit 0 of the **write address**, the 8 KiB CHR page by bits
+//! 1-3, and the data byte is ignored; `$5000` reads return 0. That prose
+//! describes Unko's own implementation of the board, checked by rendering in
+//! Unko (6/6 local images load and 4/6 reach 600 frames, including the *Magic
+//! Jewelry II* title screen); it is not a measurement of hardware, and because
+//! Unko states its boards were added against the `RustyNES` and Mesen2
+//! references, **its lineage may include reference-emulator source** (the
+//! maintainer's 2026-12-09 decision, recorded in the header above, in
+//! `docs/originality-and-provenance.md` Section 3 and in `NOTICE`). For this
+//! module the contributor read no Unko source, no emulator source and no HDL,
+//! and copied no code.
 //!
 //! So the whole register is four address lines latched on a write:
 //!
@@ -45,7 +53,12 @@
 //! - **Mirroring.** Fixed by the board (the header's bit). The latch has no
 //!   spare bit and the prose documents no mirroring register, so a per-game
 //!   database correction of a wrong header bit is safe here
-//!   ([`Mapper::has_hardwired_mirroring`]).
+//!   ([`Mapper::has_hardwired_mirroring`]). The header value is reported
+//!   verbatim, as mapper 66 does; a four-screen header renders with the
+//!   vertical arrangement (`Mirroring::physical_bank`'s fallback on 2 KiB of
+//!   nametable RAM). Unlike mapper 222 this needs no normalisation: mirroring
+//!   is not in the save state at all, it is rebuilt from the same header, so a
+//!   save and load cannot change what `current_mirroring()` reports.
 //! - **CHR-RAM.** An image with no CHR-ROM gets 8 KiB of CHR-RAM, which is a
 //!   single page; a CHR select above it wraps (below).
 //! - **Wrap.** A select is taken modulo the image, as every banked board here
@@ -55,13 +68,6 @@
 //!   refusing.
 //!
 //! See `docs/mappers.md` §Mapper coverage matrix for the family row.
-
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_lossless,
-    clippy::missing_const_for_fn,
-    clippy::needless_pass_by_ref_mut
-)]
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
@@ -81,7 +87,7 @@ const BONZA_SECTION_VERSION: u8 = 1;
 /// A10-A11 (`(addr >> 10) & 3`), identical to `(addr - $2000) / $400` across
 /// `$2000-$3EFF` but free of the underflow below `$2000`. `physical_bank`
 /// returns 0 or 1 for every [`Mirroring`], so the offset is below `0x800`.
-fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
+const fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
     let table = ((addr >> 10) & 0x03) as u8;
     let local = (addr as usize) & (NAMETABLE_SIZE - 1);
     let physical = mirroring.physical_bank(table);
@@ -144,13 +150,13 @@ impl Bonza216 {
     /// The PRG page a select currently resolves to.
     fn prg_page(&self) -> usize {
         let pages = self.prg_rom.len() / PRG_PAGE_32K;
-        (self.prg_bank as usize) % pages
+        usize::from(self.prg_bank) % pages
     }
 
     /// The CHR page a select currently resolves to.
     fn chr_page(&self) -> usize {
         let pages = self.chr_rom.len() / CHR_PAGE_8K;
-        (self.chr_bank as usize) % pages
+        usize::from(self.chr_bank) % pages
     }
 
     /// Bytes the save-state tail adds: the 8 KiB CHR-RAM when the cartridge has
@@ -181,7 +187,7 @@ impl Mapper for Bonza216 {
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
             0x8000..=0xFFFF => {
-                let off = self.prg_page() * PRG_PAGE_32K + (addr as usize - 0x8000);
+                let off = self.prg_page() * PRG_PAGE_32K + (usize::from(addr) - 0x8000);
                 self.prg_rom[off % self.prg_rom.len()]
             }
             // The board drives 0 in its $5000 window (measurement); everything
@@ -210,27 +216,21 @@ impl Mapper for Bonza216 {
         if self.chr_is_ram {
             None
         } else {
-            Some((self.chr_page() * CHR_PAGE_8K + (addr as usize & 0x1FFF)) as u32)
+            u32::try_from(self.chr_page() * CHR_PAGE_8K + (usize::from(addr) & 0x1FFF)).ok()
         }
     }
 
+    /// A PPU read has no side effect on this board (no IRQ, no latch fed by
+    /// pattern fetches), so it is exactly a peek.
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => {
-                let off = self.chr_page() * CHR_PAGE_8K + addr as usize;
-                self.chr_rom[off % self.chr_rom.len()]
-            }
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring) % self.vram.len()],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => {
-                let off = self.chr_page() * CHR_PAGE_8K + addr as usize;
+                let off = self.chr_page() * CHR_PAGE_8K + usize::from(addr);
                 self.chr_rom[off % self.chr_rom.len()]
             }
             0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring) % self.vram.len()],
@@ -244,7 +244,7 @@ impl Mapper for Bonza216 {
             let off = nametable_offset(addr, self.mirroring) % self.vram.len();
             self.vram[off] = value;
         } else if (0x0000..=0x1FFF).contains(&addr) && self.chr_is_ram {
-            let off = self.chr_page() * CHR_PAGE_8K + addr as usize;
+            let off = self.chr_page() * CHR_PAGE_8K + usize::from(addr);
             self.chr_rom[off % self.chr_rom.len()] = value;
         }
     }
@@ -346,7 +346,10 @@ mod tests {
     /// bytes, so a read identifies both the page and the offset.
     fn synth_prg_64k() -> Box<[u8]> {
         (0..2 * PRG_PAGE_32K)
-            .map(|i| ((i / PRG_PAGE_32K) as u8) << 4 | (i & 0x0F) as u8)
+            .map(|i| {
+                u8::try_from((((i / PRG_PAGE_32K) << 4) | (i & 0x0F)) & 0xFF)
+                    .expect("masked to a byte")
+            })
             .collect::<Vec<_>>()
             .into_boxed_slice()
     }
@@ -354,7 +357,10 @@ mod tests {
     /// 64 KiB CHR-ROM with eight distinguishable 8 KiB pages.
     fn synth_chr_64k() -> Box<[u8]> {
         (0..8 * CHR_PAGE_8K)
-            .map(|i| (((i / CHR_PAGE_8K) << 4) | (i & 0x0F)) as u8)
+            .map(|i| {
+                u8::try_from((((i / CHR_PAGE_8K) << 4) | (i & 0x0F)) & 0xFF)
+                    .expect("masked to a byte")
+            })
             .collect::<Vec<_>>()
             .into_boxed_slice()
     }
@@ -391,7 +397,7 @@ mod tests {
         for page in 0u16..8 {
             // A0 = 0 keeps PRG on page 0; A3..A1 carry the CHR page.
             m.cpu_write(0x8000 | (page << 1), 0xA5);
-            assert_eq!(m.chr_bank, page as u8);
+            assert_eq!(u16::from(m.chr_bank), page);
             assert_eq!(
                 m.ppu_read(0x0000),
                 ((page << 4) & 0xFF) as u8,
@@ -594,6 +600,53 @@ mod tests {
             r.debug_info().chr_banks,
             vec![("CHR-RAM 8K".into(), "select 0x07 -> page 0".into())]
         );
+    }
+
+    /// The trait's default `nametable_address` (this board does not
+    /// override it) is total and bounded: it uses `wrapping_sub` for the
+    /// quadrant and `physical_bank` for the table, so any address, in range
+    /// or not, and any header mirroring, resolves below `0x800`.
+    #[test]
+    fn nametable_address_is_total_and_bounded() {
+        for mirroring in [
+            Mirroring::Vertical,
+            Mirroring::Horizontal,
+            Mirroring::FourScreen,
+            Mirroring::MapperControlled,
+        ] {
+            let m = Bonza216::new(synth_prg_64k(), synth_chr_64k(), mirroring).unwrap();
+            for addr in (0x0000..=0xFFFFu16).step_by(0x0101) {
+                assert!(
+                    m.nametable_address(addr) < 0x0800,
+                    "{mirroring:?} ${addr:04X}"
+                );
+            }
+        }
+        let h = Bonza216::new(synth_prg_64k(), synth_chr_64k(), Mirroring::Horizontal).unwrap();
+        assert_eq!(h.nametable_address(0x2401), 0x0001);
+        assert_eq!(h.nametable_address(0x2802), 0x0402);
+    }
+
+    /// A four-screen header on a board with 2 KiB of nametable RAM: every
+    /// nametable access stays in range (the four quadrants fold onto two,
+    /// vertically), the header is reported verbatim, and a save and load
+    /// leave the report unchanged because mirroring is not in the state.
+    #[test]
+    fn a_four_screen_header_stays_in_range_and_round_trips() {
+        let mut m = Bonza216::new(synth_prg_64k(), synth_chr_64k(), Mirroring::FourScreen).unwrap();
+        for addr in 0x2000..=0x3EFFu16 {
+            m.ppu_write(addr, 0);
+        }
+        m.ppu_write(0x2000, 0x11);
+        m.ppu_write(0x2400, 0x22);
+        assert_eq!(m.ppu_read(0x2800), 0x11);
+        assert_eq!(m.ppu_read(0x2C00), 0x22);
+        assert_eq!(m.current_mirroring(), Mirroring::FourScreen);
+        let blob = m.save_state();
+        let mut r = Bonza216::new(synth_prg_64k(), synth_chr_64k(), Mirroring::FourScreen).unwrap();
+        r.load_state(&blob).unwrap();
+        assert_eq!(r.current_mirroring(), Mirroring::FourScreen);
+        assert_eq!(r.ppu_read(0x2C00), 0x22);
     }
 
     #[test]

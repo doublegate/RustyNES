@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Behaviour source: the specification for this board is a black-box measurement recorded in
-// Unko (MIT), `docs/mapper-audit.md` — six local mapper-222 images observed and validated by
-// rendering. No Unko source was read, no emulator source and no HDL was consulted, and no code
-// was copied; this module is independent Rust written from that prose. Recorded under
+// Behaviour source: the specification for this board is behavioural prose recorded in
+// Unko (MIT), `docs/mapper-audit.md` — six local mapper-222 images checked by rendering in
+// Unko (see the lineage note below: the prose describes Unko's implementation, not hardware).
+// For this module the contributor read no Unko source, consulted no emulator source and no
+// HDL, and copied no code; this module is independent Rust written from that prose. Recorded under
 // docs/originality-and-provenance.md Section 3 (behavioural oracles, no code derived) and
 // NOTICE, not Section 1, because no code is derived.
 // Lineage (maintainer decision, 2026-12-09): Unko's audit describes Unko's own implementation of
@@ -17,9 +18,16 @@
 //!
 //! The `NESdev` page for mapper 222 carries no register table of its own; its
 //! only named source is FCEUX's implementation, which the project's reference
-//! firewall forbids reading. The behaviour was instead **measured** inside the
-//! Unko project (MIT) and written down as prose in its docs/mapper-audit.md,
-//! escalation rung 3 ("black-box comparison") and not rung 4:
+//! firewall forbids reading. The behaviour comes instead from **prose in the
+//! Unko project's** docs/mapper-audit.md (MIT, by this contribution's
+//! author). That prose describes Unko's own implementation of the board,
+//! checked by rendering six local images in Unko; it is not a measurement of
+//! hardware, and because Unko states its boards were added against the
+//! `RustyNES` and Mesen2 references, **its lineage may include reference-emulator
+//! source** (the maintainer's 2026-12-09 decision, recorded in the header above,
+//! in docs/originality-and-provenance.md Section 3 and in NOTICE). For this
+//! module the contributor read no Unko source, no emulator source and no HDL,
+//! and copied no code; it is independent Rust written from this sentence:
 //!
 //! > eight 1 KiB CHR banks (`$B000-$E002`), two switchable 8 KiB PRG banks
 //! > (`$8000`/`$A000`) with the last 16 KiB fixed, mirroring at `$9000`, and
@@ -27,7 +35,9 @@
 //! > (`$F000` reload). 6/6 images load and render at 600 frames, including the
 //! > Dragon Ninja title screen.
 //!
-//! That is a behavioural specification, not a code derivation: it names eight
+//! Below, "the measurement" is shorthand for that prose and the rendering
+//! checks it reports, with the lineage caveat above. It is a behavioural
+//! specification, not a code listing: it names eight
 //! CHR registers, two PRG registers, one mirroring register, one IRQ reload
 //! register and the IRQ's cadence, and nothing else. Everything below follows
 //! from it plus the board's obvious shape.
@@ -96,8 +106,18 @@
 //!
 //! 1. **Power-on banks are 0 and 0**, and every CHR bank is 0 (the usual
 //!    "registers power up cleared"). Power-on mirroring is the header's, since
-//!    that is the only statement the image makes. The counter powers on
-//!    enabled with a reload of 240.
+//!    that is the only statement the image makes, **normalised to the two
+//!    arrangements the `$9000` register can select**: Horizontal stays
+//!    Horizontal and every other header value (four-screen, mapper-controlled)
+//!    becomes Vertical. That is the arrangement `Mirroring::physical_bank`
+//!    already gives those values on a 2 KiB board, so nothing renders
+//!    differently; it only makes `current_mirroring()` report what the
+//!    nametables actually do, and makes the one-bit save-state encoding exact
+//!    (a save and load can no longer turn a reported `FourScreen` into
+//!    `Vertical`). Mappers 32 and 66 report the header verbatim instead; 66
+//!    never saves mirroring and 32 has no four-screen images, whereas this
+//!    board both saves it and is written by a register, so it normalises. The
+//!    counter powers on enabled with a reload of 240.
 //! 2. **A write to `$F000` reloads the running counter** as well as latching
 //!    the value, and clears the pending IRQ. Read literally, "the counter is
 //!    reloaded from `$F000`" describes a counter that is loaded *from* that
@@ -124,6 +144,30 @@
 //! 6. **The two switchable PRG registers may name the fixed tail.** They are
 //!    not clipped to the switchable region; a value naming the last two banks
 //!    simply mirrors what `$C000-$FFFF` already shows.
+//! 7. **A console RESET changes nothing on the cartridge.** The measurement
+//!    describes no reset behaviour, so the board takes the trait's default
+//!    (`Mapper::reset` is a no-op): the PRG, CHR and mirroring registers, the
+//!    IRQ reload, counter, enable and pending line all survive a RESET, as
+//!    they do on almost every board without a reset-wired register. A power
+//!    cycle rebuilds the mapper and returns to assumption 1's state.
+//!
+//! # Save states
+//!
+//! `load_state` refuses any blob the board could not have produced, before
+//! assigning anything (the crate rule), so a refused load leaves the board
+//! exactly as it was. Besides the length and version, that means: the three
+//! flag bytes (mirroring, IRQ pending, IRQ enable) must be 0 or 1, and the IRQ
+//! fields must satisfy the invariant the write paths keep:
+//!
+//! - **enabled**: reload is non-zero and `1 <= counter <= reload` (an `$F000`
+//!   write loads counter = reload, a counted line decrements it, and reaching
+//!   0 reloads it at once, so 0 is never held while running);
+//! - **disabled**: reload and counter are both 0 and no IRQ is pending (only a
+//!   write of 0 to `$F000` disables, that write clears the line, and a
+//!   disabled counter never asserts it).
+//!
+//! A blob outside that set would, for example, run an enabled counter from 0
+//! through `wrapping_sub` for 256 lines, a period no program can arm.
 //!
 //! # Verification against the measurement's own oracle
 //!
@@ -236,13 +280,35 @@ impl Ctc31 {
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             prg_bank: [0, 0],
             chr_1k: [0; 8],
-            mirroring,
+            mirroring: Self::normalise_mirroring(mirroring),
             irq_reload: DEFAULT_RELOAD,
             irq_counter: DEFAULT_RELOAD,
             irq_pending: false,
             irq_enabled: true,
             a12: A12RiseFilter::new(),
         })
+    }
+
+    /// Fold a header mirroring onto the two arrangements `$9000` can select
+    /// (assumption 1): Horizontal stays, everything else is Vertical, which
+    /// is what `Mirroring::physical_bank` resolves those values to anyway.
+    const fn normalise_mirroring(mirroring: Mirroring) -> Mirroring {
+        match mirroring {
+            Mirroring::Horizontal => Mirroring::Horizontal,
+            _ => Mirroring::Vertical,
+        }
+    }
+
+    /// Whether an IRQ state is one the write paths can reach (see the
+    /// module's "Save states" section): enabled means a non-zero reload with
+    /// `1 <= counter <= reload`; disabled means reload, counter and pending all
+    /// clear.
+    const fn irq_state_is_reachable(enabled: bool, reload: u8, counter: u8, pending: bool) -> bool {
+        if enabled {
+            reload != 0 && counter != 0 && counter <= reload
+        } else {
+            reload == 0 && counter == 0 && !pending
+        }
     }
 
     fn prg_banks(&self) -> usize {
@@ -361,13 +427,10 @@ impl Mapper for Ctc31 {
         }
     }
 
+    /// A PPU read has no side effect on this board (the A12 counter is fed by
+    /// `notify_a12`, not by reads), so it is exactly a peek.
     fn ppu_read(&mut self, addr: u16) -> u8 {
-        let addr = addr & 0x3FFF;
-        match addr {
-            0x0000..=0x1FFF => self.chr[self.chr_offset(addr)],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
-            _ => 0,
-        }
+        self.ppu_peek(addr)
     }
 
     fn ppu_peek(&self, addr: u16) -> u8 {
@@ -494,17 +557,42 @@ impl Mapper for Ctc31 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
+        // Parse and validate everything into locals first; nothing is
+        // assigned until the whole blob is known to be a state this board can
+        // reach, so a refused load leaves the board untouched.
+        let flag = |index: usize, what: &str| -> Result<bool, MapperError> {
+            match data[index] {
+                0 => Ok(false),
+                1 => Ok(true),
+                other => Err(MapperError::Invalid(format!(
+                    "mapper 222 {what} byte {other:#04x} is not 0 or 1"
+                ))),
+            }
+        };
+        let horizontal = flag(11, "mirroring")?;
+        let irq_pending = flag(14, "IRQ pending")?;
+        let irq_enabled = flag(15, "IRQ enable")?;
+        let (irq_reload, irq_counter) = (data[12], data[13]);
+        if !Self::irq_state_is_reachable(irq_enabled, irq_reload, irq_counter, irq_pending) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 222 IRQ state (enabled {irq_enabled}, reload {irq_reload}, \
+                 counter {irq_counter}, pending {irq_pending}) is not one the $F000 \
+                 register and the scanline counter can produce"
+            )));
+        }
+        // Commit. Every A12 filter byte is a producible filter state
+        // (`A12RiseFilter::from_byte`), and the bank registers take any byte.
         self.prg_bank.copy_from_slice(&data[1..3]);
         self.chr_1k.copy_from_slice(&data[3..11]);
-        self.mirroring = if data[11] != 0 {
+        self.mirroring = if horizontal {
             Mirroring::Horizontal
         } else {
             Mirroring::Vertical
         };
-        self.irq_reload = data[12];
-        self.irq_counter = data[13];
-        self.irq_pending = data[14] != 0;
-        self.irq_enabled = data[15] != 0;
+        self.irq_reload = irq_reload;
+        self.irq_counter = irq_counter;
+        self.irq_pending = irq_pending;
+        self.irq_enabled = irq_enabled;
         self.a12 = A12RiseFilter::from_byte(data[16]);
         let vram_start = 17;
         let vram_end = vram_start + self.vram.len();
@@ -910,6 +998,203 @@ mod tests {
             b.load_state(&dragon_ninja().save_state()),
             Err(MapperError::WrongLength { .. })
         ));
+    }
+
+    /// A board with every register, the IRQ and the nametables away from
+    /// power-on, for the refusal tests' "untouched" check.
+    fn busy_board() -> Ctc31 {
+        let mut m = dragon_ninja();
+        m.cpu_write(0x8000, 4);
+        m.cpu_write(0xA000, 9);
+        m.cpu_write(0x9000, 0x00);
+        m.cpu_write(0xC002, 0x33);
+        m.cpu_write(0xF000, 50);
+        for _ in 0..60 {
+            scanline(&mut m); // one IRQ at line 50, left pending; counter 40
+        }
+        m.ppu_write(0x2345, 0x6B);
+        m
+    }
+
+    /// Offsets of the fields `load_state` validates.
+    const MIRRORING: usize = 11;
+    const RELOAD: usize = 12;
+    const COUNTER: usize = 13;
+    const PENDING: usize = 14;
+    const ENABLED: usize = 15;
+
+    /// Every blob the write paths cannot produce is refused with `Invalid`,
+    /// and a refused load leaves the board exactly as it was: flag bytes
+    /// other than 0/1, an enabled counter with reload 0, counter 0 or a
+    /// counter above its reload, and a disabled counter with any reload,
+    /// counter or pending IRQ left over.
+    #[test]
+    fn load_state_refuses_states_the_board_cannot_produce() {
+        let good = busy_board().save_state();
+        assert_eq!(
+            (good[RELOAD], good[COUNTER], good[PENDING], good[ENABLED]),
+            (50, 40, 1, 1),
+            "the fixture is an enabled, pending, mid-period counter"
+        );
+        let cases: &[(&str, &[(usize, u8)])] = &[
+            ("mirroring byte 2", &[(MIRRORING, 2)]),
+            ("mirroring byte 0xFF", &[(MIRRORING, 0xFF)]),
+            ("pending byte 2", &[(PENDING, 2)]),
+            ("enable byte 0x80", &[(ENABLED, 0x80)]),
+            ("enabled, reload 0", &[(RELOAD, 0), (COUNTER, 0)]),
+            ("enabled, counter 0", &[(COUNTER, 0)]),
+            ("enabled, counter above reload", &[(COUNTER, 51)]),
+            (
+                "disabled, reload left over",
+                &[(ENABLED, 0), (PENDING, 0), (COUNTER, 0)],
+            ),
+            (
+                "disabled, counter left over",
+                &[(ENABLED, 0), (PENDING, 0), (RELOAD, 0)],
+            ),
+            (
+                "disabled, IRQ pending",
+                &[(ENABLED, 0), (RELOAD, 0), (COUNTER, 0)],
+            ),
+        ];
+        for (what, patch) in cases {
+            let mut bad = good.clone();
+            for &(index, value) in *patch {
+                bad[index] = value;
+            }
+            let mut m = busy_board();
+            let before = m.save_state();
+            assert!(
+                matches!(m.load_state(&bad), Err(MapperError::Invalid(_))),
+                "{what} must be refused"
+            );
+            assert_eq!(
+                m.save_state(),
+                before,
+                "{what}: a refused load changes nothing"
+            );
+        }
+    }
+
+    /// The edges of the reachable set load: the disabled state a `$F000 = 0`
+    /// write leaves, and an enabled counter that has just fired (counter =
+    /// reload with the line asserted) or is one line from firing.
+    #[test]
+    fn load_state_accepts_every_reachable_irq_shape() {
+        let mut off = dragon_ninja();
+        off.cpu_write(0xF000, 0);
+        let mut fired = dragon_ninja();
+        fired.cpu_write(0xF000, 3);
+        for _ in 0..3 {
+            scanline(&mut fired);
+        }
+        assert!(fired.irq_pending() && fired.irq_counter == 3);
+        let mut last = dragon_ninja();
+        last.cpu_write(0xF000, 1);
+        for source in [off, fired, last] {
+            let blob = source.save_state();
+            let mut m = busy_board();
+            m.load_state(&blob)
+                .expect("a state the board produced loads");
+            assert_eq!(m.save_state(), blob);
+        }
+    }
+
+    /// The header normalisation (assumption 1): a four-screen or mapper-controlled header reports
+    /// Vertical (the arrangement its nametables already used), and that
+    /// survives a save and load exactly. Horizontal stays Horizontal.
+    #[test]
+    fn a_header_mirroring_outside_h_v_is_normalised_and_round_trips() {
+        for (header, reported) in [
+            (Mirroring::FourScreen, Mirroring::Vertical),
+            (Mirroring::MapperControlled, Mirroring::Vertical),
+            (Mirroring::SingleScreenA, Mirroring::Vertical),
+            (Mirroring::Vertical, Mirroring::Vertical),
+            (Mirroring::Horizontal, Mirroring::Horizontal),
+        ] {
+            let m = board(16, 8, header);
+            assert_eq!(m.current_mirroring(), reported, "{header:?} header");
+            let mut restored = board(16, 8, Mirroring::Horizontal);
+            restored.load_state(&m.save_state()).unwrap();
+            assert_eq!(
+                restored.current_mirroring(),
+                reported,
+                "{header:?} round trip"
+            );
+        }
+    }
+
+    /// Writes below `$8000` reach no register: the board decodes nothing in
+    /// `$4020-$7FFF` (and has no PRG-RAM there).
+    #[test]
+    fn writes_below_8000_are_ignored() {
+        let mut m = dragon_ninja();
+        let before = m.save_state();
+        for addr in [0x4020u16, 0x5000, 0x6000, 0x7000, 0x7FFF] {
+            m.cpu_write(addr, 0x01);
+            m.cpu_write(addr | 0x0002, 0x05);
+        }
+        assert_eq!(m.save_state(), before);
+        assert_eq!(m.cpu_read(0x6000), 0, "and nothing reads back there");
+    }
+
+    /// `chr_phys` on CHR-ROM is the banked byte offset into the image, per
+    /// 1 KiB slot.
+    #[test]
+    fn chr_phys_reports_the_banked_rom_offset() {
+        let mut m = dragon_ninja();
+        m.cpu_write(0xB002, 0x12); // slot 1
+        m.cpu_write(0xE002, 0x7F); // slot 7
+        assert_eq!(m.chr_phys(0x0000), Some(0));
+        assert_eq!(m.chr_phys(0x0456), Some(0x12 * 0x400 + 0x56));
+        assert_eq!(m.chr_phys(0x1FFF), Some(0x7F * 0x400 + 0x3FF));
+        m.cpu_write(0xE002, 0x80); // wraps modulo 128 banks to 0
+        assert_eq!(m.chr_phys(0x1C00), Some(0));
+    }
+
+    /// The debugger panel shows both PRG registers, all eight CHR registers
+    /// and the IRQ fields.
+    #[test]
+    fn debug_info_reports_every_register() {
+        let m = busy_board();
+        let info = m.debug_info();
+        assert_eq!(info.mapper_id, 222);
+        assert_eq!(
+            info.mirroring,
+            crate::mapper::mirroring_name(Mirroring::Vertical)
+        );
+        assert_eq!(
+            info.prg_banks,
+            vec![
+                ("PRG0".into(), "0x04".into()),
+                ("PRG1".into(), "0x09".into())
+            ]
+        );
+        assert_eq!(info.chr_banks.len(), 8);
+        assert_eq!(info.chr_banks[3], ("CHR3".into(), "0x33".into()));
+        assert_eq!(
+            info.irq_state,
+            vec![
+                ("counter".into(), "0x28".into()),
+                ("reload".into(), "0x32".into()),
+                ("pending".into(), "true".into()),
+                ("enabled".into(), "true".into()),
+            ]
+        );
+    }
+
+    /// Assumption 7: a console RESET leaves every register and the IRQ state
+    /// as they were (the trait's default `reset`).
+    #[test]
+    fn a_console_reset_changes_nothing() {
+        let mut m = busy_board();
+        let before = m.save_state();
+        m.reset();
+        assert_eq!(m.save_state(), before);
+        let mut off = dragon_ninja();
+        off.cpu_write(0xF000, 0);
+        off.reset();
+        assert!(!off.irq_enabled, "RESET does not re-arm a disabled counter");
     }
 
     /// A blob of another length or version is refused, not reinterpreted.
