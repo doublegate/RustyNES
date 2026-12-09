@@ -129,6 +129,8 @@ mod m180_nichibutsu180;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m210_namco175;
+mod m216_bonza;
+mod m222_ctc31;
 mod m224_kt008;
 mod m228_action52;
 mod m230_reset_multicart;
@@ -252,6 +254,8 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m210_namco175::{Namco175, Namco175Board};
+pub use m216_bonza::Bonza216;
+pub use m222_ctc31::Ctc31;
 pub use m224_kt008::Kt008;
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
@@ -1704,6 +1708,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Kt008::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // 216: Bonza / Magic Jewelry II, a write-address latch with no
+        // published register map (`m216_bonza.rs`).
+        216 => Box::new(
+            Bonza216::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         // 230: the reset-switched 22-in-1 (Contra + multicart); the console
         // RESET toggles the chip (`m230_reset_multicart.rs`).
         230 => Box::new(
@@ -1721,6 +1731,23 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // Written from NESdev `NES_2.0_Mapper_319`; CHR-ROM only.
         319 => Box::new(
             Hp898f::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from behavioural
+        // prose in the Unko project's docs/mapper-audit.md (describing Unko's
+        // own implementation, checked by rendering in Unko; its lineage may
+        // include reference-emulator source) rather than from any emulator's
+        // source (`m222_ctc31.rs`, whose "Behaviour source" and "Lineage"
+        // comments record this, §3 of docs/originality-and-provenance.md).
+        // The prose gives eight
+        // 1 KiB CHR banks, two switchable 8 KiB PRG banks with the last 16 KiB
+        // fixed, a `$9000` mirroring register and an A12-rise IRQ that counts
+        // rendered scanlines and fires after 240.
+        // BestEffort: documented behaviour with no redistributable fixture and no
+        // page register table, and the counter's mid-frame placement is still
+        // open (see the Super Bros. 8 residual in docs/mappers.md).
+        222 => Box::new(
+            Ctc31::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 6 / 8 / 17: games extracted from FFE Magic Card / Super Magic Card

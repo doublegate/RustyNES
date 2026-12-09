@@ -89,6 +89,28 @@ cross-check documented hardware behavior (no code incorporated):
   who disagrees should be treated as authoritative. See
   docs/originality-and-provenance.md sec. 3 for the evidence and the residual
   uncertainties.
+* Unko -- MIT -- behaviour specification for mapper 216 (Bonza / Magic Jewelry
+  II). Its `docs/mapper-audit.md` describes, as prose checked by rendering six
+  local images in Unko, the write-address bits that bank PRG and CHR, and that
+  `$5000` reads return 0. RustyNES's mapper 216 was written from that prose. In
+  writing it, no Unko source was read, no emulator source and no HDL was
+  consulted, and no code was copied.
+  Lineage (maintainer decision, 2026-12-09): the audit describes Unko's own
+  implementation, and Unko's documentation states its boards were added against
+  the RustyNES and Mesen2 references, so the lineage may include
+  reference-emulator source; see docs/originality-and-provenance.md section 3.
+* Unko -- MIT -- behaviour specification for mapper 222 (CTC-31 / Dragon Ninja).
+  Its `docs/mapper-audit.md` describes, as prose checked by rendering six local
+  images in Unko, eight 1 KiB CHR banks across `$B000-$E002`, two switchable
+  8 KiB PRG banks with the last 16 KiB fixed, a `$9000` mirroring register, and
+  an A12-rise IRQ that counts rendered scanlines and fires after 240 with
+  `$F000` as its reload. RustyNES's mapper 222 was written from that prose. In
+  writing it, no Unko source was read, no emulator source and no HDL was
+  consulted, and no code was copied.
+  Lineage (maintainer decision, 2026-12-09): the audit describes Unko's own
+  implementation, and Unko's documentation states its boards were added against
+  the RustyNES and Mesen2 references, so the lineage may include
+  reference-emulator source; see docs/originality-and-provenance.md section 3.
 * higan -- GPL-3.0-or-later -- scheduler-structure reference / oracle.
 * ares -- ISC -- palette-integration reference and oracle; code derived from it is
   listed, with its notice, under "Incorporated third-party components" below.

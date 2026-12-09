@@ -218,9 +218,24 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
     // doc-derived board with register-decode tests but no redistributable
     // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
+    //
+    // 29 -> 30 in v3.7.2: 216 (Bonza / Magic Jewelry II) arrived. NESdev
+    // publishes no register map; the model is written from behavioural prose
+    // in Unko whose open questions (write window, power-on select, reset)
+    // the module documents and its tests pin.
+    //
+    // 30 -> 31 in v3.7.2: 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
+    // Its NESdev page defers to a reference emulator's source, so the model is
+    // written from behavioural prose recorded in the Unko project, which
+    // fixes the register set and the IRQ cadence but leaves the power-on banks,
+    // the `$F000` write's effect and the counter's mid-frame behaviour to this
+    // model; there is no redistributable fixture either. 222 needs no
+    // `synth_for` arm: its reset vector sits in the fixed last 16 KiB, which
+    // `synth_rom` already writes (pinned in the module by
+    // `the_reset_vector_always_comes_from_the_fixed_tail`).
     assert_eq!(
         ids.len(),
-        29,
+        31,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
