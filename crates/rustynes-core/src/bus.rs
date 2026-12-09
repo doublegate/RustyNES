@@ -350,7 +350,7 @@ pub struct SystemBus {
     /// `$8000-$FFFF` read path skips the per-read `cpu_read_unmapped`
     /// dispatch. Constant per mapper type; NOT part of the save-state.
     prg_may_unmap: bool,
-    /// v3.8.0 — [`Mapper::may_drive_partial_prg`], cached beside
+    /// v3.7.2 — [`Mapper::may_drive_partial_prg`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points. When `false` (every
     /// board but mapper 59) the `$8000-$FFFF` read path skips the per-read
     /// `cpu_read_driven_mask` dispatch, as it always has; when `true` the bus

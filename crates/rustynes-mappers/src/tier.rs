@@ -242,7 +242,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // runs on, so the family is register-decode tested only and stays out
         // of the accuracy gate (`m196_mrcm.rs`, module docs).
         //
-        // --- v3.8.0 BestEffort: 199 (Waixing FS309). Its NESdev page is a
+        // --- v3.7.2 BestEffort: 199 (Waixing FS309). Its NESdev page is a
         // stub pointing at 176/TNROM and documents only the MMC3 subset, the
         // 12 KiB `$5000-$7FFF` window inside 32 KiB battery PRG-RAM and
         // unbanked CHR-RAM; the FS309-specific extra bank registers are
@@ -366,7 +366,7 @@ mod tests {
         230,
         // v3.7.x: the MRCM MMC3 clone (submapper-0 heuristic; see the
         // classifier arm above and `m196_mrcm.rs`).
-        196, 199, // v3.8.0: NESdev stub; the FS309 extra registers are undocumented.
+        196, 199, // v3.7.2: NESdev stub; the FS309 extra registers are undocumented.
     ];
 
     #[test]

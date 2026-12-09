@@ -1184,7 +1184,7 @@ originals (*Pet Family*, *Pet Evolve*, *Pokémon: Diamond*, *Pokémon: Red*,
 |------|-----|--------------|------|-----|-------|
 | 558 | — | Yànchéng YC-03-09 / Wàixīng (`NES_2.0_Mapper_558`) | BestEffort | — | `m558_yc0309.rs`. One 32 KiB switchable PRG bank at `$8000-$FFFF`, 8 KiB unbanked CHR-RAM (`$0000-$1FFF`), hard-wired mirroring, 8 KiB PRG-RAM at `$6000-$7FFF`. `$5000` = `.... PPPP` (PRG A18..A15), `$5100` = `.... ..PP` (PRG A20..A19). `$5300` bit 0 swaps D0/D1 on writes to `$5000-$5200` (0 = swap, 1 = leave); bit 2 forces PRG A15/A16 high when 0, so the reset value (`$00`) selects 32 KiB bank #3 — and since the page says all registers are initialized to `$00` on reset, a console RESET (`Mapper::reset`) restores that banking rather than keeping the previous bank; bit 1 has no effect the page describes and is ignored. `$5200` = 93C66 Microwire CS/CLK/DAT and `$5500` read = DAT input, not modelled. The `$5100` mask `$FB00` leaves A10 undecoded, so a write to `$5500-$55FF` lands in the high bank too. **Not modelled: the 93C66 serial EEPROM protocol** (the page gives the ports, not the command/response cycles), so the Yànchéng save is not implemented; the Wàixīng WRAM is provided and exposed as `sram()`. BestEffort: page-only, no staged dump, EEPROM gap. |
 
-### v3.8.0 batch: Waixing FS309 (mapper 199) — documented subset
+### v3.7.2 batch: Waixing FS309 (mapper 199) — documented subset
 
 The `INES_Mapper_199` page is a stub that points at `INES_Mapper_176`/TNROM.
 It specifies a TNROM-compatible MMC3, 32 KiB of battery PRG-RAM of which 12 KiB
@@ -1237,7 +1237,7 @@ disambiguation heuristic and whose power-on registers are the model's; 558
 (Yànchéng YC-03-09, unreleased), page-only with its 93C66 EEPROM protocol
 unmodelled, which needs its own boot-smoke arm because it resets into 32 KiB
 bank #3, so the sweep builds it as four 32 KiB banks (8 x 16 KiB) to put the
-fixture's reset vector in the bank the board actually maps; and 199 from v3.8.0,
+fixture's reset vector in the bank the board actually maps; and 199 from v3.7.2,
 whose NESdev page omits the FS309-specific extra bank registers. 111 left the
 list at v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board;
 GTROM is
