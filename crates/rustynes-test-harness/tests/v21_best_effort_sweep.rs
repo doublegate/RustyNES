@@ -215,7 +215,7 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // page-only board (chosen power-on state, an unspecified solder pad) with
     // no staged dump, so it stays BestEffort.
     //
-    // 28 -> 29 in v3.8.0: 224 (Jncota KT-008 / AA6023) joined as a
+    // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
     // doc-derived board with register-decode tests but no redistributable
     // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
     assert_eq!(
