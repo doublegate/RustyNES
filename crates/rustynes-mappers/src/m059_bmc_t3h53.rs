@@ -178,6 +178,17 @@ impl T3h53 {
         usize::from(self.reg & 0x0007)
     }
 
+    /// The absolute CHR-ROM offset a pattern-table address resolves to: the
+    /// A2-A0 bank, wrapped onto the installed image (a smaller CHR-ROM is
+    /// mirrored the way its missing address lines leave it), plus PPU A12-A0.
+    /// Shared by the PPU read path and [`Mapper::chr_phys`], so the HD-pack
+    /// tile key is by construction the byte the PPU fetched.
+    fn chr_offset(&self, addr: u16) -> usize {
+        let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
+        let bank = self.chr_bank() % count;
+        bank * CHR_BANK_8K + usize::from(addr & 0x1FFF)
+    }
+
     /// Live mirroring from A3 (0 = vertical, 1 = horizontal).
     fn mirroring(&self) -> Mirroring {
         if self.reg & 0x0008 != 0 {
@@ -282,14 +293,18 @@ impl Mapper for T3h53 {
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
-            0x0000..=0x1FFF => {
-                let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                let bank = self.chr_bank() % count;
-                self.chr_rom[bank * CHR_BANK_8K + usize::from(addr)]
-            }
+            0x0000..=0x1FFF => self.chr_rom[self.chr_offset(addr)],
             0x2000..=0x3EFF => self.vram[self.nametable_offset(addr)],
             _ => 0,
         }
+    }
+
+    /// HD-pack tile identity: the CHR-ROM offset the pattern fetch at `addr`
+    /// reads. The board is CHR-ROM only, so every pattern address has one,
+    /// and it is computed by [`Self::chr_offset`], the same function
+    /// [`Mapper::ppu_peek`] indexes with, so the two cannot disagree.
+    fn chr_phys(&self, addr: u16) -> Option<u32> {
+        u32::try_from(self.chr_offset(addr)).ok()
     }
 
     fn ppu_write(&mut self, addr: u16, value: u8) {
@@ -367,7 +382,18 @@ impl Mapper for T3h53 {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
         let reg = u16::from_le_bytes([data[1], data[2]]);
-        let locked = data[3] != 0;
+        // The lock is a flip-flop saved as one boolean byte; any other value
+        // is a corrupt blob, refused like the latch's out-of-mask bits below
+        // rather than read as "locked".
+        let locked = match data[3] {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "mapper 59 lock byte {other} is not 0 or 1"
+                )));
+            }
+        };
         // The latch only ever holds A9-A0 (`addr & REG_MASK`): every write in
         // $8000-$FFFF masks the address with it.
         if reg & !REG_MASK != 0 {
@@ -376,8 +402,9 @@ impl Mapper for T3h53 {
             )));
         }
         // A locked latch is only reachable from a write whose A9 is set; the
-        // lock and the latch are loaded by the same address. (Locked with A9
-        // set *is* reachable after a RESET, which clears only the lock.)
+        // lock and the latch are loaded by the same address. (The opposite
+        // pair, *unlocked* with A9 set, is reachable and accepted: a RESET
+        // clears only the lock and leaves the latched A9 in place.)
         if locked && reg & 0x0200 == 0 {
             return Err(MapperError::Invalid(format!(
                 "mapper 59 latch {reg:#06x} is locked but A9 is clear: no write sets the lock without it"
@@ -722,6 +749,58 @@ mod tests {
             0,
             "NROM-256 with A6:A5 = 0 -> banks 0/1"
         );
+    }
+
+    /// The lock byte is a boolean: a blob with 2..=255 there is corrupt, not
+    /// "locked", and is refused whole like the other unreachable latches.
+    #[test]
+    fn load_state_refuses_a_non_boolean_lock_byte() {
+        // A9 set so that a lock value of 1 would be reachable and load.
+        let mut source = board();
+        source.cpu_write(0x8000 | 0x0200 | 0x0003, 0x00);
+        assert!(source.locked);
+        let blob = source.save_state();
+
+        let mut live = board();
+        live.cpu_write(0x8000 | 0x0020, 0x00);
+        let before = live.save_state();
+        for lock in [2u8, 0x7F, 0xFF] {
+            let mut bad = blob.clone();
+            bad[3] = lock;
+            assert!(
+                matches!(live.load_state(&bad), Err(MapperError::Invalid(_))),
+                "lock byte {lock} must be refused"
+            );
+            assert_eq!(
+                live.save_state(),
+                before,
+                "a refused load changed the board"
+            );
+        }
+        live.load_state(&blob).unwrap();
+        assert!(live.locked, "1 is the locked value and loads");
+    }
+
+    /// HD-pack tile identity: `chr_phys` names the CHR-ROM byte the PPU
+    /// fetches, for every bank A2-A0 can select, including the wrap onto a
+    /// smaller image, and is never `None` (the board has no CHR-RAM).
+    #[test]
+    fn chr_phys_follows_the_latched_chr_bank() {
+        // Four 8 KiB banks: A2-A0 = 4..=7 wrap onto banks 0..=3.
+        let mut m = board();
+        for latch in 0u16..8 {
+            m.cpu_write(0x8000 | latch, 0x00);
+            let bank = usize::from(latch) % 4;
+            for addr in [0x0000u16, 0x0010, 0x0FFF, 0x1000, 0x1FFF] {
+                let want = (bank * CHR_BANK_8K + usize::from(addr)) as u32;
+                assert_eq!(m.chr_phys(addr), Some(want), "latch {latch}, ${addr:04X}");
+                assert_eq!(
+                    m.ppu_peek(addr),
+                    m.chr_rom[want as usize],
+                    "chr_phys must name the byte the PPU fetched"
+                );
+            }
+        }
     }
 
     #[test]
