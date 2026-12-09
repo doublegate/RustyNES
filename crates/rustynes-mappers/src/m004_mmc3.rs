@@ -96,6 +96,13 @@ const SAVE_STATE_VERSION: u8 = 4;
 /// it, so a layout change cannot leave a stale number behind silently.
 pub(crate) const SAVE_REVISION_OFFSET: usize = 39;
 
+/// Byte offset of the `fixed_4screen` flag in the same blob (version, eight
+/// bank registers, bank select, PRG mode, CHR mode, mirroring tag, then this).
+/// Construction-time; `load_state` refuses a blob that changes it, and a
+/// wrapping board's tests plant defects through this constant rather than a
+/// literal.
+pub(crate) const SAVE_FIXED_4SCREEN_OFFSET: usize = 13;
+
 /// Revision tag values in that blob. Kept beside the code that writes and
 /// reads them; a board that pins its MMC3 revision (mapper 224 fixes `Nec`)
 /// checks the tag through these instead of repeating the literals.
@@ -174,6 +181,12 @@ pub struct Mmc3 {
 
     // Mirroring (set via $A000 even).  Ignored on 4-screen carts.
     mirroring: Mirroring,
+    /// The mirroring passed to the constructor. Construction-time and never
+    /// saved: `$A000` only ever writes Horizontal or Vertical, so the set of
+    /// values `mirroring` can reach is exactly {Horizontal, Vertical, this}.
+    /// `load_state` refuses any other tag (a blob claiming single-screen on a
+    /// header-mirrored board describes a state no register write produces).
+    initial_mirroring: Mirroring,
     fixed_4screen: bool,
 
     // PRG-RAM enable + protect ($A001 odd).
@@ -336,6 +349,7 @@ impl Mmc3 {
             prg_offsets: [0; 4],
             chr_offsets: [0; 8],
             mirroring: initial_mirroring,
+            initial_mirroring,
             fixed_4screen,
             prg_ram_enabled: true,
             prg_ram_protect: false,
@@ -666,7 +680,11 @@ impl Mmc3 {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let tail = 3;
-        let scalar_len = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 8 + 8 + 1 + 1;
+        // Every scalar up to and including the revision tag. Phase 1 below
+        // walks the same fields and `debug_assert`s that it reaches
+        // `SAVE_REVISION_OFFSET` before reading the tag, so this cannot drift
+        // from the layout silently.
+        let scalar_len = SAVE_REVISION_OFFSET + 1;
         let prg_ram_len = self.prg_ram.len();
         let vram_len = self.vram.len();
         let expected = scalar_len + prg_ram_len + vram_len + chr_part + tail;
@@ -682,11 +700,11 @@ impl Mmc3 {
         // or back, so reject it before touching any state. Only the current
         // layout reaches here; older versions are refused by the version check
         // above (ADR 0042), so the byte is always present.
-        if (data[13] != 0) != self.fixed_4screen {
+        if (data[SAVE_FIXED_4SCREEN_OFFSET] != 0) != self.fixed_4screen {
             return Err(MapperError::Invalid(format!(
                 "MMC3 save state changes fixed_4screen from {} to {}",
                 self.fixed_4screen,
-                data[13] != 0
+                data[SAVE_FIXED_4SCREEN_OFFSET] != 0
             )));
         }
         // --- Phase 1: parse and validate every scalar into locals. --------
@@ -728,6 +746,21 @@ impl Mmc3 {
             return Err(MapperError::Invalid(
                 "MMC3 save state changes a hardwired board's mirroring".into(),
             ));
+        }
+        // A register-controlled board reaches only Horizontal and Vertical
+        // through `$A000`, plus whatever it was constructed with. Every
+        // in-tree caller constructs with the header's H/V/FourScreen (the
+        // bus-level mirroring override never touches this core), but
+        // `Mmc3::new` is public, so the constructor's value stays accepted
+        // rather than refused: that keeps a single-screen-constructed core's
+        // own states loadable. SingleScreenA/B or MapperControlled on any
+        // other board is a state no register write produces.
+        if !matches!(mirroring, Mirroring::Horizontal | Mirroring::Vertical)
+            && mirroring != self.initial_mirroring
+        {
+            return Err(MapperError::Invalid(format!(
+                "MMC3 save state has mirroring {mirroring:?}, which $A000 cannot produce on this board"
+            )));
         }
         let prg_ram_enabled = data[14] != 0;
         let prg_ram_protect = data[15] != 0;
@@ -1927,6 +1960,41 @@ mod tests {
         assert_eq!(target.current_mirroring(), Mirroring::Horizontal);
     }
 
+    /// The reachable mirroring set is {Horizontal, Vertical, the constructor's
+    /// value}. No in-tree caller constructs a single-screen MMC3, but
+    /// `Mmc3::new` is public, so such a core must still load its own states
+    /// (it holds SingleScreenA until the first `$A000` write) and must still
+    /// accept H/V afterwards, while the other single-screen tag stays refused.
+    #[test]
+    fn constructor_mirroring_stays_loadable() {
+        let single = || {
+            Mmc3::new(
+                synth_prg(8),
+                synth_chr(8),
+                Mirroring::SingleScreenA,
+                0,
+                Mmc3Revision::Sharp,
+            )
+            .unwrap()
+        };
+        let blob = single().save_state();
+        assert_eq!(blob[12], 2, "a fresh core saves its SingleScreenA tag");
+        let mut m = single();
+        m.load_state(&blob).unwrap();
+        assert_eq!(m.current_mirroring(), Mirroring::SingleScreenA);
+
+        let mut h = blob.clone();
+        h[12] = 0;
+        m.load_state(&h).unwrap();
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+
+        for refused in [3u8, 5] {
+            let mut b = blob.clone();
+            b[12] = refused;
+            assert!(matches!(m.load_state(&b), Err(MapperError::Invalid(_))));
+        }
+    }
+
     /// A rejected load must leave the mapper byte-for-byte unchanged. Before
     /// the two-phase parse/commit split, a blob that passed the
     /// `fixed_4screen` check but failed a mirroring check had already replaced
@@ -2013,6 +2081,14 @@ mod tests {
         let mut tag = perturbed(&before);
         tag[12] = 0xFF;
         expect_refused(&mut normal, &before, &tag, "unknown mirroring tag");
+
+        // SingleScreenA (2), SingleScreenB (3) and MapperControlled (5):
+        // `$A000` writes only H/V and this board was built Vertical.
+        for impossible in [2u8, 3, 5] {
+            let mut blob = perturbed(&before);
+            blob[12] = impossible;
+            expect_refused(&mut normal, &before, &blob, "tag $A000 cannot produce");
+        }
 
         let mut short = perturbed(&before);
         short.pop();
