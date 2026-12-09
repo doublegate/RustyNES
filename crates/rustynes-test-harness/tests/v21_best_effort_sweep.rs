@@ -245,11 +245,26 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // a page-only board (chosen power-on state, an unspecified solder pad) with
     // no staged dump, so it stays BestEffort.
     //
-    // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a doc-derived
-    // board with register-decode tests but no redistributable fixture (and with
-    // the GNROM / "weird" / 64 MiB modes unmodelled).
+    // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
+    // doc-derived board with register-decode tests but no redistributable
+    // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
     //
-    // 29 -> 34 across the five unreleased mappers in this batch: 59, BMC-T3H53
+    // 29 -> 30 in v3.7.2: 216 (Bonza / Magic Jewelry II) arrived. NESdev
+    // publishes no register map; the model is written from behavioural prose
+    // in Unko whose open questions (write window, power-on select, reset)
+    // the module documents and its tests pin.
+    //
+    // 30 -> 31 in v3.7.2: 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
+    // Its NESdev page defers to a reference emulator's source, so the model is
+    // written from behavioural prose recorded in the Unko project, which
+    // fixes the register set and the IRQ cadence but leaves the power-on banks,
+    // the `$F000` write's effect and the counter's mid-frame behaviour to this
+    // model; there is no redistributable fixture either. 222 needs no
+    // `synth_for` arm: its reset vector sits in the fixed last 16 KiB, which
+    // `synth_rom` already writes (pinned in the module by
+    // `the_reset_vector_always_comes_from_the_fixed_tail`).
+    //
+    // 31 -> 36 across the five mappers of this batch: 59, BMC-T3H53
     // / BMC-D1038, is a page-only address-latched multicart with a jumper value
     // the page does not state and no staged dump; 196, the MRCM MMC3 clone,
     // gives no register masks of its own, and iNES 1.0 cannot name a
@@ -265,7 +280,7 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // board's CHR memory is RAM.
     assert_eq!(
         ids.len(),
-        34,
+        36,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

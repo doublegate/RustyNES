@@ -260,7 +260,23 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // unit-tested, but no redistributable dump is in the tree and the
         // GNROM / "weird" / 64 MiB modes are deliberately unmodelled, so it
         // cannot be honestly oracle-gated. BestEffort under ADR 0011.
-        | 224 => {
+        | 224
+        // --- v3.7.2 BestEffort: 216 (Bonza / Magic Jewelry II). NESdev has no
+        // register map for it; the model is written from behavioural prose
+        // (Unko's `docs/mapper-audit.md`, lineage disclosed in §3) whose write window,
+        // power-on select and reset behaviour the prose leaves open. Those
+        // choices are pinned by unit tests but were never tested against an
+        // alternative, so the boot is not Curated evidence (ADR 0011).
+        | 216
+        // --- v3.7.2 BestEffort: 222 (CTC-31, *Dragon Ninja*). Its NESdev
+        // page defers entirely to a reference emulator's source, which the
+        // firewall forbids; the model is written from behavioural prose
+        // recorded in the Unko project (`m222_ctc31.rs`; lineage disclosed in
+        // §3 of docs/originality-and-provenance.md), which fixes the
+        // register set and the IRQ cadence but leaves the power-on banks and
+        // the counter's mid-frame placement to this model. No redistributable
+        // fixture either, so it cannot be gated.
+        | 222 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -378,6 +394,11 @@ mod tests {
         // classifier arm above and `m196_mrcm.rs`).
         // v3.7.2: 199 — NESdev stub; the FS309 extra registers are undocumented.
         196, 199, 224, // 224 = Jncota KT-008 (AA6023); see the classifier arm.
+        216, // v3.7.2: no published register map; documented behavioural prose.
+        // v3.7.2: 222 (CTC-31), documented behavioural prose only — the page is
+        // a reference-emulator pointer and the model chooses what the prose
+        // leaves open.
+        222,
     ];
 
     #[test]

@@ -1234,6 +1234,116 @@ was read.
 |------|-----|--------------|------|-----|-------|
 | 224 | — | Jncota KT-008 / AA6023 (`INES_Mapper_224` → `NES_2.0_Mapper_268` submapper 1) | BestEffort | MMC3 A12 (NEC) | `m224_kt008.rs`. Six write-only outer registers at `$5000-$5FFF` (mask `$F007`, so A11-A3 alias), up to 32 MiB PRG. The physical board is CHR-RAM only; the constructor also accepts a non-empty CHR-ROM image (some headers mislabel the board) and reads it through the documented CHR-ROM banking path (`CC` = CHR A19/A18, `A` selects the alternate CHR A17, low seven bits from the MMC3). Normal "oversize MMC3" mode: the MMC3's raw 8-bit bank supplies PRG A20..A13; the `I`/`H`/`G`/`B` mask bits choose, per address line, between the MMC3 bit and the documented `J`/`EEE` literal; `CCKK` supplies PRG A24..A21. At power-on every outer register is `$00`, so the MMC3's fixed `$FE/$FF` outputs compose to bank outputs `$3E/$3F`, the last two banks of the first 512 KiB half before `mirror_bank` reduces them onto the image (physical `$1E/$1F` on the 256 KiB boot-smoke fixture; the 1 MiB unit-test fixture is a power of two, where the mapping is the identity). This is the pre-rewrite mapper-224 page's boot note, used as an independent check. `$xxx3` bit 7 locks every outer register but `$xxx2`; RESET clears the outer file. 8 KiB WRAM at `$6000-$7FFF` is gated by MMC3 `$A001`; `$xxx3` bit 5 ("also enable PRG RAM in `$5000-$5FFF`") is stored but not acted on, so that window stays the register file and reads as open bus. Save states refuse an embedded MMC3 blob tagged with any revision but NEC; the check runs inside the MMC3's own atomic parse (`Mmc3::load_state_pinned_revision`), so a malformed core section still reports its own length or version error. The debugger lists the composed physical PRG and CHR banks beside the MMC3's raw registers. **Not modelled:** GNROM mode (`$xxx3` bit 4), the unused "weird" MMC3 mode (bit 6), PRG RAM in `$5000-$5FFF` (bit 5), the 64 MiB YH2018A SC0/SC1 mapping, and the `$xxx4` mixed CHR-ROM/CHR-RAM selection. The legacy pre-rewrite page described a simplified "outer 512 KiB bank at `$5000`"; the current page supersedes it. BestEffort (ADR 0011): register-decode unit-tested, but no redistributable dump is in the tree and the unmodelled modes keep it out of the oracle gate. |
 
+### v3.7.2: Bonza / Magic Jewelry II (mapper 216)
+
+NESdev publishes no register map for this board — the page carries only names
+and a Dendy-timing warning — so its behaviour comes from a different kind of
+source: **behavioural prose** in Unko (MIT, by this contribution's author),
+`docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)", checked there by
+rendering six local images. That prose describes Unko's own implementation of
+the board, not a measurement of hardware, and Unko states its boards were added
+against the RustyNES and Mesen2 references, so the specification's lineage may
+include reference-emulator source (the maintainer's 2026-12-09 decision). The
+contributor read no Unko source, no emulator source and no HDL for this code,
+and copied none; the module is independent Rust written from that prose. The
+provenance record, with the lineage disclosed, is
+`docs/originality-and-provenance.md` §3 (behavioural oracles, no code derived)
+and `NOTICE`, not §1.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 216 | — | Bonza / Magic Jewelry II (no page; Unko's prose) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on selects 0/0 and a console RESET keeps the latch (no reset hook; pinned by `a_console_reset_keeps_the_latch`); mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the 6/6 and 4/6 Unko's prose reports. |
+
+### Mapper 222 — CTC-31 / *Dragon Ninja* (v3.7.2, BestEffort)
+
+**The specification is Unko's prose, not the wiki.** NESdev's mapper 222 page
+carries no register table of its own; its only named source is FCEUX's
+implementation, which the project's reference firewall forbids reading. The
+behaviour modelled here comes instead from prose in the Unko project's
+`docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"; MIT, by this
+contribution's author), checked there by rendering six local mapper-222 images.
+That prose describes Unko's own implementation of the board, not a measurement
+of hardware, and Unko states its boards were added against the RustyNES and
+Mesen2 references, so the specification's lineage may include reference-emulator
+source (the maintainer's 2026-12-09 decision). For this code the contributor
+read no emulator source, no HDL and no Unko code, and copied none;
+`m222_ctc31.rs` is independent Rust written from that prose. The record, with
+the lineage disclosed, is §3 of `docs/originality-and-provenance.md` and a
+`NOTICE` bullet, not §1, because no code is copied.
+
+What the prose fixes, and what the module implements:
+
+| iNES | Sub | Board | Tier | IRQ | Notes |
+|---:|---:|---|---|---|---|
+| 222 | — | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | Filtered PPU A12 rise: one clock per rendered scanline only when that line fetches patterns from `$1000` (sprites or background); with both tables at `$0000`, A12 never rises and the counter does not clock | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are `$B000`/`$B002`, `$C000`/`$C002`, `$D000`/`$D002` and `$E000`/`$E002` (A12-A13 pick the pair, A1 the member, A0 must be 0, A2-A11 are not decoded, so every even address in `$B000-$EFFF` mirrors one of the eight and odd addresses are not registers); no code distinguishes submappers, so the Sub column is `—`; `$F000-$FFFF` is the IRQ reload. |
+
+The prose is a behavioural sentence, not a register dump, so every field it
+leaves open is a documented choice pinned by a test: registers power on cleared
+with the header's mirroring, normalised to the two arrangements `$9000` can
+select (a four-screen or mapper-controlled header reports Vertical, the layout
+its 2 KiB of nametable RAM already used, so a save and load reproduce it
+exactly); a console RESET changes nothing; `load_state` refuses flag bytes
+other than 0/1 and any IRQ state the write paths cannot reach (enabled with a
+zero reload, a zero counter or a counter above its reload; disabled with
+anything left over); the counter powers on **enabled** with a reload of
+240; a write to `$F000` latches the value, reloads the running counter and
+clears a pending IRQ; bank numbers are the register's whole byte wrapped modulo
+the image's bank count (the odd address beside each CHR register is not
+decoded); and the two switchable PRG registers may name the fixed tail.
+
+**One rule was settled by running the ROMs against Unko's rendering rather
+than guessed.** *Dragon Ninja* writes `$F000 = 0` before it renders and switches CHR banks from its IRQ
+handler. With a counter that loads 0 and then counts 256 lines the handler's
+bank write lands on a screen the game does not expect and the top of the title
+screen draws a character chart out of the wrong pattern banks. Treating a write
+of **0 as "counter off"** (any non-zero write re-enables) reproduces the
+oracle's frame exactly, and leaves *Super Bros. 8* — which arms 240 — untouched.
+
+**Verification against Unko's rendering of the same dumps.** All six local
+images load and render at 600 frames; `load`/`render` are the sweep's bar, and the
+game-level check is a pixel diff against the Unko build rendering the same
+dump:
+
+- *Dragon Ninja* (the CTC-31 dump) is **byte-identical** at frame 600 — 0 of
+  61 440 pixels differ.
+- *Super Bros. 8* (the JY211 dump) is byte-identical at frames 100, 200, 300,
+  400, 410, 420 and 430, and **diverges from ~frame 435** in a stable 64-row
+  band (rows 161-224, 9 109 pixels). The other three dumps render identically
+  to that one at 600 frames.
+
+**The residual, stated plainly.** The *Super Bros. 8* divergence is a
+**mid-frame split that the reference build places on a different scanline**, not
+a bank-decode error: CPU and PPU state (`pc`, `a`/`x`/`y`/`s`/`p`,
+`scanline`/`dot`/`ctrl`/`mask`/`v`/`t`) match the reference **exactly at the
+sampled checkpoints through frame 442** (state was compared at sampled points,
+not continuously, so pixels can diverge from ~frame 435 inside frames whose
+sampled state still matches), the eight CHR bank registers hold the same banks, and mirroring is
+stable at `$9000 = $41` for the whole run. The game's attract sequence starts a
+raster split around frame 435 and the two builds put it on different lines. It
+is unresolved. The one experiment to run next is to instrument the reference's
+band boundary (row 161) against this model's free-running 240-line counter
+phase and test whether the counter is also clocked on the pre-render line, or
+whether the boot write of `$F000 = $F0` loads the counter somewhere other than
+"now".
+
+A second open hypothesis sits beside it: **the reload register's `$F000-$FFFF`
+alias.** The prose names only `$F000`; the model decodes the whole 4 KiB
+page (A0-A11 ignored), as it does for `$8000`, `$9000` and `$A000`. *Dragon
+Ninja*'s boot writes both `$F000` and `$F001`, so a board that decodes only
+`$F000` (or splits the page, as its CHR registers split on A1) would treat
+those two stores differently, and a *Super Bros. 8* write elsewhere in the page
+could move or not move the split. Nothing the six images do has been shown to
+distinguish the two readings; the alias is recorded here as unverified, with no
+behaviour change, and is the second thing to check when the residual is
+instrumented.
+
+**BestEffort** on purpose: documented behaviour with no redistributable fixture
+and no page register table, and the counter's mid-frame placement is still open
+as the residual above shows. The boot-smoke sweep's generic fixture reaches
+this board's reset vector — the last 16 KiB is fixed, so no PRG register can
+move it, pinned by `the_reset_vector_always_comes_from_the_fixed_tail` in the
+module rather than by the sweep's no-panic check.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1246,21 +1356,22 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **215 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-34 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **217 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+36 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2,
-unreleased, adds 319 (HP-898F) and 224 (Jncota KT-008), both BestEffort, and the
-unreleased mappers 59 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108
-(the FDS-to-cartridge conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing
-FS309) add five more BestEffort families; see above). Submapper-level
-exceptions: 91.1 and 176.2 are BestEffort, 4.3 (MC-ACC) is Curated (BestEffort
-until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
+unreleased, adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
+(CTC-31), all BestEffort, the last two on documented behavioural prose, and 59
+(BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108 (the FDS-to-cartridge
+conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
+BestEffort families; see above). Submapper-level exceptions: 91.1 and 176.2 are
+BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
+unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **34** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **36** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
@@ -1270,7 +1381,8 @@ against an alternative (194, and 230 since v3.2.0); 319 (HP-898F /
 KD-7/9-E, unreleased), a page-only board with a chosen power-on state and an
 unspecified solder pad; 224 (Jncota KT-008, unreleased), written from the
 mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately
-unmodelled; 59 (BMC-T3H53 / BMC-D1038, unreleased), a page-only address-latched
+unmodelled; 216 and 222 (v3.7.2), with no published register map, both
+written from documented behavioural prose; 59 (BMC-T3H53 / BMC-D1038, unreleased), a page-only address-latched
 multicart with an unstated jumper value; 196 (the MRCM MMC3 clone, unreleased),
 whose variant an iNES-1.0 header cannot name, so it runs the page's
 submapper-0 heuristic; 108 (FDS-to-cartridge conversions, unreleased), whose
@@ -1279,7 +1391,7 @@ registers are the model's; 558 (Yànchéng YC-03-09, unreleased), page-only with
 its 93C66 EEPROM protocol unmodelled, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
-extra bank registers (16 + 8 + 1 + 2 + 1 + 1 + 5 = 34). 111 left the list at
+extra bank registers (16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 = 36). 111 left the list at
 v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1296,8 +1408,8 @@ two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319** and BMC-T3H53
 CHR-RAM header with a typed `RomError` (not a panic), so the sweep hands them
 CHR-ROM geometry. **319** also gets a 128 KiB PRG image (a three-bit bank) and
 **59** a 32 KiB one (it powers on in NROM-256 with PRG banks 0/1 at
-`$8000`/`$C000`); **558** gets 8 x 16 KiB because it resets into 32 KiB bank
-#3. Mapper **108** needs no shape change: all four of its PCBs fix the last
+`$8000`/`$C000`); **558** gets 8 x 16 KiB because it resets into 32 KiB
+bank #3. Mapper **108** needs no shape change: all four of its PCBs fix the last
 32 KiB at `$8000-$FFFF`, so the sentinel fixture's reset vector is read from
 that tail under the iNES 1.0 heuristic's choice (submapper 3, CHR-RAM and
 vertical), and the module's
@@ -1475,6 +1587,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (215 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (217 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).
