@@ -301,7 +301,7 @@ impl Mapper for T3h53 {
 
     /// HD-pack tile identity: the CHR-ROM offset the pattern fetch at `addr`
     /// reads. The board is CHR-ROM only, so every pattern address has one,
-    /// and it is computed by [`Self::chr_offset`], the same function
+    /// and it is computed by `Self::chr_offset`, the same function
     /// [`Mapper::ppu_peek`] indexes with, so the two cannot disagree.
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         u32::try_from(self.chr_offset(addr)).ok()
