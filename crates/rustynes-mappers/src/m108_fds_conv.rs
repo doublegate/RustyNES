@@ -60,20 +60,35 @@
 //! takes the same heuristic, because inventing a fifth PCB would be a guess.
 //!
 //! The page also prints FCEUX's and Mesen's write-address snippet, which runs
-//! all four PCBs without disambiguating: a write at `$8000-$8FFF`,
-//! `$A000-$AFFF`, `$C000-$CFFF` or `$F000-$FFFF` loads a shared PRG/CHR latch,
-//! and a write anywhere else in `$8000-$EFFF` loads only the CHR latch with
-//! `value & 1`. That snippet is deliberately **not** the register decode here.
-//! It does not say what the fixed-PRG Pro Wrestling board does with the `$6000`
-//! window its shared branch still loads, and it disagrees with the PCB
-//! descriptions at several addresses: a submapper-3 write at `$9000-$9FFF`,
-//! `$B000-$BFFF` or `$D000-$EFFF`, and a submapper-2 write at `$E000-$EFFF`,
-//! would set no PRG bank under the snippet while the PCB's own window answers
-//! the whole range. The page's next section gives a complete disambiguation,
-//! after which every image can use its PCB's exact window, so that is what this
-//! model does. The snippet remains the compatibility fallback for emulators
-//! that cannot disambiguate; which of the two is right for a given game's write
-//! addresses is not something the page states.
+//! all four PCBs without disambiguating:
+//!
+//! ```text
+//! if ((addr & 0x9000) == 0x8000 || addr >= 0xF000) {
+//!     PRG = CHR = value;      // shared PRG/CHR latch
+//! } else {
+//!     CHR = value & 0x01;     // CHR latch only
+//! }
+//! ```
+//!
+//! `(addr & $9000) == $8000` holds at `$8000-$8FFF`, `$A000-$AFFF`,
+//! `$C000-$CFFF` **and `$E000-$EFFF`**, and `addr >= $F000` adds
+//! `$F000-$FFFF`, so the shared branch covers every address in `$8000-$FFFF`
+//! except `$9000-$9FFF`, `$B000-$BFFF` and `$D000-$DFFF`; those three, and only
+//! those, take the CHR-only branch. That snippet is deliberately **not** the
+//! register decode here. It does not say what the fixed-PRG Pro Wrestling board
+//! does with the `$6000` window its shared branch still loads, and it disagrees
+//! with the PCB descriptions: a submapper-1 write at `$8000-$8FFF`,
+//! `$A000-$AFFF`, `$C000-$CFFF` or `$E000-$EFFF` loads a PRG bank under the
+//! snippet, but PCB 1 has no register below `$F000` and the page says those
+//! writes "must be ignored"; a submapper-3 write at `$9000-$9FFF`,
+//! `$B000-$BFFF` or `$D000-$DFFF` loads no PRG bank under the snippet, but PCB 3
+//! answers the whole `$8000-$FFFF` range; and a submapper-4 write at a
+//! shared-branch address also loads a PRG latch that PCB does not have.
+//! Submapper 2's own `$E000-$FFFF` window is the one the snippet reproduces
+//! exactly. The page's next section gives a complete disambiguation, after which
+//! every image can use its PCB's exact window, so that is what this model does;
+//! the snippet remains the compatibility fallback for emulators that cannot
+//! disambiguate.
 //!
 //! # Assumptions (the page does not state these; each is pinned by a test)
 //!
@@ -98,7 +113,10 @@
 //!    constructor returns `MapperError::Invalid`, which `parse` turns into
 //!    `RomError::InvalidConfig`, as the CHR-ROM-only NTDEC boards 81/174 already
 //!    do. The iNES 1.0 heuristic cannot produce such an image because it reads
-//!    the CHR size to choose.
+//!    the CHR size to choose. A **four-screen** header is refused the same way:
+//!    the page says all four PCBs hard-wire their mirroring, the PPU supplies
+//!    two physical nametables, and no PCB description names four-screen wiring,
+//!    so such a header describes a board that does not exist here.
 //! 5. **PRG-ROM is at least 32 KiB.** The page fixes the last 32 KiB of PRG at
 //!    `$8000-$FFFF`, so a smaller image is not this board and is refused rather
 //!    than mapped as something the page does not describe.
@@ -301,6 +319,18 @@ impl FdsConv108 {
                  a {} byte image is smaller than that",
                 prg_rom.len()
             )));
+        }
+        // "All have nametable mirroring hard-wired." The board has the PPU's
+        // two physical nametables, so a four-screen header describes a
+        // cartridge none of the four PCBs is; refuse it rather than report a
+        // layout the board cannot produce (the same rule as a CHR backing that
+        // contradicts its submapper).
+        if matches!(mirroring, Mirroring::FourScreen) {
+            return Err(MapperError::Invalid(
+                "mapper 108 hard-wires two nametables; a four-screen header is not \
+                 one of its PCBs"
+                    .into(),
+            ));
         }
         let (chr, chr_is_ram) = if variant.chr_is_ram() {
             if !chr_rom.is_empty() {
@@ -577,9 +607,34 @@ impl Mapper for FdsConv108 {
                 self.variant.id()
             )));
         }
+        // Mirroring is hard-wired and constant for the board, so the saved
+        // byte must name this board's layout. An edited byte (or an unknown
+        // value such as 255) is not this board's state.
+        if data[4] != mirroring_to_byte(self.mirroring) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 108 state mirroring {} does not match this board's {}",
+                data[4],
+                mirroring_to_byte(self.mirroring)
+            )));
+        }
+        // Only some (PRG, CHR) pairs are reachable: PCB 2 loads both latches
+        // from the same write, so they always agree; PCBs 1 and 3 have no CHR
+        // register (it stays 0); PCB 4 has no PRG register (it stays 0).
+        let reachable = match self.variant {
+            FdsConvSubmapper::Submapper1 | FdsConvSubmapper::Submapper3 => data[3] == 0,
+            FdsConvSubmapper::Submapper2 => data[2] == data[3],
+            FdsConvSubmapper::Submapper4 => data[2] == 0,
+        };
+        if !reachable {
+            return Err(MapperError::Invalid(format!(
+                "mapper 108 submapper {} cannot reach PRG bank {} / CHR bank {}",
+                self.variant.id(),
+                data[2],
+                data[3]
+            )));
+        }
         self.prg_bank = data[2];
         self.chr_bank = data[3];
-        self.mirroring = byte_to_mirroring(data[4], self.mirroring);
         let mut cursor = 5;
         self.vram
             .copy_from_slice(&data[cursor..cursor + self.vram.len()]);
@@ -603,17 +658,6 @@ const fn mirroring_to_byte(m: Mirroring) -> u8 {
     }
 }
 
-const fn byte_to_mirroring(b: u8, fallback: Mirroring) -> Mirroring {
-    match b {
-        0 => Mirroring::Horizontal,
-        1 => Mirroring::Vertical,
-        2 => Mirroring::SingleScreenA,
-        3 => Mirroring::SingleScreenB,
-        4 => Mirroring::FourScreen,
-        5 => Mirroring::MapperControlled,
-        _ => fallback,
-    }
-}
 #[cfg(test)]
 #[allow(clippy::cast_possible_truncation)]
 mod tests {
@@ -642,8 +686,9 @@ mod tests {
     fn synth_prg_with_vector(banks: usize) -> Box<[u8]> {
         let mut v = synth_prg(banks);
         let last = banks - 1;
-        v[last * PRG_BANK_8K + 0x1FFA] = 0x34;
-        v[last * PRG_BANK_8K + 0x1FFB] = 0x12;
+        // $FFFC/$FFFD, the CPU RESET vector (not the NMI vector at $FFFA).
+        v[last * PRG_BANK_8K + 0x1FFC] = 0x34;
+        v[last * PRG_BANK_8K + 0x1FFD] = 0x12;
         v
     }
 
@@ -816,15 +861,15 @@ mod tests {
                 variant,
             )
             .unwrap();
-            assert_eq!(m.cpu_read(0xFFFA), 0x34, "{variant:?}: reset low byte");
-            assert_eq!(m.cpu_read(0xFFFB), 0x12, "{variant:?}: reset high byte");
+            assert_eq!(m.cpu_read(0xFFFC), 0x34, "{variant:?}: RESET low byte");
+            assert_eq!(m.cpu_read(0xFFFD), 0x12, "{variant:?}: RESET high byte");
             // Move the $6000 window (on 1-3) to every bank in turn; the vector
             // must not move, because only the tail is fixed at $8000-$FFFF.
             if let Some(window) = variant.prg_window_start() {
                 for bank in 0..8u8 {
                     m.cpu_write(window, bank);
-                    assert_eq!(m.cpu_read(0xFFFA), 0x34, "{variant:?} bank {bank}");
-                    assert_eq!(m.cpu_read(0xFFFB), 0x12, "{variant:?} bank {bank}");
+                    assert_eq!(m.cpu_read(0xFFFC), 0x34, "{variant:?} bank {bank}");
+                    assert_eq!(m.cpu_read(0xFFFD), 0x12, "{variant:?} bank {bank}");
                 }
             }
         }
@@ -1051,6 +1096,44 @@ mod tests {
             vec![0u8; CHR_BANK_8K + 1].into_boxed_slice(),
             FdsConvSubmapper::Submapper2
         ));
+
+        // Four-screen: every PCB hard-wires two nametables, so no PCB can be
+        // this image. Refused on a CHR-RAM and a CHR-ROM board alike.
+        for variant in [FdsConvSubmapper::Submapper1, FdsConvSubmapper::Submapper4] {
+            let chr = if variant.chr_is_ram() {
+                vec![].into_boxed_slice()
+            } else {
+                synth_chr(1)
+            };
+            assert!(
+                FdsConv108::new(
+                    vec![0u8; 32 * 1024].into_boxed_slice(),
+                    chr,
+                    Mirroring::FourScreen,
+                    variant
+                )
+                .is_err(),
+                "{variant:?} must refuse a four-screen header"
+            );
+        }
+        // H/V and single-screen headers keep working unchanged.
+        for mirroring in [
+            Mirroring::Horizontal,
+            Mirroring::Vertical,
+            Mirroring::SingleScreenA,
+            Mirroring::SingleScreenB,
+        ] {
+            assert!(
+                FdsConv108::new(
+                    vec![0u8; 32 * 1024].into_boxed_slice(),
+                    vec![].into_boxed_slice(),
+                    mirroring,
+                    FdsConvSubmapper::Submapper3,
+                )
+                .is_ok(),
+                "{mirroring:?} must be accepted"
+            );
+        }
     }
 
     #[test]
@@ -1102,5 +1185,88 @@ mod tests {
             Err(MapperError::Invalid(_))
         ));
         assert_eq!(three.cpu_read(0x6000), 0, "a refused load changes nothing");
+    }
+
+    /// A save state must name a `(PRG, CHR)` latch pair some write sequence can
+    /// produce, and the mirroring the board actually has. PCB 2 loads both
+    /// latches from one write (so they always agree); PCBs 1/3 have no CHR
+    /// register and PCB 4 no PRG register, so those fields stay 0; mirroring is
+    /// hard-wired and never written.
+    #[test]
+    fn save_state_refuses_unreachable_latches_and_foreign_mirroring() {
+        // PCB 2: (5, 5) is reachable; an edited (5, 6) is not.
+        let mut two = rom_board(FdsConvSubmapper::Submapper2, 4);
+        two.cpu_write(0xE000, 5);
+        assert_eq!((two.prg_bank(), two.chr_bank()), (5, 5));
+        let two_blob = two.save_state();
+        let mut two_target = rom_board(FdsConvSubmapper::Submapper2, 4);
+        let mut split = two_blob.clone();
+        split[3] = 6; // CHR latch 6 while PRG stays 5
+        assert!(matches!(
+            two_target.load_state(&split),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            (two_target.prg_bank(), two_target.chr_bank()),
+            (0, 0),
+            "a refused load must leave both latches alone"
+        );
+        two_target.load_state(&two_blob).unwrap();
+        assert_eq!((two_target.prg_bank(), two_target.chr_bank()), (5, 5));
+
+        // PCBs 1 and 3 have no CHR register: a non-zero CHR bank is unreachable.
+        for variant in [FdsConvSubmapper::Submapper1, FdsConvSubmapper::Submapper3] {
+            let mut board = ram_board(variant);
+            let window = variant.prg_window_start().unwrap();
+            board.cpu_write(window, 5);
+            let blob = board.save_state();
+            let mut chr_only = blob.clone();
+            chr_only[3] = 6;
+            let mut target = ram_board(variant);
+            assert!(
+                matches!(target.load_state(&chr_only), Err(MapperError::Invalid(_))),
+                "{variant:?} must refuse a CHR bank it cannot select"
+            );
+            target.load_state(&blob).unwrap();
+            assert_eq!(target.prg_bank(), 5, "{variant:?} keeps the reachable pair");
+        }
+
+        // PCB 4 has no PRG register: a non-zero PRG bank is unreachable.
+        let mut four = rom_board(FdsConvSubmapper::Submapper4, 2);
+        four.cpu_write(0x8000, 1);
+        let four_blob = four.save_state();
+        let mut prg_only = four_blob.clone();
+        prg_only[2] = 3;
+        let mut four_target = rom_board(FdsConvSubmapper::Submapper4, 2);
+        assert!(matches!(
+            four_target.load_state(&prg_only),
+            Err(MapperError::Invalid(_))
+        ));
+        four_target.load_state(&four_blob).unwrap();
+        assert_eq!(four_target.chr_bank(), 1);
+
+        // Mirroring is hard-wired: a horizontal board's blob edited to vertical
+        // (or to an unknown 255) is not this board's state.
+        let mut horizontal = FdsConv108::new(
+            synth_prg(8),
+            vec![].into_boxed_slice(),
+            Mirroring::Horizontal,
+            FdsConvSubmapper::Submapper1,
+        )
+        .unwrap();
+        let h_blob = horizontal.save_state();
+        let mut vertical = ram_board(FdsConvSubmapper::Submapper1);
+        assert!(matches!(
+            vertical.load_state(&h_blob),
+            Err(MapperError::Invalid(_))
+        ));
+        let mut unknown = h_blob.clone();
+        unknown[4] = 255;
+        assert!(matches!(
+            horizontal.load_state(&unknown),
+            Err(MapperError::Invalid(_))
+        ));
+        horizontal.load_state(&h_blob).unwrap();
+        assert_eq!(horizontal.current_mirroring(), Mirroring::Horizontal);
     }
 }

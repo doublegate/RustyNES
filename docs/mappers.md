@@ -1125,15 +1125,20 @@ header, not a board ambiguity.
 The page's FCEUX/Mesen write-address snippet (`(addr & $9000) == $8000` or
 `addr >= $F000` loads a shared PRG/CHR latch, otherwise the CHR latch takes
 `value & 1`) is the compatibility fallback for emulators that do not
-disambiguate. It is not used here: it does not say what the fixed-PRG Pro
+disambiguate. Note what the mask actually covers: it is true at `$8000-$8FFF`,
+`$A000-$AFFF`, `$C000-$CFFF` **and `$E000-$EFFF`**, so the shared branch spans
+`$E000-$FFFF` too and only `$9000-$9FFF`, `$B000-$BFFF` and `$D000-$DFFF` are
+CHR-only. It is not used here: it does not say what the fixed-PRG Pro
 Wrestling board does with the `$6000` window its shared branch still loads, and
-it disagrees with the PCB descriptions where a submapper-3 write lands in
-`$9000-$9FFF`, `$B000-$BFFF` or `$D000-$EFFF`, or a submapper-2 write lands in
-`$E000-$EFFF`: the snippet would set no PRG bank, while the PCB's own window
-answers the whole range. The page's next section provides a complete
-disambiguation, after which each image uses its PCB's exact window; which decode
-is right for a particular game's write addresses is not something the page
-states.
+it disagrees with the PCB descriptions where a submapper-1 write lands in
+`$8000-$8FFF`, `$A000-$AFFF`, `$C000-$CFFF` or `$E000-$EFFF` (PCB 1 ignores
+everything below `$F000`), where a submapper-3 write lands in `$9000-$9FFF`,
+`$B000-$BFFF` or `$D000-$DFFF` (PCB 3 answers the whole `$8000-$FFFF` range),
+or where a submapper-4 write lands in the shared branch (PCB 4 has no PRG
+register). Submapper 2's `$E000-$FFFF` window is the one the snippet reproduces
+exactly. The page's next section provides a complete disambiguation, after
+which each image uses its PCB's exact window; which decode is right for a
+particular game's write addresses is not something the page states.
 
 | iNES | Sub | Board (page) | Tier | IRQ | Notes |
 |---:|---:|---|---|---|---|
@@ -1150,9 +1155,16 @@ CHR register keeps all eight bits (the page's heuristic's `value & 1` is
 indistinguishable on Pro Wrestling's two CHR banks); and an image whose header
 contradicts its submapper's CHR backing (CHR-ROM on a CHR-RAM PCB, or none on a
 CHR-ROM PCB) is refused with `RomError::InvalidConfig` rather than guessed, as is
-a PRG-ROM smaller than the fixed 32 KiB. PCB 4's register list has only the CHR
-select, so its `$8000-$FFFF` write changes no PRG bank; whether the hardware also
-latches a PRG value nothing reads is unobservable and not modelled.
+a PRG-ROM smaller than the fixed 32 KiB, and so is a **four-screen** header:
+the page says all four PCBs hard-wire two nametables, so no PCB is a four-screen
+board and the header is refused rather than silently reported as a layout the
+PPU then aliases to vertical. PCB 4's register list has only the CHR select, so
+its `$8000-$FFFF` write changes no PRG bank; whether the hardware also latches a
+PRG value nothing reads is unobservable and not modelled. A save state is
+validated the same way: its mirroring byte must match the board's hard-wired
+layout, and its `(PRG, CHR)` pair must be one a write can produce (equal on PCB
+2, CHR 0 on PCBs 1/3, PRG 0 on PCB 4); anything else is `MapperError::Invalid`
+and leaves the board unchanged.
 
 **BestEffort**: page-only evidence with chosen power-on values and no staged
 dump. The boot-smoke sweep's generic fixture does reach this board's reset
