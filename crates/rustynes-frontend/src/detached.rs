@@ -194,6 +194,21 @@ impl DetachedManager {
         let attrs = WindowAttributes::default()
             .with_title(title)
             .with_inner_size(LogicalSize::new(size.0.max(1), size.1.max(1)));
+        // v3.7.2 — the same desktop `app_id` as the main window, so the
+        // shell groups a detached panel under the RustyNES launcher. The
+        // `cfg` is `app::with_desktop_app_id`'s own (winit's Wayland / X11
+        // platforms; this module is native-only).
+        #[cfg(all(
+            unix,
+            not(any(
+                target_os = "redox",
+                target_family = "wasm",
+                target_os = "android",
+                target_os = "ios",
+                target_os = "macos"
+            ))
+        ))]
+        let attrs = crate::app::with_desktop_app_id(attrs);
         let window = Arc::new(
             event_loop
                 .create_window(attrs)

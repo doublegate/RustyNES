@@ -4,9 +4,11 @@
 //! clap 4 derive `Command` that preserves the historical contract:
 //!
 //! - `rustynes <ROM>` loads + runs the ROM (positional).
-//! - `rustynes` with no ROM prints help and exits 2 (the native binary has no
-//!   bare-launch path — `app::run` always loads a cartridge; this matches the
-//!   pre-clap behavior). Load further ROMs from the menu / F12 inside a session.
+//! - `rustynes` with no ROM opens the window on the always-on egui shell with
+//!   no cartridge loaded (v3.7.2, the "bare launch"; [`Cli::windowed_launch`]),
+//!   from which the File menu, F12 or drag-and-drop load one. Until v3.7.2 it
+//!   printed the long help and exited 2, so a desktop launcher's
+//!   `Exec=rustynes %f` started without a file failed outright.
 //! - a bad argument exits with code 2 (clap's default usage-error code).
 //!
 //! It adds `rustynes help [<topic>]` (and `--interactive`), shell completions
@@ -48,6 +50,7 @@ pub fn cli_styles() -> Styles {
 const AFTER_HELP: &str = color_print::cstr!(
     "<bold><underline>Examples:</underline></bold>
   <cyan>rustynes</cyan> <cyan!>game.nes</cyan!>            Load and run a ROM
+  <cyan>rustynes</cyan>                     Open with no ROM (File menu / F12 to load one)
   <cyan>rustynes</cyan> <cyan!>help mappers</cyan!>        Show the supported-mapper reference
   <cyan>rustynes</cyan> <cyan!>help</cyan!>                Browse all help topics (interactive on a TTY)
   <cyan>rustynes</cyan> <cyan!>completions fish</cyan!>    Print a shell-completion script
@@ -69,8 +72,9 @@ See <cyan>rustynes help &lt;topic&gt;</cyan> for: controls, hotkeys, gamepad, fe
     author,
     about = "RustyNES — a cycle-accurate NES / Famicom emulator (winit + wgpu + cpal + egui).",
     long_about = "RustyNES — a cycle-accurate Nintendo Entertainment System emulator written in \
-                  pure Rust.\n\nPass a ROM path to load and run it. Once a session is open you \
-                  can load further ROMs from the File menu, with F12, or by drag-and-drop.",
+                  pure Rust.\n\nPass a ROM path to load and run it, or none to open the window \
+                  with no ROM loaded. Either way you can load ROMs from the File menu, \
+                  with F12, or by drag-and-drop.",
     after_help = AFTER_HELP,
     styles = cli_styles(),
     disable_help_subcommand = true,
@@ -78,8 +82,8 @@ See <cyan>rustynes help &lt;topic&gt;</cyan> for: controls, hotkeys, gamepad, fe
 pub struct Cli {
     /// Path to the `.nes` / `.fds` / `.zip` / `.nsf` ROM to load and run.
     ///
-    /// Load further ROMs from the File menu, with F12, or by drag-and-drop
-    /// once a session is open.
+    /// Optional: without it the window opens with no ROM loaded. Load ROMs
+    /// from the File menu, with F12, or by drag-and-drop.
     #[arg(value_name = "ROM", value_hint = clap::ValueHint::FilePath)]
     pub rom: Option<PathBuf>,
 
@@ -359,6 +363,70 @@ pub enum CliCommand {
         #[arg(long, value_name = "TEXT", default_value = "")]
         copyright: String,
     },
+}
+
+/// What the plain windowed run (no subcommand) should open — the decision
+/// [`Cli::windowed_launch`] makes from the parsed arguments (v3.7.2).
+///
+/// A pure value, separate from the run itself, so the launch policy is
+/// unit-testable without a display, a GPU or an audio device: `main.rs` only
+/// maps each variant onto `app::run_with`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowedLaunch {
+    /// Open the window and load this ROM (`rustynes game.nes`).
+    Rom(PathBuf),
+    /// Open the window on the always-on egui shell with NO cartridge: the
+    /// bare launch (`rustynes`, or a desktop entry's `Exec=rustynes %f` started
+    /// with no file). The same state File > Close ROM returns to; the File
+    /// menu, F12 and drag-and-drop load the first ROM.
+    Empty,
+}
+
+/// Why the plain windowed run refused its arguments: a usage error, reported
+/// with exit code 2 like clap's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowedLaunchError(pub &'static str);
+
+impl std::fmt::Display for WindowedLaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for WindowedLaunchError {}
+
+impl Cli {
+    /// Decide what the windowed run (no subcommand) opens (v3.7.2).
+    ///
+    /// - A ROM argument: [`WindowedLaunch::Rom`], as before.
+    /// - No ROM and no ROM-dependent flag: [`WindowedLaunch::Empty`], the bare
+    ///   launch. Until v3.7.2 this printed the long help and exited 2.
+    /// - No ROM but `--splits` / `--memif`: an error. Both time or publish a
+    ///   RUN from its first frame (the speedrun host is installed on the core
+    ///   before the startup ROM's first frame); with no ROM there is no run,
+    ///   and silently attaching a timer to whichever game is opened later
+    ///   from the menu would time something other than what was asked for.
+    ///   (`--splits-json` already `requires = "splits"` at the clap level.)
+    ///
+    /// The subcommands (`verify`, `speedrun`, `dump-check`, `patch-regress`,
+    /// `stems`, `nsf-rip`) are not decided here: each declares its ROM as a
+    /// REQUIRED clap argument, so clap itself refuses them without one (exit
+    /// 2) before this is reached. `cli::tests` pins both halves.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowedLaunchError`] when a flag that needs a ROM is given without
+    /// one.
+    pub fn windowed_launch(&self) -> Result<WindowedLaunch, WindowedLaunchError> {
+        match &self.rom {
+            Some(rom) => Ok(WindowedLaunch::Rom(rom.clone())),
+            None if self.splits.is_some() || self.memif => Err(WindowedLaunchError(
+                "--splits and --memif time a run from its first frame, so they need a ROM: \
+                 rustynes <ROM> --splits <FILE>",
+            )),
+            None => Ok(WindowedLaunch::Empty),
+        }
+    }
 }
 
 /// Parse `std::env::args`, returning the typed [`Cli`].
@@ -658,6 +726,71 @@ mod tests {
         let cli = Cli::try_parse_from(["rustynes"]).unwrap();
         assert!(cli.rom.is_none());
         assert!(cli.command.is_none());
+    }
+
+    /// v3.7.2 — the bare launch: no ROM and no ROM-dependent flag selects the
+    /// windowed empty shell, not a usage error. (Until v3.7.2 `main.rs` printed
+    /// the long help and exited 2 here, which broke a desktop entry's
+    /// `Exec=rustynes %f` launched without a file.)
+    #[test]
+    fn no_rom_selects_the_windowed_empty_shell() {
+        let cli = Cli::try_parse_from(["rustynes"]).unwrap();
+        assert_eq!(cli.windowed_launch(), Ok(WindowedLaunch::Empty));
+        // A global flag that needs no ROM does not change that.
+        let cli = Cli::try_parse_from(["rustynes", "--color", "never"]).unwrap();
+        assert_eq!(cli.windowed_launch(), Ok(WindowedLaunch::Empty));
+    }
+
+    #[test]
+    fn a_rom_argument_selects_that_rom() {
+        let cli = Cli::try_parse_from(["rustynes", "game.nes"]).unwrap();
+        assert_eq!(
+            cli.windowed_launch(),
+            Ok(WindowedLaunch::Rom(std::path::PathBuf::from("game.nes")))
+        );
+        // The speedrun flags are fine WITH a ROM.
+        let cli = Cli::try_parse_from(["rustynes", "game.nes", "--splits", "s.toml"]).unwrap();
+        assert!(matches!(cli.windowed_launch(), Ok(WindowedLaunch::Rom(_))));
+    }
+
+    /// `--splits` / `--memif` time a run from its first frame; without a ROM
+    /// there is no run, so the windowed launch refuses them rather than
+    /// opening a shell with a timer attached to nothing.
+    #[test]
+    fn speedrun_flags_without_a_rom_are_refused() {
+        for argv in [
+            &["rustynes", "--splits", "s.toml"][..],
+            &["rustynes", "--memif"][..],
+            &["rustynes", "--splits", "s.toml", "--splits-json", "o.json"][..],
+        ] {
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let err = cli.windowed_launch().unwrap_err();
+            assert!(err.to_string().contains("need a ROM"), "{argv:?}: {err}");
+        }
+    }
+
+    /// Every subcommand that reads a cartridge still refuses to run without
+    /// one: clap rejects it as a missing required argument (exit 2) before the
+    /// windowed-launch decision is ever reached. Only the plain windowed run
+    /// gained a no-ROM mode in v3.7.2.
+    #[test]
+    fn rom_requiring_subcommands_still_error_without_a_rom() {
+        for argv in [
+            &["rustynes", "verify", "run.rnm"][..],
+            &["rustynes", "speedrun", "--splits", "s.toml"][..],
+            &["rustynes", "dump-check"][..],
+            &["rustynes", "patch-regress"][..],
+            &["rustynes", "stems"][..],
+            &["rustynes", "nsf-rip"][..],
+        ] {
+            let err = Cli::try_parse_from(argv).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::MissingRequiredArgument,
+                "{argv:?} must still demand its ROM"
+            );
+            assert_eq!(err.exit_code(), 2, "{argv:?}");
+        }
     }
 
     #[test]

@@ -27,6 +27,24 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The desktop binary opens with no ROM.** Run bare (`rustynes`, or from the
+  Linux archive's desktop entry, whose `Exec=rustynes %f` a launcher starts
+  with no file), it printed the long help and exited 2, so the menu entry
+  failed with "Failed to launch process (status code: 2)". It now opens the
+  window on the always-on shell with no cartridge, the same state File >
+  Close ROM leaves, and the File menu, F12 or drag-and-drop load one. A ROM
+  argument works as before; `--splits` and `--memif` without a ROM are a
+  usage error (exit 2), and every subcommand that reads a cartridge (`verify`,
+  `speedrun`, `dump-check`, `patch-regress`, `stems`, `nsf-rip`) still
+  refuses to run without one. With no ROM the title is plain "RustyNES".
+- **The desktop shell recognises the window.** Every native window now sets
+  the Wayland app_id and X11 `WM_CLASS` to `rustynes` (it had no app_id on
+  Wayland), so KWin and other shells match it to the desktop entry: the right
+  taskbar icon, and pinning targets the launcher. Detached debugger panels
+  carry the same id.
+- **The shipped desktop entry** adds `application/x-fds-disk` to its MIME types
+  (beside `application/x-nes-rom`), `StartupNotify=true` and
+  `StartupWMClass=rustynes`; it passes `desktop-file-validate`.
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were
   committed without the executable bit, because the trees they came from have

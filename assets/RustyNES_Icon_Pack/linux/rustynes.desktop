@@ -8,4 +8,6 @@ Icon=rustynes
 Terminal=false
 Categories=Game;Emulator;
 Keywords=NES;Nintendo;emulator;retro;
-MimeType=application/x-nes-rom;
+MimeType=application/x-nes-rom;application/x-fds-disk;
+StartupNotify=true
+StartupWMClass=rustynes

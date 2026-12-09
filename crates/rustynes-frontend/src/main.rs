@@ -131,7 +131,7 @@ fn main() -> ExitCode {
             },
         )),
         None => run_emulator(
-            cli.rom,
+            cli.windowed_launch(),
             &rustynes_frontend::speedrun_host::SpeedrunOptions {
                 splits: cli.splits,
                 splits_json: cli.splits_json,
@@ -359,26 +359,32 @@ fn run_verify(movie_path: &std::path::Path, rom_path: &std::path::Path) -> ExitC
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_emulator(
-    rom: Option<std::path::PathBuf>,
+    launch: Result<cli::WindowedLaunch, cli::WindowedLaunchError>,
     speedrun: &rustynes_frontend::speedrun_host::SpeedrunOptions,
 ) -> ExitCode {
-    // No ROM: the native binary has no bare-launch path (`app::run` always
-    // loads a cartridge), so — preserving the historical behavior — print the
-    // long help and exit with the usage code. Use the menu / F12 inside a
-    // running session, or pass a ROM here. (A browser tab opens bare via the
-    // separate wasm entry point.)
-    let Some(rom_path) = rom else {
-        let _ = Cli::command().print_long_help();
-        println!();
-        return ExitCode::from(2);
+    // v3.7.2 — the launch policy is decided by the pure, unit-tested
+    // `Cli::windowed_launch`; this only maps it onto the run. With no ROM the
+    // window opens on the always-on egui shell with no cartridge (the bare
+    // launch, `App::new_without_rom`), so a desktop entry's `Exec=rustynes %f`
+    // started without a file works. Until v3.7.2 this printed the long help
+    // and exited 2. `--splits` / `--memif` without a ROM stay a usage error.
+    let rom_path = match launch {
+        Ok(cli::WindowedLaunch::Rom(path)) => Some(path),
+        Ok(cli::WindowedLaunch::Empty) => None,
+        Err(e) => {
+            eprintln!("rustynes: {e}");
+            return ExitCode::from(2);
+        }
     };
 
-    if !rom_path.exists() {
+    if let Some(rom_path) = rom_path.as_deref()
+        && !rom_path.exists()
+    {
         eprintln!("rustynes: ROM file not found: {}", rom_path.display());
         return ExitCode::from(1);
     }
 
-    match app::run_with(&rom_path, speedrun) {
+    match app::run_with(rom_path.as_deref(), speedrun) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rustynes: {e}");
