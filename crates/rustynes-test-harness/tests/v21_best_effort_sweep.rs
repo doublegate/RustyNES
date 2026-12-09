@@ -218,9 +218,19 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // publishes no register map; the model is written from a black-box
     // measurement whose open questions (write window, power-on select, reset)
     // the module documents and its tests pin.
+    //
+    // 28 -> 29 (unreleased): 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
+    // Its NESdev page defers to a reference emulator's source, so the model is
+    // written from a black-box measurement recorded in the Unko project, which
+    // fixes the register set and the IRQ cadence but leaves the power-on banks,
+    // the `$F000` write's effect and the counter's mid-frame behaviour to this
+    // model; there is no redistributable fixture either. 222 needs no
+    // `synth_for` arm: its reset vector sits in the fixed last 16 KiB, which
+    // `synth_rom` already writes (pinned in the module by
+    // `the_reset_vector_always_comes_from_the_fixed_tail`).
     assert_eq!(
         ids.len(),
-        28,
+        29,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

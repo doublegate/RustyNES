@@ -230,6 +230,27 @@ The module also states, and its tests pin, every choice the prose left open (the
 write window, the `$5000` mirror, power-on and RESET, mirroring, CHR-RAM and
 bank wrapping).
 
+**Mapper 222 (CTC-31 / *Dragon Ninja*), written from a measurement (v3.8.0).**
+This board's NESdev page publishes no register map of its own; its only named
+source is a reference emulator's implementation, which the firewall forbids
+reading. Its behaviour therefore comes from the same kind of oracle as mapper
+216's: a **black-box measurement recorded as prose** in Unko (MIT, same
+maintainer), `docs/mapper-audit.md` §"Dragon Ninja / CTC-31 (222)". That
+measurement — eight 1 KiB CHR banks across `$B000-$E002`, two switchable 8 KiB
+PRG banks at `$8000`/`$A000` with the last 16 KiB fixed, a mirroring register at
+`$9000`, and an A12-rise IRQ that counts rendered scanlines and fires after 240
+with `$F000` as its reload — was produced by observing six local images and
+validated by rendering (6/6 load and render at 600 frames, including the *Dragon
+Ninja* title screen). No Unko source was read, no emulator source and no HDL was
+consulted, and no code was copied: `crates/rustynes-mappers/src/m222_ctc31.rs` is
+independent Rust written from that prose, in the crate's board idioms. The
+module's top comment says so at the site, and it is recorded here in §3 rather
+than §1 because no code is derived. The module also states, and its tests pin,
+every choice the prose left open (power-on banks, `$F000` as a reload value
+rather than an enable, what an `$F000` write does to the running counter, a
+reload of 0, rendering off, register width and bank wrapping, and whether the
+switchable registers may name the fixed tail).
+
 **Status, not a verdict.** The paragraphs above record what was examined and what
 was found; they are deliberately not a clearance. This project's provenance rules
 (`docs/ai-emulator-provenance-guardrails.md`) forbid self-certifying license
