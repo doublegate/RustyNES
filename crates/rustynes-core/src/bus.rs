@@ -350,6 +350,13 @@ pub struct SystemBus {
     /// `$8000-$FFFF` read path skips the per-read `cpu_read_unmapped`
     /// dispatch. Constant per mapper type; NOT part of the save-state.
     prg_may_unmap: bool,
+    /// v3.8.0 — [`Mapper::may_drive_partial_prg`], cached beside
+    /// [`Self::mapper_caps`] with the same refresh points. When `false` (every
+    /// board but mapper 59) the `$8000-$FFFF` read path skips the per-read
+    /// `cpu_read_driven_mask` dispatch, as it always has; when `true` the bus
+    /// merges the mask above `$6000` exactly as it does for `$4020-$5FFF`.
+    /// Constant per mapper type; NOT part of the save-state.
+    prg_partial_mask: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
     /// [`PpuBusAdapter`]. When `false` (every board but the MMC5) the PPU's
@@ -968,6 +975,7 @@ impl SystemBus {
         // mapper type); the per-cycle hot loop reads the copy.
         let mapper_caps = mapper.caps();
         let prg_may_unmap = mapper.may_unmap_prg_rom();
+        let prg_partial_mask = mapper.may_drive_partial_prg();
         let ppu_read_snoop = mapper.snoops_ppu_reads();
         let mut bus = Self {
             ram: fresh_ram(),
@@ -977,6 +985,7 @@ impl SystemBus {
             mapper,
             mapper_caps,
             prg_may_unmap,
+            prg_partial_mask,
             ppu_read_snoop,
             // Set by `with_sample_rate` (iNES path); stays `None` for FDS.
             rom_bytes: None,
@@ -1318,6 +1327,7 @@ impl SystemBus {
                 // the invariant mechanical).
                 self.mapper_caps = self.mapper.caps();
                 self.prg_may_unmap = self.mapper.may_unmap_prg_rom();
+                self.prg_partial_mask = self.mapper.may_drive_partial_prg();
                 self.ppu_read_snoop = self.mapper.snoops_ppu_reads();
                 // v3.1.0: a fresh board starts on its header's MMC3 revision;
                 // the override is configuration and carries over.
@@ -3963,8 +3973,11 @@ impl SystemBus {
                     let raw = self.mapper.cpu_read(addr);
                     // Register-window reads may drive only some data bits; the
                     // rest keep the floating latch (v2.7.2, core audit §4.5).
-                    // Limited to `$4020-$5FFF`, so PRG fetches pay nothing.
-                    let raw = if addr < 0x6000 {
+                    // `$4020-$5FFF` always asks; `$8000-$FFFF` asks only a board
+                    // that declares `may_drive_partial_prg` (mapper 59's jumper
+                    // read), so ordinary PRG fetches pay one cached bool and no
+                    // virtual call.
+                    let raw = if addr < 0x6000 || (self.prg_partial_mask && addr >= 0x8000) {
                         let driven = self.mapper.cpu_read_driven_mask(addr);
                         (self.open_bus & !driven) | (raw & driven)
                     } else {
@@ -5538,6 +5551,93 @@ mod partial_drive_tests {
         assert_eq!(v & 0x07, 0x03, "the driven bits are the register");
         assert_eq!(v & 0xF8, 0xA8, "the undriven bits are the floating latch");
         assert_eq!(bus.open_bus, v, "and the latch keeps them");
+    }
+
+    /// BMC-T3H53 (mapper 59): with A8 set, a read of `$8000-$FFFF` returns the
+    /// board's jumper/DIP value on D1-D0 and leaves D7-D2 to the CPU bus latch
+    /// (`nesdev_wiki/INES_Mapper_059`). The board returns only its two bits and
+    /// declares `may_drive_partial_prg`, so the bus composes the byte above
+    /// `$6000` exactly as it does for `$4020-$5FFF`.
+    ///
+    /// The latch is seeded by a *console-RAM* read, which is the case the old
+    /// mapper-local shadow got wrong: it only moved on `$8000-$FFFF` reads, so
+    /// code running from RAM saw stale upper bits.
+    #[test]
+    fn a_mapper_59_jumper_read_composes_the_bus_latch_and_the_jumper() {
+        // 8 x 16 KiB PRG and 8 KiB CHR-ROM: the shape mapper 59 accepts.
+        let mut rom = Vec::with_capacity(16 + 8 * 0x4000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(8); // 8 x 16 KiB PRG
+        rom.push(1); // 8 KiB CHR-ROM
+        rom.push(0xB1); // mapper 59 low nibble 11, vertical
+        rom.push(0x30); // mapper mid nibble 3
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 8 * 0x4000 + 0x2000, 0);
+
+        let (cart, _) = rustynes_mappers::parse(&rom).expect("mapper 59 parses");
+        let mapper = rustynes_mappers::T3h53::new(cart.prg_rom.clone(), cart.chr_rom.clone())
+            .expect("mapper 59 constructs")
+            .with_jumper(0b10);
+        let mut bus = SystemBus::from_cart_and_mapper(cart, Box::new(mapper), DEFAULT_SAMPLE_RATE);
+
+        // A read executed from console RAM. The CPU fetched `AD 00 80` from RAM,
+        // so the address-high operand `$80` is what the last bus cycle drove.
+        let seed = |bus: &mut SystemBus| {
+            bus.cpu_write(0x0200, 0x80);
+            assert_eq!(bus.raw_cpu_read(0x0200), 0x80);
+        };
+
+        // A8 = 0: the window is PRG-ROM, and the mask is the whole byte, so the
+        // latch cannot leak into it.
+        seed(&mut bus);
+        assert_eq!(
+            bus.raw_cpu_read(0x8000),
+            0x00,
+            "A8 clear: PRG-ROM, not a latch-composed jumper read"
+        );
+
+        // A8 = 1: D1-D0 are the jumper, D7-D2 are the latch the RAM read left.
+        seed(&mut bus);
+        bus.mapper.cpu_write(0x8100, 0x00);
+        let v = bus.raw_cpu_read(0x8000);
+        assert_eq!(v & 0x03, 0b10, "D1-D0 are the board's jumper input");
+        assert_eq!(v & 0xFC, 0x80, "D7-D2 are the CPU bus latch");
+        assert_eq!(v, 0x82, "the composed byte");
+        assert_eq!(bus.open_bus, 0x82, "and it latches like any other read");
+    }
+
+    /// Negative control for the cached `may_drive_partial_prg` gate: a board
+    /// that does not declare it keeps its mask out of the PRG path. Mapper
+    /// 163's `cpu_read_driven_mask` returns `$04` for *every* address (its
+    /// register window is `$5100`), so an unconditional merge above `$6000`
+    /// would strip D2 from every PRG byte. This is the blast-radius check for
+    /// the mapper-59 bus change.
+    #[test]
+    fn a_board_without_the_capability_keeps_its_mask_out_of_the_prg_path() {
+        let mut rom = Vec::with_capacity(16 + 0x8000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2); // 2 x 16 KiB = 32 KiB PRG
+        rom.push(0); // CHR-RAM
+        rom.push(0x31); // mapper 163 low nibble 3, vertical
+        rom.push(0xA0); // mapper mid nibble 10
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000, 0xFF); // PRG all ones
+
+        let (cart, _) = rustynes_mappers::parse(&rom).expect("mapper 163 parses");
+        let mapper = rustynes_mappers::Nanjing163::new(cart.prg_rom.clone(), cart.mirroring)
+            .expect("mapper 163 constructs");
+        assert!(
+            !mapper.may_drive_partial_prg(),
+            "mapper 163 must not declare the partial-PRG capability"
+        );
+        let mut bus = SystemBus::from_cart_and_mapper(cart, Box::new(mapper), DEFAULT_SAMPLE_RATE);
+
+        bus.open_bus = 0x00; // if the mask leaked in, D2 would be cleared
+        assert_eq!(
+            bus.raw_cpu_read(0x8000),
+            0xFF,
+            "PRG bytes above $6000 are not masked for this board"
+        );
     }
 }
 

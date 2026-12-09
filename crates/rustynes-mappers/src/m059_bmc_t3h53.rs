@@ -41,15 +41,13 @@
 //! defaults it to 0 and exposes [T3h53::with_jumper] for a host or a test that
 //! knows the populated value.
 //!
-//! The crate's CPU bus merges a [Mapper::cpu_read_driven_mask] only for
-//! $4020-$5FFF (see docs/mappers.md, "Open bus"), so above $6000 the mapper has
-//! to reproduce the open-bus upper bits itself: it keeps a shadow of the last
-//! byte it drove and substitutes the jumper bits into D1-D0. The shadow is exact
-//! for the usual case, where the instruction that reads the latch was fetched
-//! from PRG-ROM through this mapper; reads from console RAM or the PPU, which the
-//! mapper never sees, leave it one bus cycle stale. The driven mask is still
-//! reported as $03 for the window, which is what a future bus that applies the
-//! mask to PRG space would need.
+//! The board drives only D1-D0 of such a read. It returns just the jumper bits
+//! and reports [Mapper::cpu_read_driven_mask] $03 for the window, and declares
+//! [Mapper::may_drive_partial_prg] so the CPU bus composes D7-D2 from its own
+//! latch -- exactly as it already does for $4020-$5FFF. The latch is whatever
+//! the last CPU bus cycle drove, so a read executed from console RAM (whose
+//! address-high fetch put `$80` on the bus) composes correctly; a mapper-local
+//! shadow that only moved on $8000-$FFFF reads would be one cycle stale there.
 //!
 //! # Power-on, reset and the lock
 //!
@@ -94,7 +92,7 @@ const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-const SAVE_STATE_VERSION: u8 = 1;
+const SAVE_STATE_VERSION: u8 = 2;
 
 /// The latch keeps address bits A9-A0. A15 is always 1 on a write; A14-A10
 /// (and A15's fixed value) do not reach the fields.
@@ -111,9 +109,6 @@ pub struct T3h53 {
     locked: bool,
     /// The board's jumper/DIP input on D1-D0. A hardware constant, not state.
     jumper: u8,
-    /// Shadow of the last byte this mapper drove, for the open-bus upper bits of
-    /// a jumper read (the bus does not merge the driven mask above $6000).
-    open_bus: u8,
 }
 
 impl T3h53 {
@@ -147,7 +142,6 @@ impl T3h53 {
             reg: 0,
             locked: false,
             jumper: 0,
-            open_bus: 0,
         })
     }
 
@@ -201,10 +195,13 @@ impl T3h53 {
     }
 
     /// The byte a read of addr returns, without side effects.
+    ///
+    /// A jumper read returns only the two bits the board drives; the bus keeps
+    /// D7-D2 from its own latch (see [Mapper::cpu_read_driven_mask]).
     fn read_byte(&self, addr: u16) -> u8 {
         if (0x8000..=0xFFFF).contains(&addr) {
             if self.jumper_read_enabled() {
-                (self.open_bus & 0xFC) | self.jumper
+                self.jumper
             } else {
                 self.prg_byte(addr)
             }
@@ -236,14 +233,9 @@ impl Mapper for T3h53 {
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
-        let value = self.read_byte(addr);
-        if (0x8000..=0xFFFF).contains(&addr) {
-            self.open_bus = value;
-        }
-        value
+        self.read_byte(addr)
     }
 
-    /// A debugger peek must not move the open-bus shadow.
     fn cpu_peek(&mut self, addr: u16) -> u8 {
         self.read_byte(addr)
     }
@@ -266,11 +258,12 @@ impl Mapper for T3h53 {
         matches!(addr, 0x4020..=0x7FFF)
     }
 
+    /// A jumper read drives D1-D0 and leaves D7-D2 open bus.
+    ///
+    /// Above `$6000` the bus merges this mask only because the board declares
+    /// [Mapper::may_drive_partial_prg]; it composes D7-D2 from the CPU bus
+    /// latch, which is what a RAM-executed read of the window needs.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
-        // A jumper read drives D1-D0 and leaves D7-D2 open bus. The bus consults
-        // this mask only for $4020-$5FFF, so cpu_read composes the shadow for
-        // $8000-$FFFF itself; this reports the contract for a bus that later
-        // applies it to PRG space.
         if (0x8000..=0xFFFF).contains(&addr) && self.jumper_read_enabled() {
             0x03
         } else {
@@ -278,10 +271,8 @@ impl Mapper for T3h53 {
         }
     }
 
-    fn notify_floating_read(&mut self, _addr: u16, value: u8) {
-        // Keep the jumper-read open-bus shadow on the bus's latch for the
-        // $4020-$7FFF window this board leaves undriven.
-        self.open_bus = value;
+    fn may_drive_partial_prg(&self) -> bool {
+        true
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
@@ -354,17 +345,18 @@ impl Mapper for T3h53 {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(5 + self.vram.len());
+        // Version 2 dropped the mapper-local open-bus shadow: the CPU bus
+        // supplies the undriven bits of a jumper read now.
+        let mut out = Vec::with_capacity(4 + self.vram.len());
         out.push(SAVE_STATE_VERSION);
         out.extend_from_slice(&self.reg.to_le_bytes());
         out.push(u8::from(self.locked));
-        out.push(self.open_bus);
         out.extend_from_slice(&self.vram);
         out
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
-        let expected = 5 + self.vram.len();
+        let expected = 4 + self.vram.len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -374,10 +366,26 @@ impl Mapper for T3h53 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
-        self.reg = u16::from_le_bytes([data[1], data[2]]);
-        self.locked = data[3] != 0;
-        self.open_bus = data[4];
-        self.vram.copy_from_slice(&data[5..]);
+        let reg = u16::from_le_bytes([data[1], data[2]]);
+        let locked = data[3] != 0;
+        // The latch only ever holds A9-A0 (`addr & REG_MASK`): every write in
+        // $8000-$FFFF masks the address with it.
+        if reg & !REG_MASK != 0 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 59 latch {reg:#06x} has bits outside REG_MASK {REG_MASK:#06x}"
+            )));
+        }
+        // A locked latch is only reachable from a write whose A9 is set; the
+        // lock and the latch are loaded by the same address. (Locked with A9
+        // set *is* reachable after a RESET, which clears only the lock.)
+        if locked && reg & 0x0200 == 0 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 59 latch {reg:#06x} is locked but A9 is clear: no write sets the lock without it"
+            )));
+        }
+        self.reg = reg;
+        self.locked = locked;
+        self.vram.copy_from_slice(&data[4..]);
         Ok(())
     }
 }
@@ -565,25 +573,36 @@ mod tests {
     }
 
     #[test]
-    fn jumper_read_drives_low_two_bits_and_keeps_open_bus() {
+    fn jumper_read_drives_only_the_low_two_bits() {
         let mut m = board().with_jumper(0b10);
-        // Seed the open-bus shadow as a read of $A8 would.
-        m.notify_floating_read(0x6000, 0xA8);
-        // A8 = 1: the window now returns the jumper value.
+        // A8 = 1: the window now answers with the jumper value.
         m.cpu_write(0x8000 | 0x0100, 0x00);
 
+        // The board drives D1-D0 and nothing else. The bus composes D7-D2 from
+        // its own latch, so the mapper returns just the jumper bits -- no local
+        // shadow of what it last drove (which only moved on $8000-$FFFF reads).
         let v = m.cpu_read(0x8000);
-        assert_eq!(v & 0x03, 0b10, "D1-D0 are the jumper");
-        assert_eq!(v & 0xFC, 0xA8, "D7-D2 are open bus");
-        assert_eq!(m.cpu_read_driven_mask(0x8000), 0x03);
+        assert_eq!(v, 0b10, "only D1-D0 are the board's to drive");
+        assert_eq!(
+            m.cpu_read(0xFFFF),
+            0b10,
+            "no shadow: the value does not drift"
+        );
+        assert_eq!(m.cpu_read_driven_mask(0x8000), 0x03, "D7-D2 float");
+        assert_eq!(m.cpu_read_driven_mask(0xFFFF), 0x03);
+        assert!(
+            m.may_drive_partial_prg(),
+            "the bus must merge the mask above $6000 for this board"
+        );
         assert!(!m.cpu_read_unmapped(0x8000), "the read drives D1-D0");
 
-        // A second read keeps the same floating upper bits.
-        assert_eq!(m.cpu_read(0xFFFF), 0xAA);
+        // A peek agrees with the read and, like it, keeps no state.
+        assert_eq!(m.cpu_peek(0x8000), 0b10);
 
-        // Turning A8 off restores PRG-ROM.
+        // Turning A8 off restores PRG-ROM and the full-byte mask.
         m.cpu_write(0x8000, 0x00);
         assert_eq!(m.cpu_read(0x8000), 0);
+        assert_eq!(m.cpu_read_driven_mask(0x8000), 0xFF);
     }
 
     #[test]
@@ -613,7 +632,6 @@ mod tests {
         let mut a = board();
         a.cpu_write(0x8000 | 0x0080 | 0x0050 | 0x0008 | 0x0002, 0x00);
         a.ppu_write(0x2400, 0x5A);
-        a.notify_floating_read(0x6000, 0xC0);
         let blob = a.save_state();
 
         let mut b = board();
@@ -636,6 +654,74 @@ mod tests {
             c.load_state(&wrong_version),
             Err(MapperError::UnsupportedVersion(0xFF))
         ));
+    }
+
+    /// A save state must name a latch state some write sequence can produce.
+    /// Two are unreachable: a latch with bits above A9 (every write masks with
+    /// `REG_MASK`), and a locked latch with A9 clear (the lock and the latch are
+    /// loaded by the same address, so the lock write always sets A9). `A9` set
+    /// with the lock clear *is* reachable -- a lock write followed by RESET,
+    /// which clears only the lock -- and must keep loading.
+    #[test]
+    fn load_state_rejects_unreachable_latch_states() {
+        // A reachable state to edit: NROM-128, PRG bank 5, horizontal.
+        let mut source = board();
+        source.cpu_write(0x8000 | 0x0080 | 0x0050 | 0x0008, 0x00);
+        source.ppu_write(0x2400, 0x5A);
+        let blob = source.save_state();
+        assert_eq!(source.reg, 0x00D8);
+
+        // The same state loads into a fresh board.
+        let mut target = board();
+        target.load_state(&blob).unwrap();
+        assert_eq!(target.reg, 0x00D8);
+        assert_eq!(target.cpu_read(0x8000), 5);
+        assert_eq!(target.ppu_read(0x2400), 0x5A);
+
+        // A different live state, to prove a refused load changes nothing.
+        let mut live = board();
+        live.cpu_write(0x8000 | 0x0020, 0x00); // NROM-256, banks 2/3
+        live.ppu_write(0x2400, 0x11);
+        let before = (live.cpu_read(0x8000), live.ppu_read(0x2400), live.reg);
+
+        // Locked with A9 clear: no write produces it.
+        let mut locked_without_a9 = blob.clone();
+        locked_without_a9[1] = 0x00;
+        locked_without_a9[2] = 0x00;
+        locked_without_a9[3] = 1;
+        assert!(matches!(
+            live.load_state(&locked_without_a9),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            (live.cpu_read(0x8000), live.ppu_read(0x2400), live.reg),
+            before,
+            "a refused load must leave the latch and the memories alone"
+        );
+
+        // Bits above A9 are outside REG_MASK: no write can latch them.
+        let mut wide = blob.clone();
+        wide[2] = 0x04; // reg = 0x0400
+        assert!(matches!(
+            live.load_state(&wide),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(live.reg, before.2);
+
+        // A9 set, lock clear: the state after a lock write and a RESET. Reachable.
+        let mut after_reset = blob.clone();
+        after_reset[1] = 0x00;
+        after_reset[2] = 0x02; // reg = 0x0200 (A9 = 1, A8 = 0)
+        after_reset[3] = 0;
+        live.load_state(&after_reset).unwrap();
+        assert_eq!(live.reg, 0x0200);
+        assert!(!live.locked, "the saved lock is what is restored");
+        assert!(!live.jumper_read_enabled(), "A8 is clear in this latch");
+        assert_eq!(
+            live.cpu_read(0x8000),
+            0,
+            "NROM-256 with A6:A5 = 0 -> banks 0/1"
+        );
     }
 
     #[test]

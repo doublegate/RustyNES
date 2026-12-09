@@ -331,10 +331,26 @@ pub trait Mapper: Send {
     /// bus latch those zeros; this mask lets it keep what was floating there
     /// instead (core audit §4.5).
     ///
-    /// Consulted only for `$4020-$5FFF`, so it costs nothing on the
-    /// `$6000-$FFFF` fetches that dominate CPU time. Default: all 8 bits.
+    /// Consulted for every `$4020-$5FFF` read, and for `$8000-$FFFF` only on
+    /// a board that declares [`Self::may_drive_partial_prg`], so it costs
+    /// nothing on the `$6000-$FFFF` fetches that dominate CPU time. Default:
+    /// all 8 bits.
     fn cpu_read_driven_mask(&self, _addr: u16) -> u8 {
         0xFF
+    }
+
+    /// Whether [`Self::cpu_read`] can leave some data bits of an
+    /// `$8000-$FFFF` read undriven, so the bus must merge
+    /// [`Self::cpu_read_driven_mask`] above `$6000` too.
+    ///
+    /// The bus always merges the mask for `$4020-$5FFF`, but `$8000-$FFFF`
+    /// is the hottest read path in the machine, so it asks there only a board
+    /// that declares this. Mapper 59's jumper read is the one board today: it
+    /// returns two DIP bits on D1-D0 and leaves D7-D2 to the CPU bus latch
+    /// (`nesdev_wiki/INES_Mapper_059`). Read once when the bus takes the
+    /// mapper, so it must not depend on runtime state. Default `false`.
+    fn may_drive_partial_prg(&self) -> bool {
+        false
     }
 
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
