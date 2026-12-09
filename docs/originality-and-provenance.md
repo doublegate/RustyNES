@@ -222,7 +222,7 @@ That measurement — 32 KiB PRG page from write-address bit 0, 8 KiB CHR page fr
 bits 1-3, data byte ignored, `$5000` reads return 0 — was produced by observing
 six local images and validated by rendering (6/6 load, 4/6 reach 600 frames,
 including the *Magic Jewelry II* title screen). No Unko source was read, no
-emulator source and no HDL was consulted, and no code was copied:
+emulator source and no HDL was consulted, and no code was copied. The module
 `crates/rustynes-mappers/src/m216_bonza.rs` is independent Rust written from that
 sentence, in the crate's board idioms. The module's top comment says so at the
 site, and it is recorded here in §3 rather than §1 because no code is derived.
@@ -242,10 +242,10 @@ PRG banks at `$8000`/`$A000` with the last 16 KiB fixed, a mirroring register at
 with `$F000` as its reload — was produced by observing six local images and
 validated by rendering (6/6 load and render at 600 frames, including the *Dragon
 Ninja* title screen). No Unko source was read, no emulator source and no HDL was
-consulted, and no code was copied: `crates/rustynes-mappers/src/m222_ctc31.rs` is
-independent Rust written from that prose, in the crate's board idioms. The
-module's top comment says so at the site, and it is recorded here in §3 rather
-than §1 because no code is derived. The module also states, and its tests pin,
+consulted, and no code was copied. The module
+`crates/rustynes-mappers/src/m222_ctc31.rs` is independent Rust written from that
+prose, in the crate's board idioms. The module's top comment says so at the
+site, and it is recorded here in §3 rather than §1 because no code is derived. The module also states, and its tests pin,
 every choice the prose left open (power-on banks, `$F000` as a reload value
 rather than an enable, what an `$F000` write does to the running counter, a
 reload of 0, rendering off, register width and bank wrapping, and whether the
