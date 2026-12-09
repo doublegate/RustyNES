@@ -214,10 +214,10 @@ sources. `m035_jy_asic.rs`, which also quotes Mesen2 in comments (`// Mesen: ...
 is a different case: it is a declared §1 derivation with a `// Provenance:`
 header, and those comments sit inside the derived region.
 
-**Mapper 216 (Bonza / Magic Jewelry II), written from a measurement (v3.8.0).**
+**Mapper 216 (Bonza / Magic Jewelry II), written from a measurement (v3.7.2).**
 NESdev publishes no register map for this board, so its behaviour comes from a
 different kind of oracle: a **black-box measurement recorded as prose** in Unko
-(MIT, same maintainer), `docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)".
+(MIT, by this contribution's author), `docs/mapper-audit.md` §"Bonza / Magic Jewelry II (216)".
 That measurement — 32 KiB PRG page from write-address bit 0, 8 KiB CHR page from
 bits 1-3, data byte ignored, `$5000` reads return 0 — was produced by observing
 six local images and validated by rendering (6/6 load, 4/6 reach 600 frames,
@@ -230,12 +230,12 @@ The module also states, and its tests pin, every choice the prose left open (the
 write window, the `$5000` mirror, power-on and RESET, mirroring, CHR-RAM and
 bank wrapping).
 
-**Mapper 222 (CTC-31 / *Dragon Ninja*), written from a measurement (v3.8.0).**
+**Mapper 222 (CTC-31 / *Dragon Ninja*), written from a measurement (v3.7.2).**
 This board's NESdev page publishes no register map of its own; its only named
 source is a reference emulator's implementation, which the firewall forbids
 reading. Its behaviour therefore comes from the same kind of oracle as mapper
-216's: a **black-box measurement recorded as prose** in Unko (MIT, same
-maintainer), `docs/mapper-audit.md` §"Dragon Ninja / CTC-31 (222)". That
+216's: a **black-box measurement recorded as prose** in Unko (MIT, by this
+contribution's author), `docs/mapper-audit.md` §"Dragon Ninja / CTC-31 (222)". That
 measurement — eight 1 KiB CHR banks across `$B000-$E002`, two switchable 8 KiB
 PRG banks at `$8000`/`$A000` with the last 16 KiB fixed, a mirroring register at
 `$9000`, and an A12-rise IRQ that counts rendered scanlines and fires after 240
@@ -250,6 +250,8 @@ every choice the prose left open (power-on banks, `$F000` as a reload value
 rather than an enable, what an `$F000` write does to the running counter, a
 reload of 0, rendering off, register width and bank wrapping, and whether the
 switchable registers may name the fixed tail).
+
+**Lineage of the 216 and 222 specifications (maintainer decision, 2026-12-09).** Both mapper paragraphs above call Unko's records a black-box measurement. Read precisely, `docs/mapper-audit.md` describes Unko's own implementation of each board, checked by rendering six local images in Unko, not a measurement of hardware; and Unko's documentation states that its boards were "added against the RustyNES and Mesen2 references" and cites Mesen2 register decodes for other boards. For mapper 222 the NESdev page names a reference emulator's implementation as the only source of information. So the lineage of these two specifications may include reference-emulator source, which RustyNES cannot rule out from Unko's prose alone. The maintainer accepted both mappers with that lineage disclosed here, in `NOTICE` and at each module, rather than rejecting them or filing them under §1: no code was copied into RustyNES, the behaviour is recorded as facts about the boards, and RustyNES is GPL-3.0-or-later, so even a transitive GPL lineage would remain licence-compatible. An outside reviewer who finds a closer derivation should raise it, and the response would be attribution under §1, never removal of this note.
 
 **Status, not a verdict.** The paragraphs above record what was examined and what
 was found; they are deliberately not a clearance. This project's provenance rules

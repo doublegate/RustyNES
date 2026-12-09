@@ -62,7 +62,7 @@ cycle-accurate core later replaced.
 
 - **Mapper 216 (Bonza / Magic Jewelry II) loads and runs.** NESdev publishes no
   register map for this board, so it was written from a black-box measurement
-  recorded as prose in Unko (MIT, same maintainer): the 32 KiB PRG page is
+  recorded as prose in Unko (MIT, by this contribution's author): the 32 KiB PRG page is
   selected by bit 0 of the write address, the 8 KiB CHR page by bits 1-3, the
   data byte is ignored, and `$5000` reads return 0. The choices the prose leaves
   open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and

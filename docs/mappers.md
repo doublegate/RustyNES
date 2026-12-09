@@ -1108,7 +1108,7 @@ was read.
 |------|-----|--------------|------|-----|-------|
 | 224 | — | Jncota KT-008 / AA6023 (`INES_Mapper_224` → `NES_2.0_Mapper_268` submapper 1) | BestEffort | MMC3 A12 (NEC) | `m224_kt008.rs`. Six write-only outer registers at `$5000-$5FFF` (mask `$F007`, so A11-A3 alias), up to 32 MiB PRG. The physical board is CHR-RAM only; the constructor also accepts a non-empty CHR-ROM image (some headers mislabel the board) and reads it through the documented CHR-ROM banking path (`CC` = CHR A19/A18, `A` selects the alternate CHR A17, low seven bits from the MMC3). Normal "oversize MMC3" mode: the MMC3's raw 8-bit bank supplies PRG A20..A13; the `I`/`H`/`G`/`B` mask bits choose, per address line, between the MMC3 bit and the documented `J`/`EEE` literal; `CCKK` supplies PRG A24..A21. At power-on every outer register is `$00`, so the MMC3's fixed `$FE/$FF` outputs compose to bank outputs `$3E/$3F`, the last two banks of the first 512 KiB half before `mirror_bank` reduces them onto the image (physical `$1E/$1F` on the 256 KiB boot-smoke fixture; the 1 MiB unit-test fixture is a power of two, where the mapping is the identity). This is the pre-rewrite mapper-224 page's boot note, used as an independent check. `$xxx3` bit 7 locks every outer register but `$xxx2`; RESET clears the outer file. 8 KiB WRAM at `$6000-$7FFF` is gated by MMC3 `$A001`; `$xxx3` bit 5 ("also enable PRG RAM in `$5000-$5FFF`") is stored but not acted on, so that window stays the register file and reads as open bus. Save states refuse an embedded MMC3 blob tagged with any revision but NEC; the check runs inside the MMC3's own atomic parse (`Mmc3::load_state_pinned_revision`), so a malformed core section still reports its own length or version error. The debugger lists the composed physical PRG and CHR banks beside the MMC3's raw registers. **Not modelled:** GNROM mode (`$xxx3` bit 4), the unused "weird" MMC3 mode (bit 6), PRG RAM in `$5000-$5FFF` (bit 5), the 64 MiB YH2018A SC0/SC1 mapping, and the `$xxx4` mixed CHR-ROM/CHR-RAM selection. The legacy pre-rewrite page described a simplified "outer 512 KiB bank at `$5000`"; the current page supersedes it. BestEffort (ADR 0011): register-decode unit-tested, but no redistributable dump is in the tree and the unmodelled modes keep it out of the oracle gate. |
 
-### v3.8.0: Bonza / Magic Jewelry II (mapper 216)
+### v3.7.2: Bonza / Magic Jewelry II (mapper 216)
 
 NESdev publishes no register map for this board — the page carries only names
 and a Dendy-timing warning — so its behaviour comes from a different kind of
@@ -1130,7 +1130,7 @@ and `NOTICE`, not §1.
 carries no register table of its own; its only named source is FCEUX's
 implementation, which the project's reference firewall forbids reading. The
 behaviour modelled here was instead **measured inside the Unko project** (MIT,
-same maintainer) by observing six local mapper-222 images and validating the
+by this contribution's author) by observing six local mapper-222 images and validating the
 result by rendering, and written down as prose in its
 `docs/mapper-audit.md` (§"Dragon Ninja / CTC-31 (222)"). That is escalation
 rung 3 of `docs/agents/provenance-firewall.md` ("black-box comparison"), not
