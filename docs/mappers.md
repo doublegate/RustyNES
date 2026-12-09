@@ -1089,7 +1089,7 @@ and `NOTICE`, not §1.
 |------|-----|--------------|------|-----|-------|
 | 216 | — | Bonza / Magic Jewelry II (no page; a measurement) | BestEffort | — | `m216_bonza.rs`. One 4-bit latch off the write address: A0 = 32 KiB PRG page, A3-A1 = 8 KiB CHR page, data byte ignored. Writes decode in `$8000-$FFFF` only; `$5000-$5FFF` reads return 0 and are mapped; power-on and RESET select 0/0; mirroring is the header's (fixed — no register); 8 KiB CHR-RAM when the image has none; selects wrap modulo the image. Those choices are the model's — the prose gives only the four bits — so the family is **BestEffort** (ADR 0011): there is no page to test them against. All six local images load; four reach 600 frames with a real screen (the two *Videopoker Bonza* images lay out only a backdrop), matching the measurement's 6/6 and 4/6. |
 
-### Mapper 222 — CTC-31 / *Dragon Ninja* (unreleased, BestEffort)
+### Mapper 222 — CTC-31 / *Dragon Ninja* (v3.7.2, BestEffort)
 
 **The specification is a measurement, not the wiki.** NESdev's mapper 222 page
 carries no register table of its own; its only named source is FCEUX's
@@ -1108,7 +1108,7 @@ What the measurement fixes, and what the module implements:
 
 | iNES | Sub | Board | Tier | IRQ | Notes |
 |---:|---:|---|---|---|---|
-| 222 | 0-2 | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | A12 rise, one clock per rendered scanline | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are the eight **even** addresses in `$B000-$E002` (page picks the pair, A1 the member); `$F000-$FFFF` is the IRQ reload. |
+| 222 | — | CTC-31 (*Dragon Ninja*), JY211 (*Super Bros. 8*) | BestEffort | A12 rise, one clock per rendered scanline | `m222_ctc31.rs`. `$8000-$8FFF` and `$A000-$AFFF` are 8 KiB PRG banks, the last 16 KiB fixed at `$C000-$FFFF`; `$9000` bit 0 is the mirroring (0 V, 1 H); the eight 1 KiB CHR banks are `$B000`/`$B002`, `$C000`/`$C002`, `$D000`/`$D002` and `$E000`/`$E002` (A12-A13 pick the pair, A1 the member, A0 must be 0, A2-A11 are not decoded, so every even address in `$B000-$EFFF` mirrors one of the eight and odd addresses are not registers); no code distinguishes submappers, so the Sub column is `—`; `$F000-$FFFF` is the IRQ reload. |
 
 The prose is a behavioural sentence, not a register dump, so every field it
 leaves open is a documented choice pinned by a test: registers power on cleared
@@ -1151,6 +1151,17 @@ phase and test whether the counter is also clocked on the pre-render line, or
 whether the boot write of `$F000 = $F0` loads the counter somewhere other than
 "now".
 
+A second open hypothesis sits beside it: **the reload register's `$F000-$FFFF`
+alias.** The measurement names only `$F000`; the model decodes the whole 4 KiB
+page (A0-A11 ignored), as it does for `$8000`, `$9000` and `$A000`. *Dragon
+Ninja*'s boot writes both `$F000` and `$F001`, so a board that decodes only
+`$F000` (or splits the page, as its CHR registers split on A1) would treat
+those two stores differently, and a *Super Bros. 8* write elsewhere in the page
+could move or not move the split. Nothing the six images do has been shown to
+distinguish the two readings; the alias is recorded here as unverified, with no
+behaviour change, and is the second thing to check when the residual is
+instrumented.
+
 **BestEffort** on purpose: measured behaviour with no redistributable fixture
 and no page register table, and the counter's mid-frame placement is still open
 as the residual above shows. The boot-smoke sweep's generic fixture reaches
@@ -1174,7 +1185,7 @@ Current split: **210 families** — 51 Core + 130 Curated (**181 accuracy-gated*
 29 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2 added
-216 and the unreleased 222, both BestEffort on measured behaviour; see above).
+216 and 222, both BestEffort on measured behaviour; see above).
 Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
@@ -1188,7 +1199,7 @@ v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
 jams at boot; and 4 boards with no published register map or whose unstated
 choices were never tested against an alternative (194; 230 since v3.2.0; 216
-since v3.7.2 and 222 unreleased, both written from a measurement). 111 left the
+and 222 since v3.7.2, both written from a measurement). 111 left the
 list at v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board;
 GTROM is Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**

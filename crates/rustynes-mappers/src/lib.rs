@@ -1713,7 +1713,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             GoldenGame235::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
-        // --- Unreleased: 222, CTC-31 (*Dragon Ninja*), written from a
+        // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from a
         // black-box measurement recorded in the Unko project's
         // docs/mapper-audit.md rather than from any emulator's source
         // (`m222_ctc31.rs`, whose "Behaviour source" comment records this, §3

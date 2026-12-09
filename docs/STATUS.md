@@ -1983,8 +1983,9 @@ ROM dumps under `tests/roms/external/`, not committed):
 > (154 NAMCOT-3453 and 243 Sachen SA-020A), **v2.9.6 "Roster" to 191** (the
 > "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** (its three v3.2.0
 > sections there: the Datach, the MMC3-derived boards and the
-> TXC / Tengen / Taito / Waixing / multicart / FFE batch), and **v3.7.2 to 209**
-> (216, Bonza / Magic Jewelry II, BestEffort), the current count. See
+> TXC / Tengen / Taito / Waixing / multicart / FFE batch), and **v3.7.2 to 210**
+> (216, Bonza / Magic Jewelry II, and 222, CTC-31 / *Dragon Ninja*, both
+> BestEffort), the current count. See
 > `docs/mappers.md` §Mapper coverage matrix +
 > §Mapper accuracy tiering for the full current list. The "out of scope" notes
 > below were the early-engine scoping; they are retained as history and
@@ -2010,7 +2011,7 @@ families at v2.9.6 "Roster"** (MMC3 boards 12/37/45/47/74/
 `docs/mappers.md` "Tenth batch") → **208 families at v3.2.0** (the Bandai
 Datach 157, MMC3-derived 114/116/165/182/197/215, FFE 6/8/17, Tengen 158, TXC
 172/173, Taito 207, the 230 and 235 multicarts and Waixing 252) → **210 families
-at v3.7.2** (216, Bonza / Magic Jewelry II, and the unreleased 222, CTC-31 /
+at v3.7.2** (216, Bonza / Magic Jewelry II, and 222, CTC-31 /
 *Dragon Ninja*, both written from black-box measurements), the current count,
 tiered for accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
@@ -2027,7 +2028,7 @@ the count was **146 accuracy-gated of 174**. v2.9.6 made it **160 of 191**: 13
 new families and GTROM (111) are Curated on a precise decode spec, and 4 new
 families are BestEffort. v3.2.0 makes it **181 of 208**: 16 new families are
 Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted. v3.7.2
-makes it **181 of 210**: 216 and the unreleased 222 are BestEffort, so the
+makes it **181 of 210**: 216 and 222 are BestEffort, so the
 accuracy-gated count does not move.
 
 A CI-checkable invariant forbids any `BestEffort` mapper from backing an oracle

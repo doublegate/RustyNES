@@ -226,7 +226,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // choices are pinned by unit tests but were never tested against an
         // alternative, so the boot is not Curated evidence (ADR 0011).
         | 216
-        // --- Unreleased BestEffort: 222 (CTC-31, *Dragon Ninja*). Its NESdev
+        // --- v3.7.2 BestEffort: 222 (CTC-31, *Dragon Ninja*). Its NESdev
         // page defers entirely to a reference emulator's source, which the
         // firewall forbids; the model is written from a black-box measurement
         // recorded in the Unko project (`m222_ctc31.rs`), which fixes the
@@ -345,7 +345,7 @@ mod tests {
         194, // v3.2.0: notes-only with chosen behaviour.
         230, // v3.2.0: notes-only with chosen behaviour.
         216, // v3.7.2: no published register map; measured behaviour.
-        // Unreleased: 222 (CTC-31), measured behaviour only — the page is a
+        // v3.7.2: 222 (CTC-31), measured behaviour only — the page is a
         // reference-emulator pointer and the model chooses what the
         // measurement leaves open.
         222,
