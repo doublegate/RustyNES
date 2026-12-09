@@ -1093,6 +1093,21 @@ order.
 |------|-----|--------------|------|-----|-------|
 | 319 | — | HP-898F / KD-7/9-E (`NES_2.0_Mapper_319`) | BestEffort | — | `m319_hp898f.rs`. Two 16 KiB PRG windows (`$8000`, `$C000`), an 8 KiB CHR-ROM bank, and H/V mirroring. `$6004` = `MDaB C...`: bit 7 mirroring (0 = H, 1 = V), bit 6 A14 mode (0 = NROM-128, A14 = bit 5; 1 = NROM-256, A14 = CPU A14), bit 5 A14 when mode 0, bit 4 PRG A16, bit 3 PRG A15; bits 2-0 ignored (a 3-bit PRG bank, so at most 128 KiB of PRG-ROM). `$6000` = `CCCC ....`, an 8 KiB CHR bank from the high nibble (a 4-bit bank, at most 128 KiB of CHR-ROM; a smaller ROM wraps modulo its bank count). Both tables print "Mask: `$6004`", which in NESdev notation means a register answers where `(addr & mask) == (base & mask)`: with bases `$6000` and `$6004` that is `(addr & $6004) == $6000` for CHR and `== $6004` for PRG, two distinct registers exactly as the page decodes them, told apart by A2. Both therefore alias every 8 bytes across `$6000-$7FFF` (A12:A3 and A1:A0 are not compared). `$5FF0` (mask "probably `$F000`", so the whole `$5000-$5FFF` window) is the read-back of a physical solder pad on D6, a per-cartridge board option: it powers up **0** (unbridged), `Hp898f::set_solder_pad` bridges it (the same inherent-setter shape as the `set_dip` boards 83, 105 and the MMC3 multicarts), it is part of the save-state, and it has no modelled banking effect because the page describes none. Choices the page does not make: power-on seeds `$6004` bit 7 from the header mirroring and pins the rest at 0 (NROM-128, bank 0 in both windows; pinned by `power_on_maps_bank_zero_to_both_windows`); reset behaviour is undocumented, so the trait default applies: `Mapper::reset` is a no-op and both registers and the nametable RAM keep their values across a soft reset (only a power cycle returns to the power-on state). That is the default for an undocumented board, not a hardware claim; pinned by `console_reset_keeps_the_registers`. The register window is confined to `$6000-$7FFF`: read literally, the mask does not compare A15 and would alias into `$E000-$FFFF`, which is not modelled. No PRG-RAM; `$6000-$7FFF` reads are open bus. **BestEffort**: page-only evidence with a chosen power-on value and a pad effect the page does not state; no dump is staged. |
 
+### v3.7.2 batch: mapper 224 (Jncota KT-008 / AA6023)
+
+The current [INES Mapper 224](https://www.nesdev.org/wiki/INES_Mapper_224)
+page is a stub pointing at
+[NES 2.0 Mapper 268](https://www.nesdev.org/wiki/NES_2.0_Mapper_268): mapper
+224 is the Jncota KT-008, which uses the AA6023 MMC3-superset ASIC in its
+submapper-1 configuration. Because iNES has no submapper field, every
+mapper-224 image gets the submapper-1 register window. Written from those two
+public pages and the repository's own MMC3 core; no reference-emulator source
+was read.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 224 | — | Jncota KT-008 / AA6023 (`INES_Mapper_224` → `NES_2.0_Mapper_268` submapper 1) | BestEffort | MMC3 A12 (NEC) | `m224_kt008.rs`. Six write-only outer registers at `$5000-$5FFF` (mask `$F007`, so A11-A3 alias), up to 32 MiB PRG. The physical board is CHR-RAM only; the constructor also accepts a non-empty CHR-ROM image (some headers mislabel the board) and reads it through the documented CHR-ROM banking path (`CC` = CHR A19/A18, `A` selects the alternate CHR A17, low seven bits from the MMC3). Normal "oversize MMC3" mode: the MMC3's raw 8-bit bank supplies PRG A20..A13; the `I`/`H`/`G`/`B` mask bits choose, per address line, between the MMC3 bit and the documented `J`/`EEE` literal; `CCKK` supplies PRG A24..A21. At power-on every outer register is `$00`, so the MMC3's fixed `$FE/$FF` outputs compose to bank outputs `$3E/$3F`, the last two banks of the first 512 KiB half before `mirror_bank` reduces them onto the image (physical `$1E/$1F` on the 256 KiB boot-smoke fixture; the 1 MiB unit-test fixture is a power of two, where the mapping is the identity). This is the pre-rewrite mapper-224 page's boot note, used as an independent check. `$xxx3` bit 7 locks every outer register but `$xxx2`; RESET clears the outer file. 8 KiB WRAM at `$6000-$7FFF` is gated by MMC3 `$A001`; `$xxx3` bit 5 ("also enable PRG RAM in `$5000-$5FFF`") is stored but not acted on, so that window stays the register file and reads as open bus. Save states refuse an embedded MMC3 blob tagged with any revision but NEC; the check runs inside the MMC3's own atomic parse (`Mmc3::load_state_pinned_revision`), so a malformed core section still reports its own length or version error. The debugger lists the composed physical PRG and CHR banks beside the MMC3's raw registers. **Not modelled:** GNROM mode (`$xxx3` bit 4), the unused "weird" MMC3 mode (bit 6), PRG RAM in `$5000-$5FFF` (bit 5), the 64 MiB YH2018A SC0/SC1 mapping, and the `$xxx4` mixed CHR-ROM/CHR-RAM selection. The legacy pre-rewrite page described a simplified "outer 512 KiB bank at `$5000`"; the current page supersedes it. BestEffort (ADR 0011): register-decode unit-tested, but no redistributable dump is in the tree and the unmodelled modes keep it out of the oracle gate. |
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1105,25 +1120,28 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **209 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-28 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **210 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+29 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; the unreleased
-mapper 319 adds HP-898F as BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
+154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2,
+unreleased, adds 319 (HP-898F) and 224 (Jncota KT-008), both BestEffort; see
+above). Submapper-level exceptions: 91.1 and 176.2 are BestEffort, 4.3
 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **28** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **29** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
 jams at boot; 2 notes-only boards whose unstated choices were never tested
-against an alternative (194, and 230 since v3.2.0); and 319 (HP-898F /
+against an alternative (194, and 230 since v3.2.0); 319 (HP-898F /
 KD-7/9-E, unreleased), a page-only board with a chosen power-on state and an
-unspecified solder pad. 111 left the list at v2.9.6
+unspecified solder pad; and 224 (Jncota KT-008, unreleased), written from the
+mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately
+unmodelled (16 + 8 + 1 + 2 + 1 + 1 = 29). 111 left the list at v2.9.6
 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1310,6 +1328,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (209 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (210 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

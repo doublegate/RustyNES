@@ -129,6 +129,7 @@ mod m180_nichibutsu180;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m210_namco175;
+mod m224_kt008;
 mod m228_action52;
 mod m230_reset_multicart;
 mod m232_camerica_bf9096;
@@ -251,6 +252,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m210_namco175::{Namco175, Namco175Board};
+pub use m224_kt008::Kt008;
 pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
 pub use m232_camerica_bf9096::Camerica232;
@@ -1691,6 +1693,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // `m252_waixing_vrc4.rs`).
         252 => Box::new(
             Waixing252::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 224: the Jncota KT-008 (AA6023) oversize MMC3 with its six outer
+        // registers at $5000-$5FFF (NES 2.0 mapper 268 submapper 1;
+        // `m224_kt008.rs`). The physical board is CHR-RAM only; a CHR-ROM
+        // image is also accepted (mislabelled headers) and banked through the
+        // documented CHR-ROM path. Up to 32 MiB PRG, NEC IRQ.
+        224 => Box::new(
+            Kt008::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 230: the reset-switched 22-in-1 (Contra + multicart); the console
