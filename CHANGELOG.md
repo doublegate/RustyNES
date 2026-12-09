@@ -60,6 +60,20 @@ cycle-accurate core later replaced.
   319 above, the supported set is 210 families (51 Core, 130 Curated, 29
   BestEffort; 181 accuracy-gated).
 
+- **Mapper 216 (Bonza / Magic Jewelry II) loads and runs.** NESdev publishes no
+  register map for this board, so it was written from a black-box measurement
+  recorded as prose in Unko (MIT, same maintainer): the 32 KiB PRG page is
+  selected by bit 0 of the write address, the 8 KiB CHR page by bits 1-3, the
+  data byte is ignored, and `$5000` reads return 0. The choices the prose leaves
+  open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and
+  RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
+  in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011),
+  taking the mapper count to **209 families** (51 Core + 130 Curated + 28
+  BestEffort). All six local images load; four reach 600 frames with a real
+  screen, including *Magic Jewelry II*, matching the measurement. No emulator
+  source or HDL was consulted and no code was copied; the record is
+  `docs/originality-and-provenance.md` §3 and `NOTICE`.
+
 ### Fixed
 
 - **MMC3 save-state loading (every MMC3-based board).** The shared

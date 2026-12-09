@@ -218,9 +218,14 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
     // doc-derived board with register-decode tests but no redistributable
     // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
+    //
+    // 29 -> 30 in v3.8.0: 216 (Bonza / Magic Jewelry II) arrived. NESdev
+    // publishes no register map; the model is written from a black-box
+    // measurement whose open questions (write window, power-on select, reset)
+    // the module documents and its tests pin.
     assert_eq!(
         ids.len(),
-        29,
+        30,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

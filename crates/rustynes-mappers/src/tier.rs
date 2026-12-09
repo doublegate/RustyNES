@@ -228,7 +228,14 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // unit-tested, but no redistributable dump is in the tree and the
         // GNROM / "weird" / 64 MiB modes are deliberately unmodelled, so it
         // cannot be honestly oracle-gated. BestEffort under ADR 0011.
-        | 224 => {
+        | 224
+        // --- v3.8.0 BestEffort: 216 (Bonza / Magic Jewelry II). NESdev has no
+        // register map for it; the model is written from a black-box
+        // measurement (Unko's `docs/mapper-audit.md`) whose write window,
+        // power-on select and reset behaviour the prose leaves open. Those
+        // choices are pinned by unit tests but were never tested against an
+        // alternative, so the boot is not Curated evidence (ADR 0011).
+        | 216 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -341,6 +348,8 @@ mod tests {
         194, // v3.2.0: notes-only with chosen behaviour.
         230, // v3.2.0: reset-switched 22-in-1.
         224, // v3.7.2: Jncota KT-008 (AA6023); see the classifier arm.
+        230, // v3.2.0: notes-only with chosen behaviour.
+        216, // v3.8.0: no published register map; measured behaviour.
     ];
 
     #[test]
