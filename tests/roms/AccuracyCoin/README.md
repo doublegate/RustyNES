@@ -117,11 +117,18 @@ kept as-is rather than renamed because a gate may already reference it; the
 correctly built one is **`sub-tests/open-bus.nes`**, verified to report at
 `$0408`.
 
-**`sub-tests/ppu-misc-2004-stress.nes` does not run `$2004 Stress Test`** — found
-by that sweep. It writes `$048E`, which is *`$2007 Stress Test`*, the same entry
-as `ppu-misc-2007-stress.nes`. So the corpus holds two ROMs for one entry and
-**none** for `$2004 Stress Test` (`$048C`) while appearing to hold one. Neither
-is registered in rung 5, so nothing relied on the name.
+**`sub-tests/ppu-misc-2004-stress.nes` did not run `$2004 Stress Test` until
+v3.7.3** — found by that sweep. It wrote `$048E`, which is *`$2007 Stress
+Test`*, the same entry as `ppu-misc-2007-stress.nes`, so the corpus held two
+ROMs for one entry and **none** for `$2004 Stress Test` (`$048C`) while
+appearing to hold one. Neither is registered in rung 5, so nothing relied on
+the name. v3.7.3 rebuilt it from `a4807f1` to run `$2004 Stress Test` (suite
+19, test 5, `$048C`); the oracle passes it, settling on frame 100.
+
+**`sub-tests/implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the
+same ROM.** Both run `Implied Dummy Reads` (`$046D`), and since the v3.7.3
+rebuild they are byte-identical. The `-v2` suffix records an old rebuild, not
+a variant; both names are kept because a gate may reference either.
 
 **Why these matter for co-simulation.** The full battery is 17,868,316 CPU
 cycles and needs a START press at a specific frame. A sub-test reaches its

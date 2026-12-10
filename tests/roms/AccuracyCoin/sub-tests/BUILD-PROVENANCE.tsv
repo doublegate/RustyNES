@@ -49,12 +49,17 @@
 #     `ppu-misc-2007-stress.nes`. So the corpus has two ROMs for one entry and
 #     NO ROM for `$2004 Stress Test` ($048C), while appearing to have one.
 #     It is unregistered in rung 5, so nothing was relying on the name.
+#     FIXED in v3.7.3: it is rebuilt from `a4807f1` to run `$2004 Stress
+#     Test` (suite 19, test 5, `$048C`), and the oracle passes it (settles
+#     on frame 100), so the name is now true and the entry has a ROM.
 #   * `cpu-open-bus.nes` runs `Dummy write cycles` ($0407), not `Open Bus`
 #     ($0408, which `open-bus.nes` runs). Already known -- `regress.sh` says so
 #     in a comment and deliberately omits the ROM -- and now measured here too.
 #   * `implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the same
 #     test by every observable: same encoded index, same address, same verdict,
 #     same settling frame. The `-v2` suffix records a rebuild, not a variant.
+#     Since v3.7.3 they are also the SAME BYTES (md5 b5dd96d2...): one ROM
+#     under two names, kept because a gate may name either.
 #
 # TWO ROMS DO NOT PASS ON THE ORACLE and therefore cannot adjudicate the DUT --
 # `subtest_verdict.py` refuses them by design. `sprite-eval-arbitrary-sprite-zero`
@@ -98,11 +103,14 @@
 #     UNPATCHED build of `a4807f1` (`build_mirror_rom.py
 #     --expect-upstream-md5`) reproduced upstream's own `AccuracyCoin.nes`, md5
 #     46c55cbeb397b6264eee5bae9d11529c, byte for byte.
-#   * Two pairs are now byte-identical, because each pair always ran one entry:
-#     `implied-dummy-reads` = `implied-dummy-reads-v2` (`$046D`), and
-#     `ppu-misc-2004-stress` = `ppu-misc-2007-stress` (`$048E`, `$2007 Stress
-#     Test`; the misnaming recorded above stands, and there is still no ROM
-#     for `$2004 Stress Test` at `$048C`).
+#   * `implied-dummy-reads` and `implied-dummy-reads-v2` are now
+#     byte-identical (`$046D`): one ROM under two names, as they always ran
+#     one entry.
+#   * `ppu-misc-2004-stress` was the one ROM NOT rebuilt to its old address.
+#     Kept to its old identity it would have been a byte copy of
+#     `ppu-misc-2007-stress` (`$048E`); it is retargeted to the entry its name
+#     says, `$2004 Stress Test` (`$048C`, a4807f1 suite 19 test 5), which had
+#     no ROM. The oracle passes it. md5 9111b99bc086bd11e9505d95a5f1845e.
 #   * The two oracle-Fail ROMs still fail the same first assertion, so the
 #     rebuild does not change their standing; see the README.
 #   The frame figures in the v3.1.0 note above (175, 211, 15) describe the
@@ -187,7 +195,7 @@ implied-dummy-reads	14	1	0x046D	Implied Dummy Reads	Pass	62	a4807f1
 internal-data-bus	14	4	0x0490	Internal Data Bus	Pass	27	a4807f1
 nmi-overlap-brk	11	1	0x0462	NMI Overlap BRK	Pass	81	a4807f1
 open-bus	0	7	0x0408	Open Bus	Pass	28	a4807f1
-ppu-misc-2004-stress	19	6	0x048E	$2007 Stress Test	Pass	395	a4807f1
+ppu-misc-2004-stress	19	5	0x048C	$2004 Stress Test	Pass	100	a4807f1
 ppu-misc-2007-stress	19	6	0x048E	$2007 Stress Test	Pass	395	a4807f1
 ppu-misc-ale-read	20	3	0x0491	ALE + Read	Pass	61	a4807f1
 ppu-misc-bg-serial-in	20	2	0x0487	BG Serial In	Pass	60	a4807f1

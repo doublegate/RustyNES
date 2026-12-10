@@ -44,6 +44,13 @@ cycle-accurate core later replaced.
   the same entry as before, chosen by the result address it writes, and
   re-measures with the same verdict; only the frame each settles on moved. The
   MiSTer sibling's per-entry rung re-runs against the new ROMs.
+- **`ppu-misc-2004-stress.nes` now runs `$2004 Stress Test`.** Since it was
+  first built it had run `$2007 Stress Test` (`$048E`), the same entry as
+  `ppu-misc-2007-stress.nes`, so `$2004 Stress Test` (`$048C`) had no sub-test
+  ROM while appearing to have one. It is retargeted to the entry its name
+  says, and RustyNES passes it. `implied-dummy-reads.nes` and
+  `implied-dummy-reads-v2.nes` remain one ROM under two names, now stated as
+  such.
 
 ### Fixed
 
