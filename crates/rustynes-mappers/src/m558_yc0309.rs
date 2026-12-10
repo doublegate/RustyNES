@@ -40,22 +40,48 @@
 //! ## The mode register ($5300)
 //!
 //! * **bit 0 — D0/D1 swap.** 0 swaps D0 and D1 of every value written to
-//!   $5000-$5200 before it is latched; 1 leaves the value unmodified. The page
-//!   states this three separate ways (`$5000` note, `$5100` note, and
-//!   "Changing the value of $5300.0 ... does not change the latched bits"),
-//!   and the mode register itself is exempt from its own swap.
+//!   $5000-$5200 before it is latched; 1 leaves the value unmodified. Every
+//!   prose statement on the page names bit 0 (see "The diagram conflict"
+//!   below), and the mode register itself is exempt from its own swap.
 //! * **bit 2 — PRG A15/A16 force.** 0 holds A15 and A16 high regardless of
 //!   $5000; 1 takes them from $5000. Because it powers up at 0, the board boots
 //!   in 32 KiB PRG-ROM bank **#3**.
 //!
-//! The page's ASCII diagram (`.... .AB.`) draws the swap field at bit 1, one
-//! column *left* of bit 0 where the prose puts it, but the prose is
-//! unambiguous and is repeated (`$5300.0` three times), so the swap is
-//! implemented on **bit 0**. Bit 1's function is not
-//! described anywhere on the page (the dumping recipe uses $5300=$07 to get a
-//! native readout, but never says what the bit does), so bit 1 is ignored and
-//! saved verbatim; a game that depends on an effect the page does not document
-//! would not reproduce here.
+//! ## The diagram conflict, recorded
+//!
+//! The page disagrees with itself about which bit swaps. Its `$5300` diagram
+//! is `.... .AB.` with the swap legend (`|+-  0: Swap D0,D1 ...`) under `B`,
+//! which is **bit 1**, and the force legend under `A`, bit 2. Its prose names
+//! **bit 0** six times, in six different places:
+//!
+//! 1. `$5000` note: "if $5300.0 is 0, the two lowest bits are swapped";
+//! 2. `$5100` note: the same sentence;
+//! 3. `$5200` diagram: "CLK ($5300.0=0)/DAT ($5300.0=1)", and the reverse
+//!    for the other bit, i.e. the Microwire lines trade places with bit 0;
+//! 4. `$5300` note: "the register is not affected by its own bit 0";
+//! 5. `$5300` note: "Changing the value of $5300.0 without writing to
+//!    $5000-$5200 afterwards does not change the latched bits";
+//! 6. Notes: "setting $5300.0 to 0, not to 1, will effectively swap PRG
+//!    A15/A16 and PRG A19/A20".
+//!
+//! The bit-2 force is not in dispute: the prose ("initialized to $00 on
+//! reset, thus clearing bit 2 which causes PRG A15/A16 to be held high") and
+//! the diagram's `A` agree. The vendored page has no hardware or PCB analysis
+//! section that settles the swap; its "PCB images and analysis" entry is a
+//! bare external link with no content in the copy. With six explicit prose
+//! statements against one diagram column, the swap is implemented on **bit
+//! 0**, and the conflict stays documented here and in `docs/mappers.md`
+//! rather than silently resolved. The dumping recipe (`$5300=$07`, bits 0-2
+//! all set) cannot tell the two readings apart. Bit 1's own function is not
+//! described in the prose, so bit 1 is ignored and saved verbatim; a game
+//! that depends on an effect the page does not document would not reproduce
+//! here.
+//!
+//! The page also says nothing about CPU A10 reaching the ASIC's R/W pin or
+//! about reads of `$5000-$53FF` latching: its registers are listed as
+//! "(write)" at `$5000`/`$5100`/`$5200`/`$5300` and "(read)" at `$5500`, and
+//! `$5100`'s "Mask: $FB00" is the only A10 statement (a write to `$5500`
+//! therefore lands in `$5100`). The model follows exactly that.
 //!
 //! ## Bank composition
 //!

@@ -42,10 +42,22 @@
 //! * PRG banking is the normal MMC3 until the CPU writes `$6000-$7FFF`, and
 //!   mapper-189-style from that write on.
 //!
-//! The heuristic is an approximation of both wired variants, not an identity:
-//! for the `A1` board it agrees except on addresses with `A0` set, and for the
-//! `A2` board it agrees on the two addresses those games actually use
-//! (`$8000`-style bank select and one data address). It cannot make a
+//! The heuristic is an approximation of both wired variants, not an identity.
+//! Only CPU `A0-A3` enter either decode, so the comparison repeats every 16
+//! addresses (`$x0-$xF` below is the low nibble of a register address):
+//!
+//! * against the `A1` board it disagrees on seven of the sixteen: `$x3`,
+//!   `$x7`, `$xB`, `$xF` (`A0` and `A1` set: the board sees data, the
+//!   heuristic a select) and `$x4`, `$x8`, `$xC` (`A0` and `A1` clear, `A2` or
+//!   `A3` set: the board sees a select, the heuristic data). `$8004` is one
+//!   of them. It agrees on the other nine, `$x0`/`$x2` among them;
+//! * against the `A2` board it disagrees on seven as well: `$x5`, `$x7`,
+//!   `$xD`, `$xF` (`A0` and `A2` set) and `$x2`, `$x8`, `$xA` (`A0` and `A2`
+//!   clear, `A1` or `A3` set). It agrees on `$x0`/`$x4`, the bank-select /
+//!   bank-data pair those games use.
+//!
+//! Pinned exhaustively by `heuristic_disagreement_sets_are_exact`. It cannot
+//! make a
 //! submapper-1 or submapper-2 game behave exactly like its own board — that
 //! needs the NES 2.0 submapper. This is the page's own compatibility recipe,
 //! and it is the only route for iNES 1.0.
@@ -124,9 +136,9 @@
 //! * a 189 bank above 15, the largest `(value & $0F) | (value >> 4)` can
 //!   latch.
 //!
-//! The constructor refuses the one wiring no submapper describes (`ChipA2`
-//! with 189 mode at power-on), so every board it builds can restore its own
-//! state.
+//! The constructor refuses 189 mode at power-on on every wiring but `ChipA1`
+//! (submapper 3 is the only variant that starts in it), so every board it
+//! builds is one a submapper describes and can restore its own state.
 
 use crate::cartridge::Mirroring;
 use crate::m004_mmc3::Mmc3;
@@ -208,9 +220,11 @@ impl Mrcm196 {
     /// # Errors
     ///
     /// Returns [`MapperError::Invalid`] on a PRG/CHR size mismatch, propagated
-    /// from the embedded MMC3, and for `a0 == A0Source::ChipA2` with
-    /// `legacy_prg`: the `A2` board is submapper 2, which the page gives
-    /// normal MMC3 PRG banking, so no submapper describes that combination.
+    /// from the embedded MMC3, and for `legacy_prg` with any wiring but
+    /// `A0Source::ChipA1`: only submapper 3 powers on in 189-style banking,
+    /// and it is the `A1` board. Submapper 2 (`ChipA2`) never banks that way
+    /// and the heuristic board only enters it on a `$6000-$7FFF` write, so no
+    /// submapper describes either combination.
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
@@ -219,12 +233,16 @@ impl Mrcm196 {
         a0: A0Source,
         legacy_prg: bool,
     ) -> Result<Self, MapperError> {
-        if a0 == A0Source::ChipA2 && legacy_prg {
-            return Err(MapperError::Invalid(
-                "mapper 196: the A2-wired board (submapper 2) uses normal MMC3 PRG \
-                 banking; no submapper starts it in 189-style banking"
-                    .into(),
-            ));
+        // Only submapper 3 powers on in 189-style banking, and it is wired
+        // `ChipA1` (the parse arm builds exactly `(ChipA1, true)` for it).
+        // Submapper 2 (`ChipA2`) never uses 189 banking, and the submapper-0
+        // heuristic board *enters* it on its first `$6000-$7FFF` write, so a
+        // heuristic board already in 189 mode at power-on is no submapper.
+        if legacy_prg && a0 != A0Source::ChipA1 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 196: only the A1-wired submapper 3 powers on in 189-style \
+                 banking; {a0:?} does not"
+            )));
         }
         let inner = Mmc3::new(
             prg_rom,
@@ -1078,6 +1096,84 @@ mod tests {
         good[3] = 5;
         target.load_state(&good).unwrap();
         assert_eq!(target.prg_bank_32k(), 5);
+    }
+
+    /// The module docs' disagreement sets, exhaustively: only `A0-A3` enter
+    /// either decode, so the sixteen low nibbles cover every register address.
+    #[test]
+    fn heuristic_disagreement_sets_are_exact() {
+        let heuristic = fresh(A0Source::Heuristic, false);
+        let a1 = fresh(A0Source::ChipA1, false);
+        let a2 = fresh(A0Source::ChipA2, false);
+        let differ = |board: &Mrcm196| -> Vec<u16> {
+            (0u16..16)
+                .filter(|&n| {
+                    let addr = 0x8000 | n;
+                    heuristic.register_addr(addr) & 1 != board.register_addr(addr) & 1
+                })
+                .collect()
+        };
+        assert_eq!(differ(&a1), vec![0x3, 0x4, 0x7, 0x8, 0xB, 0xC, 0xF]);
+        assert_eq!(differ(&a2), vec![0x2, 0x5, 0x7, 0x8, 0xA, 0xD, 0xF]);
+        // $8004 (the review's example) is one of the A1 board's.
+        assert!(differ(&a1).contains(&0x4));
+        // And the pairs the docs say agree.
+        for n in [0x0u16, 0x2] {
+            assert_eq!(
+                heuristic.register_addr(0x8000 | n),
+                a1.register_addr(0x8000 | n)
+            );
+        }
+        for n in [0x0u16, 0x4] {
+            assert_eq!(
+                heuristic.register_addr(0x8000 | n),
+                a2.register_addr(0x8000 | n)
+            );
+        }
+    }
+
+    /// Only the `A1` wiring (submapper 3) may power on in 189-style banking;
+    /// the parse arm builds exactly that, and the other two are refused.
+    #[test]
+    fn only_the_a1_wiring_powers_on_in_189_mode() {
+        let build = |a0, legacy| {
+            Mrcm196::new(
+                synth_prg(16),
+                synth_chr(64),
+                Mirroring::Vertical,
+                0,
+                a0,
+                legacy,
+            )
+        };
+        assert!(build(A0Source::ChipA1, true).is_ok(), "submapper 3");
+        assert!(matches!(
+            build(A0Source::Heuristic, true),
+            Err(MapperError::Invalid(_))
+        ));
+        assert!(matches!(
+            build(A0Source::ChipA2, true),
+            Err(MapperError::Invalid(_))
+        ));
+        for a0 in [A0Source::ChipA1, A0Source::ChipA2, A0Source::Heuristic] {
+            assert!(build(a0, false).is_ok(), "{a0:?} in MMC3 mode");
+        }
+        // The parser's submapper-3 path is the one that is allowed.
+        let mut rom = vec![0u8; 16 + 0x8000 + 0x2000];
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 2;
+        rom[5] = 1;
+        rom[6] = 0x40; // mapper low nibble 4 ($C4 = 196)
+        rom[7] = 0xC8; // mapper high nibble C, NES 2.0
+        rom[8] = 0x30; // submapper 3
+        let (_cart, m) = crate::parse(&rom).expect("submapper 3 parses");
+        assert!(
+            m.debug_info()
+                .extra
+                .iter()
+                .any(|(k, v)| k == "PRG banking" && v.starts_with("189-style")),
+            "submapper 3 powers on in 189 mode"
+        );
     }
 
     // --- Delegation ---------------------------------------------------------

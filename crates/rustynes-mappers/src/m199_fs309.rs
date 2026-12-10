@@ -139,8 +139,17 @@ impl Fs309 {
     /// # Errors
     ///
     /// [`MapperError::Invalid`] when `chr_rom` is not empty (see the module
-    /// docs, "CHR-ROM in the image"), and, propagated from the embedded MMC3,
-    /// when `prg_rom` is empty or not a multiple of 8 KiB.
+    /// docs, "CHR-ROM in the image"); when `initial_mirroring` is anything
+    /// but [`Mirroring::Horizontal`] or [`Mirroring::Vertical`]; and,
+    /// propagated from the embedded MMC3, when `prg_rom` is empty or not a
+    /// multiple of 8 KiB.
+    ///
+    /// The mirroring rule: the page calls the board TNROM-compatible, and
+    /// TNROM carries no nametable RAM -- it has the console's two 1 KiB
+    /// nametables, which the MMC3's `$A000` arranges horizontally or
+    /// vertically. A four-screen header describes RAM the board does not
+    /// have, so it is refused, as on mappers 108 and 558; the header's H/V
+    /// bit only sets the layout until the game writes `$A000`.
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: &[u8],
@@ -151,6 +160,15 @@ impl Fs309 {
                 "mapper 199 (FS309) has 8 KiB of unbanked CHR-RAM only, but the image \
                  carries {} bytes of CHR-ROM",
                 chr_rom.len()
+            )));
+        }
+        if !matches!(
+            initial_mirroring,
+            Mirroring::Horizontal | Mirroring::Vertical
+        ) {
+            return Err(MapperError::Invalid(alloc::format!(
+                "mapper 199 (FS309) is TNROM-compatible: two nametables arranged by \
+                 $A000, so {initial_mirroring:?} is not this board"
             )));
         }
         // The core gets the real PRG-ROM but neither CHR-RAM nor PRG-RAM: the
@@ -474,9 +492,13 @@ mod tests {
     /// every CHR bank register and the `$8000` bit 7 layout bit.
     #[test]
     fn unbanked_chr_ram_ignores_the_mmc3_chr_registers() {
+        // Every byte's value depends on its 1 KiB page as well as its offset,
+        // so a regression that folded the 8 KiB onto one shared 1 KiB (or any
+        // smaller-than-8 KiB) mirror reads another page's bytes and fails.
+        let pattern = |addr: u16| (addr as u8) ^ ((addr >> 10) as u8).wrapping_mul(0x25) ^ 0x5A;
         let mut m = fresh(8);
         for addr in 0u16..0x2000 {
-            m.ppu_write(addr, (addr as u8) ^ 0x5A);
+            m.ppu_write(addr, pattern(addr));
         }
         for (reg, value) in [
             (0u8, 0x40u8),
@@ -490,7 +512,7 @@ mod tests {
         }
         m.cpu_write(0x8000, 0x80); // CHR layout bit 7, no effect here
         for addr in 0u16..0x2000 {
-            let want = (addr as u8) ^ 0x5A;
+            let want = pattern(addr);
             assert_eq!(m.ppu_read(addr), want, "read at ${addr:04X}");
             assert_eq!(m.ppu_peek(addr), want, "peek at ${addr:04X}");
         }
@@ -838,6 +860,30 @@ mod tests {
         assert_eq!(m.save_state(), before);
         assert_eq!(m.cpu_read(0x8000), 3);
         assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+    }
+
+    /// TNROM has no nametable RAM, so only the two layouts `$A000` selects
+    /// are a header this board can carry.
+    #[test]
+    fn constructor_rejects_a_mirroring_the_board_cannot_have() {
+        for mirroring in [
+            Mirroring::FourScreen,
+            Mirroring::MapperControlled,
+            Mirroring::SingleScreenA,
+            Mirroring::SingleScreenB,
+        ] {
+            assert!(
+                matches!(
+                    Fs309::new(synth_prg(8), &[], mirroring),
+                    Err(MapperError::Invalid(_))
+                ),
+                "{mirroring:?} must be refused"
+            );
+        }
+        for mirroring in [Mirroring::Horizontal, Mirroring::Vertical] {
+            let m = Fs309::new(synth_prg(8), &[], mirroring).unwrap();
+            assert_eq!(m.current_mirroring(), mirroring);
+        }
     }
 
     #[test]

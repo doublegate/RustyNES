@@ -88,11 +88,13 @@
 //!
 //! See docs/mappers.md section "Mapper coverage matrix".
 
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::doc_markdown,
-    clippy::missing_const_for_fn
-)]
+// The module docs quote the page's register fields and address ranges
+// ($8000-$FFFF, A9-A0, D1-D0, OOOO OOJJ) and the UNIF board names as prose,
+// as the page writes them; backticking each would bury the text. This is the
+// one lint the module needs: `cast_possible_truncation` never fired outside
+// the test module (which keeps its own allow), and the helpers
+// `missing_const_for_fn` flagged are now `const fn`.
+#![allow(clippy::doc_markdown)]
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError, mirroring_name};
@@ -161,13 +163,13 @@ impl T3h53 {
     /// The page does not state the factory value, so the constructor uses 0;
     /// this lets a test or a host model the populated cartridge.
     #[must_use]
-    pub fn with_jumper(mut self, jumper: u8) -> Self {
+    pub const fn with_jumper(mut self, jumper: u8) -> Self {
         self.jumper = jumper & 0x03;
         self
     }
 
     /// Whether A8 asks reads in $8000-$FFFF for the jumper value.
-    fn jumper_read_enabled(&self) -> bool {
+    const fn jumper_read_enabled(&self) -> bool {
         self.reg & 0x0100 != 0
     }
 
@@ -201,7 +203,7 @@ impl T3h53 {
     }
 
     /// Live mirroring from A3 (0 = vertical, 1 = horizontal).
-    fn mirroring(&self) -> Mirroring {
+    const fn mirroring(&self) -> Mirroring {
         if self.reg & 0x0008 != 0 {
             Mirroring::Horizontal
         } else {
