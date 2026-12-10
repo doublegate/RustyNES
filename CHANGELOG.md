@@ -78,13 +78,12 @@ cycle-accurate core later replaced.
   now narrowed by each save that changes `config.toml`, whether it rotated
   the slot or not. A save whose bytes equal the live file's writes nothing
   and touches no backup, so an existing readable backup stays as it is until
-  the settings next change (or a `chmod 600`). Narrowing clears group and
-  other access, the execute bits and setuid, setgid and sticky, and never
-  adds a bit, so a 0400 backup stays 0400 (v3.7.2's no-churn path forced
-  0600). Each slot
-  is opened with `O_NOFOLLOW | O_NONBLOCK` and chmodded through that
-  descriptor (`fchmod`), so a symlink in a slot, or one swapped in during the
-  save, is skipped and its target is never touched. A slot that cannot be
+  the settings next change (or a `chmod go-rwx` by hand). Narrowing clears
+  group and other access, the execute bits and setuid, setgid and sticky,
+  and never adds a bit, so a 0400 backup stays 0400 (v3.7.2's no-churn path
+  forced 0600). Each slot is opened with `O_NOFOLLOW | O_NONBLOCK` and
+  chmodded through that descriptor (`fchmod`), so a symlink in a slot, or one
+  swapped in during the save, is skipped and its target is never touched. A slot that cannot be
   narrowed (a FAT, exFAT or CIFS mount, a file owned by another user, a slot
   its owner cannot read) produces a warning naming the path and the error and
   does not fail the save. `libc` becomes a plain Unix dependency of
