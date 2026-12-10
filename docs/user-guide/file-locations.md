@@ -74,10 +74,15 @@ copies the current `config.toml` to `config.toml.bak`, shifting older copies to
 `config.toml.bak.1` and `config.toml.bak.2`; the oldest is dropped. Saving
 unchanged settings writes nothing and rotates nothing, so the three are the
 three previous saved versions (a later save can bring an older configuration
-back, so two of them can match). On Unix the copies are created readable by
-your user only (`0600`), whatever the live file's mode, because the file can
-hold a RetroAchievements token. On Windows no ACL is set: a copy inherits the
-config directory's access, as `config.toml` itself does. To go back, copy a `.bak` file over `config.toml`
+back, so two of them can match). On Unix each copy this version creates is
+readable by your user only (`0600`), whatever the live file's mode, because the
+file can hold a RetroAchievements token; a `.bak` an older build left at `0644`
+keeps that mode when it rotates to `.bak.1`, so delete or `chmod 600` it. On
+Windows no ACL is set: a copy inherits the config directory's access, as
+`config.toml` itself does. A save that fails after the rotation (for example
+while writing the new file) leaves `config.toml` as it was but the copies
+already rotated, so the oldest is gone: after saves A, B, C and D, a failed
+save of E leaves D live and D, C and B as the copies. To go back, copy a `.bak` file over `config.toml`
 while the emulator is closed.
 
 The directory and file are created on demand. A pristine install has no
@@ -188,7 +193,7 @@ To start fresh, delete the relevant directory:
 | Default keybindings | Delete `config.toml` |
 | All save states for one ROM | Delete that ROM's directory under `saves/` |
 | All save states ever | Delete the `saves/` directory |
-| Everything | Delete both the config and the data directory. On Linux they are separate (`~/.config/rustynes` and `~/.local/share/rustynes`); on macOS both are `dev.DoubleGate.RustyNES`; on Windows both sit under `DoubleGate\RustyNES`. With `RUSTYNES_CONFIG_DIR` / `RUSTYNES_DATA_DIR` set, delete the directories they name |
+| Everything | Delete both the config and the data directory. On Linux they are separate, `$XDG_CONFIG_HOME/rustynes` and `$XDG_DATA_HOME/rustynes` (`~/.config/rustynes` and `~/.local/share/rustynes` when those are unset); on macOS both are `dev.DoubleGate.RustyNES`; on Windows both sit under `DoubleGate\RustyNES`. With `RUSTYNES_CONFIG_DIR` / `RUSTYNES_DATA_DIR` set, delete the directories they name |
 
 The emulator regenerates everything on the next launch / save.
 

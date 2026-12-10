@@ -335,10 +335,13 @@ cycle-accurate core later replaced.
   directory. The backup is written (and fsynced) before any existing backup
   moves, so a failure while staging it (a full disk, a quota) leaves every
   backup and the live file exactly as they were. The live file is then
-  replaced atomically: a save that fails in that last step leaves it
+  replaced atomically: a save that fails before that final rename leaves it
   intact, but the backups have already rotated (the oldest dropped), so the
-  two are not one transaction; a retry after such a failure finds `.bak`
-  already holding the live file and does not rotate again. A frontend unit
+  two are not one transaction; a failure of the directory sync after the
+  rename leaves the new file in place with its durability uncertain. A retry
+  after either failure finds `.bak` already holding the live file and does
+  not rotate again. A `.bak` an older build left at `0644` keeps that mode
+  when it rotates to `.bak.1`. A frontend unit
   test could also reach the real config and overwrite it: test-built `App`s
   now have no config destination, `Config::save` and
   `Config::load_or_default` refuse (panic) in unit tests, and CI runs every

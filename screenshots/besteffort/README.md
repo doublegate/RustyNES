@@ -2,7 +2,7 @@
 
 > **v3.7.2: seven directories, 22 PNGs.** The first real-game captures of
 > v3.7.2's new boards, the `external_coverage` harness's `final` frame (frame
-> 1141, after the default capture script's five single-frame START taps at frames 240, 390, 540, 690 and 840) for every dump in the maintainer's library whose header
+> 1141, after the default capture script's five single-frame START taps, during frames 241, 391, 541, 691 and 841, counted from 1 like the checkpoint labels) for every dump in the maintainer's library whose header
 > names the mapper, each with its `.snap` baseline. Frames in the right-hand
 > column are kept as the best capture and pinned, like the Vs. DualSystem
 > titles; `../README.md` lists them under "Known non-rendering frames".

@@ -260,7 +260,8 @@ const KNOWN_BLANK: &[&str] = &[
     // Added at v3.7.2 (maintainer ruling, 2026-12-09): the first real-game run
     // of the BestEffort mapper 216. Both Videopoker Bonza images lay out only a
     // uniform grey backdrop at the final frame, as `docs/mappers.md` records.
-    // This list's ratchet checks that final frame stays blank; the `.snap`
+    // This list's ratchet requires the best of the checkpoint frames and the
+    // final frame (`best_frame_health`) to stay blank; the `.snap`
     // baseline hashes only the f900 and f1100 checkpoints (the same backdrop),
     // not the final frame. As with the Vs. DualSystem titles
     // (`screenshots/README.md`, "Known non-rendering frames").

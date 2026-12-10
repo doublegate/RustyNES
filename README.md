@@ -150,8 +150,8 @@ The desktop build keeps its settings in one `config.toml` (on Linux
 `~/.config/rustynes/config.toml`; `rustynes help config` lists the path on
 every platform). A save that changes it first copies the previous file to
 `config.toml.bak`, shifting older copies to `.bak.1` and `.bak.2`, so the three
-previous saved versions are kept. On Unix the copies are readable by your user
-only (`0600`), because the file can hold a RetroAchievements token; on Windows
+previous saved versions are kept. On Unix each copy it creates is readable by your
+user only (`0600`), because the file can hold a RetroAchievements token; on Windows
 they inherit the directory's access, as `config.toml` does. Two
 environment variables move everything, for a portable install or a second
 profile:
