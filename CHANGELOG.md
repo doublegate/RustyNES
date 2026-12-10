@@ -132,9 +132,15 @@ cycle-accurate core later replaced.
   hosted services: wrangler 4.172.1, the Workers vitest plugin 1.11.1, vitest
   5.1.2 and current Workers types. CI: taiki-e/install-action 2.90.17,
   cargo-pgo pinned at 0.3.0, and the ruff and markdownlint pre-commit hooks
-  (0.17.6, 0.50.1). Nothing emulated changes: the full suite with the
-  commercial corpus passes with no golden, snapshot or frame moved, so the
-  emulation epoch stays 10.
+  (0.17.6, 0.50.1), with the MkDocs Material floor raised to 9.8.2. Four
+  side changes came with it. Android compiles against API 37.1, which Compose
+  1.13.1 (from the new BOM) and Coil 3.7.0 require; targetSdk stays 37 and
+  minSdk 26. The APU and mapper crates drop a `bitflags` dependency nothing
+  used. The web deploy's site-assembly step copies with `cp -R` instead of
+  `cp -r`, which newer shellcheck flags. And CI now fails the Android build if
+  the generated Kotlin would need Android 9. Nothing emulated changes: the
+  full suite with the commercial corpus passes with no golden, snapshot or
+  frame moved, so the emulation epoch stays 10.
 
 ### Fixed
 
