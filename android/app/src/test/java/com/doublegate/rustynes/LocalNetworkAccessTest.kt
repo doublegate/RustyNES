@@ -73,7 +73,7 @@ class LocalNetworkAccessTest {
         // minorApiLevel = M } }`; read the major level from whichever is used.
         val compile = (
             Regex("""(?m)^\s*compileSdk\s*=\s*(\d+)""").find(gradle)
-                ?: Regex("""compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)""").find(gradle)
+                ?: Regex("""(?m)^\s*compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)""").find(gradle)
             )?.groupValues?.get(1)?.toInt()
         assertTrue("compileSdk $compile < targetSdk", compile != null && compile >= enforced)
 
