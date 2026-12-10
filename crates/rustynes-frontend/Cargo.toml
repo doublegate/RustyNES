@@ -358,13 +358,11 @@ rustynes-script = { workspace = true, optional = true }
 # decodes them to RGBA8 for upload as an `egui` texture. Both are kept in this
 # `cfg(not(target_arch = "wasm32"))` table so the wasm builds never see them,
 # and `optional = true` keeps them out of the default (feature-off) build.
-# ureq 3.6 made aws-lc-rs (C, via `aws-lc-sys`) its default rustls provider
-# behind the `rustls` feature. v3.7.2 keeps *ring*, the provider every target
-# has built since v1.8: `rustls-no-provider` + `rustls-webpki-roots` is exactly
-# 3.5's `rustls` minus the provider, and the direct `rustls` (`ring`) below is
-# handed to each agent through `TlsConfig::unversioned_rustls_crypto_provider`.
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+# The TLS stack is specified ONCE, in the workspace `[workspace.dependencies]`
+# (`ureq` without a provider + `rustls` with *ring*; see the note there), so
+# the three crates that make HTTPS requests cannot drift apart.
+ureq = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 # v3.5.0 (CR-01) — the `comm.ws_*` WebSocket client in `script_host`. The SAME
 # crate, version and feature set the netplay signaling client already pulls
 # (`rustynes-netplay`'s default `netplay-client`), so it adds no crate to the

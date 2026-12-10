@@ -32,13 +32,11 @@ cc = "1"
 # `cfg(not(target_arch = "wasm32"))`, so a wasm workspace build sees an
 # empty crate and never pulls these in.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# ureq 3.6 made aws-lc-rs (C, via `aws-lc-sys`) its default rustls provider
-# behind the `rustls` feature. v3.7.2 keeps *ring*, the provider every target
-# has built since v1.8: `rustls-no-provider` + `rustls-webpki-roots` is exactly
-# 3.5's `rustls` minus the provider, and the direct `rustls` (`ring`) below is
-# handed to each agent through `TlsConfig::unversioned_rustls_crypto_provider`.
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# The TLS stack is specified ONCE, in the workspace `[workspace.dependencies]`
+# (`ureq` without a provider + `rustls` with *ring*; see the note there), so
+# the three crates that make HTTPS requests cannot drift apart.
+ureq.workspace = true
+rustls.workspace = true
 # `libc::time_t` for the rcheevos structs' `time_t` fields: 64-bit on the
 # default targets, but 32-bit on 32-bit Android (armeabi-v7a, opt-in in
 # `android/app/build.gradle.kts`) and 32-bit glibc, where a hard-coded `i64`

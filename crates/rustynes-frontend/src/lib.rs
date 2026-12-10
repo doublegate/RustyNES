@@ -44,6 +44,32 @@ pub(crate) fn ring_tls() -> ureq::tls::TlsConfig {
         ))
         .build()
 }
+
+/// Test support for the agents built with [`ring_tls`]: asserts that `config`
+/// names a rustls provider and that it is *ring*'s (the same key-exchange
+/// groups, none of them the post-quantum ML-KEM hybrid aws-lc-rs offers first).
+#[cfg(all(
+    test,
+    not(target_arch = "wasm32"),
+    any(feature = "retroachievements", feature = "script-ipc")
+))]
+#[allow(deprecated)]
+pub(crate) fn assert_ring_provider(config: &ureq::config::Config) {
+    let provider = config
+        .tls_config()
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("the agent names a rustls provider");
+    let ring = rustls::crypto::ring::default_provider();
+    let names = |p: &rustls::crypto::CryptoProvider| {
+        p.kx_groups
+            .iter()
+            .map(|g| format!("{:?}", g.name()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(provider), names(&ring));
+    assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+}
 /// v2.4.0 item C — one durable, atomic file write shared by every path that
 /// persists user data (config, save states, cheats, per-game overlays).
 ///

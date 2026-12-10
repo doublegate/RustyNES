@@ -600,6 +600,21 @@ fn ring_tls() -> ureq::tls::TlsConfig {
         .build()
 }
 
+/// The agent [`fetch_ice`] uses: *ring* TLS, a global `timeout`, statuses
+/// returned rather than raised, and the `RustyNES/<version>` User-Agent. Its own
+/// function so a test can read the built config.
+#[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
+fn hosted_agent(timeout: std::time::Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(ring_tls())
+        .timeout_global(Some(timeout))
+        // Refusals (429, 503) carry the JSON reason the caller reports.
+        .http_status_as_error(false)
+        .user_agent(concat!("RustyNES/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 /// Fetch credentials from a hosted base (native, blocking, one request).
 ///
 /// The request is a `POST` with an empty body: the Worker refuses `GET`.
@@ -610,14 +625,7 @@ fn ring_tls() -> ureq::tls::TlsConfig {
 /// `timeout`, otherwise whatever [`parse_turn_credentials`] reports.
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
 pub fn fetch_ice(base: &str, timeout: std::time::Duration) -> Result<HostedIce, HostedIceError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(ring_tls())
-        .timeout_global(Some(timeout))
-        // Refusals (429, 503) carry the JSON reason the caller reports.
-        .http_status_as_error(false)
-        .user_agent(concat!("RustyNES/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
+    let agent = hosted_agent(timeout);
     let mut resp = agent
         .post(&turn_credentials_url(base))
         .send_empty()
@@ -649,19 +657,23 @@ pub fn turn_config(ice: &HostedIce) -> Option<crate::relay::TurnConfig> {
 mod tests {
     use super::*;
 
-    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs; the agent here must name
-    /// *ring* explicitly (see [`ring_tls`]). A provider is set, and it is
-    /// *ring*'s: no post-quantum (ML-KEM) key-exchange group, which aws-lc-rs's
-    /// default provider offers first.
+    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs, and with `rustls-no-provider`
+    /// an agent that names no provider fails every HTTPS request. This builds
+    /// [`hosted_agent`], the agent `fetch_ice` ships,
+    /// and checks that agent's OWN TLS config, not the helper's: a provider is
+    /// set, and it is *ring*'s (the same key-exchange groups, none of them the
+    /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
     #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
     #[allow(deprecated)]
     #[test]
-    fn agents_use_the_ring_provider() {
-        let tls = ring_tls();
-        let provider = tls
+    fn the_shipped_agent_uses_the_ring_provider() {
+        let agent = hosted_agent(std::time::Duration::from_secs(5));
+        let provider = agent
+            .config()
+            .tls_config()
             .unversioned_rustls_crypto_provider()
             .as_ref()
-            .expect("ring_tls() names a provider");
+            .expect("the agent names a rustls provider");
         let ring = rustls::crypto::ring::default_provider();
         let names = |p: &rustls::crypto::CryptoProvider| {
             p.kx_groups

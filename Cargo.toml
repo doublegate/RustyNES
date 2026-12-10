@@ -93,6 +93,17 @@ keywords = ["nes", "emulator", "famicom", "6502", "retro"]
 categories = ["emulators", "games"]
 
 [workspace.dependencies]
+# ureq 3.6 made aws-lc-rs (C, via `aws-lc-sys`) its default rustls provider
+# behind the `rustls` feature. v3.7.2 keeps *ring*, the provider every target
+# has built since v1.8: `rustls-no-provider` + `rustls-webpki-roots` is exactly
+# 3.5's `rustls` minus the provider, and the `rustls` (`ring`) below is
+# handed to each agent through `TlsConfig::unversioned_rustls_crypto_provider`.
+# Every agent the three users build (rustynes-cheevos, rustynes-netplay,
+# rustynes-frontend) passes `ring_tls()`; with no provider feature, an agent
+# that does not fails each HTTPS request. Each crate's
+# `the_*_agent_uses_the_ring_provider` test reads its built agent's config.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustynes-core = { path = "crates/rustynes-core", version = "3.0.0" }
 rustynes-cpu = { path = "crates/rustynes-cpu", version = "3.0.0" }
 rustynes-ppu = { path = "crates/rustynes-ppu", version = "3.0.0" }

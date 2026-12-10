@@ -1183,6 +1183,14 @@ fn test_prefix() -> String {
 mod tests {
     use super::*;
 
+    /// v3.7.2: the script `comm.http_*` agent (built through [`http_config`])
+    /// names *ring* (see [`crate::ring_tls`]); with `rustls-no-provider` one
+    /// that did not would fail every HTTPS request a script makes.
+    #[test]
+    fn the_script_http_agent_uses_the_ring_provider() {
+        crate::assert_ring_provider(http_agent(Vec::new()).config());
+    }
+
     /// Wait up to two seconds for the worker's first result.
     fn first_result(host: &ScriptHost) -> Option<CommResult> {
         for _ in 0..2000 {
