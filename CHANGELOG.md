@@ -108,6 +108,35 @@ cycle-accurate core later replaced.
   sweep count moves 29 → 31 with 216 and 222
   (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
 
+### Changed
+
+- **The licence record of files derived from non-GPL code names that licence
+  too.** In `REUSE.toml`, a `// Provenance:` file's `SPDX-License-Identifier`
+  now lists every licence whose terms still bind it: code derived from a
+  GPL-2.0-or-later or GPL-3.0-or-later upstream (Mesen2, puNES, FCEUX, Nestopia
+  UE, CRT-Royale) stays `GPL-3.0-or-later`, and any other upstream licence is
+  added with `AND`. `apu.rs`, `ppu.rs` and `bus.rs` (TriCNES), `opll.rs`
+  (emu2413) and `lua_pattern.rs` (Lua) are now `GPL-3.0-or-later AND MIT`, and
+  `blip.rs` (blip_buf) `GPL-3.0-or-later AND LGPL-2.1-or-later`, matching what
+  `palette_gen.rs` (`AND ISC`, ares) already did; before, those files named
+  their upstream licence only in a comment, so `reuse spdx` reported them as
+  plain GPL. The LGPL-2.1 text is added under `LICENSES/`. The convention is
+  written in `REUSE.toml` section 3 and `docs/originality-and-provenance.md`,
+  and `provenance_record_audit.rs` now enforces it, together with a new rule
+  that each derived file's annotation keeps a `DoubleGate` holder (the source
+  files carry no in-file copyright line, so an entry naming only the upstream
+  holder dropped the project's copyright). Both checks were shown failing on a
+  planted entry. (T-REUSE-FOLLOWUPS)
+
+- **CI checks two things it had been taking on trust.** `CI success` now
+  requires the `reuse` licence job to have succeeded, not merely not failed: a
+  job that never ran, or one later given an `if:`, had passed the gate. And the
+  `lint` job runs the Antigravity reviewer's offline selftest
+  (`scripts/agy-review-selftest.sh`), which no workflow ran before: its checks,
+  including that the host-wide agy lock wait outlasts one other review's whole
+  hold (with a must-fail 300 s case), ran only by hand. A 300 s wait planted in
+  the review workflow makes the step fail.
+
 ### Fixed
 
 - **MMC3 save-state loading (every MMC3-based board).** The shared
@@ -126,6 +155,14 @@ cycle-accurate core later replaced.
   committed without the executable bit, because the trees they came from have
   `core.fileMode=false`, so a `chmod` never reached git. The workflow now runs
   them with `bash`, and the bit is set in git too.
+
+- **Documentation counts.** The AccuracyCoin catalog's rustdoc gave the counts
+  from the `f5f41dc2` re-sync (151 rows, 146 scored) in seven places beside a
+  test asserting 152; it now says 152 rows, 147 scored plus the five
+  `Power On State` rows that share `$03FF`, and a unit test pins that split.
+  `docs/STATUS.md` gains the MiSTer core's v3.7.1 figures, from the sibling's
+  README: ladder 356 / 0 / 4 on-die and 428 / 0 / 12 off-die, oracle pin
+  `f82c8181`, `VERIFY=1` 298 stems / 1,378 artifacts.
 
 ## [3.7.1] - 2026-11-15 - "Imprint" (every file labelled with its holder and licence, the notices the apps owe, the MiSTer core's FDS and battery-save fixes, and a fresh spectator id per hosted match)
 
