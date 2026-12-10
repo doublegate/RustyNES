@@ -109,7 +109,8 @@ impl CatalogEntry {
     }
 }
 
-/// Number of catalog rows that carry a real result: 151 rows, 146 scored.
+/// Number of catalog rows that carry a real result: 147 of the 152 rows at
+/// upstream `66e87112` (146 of 151 at `f5f41dc2`).
 ///
 /// # Panics
 ///
@@ -207,8 +208,9 @@ impl TestStatus {
     }
 }
 
-/// Return the catalog of all 151 AccuracyCoin tests, in `TableTable`
-/// order.
+/// Return the catalog of all 152 AccuracyCoin rows (147 scored tests plus the
+/// five visual-only `Power On State` rows that share [`RESULT_DRAW_TEST`]), in
+/// `TableTable` order.
 ///
 /// The result is built once (on first call) and cached for the
 /// lifetime of the process.
@@ -251,7 +253,7 @@ pub fn catalog() -> &'static [CatalogEntry] {
 
 /// Look up a catalog entry by zero-based `TableTable` index.
 ///
-/// Returns `None` if `index >= 151`.
+/// Returns `None` if `index >= catalog().len()` (152 at upstream `66e87112`).
 #[must_use]
 pub fn entry(index: usize) -> Option<&'static CatalogEntry> {
     catalog().get(index)
@@ -273,7 +275,7 @@ pub fn suite_size(suite: &str) -> usize {
     catalog().iter().filter(|e| e.suite == suite).count()
 }
 
-/// Decode the 151-entry result vector by reading each catalog entry's
+/// Decode the 152-entry result vector by reading each catalog entry's
 /// [`CatalogEntry::result_addr`] from `ram` (which must be the NES's
 /// 2 KiB CPU RAM borrowed via `Nes::bus().ram_bytes()`).
 ///
@@ -295,14 +297,15 @@ pub fn decode_results(ram: &[u8]) -> Option<Vec<TestStatus>> {
 
 /// Aggregated counts derived from a decoded results vector.
 ///
-/// **Every field counts SCORED rows only**, so `total` is 146 rather than the
-/// catalog's 151 and `not_run` excludes the five `Power On State` rows that
+/// **Every field counts SCORED rows only**, so `total` is 147 rather than the
+/// catalog's 152 and `not_run` excludes the five `Power On State` rows that
 /// share [`RESULT_DRAW_TEST`]. [`failing_tests`] uses the same set, so the
 /// counts here and the named list there cannot disagree.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RamResultSummary {
-    /// Number of SCORED catalog entries, [`scored_len`]: 146 at upstream
-    /// `f5f41dc2`. The catalog holds 151 rows; the five sentinel rows that
+    /// Number of SCORED catalog entries, [`scored_len`]: 147 at upstream
+    /// `66e87112` (146 at `f5f41dc2`). The catalog holds 152 rows; the five
+    /// sentinel rows that
     /// share [`RESULT_DRAW_TEST`] are not scored and not counted here.
     pub total: u32,
     /// Tests that wrote `$01` (clean pass).
@@ -350,8 +353,8 @@ impl RamResultSummary {
 #[must_use]
 /// Summarise a decoded vector, counting **scored rows only**.
 ///
-/// The five rows sharing [`RESULT_DRAW_TEST`] are excluded, so `total` is 146
-/// rather than the catalog's 151. Including them made every count a function of
+/// The five rows sharing [`RESULT_DRAW_TEST`] are excluded, so `total` is 147
+/// rather than the catalog's 152. Including them made every count a function of
 /// when the run was sampled — see the constant's rustdoc for the measurement.
 pub fn summarise(statuses: &[TestStatus]) -> RamResultSummary {
     let mut s = RamResultSummary {
@@ -448,6 +451,21 @@ mod tests {
         // 152 at upstream `66e87112` (v3.6.2, `DMC Playback Rate` added);
         // 151 at `f5f41dc2`.
         assert_eq!(catalog().len(), 152, "AccuracyCoin catalog size drifted");
+    }
+
+    /// Pins the split the rustdoc above quotes (152 rows = 147 scored + the five
+    /// `Power On State` rows on [`RESULT_DRAW_TEST`]), so a re-sync that moves
+    /// either number fails here rather than leaving stale prose behind. Until
+    /// v3.7.2 seven doc comments in this module still gave the `f5f41dc2`
+    /// figures (151 / 146) next to this test's 152.
+    #[test]
+    fn catalog_has_147_scored_rows_and_five_sentinels() {
+        assert_eq!(scored_len(), 147, "AccuracyCoin scored-row count drifted");
+        assert_eq!(
+            catalog().iter().filter(|e| !e.is_scored()).count(),
+            5,
+            "AccuracyCoin sentinel-row count drifted"
+        );
     }
 
     #[test]

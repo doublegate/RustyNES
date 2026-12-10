@@ -401,6 +401,27 @@ class (test ROMs, vendored code, fonts, commercial-game screenshots). Check
 locally with `uvx reuse lint` (or `pipx run reuse lint`); CI runs the same check
 in the `reuse` job of `.github/workflows/ci.yml`.
 
+**Licence expressions of derived files.** A `// Provenance:` file gets an
+exact-path `precedence = "aggregate"` annotation in `REUSE.toml` section 3 that
+lists both `DoubleGate` and the upstream holder (the `.rs` files carry no
+in-file copyright line, so the annotation is the only record of either). Its
+`SPDX-License-Identifier` names every licence whose terms still bind the file:
+
+- an upstream under GPL-2.0-or-later or GPL-3.0-or-later (Mesen2, puNES,
+  FCEUX, Nestopia UE, CRT-Royale) is carried under the project's
+  GPL-3.0-or-later, so the expression is `GPL-3.0-or-later`;
+- an upstream under any other licence keeps its terms beside the GPL, so the
+  expression is `GPL-3.0-or-later AND <upstream>`: `AND ISC` (ares, in
+  `palette_gen.rs`), `AND MIT` (TriCNES in `apu.rs`, `ppu.rs` and `bus.rs`;
+  emu2413 in `opll.rs`; Lua in `lua_pattern.rs`) and `AND LGPL-2.1-or-later`
+  (blip_buf in `blip.rs`, whose option to convert to the GPL has never been
+  exercised by any recorded act, so it is not assumed).
+
+`provenance_record_audit.rs` enforces both halves: every derived file's
+annotation must list a `DoubleGate` holder and an upstream holder, and a
+non-GPL licence named in parentheses after the upstream in its
+`SPDX-FileComment` must also appear in the expression.
+
 **Adding a file you did not write.** The check verifies that every file has a
 label, not that the label is right. `REUSE.toml`'s default labels the
 first-party roots as DoubleGate's GPL work, so a third-party file placed in one

@@ -159,6 +159,21 @@ SPDX-FileComment = "Adapted from the Contributor Covenant 2.0 (https://www.contr
 #    which its own header and section 1 row contradicted. The test
 #    `every_provenance_header_keeps_its_upstream_holder_in_reuse_toml`
 #    (provenance_record_audit.rs) now fails on any header file left out.
+#
+#    Licence expressions (one convention, 2026-12-09, T-REUSE-FOLLOWUPS):
+#    `SPDX-License-Identifier` names every licence whose terms still bind the
+#    file. Code derived from a GPL-2.0-or-later or GPL-3.0-or-later upstream
+#    (Mesen2, puNES, FCEUX, Nestopia UE, CRT-Royale) is carried under
+#    GPL-3.0-or-later, which those licences permit, so the expression stays
+#    `GPL-3.0-or-later`. Code derived from an upstream under any other
+#    licence keeps that licence's terms next to the GPL, so the expression is
+#    `GPL-3.0-or-later AND <upstream>`: ISC (ares), MIT (TriCNES, emu2413,
+#    Lua) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
+#    the GPL has never been exercised by any recorded act, so it is not
+#    assumed). The upstream licence is also named, in parentheses, in the
+#    SPDX-FileComment; the test
+#    `every_derived_file_names_its_non_gpl_upstream_licence_in_its_expression`
+#    fails if a non-GPL licence named there is missing from the expression.
 # ---------------------------------------------------------------------------
 
 [[annotations]]
@@ -207,14 +222,14 @@ SPDX-FileComment = "Bisqwit composite-NTSC filter; coefficient tables ported ver
 path = ["crates/rustynes-apu/src/apu.rs", "crates/rustynes-ppu/src/ppu.rs"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]
 path = "crates/rustynes-core/src/bus.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2025 Chris Siebert (TriCNES)"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Contains models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]
@@ -228,21 +243,21 @@ SPDX-FileComment = "The generated palette follows Bisqwit's documented method an
 path = "crates/rustynes-apu/src/blip.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Shay Green (Blargg) (blip_buf)"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-License-Identifier = "GPL-3.0-or-later AND LGPL-2.1-or-later"
 SPDX-FileComment = "Band-limited synthesis derived from blip_buf (LGPL-2.1-or-later, GPLv3-compatible), as the file's Provenance header states."
 
 [[annotations]]
 path = "crates/rustynes-apu/src/opll.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2020 Mitsutaka Okazaki (emu2413)"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Rust port of emu2413 v1.5.9 (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]
 path = "crates/rustynes-script/src/lua_pattern.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "1994-2026 Lua.org, PUC-Rio"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Derived from Lua 5.4.9 lstrlib.c (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]

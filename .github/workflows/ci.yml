@@ -440,6 +440,18 @@ jobs:
       # derived and checked here rather than trusted (see the filter's note).
       - name: the platform filter lists every OS-specific file of the full build
         run: .github/scripts/check-platform-filter.sh
+      # v3.7.2: the Antigravity reviewer's offline selftest (AGY-REVIEWER.md:
+      # "run it in the target's CI"). It had never run here: its checks --
+      # among them that AGY_LOCK_WAIT outlasts one other review's whole hold of
+      # the host-wide agy lock, with a must-fail 300 s case (the v3.7.1
+      # lockassert.py patch, #665/#671), the job-timeout budget, comment
+      # redaction and the jail -- ran only when someone remembered to run them
+      # by hand. A change to antigravity-review.yml or scripts/agy-review.sh is
+      # `code` to the filter, so this job sees it. ~6 s; no network. Run with
+      # `bash`: the executable bit does not survive the maintainer's
+      # core.fileMode=false trees (#667).
+      - name: Antigravity reviewer selftest
+        run: bash scripts/agy-review-selftest.sh
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # `rustynes-cosim` is EXCLUDED from the workspace, so `--workspace` above
@@ -1408,6 +1420,20 @@ jobs:
         run: |
           echo "changes: ${{ needs.changes.result }} (code=${{ needs.changes.outputs.code }}), setup: ${{ needs.setup.result }}"
           echo "The detection that decides what to test did not complete, so nothing was tested."
+          exit 1
+      # v3.7.2 (T-REUSE-FOLLOWUPS item 2, from the PR #664/#665 review): `reuse`,
+      # like `changes`, has no `if:` and runs on EVERY event, so its only
+      # acceptable result is `success`. The failure/cancelled step above misses
+      # the same un-acquired-runner case described for `changes` (a result
+      # that is neither value), and a later `if:` added to the job would turn
+      # it into `skipped`, which that step also passes. Checking it explicitly
+      # keeps a docs-only PR -- the change most likely to add an unlabelled
+      # file -- from reporting success without the licence check having run.
+      - name: Fail unless the REUSE licence check ran and passed
+        if: ${{ needs.reuse.result != 'success' }}
+        run: |
+          echo "reuse: ${{ needs.reuse.result }}"
+          echo "The REUSE 3.3 licence check did not succeed, so the tree's licensing was not verified."
           exit 1
       - name: All required jobs succeeded
         run: echo "CI success."

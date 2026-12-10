@@ -185,6 +185,7 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
 
 * blip_buf -- band-limited synthesis, basis of crates/rustynes-apu/src/blip.rs.
       Copyright (c) Shay Green (Blargg) -- LGPL-2.1-or-later (GPLv3-compatible)
+      The LGPL-2.1 text is LICENSES/LGPL-2.1-or-later.txt.
 
 * rust-libretro-sys 0.3.2 -- libretro bindings, vendored with a patch at
   vendor/rust-libretro-sys/ (v2.8.0): the generated `retro_game_info` is

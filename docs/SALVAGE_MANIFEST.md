@@ -747,3 +747,34 @@ which belong to other projects; the zellij log and harness cache-state JSON.
 - Written directly by the sibling #77 agent while measuring the oracle's FDS end of side; no `/tmp` source. 97 files, 223 MB, gitignored.
 - `p14/`: the `fdsprobe551` (read past the end) and `fdsprobe552` (write past the end) images, their probe-built BIOS stubs, the MiSTer core's logs and RAM dumps, and the decoders (`dec.py`, `dec2.py`). `dense/`: the dense-probe images (`mkfds_dense.py`) and the oracle runs (`od551*`) that showed the oracle's side ends about 100 transfers (read) / 200 (write) after the last original block, with `$4030.D6` rising. This is the evidence behind ledger 3.138, the maintainer's "bound fix + D6" choice and `T-MISTER-FDS-RAW-STREAM`.
 - The BIOS files are generated probe stubs (md5 prefixes 1ad14360, d3266154, 217c9eee, 55c698cb), not Nintendo's `disksys.rom` (ca30b50f). Nothing here is commercial-ROM output.
+
+## Move 2026-11-21 (by hand, after the v3.7.1 release)
+
+- Source: this session's scratchpad (`/tmp/claude-<uid>/-home-<user>-Code-OSS-Public-Projects-RustyNES/f63c2db0-35e3-4aad-8889-12b0db5b7fc3/scratchpad/`), the v3.7.1 release and v3.7.2 work since the 2026-11-14 copy.
+- Destination: `salvaged/tmp-scratch/f63c2db0/scratchpad/`, same relative paths (gitignored), beside the earlier runs.
+- **Moved**: 4,508 files, 293.6 MB. Each was copied with its timestamps (`shutil.copy2`), its SHA-256 checked against the source, and then the source removed; 0 errors. The largest groups:
+  - `r1100b/` (3,082): the Rust 1.100 and ladder-pool equality logs;
+  - `mut/` (539) and `muts/`: mutation runs;
+  - `v371fix/` (262): the #77 FDS fix scripts and logs;
+  - `urlclean/` (223): the original PR bodies and comments before the session-URL cleanup;
+  - `reuse-web/`, `reuse/`, `reuse-android/`: the REUSE 3.3 work;
+  - `v371rel/` (63): the v3.7.1 release scripts, notes drafts, compile and verify logs;
+  - `v372/`: the v3.7.2 FDS and save stimuli, mutants and pre-edit RTL;
+  - `sweep-oracle/` and `sweep-sibling/`: the README, CHANGELOG and .gitignore sweep baselines.
+- Two names already existed with different content (`msg-r8.txt`, `salvage-dry.txt`). Both copies are kept; the new ones carry a `.from-tmp-<timestamp>` suffix.
+- **Scope set by the maintainer: strong matches only, build output skipped.**
+  - **Left in /tmp as regenerable:** the Verilator `obj_*` build trees (372 files, about 1 GB) and the weak bulk (about 1,740 files, 3.6 GB, mostly trace and capture data, including the 2.4 GB `v371fix/` traces).
+  - **Flagged as git trees, not salvaged:** `sweep-sibling/synth`, `reuse/upstream/pinned` and `reuse/upstream/tmpl`.
+- **Outside the scratch: nothing, by the maintainer's choice.**
+  - Other projects' agent scratch: p5-brush, Infinity-Context, VeridianOS, GH-ListRollup, GH-Nested-Rollup, StarGazer, and the workspace root, whose only RustyNES mentions were another session's salvage reports.
+  - StarGazer test JSON that lists starred repositories.
+  - Kotlin daemon logs.
+
+## Evidence 2026-11-15/16: `salvaged/evidence/v3.7.1-release-quartus-261115/` (written in place, during the v3.7.1 release)
+
+- No `/tmp` source; written during the release. 80 files, 47 MB, gitignored.
+- The seed-sweep logs from the four removed sweep worktrees.
+- `final-dc/`:
+  - both double compiles of each build: the compile logs, `build_id.v`, every Quartus `.rpt` and `.summary`, and each run's `rbf.md5` (two runs each of off-die `968f18da` and lite `df781b32`);
+  - `rbf2.log` (`release-rbf.sh v3.7.1 --no-build`, passed), `verify371.log` (VERIFY=1 at `f82c8181`: 298 stems, 1,378 artifacts identical), and `full.log` (the full suite: 4,151 passed, 0 failed, 20 ignored).
+- The Quartus databases were not kept; they are regenerable.

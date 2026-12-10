@@ -190,6 +190,10 @@ struct Annotation {
     paths: Vec<String>,
     precedence: Option<String>,
     holders: Vec<String>,
+    /// `SPDX-License-Identifier`, the licence expression REUSE records.
+    licence: Option<String>,
+    /// `SPDX-FileComment`, where the upstream licence is named in parentheses.
+    comment: Option<String>,
 }
 
 fn reuse_annotations(root: &Path) -> Vec<Annotation> {
@@ -219,6 +223,14 @@ fn reuse_annotations(root: &Path) -> Vec<Annotation> {
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned),
             holders: strings(a.get("SPDX-FileCopyrightText")),
+            licence: a
+                .get("SPDX-License-Identifier")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
+            comment: a
+                .get("SPDX-FileComment")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
         })
         .collect();
     assert!(
@@ -289,7 +301,12 @@ fn is_first_party(holder: &str) -> bool {
 /// - be `precedence = "aggregate"` (so the file's own SPDX header still
 ///   counts, rather than being overridden), and
 /// - list at least one holder that is not `DoubleGate`: the upstream holder the
-///   header discloses (Mesen2's "Sour et al.", `TriCNES`, puNES, ...).
+///   header discloses (Mesen2's "Sour et al.", `TriCNES`, puNES, ...), and
+/// - ALSO list a `DoubleGate` holder. The `.rs` files carry no in-file
+///   copyright line (only the SPDX licence header), so the annotation is the
+///   only place the project's own copyright in a derived file is recorded; an
+///   `aggregate` entry naming the upstream holder alone would silently drop it
+///   (T-REUSE-FOLLOWUPS item 1, from the PR #664 review).
 ///
 /// `REUSE.toml`'s default labels every file under `crates/` as `DoubleGate`'s
 /// work, so without this a new `// Provenance:` file left out of REUSE.toml, an
@@ -337,10 +354,123 @@ fn every_provenance_header_keeps_its_upstream_holder_in_reuse_toml() {
                 a.holders
             ));
         }
+        if !a.holders.iter().any(|h| is_first_party(h)) {
+            problems.push(format!(
+                "{file}: the annotation REUSE applies names no DoubleGate holder ({:?}); \
+                 the file has no in-file copyright line, so the project's own copyright \
+                 is lost -- add \"2025-2026 DoubleGate\"",
+                a.holders
+            ));
+        }
     }
     assert!(
         problems.is_empty(),
         "REUSE.toml does not keep these `// Provenance:` files' upstream copyright:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+/// Non-GPL licences an upstream of a derived file can carry. A GPL-2.0-or-later
+/// or GPL-3.0-or-later upstream is carried under the project's
+/// GPL-3.0-or-later and needs no term of its own in the expression.
+const NON_GPL_UPSTREAM_LICENCES: &[&str] = &[
+    "MIT",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "LGPL-2.1-only",
+    "LGPL-3.0-or-later",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "Zlib",
+];
+
+/// The upstream licences a `SPDX-FileComment` names, in the form section 3 of
+/// `REUSE.toml` uses: a parenthesised group that STARTS with the identifier,
+/// right after the upstream's name ("`blip_buf` (LGPL-2.1-or-later,
+/// GPLv3-compatible)", "emu2413 v1.5.9 (MIT)"). Only the first token of a
+/// group counts: prose inside parentheses that merely mentions a licence
+/// (`palette_gen.rs`'s "(the BSD-2 and Apache-2.0 texts in it cover bundled
+/// third-party components)", which says ares's own code is NOT under them)
+/// is not an upstream licence.
+fn parenthesised_licences(comment: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = comment;
+    while let Some(open) = rest.find('(') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(')') else { break };
+        let first = after[..close]
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        if NON_GPL_UPSTREAM_LICENCES.contains(&first) {
+            out.push(first);
+        }
+        rest = &after[close + 1..];
+    }
+    out
+}
+
+#[test]
+fn parenthesised_licences_reads_the_comment_forms_in_use() {
+    assert_eq!(
+        parenthesised_licences("derived from blip_buf (LGPL-2.1-or-later, GPLv3-compatible)"),
+        ["LGPL-2.1-or-later"]
+    );
+    assert_eq!(
+        parenthesised_licences("Mesen2 (GPL-3.0-or-later) and TriCNES (MIT)"),
+        ["MIT"]
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(parenthesised_licences("puNES (GPL-2.0-or-later)"), none);
+    assert_eq!(
+        parenthesised_licences("ares (the BSD-2 and Apache-2.0 texts in it cover bundled code)"),
+        none
+    );
+}
+
+/// The licence-expression convention of `REUSE.toml` section 3 (T-REUSE-FOLLOWUPS
+/// item 3): the expression of a derived file names every licence whose terms
+/// still bind it. A GPL upstream folds into GPL-3.0-or-later; any other
+/// upstream licence is added with `AND` (`GPL-3.0-or-later AND MIT`, `... AND ISC`,
+/// `... AND LGPL-2.1-or-later`). Before 2026-12-09 only `palette_gen.rs`
+/// followed this, while the MIT- and LGPL-derived files named their upstream
+/// licence in the comment alone, so `reuse spdx` reported them as plain GPL.
+#[test]
+fn every_derived_file_names_its_non_gpl_upstream_licence_in_its_expression() {
+    let root = workspace_root();
+    let headers = files_with_header(&root);
+    let annotations = reuse_annotations(&root);
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for file in &headers {
+        let Some(a) = annotations
+            .iter()
+            .rev()
+            .find(|a| a.paths.iter().any(|p| reuse_glob_matches(p, file)))
+        else {
+            continue; // reported by the holder audit above
+        };
+        let expr = a.licence.as_deref().unwrap_or("");
+        let terms: Vec<&str> = expr.split(" AND ").map(str::trim).collect();
+        for lic in parenthesised_licences(a.comment.as_deref().unwrap_or("")) {
+            checked += 1;
+            if !terms.contains(&lic) {
+                problems.push(format!(
+                    "{file}: SPDX-FileComment names the upstream licence {lic}, but the \
+                     expression is {expr:?}; write \"GPL-3.0-or-later AND {lic}\""
+                ));
+            }
+        }
+    }
+    assert!(
+        checked >= 5,
+        "only {checked} non-GPL upstream licences found in the derived files' comments; \
+         the parser is wrong"
+    );
+    assert!(
+        problems.is_empty(),
+        "derived files whose REUSE licence expression omits a non-GPL upstream licence:\n  {}",
         problems.join("\n  ")
     );
 }
