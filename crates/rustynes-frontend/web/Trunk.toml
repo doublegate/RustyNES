@@ -35,9 +35,13 @@ port = 8081
 # library are released in lockstep and version-check each other.
 # Check with `grep -A1 'name = "wasm-bindgen"' Cargo.lock`.
 wasm_bindgen = "0.2.130"
-# Built with trunk 0.22.1 (`TRUNK_VERSION` in .github/workflows/web.yml; move
+# Built with trunk 0.22.2 (`TRUNK_VERSION` in .github/workflows/web.yml; move
 # both together). v3.0.1: wasm-opt (binaryen) pinned too. Unset, trunk 0.21.14
 # fell back to its built-in default (`version_123`, about two years old), so the optimiser
 # that shapes the shipped demo was whatever that trunk release happened to
-# carry. version_133 is binaryen's newest release (2026-09-21).
-wasm_opt = "version_133"
+# carry. version_134.a is binaryen's newest release (2026-12-03). The `.a` is
+# upstream's own tag: version_134 was re-cut as 134.a, whose assets are named
+# `binaryen-version_134.a-<triple>.tar.gz`, the form trunk builds its URL from
+# (its notes say only the separate `node` build is missing, which trunk never
+# downloads).
+wasm_opt = "version_134.a"

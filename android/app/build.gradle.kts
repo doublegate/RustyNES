@@ -95,7 +95,16 @@ android {
     // comment here said "Android 16 QPR" until v3.6.0, but the SDK platform's
     // own source.properties reads "Android SDK Platform 17", API 37.0), so the
     // latest AndroidX (core 1.19 / lifecycle 2.11, which require compileSdk 37) link.
-    compileSdk = 37
+    // v3.7.2: minor API level 37.1. Compose 1.13.1 (BOM 2026.12.00) and Coil
+    // 3.7.0 declare in their AAR metadata that consumers must compile against
+    // 37.1 or later, and checkAarMetadata fails the build against 37.0. This
+    // changes only the compile-time API surface; targetSdk stays 37, so no
+    // runtime behaviour opts in.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.doublegate.rustynes"
@@ -396,6 +405,16 @@ val uniffiBindgen = tasks.register<Exec>("uniffiBindgen") {
         val kt = generatedKt
         val anchor = "@file:Suppress(\"NAME_SHADOWING\")"
         val text = kt.readText()
+        // v3.7.2: the same guard as android.yml's (scripts/check-uniffi-kotlin-java8.sh).
+        // UniFFI 0.33 calls Reference.reachabilityFence (Android API 28) unless
+        // crates/rustynes-mobile/uniffi.toml's `java_8_compatible` is read, and
+        // minSdk is 26, so a binding without it would only fail on a device.
+        if (Regex("reachabilityFence\\s*\\(").containsMatchIn(text)) {
+            throw GradleException(
+                "uniffiBindgen: ${kt.name} calls Reference.reachabilityFence (API 28) but minSdk is 26; " +
+                    "crates/rustynes-mobile/uniffi.toml (java_8_compatible = true) was not applied",
+            )
+        }
         if (text.contains(anchor)) {
             kt.writeText(text.replace(anchor, "@file:Suppress(\"NAME_SHADOWING\", \"UNUSED_EXPRESSION\")"))
         } else {
@@ -518,7 +537,7 @@ dependencies {
     // 2025.09.01" and close "Bumped from 2024.12.01" while the line below read
     // 2026.08.00 — three versions in a comment whose only job is to explain the
     // one on the next line. A comment that duplicates a pin drifts from it.
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.19.1")
     // v1.8.8 "Atlas" (Workstream B): per-app language. AppCompat 1.6.0+ supplies the
@@ -528,9 +547,9 @@ dependencies {
     // for the locale APIs to take effect under Compose.
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     // collectAsStateWithLifecycle for the controller-connect StateFlow (v1.8.7, #41).
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
@@ -553,7 +572,7 @@ dependencies {
     // `coil-compose` (the core + the AsyncImage composable). The libretro box-art
     // auto-match (BoxArt.kt) does its own one-shot HttpURLConnection download to a
     // file:// cache, so no Coil network fetcher (coil-network-*) is pulled in either.
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     // v1.8.8 "Atlas" (Workstream H): the home-screen "Resume <last game>" widget is
     // authored with Glance (Compose-idiomatic, matching the rest of the app). 1.3.0-
     // alpha01 is the Glance line that explicitly bumped its Compose compileSdk to API

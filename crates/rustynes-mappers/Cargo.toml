@@ -50,7 +50,6 @@ mapper-audio = []
 mmc3-a12-phase-probe = []
 
 [dependencies]
-bitflags.workspace = true
 thiserror.workspace = true
 # rustynes-apu provides the OPLL/YM2413 FM synthesizer used by VRC7
 # (mapper 85) audio. The dep is acyclic with the rest of the chip

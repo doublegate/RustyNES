@@ -44,15 +44,17 @@
 //
 // The Compose compiler plugin below is the version this build does control.
 plugins {
-    id("com.android.application") version "9.5.1" apply false
+    id("com.android.application") version "9.5.3" apply false
     // v1.8.8 "Atlas" (Workstream J): the Macrobenchmark `:baselineprofile` module is
     // a `com.android.test` module — declare that plugin id here so it resolves for
     // the new module (it shares AGP's version coordinate).
-    id("com.android.test") version "9.5.1" apply false
+    id("com.android.test") version "9.5.3" apply false
     // The Compose compiler plugin tracks the Kotlin line AGP builds against, and
     // it is the only Kotlin version coordinate this build sets (see the header).
     // Moved 2.3.10 -> 2.3.21 within the same line at the v2.6.3 refresh.
-    // v2.6.19: 2.3.21 -> 2.4.20, v3.2.0: -> 2.4.21 (both Dependabot). The constraint people reach for
+    // v2.6.19: 2.3.21 -> 2.4.20, v3.2.0: -> 2.4.21 (both Dependabot), v3.7.2: -> 2.5.0
+    // (with AGP 9.5.3; no local Android toolchain, so CI's bundle job LOG is the
+    // measurement, exactly as for 2.4.20 below). The constraint people reach for
     // here -- "the Compose compiler plugin must equal the Kotlin compiler
     // version" -- is about Kotlin and is NOT read off AGP's POM coordinate; see
     // the header. What the POMs do say, checked directly: each
@@ -75,7 +77,7 @@ plugins {
     // Read that job's LOG, never its check mark: it is `continue-on-error: true`
     // (the name says "best-effort packaging"), so a broken Android build leaves
     // the PR green. That is the standing hazard here, not this version.
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
     // v1.8.8 "Atlas" (Workstream J): the Baseline Profile Gradle plugin. The plan
     // named 1.4.1, but that stable line predates AGP 9 and its module-type guard
     // rejects an AGP-9.x `com.android.application` module ("not a supported android

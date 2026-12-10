@@ -35,7 +35,12 @@ plugins {
 
 android {
     namespace = "com.doublegate.rustynes.baselineprofile"
-    compileSdk = 37
+    // Matches :app's 37.1 (see android/app/build.gradle.kts).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

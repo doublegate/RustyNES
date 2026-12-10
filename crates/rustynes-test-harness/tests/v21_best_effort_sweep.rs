@@ -161,20 +161,50 @@ fn best_effort_ids() -> Vec<u16> {
 /// (zero CHR-ROM banks): most `BestEffort` families fall back to an
 /// internally-allocated CHR-RAM bank when the cart provides none.
 ///
-/// Three families are the documented exception: the NTDEC boards **81** (Super
+/// A few families are the documented exception. The NTDEC boards **81** (Super
 /// Gun) and **174** validate that the cart carries a non-zero multiple of 8 KiB
 /// of CHR-**ROM** and honestly reject a CHR-RAM header with a typed
-/// `RomError::InvalidConfig` (not a panic), and **319** (HP-898F) is a CHR-ROM
-/// board with no CHR-RAM fallback on its page. They are given 32 KiB of CHR-ROM
-/// so the sweep exercises their real boot path instead of tripping that guard.
-/// 319 also gets 128 KiB of PRG rather than 256: its PRG bank is three bits
-/// (`A16 A15 A14`), so eight 16 KiB banks are all the board can address.
-/// Any future family needing a distinct shape gets a documented arm here rather
-/// than a silent skip.
+/// `RomError::InvalidConfig` (not a panic); **319** (HP-898F) and **59**
+/// (BMC-T3H53) are CHR-ROM boards with no CHR-RAM fallback on their pages. They
+/// are given 32 KiB of CHR-ROM so the sweep exercises their real boot path
+/// instead of tripping that guard.
+///
+/// Two of them also get a PRG image scaled to what the board can address, so the
+/// sweep stays inside the board's real bank windows: **319**'s PRG bank is three
+/// bits (`A16 A15 A14`), so eight 16 KiB banks are all it can address, and
+/// **59** powers on in NROM-256 with PRG banks 0/1 at `$8000`/`$C000`, so a
+/// 32 KiB (2 x 16 KiB) image is its whole power-on window. **558** gets 8 x
+/// 16 KiB (4 x 32 KiB) because its reset mode maps 32 KiB bank #3 at power-on;
+/// `m558_yc0309.rs`'s `reset_boots_in_bank_three_and_the_vector_comes_from_it`
+/// pins the same shape. The arms are not needed merely to reach a vector -- the
+/// shared `common::boot_sentinel` fixture writes the tri-vector and the routine
+/// at every 4 KiB block, so any 4 KiB-aligned window boots -- but they keep each
+/// image honest about what its board can actually see. Any future family needing
+/// a distinct shape gets a documented arm here rather than a silent skip.
+///
+/// **Mapper 108** (FDS-to-cartridge conversions) needs no distinct shape, and
+/// that is checked rather than assumed: all four of its PCBs fix the last
+/// 32 KiB of PRG at `$8000-$FFFF`, so the sentinel fixture's NMI / RESET / IRQ
+/// vectors and the routine they reach are both inside the fixed tail. The iNES
+/// 1.0 heuristic picks submapper 3 for this image (CHR-RAM, vertical), whose
+/// `$8000-$FFFF` register is write-only, so the reset vector is read from the
+/// fixed tail and boot proceeds. The module's
+/// `the_reset_vector_always_comes_from_the_fixed_tail` test proves the vector's
+/// bytes come from the fixed tail in every submapper, rather than relying on
+/// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
         // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
         81 | 174 => synth_rom(id, 0, 16, 4),
+        // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
+        // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
+        59 => synth_rom(id, 0, 2, 4),
+        // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
+        // register clears bit 2 on reset, which holds PRG A15/A16 high. 8 x
+        // 16 KiB (4 x 32 KiB) makes bank #3 the last bank, the shape
+        // `m558_yc0309.rs`'s `reset_boots_in_bank_three_and_the_vector_
+        // comes_from_it` pins.
+        558 => synth_rom(id, 0, 8, 0),
         // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG.
         319 => synth_rom(id, 0, 8, 4),
         _ => synth_rom(id, 0, 16, 0),
@@ -211,8 +241,8 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
     //
-    // 27 -> 28 in the unreleased mapper-319 change: HP-898F / KD-7/9-E is a
-    // page-only board (chosen power-on state, an unspecified solder pad) with
+    // Then 27 -> 28 in the unreleased mapper-319 change: HP-898F / KD-7/9-E is
+    // a page-only board (chosen power-on state, an unspecified solder pad) with
     // no staged dump, so it stays BestEffort.
     //
     // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
@@ -233,9 +263,24 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // `synth_for` arm: its reset vector sits in the fixed last 16 KiB, which
     // `synth_rom` already writes (pinned in the module by
     // `the_reset_vector_always_comes_from_the_fixed_tail`).
+    //
+    // 31 -> 36 across the five mappers of this batch: 59, BMC-T3H53
+    // / BMC-D1038, is a page-only address-latched multicart with a jumper value
+    // the page does not state and no staged dump; 196, the MRCM MMC3 clone,
+    // gives no register masks of its own, and iNES 1.0 cannot name a
+    // submapper, so its model runs the page's submapper-0 heuristic; 108, the
+    // four FDS-to-cartridge PCBs, is page-only as well (the scan/heuristic
+    // choice and the power-on registers are the model's); 558, Yànchéng
+    // YC-03-09, is page-only and its 93C66 EEPROM protocol is undocumented, so
+    // its save is not implemented; and 199 (Waixing FS309) arrived BestEffort
+    // on the documented MMC3/RAM-window subset, its NESdev page omitting the
+    // FS309-specific extra bank registers. The 256 KiB synthetic geometry and
+    // CHR-RAM default suit 199, so no `synth_for` arm is needed: the MMC3 fixes
+    // the last 8 KiB bank at $E000, which carries the reset vector, and the
+    // board's CHR memory is RAM.
     assert_eq!(
         ids.len(),
-        31,
+        36,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

@@ -213,6 +213,19 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // (194; 47 and 191 until v3.2.0) or register masks marked "probably"
         // (121 until v3.2.0).
         | 194
+        // --- v3.7.2: 59 (BMC-T3H53 / BMC-D1038) latches the write address;
+        // its page gives a complete register table but no dump is staged, and
+        // the jumper value is a board input the page does not state.
+        | 59
+        // --- v3.7.2: 108 (FDS-to-cartridge conversions) is a page-only family
+        // with four PCBs, an iNES 1.0 path that runs the page's own
+        // disambiguation heuristic, and no staged dump.
+        | 108
+        // --- v3.7.2 BestEffort: 558 (Yànchéng YC-03-09 / Wàixīng-compatible)
+        // is a page-only board whose 93C66 EEPROM protocol the page does not
+        // describe; the banking is implemented, the save is not, and no dump is
+        // staged.
+        | 558
         // --- v3.7.x: 319 (HP-898F / KD-7/9-E) is a page-only board with a
         // chosen power-on state and a solder pad whose effect the page does
         // not describe; no dump is staged.
@@ -222,7 +235,26 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // or what a console reset does to its register; the model chooses
         // both, so its correct boot is not Curated evidence (maintainer's
         // ruling, 2026-10-09; see the D23 arm above).
-        | 230
+        //
+        // --- v3.7.2 BestEffort: 196 (MRCM MMC3 clone). The 196 page gives
+        // the submapper table but no register masks of its own, and the
+        // variant for any given dump is unknown without an NES 2.0 header
+        // (iNES 1.0 has no submapper field), so the model runs the page's
+        // submapper-0 heuristic ("the MMC3's A0 input is (A1 or A2 or A3) and
+        // not A0; normal PRG until $6000-$7FFF is written, then 189-style").
+        // That is a documented approximation, not the board any one dump
+        // runs on, so the family is register-decode tested only and stays out
+        // of the accuracy gate (`m196_mrcm.rs`, module docs).
+        //
+        // --- v3.7.2 BestEffort: 199 (Waixing FS309). Its NESdev page is a
+        // stub pointing at 176/TNROM and documents only the MMC3 subset, the
+        // 12 KiB `$5000-$7FFF` window inside 32 KiB battery PRG-RAM and
+        // unbanked CHR-RAM; the FS309-specific extra bank registers are
+        // missing. The documented subset is implemented and unit-tested
+        // (`m199_fs309.rs`), but a page with a known documentation gap cannot
+        // back an accuracy claim, and the missing registers are not guessed
+        // from another emulator. No redistributable dump is staged either.
+        | 230 | 196 | 199
         // --- v3.7.2: 224 (Jncota KT-008 / AA6023). Written from the NESdev
         // mapper-224 stub and its NES 2.0 mapper 268 page, register-decode
         // unit-tested, but no redistributable dump is in the tree and the
@@ -351,13 +383,17 @@ mod tests {
     /// multicarts 261/289/320/336/349), and the v1.8.9 "Backlog" beta.6
     /// NTDEC/TXC/BMC multicart batch (193/204/221/299).
     const BEST_EFFORT_IDS: &[u16] = &[
-        29, 39, 50, 81, 104, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306, 312,
-        319, 320, 336, 348, 349, 366,
+        29, 39, 50, 81, 104, 108, 174, 179, 238, 261, 268, 286, 289, 290, 299, 301, 303, 305, 306,
+        312, 319, 320, 336, 348, 349, 366,
         513, // v2.9.6 "Roster" (47, 121, 191 Curated since v3.2.0):
         194, // v3.2.0: notes-only with chosen behaviour.
+        59,  // v3.7.2: address-latched BMC-T3H53 / BMC-D1038, no staged dump.
+        558, // v3.7.2: page-only, EEPROM protocol unmodelled.
         230, // v3.2.0: reset-switched 22-in-1.
-        224, // v3.7.2: Jncota KT-008 (AA6023); see the classifier arm.
-        230, // v3.2.0: notes-only with chosen behaviour.
+        // v3.7.2: the MRCM MMC3 clone (submapper-0 heuristic; see the
+        // classifier arm above and `m196_mrcm.rs`).
+        // v3.7.2: 199 — NESdev stub; the FS309 extra registers are undocumented.
+        196, 199, 224, // 224 = Jncota KT-008 (AA6023); see the classifier arm.
         216, // v3.7.2: no published register map; documented behavioural prose.
         // v3.7.2: 222 (CTC-31), documented behavioural prose only — the page is
         // a reference-emulator pointer and the model chooses what the prose

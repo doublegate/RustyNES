@@ -352,6 +352,15 @@ impl Nes {
         self.bus.mapper.sram_mut()
     }
 
+    /// v3.7.2 — where [`Self::sram`] sits on the CPU bus at power-on: the
+    /// address of byte 0 and the length mapped contiguously from there
+    /// (`Mapper::sram_cpu_window`). `($6000, 8 KiB)` on almost every board;
+    /// mapper 199 (FS309) answers `($5000, 12 KiB)`.
+    #[must_use]
+    pub fn sram_cpu_window(&self) -> (u16, usize) {
+        self.bus.mapper.sram_cpu_window()
+    }
+
     /// v2.9.6 — the cartridge's non-volatile data, what a battery save
     /// persists: [`Self::sram`] on almost every board, and the flash image on
     /// a self-flashable one (GTROM, a flashable UNROM 512), which has no RAM
