@@ -59,12 +59,15 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "config.rs",
         "OpenOptions::new(",
-        1,
+        2,
         "v3.7.2: stages the previous config.toml into a fresh \
          `config.toml.bak.<pid>.<n>.staged` opened with create_new (never \
          truncating anything), fsyncs it, and only then renames it to `.bak`; \
          a failed stage removes the partial file. The config itself is still \
-         written by write_atomic",
+         written by write_atomic. v3.7.3: `open_backup_slot` opens an existing \
+         backup slot READ-ONLY (O_RDONLY | O_NOFOLLOW | O_NONBLOCK, no create, \
+         no truncate) so its mode can be narrowed with fchmod through that \
+         descriptor; it writes no bytes",
     ),
     (
         "stems_cli.rs",
