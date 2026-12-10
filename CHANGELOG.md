@@ -27,6 +27,117 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Mapper 59 (BMC-T3H53 / BMC-D1038), an address-latched multicart.** A write
+  anywhere in `$8000-$FFFF` latches the address: A9 is a lock that freezes
+  further writes until reset, A8 makes reads return the jumper/DIP value
+  (`OOOO OOJJ`, D1-D0 driven, D7-D2 open bus), A7 selects NROM-128 or NROM-256,
+  A6-A4 a 16 KiB PRG bank, A3 H/V mirroring, and A2-A0 an 8 KiB CHR bank.
+  Written from NESdev `INES_Mapper_059`; the page names both BMC-T3H53 and
+  BMC-D1038 and documents no difference, so one board serves both. Mapper 60 in
+  this crate stays the reset-based NROM-128 4-in-1 the page's Errata says T3H53
+  displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
+  **BestEffort** (register-decode and save-state tests, no staged dump); the
+  boot-smoke sweep gains one BestEffort family. The latched CHR-ROM bank is
+  reported to HD packs (`chr_phys`), so `<tile>` replacements key on it.
+- **Mapper 196 (MRCM MMC3 clone).** The clone's CPU `A0` input is wired to
+  `A1` or `A2` instead of `A0`, so every even/odd MMC3 register pair moves, and
+  one variant also banks PRG in mapper-189-style 32 KiB amounts. Written from
+  the NESdev `INES_Mapper_196` page and the `INES_Mapper_189` page it links, as
+  `m196_mrcm.rs`: a wrapper around the project's own `Mmc3`, so the register
+  file, CHR banking, mirroring and the A12 scanline IRQ are the stock chip and
+  nothing is re-derived. Submappers 1-3 take their wiring and PRG mode from the
+  NES 2.0 header. **An iNES 1.0 image has no submapper field**, so it runs the
+  page's submapper-0 heuristic: the chip's `A0` input is `(A1 or A2 or A3) and
+  not A0`, and PRG stays the normal MMC3 until `$6000-$7FFF` is written, then
+  becomes 189-style (every write in `$4020-$7FFF`, bank = upper nibble OR lower
+  nibble, the whole `$8000-$FFFF` window from that one 32 KiB bank). That is an
+  approximation of either wired board rather than the identity of one, so an
+  exact run needs the NES 2.0 submapper; the module docs say what it does when
+  the header is silent. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode
+  and save-state tests only, no redistributable dump, and excluded from the
+  accuracy gate. The page's silent points are recorded assumptions pinned by
+  tests — submapper 3 powers on in 32 KiB bank 0, the heuristic's trigger write
+  also latches its bank, the 189 register is not gated by `$A001`, `$6000-$7FFF`
+  stays 8 KiB of PRG-RAM, a 32 KiB bank number wraps modulo the image, and the
+  IRQ revision is Sharp. No expansion audio. A save state from another wiring, or
+  one naming a 189 mode or bank that wiring cannot reach, is refused whole. Mapper
+  196 images previously failed
+  to load with `UnsupportedMapper`; loading is not a claim about how any one
+  title renders.
+- **Mapper 108 (FDS-to-cartridge conversions).** Four PCBs share one shape: one
+  8 KiB PRG bank at `$6000-$7FFF` (fixed to the last 8 KiB on PCB 4), the last
+  32 KiB of PRG fixed at `$8000-$FFFF`, hard-wired mirroring, and either 8 KiB
+  of CHR-RAM or one 8 KiB CHR-ROM bank; no IRQ, timer, on-cart audio or PRG-RAM.
+  Written from the NESdev `INES_Mapper_108` page as `m108_fds_conv.rs`.
+  Submappers 1-4 take their PCB and register window from the NES 2.0 header: 1
+  (DH-08) switches the `$6000` bank from writes at `$F000-$FFFF` with CHR-RAM; 2
+  switches the `$6000` PRG bank and the CHR bank together from `$E000-$FFFF`; 3
+  answers across the full `$8000-$FFFF` with CHR-RAM (*Falsion*, *Meikyuu Jiin
+  Dababa*); 4 switches CHR only from `$8000-$FFFF` and keeps `$6000` at the last
+  8 KiB (*Pro Wrestling*). **An iNES 1.0 image has no submapper field**, so it
+  runs the page's own disambiguation rule on its header: CHR-RAM + horizontal →
+  1, CHR-RAM otherwise → 3, CHR-ROM over 16 KiB → 2, CHR-ROM of at most 16 KiB →
+  4; NES 2.0 submapper 0 and undefined values take the same path. The page's
+  FCEUX/Mesen write-address snippet is documented as the alternative it is, not
+  used as the decode, because it leaves the fixed-PRG board's `$6000` window
+  undefined. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode,
+  bank-window, CHR-RAM/ROM and save-state tests only, no staged dump, and
+  excluded from the accuracy gate. The page's silent points are recorded
+  assumptions pinned by tests: both bank registers power on at 0, bank numbers
+  wrap modulo the image's bank count, submapper 4's CHR register keeps all eight
+  bits (indistinguishable on Pro Wrestling's two banks), and a header whose CHR
+  backing contradicts its submapper, a PRG-ROM smaller than the fixed 32 KiB,
+  or mirroring other than horizontal or vertical (the PCBs hard-wire two
+  nametables) is refused with `RomError::InvalidConfig` rather than guessed. The boot-smoke
+  fixture is shown to reach this board's reset vector, which the fixed tail
+  serves in every submapper. Mapper 108 images previously failed to load with
+  `UnsupportedMapper`; loading is not a claim about how any one title renders.
+- **Mapper 558 (Yànchéng YC-03-09 / Wàixīng-compatible), a NES 2.0
+  single-game board.** One 32 KiB switchable PRG-ROM bank at `$8000-$FFFF`
+  (PRG A20..A15), 8 KiB unbanked CHR-RAM, hard-wired mirroring, and 8 KiB
+  PRG-RAM at `$6000-$7FFF`. Registers: `$5000` (PRG A18..A15), `$5100`
+  (PRG A20..A19; its `$FB00` mask leaves A10 undecoded, so a write to
+  `$5500-$55FF` lands in the high bank too), `$5200`/`$5500` (93C66
+  Microwire ports) and `$5300` (bit 0 = D0/D1 swap on writes to
+  `$5000-$5200`; bit 2 = A15/A16 force). Reset holds A15/A16 high, so the
+  board boots in 32 KiB bank #3. **The 93C66 serial EEPROM protocol is not
+  modelled** — the page documents the ports but not the command/response
+  cycles — so the Yànchéng save is not implemented and no save support is
+  claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM. A
+  header whose mirroring is not horizontal or vertical (the board hard-wires
+  the console's two nametables), or an image that carries CHR-ROM (the board
+  has CHR-RAM only), is refused.
+  Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
+  (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
+  by one, and 558 gets a `synth_for` arm that builds four 32 KiB banks
+  (8 × 16 KiB) so its bank-#3 reset vector is reachable.
+- **iNES mapper 199 (Waixing FS309), the documented subset.** The board now
+  loads: a TNROM-compatible MMC3 (R0-R7, `$A000` mirroring, `$A001` RAM
+  enable/protect, the A12 scanline counter), the 32 KiB battery PRG-RAM with
+  its low 12 KiB at `$5000-$7FFF`, and 8 KiB of unbanked CHR-RAM that ignores
+  the MMC3 CHR bank registers. PRG images above 512 KiB bank through the MMC3
+  clone's extra selector bits (a 1 MiB image uses seven). The board is
+  **BestEffort**: the NESdev 199 page points at 176/TNROM and does not give the
+  FS309-specific extra PRG/CHR bank-register map, so those registers are
+  deliberately not modelled rather than inferred from another emulator. A game
+  that needs them is a documented gap. Which 12 KiB of the 32 KiB chip the
+  window is, and whether the window follows `$A001`, are not stated on the page;
+  this model uses the low 12 KiB and applies `$A001`, and unit tests pin both
+  choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM, and
+  no unused copy inside the embedded MMC3. The IRQ revision is Sharp, and the
+  MMC3 revision override reaches it as it does on mappers 4 and 196. An image
+  that carries CHR-ROM, or a header whose mirroring is not horizontal or
+  vertical, is refused. The libretro core's memory map describes the RAM at
+  `$5000`, where the board maps its first byte, not at `$6000`, so
+  RetroAchievements and cheat searches read the bytes the game reads (new
+  `Mapper::sram_cpu_window`, `($6000, 8 KiB)` by default).
+  Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
+  `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
+- **Mapper count after the 59 / 108 / 196 / 199 / 558 batch.** With these
+  five BestEffort families on top of this release's 319, 224, 216 and 222,
+  the supported set is **217 families**: 51 Core + 130 Curated (181
+  accuracy-gated) + 36 BestEffort, recounted from `mapper_tier` over every
+  mapper id; the boot-smoke sweep count moves 31 → 36.
 - **Mapper 319 (HP-898F / KD-7/9-E), a NES 2.0 multicart.** Two 16 KiB PRG-ROM
   windows with the page's NROM-128/256 A14 mode, an 8 KiB CHR-ROM bank, and H/V
   mirroring, driven by `$6004` (PRG A14-A16, mode and mirroring) and `$6000`

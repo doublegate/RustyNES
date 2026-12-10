@@ -81,6 +81,7 @@ mod m041_caltron41;
 mod m042_fds_conv_bio_miracle;
 mod m048_taito_tc0690;
 mod m050_fds_conv_smb2j;
+mod m059_bmc_t3h53;
 mod m064_rambo1;
 mod m065_irem_h3001;
 mod m066_gxrom;
@@ -111,6 +112,7 @@ mod m097_irem_tam_s1;
 mod m099_vs_system;
 mod m105_nes_event;
 mod m107_magic_dragon107;
+mod m108_fds_conv;
 mod m113_ave_nina006;
 mod m116_somari;
 mod m118_txsrom;
@@ -128,6 +130,8 @@ mod m179_hengedianzi;
 mod m180_nichibutsu180;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m196_mrcm;
+mod m199_fs309;
 mod m210_namco175;
 mod m216_bonza;
 mod m222_ctc31;
@@ -145,6 +149,7 @@ mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
 mod m319_hp898f;
 mod m513_sachen_9602;
+mod m558_yc0309;
 mod mapper;
 mod mmc3_boards;
 mod mmc3_boards_ext;
@@ -206,6 +211,7 @@ pub use m041_caltron41::Caltron41;
 pub use m042_fds_conv_bio_miracle::Mapper42;
 pub use m048_taito_tc0690::TaitoTc0690;
 pub use m050_fds_conv_smb2j::Mapper50;
+pub use m059_bmc_t3h53::T3h53;
 pub use m064_rambo1::Rambo1;
 pub use m065_irem_h3001::IremH3001;
 pub use m066_gxrom::GxRom;
@@ -236,6 +242,7 @@ pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
 pub use m107_magic_dragon107::MagicDragon107;
+pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
 pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
 pub use m118_txsrom::TxSrom;
@@ -253,6 +260,8 @@ pub use m179_hengedianzi::Hengedianzi179;
 pub use m180_nichibutsu180::Nichibutsu180;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
+pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m216_bonza::Bonza216;
 pub use m222_ctc31::Ctc31;
@@ -270,6 +279,7 @@ pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
 pub use m319_hp898f::Hp898f;
 pub use m513_sachen_9602::new_m513;
+pub use m558_yc0309::Yc0309;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
     load_save_data_exact, mirroring_name,
@@ -1177,6 +1187,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Multicart58::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // 59: BMC-T3H53 / BMC-D1038, a single address-latched multicart
+        // (`m059_bmc_t3h53.rs`). Written from NESdev `INES_Mapper_059`. The
+        // page's Errata records that some emulators moved T3H53 to mapper 60;
+        // the arm below is the reset-based NROM-128 4-in-1, a different board.
+        59 => Box::new(
+            T3h53::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         60 => Box::new(
             Multicart60::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1520,6 +1537,30 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             new_m366(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // MRCM MMC3 clone (`m196_mrcm.rs`): <https://www.nesdev.org/wiki/INES_Mapper_196>.
+        // The clone rewires the MMC3's A0 input to A1 (submappers 1 and 3) or
+        // A2 (2), moving every even/odd register pair; submapper 3, and
+        // submapper 0 once `$6000-$7FFF` has been written, bank PRG in
+        // mapper-189-style 32 KiB units. iNES 1.0 has no submapper field, so
+        // those images cannot name a variant and run the page's submapper-0
+        // heuristic (`Mrcm196`, module docs). An NES 2.0 submapper above 3 is
+        // not defined by the page and is treated as 0 as well.
+        196 => {
+            let sub = if h.is_nes2 { h.submapper } else { 0 };
+            let (a0, legacy_prg) = match sub {
+                1 => (MrcmA0Source::ChipA1, false),
+                2 => (MrcmA0Source::ChipA2, false),
+                3 => (MrcmA0Source::ChipA1, true),
+                _ => (MrcmA0Source::Heuristic, false),
+            };
+            // 0 (no PRG-RAM declared) selects the MMC3 core's default 8 KiB
+            // inside `Mmc3::new`; any other size passes through unchanged.
+            let prg_ram_bytes = h.prg_ram_window() as usize;
+            Box::new(
+                Mrcm196::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes, a0, legacy_prg)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         // Sachen 8259 A/B/C (the 2 KiB-CHR variants; 8259D is mapper 137).
         141 => Box::new(
             Sachen8259::new(Sachen8259Variant::A, prg_rom, chr_rom, h.mirroring)
@@ -1533,6 +1574,26 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Sachen8259::new(Sachen8259Variant::C, prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // FDS-to-cartridge conversions (m108_fds_conv.rs):
+        // <https://www.nesdev.org/wiki/INES_Mapper_108>. Four PCBs share the
+        // shape -- one 8 KiB PRG bank at $6000-$7FFF (fixed to the last 8 KiB
+        // on submapper 4), the last 32 KiB fixed at $8000-$FFFF, and either an
+        // 8 KiB CHR-RAM or one 8 KiB CHR-ROM bank. NES 2.0 names the PCB in
+        // the submapper; an iNES 1.0 image (or NES 2.0 submapper 0 / undefined)
+        // takes the page's disambiguation heuristic on the header's CHR size
+        // and mirroring (`FdsConvSubmapper::heuristic`, module docs).
+        108 => {
+            let variant = if h.is_nes2 {
+                FdsConvSubmapper::from_submapper(h.submapper)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| FdsConvSubmapper::heuristic(chr_rom.len(), h.mirroring));
+            Box::new(
+                FdsConv108::new(prg_rom, chr_rom, h.mirroring, variant)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         // Discrete unlicensed / multicart boards. m42 + m50 carry a CPU-cycle
         // IRQ; the rest are hook-free.
         42 => Box::new(
@@ -1699,6 +1760,17 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Waixing252::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // 199: Waixing FS309, the documented subset only (`m199_fs309.rs`).
+        // The NESdev 199 page is a stub pointing at 176/TNROM: it documents an
+        // MMC3, the 12 KiB `$5000-$7FFF` window inside 32 KiB battery PRG-RAM,
+        // unbanked 8 KiB CHR-RAM and >512 KiB PRG, but not the FS309-specific
+        // extra bank registers. Those are deliberately not modelled (firewall:
+        // no other emulator's source). Tier BestEffort, and a game that needs
+        // the missing registers is a documented gap rather than a guess.
+        199 => Box::new(
+            Fs309::new(prg_rom, &chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         // 224: the Jncota KT-008 (AA6023) oversize MMC3 with its six outer
         // registers at $5000-$5FFF (NES 2.0 mapper 268 submapper 1;
         // `m224_kt008.rs`). The physical board is CHR-RAM only; a CHR-ROM
@@ -1731,6 +1803,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // Written from NESdev `NES_2.0_Mapper_319`; CHR-ROM only.
         319 => Box::new(
             Hp898f::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 558: Yànchéng YC-03-09 / Wàixīng-compatible board, 32 KiB PRG at
+        // $8000-$FFFF, 8 KiB unbanked CHR-RAM and 8 KiB PRG-RAM at $6000
+        // (`m558_yc0309.rs`). Written from NESdev `NES_2.0_Mapper_558`; the
+        // 93C66 EEPROM protocol is not modelled, so the Yànchéng save is not
+        // implemented (see the module docs).
+        558 => Box::new(
+            Yc0309::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from behavioural
@@ -1957,6 +2038,100 @@ mod tests {
         // Default PRG mode is 3 (4x8K) and $5117 = last bank ROM, so
         // $E000 reads the last 8 KiB. Just exercise the read path.
         let _ = mapper.cpu_read(0xE000);
+    }
+
+    /// An iNES 1.0 or NES 2.0 image of mapper 196 (32 KiB PRG, 8 KiB CHR).
+    fn mapper_196_rom(submapper: Option<u8>) -> Vec<u8> {
+        let mut rom = synth_nrom_rom(32, 8);
+        rom[6] = 0x40; // byte 6 high nibble: mapper low nibble (196 = $C4)
+        rom[7] = 0xC0; // byte 7 high nibble: mapper high nibble
+        if let Some(sub) = submapper {
+            rom[7] |= 0x08; // NES 2.0 identifier (byte 7 bits 2-3 = 0b10)
+            rom[8] = (sub & 0x0F) << 4; // byte 8 high nibble: submapper
+        }
+        rom
+    }
+
+    /// An iNES 1.0 or NES 2.0 image of mapper 108: 128 KiB PRG, `chr_kib` of
+    /// CHR-ROM (0 = CHR-RAM), with the requested mirroring.
+    fn mapper_108_rom(chr_kib: usize, vertical: bool, submapper: Option<u8>) -> Vec<u8> {
+        let mut rom = synth_nrom_rom(128, chr_kib);
+        rom[6] = 0xC0 | u8::from(vertical); // mapper 108 low nibble = 0xC
+        rom[7] = 0x60; // mapper 108 high nibble = 0x6
+        if let Some(sub) = submapper {
+            rom[7] |= 0x08; // NES 2.0 identifier (byte 7 bits 2-3 = 0b10)
+            rom[8] = (sub & 0x0F) << 4;
+            if chr_kib == 0 {
+                rom[11] = 0x07; // 8 KiB CHR-RAM
+            }
+        }
+        rom
+    }
+
+    #[test]
+    fn parse_mapper_196_dispatches_by_submapper_with_an_ines1_fallback() {
+        let variant = |sub: Option<u8>| {
+            let rom = mapper_196_rom(sub);
+            let (_cart, mapper) = parse(&rom).expect("mapper 196 parses");
+            let info = mapper.debug_info();
+            let a0 = info
+                .extra
+                .iter()
+                .find(|(k, _)| k == "A0 input")
+                .map(|(_, v)| v.clone())
+                .expect("the 196 debug view names its A0 wiring");
+            let prg = info
+                .extra
+                .iter()
+                .find(|(k, _)| k == "PRG banking")
+                .map(|(_, v)| v.clone())
+                .expect("the 196 debug view names its PRG banking");
+            (a0, prg)
+        };
+        // iNES 1.0 has no submapper field: the page's submapper-0 heuristic,
+        // with normal MMC3 PRG banking until $6000-$7FFF is written.
+        assert!(variant(None).0.contains("heuristic"));
+        assert_eq!(variant(None).1, "MMC3");
+        assert!(variant(Some(0)).0.contains("heuristic"));
+        assert!(variant(Some(1)).0.contains("CPU A1"));
+        assert_eq!(variant(Some(1)).1, "MMC3");
+        assert!(variant(Some(2)).0.contains("CPU A2"));
+        assert_eq!(variant(Some(2)).1, "MMC3");
+        // Submapper 3 is the A1 wiring on the mapper-189-style PRG latch.
+        assert!(variant(Some(3)).0.contains("CPU A1"));
+        assert!(variant(Some(3)).1.starts_with("189-style"));
+        // The page defines 0-3 only; anything else falls back to 0.
+        assert!(variant(Some(9)).0.contains("heuristic"));
+    }
+
+    #[test]
+    fn parse_mapper_108_dispatches_by_submapper_with_an_ines1_heuristic() {
+        let variant = |chr_kib: usize, vertical: bool, sub: Option<u8>| {
+            let rom = mapper_108_rom(chr_kib, vertical, sub);
+            let (cart, mapper) = parse(&rom).expect("mapper 108 parses");
+            assert_eq!(cart.mapper_id, 108);
+            mapper
+                .debug_info()
+                .extra
+                .iter()
+                .find(|(k, _)| k == "variant")
+                .map(|(_, v)| v.clone())
+                .expect("the mapper-108 debug view names its PCB")
+        };
+        // iNES 1.0 has no submapper field: the page's disambiguation heuristic
+        // reads the header's CHR size and mirroring.
+        assert!(variant(0, false, None).contains("submapper 1"));
+        assert!(variant(0, true, None).contains("submapper 3"));
+        assert!(variant(8, false, None).contains("submapper 4"));
+        assert!(variant(32, true, None).contains("submapper 2"));
+        // A NES 2.0 submapper wins over the header's traits: submapper 1 is a
+        // CHR-RAM PCB even under a vertical header, which alone would pick 3.
+        assert!(variant(0, true, Some(1)).contains("submapper 1"));
+        assert!(variant(32, false, Some(4)).contains("submapper 4"));
+        // Submapper 0 (the page's "unknown") and values the page does not
+        // define take the same heuristic.
+        assert!(variant(0, true, Some(0)).contains("submapper 3"));
+        assert!(variant(0, false, Some(9)).contains("submapper 1"));
     }
 
     #[test]
