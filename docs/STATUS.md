@@ -1940,21 +1940,22 @@ ROM dumps under `tests/roms/external/`, not committed):
   the May-2026 recovery in 5 iterations
   (`0b1d4b66..HEAD` → `63d8dea` first-bad → `834be9e` fix).
 
-### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.1
+### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.2
 
 The FPGA core is verified against this emulator in simulation; **no hardware has
-run any of its bitstreams** (ADR 0043). Figures for the v3.7.1 release, as the
-sibling's `README.md` records them (its release section and its "What is
-verified" table, which are the authority for MiSTer numbers):
+run any of its bitstreams** (ADR 0043). Figures for the v3.7.2 release, measured
+at the sibling's release tree (its README and `CHANGELOG.md` are the authority
+for MiSTer numbers; the evidence is in the gitignored
+`salvaged/evidence/v3.7.2-release-quartus-261210/`):
 
-| Measure | v3.7.1 |
+| Measure | v3.7.2 |
 |---|---|
 | Co-simulation ladder, on-die (`RustyNES_Lite`) | **356 passed / 0 failed / 4 expected failures** |
 | Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | **428 / 0 / 12** |
-| Ladder run | one pooled run each (`LADDER_JOBS=6`) at sibling `22747c0`, the RTL of release tree `1905ee0` |
-| Oracle pin (`tb/ORACLE_COMMIT`) | `f82c8181` |
-| Golden reproduction at the pin (`VERIFY=1`) | **298 stems, 1,378 artifacts**, byte for byte |
-| Bitstreams | seed 7 at BUILD_DATE 261115 (partial sweep); off-die md5 `968f18da…`, lite `df781b32…`, each byte-identical across two clean compiles |
+| Ladder run | one pooled run each (`LADDER_JOBS=6`) at sibling `9e4e633`, the RTL of the release tree (later commits change only the fitter seed and `releases/`) |
+| Oracle pin (`tb/ORACLE_COMMIT`) | `f82c8181` (v3.7.1) for the ladders; moves to the v3.7.2 merge commit with a `VERIFY=1` re-export after the merge (no golden moved in this release) |
+| Golden reproduction at the pin (`VERIFY=1`) | **298 stems, 1,378 artifacts** at `f82c8181`; re-run at the new pin |
+| Bitstreams | seed 1 at BUILD_DATE 261210 (seeds 1-6 measured on both builds, 1 and 5 closing both; seed 1 by the best-overall criterion); off-die setup +0.160 / hold +0.078 ns, md5 `a57bf5bb…`; lite +0.198 / +0.051 ns, md5 `8d2cd4b1…`; each byte-identical across two clean compiles |
 
 Update this table at each sibling release from the sibling's README, not from
 memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.

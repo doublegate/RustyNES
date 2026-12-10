@@ -372,6 +372,30 @@ cycle-accurate core later replaced.
   README: ladder 356 / 0 / 4 on-die and 428 / 0 / 12 off-die, oracle pin
   `f82c8181`, `VERIFY=1` 298 stems / 1,378 artifacts.
 
+### The MiSTer core (`RustyNES_MiSTer`)
+
+- **Three of v3.7.1's four known FDS and save edges fixed.** A write that
+  reached a side's end, then a read without a motor restart, read the next
+  side's first byte (it now reads `$00`); an OSD save on the clock a mount
+  arrived wrote the old RAM into the file just mounted; an FDS save abandoned
+  by a size-0 mount lost its unsaved flag. With them, a read not yet started
+  that is switched to a write waits for the block's `$80`, an eject clears the
+  spin-up and end-of-head state, and the golden-provenance checker matches an
+  FDS image by its own stem first. Each claim failed on the v3.7.1 RTL and
+  catches its mutant.
+- **Still open, blocked on hardware:** a battery write-back or load already
+  under way when a new cartridge loads can land in the new game's `.sav`
+  (`T-MISTER-SAVE-XFER-ACROSS-LOAD`'s headline).
+- **`sys/` re-vendored** from Template_MiSTer `3ea1134` to `d6324f2`, with no
+  new behaviour in `rtl/emu.sv`; its YC-output and analog-audio fixes can only
+  be confirmed on hardware.
+- **New bitstreams** at seed 1, BUILD_DATE 261210 (seeds 1-6 swept on both
+  builds, 1 and 5 closing both): off-die setup +0.160 ns / hold +0.078 ns,
+  on-die +0.198 / +0.051 ns, each byte-identical across two clean compiles.
+  Ladders on the release RTL: on-die 356 / 0 / 4, off-die 428 / 0 / 12.
+  Save-state fingerprints unchanged, so v3.7.1's MiSTer states load. A release
+  candidate: no hardware has run any MiSTer bitstream.
+
 ## [3.7.1] - 2026-11-15 - "Imprint" (every file labelled with its holder and licence, the notices the apps owe, the MiSTer core's FDS and battery-save fixes, and a fresh spectator id per hosted match)
 
 ### Changed
