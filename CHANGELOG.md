@@ -287,7 +287,8 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing. The backup is written (and fsynced) before any existing backup
+  nothing. Backups are owner-only (`0600`, as `config.toml` is, since both
+  hold the RetroAchievements token). The backup is written (and fsynced) before any existing backup
   moves, so a full disk or quota failure leaves every backup and the live
   file exactly as they were; the live file is still replaced atomically, a
   save that fails before that final rename leaves it intact, and a retry

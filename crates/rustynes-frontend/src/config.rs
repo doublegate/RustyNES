@@ -2812,7 +2812,34 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 ///
 /// The live file itself is never renamed or written here.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
-    rotate_config_backups_with(path, previous, stage_backup)
+    let mode = backup_mode(path);
+    rotate_config_backups_with(path, previous, |staged, bytes| {
+        stage_backup(staged, bytes, mode)
+    })
+}
+
+/// v3.7.2 — the permission bits a backup of `path` gets: the live file's own,
+/// but never wider than `0o600`, and `0o600` when they cannot be read.
+///
+/// `config.toml` holds the `RetroAchievements` token, and `atomic_write` keeps
+/// it at its existing mode (`0o600` for a new file). A backup is the same
+/// secret, so it must not be readable by anyone the live file is not: the
+/// staged file is created with this mode and then set to it exactly, so the
+/// umask cannot widen it (security review on #695: round 4's staging used
+/// `OpenOptions` defaults, so every `.bak*` landed at the umask's `0o644`).
+/// Masking with `0o600` also means a user who loosened the live file does not
+/// get group- or world-readable copies of the token. The renames that rotate
+/// backups keep each file's mode.
+#[cfg(unix)]
+fn backup_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o600)
+}
+
+/// No Unix permission bits off Unix; the value is unused there.
+#[cfg(not(unix))]
+const fn backup_mode(_path: &Path) -> u32 {
+    0o600
 }
 
 /// [`rotate_config_backups`] with the staging write injected, so a test can
@@ -2866,18 +2893,36 @@ fn staging_path(newest_backup: &Path) -> PathBuf {
     newest_backup.with_file_name(name)
 }
 
-/// Write `bytes` to the new file `staged` (created exclusively) and fsync it.
-/// On any failure after creating it, the partial file is removed.
-fn stage_backup(staged: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write `bytes` to the new file `staged` (created exclusively, at `mode` on
+/// Unix and then set to exactly `mode`, see `backup_mode`) and fsync it. On
+/// any failure after creating it, the partial file is removed.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn stage_backup(staged: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
     // `create_new`: an existing file at this name fails the stage (and is not
     // ours to remove), so `?` returns before the cleanup below can touch it.
     let written = {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(staged)?;
-        file.write_all(bytes).and_then(|()| file.sync_all())
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        // Created at `mode` (no window at the umask default), then set to it
+        // exactly below, because `open(2)` masks the requested mode with the
+        // umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(mode);
+        }
+        let mut file = opts.open(staged)?;
+        #[cfg(unix)]
+        let exact = {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(fs::Permissions::from_mode(mode))
+        };
+        #[cfg(not(unix))]
+        let exact = Ok(());
+        exact
+            .and_then(|()| file.write_all(bytes))
+            .and_then(|()| file.sync_all())
         // `file` is closed here, before any removal (Windows cannot remove an
         // open file).
     };
@@ -4700,6 +4745,37 @@ start = "Start"
         assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"A");
         assert_eq!(std::fs::read(&backups[1]).expect(".bak.1"), b"B");
         assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"C");
+    }
+
+    /// v3.7.2 (security review on #695) — `config.toml` holds the
+    /// `RetroAchievements` token at mode 0600; every backup of it must stay at
+    /// 0600 too. Round 4's staged backup was created with `OpenOptions`
+    /// defaults, so under the usual 022 umask each `.bak*` became 0644,
+    /// readable by every local user.
+    #[cfg(unix)]
+    #[test]
+    fn config_backups_keep_the_config_owner_only_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        for i in 1..=4 {
+            marked(i).save_to(&path).expect("changed save");
+        }
+        let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600, "config.toml");
+        for backup in config_backup_paths(&path) {
+            assert_eq!(mode(&backup), 0o600, "{}", backup.display());
+        }
+        // A live file someone loosened still gets owner-only backups.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        marked(5).save_to(&path).expect("changed save");
+        assert_eq!(
+            mode(&config_backup_paths(&path)[0]),
+            0o600,
+            "never wider than 0600"
+        );
     }
 
     /// The env-var overrides take precedence only when set and non-empty.

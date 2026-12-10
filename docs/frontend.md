@@ -2614,7 +2614,10 @@ three backups are three genuinely different earlier configurations, not the
 same session saved three times. A changed save runs in this order:
 
 1. **Stage the backup:** the current `config.toml` bytes are written to a
-   fresh, exclusively created file beside it and fsynced.
+   fresh, exclusively created file beside it and fsynced. On Unix it is created
+   owner-only and then set to exactly the live file's mode, capped at `0600`
+   (the config holds the RetroAchievements token), so no umask makes a backup
+   readable by other users; the renames below keep each file's mode.
 2. **Rotate:** `.bak.1` becomes `.bak.2` (the old `.bak.2` is dropped), then
    `.bak` becomes `.bak.1`.
 3. **Install the backup:** the staged file is renamed to `config.toml.bak`.
