@@ -405,6 +405,16 @@ val uniffiBindgen = tasks.register<Exec>("uniffiBindgen") {
         val kt = generatedKt
         val anchor = "@file:Suppress(\"NAME_SHADOWING\")"
         val text = kt.readText()
+        // v3.7.2: the same guard as android.yml's (scripts/check-uniffi-kotlin-java8.sh).
+        // UniFFI 0.33 calls Reference.reachabilityFence (Android API 28) unless
+        // crates/rustynes-mobile/uniffi.toml's `java_8_compatible` is read, and
+        // minSdk is 26, so a binding without it would only fail on a device.
+        if (Regex("reachabilityFence\\s*\\(").containsMatchIn(text)) {
+            throw GradleException(
+                "uniffiBindgen: ${kt.name} calls Reference.reachabilityFence (API 28) but minSdk is 26; " +
+                    "crates/rustynes-mobile/uniffi.toml (java_8_compatible = true) was not applied",
+            )
+        }
         if (text.contains(anchor)) {
             kt.writeText(text.replace(anchor, "@file:Suppress(\"NAME_SHADOWING\", \"UNUSED_EXPRESSION\")"))
         } else {
