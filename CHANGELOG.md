@@ -25,6 +25,32 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Changed
+
+- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147.** Nine
+  upstream commits since `66e87112` (v3.6.2), and none adds or removes a
+  test: the catalog re-extracts byte for byte (152 rows, 147 scored, every
+  result address unchanged). `DMA Landing on Write` now checks the PPU
+  register mirrors, synced to VBlank, before it starts; the shared
+  return-address fix-up (`CopyReturnAddressToByte0`) had a bug fixed; the rest
+  is comments and saved bytes. RustyNES passes all 147 (135 pass, 12 pass with
+  a code, 0 fail) with no emulator change, and no game's frame, sample or bus
+  cycle moved, so the emulation epoch stays 10 (the epoch fingerprint reports
+  the battery as a new probe, since its ROM bytes changed, and nothing as
+  moved). The mirror ROM is rebuilt from the same commit (an unpatched build
+  reproduces upstream's ROM byte for byte).
+- **Every AccuracyCoin sub-test ROM is rebuilt from `a4807f1`.** All 34, of
+  which 31 had been built from upstream sources nobody recorded. Each one runs
+  the same entry as before, chosen by the result address it writes, and
+  re-measures with the same verdict; only the frame each settles on moved. The
+  MiSTer sibling's per-entry rung re-runs against the new ROMs.
+
+### Fixed
+
+- **`accuracycoin_status`'s doc comment gave the catalog as 151 result
+  addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
+  Playback Rate`.
+
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
 
 ### Added

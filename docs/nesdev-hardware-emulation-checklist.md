@@ -89,7 +89,7 @@ Primary source clusters:
 | Behavior | Required emulator treatment | Project status |
 |---|---|---|
 | Frame counter write delay | $4017 effects occur after 3 or 4 CPU clocks depending on APU-cycle phase | Implemented for test ROMs; keep in APU docs |
-| 4-step IRQ | Frame IRQ is set only in 4-step mode when IRQ inhibit is clear; $4015 read clears old flag | Implemented; no AccuracyCoin residual (147/147 at upstream `66e87112`, v3.6.2) |
+| 4-step IRQ | Frame IRQ is set only in 4-step mode when IRQ inhibit is clear; $4015 read clears old flag | Implemented; no AccuracyCoin residual (147/147 at upstream `a4807f1`, v3.7.3) |
 | 5-step mode | No frame IRQ; mode write can clock quarter/half frame units | Implemented |
 | Nonlinear mixer | Use nonlinear pulse and TND paths before console filtering | Implemented |
 | DMC load vs reload DMA | Model different scheduling phase, dummy cycle, and alignment cycle | Implemented; no AccuracyCoin residual (147/147, v3.6.2) |

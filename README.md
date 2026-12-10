@@ -318,7 +318,7 @@ to player 1 automatically.
 
 | Suite | Result |
 | --- | --- |
-| **AccuracyCoin** | **147/147 (100.00%)** at upstream `66e87112`, read from RAM rather than the screen |
+| **AccuracyCoin** | **147/147 (100.00%)** at upstream `a4807f1`, read from RAM rather than the screen |
 | `nestest` | 0-diff against the Nintendulator log |
 | blargg `cpu_interrupts_v2` | 5/5, and the unstable-store tests 6/6 |
 | blargg APU (NTSC and PAL) | 11/11 and 10/10 |
