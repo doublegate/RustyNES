@@ -100,7 +100,6 @@ dependencies = [
 name = "rustynes-apu"
 version = "3.7.1"
 dependencies = [
- "bitflags",
  "libm",
  "thiserror",
 ]
@@ -139,7 +138,6 @@ dependencies = [
 name = "rustynes-mappers"
 version = "3.7.1"
 dependencies = [
- "bitflags",
  "rustynes-apu",
  "thiserror",
 ]
