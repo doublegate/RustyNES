@@ -25,11 +25,12 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
-## [3.7.3] - 2026-12-10 - "Assay" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on every settings change, and the MiSTer core's end-of-head FDS finding refuted)
+## [3.7.3] - 2026-12-10 - "Assay" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
 ### Changed
 
-- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147.** Nine
+- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147**
+  (per-suite counts in [`docs/STATUS.md`](docs/STATUS.md)). Nine
   upstream commits since `66e87112` (v3.6.2), and none adds or removes a
   test: the catalog re-extracts byte for byte (152 rows, 147 scored, every
   result address unchanged). `DMA Landing on Write` now checks the PPU
