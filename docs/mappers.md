@@ -1073,7 +1073,7 @@ loses a black band at the top of the playfield. The `external_coverage` and
 this moves commercial-ROM output, so the release must raise
 `EMULATION_EPOCH` (ADR 0045).
 
-### Mapper 59 — BMC-T3H53 / BMC-D1038 (unreleased, BestEffort)
+### Mapper 59 — BMC-T3H53 / BMC-D1038 (v3.7.2, BestEffort)
 
 Written from the NESdev page `INES_Mapper_059`; no reference-emulator source
 was read. The UNIF names **BMC-T3H53** and **BMC-D1038** share one register
@@ -1103,7 +1103,7 @@ carry Mesen2 derivation records, and nothing in this board came from them.
 |------|-----|--------------|------|-----|-------|
 | 196 | 0-3 | MRCM MMC3 clone (`INES_Mapper_196`, `INES_Mapper_189`) | BestEffort | MMC3 (PPU A12) | The clone's MMC3 **A0 input** is wired to CPU A1 (submappers 1 and 3) or A2 (2), so every even/odd register pair moves: submapper 1 writes the bank select to `$8000` and the data to `$8002`, submapper 2 to `$8000`/`$8004` with `$8001-$8003` aliasing the select, and the same remap applies to `$A000` (mirroring vs PRG-RAM protect), `$C000` and `$E000` (IRQ). Submappers 3 and 0 bank PRG in mapper-189-style 32 KiB units: the 189 page's "Generalized definition for emulation" — every write in `$4020-$7FFF`, bank = upper nibble OR lower nibble, the whole `$8000-$FFFF` window from that one bank — which is the page's own recipe for covering the A-37 / K-3086 / pirate variants without telling them apart. Submapper 0 is the page's heuristic: the chip's A0 input is `(A1 or A2 or A3) and not A0`, and PRG stays normal MMC3 until `$6000-$7FFF` is written. **An iNES 1.0 image has no submapper field, so it runs the submapper-0 heuristic** — as does an NES 2.0 image that leaves submapper 0, and any submapper above 3 (the page defines 0-3 only; falling back rather than refusing is the crate's convention for undefined submappers). That is an approximation of both wired variants, not the identity of either; an exact run needs the NES 2.0 submapper. The page's silent points, each pinned by a test: submapper 3 powers on in 32 KiB bank 0; the write that flips the heuristic also latches its bank; the 189 register is not gated by `$A001`; `$6000-$7FFF` is still 8 KiB of PRG-RAM (the A0 swap is scoped to the register pairs, not the RAM's addressing); a bank number wraps modulo the image's 32 KiB count; the IRQ revision is Sharp. No expansion audio. `sram()` is the MMC3's PRG-RAM, so a battery header reaches the `.srm` path. A save state is refused whole (nothing assigned) when it names another A0 wiring than the board's, a 189-mode byte other than 0/1, a 189 mode the board's fixed wiring cannot be in (submappers 1-3 never change it; the constructor lets only the A1-wired submapper 3 power on in 189 mode), or a non-zero 189 bank with the mode off. While 189 mode is on, the debugger's PRG rows show the 32 KiB window (as latched and as wrapped onto the image) instead of R6 / R7, which still latch but drive nothing. |
 
-### Mapper 108 — FDS-to-cartridge conversions (unreleased, BestEffort)
+### Mapper 108 — FDS-to-cartridge conversions (v3.7.2, BestEffort)
 
 Written from NESdev `INES_Mapper_108`; no reference-emulator source was read.
 The page calls mapper 108 "at least four different PCBs used for
@@ -1174,7 +1174,7 @@ vector: every PCB's fixed tail holds the vector the fixture writes in its last
 8 KiB bank, pinned by `the_reset_vector_always_comes_from_the_fixed_tail` in the
 module rather than by the sweep's no-panic check.
 
-### Mapper 558 — Yànchéng YC-03-09 / Wàixīng-compatible (unreleased, BestEffort)
+### Mapper 558 — Yànchéng YC-03-09 / Wàixīng-compatible (v3.7.2, BestEffort)
 
 Written from the NESdev page `NES_2.0_Mapper_558`; no reference-emulator source
 was read. **Yànchéng YC-03-09** (the Chinese *Pokémon: Crystal Edition* and
@@ -1209,7 +1209,7 @@ which is the correct outcome. Neither is staged (v3.7.2 screenshot pass,
 |------|-----|--------------|------|-----|-------|
 | 199 | — | Waixing FS309 (`INES_Mapper_199`, stub → `INES_Mapper_176`/TNROM) | BestEffort | MMC3 A12 | `m199_fs309.rs`, the documented subset only. A TNROM-compatible MMC3: R0-R7 and the `$8000` mode bits, `$A000` H/V mirroring, `$A001` RAM enable/protect, and the `$C000`/`$C001`/`$E000`/`$E001` A12 scanline counter. The 32 KiB battery PRG-RAM is exposed whole through `sram()`; its **low 12 KiB** is the `$5000-$7FFF` window, so `$6000-$7FFF` is the top 8 KiB of that window (not a stock MMC3's 8 KiB at RAM offset 0). The page does not say which 12 KiB of the chip the window is, nor whether the window follows `$A001`; this model chooses the low 12 KiB and applies `$A001` enable/protect, both pinned by unit tests. CHR is 8 KiB of unbanked RAM: R0-R5 and `$8000` bit 7 do not affect it (the page says games do not initialise the CHR registers contiguously). An image that carries CHR-ROM is refused rather than having its CHR silently dropped, as on mappers 108 (CHR-RAM PCBs) and 558. A header whose mirroring is not horizontal or vertical is refused too: the board is TNROM-compatible, with the console's two nametables arranged by `$A000`. Because `sram()[0]` is `$5000`, the board reports its CPU window as `($5000, 12 KiB)` through `Mapper::sram_cpu_window`, and the libretro memory map describes the RAM there (4 KiB at `$5000`, 8 KiB at `$6000`, plus the whole 32 KiB in its `SRAM` space) rather than at `$6000`. >512 KiB PRG works through the MMC3 core's selector masking, so a 1 MiB image uses seven bank bits. The page names no IRQ revision, so the core runs the project default (Sharp) and `set_mmc3_revision_override` reaches it, as on mappers 4 and 196. The embedded MMC3 carries no CHR-RAM or PRG-RAM of its own, so a save state holds the 32 KiB battery RAM and the 8 KiB CHR-RAM once each, and the debugger shows the unbanked CHR window rather than R0-R5. A write of `$02` to `$5FF3` is battery RAM here; mapper-176 detection and reassignment are not implemented. **Not modelled:** the FS309-specific extra PRG/CHR bank registers, because no NESdev page gives a register map. A game that needs them will bank wrongly; that is a reported gap, not a guess. Tier BestEffort: the page has a documented hole and no redistributable dump is staged. |
 
-### Mapper 319 — HP-898F / KD-7/9-E (unreleased, BestEffort)
+### Mapper 319 — HP-898F / KD-7/9-E (v3.7.2, BestEffort)
 
 Written from the NESdev page `NES_2.0_Mapper_319`; no reference-emulator source
 was read. **HP-898F** / **KD-7/9-E**, UNIF board name **BMC-HP898F**.
@@ -1369,8 +1369,8 @@ construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
 Current split: **217 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
 36 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
-154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2,
-unreleased, adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
+154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2
+adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
 (CTC-31), all BestEffort, the last two on documented behavioural prose, and 59
 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108 (the FDS-to-cartridge
 conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
@@ -1388,16 +1388,16 @@ v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
 jams at boot; 2 notes-only boards whose unstated choices were never tested
 against an alternative (194, and 230 since v3.2.0); 319 (HP-898F /
-KD-7/9-E, unreleased), a page-only board with a chosen power-on state and an
-unspecified solder pad; 224 (Jncota KT-008, unreleased), written from the
+KD-7/9-E, v3.7.2), a page-only board with a chosen power-on state and an
+unspecified solder pad; 224 (Jncota KT-008, v3.7.2), written from the
 mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately
 unmodelled; 216 and 222 (v3.7.2), with no published register map, both
-written from documented behavioural prose; 59 (BMC-T3H53 / BMC-D1038, unreleased), a page-only address-latched
-multicart with an unstated jumper value; 196 (the MRCM MMC3 clone, unreleased),
+written from documented behavioural prose; 59 (BMC-T3H53 / BMC-D1038, v3.7.2), a page-only address-latched
+multicart with an unstated jumper value; 196 (the MRCM MMC3 clone, v3.7.2),
 whose variant an iNES-1.0 header cannot name, so it runs the page's
-submapper-0 heuristic; 108 (FDS-to-cartridge conversions, unreleased), whose
+submapper-0 heuristic; 108 (FDS-to-cartridge conversions, v3.7.2), whose
 iNES 1.0 path runs the page's own disambiguation heuristic and whose power-on
-registers are the model's; 558 (Yànchéng YC-03-09, unreleased), page-only with
+registers are the model's; 558 (Yànchéng YC-03-09, v3.7.2), page-only with
 its 93C66 EEPROM protocol unmodelled, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
