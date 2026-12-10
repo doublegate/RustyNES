@@ -272,9 +272,8 @@ fn entry_collisions_are_the_one_that_is_documented() {
     let rows = parse_manifest(&text);
 
     let known: &[(&str, &str)] = &[
-        // A rebuild, not a variant, and since v3.7.3 (both built from
-        // `a4807f1` with the same index) the SAME BYTES: one ROM under two
-        // names.
+        // A rebuild, not a variant, and the SAME BYTES (before the v3.7.3
+        // rebuild and after it): one ROM under two names.
         ("implied-dummy-reads", "implied-dummy-reads-v2"),
     ];
 

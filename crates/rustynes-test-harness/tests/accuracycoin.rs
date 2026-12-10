@@ -109,7 +109,8 @@ const EXPECTED_PASS_COUNT: u32 = 147;
 /// The `AccuracyCoin` tests this build is known to fail, pinned BY NAME.
 ///
 /// **Empty as of v2.6.18** — the battery reads 144/144 (146/146 since the
-/// v3.1.0 re-sync, 147/147 since v3.6.2's). The list stays, and
+/// v3.1.0 re-sync, 147/147 from v3.6.2's, still 147/147 at v3.7.3's
+/// `a4807f1`). The list stays, and
 /// stays documented, because it is the mechanism that makes a future gap
 /// explicit rather than absorbed into a lowered count.
 ///

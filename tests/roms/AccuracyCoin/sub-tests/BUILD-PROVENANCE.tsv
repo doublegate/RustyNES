@@ -58,8 +58,9 @@
 #   * `implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the same
 #     test by every observable: same encoded index, same address, same verdict,
 #     same settling frame. The `-v2` suffix records a rebuild, not a variant.
-#     Since v3.7.3 they are also the SAME BYTES (md5 b5dd96d2...): one ROM
-#     under two names, kept because a gate may name either.
+#     They are also the SAME BYTES, and were before the v3.7.3 rebuild too
+#     (md5 ac9f661f... then, b5dd96d2... since): one ROM under two names,
+#     kept because a gate may name either.
 #
 # TWO ROMS DO NOT PASS ON THE ORACLE and therefore cannot adjudicate the DUT --
 # `subtest_verdict.py` refuses them by design. `sprite-eval-arbitrary-sprite-zero`
@@ -88,14 +89,15 @@
 # v3.7.3 (the a4807f1 re-sync): ALL 34 ROMS REBUILT FROM ONE SOURCE.
 #   Every ROM here is now built by `build_sub_test_rom.py` from upstream
 #   `a4807f1` under upstream's own `nesasm.exe` through wine, so the
-#   `legacy-unrecorded` rows are gone. Each ROM was rebuilt to run the entry
-#   its row's `result_addr` named before the rebuild -- the address is the
-#   identity -- with `(suite, test)` derived from the a4807f1 assembly by
-#   `derive_indices.py`, never transcribed. The re-measurement agrees on all
-#   34: same `result_addr`, same `entry`, same `oracle_verdict`; only
+#   `legacy-unrecorded` rows are gone. 33 of the 34 were rebuilt to run the
+#   entry their row's `result_addr` named before the rebuild -- the address is
+#   the identity -- with `(suite, test)` derived from the a4807f1 assembly by
+#   `derive_indices.py`, never transcribed. The re-measurement agrees for all
+#   33: same `result_addr`, same `entry`, same `oracle_verdict`; what moved is
 #   `enc_suite`/`enc_test` (the a4807f1 table positions) and `settles_frame`
-#   (the new source runs different code before and around each test) moved.
-#   Three things that follow:
+#   (the new source runs different code before and around each test). The
+#   34th, `ppu-misc-2004-stress`, is the intentional retarget below.
+#   Four things that follow:
 #   * The build path was proven twice before anything was replaced. The
 #     current builder, run on a clone at `f5f41dc2`, reproduced the committed
 #     `dmc-reload-timing.nes` (md5 39f8d00b...) and
@@ -103,9 +105,8 @@
 #     UNPATCHED build of `a4807f1` (`build_mirror_rom.py
 #     --expect-upstream-md5`) reproduced upstream's own `AccuracyCoin.nes`, md5
 #     46c55cbeb397b6264eee5bae9d11529c, byte for byte.
-#   * `implied-dummy-reads` and `implied-dummy-reads-v2` are now
-#     byte-identical (`$046D`): one ROM under two names, as they always ran
-#     one entry.
+#   * `implied-dummy-reads` and `implied-dummy-reads-v2` stay byte-identical
+#     (`$046D`), as they were before the rebuild: one ROM under two names.
 #   * `ppu-misc-2004-stress` was the one ROM NOT rebuilt to its old address.
 #     Kept to its old identity it would have been a byte copy of
 #     `ppu-misc-2007-stress` (`$048E`); it is retargeted to the entry its name

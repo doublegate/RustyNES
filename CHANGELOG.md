@@ -40,16 +40,20 @@ cycle-accurate core later replaced.
   moved). The mirror ROM is rebuilt from the same commit (an unpatched build
   reproduces upstream's ROM byte for byte).
 - **Every AccuracyCoin sub-test ROM is rebuilt from `a4807f1`.** All 34, of
-  which 31 had been built from upstream sources nobody recorded. Each one runs
-  the same entry as before, chosen by the result address it writes, and
-  re-measures with the same verdict; only the frame each settles on moved. The
-  MiSTer sibling's per-entry rung re-runs against the new ROMs.
+  which 31 had been built from upstream sources nobody recorded. 33 of the 34
+  run the same entry as before, chosen by the result address each writes, and
+  re-measure with the same verdict; what moved for them is the encoded
+  `(suite, test)` index (upstream reordered its tables) and the frame each
+  settles on. The 34th, `ppu-misc-2004-stress.nes`, is retargeted on purpose
+  (next entry). The MiSTer sibling's per-entry rung re-runs against the new
+  ROMs.
 - **`ppu-misc-2004-stress.nes` now runs `$2004 Stress Test`.** Since it was
   first built it had run `$2007 Stress Test` (`$048E`), the same entry as
   `ppu-misc-2007-stress.nes`, so `$2004 Stress Test` (`$048C`) had no sub-test
   ROM while appearing to have one. It is retargeted to the entry its name
   says, and RustyNES passes it. `implied-dummy-reads.nes` and
-  `implied-dummy-reads-v2.nes` remain one ROM under two names, now stated as
+  `implied-dummy-reads-v2.nes` remain one ROM under two names (byte-identical
+  before the rebuild too), now stated as
   such.
 
 ### Fixed

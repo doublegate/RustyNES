@@ -126,8 +126,8 @@ the name. v3.7.3 rebuilt it from `a4807f1` to run `$2004 Stress Test` (suite
 19, test 5, `$048C`); the oracle passes it, settling on frame 100.
 
 **`sub-tests/implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the
-same ROM.** Both run `Implied Dummy Reads` (`$046D`), and since the v3.7.3
-rebuild they are byte-identical. The `-v2` suffix records an old rebuild, not
+same ROM.** Both run `Implied Dummy Reads` (`$046D`) and are byte-identical,
+as they already were before the v3.7.3 rebuild. The `-v2` suffix records an old rebuild, not
 a variant; both names are kept because a gate may reference either.
 
 **Why these matter for co-simulation.** The full battery is 17,868,316 CPU
@@ -227,11 +227,14 @@ revise `DMA Landing on Write` (a VBlank-synced prerequisite check of the PPU
 register mirrors) and fix the shared return-address fix-up
 `CopyReturnAddressToByte0`, and add no test. RustyNES passed 147 of 147 on the
 first run with no emulator change. **Every sub-test ROM was rebuilt from
-`a4807f1` at the same time**, each to run the entry its recorded result
-address names, so `sub-tests/BUILD-PROVENANCE.tsv` no longer has a
-`legacy-unrecorded` row; the re-measurement found the same address, entry and
-oracle verdict for all 34 (the note at the top of that file has the detail,
-including how the build path was proven before anything was replaced).
+`a4807f1` at the same time**, so `sub-tests/BUILD-PROVENANCE.tsv` no longer
+has a `legacy-unrecorded` row. 33 of the 34 were rebuilt to run the entry
+their recorded result address names, and the re-measurement found the same
+address, entry and oracle verdict for each; their encoded `(suite, test)` and
+settling frame moved. The 34th, `ppu-misc-2004-stress`, was retargeted on
+purpose to `$2004 Stress Test` (below). The note at the top of that file has
+the detail, including how the build path was proven before anything was
+replaced.
 
 ## License
 
