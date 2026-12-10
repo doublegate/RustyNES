@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-216-Bonza/Bonza (R) (REV0).nes
+rom_sha256=222432ff9fc0be4305a160c4ddc52a9cc3132eda44d0a717e56a234240557343
+frames=1141
+fb_bytes=245760
+cycles=33949772
+audio_samples=836505
+audio_fnv1a64=46acb8d99c418f97
+checkpoint f900 fb_fnv1a64=727df673008df8bd
+checkpoint f1100 fb_fnv1a64=727df673008df8bd

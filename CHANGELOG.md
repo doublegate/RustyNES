@@ -180,8 +180,10 @@ cycle-accurate core later replaced.
   RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
   in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011);
   with 319, 224 and 222 in this release the mapper count is **212 families**
-  (51 Core + 130 Curated + 31 BestEffort). All six local images load; four reach 600 frames with a real
-  screen, including *Magic Jewelry II*, matching Unko's record. That prose
+  (51 Core + 130 Curated + 31 BestEffort). All six local images load. In RustyNES, *Magic Jewelry II*
+  reaches its menu, the three *Bonza* images reach the game's own
+  cartridge-malfunction screen and the two *Videopoker Bonza* images lay out
+  only a backdrop; Unko's record counts four of the six reaching a real screen. That prose
   describes Unko's own implementation, checked by rendering in Unko, not a
   measurement of hardware, and since Unko states its boards were added against
   the RustyNES and Mesen2 references its lineage may include reference-emulator

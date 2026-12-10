@@ -257,6 +257,13 @@ const KNOWN_BLANK: &[&str] = &[
     "mapper-177-Hengedianzi/Xing He Zhan Shi (Ch).nes",
     "mapper-178-WaixingEdu/Xing Ji Zheng Ba (Ch).nes",
     "mapper-205-BMC-JC016/4-in-1 (K-3131GS, GN-45) [p1][!].zip",
+    // Added at v3.7.2 (maintainer ruling, 2026-12-09): the first real-game run
+    // of the BestEffort mapper 216. Both Videopoker Bonza images lay out only a
+    // uniform grey backdrop at the final frame, as `docs/mappers.md` records;
+    // the baseline pins that frame, as with the Vs. DualSystem titles
+    // (`screenshots/README.md`, "Known non-rendering frames").
+    "mapper-216-Bonza/Videopoker Bonza (R) (REVA).nes",
+    "mapper-216-Bonza/Videopoker Bonza (R) (REVB).nes",
     "vs-system/GVS Balloon Fight (Dual).nes",
     "vs-system/GVS Balloon Fight.nes",
     "vs-system/GVS Mahjong.nes",

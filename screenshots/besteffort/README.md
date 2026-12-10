@@ -1,5 +1,30 @@
 # BestEffort mapper boot-smoke screenshots (v1.3.0 D1)
 
+> **v3.7.2: seven directories, 22 PNGs.** The first real-game captures of
+> v3.7.2's new boards, the `external_coverage` harness's `final` frame (frame
+> 1141, no input) for every dump in the maintainer's library whose header
+> names the mapper, each with its `.snap` baseline. Frames in the right-hand
+> column are kept as the best capture and pinned, like the Vs. DualSystem
+> titles; `../README.md` lists them under "Known non-rendering frames".
+> The directories are `mapper-108-FDS-Conversion`, `mapper-196-MRCM-MMC3`,
+> `mapper-216-Bonza` and `mapper-222-CTC-31`, named by `coverage.py`'s
+> `FAMILY` table, which v3.7.2 gave all nine of its new mappers.
+>
+> | Mapper | Frame looks right | Known non-rendering frame (expected) |
+> |---|---|---|
+> | 108 (FDS conversions) | *Bubble Bobble* (Kaiser hack; attract gameplay), *Falsion* (gameplay), *Meikyuu Jiin Dababa* (story scene) | — |
+> | 196 (MRCM MMC3 clone) | *Master Fighter II* (fight), *Street Fighter VI* (select player), *Super Mario Bros. 11*, *17*, *Jurassk Park* (paused) and *Mali Boss* (gameplay) | — |
+> | 216 (Bonza / Magic Jewelry II) | *Magic Jewelry 2* (options menu) | *Bonza* REV0/REVA/REVB: the game's own Russian "cartridge malfunction" screen with empty bank fields (a lottery-terminal cartridge reporting hardware the model does not have); *Videopoker Bonza* REVA/REVB: a uniform grey backdrop |
+> | 222 (CTC-31) | *Dragon Ninja* (character select) | *Super Mario Bros. 8*: the map screen, whose black lower band is where `docs/mappers.md` records the unresolved split residual |
+>
+> **No FS309 (mapper 199) dump is in the library.** `INES_Mapper_199` gives
+> the board "8 KiB of unbanked CHR-RAM"; the only two 199-headered GoodNES
+> images, *Silva Saga (J) [T+ChS]* and *San Guo Zhi 2 (Ch) [T+Chi2.3]*, are
+> fan-translation hacks carrying 256 KiB of CHR-ROM, mis-headered for another
+> board, and the model refuses them at load. They are not staged.
+>
+> No dump in the library decodes to 59, 224, 319 or 558.
+>
 > **v3.2.0: three directories, 230, 268 and 290.** 230 (*22-in-1 (Reset
 > Based)*: *Contra* at power-on, *Sky Destroyer* from the menu a console reset
 > brings up) is BestEffort because its notes leave the power-on mode and the

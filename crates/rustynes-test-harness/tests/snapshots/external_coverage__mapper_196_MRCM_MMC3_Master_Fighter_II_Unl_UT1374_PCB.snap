@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-196-MRCM-MMC3/Master Fighter II (Unl) (UT1374 PCB).nes
+rom_sha256=eed62a15961da46866aecaa6d416fa31c9f88f89d2870230a674dbdf11aa4bc3
+frames=1141
+fb_bytes=245760
+cycles=33949780
+audio_samples=836505
+audio_fnv1a64=ff5809af00914e63
+checkpoint f900 fb_fnv1a64=2761538b23e4e888
+checkpoint f1100 fb_fnv1a64=42f1261bb393300e

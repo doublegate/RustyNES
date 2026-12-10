@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-222-CTC-31/Super Mario Bros. 8 (Unl).nes
+rom_sha256=dc811789a5bad080029795c09cf92cab2b7e521d0d562d95ec92772f45bc17b2
+frames=1141
+fb_bytes=245760
+cycles=33949792
+audio_samples=836505
+audio_fnv1a64=1c47310e54557b53
+checkpoint f900 fb_fnv1a64=744690d5696d5f9b
+checkpoint f1100 fb_fnv1a64=e64f069516300fcf
