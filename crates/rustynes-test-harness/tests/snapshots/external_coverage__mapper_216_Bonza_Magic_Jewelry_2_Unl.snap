@@ -2,7 +2,7 @@
 source: crates/rustynes-test-harness/tests/external_coverage.rs
 expression: text
 ---
-rom=mapper-216-m216/Magic Jewelry 2 (Unl).nes
+rom=mapper-216-Bonza/Magic Jewelry 2 (Unl).nes
 rom_sha256=df6f81ae37af934cfc0ccd3466379267b2d7c82f8e431c9fd68e5affc5455236
 frames=1141
 fb_bytes=245760

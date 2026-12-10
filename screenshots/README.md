@@ -25,7 +25,7 @@ screenshots/
 ```
 
 488 PNGs across 171 subdirs of `external/` at v2.9.8 (556 across 192 at
-v3.7.2, unchanged by that release), and 16 in `besteffort/` across seven
+v3.7.2, unchanged by that release), and 22 in `besteffort/` across seven
 BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
 the first real-game captures of v3.7.2's new boards (`besteffort/README.md`).
 The subdir names match `tests/roms/external/` exactly, so a screenshot
@@ -44,6 +44,19 @@ A handful of games can't produce a meaningful frame and are kept at their best
 - The Vs. **DualSystem** titles (Balloon Fight / Tennis / Mahjong / Wrecking Crew VS) —
   two-CPU/two-PPU hardware this single-system core can't boot past attract.
 - **Mito Koumon** (mapper 89) — a PPU rendering-enable dependency (deferred axis).
+- **Bonza** REV0 / REVA / REVB (mapper 216, `besteffort/mapper-216-Bonza/`) —
+  a Russian lottery-terminal cartridge. Its screen ("Нарушение
+  функционирования картриджа", cartridge malfunction, with empty bank and
+  setting fields) reports cartridge hardware the model does not have: the
+  prose specification gives only `$5000` reads returning 0. The frame renders
+  correctly; the game is in its own error state.
+- **Videopoker Bonza** REVA / REVB (mapper 216) — the same family; both lay out
+  only a uniform grey backdrop, so `external_coverage.rs` lists them in
+  `KNOWN_BLANK`.
+- **Super Mario Bros. 8** (mapper 222, `besteffort/mapper-222-CTC-31/`) — the map
+  screen, whose black lower band with one stray sprite (rows 161-224) is where
+  the known mid-frame split residual sits: see the *Super Bros. 8* residual
+  note under mapper 222 in `docs/mappers.md`.
 
 ## Regenerating
 

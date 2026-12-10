@@ -2,7 +2,7 @@
 source: crates/rustynes-test-harness/tests/external_coverage.rs
 expression: text
 ---
-rom=mapper-222-m222/Dragon Ninja (Japan) (PRG0).nes
+rom=mapper-222-CTC-31/Dragon Ninja (Japan) (PRG0).nes
 rom_sha256=f59b5c1250359be5a89357a0e7d4d6fa8429dccd42e5921390be929928e76b93
 frames=1141
 fb_bytes=245760

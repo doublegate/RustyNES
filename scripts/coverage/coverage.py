@@ -322,6 +322,7 @@ FAMILY: dict[int, str] = {
     47: "SpikeVBall-NWC",
     48: "TaitoTC0690",
     58: "Multicart58",
+    59: "BMC-T3H53",  # v3.7.2
     60: "Multicart60",
     61: "Multicart61",
     62: "Multicart62",
@@ -362,6 +363,7 @@ FAMILY: dict[int, str] = {
     101: "JalecoJF10",
     105: "NES-EVENT",
     107: "MagicDragon",
+    108: "FDS-Conversion",  # v3.7.2
     111: "GTROM-Cheapocabra",
     112: "NTDEC-Asder",
     113: "NINA006-MB91",
@@ -397,6 +399,8 @@ FAMILY: dict[int, str] = {
     192: "WaixingFS308",
     194: "Waixing194",
     195: "WaixingFS303",
+    196: "MRCM-MMC3",  # v3.7.2
+    199: "Waixing-FS309",  # v3.7.2
     200: "Multicart200",
     201: "Multicart201",
     202: "Multicart202",
@@ -406,7 +410,10 @@ FAMILY: dict[int, str] = {
     212: "Multicart212",
     213: "Multicart213",
     214: "Multicart214",
+    216: "Bonza",  # v3.7.2
     218: "MagicFloor",
+    222: "CTC-31",  # v3.7.2
+    224: "KT-008",  # v3.7.2
     225: "ColorDreams72in1",
     226: "BMC-76in1",
     227: "BMC-1200in1",
@@ -423,6 +430,8 @@ FAMILY: dict[int, str] = {
     246: "FongShenBang",
     249: "WaixingT9552",
     250: "Nitra",
+    319: "HP-898F",  # v3.7.2
+    558: "YC-03-09",  # v3.7.2
 }
 
 
@@ -441,7 +450,9 @@ def mapper_dir_name(mapper: int) -> str:
 # --------------------------------------------------------------------------- #
 
 # Regenerated from tier.rs at v3.2.0 (51 / 114 / 26: 47, 121, 154, 191 and
-# 243 promoted under D23); used only if that file cannot be parsed.
+# 243 promoted under D23); BestEffort brought up to v3.7.2 (51 / 130 / 36:
+# 59, 108, 196, 199, 216, 222, 224, 319 and 558 added); used only if that
+# file cannot be parsed.
 _FALLBACK_CORE = {
     0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13, 16, 18, 19, 21, 22, 23, 24, 25, 26,
     32, 33, 34, 48, 64, 65, 66, 67, 68, 69, 70, 71, 73, 75, 78, 80, 82, 85,
@@ -462,6 +473,8 @@ _FALLBACK_BEST_EFFORT = {
     29, 39, 50, 81, 104, 174, 179, 194, 238, 261,
     268, 286, 289, 290, 299, 301, 303, 305, 306, 312, 320, 336, 348, 349,
     366, 513, 230,
+    # v3.7.2
+    59, 108, 196, 199, 216, 222, 224, 319, 558,
 }
 
 SPECIAL_EXTERNAL = {"fds", "pc10", "vs-system"}

@@ -2,7 +2,7 @@
 source: crates/rustynes-test-harness/tests/external_coverage.rs
 expression: text
 ---
-rom=mapper-196-m196/Master Fighter II (Unl) (UT1374 PCB).nes
+rom=mapper-196-MRCM-MMC3/Master Fighter II (Unl) (UT1374 PCB).nes
 rom_sha256=eed62a15961da46866aecaa6d416fa31c9f88f89d2870230a674dbdf11aa4bc3
 frames=1141
 fb_bytes=245760

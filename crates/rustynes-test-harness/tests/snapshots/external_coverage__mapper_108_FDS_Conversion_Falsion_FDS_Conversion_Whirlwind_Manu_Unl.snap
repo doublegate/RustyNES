@@ -2,7 +2,7 @@
 source: crates/rustynes-test-harness/tests/external_coverage.rs
 expression: text
 ---
-rom=mapper-108-m108/Falsion (FDS Conversion, Whirlwind Manu) (Unl).nes
+rom=mapper-108-FDS-Conversion/Falsion (FDS Conversion, Whirlwind Manu) (Unl).nes
 rom_sha256=164acb7aeb50d222f7344683c91b49945aeb15fafe016a3f398f1a4fd99af169
 frames=1141
 fb_bytes=245760
