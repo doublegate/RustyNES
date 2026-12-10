@@ -90,6 +90,15 @@ cycle-accurate core later replaced.
   `special_mode_bits_are_cleared` and
   `a_symlink_in_a_backup_slot_is_not_followed`.
 
+### Dependencies
+
+- Lockfile refresh against the registries on 2026-12-10: `ahash` 0.8.17,
+  `cpufeatures` 0.3.2, `hybrid-array` 0.4.16 and `siphasher` 1.0.5 in the
+  workspace, and `cpufeatures` / `hybrid-array` in `rustynes-cosim`. All are
+  semver-patch updates within the existing requirements; no manifest
+  changed. The four stale `dependabot/*` branches of the closed #682-#686
+  were deleted (their updates landed in #696).
+
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
 
 ### Added
