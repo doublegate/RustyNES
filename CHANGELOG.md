@@ -25,7 +25,7 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
-## [3.7.3] - 2026-12-10 - "Assay" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on every save, and the MiSTer core's end-of-head FDS finding refuted)
+## [3.7.3] - 2026-12-10 - "Assay" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on every settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
 ### Changed
 
@@ -66,17 +66,22 @@ cycle-accurate core later replaced.
 
 ### Security
 
-- **Every config backup is narrowed to owner-only access on each save.**
-  v3.7.2 created every new `config.toml.bak` at 0600, but a backup already
-  sitting at 0644 (an older build's migration backup under a 022 umask, or a
-  manual restore) kept that mode as it moved to `.bak.1` and `.bak.2`, so the
-  RetroAchievements token in it stayed readable by other local users for two
-  more saves. It also stayed readable for as long as saves left it in place:
-  an unchanged save rotates nothing, and a `.bak.2` behind a missing `.bak.1`
-  is never moved. On Unix, every existing backup slot is now narrowed after
-  each save, whether it rotated or not: group and other access, the execute
-  bits and setuid, setgid and sticky are cleared, and no bit is ever added,
-  so a 0400 backup stays 0400 (v3.7.2's no-churn path forced 0600). Each slot
+- **Every config backup is narrowed to owner-only access on each save that
+  changes the settings.** v3.7.2 created every new `config.toml.bak` at
+  0600, but a backup already sitting at 0644 (an older build's migration
+  backup under a 022 umask, or a manual restore) kept that mode as it moved
+  to `.bak.1` and `.bak.2`, so the RetroAchievements token in it stayed
+  readable by other local users for two more saves. It also stayed readable
+  for as long as saves left it in place: the shortcut taken when `.bak`
+  already holds the previous version rotates nothing, and a `.bak.2` behind
+  a missing `.bak.1` is never moved. On Unix, every existing backup slot is
+  now narrowed by each save that changes `config.toml`, whether it rotated
+  the slot or not. A save whose bytes equal the live file's writes nothing
+  and touches no backup, so an existing readable backup stays as it is until
+  the settings next change (or a `chmod 600`). Narrowing clears group and
+  other access, the execute bits and setuid, setgid and sticky, and never
+  adds a bit, so a 0400 backup stays 0400 (v3.7.2's no-churn path forced
+  0600). Each slot
   is opened with `O_NOFOLLOW | O_NONBLOCK` and chmodded through that
   descriptor (`fchmod`), so a symlink in a slot, or one swapped in during the
   save, is skipped and its target is never touched. A slot that cannot be
