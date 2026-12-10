@@ -507,6 +507,12 @@ const CHIPS: &[Chip] = &[
                  same two points",
             ),
             (
+                "prg_partial_mask",
+                "board identity: Mapper::may_drive_partial_prg, a per-type constant \
+                 (true only for mapper 59), cached beside prg_may_unmap at the same \
+                 two points",
+            ),
+            (
                 "rom_bytes",
                 "board identity: the ROM image itself; a save state never carries it",
             ),

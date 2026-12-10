@@ -331,10 +331,27 @@ pub trait Mapper: Send {
     /// bus latch those zeros; this mask lets it keep what was floating there
     /// instead (core audit §4.5).
     ///
-    /// Consulted only for `$4020-$5FFF`, so it costs nothing on the
-    /// `$6000-$FFFF` fetches that dominate CPU time. Default: all 8 bits.
+    /// Consulted for every `$4020-$5FFF` read, and for `$8000-$FFFF` only on
+    /// a board that declares [`Self::may_drive_partial_prg`], so it costs
+    /// nothing on the `$6000-$FFFF` fetches that dominate CPU time. Default:
+    /// all 8 bits.
     fn cpu_read_driven_mask(&self, _addr: u16) -> u8 {
         0xFF
+    }
+
+    /// Whether [`Self::cpu_read`] can leave some data bits of an
+    /// `$8000-$FFFF` read undriven, so the bus must merge
+    /// [`Self::cpu_read_driven_mask`] for `$8000-$FFFF` too. (`$6000-$7FFF`
+    /// is never merged.)
+    ///
+    /// The bus always merges the mask for `$4020-$5FFF`, but `$8000-$FFFF`
+    /// is the hottest read path in the machine, so it asks there only a board
+    /// that declares this. Mapper 59's jumper read is the one board today: it
+    /// returns two DIP bits on D1-D0 and leaves D7-D2 to the CPU bus latch
+    /// (`nesdev_wiki/INES_Mapper_059`). Read once when the bus takes the
+    /// mapper, so it must not depend on runtime state. Default `false`.
+    fn may_drive_partial_prg(&self) -> bool {
+        false
     }
 
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
@@ -757,6 +774,25 @@ pub trait Mapper: Send {
     /// By default, returns an empty mutable slice if unsupported.
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut []
+    }
+
+    /// v3.7.2 — where [`Self::sram`] sits on the CPU bus at power-on: the
+    /// address of byte 0 and how many bytes from there are mapped
+    /// contiguously. Consumers that describe the cartridge RAM by CPU
+    /// address (the libretro memory map, which `RetroAchievements` and cheat
+    /// searches read) use it instead of assuming `$6000`.
+    ///
+    /// Default: `($6000, 8 KiB)`, the stock PRG-RAM window, which is right
+    /// for every board whose `sram()[0]` is read at `$6000` (a board that
+    /// banks its RAM shows bank 0 there at power-on). A board whose window
+    /// starts elsewhere must override it: mapper 199 (FS309) maps the low
+    /// 12 KiB of its 32 KiB RAM at `$5000-$7FFF`, so its `sram()[0]` is
+    /// `$5000`. The FDS RAM adapter keeps the default here; its 32 KiB
+    /// `$6000-$DFFF` window is a property of the disk system, which the
+    /// libretro core already recognises (`Nes::disk_side_count`) and
+    /// describes itself. Constant per board; not part of the save state.
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (0x6000, 0x2000)
     }
 
     /// The cartridge's non-volatile data: what a battery save persists and a

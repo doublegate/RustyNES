@@ -215,13 +215,20 @@ fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
 }
 
+/// The badge fetch's agent: *ring* TLS ([`crate::ring_tls`]) and a 20 s global
+/// timeout. Its own function so a test can read the built config.
+fn badge_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(crate::ring_tls())
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
+        .build()
+        .into()
+}
+
 /// The worker loop: fetch each requested URL with a shared agent and ship the
 /// bytes back. Exits when the job sender is dropped (cache Drop).
 fn worker_loop(job_rx: &Receiver<String>, fetch_tx: &Sender<BadgeFetch>) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(20)))
-        .build()
-        .into();
+    let agent = badge_agent();
     while let Ok(url) = job_rx.recv() {
         let bytes = fetch(&agent, &url);
         if fetch_tx.send(BadgeFetch { url, bytes }).is_err() {
@@ -243,6 +250,14 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.2: the agent the badge worker actually uses names *ring* (see
+    /// [`crate::ring_tls`]); with `rustls-no-provider` one that did not would
+    /// fail every HTTPS badge fetch.
+    #[test]
+    fn the_badge_agent_uses_the_ring_provider() {
+        crate::assert_ring_provider(badge_agent().config());
+    }
 
     /// A 1x1 RGBA PNG, for feeding [`BadgeCache::accept`].
     fn png_1x1() -> Vec<u8> {
@@ -321,10 +336,12 @@ mod tests {
                 .expect("png data");
         }
         let image = decode_png(&out).expect("decode");
-        assert_eq!(image.size, [1, 1]);
-        assert_eq!(image.pixels.len(), 1);
+        // egui 0.38 made `ColorImage`'s fields private (`size` is now the
+        // `resolution()` accessor, `pixels` the `pixels()` one).
+        assert_eq!(image.resolution(), [1, 1]);
+        assert_eq!(image.pixels().len(), 1);
         assert_eq!(
-            image.pixels[0],
+            image.pixels()[0],
             egui::Color32::from_rgba_unmultiplied(0xFF, 0, 0, 0xFF)
         );
     }
