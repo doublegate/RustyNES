@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-196-MRCM-MMC3/Super Mario Bros. Mali Boss (Unl).nes
+rom_sha256=8ccc73f3669466f924ab712efd113432718f1588a6f04eeb4c72a2b973e5d59d
+frames=1141
+fb_bytes=245760
+cycles=33949775
+audio_samples=836505
+audio_fnv1a64=8dc343a49204cf87
+checkpoint f900 fb_fnv1a64=aac58a5a2f57b8b6
+checkpoint f1100 fb_fnv1a64=f8e22627b68afd23

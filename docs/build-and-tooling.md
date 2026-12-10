@@ -148,7 +148,7 @@ cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-feature
 - `actions/rust-setup/action.yml` — shared composite action (toolchain +
   Linux wgpu/winit/cpal deps + cargo cache) used by all three workflows, so
   the setup steps + the apt package list live in exactly one place.
-- `workflows/ci.yml` — lint (fmt + clippy + rustdoc on the pinned 1.100
+- `workflows/ci.yml` — lint (fmt + clippy + rustdoc on the pinned 1.100.1
   toolchain, so the gate matches local) + the cross-platform test matrix +
   test-roms + no_std + wasm32 clippy + the frame-time bench gate. Runs the
   feature-combo clippy gates (`scripting`, `hd-pack`, `retroachievements`, and

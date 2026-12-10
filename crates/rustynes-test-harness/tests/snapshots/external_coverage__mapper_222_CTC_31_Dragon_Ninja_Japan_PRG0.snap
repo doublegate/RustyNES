@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-222-CTC-31/Dragon Ninja (Japan) (PRG0).nes
+rom_sha256=f59b5c1250359be5a89357a0e7d4d6fa8429dccd42e5921390be929928e76b93
+frames=1141
+fb_bytes=245760
+cycles=33949777
+audio_samples=836505
+audio_fnv1a64=d272a96426a7c120
+checkpoint f900 fb_fnv1a64=44ab0fd311e0f2c0
+checkpoint f1100 fb_fnv1a64=44ab0fd311e0f2c0

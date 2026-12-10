@@ -67,3 +67,20 @@ must not touch). Apply these to that set, then re-bless
 - `screenshots/external/mapper-078-HolyDiver/Portopia Renzoku Satsujin Jiken (J) [T-Eng_DvD Translations].png` (suggest review; likely `Portopia Renzoku Satsujin Jiken (Japan).png`)
 - `screenshots/external/mapper-086-Jaleco86/Urusei Yatsura - Lum no Wedding Bell (J) [a1].png` (suggest review; likely `Urusei Yatsura - Lum no Wedding Bell (Japan).png`)
 - `screenshots/external/mapper-140-Jaleco140/Arkanoid (J) [T+Chi_NOKOH].png` (suggest review; likely `Arkanoid (Japan).png`)
+
+## v3.7.2 BestEffort captures (staged under the standardized name)
+
+The seventeen v3.7.2 dumps were extracted from their GoodNES `.zip` files and
+staged under the standardized stem from the start, so the ROM, the PNG and
+the `.snap` already agree and nothing is deferred. GoodNES source name ->
+staged / PNG stem:
+
+- `mapper-108-FDS-Conversion/`: `Bubble Bobble (FDS Conversion, Kaiser Hacked) (Unl) [p1][!]` -> `Bubble Bobble (FDS Conversion, Kaiser Hacked) (Unl)`; `Falsion (FDS Conversion, Whirlwind Manu) (Unl) [!]` -> `Falsion (FDS Conversion, Whirlwind Manu) (Unl)`; `Meikyuu Jiin Dababa (FDS Conversion) (Unl) [!]` -> `Meikyuu Jiin Dababa (FDS Conversion) (Unl)`
+- `mapper-196-MRCM-MMC3/`: `Master Fighter II (Unl) (UT1374 PCB) [!]` -> `Master Fighter II (Unl) (UT1374 PCB)`; `Street Fighter VI (8 Peoples) (Unl) [!]` -> `Street Fighter VI (8 Peoples) (Unl)`; `Super Mario Bros. 11 (Unl) [!]`, `Super Mario Bros. 17 (Unl) [!]`, `Super Mario Bros Jurassk Park (Unl) [!]` and `Super Mario Bros. Mali Boss (Unl) [!]` -> the same names without `[!]`
+- `mapper-216-Bonza/`: `Magic Jewelry 2 (Unl) [!]` -> `Magic Jewelry 2 (Unl)` (the Hearto 1G1R NES 2.0 image carries the same PRG/CHR bytes and was not staged); `Bonza (R) (REV0) [!]`, `(REVA) [!]`, `(REVB) [!]` and `Videopoker Bonza (R) (REVA) [!]`, `(REVB) [!]` -> the same names without `[!]` (known non-rendering frames, `README.md`)
+- `mapper-222-CTC-31/`: `Dragon Ninja (J) (PRG0) [p1][!]` -> `Dragon Ninja (Japan) (PRG0)`; `Super Mario Bros. 8 (Unl) [!]` -> `Super Mario Bros. 8 (Unl)` (known split residual, `README.md`)
+
+Not staged: the two 199-headered GoodNES images `Silva Saga (J) [T+ChS]` and
+`San Guo Zhi 2 (Ch) [T+Chi2.3]`, CHR-ROM translation hacks the FS309 board
+cannot carry (`docs/mappers.md`, mapper 199). They were staged once for this
+pass, refused at load, and removed.

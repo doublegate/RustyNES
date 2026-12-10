@@ -25,6 +25,8 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
+
 ### Added
 
 - **Mapper 59 (BMC-T3H53 / BMC-D1038), an address-latched multicart.** A write
@@ -180,8 +182,10 @@ cycle-accurate core later replaced.
   RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
   in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011);
   with 319, 224 and 222 in this release the mapper count is **212 families**
-  (51 Core + 130 Curated + 31 BestEffort). All six local images load; four reach 600 frames with a real
-  screen, including *Magic Jewelry II*, matching Unko's record. That prose
+  (51 Core + 130 Curated + 31 BestEffort). All six local images load. In RustyNES, *Magic Jewelry II*
+  reaches its menu, the three *Bonza* images reach the game's own
+  cartridge-malfunction screen and the two *Videopoker Bonza* images lay out
+  only a backdrop; Unko's record counts four of the six reaching a real screen. That prose
   describes Unko's own implementation, checked by rendering in Unko, not a
   measurement of hardware, and since Unko states its boards were added against
   the RustyNES and Mesen2 references its lineage may include reference-emulator
@@ -323,14 +327,21 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing (it only re-runs the fsync barrier). Backups are created at
-  exactly `0600` whatever the live file's mode, since they hold the
-  RetroAchievements token, and their directory is fsynced, which matters
-  when `config.toml` is a symlink into another directory. The backup is written (and fsynced) before any existing backup
-  moves, so a full disk or quota failure leaves every backup and the live
-  file exactly as they were; the live file is still replaced atomically, a
-  save that fails before that final rename leaves it intact, and a retry
-  after such a failure does not rotate older backups away. A frontend unit
+  nothing (it only re-runs the fsync barrier). On Unix, backups are created
+  at exactly `0600` whatever the live file's mode, since they hold the
+  RetroAchievements token; on Windows no ACL is set, and a backup inherits
+  its directory's access, as `config.toml` does. Their directory is
+  fsynced, which matters when `config.toml` is a symlink into another
+  directory. The backup is written (and fsynced) before any existing backup
+  moves, so a failure while staging it (a full disk, a quota) leaves every
+  backup and the live file exactly as they were. The live file is then
+  replaced atomically: a save that fails before that final rename leaves it
+  intact, but the backups have already rotated (the oldest dropped), so the
+  two are not one transaction; a failure of the directory sync after the
+  rename leaves the new file in place with its durability uncertain. A retry
+  after either failure finds `.bak` already holding the live file and does
+  not rotate again. A `.bak` an older build left at `0644` keeps that mode
+  when it rotates to `.bak.1`. A frontend unit
   test could also reach the real config and overwrite it: test-built `App`s
   now have no config destination, `Config::save` and
   `Config::load_or_default` refuse (panic) in unit tests, and CI runs every
@@ -363,6 +374,30 @@ cycle-accurate core later replaced.
   `docs/STATUS.md` gains the MiSTer core's v3.7.1 figures, from the sibling's
   README: ladder 356 / 0 / 4 on-die and 428 / 0 / 12 off-die, oracle pin
   `f82c8181`, `VERIFY=1` 298 stems / 1,378 artifacts.
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+- **Three of v3.7.1's four known FDS and save edges fixed.** A write that
+  reached a side's end, then a read without a motor restart, read the next
+  side's first byte (it now reads `$00`); an OSD save on the clock a mount
+  arrived wrote the old RAM into the file just mounted; an FDS save abandoned
+  by a size-0 mount lost its unsaved flag. With them, a read not yet started
+  that is switched to a write waits for the block's `$80`, an eject clears the
+  spin-up and end-of-head state, and the golden-provenance checker matches an
+  FDS image by its own stem first. Each claim failed on the v3.7.1 RTL and
+  catches its mutant.
+- **Still open, blocked on hardware:** a battery write-back or load already
+  under way when a new cartridge loads can land in the new game's `.sav`
+  (`T-MISTER-SAVE-XFER-ACROSS-LOAD`'s headline).
+- **`sys/` re-vendored** from Template_MiSTer `3ea1134` to `d6324f2`, with no
+  new behaviour in `rtl/emu.sv`; its YC-output and analog-audio fixes can only
+  be confirmed on hardware.
+- **New bitstreams** at seed 1, BUILD_DATE 261210 (seeds 1-6 swept on both
+  builds, 1 and 5 closing both): off-die setup +0.160 ns / hold +0.078 ns,
+  on-die +0.198 / +0.051 ns, each byte-identical across two clean compiles.
+  Ladders on the release RTL: on-die 356 / 0 / 4, off-die 428 / 0 / 12.
+  Save-state fingerprints unchanged, so v3.7.1's MiSTer states load. A release
+  candidate: no hardware has run any MiSTer bitstream.
 
 ## [3.7.1] - 2026-11-15 - "Imprint" (every file labelled with its holder and licence, the notices the apps owe, the MiSTer core's FDS and battery-save fixes, and a fresh spectator id per hosted match)
 

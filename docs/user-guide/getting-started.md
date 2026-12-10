@@ -34,7 +34,7 @@ file with no install step.
 
 ### Option 2: build from source
 
-Building from source requires Rust 1.100 (pinned via `rust-toolchain.toml`)
+Building from source requires Rust 1.100.1 (pinned via `rust-toolchain.toml`)
 and a working system-library set for the windowing / audio stack.
 
 **Linux build deps (Debian / Ubuntu):**
@@ -66,7 +66,8 @@ cargo build --release -p rustynes-frontend
 ## First launch
 
 You can pass a ROM on the command line, or launch the binary bare and
-load one from the menu:
+load one from the menu (the bare launch works from v3.7.2; earlier native
+builds printed the help and exited, so a desktop menu entry failed to start):
 
 ```bash
 rustynes path/to/game.nes   # open a ROM directly
