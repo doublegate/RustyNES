@@ -72,10 +72,12 @@ Welcome modal — see [Controls](./controls.md) and
 **Previous versions are kept (v3.7.2).** A save that changes the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to
 `config.toml.bak.1` and `config.toml.bak.2`; the oldest is dropped. Saving
-unchanged settings writes nothing, so the three are three different earlier
-configurations. The copies are created readable by your user only (`0600` on
-Unix), whatever the live file's mode, because the file can hold a
-RetroAchievements token. To go back, copy a `.bak` file over `config.toml`
+unchanged settings writes nothing and rotates nothing, so the three are the
+three previous saved versions (a later save can bring an older configuration
+back, so two of them can match). On Unix the copies are created readable by
+your user only (`0600`), whatever the live file's mode, because the file can
+hold a RetroAchievements token. On Windows no ACL is set: a copy inherits the
+config directory's access, as `config.toml` itself does. To go back, copy a `.bak` file over `config.toml`
 while the emulator is closed.
 
 The directory and file are created on demand. A pristine install has no
@@ -159,6 +161,8 @@ empirically:
 ```bash
 # After saving a state at least once
 find ~ -name 'slot0.rns' -ipath '*rustynes*' 2>/dev/null
+# With RUSTYNES_DATA_DIR set, search that directory instead
+find "$RUSTYNES_DATA_DIR" -name 'slot0.rns' 2>/dev/null
 ```
 
 **Windows (PowerShell):**
@@ -184,7 +188,7 @@ To start fresh, delete the relevant directory:
 | Default keybindings | Delete `config.toml` |
 | All save states for one ROM | Delete that ROM's directory under `saves/` |
 | All save states ever | Delete the `saves/` directory |
-| Everything | Delete the whole `rustynes` (Linux) / `dev.DoubleGate.RustyNES` (macOS) / `DoubleGate\RustyNES` (Windows) directory |
+| Everything | Delete both the config and the data directory. On Linux they are separate (`~/.config/rustynes` and `~/.local/share/rustynes`); on macOS both are `dev.DoubleGate.RustyNES`; on Windows both sit under `DoubleGate\RustyNES`. With `RUSTYNES_CONFIG_DIR` / `RUSTYNES_DATA_DIR` set, delete the directories they name |
 
 The emulator regenerates everything on the next launch / save.
 

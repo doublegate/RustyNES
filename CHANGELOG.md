@@ -327,14 +327,18 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing (it only re-runs the fsync barrier). Backups are created at
-  exactly `0600` whatever the live file's mode, since they hold the
-  RetroAchievements token, and their directory is fsynced, which matters
-  when `config.toml` is a symlink into another directory. The backup is written (and fsynced) before any existing backup
-  moves, so a full disk or quota failure leaves every backup and the live
-  file exactly as they were; the live file is still replaced atomically, a
-  save that fails before that final rename leaves it intact, and a retry
-  after such a failure does not rotate older backups away. A frontend unit
+  nothing (it only re-runs the fsync barrier). On Unix, backups are created
+  at exactly `0600` whatever the live file's mode, since they hold the
+  RetroAchievements token; on Windows no ACL is set, and a backup inherits
+  its directory's access, as `config.toml` does. Their directory is
+  fsynced, which matters when `config.toml` is a symlink into another
+  directory. The backup is written (and fsynced) before any existing backup
+  moves, so a failure while staging it (a full disk, a quota) leaves every
+  backup and the live file exactly as they were. The live file is then
+  replaced atomically: a save that fails in that last step leaves it
+  intact, but the backups have already rotated (the oldest dropped), so the
+  two are not one transaction; a retry after such a failure finds `.bak`
+  already holding the live file and does not rotate again. A frontend unit
   test could also reach the real config and overwrite it: test-built `App`s
   now have no config destination, `Config::save` and
   `Config::load_or_default` refuse (panic) in unit tests, and CI runs every

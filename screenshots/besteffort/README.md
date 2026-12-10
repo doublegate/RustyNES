@@ -2,7 +2,7 @@
 
 > **v3.7.2: seven directories, 22 PNGs.** The first real-game captures of
 > v3.7.2's new boards, the `external_coverage` harness's `final` frame (frame
-> 1141, no input) for every dump in the maintainer's library whose header
+> 1141, after the default capture script's five single-frame START taps at frames 240, 390, 540, 690 and 840) for every dump in the maintainer's library whose header
 > names the mapper, each with its `.snap` baseline. Frames in the right-hand
 > column are kept as the best capture and pinned, like the Vs. DualSystem
 > titles; `../README.md` lists them under "Known non-rendering frames".
@@ -10,7 +10,7 @@
 > `mapper-216-Bonza` and `mapper-222-CTC-31`, named by `coverage.py`'s
 > `FAMILY` table, which v3.7.2 gave all nine of its new mappers.
 >
-> | Mapper | Frame looks right | Known non-rendering frame (expected) |
+> | Mapper | Frame looks right | Known frame, kept and documented (expected) |
 > |---|---|---|
 > | 108 (FDS conversions) | *Bubble Bobble* (Kaiser hack; attract gameplay), *Falsion* (gameplay), *Meikyuu Jiin Dababa* (story scene) | — |
 > | 196 (MRCM MMC3 clone) | *Master Fighter II* (fight), *Street Fighter VI* (select player), *Super Mario Bros. 11*, *17*, *Jurassk Park* (paused) and *Mali Boss* (gameplay) | — |

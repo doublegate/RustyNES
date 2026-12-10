@@ -259,8 +259,10 @@ const KNOWN_BLANK: &[&str] = &[
     "mapper-205-BMC-JC016/4-in-1 (K-3131GS, GN-45) [p1][!].zip",
     // Added at v3.7.2 (maintainer ruling, 2026-12-09): the first real-game run
     // of the BestEffort mapper 216. Both Videopoker Bonza images lay out only a
-    // uniform grey backdrop at the final frame, as `docs/mappers.md` records;
-    // the baseline pins that frame, as with the Vs. DualSystem titles
+    // uniform grey backdrop at the final frame, as `docs/mappers.md` records.
+    // This list's ratchet checks that final frame stays blank; the `.snap`
+    // baseline hashes only the f900 and f1100 checkpoints (the same backdrop),
+    // not the final frame. As with the Vs. DualSystem titles
     // (`screenshots/README.md`, "Known non-rendering frames").
     "mapper-216-Bonza/Videopoker Bonza (R) (REVA).nes",
     "mapper-216-Bonza/Videopoker Bonza (R) (REVB).nes",

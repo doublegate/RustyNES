@@ -81,8 +81,8 @@ default-members = ["crates/rustynes-libretro"]
 # bearing, not decoration.
 version = "3.7.2"
 edition = "2024"
-# The toolchain is 1.100 (rust-toolchain.toml), and every crate inherits this
-# floor, the libretro path included: the libretro buildbot follows the same pin
+# The toolchain is 1.100.1 (rust-toolchain.toml); the floor below is 1.100,
+# and every crate inherits this floor, the libretro path included: the libretro buildbot follows the same pin
 # (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`, which CI's `libretro-cross` checks
 # against rust-toolchain.toml). v3.0.1 held seven crates at "1.96" for a day.
 rust-version = "1.100"
