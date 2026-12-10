@@ -258,24 +258,22 @@ fn every_rom_still_runs_the_entry_its_row_records() {
 /// Two ROMs may not claim the same catalog entry without the manifest saying
 /// so in as many words.
 ///
-/// This is not tidiness. `ppu-misc-2004-stress.nes` does not run `$2004 Stress
-/// Test`; it runs `$2007 Stress Test`, the same entry as
-/// `ppu-misc-2007-stress.nes` — so the corpus looks like it covers an entry it
-/// does not cover. The pair is allow-listed here BY NAME, with the effect
+/// This is not tidiness. Until v3.7.3 `ppu-misc-2004-stress.nes` did not run
+/// `$2004 Stress Test`; it ran `$2007 Stress Test`, the same entry as
+/// `ppu-misc-2007-stress.nes`, so the corpus looked like it covered an entry
+/// it did not. v3.7.3 rebuilt it to run `$2004 Stress Test` (`$048C`), and the
+/// pair left this list. What remains is allow-listed BY NAME, with the effect
 /// stated, so that a *new* collision fails instead of joining a category that
 /// already has members.
 #[test]
-fn entry_collisions_are_the_two_that_are_documented() {
+fn entry_collisions_are_the_one_that_is_documented() {
     let d = dir();
     let text = std::fs::read_to_string(d.join("BUILD-PROVENANCE.tsv")).expect("read manifest");
     let rows = parse_manifest(&text);
 
     let known: &[(&str, &str)] = &[
-        // Misnamed since before the manifest existed; `$2004 Stress Test`
-        // ($048C) consequently has NO sub-test ROM.
-        ("ppu-misc-2004-stress", "ppu-misc-2007-stress"),
-        // A rebuild, not a variant: same encoded index, address, verdict and
-        // settling frame.
+        // A rebuild, not a variant, and the SAME BYTES (before the v3.7.3
+        // rebuild and after it): one ROM under two names.
         ("implied-dummy-reads", "implied-dummy-reads-v2"),
     ];
 

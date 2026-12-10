@@ -107,7 +107,8 @@ entry — gets **no row at all** and a reason on stderr.
 `crates/rustynes-test-harness/tests/accuracycoin_subtest_provenance.rs`
 re-measures every row, so a swapped, rebuilt or renamed ROM fails rather than
 being trusted, and it asserts the committed file carries the generator's schema
-line so the two cannot drift. The whole 33-ROM sweep is ~16 s.
+line so the two cannot drift. The whole sweep (34 ROMs; 33 when this was
+first written) takes ~23 s.
 
 **`sub-tests/cpu-open-bus.nes` does not run `Open Bus`.** Measured in v2.6.4 and
 re-measured on 2026-09-19: its verdict lands at **`$0407`**, which the catalog
@@ -116,11 +117,18 @@ kept as-is rather than renamed because a gate may already reference it; the
 correctly built one is **`sub-tests/open-bus.nes`**, verified to report at
 `$0408`.
 
-**`sub-tests/ppu-misc-2004-stress.nes` does not run `$2004 Stress Test`** — found
-by that sweep. It writes `$048E`, which is *`$2007 Stress Test`*, the same entry
-as `ppu-misc-2007-stress.nes`. So the corpus holds two ROMs for one entry and
-**none** for `$2004 Stress Test` (`$048C`) while appearing to hold one. Neither
-is registered in rung 5, so nothing relied on the name.
+**`sub-tests/ppu-misc-2004-stress.nes` did not run `$2004 Stress Test` until
+v3.7.3** — found by that sweep. It wrote `$048E`, which is *`$2007 Stress
+Test`*, the same entry as `ppu-misc-2007-stress.nes`, so the corpus held two
+ROMs for one entry and **none** for `$2004 Stress Test` (`$048C`) while
+appearing to hold one. Neither is registered in rung 5, so nothing relied on
+the name. v3.7.3 rebuilt it from `a4807f1` to run `$2004 Stress Test` (suite
+19, test 5, `$048C`); the oracle passes it, settling on frame 100.
+
+**`sub-tests/implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the
+same ROM.** Both run `Implied Dummy Reads` (`$046D`) and are byte-identical,
+as they already were before the v3.7.3 rebuild. The `-v2` suffix records an old rebuild, not
+a variant; both names are kept because a gate may reference either.
 
 **Why these matter for co-simulation.** The full battery is 17,868,316 CPU
 cycles and needs a START press at a specific frame. A sub-test reaches its
@@ -132,7 +140,8 @@ from the filename.
 
 This file used to describe those addresses as "not always the catalog's". That
 is the wrong way round, and the provenance sweep settles it: **every one of the 33
-ROMs writes the catalog address of some entry, exactly.** What varies is whether
+ROMs writes the catalog address of some entry, exactly**, and the v3.7.3
+rebuild of all 34 from `a4807f1` re-measured the same. What varies is whether
 that entry is the one the *filename* names.
 
 ## Catalog format
@@ -152,8 +161,8 @@ pass / fail breakdowns.
 ## Source
 
 `https://github.com/100thCoin/AccuracyCoin` (main branch; re-synced to
-upstream commit `66e87112` on 2026-11-05 for v3.6.2; previously `f5f41dc2`
-(2026-10-07, v3.1.0), `46199ae4`,
+upstream commit `a4807f1` on 2026-12-10 for v3.7.3; previously `66e87112`
+(2026-11-05, v3.6.2), `f5f41dc2` (2026-10-07, v3.1.0), `46199ae4`,
 2026-09-19, `69c8860`, 2026-09-11, and `71f57fb` in v2.0.1). The `46199ae4`
 re-sync left this catalog
 **byte-identical** — re-running `extract_catalog.py` against the new
@@ -211,6 +220,21 @@ upstream commits landed in the window; the others updated `DMA Sync Pretest`
 and `DMA Landing on Write`, fixed the stack in `Misaligned OAM Behavior`, and
 added checks to the tests that rely on DMC DMAs. RustyNES passed 147 of 147
 (100.00%, RAM-direct decoder) on the first run with no emulator change.
+
+The **v3.7.3 re-sync** to `a4807f1` left the catalog **byte-identical** (152
+rows / 147 scored, every result address unchanged): nine upstream commits
+revise `DMA Landing on Write` (a VBlank-synced prerequisite check of the PPU
+register mirrors) and fix the shared return-address fix-up
+`CopyReturnAddressToByte0`, and add no test. RustyNES passed 147 of 147 on the
+first run with no emulator change. **Every sub-test ROM was rebuilt from
+`a4807f1` at the same time**, so `sub-tests/BUILD-PROVENANCE.tsv` no longer
+has a `legacy-unrecorded` row. 33 of the 34 were rebuilt to run the entry
+their recorded result address names, and the re-measurement found the same
+address, entry and oracle verdict for each; their encoded `(suite, test)` and
+settling frame moved. The 34th, `ppu-misc-2004-stress`, was retargeted on
+purpose to `$2004 Stress Test` (below). The note at the top of that file has
+the detail, including how the build path was proven before anything was
+replaced.
 
 ## License
 

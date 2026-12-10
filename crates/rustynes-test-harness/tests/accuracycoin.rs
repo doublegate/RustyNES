@@ -92,6 +92,12 @@ const MIN_PASS_RATE: f64 = 0.60;
 /// 146 -> 147 scored rows (`DMC Playback Rate`, `$0498`); the new ROM passed
 /// on its first run, with no emulator change.
 ///
+/// **v3.7.3 re-sync to upstream `a4807f1`: still 147 of 147.** Nine upstream
+/// commits, no test added or removed (the catalog re-extracts byte-identical);
+/// `DMA Landing on Write` gained a VBlank-synced prerequisite check of the PPU
+/// register mirrors, and the shared return-address fix-up was corrected. The
+/// new ROM passed on its first run, again with no emulator change.
+///
 /// Asserted alongside the known-failing set so that a battery which
 /// *under-executes* (early bail, skipped suite, decoder that stops
 /// assigning cells) fails as loudly as one that regresses — an empty
@@ -103,7 +109,8 @@ const EXPECTED_PASS_COUNT: u32 = 147;
 /// The `AccuracyCoin` tests this build is known to fail, pinned BY NAME.
 ///
 /// **Empty as of v2.6.18** — the battery reads 144/144 (146/146 since the
-/// v3.1.0 re-sync, 147/147 since v3.6.2's). The list stays, and
+/// v3.1.0 re-sync, 147/147 from v3.6.2's, still 147/147 at v3.7.3's
+/// `a4807f1`). The list stays, and
 /// stays documented, because it is the mechanism that makes a future gap
 /// explicit rather than absorbed into a lowered count.
 ///

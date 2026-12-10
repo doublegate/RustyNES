@@ -49,12 +49,18 @@
 #     `ppu-misc-2007-stress.nes`. So the corpus has two ROMs for one entry and
 #     NO ROM for `$2004 Stress Test` ($048C), while appearing to have one.
 #     It is unregistered in rung 5, so nothing was relying on the name.
+#     FIXED in v3.7.3: it is rebuilt from `a4807f1` to run `$2004 Stress
+#     Test` (suite 19, test 5, `$048C`), and the oracle passes it (settles
+#     on frame 100), so the name is now true and the entry has a ROM.
 #   * `cpu-open-bus.nes` runs `Dummy write cycles` ($0407), not `Open Bus`
 #     ($0408, which `open-bus.nes` runs). Already known -- `regress.sh` says so
 #     in a comment and deliberately omits the ROM -- and now measured here too.
 #   * `implied-dummy-reads.nes` and `implied-dummy-reads-v2.nes` are the same
 #     test by every observable: same encoded index, same address, same verdict,
 #     same settling frame. The `-v2` suffix records a rebuild, not a variant.
+#     They are also the SAME BYTES, and were before the v3.7.3 rebuild too
+#     (md5 ac9f661f... then, b5dd96d2... since): one ROM under two names,
+#     kept because a gate may name either.
 #
 # TWO ROMS DO NOT PASS ON THE ORACLE and therefore cannot adjudicate the DUT --
 # `subtest_verdict.py` refuses them by design. `sprite-eval-arbitrary-sprite-zero`
@@ -80,6 +86,37 @@
 #   upstream's own `nesasm.exe` through wine; rows measured by
 #   `subtest_identify`.
 #
+# v3.7.3 (the a4807f1 re-sync): ALL 34 ROMS REBUILT FROM ONE SOURCE.
+#   Every ROM here is now built by `build_sub_test_rom.py` from upstream
+#   `a4807f1` under upstream's own `nesasm.exe` through wine, so the
+#   `legacy-unrecorded` rows are gone. 33 of the 34 were rebuilt to run the
+#   entry their row's `result_addr` named before the rebuild -- the address is
+#   the identity -- with `(suite, test)` derived from the a4807f1 assembly by
+#   `derive_indices.py`, never transcribed. The re-measurement agrees for all
+#   33: same `result_addr`, same `entry`, same `oracle_verdict`; what moved is
+#   `enc_suite`/`enc_test` (the a4807f1 table positions) and `settles_frame`
+#   (the new source runs different code before and around each test). The
+#   34th, `ppu-misc-2004-stress`, is the intentional retarget below.
+#   Four things that follow:
+#   * The build path was proven twice before anything was replaced. The
+#     current builder, run on a clone at `f5f41dc2`, reproduced the committed
+#     `dmc-reload-timing.nes` (md5 39f8d00b...) and
+#     `sprite-eval-misaligned-oam.nes` (md5 5c2b411e...) byte for byte; and an
+#     UNPATCHED build of `a4807f1` (`build_mirror_rom.py
+#     --expect-upstream-md5`) reproduced upstream's own `AccuracyCoin.nes`, md5
+#     46c55cbeb397b6264eee5bae9d11529c, byte for byte.
+#   * `implied-dummy-reads` and `implied-dummy-reads-v2` stay byte-identical
+#     (`$046D`), as they were before the rebuild: one ROM under two names.
+#   * `ppu-misc-2004-stress` was the one ROM NOT rebuilt to its old address.
+#     Kept to its old identity it would have been a byte copy of
+#     `ppu-misc-2007-stress` (`$048E`); it is retargeted to the entry its name
+#     says, `$2004 Stress Test` (`$048C`, a4807f1 suite 19 test 5), which had
+#     no ROM. The oracle passes it. md5 9111b99bc086bd11e9505d95a5f1845e.
+#   * The two oracle-Fail ROMs still fail the same first assertion, so the
+#     rebuild does not change their standing; see the README.
+#   The frame figures in the v3.1.0 note above (175, 211, 15) describe the
+#   `f5f41dc2` builds; the rows below are the `a4807f1` ones.
+#
 # RE-BLESSED IN v2.9.5: `ppu-misc-sprites-on-scanline-0` records
 # `PassWithCode(1)`, the composite-2C02 outcome, where it recorded
 # `PassWithCode(2)`, "RGB PPU", until then. The core now draws the odd-frame
@@ -93,14 +130,15 @@
 # and `hybrid-addresses` are Advanced BG Evaluation). The prefix is historical;
 # the `entry` column is authoritative.
 #
-# `upstream_commit` is the AccuracyCoin commit the ROM was BUILT from. It is
-# `legacy-unrecorded` for the 31 that predate this manifest -- and that is now
-# a footnote rather than a gap, because the `result_addr` column pins what each
-# ROM runs without it. What it still costs: a legacy ROM does not carry
-# upstream's later fixes, and the two known ones are the `INC <ErrorCode`
-# insertions (`TEST_MisalignedOAM2Addr` in `9bc42d1e`, `TEST_FrozenOAM2Inc2` in
-# `46199ae4`). Neither routine is entered by any of the 31, so no failure code
-# in this table is affected.
+# `upstream_commit` is the AccuracyCoin commit the ROM was BUILT from. Since
+# v3.7.3 every row is `a4807f1` (see the v3.7.3 note above). Until then it was
+# `legacy-unrecorded` for the 31 that predated this manifest -- a footnote
+# rather than a gap, because the `result_addr` column pinned what each ROM ran
+# without it. What it cost: a legacy ROM did not carry upstream's later fixes,
+# the two known ones being the `INC <ErrorCode` insertions
+# (`TEST_MisalignedOAM2Addr` in `9bc42d1e`, `TEST_FrozenOAM2Inc2` in
+# `46199ae4`). Neither routine was entered by any of the 31, so no failure code
+# was affected.
 #
 # RETRACTION, retained (46199ae4 re-sync). The v2.6.20 note here said the
 # misaligned-oam2-address ROM was "built from the same `9bc42d1e` base, which
@@ -117,8 +155,9 @@
 #
 # The one-byte relationship between the two v2.6.21 rows still holds and is
 # MEASURED rather than asserted: the two builder outputs differ at exactly one
-# offset, 0x10B5, 0x02 -> 0x03 (the `LDX #test` immediate; `LDY #suite` sits at
-# 0x10AB).
+# offset, the `LDX #test` immediate, 0x02 -> 0x03. It was 0x10B5 in the
+# `46199ae4` builds (`LDY #suite` at 0x10AB) and is 0x0E22 in the v3.7.3
+# rebuild from `a4807f1`, whose upstream byte savings moved the routine.
 #
 # v3.1.0: `sprite-eval-misaligned-oam` is REBUILT from upstream `f5f41dc2`,
 # whose fail path exits instead of falling through to a pass. The rebuilt ROM
@@ -136,42 +175,42 @@
 # Its output IS this file's data section, schema line included -- verified by
 # regenerating and byte-comparing. The one column a measurement cannot supply is
 # `upstream_commit`; pass `--upstream-commit <sha>` for a ROM whose build commit
-# is known, or set it afterwards for the rows that have one (today, the two
-# v2.6.21 rows). Anything the tool cannot identify it REFUSES to emit a row for,
-# and says why on stderr.
+# is known, or set it afterwards for the rows that have one (since v3.7.3 all
+# of them: `--upstream-commit a4807f1`). Anything the tool cannot identify it
+# REFUSES to emit a row for, and says why on stderr.
 #
 # rom	enc_suite	enc_test	result_addr	entry	oracle_verdict	settles_frame	upstream_commit
-advanced-sprite-eval-frozen-oam2-increment	21	2	0x0493	Frozen OAM2 Increment	Pass	128	46199ae4
-advanced-sprite-eval-misaligned-oam2-address	21	3	0x0495	Misaligned OAM2 Address	Pass	82	46199ae4
-apu-reg-activation	13	6	0x045C	APU Register Activation	PassWithCode(2)	33	legacy-unrecorded
-controller-strobing	13	7	0x045F	Controller Strobing	Pass	29	legacy-unrecorded
-cpu-open-bus	0	6	0x0407	Dummy write cycles	Pass	31	legacy-unrecorded
-dma-open-bus	12	0	0x046C	DMA + Open Bus	Pass	26	legacy-unrecorded
-dmc-bus-conflicts	12	6	0x046B	DMC DMA Bus Conflicts	Pass	29	legacy-unrecorded
-dmc-reload-timing	14	6	0x0497	DMC Reload Timing	Pass	15	f5f41dc2
-fc-4step	13	3	0x0468	Frame Counter 4-step	Pass	33	legacy-unrecorded
-frame-counter-irq	13	2	0x0467	Frame Counter IRQ	Pass	66	legacy-unrecorded
-iflag-latency	11	0	0x0461	Interrupt flag latency	Pass	29	legacy-unrecorded
-implied-dummy-reads-v2	19	1	0x046D	Implied Dummy Reads	Pass	63	legacy-unrecorded
-implied-dummy-reads	19	1	0x046D	Implied Dummy Reads	Pass	63	legacy-unrecorded
-internal-data-bus	19	4	0x0490	Internal Data Bus	Pass	27	legacy-unrecorded
-nmi-overlap-brk	11	1	0x0462	NMI Overlap BRK	Pass	72	legacy-unrecorded
-open-bus	0	7	0x0408	Open Bus	Pass	27	legacy-unrecorded
-ppu-misc-2004-stress	18	6	0x048E	$2007 Stress Test	Pass	390	legacy-unrecorded
-ppu-misc-2007-stress	18	7	0x048E	$2007 Stress Test	Pass	395	legacy-unrecorded
-ppu-misc-ale-read	18	7	0x0491	ALE + Read	Pass	57	legacy-unrecorded
-ppu-misc-bg-serial-in	18	4	0x0487	BG Serial In	Pass	51	legacy-unrecorded
-ppu-misc-hybrid-addresses	18	8	0x0492	Hybrid Addresses	Pass	57	legacy-unrecorded
-ppu-misc-sprites-on-scanline-0	18	5	0x0484	Sprites On Scanline 0	PassWithCode(1)	36	legacy-unrecorded
-ppu-misc-stale-bg-shift-regs	18	2	0x0483	Stale BG Shift Registers	Pass	87	legacy-unrecorded
-ppu-misc-stale-sprite-shift-regs	18	3	0x048F	Stale Sprite Shift Regs	Pass	147	legacy-unrecorded
-sh-sha-93	9	0	0x0446	$93   SHA indirect,Y	PassWithCode(1)	27	legacy-unrecorded
-sh-sha-9F	9	1	0x0447	$9F   SHA absolute,Y	PassWithCode(1)	27	legacy-unrecorded
-sh-shs-9B	9	2	0x0448	$9B   SHS absolute,Y	PassWithCode(1)	27	legacy-unrecorded
-sh-shx-9E	9	4	0x044A	$9E   SHX absolute,Y	Pass	27	legacy-unrecorded
-sh-shy-9C	9	3	0x0449	$9C   SHY absolute,X	Pass	27	legacy-unrecorded
-sprite-eval-2002-flag-timing	17	2	0x048D	$2002 flag timing	Pass	73	legacy-unrecorded
-sprite-eval-arbitrary-sprite-zero	17	4	0x0458	Arbitrary Sprite zero	Fail(1)	29	legacy-unrecorded
-sprite-eval-misaligned-oam	18	6	0x045A	Misaligned OAM behavior	Pass	175	f5f41dc2
-sprite-eval-oam-corruption	17	7	0x047B	OAM Corruption	Pass	111	legacy-unrecorded
-sprite-zero-hit-behavior	17	1	0x0457	Sprite 0 Hit behavior	Fail(1)	29	legacy-unrecorded
+advanced-sprite-eval-frozen-oam2-increment	21	2	0x0493	Frozen OAM2 Increment	Pass	104	a4807f1
+advanced-sprite-eval-misaligned-oam2-address	21	3	0x0495	Misaligned OAM2 Address	Pass	82	a4807f1
+apu-reg-activation	13	6	0x045C	APU Register Activation	PassWithCode(2)	34	a4807f1
+controller-strobing	13	7	0x045F	Controller Strobing	Pass	28	a4807f1
+cpu-open-bus	0	6	0x0407	Dummy write cycles	Pass	31	a4807f1
+dma-open-bus	12	0	0x046C	DMA + Open Bus	Pass	27	a4807f1
+dmc-bus-conflicts	12	6	0x046B	DMC DMA Bus Conflicts	Pass	29	a4807f1
+dmc-reload-timing	14	6	0x0497	DMC Reload Timing	Pass	27	a4807f1
+fc-4step	13	3	0x0468	Frame Counter 4-step	Pass	33	a4807f1
+frame-counter-irq	13	2	0x0467	Frame Counter IRQ	Pass	67	a4807f1
+iflag-latency	11	0	0x0461	Interrupt flag latency	Pass	28	a4807f1
+implied-dummy-reads-v2	14	1	0x046D	Implied Dummy Reads	Pass	62	a4807f1
+implied-dummy-reads	14	1	0x046D	Implied Dummy Reads	Pass	62	a4807f1
+internal-data-bus	14	4	0x0490	Internal Data Bus	Pass	27	a4807f1
+nmi-overlap-brk	11	1	0x0462	NMI Overlap BRK	Pass	81	a4807f1
+open-bus	0	7	0x0408	Open Bus	Pass	28	a4807f1
+ppu-misc-2004-stress	19	5	0x048C	$2004 Stress Test	Pass	100	a4807f1
+ppu-misc-2007-stress	19	6	0x048E	$2007 Stress Test	Pass	395	a4807f1
+ppu-misc-ale-read	20	3	0x0491	ALE + Read	Pass	61	a4807f1
+ppu-misc-bg-serial-in	20	2	0x0487	BG Serial In	Pass	60	a4807f1
+ppu-misc-hybrid-addresses	20	4	0x0492	Hybrid Addresses	Pass	50	a4807f1
+ppu-misc-sprites-on-scanline-0	21	0	0x0484	Sprites On Scanline 0	PassWithCode(1)	36	a4807f1
+ppu-misc-stale-bg-shift-regs	20	1	0x0483	Stale BG Shift Registers	Pass	93	a4807f1
+ppu-misc-stale-sprite-shift-regs	21	1	0x048F	Stale Sprite Shift Regs	Pass	135	a4807f1
+sh-sha-93	9	0	0x0446	$93   SHA indirect,Y	PassWithCode(1)	27	a4807f1
+sh-sha-9F	9	1	0x0447	$9F   SHA absolute,Y	PassWithCode(1)	27	a4807f1
+sh-shs-9B	9	2	0x0448	$9B   SHS absolute,Y	PassWithCode(1)	27	a4807f1
+sh-shx-9E	9	4	0x044A	$9E   SHX absolute,Y	Pass	27	a4807f1
+sh-shy-9C	9	3	0x0449	$9C   SHY absolute,X	Pass	27	a4807f1
+sprite-eval-2002-flag-timing	18	2	0x048D	$2002 flag timing	Pass	80	a4807f1
+sprite-eval-arbitrary-sprite-zero	18	5	0x0458	Arbitrary Sprite zero	Fail(1)	30	a4807f1
+sprite-eval-misaligned-oam	18	6	0x045A	Misaligned OAM behavior	Pass	167	a4807f1
+sprite-eval-oam-corruption	18	7	0x047B	OAM Corruption	Pass	105	a4807f1
+sprite-zero-hit-behavior	18	1	0x0457	Sprite 0 Hit behavior	Fail(1)	29	a4807f1

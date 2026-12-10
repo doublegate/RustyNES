@@ -17,10 +17,10 @@ diffed entry-for-entry instead of transcribed from a photograph.
 
 | | |
 |---|---|
-| Upstream | <https://github.com/100thCoin/AccuracyCoin>, commit `66e87112` (rebuilt at v3.6.2; `f5f41dc2` at v3.1.0, `46199ae4` before) |
+| Upstream | <https://github.com/100thCoin/AccuracyCoin>, commit `a4807f1` (rebuilt at v3.7.3; `66e87112` at v3.6.2, `f5f41dc2` at v3.1.0, `46199ae4` before) |
 | Upstream licence | MIT (<!-- REUSE-IgnoreStart -->Copyright (c) 2025 Chris Siebert<!-- REUSE-IgnoreEnd -->) — the text is at `../../accuracycoin/LICENSE`, and the corpus-wide index is `../../LICENSES.md` |
-| Base ROM md5 | `6cab1c9cc644e51ff4830fbe779f66d9` (identical to `tests/roms/accuracycoin/AccuracyCoin.nes`) |
-| This ROM md5 | `79148da757d211f218acd259148ab475` |
+| Base ROM md5 | `46c55cbeb397b6264eee5bae9d11529c` (identical to `tests/roms/accuracycoin/AccuracyCoin.nes`) |
+| This ROM md5 | `7d68362d32fbe46883a516ffc5baf86c` |
 | Built by | `scripts/accuracycoin-build/build_mirror_rom.py` |
 | Assembler | upstream's own `nesasm.exe` under `wine`, so the output is the author's toolchain rather than an equivalent one |
 
@@ -32,11 +32,11 @@ RustyNES.
 
 ```bash
 git clone https://github.com/100thCoin/AccuracyCoin /tmp/ac-src
-git -C /tmp/ac-src checkout 66e87112
+git -C /tmp/ac-src checkout a4807f1
 
 python3 scripts/accuracycoin-build/build_mirror_rom.py /tmp/ac-src \
     --out tests/roms/AccuracyCoin/mirror/AccuracyCoin-mirror.nes \
-    --expect-upstream-md5 6cab1c9cc644e51ff4830fbe779f66d9 \
+    --expect-upstream-md5 46c55cbeb397b6264eee5bae9d11529c \
     --wine /usr/bin/wine
 ```
 
@@ -62,9 +62,14 @@ the resulting byte budget rather than hoping for it:
 | region | bytes | what changed |
 |---|---|---|
 | iNES header | 1 | flags6 bit 1 (battery) set |
-| call site, CPU `$9102` | 5 | `LDA #0` / `STA $4015` → `JSR ACMirrorResults` + `NOP` `NOP` |
-| bank 2 fill, CPU `$DFCE` | 29 | the copy routine, placed in the `$FF` padding nesasm lays down to `$E000` |
+| call site, CPU `$8E6F` (file `$0E7F`) | 5 | `LDA #0` / `STA $4015` → `JSR ACMirrorResults` + `NOP` `NOP` |
+| bank 2 fill, CPU `$DFDB` (file `$5FEB`) | 29 | the copy routine, placed in the `$FF` padding nesasm lays down to `$E000` |
 | **anywhere else** | **0** | — |
+
+The two addresses are those of the `a4807f1` build, as the builder printed them
+at v3.7.3. They move whenever upstream moves code (the table carried `$9102`
+and `$DFCE` from an earlier source until then); the byte counts do not, and
+the builder asserts the counts, not the addresses.
 
 The displaced pair is re-executed as the routine's first act, so the APU is
 silenced at the same point in the instruction stream. `X` and `Y` are preserved

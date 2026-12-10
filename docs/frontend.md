@@ -1483,7 +1483,8 @@ Frontend-only, additive, English-by-default — with the default locale every
 label is byte-identical to v1.6.0. (At v1.7.0 AccuracyCoin held 139/141; the two
 PPU gaps closed at v2.0.3, the re-synced catalog read 144/144 from v2.6.18,
 146/146 from v3.1.0 (whose re-sync showed the 144/144 had hidden a
-masked failure), and 147/147 from v3.6.2 (upstream `66e87112`).) See
+masked failure), 147/147 from v3.6.2 (upstream `66e87112`), and 147/147 at
+upstream `a4807f1` since v3.7.3.) See
 ADR 0023 for the rationale (why a hand-rolled catalog over Fluent/ICU/`rust-i18n`
 and the wasm size budget).
 
