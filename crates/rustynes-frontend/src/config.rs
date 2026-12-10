@@ -5151,13 +5151,28 @@ start = "Start"
             save_bytes_keeping_backups(&path, b"two", |p, b| std::fs::write(p, b)).expect("second");
             assert_eq!(std::fs::read(&backups[0]).expect("read the .bak"), b"one");
         }
-        // On macOS, pin the reason the round trip is skipped: creating the
-        // name fails with EILSEQ (92 in macOS's <sys/errno.h>), so a platform
-        // that starts accepting it turns this red and the skip gets revisited.
+        // On macOS, pin the reason the round trip is skipped, through the
+        // function under test: the save surfaces the filesystem's refusal as
+        // `ConfigError::Io` carrying EILSEQ, instead of panicking or writing a
+        // backup. If a macOS filesystem ever accepts the name, this turns red
+        // and the skip gets revisited. CI's macOS runners use APFS; HFS+ or a
+        // network volume may refuse with a different errno, which would also
+        // turn this red rather than pass silently. (`libc` is an optional
+        // dependency of this crate, so the errno is named here.)
         #[cfg(target_os = "macos")]
         {
-            let err = std::fs::write(&path, b"one").expect_err("APFS refuses a non-UTF-8 name");
-            assert_eq!(err.raw_os_error(), Some(92), "expected EILSEQ, got {err:?}");
+            /// `EILSEQ` in macOS's `<sys/errno.h>`.
+            const EILSEQ: i32 = 92;
+            match save_bytes_keeping_backups(&path, b"one", |p, b| std::fs::write(p, b)) {
+                Err(ConfigError::Io(e)) => {
+                    assert_eq!(e.raw_os_error(), Some(EILSEQ), "expected EILSEQ, got {e:?}");
+                }
+                other => panic!("APFS should refuse a non-UTF-8 name with EILSEQ, got {other:?}"),
+            }
+            assert!(
+                !backups[0].exists(),
+                "a refused save must not leave a backup behind"
+            );
         }
     }
 
