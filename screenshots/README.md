@@ -24,8 +24,11 @@ screenshots/
     └── pc10/                PlayChoice-10 dumps (2C03 RGB)
 ```
 
-488 PNGs across 171 subdirs of `external/` at v2.9.8, and 10 in `besteffort/`
-across three BestEffort families (below). The subdir names match `tests/roms/external/` exactly, so a screenshot
+488 PNGs across 171 subdirs of `external/` at v2.9.8 (556 across 192 at
+v3.7.2, unchanged by that release), and 16 in `besteffort/` across seven
+BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
+the first real-game captures of v3.7.2's new boards (`besteffort/README.md`).
+The subdir names match `tests/roms/external/` exactly, so a screenshot
 maps 1:1 to its ROM directory.
 
 **Most PNGs predate the current core.** They were captured at different points

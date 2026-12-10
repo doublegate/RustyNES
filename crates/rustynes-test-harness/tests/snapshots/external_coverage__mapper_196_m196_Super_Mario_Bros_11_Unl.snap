@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-196-m196/Super Mario Bros. 11 (Unl).nes
+rom_sha256=4ecebbaa2fbe027326d0a70b5975b6e50cf81e10a6beba30d3a071cc1efe07f2
+frames=1141
+fb_bytes=245760
+cycles=33949779
+audio_samples=836505
+audio_fnv1a64=6c098925af481b1b
+checkpoint f900 fb_fnv1a64=c8ca84d2b9790af6
+checkpoint f1100 fb_fnv1a64=759aed4610b55df7

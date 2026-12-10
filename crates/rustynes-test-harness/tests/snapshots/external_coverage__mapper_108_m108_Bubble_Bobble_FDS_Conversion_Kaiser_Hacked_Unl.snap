@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-108-m108/Bubble Bobble (FDS Conversion, Kaiser Hacked) (Unl).nes
+rom_sha256=9242c05e362a980ab0d5e6ed186fb0308264c5da85dc303ad4ef97638afdf1a6
+frames=1141
+fb_bytes=245760
+cycles=33949773
+audio_samples=836505
+audio_fnv1a64=9ab802541da53473
+checkpoint f900 fb_fnv1a64=9f44bc23d2c263b5
+checkpoint f1100 fb_fnv1a64=83deac7af621b6fc

@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-196-m196/Super Mario Bros. 17 (Unl).nes
+rom_sha256=91b06635cf8730c71745a6b3502e3ba2058a151645045382c727a8de7935c963
+frames=1141
+fb_bytes=245760
+cycles=33949775
+audio_samples=836505
+audio_fnv1a64=9562bf12ee984487
+checkpoint f900 fb_fnv1a64=77475dfab6a61dac
+checkpoint f1100 fb_fnv1a64=77475dfab6a61dac

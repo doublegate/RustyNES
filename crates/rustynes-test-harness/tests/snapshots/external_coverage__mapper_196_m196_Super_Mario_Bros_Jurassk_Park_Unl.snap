@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-196-m196/Super Mario Bros Jurassk Park (Unl).nes
+rom_sha256=28808e9038aa16b4e6a73d3e901f52114ec1bc8548d3759fe2549397857b0f99
+frames=1141
+fb_bytes=245760
+cycles=33949777
+audio_samples=836505
+audio_fnv1a64=185de46dcad5ee23
+checkpoint f900 fb_fnv1a64=5847ebacacf5d8cc
+checkpoint f1100 fb_fnv1a64=5847ebacacf5d8cc

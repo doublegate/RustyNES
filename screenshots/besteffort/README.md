@@ -1,5 +1,21 @@
 # BestEffort mapper boot-smoke screenshots (v1.3.0 D1)
 
+> **v3.7.2: seven directories, 16 PNGs.** The first real-game captures of
+> v3.7.2's new boards, the `external_coverage` harness's `final` frame (frame
+> 1141, no input) for every dump in the maintainer's library whose header
+> names the mapper. Only frames that look right are published; each has its
+> `.snap` baseline.
+>
+> | Mapper | Published (frame) | Captured, not published |
+> |---|---|---|
+> | 108 (FDS conversions) | *Bubble Bobble* (Kaiser hack; attract gameplay), *Falsion* (gameplay), *Meikyuu Jiin Dababa* (story scene) | — |
+> | 196 (MRCM MMC3 clone) | *Master Fighter II* (fight), *Street Fighter VI* (select player), *Super Mario Bros. 11*, *17*, *Jurassk Park* (paused) and *Mali Boss* (gameplay) | — |
+> | 216 (Bonza / Magic Jewelry II) | *Magic Jewelry 2* (options menu) | *Bonza* REV0/REVA/REVB: the game's own Russian "cartridge malfunction" screen with empty bank fields; *Videopoker Bonza* REVA/REVB: a uniform grey backdrop (as `docs/mappers.md` records) |
+> | 222 (CTC-31) | *Dragon Ninja* (character select) | *Super Mario Bros. 8*: the map screen, whose lower band is where `docs/mappers.md` records the unresolved split residual |
+> | 199 (Waixing FS309) | — | *Silva Saga* and *San Guo Zhi 2* (both Chinese translations): refused at load, because the model takes CHR-RAM only and both images carry 256 KiB of CHR-ROM |
+>
+> No dump in the library decodes to 59, 224, 319 or 558.
+>
 > **v3.2.0: three directories, 230, 268 and 290.** 230 (*22-in-1 (Reset
 > Based)*: *Contra* at power-on, *Sky Destroyer* from the menu a console reset
 > brings up) is BestEffort because its notes leave the power-on mode and the
