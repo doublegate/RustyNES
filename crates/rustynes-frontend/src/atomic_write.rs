@@ -191,6 +191,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// declared mid-function reads as if it were scoped to that point when it is not.
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// v3.7.2 — the sequence number the NEXT scratch name will use, for a test
+/// that must plant decoys at exactly the names a save is about to try
+/// (`config::tests::an_occupied_scratch_path_fails_the_save_without_truncating_it`).
+/// Reading it beats predicting it from zero: every atomic write in every
+/// parallel test advances it.
+#[cfg(test)]
+pub(crate) fn peek_scratch_seq() -> u64 {
+    SCRATCH_SEQ.load(Ordering::Relaxed)
+}
+
 /// How many scratch names to try before giving up.
 ///
 /// One per orphaned scratch file left by a crashed run whose pid the OS later

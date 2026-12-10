@@ -370,7 +370,7 @@ pub enum CliCommand {
 ///
 /// A pure value, separate from the run itself, so the launch policy is
 /// unit-testable without a display, a GPU or an audio device: `main.rs` only
-/// maps each variant onto `app::run_with`.
+/// maps `Rom` onto `app::run_with` and `Empty` onto `app::run_without_rom`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowedLaunch {
     /// Open the window and load this ROM (`rustynes game.nes`).
@@ -385,7 +385,7 @@ pub enum WindowedLaunch {
 /// Why the plain windowed run refused its arguments: a usage error, reported
 /// with exit code 2 like clap's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowedLaunchError(pub &'static str);
+pub struct WindowedLaunchError(&'static str);
 
 impl std::fmt::Display for WindowedLaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -659,6 +659,9 @@ matching data directory. Most settings are editable in-app (Settings window,
 auto-saved per change); the TOML is the source of truth on next launch. Unknown
 keys are preserved. Every save that changes the file keeps the previous one:
 config.toml.bak (newest), config.toml.bak.1 and config.toml.bak.2 (oldest).
+
+RUSTYNES_CONFIG_DIR and RUSTYNES_DATA_DIR, when set and non-empty, replace
+the config and data directories (a portable or second profile).
 
 Shell completions: `rustynes completions <bash|zsh|fish|powershell>`.";
 

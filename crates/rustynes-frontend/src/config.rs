@@ -2325,10 +2325,22 @@ pub struct VsConfig {
 
 impl Config {
     /// Resolve the standard config-file path (e.g. `~/.config/rustynes/config.toml`).
+    ///
+    /// v3.7.2 — a non-empty [`CONFIG_DIR_ENV`] (`RUSTYNES_CONFIG_DIR`)
+    /// replaces the platform config directory: the file is then
+    /// `$RUSTYNES_CONFIG_DIR/config.toml`. CI's test steps set it (with
+    /// [`DATA_DIR_ENV`]) through `scripts/ci/isolated-home.sh`, which is what
+    /// isolates integration tests, doc-tests and Windows, where the
+    /// `cfg(test)` refusals below do not apply or `directories` ignores
+    /// `HOME`. Also usable for a portable or second profile.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
-            .map(|d| d.config_dir().join("config.toml"))
+        dir_or_override(
+            std::env::var_os(CONFIG_DIR_ENV),
+            ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
+                .map(|d| d.config_dir().to_path_buf()),
+        )
+        .map(|d| d.join("config.toml"))
     }
 
     /// Resolve the standard data dir (used for save-state slots).
@@ -2338,6 +2350,10 @@ impl Config {
     /// saves, cheats, RA progress, the per-game overlays
     /// (`per_game::save_overlay`) and the script data folder all hang off it.
     /// A test that needs a data directory passes a tempdir explicitly.
+    ///
+    /// Outside unit tests, a non-empty [`DATA_DIR_ENV`]
+    /// (`RUSTYNES_DATA_DIR`) replaces the platform data directory, as
+    /// [`CONFIG_DIR_ENV`] does for [`Self::default_path`].
     #[must_use]
     #[cfg_attr(test, allow(clippy::missing_const_for_fn))]
     pub fn default_data_dir() -> Option<PathBuf> {
@@ -2347,7 +2363,11 @@ impl Config {
         }
         #[cfg(not(test))]
         {
-            ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME).map(|d| d.data_dir().to_path_buf())
+            dir_or_override(
+                std::env::var_os(DATA_DIR_ENV),
+                ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
+                    .map(|d| d.data_dir().to_path_buf()),
+            )
         }
     }
 
@@ -2364,17 +2384,22 @@ impl Config {
     /// `Config::default()` or `load_or_default_at` on a tempdir.
     #[must_use]
     pub fn load_or_default() -> Self {
-        let Some(path) = Self::default_path() else {
-            return Self::default();
-        };
+        // The refusal comes first, so it fires even where no default path
+        // resolves (HOME unset); a test must never depend on the environment
+        // to be safe.
         #[cfg(test)]
         panic!(
             "Config::load_or_default() from a unit test would read (and may migrate) the \
-             user's real config at {}; build the Config explicitly instead",
-            path.display()
+             user's real config ({}); build the Config explicitly instead",
+            default_path_for_message()
         );
         #[cfg(not(test))]
-        Self::load_or_default_at(&path)
+        {
+            let Some(path) = Self::default_path() else {
+                return Self::default();
+            };
+            Self::load_or_default_at(&path)
+        }
     }
 
     /// [`Self::load_or_default`] against an explicit path, so the fallback
@@ -2559,7 +2584,7 @@ impl Config {
         // would leave the original in `.bak` AND `.bak.1`. Whether the
         // original really was kept is read back rather than assumed (a save
         // can fail before or after the rotation).
-        let write_ok = self.save_to(path).is_ok();
+        let write = self.save_to(path);
         let backup = config_backup_paths(path).swap_remove(0);
         let backup_ok = fs::read(&backup).is_ok_and(|b| b == original.as_bytes());
         if !backup_ok {
@@ -2579,14 +2604,14 @@ impl Config {
         if backup_ok {
             eprintln!("rustynes:   original backed up to {}", backup.display());
         }
-        if write_ok {
-            eprintln!(
+        // The cause is kept in the diagnostic (it was dropped by `.is_ok()`).
+        match write {
+            Ok(()) => eprintln!(
                 "rustynes:   upgraded config written; any settings not listed above were reset to defaults"
-            );
-        } else {
-            eprintln!(
-                "rustynes:   could not write the upgraded config; using the migrated settings in-memory for this session only"
-            );
+            ),
+            Err(e) => eprintln!(
+                "rustynes:   could not write the upgraded config ({e}); using the migrated settings in-memory for this session only"
+            ),
         }
     }
 
@@ -2622,17 +2647,21 @@ impl Config {
     /// default location fails loudly rather than clobbering it. Tests that
     /// exercise saving use [`Self::save_to`] on a tempdir.
     pub fn save(&self) -> Result<(), ConfigError> {
-        let Some(path) = Self::default_path() else {
-            return Ok(());
-        };
+        // The refusal comes first, so it fires even where no default path
+        // resolves (HOME unset), not only when there is a file to clobber.
         #[cfg(test)]
         panic!(
-            "Config::save() from a unit test would overwrite the user's real config at {}; \
+            "Config::save() from a unit test would overwrite the user's real config ({}); \
              save to an explicit path (save_to on a tempdir) instead",
-            path.display()
+            default_path_for_message()
         );
         #[cfg(not(test))]
-        self.save_to(&path)
+        {
+            let Some(path) = Self::default_path() else {
+                return Ok(());
+            };
+            self.save_to(&path)
+        }
     }
 
     /// Save to an explicit path.
@@ -2658,6 +2687,38 @@ impl Config {
         let s = toml::to_string_pretty(self)?;
         save_bytes_keeping_backups(path, s.as_bytes(), crate::atomic_write::write_atomic)
     }
+}
+
+/// v3.7.2 — the environment variable that, when set and non-empty, replaces
+/// the platform config directory ([`Config::default_path`]).
+pub const CONFIG_DIR_ENV: &str = "RUSTYNES_CONFIG_DIR";
+
+/// v3.7.2 — the environment variable that, when set and non-empty, replaces
+/// the platform data directory ([`Config::default_data_dir`]).
+pub const DATA_DIR_ENV: &str = "RUSTYNES_DATA_DIR";
+
+/// The override directory when it is set and non-empty, else the platform
+/// directory. Pure, so the precedence is testable without touching the
+/// process environment (setting variables in a multi-threaded test binary is
+/// itself unsound).
+fn dir_or_override(
+    override_dir: Option<std::ffi::OsString>,
+    platform_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match override_dir {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => platform_dir,
+    }
+}
+
+/// The default config path for a test-guard panic message, or a note that
+/// none resolves.
+#[cfg(test)]
+fn default_path_for_message() -> String {
+    Config::default_path().map_or_else(
+        || "no default path resolves here".to_string(),
+        |p| format!("at {}", p.display()),
+    )
 }
 
 /// v3.7.2 — the body of [`Config::save_to`] after serialisation, with the
@@ -2720,42 +2781,110 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 
 /// v3.7.2 — keep the previous config before [`Config::save_to`] replaces it.
 ///
-/// Shifts `.bak.1` to `.bak.2` (dropping the old `.bak.2`) and `.bak` to
-/// `.bak.1`, then writes `previous` (the file's current bytes) to `.bak` with
-/// the same atomic writer the config itself uses. The file being saved is
-/// never renamed or touched here: it stays the live config until
-/// `write_atomic` replaces it, so a failure at any step of the rotation
-/// returns an error with the current config intact, and the caller does not
-/// go on to replace it. When the newest backup already equals the live file
-/// (an earlier save backed it up and then failed), nothing rotates.
+/// Three steps, in this order:
 ///
-/// Why (PR #695 round 2): a unit test reached `Config::save` and replaced a
-/// developer's real `config.toml` with test defaults, and nothing kept the
-/// previous file. Backups only rotate when the content changes, so the
-/// three slots hold three genuinely different earlier configurations.
+/// 1. **Stage** `previous` (the live file's current bytes) into a fresh,
+///    exclusively created file in the same directory, and fsync it.
+/// 2. **Rotate**: `.bak.1` to `.bak.2` (dropping the old `.bak.2`), then
+///    `.bak` to `.bak.1`.
+/// 3. **Install** the staged file as `.bak` with a rename.
+///
+/// Staging comes FIRST so that the step most likely to fail, writing bytes
+/// (a full disk, a quota, an I/O error), fails before any existing backup
+/// has moved. Round 3 of #695 shifted the backups and only then wrote `.bak`;
+/// on ENOSPC the renames succeeded and the write failed, so one failed save
+/// dropped `.bak.2` and left no `.bak`, the no-churn check below could no
+/// longer fire, and every retry evicted another backup (Antigravity on
+/// #695). Now a staging failure leaves every backup exactly as it was.
+///
+/// What remains after staging is renames within one directory, which do not
+/// allocate data blocks. If one fails anyway, the staged copy is removed and
+/// the error returned; the live file is still untouched (the caller does not
+/// replace it), so nothing that existed is lost beyond the oldest slot this
+/// rotation was going to drop. The directory entries are made durable by the
+/// caller's final `write_atomic` of the live file, which fsyncs the same
+/// parent directory after its own rename.
+///
+/// When the newest backup already equals the live file (an earlier save
+/// backed it up and then failed to replace it), nothing rotates: rotating
+/// again would push a genuinely older version off the end on every retry
+/// (`CodeRabbit` on #695).
+///
+/// The live file itself is never renamed or written here.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
+    rotate_config_backups_with(path, previous, stage_backup)
+}
+
+/// [`rotate_config_backups`] with the staging write injected, so a test can
+/// make the BACKUP write fail (ENOSPC, a quota) and check that no existing
+/// backup moved. Production passes `stage_backup`.
+fn rotate_config_backups_with(
+    path: &Path,
+    previous: &[u8],
+    stage: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(), ConfigError> {
     let backups = config_backup_paths(path);
-    // Already kept: the newest backup holds exactly the live file's bytes.
-    // That is the state a save leaves when it rotated and wrote `.bak` but
-    // then failed to replace the live file (a full disk, a rename refused).
-    // Rotating again would push a genuinely older version off the end on
-    // EVERY retry, so three failed attempts would have replaced all the
-    // earlier configurations with copies of the current one (`CodeRabbit` on
-    // #695). Nothing needs keeping: go straight to the replace.
+    // Already kept: see the doc comment.
     if fs::read(&backups[0]).is_ok_and(|newest| newest == previous) {
         return Ok(());
     }
-    // Oldest slot first: `.bak.{n-2}` -> `.bak.{n-1}`, ..., `.bak` -> `.bak.1`.
-    for i in (1..backups.len()).rev() {
-        let (from, to) = (&backups[i - 1], &backups[i]);
-        match fs::rename(from, to) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+    // 1. Stage. A failure here returns before anything existing changes.
+    let staged = staging_path(&backups[0]);
+    stage(&staged, previous)?;
+    // 2. Rotate, oldest slot first: `.bak.1` -> `.bak.2`, `.bak` -> `.bak.1`.
+    let rotate = || -> std::io::Result<()> {
+        for i in (1..backups.len()).rev() {
+            match fs::rename(&backups[i - 1], &backups[i]) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
+        // 3. Install.
+        fs::rename(&staged, &backups[0])
+    };
+    if let Err(e) = rotate() {
+        let _ = fs::remove_file(&staged);
+        return Err(e.into());
     }
-    crate::atomic_write::write_atomic(&backups[0], previous)?;
     Ok(())
+}
+
+/// A fresh staging name beside `.bak`: `<name>.bak.<pid>.<n>.staged`, unique
+/// within the process (a counter) and across processes (the pid). It is
+/// created exclusively by `stage_backup`, so a file already at that name is a
+/// failed save rather than something to truncate or follow (the same rule
+/// `atomic_write` applies to its scratch names, #420).
+fn staging_path(newest_backup: &Path) -> PathBuf {
+    static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = newest_backup.file_name().map_or_else(
+        || std::ffi::OsString::from("config.toml.bak"),
+        std::ffi::OsStr::to_os_string,
+    );
+    name.push(format!(".{}.{seq}.staged", std::process::id()));
+    newest_backup.with_file_name(name)
+}
+
+/// Write `bytes` to the new file `staged` (created exclusively) and fsync it.
+/// On any failure after creating it, the partial file is removed.
+fn stage_backup(staged: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // `create_new`: an existing file at this name fails the stage (and is not
+    // ours to remove), so `?` returns before the cleanup below can touch it.
+    let written = {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(staged)?;
+        file.write_all(bytes).and_then(|()| file.sync_all())
+        // `file` is closed here, before any removal (Windows cannot remove an
+        // open file).
+    };
+    if written.is_err() {
+        let _ = fs::remove_file(staged);
+    }
+    written
 }
 
 /// Rewrite every keycode value of a [`PadBindings`] to its canonical
@@ -3200,18 +3329,19 @@ mod tests {
         // counter and planting a decoy at each candidate. One of them will be the
         // name the next save picks.
         //
-        // v3.7.2 — the window was 0..64. `SCRATCH_SEQ` is process-global and every
-        // `write_atomic` in every parallel test advances it (each save tries up to
-        // `SCRATCH_ATTEMPTS` = 8 names), so once the counter passed 56 the save
-        // found a free name above the window, SUCCEEDED, and the "damaged the
-        // existing config" assertion fired. #695's config-backup tests roughly
-        // double the atomic writes per changed save, which made that observable
-        // (one failure in three full runs). 4096 is far above every atomic write
-        // the whole test binary performs; the symlinks are cheap and in a tempdir.
+        // v3.7.2 — the window was 0..64, predicted from zero. `SCRATCH_SEQ` is
+        // process-global and every `write_atomic` in every parallel test
+        // advances it (each save tries up to `SCRATCH_ATTEMPTS` = 8 names), so
+        // once the counter passed 56 the save found a free name above the
+        // window, SUCCEEDED, and the "damaged the existing config" assertion
+        // fired (seen once in #695). Now the window starts at the counter's
+        // CURRENT value; 512 names covers this save's own attempts plus every
+        // atomic write other tests could make in between, with room to spare.
         let decoy = tmpdir.path().join("decoy.txt");
         std::fs::write(&decoy, "do not truncate me").expect("decoy");
         let mut planted = Vec::new();
-        for seq in 0..4096u64 {
+        let first = crate::atomic_write::peek_scratch_seq();
+        for seq in first..first + 512 {
             let mut name = path.as_os_str().to_os_string();
             name.push(format!(".{}.{seq}.tmp", std::process::id()));
             let p = std::path::PathBuf::from(name);
@@ -4520,6 +4650,69 @@ start = "Start"
         assert_eq!(std::fs::read(&path).expect("read"), b"X");
         assert_eq!(std::fs::read(&backups[0]).expect("read"), b"A");
         assert_eq!(std::fs::read(&backups[1]).expect("read"), b"B");
+    }
+
+    /// v3.7.2 (Antigravity on #695, round 3) — a failure writing the BACKUP
+    /// itself (ENOSPC, a quota) must not move any existing backup. Live `A`,
+    /// backups `B`, `C`, `D`, and three saves whose backup staging fails:
+    /// every backup, and the live file, are exactly as before, and no staged
+    /// file is left behind. Round 3 shifted the backups before writing
+    /// `.bak`, so the first failure dropped `D` and left no `.bak`, and each
+    /// retry evicted another (`.bak.2` ends as `B`, then the slots empty).
+    #[test]
+    fn a_failed_backup_write_moves_no_backup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        std::fs::write(&path, b"A").expect("live");
+        std::fs::write(&backups[0], b"B").expect(".bak");
+        std::fs::write(&backups[1], b"C").expect(".bak.1");
+        std::fs::write(&backups[2], b"D").expect(".bak.2");
+        for attempt in 0..3 {
+            let result = rotate_config_backups_with(&path, b"A", |_, _| {
+                Err(std::io::Error::other("injected: no space left on device"))
+            });
+            assert!(result.is_err(), "attempt {attempt} must report the failure");
+            assert_eq!(
+                std::fs::read(&backups[0]).expect(".bak"),
+                b"B",
+                "attempt {attempt}"
+            );
+            assert_eq!(
+                std::fs::read(&backups[1]).expect(".bak.1"),
+                b"C",
+                "attempt {attempt}"
+            );
+            assert_eq!(
+                std::fs::read(&backups[2]).expect(".bak.2"),
+                b"D",
+                "attempt {attempt}"
+            );
+        }
+        assert_eq!(std::fs::read(&path).expect("live"), b"A");
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(names.len(), 4, "no staged leftovers: {names:?}");
+        // And once staging works, the rotation happens exactly once.
+        rotate_config_backups(&path, b"A").expect("rotate");
+        assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"A");
+        assert_eq!(std::fs::read(&backups[1]).expect(".bak.1"), b"B");
+        assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"C");
+    }
+
+    /// The env-var overrides take precedence only when set and non-empty.
+    #[test]
+    fn a_directory_override_wins_only_when_set_and_non_empty() {
+        let platform = Some(PathBuf::from("/platform/dir"));
+        assert_eq!(
+            dir_or_override(Some("/override".into()), platform.clone()),
+            Some(PathBuf::from("/override"))
+        );
+        assert_eq!(dir_or_override(Some("".into()), platform.clone()), platform);
+        assert_eq!(dir_or_override(None, platform.clone()), platform);
+        assert_eq!(dir_or_override(None, None), None);
     }
 
     /// v3.7.2 (`CodeRabbit` on #695) — the backup names are built from the

@@ -287,14 +287,20 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing. The live file is still replaced atomically: a save that fails
-  before the final rename leaves it intact (and repeated failures do not
-  rotate older backups away), and in every case `.bak` holds the previous
-  contents. A frontend unit test could also reach the real config and
-  overwrite it: test-built `App`s now have no config destination, `Config::save`
-  and `Config::load_or_default` refuse (panic) in unit tests, and CI runs the
-  test steps with `HOME` / `XDG_CONFIG_HOME` / `XDG_DATA_HOME` under
-  `$RUNNER_TEMP` (`scripts/ci/isolated-home.sh`).
+  nothing. The backup is written (and fsynced) before any existing backup
+  moves, so a full disk or quota failure leaves every backup and the live
+  file exactly as they were; the live file is still replaced atomically, a
+  save that fails before that final rename leaves it intact, and a retry
+  after such a failure does not rotate older backups away. A frontend unit
+  test could also reach the real config and overwrite it: test-built `App`s
+  now have no config destination, `Config::save` and
+  `Config::load_or_default` refuse (panic) in unit tests, and CI runs every
+  test step through `scripts/ci/isolated-home.sh` (a fresh home under
+  `$RUNNER_TEMP` per step).
+- **`RUSTYNES_CONFIG_DIR` and `RUSTYNES_DATA_DIR`.** When set and non-empty,
+  they replace the config and data directories on every platform, for a
+  portable or second profile; CI uses them to isolate tests, including on
+  Windows.
 - **MMC3 save-state loading (every MMC3-based board).** The shared
   `Mmc3::load_state` now refuses a blob that would change construction-time
   state: a `fixed_4screen` byte that differs from the board's, a mirroring

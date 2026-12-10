@@ -34,14 +34,15 @@ use rustynes_frontend::app;
 use rustynes_frontend::cli::{self, Cli, CliCommand};
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(unsafe_code)] // one call: the launch-token capture, justified at its SAFETY comment
 fn main() -> ExitCode {
     // v3.7.2 — the launcher's startup-notification token is read and cleared
     // here; this MUST stay the first statement of `main`.
     // SAFETY: `capture_launch_activation_from_env` requires that no other
     // thread exists; at the first statement of `main` none does (the Rust
     // runtime starts none before it, and nothing above runs).
-    let () = unsafe { app::capture_launch_activation_from_env() };
+    #[allow(unsafe_code)]
+    let () =
+        unsafe { rustynes_frontend::desktop_integration::capture_launch_activation_from_env() };
     // clap parses argv, auto-handles `-h`/`--help`/`-V`/`--version` (exit 0),
     // and exits with code 2 on a usage error — preserving the historical
     // "bad arg -> exit 2" contract.

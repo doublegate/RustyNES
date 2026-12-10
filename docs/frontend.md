@@ -60,7 +60,8 @@ and `Empty` onto `app::run_without_rom()`, which takes no speedrun options at
 all; both drive the same private event-loop helper.
 
 `App::new` and `App::new_without_rom` share one constructor,
-`App::new_native(Option<StartupRom>, config, data_dir)`. The `StartupRom` (path,
+`App::new_native(startup: Option<StartupRom>, config: Config, config_path:
+Option<PathBuf>, data_dir: Option<PathBuf>)`. The `StartupRom` (path,
 bytes after zip / bundle / soft-patch, label, bundle) is the single record of
 whether the session started with a ROM, kept as `startup_rom_path`; every
 startup decision reads it, never `rom_bytes.is_empty()`. So a supplied ROM
@@ -95,19 +96,24 @@ data directory (no display, GPU or audio) to pin the bare state, the 0-byte
 startup ROM, first-load pacing and Close ROM.
 
 Every native window (the main one and each detached tool window) carries the
-desktop application ID `rustynes` (`app::DESKTOP_APP_ID`): the Wayland
-`xdg_toplevel` app_id and the X11 `WM_CLASS`, set by `with_desktop_app_id`
-through both `WindowAttributesExtWayland::with_name` and
-`WindowAttributesExtX11::with_name`. The `cfg` inside it is winit 0.30's own
-Wayland / X11 predicate (unix, not Apple, Android, Emscripten or Redox); on
-every other target it returns the attributes unchanged. The MAIN window also
+desktop application ID `rustynes` (`desktop_integration::DESKTOP_APP_ID`, also
+re-exported as `app::DESKTOP_APP_ID`): the Wayland `xdg_toplevel` app_id and
+the X11 `WM_CLASS`, set by `desktop_integration::with_desktop_app_id` through
+both `WindowAttributesExtWayland::with_name` and
+`WindowAttributesExtX11::with_name`. `src/desktop_integration.rs` states the
+platform predicate once (winit 0.30's own Wayland / X11 condition: unix, not
+Apple, Android, Emscripten or Redox) around the real implementation, and once
+negated around an inert one, so callers never repeat it; on every other target
+the helpers are the identity and the capture a no-op. The MAIN window also
 hands back the launcher's startup-notification token, which is what
 `StartupNotify=true` in the desktop entry asks for: it activates the new
 window and ends the launcher's busy cursor. The token (`XDG_ACTIVATION_TOKEN`
 on Wayland, `DESKTOP_STARTUP_ID` on X11) is read AND removed from the
-environment by `app::capture_launch_activation_from_env()`, which must be the
-first statement of `main`: removing an environment variable is only sound
-while the process is single-threaded, and by window creation the
+environment by `desktop_integration::capture_launch_activation_from_env()`, an
+`unsafe fn` whose `# Safety` contract is that no other thread exists, called in
+an `unsafe` block as the first statement of `main`. An empty or non-UTF-8 token
+is removed but never handed to winit. Removing an environment variable is only
+sound while the process is single-threaded, and by window creation the
 `RetroAchievements` HTTP worker may already be resolving a host (libc reads
 the environment there). The captured tokens wait in a process-wide slot until
 `create_window` takes the one for the backend the event loop chose (from the
@@ -119,10 +125,15 @@ display handle) and passes it through winit's
 destination (`App::config_path`, which every settings write in `app.rs` goes
 through via `save_config`) and no data directory (battery saves, cheats, RA
 progress). Under `cfg(test)`, `Config::save` and `Config::load_or_default`
-panic instead of touching `~/.config/rustynes/config.toml`, and
-`Config::default_data_dir` returns `None`, so any test path that still reaches
-a user location fails loudly. (A round-1 test reached `Config::save` through
-`load_rom_at`'s Recent-ROMs update and overwrote a developer's config.)
+panic unconditionally (whether or not a home directory resolves) instead of
+touching `~/.config/rustynes/config.toml`, and `Config::default_data_dir`
+returns `None`, so any unit-test path that still reaches a user location fails
+loudly. (A round-1 test reached `Config::save` through `load_rom_at`'s
+Recent-ROMs update and overwrote a developer's config.) `cfg(test)` does not
+reach integration tests or doc-tests, and on Windows `directories` ignores
+`HOME`, so CI's test steps also run through `scripts/ci/isolated-home.sh`,
+which gives each step a fresh `mktemp -d` home and sets `RUSTYNES_CONFIG_DIR` /
+`RUSTYNES_DATA_DIR` (below), honoured on every platform.
 
 The app_id must equal the shipped
 `assets/RustyNES_Icon_Pack/linux/rustynes.desktop`'s `StartupWMClass`, which a
@@ -2588,27 +2599,44 @@ for region-less ROMs.
 Where that is: `~/.config/rustynes/config.toml` on Linux (under
 `$XDG_CONFIG_HOME` when it is set), and the platform's config directory on
 macOS and Windows (`Config::default_path()`; `rustynes help config` lists the
-paths).
+paths). v3.7.2: a non-empty `RUSTYNES_CONFIG_DIR` replaces that directory (the
+file is then `$RUSTYNES_CONFIG_DIR/config.toml`), and a non-empty
+`RUSTYNES_DATA_DIR` replaces the data directory (save states, battery saves,
+cheats, RA progress, per-game overlays), on every platform. CI uses them to
+keep tests away from a real home; they also give a portable or second
+profile.
 
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to
 `config.toml.bak.1` and `config.toml.bak.2` (three in all; the oldest is
 dropped). Saving unchanged settings writes nothing and rotates nothing, so the
 three backups are three genuinely different earlier configurations, not the
-same session saved three times. The backup is written before the live file is
-replaced, and the live file is only ever replaced atomically (temp file in the
-same directory, fsync, rename, then an fsync of the directory;
-`atomic_write.rs`). What a failure leaves depends on when it happens:
+same session saved three times. A changed save runs in this order:
 
-- **Before the rename** (rotating the backups, writing `.bak`, writing or
-  syncing the temp file, the rename itself): the live `config.toml` is
-  untouched and the save reports an error. A retry does not rotate again
-  while `.bak` already holds exactly the live file, so repeated failures
-  cannot push older backups out.
-- **After the rename** (the directory fsync): the NEW contents are already
-  installed as `config.toml`; only their durability across a power loss is
-  uncertain, and the save reports that as an error. `config.toml.bak` holds
-  the previous contents either way.
+1. **Stage the backup:** the current `config.toml` bytes are written to a
+   fresh, exclusively created file beside it and fsynced.
+2. **Rotate:** `.bak.1` becomes `.bak.2` (the old `.bak.2` is dropped), then
+   `.bak` becomes `.bak.1`.
+3. **Install the backup:** the staged file is renamed to `config.toml.bak`.
+4. **Replace the config** atomically (`atomic_write.rs`): temp file in the same
+   directory, fsync, rename over `config.toml`, then an fsync of the directory.
+
+What a failure leaves depends on where it happens:
+
+- **Step 1** (a full disk or a quota is the likely cause): nothing has moved.
+  Every backup and the live file are exactly as before, the staged copy is
+  removed, and the save reports an error.
+- **Steps 2-3** (renames within one directory, which need no data blocks): the
+  staged copy is removed and the save reports an error; the live file is
+  untouched. The oldest slot the rotation was going to drop may already be
+  gone, and `.bak` may be missing until the next save.
+- **Step 4, before its rename:** the live file is untouched and `.bak` already
+  holds exactly its contents. A retry sees that and does not rotate again, so
+  repeated failures cannot push older backups out.
+- **Step 4, after its rename** (the directory fsync): the NEW contents are
+  installed as `config.toml`, with uncertain durability across a power loss,
+  and the save reports that as an error; `config.toml.bak` holds the previous
+  contents.
 
 To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
