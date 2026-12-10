@@ -38,7 +38,7 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 | Invocation | Behavior |
 |------------|----------|
 | `rustynes <ROM>` | Load and run the ROM. |
-| `rustynes` (no args) | Prints help and exits 2 (the native binary has no bare-launch path; load further ROMs from the menu / F12 / drag-and-drop once a session is open). |
+| `rustynes` (no args) | v3.7.2: opens the window with no ROM loaded (the "bare launch"), the same state File > Close ROM leaves; load one from the File menu, F12 or drag-and-drop. Until v3.7.2 it printed help and exited 2. `--splits` / `--memif` without a ROM exit 2. |
 | `rustynes --help` / `-V` | clap-styled help / version (exit 0). |
 | `rustynes help [<topic>]` | Topic help (see below). |
 | `rustynes completions <bash\|zsh\|fish\|powershell>` | Print a shell-completion script (`clap_complete`). |
@@ -47,6 +47,105 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 | `rustynes stems <ROM> [--out DIR] [--frames N \| --movie M] [--rate HZ] [--filter M] [--bios F]` | v3.6.0: one WAV per channel, the expansion chip and the mixer's interaction term, beside the mix they sum to (`docs/audio-stems.md`); exit 0 written, 4 the mix check failed, 1 error. |
 | `rustynes nsf-rip <ROM> [--out F.nsf] [--frames N \| --movie M] [--name T] [--artist T] [--copyright T]` | v3.6.0: propose a game's music driver and write a verified NSF (`docs/audio-stems.md`); exit 0 done, 4 no driver / not imageable / not verified, 1 error. |
 | `rustynes patch-regress <ROM> <PATCH> <MOVIE> [--pins TOML]` | v3.7.0: replay a movie recorded on the clean ROM on it and on the BPS-patched ROM, and report the first frame after which they differ and why: a RAM address with both values, else a pixel, else the cycle count (`docs/live-patch-recorder.md`); `--pins` checks the RAM-pin sidecar against the patch's metadata and applies it on the patched side, and a patch that names a sidecar is refused without it; exit 0 no divergence, 4 a divergence reported, 1 an error. |
+
+### Bare launch and the desktop app_id (v3.7.2)
+
+`rustynes` with no ROM argument opens the window on the always-on egui shell
+with no cartridge. The decision is the pure `Cli::windowed_launch` (`cli.rs`),
+which returns `WindowedLaunch::Rom(path)` or `WindowedLaunch::Empty`, or a
+usage error (exit 2) for `--splits` / `--memif` without a ROM, naming the flag
+given: both time a run from its first frame, and with no ROM there is no run.
+`main.rs` maps `Rom` onto `app::run_with(&Path, &SpeedrunOptions)` (unchanged)
+and `Empty` onto `app::run_without_rom()`, which takes no speedrun options at
+all; both drive the same private event-loop helper.
+
+`App::new` and `App::new_without_rom` share one constructor,
+`App::new_native(startup: Option<StartupRom>, config: Config, config_path:
+Option<PathBuf>, data_dir: Option<PathBuf>)`. The `StartupRom` (path,
+bytes after zip / bundle / soft-patch, label, bundle) is the single record of
+whether the session started with a ROM, kept as `startup_rom_path`; every
+startup decision reads it, never `rom_bytes.is_empty()`. So a supplied ROM
+that is empty or invalid still reaches `start_nes` and fails there with its
+reason (for a 0-byte file, "rom is truncated"), as in v3.7.1, and only a true
+bare launch opens the shell. The bare state is exactly what File > Close ROM
+(`close_rom`) returns to: empty ROM bytes and label, no `Nes` in the core, and
+a black present frame. The frame is staged in both halves, RGBA zeros and the
+palette-index half at `0x0F`, and re-staged by `on_gfx_ready` once the `Gfx`
+can say whether an index consumer (the Bisqwit NTSC filter, an index-reading
+shader stack) is active, so a persisted Bisqwit config shows black rather than
+index 0's gray. `on_gfx_ready` spawns the emulation thread idle and skips
+`start_nes`; `pace_frames` keeps the shell redrawing at ~30 Hz, and the first
+ROM arrives through `load_rom_from_path` (File menu, F12, drag-and-drop).
+
+A menu load that finds no console installed (the first ROM after a bare launch
+or after Close ROM) calls `resolve_pacing` itself, after the install has set
+`frame_duration` and before `set_has_rom(true)` lets the thread produce. The
+startup path's `resolve_pacing` lives in `finish_start_nes`, which a bare launch
+never reaches, so before this the first game kept the constructor's
+`Wallclock` placeholder whatever `[graphics] pacing_mode` said. A reload over a
+running game keeps its regime, as before. The game-database overlay directory
+is configured on both constructor paths, so a menu-loaded ROM sees the same
+overlay a command-line ROM would. The window title is plain `RustyNES` with no
+ROM (also after Close ROM) and `RustyNES - <game>` with one.
+
+The subcommands that read a cartridge (`verify`, `speedrun`, `dump-check`,
+`patch-regress`, `stems`, `nsf-rip`) declare it as a required clap argument, so
+clap refuses them without one (exit 2). `cli::tests` pins that and the
+launch decision; `app::tests` builds `App`s from `Config::default()` with no
+data directory (no display, GPU or audio) to pin the bare state, the 0-byte
+startup ROM, first-load pacing and Close ROM.
+
+Every native window (the main one and each detached tool window) carries the
+desktop application ID `rustynes` (`desktop_integration::DESKTOP_APP_ID`, also
+re-exported as `app::DESKTOP_APP_ID`): the Wayland `xdg_toplevel` app_id and
+the X11 `WM_CLASS`, set by `desktop_integration::with_desktop_app_id` through
+both `WindowAttributesExtWayland::with_name` and
+`WindowAttributesExtX11::with_name`. `src/desktop_integration.rs` states the
+platform predicate once (winit 0.30's own Wayland / X11 condition: unix, not
+Apple, Android, Emscripten or Redox) around the real implementation, and once
+negated around an inert one, so callers never repeat it; on every other target
+the helpers are the identity and the capture a no-op. The MAIN window also
+hands back the launcher's startup-notification token, which is what
+`StartupNotify=true` in the desktop entry asks for: it activates the new
+window and ends the launcher's busy cursor. The token (`XDG_ACTIVATION_TOKEN`
+on Wayland, `DESKTOP_STARTUP_ID` on X11) is read AND removed from the
+environment by `desktop_integration::capture_launch_activation_from_env()`, an
+`unsafe fn` whose `# Safety` contract is that no other thread exists, called in
+an `unsafe` block as the first statement of `main`. An empty or non-UTF-8 token
+is removed but never handed to winit. Removing an environment variable is only
+sound while the process is single-threaded, and by window creation the
+`RetroAchievements` HTTP worker may already be resolving a host (libc reads
+the environment there). The captured tokens wait in a process-wide slot until
+`create_window` takes the one for the backend the event loop chose (from the
+display handle) and passes it through winit's
+`WindowAttributesExtStartupNotify::with_activation_token`.
+
+**Tests never touch user data.** A unit-test `App` is built by
+`App::new_native(startup, Config::default(), None, None)`: no config
+destination (`App::config_path`, which every settings write in `app.rs` goes
+through via `save_config`) and no data directory (battery saves, cheats, RA
+progress). Under `cfg(test)`, `Config::save` and `Config::load_or_default`
+panic unconditionally (whether or not a home directory resolves) instead of
+touching `~/.config/rustynes/config.toml`, and `Config::default_data_dir`
+returns `None`, so any unit-test path that still reaches a user location fails
+loudly. (A round-1 test reached `Config::save` through `load_rom_at`'s
+Recent-ROMs update and overwrote a developer's config.) In unit tests
+`Config::default_path()` is also `None` unless `RUSTYNES_CONFIG_DIR` is set, so
+a test cannot obtain the real path and write it some other way. `cfg(test)`
+does not
+reach integration tests or doc-tests, and on Windows `directories` ignores
+`HOME`, so CI's test steps also run through `scripts/ci/isolated-home.sh`,
+which gives each step a fresh `mktemp -d` home and sets `RUSTYNES_CONFIG_DIR` /
+`RUSTYNES_DATA_DIR` (below), honoured on every platform.
+
+The app_id must equal the shipped
+`assets/RustyNES_Icon_Pack/linux/rustynes.desktop`'s `StartupWMClass`, which a
+test reads at run time from `CARGO_MANIFEST_DIR` (not `include_str!`, which
+would reach outside this publishable crate's package). That entry (copied into
+the Linux release archive by `release.yml`, generated by `generate_icons.py`)
+carries `Exec=rustynes %f`,
+`MimeType=application/x-nes-rom;application/x-fds-disk;`, `StartupNotify=true`
+and `StartupWMClass=rustynes`.
 
 Help topics (`controls`, `hotkeys`, `gamepad`, `features`, `mappers`, `config`,
 `scripting`, `netplay`, `about`) come from a single structured registry
@@ -2499,6 +2598,69 @@ Stored in `directories::ProjectDirs::config_dir() / "RustyNES" / "config.toml"`.
 Includes: input bindings, audio device + latency + DRC, video filter
 selection, pacing mode, rewind buffer size, run-ahead depth, default region
 for region-less ROMs.
+
+Where that is: `~/.config/rustynes/config.toml` on Linux (under
+`$XDG_CONFIG_HOME` when it is set), and the platform's config directory on
+macOS and Windows (`Config::default_path()`; `rustynes help config` lists the
+paths). v3.7.2: a non-empty `RUSTYNES_CONFIG_DIR` replaces that directory (the
+file is then `$RUSTYNES_CONFIG_DIR/config.toml`), and a non-empty
+`RUSTYNES_DATA_DIR` replaces the data directory (save states, battery saves,
+cheats, RA progress, per-game overlays), on every platform. CI uses them to
+keep tests away from a real home; they also give a portable or second
+profile.
+
+**Previous versions are kept (v3.7.2).** A save that CHANGES the file first
+copies the current `config.toml` to `config.toml.bak`, shifting older copies to
+`config.toml.bak.1` and `config.toml.bak.2` (three in all; the oldest is
+dropped). Saving unchanged settings rewrites nothing and rotates nothing, so the
+three backups are three genuinely different earlier configurations, not the
+same session saved three times; it does still fsync `config.toml` and its
+directory, so a retry after a save whose final directory fsync failed reports
+that barrier's result instead of a bare success. A changed save runs in this
+order:
+
+1. **Stage the backup:** the current `config.toml` bytes are written to a
+   fresh, exclusively created file beside it (a name already taken is skipped,
+   up to eight) and fsynced. On Unix it is created at exactly `0600` and then
+   set to `0600`, whatever the live file's mode or the umask: the config holds
+   the RetroAchievements token, so no backup is readable by other users, and a
+   read-only `config.toml` does not produce read-only backups. The renames
+   below keep each file's mode.
+2. **Rotate:** `.bak.1` becomes `.bak.2` (the old `.bak.2` is dropped), then
+   `.bak` becomes `.bak.1`.
+3. **Install the backup:** the staged file is renamed to `config.toml.bak`.
+4. **Sync the backups' directory.** Backups live beside `config.toml` as named,
+   so with `config.toml` a symlink into another directory they sit beside the
+   link while step 5 syncs the target's directory; this fsync makes the new
+   `.bak` durable either way.
+5. **Replace the config** atomically (`atomic_write.rs`): temp file in the same
+   directory as the (symlink-resolved) target, fsync, rename over it, then an
+   fsync of that directory.
+
+What a failure leaves depends on where it happens:
+
+- **Step 1** (a full disk or a quota is the likely cause): nothing has moved.
+  Every backup and the live file are exactly as before, the staged copy is
+  removed, and the save reports an error.
+- **Steps 2-3** (renames within one directory, which need no data blocks): the
+  staged copy is removed and the save reports an error; the live file is
+  untouched. The oldest slot the rotation was going to drop may already be
+  gone, and `.bak` may be missing until the next save.
+- **Step 4** (the directory fsync): the save reports an error before touching
+  the live file; `.bak` is installed but its durability is uncertain.
+- **Step 5, before its rename:** the live file is untouched and `.bak` already
+  holds exactly its contents. A retry sees that and does not rotate again, so
+  repeated failures cannot push older backups out. That shortcut is taken only
+  for a `.bak` that is a regular file (a symlink at `.bak` is never followed;
+  the normal path replaces it with a regular file), it tightens such a `.bak`
+  to `0600` (falling back to the normal path if it cannot), and it still runs
+  step 4, so a retry after a failed directory fsync makes `.bak` durable.
+- **Step 5, after its rename** (the directory fsync): the NEW contents are
+  installed as `config.toml`, with uncertain durability across a power loss,
+  and the save reports that as an error; `config.toml.bak` holds the previous
+  contents.
+
+To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
 The settings window is the same tabbed UI the menu's View → Settings opens —
 Video / Shaders / Audio / Input / Emulation — each tab routing to the matching

@@ -290,6 +290,56 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The desktop binary opens with no ROM.** Run bare (`rustynes`, or from the
+  Linux archive's desktop entry, whose `Exec=rustynes %f` a launcher starts
+  with no file), it printed the long help and exited 2, so the menu entry
+  failed with "Failed to launch process (status code: 2)". It now opens the
+  window on the always-on shell with no cartridge, the same state File >
+  Close ROM leaves, and the File menu, F12 or drag-and-drop load one. A ROM
+  argument works as before; `--splits` and `--memif` without a ROM are a
+  usage error (exit 2) whose hint names the flag given, and every subcommand
+  that reads a cartridge (`verify`, `speedrun`, `dump-check`,
+  `patch-regress`, `stems`, `nsf-rip`) still refuses to run without one. A
+  ROM argument naming an empty or invalid file still fails as before ("rom is
+  truncated"), rather than opening the empty shell. The first game opened
+  from the menu after a bare launch gets the configured pacing regime
+  (`pacing_mode`), not the wall-clock fallback. The empty shell shows black
+  even with the Bisqwit filter or an index-reading shader configured, also
+  after switching to one while no ROM is loaded. With no
+  ROM, and after File > Close ROM, the title is plain "RustyNES".
+- **The desktop shell recognises the window.** Every native window now sets
+  the Wayland app_id and X11 `WM_CLASS` to `rustynes` (it had no app_id on
+  Wayland), so KWin and other shells match it to the desktop entry: the right
+  taskbar icon, and pinning targets the launcher. Detached debugger panels
+  carry the same id. The main window also hands the launcher's
+  startup-notification token back (Wayland `XDG_ACTIVATION_TOKEN`, X11
+  `DESKTOP_STARTUP_ID`), so it is activated on launch and the launcher's busy
+  cursor stops. It is read and cleared from the environment at the very start
+  of the process, before any thread exists, so child processes cannot reuse
+  it.
+- **The shipped desktop entry** adds `application/x-fds-disk` to its MIME types
+  (beside `application/x-nes-rom`), `StartupNotify=true` and
+  `StartupWMClass=rustynes`; it passes `desktop-file-validate`.
+- **Saving settings keeps the previous `config.toml`.** A save that changes
+  the file first copies the current one to `config.toml.bak`, rotating older
+  copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
+  nothing (it only re-runs the fsync barrier). Backups are created at
+  exactly `0600` whatever the live file's mode, since they hold the
+  RetroAchievements token, and their directory is fsynced, which matters
+  when `config.toml` is a symlink into another directory. The backup is written (and fsynced) before any existing backup
+  moves, so a full disk or quota failure leaves every backup and the live
+  file exactly as they were; the live file is still replaced atomically, a
+  save that fails before that final rename leaves it intact, and a retry
+  after such a failure does not rotate older backups away. A frontend unit
+  test could also reach the real config and overwrite it: test-built `App`s
+  now have no config destination, `Config::save` and
+  `Config::load_or_default` refuse (panic) in unit tests, and CI runs every
+  test step through `scripts/ci/isolated-home.sh` (a fresh home under
+  `$RUNNER_TEMP` per step).
+- **`RUSTYNES_CONFIG_DIR` and `RUSTYNES_DATA_DIR`.** When set and non-empty,
+  they replace the config and data directories on every platform, for a
+  portable or second profile; CI uses them to isolate tests, including on
+  Windows.
 - **MMC3 save-state loading (every MMC3-based board).** The shared
   `Mmc3::load_state` now refuses a blob that would change construction-time
   state: a `fixed_4screen` byte that differs from the board's, a mirroring
@@ -300,7 +350,6 @@ cycle-accurate core later replaced.
   before any is written, so a rejected state leaves the mapper exactly as it
   was instead of a hybrid of the old state and the rejected blob's registers.
   Valid states load as before.
-
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were
   committed without the executable bit, because the trees they came from have

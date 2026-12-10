@@ -16,6 +16,11 @@
 #![warn(missing_docs)]
 
 pub mod app;
+// v3.7.2 — the desktop application ID and the launcher's startup-notification
+// token, with their platform predicate stated in one place. (A `//` comment:
+// outer `///` docs here would be merged with the module's own `//!` docs and
+// their intra-doc links resolved from the crate root, where they break.)
+pub mod desktop_integration;
 
 /// The TLS settings every `ureq` agent in the frontend is built with (the
 /// achievement badge fetch and the script `comm.http_*` verbs): rustls over

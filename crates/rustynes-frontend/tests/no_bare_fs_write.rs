@@ -57,6 +57,16 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
          staged encode that is renamed into place only on success",
     ),
     (
+        "config.rs",
+        "OpenOptions::new(",
+        1,
+        "v3.7.2: stages the previous config.toml into a fresh \
+         `config.toml.bak.<pid>.<n>.staged` opened with create_new (never \
+         truncating anything), fsyncs it, and only then renames it to `.bak`; \
+         a failed stage removes the partial file. The config itself is still \
+         written by write_atomic",
+    ),
+    (
         "stems_cli.rs",
         "OpenOptions::new(",
         1,

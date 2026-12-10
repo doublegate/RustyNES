@@ -35,6 +35,14 @@ use rustynes_frontend::cli::{self, Cli, CliCommand};
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
+    // v3.7.2 — the launcher's startup-notification token is read and cleared
+    // here; this MUST stay the first statement of `main`.
+    // SAFETY: `capture_launch_activation_from_env` requires that no other
+    // thread exists; at the first statement of `main` none does (the Rust
+    // runtime starts none before it, and nothing above runs).
+    #[allow(unsafe_code)]
+    let () =
+        unsafe { rustynes_frontend::desktop_integration::capture_launch_activation_from_env() };
     // clap parses argv, auto-handles `-h`/`--help`/`-V`/`--version` (exit 0),
     // and exits with code 2 on a usage error — preserving the historical
     // "bad arg -> exit 2" contract.
@@ -131,7 +139,7 @@ fn main() -> ExitCode {
             },
         )),
         None => run_emulator(
-            cli.rom,
+            cli.windowed_launch(),
             &rustynes_frontend::speedrun_host::SpeedrunOptions {
                 splits: cli.splits,
                 splits_json: cli.splits_json,
@@ -359,26 +367,32 @@ fn run_verify(movie_path: &std::path::Path, rom_path: &std::path::Path) -> ExitC
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_emulator(
-    rom: Option<std::path::PathBuf>,
+    launch: Result<cli::WindowedLaunch, cli::WindowedLaunchError>,
     speedrun: &rustynes_frontend::speedrun_host::SpeedrunOptions,
 ) -> ExitCode {
-    // No ROM: the native binary has no bare-launch path (`app::run` always
-    // loads a cartridge), so — preserving the historical behavior — print the
-    // long help and exit with the usage code. Use the menu / F12 inside a
-    // running session, or pass a ROM here. (A browser tab opens bare via the
-    // separate wasm entry point.)
-    let Some(rom_path) = rom else {
-        let _ = Cli::command().print_long_help();
-        println!();
-        return ExitCode::from(2);
+    // v3.7.2 — the launch policy is decided by the pure, unit-tested
+    // `Cli::windowed_launch`; this only maps it onto the run. With no ROM the
+    // window opens on the always-on egui shell with no cartridge (the bare
+    // launch, `App::new_without_rom`), so a desktop entry's `Exec=rustynes %f`
+    // started without a file works. Until v3.7.2 this printed the long help
+    // and exited 2. `--splits` / `--memif` without a ROM stay a usage error,
+    // and `app::run_without_rom` takes no speedrun options at all.
+    let result = match launch {
+        Ok(cli::WindowedLaunch::Rom(rom_path)) => {
+            if !rom_path.exists() {
+                eprintln!("rustynes: ROM file not found: {}", rom_path.display());
+                return ExitCode::from(1);
+            }
+            app::run_with(&rom_path, speedrun)
+        }
+        Ok(cli::WindowedLaunch::Empty) => app::run_without_rom(),
+        Err(e) => {
+            eprintln!("rustynes: {e}");
+            return ExitCode::from(2);
+        }
     };
 
-    if !rom_path.exists() {
-        eprintln!("rustynes: ROM file not found: {}", rom_path.display());
-        return ExitCode::from(1);
-    }
-
-    match app::run_with(&rom_path, speedrun) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rustynes: {e}");
