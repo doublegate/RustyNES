@@ -62,6 +62,34 @@ cycle-accurate core later replaced.
   addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
   Playback Rate`.
 
+### Security
+
+- **Every config backup is narrowed to owner-only access on each save.**
+  v3.7.2 created every new `config.toml.bak` at 0600, but a backup already
+  sitting at 0644 (an older build's migration backup under a 022 umask, or a
+  manual restore) kept that mode as it moved to `.bak.1` and `.bak.2`, so the
+  RetroAchievements token in it stayed readable by other local users for two
+  more saves. It also stayed readable for as long as saves left it in place:
+  an unchanged save rotates nothing, and a `.bak.2` behind a missing `.bak.1`
+  is never moved. On Unix, every existing backup slot is now narrowed after
+  each save, whether it rotated or not: group and other access, the execute
+  bits and setuid, setgid and sticky are cleared, and no bit is ever added,
+  so a 0400 backup stays 0400 (v3.7.2's no-churn path forced 0600). Each slot
+  is opened with `O_NOFOLLOW | O_NONBLOCK` and chmodded through that
+  descriptor (`fchmod`), so a symlink in a slot, or one swapped in during the
+  save, is skipped and its target is never touched. A slot that cannot be
+  narrowed (a FAT, exFAT or CIFS mount, a file owned by another user, a slot
+  its owner cannot read) produces a warning naming the path and the error and
+  does not fail the save. `libc` becomes a plain Unix dependency of
+  `rustynes-frontend` for those flags (it was already in the lock file).
+  Pinned by `a_backup_behind_a_missing_slot_is_tightened`,
+  `the_no_churn_shortcut_tightens_the_older_backups`,
+  `a_stricter_backup_is_not_widened` and
+  `an_unreadable_backup_does_not_fail_the_rotation`, which fail on the
+  previous code, and by `a_rotation_tightens_the_backups_it_moves`,
+  `special_mode_bits_are_cleared` and
+  `a_symlink_in_a_backup_slot_is_not_followed`.
+
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
 
 ### Added
