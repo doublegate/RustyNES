@@ -6,7 +6,7 @@
 # epoch	10
 # last_release_epoch	10
 # rom	rom_fnv	frames	framebuffer_fnv	audio_fnv	ram_fnv	cpu_cycles
-accuracycoin/AccuracyCoin.nes	7fafbb1d0dc40233	3200	44b1cee4c304031e	999355fb69c9e64c	f2a4b15d2c6f3bfa	95268168
+accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	b7462c57c2c53d54	9f10d28dacd4796f	7b76abeeabe6855b	95268161
 blargg/apu_mixer/triangle.nes	8bfe1e8f8b0c5733	600	1b6dac56c42f267a	87f291ef58273cac	983e19fe15e197d6	17838587
 blargg/sprite_overflow_tests/3.Timing.nes	97ff16dacd000b82	300	1ff4fd9a87d46e5a	f7f5b37c7a51cc3d	d7e9312891460c14	8904391
 nes-test-roms/dmc_tests/latency.nes	1dd442c3cb51d2ca	240	b112947dcb56f813	2b4cacae717f270b	286ebb8ad39d4642	7117579

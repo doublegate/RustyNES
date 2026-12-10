@@ -44,9 +44,13 @@ use rustynes_test_harness::accuracy_coin_catalog::{
 /// `$6000-$61FF`, and the `MiSTer` core persists the whole `$6000-$7FFF` PRG-RAM
 /// window, so a hardware `.sav` is 8 KiB whose first 512 bytes are the vector.
 ///
-/// Every one of the catalog's 151 result addresses falls inside `$0300-$04FF`
-/// (`$03FF`-`$0497`, checked against `tests/roms/AccuracyCoin/SOURCE_CATALOG.tsv`),
-/// which is what makes the lift below lossless rather than a subset.
+/// Every one of the catalog's 152 result addresses falls inside `$0300-$04FF`
+/// (`$03FF`-`$0498`, 148 distinct because the five `Power On State` rows share
+/// the `$03FF` sentinel; checked against
+/// `tests/roms/AccuracyCoin/SOURCE_CATALOG.tsv` at upstream `a4807f1`), which
+/// is what makes the lift below lossless rather than a subset. The figures read
+/// 151 and `$0497` until v3.7.3: they were written at the v3.1.0 re-sync and
+/// missed v3.6.2's 152nd row, `DMC Playback Rate` at `$0498`.
 const MIRROR_LEN: usize = 0x0200;
 const MIRROR_VECTOR_BASE: usize = 0x0300;
 const WORK_RAM_LEN: usize = 0x0800;

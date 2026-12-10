@@ -5,7 +5,8 @@
 //! contributes a header string + a sequence of `table "name", $FF,
 //! result_addr, run_addr` macro entries (and, since upstream `f5f41dc2`, the
 //! byte-saving `tblf1` / `tblf2` variants of it). Total: 152 entries across
-//! 22 suites at upstream `66e87112` (v3.6.2; 151 at `f5f41dc2`).
+//! 22 suites at upstream `a4807f1` (v3.7.3; byte-identical catalog to
+//! `66e87112`, v3.6.2; 151 at `f5f41dc2`).
 //!
 //! ## Source of truth
 //!
@@ -110,7 +111,7 @@ impl CatalogEntry {
 }
 
 /// Number of catalog rows that carry a real result: 147 of the 152 rows at
-/// upstream `66e87112` (146 of 151 at `f5f41dc2`).
+/// upstream `a4807f1` (as at `66e87112`; 146 of 151 at `f5f41dc2`).
 ///
 /// # Panics
 ///
@@ -253,7 +254,7 @@ pub fn catalog() -> &'static [CatalogEntry] {
 
 /// Look up a catalog entry by zero-based `TableTable` index.
 ///
-/// Returns `None` if `index >= catalog().len()` (152 at upstream `66e87112`).
+/// Returns `None` if `index >= catalog().len()` (152 at upstream `a4807f1`).
 #[must_use]
 pub fn entry(index: usize) -> Option<&'static CatalogEntry> {
     catalog().get(index)
@@ -304,7 +305,7 @@ pub fn decode_results(ram: &[u8]) -> Option<Vec<TestStatus>> {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RamResultSummary {
     /// Number of SCORED catalog entries, [`scored_len`]: 147 at upstream
-    /// `66e87112` (146 at `f5f41dc2`). The catalog holds 152 rows; the five
+    /// `a4807f1`, as at `66e87112` (146 at `f5f41dc2`). The catalog holds 152 rows; the five
     /// sentinel rows that
     /// share [`RESULT_DRAW_TEST`] are not scored and not counted here.
     pub total: u32,
@@ -448,8 +449,8 @@ mod tests {
 
     #[test]
     fn catalog_has_exactly_152_entries() {
-        // 152 at upstream `66e87112` (v3.6.2, `DMC Playback Rate` added);
-        // 151 at `f5f41dc2`.
+        // 152 at upstream `66e87112` (v3.6.2, `DMC Playback Rate` added)
+        // and unchanged at `a4807f1` (v3.7.3); 151 at `f5f41dc2`.
         assert_eq!(catalog().len(), 152, "AccuracyCoin catalog size drifted");
     }
 

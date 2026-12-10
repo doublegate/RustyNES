@@ -92,6 +92,12 @@ const MIN_PASS_RATE: f64 = 0.60;
 /// 146 -> 147 scored rows (`DMC Playback Rate`, `$0498`); the new ROM passed
 /// on its first run, with no emulator change.
 ///
+/// **v3.7.3 re-sync to upstream `a4807f1`: still 147 of 147.** Nine upstream
+/// commits, no test added or removed (the catalog re-extracts byte-identical);
+/// `DMA Landing on Write` gained a VBlank-synced prerequisite check of the PPU
+/// register mirrors, and the shared return-address fix-up was corrected. The
+/// new ROM passed on its first run, again with no emulator change.
+///
 /// Asserted alongside the known-failing set so that a battery which
 /// *under-executes* (early bail, skipped suite, decoder that stops
 /// assigning cells) fails as loudly as one that regresses — an empty
