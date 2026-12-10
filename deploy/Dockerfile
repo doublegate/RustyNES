@@ -11,7 +11,7 @@
 # reach it. Pair with a STUN/TURN server (coturn) for NAT traversal.
 
 # --- build stage ---------------------------------------------------------------
-# Match the workspace toolchain (rust-toolchain.toml channel = 1.100.0; the `1.100` tag tracks the patch).
+# Match the workspace toolchain (rust-toolchain.toml channel = 1.100.1; the `1.100` tag tracks the patch).
 # rustup inside the image reads that file from the copied workspace and
 # installs the pinned channel regardless, so this tag mainly saves the
 # download; keep the two equal. (It said 1.86 for two years after the pin

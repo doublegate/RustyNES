@@ -108,6 +108,40 @@ cycle-accurate core later replaced.
   sweep count moves 29 → 31 with 216 and 222
   (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
 
+### Changed
+
+- **Every dependency at its newest compatible release**, in one change in
+  place of eight Dependabot pull requests (#673, #675, #681-#686). Rust:
+  egui 0.38 (the desktop and browser interface), rusqlite 0.43 (use-after-free
+  fixes in the bundled SQLite bindings behind Lua's key-value store), UniFFI
+  0.33 (the Android and iOS bindings), windows-sys 0.101 for the Windows shared
+  memory, mlua 0.12.3, rmcp 3.13, ureq 3.6, zip 9.9, toml 1.2.3, cc 1.13 and a
+  lockfile refresh across the workspace and the co-simulation crate, which
+  also clears two advisories the dependency audit reported against `main`
+  (`url` 2.5.9 for RUSTSEC-2026-0592, `serde_json` 1.0.157 for
+  RUSTSEC-2026-0649). ureq 3.6
+  would have switched its TLS from *ring* to aws-lc-rs, a C cryptography
+  library new to every build; the RetroAchievements, hosted-netplay and script
+  HTTP clients keep *ring* explicitly, so what ships is unchanged. UniFFI 0.33's
+  Kotlin otherwise needs Android 9, so the bindings are generated in their
+  Java 8 mode and the app still runs from Android 8. Rust 1.100.1, with the
+  libretro buildbot on the same release. wgpu stays on 30: egui 0.38 does not
+  yet accept wgpu 31. Android: the Android Gradle Plugin 9.5.3, the Compose
+  compiler plugin 2.5.0, the Compose BOM 2026.12.00, Lifecycle 2.11.1, Coil
+  3.7.0 and Gradle 9.9.3. The web build: trunk 0.22.2 and binaryen 134. The
+  hosted services: wrangler 4.172.1, the Workers vitest plugin 1.11.1, vitest
+  5.1.2 and current Workers types. CI: taiki-e/install-action 2.90.17,
+  cargo-pgo pinned at 0.3.0, and the ruff and markdownlint pre-commit hooks
+  (0.17.6, 0.50.1), with the MkDocs Material floor raised to 9.8.2. Four
+  side changes came with it. Android compiles against API 37.1, which Compose
+  1.13.1 (from the new BOM) and Coil 3.7.0 require; targetSdk stays 37 and
+  minSdk 26. The APU and mapper crates drop a `bitflags` dependency nothing
+  used. The web deploy's site-assembly step copies with `cp -R` instead of
+  `cp -r`, which newer shellcheck flags. And CI now fails the Android build if
+  the generated Kotlin would need Android 9. Nothing emulated changes: the
+  full suite with the commercial corpus passes with no golden, snapshot or
+  frame moved, so the emulation epoch stays 10.
+
 ### Fixed
 
 - **MMC3 save-state loading (every MMC3-based board).** The shared

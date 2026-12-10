@@ -1,0 +1,14 @@
+# UniFFI binding configuration for the Android and iOS bridges.
+#
+# uniffi-bindgen reads this file (library mode, beside the crate's Cargo.toml)
+# whenever the Gradle `uniffiBindgen` task or the iOS script runs
+# `cargo run -p rustynes-mobile --bin uniffi-bindgen -- generate`.
+
+[bindings.kotlin]
+# UniFFI 0.33 (v3.7.2) renamed `disable_java_cleaner` to `java_8_compatible` and
+# widened it: left at its default (`false`), the generated Kotlin now relies on
+# Java 9 APIs, which Android provides only from API 28. The app's minSdk is 26
+# (`android/app/build.gradle.kts`, the AAudio floor), and the UniFFI manual says
+# to set this "on Android if your minSdk is below 28". It costs some call
+# performance, never correctness; lift it only together with the minSdk.
+java_8_compatible = true

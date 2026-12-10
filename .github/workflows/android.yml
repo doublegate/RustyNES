@@ -206,6 +206,12 @@ jobs:
             --language kotlin --out-dir target/android-prebuilt/kotlin --no-format
           test -s target/android-prebuilt/kotlin/uniffi/rustynes_mobile/rustynes_mobile.kt
 
+      # v3.7.2: UniFFI 0.33's Kotlin calls Reference.reachabilityFence (Android
+      # API 28) unless crates/rustynes-mobile/uniffi.toml's java_8_compatible is
+      # read, and minSdk is 26. Nothing else would catch it before a device.
+      - name: Check the Kotlin bindings stay Java 8 / API 26 compatible
+        run: bash scripts/check-uniffi-kotlin-java8.sh target/android-prebuilt/kotlin/uniffi/rustynes_mobile/rustynes_mobile.kt
+
       # 16 KB page-alignment check on the shipped arm64 library. Every PT_LOAD
       # segment must be aligned to at least 2**14; r27+ does this by default but
       # the check keeps a toolchain regression from silently shipping a 4 KB AAB

@@ -230,6 +230,7 @@ fn http_config(
     builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
 ) -> ureq::config::Config {
     builder
+        .tls_config(crate::ring_tls())
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         // Report the real status + body for non-2xx instead of an `Err` (ureq 3's
         // `StatusCode` error drops the body the script wants).
@@ -1181,6 +1182,14 @@ fn test_prefix() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.2: the script `comm.http_*` agent (built through [`http_config`])
+    /// names *ring* (see [`crate::ring_tls`]); with `rustls-no-provider` one
+    /// that did not would fail every HTTPS request a script makes.
+    #[test]
+    fn the_script_http_agent_uses_the_ring_provider() {
+        crate::assert_ring_provider(http_agent(Vec::new()).config());
+    }
 
     /// Wait up to two seconds for the worker's first result.
     fn first_result(host: &ScriptHost) -> Option<CommResult> {

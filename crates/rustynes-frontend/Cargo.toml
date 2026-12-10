@@ -64,7 +64,7 @@ emu-thread = ["dep:libc"]
 # bytes to an `egui::ColorImage`). Both are native-only optional deps below;
 # the badge-image cache lives in `src/debugger/badge_cache.rs`, gated the same
 # way as the rest of the RA integration.
-retroachievements = ["dep:rustynes-cheevos", "dep:rustynes-ra", "dep:ureq"]
+retroachievements = ["dep:rustynes-cheevos", "dep:rustynes-ra", "dep:ureq", "dep:rustls"]
 
 # v1.1.0 beta.3 (Workstream E flagship) — Lua scripting (default OFF, native-only).
 # Pulls in `rustynes-script` (sandboxed vendored Lua 5.4). Off by default so the
@@ -94,6 +94,7 @@ script-ipc = [
     "scripting",
     "rustynes-script/script-ipc",
     "dep:ureq",
+    "dep:rustls",
     "dep:tungstenite",
     "dep:libc",
     "dep:windows-sys",
@@ -118,7 +119,7 @@ memif = ["dep:libc", "dep:windows-sys"]
 # piccolo (via ahash) transitively needs `getrandom 0.2`'s `js` backend on
 # wasm32, so this feature also activates the `getrandom` shim below. Explicitly
 # NOT byte-parity with the native mlua engine — see ADR 0012.
-script-wasm = ["dep:rustynes-script-wasm", "dep:getrandom", "dep:getrandom_03"]
+script-wasm = ["dep:rustynes-script-wasm", "dep:getrandom", "dep:getrandom_04"]
 
 # v2.8.0 Phase 0 — GPU pass timing (native-only; default ON since v1.5.0 "Lens"
 # Workstream H5 so the shipped build's Performance panel + perf log report a
@@ -357,7 +358,11 @@ rustynes-script = { workspace = true, optional = true }
 # decodes them to RGBA8 for upload as an `egui` texture. Both are kept in this
 # `cfg(not(target_arch = "wasm32"))` table so the wasm builds never see them,
 # and `optional = true` keeps them out of the default (feature-off) build.
-ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+# The TLS stack is specified ONCE, in the workspace `[workspace.dependencies]`
+# (`ureq` without a provider + `rustls` with *ring*; see the note there), so
+# the three crates that make HTTPS requests cannot drift apart.
+ureq = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 # v3.5.0 (CR-01) — the `comm.ws_*` WebSocket client in `script_host`. The SAME
 # crate, version and feature set the netplay signaling client already pulls
 # (`rustynes-netplay`'s default `netplay-client`), so it adds no crate to the
@@ -429,14 +434,15 @@ rustynes-script-wasm = { package = "rustynes-script", path = "../rustynes-script
 # pulls TWO getrandom majors on wasm32, each of which must explicitly opt into a
 # browser backend (the `script-wasm` feature activates both `dep:` aliases):
 #   * `rand` -> getrandom 0.2 — selected by the `js` Cargo feature.
-#   * `ahash` -> getrandom 0.3 — selected by the `wasm_js` Cargo feature AND the
-#     `--cfg getrandom_backend="wasm_js"` rustflag (set for wasm32 in the
-#     workspace `.cargo/config.toml`). getrandom 0.3 split the backend selector
-#     out of Cargo features into that cfg, so BOTH are required.
+#   * `ahash` -> getrandom 0.4 — selected by the `wasm_js` Cargo feature, which
+#     in 0.4 is enough on its own. (Until v3.7.2 ahash 0.8.12 pulled getrandom
+#     0.3, which also needed the `--cfg getrandom_backend="wasm_js"` rustflag the
+#     workspace `.cargo/config.toml` still sets; ahash 0.8.16 moved to 0.4, so
+#     the old 0.3 shim selected nothing and the 0.4 one had to replace it.)
 # Both are optional + activated only by `script-wasm`, so a default wasm build
 # (ahash `no-rng`, no piccolo) never pulls either.
 getrandom = { version = "0.2", features = ["js"], optional = true }
-getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"], optional = true }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], optional = true }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 console_error_panic_hook.workspace = true
@@ -550,12 +556,15 @@ wayland-protocols = { version = "0.32", features = ["client"] }
 raw-window-handle = "0.6"
 
 # v3.5.0 (CR-02, `T-SPEEDRUN-MEMIF`) — named OS shared memory on Windows
-# (`CreateFileMappingW` / `MapViewOfFile`, `src/shm.rs`). `windows-sys 0.61` is
-# already in the lock file (through winit, wgpu and others), so this adds no
-# crate; the features only switch on the bindings `shm.rs` calls. Optional,
+# (`CreateFileMappingW` / `MapViewOfFile`, `src/shm.rs`). The `windows-sys`
+# major used here is already in the lock file (0.61 through winit and wgpu
+# until v3.7.2; 0.101 since, through clap's `anstyle-query`), so this adds no
+# crate; the features only switch on the bindings `shm.rs` calls. Every item
+# `shm.rs` imports has the same path and signature in 0.101 (checked at v3.7.2
+# by compiling its `sys` module for x86_64-pc-windows-gnu against both). Optional,
 # behind `script-ipc` and `memif`, so a build with neither does not name it.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Memory",
