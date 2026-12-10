@@ -107,7 +107,8 @@ entry — gets **no row at all** and a reason on stderr.
 `crates/rustynes-test-harness/tests/accuracycoin_subtest_provenance.rs`
 re-measures every row, so a swapped, rebuilt or renamed ROM fails rather than
 being trusted, and it asserts the committed file carries the generator's schema
-line so the two cannot drift. The whole 33-ROM sweep is ~16 s.
+line so the two cannot drift. The whole sweep (34 ROMs; 33 when this was
+first written) takes ~23 s.
 
 **`sub-tests/cpu-open-bus.nes` does not run `Open Bus`.** Measured in v2.6.4 and
 re-measured on 2026-09-19: its verdict lands at **`$0407`**, which the catalog
@@ -132,7 +133,8 @@ from the filename.
 
 This file used to describe those addresses as "not always the catalog's". That
 is the wrong way round, and the provenance sweep settles it: **every one of the 33
-ROMs writes the catalog address of some entry, exactly.** What varies is whether
+ROMs writes the catalog address of some entry, exactly**, and the v3.7.3
+rebuild of all 34 from `a4807f1` re-measured the same. What varies is whether
 that entry is the one the *filename* names.
 
 ## Catalog format
@@ -152,8 +154,8 @@ pass / fail breakdowns.
 ## Source
 
 `https://github.com/100thCoin/AccuracyCoin` (main branch; re-synced to
-upstream commit `66e87112` on 2026-11-05 for v3.6.2; previously `f5f41dc2`
-(2026-10-07, v3.1.0), `46199ae4`,
+upstream commit `a4807f1` on 2026-12-10 for v3.7.3; previously `66e87112`
+(2026-11-05, v3.6.2), `f5f41dc2` (2026-10-07, v3.1.0), `46199ae4`,
 2026-09-19, `69c8860`, 2026-09-11, and `71f57fb` in v2.0.1). The `46199ae4`
 re-sync left this catalog
 **byte-identical** — re-running `extract_catalog.py` against the new
@@ -211,6 +213,18 @@ upstream commits landed in the window; the others updated `DMA Sync Pretest`
 and `DMA Landing on Write`, fixed the stack in `Misaligned OAM Behavior`, and
 added checks to the tests that rely on DMC DMAs. RustyNES passed 147 of 147
 (100.00%, RAM-direct decoder) on the first run with no emulator change.
+
+The **v3.7.3 re-sync** to `a4807f1` left the catalog **byte-identical** (152
+rows / 147 scored, every result address unchanged): nine upstream commits
+revise `DMA Landing on Write` (a VBlank-synced prerequisite check of the PPU
+register mirrors) and fix the shared return-address fix-up
+`CopyReturnAddressToByte0`, and add no test. RustyNES passed 147 of 147 on the
+first run with no emulator change. **Every sub-test ROM was rebuilt from
+`a4807f1` at the same time**, each to run the entry its recorded result
+address names, so `sub-tests/BUILD-PROVENANCE.tsv` no longer has a
+`legacy-unrecorded` row; the re-measurement found the same address, entry and
+oracle verdict for all 34 (the note at the top of that file has the detail,
+including how the build path was proven before anything was replaced).
 
 ## License
 
