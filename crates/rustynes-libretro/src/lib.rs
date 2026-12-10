@@ -2375,9 +2375,10 @@ unsafe extern "C" fn disk_image_label(
     true
 }
 
-/// Where a cartridge's PRG-RAM appears on the CPU bus: the 8 KiB window
-/// `$6000-$7FFF`.
-const PRG_RAM_WINDOW: usize = 0x2000;
+/// The CPU address of the stock PRG-RAM window (and of the FDS RAM
+/// adapter's). A cartridge's own window comes from `Nes::sram_cpu_window`,
+/// which is `$6000` and 8 KiB on every board but mapper 199.
+const PRG_RAM_BASE: usize = 0x6000;
 
 /// The Famicom Disk System's RAM adapter maps 32 KiB at `$6000-$DFFF`.
 const FDS_RAM_WINDOW: usize = 0x8000;
@@ -2387,8 +2388,10 @@ const FDS_RAM_WINDOW: usize = 0x8000;
 /// * **WRAM**: 2 KiB at `$0000`, `SYSTEM_RAM`.
 /// * **PRG-RAM**: the cartridge RAM (`Nes::sram`), when there is any, in
 ///   two views (libretro re-audit NL-02, NL-06):
-///   - the CPU's own window at `$6000`: 8 KiB (32 KiB, to `$DFFF`, for the
-///     FDS), or the whole buffer when it is smaller. Until v2.9.0 this was
+///   - the CPU's own window, where `Nes::sram_cpu_window` says the board
+///     maps `sram()[0]`: 8 KiB at `$6000` on almost every board (32 KiB, to
+///     `$DFFF`, for the FDS; 12 KiB at `$5000` for mapper 199's FS309), or
+///     the whole buffer when it is smaller. Until v2.9.0 this was
 ///     one descriptor `{start: $6000, select: 0, len: sram_len}` for every
 ///     size, so a 64 KiB buffer claimed `$6000-$15FFF` (past the 16-bit bus),
 ///     a 32 KiB one claimed PRG-ROM at `$8000-$DFFF`, and a 73,728-byte one
@@ -2432,21 +2435,27 @@ fn memory_descriptors(nes: &mut Nes) -> Vec<retro_memory_descriptor> {
     } else {
         0
     };
+    // Where the board puts `sram()[0]` on the CPU bus (v3.7.2): `$6000` and
+    // 8 KiB on almost every cartridge, but mapper 199's FS309 maps the low
+    // 12 KiB of its RAM at `$5000-$7FFF`, so describing its byte 0 as `$6000`
+    // would hand achievements and cheat searches the bytes 4 KiB away from
+    // the ones the game reads. The FDS adapter's 32 KiB is the disk system's.
+    let (cpu_base, cpu_window) = if is_fds {
+        (PRG_RAM_BASE, FDS_RAM_WINDOW)
+    } else {
+        let (base, len) = nes.sram_cpu_window();
+        (usize::from(base), len)
+    };
     let sram = nes.sram_mut();
     let sram_len = sram.len();
     if sram_len > 0 {
         let ptr = sram.as_mut_ptr().cast::<std::os::raw::c_void>();
-        let cpu_window = if is_fds {
-            FDS_RAM_WINDOW
-        } else {
-            PRG_RAM_WINDOW
-        };
         let cpu_len = sram_len.min(cpu_window);
         push_aligned(
             &mut descriptors,
             flags,
             ptr,
-            0x6000,
+            cpu_base,
             cpu_len,
             std::ptr::null(),
         );
@@ -3253,6 +3262,27 @@ mod tests {
     /// registers for save or work RAM of `sram_len` bytes (libretro re-audit
     /// NL-06). Shared by the C-ABI test and the corpus sweep below.
     pub fn assert_descriptor_shape(descs: &[DescView], sram_len: usize, is_fds: bool) {
+        // The CPU sees an 8 KiB window at $6000-$7FFF (FDS: 32 KiB at
+        // $6000-$DFFF). Nothing may claim $8000 and up on a cartridge, which
+        // is PRG-ROM.
+        let (window, ceiling) = if is_fds {
+            (0x8000, 0xE000)
+        } else {
+            (0x2000, 0x8000)
+        };
+        assert_descriptor_shape_at(descs, sram_len, 0x6000, window, ceiling);
+    }
+
+    /// [`assert_descriptor_shape`] for a board whose `sram()[0]` sits at
+    /// `base` with `window` bytes mapped from there (`Nes::sram_cpu_window`),
+    /// and whose window may not run past `ceiling`.
+    pub fn assert_descriptor_shape_at(
+        descs: &[DescView],
+        sram_len: usize,
+        base: usize,
+        window: usize,
+        ceiling: usize,
+    ) {
         for d in descs {
             // libretro.h, `select`: "Can be zero, in which case each byte is
             // assumed mapped exactly once. In this case, 'len' must be a
@@ -3274,39 +3304,32 @@ mod tests {
         }
         let first = descs
             .iter()
-            .find(|d| d.addrspace.is_empty() && d.start == 0x6000)
-            .unwrap_or_else(|| panic!("no $6000 window for {sram_len} bytes: {descs:?}"));
+            .find(|d| d.addrspace.is_empty() && d.start == base)
+            .unwrap_or_else(|| panic!("no ${base:04X} window for {sram_len} bytes: {descs:?}"));
         let ptr = first.ptr;
-        // The CPU sees an 8 KiB window at $6000-$7FFF (FDS: 32 KiB at
-        // $6000-$DFFF). Nothing may claim $8000 and up on a cartridge, which
-        // is PRG-ROM, and the window is contiguous from $6000.
-        let (window, ceiling) = if is_fds {
-            (0x8000, 0xE000)
-        } else {
-            (0x2000, 0x8000)
-        };
+        // The window is contiguous from `base`.
         let cpu_len = sram_len.min(window);
         let mut cpu: Vec<&DescView> = descs
             .iter()
             .filter(|d| d.addrspace.is_empty() && d.ptr == ptr)
             .collect();
         cpu.sort_by_key(|d| d.start);
-        let mut next = 0x6000;
+        let mut next = base;
         for d in &cpu {
             assert_eq!(
                 d.start, next,
-                "the $6000 window has a gap or overlap: {cpu:?}"
+                "the ${base:04X} window has a gap or overlap: {cpu:?}"
             );
             assert_eq!(
                 d.offset,
-                d.start - 0x6000,
-                "address $6000+n is byte n: {d:?}"
+                d.start - base,
+                "address ${base:04X}+n is byte n: {d:?}"
             );
             next += d.len;
         }
         assert_eq!(
             next,
-            0x6000 + cpu_len,
+            base + cpu_len,
             "window length for {sram_len} bytes: {cpu:?}"
         );
         assert!(
@@ -3368,8 +3391,13 @@ mod tests {
         let sram_len = nes.sram().len();
         let is_fds = nes.disk_side_count() > 0;
         let battery = nes.has_battery();
+        let (base, window) = nes.sram_cpu_window();
         let descs = memory_descriptors(nes);
-        assert_descriptor_shape(&views(&descs), sram_len, is_fds);
+        if is_fds {
+            assert_descriptor_shape(&views(&descs), sram_len, true);
+        } else {
+            assert_descriptor_shape_at(&views(&descs), sram_len, usize::from(base), window, 0x8000);
+        }
         for d in &descs {
             let save = d.flags & u64::from(RETRO_MEMDESC_SAVE_RAM) != 0;
             assert!(
@@ -3540,6 +3568,51 @@ mod tests {
         assert_eq!(fds.sram().len(), 0x8000, "the RAM adapter's 32 KiB");
         // `check_console` asserts the window runs $6000-$DFFF in full.
         check_console(&mut fds, "synthetic FDS");
+    }
+
+    /// v3.7.2 — mapper 199 (Waixing FS309) maps the LOW 12 KiB of its 32 KiB
+    /// battery RAM at `$5000-$7FFF`, so `sram()[0]` is `$5000`. The CPU-bus
+    /// descriptors must say so: a descriptor claiming byte 0 at `$6000` would
+    /// make RetroAchievements and cheat searches read the byte 4 KiB away from
+    /// the one the game reads. Checked through the descriptors themselves and
+    /// against a CPU read of the same addresses.
+    #[test]
+    fn mapper_199_ram_is_described_at_5000() {
+        // iNES 1.0, mapper 199 ($C7: low nibble 7 in byte 6, high nibble C
+        // in byte 7), battery, 128 KiB PRG, no CHR (the board is CHR-RAM).
+        let mut rom = vec![0u8; 16 + 8 * 0x4000];
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 8;
+        rom[5] = 0;
+        rom[6] = 0x72; // mapper low nibble 7, battery
+        rom[7] = 0xC0; // mapper high nibble C
+        let mut nes = Nes::from_rom(&rom).expect("mapper 199 loads");
+        assert_eq!(nes.sram().len(), 0x8000, "the FS309's 32 KiB");
+        assert_eq!(nes.sram_cpu_window(), (0x5000, 0x3000));
+        check_console(&mut nes, "synthetic mapper 199");
+
+        let descs = views(&memory_descriptors(&mut nes));
+        let cpu: Vec<&DescView> = descs
+            .iter()
+            .filter(|d| d.addrspace.is_empty() && d.start >= 0x5000 && d.start < 0x8000)
+            .collect();
+        // 12 KiB from $5000 cut into aligned pieces: 4 KiB at $5000, 8 KiB at
+        // $6000, both pointing at the buffer base with the matching offset.
+        assert_eq!(
+            cpu.iter()
+                .map(|d| (d.start, d.offset, d.len))
+                .collect::<Vec<_>>(),
+            vec![(0x5000, 0, 0x1000), (0x6000, 0x1000, 0x2000)],
+            "{descs:?}"
+        );
+        // The whole 32 KiB is also reachable in the SRAM space.
+        assert!(descs.iter().any(|d| d.addrspace == "SRAM"));
+
+        // The descriptor and the CPU agree on which byte is where.
+        nes.sram_mut()[0x0000] = 0x5A;
+        nes.sram_mut()[0x1000] = 0xA5;
+        assert_eq!(nes.peek(0x5000), 0x5A, "$5000 is sram()[0]");
+        assert_eq!(nes.peek(0x6000), 0xA5, "$6000 is sram()[$1000]");
     }
 
     #[test]

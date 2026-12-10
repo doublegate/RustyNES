@@ -207,6 +207,11 @@ impl Mapper for Fs309 {
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.ram
     }
+    /// `sram()[0]` is `$5000`: the CPU window is the low 12 KiB of the 32 KiB
+    /// chip at `$5000-$7FFF` (module docs), not the stock 8 KiB at `$6000`.
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (RAM_WINDOW_BASE, RAM_WINDOW_LEN)
+    }
 
     /// The embedded MMC3's own capabilities (its A12 scanline IRQ and the
     /// CPU-cycle hook its M2 filter needs). The FS309 adds no IRQ source,

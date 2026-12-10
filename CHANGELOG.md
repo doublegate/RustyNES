@@ -126,7 +126,11 @@ cycle-accurate core later replaced.
   choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM, and
   no unused copy inside the embedded MMC3. The IRQ revision is Sharp, and the
   MMC3 revision override reaches it as it does on mappers 4 and 196. An image
-  that carries CHR-ROM is refused rather than having its CHR silently dropped.
+  that carries CHR-ROM, or a header whose mirroring is not horizontal or
+  vertical, is refused. The libretro core's memory map describes the RAM at
+  `$5000`, where the board maps its first byte, not at `$6000`, so
+  RetroAchievements and cheat searches read the bytes the game reads (new
+  `Mapper::sram_cpu_window`, `($6000, 8 KiB)` by default).
   Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
   `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
 - **Mapper count after the 59 / 108 / 196 / 199 / 558 batch.** With these

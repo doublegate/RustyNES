@@ -776,6 +776,25 @@ pub trait Mapper: Send {
         &mut []
     }
 
+    /// v3.7.2 — where [`Self::sram`] sits on the CPU bus at power-on: the
+    /// address of byte 0 and how many bytes from there are mapped
+    /// contiguously. Consumers that describe the cartridge RAM by CPU
+    /// address (the libretro memory map, which `RetroAchievements` and cheat
+    /// searches read) use it instead of assuming `$6000`.
+    ///
+    /// Default: `($6000, 8 KiB)`, the stock PRG-RAM window, which is right
+    /// for every board whose `sram()[0]` is read at `$6000` (a board that
+    /// banks its RAM shows bank 0 there at power-on). A board whose window
+    /// starts elsewhere must override it: mapper 199 (FS309) maps the low
+    /// 12 KiB of its 32 KiB RAM at `$5000-$7FFF`, so its `sram()[0]` is
+    /// `$5000`. The FDS RAM adapter keeps the default here; its 32 KiB
+    /// `$6000-$DFFF` window is a property of the disk system, which the
+    /// libretro core already recognises (`Nes::disk_side_count`) and
+    /// describes itself. Constant per board; not part of the save state.
+    fn sram_cpu_window(&self) -> (u16, usize) {
+        (0x6000, 0x2000)
+    }
+
     /// The cartridge's non-volatile data: what a battery save persists and a
     /// power cycle keeps. For almost every board that is its battery-backed
     /// RAM, [`Self::sram`], and the default says so.
