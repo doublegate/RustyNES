@@ -252,6 +252,14 @@ cycle-accurate core later replaced.
   the generated Kotlin would need Android 9. Nothing emulated changes: the
   full suite with the commercial corpus passes with no golden, snapshot or
   frame moved, so the emulation epoch stays 10.
+- **CI: the `test-roms` job can be dispatched with a release-profile
+  override, and times its compile apart from its tests** (`T-CI-TESTROMS-LTO`).
+  `ci.yml`'s manual run takes `test_roms_profile` (`default` or `thin`), and
+  the job now builds its test binaries in one step and runs them in the next.
+  Four dispatches measured `thin` (thin LTO, 16 codegen units) against the
+  default fat LTO: it was slower to build and to test in both pairs (job
+  1739 s and 1316 s against 1135 s and 1131 s), so the default stays. Nothing
+  tested changes.
 
 - **The licence record of files derived from non-GPL code names that licence
   too.** In `REUSE.toml`, a `// Provenance:` file's `SPDX-License-Identifier`

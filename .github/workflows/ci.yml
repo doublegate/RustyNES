@@ -21,6 +21,17 @@ on:
     # heavy jobs on a PR that was opened as a draft -- see `setup` below.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      # T-CI-TESTROMS-LTO (v3.7.2): lets a dispatched run build `test-roms`
+      # with a CI-only release-profile override, for the A/B recorded in
+      # docs/agents/ci-and-release.md. `default` (and every non-dispatch
+      # event, where the input is empty) leaves the job exactly as it was:
+      # the override step below is skipped and no variable is exported.
+      test_roms_profile:
+        description: "test-roms release profile: default (lto=fat, codegen-units=1) or thin (lto=thin, codegen-units=16)"
+        type: choice
+        options: [default, thin]
+        default: default
   # GitHub merge queue. When the queue is enabled in repo settings + the
   # `CI success` check is required by branch protection, a PR entering the queue
   # triggers this with the FULL cross-platform matrix (see the `setup` job) — so
@@ -846,7 +857,27 @@ jobs:
       # one mappers corpus test; `rustynes-test-harness` does not depend on the
       # frontend. Locally the same scoping is
       # `cargo test --release -p rustynes-test-harness -p rustynes-mappers --features rustynes-test-harness/test-roms,rustynes-mappers/test-roms`.
-      - run: >-
+      #
+      # T-CI-TESTROMS-LTO: only a dispatch that asks for it exports the
+      # override, and only AFTER rust-setup, so the cache key (which hashes
+      # CARGO_* variables at restore time) is the same as an ordinary run's.
+      - name: Release-profile override (dispatch input)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_roms_profile == 'thin' }}
+        shell: bash
+        run: |
+          echo 'CARGO_PROFILE_RELEASE_LTO=thin' >> "$GITHUB_ENV"
+          echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' >> "$GITHUB_ENV"
+      # Compile and run as two steps, so the step timestamps separate the
+      # release compile (~8 min, fat LTO into ~55 test binaries) from the
+      # battery itself (~12.5 min). The second invocation finds every binary
+      # fresh and only runs them; the command line is otherwise identical.
+      - name: Build test-roms binaries
+        run: >-
+          cargo test --release --no-run
+          -p rustynes-test-harness -p rustynes-mappers
+          --features rustynes-test-harness/test-roms,rustynes-mappers/test-roms
+      - name: Run test-roms battery
+        run: >-
           cargo test --release
           -p rustynes-test-harness -p rustynes-mappers
           --features rustynes-test-harness/test-roms,rustynes-mappers/test-roms
