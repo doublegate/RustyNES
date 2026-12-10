@@ -25,6 +25,19 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Security
+
+- **Config backups are tightened to owner-only as they rotate.** v3.7.2
+  created every new `config.toml.bak` at 0600, but a backup already sitting at
+  0644 (an older build's migration backup under a 022 umask, or a manual
+  restore) kept that mode as it moved to `.bak.1` and `.bak.2`, so the
+  RetroAchievements token in it stayed readable by other local users for two
+  more saves. Each backup a rotation moves is now set to 0600 when it is a
+  regular file (a symlink is left alone, since a chmod would follow it). The
+  chmod is best effort and never fails the save. Pinned by
+  `a_rotation_tightens_the_backups_it_moves`, which fails on the v3.7.2 code
+  with `.bak.1` at 0644.
+
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
 
 ### Added

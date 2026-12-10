@@ -2928,6 +2928,31 @@ fn newest_backup_already_holds(newest_backup: &Path, previous: &[u8]) -> bool {
     true
 }
 
+/// Step 2's tightening of a backup it has just moved to `.bak.1` or `.bak.2`.
+///
+/// A `.bak` left at 0644 (an older build's migration backup under a 022
+/// umask, or a manual restore) would otherwise keep that mode as it ages
+/// through the slots, and with it the `RetroAchievements` token readable by
+/// other users for two more saves. Only a regular file is touched, judged by
+/// `symlink_metadata`, because `set_permissions` follows a symlink and would
+/// chmod whatever it points at. Best effort: the save itself has not failed,
+/// so a chmod error (a read-only mount, a file owned by someone else) is not
+/// turned into one. A no-op off Unix.
+fn tighten_moved_backup(moved: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(meta) = fs::symlink_metadata(moved)
+            && meta.file_type().is_file()
+            && meta.permissions().mode() & 0o7777 != CONFIG_BACKUP_MODE
+        {
+            let _ = fs::set_permissions(moved, fs::Permissions::from_mode(CONFIG_BACKUP_MODE));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = moved;
+}
+
 /// How many staging names to try past ones already taken (an orphan from a
 /// crashed run whose pid the OS has since reused), as `atomic_write` does for
 /// its scratch names.
@@ -2970,7 +2995,7 @@ fn rotate_config_backups_with(
     let rotate = || -> std::io::Result<()> {
         for i in (1..backups.len()).rev() {
             match fs::rename(&backups[i - 1], &backups[i]) {
-                Ok(()) => {}
+                Ok(()) => tighten_moved_backup(&backups[i]),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
@@ -4975,6 +5000,34 @@ start = "Start"
             .expect("chmod");
         std::fs::write(&backups[1], b"B").expect(".bak.1");
         (dir, path, backups)
+    }
+
+    /// v3.7.3 — a rotation tightens every backup it MOVES to
+    /// [`CONFIG_BACKUP_MODE`]. A `.bak` left at 0644 by an older build or a
+    /// manual restore used to keep its mode as it aged into `.bak.1` and
+    /// `.bak.2`, so the `RetroAchievements` token it holds stayed readable by
+    /// other users for two more saves.
+    #[cfg(unix)]
+    #[test]
+    fn a_rotation_tightens_the_backups_it_moves() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
+        std::fs::write(&backups[0], b"old").expect(".bak");
+        std::fs::set_permissions(&backups[0], std::fs::Permissions::from_mode(0o644))
+            .expect("chmod .bak");
+        std::fs::write(&backups[1], b"older").expect(".bak.1");
+        std::fs::set_permissions(&backups[1], std::fs::Permissions::from_mode(0o644))
+            .expect("chmod .bak.1");
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"new");
+        assert_eq!(std::fs::read(&backups[1]).expect(".bak.1"), b"old");
+        assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"older");
+        for backup in &backups {
+            assert_eq!(mode(backup), CONFIG_BACKUP_MODE, "{}", backup.display());
+        }
     }
 
     /// v3.7.2 — the no-churn shortcut (`.bak` already equals the live file)
