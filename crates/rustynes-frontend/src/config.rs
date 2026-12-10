@@ -5153,8 +5153,10 @@ start = "Start"
         }
         // On macOS, pin the reason the round trip is skipped, through the
         // function under test: the save surfaces the filesystem's refusal as
-        // `ConfigError::Io` carrying EILSEQ, instead of panicking or writing a
-        // backup. If a macOS filesystem ever accepts the name, this turns red
+        // `ConfigError::Io` carrying EILSEQ instead of panicking. (No backup
+        // check: the file never existed, so no rotation is attempted, and
+        // `exists()` on a name APFS refuses is false whatever happened, so it
+        // could not detect a regression.) If a macOS filesystem ever accepts the name, this turns red
         // and the skip gets revisited. CI's macOS runners use APFS; HFS+ or a
         // network volume may refuse with a different errno, which would also
         // turn this red rather than pass silently. (`libc` is an optional
@@ -5169,10 +5171,6 @@ start = "Start"
                 }
                 other => panic!("APFS should refuse a non-UTF-8 name with EILSEQ, got {other:?}"),
             }
-            assert!(
-                !backups[0].exists(),
-                "a refused save must not leave a backup behind"
-            );
         }
     }
 
