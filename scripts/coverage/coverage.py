@@ -449,10 +449,10 @@ def mapper_dir_name(mapper: int) -> str:
 # embedded fallback (absorbs categorize_screenshots' static table).
 # --------------------------------------------------------------------------- #
 
-# Regenerated from tier.rs at v3.2.0 (51 / 114 / 26: 47, 121, 154, 191 and
-# 243 promoted under D23); BestEffort brought up to v3.7.2 (51 / 130 / 36:
-# 59, 108, 196, 199, 216, 222, 224, 319 and 558 added); used only if that
-# file cannot be parsed.
+# Matches tier.rs at v3.7.2: 51 Core / 130 Curated / 36 BestEffort (v3.2.0
+# promoted 47, 121, 154, 191 and 243 under D23; v3.7.2 added 59, 108, 196,
+# 199, 216, 222, 224, 319 and 558 to BestEffort). Used only if that file
+# cannot be parsed.
 _FALLBACK_CORE = {
     0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13, 16, 18, 19, 21, 22, 23, 24, 25, 26,
     32, 33, 34, 48, 64, 65, 66, 67, 68, 69, 70, 71, 73, 75, 78, 80, 82, 85,
