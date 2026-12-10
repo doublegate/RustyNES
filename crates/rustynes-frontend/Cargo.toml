@@ -397,6 +397,17 @@ rustynes-hdpack = { workspace = true, optional = true }
 # crate.
 libc = { version = "0.2", optional = true }
 
+# v3.7.3 — the config backups' permission tightening (`src/config.rs`,
+# `tighten_backup_slot`) opens each backup slot with `O_NOFOLLOW | O_NONBLOCK`
+# and chmods the open descriptor, so a symlink swapped into a slot is never
+# followed. Those flags (and `ELOOP`) have per-platform values that `std` does
+# not export, so every Unix build needs `libc`, not only one with `emu-thread`
+# / `script-ipc` / `memif`. Constants only: no `unsafe` is added. The same
+# `libc` 0.2 is already in the lock file (and already this crate's optional
+# dependency above), so this adds no crate.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # v1.3.0 Sprint 1.1 — wasm32 target dependencies.
 #
 # The native dep stack above (`winit`/`wgpu`/`cpal`/`egui`/`gilrs`/

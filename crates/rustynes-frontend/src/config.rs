@@ -2868,9 +2868,16 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 /// backed it up and then failed to replace it), nothing rotates: rotating
 /// again would push a genuinely older version off the end on every retry.
 /// That shortcut is taken only for a `.bak` that is a regular file (not a
-/// symlink) at [`CONFIG_BACKUP_MODE`] (see `newest_backup_already_holds`),
-/// and it still runs step 4, the directory fsync, since the save that
-/// installed `.bak` may have failed there.
+/// symlink) whose mode is, or can be narrowed to, within
+/// [`CONFIG_BACKUP_MODE`] (see `newest_backup_already_holds`), and it still
+/// runs step 4, the directory fsync, since the save that installed `.bak` may
+/// have failed there.
+///
+/// On both paths every existing backup slot is then narrowed to owner-only
+/// access (`tighten_backup_slot`; v3.7.3), so a backup an older build or a
+/// manual restore left at 0644 does not keep the `RetroAchievements` token
+/// readable by other users while it ages through the slots, or while
+/// unchanged saves leave it in place.
 ///
 /// The live file itself is never renamed or written here.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
@@ -2893,65 +2900,145 @@ const fn sync_backup_dir(_newest_backup: &Path) -> std::io::Result<()> {
 
 /// Whether `.bak` already holds exactly `previous` AND may be kept as it is.
 ///
-/// It must be a regular file, judged by `symlink_metadata` so a symlink at
+/// It must be a regular file, opened by [`open_backup_slot`] so a symlink at
 /// `.bak` is never followed: a link (whatever its target holds) is not a
 /// backup, and returns false so the normal stage, rotate and install path
-/// replaces it with a regular file. On Unix it must also end up at exactly
-/// [`CONFIG_BACKUP_MODE`]: a matching `.bak` left at 0644 (an older build's
-/// migration backup under a 022 umask, or a manual restore) would keep the
-/// `RetroAchievements` token readable by other users, so it is chmodded to
-/// 0600, and if that fails this returns false and the normal path installs a
-/// fresh 0600 copy instead.
+/// replaces it with a regular file. The bytes are read from the descriptor
+/// that was checked, not by reopening the path. On Unix its mode must also
+/// end up within [`CONFIG_BACKUP_MODE`]: a matching `.bak` left at 0644 (an
+/// older build's migration backup under a 022 umask, or a manual restore)
+/// would keep the `RetroAchievements` token readable by other users, so it is
+/// narrowed by [`narrow_backup_mode`] (to 0600 there; a stricter 0400 is kept
+/// as it is), and if that fails this returns false and the normal path
+/// installs a fresh 0600 copy instead.
 fn newest_backup_already_holds(newest_backup: &Path, previous: &[u8]) -> bool {
-    let Ok(meta) = fs::symlink_metadata(newest_backup) else {
+    use std::io::Read as _;
+    let Ok(Some(mut file)) = open_backup_slot(newest_backup) else {
         return false;
     };
-    if !meta.file_type().is_file() {
-        return false;
-    }
-    if !fs::read(newest_backup).is_ok_and(|bytes| bytes == previous) {
-        return false;
-    }
+    let mut bytes = Vec::with_capacity(previous.len());
+    let holds = file.read_to_end(&mut bytes).is_ok() && bytes == previous;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if meta.permissions().mode() & 0o7777 != CONFIG_BACKUP_MODE
-            && fs::set_permissions(
-                newest_backup,
-                fs::Permissions::from_mode(CONFIG_BACKUP_MODE),
-            )
-            .is_err()
-        {
-            return false;
-        }
-    }
-    true
+    let holds = holds && narrow_backup_mode(&file).is_ok();
+    holds
 }
 
-/// Step 2's tightening of a backup it has just moved to `.bak.1` or `.bak.2`.
+/// Open the backup slot `slot` for reading, without following a symlink, and
+/// return it only when it is a regular file: `Ok(None)` when the slot is
+/// empty, a symlink, or anything else that is not a regular file (a FIFO, a
+/// socket, a directory). Those are not backups this code made, so they are
+/// neither read nor chmodded.
 ///
-/// A `.bak` left at 0644 (an older build's migration backup under a 022
-/// umask, or a manual restore) would otherwise keep that mode as it ages
-/// through the slots, and with it the `RetroAchievements` token readable by
-/// other users for two more saves. Only a regular file is touched, judged by
-/// `symlink_metadata`, because `set_permissions` follows a symlink and would
-/// chmod whatever it points at. Best effort: the save itself has not failed,
-/// so a chmod error (a read-only mount, a file owned by someone else) is not
-/// turned into one. A no-op off Unix (split like [`sync_backup_dir`], so the
-/// no-op is a `const fn` there).
+/// Threat model, on Unix: the backups sit in the user's config directory, and
+/// a process that can write there (another local user on a misconfigured,
+/// group- or world-writable directory, or a hostile program running as the
+/// user) could swap a symlink into a slot between a check and a use. A
+/// `symlink_metadata` check followed by a path-based `chmod` would follow that
+/// symlink and chmod (or read) whatever it points at. So the slot is opened
+/// once with `O_NOFOLLOW` (a symlink fails the open with `ELOOP`) and
+/// `O_NONBLOCK` (a FIFO swapped in cannot block the save waiting for a
+/// writer), the file type is taken from that descriptor (`fstat`), and every
+/// later read and chmod goes through the same descriptor (`fchmod`): there is
+/// no second path lookup to race. A non-regular file found by the open
+/// itself failing (`ENXIO` for a socket, or a platform's own error for
+/// `O_NOFOLLOW` on a link) is recognised by `symlink_metadata` after the fact,
+/// which only decides whether the failure is worth a warning; it acts on
+/// nothing.
+///
+/// Off Unix there is no `O_NOFOLLOW`; the slot is checked with
+/// `symlink_metadata` and opened by path, as before v3.7.3.
+fn open_backup_slot(slot: &Path) -> std::io::Result<Option<fs::File>> {
+    #[cfg(unix)]
+    let opened = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(slot)
+    };
+    #[cfg(not(unix))]
+    let opened = match fs::symlink_metadata(slot) {
+        Ok(meta) if meta.file_type().is_file() => fs::File::open(slot),
+        Ok(_) => return Ok(None),
+        Err(e) => Err(e),
+    };
+    let file = match opened {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
+        Err(e) => {
+            // Not a regular file (a link on a platform that reports
+            // `O_NOFOLLOW` differently, a socket): skip it. Otherwise the
+            // open really failed (`EACCES` on a slot with no owner read).
+            return match fs::symlink_metadata(slot) {
+                Ok(meta) if !meta.file_type().is_file() => Ok(None),
+                _ => Err(e),
+            };
+        }
+    };
+    if file.metadata()?.file_type().is_file() {
+        Ok(Some(file))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Narrow the open backup `file` to at most [`CONFIG_BACKUP_MODE`]: clear
+/// group and other access, the execute bits, and setuid, setgid and sticky,
+/// and never ADD a bit, so a 0400 backup stays 0400 rather than widening to
+/// 0600. The mode is changed (with `fchmod`, through the descriptor) only when
+/// narrowing changes it.
 #[cfg(unix)]
-fn tighten_moved_backup(moved: &Path) {
+fn narrow_backup_mode(file: &fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    if let Ok(meta) = fs::symlink_metadata(moved)
-        && meta.file_type().is_file()
-        && meta.permissions().mode() & 0o7777 != CONFIG_BACKUP_MODE
-    {
-        let _ = fs::set_permissions(moved, fs::Permissions::from_mode(CONFIG_BACKUP_MODE));
+    let mode = file.metadata()?.permissions().mode() & 0o7777;
+    let narrowed = mode & CONFIG_BACKUP_MODE;
+    if narrowed != mode {
+        file.set_permissions(fs::Permissions::from_mode(narrowed))?;
+    }
+    Ok(())
+}
+
+/// Narrow one backup slot to owner-only access (see [`narrow_backup_mode`]),
+/// after a rotation and on the no-churn shortcut alike, for every slot and
+/// not only the ones a rotation moved: a `.bak.2` left at 0644 while `.bak.1`
+/// is missing is never renamed, and an unchanged save rotates nothing, yet
+/// either would keep the `RetroAchievements` token readable by other users.
+///
+/// An empty slot, a symlink or another non-regular file is skipped silently
+/// (see [`open_backup_slot`]: a link in a slot is not ours to chmod). Any
+/// other failure (a FAT, exFAT or CIFS mount that does not store POSIX modes,
+/// a file owned by another user, a slot with no owner read so the open fails
+/// with `EACCES`) is reported as a warning naming the path and the error,
+/// never the contents, and does not fail the save: the backup is still a
+/// backup, and the live file has not been touched. A no-op off Unix (split
+/// like [`sync_backup_dir`], so the no-op is a `const fn` there).
+#[cfg(unix)]
+fn tighten_backup_slot(slot: &Path) {
+    let tightened = open_backup_slot(slot)
+        .and_then(|file| file.map_or(Ok(()), |file| narrow_backup_mode(&file)));
+    if let Err(e) = tightened {
+        // A slot that could not be opened (no owner read) but whose mode is
+        // already within `CONFIG_BACKUP_MODE` (0200, 0000) needs nothing, so
+        // it is not worth a warning. This `lstat` only decides that; it
+        // changes nothing.
+        let already_narrow = fs::symlink_metadata(slot).is_ok_and(|meta| {
+            use std::os::unix::fs::PermissionsExt as _;
+            meta.permissions().mode() & 0o7777 & !CONFIG_BACKUP_MODE == 0
+        });
+        if already_narrow {
+            return;
+        }
+        eprintln!(
+            "rustynes: could not restrict the config backup {} to owner-only access: {e}",
+            slot.display()
+        );
     }
 }
 
 #[cfg(not(unix))]
-const fn tighten_moved_backup(_moved: &Path) {}
+const fn tighten_backup_slot(_slot: &Path) {}
 
 /// How many staging names to try past ones already taken (an orphan from a
 /// crashed run whose pid the OS has since reused), as `atomic_write` does for
@@ -2972,6 +3059,12 @@ fn rotate_config_backups_with(
     // Already kept: see the doc comment. The barrier still runs, because the
     // save that installed this `.bak` may have failed at exactly step 4.
     if newest_backup_already_holds(&backups[0], previous) {
+        // `.bak` itself was narrowed above (the loop finds it already
+        // narrow); the older slots are narrowed here, since an unchanged
+        // save never moves them.
+        for slot in &backups {
+            tighten_backup_slot(slot);
+        }
         sync_dir(&backups[0])?;
         return Ok(());
     }
@@ -2995,7 +3088,7 @@ fn rotate_config_backups_with(
     let rotate = || -> std::io::Result<()> {
         for i in (1..backups.len()).rev() {
             match fs::rename(&backups[i - 1], &backups[i]) {
-                Ok(()) => tighten_moved_backup(&backups[i]),
+                Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
@@ -3003,10 +3096,17 @@ fn rotate_config_backups_with(
         // 3. Install.
         fs::rename(&staged, &backups[0])
     };
-    if let Err(e) = rotate() {
+    let rotated = rotate();
+    if rotated.is_err() {
         let _ = fs::remove_file(&staged);
-        return Err(e.into());
     }
+    // Narrow every slot to owner-only, moved or not (a `.bak.2` behind a
+    // missing `.bak.1` is never renamed), and even after a failed rename,
+    // which may already have moved an older backup up a slot.
+    for slot in &backups {
+        tighten_backup_slot(slot);
+    }
+    rotated?;
     // 4. Sync the backups' directory.
     sync_dir(&backups[0])?;
     Ok(())
@@ -5002,7 +5102,26 @@ start = "Start"
         (dir, path, backups)
     }
 
-    /// v3.7.3 — a rotation tightens every backup it MOVES to
+    /// The full mode of `p` including setuid, setgid and sticky (`0o7777`),
+    /// not following a symlink.
+    #[cfg(unix)]
+    fn full_mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::symlink_metadata(p)
+            .expect("lstat")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[cfg(unix)]
+    fn write_at(p: &Path, bytes: &[u8], mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(p, bytes).expect("write");
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    /// v3.7.3 — a rotation narrows every backup it MOVES to
     /// [`CONFIG_BACKUP_MODE`]. A `.bak` left at 0644 by an older build or a
     /// manual restore used to keep its mode as it aged into `.bak.1` and
     /// `.bak.2`, so the `RetroAchievements` token it holds stayed readable by
@@ -5010,24 +5129,166 @@ start = "Start"
     #[cfg(unix)]
     #[test]
     fn a_rotation_tightens_the_backups_it_moves() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
         let backups = config_backup_paths(&path);
-        let mode = |p: &Path| std::fs::metadata(p).expect("stat").permissions().mode() & 0o777;
-        std::fs::write(&backups[0], b"old").expect(".bak");
-        std::fs::set_permissions(&backups[0], std::fs::Permissions::from_mode(0o644))
-            .expect("chmod .bak");
-        std::fs::write(&backups[1], b"older").expect(".bak.1");
-        std::fs::set_permissions(&backups[1], std::fs::Permissions::from_mode(0o644))
-            .expect("chmod .bak.1");
+        write_at(&backups[0], b"old", 0o644);
+        write_at(&backups[1], b"older", 0o644);
         rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
         assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"new");
         assert_eq!(std::fs::read(&backups[1]).expect(".bak.1"), b"old");
         assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"older");
         for backup in &backups {
-            assert_eq!(mode(backup), CONFIG_BACKUP_MODE, "{}", backup.display());
+            assert_eq!(
+                full_mode(backup),
+                CONFIG_BACKUP_MODE,
+                "{}",
+                backup.display()
+            );
         }
+    }
+
+    /// v3.7.3 — a `.bak.2` at 0644 behind a MISSING `.bak.1` is never renamed
+    /// (the `.bak.1` -> `.bak.2` rename finds nothing to move), so only
+    /// narrowing every slot, moved or not, reaches it.
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_behind_a_missing_slot_is_tightened() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[2], b"oldest", 0o644);
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        assert!(!backups[1].exists(), ".bak.1 still missing");
+        assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"oldest");
+        assert_eq!(full_mode(&backups[2]), CONFIG_BACKUP_MODE, ".bak.2");
+    }
+
+    /// v3.7.3 — the no-churn shortcut (an unchanged save, so nothing rotates)
+    /// still narrows the older slots: before, a `.bak.1` at 0644 kept its mode
+    /// for as long as the saves did not change the file.
+    #[cfg(unix)]
+    #[test]
+    fn the_no_churn_shortcut_tightens_the_older_backups() {
+        let (_dir, path, backups) = matching_backup_at(0o600);
+        write_at(&backups[1], b"B", 0o644);
+        write_at(&backups[2], b"C", 0o640);
+        rotate_config_backups_with(&path, b"A", stage_backup, |_| Ok(())).expect("shortcut");
+        assert_eq!(
+            std::fs::read(&backups[1]).expect(".bak.1"),
+            b"B",
+            "nothing rotated"
+        );
+        for backup in &backups {
+            assert_eq!(
+                full_mode(backup),
+                CONFIG_BACKUP_MODE,
+                "{}",
+                backup.display()
+            );
+        }
+    }
+
+    /// v3.7.3 — tightening only NARROWS: a backup already stricter than
+    /// [`CONFIG_BACKUP_MODE`] (0400) stays 0400, on a rotation and on the
+    /// no-churn shortcut. Before, both forced it to 0600, granting owner
+    /// write it did not have.
+    #[cfg(unix)]
+    #[test]
+    fn a_stricter_backup_is_not_widened() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[0], b"old", 0o400);
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        assert_eq!(std::fs::read(&backups[1]).expect(".bak.1"), b"old");
+        assert_eq!(full_mode(&backups[1]), 0o400, ".bak.1 after a rotation");
+        let (_dir, path, backups) = matching_backup_at(0o400);
+        rotate_config_backups_with(&path, b"A", stage_backup, |_| Ok(())).expect("shortcut");
+        assert_eq!(
+            std::fs::read(&backups[1]).expect(".bak.1"),
+            b"B",
+            "nothing rotated"
+        );
+        assert_eq!(full_mode(&backups[0]), 0o400, ".bak on the shortcut");
+    }
+
+    /// v3.7.3 — setuid, setgid and sticky are cleared too (the mode is
+    /// masked with `0o7777`, not `0o777`). The sticky bit is set only where
+    /// the platform lets an unprivileged owner set it on a regular file
+    /// (macOS refuses with `EFTYPE`); setuid is used otherwise.
+    #[cfg(unix)]
+    #[test]
+    fn special_mode_bits_are_cleared() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[0], b"old", 0o4600);
+        std::fs::write(&backups[1], b"older").expect(".bak.1");
+        if std::fs::set_permissions(&backups[1], std::fs::Permissions::from_mode(0o1600)).is_err() {
+            std::fs::set_permissions(&backups[1], std::fs::Permissions::from_mode(0o4644))
+                .expect("chmod .bak.1");
+        }
+        assert_ne!(full_mode(&backups[0]) & 0o7000, 0, "precondition: .bak");
+        assert_ne!(full_mode(&backups[1]) & 0o7000, 0, "precondition: .bak.1");
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        for backup in &backups {
+            assert_eq!(
+                full_mode(backup),
+                CONFIG_BACKUP_MODE,
+                "{}",
+                backup.display()
+            );
+        }
+    }
+
+    /// v3.7.3 — a symlink in a backup slot is never followed, on a rotation
+    /// or on the no-churn shortcut: the slot is opened with `O_NOFOLLOW` and
+    /// chmodded through that descriptor, so the link's 0644 target (which is
+    /// not a backup this code made) keeps its mode, and the link stays a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_in_a_backup_slot_is_not_followed() {
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let target = elsewhere.path().join("target");
+        write_at(&target, b"not a backup", 0o644);
+        // A rotation: the link at `.bak.1` moves to `.bak.2`.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[0], b"old", 0o644);
+        std::os::unix::fs::symlink(&target, &backups[1]).expect("symlink .bak.1");
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        assert!(backups[2].is_symlink(), ".bak.2 is the moved link");
+        assert_eq!(full_mode(&backups[1]), CONFIG_BACKUP_MODE, ".bak.1");
+        assert_eq!(full_mode(&target), 0o644, "target after a rotation");
+        // The no-churn shortcut, with the link left in place at `.bak.1`.
+        let (_dir, path, backups) = matching_backup_at(0o600);
+        std::fs::remove_file(&backups[1]).expect("rm .bak.1");
+        std::os::unix::fs::symlink(&target, &backups[1]).expect("symlink .bak.1");
+        rotate_config_backups_with(&path, b"A", stage_backup, |_| Ok(())).expect("shortcut");
+        assert!(backups[1].is_symlink(), ".bak.1 is still the link");
+        assert_eq!(full_mode(&target), 0o644, "target after the shortcut");
+        assert_eq!(std::fs::read(&target).expect("target"), b"not a backup");
+    }
+
+    /// v3.7.3 — tightening is best effort: a backup its owner cannot read
+    /// (0044, so the `O_RDONLY` open fails with `EACCES`) is reported with a
+    /// warning and does not fail the save, and it is not chmodded by path as
+    /// a fallback. (Run as root the open succeeds and the slot is narrowed to
+    /// 0044 & 0600 = 0; either way the rotation completes.)
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_backup_does_not_fail_the_rotation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[0], b"old", 0o044);
+        rotate_config_backups_with(&path, b"new", stage_backup, |_| Ok(())).expect("rotate");
+        assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"new");
+        let moved = full_mode(&backups[1]);
+        assert!(moved == 0o044 || moved == 0, ".bak.1 moved: {moved:o}");
     }
 
     /// v3.7.2 — the no-churn shortcut (`.bak` already equals the live file)
