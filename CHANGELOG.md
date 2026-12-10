@@ -25,6 +25,8 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
+
 ### Added
 
 - **Mapper 59 (BMC-T3H53 / BMC-D1038), an address-latched multicart.** A write

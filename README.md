@@ -1,15 +1,11 @@
 # RustyNES
 
-<img src="assets/RustyNES_Icon_Pack/transparent/icon/rustynes-icon-transparent-256.png" alt="RustyNES icon: an NES cartridge with an RN monogram" width="150">
-
-> **Precise. Pure. Powerful.**
-
 <p align="center">
   <img src="assets/RustyNES_Icon_Pack/branding/rustynes-banner-1500x500.png" alt="RustyNES banner: Precise. Pure. Powerful." width="800">
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions"><img src="https://github.com/doublegate/RustyNES/workflows/CI/badge.svg" alt="Build Status"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.1-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100-orange.svg" alt="Rust: 1.100"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.2-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-217-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -81,6 +77,10 @@ install required.
 
 ---
 
+<img src="assets/RustyNES_Icon_Pack/transparent/icon/rustynes-icon-transparent-256.png" alt="RustyNES icon: an NES cartridge with an RN monogram" width="150">
+
+**Precise. Pure. Powerful.**
+
 ## Quick start
 
 ### Download
@@ -98,21 +98,24 @@ tar xf rustynes-<tag>-<target>.tar.gz && ./rustynes path/to/rom.nes
 Expand-Archive rustynes-<tag>-x86_64-pc-windows-msvc.zip; .\rustynes.exe path\to\rom.nes
 ```
 
-Launch it without a ROM and use **F12**, the File menu, or drag and drop a
-`.nes`, `.fds`, `.unf` or `.zip` onto the window. The macOS archive also holds
+Launch it without a ROM (from a terminal or from the Linux archive's desktop
+entry) and it opens the empty window; use **F12**, the File menu, or drag and
+drop a `.nes`, `.fds`, `.unf` or `.zip` onto it. (Before v3.7.2 a bare launch
+printed the help and exited, so the desktop entry failed to start.) The macOS archive also holds
 a `RustyNES.app`, signed ad hoc rather than notarized: allow it once in System
 Settings > Privacy & Security, or run
 `xattr -dr com.apple.quarantine RustyNES.app`.
 
 ### Build from source
 
-You need **Rust 1.100** (pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs)
+You need **Rust 1.100.1** (pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs)
 installs it) and Git.
 
 ```bash
 git clone https://github.com/doublegate/RustyNES.git
 cd RustyNES
 cargo run --release -p rustynes-frontend -- path/to/rom.nes
+cargo run --release -p rustynes-frontend    # no ROM: opens the empty window
 
 # Everything native at once: RetroAchievements, Lua, host IPC, HD packs,
 # debugger telemetry and A/V recording.
@@ -140,6 +143,28 @@ netplay.
 The hosted build is at **[doublegate.github.io/RustyNES](https://doublegate.github.io/RustyNES/)**.
 To build it yourself, install [trunk](https://trunkrs.dev) and run `trunk serve`
 in `crates/rustynes-frontend/web`.
+
+### Settings and where they live
+
+The desktop build keeps its settings in one `config.toml` (on Linux
+`~/.config/rustynes/config.toml`; `rustynes help config` lists the path on
+every platform). A save that changes it first copies the previous file to
+`config.toml.bak`, shifting older copies to `.bak.1` and `.bak.2`, so the last
+three different configurations are kept; the copies are readable by your user
+only (`0600`), because the file can hold a RetroAchievements token. Two
+environment variables move everything, for a portable install or a second
+profile:
+
+```bash
+RUSTYNES_CONFIG_DIR=/path/to/profile/config \
+RUSTYNES_DATA_DIR=/path/to/profile/data rustynes path/to/rom.nes
+```
+
+`RUSTYNES_CONFIG_DIR` replaces the config directory and `RUSTYNES_DATA_DIR`
+the data directory (save states, battery saves, cheats, per-game settings), on
+every platform. CI runs every test step under a fresh home with both set, and
+the frontend's unit tests cannot obtain the real config path at all
+([file locations](docs/user-guide/file-locations.md)).
 
 ---
 
@@ -392,7 +417,7 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.1 "Imprint"** (2026-11-15). What it
+RustyNES's current release is **v3.7.2 "Welcome"** (2026-12-10). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
@@ -414,8 +439,8 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.2:** the MiSTer core's open save-transfer issue and the deferred
-  timing runs.
+- **v3.7.3:** AccuracyCoin re-synced to its newest upstream release, with every
+  new or changed test passed in both cores.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.
 - **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
@@ -532,6 +557,8 @@ pull request.
 - The shader authors whose looks RustyNES reimplements: CRT-Royale, crt-guest-advanced,
   Sony Megatron, [NTSC-CRT](https://github.com/LMP88959/NTSC-CRT) and Bisqwit's
   composite model.
+- **lordra9-svg**, who contributed nine mapper families in v3.7.2 (59, 108, 196,
+  199, 216, 222, 224, 319 and 558).
 
 Full attribution is in [`NOTICE`](NOTICE).
 
