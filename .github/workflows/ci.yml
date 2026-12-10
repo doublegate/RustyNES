@@ -640,7 +640,7 @@ jobs:
       # offers no override for that internal metadata call, so it errors before
       # running a single test (`cargo metadata --all-features` exits 101). Plain
       # `cargo test` with explicit features stays the runner.
-      # v3.7.2 (#695) — every step that runs frontend tests goes through
+      # v3.7.2 — every step that runs frontend tests goes through
       # `scripts/ci/isolated-home.sh`: HOME / XDG_CONFIG_HOME / XDG_DATA_HOME
       # point at $RUNNER_TEMP, so no test can reach a real home's config.
       # `shell: bash` so Windows runs Git Bash, not whichever `bash` pwsh finds.

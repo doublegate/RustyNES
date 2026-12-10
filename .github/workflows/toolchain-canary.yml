@@ -53,5 +53,5 @@ jobs:
       - name: Clippy (workspace, all targets)
         run: cargo +${{ matrix.toolchain }} clippy --workspace --all-targets -- -D warnings
       - name: Tests (workspace)
-        # v3.7.2 (#695) — scratch HOME / XDG dirs for the test run.
+        # v3.7.2 — scratch HOME / XDG dirs for the test run.
         run: bash scripts/ci/isolated-home.sh cargo +${{ matrix.toolchain }} test --workspace

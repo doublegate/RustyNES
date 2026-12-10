@@ -7,10 +7,10 @@
 #
 #   bash scripts/ci/isolated-home.sh cargo test --workspace
 #
-# Why (v3.7.2, PR #695 round 2): a frontend unit test drove `App::load_rom_at`,
-# whose Recent-ROMs update saved the config to `Config::default_path()`, and
-# overwrote a developer's real `~/.config/rustynes/config.toml`. The code now
-# refuses that under `cfg(test)`, but on a self-hosted runner the runner's own
+# Why (v3.7.2): a frontend unit test that drives `App::load_rom_at` reaches a
+# Recent-ROMs config save, and with nothing in the way that save overwrites a
+# real `~/.config/rustynes/config.toml`. The code refuses that under
+# `cfg(test)`, but on a self-hosted runner the runner's own
 # home is the only other thing between a test and a real user's files, so the
 # test steps also run with a scratch home. GitHub-hosted runners are throwaway
 # machines; this is cheap there and essential on a self-hosted one.
@@ -43,11 +43,22 @@ fi
 
 : "${RUNNER_TEMP:?RUNNER_TEMP is unset: this wrapper is for GitHub Actions steps}"
 
-# Keep the toolchain where it is before HOME moves.
-export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+# Keep the toolchain where it is before HOME moves. `${HOME:-}`: under
+# `set -u` an unset HOME must not abort the step; with neither HOME nor
+# CARGO_HOME / RUSTUP_HOME set, cargo and rustup keep their own defaults.
+if [ -z "${CARGO_HOME:-}" ] && [ -n "${HOME:-}" ]; then
+  export CARGO_HOME="$HOME/.cargo"
+fi
+if [ -z "${RUSTUP_HOME:-}" ] && [ -n "${HOME:-}" ]; then
+  export RUSTUP_HOME="$HOME/.rustup"
+fi
 
 scratch="$(mktemp -d "$RUNNER_TEMP/rustynes-test-home.XXXXXX")"
+# On Windows (Git Bash) hand native programs a mixed-form path (C:/...), which
+# both they and bash accept, rather than the /c/... form mktemp returns.
+if command -v cygpath >/dev/null 2>&1; then
+  scratch="$(cygpath -m "$scratch")"
+fi
 mkdir -p "$scratch/.config" "$scratch/.local/share" "$scratch/.cache" \
   "$scratch/AppData/Roaming" "$scratch/AppData/Local" \
   "$scratch/rustynes-config" "$scratch/rustynes-data"
@@ -61,5 +72,5 @@ export LOCALAPPDATA="$scratch/AppData/Local"
 export RUSTYNES_CONFIG_DIR="$scratch/rustynes-config"
 export RUSTYNES_DATA_DIR="$scratch/rustynes-data"
 
-echo "isolated-home: HOME=$HOME (CARGO_HOME=$CARGO_HOME, RUSTUP_HOME=$RUSTUP_HOME)" >&2
+echo "isolated-home: HOME=$HOME (CARGO_HOME=${CARGO_HOME:-default}, RUSTUP_HOME=${RUSTUP_HOME:-default})" >&2
 exec "$@"

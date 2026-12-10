@@ -21,13 +21,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+// Unit tests never resolve the platform directories (`default_path` /
+// `default_data_dir` return `None` there unless overridden), so the resolver
+// and its identifiers are compiled out of the test build.
+#[cfg(not(test))]
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Application identifier triple used by `directories` (qualifier, org, app).
+#[cfg(not(test))]
 const APP_QUALIFIER: &str = "dev";
+#[cfg(not(test))]
 const APP_ORG: &str = "DoubleGate";
+#[cfg(not(test))]
 const APP_NAME: &str = "RustyNES";
 
 /// Errors raised by [`Config::load_from`] / [`Config::save`].
@@ -2333,14 +2340,21 @@ impl Config {
     /// isolates integration tests, doc-tests and Windows, where the
     /// `cfg(test)` refusals below do not apply or `directories` ignores
     /// `HOME`. Also usable for a portable or second profile.
+    ///
+    /// In this crate's unit tests (`cfg(test)`) the platform directory is
+    /// never consulted: without [`CONFIG_DIR_ENV`] this is `None`, so a test
+    /// cannot obtain the developer's real `config.toml` path from it and hand
+    /// it to `save_to` or `fs::write`, around the refusals in
+    /// [`Self::save`] / [`Self::load_or_default`]. The same rule as
+    /// [`Self::default_data_dir`].
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        dir_or_override(
-            std::env::var_os(CONFIG_DIR_ENV),
-            ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
-                .map(|d| d.config_dir().to_path_buf()),
-        )
-        .map(|d| d.join("config.toml"))
+        #[cfg(test)]
+        let platform = None;
+        #[cfg(not(test))]
+        let platform = ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
+            .map(|d| d.config_dir().to_path_buf());
+        dir_or_override(std::env::var_os(CONFIG_DIR_ENV), platform).map(|d| d.join("config.toml"))
     }
 
     /// Resolve the standard data dir (used for save-state slots).
@@ -2639,11 +2653,10 @@ impl Config {
     /// # Panics
     ///
     /// v3.7.2 — always, in this crate's unit tests (`cfg(test)`), instead of
-    /// writing. Review round 2 on #695: a test that loaded a ROM through
-    /// `App::load_rom_at` reached a Recent-ROMs `config.save()` and overwrote
-    /// the developer's real `config.toml` with test defaults. `App` now saves
-    /// through its own `config_path` (`None` in tests); this guard is the
-    /// belt-and-braces half, so any future test path that still reaches the
+    /// writing: a test that loads a ROM through `App::load_rom_at` must not be
+    /// able to overwrite the developer's real `config.toml` with test
+    /// defaults. `App` saves through its own `config_path` (`None` in tests);
+    /// this guard is the second line, so any test path that still reaches the
     /// default location fails loudly rather than clobbering it. Tests that
     /// exercise saving use [`Self::save_to`] on a tempdir.
     pub fn save(&self) -> Result<(), ConfigError> {
@@ -2723,23 +2736,37 @@ fn default_path_for_message() -> String {
 
 /// v3.7.2 — the body of [`Config::save_to`] after serialisation, with the
 /// final replace injected so a test can make it fail AFTER the backup was
-/// taken (the failure the no-churn rule in `rotate_config_backups` exists
-/// for). Production passes `crate::atomic_write::write_atomic`.
+/// taken. Production passes `crate::atomic_write::write_atomic`.
+///
+/// - **Identical content:** nothing is written and nothing rotates, so an
+///   ordinary session saving unchanged settings does not churn the backups.
+///   The file and its directory are still fsynced (`resync_unchanged`): an
+///   earlier save may have installed exactly these bytes and then failed its
+///   directory fsync, reporting an error, and a retry that now returned `Ok`
+///   without the barrier would report durability it never established.
+/// - **Changed content:** the current file is kept as `.bak`
+///   (`rotate_config_backups`) BEFORE the replace; if that fails, the save
+///   fails and the live file is untouched.
+/// - **No file yet:** a plain replace.
 fn save_bytes_keeping_backups(
     path: &Path,
     bytes: &[u8],
     replace: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
-    // v3.7.2 — never replace a config without a recoverable copy.
+    save_bytes_keeping_backups_with(path, bytes, replace, resync_unchanged)
+}
+
+/// [`save_bytes_keeping_backups`] with the unchanged-content barrier injected,
+/// so a test can see it run (and fail) on that path.
+fn save_bytes_keeping_backups_with(
+    path: &Path,
+    bytes: &[u8],
+    replace: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    resync: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), ConfigError> {
     match fs::read(path) {
-        // Identical: nothing to write, and no backup churn from an ordinary
-        // session that saves unchanged settings.
-        Ok(old) if old == bytes => return Ok(()),
-        // Changed: rotate the backups and copy the CURRENT file to
-        // `<name>.bak` BEFORE the replace. If any of that fails, the save
-        // fails and the current file is untouched.
+        Ok(old) if old == bytes => return Ok(resync(path)?),
         Ok(old) => rotate_config_backups(path, &old)?,
-        // No file yet: nothing to keep.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
@@ -2747,19 +2774,48 @@ fn save_bytes_keeping_backups(
     Ok(())
 }
 
+/// The durability barrier for a save that found the bytes already in place:
+/// fsync the file (resolved through a symlink, as `write_atomic` resolves it)
+/// and then its directory, with no rewrite and no rotation. Unix only: on
+/// Windows `write_atomic`'s `MoveFileEx` already orders the metadata write and
+/// there is no directory handle to sync.
+#[cfg(unix)]
+fn resync_unchanged(path: &Path) -> std::io::Result<()> {
+    let real = crate::atomic_write::resolve_write_target(path);
+    fs::File::open(&real)?.sync_all()?;
+    crate::atomic_write::sync_parent_dir(&real)
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)] // the Unix signature
+const fn resync_unchanged(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// v3.7.2 — how many previous versions of `config.toml` a save keeps:
 /// `config.toml.bak` (the newest), `.bak.1` and `.bak.2` (the oldest).
 pub const CONFIG_BACKUPS: usize = 3;
 
+/// The mode every config backup is created at on Unix: owner read/write, and
+/// nothing else, whatever the live file's mode.
+///
+/// `config.toml` holds the `RetroAchievements` token, so a backup must never
+/// be readable by other users, whatever the umask: the staged file is created
+/// at this mode and then set to it exactly. It is not copied from the live
+/// file either. A read-only `config.toml` (0400) must not yield read-only
+/// backups, which the next rotation could not replace cleanly, and a loosened
+/// one must not yield readable copies of the token.
+pub const CONFIG_BACKUP_MODE: u32 = 0o600;
+
 /// The backup paths for `path`, newest first: `<name>.bak`, `<name>.bak.1`,
-/// ..., [`CONFIG_BACKUPS`] of them, beside the file.
+/// ..., [`CONFIG_BACKUPS`] of them, beside the file (beside the symlink, when
+/// `path` is one).
 ///
 /// The suffix is appended to the file name as an `OsString`, so a name that
 /// is not valid UTF-8 keeps its exact bytes. The application's own file is
 /// always `config.toml`, but its DIRECTORY comes from `$XDG_CONFIG_HOME` /
 /// the home directory and [`Config::save_to`] takes any path, and a lossy
-/// conversion would have put the backups beside a different,
-/// U+FFFD-mangled name (`CodeRabbit` on #695).
+/// conversion would put the backups beside a different, U+FFFD-mangled name.
 #[must_use]
 pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
     let name = path.file_name().map_or_else(
@@ -2781,83 +2837,92 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 
 /// v3.7.2 — keep the previous config before [`Config::save_to`] replaces it.
 ///
-/// Three steps, in this order:
+/// Four steps, in this order:
 ///
 /// 1. **Stage** `previous` (the live file's current bytes) into a fresh,
-///    exclusively created file in the same directory, and fsync it.
+///    exclusively created file in the backups' directory, at
+///    [`CONFIG_BACKUP_MODE`], and fsync it.
 /// 2. **Rotate**: `.bak.1` to `.bak.2` (dropping the old `.bak.2`), then
 ///    `.bak` to `.bak.1`.
 /// 3. **Install** the staged file as `.bak` with a rename.
+/// 4. **Sync** the backups' directory, so the new `.bak` survives a power loss
+///    even when it is NOT the directory the caller's final `write_atomic`
+///    syncs: with `config.toml` a symlink into another directory, the backups
+///    sit beside the link while `write_atomic` replaces (and syncs the
+///    directory of) the link's target.
 ///
 /// Staging comes FIRST so that the step most likely to fail, writing bytes
-/// (a full disk, a quota, an I/O error), fails before any existing backup
-/// has moved. Round 3 of #695 shifted the backups and only then wrote `.bak`;
-/// on ENOSPC the renames succeeded and the write failed, so one failed save
-/// dropped `.bak.2` and left no `.bak`, the no-churn check below could no
-/// longer fire, and every retry evicted another backup (Antigravity on
-/// #695). Now a staging failure leaves every backup exactly as it was.
+/// (a full disk, a quota, an I/O error), fails before any existing backup has
+/// moved: a staging failure leaves every backup exactly as it was. If the
+/// rotation had come first, a full disk would let the renames through and fail
+/// the write, so one failed save would drop `.bak.2` and leave no `.bak`, and
+/// each retry would evict another backup.
 ///
 /// What remains after staging is renames within one directory, which do not
 /// allocate data blocks. If one fails anyway, the staged copy is removed and
 /// the error returned; the live file is still untouched (the caller does not
 /// replace it), so nothing that existed is lost beyond the oldest slot this
-/// rotation was going to drop. The directory entries are made durable by the
-/// caller's final `write_atomic` of the live file, which fsyncs the same
-/// parent directory after its own rename.
+/// rotation was going to drop.
 ///
 /// When the newest backup already equals the live file (an earlier save
 /// backed it up and then failed to replace it), nothing rotates: rotating
-/// again would push a genuinely older version off the end on every retry
-/// (`CodeRabbit` on #695).
+/// again would push a genuinely older version off the end on every retry.
 ///
 /// The live file itself is never renamed or written here.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
-    let mode = backup_mode(path);
-    rotate_config_backups_with(path, previous, |staged, bytes| {
-        stage_backup(staged, bytes, mode)
-    })
+    rotate_config_backups_with(path, previous, stage_backup, sync_backup_dir)
 }
 
-/// v3.7.2 — the permission bits a backup of `path` gets: the live file's own,
-/// but never wider than `0o600`, and `0o600` when they cannot be read.
-///
-/// `config.toml` holds the `RetroAchievements` token, and `atomic_write` keeps
-/// it at its existing mode (`0o600` for a new file). A backup is the same
-/// secret, so it must not be readable by anyone the live file is not: the
-/// staged file is created with this mode and then set to it exactly, so the
-/// umask cannot widen it (security review on #695: round 4's staging used
-/// `OpenOptions` defaults, so every `.bak*` landed at the umask's `0o644`).
-/// Masking with `0o600` also means a user who loosened the live file does not
-/// get group- or world-readable copies of the token. The renames that rotate
-/// backups keep each file's mode.
+/// Step 4 of [`rotate_config_backups`]: fsync the directory holding the
+/// backups (an unsupported directory fsync is excused, as for
+/// `write_atomic`). A no-op off Unix.
 #[cfg(unix)]
-fn backup_mode(path: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt as _;
-    fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o600)
+fn sync_backup_dir(newest_backup: &Path) -> std::io::Result<()> {
+    crate::atomic_write::sync_parent_dir(newest_backup)
 }
 
-/// No Unix permission bits off Unix; the value is unused there.
 #[cfg(not(unix))]
-const fn backup_mode(_path: &Path) -> u32 {
-    0o600
+#[allow(clippy::unnecessary_wraps)] // the Unix signature
+const fn sync_backup_dir(_newest_backup: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
-/// [`rotate_config_backups`] with the staging write injected, so a test can
-/// make the BACKUP write fail (ENOSPC, a quota) and check that no existing
-/// backup moved. Production passes `stage_backup`.
+/// How many staging names to try past ones already taken (an orphan from a
+/// crashed run whose pid the OS has since reused), as `atomic_write` does for
+/// its scratch names.
+const STAGE_ATTEMPTS: u32 = 8;
+
+/// [`rotate_config_backups`] with the staging write and the directory sync
+/// injected, so a test can make the BACKUP write fail (ENOSPC, a quota) and
+/// check that no existing backup moved, or see which directory is synced.
+/// Production passes `stage_backup` and `sync_backup_dir`.
 fn rotate_config_backups_with(
     path: &Path,
     previous: &[u8],
-    stage: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+    stage: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
+    sync_dir: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
     let backups = config_backup_paths(path);
     // Already kept: see the doc comment.
     if fs::read(&backups[0]).is_ok_and(|newest| newest == previous) {
         return Ok(());
     }
-    // 1. Stage. A failure here returns before anything existing changes.
-    let staged = staging_path(&backups[0]);
-    stage(&staged, previous)?;
+    // 1. Stage. A failure here returns before anything existing changes. A
+    // name already taken is skipped, up to `STAGE_ATTEMPTS` names.
+    let mut attempt = 0;
+    let staged = loop {
+        let candidate = staging_path(&backups[0]);
+        match stage(&candidate, previous) {
+            Ok(()) => break candidate,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                attempt += 1;
+                if attempt >= STAGE_ATTEMPTS {
+                    return Err(e.into());
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     // 2. Rotate, oldest slot first: `.bak.1` -> `.bak.2`, `.bak` -> `.bak.1`.
     let rotate = || -> std::io::Result<()> {
         for i in (1..backups.len()).rev() {
@@ -2874,14 +2939,16 @@ fn rotate_config_backups_with(
         let _ = fs::remove_file(&staged);
         return Err(e.into());
     }
+    // 4. Sync the backups' directory.
+    sync_dir(&backups[0])?;
     Ok(())
 }
 
 /// A fresh staging name beside `.bak`: `<name>.bak.<pid>.<n>.staged`, unique
 /// within the process (a counter) and across processes (the pid). It is
-/// created exclusively by `stage_backup`, so a file already at that name is a
-/// failed save rather than something to truncate or follow (the same rule
-/// `atomic_write` applies to its scratch names, #420).
+/// created exclusively by `stage_backup`, so a file already at that name is
+/// skipped rather than truncated or followed (the rule `atomic_write` applies
+/// to its scratch names).
 fn staging_path(newest_backup: &Path) -> PathBuf {
     static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2893,30 +2960,26 @@ fn staging_path(newest_backup: &Path) -> PathBuf {
     newest_backup.with_file_name(name)
 }
 
-/// Write `bytes` to the new file `staged` (created exclusively, at `mode` on
-/// Unix and then set to exactly `mode`, see `backup_mode`) and fsync it. On
-/// any failure after creating it, the partial file is removed.
-#[cfg_attr(not(unix), allow(unused_variables))]
-fn stage_backup(staged: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+/// Write `bytes` to the new file `staged` (created exclusively; on Unix at
+/// [`CONFIG_BACKUP_MODE`] and then set to it exactly, because `open(2)` masks
+/// the requested mode with the umask) and fsync it. On any failure after
+/// creating it, the partial file is removed. An existing file at `staged`
+/// fails with `AlreadyExists` and is left alone.
+fn stage_backup(staged: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    // `create_new`: an existing file at this name fails the stage (and is not
-    // ours to remove), so `?` returns before the cleanup below can touch it.
     let written = {
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
-        // Created at `mode` (no window at the umask default), then set to it
-        // exactly below, because `open(2)` masks the requested mode with the
-        // umask.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(mode);
+            opts.mode(CONFIG_BACKUP_MODE);
         }
         let mut file = opts.open(staged)?;
         #[cfg(unix)]
         let exact = {
             use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(fs::Permissions::from_mode(mode))
+            file.set_permissions(fs::Permissions::from_mode(CONFIG_BACKUP_MODE))
         };
         #[cfg(not(unix))]
         let exact = Ok(());
@@ -3379,7 +3442,7 @@ mod tests {
         // advances it (each save tries up to `SCRATCH_ATTEMPTS` = 8 names), so
         // once the counter passed 56 the save found a free name above the
         // window, SUCCEEDED, and the "damaged the existing config" assertion
-        // fired (seen once in #695). Now the window starts at the counter's
+        // fired. Now the window starts at the counter's
         // CURRENT value; 512 names covers this save's own attempts plus every
         // atomic write other tests could make in between, with room to spare.
         let decoy = tmpdir.path().join("decoy.txt");
@@ -4578,7 +4641,7 @@ start = "Start"
             .pacing_mode
     }
 
-    /// v3.7.2 (#695) — replacing a config keeps the previous one as
+    /// v3.7.2 — replacing a config keeps the previous one as
     /// `config.toml.bak`.
     #[test]
     fn a_changed_save_keeps_the_previous_file_as_bak() {
@@ -4665,12 +4728,12 @@ start = "Start"
         );
     }
 
-    /// v3.7.2 (`CodeRabbit` on #695) — a save whose FINAL replace keeps
+    /// v3.7.2 — a save whose FINAL replace keeps
     /// failing after the backup was taken must not rotate the older backups
     /// away on every retry. Live `A` with backups `B`, `C`, `D`: the first
     /// attempt legitimately keeps `A` (shifting to `A`, `B`, `C`; `D` is the
     /// oldest and drops, as on any change), and the two retries must change
-    /// nothing. Before the fix the three attempts ended with `A`, `A`, `A`.
+    /// nothing (rotating on every retry would end with `A`, `A`, `A`).
     #[test]
     fn repeated_failed_saves_do_not_rotate_backups_away() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4697,13 +4760,13 @@ start = "Start"
         assert_eq!(std::fs::read(&backups[1]).expect("read"), b"B");
     }
 
-    /// v3.7.2 (Antigravity on #695, round 3) — a failure writing the BACKUP
+    /// v3.7.2 — a failure writing the BACKUP
     /// itself (ENOSPC, a quota) must not move any existing backup. Live `A`,
     /// backups `B`, `C`, `D`, and three saves whose backup staging fails:
     /// every backup, and the live file, are exactly as before, and no staged
-    /// file is left behind. Round 3 shifted the backups before writing
-    /// `.bak`, so the first failure dropped `D` and left no `.bak`, and each
-    /// retry evicted another (`.bak.2` ends as `B`, then the slots empty).
+    /// file is left behind. (Shifting the backups before writing `.bak` would
+    /// let the first failure drop `D` and leave no `.bak`, and each retry
+    /// evict another.)
     #[test]
     fn a_failed_backup_write_moves_no_backup() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4714,9 +4777,12 @@ start = "Start"
         std::fs::write(&backups[1], b"C").expect(".bak.1");
         std::fs::write(&backups[2], b"D").expect(".bak.2");
         for attempt in 0..3 {
-            let result = rotate_config_backups_with(&path, b"A", |_, _| {
-                Err(std::io::Error::other("injected: no space left on device"))
-            });
+            let result = rotate_config_backups_with(
+                &path,
+                b"A",
+                |_, _| Err(std::io::Error::other("injected: no space left on device")),
+                |_| Ok(()),
+            );
             assert!(result.is_err(), "attempt {attempt} must report the failure");
             assert_eq!(
                 std::fs::read(&backups[0]).expect(".bak"),
@@ -4747,10 +4813,9 @@ start = "Start"
         assert_eq!(std::fs::read(&backups[2]).expect(".bak.2"), b"C");
     }
 
-    /// v3.7.2 (security review on #695) — `config.toml` holds the
-    /// `RetroAchievements` token at mode 0600; every backup of it must stay at
-    /// 0600 too. Round 4's staged backup was created with `OpenOptions`
-    /// defaults, so under the usual 022 umask each `.bak*` became 0644,
+    /// v3.7.2 — `config.toml` holds the `RetroAchievements` token at mode
+    /// 0600; every backup of it must be exactly 0600 too. A backup created with
+    /// `OpenOptions` defaults would land at 0644 under the usual 022 umask,
     /// readable by every local user.
     #[cfg(unix)]
     #[test]
@@ -4768,7 +4833,7 @@ start = "Start"
         for backup in config_backup_paths(&path) {
             assert_eq!(mode(&backup), 0o600, "{}", backup.display());
         }
-        // A live file someone loosened still gets owner-only backups.
+        // A live file someone loosened still gets owner-only backups...
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
         marked(5).save_to(&path).expect("changed save");
         assert_eq!(
@@ -4776,6 +4841,136 @@ start = "Start"
             0o600,
             "never wider than 0600"
         );
+        // ...and a read-only one still gets writable (0600) backups, exactly.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).expect("chmod");
+        marked(6).save_to(&path).expect("changed save");
+        assert_eq!(
+            mode(&config_backup_paths(&path)[0]),
+            0o600,
+            "not read-only 0400"
+        );
+    }
+
+    /// v3.7.2 — a save that finds its bytes already in place still runs the
+    /// durability barrier (fsync of the file and its directory), with no
+    /// rewrite and no backup, and reports the barrier's failure. An earlier
+    /// save may have installed these bytes and then failed its directory
+    /// fsync; a retry must not report durability it never established.
+    #[test]
+    fn an_identical_save_still_runs_the_durability_barrier() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, b"same").expect("live");
+        let calls = std::cell::Cell::new(0);
+        save_bytes_keeping_backups_with(
+            &path,
+            b"same",
+            |_, _| panic!("no rewrite for identical bytes"),
+            |p| {
+                calls.set(calls.get() + 1);
+                assert_eq!(p, path.as_path());
+                Ok(())
+            },
+        )
+        .expect("ok");
+        assert_eq!(calls.get(), 1, "the barrier ran once");
+        assert!(
+            !config_backup_paths(&path)[0].exists(),
+            "and nothing rotated"
+        );
+        let failed = save_bytes_keeping_backups_with(
+            &path,
+            b"same",
+            |_, _| panic!("no rewrite for identical bytes"),
+            |_| Err(std::io::Error::other("injected: directory fsync failed")),
+        );
+        assert!(failed.is_err(), "a failed barrier is reported, not Ok");
+        // And the real barrier works on a real file.
+        resync_unchanged(&path).expect("real fsync");
+    }
+
+    /// v3.7.2 — the backups' own directory is synced after `.bak` is installed.
+    /// With `config.toml` a symlink into another directory the backups sit
+    /// beside the LINK, while `write_atomic` syncs the TARGET's directory, so
+    /// without this step a new `.bak` could vanish in a power loss.
+    #[cfg(unix)]
+    #[test]
+    fn the_backup_directory_is_synced_beside_a_symlinked_config() {
+        let link_dir = tempfile::tempdir().expect("link dir");
+        let target_dir = tempfile::tempdir().expect("target dir");
+        let target = target_dir.path().join("real.toml");
+        std::fs::write(&target, b"A").expect("target");
+        let link = link_dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let synced = std::cell::RefCell::new(Vec::new());
+        rotate_config_backups_with(&link, b"A", stage_backup, |p| {
+            synced.borrow_mut().push(p.to_path_buf());
+            Ok(())
+        })
+        .expect("rotate");
+        let backup = config_backup_paths(&link).swap_remove(0);
+        assert_eq!(std::fs::read(&backup).expect(".bak"), b"A");
+        assert_eq!(backup.parent(), Some(link_dir.path()), "beside the link");
+        assert_eq!(*synced.borrow(), vec![backup], "the link's directory");
+        // A full save through the link works with the real sync.
+        marked(1).save_to(&link).expect("save through the link");
+        assert!(link.is_symlink(), "the link stays a link");
+    }
+
+    /// v3.7.2 — a staging name that is already taken (an orphan from a
+    /// crashed run whose pid was reused) is skipped, up to `STAGE_ATTEMPTS`
+    /// names, as `atomic_write` does for its scratch names; past that the save
+    /// fails with nothing moved.
+    #[test]
+    fn a_taken_staging_name_is_skipped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, b"A").expect("live");
+        let taken = std::cell::Cell::new(0);
+        rotate_config_backups_with(
+            &path,
+            b"A",
+            |staged, bytes| {
+                if taken.get() < 2 {
+                    taken.set(taken.get() + 1);
+                    return Err(std::io::ErrorKind::AlreadyExists.into());
+                }
+                stage_backup(staged, bytes)
+            },
+            |_| Ok(()),
+        )
+        .expect("the third name is free");
+        assert_eq!(
+            std::fs::read(config_backup_paths(&path).swap_remove(0)).expect(".bak"),
+            b"A"
+        );
+        let always_taken = rotate_config_backups_with(
+            &path,
+            b"B",
+            |_, _| Err(std::io::ErrorKind::AlreadyExists.into()),
+            |_| Ok(()),
+        );
+        assert!(always_taken.is_err(), "bounded, not a hang");
+        assert_eq!(
+            std::fs::read(config_backup_paths(&path).swap_remove(0)).expect(".bak"),
+            b"A",
+            "nothing moved"
+        );
+    }
+
+    /// v3.7.2 — in unit tests `default_path` never resolves the platform
+    /// directory: without `RUSTYNES_CONFIG_DIR` it is `None`, so no test can
+    /// obtain the developer's real config path from it.
+    #[test]
+    fn unit_tests_cannot_obtain_the_real_config_path() {
+        match std::env::var_os(CONFIG_DIR_ENV).filter(|d| !d.is_empty()) {
+            None => assert_eq!(Config::default_path(), None),
+            Some(dir) => assert_eq!(
+                Config::default_path(),
+                Some(PathBuf::from(dir).join("config.toml"))
+            ),
+        }
+        assert_eq!(Config::default_data_dir(), None);
     }
 
     /// The env-var overrides take precedence only when set and non-empty.
@@ -4791,7 +4986,7 @@ start = "Start"
         assert_eq!(dir_or_override(None, None), None);
     }
 
-    /// v3.7.2 (`CodeRabbit` on #695) — the backup names are built from the
+    /// v3.7.2 — the backup names are built from the
     /// file name's raw bytes, so a non-UTF-8 name keeps them.
     #[cfg(unix)]
     #[test]
@@ -4815,7 +5010,7 @@ start = "Start"
         assert_eq!(std::fs::read(&backups[0]).expect("read the .bak"), b"one");
     }
 
-    /// v3.7.2 (#695) — in this crate's unit tests `Config::save` (the user's
+    /// v3.7.2 — in this crate's unit tests `Config::save` (the user's
     /// real `config.toml`) refuses with a panic instead of writing.
     ///
     /// The refusal is checked BEFORE anything is read or written, so this test

@@ -273,7 +273,7 @@ def build_linux(out: Path, primary: Image.Image, favicon: Image.Image) -> None:
         "Keywords=NES;Nintendo;emulator;retro;\n"
         "MimeType=application/x-nes-rom;application/x-fds-disk;\n"
         # v3.7.2: StartupWMClass must equal the app_id the native window sets
-        # (`DESKTOP_APP_ID` in crates/rustynes-frontend/src/app.rs), so the
+        # (`DESKTOP_APP_ID` in crates/rustynes-frontend/src/desktop_integration.rs), so the
         # shell matches the window to this launcher and ends the
         # StartupNotify feedback; a test there pins the two together.
         "StartupNotify=true\n"

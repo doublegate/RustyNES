@@ -766,7 +766,7 @@ mod tests {
     /// `--splits` / `--memif` time a run from its first frame; without a ROM
     /// there is no run, so the windowed launch refuses them rather than
     /// opening a shell with a timer attached to nothing. The hint names the
-    /// flag that was actually passed (review round 1 on #695).
+    /// flag that was actually passed.
     #[test]
     fn speedrun_flags_without_a_rom_are_refused() {
         for (argv, flag) in [

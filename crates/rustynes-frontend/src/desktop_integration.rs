@@ -6,9 +6,9 @@
 //! # Why a module of its own
 //!
 //! Both halves exist only on the platforms where winit builds its Wayland and
-//! X11 backends. Round 3 of #695 carried that platform predicate at seven
-//! sites (each helper, each call site, the token slot and its type), which is
-//! seven chances for one copy to drift. Here it is stated twice: once for
+//! X11 backends. Repeating that platform predicate at every helper, call site
+//! and static would give each copy a chance to drift, so it is stated twice
+//! here and nowhere else: once for
 //! the real implementation (`imp`) and once, negated, for the inert one.
 //! Callers (`App::create_window`, `detached.rs`, `main.rs`) call the same
 //! functions unconditionally, and on Windows, macOS, Android, iOS, Redox and
@@ -43,9 +43,9 @@
 //!
 //! Removal is the delicate part: `std::env::remove_var` is undefined behaviour
 //! on Unix while any other thread reads the environment, which libc itself
-//! does during DNS resolution. Round 1 removed it from `create_window`, after
-//! the `RetroAchievements` HTTP worker could already be resolving a host
-//! (`CodeRabbit` on #695). So [`capture_launch_activation_from_env`] is an
+//! does during DNS resolution. By the time `create_window` runs, the
+//! `RetroAchievements` HTTP worker may already be resolving a host, so removal
+//! cannot happen there. Instead [`capture_launch_activation_from_env`] is an
 //! `unsafe fn` whose contract is "no other thread exists", called as the
 //! first statement of `main`; the tokens wait in a process-wide slot until
 //! [`with_launch_activation_token`] hands the right one to the main window.
@@ -252,7 +252,7 @@ mod tests {
     use super::imp::usable_token_value;
     use std::env::VarError;
 
-    /// v3.7.2 (Antigravity on #695) — only a present, valid-UTF-8, non-empty
+    /// v3.7.2 — only a present, valid-UTF-8, non-empty
     /// token is handed to winit; an empty `XDG_ACTIVATION_TOKEN=` or a
     /// non-UTF-8 value is dropped (the variable is still removed).
     #[test]

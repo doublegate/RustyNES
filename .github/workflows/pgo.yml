@@ -204,7 +204,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          # v3.7.2 (#695) — scratch HOME / XDG dirs for the test run.
+          # v3.7.2 — scratch HOME / XDG dirs for the test run.
           bash scripts/ci/isolated-home.sh \
             cargo pgo optimize test -- --workspace --release --features test-roms \
             2>&1 | tee oracle.log

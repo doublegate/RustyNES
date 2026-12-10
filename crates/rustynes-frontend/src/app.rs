@@ -265,12 +265,11 @@ fn load_and_preprocess_rom(rom_path: &Path) -> std::io::Result<(Vec<u8>, String)
 /// `App::new_native` takes an `Option<StartupRom>`, and every startup decision
 /// derives from that one `Option` (stored as [`App`]'s `startup_rom_path`):
 /// the blank first frame, the window title, and whether `on_gfx_ready` starts
-/// the console. Review round 1 on #695 found the first cut deciding the frame
-/// on "was a path given" but the console on "are there bytes", so an existing
-/// 0-byte `empty.nes` fell between them: titled `RustyNES - empty.nes`, then
-/// silently shown as the no-ROM shell instead of failing in `start_nes` with
-/// "rom is truncated" as v3.7.1 did. A supplied ROM, valid or not, now always
-/// goes through `start_nes`, empty or not.
+/// the console. Deciding the frame on "was a path given" but the console on
+/// "are there bytes" would let an existing 0-byte `empty.nes` fall between
+/// them: titled `RustyNES - empty.nes`, then silently shown as the no-ROM
+/// shell instead of failing in `start_nes` with "rom is truncated" as v3.7.1
+/// did. A supplied ROM, valid or not, always goes through `start_nes`.
 #[cfg(not(target_arch = "wasm32"))]
 struct StartupRom {
     /// The path as given (the per-game overlay resolves `<rom>.json` beside it).
@@ -1094,13 +1093,10 @@ pub struct App {
     /// persist) for an `App` built by a unit test.
     ///
     /// Every native settings write in this file goes through `save_config`,
-    /// never `Config::save` (which always targets the user's real file).
-    /// Review round 2 on #695: round 1's tests built an `App` with defaults
-    /// and called `load_rom_at`, whose Recent-ROMs update ran
-    /// `self.config.save()` and overwrote the developer's
-    /// `~/.config/rustynes/config.toml` with defaults plus the test's
-    /// `pacing_mode = "vrr"`. `Config::save` now also panics under
-    /// `cfg(test)`.
+    /// never `Config::save` (which always targets the user's real file), so
+    /// a test that builds an `App` and loads a ROM (whose Recent-ROMs update
+    /// saves) cannot overwrite the developer's `~/.config/rustynes/config.toml`.
+    /// `Config::save` also panics under `cfg(test)`.
     #[cfg(not(target_arch = "wasm32"))]
     config_path: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -2138,6 +2134,16 @@ impl App {
     /// # Errors
     ///
     /// As [`Config::save_to`].
+    // On wasm32 the body is a constant `Ok(())` (there is no config file), so
+    // the lints for that shape are allowed there; the native body is not.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            clippy::unused_self,
+            clippy::missing_const_for_fn,
+            clippy::unnecessary_wraps
+        )
+    )]
     fn save_config(&self) -> Result<(), crate::config::ConfigError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2145,11 +2151,11 @@ impl App {
                 .as_deref()
                 .map_or(Ok(()), |path| self.config.save_to(path))
         }
-        // The browser has no config file (`Config::default_path` is `None`
-        // there, so this is a no-op kept for symmetry).
+        // The browser has no config file: nothing to persist. (Not
+        // `self.config.save()`, which refuses with a panic in unit tests.)
         #[cfg(target_arch = "wasm32")]
         {
-            self.config.save()
+            Ok(())
         }
     }
 
@@ -12878,6 +12884,20 @@ impl ApplicationHandler<AppEvent> for App {
                     gfx.set_stack_ntsc_knobs(Self::ntsc_knobs_from(&self.config.graphics));
                     gfx.apply_shader_stack(&self.config.graphics.shader_stack);
                 }
+                // v3.7.2 — with no console loaded nothing else re-stages the
+                // present frame, so switching into an index-reading filter (the
+                // Bisqwit NTSC filter, an index shader stack) from the empty shell
+                // would show index 0's gray, and switching out of one would keep a
+                // stale index half. Re-stage the blank frame for the new filter.
+                if settings.ntsc_filter || settings.crt_filter || settings.shader_stack {
+                    let no_console = {
+                        let emu = self.emu.lock();
+                        emu.nes.is_none() && emu.dual.is_none()
+                    };
+                    if no_console {
+                        self.stage_no_rom_present();
+                    }
+                }
                 // v1.1.0 beta.1 — custom .pal palette: the file dialog + apply run
                 // here (after the egui pass), never inside the settings closure.
                 // Native-only (rfd / filesystem).
@@ -13229,8 +13249,7 @@ mod tests {
     /// Read at RUN time from `CARGO_MANIFEST_DIR`, not with `include_str!`: the
     /// asset lives outside this crate's directory, and this crate is not
     /// `publish = false`, so an `include_str!` reaching out of the package
-    /// would break `cargo package`'s verification build (review round 1 on
-    /// #695).
+    /// would break `cargo package`'s verification build.
     #[test]
     fn the_desktop_entry_names_the_app_id() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -13276,12 +13295,11 @@ mod tests {
             .join("../../tests/roms/nestest/nestest.nes")
     }
 
-    /// v3.7.2 (review round 2 on #695) — a test-built `App` has no config
-    /// destination, and the paths that save settings (the Recent-ROMs update
-    /// in `load_rom_at`, Close ROM) persist nothing. Round 1's load tests went
-    /// through `self.config.save()` here and overwrote the developer's real
-    /// `config.toml`; `Config::save` now panics under `cfg(test)`, so if any
-    /// of these reached it again this test would fail instead of writing.
+    /// v3.7.2 — a test-built `App` has no config destination, and the paths
+    /// that save settings (the Recent-ROMs update in `load_rom_at`, Close ROM)
+    /// persist nothing. `Config::save` panics under `cfg(test)`, so if any of
+    /// these reached it this test would fail instead of writing the
+    /// developer's real `config.toml`.
     #[test]
     fn a_test_app_never_persists_settings() {
         let mut app = test_app(None);
@@ -13325,11 +13343,11 @@ mod tests {
         assert!(app.present_index_staging.iter().all(|&i| i == 0x0F));
     }
 
-    /// v3.7.2 (review round 1 on #695) — a SUPPLIED ROM is a startup ROM even
+    /// v3.7.2 — a SUPPLIED ROM is a startup ROM even
     /// when the file is empty. `on_gfx_ready` must start the console for it so
     /// `start_nes` fails with "rom is truncated" as v3.7.1 did, rather than
     /// the session silently opening the no-ROM shell under the title
-    /// `RustyNES - empty.nes`. The first cut decided on `rom_bytes.is_empty()`.
+    /// `RustyNES - empty.nes` (as deciding on `rom_bytes.is_empty()` would).
     #[test]
     fn a_zero_byte_startup_rom_is_still_started() {
         let dir = tempfile::tempdir().unwrap();
@@ -13348,7 +13366,7 @@ mod tests {
         assert!(app.present_staging.is_empty(), "not the no-ROM frame");
     }
 
-    /// v3.7.2 (`CodeRabbit` on #695) — the first ROM loaded from the menu after
+    /// v3.7.2 — the first ROM loaded from the menu after
     /// a bare launch resolves the pacing regime. Before, nothing did: the
     /// startup path's `resolve_pacing` lives in `finish_start_nes`, which a
     /// bare launch never reaches, so the game kept the constructor's

@@ -269,7 +269,8 @@ cycle-accurate core later replaced.
   truncated"), rather than opening the empty shell. The first game opened
   from the menu after a bare launch gets the configured pacing regime
   (`pacing_mode`), not the wall-clock fallback. The empty shell shows black
-  even with the Bisqwit filter or an index-reading shader configured. With no
+  even with the Bisqwit filter or an index-reading shader configured, also
+  after switching to one while no ROM is loaded. With no
   ROM, and after File > Close ROM, the title is plain "RustyNES".
 - **The desktop shell recognises the window.** Every native window now sets
   the Wayland app_id and X11 `WM_CLASS` to `rustynes` (it had no app_id on
@@ -287,8 +288,10 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing. Backups are owner-only (`0600`, as `config.toml` is, since both
-  hold the RetroAchievements token). The backup is written (and fsynced) before any existing backup
+  nothing (it only re-runs the fsync barrier). Backups are created at
+  exactly `0600` whatever the live file's mode, since they hold the
+  RetroAchievements token, and their directory is fsynced, which matters
+  when `config.toml` is a symlink into another directory. The backup is written (and fsynced) before any existing backup
   moves, so a full disk or quota failure leaves every backup and the live
   file exactly as they were; the live file is still replaced atomically, a
   save that fails before that final rename leaves it intact, and a retry

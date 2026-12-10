@@ -129,7 +129,10 @@ panic unconditionally (whether or not a home directory resolves) instead of
 touching `~/.config/rustynes/config.toml`, and `Config::default_data_dir`
 returns `None`, so any unit-test path that still reaches a user location fails
 loudly. (A round-1 test reached `Config::save` through `load_rom_at`'s
-Recent-ROMs update and overwrote a developer's config.) `cfg(test)` does not
+Recent-ROMs update and overwrote a developer's config.) In unit tests
+`Config::default_path()` is also `None` unless `RUSTYNES_CONFIG_DIR` is set, so
+a test cannot obtain the real path and write it some other way. `cfg(test)`
+does not
 reach integration tests or doc-tests, and on Windows `directories` ignores
 `HOME`, so CI's test steps also run through `scripts/ci/isolated-home.sh`,
 which gives each step a fresh `mktemp -d` home and sets `RUSTYNES_CONFIG_DIR` /
@@ -2609,20 +2612,30 @@ profile.
 **Previous versions are kept (v3.7.2).** A save that CHANGES the file first
 copies the current `config.toml` to `config.toml.bak`, shifting older copies to
 `config.toml.bak.1` and `config.toml.bak.2` (three in all; the oldest is
-dropped). Saving unchanged settings writes nothing and rotates nothing, so the
+dropped). Saving unchanged settings rewrites nothing and rotates nothing, so the
 three backups are three genuinely different earlier configurations, not the
-same session saved three times. A changed save runs in this order:
+same session saved three times; it does still fsync `config.toml` and its
+directory, so a retry after a save whose final directory fsync failed reports
+that barrier's result instead of a bare success. A changed save runs in this
+order:
 
 1. **Stage the backup:** the current `config.toml` bytes are written to a
-   fresh, exclusively created file beside it and fsynced. On Unix it is created
-   owner-only and then set to exactly the live file's mode, capped at `0600`
-   (the config holds the RetroAchievements token), so no umask makes a backup
-   readable by other users; the renames below keep each file's mode.
+   fresh, exclusively created file beside it (a name already taken is skipped,
+   up to eight) and fsynced. On Unix it is created at exactly `0600` and then
+   set to `0600`, whatever the live file's mode or the umask: the config holds
+   the RetroAchievements token, so no backup is readable by other users, and a
+   read-only `config.toml` does not produce read-only backups. The renames
+   below keep each file's mode.
 2. **Rotate:** `.bak.1` becomes `.bak.2` (the old `.bak.2` is dropped), then
    `.bak` becomes `.bak.1`.
 3. **Install the backup:** the staged file is renamed to `config.toml.bak`.
-4. **Replace the config** atomically (`atomic_write.rs`): temp file in the same
-   directory, fsync, rename over `config.toml`, then an fsync of the directory.
+4. **Sync the backups' directory.** Backups live beside `config.toml` as named,
+   so with `config.toml` a symlink into another directory they sit beside the
+   link while step 5 syncs the target's directory; this fsync makes the new
+   `.bak` durable either way.
+5. **Replace the config** atomically (`atomic_write.rs`): temp file in the same
+   directory as the (symlink-resolved) target, fsync, rename over it, then an
+   fsync of that directory.
 
 What a failure leaves depends on where it happens:
 
@@ -2633,10 +2646,12 @@ What a failure leaves depends on where it happens:
   staged copy is removed and the save reports an error; the live file is
   untouched. The oldest slot the rotation was going to drop may already be
   gone, and `.bak` may be missing until the next save.
-- **Step 4, before its rename:** the live file is untouched and `.bak` already
+- **Step 4** (the directory fsync): the save reports an error before touching
+  the live file; `.bak` is installed but its durability is uncertain.
+- **Step 5, before its rename:** the live file is untouched and `.bak` already
   holds exactly its contents. A retry sees that and does not rotate again, so
   repeated failures cannot push older backups out.
-- **Step 4, after its rename** (the directory fsync): the NEW contents are
+- **Step 5, after its rename** (the directory fsync): the NEW contents are
   installed as `config.toml`, with uncertain durability across a power loss,
   and the save reports that as an error; `config.toml.bak` holds the previous
   contents.
