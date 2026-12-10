@@ -5139,10 +5139,26 @@ start = "Start"
             backups[2].file_name().expect("name").as_bytes(),
             b"conf\xffig.toml.bak.2"
         );
-        // And a real save / change round-trips through them.
-        save_bytes_keeping_backups(&path, b"one", |p, b| std::fs::write(p, b)).expect("first");
-        save_bytes_keeping_backups(&path, b"two", |p, b| std::fs::write(p, b)).expect("second");
-        assert_eq!(std::fs::read(&backups[0]).expect("read the .bak"), b"one");
+        // And a real save / change round-trips through them. Only on Linux:
+        // the name-building above is pure byte work and holds on every Unix,
+        // but whether the FILESYSTEM accepts a non-UTF-8 name is not. Linux
+        // filesystems store arbitrary bytes; macOS's APFS requires valid UTF-8
+        // and refuses the create with EILSEQ ("Illegal byte sequence"), which
+        // failed this test on main's `test (macos-latest)` (run 48471118419).
+        #[cfg(target_os = "linux")]
+        {
+            save_bytes_keeping_backups(&path, b"one", |p, b| std::fs::write(p, b)).expect("first");
+            save_bytes_keeping_backups(&path, b"two", |p, b| std::fs::write(p, b)).expect("second");
+            assert_eq!(std::fs::read(&backups[0]).expect("read the .bak"), b"one");
+        }
+        // On macOS, pin the reason the round trip is skipped: creating the
+        // name fails with EILSEQ (92 in macOS's <sys/errno.h>), so a platform
+        // that starts accepting it turns this red and the skip gets revisited.
+        #[cfg(target_os = "macos")]
+        {
+            let err = std::fs::write(&path, b"one").expect_err("APFS refuses a non-UTF-8 name");
+            assert_eq!(err.raw_os_error(), Some(92), "expected EILSEQ, got {err:?}");
+        }
     }
 
     /// v3.7.2 — in this crate's unit tests `Config::save` (the user's
