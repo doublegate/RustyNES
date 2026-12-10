@@ -440,6 +440,18 @@ jobs:
       # derived and checked here rather than trusted (see the filter's note).
       - name: the platform filter lists every OS-specific file of the full build
         run: .github/scripts/check-platform-filter.sh
+      # v3.7.2: the Antigravity reviewer's offline selftest (AGY-REVIEWER.md:
+      # "run it in the target's CI"). It had never run here: its checks --
+      # among them that AGY_LOCK_WAIT outlasts one other review's whole hold of
+      # the host-wide agy lock, with a must-fail 300 s case (the v3.7.1
+      # lockassert.py patch, #665/#671), the job-timeout budget, comment
+      # redaction and the jail -- ran only when someone remembered to run them
+      # by hand. A change to antigravity-review.yml or scripts/agy-review.sh is
+      # `code` to the filter, so this job sees it. ~6 s; no network. Run with
+      # `bash`: the executable bit does not survive the maintainer's
+      # core.fileMode=false trees (#667).
+      - name: Antigravity reviewer selftest
+        run: bash scripts/agy-review-selftest.sh
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # `rustynes-cosim` is EXCLUDED from the workspace, so `--workspace` above
