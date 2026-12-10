@@ -50,10 +50,21 @@ cycle-accurate core later replaced.
   carry the same id. The main window also hands the launcher's
   startup-notification token back (Wayland `XDG_ACTIVATION_TOKEN`, X11
   `DESKTOP_STARTUP_ID`), so it is activated on launch and the launcher's busy
-  cursor stops, then clears it so child processes cannot reuse it.
+  cursor stops. It is read and cleared from the environment at the very start
+  of the process, before any thread exists, so child processes cannot reuse
+  it.
 - **The shipped desktop entry** adds `application/x-fds-disk` to its MIME types
   (beside `application/x-nes-rom`), `StartupNotify=true` and
   `StartupWMClass=rustynes`; it passes `desktop-file-validate`.
+- **Saving settings keeps the previous `config.toml`.** A save that changes
+  the file first copies the current one to `config.toml.bak`, rotating older
+  copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
+  nothing. The live file is still replaced atomically, and a save that fails
+  leaves it intact. A frontend unit test could also reach the real config and
+  overwrite it: test-built `App`s now have no config destination, `Config::save`
+  and `Config::load_or_default` refuse (panic) in unit tests, and CI runs the
+  test steps with `HOME` / `XDG_CONFIG_HOME` / `XDG_DATA_HOME` under
+  `$RUNNER_TEMP` (`scripts/ci/isolated-home.sh`).
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were
   committed without the executable bit, because the trees they came from have

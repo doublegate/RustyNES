@@ -640,7 +640,12 @@ jobs:
       # offers no override for that internal metadata call, so it errors before
       # running a single test (`cargo metadata --all-features` exits 101). Plain
       # `cargo test` with explicit features stays the runner.
-      - run: cargo test --workspace
+      # v3.7.2 (#695) — every step that runs frontend tests goes through
+      # `scripts/ci/isolated-home.sh`: HOME / XDG_CONFIG_HOME / XDG_DATA_HOME
+      # point at $RUNNER_TEMP, so no test can reach a real home's config.
+      # `shell: bash` so Windows runs Git Bash, not whichever `bash` pwsh finds.
+      - shell: bash
+        run: bash scripts/ci/isolated-home.sh cargo test --workspace
       # v2.3.7 — the default-feature run cannot see a `mapper-audio`-off defect.
       # `rustynes-mappers` compiles two shapes: with the on-cart synthesizers
       # (default) and without, and only the second is what the `no_std`
@@ -670,7 +675,7 @@ jobs:
       # and `debug-hooks`. Measured before adding it: 618 frontend lib tests by
       # default, 631 with `av-record`, 659 with `full` -- 28 that no job ran.
       - if: runner.os == 'Linux'
-        run: cargo test -p rustynes-frontend --lib --features full
+        run: bash scripts/ci/isolated-home.sh cargo test -p rustynes-frontend --lib --features full
       # The chip crates' own gated tests. Measured default -> with features:
       # rustynes-core 217 -> 230, rustynes-ppu 104 -> 109 (debug-hooks +
       # hd-pack), rustynes-apu 166 -> 176 (debug-hooks), rustynes-script
@@ -761,7 +766,7 @@ jobs:
       - shell: bash
         run: |
           set -o pipefail
-          cargo test -p rustynes-frontend --lib --features full --locked -- shm:: script_host:: memif:: 2>&1 | tee test.log
+          bash scripts/ci/isolated-home.sh cargo test -p rustynes-frontend --lib --features full --locked -- shm:: script_host:: memif:: 2>&1 | tee test.log
           for group in shm script_host memif; do
             grep -qE "^test ${group}::[^ ]+ \.\.\. ok$" test.log || { echo "no passing ${group}:: test ran"; exit 1; }
           done
@@ -1294,7 +1299,7 @@ jobs:
       - uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-llvm-cov
-      - run: cargo llvm-cov --workspace --lib --summary-only --fail-under-lines 70
+      - run: bash scripts/ci/isolated-home.sh cargo llvm-cov --workspace --lib --summary-only --fail-under-lines 70
 
   # Single summary status — the ONE check to require in branch protection / the
   # merge queue. It runs always (even when a needed job fails or is skipped) and

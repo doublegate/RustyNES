@@ -230,29 +230,119 @@ pub(crate) fn with_desktop_app_id(
     attrs
 }
 
-/// v3.7.2 — hand the launcher's startup-notification activation token to the
-/// MAIN window, on the platforms that have one, and clear it from the
-/// environment.
+/// v3.7.2 — the launcher's startup-notification token(s), as captured from
+/// the environment by [`capture_launch_activation_from_env`] at the top of
+/// `main`, waiting for the main window. Taken (not cloned) by
+/// `with_launch_activation_token`, so only the first window ever uses it.
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_os = "android"),
+    not(target_os = "emscripten"),
+    not(target_os = "redox")
+))]
+static LAUNCH_ACTIVATION: std::sync::Mutex<Option<LaunchActivation>> = std::sync::Mutex::new(None);
+
+/// The two variables a launcher may set, one per windowing system. Both are
+/// captured because which one applies is only known once the event loop has
+/// picked its backend.
+#[cfg(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_os = "android"),
+    not(target_os = "emscripten"),
+    not(target_os = "redox")
+))]
+struct LaunchActivation {
+    /// `XDG_ACTIVATION_TOKEN` (Wayland, `xdg_activation_v1`).
+    wayland: Option<String>,
+    /// `DESKTOP_STARTUP_ID` (X11 startup notification).
+    x11: Option<String>,
+}
+
+/// v3.7.2 — read the launcher's startup-notification tokens and clear them
+/// from the environment.
 ///
-/// The shipped desktop entry says `StartupNotify=true`, which tells the
-/// launcher (KDE's, GNOME's, `gtk-launch`) to mint a token and pass it in
-/// `XDG_ACTIVATION_TOKEN` (Wayland) or `DESKTOP_STARTUP_ID` (X11). The app
-/// must hand it back when it maps its window, or the launch-feedback cursor
-/// spins until it times out and a focus-stealing-prevention policy may leave
-/// the new window unfocused. winit 0.30.13's `platform::startup_notify` does
-/// both halves: `read_token_from_env` picks the variable for the backend in
-/// use, and `with_activation_token` makes window creation activate the
-/// surface with it (`xdg_activation_v1.activate` on Wayland; on X11 the
-/// `_NET_STARTUP_INFO` "remove" message for that ID).
+/// **Call this first thing in `main`, before ANY thread is spawned** (the
+/// `RetroAchievements` `ra-http` worker, the audio stream, the emulation
+/// thread, gilrs, a script host).
 ///
-/// The token is single-use, so the environment is cleared afterwards, as the
-/// module documents, so a child process (a script host, an `ffmpeg` encoder,
-/// the browser the About links open) cannot inherit and replay it. That uses
-/// winit's `reset_activation_token_env`, i.e. `std::env::remove_var`. This
-/// runs inside `resumed`, before the emulation thread, the audio stream and
-/// the debugger exist; Rust's own environment accessors serialise on std's
-/// environment lock, and nothing in the process reads the environment from C
-/// concurrently at that point.
+/// The shipped desktop entry says `StartupNotify=true`, so a launcher (KDE's,
+/// GNOME's, `gtk-launch`) mints a single-use token and passes it in
+/// `XDG_ACTIVATION_TOKEN` (Wayland) or `DESKTOP_STARTUP_ID` (X11). The app must
+/// hand it back when it maps its window, which ends the launcher's busy cursor
+/// and lets the compositor focus the window, and must remove it so a child
+/// process (an `ffmpeg` encoder, a script host, the browser an About link
+/// opens) cannot replay it.
+///
+/// Why here and not where the window is created: removing an environment
+/// variable is only sound while no other thread can read the environment. On
+/// Unix `getenv` is not synchronised with `setenv` / `unsetenv`, and other
+/// threads do read it (DNS resolution through `ToSocketAddrs` reads
+/// `RES_OPTIONS` / `LOCALDOMAIN` inside libc). By window creation the
+/// `RetroAchievements` HTTP worker may already be resolving a host, so round 1
+/// of #695, which cleared the variables from `create_window` via winit's
+/// `reset_activation_token_env`, raced it (`CodeRabbit` on #695). At the top
+/// of `main` the process is still single-threaded. The tokens are kept in
+/// `LAUNCH_ACTIVATION` until the main window takes them.
+///
+/// On platforms without startup notification this does nothing.
+#[cfg_attr(
+    not(all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten"),
+        not(target_os = "redox")
+    )),
+    allow(clippy::missing_const_for_fn)
+)]
+pub fn capture_launch_activation_from_env() {
+    #[cfg(all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten"),
+        not(target_os = "redox")
+    ))]
+    {
+        // The variable names winit 0.30.13's `platform::startup_notify` reads
+        // and clears (`WAYLAND_VAR` / `X11_VAR` there).
+        const WAYLAND_VAR: &str = "XDG_ACTIVATION_TOKEN";
+        const X11_VAR: &str = "DESKTOP_STARTUP_ID";
+        let captured = LaunchActivation {
+            wayland: std::env::var(WAYLAND_VAR).ok(),
+            x11: std::env::var(X11_VAR).ok(),
+        };
+        if captured.wayland.is_none() && captured.x11.is_none() {
+            return;
+        }
+        // SAFETY: `remove_var` is unsafe because another thread reading the
+        // environment concurrently (directly or inside libc) is undefined
+        // behaviour on Unix. The documented contract of this function is that
+        // it runs first in `main`, before the process has spawned any thread,
+        // so no concurrent reader can exist; `main.rs` calls it as its first
+        // statement.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::remove_var(WAYLAND_VAR);
+            std::env::remove_var(X11_VAR);
+        }
+        if let Ok(mut slot) = LAUNCH_ACTIVATION.lock() {
+            *slot = Some(captured);
+        }
+    }
+}
+
+/// v3.7.2 — hand the captured launcher token to the MAIN window's attributes.
+///
+/// The token for the backend the event loop actually chose is used (the
+/// display handle says which: Wayland, or Xlib / Xcb for X11). With it, winit
+/// 0.30.13's `WindowAttributesExtStartupNotify::with_activation_token` makes
+/// window creation activate the surface (`xdg_activation_v1.activate` on
+/// Wayland; on X11 the `_NET_STARTUP_INFO` "remove" message for that ID).
+/// The environment is NOT touched here; [`capture_launch_activation_from_env`]
+/// already cleared it while the process was single-threaded.
 ///
 /// Only the main window takes the token: a detached tool window is opened by
 /// the user from inside the running app, not by a launcher.
@@ -267,14 +357,22 @@ fn with_launch_activation_token(
     attrs: winit::window::WindowAttributes,
     event_loop: &ActiveEventLoop,
 ) -> winit::window::WindowAttributes {
-    use winit::platform::startup_notify::{
-        EventLoopExtStartupNotify, WindowAttributesExtStartupNotify, reset_activation_token_env,
+    use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
+    let Some(captured) = LAUNCH_ACTIVATION
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+    else {
+        return attrs;
     };
-    match event_loop.read_token_from_env() {
-        Some(token) => {
-            reset_activation_token_env();
-            attrs.with_activation_token(token)
-        }
+    let token = match event_loop.display_handle().map(|h| h.as_raw()) {
+        Ok(RawDisplayHandle::Wayland(_)) => captured.wayland,
+        Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)) => captured.x11,
+        _ => None,
+    };
+    match token {
+        Some(raw) => attrs.with_activation_token(winit::window::ActivationToken::from_raw(raw)),
         None => attrs,
     }
 }
@@ -1198,6 +1296,20 @@ pub struct App {
     audio: Option<AudioOutput>,
     input: InputState,
     config: Config,
+    /// v3.7.2 — where [`Self::save_config`] persists `config`: the user's
+    /// config file in production (`Config::default_path()`), `None` (never
+    /// persist) for an `App` built by a unit test.
+    ///
+    /// Every native settings write in this file goes through `save_config`,
+    /// never `Config::save` (which always targets the user's real file).
+    /// Review round 2 on #695: round 1's tests built an `App` with defaults
+    /// and called `load_rom_at`, whose Recent-ROMs update ran
+    /// `self.config.save()` and overwrote the developer's
+    /// `~/.config/rustynes/config.toml` with defaults plus the test's
+    /// `pacing_mode = "vrr"`. `Config::save` now also panics under
+    /// `cfg(test)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    config_path: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     data_dir: Option<PathBuf>,
     /// v2.7.3 (frontend audit SEC-05) — an A/V recording being finalised on a
@@ -1552,6 +1664,7 @@ impl App {
         Ok(Self::new_native(
             Some(startup),
             Config::load_or_default(),
+            Config::default_path(),
             Config::default_data_dir(),
         ))
     }
@@ -1580,7 +1693,12 @@ impl App {
     pub fn new_without_rom() -> Self {
         // Infallible: the only fallible step of a native start is reading the
         // startup ROM, and there is none.
-        Self::new_native(None, Config::load_or_default(), Config::default_data_dir())
+        Self::new_native(
+            None,
+            Config::load_or_default(),
+            Config::default_path(),
+            Config::default_data_dir(),
+        )
     }
 
     /// The shared native constructor behind [`Self::new`] (a startup ROM,
@@ -1599,7 +1717,12 @@ impl App {
     // One line per `App` field in the struct literal below; splitting the
     // literal up would scatter the field list rather than shorten anything.
     #[allow(clippy::too_many_lines)]
-    fn new_native(startup: Option<StartupRom>, config: Config, data_dir: Option<PathBuf>) -> Self {
+    fn new_native(
+        startup: Option<StartupRom>,
+        config: Config,
+        config_path: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
+    ) -> Self {
         // `startup_rom_path` is the ONE record of whether this session starts
         // with a ROM; every decision below and `on_gfx_ready`'s
         // `has_startup_rom` read it, never `rom_bytes.is_empty()` (a supplied
@@ -1661,6 +1784,7 @@ impl App {
             audio: None,
             input,
             config,
+            config_path,
             data_dir,
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             av_finalize: None,
@@ -2221,6 +2345,28 @@ impl App {
         );
     }
 
+    /// v3.7.2 — persist `self.config` to `self.config_path` (native), or not at
+    /// all when that is `None` (a test-built `App`). The only way code in this
+    /// file saves settings; see the `config_path` field for why.
+    ///
+    /// # Errors
+    ///
+    /// As [`Config::save_to`].
+    fn save_config(&self) -> Result<(), crate::config::ConfigError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.config_path
+                .as_deref()
+                .map_or(Ok(()), |path| self.config.save_to(path))
+        }
+        // The browser has no config file (`Config::default_path` is `None`
+        // there, so this is a no-op kept for symmetry).
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.config.save()
+        }
+    }
+
     /// v3.7.2 — whether this native session was started WITH a ROM argument,
     /// whatever its bytes turn out to be. `on_gfx_ready` starts the console
     /// exactly when this is true, so an empty or invalid file fails in
@@ -2625,7 +2771,7 @@ impl App {
         // status toast. Resuming from a user pause is intentional: loading a ROM
         // is an explicit "start playing this" gesture.
         self.config.recent_roms.add(path.to_path_buf());
-        let _ = self.config.save();
+        let _ = self.save_config();
         if self.ui.paused {
             self.set_paused(false);
         }
@@ -2747,7 +2893,7 @@ impl App {
             };
             if let Some(key) = key {
                 self.config.graphics.hd_packs.insert(key, path);
-                let _ = self.config.save();
+                let _ = self.save_config();
             }
         }
     }
@@ -2815,7 +2961,7 @@ impl App {
         if let Some(key) = key
             && self.config.graphics.hd_packs.remove(&key).is_some()
         {
-            let _ = self.config.save();
+            let _ = self.save_config();
         }
         self.ui.set_status(crate::ui_shell::StatusMessage::success(
             "HD pack unloaded".to_string(),
@@ -2953,7 +3099,7 @@ impl App {
         }
         // Persist the validated path so we never prompt again.
         self.config.fds.bios_path = Some(path.clone());
-        if let Err(e) = self.config.save() {
+        if let Err(e) = self.save_config() {
             eprintln!("rustynes: could not persist FDS BIOS path: {e}");
         } else {
             eprintln!("rustynes: FDS BIOS path saved -> {}", path.display());
@@ -5886,13 +6032,13 @@ impl App {
                 // succeeds (polled in `persist_ra_token_if_new`).
                 self.config.retroachievements.username = username;
                 self.config.retroachievements.enabled = true;
-                let _ = self.config.save();
+                let _ = self.save_config();
             }
             CheevosRequest::Logout => {
                 ra.logout();
                 self.config.retroachievements.token.clear();
                 self.config.retroachievements.enabled = false;
-                let _ = self.config.save();
+                let _ = self.save_config();
             }
             CheevosRequest::SetHardcore(on) => self.set_ra_hardcore(on),
         }
@@ -5953,7 +6099,7 @@ impl App {
         }
         let switched_on = self.ra.as_mut().is_some_and(|ra| ra.set_hardcore(on));
         self.config.retroachievements.hardcore = on;
-        let _ = self.config.save();
+        let _ = self.save_config();
         if let Some(debugger) = self.debugger.as_mut() {
             debugger.set_hardcore_active(on);
         }
@@ -6002,7 +6148,7 @@ impl App {
             {
                 self.config.retroachievements.username = name;
             }
-            let _ = self.config.save();
+            let _ = self.save_config();
         }
     }
 
@@ -6072,7 +6218,7 @@ impl App {
             MenuAction::ClearRecent => {
                 self.config.recent_roms.paths.clear();
                 #[cfg(not(target_arch = "wasm32"))]
-                let _ = self.config.save();
+                let _ = self.save_config();
                 self.ui
                     .set_status(StatusMessage::info("Recent ROMs cleared"));
             }
@@ -7725,7 +7871,7 @@ impl App {
             }
         }
         self.config.graphics.palette_file = Some(path.clone());
-        if let Err(e) = self.config.save() {
+        if let Err(e) = self.save_config() {
             eprintln!("rustynes: could not persist palette path: {e}");
         } else {
             eprintln!("rustynes: palette loaded -> {}", path.display());
@@ -7742,7 +7888,7 @@ impl App {
             }
         }
         self.config.graphics.palette_file = None;
-        let _ = self.config.save();
+        let _ = self.save_config();
     }
 
     /// v1.0.0 — set the emulation-speed factor (one of [`Self::SPEED_PRESETS`],
@@ -8442,7 +8588,7 @@ impl App {
         let base = np.edge_publish.then(|| np.hosted_base()).flatten()?;
         let (key, minted_key) = self.config.netplay.edge_publish_key_or_mint();
         if minted_key {
-            let _ = self.config.save();
+            let _ = self.save_config();
         }
         // Viewers present no key, so an empty match id is minted random
         // (unguessable) for this session only, and announced so the host can
@@ -12848,7 +12994,7 @@ impl ApplicationHandler<AppEvent> for App {
                     // relabelled to "Export config..." for its real, distinct
                     // function). Native-only (no filesystem on wasm).
                     #[cfg(not(target_arch = "wasm32"))]
-                    if let Err(e) = self.config.save() {
+                    if let Err(e) = self.save_config() {
                         eprintln!("rustynes: config auto-save failed: {e}");
                     }
                 }
@@ -12921,7 +13067,7 @@ impl ApplicationHandler<AppEvent> for App {
                         gfx.disable_crt();
                         Self::apply_ntsc_mode(gfx, &self.config.graphics);
                     }
-                    let _ = self.config.save();
+                    let _ = self.save_config();
                 }
                 if settings.crt_scanline
                     && let Some(gfx) = self.gfx.as_mut()
@@ -13327,12 +13473,14 @@ mod tests {
         );
     }
 
-    /// An `App` built from defaults only: `Config::default()` and no data
-    /// directory, so the test neither reads the developer's config nor
-    /// installs the process-wide game-DB overlay (see `App::new_native`).
+    /// An `App` built from defaults only: `Config::default()`, NO config
+    /// destination (`save_config` persists nothing) and no data directory, so
+    /// the test neither reads nor writes the developer's config, writes no
+    /// battery / cheat / RA-progress file, and installs no process-wide
+    /// game-DB overlay (see `App::new_native`).
     /// No window, GPU or audio device is involved; `on_gfx_ready` never runs.
     fn test_app(startup: Option<super::StartupRom>) -> super::App {
-        super::App::new_native(startup, crate::config::Config::default(), None)
+        super::App::new_native(startup, crate::config::Config::default(), None, None)
     }
 
     /// The repository's nestest image, for the tests that load a real ROM
@@ -13340,6 +13488,27 @@ mod tests {
     fn nestest_path() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/roms/nestest/nestest.nes")
+    }
+
+    /// v3.7.2 (review round 2 on #695) — a test-built `App` has no config
+    /// destination, and the paths that save settings (the Recent-ROMs update
+    /// in `load_rom_at`, Close ROM) persist nothing. Round 1's load tests went
+    /// through `self.config.save()` here and overwrote the developer's real
+    /// `config.toml`; `Config::save` now panics under `cfg(test)`, so if any
+    /// of these reached it again this test would fail instead of writing.
+    #[test]
+    fn a_test_app_never_persists_settings() {
+        let mut app = test_app(None);
+        assert!(app.config_path.is_none(), "no config destination");
+        assert!(app.data_dir.is_none(), "no data directory");
+        app.save_config().expect("a no-op without a destination");
+        app.load_rom_at(&nestest_path(), 0);
+        assert_eq!(
+            app.config.recent_roms.paths.len(),
+            1,
+            "the MRU list is updated in memory"
+        );
+        app.close_rom();
     }
 
     /// v3.7.2 — a bare launch starts in exactly the state File > Close ROM

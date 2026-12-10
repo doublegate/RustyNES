@@ -657,7 +657,8 @@ Settings live in a TOML file under the platform config directory:
 Save-state slots, the ROM database, and netplay-deploy assets live under the
 matching data directory. Most settings are editable in-app (Settings window,
 auto-saved per change); the TOML is the source of truth on next launch. Unknown
-keys are preserved and the prior file backed up to config.toml.bak on upgrade.
+keys are preserved. Every save that changes the file keeps the previous one:
+config.toml.bak (newest), config.toml.bak.1 and config.toml.bak.2 (oldest).
 
 Shell completions: `rustynes completions <bash|zsh|fish|powershell>`.";
 

@@ -2332,20 +2332,48 @@ impl Config {
     }
 
     /// Resolve the standard data dir (used for save-state slots).
+    ///
+    /// v3.7.2 — `None` in this crate's unit tests (`cfg(test)`), so no test
+    /// can reach the developer's real data directory through it: battery
+    /// saves, cheats, RA progress, the per-game overlays
+    /// (`per_game::save_overlay`) and the script data folder all hang off it.
+    /// A test that needs a data directory passes a tempdir explicitly.
     #[must_use]
+    #[cfg_attr(test, allow(clippy::missing_const_for_fn))]
     pub fn default_data_dir() -> Option<PathBuf> {
-        ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME).map(|d| d.data_dir().to_path_buf())
+        #[cfg(test)]
+        {
+            None
+        }
+        #[cfg(not(test))]
+        {
+            ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME).map(|d| d.data_dir().to_path_buf())
+        }
     }
 
     /// Load from the default path. Missing file -> defaults; a pre-v1.3.1
     /// (legacy-schema) config is migrated in place (with a backup) and the
     /// migrated value used; an unreadable / syntactically-invalid file logs
     /// a warning and falls back to defaults.
+    ///
+    /// # Panics
+    ///
+    /// v3.7.2 — always, in this crate's unit tests: loading may MIGRATE the
+    /// user's file in place (writing it and a backup), and a test that read
+    /// the developer's real settings would depend on them. Tests use
+    /// `Config::default()` or `load_or_default_at` on a tempdir.
     #[must_use]
     pub fn load_or_default() -> Self {
         let Some(path) = Self::default_path() else {
             return Self::default();
         };
+        #[cfg(test)]
+        panic!(
+            "Config::load_or_default() from a unit test would read (and may migrate) the \
+             user's real config at {}; build the Config explicitly instead",
+            path.display()
+        );
+        #[cfg(not(test))]
         Self::load_or_default_at(&path)
     }
 
@@ -2525,22 +2553,21 @@ impl Config {
     /// failures are reported but never fatal (the migrated config is still
     /// used in-memory for the session).
     fn apply_migration(&self, path: &Path, original: &str, notes: &[String]) {
-        // `config.toml` -> `config.toml.bak` (append, don't replace the ext).
-        let mut backup_os = path.as_os_str().to_os_string();
-        backup_os.push(".bak");
-        let backup = PathBuf::from(backup_os);
-
-        let backup_ok = match crate::atomic_write::write_atomic(&backup, original.as_bytes()) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!(
-                    "rustynes:   could NOT back up the original to {}: {e}",
-                    backup.display()
-                );
-                false
-            }
-        };
+        // v3.7.2 — `save_to` itself now keeps the file it replaces as
+        // `config.toml.bak` (rotating older copies to `.bak.1` / `.bak.2`), so
+        // the migration no longer writes its own `.bak` first: doing both
+        // would leave the original in `.bak` AND `.bak.1`. Whether the
+        // original really was kept is read back rather than assumed (a save
+        // can fail before or after the rotation).
         let write_ok = self.save_to(path).is_ok();
+        let backup = config_backup_paths(path).swap_remove(0);
+        let backup_ok = fs::read(&backup).is_ok_and(|b| b == original.as_bytes());
+        if !backup_ok {
+            eprintln!(
+                "rustynes:   could NOT back up the original to {}",
+                backup.display()
+            );
+        }
 
         eprintln!(
             "rustynes: migrated an outdated config schema at {}",
@@ -2583,10 +2610,28 @@ impl Config {
     /// # Errors
     ///
     /// Returns [`ConfigError`] on I/O or serialization failure.
+    ///
+    /// # Panics
+    ///
+    /// v3.7.2 — always, in this crate's unit tests (`cfg(test)`), instead of
+    /// writing. Review round 2 on #695: a test that loaded a ROM through
+    /// `App::load_rom_at` reached a Recent-ROMs `config.save()` and overwrote
+    /// the developer's real `config.toml` with test defaults. `App` now saves
+    /// through its own `config_path` (`None` in tests); this guard is the
+    /// belt-and-braces half, so any future test path that still reaches the
+    /// default location fails loudly rather than clobbering it. Tests that
+    /// exercise saving use [`Self::save_to`] on a tempdir.
     pub fn save(&self) -> Result<(), ConfigError> {
         let Some(path) = Self::default_path() else {
             return Ok(());
         };
+        #[cfg(test)]
+        panic!(
+            "Config::save() from a unit test would overwrite the user's real config at {}; \
+             save to an explicit path (save_to on a tempdir) instead",
+            path.display()
+        );
+        #[cfg(not(test))]
         self.save_to(&path)
     }
 
@@ -2611,9 +2656,75 @@ impl Config {
         // that module's docs rather than duplicated at each of the four call
         // sites it now serves.
         let s = toml::to_string_pretty(self)?;
+        // v3.7.2 — never replace a config without a recoverable copy.
+        match fs::read(path) {
+            // Identical: nothing to write, and no backup churn from an
+            // ordinary session that saves unchanged settings.
+            Ok(old) if old == s.as_bytes() => return Ok(()),
+            // Changed: rotate the backups and copy the CURRENT file to
+            // `<name>.bak` BEFORE the atomic replace. If any of that fails, the
+            // save fails and the current file is untouched.
+            Ok(old) => rotate_config_backups(path, &old)?,
+            // No file yet: nothing to keep.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         crate::atomic_write::write_atomic(path, s.as_bytes())?;
         Ok(())
     }
+}
+
+/// v3.7.2 — how many previous versions of `config.toml` a save keeps:
+/// `config.toml.bak` (the newest), `.bak.1` and `.bak.2` (the oldest).
+pub const CONFIG_BACKUPS: usize = 3;
+
+/// The backup paths for `path`, newest first: `<name>.bak`, `<name>.bak.1`,
+/// ..., [`CONFIG_BACKUPS`] of them, beside the file.
+#[must_use]
+pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
+    let name = path.file_name().map_or_else(
+        || "config.toml".into(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    (0..CONFIG_BACKUPS)
+        .map(|i| {
+            let suffix = if i == 0 {
+                ".bak".to_string()
+            } else {
+                format!(".bak.{i}")
+            };
+            path.with_file_name(format!("{name}{suffix}"))
+        })
+        .collect()
+}
+
+/// v3.7.2 — keep the previous config before [`Config::save_to`] replaces it.
+///
+/// Shifts `.bak.1` to `.bak.2` (dropping the old `.bak.2`) and `.bak` to
+/// `.bak.1`, then writes `previous` (the file's current bytes) to `.bak` with
+/// the same atomic writer the config itself uses. The file being saved is
+/// never renamed or touched here: it stays the live config until
+/// `write_atomic` replaces it, so a failure at any step of the rotation
+/// returns an error with the current config intact, and the caller does not
+/// go on to replace it.
+///
+/// Why (PR #695 round 2): a unit test reached `Config::save` and replaced a
+/// developer's real `config.toml` with test defaults, and nothing kept the
+/// previous file. Backups only rotate when the content changes, so the
+/// three slots hold three genuinely different earlier configurations.
+fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
+    let backups = config_backup_paths(path);
+    // Oldest slot first: `.bak.{n-2}` -> `.bak.{n-1}`, ..., `.bak` -> `.bak.1`.
+    for i in (1..backups.len()).rev() {
+        let (from, to) = (&backups[i - 1], &backups[i]);
+        match fs::rename(from, to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    crate::atomic_write::write_atomic(&backups[0], previous)?;
+    Ok(())
 }
 
 /// Rewrite every keycode value of a [`PadBindings`] to its canonical
@@ -4234,5 +4345,121 @@ start = "Start"
         .expect("an old file with `host` still loads");
         assert!(old.retroachievements.enabled);
         assert_eq!(old.retroachievements.username, "u");
+    }
+
+    /// A config that differs from `Config::default()` by a marker, so each
+    /// save in the backup tests changes the file's content.
+    fn marked(i: usize) -> Config {
+        let mut c = Config::default();
+        c.graphics.pacing_mode = format!("marker-{i}");
+        c
+    }
+
+    fn pacing_in(path: &Path) -> String {
+        let text = std::fs::read_to_string(path).expect("read back");
+        toml::from_str::<Config>(&text)
+            .expect("a valid config")
+            .graphics
+            .pacing_mode
+    }
+
+    /// v3.7.2 (#695) — replacing a config keeps the previous one as
+    /// `config.toml.bak`.
+    #[test]
+    fn a_changed_save_keeps_the_previous_file_as_bak() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        assert!(
+            !config_backup_paths(&path)[0].exists(),
+            "a first save has nothing to back up"
+        );
+        marked(1).save_to(&path).expect("second save");
+        assert_eq!(pacing_in(&path), "marker-1");
+        assert_eq!(pacing_in(&config_backup_paths(&path)[0]), "marker-0");
+    }
+
+    /// Rotation keeps exactly three earlier versions, newest in `.bak`.
+    #[test]
+    fn backups_rotate_and_are_capped_at_three() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for i in 0..6 {
+            marked(i).save_to(&path).expect("save");
+        }
+        let backups = config_backup_paths(&path);
+        assert_eq!(backups.len(), CONFIG_BACKUPS);
+        assert_eq!(pacing_in(&path), "marker-5");
+        assert_eq!(pacing_in(&backups[0]), "marker-4");
+        assert_eq!(pacing_in(&backups[1]), "marker-3");
+        assert_eq!(pacing_in(&backups[2]), "marker-2");
+        assert!(
+            !path.with_file_name("config.toml.bak.3").exists(),
+            "no fourth backup"
+        );
+        let files = std::fs::read_dir(dir.path()).expect("list").count();
+        assert_eq!(files, 1 + CONFIG_BACKUPS, "the config and three backups");
+    }
+
+    /// Saving unchanged settings neither writes nor creates a backup, so an
+    /// ordinary session does not churn the backups out.
+    #[test]
+    fn an_identical_save_makes_no_backup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        let before = std::fs::metadata(&path)
+            .expect("stat")
+            .modified()
+            .expect("mtime");
+        marked(0).save_to(&path).expect("same again");
+        marked(0).save_to(&path).expect("and again");
+        assert!(!config_backup_paths(&path)[0].exists(), "no backup");
+        let after = std::fs::metadata(&path)
+            .expect("stat")
+            .modified()
+            .expect("mtime");
+        assert_eq!(before, after, "the file was not rewritten");
+    }
+
+    /// A save that cannot keep a backup fails BEFORE replacing anything: the
+    /// live config is left exactly as it was. The failure is injected by
+    /// putting a non-empty directory where `.bak.2` must go, so shifting
+    /// `.bak.1` there fails on every platform and whoever runs the test (a
+    /// read-only directory would not stop root).
+    #[test]
+    fn a_failed_save_leaves_the_old_config_intact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        let original = std::fs::read(&path).expect("read");
+        let backups = config_backup_paths(&path);
+        std::fs::write(&backups[1], b"an older backup").expect("plant .bak.1");
+        std::fs::create_dir(&backups[2]).expect("obstruct .bak.2");
+        std::fs::write(backups[2].join("occupant"), b"x").expect("non-empty");
+        assert!(marked(1).save_to(&path).is_err(), "the rotation must fail");
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            original,
+            "the live config is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&backups[1]).expect("read"),
+            b"an older backup",
+            "and so is the existing backup"
+        );
+    }
+
+    /// v3.7.2 (#695) — in this crate's unit tests `Config::save` (the user's
+    /// real `config.toml`) refuses with a panic instead of writing.
+    ///
+    /// The refusal is checked BEFORE anything is read or written, so this test
+    /// only ever reaches the panic. If the guard were removed this test would
+    /// fail, after `save` had replaced the real file; the backup rotation in
+    /// `save_to` would at least keep the previous one as `config.toml.bak`.
+    #[test]
+    #[should_panic(expected = "would overwrite the user's real config")]
+    fn save_to_the_default_path_refuses_in_tests() {
+        let _ = Config::default().save();
     }
 }

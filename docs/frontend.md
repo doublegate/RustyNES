@@ -101,13 +101,28 @@ through both `WindowAttributesExtWayland::with_name` and
 `WindowAttributesExtX11::with_name`. The `cfg` inside it is winit 0.30's own
 Wayland / X11 predicate (unix, not Apple, Android, Emscripten or Redox); on
 every other target it returns the attributes unchanged. The MAIN window also
-takes the launcher's startup-notification token (`XDG_ACTIVATION_TOKEN` on
-Wayland, `DESKTOP_STARTUP_ID` on X11) through winit's
-`EventLoopExtStartupNotify::read_token_from_env` and
-`WindowAttributesExtStartupNotify::with_activation_token`, then clears it from
-the environment (`reset_activation_token_env`) so no child process can replay
-it. That hand-back is what `StartupNotify=true` in the desktop entry asks for:
-it activates the new window and ends the launcher's busy cursor.
+hands back the launcher's startup-notification token, which is what
+`StartupNotify=true` in the desktop entry asks for: it activates the new
+window and ends the launcher's busy cursor. The token (`XDG_ACTIVATION_TOKEN`
+on Wayland, `DESKTOP_STARTUP_ID` on X11) is read AND removed from the
+environment by `app::capture_launch_activation_from_env()`, which must be the
+first statement of `main`: removing an environment variable is only sound
+while the process is single-threaded, and by window creation the
+`RetroAchievements` HTTP worker may already be resolving a host (libc reads
+the environment there). The captured tokens wait in a process-wide slot until
+`create_window` takes the one for the backend the event loop chose (from the
+display handle) and passes it through winit's
+`WindowAttributesExtStartupNotify::with_activation_token`.
+
+**Tests never touch user data.** A unit-test `App` is built by
+`App::new_native(startup, Config::default(), None, None)`: no config
+destination (`App::config_path`, which every settings write in `app.rs` goes
+through via `save_config`) and no data directory (battery saves, cheats, RA
+progress). Under `cfg(test)`, `Config::save` and `Config::load_or_default`
+panic instead of touching `~/.config/rustynes/config.toml`, and
+`Config::default_data_dir` returns `None`, so any test path that still reaches
+a user location fails loudly. (A round-1 test reached `Config::save` through
+`load_rom_at`'s Recent-ROMs update and overwrote a developer's config.)
 
 The app_id must equal the shipped
 `assets/RustyNES_Icon_Pack/linux/rustynes.desktop`'s `StartupWMClass`, which a
@@ -2569,6 +2584,22 @@ Stored in `directories::ProjectDirs::config_dir() / "RustyNES" / "config.toml"`.
 Includes: input bindings, audio device + latency + DRC, video filter
 selection, pacing mode, rewind buffer size, run-ahead depth, default region
 for region-less ROMs.
+
+Where that is: `~/.config/rustynes/config.toml` on Linux (under
+`$XDG_CONFIG_HOME` when it is set), and the platform's config directory on
+macOS and Windows (`Config::default_path()`; `rustynes help config` lists the
+paths).
+
+**Previous versions are kept (v3.7.2).** A save that CHANGES the file first
+copies the current `config.toml` to `config.toml.bak`, shifting older copies to
+`config.toml.bak.1` and `config.toml.bak.2` (three in all; the oldest is
+dropped). Saving unchanged settings writes nothing and rotates nothing, so the
+three backups are three genuinely different earlier configurations, not the
+same session saved three times. The backup is written before the live file is
+replaced, and the live file is only ever replaced atomically (temp file in the
+same directory, fsync, rename; `atomic_write.rs`), so a save that fails at any
+step leaves the previous `config.toml` intact. To roll back, copy a `.bak*`
+over `config.toml` while RustyNES is closed.
 
 The settings window is the same tabbed UI the menu's View → Settings opens —
 Video / Shaders / Audio / Input / Emulation — each tab routing to the matching
