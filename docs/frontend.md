@@ -2650,7 +2650,11 @@ What a failure leaves depends on where it happens:
   the live file; `.bak` is installed but its durability is uncertain.
 - **Step 5, before its rename:** the live file is untouched and `.bak` already
   holds exactly its contents. A retry sees that and does not rotate again, so
-  repeated failures cannot push older backups out.
+  repeated failures cannot push older backups out. That shortcut is taken only
+  for a `.bak` that is a regular file (a symlink at `.bak` is never followed;
+  the normal path replaces it with a regular file), it tightens such a `.bak`
+  to `0600` (falling back to the normal path if it cannot), and it still runs
+  step 4, so a retry after a failed directory fsync makes `.bak` durable.
 - **Step 5, after its rename** (the directory fsync): the NEW contents are
   installed as `config.toml`, with uncertain durability across a power loss,
   and the save reports that as an error; `config.toml.bak` holds the previous

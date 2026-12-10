@@ -2867,6 +2867,10 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 /// When the newest backup already equals the live file (an earlier save
 /// backed it up and then failed to replace it), nothing rotates: rotating
 /// again would push a genuinely older version off the end on every retry.
+/// That shortcut is taken only for a `.bak` that is a regular file (not a
+/// symlink) at [`CONFIG_BACKUP_MODE`] (see `newest_backup_already_holds`),
+/// and it still runs step 4, the directory fsync, since the save that
+/// installed `.bak` may have failed there.
 ///
 /// The live file itself is never renamed or written here.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
@@ -2887,6 +2891,43 @@ const fn sync_backup_dir(_newest_backup: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether `.bak` already holds exactly `previous` AND may be kept as it is.
+///
+/// It must be a regular file, judged by `symlink_metadata` so a symlink at
+/// `.bak` is never followed: a link (whatever its target holds) is not a
+/// backup, and returns false so the normal stage, rotate and install path
+/// replaces it with a regular file. On Unix it must also end up at exactly
+/// [`CONFIG_BACKUP_MODE`]: a matching `.bak` left at 0644 (an older build's
+/// migration backup under a 022 umask, or a manual restore) would keep the
+/// `RetroAchievements` token readable by other users, so it is chmodded to
+/// 0600, and if that fails this returns false and the normal path installs a
+/// fresh 0600 copy instead.
+fn newest_backup_already_holds(newest_backup: &Path, previous: &[u8]) -> bool {
+    let Ok(meta) = fs::symlink_metadata(newest_backup) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    if !fs::read(newest_backup).is_ok_and(|bytes| bytes == previous) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if meta.permissions().mode() & 0o7777 != CONFIG_BACKUP_MODE
+            && fs::set_permissions(
+                newest_backup,
+                fs::Permissions::from_mode(CONFIG_BACKUP_MODE),
+            )
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// How many staging names to try past ones already taken (an orphan from a
 /// crashed run whose pid the OS has since reused), as `atomic_write` does for
 /// its scratch names.
@@ -2903,8 +2944,10 @@ fn rotate_config_backups_with(
     sync_dir: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
     let backups = config_backup_paths(path);
-    // Already kept: see the doc comment.
-    if fs::read(&backups[0]).is_ok_and(|newest| newest == previous) {
+    // Already kept: see the doc comment. The barrier still runs, because the
+    // save that installed this `.bak` may have failed at exactly step 4.
+    if newest_backup_already_holds(&backups[0], previous) {
+        sync_dir(&backups[0])?;
         return Ok(());
     }
     // 1. Stage. A failure here returns before anything existing changes. A
@@ -4915,6 +4958,98 @@ start = "Start"
         // A full save through the link works with the real sync.
         marked(1).save_to(&link).expect("save through the link");
         assert!(link.is_symlink(), "the link stays a link");
+    }
+
+    /// A live file `A` whose matching `.bak` sits at `mode`, beside a `.bak.1`
+    /// holding `B`, so a test can see that the no-churn shortcut rotated
+    /// nothing.
+    #[cfg(unix)]
+    fn matching_backup_at(mode: u32) -> (tempfile::TempDir, PathBuf, Vec<PathBuf>) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        std::fs::write(&path, b"A").expect("live");
+        std::fs::write(&backups[0], b"A").expect(".bak");
+        std::fs::set_permissions(&backups[0], std::fs::Permissions::from_mode(mode))
+            .expect("chmod");
+        std::fs::write(&backups[1], b"B").expect(".bak.1");
+        (dir, path, backups)
+    }
+
+    /// v3.7.2 — the no-churn shortcut (`.bak` already equals the live file)
+    /// still runs the backups' directory fsync: the save that installed
+    /// `.bak` may have failed at exactly that step.
+    #[cfg(unix)]
+    #[test]
+    fn the_no_churn_shortcut_runs_the_directory_barrier() {
+        let (_dir, path, backups) = matching_backup_at(0o600);
+        let synced = std::cell::RefCell::new(Vec::new());
+        rotate_config_backups_with(&path, b"A", stage_backup, |p| {
+            synced.borrow_mut().push(p.to_path_buf());
+            Ok(())
+        })
+        .expect("shortcut");
+        assert_eq!(
+            *synced.borrow(),
+            vec![backups[0].clone()],
+            "the barrier ran"
+        );
+        assert_eq!(
+            std::fs::read(&backups[1]).expect(".bak.1"),
+            b"B",
+            "nothing rotated"
+        );
+    }
+
+    /// v3.7.2 — a matching `.bak` left at 0644 (an older build's migration
+    /// backup under a 022 umask, or a manual restore) is tightened to 0600 by
+    /// the shortcut rather than kept readable by other users.
+    #[cfg(unix)]
+    #[test]
+    fn a_matching_0644_backup_is_tightened_to_0600() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_dir, path, backups) = matching_backup_at(0o644);
+        rotate_config_backups_with(&path, b"A", stage_backup, |_| Ok(())).expect("shortcut");
+        let mode = std::fs::metadata(&backups[0])
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "tightened from 0644");
+        assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"A");
+        assert_eq!(
+            std::fs::read(&backups[1]).expect(".bak.1"),
+            b"B",
+            "nothing rotated"
+        );
+    }
+
+    /// v3.7.2 — a `.bak` that is a symlink is never accepted by the
+    /// shortcut, even when its target holds exactly the live bytes: the
+    /// normal path runs and installs a regular 0600 `.bak`.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_backup_is_replaced_by_a_regular_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        std::fs::write(&path, b"A").expect("live");
+        let decoy = elsewhere.path().join("decoy");
+        std::fs::write(&decoy, b"A").expect("decoy");
+        std::os::unix::fs::symlink(&decoy, &backups[0]).expect("symlink .bak");
+        rotate_config_backups_with(&path, b"A", stage_backup, |_| Ok(())).expect("rotate");
+        let meta = std::fs::symlink_metadata(&backups[0]).expect("lstat .bak");
+        assert!(meta.file_type().is_file(), ".bak is a regular file now");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(&backups[0]).expect(".bak"), b"A");
+        assert_eq!(
+            std::fs::read(&decoy).expect("decoy"),
+            b"A",
+            "the link target was not written"
+        );
     }
 
     /// v3.7.2 — a staging name that is already taken (an orphan from a
