@@ -287,6 +287,18 @@ struct LaunchActivation {
 /// `LAUNCH_ACTIVATION` until the main window takes them.
 ///
 /// On platforms without startup notification this does nothing.
+///
+/// It is `pub` only because the binary (`main.rs`, a separate crate from this
+/// library) must call it; nothing else should.
+///
+/// # Safety
+///
+/// The caller must ensure that NO other thread exists in the process when
+/// this runs, and that none is spawned before it returns: it removes
+/// environment variables (`std::env::remove_var`), which is undefined
+/// behaviour on Unix if any other thread reads or writes the environment at
+/// the same time, including inside libc (DNS resolution, locale lookups).
+/// The only intended caller is the first statement of `main`.
 #[cfg_attr(
     not(all(
         unix,
@@ -297,7 +309,10 @@ struct LaunchActivation {
     )),
     allow(clippy::missing_const_for_fn)
 )]
-pub fn capture_launch_activation_from_env() {
+// An `unsafe fn` declaration (the workspace warns on `unsafe_code`): the
+// single-thread precondition is the CALLER's to uphold (`CodeRabbit` on #695).
+#[allow(unsafe_code)]
+pub unsafe fn capture_launch_activation_from_env() {
     #[cfg(all(
         unix,
         not(target_vendor = "apple"),
@@ -319,10 +334,9 @@ pub fn capture_launch_activation_from_env() {
         }
         // SAFETY: `remove_var` is unsafe because another thread reading the
         // environment concurrently (directly or inside libc) is undefined
-        // behaviour on Unix. The documented contract of this function is that
-        // it runs first in `main`, before the process has spawned any thread,
-        // so no concurrent reader can exist; `main.rs` calls it as its first
-        // statement.
+        // behaviour on Unix. This function's own `# Safety` contract requires
+        // the caller to call it while no other thread exists, so no
+        // concurrent reader can; `main.rs` calls it as its first statement.
         #[allow(unsafe_code)]
         unsafe {
             std::env::remove_var(WAYLAND_VAR);

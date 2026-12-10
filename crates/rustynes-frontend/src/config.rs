@@ -2656,22 +2656,34 @@ impl Config {
         // that module's docs rather than duplicated at each of the four call
         // sites it now serves.
         let s = toml::to_string_pretty(self)?;
-        // v3.7.2 — never replace a config without a recoverable copy.
-        match fs::read(path) {
-            // Identical: nothing to write, and no backup churn from an
-            // ordinary session that saves unchanged settings.
-            Ok(old) if old == s.as_bytes() => return Ok(()),
-            // Changed: rotate the backups and copy the CURRENT file to
-            // `<name>.bak` BEFORE the atomic replace. If any of that fails, the
-            // save fails and the current file is untouched.
-            Ok(old) => rotate_config_backups(path, &old)?,
-            // No file yet: nothing to keep.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        crate::atomic_write::write_atomic(path, s.as_bytes())?;
-        Ok(())
+        save_bytes_keeping_backups(path, s.as_bytes(), crate::atomic_write::write_atomic)
     }
+}
+
+/// v3.7.2 — the body of [`Config::save_to`] after serialisation, with the
+/// final replace injected so a test can make it fail AFTER the backup was
+/// taken (the failure the no-churn rule in `rotate_config_backups` exists
+/// for). Production passes `crate::atomic_write::write_atomic`.
+fn save_bytes_keeping_backups(
+    path: &Path,
+    bytes: &[u8],
+    replace: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(), ConfigError> {
+    // v3.7.2 — never replace a config without a recoverable copy.
+    match fs::read(path) {
+        // Identical: nothing to write, and no backup churn from an ordinary
+        // session that saves unchanged settings.
+        Ok(old) if old == bytes => return Ok(()),
+        // Changed: rotate the backups and copy the CURRENT file to
+        // `<name>.bak` BEFORE the replace. If any of that fails, the save
+        // fails and the current file is untouched.
+        Ok(old) => rotate_config_backups(path, &old)?,
+        // No file yet: nothing to keep.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    replace(path, bytes)?;
+    Ok(())
 }
 
 /// v3.7.2 — how many previous versions of `config.toml` a save keeps:
@@ -2680,20 +2692,28 @@ pub const CONFIG_BACKUPS: usize = 3;
 
 /// The backup paths for `path`, newest first: `<name>.bak`, `<name>.bak.1`,
 /// ..., [`CONFIG_BACKUPS`] of them, beside the file.
+///
+/// The suffix is appended to the file name as an `OsString`, so a name that
+/// is not valid UTF-8 keeps its exact bytes. The application's own file is
+/// always `config.toml`, but its DIRECTORY comes from `$XDG_CONFIG_HOME` /
+/// the home directory and [`Config::save_to`] takes any path, and a lossy
+/// conversion would have put the backups beside a different,
+/// U+FFFD-mangled name (`CodeRabbit` on #695).
 #[must_use]
 pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
     let name = path.file_name().map_or_else(
-        || "config.toml".into(),
-        |n| n.to_string_lossy().into_owned(),
+        || std::ffi::OsString::from("config.toml"),
+        std::ffi::OsStr::to_os_string,
     );
     (0..CONFIG_BACKUPS)
         .map(|i| {
-            let suffix = if i == 0 {
-                ".bak".to_string()
+            let mut backup = name.clone();
+            if i == 0 {
+                backup.push(".bak");
             } else {
-                format!(".bak.{i}")
-            };
-            path.with_file_name(format!("{name}{suffix}"))
+                backup.push(format!(".bak.{i}"));
+            }
+            path.with_file_name(backup)
         })
         .collect()
 }
@@ -2706,7 +2726,8 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 /// never renamed or touched here: it stays the live config until
 /// `write_atomic` replaces it, so a failure at any step of the rotation
 /// returns an error with the current config intact, and the caller does not
-/// go on to replace it.
+/// go on to replace it. When the newest backup already equals the live file
+/// (an earlier save backed it up and then failed), nothing rotates.
 ///
 /// Why (PR #695 round 2): a unit test reached `Config::save` and replaced a
 /// developer's real `config.toml` with test defaults, and nothing kept the
@@ -2714,6 +2735,16 @@ pub fn config_backup_paths(path: &Path) -> Vec<PathBuf> {
 /// three slots hold three genuinely different earlier configurations.
 fn rotate_config_backups(path: &Path, previous: &[u8]) -> Result<(), ConfigError> {
     let backups = config_backup_paths(path);
+    // Already kept: the newest backup holds exactly the live file's bytes.
+    // That is the state a save leaves when it rotated and wrote `.bak` but
+    // then failed to replace the live file (a full disk, a rename refused).
+    // Rotating again would push a genuinely older version off the end on
+    // EVERY retry, so three failed attempts would have replaced all the
+    // earlier configurations with copies of the current one (`CodeRabbit` on
+    // #695). Nothing needs keeping: go straight to the replace.
+    if fs::read(&backups[0]).is_ok_and(|newest| newest == previous) {
+        return Ok(());
+    }
     // Oldest slot first: `.bak.{n-2}` -> `.bak.{n-1}`, ..., `.bak` -> `.bak.1`.
     for i in (1..backups.len()).rev() {
         let (from, to) = (&backups[i - 1], &backups[i]);
@@ -3168,10 +3199,19 @@ mod tests {
         // Occupy every scratch name this process can produce next, by driving the
         // counter and planting a decoy at each candidate. One of them will be the
         // name the next save picks.
+        //
+        // v3.7.2 — the window was 0..64. `SCRATCH_SEQ` is process-global and every
+        // `write_atomic` in every parallel test advances it (each save tries up to
+        // `SCRATCH_ATTEMPTS` = 8 names), so once the counter passed 56 the save
+        // found a free name above the window, SUCCEEDED, and the "damaged the
+        // existing config" assertion fired. #695's config-backup tests roughly
+        // double the atomic writes per changed save, which made that observable
+        // (one failure in three full runs). 4096 is far above every atomic write
+        // the whole test binary performs; the symlinks are cheap and in a tempdir.
         let decoy = tmpdir.path().join("decoy.txt");
         std::fs::write(&decoy, "do not truncate me").expect("decoy");
         let mut planted = Vec::new();
-        for seq in 0..64u64 {
+        for seq in 0..4096u64 {
             let mut name = path.as_os_str().to_os_string();
             name.push(format!(".{}.{seq}.tmp", std::process::id()));
             let p = std::path::PathBuf::from(name);
@@ -4448,6 +4488,62 @@ start = "Start"
             b"an older backup",
             "and so is the existing backup"
         );
+    }
+
+    /// v3.7.2 (`CodeRabbit` on #695) — a save whose FINAL replace keeps
+    /// failing after the backup was taken must not rotate the older backups
+    /// away on every retry. Live `A` with backups `B`, `C`, `D`: the first
+    /// attempt legitimately keeps `A` (shifting to `A`, `B`, `C`; `D` is the
+    /// oldest and drops, as on any change), and the two retries must change
+    /// nothing. Before the fix the three attempts ended with `A`, `A`, `A`.
+    #[test]
+    fn repeated_failed_saves_do_not_rotate_backups_away() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        std::fs::write(&path, b"A").expect("live");
+        std::fs::write(&backups[0], b"B").expect(".bak");
+        std::fs::write(&backups[1], b"C").expect(".bak.1");
+        std::fs::write(&backups[2], b"D").expect(".bak.2");
+        for attempt in 0..3 {
+            let result = save_bytes_keeping_backups(&path, b"X", |_, _| {
+                Err(std::io::Error::other("injected: the replace failed"))
+            });
+            assert!(result.is_err(), "attempt {attempt} must report the failure");
+        }
+        assert_eq!(std::fs::read(&path).expect("read"), b"A", "live untouched");
+        assert_eq!(std::fs::read(&backups[0]).expect("read"), b"A");
+        assert_eq!(std::fs::read(&backups[1]).expect("read"), b"B");
+        assert_eq!(std::fs::read(&backups[2]).expect("read"), b"C");
+        // And a save that finally succeeds rotates exactly once more.
+        save_bytes_keeping_backups(&path, b"X", |p, b| std::fs::write(p, b)).expect("ok");
+        assert_eq!(std::fs::read(&path).expect("read"), b"X");
+        assert_eq!(std::fs::read(&backups[0]).expect("read"), b"A");
+        assert_eq!(std::fs::read(&backups[1]).expect("read"), b"B");
+    }
+
+    /// v3.7.2 (`CodeRabbit` on #695) — the backup names are built from the
+    /// file name's raw bytes, so a non-UTF-8 name keeps them.
+    #[cfg(unix)]
+    #[test]
+    fn backup_paths_keep_a_non_utf8_file_name() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let name = std::ffi::OsString::from_vec(b"conf\xffig.toml".to_vec());
+        let path = dir.path().join(&name);
+        let backups = config_backup_paths(&path);
+        assert_eq!(
+            backups[0].file_name().expect("name").as_bytes(),
+            b"conf\xffig.toml.bak"
+        );
+        assert_eq!(
+            backups[2].file_name().expect("name").as_bytes(),
+            b"conf\xffig.toml.bak.2"
+        );
+        // And a real save / change round-trips through them.
+        save_bytes_keeping_backups(&path, b"one", |p, b| std::fs::write(p, b)).expect("first");
+        save_bytes_keeping_backups(&path, b"two", |p, b| std::fs::write(p, b)).expect("second");
+        assert_eq!(std::fs::read(&backups[0]).expect("read the .bak"), b"one");
     }
 
     /// v3.7.2 (#695) — in this crate's unit tests `Config::save` (the user's

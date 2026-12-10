@@ -287,8 +287,10 @@ cycle-accurate core later replaced.
 - **Saving settings keeps the previous `config.toml`.** A save that changes
   the file first copies the current one to `config.toml.bak`, rotating older
   copies to `.bak.1` and `.bak.2` (three kept); an unchanged save writes
-  nothing. The live file is still replaced atomically, and a save that fails
-  leaves it intact. A frontend unit test could also reach the real config and
+  nothing. The live file is still replaced atomically: a save that fails
+  before the final rename leaves it intact (and repeated failures do not
+  rotate older backups away), and in every case `.bak` holds the previous
+  contents. A frontend unit test could also reach the real config and
   overwrite it: test-built `App`s now have no config destination, `Config::save`
   and `Config::load_or_default` refuse (panic) in unit tests, and CI runs the
   test steps with `HOME` / `XDG_CONFIG_HOME` / `XDG_DATA_HOME` under

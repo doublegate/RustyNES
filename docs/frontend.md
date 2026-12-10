@@ -2597,9 +2597,20 @@ dropped). Saving unchanged settings writes nothing and rotates nothing, so the
 three backups are three genuinely different earlier configurations, not the
 same session saved three times. The backup is written before the live file is
 replaced, and the live file is only ever replaced atomically (temp file in the
-same directory, fsync, rename; `atomic_write.rs`), so a save that fails at any
-step leaves the previous `config.toml` intact. To roll back, copy a `.bak*`
-over `config.toml` while RustyNES is closed.
+same directory, fsync, rename, then an fsync of the directory;
+`atomic_write.rs`). What a failure leaves depends on when it happens:
+
+- **Before the rename** (rotating the backups, writing `.bak`, writing or
+  syncing the temp file, the rename itself): the live `config.toml` is
+  untouched and the save reports an error. A retry does not rotate again
+  while `.bak` already holds exactly the live file, so repeated failures
+  cannot push older backups out.
+- **After the rename** (the directory fsync): the NEW contents are already
+  installed as `config.toml`; only their durability across a power loss is
+  uncertain, and the save reports that as an error. `config.toml.bak` holds
+  the previous contents either way.
+
+To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
 The settings window is the same tabbed UI the menu's View → Settings opens —
 Video / Shaders / Audio / Input / Emulation — each tab routing to the matching
