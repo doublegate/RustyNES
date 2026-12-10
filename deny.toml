@@ -81,7 +81,15 @@ allow = [
     "Ubuntu-font-1.0",  # Ubuntu Font Licence 1.0 - epaint_default_fonts (egui 0.32) declares this SPDX id for its bundled default font
 ]
 confidence-threshold = 0.8
-exceptions = []
+# One crate, not the whole graph: `target-lexicon` (Bytecode Alliance) is
+# `Apache-2.0 WITH LLVM-exception` only, and arrives with UniFFI 0.33 (v3.7.2)
+# through `uniffi_parse_rs` -> `uniffi_bindgen`, the binding generator behind
+# `rustynes-mobile`'s `cli` feature. The LLVM exception only adds permissions to
+# Apache-2.0, which is already allowed and GPLv3-compatible. Scoped to the crate
+# so another crate with that expression still fails here and is looked at.
+exceptions = [
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+]
 
 [licenses.private]
 ignore = false

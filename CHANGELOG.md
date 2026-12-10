@@ -25,6 +25,234 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **Mapper 59 (BMC-T3H53 / BMC-D1038), an address-latched multicart.** A write
+  anywhere in `$8000-$FFFF` latches the address: A9 is a lock that freezes
+  further writes until reset, A8 makes reads return the jumper/DIP value
+  (`OOOO OOJJ`, D1-D0 driven, D7-D2 open bus), A7 selects NROM-128 or NROM-256,
+  A6-A4 a 16 KiB PRG bank, A3 H/V mirroring, and A2-A0 an 8 KiB CHR bank.
+  Written from NESdev `INES_Mapper_059`; the page names both BMC-T3H53 and
+  BMC-D1038 and documents no difference, so one board serves both. Mapper 60 in
+  this crate stays the reset-based NROM-128 4-in-1 the page's Errata says T3H53
+  displaced; it is not reused. No IRQ, no on-cart audio, no PRG-RAM. Classified
+  **BestEffort** (register-decode and save-state tests, no staged dump); the
+  boot-smoke sweep gains one BestEffort family. The latched CHR-ROM bank is
+  reported to HD packs (`chr_phys`), so `<tile>` replacements key on it.
+- **Mapper 196 (MRCM MMC3 clone).** The clone's CPU `A0` input is wired to
+  `A1` or `A2` instead of `A0`, so every even/odd MMC3 register pair moves, and
+  one variant also banks PRG in mapper-189-style 32 KiB amounts. Written from
+  the NESdev `INES_Mapper_196` page and the `INES_Mapper_189` page it links, as
+  `m196_mrcm.rs`: a wrapper around the project's own `Mmc3`, so the register
+  file, CHR banking, mirroring and the A12 scanline IRQ are the stock chip and
+  nothing is re-derived. Submappers 1-3 take their wiring and PRG mode from the
+  NES 2.0 header. **An iNES 1.0 image has no submapper field**, so it runs the
+  page's submapper-0 heuristic: the chip's `A0` input is `(A1 or A2 or A3) and
+  not A0`, and PRG stays the normal MMC3 until `$6000-$7FFF` is written, then
+  becomes 189-style (every write in `$4020-$7FFF`, bank = upper nibble OR lower
+  nibble, the whole `$8000-$FFFF` window from that one 32 KiB bank). That is an
+  approximation of either wired board rather than the identity of one, so an
+  exact run needs the NES 2.0 submapper; the module docs say what it does when
+  the header is silent. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode
+  and save-state tests only, no redistributable dump, and excluded from the
+  accuracy gate. The page's silent points are recorded assumptions pinned by
+  tests — submapper 3 powers on in 32 KiB bank 0, the heuristic's trigger write
+  also latches its bank, the 189 register is not gated by `$A001`, `$6000-$7FFF`
+  stays 8 KiB of PRG-RAM, a 32 KiB bank number wraps modulo the image, and the
+  IRQ revision is Sharp. No expansion audio. A save state from another wiring, or
+  one naming a 189 mode or bank that wiring cannot reach, is refused whole. Mapper
+  196 images previously failed
+  to load with `UnsupportedMapper`; loading is not a claim about how any one
+  title renders.
+- **Mapper 108 (FDS-to-cartridge conversions).** Four PCBs share one shape: one
+  8 KiB PRG bank at `$6000-$7FFF` (fixed to the last 8 KiB on PCB 4), the last
+  32 KiB of PRG fixed at `$8000-$FFFF`, hard-wired mirroring, and either 8 KiB
+  of CHR-RAM or one 8 KiB CHR-ROM bank; no IRQ, timer, on-cart audio or PRG-RAM.
+  Written from the NESdev `INES_Mapper_108` page as `m108_fds_conv.rs`.
+  Submappers 1-4 take their PCB and register window from the NES 2.0 header: 1
+  (DH-08) switches the `$6000` bank from writes at `$F000-$FFFF` with CHR-RAM; 2
+  switches the `$6000` PRG bank and the CHR bank together from `$E000-$FFFF`; 3
+  answers across the full `$8000-$FFFF` with CHR-RAM (*Falsion*, *Meikyuu Jiin
+  Dababa*); 4 switches CHR only from `$8000-$FFFF` and keeps `$6000` at the last
+  8 KiB (*Pro Wrestling*). **An iNES 1.0 image has no submapper field**, so it
+  runs the page's own disambiguation rule on its header: CHR-RAM + horizontal →
+  1, CHR-RAM otherwise → 3, CHR-ROM over 16 KiB → 2, CHR-ROM of at most 16 KiB →
+  4; NES 2.0 submapper 0 and undefined values take the same path. The page's
+  FCEUX/Mesen write-address snippet is documented as the alternative it is, not
+  used as the decode, because it leaves the fixed-PRG board's `$6000` window
+  undefined. `BestEffort` (`BEST_EFFORT_IDS`, one more entry): register-decode,
+  bank-window, CHR-RAM/ROM and save-state tests only, no staged dump, and
+  excluded from the accuracy gate. The page's silent points are recorded
+  assumptions pinned by tests: both bank registers power on at 0, bank numbers
+  wrap modulo the image's bank count, submapper 4's CHR register keeps all eight
+  bits (indistinguishable on Pro Wrestling's two banks), and a header whose CHR
+  backing contradicts its submapper, a PRG-ROM smaller than the fixed 32 KiB,
+  or mirroring other than horizontal or vertical (the PCBs hard-wire two
+  nametables) is refused with `RomError::InvalidConfig` rather than guessed. The boot-smoke
+  fixture is shown to reach this board's reset vector, which the fixed tail
+  serves in every submapper. Mapper 108 images previously failed to load with
+  `UnsupportedMapper`; loading is not a claim about how any one title renders.
+- **Mapper 558 (Yànchéng YC-03-09 / Wàixīng-compatible), a NES 2.0
+  single-game board.** One 32 KiB switchable PRG-ROM bank at `$8000-$FFFF`
+  (PRG A20..A15), 8 KiB unbanked CHR-RAM, hard-wired mirroring, and 8 KiB
+  PRG-RAM at `$6000-$7FFF`. Registers: `$5000` (PRG A18..A15), `$5100`
+  (PRG A20..A19; its `$FB00` mask leaves A10 undecoded, so a write to
+  `$5500-$55FF` lands in the high bank too), `$5200`/`$5500` (93C66
+  Microwire ports) and `$5300` (bit 0 = D0/D1 swap on writes to
+  `$5000-$5200`; bit 2 = A15/A16 force). Reset holds A15/A16 high, so the
+  board boots in 32 KiB bank #3. **The 93C66 serial EEPROM protocol is not
+  modelled** — the page documents the ports but not the command/response
+  cycles — so the Yànchéng save is not implemented and no save support is
+  claimed; the Wàixīng 8 KiB WRAM is provided and exposed as save RAM. A
+  header whose mirroring is not horizontal or vertical (the board hard-wires
+  the console's two nametables), or an image that carries CHR-ROM (the board
+  has CHR-RAM only), is refused.
+  Written from NESdev `NES_2.0_Mapper_558`. Classified **BestEffort**
+  (page-only, no staged dump, EEPROM gap); the boot-smoke sweep count moves
+  by one, and 558 gets a `synth_for` arm that builds four 32 KiB banks
+  (8 × 16 KiB) so its bank-#3 reset vector is reachable.
+- **iNES mapper 199 (Waixing FS309), the documented subset.** The board now
+  loads: a TNROM-compatible MMC3 (R0-R7, `$A000` mirroring, `$A001` RAM
+  enable/protect, the A12 scanline counter), the 32 KiB battery PRG-RAM with
+  its low 12 KiB at `$5000-$7FFF`, and 8 KiB of unbanked CHR-RAM that ignores
+  the MMC3 CHR bank registers. PRG images above 512 KiB bank through the MMC3
+  clone's extra selector bits (a 1 MiB image uses seven). The board is
+  **BestEffort**: the NESdev 199 page points at 176/TNROM and does not give the
+  FS309-specific extra PRG/CHR bank-register map, so those registers are
+  deliberately not modelled rather than inferred from another emulator. A game
+  that needs them is a documented gap. Which 12 KiB of the 32 KiB chip the
+  window is, and whether the window follows `$A001`, are not stated on the page;
+  this model uses the low 12 KiB and applies `$A001`, and unit tests pin both
+  choices. Save states carry the whole 32 KiB RAM and the 8 KiB CHR-RAM, and
+  no unused copy inside the embedded MMC3. The IRQ revision is Sharp, and the
+  MMC3 revision override reaches it as it does on mappers 4 and 196. An image
+  that carries CHR-ROM, or a header whose mirroring is not horizontal or
+  vertical, is refused. The libretro core's memory map describes the RAM at
+  `$5000`, where the board maps its first byte, not at `$6000`, so
+  RetroAchievements and cheat searches read the bytes the game reads (new
+  `Mapper::sram_cpu_window`, `($6000, 8 KiB)` by default).
+  Mapper-176 duplicate detection (`$5FF3 = $02`) is not implemented;
+  `docs/mappers.md` and `docs/STATUS.md` record the tier and the gap.
+- **Mapper count after the 59 / 108 / 196 / 199 / 558 batch.** With these
+  five BestEffort families on top of this release's 319, 224, 216 and 222,
+  the supported set is **217 families**: 51 Core + 130 Curated (181
+  accuracy-gated) + 36 BestEffort, recounted from `mapper_tier` over every
+  mapper id; the boot-smoke sweep count moves 31 → 36.
+- **Mapper 319 (HP-898F / KD-7/9-E), a NES 2.0 multicart.** Two 16 KiB PRG-ROM
+  windows with the page's NROM-128/256 A14 mode, an 8 KiB CHR-ROM bank, and H/V
+  mirroring, driven by `$6004` (PRG A14-A16, mode and mirroring) and `$6000`
+  (CHR high nibble). `$5FF0` is a read-only solder-pad bit on D6; the page does
+  not state its value or effect, so it powers up 0 (open pad), is settable per
+  cartridge with `Hp898f::set_solder_pad`, is carried in the save state, and
+  has no banking effect.
+  Written from NESdev `NES_2.0_Mapper_319`; no IRQ, no on-cart audio, no
+  PRG-RAM. The page's UNIF bank-order repair for the public *Prima Soft
+  `9999999-in-1`* image is not applied by the loader and is documented as
+  unmodelled. Classified **BestEffort** (register-decode and save-state tests,
+  no staged dump); the boot-smoke sweep count moves 27 → 28.
+
+- **iNES mapper 224 (Jncota KT-008 / AA6023).** The board was previously
+  rejected as an unsupported mapper, so every mapper-224 image failed to load.
+  `m224_kt008.rs` implements the AA6023's submapper-1 configuration (the
+  chipset is shared with NES 2.0 mapper 268 submapper 1): six write-only outer
+  registers at `$5000-$5FFF` with mask `$F007`, the normal oversize-MMC3
+  PRG composition over A24..A13, CHR-RAM (and, for a mislabelled CHR-ROM
+  image, the documented CHR-ROM banking path), 8 KiB `$A001`-gated work RAM,
+  and the MMC3 scanline IRQ in its NEC revision. At power-on the cleared
+  registers compose the fixed banks to `$3E/$3F`, the last two banks of the
+  first 512 KiB half before `mirror_bank` reduces them onto the image
+  (`$1E/$1F` on the 256 KiB smoke fixture). Register decode, bank mapping,
+  mirroring, WRAM gating and save-state round-trip are unit-tested on synthetic
+  fixtures; a state whose embedded MMC3 revision is not NEC is refused, since
+  the board fixes that revision at construction. BestEffort (ADR 0011); the
+  GNROM, "weird" MMC3, `$5000-$5FFF` PRG RAM, 64 MiB YH2018A and `$xxx4`
+  mixed CHR-ROM/CHR-RAM selection are deliberately not modelled (see
+  `docs/mappers.md`). The boot-smoke sweep count moves 28 → 29; with mapper
+  319 above, the supported set is 210 families (51 Core, 130 Curated, 29
+  BestEffort; 181 accuracy-gated).
+
+- **Mapper 216 (Bonza / Magic Jewelry II) loads and runs.** NESdev publishes no
+  register map for this board, so it was written from behavioural prose
+  recorded in Unko (MIT, by this contribution's author): the 32 KiB PRG page is
+  selected by bit 0 of the write address, the 8 KiB CHR page by bits 1-3, the
+  data byte is ignored, and `$5000` reads return 0. The choices the prose leaves
+  open — the `$8000-$FFFF` write window, the `$5000-$5FFF` mirror, power-on and
+  RESET state, fixed header mirroring, CHR-RAM and bank wrapping — are documented
+  in the module and pinned by unit tests. The family is `BestEffort` (ADR 0011);
+  with 319, 224 and 222 in this release the mapper count is **212 families**
+  (51 Core + 130 Curated + 31 BestEffort). All six local images load; four reach 600 frames with a real
+  screen, including *Magic Jewelry II*, matching Unko's record. That prose
+  describes Unko's own implementation, checked by rendering in Unko, not a
+  measurement of hardware, and since Unko states its boards were added against
+  the RustyNES and Mesen2 references its lineage may include reference-emulator
+  source; the contributor read no Unko source, no emulator source and no HDL
+  for this code and copied none. The record, with that lineage disclosed, is
+  `docs/originality-and-provenance.md` §3 and `NOTICE`.
+
+- **Mapper 222, CTC-31 / *Dragon Ninja*, from documented behavioural prose**
+  (`crates/rustynes-mappers/src/m222_ctc31.rs`, BestEffort). NESdev's page for
+  the board carries no register table of its own and defers to a reference
+  emulator's source, which the provenance firewall forbids reading, so the
+  behaviour was taken from prose in the Unko project (MIT, by this
+  contribution's author) checked by rendering in Unko: eight 1 KiB CHR banks
+  across `$B000-$E002`, two switchable 8 KiB PRG banks at `$8000`/`$A000` with
+  the last 16 KiB fixed, a `$9000` mirroring register, and an A12-rise IRQ that
+  fires after 240 counted rises with `$F000` as its reload. A rise is one
+  rendered scanline only when that line fetches patterns from `$1000`.
+  That prose describes Unko's own implementation, not hardware, and its lineage
+  may include reference-emulator source (Unko states its boards were added
+  against the RustyNES and Mesen2 references). The contributor read no emulator
+  source, no HDL and no Unko code for this module and copied none; the record,
+  with the lineage disclosed, is §3 of `docs/originality-and-provenance.md` and
+  `NOTICE`, not §1, because no code is copied. One rule was settled by running
+  the ROMs against Unko's rendering rather than guessed: a write of
+  `$F000 = 0` turns the counter off, which is what makes *Dragon Ninja*'s
+  handler banks land where the game expects.
+  Verified against Unko's rendering of the same dumps: all six local images
+  load and render, *Dragon Ninja* is **byte-identical** at frame 600 (0 of
+  61 440 pixels), and *Super Bros. 8* is byte-identical through frame 430 with
+  a documented residual past it — a mid-frame split the reference places on a
+  different scanline, while CPU and PPU state match at the sampled checkpoints
+  through frame 442 (pixels can differ inside a frame whose sampled state
+  matches). With 319, 224 and 216, mapper breadth goes 208 → 212 families in
+  this release; the accuracy-gated count stays 181 of 212, and the boot-smoke
+  sweep count moves 29 → 31 with 216 and 222
+  (`crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md`).
+
+### Changed
+
+- **Every dependency at its newest compatible release**, in one change in
+  place of eight Dependabot pull requests (#673, #675, #681-#686). Rust:
+  egui 0.38 (the desktop and browser interface), rusqlite 0.43 (use-after-free
+  fixes in the bundled SQLite bindings behind Lua's key-value store), UniFFI
+  0.33 (the Android and iOS bindings), windows-sys 0.101 for the Windows shared
+  memory, mlua 0.12.3, rmcp 3.13, ureq 3.6, zip 9.9, toml 1.2.3, cc 1.13 and a
+  lockfile refresh across the workspace and the co-simulation crate, which
+  also clears two advisories the dependency audit reported against `main`
+  (`url` 2.5.9 for RUSTSEC-2026-0592, `serde_json` 1.0.157 for
+  RUSTSEC-2026-0649). ureq 3.6
+  would have switched its TLS from *ring* to aws-lc-rs, a C cryptography
+  library new to every build; the RetroAchievements, hosted-netplay and script
+  HTTP clients keep *ring* explicitly, so what ships is unchanged. UniFFI 0.33's
+  Kotlin otherwise needs Android 9, so the bindings are generated in their
+  Java 8 mode and the app still runs from Android 8. Rust 1.100.1, with the
+  libretro buildbot on the same release. wgpu stays on 30: egui 0.38 does not
+  yet accept wgpu 31. Android: the Android Gradle Plugin 9.5.3, the Compose
+  compiler plugin 2.5.0, the Compose BOM 2026.12.00, Lifecycle 2.11.1, Coil
+  3.7.0 and Gradle 9.9.3. The web build: trunk 0.22.2 and binaryen 134. The
+  hosted services: wrangler 4.172.1, the Workers vitest plugin 1.11.1, vitest
+  5.1.2 and current Workers types. CI: taiki-e/install-action 2.90.17,
+  cargo-pgo pinned at 0.3.0, and the ruff and markdownlint pre-commit hooks
+  (0.17.6, 0.50.1), with the MkDocs Material floor raised to 9.8.2. Four
+  side changes came with it. Android compiles against API 37.1, which Compose
+  1.13.1 (from the new BOM) and Coil 3.7.0 require; targetSdk stays 37 and
+  minSdk 26. The APU and mapper crates drop a `bitflags` dependency nothing
+  used. The web deploy's site-assembly step copies with `cp -R` instead of
+  `cp -r`, which newer shellcheck flags. And CI now fails the Android build if
+  the generated Kotlin would need Android 9. Nothing emulated changes: the
+  full suite with the commercial corpus passes with no golden, snapshot or
+  frame moved, so the emulation epoch stays 10.
+
 ### Fixed
 
 - **The desktop binary opens with no ROM.** Run bare (`rustynes`, or from the
@@ -65,6 +293,16 @@ cycle-accurate core later replaced.
   and `Config::load_or_default` refuse (panic) in unit tests, and CI runs the
   test steps with `HOME` / `XDG_CONFIG_HOME` / `XDG_DATA_HOME` under
   `$RUNNER_TEMP` (`scripts/ci/isolated-home.sh`).
+- **MMC3 save-state loading (every MMC3-based board).** The shared
+  `Mmc3::load_state` now refuses a blob that would change construction-time
+  state: a `fixed_4screen` byte that differs from the board's, a mirroring
+  tag inconsistent with it, a new mirroring on a hardwired-mirroring
+  board, or a single-screen / mapper-controlled tag that `$A000` cannot
+  produce (only Horizontal, Vertical and the board's constructed mirroring
+  are reachable). It is also atomic on refusal: every field is parsed and checked
+  before any is written, so a rejected state leaves the mapper exactly as it
+  was instead of a hybrid of the old state and the rejected blob's registers.
+  Valid states load as before.
 - **The preview-deployment cleanup runs at all.** Its first run on `main`
   (v3.7.1's merge) failed both jobs with exit 126: the two scripts were
   committed without the executable bit, because the trees they came from have

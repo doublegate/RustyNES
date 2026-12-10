@@ -5,7 +5,8 @@
 //! (`holy_mapperel` covers only the already-implemented set, and no committed
 //! commercial ROM uses them). Verification here is therefore **boot-smoke
 //! only**: build a synthetic minimal iNES ROM declaring the mapper, run it
-//! through the full `Nes` for ~60 frames, and assert no panic. Per-mapper
+//! through the full `Nes` for ~60 frames, and assert no panic and that the
+//! fixture's reset routine actually ran (a RAM sentinel and the parked PC). Per-mapper
 //! register/IRQ behaviour is unit-tested in `rustynes-mappers` against the nesdev
 //! spec; this file proves the parse + dispatch + run-loop integration.
 #![cfg(feature = "test-roms")]
@@ -13,10 +14,16 @@
 
 use rustynes_core::Nes;
 
+mod common;
+use common::boot_sentinel;
+
 /// Build a minimal iNES 1.0 ROM for `mapper_num` with `prg_banks_16k` 16 KiB
-/// PRG banks and either CHR-ROM (`chr_banks_8k > 0`) or CHR-RAM (0). The PRG
-/// is filled with `JMP $C000` at the reset vector target so the CPU spins
-/// harmlessly. `submapper` is written into the NES 2.0 byte 8 high nibble and
+/// PRG banks and either CHR-ROM (`chr_banks_8k > 0`) or CHR-RAM (0). Every
+/// 4 KiB PRG block carries a `LDA #$A5 / STA $10 / JMP $C000` routine and
+/// NMI / RESET / IRQ vectors at `$C000` (`common::boot_sentinel`, shared with
+/// `v21_best_effort_sweep.rs`), so whatever bank a board powers up with, the
+/// CPU runs that routine and `boot_smoke` can check it did.
+/// `submapper` is written into the NES 2.0 byte 8 high nibble and
 /// byte 7 is flagged NES 2.0 when `submapper != 0`.
 fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
     let prg_size = prg_banks_16k * 16 * 1024;
@@ -38,24 +45,11 @@ fn synth_rom(mapper_num: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k:
     bytes.push(submapper << 4);
     bytes.extend_from_slice(&[0u8; 7]); // bytes 9-15
 
-    // PRG payload: every bank starts with JMP $C000; both the reset and IRQ
-    // vectors (in the last bank) point at $C000 so the CPU loops forever and
-    // any mapper-driven IRQ is serviced into the same spin.
-    let mut prg = vec![0u8; prg_size];
-    for bank in 0..prg_banks_16k {
-        let base = bank * 16 * 1024;
-        prg[base] = 0x4C; // JMP abs
-        prg[base + 1] = 0x00;
-        prg[base + 2] = 0xC0;
-    }
-    let len = prg.len();
-    prg[len - 6] = 0x00; // NMI low
-    prg[len - 5] = 0xC0; // NMI high
-    prg[len - 4] = 0x00; // RESET low
-    prg[len - 3] = 0xC0; // RESET high
-    prg[len - 2] = 0x00; // IRQ low
-    prg[len - 1] = 0xC0; // IRQ high
-    bytes.extend_from_slice(&prg);
+    // PRG payload: the shared boot sentinel (`common::boot_sentinel`): the
+    // routine at every 4 KiB block base and the tri-vector at every block end,
+    // so whatever bank a board powers up with, the reset vector is real and
+    // the post-boot check can prove the routine ran.
+    bytes.extend_from_slice(&boot_sentinel::sentinel_prg(prg_size));
 
     // CHR-ROM (if any).
     bytes.extend(core::iter::repeat_n(0u8, chr_size));
@@ -69,6 +63,10 @@ fn boot_smoke(rom: &[u8], expected_mapper: u16) {
     for _ in 0..60 {
         nes.run_frame();
     }
+
+    // Prove the reset vector ran the fixture program, not merely that nothing
+    // panicked (see `common::boot_sentinel` for what is checked and why).
+    boot_sentinel::assert_sentinel_ran(&mut nes, &format!("mapper {expected_mapper}"));
 }
 
 #[test]

@@ -68,7 +68,13 @@ class LocalNetworkAccessTest {
         val gradle = moduleFile("build.gradle.kts").readText()
         val target = Regex("""(?m)^\s*targetSdk\s*=\s*(\d+)""").find(gradle)?.groupValues?.get(1)?.toInt()
         assertEquals("targetSdk in app/build.gradle.kts", enforced, target)
-        val compile = Regex("""(?m)^\s*compileSdk\s*=\s*(\d+)""").find(gradle)?.groupValues?.get(1)?.toInt()
+        // compileSdk is either `compileSdk = N` or, since v3.7.2 (minor API
+        // level 37.1), AGP's block form `compileSdk { version = release(N) {
+        // minorApiLevel = M } }`; read the major level from whichever is used.
+        val compile = (
+            Regex("""(?m)^\s*compileSdk\s*=\s*(\d+)""").find(gradle)
+                ?: Regex("""(?m)^\s*compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)""").find(gradle)
+            )?.groupValues?.get(1)?.toInt()
         assertTrue("compileSdk $compile < targetSdk", compile != null && compile >= enforced)
 
         val manifest = moduleFile("src/main/AndroidManifest.xml").readText()

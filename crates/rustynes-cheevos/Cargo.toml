@@ -32,7 +32,11 @@ cc = "1"
 # `cfg(not(target_arch = "wasm32"))`, so a wasm workspace build sees an
 # empty crate and never pulls these in.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The TLS stack is specified ONCE, in the workspace `[workspace.dependencies]`
+# (`ureq` without a provider + `rustls` with *ring*; see the note there), so
+# the three crates that make HTTPS requests cannot drift apart.
+ureq.workspace = true
+rustls.workspace = true
 # `libc::time_t` for the rcheevos structs' `time_t` fields: 64-bit on the
 # default targets, but 32-bit on 32-bit Android (armeabi-v7a, opt-in in
 # `android/app/build.gradle.kts`) and 32-bit glibc, where a hard-coded `i64`

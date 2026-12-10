@@ -123,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Pinned to the project toolchain (rust-toolchain.toml = 1.100.0), matching
+      # Pinned to the project toolchain (rust-toolchain.toml = 1.100.1), matching
       # the other jobs. PGO needs the llvm-tools-preview component (profdata
       # merge) and the wgpu/winit/cpal apt deps (the optimized rebuild links the
       # full `rustynes-frontend` binary).
@@ -133,7 +133,7 @@ jobs:
           cache-key: pgo
 
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --locked
+        run: cargo install cargo-pgo --version 0.3.0 --locked
 
       # ---- Stage 1: plain-release baseline -------------------------------
       # Same bench the ci.yml gate + docs/performance.md use. Save a Criterion
@@ -312,7 +312,7 @@ jobs:
           components: llvm-tools-preview
           cache-key: pgo-bolt
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --locked
+        run: cargo install cargo-pgo --version 0.3.0 --locked
 
       # Probe for llvm-bolt by LOCATING THE BINARY, never by trusting a package
       # manager's exit code.

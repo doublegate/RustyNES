@@ -43,6 +43,9 @@
 use rustynes_core::Nes;
 use rustynes_core::rustynes_mappers::{MapperTier, mapper_tier};
 
+mod common;
+use common::boot_sentinel;
+
 /// Upper bound (inclusive) of the iNES / NES 2.0 mapper-number space we probe
 /// when enumerating the `BestEffort` set. The NES 2.0 mapper field is 12 bits,
 /// so we scan the FULL space (0..=4095) — a future high-id BestEffort board is
@@ -66,13 +69,27 @@ const SWEEP_FRAMES: usize = 60;
 /// An **NES 2.0** header is emitted whenever the mapper number exceeds the 8-bit
 /// iNES range (`> 255`) or a submapper is requested — those cases need the byte-8
 /// mapper-MSB / submapper nibble that only NES 2.0 carries. Otherwise a plain
-/// iNES 1.0 header is emitted, matching the sibling `v21_coverage_mappers.rs`
-/// synth exactly so the two suites stay byte-comparable.
+/// iNES 1.0 header is emitted.
 ///
-/// The PRG image is filled so the CPU spins harmlessly: every 16 KiB bank opens
-/// with `JMP $C000`, and the NMI / RESET / IRQ vectors in the last bank all
-/// point at `$C000`, so the reset handler and any mapper IRQ are serviced into
-/// the same infinite loop.
+/// Comparability with the sibling `v21_coverage_mappers.rs` synth: both take
+/// their PRG payload from `common::boot_sentinel` (the per-4 KiB sentinel
+/// routine and vectors), and for a plain iNES 1.0
+/// image (mapper <= 255, no submapper) the two emit byte-identical ROMs. They
+/// differ for NES 2.0 images: only this synth writes the mapper-MSB nibble in
+/// byte 8 and the CHR-RAM shift in byte 11, because only this suite reaches
+/// the high-id boards that need them.
+///
+/// The PRG image is filled so the CPU runs a known, observable program: every
+/// 4 KiB block opens with `LDA #$A5 / STA $10 / JMP $C000` and ends with NMI /
+/// RESET / IRQ vectors pointing at `$C000`. Writing the routine and vectors at
+/// every 4 KiB boundary (the smallest PRG window any of these boards maps) is
+/// what makes the fixture board-agnostic: whatever bank a board powers on with
+/// at `$C000` and `$F000`, the CPU finds a real reset vector and the routine.
+/// A single JMP loop was not enough to verify: a bank with zero vectors BRKs in
+/// RAM forever and the framebuffer still looks fine, so the test also checks the routine's
+/// zero-page sentinel (see `every_best_effort_mapper_boot_smokes`). Payload and
+/// check both live in `common::boot_sentinel`, shared with
+/// `v21_coverage_mappers.rs`.
 fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usize) -> Vec<u8> {
     let prg_size = prg_banks_16k * 16 * 1024;
     let chr_size = chr_banks_8k * 8 * 1024;
@@ -115,22 +132,11 @@ fn synth_rom(mapper: u16, submapper: u8, prg_banks_16k: usize, chr_banks_8k: usi
     // CHR-RAM shift in byte 11 (index 2 of this seven-byte tail: 9,10,[11],…).
     bytes.extend_from_slice(&[0, 0, chr_ram_shift, 0, 0, 0, 0]);
 
-    // PRG payload: JMP $C000 at every bank base; vectors in the last bank.
-    let mut prg = vec![0u8; prg_size];
-    for bank in 0..prg_banks_16k {
-        let base = bank * 16 * 1024;
-        prg[base] = 0x4C; // JMP abs
-        prg[base + 1] = 0x00;
-        prg[base + 2] = 0xC0;
-    }
-    let len = prg.len();
-    prg[len - 6] = 0x00; // NMI low
-    prg[len - 5] = 0xC0; // NMI high
-    prg[len - 4] = 0x00; // RESET low
-    prg[len - 3] = 0xC0; // RESET high
-    prg[len - 2] = 0x00; // IRQ low
-    prg[len - 1] = 0xC0; // IRQ high
-    bytes.extend_from_slice(&prg);
+    // PRG payload: the shared boot sentinel (`common::boot_sentinel`): the
+    // routine at every 4 KiB block base and the tri-vector at every block end,
+    // so whatever bank a board powers up with, the reset vector is real and
+    // the post-boot check can prove the routine ran.
+    bytes.extend_from_slice(&boot_sentinel::sentinel_prg(prg_size));
 
     // CHR-ROM (if any); when `chr_banks_8k == 0` the cart is CHR-RAM.
     bytes.extend(core::iter::repeat_n(0u8, chr_size));
@@ -155,17 +161,52 @@ fn best_effort_ids() -> Vec<u16> {
 /// (zero CHR-ROM banks): most `BestEffort` families fall back to an
 /// internally-allocated CHR-RAM bank when the cart provides none.
 ///
-/// Two families are the documented exception: the NTDEC boards **81** (Super
+/// A few families are the documented exception. The NTDEC boards **81** (Super
 /// Gun) and **174** validate that the cart carries a non-zero multiple of 8 KiB
 /// of CHR-**ROM** and honestly reject a CHR-RAM header with a typed
-/// `RomError::InvalidConfig` (not a panic). They are given 32 KiB of CHR-ROM so
-/// the sweep exercises their real boot path instead of tripping that guard. Any
-/// future family needing a distinct shape gets a documented arm here rather than
-/// a silent skip.
+/// `RomError::InvalidConfig` (not a panic); **319** (HP-898F) and **59**
+/// (BMC-T3H53) are CHR-ROM boards with no CHR-RAM fallback on their pages. They
+/// are given 32 KiB of CHR-ROM so the sweep exercises their real boot path
+/// instead of tripping that guard.
+///
+/// Two of them also get a PRG image scaled to what the board can address, so the
+/// sweep stays inside the board's real bank windows: **319**'s PRG bank is three
+/// bits (`A16 A15 A14`), so eight 16 KiB banks are all it can address, and
+/// **59** powers on in NROM-256 with PRG banks 0/1 at `$8000`/`$C000`, so a
+/// 32 KiB (2 x 16 KiB) image is its whole power-on window. **558** gets 8 x
+/// 16 KiB (4 x 32 KiB) because its reset mode maps 32 KiB bank #3 at power-on;
+/// `m558_yc0309.rs`'s `reset_boots_in_bank_three_and_the_vector_comes_from_it`
+/// pins the same shape. The arms are not needed merely to reach a vector -- the
+/// shared `common::boot_sentinel` fixture writes the tri-vector and the routine
+/// at every 4 KiB block, so any 4 KiB-aligned window boots -- but they keep each
+/// image honest about what its board can actually see. Any future family needing
+/// a distinct shape gets a documented arm here rather than a silent skip.
+///
+/// **Mapper 108** (FDS-to-cartridge conversions) needs no distinct shape, and
+/// that is checked rather than assumed: all four of its PCBs fix the last
+/// 32 KiB of PRG at `$8000-$FFFF`, so the sentinel fixture's NMI / RESET / IRQ
+/// vectors and the routine they reach are both inside the fixed tail. The iNES
+/// 1.0 heuristic picks submapper 3 for this image (CHR-RAM, vertical), whose
+/// `$8000-$FFFF` register is write-only, so the reset vector is read from the
+/// fixed tail and boot proceeds. The module's
+/// `the_reset_vector_always_comes_from_the_fixed_tail` test proves the vector's
+/// bytes come from the fixed tail in every submapper, rather than relying on
+/// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
         // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
         81 | 174 => synth_rom(id, 0, 16, 4),
+        // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
+        // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
+        59 => synth_rom(id, 0, 2, 4),
+        // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
+        // register clears bit 2 on reset, which holds PRG A15/A16 high. 8 x
+        // 16 KiB (4 x 32 KiB) makes bank #3 the last bank, the shape
+        // `m558_yc0309.rs`'s `reset_boots_in_bank_three_and_the_vector_
+        // comes_from_it` pins.
+        558 => synth_rom(id, 0, 8, 0),
+        // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG.
+        319 => synth_rom(id, 0, 8, 4),
         _ => synth_rom(id, 0, 16, 0),
     }
 }
@@ -199,9 +240,47 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // notes and its model chooses the power-on mode and the reset behaviour;
     // the maintainer's ruling, 2026-10-09). Every other v3.2.0 family is
     // Curated.
+    //
+    // Then 27 -> 28 in the unreleased mapper-319 change: HP-898F / KD-7/9-E is
+    // a page-only board (chosen power-on state, an unspecified solder pad) with
+    // no staged dump, so it stays BestEffort.
+    //
+    // 28 -> 29 in v3.7.2: 224 (Jncota KT-008 / AA6023) joined as a
+    // doc-derived board with register-decode tests but no redistributable
+    // fixture (and with the GNROM / "weird" / 64 MiB modes unmodelled).
+    //
+    // 29 -> 30 in v3.7.2: 216 (Bonza / Magic Jewelry II) arrived. NESdev
+    // publishes no register map; the model is written from behavioural prose
+    // in Unko whose open questions (write window, power-on select, reset)
+    // the module documents and its tests pin.
+    //
+    // 30 -> 31 in v3.7.2: 222 (CTC-31 / *Dragon Ninja*) arrives BestEffort.
+    // Its NESdev page defers to a reference emulator's source, so the model is
+    // written from behavioural prose recorded in the Unko project, which
+    // fixes the register set and the IRQ cadence but leaves the power-on banks,
+    // the `$F000` write's effect and the counter's mid-frame behaviour to this
+    // model; there is no redistributable fixture either. 222 needs no
+    // `synth_for` arm: its reset vector sits in the fixed last 16 KiB, which
+    // `synth_rom` already writes (pinned in the module by
+    // `the_reset_vector_always_comes_from_the_fixed_tail`).
+    //
+    // 31 -> 36 across the five mappers of this batch: 59, BMC-T3H53
+    // / BMC-D1038, is a page-only address-latched multicart with a jumper value
+    // the page does not state and no staged dump; 196, the MRCM MMC3 clone,
+    // gives no register masks of its own, and iNES 1.0 cannot name a
+    // submapper, so its model runs the page's submapper-0 heuristic; 108, the
+    // four FDS-to-cartridge PCBs, is page-only as well (the scan/heuristic
+    // choice and the power-on registers are the model's); 558, Yànchéng
+    // YC-03-09, is page-only and its 93C66 EEPROM protocol is undocumented, so
+    // its save is not implemented; and 199 (Waixing FS309) arrived BestEffort
+    // on the documented MMC3/RAM-window subset, its NESdev page omitting the
+    // FS309-specific extra bank registers. The 256 KiB synthetic geometry and
+    // CHR-RAM default suit 199, so no `synth_for` arm is needed: the MMC3 fixes
+    // the last 8 KiB bank at $E000, which carries the reset vector, and the
+    // board's CHR memory is RAM.
     assert_eq!(
         ids.len(),
-        27,
+        36,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
@@ -249,6 +328,12 @@ fn every_best_effort_mapper_boot_smokes() {
                 FRAMEBUFFER_LEN,
                 "mapper {id}: framebuffer geometry wrong"
             );
+
+            // Prove the fixture's reset vector actually ran, not merely that
+            // nothing panicked: a bank with zero vectors (the bug this pins)
+            // BRKs in RAM forever and never writes the sentinel. The check is the
+            // one `v21_coverage_mappers.rs` makes, from `common::boot_sentinel`.
+            boot_sentinel::assert_sentinel_ran(&mut nes, &format!("mapper {id}"));
         }));
 
         if let Err(payload) = outcome {

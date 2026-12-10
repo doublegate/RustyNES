@@ -335,17 +335,46 @@ pub const RA_USER_AGENT: &str = concat!(
     env!("RCHEEVOS_VERSION")
 );
 
-/// The shipped [`Fetch`]: one `ureq::Agent` with RA's User-Agent and a 30 s
-/// request timeout.
-fn ureq_fetch() -> Fetch {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+/// The TLS settings every `ureq` agent in this crate is built with: rustls
+/// over *ring*.
+///
+/// ureq 3.6 made aws-lc-rs its default rustls provider. With only its
+/// `rustls-no-provider` feature enabled (see `Cargo.toml`) it has no provider to
+/// fall back on and fails the request instead, so each agent names *ring*, the
+/// provider every target has built since v1.8. Per agent, not through a
+/// process-wide `CryptoProvider::install_default` that another crate could race.
+///
+/// `allow(deprecated)`: rustls 0.23.48 deprecates `ring::default_provider`
+/// because *ring* has no post-quantum key exchange. Adopting aws-lc-rs (and the
+/// C build it brings to every desktop, mobile and libretro target) is a
+/// maintainer decision recorded in `docs/agents/dependencies.md`, not one a
+/// dependency sweep takes on its own.
+#[allow(deprecated)]
+fn ring_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build()
+}
+
+/// The one `ureq::Agent` [`ureq_fetch`] uses: *ring* TLS, RA's User-Agent and a
+/// 30 s request timeout. Its own function so a test can read the built config.
+fn ra_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(ring_tls())
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .user_agent(RA_USER_AGENT)
         // We hand rcheevos the real status code + body for 4xx/5xx, so do NOT turn
         // those into transport errors (ureq 3's `StatusCode` error drops the body).
         .http_status_as_error(false)
         .build()
-        .into();
+        .into()
+}
+
+/// The shipped [`Fetch`]: [`ra_agent`] behind rcheevos' request callback.
+fn ureq_fetch() -> Fetch {
+    let agent = ra_agent();
     Box::new(move |req: &Request<'_>| {
         let result = req.post.map_or_else(
             || agent.get(req.url).call(),
@@ -468,6 +497,34 @@ pub extern "C" fn server_call_trampoline(
 
 #[cfg(test)]
 mod tests {
+    use super::ra_agent;
+
+    /// v3.7.2: ureq 3.6 defaults to aws-lc-rs, and with `rustls-no-provider`
+    /// an agent that names no provider fails every HTTPS request. This builds
+    /// [`super::ra_agent`], the agent `ureq_fetch` ships,
+    /// and checks that agent's OWN TLS config, not the helper's: a provider is
+    /// set, and it is *ring*'s (the same key-exchange groups, none of them the
+    /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
+    #[allow(deprecated)]
+    #[test]
+    fn the_shipped_agent_uses_the_ring_provider() {
+        let agent = ra_agent();
+        let provider = agent
+            .config()
+            .tls_config()
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("the agent names a rustls provider");
+        let ring = rustls::crypto::ring::default_provider();
+        let names = |p: &rustls::crypto::CryptoProvider| {
+            p.kx_groups
+                .iter()
+                .map(|g| format!("{:?}", g.name()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(provider), names(&ring));
+        assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+    }
 
     /// v2.7.4 (MOB-04): a worker still busy is detached after the grace period
     /// instead of joined; one that finishes in time is joined.

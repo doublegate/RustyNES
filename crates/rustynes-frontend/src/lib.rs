@@ -16,6 +16,60 @@
 #![warn(missing_docs)]
 
 pub mod app;
+
+/// The TLS settings every `ureq` agent in the frontend is built with (the
+/// achievement badge fetch and the script `comm.http_*` verbs): rustls over
+/// *ring*.
+///
+/// ureq 3.6 made aws-lc-rs its default rustls provider. With only its
+/// `rustls-no-provider` feature enabled (see `Cargo.toml`) it has no provider to
+/// fall back on and fails the request instead, so each agent names *ring*, the
+/// provider every target has built since v1.8. Per agent, not through a
+/// process-wide `CryptoProvider::install_default` that another crate could race.
+///
+/// `allow(deprecated)`: rustls 0.23.48 deprecates `ring::default_provider`
+/// because *ring* has no post-quantum key exchange. Adopting aws-lc-rs (and the
+/// C build it brings to every desktop, mobile and libretro target) is a
+/// maintainer decision recorded in `docs/agents/dependencies.md`, not one a
+/// dependency sweep takes on its own.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "retroachievements", feature = "script-ipc")
+))]
+#[allow(deprecated)]
+pub(crate) fn ring_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build()
+}
+
+/// Test support for the agents built with [`ring_tls`]: asserts that `config`
+/// names a rustls provider and that it is *ring*'s (the same key-exchange
+/// groups, none of them the post-quantum ML-KEM hybrid aws-lc-rs offers first).
+#[cfg(all(
+    test,
+    not(target_arch = "wasm32"),
+    any(feature = "retroachievements", feature = "script-ipc")
+))]
+#[allow(deprecated)]
+pub(crate) fn assert_ring_provider(config: &ureq::config::Config) {
+    let provider = config
+        .tls_config()
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("the agent names a rustls provider");
+    let ring = rustls::crypto::ring::default_provider();
+    let names = |p: &rustls::crypto::CryptoProvider| {
+        p.kx_groups
+            .iter()
+            .map(|g| format!("{:?}", g.name()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(provider), names(&ring));
+    assert!(!names(provider).iter().any(|n| n.contains("MLKEM")));
+}
 /// v2.4.0 item C — one durable, atomic file write shared by every path that
 /// persists user data (config, save states, cheats, per-game overlays).
 ///
