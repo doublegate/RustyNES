@@ -243,8 +243,25 @@ compiled once per run instead of three times (see CI below).
 > monetization (ADR 0035)" below.
 
 `minSdk 26` (AAudio floor), `targetSdk 37` (Android 17, from v3.6.0; this line
-read 35 for several releases after the build moved to 36), `compileSdk 37`. Ship
-ABI is `arm64-v8a`; `x86_64` is included for the emulator. The release build runs
+read 35 for several releases after the build moved to 36), and compileSdk
+**37.1** from v3.7.2 (37 before). Compose 1.13.1 (BOM 2026.12.00) and Coil 3.7.0
+declare in their AAR metadata that a consumer must compile against API 37.1, and
+`checkAarMetadata` fails the build against 37.0. A minor API level has no plain
+integer form, so `app/build.gradle.kts` uses the block form:
+
+```kotlin
+compileSdk {
+    version = release(37) {
+        minorApiLevel = 1
+    }
+}
+```
+
+That changes only the compile-time API surface: targetSdk stays 37 and minSdk 26,
+so no runtime behaviour moves. UniFFI 0.33's generated Kotlin would otherwise call
+`reachabilityFence` (Android 9, API 28); `crates/rustynes-mobile/uniffi.toml` sets
+its Java 8 mode, and CI fails the Android build if the generated bindings call it, which keeps the app
+running from Android 8. Ship ABI is `arm64-v8a`; `x86_64` is included for the emulator. The release build runs
 R8 (`proguard-rules.pro` keeps the JNA + generated-binding classes).
 
 ## Signing & distribution

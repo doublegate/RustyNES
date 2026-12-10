@@ -22,11 +22,12 @@ Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-
 
 | Purpose | Path |
 |---------|------|
-| Config | `$XDG_CONFIG_HOME/RustyNES/config.toml` (commonly `~/.config/RustyNES/config.toml`) |
-| Save states | `$XDG_DATA_HOME/RustyNES/saves/<rom_sha256_hex>/slot{0..9}.rns` (commonly `~/.local/share/RustyNES/saves/...`) |
+| Config | `$XDG_CONFIG_HOME/rustynes/config.toml` (commonly `~/.config/rustynes/config.toml`) |
+| Save states | `$XDG_DATA_HOME/rustynes/saves/<rom_sha256_hex>/slot{0..9}.rns` (commonly `~/.local/share/rustynes/saves/...`) |
 
 If `$XDG_CONFIG_HOME` is unset, it falls back to `~/.config`. If
-`$XDG_DATA_HOME` is unset, it falls back to `~/.local/share`.
+`$XDG_DATA_HOME` is unset, it falls back to `~/.local/share`. On Linux the
+directory name is the application name in lower case, `rustynes`.
 
 ## macOS
 
@@ -67,6 +68,15 @@ modal, the `[ui]` toggles (theme, 8:7 aspect, FPS), the run-ahead picker,
 opening a ROM (updating the recent list), or dismissing the first-run
 Welcome modal — see [Controls](./controls.md) and
 [Configuration](./configuration.md).
+
+**Previous versions are kept (v3.7.2).** A save that changes the file first
+copies the current `config.toml` to `config.toml.bak`, shifting older copies to
+`config.toml.bak.1` and `config.toml.bak.2`; the oldest is dropped. Saving
+unchanged settings writes nothing, so the three are three different earlier
+configurations. The copies are created readable by your user only (`0600` on
+Unix), whatever the live file's mode, because the file can hold a
+RetroAchievements token. To go back, copy a `.bak` file over `config.toml`
+while the emulator is closed.
 
 The directory and file are created on demand. A pristine install has no
 config files; the emulator runs from compiled-in defaults until you
@@ -124,6 +134,20 @@ directory. It keeps everything in the browser's own storage for the site:
 Clearing the site's data in the browser deletes them. The lightweight canvas
 embed keeps save states the same way but no battery saves.
 
+### Overriding both directories
+
+From v3.7.2, two environment variables replace the platform directories, on
+every platform, when they are set and not empty:
+
+| Variable | Replaces | Example |
+|----------|----------|---------|
+| `RUSTYNES_CONFIG_DIR` | the config directory (the file becomes `$RUSTYNES_CONFIG_DIR/config.toml`) | `RUSTYNES_CONFIG_DIR=~/rn-profile/config` |
+| `RUSTYNES_DATA_DIR` | the data directory (save states, battery saves, cheats, movies, per-game overlays, RetroAchievements progress) | `RUSTYNES_DATA_DIR=~/rn-profile/data` |
+
+Use them for a portable install on a USB stick or a second profile. RustyNES's
+own CI sets both, to a fresh directory, for every test step, so no test can
+touch a real configuration.
+
 ## Inspecting on your system
 
 To see where your install actually writes (handy when something doesn't
@@ -134,7 +158,7 @@ empirically:
 
 ```bash
 # After saving a state at least once
-find ~ -name 'slot0.rns' -path '*RustyNES*' 2>/dev/null
+find ~ -name 'slot0.rns' -ipath '*rustynes*' 2>/dev/null
 ```
 
 **Windows (PowerShell):**
@@ -160,7 +184,7 @@ To start fresh, delete the relevant directory:
 | Default keybindings | Delete `config.toml` |
 | All save states for one ROM | Delete that ROM's directory under `saves/` |
 | All save states ever | Delete the `saves/` directory |
-| Everything | Delete the whole `RustyNES` (Linux) / `dev.DoubleGate.RustyNES` (macOS) / `DoubleGate\RustyNES` (Windows) directory |
+| Everything | Delete the whole `rustynes` (Linux) / `dev.DoubleGate.RustyNES` (macOS) / `DoubleGate\RustyNES` (Windows) directory |
 
 The emulator regenerates everything on the next launch / save.
 
