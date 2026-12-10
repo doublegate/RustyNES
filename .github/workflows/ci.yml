@@ -1409,5 +1409,19 @@ jobs:
           echo "changes: ${{ needs.changes.result }} (code=${{ needs.changes.outputs.code }}), setup: ${{ needs.setup.result }}"
           echo "The detection that decides what to test did not complete, so nothing was tested."
           exit 1
+      # v3.7.2 (T-REUSE-FOLLOWUPS item 2, from the PR #664/#665 review): `reuse`,
+      # like `changes`, has no `if:` and runs on EVERY event, so its only
+      # acceptable result is `success`. The failure/cancelled step above misses
+      # the same un-acquired-runner case described for `changes` (a result
+      # that is neither value), and a later `if:` added to the job would turn
+      # it into `skipped`, which that step also passes. Checking it explicitly
+      # keeps a docs-only PR -- the change most likely to add an unlabelled
+      # file -- from reporting success without the licence check having run.
+      - name: Fail unless the REUSE licence check ran and passed
+        if: ${{ needs.reuse.result != 'success' }}
+        run: |
+          echo "reuse: ${{ needs.reuse.result }}"
+          echo "The REUSE 3.3 licence check did not succeed, so the tree's licensing was not verified."
+          exit 1
       - name: All required jobs succeeded
         run: echo "CI success."
