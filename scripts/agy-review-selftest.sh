@@ -1380,6 +1380,14 @@ check "the verdict status is posted after BOTH post paths (edit and fresh)" "2" 
 # POST stores its JSON body in $GH_STATUS_DIR/<sha>.
 GH_LOG="$TMPD/gh.log"; GH_STATUS_DIR="$TMPD/statuses"; mkdir -p "$GH_STATUS_DIR"
 STUB_PERM=write STUB_PERM_FAIL='' STUB_HEAD="$sha_b" STUB_CUR='' STUB_POST_FAIL=''
+# The per-PR status lock goes to a scratch dir with a short wait. PR 42 is the number every call
+# below uses (the ack's argument, and the global the review path reads).
+export AGY_STATUS_LOCK_DIR="$TMPD/locks" AGY_STATUS_LOCK_WAIT=1
+# shellcheck disable=SC2034  # read by the eval'd agy_set_status
+PR=42
+LOCKF="$AGY_STATUS_LOCK_DIR/agy-status-o_r-42.lock"
+# Whether the status lock is held RIGHT NOW, asked from another process (flock -n fails if held).
+lock_state() { if flock -n "$LOCKF" true 2>/dev/null; then echo unlocked; else echo locked; fi; }
 gh() {
   printf '%s\n' "$*" >> "$GH_LOG"
   case "$*" in
@@ -1387,10 +1395,11 @@ gh() {
       [ -z "$STUB_PERM_FAIL" ] || { echo "HTTP 403: rate limited" >&2; return 1; }
       printf '%s\n' "$STUB_PERM" ;;
     "pr view "*"--json headRefOid --jq .headRefOid") printf '%s\n' "$STUB_HEAD" ;;
-    "api repos/"*"/commits/"*"/status?per_page=100 --jq "*) printf '%s\n' "${STUB_CUR:- }" ;;
+    "api repos/"*"/commits/"*"/status?per_page=100 --jq "*)
+      lock_state > "$TMPD/lock-at-read"; printf '%s\n' "${STUB_CUR:- }" ;;
     "api -X POST repos/"*"/statuses/"*" --input -")
       [ -z "$STUB_POST_FAIL" ] || { cat > /dev/null; echo "HTTP 403: Resource not accessible" >&2; return 1; }
-      cat > "$GH_STATUS_DIR/${4##*/}" ;;
+      lock_state > "$TMPD/lock-at-write"; cat > "$GH_STATUS_DIR/${4##*/}" ;;
     "pr comment "*) printf '%s\n' "$*" >> "$TMPD/replies" ;;
     *) echo "unexpected gh call: $*" >&2; return 1 ;;
   esac
@@ -1420,6 +1429,31 @@ STUB_POST_FAIL=1
 check "status: a post that fails every attempt returns failure" "1" \
   "$(rc=0; agy_set_status "$sha_a" success x 2>/dev/null || rc=$?; echo "$rc")"
 STUB_POST_FAIL=''
+
+# The per-PR status lock (the ack/review race found in review on RustyNES #720).
+reset_stub; rm -f -- "$TMPD/lock-at-write"
+agy_set_status "$sha_a" failure "x" 2>/dev/null
+check "lock: a review's status write happens under the lock" "locked" "$(cat "$TMPD/lock-at-write" 2>/dev/null)"
+# shellcheck disable=SC2154  # set by the eval'd status functions
+check "lock: ... and the lock is released afterwards" "unlocked:" "$(lock_state):${agy_status_lock_fd:-}"
+reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"; rm -f -- "$TMPD/lock-at-read" "$TMPD/lock-at-write"
+ack doublegate 2026-12-11T09:00:00Z '/agy-ack 2222222 test' >/dev/null
+check "lock: an ack reads the status under the lock" "locked" "$(cat "$TMPD/lock-at-read" 2>/dev/null)"
+check "lock: ... and writes it under the SAME hold (no deadlock, no gap)" "locked:success|agy-review|acknowledged: test" \
+  "$(cat "$TMPD/lock-at-write" 2>/dev/null):$(posted "$sha_b")"
+check "lock: ... and releases it" "unlocked" "$(lock_state)"
+# Another process (a concurrent review job) holds the lock: nothing may be written.
+flock "$LOCKF" sleep 4 & holder=$!
+sleep 0.3
+reset_stub
+check "lock: a status write refuses when the lock stays held (fail closed)" "1:none" \
+  "$(rc=0; agy_set_status "$sha_a" success x 2>/dev/null || rc=$?; echo "$rc:$(posted "$sha_a")")"
+reset_stub
+check "lock: an ack refuses (rc 2) when the lock stays held" "2:none" \
+  "$(echo "$(ack doublegate 2026-12-11T09:00:00Z '/agy-ack 2222222 test'):$(posted "$sha_b")")"
+# Not `kill`: flock's child (the sleep) inherits the locked descriptor and would outlive it.
+wait "$holder" 2>/dev/null || true
+check "lock: free again once the other holder exits" "unlocked" "$(lock_state)"
 
 # The EXIT trap: a sha left pending becomes `error`; a sha with a verdict is left alone.
 cleanup_fn="$(sed -n '/^cleanup() {/,/^}/p' "$SCRIPT_DIR/agy-review.sh")"

@@ -260,7 +260,12 @@ the current head, when:
 
 A push re-runs the review and replaces the ack. Acks run in their own
 concurrency group (`agy-ack-<n>`), so an ack can never cancel or replace a
-queued review. Like `/agy-review`, it takes effect only once this version of the
+queued review. Because GitHub then no longer serializes the two, every status
+write by a review, and an ack's whole read-check-write, hold a per-PR `flock`
+on the runner host (`AGY_STATUS_LOCK_DIR`, default `~/.gemini/antigravity-cli`):
+a round cannot land between an ack's check and its write. A lock that cannot be
+taken within `AGY_STATUS_LOCK_WAIT` seconds (default 120) writes nothing.
+Like `/agy-review`, it takes effect only once this version of the
 reviewer is on the default branch.
 
 The workflow needs `statuses: write` (granted in the shipped `permissions:`). The

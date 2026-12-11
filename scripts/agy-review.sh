@@ -705,7 +705,9 @@ agy_has_write_access() {
 # byte, so a multi-byte reason is never cut mid-sequence (GitHub caps descriptions at 140).
 # Three attempts: a transient API error must not leave a gate unset. Returns non-zero only when
 # every attempt failed, with the API's reason logged (redacted: this log is public).
-agy_set_status() {
+#
+# Callers use agy_set_status (below), which holds the per-PR status lock around this.
+_agy_post_status() {
   local sha="$1" state="$2" desc="$3" url="" err="" try
   [ "${AGY_COMMIT_STATUS:-on}" = on ] || return 0
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { log "not posting status: '${sha}' is not a commit sha"; return 1; }
@@ -733,6 +735,55 @@ agy_set_status() {
         | sed -E 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]+/<redacted-token>/g' | cut -c1-300)"
   log "(the workflow needs 'statuses: write'; AGY_COMMIT_STATUS=off disables the status)"
   return 1
+}
+
+# The per-PR STATUS LOCK. Reviews and acks run in different concurrency groups (so an ack can
+# never cancel a queued review), which means GitHub no longer serializes them. Without a lock an
+# ack could read "failure from 08:00, older than me", a review could then post a new round's
+# verdict, and the ack's POST would land on top of it and turn a fresh blocking round green
+# (found in review on RustyNES #720). So every status write by a review, and an ack's whole
+# read-check-write, happen under one flock per repository and PR on the runner host. Both jobs
+# run there (`runs-on: [self-hosted, agy]`), which is what makes a host lock sufficient.
+#
+# Fails CLOSED: no flock, an unwritable lock dir, or a wait past AGY_STATUS_LOCK_WAIT seconds
+# returns 1 and nothing is written. Re-entrant within one process (the ack holds it while it
+# calls agy_set_status), because a second flock on a new descriptor would deadlock against itself.
+agy_status_lock_fd=''
+agy_status_lock_open() {
+  local dir f wait
+  [ -z "${agy_status_lock_fd:-}" ] || return 0
+  command -v flock >/dev/null 2>&1 || { log "flock is missing; cannot serialize agy-review status writes"; return 1; }
+  dir="${AGY_STATUS_LOCK_DIR:-$HOME/.gemini/antigravity-cli}"
+  wait="${AGY_STATUS_LOCK_WAIT:-120}"
+  case "$wait" in ''|*[!0-9]*) wait=120 ;; esac
+  mkdir -p -- "$dir" 2>/dev/null || { log "cannot create the status lock dir ${dir}"; return 1; }
+  f="$dir/agy-status-${REPO//[^A-Za-z0-9_.-]/_}-${1//[^0-9]/}.lock"
+  exec {agy_status_lock_fd}>>"$f" || { agy_status_lock_fd=''; log "cannot open the status lock ${f}"; return 1; }
+  if ! flock -w "$wait" "$agy_status_lock_fd"; then
+    exec {agy_status_lock_fd}>&-
+    agy_status_lock_fd=''
+    log "timed out after ${wait}s waiting for the agy-review status lock of PR #${1}"
+    return 1
+  fi
+}
+agy_status_lock_close() {
+  [ -n "${agy_status_lock_fd:-}" ] || return 0
+  exec {agy_status_lock_fd}>&-
+  agy_status_lock_fd=''
+}
+
+# Post the `agy-review` status under the per-PR lock (see above); same arguments and result as
+# _agy_post_status. When the caller already holds the lock (an ack), it is used as is.
+agy_set_status() {
+  local own=0 rc=0
+  [ "${AGY_COMMIT_STATUS:-on}" = on ] || return 0
+  if [ -z "${agy_status_lock_fd:-}" ]; then
+    agy_status_lock_open "${PR:-0}" || return 1
+    own=1
+  fi
+  _agy_post_status "$@" || rc=$?
+  [ "$own" = 1 ] && agy_status_lock_close
+  return "$rc"
 }
 # <<< SELFTEST-EXTRACT
 
@@ -781,7 +832,7 @@ agy_ack_parse() {
 #     typed while a review was running would otherwise approve a round its author never saw.
 # It never runs the model and never reads the diff.
 agy_handle_ack() {
-  local pr="$1" who="$2" when="$3" body="$4" parsed sha reason head cur cur_state cur_at
+  local pr="$1" who="$2" when="$3" body="$4" parsed sha reason head
   parsed="$(agy_ack_parse <<< "$body")" || { log "not an /agy-ack command"; return 1; }
   sha="${parsed%%$'\t'*}"; reason="${parsed#*$'\t'}"
   agy_has_write_access "$who" || { log "commenter '${who}' lacks write access; /agy-ack refused"; return 1; }
@@ -798,6 +849,18 @@ agy_handle_ack() {
     agy_ack_reply "$pr" "Not acknowledged: \`${sha}\` is not the current head \`${head}\`. Read the round for \`${head}\`, then \`/agy-ack ${head:0:12} <reason>\` if it is still needed." || true
     return 1
   fi
+  # The status read, its checks and the write happen under the per-PR status lock, so no review
+  # can post a round between the check and the write (see agy_status_lock_open).
+  local rc=0
+  agy_status_lock_open "$pr" || { log "/agy-ack: could not take the status lock; refused"; return 2; }
+  _agy_ack_commit "$pr" "$head" "$when" "$reason" "$who" || rc=$?
+  agy_status_lock_close
+  return "$rc"
+}
+
+# The locked half of an ack. Args: $1 PR, $2 head sha, $3 ack created_at, $4 reason, $5 login.
+_agy_ack_commit() {
+  local pr="$1" head="$2" when="$3" reason="$4" who="$5" cur cur_state cur_at
   # The latest agy-review status on that head, from the combined-status view (one entry per
   # context, newest). A lookup failure refuses: "unknown" must not read as "nothing newer".
   cur="$(gh api "repos/${REPO}/commits/${head}/status?per_page=100" \
