@@ -351,8 +351,15 @@ still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
 watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
 reset). Values wider than 7 / 12 bits, or unknown flag bits, are refused
-before anything is restored; cross-field combinations are not checked. Pinned by the `fds::tests::watchdog_*`
-tests, each with a mutant that reverts its rule, and by
+before anything is restored; cross-field combinations are not checked.
+
+A `$4023` write can only clear IRQ sources, so it may lower `/IRQ` but never
+raise it: the line is recomputed only while it is up. Before v3.7.4 a `$4023`
+write with D0 = 0 recomputed it unconditionally, which could re-assert a
+byte-transfer IRQ the CPU had already taken.
+
+Pinned by the `fds::tests::watchdog_*` tests, each with a mutant that reverts
+its rule, and by
 `fds_4030d1_addr_with_real_bios`, which asserts that TakuikaNinja's probe
 prints real PRG-RAM return addresses instead of `XXXX`.
 

@@ -1876,8 +1876,36 @@ impl Fds {
         }
     }
 
+    /// The exact byte length of a v4 / v5 blob: the fixed prefix, the audio
+    /// tail, the disk tail (whose side count is the `u32` right after the
+    /// audio tail, untrusted), the v4 head-seek tail and, for v5, the
+    /// watchdog tail. Checked arithmetic, per core audit v2.9.2 AUD-01 (see
+    /// [`Self::load_disk_tail`]). The caller has already checked that the
+    /// blob reaches the side count.
+    fn expected_blob_len(data: &[u8], base: usize, version: u8) -> Result<usize, MapperError> {
+        let at = base + FdsAudio::TAIL_LEN;
+        let saved_sides = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let tail_extra = FDS_V4_TAIL_LEN
+            + if version >= FDS_SAVE_VERSION {
+                FDS_V5_TAIL_LEN
+            } else {
+                0
+            };
+        saved_sides
+            .checked_mul(FDS_SIDE_LEN)
+            .and_then(|sides_len| {
+                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + tail_extra)
+            })
+            .ok_or_else(|| {
+                MapperError::Invalid(format!(
+                    "FDS save-state side count {saved_sides} overflows the address space"
+                ))
+            })
+    }
+
     /// Range-check a v5 blob's watchdog tail (its last [`FDS_V5_TAIL_LEN`]
-    /// bytes) before [`Mapper::load_state`] mutates anything, so a refused blob
+    /// bytes, called once the full length is verified) before
+    /// [`Mapper::load_state`] mutates anything, so a refused blob
     /// leaves the device untouched. Only the field widths are checked (7-bit
     /// refresh, 12-bit timer, three flag bits): a wider value cannot have come
     /// from this core and is refused rather than masked. Cross-field
@@ -1894,10 +1922,11 @@ impl Fds {
             });
         };
         let (refresh, timer, wd_flags) = (tail[0], u16::from_le_bytes([tail[1], tail[2]]), tail[3]);
+        // The width checks; `{:#05X}` matches the debug-info formatting.
         if refresh > WATCHDOG_REFRESH_MASK || timer > WATCHDOG_TIMER_RESET || wd_flags > 0x07 {
             return Err(MapperError::Invalid(format!(
                 "FDS watchdog state out of range: refresh {refresh:#04X}, \
-                 timer {timer:#06X}, flags {wd_flags:#04X}"
+                 timer {timer:#05X}, flags {wd_flags:#04X}"
             )));
         }
         Ok(())
@@ -2401,6 +2430,10 @@ impl Mapper for Fds {
         match addr {
             0x4030 => self.read_status_4030_peek(),
             0x4031 => self.read_data,
+            // Every other `cpu_read` arm reads through `&self` helpers or
+            // plain memory; the only state it writes is the PRG-RAM mark,
+            // restored here. (`$4030` / `$4031` are not gated on `$4023.D0`
+            // in `cpu_read` either, so the peeks above match it.)
             _ => {
                 let classified = self.wd_prg_ram_access;
                 let v = self.cpu_read(addr);
@@ -2457,10 +2490,13 @@ impl Mapper for Fds {
                     self.wd_refresh = 0;
                     self.wd_timer = WATCHDOG_TIMER_RESET;
                 }
-                // Only a write that cleared a source drops the line: a write
-                // that keeps D0 and D7 set must not re-assert an IRQ the CPU
-                // already took (`irq_acknowledge`), as before v3.7.4.
-                if !self.disk_io_enabled || !self.wd_irq_enabled {
+                // A `$4023` write can only clear IRQ sources, so it may lower
+                // the line but never raise it: with the line already dropped
+                // by `irq_acknowledge` and another flag (timer, byte transfer)
+                // still latched, recomputing would re-assert an IRQ the CPU
+                // already took. Recompute only while the line is up, and only
+                // when this write cleared a source.
+                if self.irq_pending && (!self.disk_io_enabled || !self.wd_irq_enabled) {
                     self.recompute_irq_line();
                 }
             }
@@ -2750,9 +2786,8 @@ impl Mapper for Fds {
         if version != FDS_SAVE_VERSION && version != FDS_SAVE_VERSION_V4 {
             return Err(MapperError::UnsupportedVersion(version));
         }
-        if version == FDS_SAVE_VERSION {
-            Self::validate_watchdog_tail(data)?;
-        }
+        // (The v5 watchdog tail is range-checked below, once the full blob
+        // length is known, and before anything is written.)
         // The disk tail is variable-length (it embeds its own side count as the
         // first u32), so validate the fixed prefix + audio tail + that count
         // here and the full length once the count is known.
@@ -2762,6 +2797,19 @@ impl Mapper for Fds {
                 expected: min,
                 got: data.len(),
             });
+        }
+        // The full length depends on the side count the disk tail carries;
+        // check it here, before anything is written, so a refused blob leaves
+        // the device untouched. Then range-check the v5 watchdog tail.
+        let expected = Self::expected_blob_len(data, base, version)?;
+        if data.len() != expected {
+            return Err(MapperError::WrongLength {
+                expected,
+                got: data.len(),
+            });
+        }
+        if version == FDS_SAVE_VERSION {
+            Self::validate_watchdog_tail(data)?;
         }
         let mut off = 1;
         let pl = self.prg_ram.len();
@@ -3484,6 +3532,61 @@ mod tests {
             "the real read still sees it"
         );
         assert!(!fds.irq_pending());
+    }
+
+    #[test]
+    fn a_4023_write_that_clears_sources_never_raises_the_line() {
+        // A timer IRQ still latched after the CPU took it (line dropped):
+        // clearing D7, then D0, may only lower /IRQ, never raise it.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        fds.cpu_write(0x4020, 1);
+        fds.cpu_write(0x4022, 0x02);
+        fds.notify_cpu_cycle();
+        assert!(fds.timer_irq_flag && fds.irq_pending());
+        fds.irq_acknowledge();
+        fds.cpu_write(0x4023, 0x03); // D7 -> 0, D0 stays 1
+        assert!(!fds.irq_pending(), "clearing D7 must not raise the line");
+        assert!(fds.timer_irq_flag, "the timer flag is still latched");
+    }
+
+    #[test]
+    fn truncated_v5_blob_is_wrong_length_and_untouched() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x83);
+        let blob = fds.save_state();
+        let mut target = make_device(1);
+        target.cpu_write(0x6123, 0x5A);
+        let before = target.save_state();
+        // Dropping the last byte would leave arbitrary bytes as the tail.
+        let short = &blob[..blob.len() - 1];
+        assert!(matches!(
+            target.load_state(short),
+            Err(MapperError::WrongLength { .. })
+        ));
+        assert_eq!(target.save_state(), before, "device untouched");
+    }
+
+    #[test]
+    fn peeks_of_4030_and_4031_acknowledge_nothing() {
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        // A pending timer IRQ survives a `$4030` peek.
+        fds.cpu_write(0x4020, 1);
+        fds.cpu_write(0x4022, 0x02);
+        fds.notify_cpu_cycle();
+        assert_eq!(fds.cpu_peek(0x4030) & 0x01, 0x01);
+        assert!(fds.timer_irq_flag && fds.irq_pending());
+        // A latched byte-transfer flag survives a `$4031` peek.
+        fds.read_data = 0xA5;
+        fds.byte_transfer_flag = true;
+        assert_eq!(fds.cpu_peek(0x4031), 0xA5);
+        assert!(
+            fds.byte_transfer_flag,
+            "a $4031 peek does not consume the byte"
+        );
+        assert_eq!(fds.cpu_read(0x4031), 0xA5);
+        assert!(!fds.byte_transfer_flag, "the real read does");
     }
 
     #[test]

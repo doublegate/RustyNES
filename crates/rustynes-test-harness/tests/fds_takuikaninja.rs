@@ -29,8 +29,9 @@
 //! v3.7.4 wave 3C (AO-5 / ACC-05) implements it from the `NESdev` Wiki text,
 //! and [`fds_4030d1_addr_with_real_bios`] now asserts that the fields hold
 //! real addresses: four hex digits each (no `X`), inside PRG-RAM (the
-//! watchdog only fires while code runs from `$6000-$DFFF`). The exact addresses are this core's output, not a hardware
-//! capture, so they are printed and recorded, not pinned.
+//! watchdog only fires while code runs from `$6000-$DFFF`). The exact
+//! addresses are this core's output, not a hardware capture, so they are
+//! printed and recorded, not pinned.
 //!
 //! Run all four (real BIOS + all four probe disks present):
 //! ```text

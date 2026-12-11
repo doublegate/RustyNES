@@ -70,7 +70,8 @@ cycle-accurate core later replaced.
   section is now version 5; version 4 states still load, with the watchdog
   counters initialised to their reset values and its IRQ disabled until the
   program next writes `$4023`. A debugger peek of `$4030` / `$4031` no longer
-  acknowledges anything (it acknowledged the timer IRQ before).
+  acknowledges anything (it acknowledged the timer IRQ before), and a `$4023`
+  write may lower the FDS `/IRQ` line but never raise it.
   Moved: only the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot; the
   eight commercial FDS snapshots, `fdsirqtests` and every non-FDS artifact
   are unchanged. The epoch is already 11 for v3.7.4.
