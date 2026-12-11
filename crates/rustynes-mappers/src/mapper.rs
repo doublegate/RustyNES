@@ -104,9 +104,14 @@ pub struct MapperDebugInfo {
     pub expansion_audio: Option<&'static str>,
 }
 
-/// APU frame-counter event mask fanned out to the mapper, used by on-cart
-/// audio extensions (MMC5, FDS, …) whose internal envelopes / length counters
-/// share the CPU's frame-counter clocks.
+/// APU frame-counter event mask fanned out to the mapper, for an on-cart
+/// audio extension whose envelopes / length counters would share the 2A03's
+/// frame-counter clocks.
+///
+/// No in-tree board uses it since v3.7.4: the MMC5, its one user, has its own
+/// M2/7424 frame divider (nesdev wiki "MMC5 audio": "MMC5 does not have an
+/// equivalent frame sequencer (APU $4017)"), and the FDS clocks its envelopes
+/// itself. The hook stays as an extension point for out-of-tree boards.
 ///
 /// The bus calls [`Mapper::notify_frame_event`] once per CPU cycle, passing
 /// the events the APU's frame counter fired on the same cycle. For mappers
@@ -164,8 +169,9 @@ pub struct MapperCaps {
     /// The mapper overrides [`Mapper::mix_audio`] (on-cart expansion audio;
     /// only meaningful when the `mapper-audio` feature is compiled in).
     pub audio: bool,
-    /// The mapper overrides [`Mapper::notify_frame_event`] (MMC5 audio's
-    /// frame-counter-cadenced envelope/length clocks).
+    /// The mapper overrides [`Mapper::notify_frame_event`] (no in-tree board
+    /// since v3.7.4; MMC5 audio was the one user until it moved onto its own
+    /// frame divider).
     pub frame_event_hook: bool,
     /// The mapper overrides [`Mapper::irq_pending`] (it can assert IRQs).
     pub irq_source: bool,
@@ -538,9 +544,9 @@ pub trait Mapper: Send {
 
     /// Notify the mapper of the APU frame-counter events fired on the
     /// current CPU cycle (quarter-frame envelope clock, half-frame length
-    /// clock). Only on-cart audio extensions that re-use the 2A03 frame
-    /// counter cadence need to handle this (MMC5 audio's two pulse
-    /// channels). Default no-op.
+    /// clock). Only an on-cart audio extension that re-uses the 2A03 frame
+    /// counter cadence would handle this; no in-tree board does since v3.7.4,
+    /// when MMC5 audio moved onto its own M2/7424 divider. Default no-op.
     fn notify_frame_event(&mut self, _events: MapperFrameEvents) {}
 
     /// v3.5.0 — whether this board wants [`Self::notify_ppu_read`].
@@ -1438,9 +1444,10 @@ mod caps_tests {
         assert!(m1.cpu_cycle_hook && !m1.irq_source && !m1.audio && !m1.frame_event_hook);
         // MMC3: cycle hook (A12 filter clock) + IRQ source.
         assert_eq!(caps_of(4), MapperCaps::CYCLE_IRQ);
-        // MMC5: cycle + IRQ + frame-event hook (+ audio when compiled in).
+        // MMC5: cycle + IRQ (+ audio when compiled in). No frame-event hook
+        // since v3.7.4: its audio frame clock is its own M2 divider.
         let m5 = caps_of(5);
-        assert!(m5.cpu_cycle_hook && m5.irq_source && m5.frame_event_hook);
+        assert!(m5.cpu_cycle_hook && m5.irq_source && !m5.frame_event_hook);
         assert_eq!(m5.audio, cfg!(feature = "mapper-audio"));
         // VRC6a: cycle + IRQ + audio-when-compiled.
         let m24 = caps_of(24);

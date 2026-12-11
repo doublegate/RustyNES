@@ -61,6 +61,32 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **MMC5 audio: the envelope and length counter run on the MMC5's own
+  frame clock** (v3.7.4 wave 3A, synthesis AO-1, defect D2). The wiki's
+  "MMC5 audio" page: the chip "does not have an equivalent frame sequencer
+  (APU `$4017`); envelope and length counter are fixed to a 240Hz update
+  rate", M2 divided by 7424 (about 241.08 Hz, a figure from die images, not
+  bench-measured), with the length counter running "twice as fast as the APU
+  length counter". The oracle used to clock the envelope on the 2A03 quarter
+  frame and the length on the half frame, so an MMC5 note's length lasted
+  twice as long as it should and followed the `$4017` mode. Both pulses now
+  clock both counters on every tick of a free-running M2/7424 divider, phase
+  0 at power-on (decision MD-9) and untouched by a console RESET. The NSF
+  player's MMC5 (`nsf_expansion.rs`) uses the same divider; neither path takes
+  the APU frame events any more, so MMC5 and the NSF mapper no longer
+  advertise `frame_event_hook`. MMC5 save-state v8 carries the divider; a v7
+  state still loads, at phase 0.
+- **MMC5 audio: the PCM channel follows the wiki** (v3.7.4 wave 3A, synthesis
+  AO-2, defect D3). `$5011` now uses all 8 bits (it was masked to 7). A `$00`
+  presented to the DAC no longer reaches it: the DAC keeps its level and the
+  PCM IRQ trips, and any other value clears the trip. `$5010` reads back bit 7
+  = trip AND enable and acknowledges, and the PCM IRQ drives the cartridge
+  /IRQ line beside the scanline IRQ. In read mode (`$5010` bit 0) CPU reads of
+  `$8000-$BFFF` feed the DAC, with the same `$00` rule, and the channel is no
+  longer silenced. The NSF player shares the 8-bit, `$00` and read-mode-audible
+  rules (its trip reaches no CPU). The IRQ trip joins MMC5 save-state v8; a v7
+  state loads with it clear. *Shin 4 Nin Uchi Mahjong* is the one commercial
+  `$5011` user; `mmc5_pcmread_test` was not available to run.
 - **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
   `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
   Bits 6-7 are open bus", so all four register addresses read the register.
