@@ -93,6 +93,13 @@ cycle-accurate core later replaced.
   `Mapper::notify_ppu_data_read` bracket around each `$2007` read; submappers
   4-7 keep their exact-match rule. *Mighty Bomb Jack* (J) PRG0 and PRG1 boot
   as before. The mapper's save state moves to version 2.
+- **The debugger's CPU peek could disagree with the CPU read on a floating
+  address.** `debug_peek_cpu` (the hex viewer, `Nes::peek` and its users)
+  returned the mapper's value, partial-drive merge and Game Genie
+  substitution applied, where the CPU read sees only the open-bus latch. It
+  now uses the read's own gate and returns the latch. A DMC DMA that replays
+  a halted `$2007` read now reports it to the mapper like any other PPUDATA
+  read (mapper 185 counts it).
 - These five changes move no committed golden, snapshot or epoch fingerprint:
   the mapper and core suites and the harness's `external_coverage`,
   `external_extended`, `external_real_games` and `epoch_fingerprint` pass
