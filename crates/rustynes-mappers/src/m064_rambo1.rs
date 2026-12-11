@@ -408,7 +408,8 @@ impl Mapper for Rambo1 {
                         Mirroring::Horizontal
                     };
                 }
-                // $A001 odd: unimplemented on RAMBO-1 (no PRG-RAM).
+                // `$A001` (odd): nothing visible on the RAMBO-1, which has no
+                // PRG-RAM protect (F-042, F-053; `g2_banking` test 14).
             }
             0xC000..=0xDFFF => {
                 if addr & 1 == 0 {
@@ -920,6 +921,48 @@ mod tests {
         m.cpu_write(0x8000, 0x20); // K = 1, no $8001 write
         assert_eq!(m.ppu_read(0x0400), 0xC1, "R8 kept, all 8 bits");
         assert_eq!(m.ppu_read(0x0C00), 0xC3, "R9 kept, all 8 bits");
+    }
+
+    /// `$A001` (and its aliases through `$BFFF`) has no visible effect:
+    /// no PRG-RAM protect, no mirroring, no bank (F-042, F-053; teaguecl
+    /// `docs/emulator_guide.md` 4A.2; `g2_banking` test 14).
+    #[test]
+    fn a001_does_nothing() {
+        let mut m = fresh();
+        select_write(&mut m, 6, 3);
+        select_write(&mut m, 2, 7);
+        m.cpu_write(0xA000, 1); // horizontal
+        for v in [0x00u8, 0x01, 0x80, 0xC0, 0xFF] {
+            for addr in [0xA001u16, 0xA003, 0xBFFF] {
+                m.cpu_write(addr, v);
+                assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+                assert_eq!(m.cpu_read(0x8000), 3);
+                assert_eq!(m.ppu_read(0x1000), 7);
+            }
+        }
+    }
+
+    /// The first clock after `$C001` loads the latch unchanged: no "OR 1"
+    /// reload kick for an even latch (teaguecl `docs/emulator_guide.md` 2.2,
+    /// F-038; the first expiry is linear in L, `g4_cpu_irq` test 2 and
+    /// `g5_a12_irq` test 1).
+    #[test]
+    fn first_clock_loads_the_latch_unchanged() {
+        for latch in [2u8, 4, 0x10, 0xFE] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.notify_a12(false);
+            falls(&mut m, 40);
+            m.cpu_write(0xC001, 0);
+            pulse(&mut m, 20); // swallowed
+            pulse(&mut m, 20); // the first clock: reload
+            assert_eq!(m.irq_counter, latch, "A12 mode, L = {latch:#04x}");
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.cpu_write(0xC001, 1);
+            falls(&mut m, 6); // t = 0..=5: the first clock at t = 5
+            assert_eq!(m.irq_counter, latch, "CPU mode, L = {latch:#04x}");
+        }
     }
 
     #[test]
