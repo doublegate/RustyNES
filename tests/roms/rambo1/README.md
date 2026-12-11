@@ -5,8 +5,10 @@ Six test ROMs by Chris Teague, written from measurements of a real RAMBO-1
 
 - **Source:** <https://github.com/teaguecl/nes_tengen_rambo1_research>,
   `rom/build/g*.nes` at commit `19f06123a05d8d8e183a13dec31d9b6ef19f3554`
-  (2026-11-28). The files are byte-identical to the upstream images; their
-  MD5 sums match the table in the upstream top-level README.
+  (2026-11-28). The files are byte-identical to the upstream images, and to
+  a rebuild from the permitted `rom/` tree alone (its `Makefile`, sources and
+  `tools/gen_assets.py`, with ca65/ld65 V2.19, 2026-12-11): all six MD5 sums
+  below match.
 - **Licence:** MIT (`LICENSE` in this directory, copied from the upstream
   repository). The upstream documents and measurements are CC BY 4.0 and are
   not copied here.
@@ -19,12 +21,13 @@ Six test ROMs by Chris Teague, written from measurements of a real RAMBO-1
   on disk. Inside the permitted trees, only `rom/README.md`, `rom/README.txt`
   and `docs/emulator_guide.md` were read. Outside them, three top-level
   metadata files were read: `LICENSE` and `LICENSE-docs.md`, which the wave's
-  brief said to check for the licences, and the MD5 table of the top-level
-  `README.md`. That table is outside the MD-5 allowance. It holds no hardware
-  description, but it is recorded here and needs the maintainer's ruling,
-  either an exception for the three metadata files or a re-derivation from
-  the permitted trees alone. The MD5 sums above were computed locally; the
-  statement that they match upstream rests on that README.
+  brief said to check for the licences (no file in the permitted trees states
+  one), and the MD5 table of the top-level `README.md`. None holds a hardware
+  description. The MD5 evidence no longer rests on that README: the six images
+  were rebuilt from `rom/` alone and are byte-identical to the committed ones.
+  The licence still comes from the top-level `LICENSE`. The three reads are
+  outside MD-5's allowance and await the maintainer's ruling (an exception
+  for the licence files); they are recorded, not hidden.
 
 | ROM | Tests | Subject | MD5 |
 |---|---|---|---|

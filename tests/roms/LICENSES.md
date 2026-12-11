@@ -174,8 +174,10 @@ decodes the report into its 65 per-test verdicts. Only the repository's
 everything else in it are a black box (ADR 0037, MD-5 in
 `docs/agents/provenance-firewall.md`). The top-level `LICENSE`,
 `LICENSE-docs.md` and `README.md` (the MD5 table) were also read, outside
-that allowance; `rambo1/README.md` records exactly what was read and that the
-maintainer's ruling on those three metadata files is pending.
+that allowance; `rambo1/README.md` records exactly what was read. The ROM
+identity is re-derived from `rom/` alone (a rebuild with ca65/ld65 V2.19 is
+byte-identical); the licence still rests on the top-level `LICENSE`, and the
+maintainer's ruling on those metadata reads is pending.
 
 ## DPCM Letterbox (Damian Yerrick / Tepples)
 
