@@ -8457,9 +8457,10 @@ impl App {
         let np = &self.config.netplay;
         let base = np.edge_publish.then(|| np.hosted_base()).flatten()?;
         let (key, minted_key) = self.config.netplay.edge_publish_key_or_mint();
-        if minted_key {
-            self.save_config_or_warn();
-        }
+        // Saved here, before the `?` below, so a minted key persists even if
+        // no URL is built; a failure then keeps the status bar (#719 review:
+        // the spectator notice below would otherwise replace the error).
+        let saved = !minted_key || self.save_config_or_warn();
         // Viewers present no key, so an empty match id is minted random
         // (unguessable) for this session only, and announced so the host can
         // pass it on.
@@ -8467,7 +8468,7 @@ impl App {
         // The URL first: a base or key `spectate_url` refuses publishes
         // nothing, so the id must not be announced as watchable (#648, agy).
         let url = rustynes_netplay::spectate_url(&base, &match_id, Some(&key))?;
-        if minted_id {
+        if minted_id && saved {
             self.ui.set_status(StatusMessage::info(format!(
                 "Spectators can watch this match through the relay with id {match_id} \
                  (a new id each match)"
