@@ -4,8 +4,8 @@
 //!
 //! - A **third** switchable 8 KiB PRG bank (register `RF`) at the slot the
 //!   MMC3 fixes to the second-to-last bank, so three of the four 8 KiB PRG
-//!   windows are switchable (`$8000`/`$A000`/`$C000`), only `$E000` is fixed
-//!   to the last bank.
+//!   windows are switchable (`$8000`/`$A000`/`$C000`), only `$E000` is fixed,
+//!   to bank `$1F`. PRG registers are 5 bits wide (256 KiB, F-010).
 //! - **Finer CHR banking**: a "full 1 KiB" mode bit (`$8000` bit 5) replaces
 //!   the two 2 KiB CHR banks (R0/R1) with four 1 KiB banks (R0/R8 + R1/R9),
 //!   so the whole `$0000-$0FFF` half can be eight 1 KiB banks.
@@ -55,19 +55,62 @@
 //!
 //! # IRQ
 //!
-//! `$C000` (even): IRQ latch / reload value.
-//! `$C001` (odd): bit 0 = mode select (0 = scanline / PPU A12, 1 = CPU cycle).
-//! Writing `$C001` also clears the counter so it reloads on the next clock.
-//! `$E000` (even): disable + acknowledge. `$E001` (odd): enable.
+//! `$C000` (even): IRQ latch. `$C001` (odd): bit 0 selects the clock source
+//! (0 = PPU A12, 1 = CPU cycles), and **every write restarts the counter** in
+//! the selected mode; it never releases /IRQ. `$E000` (even): release /IRQ and
+//! disable. `$E001` (odd): enable (does not release). /IRQ is sticky.
 //!
-//! The IRQ counter, on each clock (scanline A12 rise or every 4 CPU cycles):
-//! if a `$C001` write happened since the last clock, reload from the latch;
-//! else if the counter is 0, reload; else decrement. Then, if the counter is
-//! 0 and IRQs are enabled, assert -- after a reload as well as after a
-//! decrement, so a latch of 0 asserts on every clock. The +1 reload-kick quirk (`if non-zero, value | 1`) and the
-//! one-cycle assertion delay are documented but not separately modelled here —
-//! we treat the assert as immediate, which is sufficient for the boot-smoke +
-//! register-level verification we can perform (no behavioural fixtures exist).
+//! ## Hardware model (v3.7.4)
+//!
+//! The IRQ logic follows the measurements of the teaguecl RAMBO-1 research
+//! (`docs/emulator_guide.md` and `docs/findings.md` of
+//! <https://github.com/teaguecl/nes_tengen_rambo1_research>, CC BY 4.0;
+//! finding numbers F-nnn below), implemented from that prose and pinned by its
+//! six MIT test ROMs (`tests/roms/rambo1/`, 65 tests, every one passing on a
+//! real 337006 in an NTSC console; the harness is
+//! `crates/rustynes-test-harness/tests/rambo1.rs`). The repository's `hdl/`
+//! tree and reference model are a black box and were never opened (ADR 0037,
+//! MD-5). Until v3.7.4 the IRQ was the MMC3's rule with a CPU-cycle mode
+//! added, and its "+1 reload kick" and IRQ delay were noted as "documented
+//! but not separately modelled"; the kick turns out not to exist on the chip.
+//!
+//! Everything happens at **M2 falling edges**. [`Mapper::notify_cpu_cycle`]
+//! is that edge: the core calls it at the start of each CPU cycle, after the
+//! previous cycle's access, so it stands for the fall that ended the previous
+//! cycle. That cycle's writes are already applied (the chip takes a cycle's
+//! writes before its fall), and an /IRQ change made there is first sampled
+//! by the CPU at the end of the current cycle, as on hardware. PPU A12 is
+//! recorded by `notify_a12` and looked at only at the falls (F-081).
+//!
+//! - **A12 filter** (F-022, F-084): at each fall, A12 low counts the filter up
+//!   to 16; A12 high clocks the counter if the filter stood at 16, and
+//!   empties it. A rise counts only after 16 low falls.
+//! - **`$C001` swallow** (F-052, F-055): a `$C001` write that finds the filter
+//!   at 16 moves it to 17, so the next rise empties it without clocking: with
+//!   A12 low at the write, the first scanline interrupt is on pulse L+2, then
+//!   every L+1.
+//! - **Clock** (F-038, F-075, F-093, F-094): the first clock after `$C001`
+//!   loads the latch unchanged and expires if that is 0; a clock that finds
+//!   the counter at 0 reloads it and never expires; otherwise it decrements
+//!   and expires at 0. Latch 0 gives one expiry per `$C001`.
+//! - **/IRQ** (F-050, F-065, F-071, F-072, F-074): an expiry drives /IRQ low
+//!   at the next fall, only if enabled after that cycle's writes; an expiry
+//!   while disabled is lost.
+//! - **CPU-cycle mode** (F-018, F-019, F-028, F-087, F-091): t counts falls
+//!   from the `$C001` write cycle's own fall (t = 0); clocks at t = 5, then
+//!   every 4; first expiry at 4(L+1)+2, period 4(L+1), the next latch read 3
+//!   cycles after an expiry. An A12-to-CPU switch with the filter below 16
+//!   clocks first at t = 1 (expiry 4(L+1)-2).
+//! - **Power-on** (F-001 to F-004, F-035, F-061, F-085, F-088, F-096): PRG
+//!   R6/R7/RF = `$1F`, CHR 0 with K = 1, `$8000` = index F with P = 1,
+//!   vertical mirroring, latch `$FF`, /IRQ asserted, the counter running in
+//!   CPU mode (first expiry at M2 cycle 1018), the filter at 8. The reset
+//!   button does not reset the chip (the `Mapper::reset` default is kept).
+//!
+//! Not testable from the CPU side and therefore only unit-tested: the A12
+//! enable race of F-074. Not modelled: power-history variation of the
+//! power-on expiry (F-098, +-4 cycles) and very short power cycles (F-078,
+//! F-079).
 
 #![allow(
     clippy::cast_possible_truncation,
