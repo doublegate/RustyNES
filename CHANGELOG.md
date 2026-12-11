@@ -40,8 +40,11 @@ cycle-accurate core later replaced.
   *Esper Dream* (side swaps), *Famicom Tantei Club - Kieta Koukeisha - Zenpen*
   (a disk-heavy adventure), *Tobidase Daisakusen* (the original of the mapper
   120 conversion already staged), and *Ai Senshi Nicol*, *Gall Force - Eternal
-  Story* and *Kaettekita Mario Brothers* for breadth. All twelve get past the BIOS to their own title, menu or text
-  screens with the real BIOS; no ROM or BIOS is committed.
+  Story* and *Kaettekita Mario Brothers* for breadth. All twelve get past the
+  BIOS to their own title, menu or text screens with the real BIOS; no ROM or
+  BIOS is committed. One is an open finding: *Tobidase Daisakusen* stays on
+  its title's "PLEASE WAIT" from f900 to at least f7000, a stall that predates
+  #711, while its mapper 120 conversion reaches play (`screenshots/README.md`).
 - **NES 2.0 expansion device `$50`, Hori Track.** The wiki's "NES 2.0" page
   now assigns byte-15 code `$50` to the Hori Track; the header parser decodes
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the

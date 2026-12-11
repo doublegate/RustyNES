@@ -74,6 +74,13 @@ A handful of games can't produce a meaningful frame and are kept at their best
   an identical stream means the shared part is the BIOS boot and none of the
   four plays a sound of its own in the capture. Whether the Nicol title is
   silent on hardware has not been checked.
+- **Tobidase Daisakusen** (`fds/`), an open finding: the disk never gets past
+  its title's "PLEASE WAIT". The frame is the same at f900, f1100 and the
+  final f1141. `fds_smoke` (Start pulsed) still shows it at f2500 and f7000,
+  and at f7000 on the commit before the DRAM-refresh watchdog (#711) too, so
+  the watchdog did not cause it. The mapper 120 cartridge
+  conversion of the same game reaches play (`mapper-120-m120/`). The snapshot
+  pins the stalled boot until the cause is found.
 
 ## Regenerating
 
