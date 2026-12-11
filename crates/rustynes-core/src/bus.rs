@@ -6124,11 +6124,20 @@ mod transactional_restore_tests {
             bus.cpu_write(0x4002, 0xFD);
             bus.cpu_write(0x4003, 0x00);
         }
+        // An earlier state, so the late-refused blob below really changes
+        // the APU (its resampler phase, filters and channel timers) before
+        // the MAP section is refused, and the rollback has to undo that.
+        for _ in 0..1_000 {
+            a.cpu_clock();
+            b.cpu_clock();
+        }
+        let early = a.snapshot(tag);
         for _ in 0..30_000 {
             a.cpu_clock();
             b.cpu_clock();
         }
         let blob = a.snapshot(tag);
+        assert_ne!(early, blob, "the two states differ");
         let (_, body_off) = save_state::parse_header(&blob).expect("own header");
         let header_only = &blob[..body_off];
         assert!(
@@ -6139,9 +6148,10 @@ mod transactional_restore_tests {
             "a header with no sections is refused"
         );
         // A blob refused only at its MAP section, after its BUS, PPU and APU
-        // sections (the APU's resampler included) have been applied, so the
-        // rollback really rebuilds the APU: the queue survives that too.
-        let late_refusal = with_map_body(&blob, &[]);
+        // sections (the APU's resampler included) have overwritten the
+        // running state with the earlier one, so the rollback really undoes
+        // an APU change: the queue survives that too.
+        let late_refusal = with_map_body(&early, &[]);
         assert!(
             matches!(
                 a.restore(&late_refusal),

@@ -7038,11 +7038,17 @@ mod tests {
         let nsf = synth_tone_nsf();
         let mut a = Nes::from_nsf(&nsf).unwrap();
         let mut b = Nes::from_nsf(&nsf).unwrap();
-        for _ in 0..3 {
+        a.run_frame();
+        b.run_frame();
+        // An earlier state for the late refusal below, so its applied
+        // sections really change the running machine's APU.
+        let early = a.snapshot();
+        for _ in 0..2 {
             a.run_frame();
             b.run_frame();
         }
         let blob = a.snapshot();
+        assert_ne!(early, blob, "the two states differ");
         let (_, body_off) = save_state::parse_header(&blob).expect("own header");
         let header_only = &blob[..body_off];
         assert!(
@@ -7059,11 +7065,13 @@ mod tests {
             ),
             "quiet restore refused"
         );
-        // And refused late: the MAP body is emptied, so the BUS, PPU and APU
-        // sections (the resampler with them) are applied before NROM refuses
-        // it, and the rollback really rebuilds the APU.
-        let mut late_refusal = blob[..body_off].to_vec();
-        for s in save_state::SectionIter::new(&blob[body_off..]) {
+        // And refused late: the earlier state with its MAP body emptied, so
+        // its BUS, PPU and APU sections (the resampler with them) overwrite
+        // the running state before the NSF board refuses the MAP section,
+        // and the rollback really undoes an APU change.
+        let (_, early_off) = save_state::parse_header(&early).expect("own header");
+        let mut late_refusal = early[..early_off].to_vec();
+        for s in save_state::SectionIter::new(&early[early_off..]) {
             let s = s.expect("own section");
             let body: &[u8] = if s.tag == save_state::tag::MAP {
                 &[]
