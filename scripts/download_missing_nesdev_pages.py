@@ -412,8 +412,10 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             or {".", ".."} & set(wiki_title.split("/"))
             or re.search(r"[#?\\<>\[\]{}|]", wiki_title)
             # ASCII control characters (a pasted newline or tab included) are
-            # no part of a page title either (v3.7.4 audit of #704).
-            or re.search(r"[\x00-\x1f\x7f]", wiki_title)
+            # no part of a page title either (v3.7.4 audit of #704). Checked
+            # on the title AS GIVEN: `strip()` above would hide a leading or
+            # trailing newline or tab (#719 review).
+            or re.search(r"[\x00-\x1f\x7f]", title)
         ):
             print(f"error: title {title!r} is not a wiki page title", file=sys.stderr)
             return 2

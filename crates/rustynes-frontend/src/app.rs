@@ -2173,11 +2173,26 @@ impl App {
     /// `let _ = self.save_config();`, and since v3.7.2 a save also stages and
     /// rotates the owner-only backups, so a failed backup, rotation or fsync
     /// vanished without a word (a `RetroAchievements` token change included).
-    fn save_config_or_warn(&self) -> bool {
+    ///
+    /// The failure is also put in the status bar (#719 review: the desktop
+    /// launcher runs without a terminal, so stderr alone reached nobody), and
+    /// written to stderr without `eprintln!`, which panics if stderr is a
+    /// closed or full pipe: a failed save must not end the session. A caller
+    /// that reports its own success sets that status BEFORE calling this, so
+    /// a failure replaces it rather than the other way round.
+    fn save_config_or_warn(&mut self) -> bool {
         match self.save_config() {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("rustynes: saving the settings failed: {e}");
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rustynes: saving the settings failed: {e}"
+                );
+                self.ui
+                    .set_status(crate::ui_shell::StatusMessage::error(format!(
+                        "Saving the settings failed: {e}"
+                    )));
                 false
             }
         }
@@ -2774,14 +2789,15 @@ impl App {
                 .as_ref()
                 .map(|n| crate::save_state::hex_sha256(n.rom_sha256()))
         };
+        // The success status first, so a failed save's error replaces it.
+        self.ui.set_status(crate::ui_shell::StatusMessage::success(
+            "HD pack unloaded".to_string(),
+        ));
         if let Some(key) = key
             && self.config.graphics.hd_packs.remove(&key).is_some()
         {
             self.save_config_or_warn();
         }
-        self.ui.set_status(crate::ui_shell::StatusMessage::success(
-            "HD pack unloaded".to_string(),
-        ));
     }
 
     /// v1.7.0 "Forge" G5 — start recording an HD-pack STARTER pack from live
@@ -6033,10 +6049,11 @@ impl App {
             }
             MenuAction::ClearRecent => {
                 self.config.recent_roms.paths.clear();
-                #[cfg(not(target_arch = "wasm32"))]
-                self.save_config_or_warn();
+                // The status first, so a failed save's error replaces it.
                 self.ui
                     .set_status(StatusMessage::info("Recent ROMs cleared"));
+                #[cfg(not(target_arch = "wasm32"))]
+                self.save_config_or_warn();
             }
             MenuAction::CloseRom => {
                 self.close_rom();
@@ -13391,6 +13408,13 @@ mod tests {
         app.config_path = Some(blocker.join("config.toml"));
         assert!(app.save_config().is_err(), "the save itself fails");
         assert!(!app.save_config_or_warn(), "and the wrapper says so");
+        assert!(
+            app.ui
+                .status_message
+                .as_ref()
+                .is_some_and(|m| m.text.starts_with("Saving the settings failed")),
+            "and the status bar shows it"
+        );
         app.config_path = Some(dir.path().join("config.toml"));
         assert!(app.save_config_or_warn(), "a writable destination saves");
         assert!(dir.path().join("config.toml").exists());

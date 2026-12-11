@@ -168,9 +168,7 @@ Settled at **v2.6.6**, except the one item that needs a board.
       `Distribution_MiSTer` reads out of the repository; the version-named copy
       is uploaded alongside it to the GitHub releases, which no upstream tool
       parses. Two names, because there are two audiences and only one of them is
-      a parser. (Superseded 2026-10-18: the version-named copies were deleted
-      from the releases, which since attach only the datecoded
-      `RustyNES_<date>.rbf` and `RustyNES_Lite_<date>.rbf`; see `TASKS.md`.)
+      a parser.
 
       **And the cost was worse than this entry recorded.** It said the naming
       "has no effect until submission". It has no effect until submission and

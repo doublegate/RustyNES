@@ -143,9 +143,10 @@ cycle-accurate core later replaced.
     read-mode edges are pinned; the MMC5 clock test's latency bound is 13
     cycles, not 10; the patch fuzz target's IPS truncation length has its own
     bytes, and its `detect_and_apply` IPS case is held to the IPS bound; the
-    wiki refresh script refuses control characters in titles, a backup clash
-    for any planned page, a backup that appears mid-run, and an unusable
-    `--report`, all before writing.
+    wiki refresh script refuses, before any request, control characters in a
+    title, a backup clash for any planned page and an unusable `--report`;
+    a backup that appears during the run fails that page only (the run goes
+    on, and the report is still written after the loop).
   - **Docs:** corrected counts (AccuracyCoin's 30, not 31, unrecorded
     sub-test builds; the digest analyses' summary tallies), a ticket for the
     mapper 136 follow-ups (`T-M136-TXC-FOLLOWUPS`), the KI-1 plan row

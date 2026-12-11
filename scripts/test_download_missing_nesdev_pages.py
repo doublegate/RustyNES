@@ -168,7 +168,7 @@ class RefreshPagesTest(unittest.TestCase):
     # v3.7.4 audit of #704's final Antigravity round.
 
     def test_control_characters_in_titles_are_refused(self) -> None:
-        for bad in ("RAMBO\n1", "A\tB", "A\x00B", "A\x7fB"):
+        for bad in ("RAMBO\n1", "A\tB", "A\x00B", "A\x7fB", "CNROM\n", "\tCNROM"):
             with self.subTest(title=bad):
                 self.assertEqual(self.run_main("--pages", bad), 2)
         self.assertEqual(self.calls, [])
@@ -197,6 +197,14 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
         self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_dangling_symlink_backup_counts_as_taken(self) -> None:
+        self.backup.mkdir()
+        (self.backup / "CNROM.xhtml").symlink_to(self.backup / "nowhere")
+        rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_a_report_symlink_inside_the_mirror_is_refused(self) -> None:
