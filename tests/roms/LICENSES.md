@@ -176,8 +176,9 @@ everything else in it are a black box (ADR 0037, MD-5 in
 `LICENSE-docs.md` and `README.md` (the MD5 table) were also read, outside
 that allowance; `rambo1/README.md` records exactly what was read. The ROM
 identity is re-derived from `rom/` alone (a rebuild with ca65/ld65 V2.19 is
-byte-identical); the licence still rests on the top-level `LICENSE`, and the
-maintainer's ruling on those metadata reads is pending.
+byte-identical); the licence rests on the top-level `LICENSE`, read under MD-5 as
+amended by the maintainer on 2026-12-11 (top-level licence files and READMEs
+are readable metadata).
 
 ## DPCM Letterbox (Damian Yerrick / Tepples)
 

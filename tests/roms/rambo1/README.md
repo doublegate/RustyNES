@@ -25,9 +25,10 @@ Six test ROMs by Chris Teague, written from measurements of a real RAMBO-1
   one), and the MD5 table of the top-level `README.md`. None holds a hardware
   description. The MD5 evidence no longer rests on that README: the six images
   were rebuilt from `rom/` alone and are byte-identical to the committed ones.
-  The licence still comes from the top-level `LICENSE`. The three reads are
-  outside MD-5's allowance and await the maintainer's ruling (an exception
-  for the licence files); they are recorded, not hidden.
+  The licence still comes from the top-level `LICENSE`. The maintainer
+  amended MD-5 on 2026-12-11 to allow a repository's top-level licence files
+  and README as metadata, so these reads now fall inside the rule; they stay
+  recorded here.
 
 | ROM | Tests | Subject | MD5 |
 |---|---|---|---|
