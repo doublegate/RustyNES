@@ -1644,7 +1644,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-MMC5-AUDIO-240HZ` | MMC5 envelope and length on a fixed M2/7424 divider, phase 0 at power-on (MD-9) | AO-1, D2 | v3.7.4 wave 3 |
 | `T-MMC5-PCM` | MMC5 PCM: 8-bit `$5011`, the `$00` IRQ, the `$5010` read, the read-mode latch; the oracle-vs-sibling `$5010` stem | AO-2, TI-4, D3 | v3.7.4 wave 3 |
 | `T-MMC3-C001-OR` | MMC3 `$C001` double write ORs the counter with `$80` (Sharp) or `$FF` (NEC), BestEffort (MD-8) | AO-3, D4 | v3.7.4 wave 3 |
-| `T-FDS-REFRESH-WATCHDOG` | The FDS DRAM-refresh watchdog (ACC-05, moved from v3.8.0) | AO-5 | v3.7.4 wave 3 |
+| `T-FDS-REFRESH-WATCHDOG` | The FDS DRAM-refresh watchdog (ACC-05, moved from v3.8.0) | AO-5 | v3.7.4 wave 3 (**done**, wave 3C) |
 | `T-PAL-OAM-REFRESH` | The 2C07's forced OAM refresh across scanlines 265-310 | AO-6, D8 | v3.7.4 wave 3 |
 | `T-PPU-OPEN-BUS-DECAY` | Open-bus decay default about 21 ms (38,400 CPU cycles), a hardware option; joint with the sibling, one epoch rise (MD-3). The stale "~600 ms" comment at `ppu.rs:2926` is corrected earlier, in wave 1 | AO-4, D1 | v3.7.4 wave 3 |
 | `T-MISTER-MMC5-AUDIO-DIVIDER` | The sibling's MMC5 audio on the same divider; the recorded departures removed | AM-1 | v3.7.4 wave 4 |
