@@ -483,11 +483,31 @@ Six on-cart expansion sound chips are synthesized and summed into the external-a
 | VRC6       | 24 / 26          | `Vrc6Pulse` x2 + `Vrc6Saw` (`crates/rustynes-mappers/src/m024_vrc6.rs`) | every CPU cycle (`$9003` halt + freq-scale shift) |
 | VRC7       | 85               | `rustynes_apu::Opll` (emu2413-derived, MIT)           | OPLL `calc()` every 36 CPU cycles (49,716 Hz)      |
 | FDS        | 20 (FDS device)  | `FdsAudio` wavetable + FM (`crates/rustynes-mappers/src/fds.rs`) | wave/mod every 16 CPU cycles; envelopes per cycle |
-| MMC5       | 5                | `Mmc5Audio` (2 pulse + 7-bit PCM, `crates/rustynes-mappers/src/m005_mmc5.rs`) | pulse timer every other CPU cycle; envelope/length on 2A03 frame events |
+| MMC5       | 5                | `Mmc5Audio` (2 pulse + 8-bit PCM, `crates/rustynes-mappers/src/m005_mmc5.rs`) | pulse timer every other CPU cycle; envelope and length both on the chip's own M2/7424 frame divider (about 241 Hz; v3.7.4, never the 2A03 frame sequencer) |
 | Namco 163  | 19 / 210         | `Namco163Audio` (1-8 time-multiplexed wavetable channels) | round-robin channel update every 15 CPU cycles    |
 | Sunsoft 5B | 69 (FME-7)       | `Sunsoft5BAudio` (3 tone + noise + envelope)          | every CPU cycle                |
 
 All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
+
+### MMC5 audio frame clock (v3.7.4)
+
+The MMC5 has no frame sequencer and never sees `$4017`. `nesdev_wiki/MMC5_audio.xhtml`: "envelope and length counter are fixed to a 240Hz update rate. Based on die images, the exact rate appears to be the M2 frequency divided by the simplified integer 7424, which gives 241.079Hz", and the "Length counter operates twice as fast as the APU length counter (might be clocked at the envelope rate)". So `Mmc5Audio::clock_frame_divider` counts M2 cycles and, every 7,424, clocks the envelope **and** the length counter of both pulses. The length table is the 2A03's, so a given length lasts half as long as on an APU pulse.
+
+- **7424 comes from die images, not a bench measurement.** The wiki notes the 0.45% difference from 240 Hz has not been confirmed on hardware.
+- **Phase:** the divider is 0 at power-on (decision MD-9; the phase is undocumented), so the first tick lands on the 7,424th M2 cycle after power-on. A console RESET does not touch it: the core models no MMC5 reset detection (`Mmc5` has no `Mapper::reset` override), and the wiki's reset-detection list does not name the divider. A power cycle rebuilds the mapper at phase 0. The divider is saved (MMC5 save-state v8); a v7 state loads at phase 0.
+- **One divider for both paths:** the cartridge (`Mmc5::notify_cpu_cycle`) and the NSF player (`Mmc5Exp::clock` in `nsf_expansion.rs`) call the same method.
+- Before v3.7.4 the envelope followed the 2A03 quarter frame and the length the half frame, so the length ran at half speed and its timing followed the `$4017` mode. Pinned by `audio_length_expires_on_the_m2_divided_by_7424_clock` (unit), `mmc5_length_expires_on_the_m2_divider_without_frame_events` (NSF) and `crates/rustynes-test-harness/tests/mmc5_audio_clock.rs` (whole console, all four `$4017` modes).
+
+### MMC5 PCM channel (v3.7.4)
+
+From `nesdev_wiki/MMC5_audio.xhtml` ("PCM description" and its IRQ pseudocode), implemented in `Mmc5Audio` and shared with the NSF path:
+
+- **The DAC is 8 bits.** `$5011` uses "all 8 bits" (it was masked to 7 bits until v3.7.4). A step keeps the v2.1.6 size (`MMC5_PCM_SCALE = 40`), so values below `$80` are as loud as before and bit 7 doubles the range; `MMC5_MIX_BIAS` keeps its v2.1.6 value so the DC of every title that never sets bit 7 is unchanged.
+- **Two inputs.** In write mode (`$5010` bit 0 = 0) a `$5011` write feeds the DAC; in read mode (bit 0 = 1) `$5011` writes are ignored and every CPU read of `$8000-$BFFF` feeds the DAC with the byte read. Read mode does **not** silence the DAC (it did until v3.7.4); the DAC holds its last level.
+- **`$00` is a terminator, not a level.** A `$00` input leaves the DAC unchanged and sets `irqTrip`; any other input clears it.
+- **IRQ.** `$5010` bit 7 written is the enable; the cartridge /IRQ line is low while trip AND enable (`Mmc5::irq_pending` ORs it with the scanline IRQ). A `$5010` read returns bit 7 = trip AND enable and clears the trip; bit 0 reads 0 (the letterless MMC5; the MMC5A's `$01` is AO-12, not modelled), the other bits 0 as elsewhere in `$5000-$5FFF`. `$5204` does not acknowledge it. A debugger peek of `$5010` has no side effect.
+- **Not modelled:** reset detection (the wiki's `irqTrip=0` "On Reset Detection"; no MMC5 register models it), and the power-on DAC level (the wiki observed `$EF` or `$FF`; the core starts at 0). In the NSF player the trip never reaches a CPU: the NSF mapper's IRQ line is its play timer's, and an NSF has no `$5010` read port or read-mode feed.
+- Save state: the trip is in the v8 tail (a v7 state loads with it clear). Pinned by the `pcm_*` unit tests in `m005_mmc5.rs`, `mmc5_pcm_is_eight_bit_and_a_zero_write_keeps_the_dac` (NSF) and `mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges` (whole console). The HeeminTV `mmc5_pcmread_test` ROM was not run: the only copy located is attached to a MesenCE pull-request conversation, which the provenance rules (MD-4) keep closed.
 
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 
@@ -512,7 +532,7 @@ One level remains an honest documented gap (`docs/accuracy-ledger.md` §Expansio
 
 ### NSF expansion-audio routing (v1.7.0 "Forge" G2/G3)
 
-A classic `.nsf` may declare expansion audio in the `$07B` bitfield (bit 0 VRC6, 1 VRC7, 2 FDS, 3 MMC5, 4 N163, 5 5B). The NSF player (`crates/rustynes-mappers/src/nsf.rs`) does **not** reimplement any synthesis: `crates/rustynes-mappers/src/nsf_expansion.rs` (`NsfExpansion`) owns instances of the **exact same** cores listed above and routes the NSF register windows into them — `$9000-$B002` (VRC6), `$9010`/`$9030` (VRC7), `$4040-$408A` (FDS), `$5000-$5015` (MMC5), `$4800`/`$F800` (N163), `$C000`/`$E000` (5B) — clocking on `notify_cpu_cycle` and fanning APU frame events (MMC5 envelope/length) on `notify_frame_event`. Because the bit-for-bit math is shared with the cartridge path, an NSF VRC6 tune sounds identical to a VRC6 cartridge. The `$5FF8-$5FFF` bank registers retain priority over the overlapping expansion windows. `NsfExpansion` is constructed only for NSF files and is unreachable from any oracle cartridge ROM, so it cannot perturb existing AccuracyCoin / blargg / kevtris audio.
+A classic `.nsf` may declare expansion audio in the `$07B` bitfield (bit 0 VRC6, 1 VRC7, 2 FDS, 3 MMC5, 4 N163, 5 5B). The NSF player (`crates/rustynes-mappers/src/nsf.rs`) does **not** reimplement any synthesis: `crates/rustynes-mappers/src/nsf_expansion.rs` (`NsfExpansion`) owns instances of the **exact same** cores listed above and routes the NSF register windows into them — `$9000-$B002` (VRC6), `$9010`/`$9030` (VRC7), `$4040-$408A` (FDS), `$5000-$5015` (MMC5), `$4800`/`$F800` (N163), `$C000`/`$E000` (5B) — clocking on `notify_cpu_cycle`, which since v3.7.4 also advances the MMC5's own M2/7424 envelope/length divider (until v3.7.4 the NSF mapper fanned the 2A03 quarter and half frame events into MMC5 instead, on `notify_frame_event`; nothing uses that hook now). Because the bit-for-bit math is shared with the cartridge path, an NSF VRC6 tune sounds identical to a VRC6 cartridge. The `$5FF8-$5FFF` bank registers retain priority over the overlapping expansion windows. `NsfExpansion` is constructed only for NSF files and is unreachable from any oracle cartridge ROM, so it cannot perturb existing AccuracyCoin / blargg / kevtris audio.
 
 **MMC5 expansion audio (G3)** was the one chip whose synthesis was started-but-deferred for NSF use; the cartridge `Mmc5Audio` core (2 pulse + raw PCM) is now driven for both cartridge-MMC5 and NSF-MMC5 playback through the shared router.
 

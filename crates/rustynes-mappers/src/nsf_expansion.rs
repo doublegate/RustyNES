@@ -42,7 +42,7 @@
 )]
 
 use crate::fds::FdsAudio;
-use crate::m005_mmc5::{MMC5_MIX_BIAS, MMC5_PCM_SCALE, MMC5_PULSE_SCALE, Mmc5Audio};
+use crate::m005_mmc5::Mmc5Audio;
 use crate::m019_namco163::Namco163Audio;
 use crate::m024_vrc6::{VRC6_MIX_SCALE, Vrc6Pulse, Vrc6Saw};
 use crate::m069_sunsoft_fme7::Sunsoft5BAudio;
@@ -149,8 +149,11 @@ impl Vrc6Exp {
 
 /// MMC5 audio sub-state for NSF. Reuses the [`Mmc5Audio`] core directly so the
 /// pulse + PCM synthesis is identical to the cartridge path (Workstream G3).
-/// The 2A03 frame-counter cadence (envelope / length clocks) is fanned in by
-/// the NSF mapper, exactly as the bus fans it to a cartridge MMC5.
+/// The envelope / length clocks come from the chip's own M2/7424 frame
+/// divider ([`Mmc5Audio::clock_frame_divider`], v3.7.4 AO-1), advanced from
+/// [`Self::clock`] exactly as a cartridge MMC5 advances it, and never from the
+/// 2A03 frame sequencer (before v3.7.4 the NSF mapper fanned the APU's quarter
+/// and half frame events in here, which followed `$4017`).
 #[derive(Default)]
 struct Mmc5Exp {
     audio: Mmc5Audio,
@@ -165,35 +168,16 @@ impl Mmc5Exp {
             self.audio.pulse1.clock_timer();
             self.audio.pulse2.clock_timer();
         }
+        self.audio.clock_frame_divider();
     }
 
-    fn frame_event(&mut self, quarter: bool, half: bool) {
-        if quarter {
-            self.audio.pulse1.clock_envelope();
-            self.audio.pulse2.clock_envelope();
-        }
-        if half {
-            self.audio.pulse1.clock_length();
-            self.audio.pulse2.clock_length();
-        }
-    }
-
-    /// Same mix as `Mmc5::mix_audio` (two pulses + 7-bit PCM, biased to zero),
-    /// referencing the shared [`MMC5_PULSE_SCALE`] / [`MMC5_PCM_SCALE`] /
-    /// [`MMC5_MIX_BIAS`] consts (v2.1.6) so an NSF MMC5 tune is level-matched to
-    /// an MMC5 cartridge and the two mixers can never drift (see
-    /// `Mmc5::mix_audio`).
+    /// Same mix as `Mmc5::mix_audio`: both call [`Mmc5Audio::mix`] (two
+    /// pulses + the 8-bit PCM DAC, biased towards zero, on the shared
+    /// `MMC5_PULSE_SCALE` / `MMC5_PCM_SCALE` /
+    /// `MMC5_MIX_BIAS` levels), so an NSF MMC5 tune is level-matched to an
+    /// MMC5 cartridge and the two mixers can never drift.
     fn mix(&self) -> i16 {
-        let p1 = i16::from(self.audio.pulse1.output());
-        let p2 = i16::from(self.audio.pulse2.output());
-        let pcm = if (self.audio.pcm_ctrl & 0x01) == 0 {
-            i16::from(self.audio.pcm_sample)
-        } else {
-            0
-        };
-        let pulse_mix = (p1 + p2) * MMC5_PULSE_SCALE;
-        let pcm_mix = pcm * MMC5_PCM_SCALE;
-        (pulse_mix + pcm_mix) - MMC5_MIX_BIAS
+        self.audio.mix()
     }
 
     fn write(&mut self, addr: u16, value: u8) {
@@ -205,11 +189,11 @@ impl Mmc5Exp {
             0x5006 => self.audio.pulse2.write_timer_lo(value),
             0x5007 => self.audio.pulse2.write_timer_hi(value),
             0x5010 => self.audio.pcm_ctrl = value,
-            0x5011 => {
-                if (self.audio.pcm_ctrl & 0x01) == 0 {
-                    self.audio.pcm_sample = value & 0x7F;
-                }
-            }
+            // v3.7.4 (AO-2): 8 bits, write mode only, and a `$00` leaves the
+            // DAC where it was. The trip it latches never reaches a CPU: the
+            // NSF mapper's IRQ line is its play timer's, and an NSF has no
+            // `$5010` read port or read-mode `$8000-$BFFF` feed.
+            0x5011 => self.audio.write_pcm_data(value),
             0x5015 => {
                 self.audio.pulse1.set_length_enabled((value & 0x01) != 0);
                 self.audio.pulse2.set_length_enabled((value & 0x02) != 0);
@@ -234,9 +218,9 @@ impl Mmc5Exp {
 /// Bundle of expansion synth cores requested by an NSF's `$07B` bitfield.
 ///
 /// Constructed by [`NsfExpansion::from_bits`]; only the chips whose bit is set
-/// are allocated. Each per-CPU-cycle [`Self::clock`] / per-frame-event
-/// [`Self::frame_event`] call advances all present cores, and [`Self::mix`]
-/// sums their outputs.
+/// are allocated. Each per-CPU-cycle [`Self::clock`] call advances all present
+/// cores (the MMC5's frame divider included, v3.7.4), and [`Self::mix`] sums
+/// their outputs.
 pub(crate) struct NsfExpansion {
     vrc6: Option<Box<Vrc6Exp>>,
     vrc7: Option<Vrc7Exp>,
@@ -440,14 +424,6 @@ impl NsfExpansion {
         }
     }
 
-    /// Fan an APU frame-counter event (quarter / half frame) to the chips
-    /// that re-use the 2A03 cadence (MMC5 envelope + length clocks).
-    pub(crate) fn frame_event(&mut self, quarter: bool, half: bool) {
-        if let Some(c) = self.mmc5.as_mut() {
-            c.frame_event(quarter, half);
-        }
-    }
-
     /// Sum every live expansion chip into one sample.
     ///
     /// **`i32`, and no longer clamped, as of v2.2.3 (A1).** It used to return
@@ -564,6 +540,50 @@ mod tests {
         exp.cpu_write(0x5015, 0x01);
         exp.cpu_write(0x5003, 0x08); // length index 1 -> table[1] = 254
         assert_eq!(exp.cpu_read(0x5015), Some(0x01));
+    }
+
+    /// v3.7.4 (AO-1): an NSF MMC5 runs on the same M2/7424 frame clock as
+    /// the cartridge, not on the 2A03 frame sequencer. Length index 3 (= 2)
+    /// expires on the second divider tick, clocked by `clock` alone.
+    #[test]
+    fn mmc5_length_expires_on_the_m2_divider_without_frame_events() {
+        use crate::m005_mmc5::MMC5_AUDIO_FRAME_DIVIDER;
+        let mut exp = NsfExpansion::from_bits(EXP_MMC5).expect("mmc5");
+        exp.cpu_write(0x5015, 0x01);
+        exp.cpu_write(0x5000, 0x00); // halt 0
+        exp.cpu_write(0x5002, 0x10);
+        exp.cpu_write(0x5003, 3 << 3); // length index 3 -> 2
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER - 1 {
+            exp.clock();
+        }
+        assert_eq!(
+            exp.cpu_read(0x5015),
+            Some(0x01),
+            "no tick before cycle 7424"
+        );
+        exp.clock();
+        assert_eq!(exp.cpu_read(0x5015), Some(0x01), "first tick: length 1");
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER {
+            exp.clock();
+        }
+        assert_eq!(exp.cpu_read(0x5015), Some(0x00), "second tick: length 0");
+    }
+
+    /// v3.7.4 (AO-2): the NSF MMC5 PCM shares the cartridge rules through the
+    /// shared [`Mmc5Audio`] core: `$5011` is 8 bits wide, a `$00` write leaves
+    /// the DAC where it was, and read mode no longer silences the DAC.
+    #[test]
+    fn mmc5_pcm_is_eight_bit_and_a_zero_write_keeps_the_dac() {
+        use crate::m005_mmc5::MMC5_PCM_SCALE;
+        let mut exp = NsfExpansion::from_bits(EXP_MMC5).expect("mmc5");
+        let silent = exp.mix();
+        exp.cpu_write(0x5011, 0x90);
+        let level = exp.mix();
+        assert_eq!(level - silent, 0x90 * i32::from(MMC5_PCM_SCALE));
+        exp.cpu_write(0x5011, 0x00);
+        assert_eq!(exp.mix(), level, "a $00 write does not change the DAC");
+        exp.cpu_write(0x5010, 0x01);
+        assert_eq!(exp.mix(), level, "read mode keeps the DAC audible");
     }
 
     #[test]
