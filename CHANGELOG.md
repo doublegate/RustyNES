@@ -58,6 +58,19 @@ cycle-accurate core later replaced.
 
   No existing golden, snapshot or epoch fingerprint moved; *Shui Guan Pipe*
   adds one first `external_coverage` baseline.
+- **A local probe for HeeminTV's `mmc5_pcmread_test`** (v3.7.4, follow-up to
+  wave 3A's PCM read mode, defect D3). `tests/mmc5_pcmread.rs` runs the ROM
+  from the gitignored `tests/roms/external/mmc5-pcmread/` (no licence is
+  stated, so neither the ROM nor its source is committed; the test skips
+  without them, as in CI) and records every MMC5 DAC change. All 355,265
+  changes up to the sample's first `$00` equal its own bytes, the PCM IRQ trip
+  rises there, every later change and all 48 trips follow the stream until the
+  program rewinds at a `$00` (PRG offset 876,426 in this model), and the next
+  256 changes replay the sample from its start. Reverting read mode to the
+  pre-v3.7.4 silence fails it with no DAC change at all. A side-effect-free
+  `Nes::debug_pcm_dac` accessor (the `Mapper::debug_pcm_dac` default, `None`
+  for every board but MMC5) exposes the DAC and the trip; nothing on the hot
+  path calls it. No golden, snapshot or epoch fingerprint moved.
 
 ### Fixed
 

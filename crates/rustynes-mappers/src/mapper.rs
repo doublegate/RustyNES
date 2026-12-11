@@ -901,6 +901,20 @@ pub trait Mapper: Send {
         Vec::new()
     }
 
+    /// v3.7.4 — the MMC5 raw-PCM channel as an observer sees it: the 8-bit DAC
+    /// level and the PCM IRQ's trip latch, as `(dac, irq_trip)`. `None` for
+    /// every board without that channel (the default).
+    ///
+    /// Read-only and side-effect-free: unlike a `$5010` read it acknowledges
+    /// nothing, so polling it cannot perturb emulation and the determinism
+    /// contract holds. The bus never calls it; it exists for the
+    /// `mmc5_pcmread` harness probe, which polls it once per CPU instruction to
+    /// record every DAC change. Not on any hot path, so it costs nothing in a
+    /// release build that never asks.
+    fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
+        None
+    }
+
     /// Re-serialize the (possibly-modified) disk image to its byte layout for
     /// host persistence. Returns an empty vector for non-FDS mappers.
     fn disk_image_bytes(&self) -> Vec<u8> {

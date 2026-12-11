@@ -2065,6 +2065,12 @@ impl Mapper for Mmc5 {
         // ack here.
     }
 
+    fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
+        // v3.7.4: the DAC level and the trip, read without the `$5010`
+        // acknowledge (see the trait method).
+        Some((self.audio.pcm_sample, self.audio.pcm_irq_trip))
+    }
+
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
         let mut info = crate::mapper::MapperDebugInfo {
             mapper_id: 5,

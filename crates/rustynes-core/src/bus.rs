@@ -2902,6 +2902,14 @@ impl SystemBus {
         self.mapper.take_fds_trace()
     }
 
+    /// The MMC5 raw-PCM DAC level and PCM IRQ trip, read without side effects
+    /// (`None` for boards without that channel). See
+    /// [`rustynes_mappers::Mapper::debug_pcm_dac`].
+    #[must_use]
+    pub fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
+        self.mapper.debug_pcm_dac()
+    }
+
     /// Re-serialize the (possibly-modified) FDS disk image to its byte layout
     /// for host persistence. Empty for cartridge builds.
     #[must_use]
