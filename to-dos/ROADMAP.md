@@ -1670,7 +1670,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-LOWPRIO-MAPPER-CHECKS` | Namco 108 power-on, 180 oversize PRG, 16 save size, 168 CHR-NVRAM, BNROM bus conflicts, the DMC-DMA extra joypad clock | AO-15 | v3.7.4 wave 5 |
 | `T-MISTER-FPGA-PEER-COMPARE` | The FPGA AccuracyCoin ranking read by hand and compared | AM-5 | v3.7.4 wave 5 |
 | `T-EPSM-YM2608-RUST` | EPSM (NES 2.0 console type `$4`) through a pure-Rust YM2608 FM reimplementation from the chip's documentation; no ymfm dependency (MD-2). v3.7.5's sole focus | AU-2 | v3.7.5 |
-| `T-LUMACODE-CAPTURE` | Pixel-exact ground-truth captures with a Lumacode PPU digitizer compared against oracle frames; closes ADR 0043's "no hardware run" gap and adjudicates the open-bus decay. The hardware will be bought, no deadline (MD-6) | TI-3 | future, no release |
+| `T-LUMACODE-CAPTURE` | Pixel-exact ground-truth captures with a Lumacode PPU digitizer compared against oracle frames: real-console PPU evidence that can adjudicate the open-bus decay and other PPU claims. It does not close ADR 0043's hardware-verification gap, which still needs the MiSTer board session and the mobile device runs. The hardware will be bought, no deadline (MD-6) | TI-3 | future, no release |
 
 ## Open questions blocking planning
 
