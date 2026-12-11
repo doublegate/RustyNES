@@ -62,6 +62,42 @@ pub const SPRITE_LIMIT_KEY: &CStr = c"rustynes_remove_sprite_limit";
 /// default) leaves each game at what the core chose at load; `disabled` turns
 /// every correction off.
 pub const GAME_CORRECTIONS_KEY: &CStr = c"rustynes_game_corrections";
+/// The PPU open-bus decay (`Nes::set_open_bus_decay_cycles`), v3.7.4 (MD-3):
+/// one of [`OPEN_BUS_DECAY_CHOICES`], by its value string.
+pub const OPEN_BUS_DECAY_KEY: &CStr = c"rustynes_open_bus_decay";
+
+/// The open-bus decay choices: `(value, label, NTSC CPU cycles)`, the
+/// default first (v0 takes it from the first value). The value string is
+/// what a frontend stores; the index is what a save state's options record
+/// carries (byte 13), so the order is part of that record and only grows at
+/// the end.
+pub const OPEN_BUS_DECAY_CHOICES: [(&CStr, &CStr, u32); 6] = [
+    (
+        c"21",
+        c"21 ms (cold 2C02G, default)",
+        rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+    ),
+    (c"4", c"4 ms (warm console)", 7_159),
+    (c"8", c"8 ms (warm console)", 14_318),
+    (c"12", c"12 ms (warm console)", 21_477),
+    (c"30", c"30 ms (the wiki's upper bound)", 53_693),
+    (
+        c"559",
+        c"559 ms (v3.7.3 and earlier)",
+        rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES,
+    ),
+];
+
+/// [`OPEN_BUS_DECAY_CHOICES`] as the `(value, label)` list an [`OptionSpec`]
+/// takes.
+const OPEN_BUS_DECAY_VALUES: &[(&CStr, &CStr)] = &[
+    (OPEN_BUS_DECAY_CHOICES[0].0, OPEN_BUS_DECAY_CHOICES[0].1),
+    (OPEN_BUS_DECAY_CHOICES[1].0, OPEN_BUS_DECAY_CHOICES[1].1),
+    (OPEN_BUS_DECAY_CHOICES[2].0, OPEN_BUS_DECAY_CHOICES[2].1),
+    (OPEN_BUS_DECAY_CHOICES[3].0, OPEN_BUS_DECAY_CHOICES[3].1),
+    (OPEN_BUS_DECAY_CHOICES[4].0, OPEN_BUS_DECAY_CHOICES[4].1),
+    (OPEN_BUS_DECAY_CHOICES[5].0, OPEN_BUS_DECAY_CHOICES[5].1),
+];
 /// The eight Vs. System DIP switches (LR-03), switch `n` =
 /// `rustynes_vs_dip_<n>` = bit `n - 1` of `Nes::set_vs_dip`.
 pub const VS_DIP_KEYS: [&CStr; 8] = [
@@ -160,7 +196,7 @@ const fn dip(
 }
 
 /// Every option the core declares, in menu order.
-pub const OPTIONS: [OptionSpec; 12] = [
+pub const OPTIONS: [OptionSpec; 13] = [
     OptionSpec {
         key: FOUR_SCORE_KEY,
         // The v0 description, unchanged from v3.5.0 so that frontend's
@@ -195,6 +231,14 @@ pub const OPTIONS: [OptionSpec; 12] = [
         category: c"emulation",
         values: &[(c"enabled", c"On"), (c"disabled", c"Off (as the console)")],
     },
+    OptionSpec {
+        key: OPEN_BUS_DECAY_KEY,
+        desc: c"PPU Open-Bus Decay",
+        desc_categorized: c"PPU Open-Bus Decay",
+        info: c"How long the PPU's data bus holds the last value before it reads back as 0. Real consoles take 3 to 30 ms, faster when warm; the default is a cold 2C02G's measured 21 ms. A save state records it.",
+        category: c"emulation",
+        values: OPEN_BUS_DECAY_VALUES,
+    },
     dip(VS_DIP_KEYS[0], c"Vs. DIP Switch 1", c"DIP Switch 1"),
     dip(VS_DIP_KEYS[1], c"Vs. DIP Switch 2", c"DIP Switch 2"),
     dip(VS_DIP_KEYS[2], c"Vs. DIP Switch 3", c"DIP Switch 3"),
@@ -217,6 +261,8 @@ pub struct OptionValues {
     pub sprite_limit_disabled: bool,
     /// `rustynes_game_corrections` set to `disabled`.
     pub game_corrections_off: bool,
+    /// `rustynes_open_bus_decay`, as an index into [`OPEN_BUS_DECAY_CHOICES`].
+    pub open_bus_decay: u8,
     /// The switches forced by `rustynes_vs_dip_*`; bit `n` = switch `n + 1`.
     pub dip_mask: u8,
     /// The forced switches' positions, under `dip_mask` (bits outside it are
@@ -238,6 +284,7 @@ impl OptionValues {
         cpu_overclock: 1,
         sprite_limit_disabled: false,
         game_corrections_off: false,
+        open_bus_decay: 0,
         dip_mask: 0,
         dip_value: 0,
     };
@@ -254,6 +301,13 @@ impl OptionValues {
             .unwrap_or(1);
         out.sprite_limit_disabled = get(SPRITE_LIMIT_KEY).as_deref() == Some("enabled");
         out.game_corrections_off = get(GAME_CORRECTIONS_KEY).as_deref() == Some("disabled");
+        if let Some(v) = get(OPEN_BUS_DECAY_KEY)
+            && let Some(i) = OPEN_BUS_DECAY_CHOICES
+                .iter()
+                .position(|(value, _, _)| value.to_str() == Ok(v.as_str()))
+        {
+            out.open_bus_decay = u8::try_from(i).unwrap_or(0);
+        }
         for (bit, key) in VS_DIP_KEYS.iter().enumerate() {
             match get(key).as_deref() {
                 Some("off") => out.dip_mask |= 1 << bit,
@@ -280,6 +334,12 @@ impl OptionValues {
         if self.game_corrections_off {
             parts.push("per-game corrections off".to_owned());
         }
+        if self.open_bus_decay != 0 {
+            parts.push(format!(
+                "open-bus decay {} NTSC CPU cycles",
+                self.open_bus_decay_cycles()
+            ));
+        }
         if self.four_score {
             parts.push("Four Score".to_owned());
         }
@@ -300,6 +360,18 @@ impl OptionValues {
     /// with: `base`, with the forced switches replaced.
     pub const fn dip_for(self, base: u8) -> u8 {
         (base & !self.dip_mask) | (self.dip_value & self.dip_mask)
+    }
+
+    /// The open-bus decay this choice selects, in NTSC CPU cycles (an index
+    /// out of range, which `read` and the record decoder never produce,
+    /// reads as the default).
+    pub const fn open_bus_decay_cycles(self) -> u32 {
+        let i = self.open_bus_decay as usize;
+        if i < OPEN_BUS_DECAY_CHOICES.len() {
+            OPEN_BUS_DECAY_CHOICES[i].2
+        } else {
+            OPEN_BUS_DECAY_CHOICES[0].2
+        }
     }
 }
 
@@ -326,7 +398,8 @@ impl OptionValues {
     /// | 10 | CPU overclock, 1-4 |
     /// | 11 | Vs. DIP switches forced (mask) |
     /// | 12 | their positions (within the mask) |
-    /// | 13-15 | 0 |
+    /// | 13 | open-bus decay, an index into [`OPEN_BUS_DECAY_CHOICES`] (v3.7.4; 0, the default, in every earlier record) |
+    /// | 14-15 | 0 |
     ///
     /// Every field is an option a netplay peer or a replay must share: what
     /// `rustynes_core::HardwareOptions` records for the desktop's movies and
@@ -341,6 +414,7 @@ impl OptionValues {
         out[10] = self.cpu_overclock;
         out[11] = self.dip_mask;
         out[12] = self.dip_value;
+        out[13] = self.open_bus_decay;
         out
     }
 
@@ -360,13 +434,17 @@ impl OptionValues {
         if t[12] & !t[11] != 0 {
             return Err("a DIP switch position outside the forced mask");
         }
-        if t[13..] != [0, 0, 0] {
+        if usize::from(t[13]) >= OPEN_BUS_DECAY_CHOICES.len() {
+            return Err("an unknown open-bus decay choice");
+        }
+        if t[14..] != [0, 0] {
             return Err("non-zero reserved bytes");
         }
         Ok(Self {
             four_score: t[9] & 1 != 0,
             sprite_limit_disabled: t[9] & 2 != 0,
             game_corrections_off: t[9] & 4 != 0,
+            open_bus_decay: t[13],
             cpu_overclock: t[10],
             dip_mask: t[11],
             dip_value: t[12],
@@ -671,6 +749,38 @@ mod tests {
         }
     }
 
+    /// v3.7.4 (MD-3): the open-bus decay option reads by value string,
+    /// defaults to the cold 2C02G reading, and a pre-v3.7.4 record (byte 13
+    /// zero) decodes as that default.
+    #[test]
+    fn the_open_bus_decay_option_reads_and_records_its_choice() {
+        assert_eq!(
+            OptionValues::STOCK.open_bus_decay_cycles(),
+            rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
+        );
+        for (i, (value, _, cycles)) in OPEN_BUS_DECAY_CHOICES.iter().enumerate() {
+            let v = OptionValues::read(|key| {
+                (key == OPEN_BUS_DECAY_KEY).then(|| value.to_str().unwrap().to_owned())
+            });
+            assert_eq!(usize::from(v.open_bus_decay), i, "{value:?}");
+            assert_eq!(v.open_bus_decay_cycles(), *cycles);
+            let mut state = vec![0u8; 8];
+            state.extend_from_slice(&v.trailer());
+            assert_eq!(split_state(&state).unwrap().1, Some(v));
+        }
+        let bogus = OptionValues::read(|key| (key == OPEN_BUS_DECAY_KEY).then(|| "17".to_owned()));
+        assert_eq!(
+            bogus.open_bus_decay, 0,
+            "an unknown value reads as the default"
+        );
+        // The default is the first value, as v0 requires.
+        let spec = OPTIONS
+            .iter()
+            .find(|o| o.key == OPEN_BUS_DECAY_KEY)
+            .unwrap();
+        assert_eq!(spec.default_value(), c"21");
+    }
+
     #[test]
     fn the_state_record_round_trips_and_refuses_what_no_menu_offers() {
         let options = OptionValues {
@@ -678,6 +788,7 @@ mod tests {
             cpu_overclock: 3,
             sprite_limit_disabled: true,
             game_corrections_off: true,
+            open_bus_decay: 5,
             dip_mask: 0x81,
             dip_value: 0x01,
         };
@@ -702,6 +813,8 @@ mod tests {
             (10, 0, "overclock"),
             (10, 5, "overclock"),
             (12, 0x02, "DIP position"),
+            (13, 6, "open-bus decay choice"),
+            (14, 1, "reserved"),
             (15, 1, "reserved"),
         ] {
             let mut bad = state.clone();

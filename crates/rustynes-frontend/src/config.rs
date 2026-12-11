@@ -2202,6 +2202,26 @@ pub struct EmulationConfig {
     /// (the shipped default) instead of silently opting the user out.
     #[serde(default = "default_fast_dotloop")]
     pub fast_dotloop: bool,
+
+    /// v3.7.4 (synthesis AO-4, maintainer decision MD-3) — how long the PPU's
+    /// open-bus latch holds a value before it decays to 0, in **NTSC CPU
+    /// cycles** (the core rescales it to the same time on PAL and Dendy).
+    /// Default 38,400 (21.46 ms), the cold 2C02G `ppudecay` reading; a warm
+    /// console reads about 4-12 ms (7,159-21,477), and 1,000,000 (558.7 ms)
+    /// is what every release before v3.7.4 used. The core clamps it to
+    /// 1,790..=1,000,000. A hardware option: a movie records it and a netplay
+    /// peer must match it. Pushed into the core via
+    /// `Nes::set_open_bus_decay_cycles` on ROM load, power cycle and a
+    /// Settings change. Defaulted through a function so a config written
+    /// before this key existed loads the new default, not 0.
+    #[serde(default = "default_open_bus_decay_cycles")]
+    pub ppu_open_bus_decay_cycles: u32,
+}
+
+/// Serde + [`Default`] value for
+/// [`EmulationConfig::ppu_open_bus_decay_cycles`]: the core's default.
+const fn default_open_bus_decay_cycles() -> u32 {
+    rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
 }
 
 /// v3.1.0 — the `[emulation] mmc3_irq_revision` choice.
@@ -2252,6 +2272,7 @@ impl Default for EmulationConfig {
             famicom_console: false,
             mmc3_irq_revision: Mmc3IrqRevision::Auto,
             fast_dotloop: default_fast_dotloop(),
+            ppu_open_bus_decay_cycles: default_open_bus_decay_cycles(),
         }
     }
 }

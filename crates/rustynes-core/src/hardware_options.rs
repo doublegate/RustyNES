@@ -51,7 +51,10 @@ use crate::Region;
 use crate::genie::GenieCode;
 use crate::nes::{ConsoleModel, Nes, PowerOnRam};
 use crate::save_state::{BinReader, BinWriter};
-use rustynes_ppu::{PaletteInit, PpuRevision};
+use rustynes_ppu::{
+    OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,
+    OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, PpuRevision,
+};
 
 /// Why an options or board block could not be decoded.
 ///
@@ -178,6 +181,13 @@ pub struct HardwareOptions {
     /// The active Game Genie codes, canonical upper-case strings in address
     /// order ([`Nes::add_genie_code`]).
     pub genie_codes: Vec<String>,
+    /// The PPU open-bus decay in NTSC CPU cycles
+    /// ([`Nes::set_open_bus_decay_cycles`]), v3.7.4 (MD-3). Default
+    /// [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`] (38,400, 21.46 ms, the cold
+    /// 2C02G `ppudecay` reading); decoding refuses a value outside
+    /// `OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES`,
+    /// which the core would clamp and so could not replay as written.
+    pub open_bus_decay_cycles: u32,
 }
 
 impl Default for HardwareOptions {
@@ -202,6 +212,7 @@ impl Default for HardwareOptions {
             vs_ppu_type: None,
             mirroring_override: None,
             genie_codes: Vec::new(),
+            open_bus_decay_cycles: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
         }
     }
 }
@@ -228,6 +239,7 @@ impl HardwareOptions {
             vs_ppu_type: Some(nes.vs_ppu_type()),
             mirroring_override: nes.mirroring_override(),
             genie_codes: nes.genie_codes().map(|g| g.code().to_string()).collect(),
+            open_bus_decay_cycles: nes.open_bus_decay_cycles(),
         }
     }
 
@@ -306,6 +318,9 @@ impl HardwareOptions {
         if nes.mirroring_override() != self.mirroring_override {
             nes.set_mirroring_override(self.mirroring_override);
         }
+        if nes.open_bus_decay_cycles() != self.open_bus_decay_cycles {
+            nes.set_open_bus_decay_cycles(self.open_bus_decay_cycles);
+        }
         // The live codes iterate in address order, as `capture` records them,
         // so an unchanged list compares equal without sorting.
         if !nes
@@ -363,7 +378,8 @@ impl HardwareOptions {
     /// since `.rnm` format 8, v3.6.2), Four Score, Zapper light model, Vs.
     /// DIP, Vs. PPU type (`0xFF` = the header's), mirroring override (`0` =
     /// none, else variant + 1), then a code count and each Game Genie code as
-    /// a length byte plus ASCII. Every enum is an explicit byte, never a
+    /// a length byte plus ASCII, then the open-bus decay as a `u32` (NTSC CPU
+    /// cycles; since `.rnm` format 9, v3.7.4). Every enum is an explicit byte, never a
     /// discriminant cast, so reordering a Rust enum cannot silently change
     /// what an old file means.
     pub fn write_to(&self, w: &mut BinWriter) {
@@ -414,6 +430,7 @@ impl HardwareOptions {
             w.u8(u8::try_from(bytes.len()).unwrap_or(u8::MAX));
             w.bytes(&bytes[..bytes.len().min(usize::from(u8::MAX))]);
         }
+        w.u32(self.open_bus_decay_cycles);
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict: an unknown enum byte, a
@@ -503,6 +520,12 @@ impl HardwareOptions {
             by_addr.insert(code.addr(), code.code().to_string());
         }
         let genie_codes: Vec<String> = by_addr.into_values().collect();
+        let open_bus_decay_cycles = r.u32().map_err(|_| "truncated")?;
+        if !(OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES)
+            .contains(&open_bus_decay_cycles)
+        {
+            return Err("open-bus decay is outside the core's range");
+        }
         Ok(Self {
             console_model,
             ppu_revision,
@@ -521,6 +544,7 @@ impl HardwareOptions {
             vs_ppu_type,
             mirroring_override,
             genie_codes,
+            open_bus_decay_cycles,
         })
     }
 
@@ -581,6 +605,10 @@ impl HardwareOptions {
             "mirroring override",
         );
         check(self.genie_codes != other.genie_codes, "Game Genie codes");
+        check(
+            self.open_bus_decay_cycles != other.open_bus_decay_cycles,
+            "open-bus decay",
+        );
         out
     }
 }
@@ -874,7 +902,49 @@ mod tests {
             mirroring_override: Some(Mirroring::SingleScreenB),
             // Address order, the canonical form `read_from` produces.
             genie_codes: alloc::vec!["AAEAULPA".to_string(), "SXIOPO".to_string()],
+            open_bus_decay_cycles: 8_000,
         }
+    }
+
+    /// v3.7.4 (MD-3): the open-bus decay is recorded, defaults to the cold
+    /// 2C02G `ppudecay` reading, round-trips through a console, and a value
+    /// the core would clamp is refused rather than replayed differently.
+    #[test]
+    fn the_open_bus_decay_is_an_option_with_a_bounded_range() {
+        assert_eq!(
+            HardwareOptions::default().open_bus_decay_cycles,
+            OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
+        );
+        for (cycles, ok) in [
+            (OPEN_BUS_DECAY_MIN_NTSC_CYCLES, true),
+            (OPEN_BUS_DECAY_MAX_NTSC_CYCLES, true),
+            (OPEN_BUS_DECAY_MIN_NTSC_CYCLES - 1, false),
+            (OPEN_BUS_DECAY_MAX_NTSC_CYCLES + 1, false),
+            (0, false),
+        ] {
+            let opts = HardwareOptions {
+                open_bus_decay_cycles: cycles,
+                ..HardwareOptions::default()
+            };
+            let decoded = HardwareOptions::read_from(&mut BinReader::new(&opts.to_bytes()));
+            assert_eq!(decoded.is_ok(), ok, "open-bus decay {cycles}");
+        }
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        assert_eq!(
+            HardwareOptions::capture(&nes).open_bus_decay_cycles,
+            OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
+        );
+        let opts = HardwareOptions {
+            open_bus_decay_cycles: 8_000,
+            ..HardwareOptions::default()
+        };
+        opts.apply_live(&mut nes).expect("no Genie codes");
+        assert_eq!(nes.open_bus_decay_cycles(), 8_000);
+        assert_eq!(HardwareOptions::capture(&nes).open_bus_decay_cycles, 8_000);
+        assert_eq!(
+            HardwareOptions::default().differences(&opts),
+            ["open-bus decay"]
+        );
     }
 
     /// NC-13 (v2.9.9 re-audit): a list in file order, or with a duplicate,

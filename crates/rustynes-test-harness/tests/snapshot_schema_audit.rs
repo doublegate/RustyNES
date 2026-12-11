@@ -165,6 +165,17 @@ const CHIPS: &[Chip] = &[
                  for the next line (`spr_extra_*`) ARE serialized (v13 tail)",
             ),
             (
+                "open_bus_decay_setting",
+                "config: the v3.7.4 open-bus decay option (NTSC CPU cycles), re-applied by \
+                 the host, carried in `HardwareOptions` and across a power cycle; the running \
+                 per-group counters `open_bus_decay` ARE serialized",
+            ),
+            (
+                "open_bus_decay_reload",
+                "derived: `open_bus_decay_setting` rescaled to the region's CPU clock, \
+                 recomputed whenever the setting is applied",
+            ),
+            (
                 "coherent_midline_copy",
                 "config: the v3.6.2 per-game coherent mid-line copy correction, set by \
                  the core from the ROM's CRC, re-applied by the host, carried in \

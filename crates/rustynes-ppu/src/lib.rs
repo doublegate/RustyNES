@@ -70,7 +70,9 @@ pub use ppu::VBL_SET_DOT;
 pub use ppu::octal_trace;
 pub use ppu::read2007_diag;
 pub use ppu::{
-    FRAMEBUFFER_LEN, FRAMEBUFFER_PIXELS, PaletteInit, Ppu, PpuRegion, PpuRevision, SCREEN_HEIGHT,
+    FRAMEBUFFER_LEN, FRAMEBUFFER_PIXELS, OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+    OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,
+    OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, Ppu, PpuRegion, PpuRevision, SCREEN_HEIGHT,
     SCREEN_WIDTH,
 };
 #[cfg(feature = "hd-pack")]

@@ -1897,6 +1897,54 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         }
     }
 
+    // v3.7.4 (MD-3) — the PPU open-bus decay. A hardware option (movies record
+    // it, netplay peers must match it), applied live through the console-model
+    // push. Presets in NTSC CPU cycles; a hand-edited value shows as itself.
+    {
+        const PRESETS: [(u32, &str); 6] = [
+            (rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, "21 ms"),
+            (7_159, "4 ms"),
+            (14_318, "8 ms"),
+            (21_477, "12 ms"),
+            (53_693, "30 ms"),
+            (rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, "559 ms"),
+        ];
+        let label = |c: u32| {
+            PRESETS.iter().find(|(v, _)| *v == c).map_or_else(
+                || format!("{c} {}", crate::t!(SetOpenBusDecayCycles)),
+                |(v, ms)| {
+                    if *v == rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES {
+                        format!("{ms} ({})", crate::t!(SetOpenBusDecayDefault))
+                    } else if *v == rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES {
+                        format!("{ms} ({})", crate::t!(SetOpenBusDecayLegacy))
+                    } else {
+                        (*ms).to_string()
+                    }
+                },
+            )
+        };
+        let before = config.emulation.ppu_open_bus_decay_cycles;
+        ui.horizontal(|ui| {
+            ui.label(crate::t!(SetOpenBusDecay))
+                .on_hover_text(crate::t!(SetOpenBusDecayHover));
+            egui::ComboBox::from_id_salt("emu-open-bus-decay")
+                .selected_text(label(before))
+                .show_ui(ui, |ui| {
+                    for (v, _) in PRESETS {
+                        ui.selectable_value(
+                            &mut config.emulation.ppu_open_bus_decay_cycles,
+                            v,
+                            label(v),
+                        );
+                    }
+                });
+        });
+        if config.emulation.ppu_open_bus_decay_cycles != before {
+            state.apply.console_model = true;
+            save_config(config);
+        }
+    }
+
     // v2.2.3 — the specialized PPU fast dot path. NOT an accuracy toggle: both
     // paths emit the identical framebuffer/audio/cycle count (pinned every frame
     // by `fast_dotloop_diff`), so this is a performance selector with an escape

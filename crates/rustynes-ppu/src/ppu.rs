@@ -374,6 +374,41 @@ impl PpuRegion {
     }
 }
 
+/// The default PPU open-bus decay in NTSC CPU cycles (v3.7.4, MD-3).
+///
+/// The cold 2C02G `ppudecay` reading, `0xA00` x 15 = 38,400 cycles, 21.46 ms
+/// at 1,789,773 Hz (nesdev forum t=24639; the wiki's band is "3ms to 30ms,
+/// faster when warm"). Synthesis AO-4. See [`Ppu::set_open_bus_decay_cycles`].
+pub const OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES: u32 = 38_400;
+/// The open-bus decay every release before v3.7.4 used: one million NTSC CPU
+/// cycles, 558.7 ms. Kept reachable as an option value.
+pub const OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES: u32 = 1_000_000;
+/// Smallest accepted open-bus decay setting: 1,790 NTSC CPU cycles, 1.0 ms,
+/// below the wiki's 3 ms floor so a user can still go past it.
+pub const OPEN_BUS_DECAY_MIN_NTSC_CYCLES: u32 = 1_790;
+/// Largest accepted open-bus decay setting: the legacy value, 558.7 ms.
+pub const OPEN_BUS_DECAY_MAX_NTSC_CYCLES: u32 = OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES;
+
+/// Rescale an open-bus decay given in NTSC CPU cycles to the same duration on
+/// `region`'s CPU clock, rounded to the nearest cycle. NTSC CPU =
+/// 236.25 MHz / 11 / 12; PAL = 26.6017125 MHz / 16; Dendy = the PAL master
+/// clock / 15. Integer arithmetic only (`no_std`, deterministic).
+const fn open_bus_decay_reload_for(region: PpuRegion, ntsc_cycles: u32) -> u32 {
+    // Hz as exact fractions: NTSC 236_250_000 / 132, PAL 53_203_425 / 32,
+    // Dendy 53_203_425 / 30. reload = n * f_region / f_ntsc.
+    let (num, den): (u64, u64) = match region {
+        PpuRegion::Ntsc => return ntsc_cycles,
+        PpuRegion::Pal => (53_203_425 * 132, 32 * 236_250_000),
+        PpuRegion::Dendy => (53_203_425 * 132, 30 * 236_250_000),
+    };
+    let r = (ntsc_cycles as u64 * num + den / 2) / den;
+    if r > u32::MAX as u64 {
+        u32::MAX
+    } else {
+        r as u32
+    }
+}
+
 /// v3.7.4 wave 3D (synthesis AO-6) — first scanline of the 2C07's forced
 /// OAM refresh: 24 lines after the vblank NMI line 241
 /// (`nesdev_wiki/PPU_OAM.xhtml`). See `Ppu::pal_oam_refresh_line`.
@@ -705,6 +740,16 @@ pub struct Ppu {
     /// must not refresh the low 5 bits' decay timer; palette $2007 reads
     /// must not refresh the high 2 bits' decay timer).
     pub(crate) open_bus_decay: [u32; 3],
+    /// v3.7.4 wave 3D (MD-3) — the open-bus decay hardware option, in NTSC
+    /// CPU cycles ([`Self::set_open_bus_decay_cycles`]; default
+    /// [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`]). Config, re-applied by the host
+    /// and carried across a power cycle; **not** in the save-state (the
+    /// running counters `open_bus_decay` are).
+    pub(crate) open_bus_decay_setting: u32,
+    /// The reload [`Self::refresh_open_bus`] arms each group with: the setting
+    /// scaled to this region's CPU clock, so the decay lasts the same time on
+    /// every console. Derived from `open_bus_decay_setting` + `region`.
+    pub(crate) open_bus_decay_reload: u32,
 
     // === NMI line + frame counter ===
     /// `true` while the PPU is asserting NMI.
@@ -1629,6 +1674,11 @@ impl Ppu {
             oam_decay_enabled: false,
             open_bus: 0,
             open_bus_decay: [0; 3],
+            open_bus_decay_setting: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+            open_bus_decay_reload: open_bus_decay_reload_for(
+                region,
+                OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+            ),
             nmi_line: false,
             suppress_vbl_this_frame: false,
             last_a12_level: false,
@@ -2041,6 +2091,45 @@ impl Ppu {
         self.coherent_midline_copy = prev.coherent_midline_copy;
         self.fast_dotloop = prev.fast_dotloop;
         self.set_oam_decay(prev.oam_decay_enabled);
+        self.set_open_bus_decay_cycles(prev.open_bus_decay_setting);
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — set how
+    /// long the PPU's open-bus latch holds a value before each bit group
+    /// decays to 0, in **NTSC CPU cycles** (1,789,773 Hz); clamped to
+    /// [`OPEN_BUS_DECAY_MIN_NTSC_CYCLES`] to [`OPEN_BUS_DECAY_MAX_NTSC_CYCLES`].
+    ///
+    /// The value is a time expressed in NTSC cycles, not a cycle count: on
+    /// PAL and Dendy it is rescaled to the same duration on that console's
+    /// CPU clock (38,400 becomes 35,672 and 38,050), because the decay is an
+    /// analog discharge, not a counter.
+    ///
+    /// Default [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`] (38,400, 21.46 ms): the
+    /// cold 2C02G `ppudecay` reading, `0xA00` x 15 CPU cycles (forum t=24639).
+    /// The wiki gives "3ms to 30ms, faster when warm"; a warm console reads
+    /// about 4-12 ms (7,159-21,477). [`OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES`]
+    /// reproduces v3.7.3 and earlier (558.7 ms).
+    ///
+    /// A hardware option (`HardwareOptions::open_bus_decay_cycles`, in movies
+    /// and the netplay digest): config, not save-state. A group already
+    /// counting keeps its count; the new reload applies from its next refresh.
+    pub const fn set_open_bus_decay_cycles(&mut self, ntsc_cycles: u32) {
+        let c = if ntsc_cycles < OPEN_BUS_DECAY_MIN_NTSC_CYCLES {
+            OPEN_BUS_DECAY_MIN_NTSC_CYCLES
+        } else if ntsc_cycles > OPEN_BUS_DECAY_MAX_NTSC_CYCLES {
+            OPEN_BUS_DECAY_MAX_NTSC_CYCLES
+        } else {
+            ntsc_cycles
+        };
+        self.open_bus_decay_setting = c;
+        self.open_bus_decay_reload = open_bus_decay_reload_for(self.region, c);
+    }
+
+    /// The open-bus decay setting in NTSC CPU cycles
+    /// ([`Self::set_open_bus_decay_cycles`]).
+    #[must_use]
+    pub const fn open_bus_decay_cycles(&self) -> u32 {
+        self.open_bus_decay_setting
     }
 
     /// v2.1.4 F2.3 — enable or disable the optional OAM-decay accuracy model.
@@ -2884,8 +2973,13 @@ impl Ppu {
         self.post_reset_mask_remaining = self.post_reset_mask_remaining.saturating_sub(1);
         // Open-bus decay: per-bit-group, three independent timers.  When a
         // group's timer hits 0 those bits clear in the latch.  Per
-        // docs/ppu-2c02.md, real hardware decays in 3-30 ms; we use
-        // **558.7 ms** — one million CPU cycles at NTSC.
+        // docs/ppu-2c02.md, real hardware decays in 3-30 ms.  Since v3.7.4
+        // (wave 3D, MD-3) the reload is a hardware option,
+        // `open_bus_decay_reload`, defaulting to the cold 2C02G `ppudecay`
+        // reading: 38,400 NTSC CPU cycles, 21.46 ms
+        // (`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`).  Until v3.7.4 it was the
+        // constant **558.7 ms** — one million CPU cycles at NTSC — and the
+        // history below is about that constant.
         //
         // The figure in this comment used to read "~600 ms (≈ 1,073,447 CPU
         // cycles at NTSC, rounded to one million)".  The arithmetic in the
@@ -2904,12 +2998,13 @@ impl Ppu {
         // 30 ms, the documented upper bound.
         //
         // So this constant is NOT forced by the corpus: a documentation-derived
-        // value is measurably available.  It is kept at one million because
-        // changing it changes shipped emulator behaviour for every game that
-        // reads open bus after a long gap, and no test in this repository can
-        // adjudicate which is right — the wiki's band and this model differ by
-        // ~19×, and neither has an independent oracle here.  Recorded as a
-        // deliberate hold rather than a derivation.  See
+        // value is measurably available.  It was kept at one million until
+        // v3.7.4 because changing it changes shipped emulator behaviour for
+        // every game that reads open bus after a long gap, and no test in this
+        // repository could adjudicate which is right.  The maintainer's MD-3
+        // decision (v3.7.4) adopts the forum `ppudecay` measurements
+        // (t=24639) as that oracle: the default is the cold 2C02G reading, and
+        // a warm-console 4-12 ms is one option away.  See
         // `RustyNES_MiSTer/docs/rung3-ppu.md`, where the same constant is
         // reproduced as 3,000,000 dots and the DUT-side sweep is written up.
         // NOTE (v2.3.1 G5): reformulating this as a deadline comparison instead
@@ -2939,11 +3034,6 @@ impl Ppu {
     /// reads — but not by palette reads).
     const OPEN_BUS_GROUP_MASKS: [u8; 3] = [0x1F, 0x20, 0xC0];
 
-    /// Decay-timer reload value: one million CPU cycles, 558.7 ms at NTSC
-    /// (`docs/ppu-2c02.md`, "Open-bus"). This line said "~600 ms" until
-    /// v3.7.4; the value itself is unchanged.
-    const OPEN_BUS_DECAY_RELOAD: u32 = 1_000_000;
-
     /// Refresh the open-bus latch.  `group_mask` is a bitmap selecting which
     /// of the three decay groups to refresh: bit 0 = bits 0-4, bit 1 = bit 5,
     /// bit 2 = bits 6-7.  Only the bits in those groups are copied from
@@ -2955,7 +3045,7 @@ impl Ppu {
             if (group_mask >> i) & 1 == 1 {
                 let m = Self::OPEN_BUS_GROUP_MASKS[i];
                 self.open_bus = (self.open_bus & !m) | (value & m);
-                self.open_bus_decay[i] = Self::OPEN_BUS_DECAY_RELOAD;
+                self.open_bus_decay[i] = self.open_bus_decay_reload;
             }
             i += 1;
         }
@@ -8032,6 +8122,57 @@ mod tests {
                 "row 1 byte {i} corrupted from row 0"
             );
         }
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-4 / MD-3) — the open-bus decay default is
+    /// the cold 2C02G `ppudecay` reading, 0xA00 x 15 = 38,400 NTSC CPU cycles
+    /// (21.46 ms), scaled to the same time on the PAL and Dendy CPU clocks
+    /// (35,672 and 38,050 cycles), and settable as a hardware option (the
+    /// v3.7.3 value, 1,000,000 cycles, stays reachable).
+    #[test]
+    fn open_bus_decays_after_the_configured_cycles_scaled_per_region() {
+        fn decays_after(p: &mut Ppu) -> u32 {
+            let mut b = TestBus::new();
+            p.post_reset_mask_remaining = 0;
+            p.cpu_write_register(0, 0xFF, &mut b); // latch $FF in every group
+            let mut n = 0u32;
+            while p.open_bus != 0 {
+                p.on_cpu_cycle();
+                n += 1;
+                assert!(n <= 2_000_000, "the latch never decayed");
+            }
+            n
+        }
+        assert_eq!(OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, 38_400);
+        for (region, want) in [
+            (PpuRegion::Ntsc, 38_400),
+            (PpuRegion::Pal, 35_672),
+            (PpuRegion::Dendy, 38_050),
+        ] {
+            let mut p = Ppu::new(region);
+            assert_eq!(
+                p.open_bus_decay_cycles(),
+                38_400,
+                "{region:?} default setting"
+            );
+            assert_eq!(decays_after(&mut p), want, "{region:?} default decay");
+        }
+        let mut p = Ppu::new(PpuRegion::Ntsc);
+        p.set_open_bus_decay_cycles(OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES);
+        assert_eq!(decays_after(&mut p), 1_000_000, "the v3.7.3 value");
+        p.set_open_bus_decay_cycles(8_000); // a warm console, ~4.5 ms
+        assert_eq!(decays_after(&mut p), 8_000);
+        // Out-of-range settings clamp to the documented bounds.
+        p.set_open_bus_decay_cycles(0);
+        assert_eq!(p.open_bus_decay_cycles(), OPEN_BUS_DECAY_MIN_NTSC_CYCLES);
+        p.set_open_bus_decay_cycles(u32::MAX);
+        assert_eq!(p.open_bus_decay_cycles(), OPEN_BUS_DECAY_MAX_NTSC_CYCLES);
+        // A power cycle (`adopt_settings_from`) keeps the setting.
+        p.set_open_bus_decay_cycles(12_345);
+        let mut q = Ppu::new(PpuRegion::Ntsc);
+        q.adopt_settings_from(&p);
+        assert_eq!(q.open_bus_decay_cycles(), 12_345);
+        assert_eq!(decays_after(&mut q), 12_345);
     }
 
     /// v3.7.4 wave 3D (synthesis AO-6) — the 2C07's forced OAM refresh.

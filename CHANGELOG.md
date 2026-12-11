@@ -61,6 +61,17 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **PPU open-bus decay defaults to 21 ms and is a hardware option** (v3.7.4
+  wave 3D, synthesis AO-4, maintainer decision MD-3). The open-bus latch held
+  a value for 558.7 ms; real consoles take 3 to 30 ms. The default is now
+  38,400 NTSC CPU cycles (21.46 ms), the cold 2C02G reading of lidnariq's
+  `ppudecay` (forum t=24639), rescaled to the same time on PAL and Dendy.
+  `[emulation] ppu_open_bus_decay_cycles`, a Settings combo box (4, 8, 12, 21,
+  30 or 559 ms) and the libretro option `rustynes_open_bus_decay` choose it;
+  559 ms reproduces v3.7.3. Movies record it (`.rnm` format 9; format-8
+  movies are refused, as epoch 11 already refuses them) and netplay peers must
+  match it. Run locally, `ppudecay` reads `0x09FC` at the default, inside
+  hardware's `0x200`-`0xB2B`.
 - **The PAL 2C07's forced OAM refresh** (v3.7.4 wave 3D, synthesis AO-6).
   `PPU_OAM` says the 2C07 refreshes OAM on scanlines 265-310, stepping the OAM
   address once every 2 dots (except dot 0), and `PPU_registers` that OAM

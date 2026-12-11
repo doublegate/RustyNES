@@ -1635,6 +1635,18 @@ impl SystemBus {
         self.ppu.oam_decay_enabled()
     }
 
+    /// v3.7.4 (MD-3) — the PPU open-bus decay in NTSC CPU cycles. See
+    /// [`rustynes_ppu::Ppu::set_open_bus_decay_cycles`].
+    pub const fn set_open_bus_decay_cycles(&mut self, ntsc_cycles: u32) {
+        self.ppu.set_open_bus_decay_cycles(ntsc_cycles);
+    }
+
+    /// v3.7.4 (MD-3) — the PPU open-bus decay setting in NTSC CPU cycles.
+    #[must_use]
+    pub const fn open_bus_decay_cycles(&self) -> u32 {
+        self.ppu.open_bus_decay_cycles()
+    }
+
     /// v2.1.7 — set the emulated 2A03 die revision (DMA "unexpected read" axis).
     /// [`Cpu2A03Revision::Rp2A03G`] (default) is byte-identical to the pre-v2.1.7
     /// core; [`Cpu2A03Revision::Rp2A03H`] is the opt-in later-die model. See the

@@ -756,6 +756,11 @@ catalog! {
     SetMmc3RevSharp => "Sharp (MMC3B/C)", Some("Sharp (MMC3B/C)");
     SetMmc3RevAlternate => "Alternate (MMC3A, NEC MMC3B)", Some("Alternativa (MMC3A, MMC3B de NEC)");
     SetMmc3RevisionHover => "Which MMC3 chip mapper-4 games run on. The two differ only when a game sets the IRQ latch to 0. Auto uses the ROM header, which says Sharp unless it is a NES 2.0 header naming the alternate chip. Takes effect from the next power cycle or ROM load.", Some("En qué chip MMC3 se ejecutan los juegos del mapper 4. Los dos solo difieren cuando un juego pone el latch de IRQ a 0. Automática usa la cabecera de la ROM, que indica Sharp salvo que sea una cabecera NES 2.0 que nombre el chip alternativo. Surte efecto desde el siguiente apagado y encendido o carga de ROM.");
+    SetOpenBusDecay => "PPU open-bus decay", Some("Decaimiento del bus abierto de la PPU");
+    SetOpenBusDecayDefault => "cold 2C02G, default", Some("2C02G en frío, predeterminado");
+    SetOpenBusDecayLegacy => "v3.7.3 and earlier", Some("v3.7.3 y anteriores");
+    SetOpenBusDecayCycles => "NTSC CPU cycles", Some("ciclos de CPU NTSC");
+    SetOpenBusDecayHover => "How long the PPU's data bus holds the last value before it reads back as 0. Real consoles take 3 to 30 ms, faster when warm; the default is a cold 2C02G's measured 21 ms. Movies record it and netplay peers must match it.", Some("Cuánto tiempo conserva el bus de datos de la PPU el último valor antes de leerse como 0. Las consolas reales tardan de 3 a 30 ms, menos en caliente; el valor predeterminado son los 21 ms medidos en una 2C02G en frío. Las películas lo registran y los participantes de netplay deben coincidir en él.");
     SetFastDotPath => "Fast PPU dot path (performance, not accuracy)", Some("Ruta rápida de puntos de la PPU (rendimiento, no precisión)");
     SetEnhancements => "Enhancements (non-accuracy)", Some("Mejoras (ajenas a la precisión)");
     SetDisableGameCorrections => "Turn off per-game picture corrections", Some("Desactivar las correcciones de imagen por juego");

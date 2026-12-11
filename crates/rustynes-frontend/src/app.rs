@@ -610,6 +610,9 @@ fn push_ppu_hardware_config(config: &crate::config::Config, nes: &mut Nes) {
     // v3.1.0 — the MMC3 IRQ revision override (`auto` leaves the header's).
     // A board, not a timing knob: only mapper 4 acts on it.
     nes.set_mmc3_revision_override(config.emulation.mmc3_irq_revision.to_core());
+    // v3.7.4 (MD-3) — the PPU open-bus decay, a hardware option (default the
+    // cold 2C02G `ppudecay` reading, 21.46 ms).
+    nes.set_open_bus_decay_cycles(config.emulation.ppu_open_bus_decay_cycles);
 }
 
 /// v2.9.8 — the `[emulation] famicom_console` choice as a
@@ -7596,9 +7599,14 @@ impl App {
     /// work RAM, so it must not run on a mid-game Settings change for this knob.
     fn apply_console_model(&self) {
         let model = console_model_for(&self.config);
-        self.emu
-            .lock()
-            .for_each_console(|nes| nes.set_console_model(model));
+        // v3.7.4 (MD-3) — the open-bus decay rides this push: like the console
+        // model it is a hardware option that is safe to set mid-game (it
+        // writes no RAM; a group already counting keeps its count).
+        let decay = self.config.emulation.ppu_open_bus_decay_cycles;
+        self.emu.lock().for_each_console(|nes| {
+            nes.set_console_model(model);
+            nes.set_open_bus_decay_cycles(decay);
+        });
     }
 
     /// v1.4.0 Workstream C — query the loaded mapper's expansion-audio chip name
