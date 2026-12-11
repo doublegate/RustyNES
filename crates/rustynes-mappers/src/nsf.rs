@@ -35,7 +35,7 @@
 //! The FDS-style `$5FF6/$5FF7` RAM banking is deferred (documented).
 
 use crate::cartridge::Mirroring;
-use crate::mapper::{Mapper, MapperCaps, MapperError, MapperFrameEvents};
+use crate::mapper::{Mapper, MapperCaps, MapperError};
 use crate::nsf_expansion::NsfExpansion;
 use alloc::{boxed::Box, format, vec, vec::Vec};
 
@@ -677,15 +677,17 @@ impl Mapper for NsfMapper {
     fn caps(&self) -> MapperCaps {
         // Base 60-Hz NSF (no expansion audio): no per-cycle hooks, no IRQ, no
         // synthesis — same as before (`MapperCaps::NONE`). Expansion audio adds
-        // the CPU-cycle clock (oscillators), the frame-event hook (MMC5
-        // envelope/length cadence), and audio mixing. A non-60-Hz file adds the
-        // CPU-cycle clock (to advance the play-timer) + the IRQ source.
+        // the CPU-cycle clock (oscillators, and since v3.7.4 the MMC5's own
+        // envelope/length frame divider) and audio mixing. No chip takes the
+        // 2A03 frame events any more, so the frame-event hook is off. A
+        // non-60-Hz file adds the CPU-cycle clock (to advance the play-timer)
+        // + the IRQ source.
         let timer = self.play_period_cycles.is_some();
         let exp = self.exp_audio.is_some();
         MapperCaps {
             cpu_cycle_hook: exp || timer,
             audio: exp,
-            frame_event_hook: exp,
+            frame_event_hook: false,
             irq_source: timer,
         }
     }
@@ -802,12 +804,6 @@ impl Mapper for NsfMapper {
 
     fn irq_pending(&self) -> bool {
         self.irq_pending
-    }
-
-    fn notify_frame_event(&mut self, events: MapperFrameEvents) {
-        if let Some(exp) = self.exp_audio.as_mut() {
-            exp.frame_event(events.quarter, events.half);
-        }
     }
 
     fn mix_audio(&mut self) -> i32 {
