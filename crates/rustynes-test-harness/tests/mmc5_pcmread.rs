@@ -44,7 +44,8 @@
 //!
 //! 1. The DAC changes up to the first `$00` equal the sample's own bytes,
 //!    with runs of equal bytes collapsed (a repeated byte is a DAC input but
-//!    not a change): 355,265 changes for the md5 `33e3b896...` copy. The trip
+//!    not a change): 355,265 changes for the copy with md5
+//!    `33e3b896fb6679ea77b7f9165ac9ca07`. The trip
 //!    rises there and not before.
 //! 2. Every later change follows the stream until the rewind, and the trip
 //!    rises at each `$00` the stream passes and nowhere else.
@@ -159,8 +160,6 @@ struct Recording {
     rises: Vec<(usize, u64)>,
     /// The index of the first change that leaves the expected stream.
     left: usize,
-    /// The trip at the last poll.
-    trip: bool,
 }
 
 /// Step `nes` one instruction at a time, polling the DAC and the trip after
@@ -183,7 +182,6 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
                     got,
                     rises,
                     left: d,
-                    trip,
                 };
             }
             assert!(
@@ -235,36 +233,53 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
     }
 }
 
-/// Where the stream rewound, as `(j, r, replay)`: the `j`-th trip rise, `r`
-/// changes in, and the changes a restart from there produces. It is the
-/// latest `$00` at or before the departure `d` from which the WHOLE recorded
-/// tail (`got[r..]`, through the replay window) replays the sample: a restart
-/// whose first changes happen to continue the stream moves the departure later
-/// than the rewind, which this search allows for, and matching the whole tail
-/// rather than `got[r..=d]` keeps a one-change coincidence at a later `$00`
-/// from being taken for the rewind.
-fn find_rewind(got: &[u8], want: &Expectation, stream: &[u8], d: usize) -> (usize, usize, Vec<u8>) {
-    want.trip_rises
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|&(_, &r)| r <= d)
-        .find_map(|(j, &r)| {
-            let before = if r == 0 { 0 } else { want.changes[r - 1] };
-            let replay = feed(before, stream).changes;
-            got[r..]
-                .iter()
-                .eq(replay.iter().take(got.len() - r))
-                .then_some((j, r, replay))
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "DAC change {d} leaves the stream, but not by a restart at a $00: got \
-                 {:02X?}, want {:02X?}",
-                &got[d.saturating_sub(4)..(d + 4).min(got.len())],
-                &want.changes[d.saturating_sub(4)..(d + 4).min(want.changes.len())],
-            )
-        })
+/// The first `limit` DAC changes that feeding `bytes` to a DAC holding
+/// `level` produces (the change list of [`feed`], stopped early).
+fn replay_changes(mut level: u8, bytes: &[u8], limit: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(limit);
+    for &b in bytes {
+        if out.len() == limit {
+            break;
+        }
+        if b != 0 && b != level {
+            out.push(b);
+            level = b;
+        }
+    }
+    out
+}
+
+/// Where the stream rewound, as `(j, r)`: the `j`-th trip rise, `r` changes
+/// in. It is the LAST trip the recording saw before it left the stream (the
+/// `$00` the NMI's peek landed on), taken from the recorded rises themselves,
+/// so two `$00`s with the same change count cannot be confused and a later
+/// `$00` cannot be picked on a coincidence. Panics unless the rises so far
+/// are exactly the expected ones and the recorded tail `got[r..]` (through
+/// the replay window) is the sample replayed from its first byte.
+fn find_rewind(
+    got: &[u8],
+    got_rises: &[usize],
+    want: &Expectation,
+    stream: &[u8],
+) -> (usize, usize) {
+    let j = got_rises
+        .len()
+        .checked_sub(1)
+        .expect("the stream left without any trip, so not by a rewind at a $00");
+    assert_eq!(
+        got_rises,
+        &want.trip_rises[..=j],
+        "the trip must rise at each $00 the stream passes, and nowhere else"
+    );
+    let r = got_rises[j];
+    let before = if r == 0 { 0 } else { want.changes[r - 1] };
+    let tail = &got[r..];
+    assert_changes(
+        "the restart after the rewind",
+        tail,
+        &replay_changes(before, stream, tail.len()),
+    );
+    (j, r)
 }
 
 /// The PRG of `rom`, after checking its header: an iNES mapper 5 image, no
@@ -283,7 +298,14 @@ fn prg_of<'a>(rom: &'a [u8], path: &std::path::Path) -> &'a [u8] {
         path.display()
     );
     assert_eq!(rom[6] & 0x04, 0, "a trainer would move PRG off offset 16");
+    assert_eq!(
+        rom[7] & 0x0C,
+        0,
+        "{} is an NES 2.0 image; this probe reads an iNES 1.0 header",
+        path.display()
+    );
     let prg_len = usize::from(rom[4]) * 0x4000;
+    assert!(prg_len > 0, "{} declares no PRG", path.display());
     assert!(
         rom.len() >= HEADER_LEN + prg_len,
         "{} is truncated: {} bytes for {prg_len} bytes of PRG",
@@ -305,6 +327,11 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         // or a broken local setup would report green.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             panic!("cannot read the staged ROM {}: {e}", path.display())
+        }
+        // `fs::read` follows symlinks, so a dangling one reads as NotFound
+        // too: if the path itself exists, it is a broken setup, not a skip.
+        Err(e) if std::fs::symlink_metadata(&path).is_ok() => {
+            panic!("the staged ROM {} cannot be read: {e}", path.display())
         }
         Err(e) => {
             eprintln!(
@@ -348,7 +375,6 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         got,
         rises,
         left: d,
-        trip,
     } = record(&mut nes, &want, budget);
 
     // 1. The sample up to its first $00, and the first trip there.
@@ -370,14 +396,12 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         rises[0].1,
     );
 
-    // 2. Where the stream rewound, and every trip up to it and no other.
-    let (j, r, replay) = find_rewind(&got, &want, stream, d);
+    // 2. Every trip up to the rewind and no other, and 3. the restart after
+    // it replays the sample from its first byte (both checked by
+    // `find_rewind`). That every non-zero input clears the trip at once is
+    // asserted on each change by `record`.
     let got_rises: Vec<usize> = rises.iter().map(|r| r.0).collect();
-    assert_eq!(
-        got_rises,
-        want.trip_rises[..=j],
-        "the trip must rise at each $00 the stream passes, and nowhere else"
-    );
+    let (j, r) = find_rewind(&got, &got_rises, &want, stream);
     let at_terminator = j + 1 == want.trip_rises.len();
     // The j-th rise is at the first `$00` of the j-th run of them.
     let zero_run_starts: Vec<usize> = (0..=stream_len)
@@ -396,16 +420,47 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         rises[j].1,
     );
 
-    // 3. The restart replays the sample and clears the trip.
-    let n = RESTART_CHANGES.min(replay.len());
-    assert_changes("after the restart", &got[r..r + n], &replay[..n]);
-    assert!(
-        !trip,
-        "the restart's non-zero inputs must clear the PCM IRQ trip"
-    );
     eprintln!(
-        "mmc5_pcmread: playback restarted; the next {n} changes replay the sample from its \
-         first byte and the trip cleared (frame {})",
+        "mmc5_pcmread: playback restarted; the next {} changes replay the sample from its \
+         first byte, each with the trip clear (frame {})",
+        got.len() - r,
         nes.frame(),
     );
+}
+
+/// The pure helpers, on synthetic streams: these run wherever the harness's
+/// `test-roms` tests do, ROM or no ROM.
+#[test]
+fn feed_collapses_repeats_and_records_one_rise_per_zero_run() {
+    let e = feed(0, &[0x80, 0x80, 0x7F, 0x00, 0x00, 0x7F, 0x00, 0x10]);
+    assert_eq!(e.changes, [0x80, 0x7F, 0x10]);
+    // Both `$00` runs come after change 2: one rise each, at the same count.
+    assert_eq!(e.trip_rises, [2, 2]);
+    assert_eq!(
+        replay_changes(0x80, &[0x80, 0x01, 0x00, 0x02, 0x03], 2),
+        [0x01, 0x02]
+    );
+    assert_eq!(first_divergence(&[1, 2, 3], &[1, 2, 3]), None);
+    assert_eq!(first_divergence(&[1, 9, 3], &[1, 2, 3]), Some(1));
+    assert_eq!(first_divergence(&[1, 2], &[1, 2, 3]), Some(2));
+}
+
+#[test]
+fn find_rewind_takes_the_last_recorded_trip_even_when_two_share_a_count() {
+    // Stream: 10 20 00 20 00 30 ..., then a rewind at the FIRST $00 (the NMI
+    // peeked it), so the DAC replays 10 20 from the start.
+    let stream = [0x10, 0x20, 0x00, 0x20, 0x00, 0x30, 0x40];
+    let want = feed(0, &stream);
+    assert_eq!(want.trip_rises, [2, 2], "two rises at the same count");
+    let got = [0x10, 0x20, 0x10, 0x20];
+    let (j, r) = find_rewind(&got, &[2], &want, &stream);
+    assert_eq!((j, r), (0, 2));
+}
+
+#[test]
+#[should_panic(expected = "the restart after the rewind")]
+fn find_rewind_refuses_a_tail_that_is_not_the_sample() {
+    let stream = [0x10, 0x20, 0x00, 0x30];
+    let want = feed(0, &stream);
+    let _ = find_rewind(&[0x10, 0x20, 0x55], &[2], &want, &stream);
 }

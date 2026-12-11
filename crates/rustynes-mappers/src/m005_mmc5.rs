@@ -4026,6 +4026,30 @@ mod tests {
     }
 
     #[test]
+    fn debug_pcm_dac_sees_a_read_mode_trip_with_the_irq_disabled() {
+        // The `mmc5_pcmread` ROM's own configuration: `$5010 = $01`, read
+        // mode with the IRQ enable clear. A `$00` read trips the latch, the
+        // /IRQ line stays high and `$5010` reads bit 7 clear (trip AND
+        // enable), but the observer still reports the trip.
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5114, 0x81); // ROM bank 1 at $8000-$9FFF (mode 3)
+        m.cpu_write(0x5010, 0x01);
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(m.debug_pcm_dac(), Some((1, false)));
+        assert_eq!(m.cpu_read(0x8001), 0);
+        assert_eq!(m.debug_pcm_dac(), Some((1, true)), "the $00 read trips");
+        assert!(!m.irq_pending(), "the disabled IRQ never reaches the line");
+        assert_eq!(m.cpu_peek(0x5010), 0x00, "bit 7 is trip AND enable");
+        assert_eq!(m.debug_pcm_dac(), Some((1, true)), "the latch is still set");
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((1, false)),
+            "a non-zero read clears it, even one that does not change the level"
+        );
+    }
+
+    #[test]
     fn pcm_nonzero_write_clears_the_trip() {
         let mut m = fresh(8, 8);
         m.cpu_write(0x5010, 0x80);
