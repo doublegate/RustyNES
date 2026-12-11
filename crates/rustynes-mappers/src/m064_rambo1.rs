@@ -232,14 +232,25 @@ impl Rambo1 {
     /// RF lives at register index 15.
     const RF: usize = 15;
 
+    /// The five PRG bank bits the chip drives (A13-A17, 256 KiB).
+    const PRG_BANK_MASK: u8 = 0x1F;
+
     /// PRG: R6/RF swap between `$8000` and `$C000` per `prg_mode`; R7 fixed at
-    /// `$A000`; `$E000` always the last bank.
+    /// `$A000`; `$E000` fixed to bank `$1F`.
+    ///
+    /// The chip has five PRG address outputs (A13-A17), so only bits 0-4 of
+    /// R6, R7 and RF reach the ROM and the fixed window is the constant
+    /// `$1F`, not "the last bank" (F-010; teaguecl `docs/emulator_guide.md`
+    /// 1.2 and 4A.3; `g2_banking` tests 3 and 4). For the power-of-two sizes
+    /// up to 256 KiB that boards carry, `$1F` modulo the bank count is the
+    /// last bank, so this only differs from the MMC3 reading for an image
+    /// larger than the chip can address.
     fn prg_offset(&self, addr: u16) -> usize {
         let total = (self.prg_rom.len() / PRG_BANK_8K).max(1);
-        let last = total - 1;
-        let r6 = self.regs[6] as usize;
-        let r7 = self.regs[7] as usize;
-        let rf = self.regs[Self::RF] as usize;
+        let last = usize::from(Self::PRG_BANK_MASK);
+        let r6 = (self.regs[6] & Self::PRG_BANK_MASK) as usize;
+        let r7 = (self.regs[7] & Self::PRG_BANK_MASK) as usize;
+        let rf = (self.regs[Self::RF] & Self::PRG_BANK_MASK) as usize;
         let bank = match (addr & 0xE000, self.prg_mode) {
             (0x8000, false) => r6,
             (0x8000, true) => rf,
@@ -884,6 +895,31 @@ mod tests {
         assert_eq!(m.cpu_read(0xA000), 5);
         assert_eq!(m.cpu_read(0xC000), 9);
         assert_eq!(m.cpu_read(0xE000), 31); // last of 32 banks
+    }
+
+    /// R6, R7 and RF are 5 bits wide and `$E000` is bank `$1F` (F-010;
+    /// `g2_banking` tests 3 and 4); R8 and R9 accept writes while K = 0,
+    /// keep them, and act once K = 1, with all 8 bits (`g2_banking` tests 8
+    /// and 10).
+    #[test]
+    fn prg_banks_are_5_bits_and_r8_r9_keep_their_values() {
+        // A 512 KiB image: more than the chip's five PRG lines can address.
+        let mut m = Rambo1::new(synth_prg(64), synth_chr(256), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xE000, 0);
+        select_write(&mut m, 6, 0x20 + 3);
+        select_write(&mut m, 7, 0x40 + 5);
+        select_write(&mut m, 0x0F, 0x80 + 9);
+        assert_eq!(m.cpu_read(0x8000), 3, "R6 bit 5 does not reach the ROM");
+        assert_eq!(m.cpu_read(0xA000), 5, "R7 bit 6 does not reach the ROM");
+        assert_eq!(m.cpu_read(0xC000), 9, "RF bit 7 does not reach the ROM");
+        assert_eq!(m.cpu_read(0xE000), 0x1F, "$E000 is bank $1F");
+        // R8/R9 written with K = 0 (bank select bit 5 clear).
+        select_write(&mut m, 8, 0xC1);
+        select_write(&mut m, 9, 0xC3);
+        assert_eq!(m.ppu_read(0x0400), 1, "K = 0: $0400 is R0's odd half");
+        m.cpu_write(0x8000, 0x20); // K = 1, no $8001 write
+        assert_eq!(m.ppu_read(0x0400), 0xC1, "R8 kept, all 8 bits");
+        assert_eq!(m.ppu_read(0x0C00), 0xC3, "R9 kept, all 8 bits");
     }
 
     #[test]
