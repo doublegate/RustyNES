@@ -202,6 +202,14 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
             );
         }
         nes.step_instruction();
+        // A jammed CPU steps without bus activity, so neither the frame nor
+        // the DAC would move again and the frame deadline would never fire.
+        assert!(
+            !nes.is_jammed(),
+            "the CPU jammed at frame {} after {} DAC changes",
+            nes.frame(),
+            got.len()
+        );
         let (dac, now_trip) = nes.debug_pcm_dac().expect("still mapper 5");
         if dac != level {
             // A change is a non-zero input, and every non-zero input clears
