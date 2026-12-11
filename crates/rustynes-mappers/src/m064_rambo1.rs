@@ -388,6 +388,13 @@ impl Mapper for Rambo1 {
                     self.irq_latch = value;
                 } else {
                     self.irq_cpu_mode = (value & 1) != 0;
+                    // A full filter becomes "17": the next rise empties it
+                    // without clocking, so the first pulse after `$C001` is
+                    // swallowed when A12 had been low for 16 falls (F-052,
+                    // F-055). The write does this in either mode.
+                    if self.a12_filter == 16 {
+                        self.a12_filter = 17;
+                    }
                     // Clear counter so it reloads on next clock; reset the
                     // CPU-cycle prescaler.
                     self.irq_reload_pending = true;
@@ -746,6 +753,52 @@ mod tests {
     /// A12 filter (F-022, F-084; `g5_a12_irq` tests 4 and 5): a rise clocks
     /// the counter only after 16 consecutive M2 falls with A12 low; 15 are
     /// not enough, and the filter counts falls, not time.
+    /// The pulse number (1-based) on which /IRQ first asserts, within
+    /// `max` pulses of `low` low falls each; 0 if none.
+    fn first_irq_pulse(m: &mut Rambo1, low: usize, max: usize) -> usize {
+        for n in 1..=max {
+            pulse(m, low);
+            // Two more falls with A12 low: the /IRQ decision may follow the
+            // clocking fall by one (F-050), and neither fall can clock.
+            falls(m, 2);
+            if m.irq_pending() {
+                return n;
+            }
+        }
+        0
+    }
+
+    /// `$C001` marks a full filter "17" (F-052, F-055; `g5_a12_irq` tests 1,
+    /// 2 and 7): with A12 low for 16 or more falls when `$C001` is written,
+    /// the first pulse after it is swallowed and the first interrupt is on
+    /// pulse L+2; with the filter not full, the first pulse counts and it is
+    /// on pulse L+1.
+    #[test]
+    fn c001_with_a_full_filter_swallows_the_first_pulse() {
+        for latch in [1u8, 2, 3, 8] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.notify_a12(false);
+            falls(&mut m, 40); // filter full
+            m.cpu_write(0xC001, 0);
+            m.cpu_write(0xE001, 0);
+            let n = first_irq_pulse(&mut m, 20, 40);
+            assert_eq!(n, usize::from(latch) + 2, "full filter, L = {latch}");
+
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.notify_a12(true);
+            falls(&mut m, 1);
+            m.notify_a12(false);
+            falls(&mut m, 4); // A12 fell 4 falls before the write: not full
+            m.cpu_write(0xC001, 0);
+            m.cpu_write(0xE001, 0);
+            // The first pulse completes the filter (4 + 16 low falls).
+            let n = first_irq_pulse(&mut m, 16, 40);
+            assert_eq!(n, usize::from(latch) + 1, "filter not full, L = {latch}");
+        }
+    }
+
     #[test]
     fn a12_rise_needs_16_low_m2_falls() {
         let mut m = fresh();
