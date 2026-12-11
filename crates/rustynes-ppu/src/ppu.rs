@@ -2923,7 +2923,9 @@ impl Ppu {
     /// reads — but not by palette reads).
     const OPEN_BUS_GROUP_MASKS: [u8; 3] = [0x1F, 0x20, 0xC0];
 
-    /// Decay-timer reload value (~600 ms at NTSC).
+    /// Decay-timer reload value: one million CPU cycles, 558.7 ms at NTSC
+    /// (`docs/ppu-2c02.md`, "Open-bus"). This line said "~600 ms" until
+    /// v3.7.4; the value itself is unchanged.
     const OPEN_BUS_DECAY_RELOAD: u32 = 1_000_000;
 
     /// Refresh the open-bus latch.  `group_mask` is a bitmap selecting which
