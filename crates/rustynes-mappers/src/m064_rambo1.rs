@@ -785,10 +785,14 @@ impl Mapper for Rambo1 {
             // and the filter is the number of cycles A12 had been low, from
             // the two u64 stamps v1 kept (`cpu_cycle` counted the same
             // per-cycle calls the filter counts, `a12_low_cycle` was its
-            // value at the last A12 fall), saturated at 16, or 0 when A12
-            // was high. So a state saved between two sprite fetches does not
-            // come back with a full filter and clock early. The loaded game
-            // continues under the chip's rules from there.
+            // value at the last A12 fall seen in scanline mode), saturated at
+            // 16, or 0 when A12 was high. So a state saved between two sprite
+            // fetches does not come back with a full filter and clock early.
+            // v1 did not track A12 falls in CPU-cycle mode, so a state saved
+            // there can come back with a full filter after a recent A12
+            // toggle; the data to do better is not in the blob, and it only
+            // matters for a CPU-to-A12 switch in the first frame after the
+            // load. The loaded game continues under the chip's rules.
             irq_expire_pending = false;
             irq_cpu_mode = byte() != 0;
             let prescaler = byte();
@@ -1492,6 +1496,23 @@ mod tests {
             m.load_state(&bad),
             Err(MapperError::UnsupportedVersion(3))
         ));
+    }
+
+    /// The console's reset button does not reset the chip (F-061;
+    /// teaguecl `docs/emulator_guide.md` 1.3): `Mapper::reset` leaves the
+    /// banks, mirroring and IRQ state exactly as they were.
+    #[test]
+    fn reset_leaves_the_chip_alone() {
+        let mut m = fresh();
+        select_write(&mut m, 6, 3);
+        m.cpu_write(0xA000, 1);
+        m.cpu_write(0xC000, 9);
+        m.cpu_write(0xC001, 1);
+        m.cpu_write(0xE001, 0);
+        falls(&mut m, 7);
+        let before = m.save_state();
+        Mapper::reset(&mut m);
+        assert_eq!(m.save_state(), before, "reset changed the mapper");
     }
 
     /// A CHR-RAM board's state carries the CHR RAM after the CIRAM.
