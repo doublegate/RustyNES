@@ -101,6 +101,38 @@ cycle-accurate core later replaced.
   network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
 
+### Fixed
+
+- **Mapper 64 (Tengen RAMBO-1) now behaves like the chip, and a hardware
+  test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
+  (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
+  which pass on a real 337006 in an NTSC console, are committed with a harness
+  that decodes every per-test verdict (`tests/rambo1.rs`, `test-roms`).
+  RustyNES passed 33 of the 65. From the research's measured findings (its
+  `hdl/` tree never opened, ADR 0037 MD-5), one finding per change, each red
+  first with a reverting mutant caught:
+  - the IRQ engine runs at M2 falls, with a 16-fall A12 filter (was "3 CPU
+    cycles low", the MMC3 rule);
+  - a `$C001` written with A12 low swallows the next pulse, so the first
+    scanline interrupt is on pulse L+2 and in real rendering on line L, not
+    line L-1;
+  - /IRQ falls one M2 fall after the clocking fall, testing the enable there,
+    in both modes;
+  - latch 0 expires once per `$C001`, not on every clock: the v2.9.8 rule
+    ("raises its IRQ when a reload lands on 0") held only for the reload after
+    `$C001`, which is the interrupt *Skull & Crossbones* needs;
+  - CPU-cycle mode's first expiry is 4(L+1)+2 cycles after `$C001` (was three
+    early), and four early after an A12-to-CPU switch with the filter low;
+  - the first reload loads the latch unchanged (there is no "+1 kick");
+  - PRG registers are 5 bits and `$E000` is bank `$1F`;
+  - power-on: PRG banks `$1F`, CHR in the 1 KiB layout, `$8000` index F with
+    PRG mode 1, vertical mirroring whatever the header says, latch `$FF`,
+    /IRQ asserted until `$E000`, and the counter already running in CPU mode.
+
+  RAMBO-1 games' frames move, so `EMULATION_EPOCH` rises from 10 to 11: a
+  v3.7.3 `.rnm` movie or netplay peer is refused with a reason. RAMBO-1 save
+  states from v3.7.3 still load (mapper section version 2 reads version 1).
+
 ## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
 ### Changed
