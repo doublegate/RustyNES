@@ -121,7 +121,10 @@ pub struct Rambo1 {
     /// F-074). An expiry while disabled is lost.
     irq_expire_pending: bool,
     irq_cpu_mode: bool, // false = scanline (A12), true = CPU cycle
-    irq_prescaler: u8,  // /4 prescaler for CPU-cycle mode
+    /// CPU-cycle mode: M2 falls until the next counter clock. A `$C001`
+    /// write puts the first clock 5 falls after the write cycle's own fall,
+    /// then every 4 (F-018, F-019, F-028, F-091).
+    irq_cpu_countdown: u8,
 
     /// The PPU A12 level as the PPU last drove it. The chip samples it only
     /// at M2 falls (F-081), so a glitch between two falls is invisible.
@@ -205,7 +208,7 @@ impl Rambo1 {
             // and its first clock falls on the first M2 cycle, so with no
             // `$C001` the first expiry is about M2 cycle 1018 (F-098 gives
             // 1018 +- 4 depending on power history).
-            irq_prescaler: 3,
+            irq_cpu_countdown: 1,
             a12_level: false,
             // Not full at power-on: about 8 M2 falls after a short power
             // cycle (F-085), which matters only for the first pulses.
@@ -408,11 +411,19 @@ impl Mapper for Rambo1 {
                     if self.a12_filter == 16 {
                         self.a12_filter = 17;
                     }
-                    // Clear counter so it reloads on next clock; reset the
-                    // CPU-cycle prescaler.
+                    // Every write restarts the counter in the selected mode:
+                    // its next clock reloads the latch unchanged (F-024,
+                    // F-026, F-038). `/IRQ` is not released (F-063).
                     self.irq_reload_pending = true;
                     self.irq_counter = 0;
-                    self.irq_prescaler = 0;
+                    // CPU-cycle mode: the write's own M2 fall is t = 0 and
+                    // the first clock is at t = 5, reading the latch as it
+                    // is then, so a `$C000` up to 5 cycles after `$C001`
+                    // sets the first interval (F-018, F-054; `g4_cpu_irq`
+                    // test 8). With /IRQ one fall after the clock, the first
+                    // expiry is at t = 4(L+1)+2, linear in L with no special
+                    // case for 0 or 1.
+                    self.irq_cpu_countdown = 6;
                 }
             }
             0xE000..=0xFFFF => {
@@ -535,12 +546,18 @@ impl Mapper for Rambo1 {
             }
             return;
         }
-        // CPU-cycle mode: clock the counter every 4 CPU cycles.
-        self.irq_prescaler = self.irq_prescaler.wrapping_add(1);
-        if self.irq_prescaler >= 4 {
-            self.irq_prescaler = 0;
-            if self.clock_irq() && self.irq_enabled {
-                self.irq_pending = true;
+        // CPU-cycle mode: a clock every 4 M2 falls. As in A12 mode, /IRQ
+        // asserts one fall after the clock that expired, testing the enable
+        // at that fall: an `$E001` or `$E000` written in the expiry's own
+        // cycle counts, one written a cycle later is too late (F-071,
+        // F-072; `g4_cpu_irq` tests 11 and 12). The latch for the next
+        // interval is read at the next clock, 3 cycles after the expiry
+        // (F-091, F-092; test 15), so the period is 4(L+1).
+        self.irq_cpu_countdown = self.irq_cpu_countdown.saturating_sub(1);
+        if self.irq_cpu_countdown == 0 {
+            self.irq_cpu_countdown = 4;
+            if self.clock_irq() {
+                self.irq_expire_pending = true;
             }
         }
     }
@@ -616,7 +633,7 @@ impl Mapper for Rambo1 {
         out.push(u8::from(self.irq_pending));
         out.push(u8::from(self.irq_expire_pending));
         out.push(u8::from(self.irq_cpu_mode));
-        out.push(self.irq_prescaler);
+        out.push(self.irq_cpu_countdown);
         out.push(u8::from(self.a12_level));
         out.push(self.a12_filter);
         out.extend_from_slice(&self.vram);
@@ -674,7 +691,7 @@ impl Mapper for Rambo1 {
         c += 1;
         self.irq_cpu_mode = data[c] != 0;
         c += 1;
-        self.irq_prescaler = data[c];
+        self.irq_cpu_countdown = data[c].clamp(1, 6);
         c += 1;
         self.a12_level = data[c] != 0;
         c += 1;
@@ -1020,22 +1037,114 @@ mod tests {
         assert!(m.irq_pending(), "latch 2 written later resumes expiries");
     }
 
-    #[test]
-    fn cpu_cycle_irq_clocks_every_four() {
-        let mut m = fresh();
-        m.cpu_write(0xC000, 2); // latch = 2
-        m.cpu_write(0xC001, 1); // CPU-cycle mode (bit 0 = 1), reload pending
-        m.cpu_write(0xE001, 0); // enable
-        // A12 must be ignored in CPU-cycle mode.
-        m.notify_a12(false);
-        m.notify_a12(true);
-        assert!(!m.irq_pending());
-        // First /4 clock: reload 2. Next two /4 clocks: 1, 0 (assert).
-        // That's 3 clocks = 12 cpu cycles.
-        for _ in 0..12 {
+    /// The fall (t = 0 for the `$C001` write cycle's own fall) at which
+    /// /IRQ first asserts in CPU-cycle mode; `before(m, t)` runs before the
+    /// writes-then-fall of cycle t. `None` if not within `max` falls.
+    fn cpu_irq_fall(
+        m: &mut Rambo1,
+        max: u32,
+        mut before: impl FnMut(&mut Rambo1, u32),
+    ) -> Option<u32> {
+        for t in 0..max {
+            before(m, t);
             m.notify_cpu_cycle();
+            if m.irq_pending() {
+                return Some(t);
+            }
         }
-        assert!(m.irq_pending());
+        None
+    }
+
+    /// CPU-cycle mode (F-018, F-019, F-028, F-058; `g4_cpu_irq` tests 2, 4
+    /// and 10): with t counting M2 falls after the `$C001` write cycle, the
+    /// first expiry is at t = 4(L+1)+2 for every L (0 and 1 included), A12
+    /// is ignored, and the next comes 4(L+1) later.
+    #[test]
+    fn cpu_mode_first_expiry_is_4_l_plus_1_plus_2() {
+        for latch in [0u8, 1, 2, 4, 16, 255] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.cpu_write(0xE001, 0);
+            m.cpu_write(0xC001, 1);
+            let t = cpu_irq_fall(&mut m, 2000, |m, t| m.notify_a12(t % 2 == 0));
+            assert_eq!(t, Some(4 * (u32::from(latch) + 1) + 2), "L = {latch}");
+        }
+        // Period 4(L+1) for L = 8.
+        let mut m = fresh();
+        m.cpu_write(0xC000, 8);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 1);
+        assert_eq!(cpu_irq_fall(&mut m, 200, |_, _| {}), Some(38));
+        m.cpu_write(0xE000, 0);
+        m.cpu_write(0xE001, 0);
+        assert_eq!(cpu_irq_fall(&mut m, 200, |_, _| {}), Some(35), "36 later");
+    }
+
+    /// The latch is read at the first clock, 5 cycles after `$C001`
+    /// (`g4_cpu_irq` test 8), and an `$E001`/`$E000` written in the
+    /// expiry's own cycle counts (tests 11 and 12; F-071, F-072).
+    #[test]
+    fn cpu_mode_latch_at_cycle_5_and_enable_in_the_expiry_cycle() {
+        // $C000 = 1 written in cycle 4 (before fall 4) is used: 4*2+2 = 10.
+        // Written in cycle 6 it is not: L = 4 gives 22.
+        for (w, expect) in [(4u32, 10u32), (5, 10), (6, 22)] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, 4);
+            m.cpu_write(0xE001, 0);
+            m.cpu_write(0xC001, 1);
+            let t = cpu_irq_fall(&mut m, 200, |m, t| {
+                if t == w {
+                    m.cpu_write(0xC000, 1);
+                }
+            });
+            assert_eq!(t, Some(expect), "$C000 in cycle {w}");
+        }
+        // L = 4, expiry at 22. $E001 in cycle 22: taken then. In cycle 23:
+        // lost, next expiry 20 later.
+        for (w, expect) in [(22u32, 22u32), (23, 42)] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, 4);
+            m.cpu_write(0xC001, 1);
+            let t = cpu_irq_fall(&mut m, 200, |m, t| {
+                if t == w {
+                    m.cpu_write(0xE001, 0);
+                }
+            });
+            assert_eq!(t, Some(expect), "$E001 in cycle {w}");
+        }
+        // $E000 in cycle 22 prevents the expiry.
+        let mut m = fresh();
+        m.cpu_write(0xC000, 4);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 1);
+        let t = cpu_irq_fall(&mut m, 30, |m, t| {
+            if t == 22 {
+                m.cpu_write(0xE000, 0);
+            }
+        });
+        assert_eq!(t, None, "$E000 in the expiry cycle");
+    }
+
+    /// The latch for the next interval is read 3 cycles after an expiry
+    /// (F-091, F-092; `g4_cpu_irq` test 15): L = 9, the first expiry (t =
+    /// 42) lost while disabled, `$C000` = 1 in cycle W. W <= 45 gives the
+    /// next expiry at 50; W >= 46 keeps L = 9 and gives 82.
+    #[test]
+    fn cpu_mode_latch_read_three_cycles_after_an_expiry() {
+        for (w, expect) in [(44u32, 50u32), (45, 50), (46, 82), (47, 82)] {
+            let mut m = fresh();
+            m.cpu_write(0xC000, 9);
+            m.cpu_write(0xC001, 1);
+            let t = cpu_irq_fall(&mut m, 200, |m, t| {
+                if t == w {
+                    m.cpu_write(0xC000, 1);
+                }
+                if t == 48 {
+                    m.cpu_write(0xE001, 0);
+                }
+            });
+            assert_eq!(t, Some(expect), "$C000 in cycle {w}");
+        }
     }
 
     #[test]
