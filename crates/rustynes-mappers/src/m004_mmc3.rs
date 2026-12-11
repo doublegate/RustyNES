@@ -86,7 +86,10 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// v3 (v2.9.6) appends the MMC6 PRG-RAM state and the MC-ACC prescaler.
 /// Only v3 is read since v2.9.8 (ADR 0042); v1 and v2 used to load with the
 /// later fields at defaults.
-const SAVE_STATE_VERSION: u8 = 4;
+///
+/// v5 (v3.7.4, AO-3) appends `c001_clocks`, the counter clocks seen since
+/// the last `$C001` write, which the double-write quirk reads.
+const SAVE_STATE_VERSION: u8 = 5;
 
 /// Byte offset of the revision tag in the tagged blob `save_state` emits.
 ///
@@ -197,6 +200,10 @@ pub struct Mmc3 {
     irq_counter: u8,
     irq_reload_value: u8,
     irq_reload_pending: bool,
+    /// Counter clocks since the last `$C001` write, saturating at 2 (v3.7.4,
+    /// AO-3). A `$C001` write when this is exactly 1 is the double-write
+    /// quirk: see [`Mmc3::write_c001`].
+    c001_clocks: u8,
     irq_enabled: bool,
     irq_pending_line: bool,
     // A clocking A12 rise sets this instead of the IRQ line, and the first
@@ -371,6 +378,8 @@ impl Mmc3 {
             irq_counter: 0,
             irq_reload_value: 0,
             irq_reload_pending: false,
+            // Power-on: no `$C001` write is recent, so the first is ordinary.
+            c001_clocks: 2,
             irq_assert_pending_next_cycle: false,
             irq_enabled: false,
             irq_pending_line: false,
@@ -637,6 +646,46 @@ impl Mmc3 {
         }
     }
 
+    /// A `$C001` (IRQ reload) write.
+    ///
+    /// Ordinarily it clears the counter and requests a reload, which the next
+    /// counter clock performs (`clock_irq` path 1).
+    ///
+    /// **The double write (v3.7.4, AO-3; BestEffort, MD-8).** A second
+    /// `$C001` write after exactly one counter clock, the one that performed
+    /// the first write's reload, takes no reload request. The counter is
+    /// instead ORed with `$80` on a Sharp chip and `$FF` on a NEC chip, and
+    /// counts down from there. Forum t=26832: N-K's and NewRisingSun's test
+    /// ROMs on real chips (C001TEST, `$C000=$28`: Sharp MMC3B and MMC3C `$A8`,
+    /// NEC MMC3B and MMC3C `$FF`, glitch-free `$29`); NewRisingSun's account
+    /// (p310779) is the data sheet's `$C001` "clear" acting on a counter that
+    /// counts up internally against an inverted latch, so a clear of the MSB
+    /// reads as OR `$80` and a clear of every bit as OR `$FF`. *Astyanax*
+    /// (NEC) hits it every level intro, and *SMB3* revision 0 in level intros.
+    ///
+    /// Keyed on [`Mmc3Revision`] (submapper 4 /
+    /// `Mapper::set_mmc3_revision_override` select `Nec`). Not modelled,
+    /// because the revision enum cannot say them: the NEC MMC3A, measured at
+    /// `$F8` with `$C000=$28` (OR `$F0` or `$F8`); the Sharp MMC3A, which ORs
+    /// `$80` but does not assert on an automatic reload to 0; the MMC6, never
+    /// tested. With zero clocks between the writes the request is still
+    /// pending and the second write repeats it; with two or more it is an
+    /// ordinary write. Neither case is measured directly; both follow the
+    /// wiki's "two intervening timer clocks" rule of thumb.
+    fn write_c001(&mut self) {
+        if self.c001_clocks == 1 && self.variant != Mmc3Variant::McAcc {
+            self.irq_counter |= match self.revision {
+                Mmc3Revision::Sharp => 0x80,
+                Mmc3Revision::Nec => 0xFF,
+            };
+            self.irq_reload_pending = false;
+        } else {
+            self.irq_counter = 0;
+            self.irq_reload_pending = true;
+        }
+        self.c001_clocks = 0;
+    }
+
     /// Clock the IRQ counter on a filtered A12 rising edge, and report
     /// whether the IRQ should assert.
     ///
@@ -677,6 +726,7 @@ impl Mmc3 {
     /// by itself. ADR 0002 keeps the history of the earlier attempts.
     fn clock_irq(&mut self) -> bool {
         let mut would_assert = false;
+        self.c001_clocks = self.c001_clocks.saturating_add(1).min(2);
         if self.irq_reload_pending {
             // Path 1: explicit $C001 reload. Both revisions assert when the
             // reloaded value is 0 (for the alternate one, the single IRQ a
@@ -725,7 +775,11 @@ impl Mmc3 {
         // (v2.9.8, ADR 0042): v1 and v2 used to load with defaults. v3
         // (v2.9.8) is refused too: its byte 19 was the retired
         // `irq_reload_pending_with_nonzero_clear` latch, which v4 replaces
-        // with `irq_assert_pending_next_cycle` (T-ORACLE-001).
+        // with `irq_assert_pending_next_cycle` (T-ORACLE-001). v4 still loads
+        // (v3.7.4): it lacks only v5's trailing `c001_clocks`, which takes the
+        // power-on value 2 ("no recent `$C001` write"). The one state that
+        // changes meaning is a v4 blob taken between the two writes of a
+        // double write, which then restores without the quirk, as it ran.
         if data.is_empty() {
             return Err(MapperError::WrongLength {
                 expected: 1,
@@ -733,10 +787,11 @@ impl Mmc3 {
             });
         }
         let version = data[0];
-        if version != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(version));
-        }
-        let tail = 3;
+        let tail = match version {
+            4 => 3,
+            SAVE_STATE_VERSION => 4,
+            _ => return Err(MapperError::UnsupportedVersion(version)),
+        };
         // Every scalar up to and including the revision tag. Phase 1 below
         // walks the same fields and `debug_assert`s that it reaches
         // `SAVE_REVISION_OFFSET` before reading the tag, so this cannot drift
@@ -881,6 +936,11 @@ impl Mmc3 {
         let mmc6_ram_enabled = data[cur] != 0;
         let mmc6_protect = data[cur + 1] & 0xF0;
         let mcacc_prescaler = data[cur + 2] & 0x07;
+        let c001_clocks = if version == SAVE_STATE_VERSION {
+            data[cur + 3].min(2)
+        } else {
+            2
+        };
 
         // --- Phase 2: commit. Nothing below can fail. ----------------------
         self.regs = regs;
@@ -915,6 +975,7 @@ impl Mmc3 {
         self.mmc6_ram_enabled = mmc6_ram_enabled;
         self.mmc6_protect = mmc6_protect;
         self.mcacc_prescaler = mcacc_prescaler;
+        self.c001_clocks = c001_clocks;
         Ok(())
     }
 
@@ -1092,10 +1153,7 @@ impl Mapper for Mmc3 {
                 if addr & 1 == 0 {
                     self.irq_reload_value = value;
                 } else {
-                    // $C001: clear the counter; the next filtered A12 rise
-                    // reloads it (`clock_irq` path 1).
-                    self.irq_counter = 0;
-                    self.irq_reload_pending = true;
+                    self.write_c001();
                     // MC-ACC: "Writing to $C001 resets pulse counter".
                     self.mcacc_prescaler = 0;
                 }
@@ -1376,6 +1434,8 @@ impl Mapper for Mmc3 {
         out.push(u8::from(self.mmc6_ram_enabled));
         out.push(self.mmc6_protect);
         out.push(self.mcacc_prescaler);
+        // v5 tail.
+        out.push(self.c001_clocks);
         out
     }
 
@@ -1655,6 +1715,12 @@ mod tests {
         a12_rise(&mut m);
         assert_eq!(m.irq_counter, 1);
         assert!(!m.irq_pending(), "silent reload, no assertion");
+        // A second clock before the next `$C001`: one clock between two
+        // writes is the double-write quirk (v3.7.4, AO-3), which this test
+        // is not about. It decrements 1 -> 0 and asserts; acknowledge it.
+        a12_rise(&mut m);
+        m.cpu_write(0xE000, 0);
+        m.cpu_write(0xE001, 0);
         // Now write reload_value=0 and $C001 again (counter WAS non-zero
         // at this write, so the next A12 rise asserts on Sharp).
         m.cpu_write(0xC000, 0);
@@ -1720,6 +1786,11 @@ mod tests {
         m.cpu_write(0xC001, 0);
         m.cpu_write(0xE001, 0);
         a12_rise(&mut m);
+        // Two clocks between the `$C001` writes, so the second is not the
+        // double-write quirk (v3.7.4, AO-3); the 1 -> 0 IRQ is acknowledged.
+        a12_rise(&mut m);
+        m.cpu_write(0xE000, 0);
+        m.cpu_write(0xE001, 0);
         m.cpu_write(0xC000, 0);
         m.cpu_write(0xC001, 0);
         a12_rise(&mut m);
@@ -2463,5 +2534,133 @@ mod tests {
             variant(Mmc3Variant::Standard).load_state(&v2),
             Err(MapperError::UnsupportedVersion(2))
         ));
+    }
+
+    // ---------------------------------------------------------------------
+    // v3.7.4 AO-3 (MD-8, BestEffort): the `$C001` double write.
+    // ---------------------------------------------------------------------
+
+    /// Count the filter-accepted A12 rises from now until the IRQ line rises,
+    /// the measurement C001TEST makes (forum t=26832, p310927): it clocks
+    /// PA12 by hand through `$2006` and prints the count. `None` past 300.
+    fn rises_until_irq(m: &mut Mmc3) -> Option<u32> {
+        for n in 1..=300 {
+            a12_rise(m);
+            if m.irq_pending() {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    /// C001TEST's sequence: `$C000=$28`, `$C001`, one PA12 clock, `$C001`
+    /// again, then count clocks to the IRQ. Hardware results posted in the
+    /// thread: Sharp MMC3B and MMC3C `$A8` (the counter ORed with `$80`),
+    /// NEC MMC3B and MMC3C `$FF` (ORed with `$FF`); a glitch-free counter
+    /// gives `$29`. The second write takes no reload request: the count runs
+    /// down from the ORed value.
+    fn c001_double_write(revision: Mmc3Revision) -> Option<u32> {
+        let mut m = fresh(8, 8);
+        m.revision = revision;
+        m.cpu_write(0xC000, 0x28);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 0);
+        a12_rise(&mut m);
+        assert_eq!(m.irq_counter, 0x28, "the first rise reloads the latch");
+        m.cpu_write(0xC001, 0);
+        rises_until_irq(&mut m)
+    }
+
+    #[test]
+    fn c001_double_write_after_one_clock_ors_80_on_sharp() {
+        assert_eq!(c001_double_write(Mmc3Revision::Sharp), Some(0xA8));
+    }
+
+    #[test]
+    fn c001_double_write_after_one_clock_ors_ff_on_nec() {
+        assert_eq!(c001_double_write(Mmc3Revision::Nec), Some(0xFF));
+    }
+
+    /// The quirk needs exactly one clock between the writes. With none, the
+    /// first reload request is still pending and the second write only
+    /// repeats it; with two or more, the second write is an ordinary reload.
+    /// Both give the glitch-free `$29` on either revision.
+    #[test]
+    fn c001_double_write_with_zero_or_two_clocks_is_an_ordinary_reload() {
+        for revision in [Mmc3Revision::Sharp, Mmc3Revision::Nec] {
+            for between in [0u32, 2, 3] {
+                let mut m = fresh(8, 8);
+                m.revision = revision;
+                m.cpu_write(0xC000, 0x28);
+                m.cpu_write(0xE001, 0);
+                m.cpu_write(0xC001, 0);
+                for _ in 0..between {
+                    a12_rise(&mut m);
+                }
+                m.cpu_write(0xE000, 0);
+                m.cpu_write(0xE001, 0);
+                m.cpu_write(0xC001, 0);
+                assert_eq!(
+                    rises_until_irq(&mut m),
+                    Some(0x29),
+                    "{revision:?}, {between} clocks between the writes"
+                );
+            }
+        }
+    }
+
+    /// *Astyanax*'s NMI (t=26832, p310667): `$C000=$C001=$BF` with the screen
+    /// off, one PA12 clock from a palette `$2006` write, then the same writes
+    /// again. On a NEC chip the counter becomes `$FF`, so no IRQ arrives
+    /// within the 240 visible lines and the status bar is drawn garbled for
+    /// a frame; on Sharp, `$BF | $80 = $BF` and the IRQ is on time.
+    #[test]
+    fn astyanax_sequence_misses_the_status_bar_irq_on_nec_only() {
+        for (revision, expected) in [(Mmc3Revision::Sharp, Some(0xBF)), (Mmc3Revision::Nec, None)] {
+            let mut m = fresh(8, 8);
+            m.revision = revision;
+            m.cpu_write(0xC000, 0xBF);
+            m.cpu_write(0xC001, 0xBF);
+            m.cpu_write(0xE001, 0xBF);
+            a12_rise(&mut m);
+            m.cpu_write(0xC000, 0xBF);
+            m.cpu_write(0xC001, 0xBF);
+            m.cpu_write(0xE001, 0xBF);
+            let within_frame = rises_until_irq(&mut m).filter(|&n| n <= 240);
+            assert_eq!(within_frame, expected, "{revision:?}");
+        }
+    }
+
+    /// The clocks-since-`$C001` count is state: a save taken between the
+    /// two writes must restore it, or a restored game would lose the quirk.
+    #[test]
+    fn c001_clock_count_survives_a_save_state() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0xC000, 0x28);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 0);
+        a12_rise(&mut m);
+        let blob = m.save_state();
+        let mut r = fresh(8, 8);
+        r.load_state(&blob).unwrap();
+        r.cpu_write(0xC001, 0);
+        assert_eq!(rises_until_irq(&mut r), Some(0xA8));
+    }
+
+    /// A version 4 blob (v3.7.3 and earlier) still loads: it lacks only the
+    /// trailing clock count, which takes the power-on value.
+    #[test]
+    fn a_version_4_blob_loads_without_the_c001_clock_count() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0xC000, 0x28);
+        m.cpu_write(0xC001, 0);
+        let mut v4 = m.save_state();
+        assert_eq!(v4[0], 5);
+        v4[0] = 4;
+        v4.pop();
+        let mut r = fresh(8, 8);
+        r.load_state(&v4).expect("v4 loads");
+        assert_eq!(r.c001_clocks, 2);
+        assert_eq!(r.irq_reload_value, 0x28);
     }
 }

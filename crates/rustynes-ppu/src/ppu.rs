@@ -8674,6 +8674,32 @@ mod tests {
         assert_eq!(b.a12_count, 2);
     }
 
+    /// v3.7.4 (AO-3 probe): with rendering off, a palette update raises A12
+    /// exactly once. `$2006 = $3F,$00` puts `v = $3F00` (bit 12 set) on the
+    /// address bus, and the `$2007` writes that follow stay in `$3Fxx`, so
+    /// A12 does not fall again until the program points `v` back below
+    /// `$1000`. This is the clock *Astyanax* gives its MMC3 between its two
+    /// `$C001` writes (forum t=26832, p310667: "setting $2006 to $3Fxx clocks
+    /// the MMC3, but only once"), and the reason its double-write quirk is
+    /// reachable here at all.
+    #[test]
+    fn a_palette_update_with_rendering_off_raises_a12_once() {
+        let (mut p, mut b) = fresh_ppu();
+        p.cpu_write_register(1, 0x00, &mut b); // rendering off
+        p.cpu_write_register(6, 0x3F, &mut b);
+        p.cpu_write_register(6, 0x00, &mut b);
+        assert_eq!(b.a12_count, 1, "$2006 = $3F00 raises A12");
+        assert!(b.last_a12);
+        for i in 0..32 {
+            p.cpu_write_register(7, i, &mut b);
+        }
+        assert_eq!(b.a12_count, 1, "$2007 within $3Fxx keeps A12 high");
+        p.cpu_write_register(6, 0x20, &mut b);
+        p.cpu_write_register(6, 0x00, &mut b);
+        assert_eq!(b.a12_count, 2, "pointing v back at $2000 drops it");
+        assert!(!b.last_a12);
+    }
+
     // -------------------------------------------------------------------
     // T-23-002: sprite-evaluation FSM with buggy n+m overflow increment.
     // -------------------------------------------------------------------

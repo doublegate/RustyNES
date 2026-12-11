@@ -353,14 +353,15 @@ fn m116_state_carries_only_the_mmc1_registers() {
     let blob = m.save_state();
     let mmc1_len = u32::from_le_bytes([blob[17], blob[18], blob[19], blob[20]]) as usize;
     assert_eq!(mmc1_len, 8, "version, six registers, the A12 latch");
-    // 4,168 bytes, against 22,600 for the same board under v3.2.0 (the
+    // 4,169 bytes, against 22,600 for the same board under v3.2.0 (the
     // fixture): what remains is the board's 2 KiB of nametable RAM and the
-    // MMC3 core's state, which carries its own 2 KiB of VRAM.
+    // MMC3 core's state, which carries its own 2 KiB of VRAM. The MMC3 blob
+    // grew one byte in v3.7.4 (version 5's `$C001` clock count, AO-3).
     let v1 = include_bytes!("../tests/fixtures/somari-v3.2.0/state.bin");
     assert_eq!(
         v1.len() - blob.len(),
-        18 * 1024,
-        "the MMC1's 8 + 2 + 8 KiB, gone"
+        18 * 1024 - 1,
+        "the MMC1's 8 + 2 + 8 KiB, gone; the MMC3's v5 byte, added"
     );
 }
 
