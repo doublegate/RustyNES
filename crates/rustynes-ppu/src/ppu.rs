@@ -1088,6 +1088,11 @@ pub struct Ppu {
     pub(crate) cached_visible: bool,
     pub(crate) cached_pre_render: bool,
     pub(crate) cached_render_line: bool,
+    /// v3.7.4 (AO-6) — this scanline is inside the 2C07's forced OAM-refresh
+    /// window ([`Self::pal_oam_refresh_line`]); derived from `scanline` +
+    /// `region` and keyed by the same [`Self::flags_cached_scanline`]
+    /// sentinel. NOT part of the snapshot.
+    pub(crate) cached_pal_oam_refresh: bool,
     /// v2.2.3 P2 — `true` on an **idle** line: not visible, not pre-render, and
     /// not the VBL-set line (`vblank_start_line`). On NTSC that is line 240
     /// (post-render) plus lines 242..=260 — 20 of 262. Such a line issues no
@@ -1765,6 +1770,7 @@ impl Ppu {
             cached_visible: false,
             cached_pre_render: false,
             cached_render_line: false,
+            cached_pal_oam_refresh: false,
             #[cfg(feature = "ppu-idle-line-fast")]
             cached_idle_line: false,
             flags_cached_scanline: i16::MIN,
@@ -4153,6 +4159,9 @@ impl Ppu {
                 self.scanline >= 0 && self.scanline <= self.region.last_visible_line();
             self.cached_pre_render = self.scanline == self.region.prerender_line();
             self.cached_render_line = self.cached_visible || self.cached_pre_render;
+            // v3.7.4 (AO-6): the 2C07 forced-refresh window, cached with the
+            // other per-scanline classification flags.
+            self.cached_pal_oam_refresh = self.pal_oam_refresh_line();
             // v2.2.3 P2 — an "idle" line: neither visible nor pre-render, and not
             // the VBL-set line. That is the post-render line (240) plus every
             // vblank line except 241 — 20 of the 262 NTSC lines. On such a line
@@ -4175,16 +4184,6 @@ impl Ppu {
         let pre_render = self.cached_pre_render;
         let render_line = self.cached_render_line;
         let rendering = self.mask.rendering_enabled();
-        // v3.7.4 wave 3D (synthesis AO-6): the 2C07's forced OAM refresh steps
-        // OAMADDR once every two dots (2, 4, ..., 340; "except at pixel 0") on
-        // lines 265-310, rendering on or off. Visible and pre-render lines
-        // never satisfy the line test, so the A1 visible fast path above
-        // cannot skip a step, and the idle-line fast path excludes these
-        // lines (`cached_idle_line`). On NTSC and Dendy the region test fails
-        // first and nothing changes.
-        if self.dot & 1 == 0 && self.dot != 0 && self.pal_oam_refresh_line() {
-            self.oam_addr = self.oam_addr.wrapping_add(1);
-        }
         // v2.6.18 derivation: re-point the delayed gate to the swept depth
         // BEFORE `rendering_gate` and every other consumer reads it this dot.
         // Depth 1 leaves it exactly as the tick-end assignment left it, so the
@@ -4254,6 +4253,18 @@ impl Ppu {
         // stops once rendering is gated off.
         if render_line {
             self.tick_oam_corruption(rendering);
+        } else if self.cached_pal_oam_refresh {
+            // v3.7.4 wave 3D (synthesis AO-6): the 2C07's forced OAM refresh
+            // steps OAMADDR once every two dots (2, 4, ..., 340; "except at
+            // pixel 0") on lines 265-310, rendering on or off. Those lines are
+            // never render lines, so the step rides the `else` of this existing
+            // branch and costs render-line dots nothing; the A1 visible fast
+            // path never serves these lines and the idle-line fast path
+            // excludes them (`cached_idle_line`). The line test is cached once
+            // per scanline and the step is cold and out of line: an inline
+            // per-dot test measured +0.5-2% user instructions per NTSC frame
+            // (`perf stat -e instructions:u`) from codegen alone.
+            self.pal_oam_refresh_step();
         }
         self.prev_rendering_enabled = rendering;
         // v2.0 (ae30785): update the 1-dot-delayed copy AFTER this dot's gate
@@ -7097,6 +7108,18 @@ impl Ppu {
     /// the same line numbers) have no such window, so their output cannot
     /// move. RustyNES-own code, written from the wiki text; it is not part of
     /// the Mesen2-derived OAM-decay region (that model is skipped on PAL).
+    /// One dot of the 2C07 forced refresh, called only on a refresh line
+    /// (`cached_pal_oam_refresh`): OAMADDR +1 on every even dot except 0.
+    /// Out of line and cold so the per-dot hot path carries only the cached
+    /// flag test (see the call site in `tick`).
+    #[cold]
+    #[inline(never)]
+    const fn pal_oam_refresh_step(&mut self) {
+        if self.dot & 1 == 0 && self.dot != 0 {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+        }
+    }
+
     #[inline]
     const fn pal_oam_refresh_line(&self) -> bool {
         matches!(self.region, PpuRegion::Pal)

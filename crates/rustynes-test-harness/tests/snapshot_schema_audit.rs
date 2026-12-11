@@ -258,6 +258,11 @@ const CHIPS: &[Chip] = &[
                 "derived: recomputed from `scanline` + `region`; invalidated on restore",
             ),
             (
+                "cached_pal_oam_refresh",
+                "derived: the v3.7.4 2C07 forced-refresh line test, recomputed from \
+                 `scanline` + `region`; invalidated on restore",
+            ),
+            (
                 "cached_idle_line",
                 "derived: recomputed from `scanline` + `region` (not visible, not \
                  pre-render, not the VBL-set line); invalidated on restore",
