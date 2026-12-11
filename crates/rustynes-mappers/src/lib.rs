@@ -358,6 +358,24 @@ fn mmc3_ext(
     ))
 }
 
+/// v3.7.4 (synthesis MP-5 / D14) — the PRG-RAM a VRC2 board carries at
+/// `$6000-$7FFF`, or 0 for the 1-bit latch board.
+///
+/// `nesdev_wiki/VRC2_and_VRC4.xhtml`: "CPU $6000-$6FFF: 1 bit latch, or CPU
+/// $6000-$7FFF: optional 8 KiB RAM", and only one VRC2 game had the RAM. An
+/// NES 2.0 header states it (PRG-RAM plus PRG-NVRAM); an iNES 1.0 header has
+/// no PRG-RAM field (its nominal 8 KiB is a placeholder), so there the
+/// battery bit is the only sign of the RAM.
+fn vrc2_prg_ram_bytes(h: &header::Header) -> usize {
+    if h.is_nes2 {
+        usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX)
+    } else if h.has_battery {
+        8 * 1024
+    } else {
+        0
+    }
+}
+
 /// Parse an iNES 1.0 / NES 2.0 ROM file.
 ///
 /// Validates the magic, detects the format, applies the appropriate sizing
@@ -652,8 +670,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // is conservative; refer to nesdev wiki for the full table.
         21 | 23 | 25 => {
             if (h.mapper_id == 23 || h.mapper_id == 25) && h.submapper == 3 {
-                let vrc2 = Vrc2::new(prg_rom, chr_rom, h.mapper_id, h.submapper, h.mirroring)
-                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                let vrc2 = Vrc2::with_prg_ram(
+                    prg_rom,
+                    chr_rom,
+                    h.mapper_id,
+                    h.submapper,
+                    h.mirroring,
+                    vrc2_prg_ram_bytes(&h),
+                )
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
                 Box::new(vrc2)
             } else {
                 let m021_vrc4 = Vrc4::new(prg_rom, chr_rom, h.mapper_id, h.submapper, h.mirroring)
@@ -662,8 +687,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             }
         }
         22 => {
-            let vrc2 = Vrc2::new(prg_rom, chr_rom, 22, h.submapper, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            let vrc2 = Vrc2::with_prg_ram(
+                prg_rom,
+                chr_rom,
+                22,
+                h.submapper,
+                h.mirroring,
+                vrc2_prg_ram_bytes(&h),
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(vrc2)
         }
         24 | 26 => {

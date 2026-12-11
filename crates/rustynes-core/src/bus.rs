@@ -352,11 +352,12 @@ pub struct SystemBus {
     prg_may_unmap: bool,
     /// v3.7.2 — [`Mapper::may_drive_partial_prg`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points. When `false` (every
-    /// board but mapper 59) the `$8000-$FFFF` read path skips the per-read
-    /// `cpu_read_driven_mask` dispatch, as it always has; when `true` the bus
-    /// also merges the mask for `$8000-$FFFF`, exactly as it always does for
-    /// `$4020-$5FFF`. `$6000-$7FFF` is never merged, capability or not.
-    /// Constant per mapper type; NOT part of the save-state.
+    /// board but mapper 59 and a VRC2 without PRG-RAM) the `$6000-$FFFF` read
+    /// path skips the per-read `cpu_read_driven_mask` dispatch, as it always
+    /// has; when `true` the bus also merges the mask for `$6000-$FFFF`,
+    /// exactly as it always does for `$4020-$5FFF`. Until v3.7.4 `$6000-$7FFF`
+    /// was never merged; the VRC2's `$6000-$6FFF` latch drives D0 only.
+    /// Constant per board, fixed at construction; NOT part of the save-state.
     prg_partial_mask: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
@@ -1753,8 +1754,9 @@ impl SystemBus {
 
     /// Compose a mapper read with the CPU bus latch over the windows where a
     /// board drives only some data bits: `$4020-$5FFF` always, and
-    /// `$8000-$FFFF` only for a board that declares
-    /// [`Mapper::may_drive_partial_prg`] (mapper 59's jumper read). The
+    /// `$6000-$FFFF` only for a board that declares
+    /// [`Mapper::may_drive_partial_prg`] (mapper 59's jumper read; since
+    /// v3.7.4 also the VRC2's `$6000-$6FFF` 1-bit latch). The
     /// undriven bits keep the floating-latch value instead of the zeros a
     /// bare `cpu_read` would leak into them (v2.7.2, core audit §4.5).
     ///
@@ -1764,7 +1766,7 @@ impl SystemBus {
     /// a bus cycle. A board that always drives the whole byte (mask `$FF`, or
     /// no partial-PRG capability) gets `raw` back unchanged.
     fn compose_cpu_bus_latch(&self, addr: u16, raw: u8) -> u8 {
-        if addr < 0x6000 || (self.prg_partial_mask && addr >= 0x8000) {
+        if addr < 0x6000 || self.prg_partial_mask {
             let driven = self.mapper.cpu_read_driven_mask(addr);
             (self.open_bus & !driven) | (raw & driven)
         } else {
@@ -5623,6 +5625,37 @@ mod partial_drive_tests {
         assert_eq!(v & 0xFC, 0x80, "D7-D2 are the CPU bus latch");
         assert_eq!(v, 0x82, "the composed byte");
         assert_eq!(bus.open_bus, 0x82, "and it latches like any other read");
+    }
+
+    /// v3.7.4 (synthesis MP-5 / D14): a VRC2 without PRG-RAM answers
+    /// `$6000-$6FFF` with its 1-bit latch on D0 and "open bus for the top 7
+    /// bits", and `$7000-$7FFF` "only ever return[s] open bus"
+    /// (`nesdev_wiki/VRC2_and_VRC4`, "Microwire interface"). That needs the
+    /// mask merged in `$6000-$7FFF`, which the bus did for no board before.
+    #[test]
+    fn a_vrc2_latch_read_composes_the_bus_latch_and_d0() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2); // 32 KiB PRG
+        rom.push(1); // 8 KiB CHR-ROM
+        rom.push(0x60); // mapper 22 low nibble 6, no battery
+        rom.push(0x10); // mapper mid nibble 1
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000 + 0x2000, 0);
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 22 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        let seed = |bus: &mut SystemBus| {
+            bus.cpu_write(0x0200, 0x80);
+            assert_eq!(bus.raw_cpu_read(0x0200), 0x80);
+        };
+        bus.cpu_write(0x6000, 0x01);
+        seed(&mut bus);
+        assert_eq!(bus.raw_cpu_read(0x6123), 0x81, "D0 latch, D7-D1 open bus");
+        bus.cpu_write(0x6FFF, 0xFE);
+        seed(&mut bus);
+        assert_eq!(bus.raw_cpu_read(0x6000), 0x80, "latch cleared by D0 = 0");
+        seed(&mut bus);
+        assert_eq!(bus.raw_cpu_read(0x7000), 0x80, "$7000-$7FFF floats");
     }
 
     /// Negative control for the cached `may_drive_partial_prg` gate: a board

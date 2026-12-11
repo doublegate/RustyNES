@@ -284,10 +284,11 @@ impl Mapper for T3h53 {
 
     /// A jumper read drives D1-D0 and leaves D7-D2 open bus.
     ///
-    /// The bus merges this mask for `$8000-$FFFF` only because the board
+    /// The bus merges this mask for `$6000-$FFFF` only because the board
     /// declares [Mapper::may_drive_partial_prg] (it merges `$4020-$5FFF`
-    /// always and `$6000-$7FFF` never); it composes D7-D2 from the CPU bus
-    /// latch, which is what a RAM-executed read of the window needs.
+    /// always); `$6000-$7FFF` reads here keep all 8 bits. It composes D7-D2
+    /// from the CPU bus latch, which is what a RAM-executed read of the
+    /// window needs.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
         if (0x8000..=0xFFFF).contains(&addr) && self.jumper_read_enabled() {
             0x03
