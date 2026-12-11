@@ -287,6 +287,15 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual((self.backup / "CNROM.xhtml").read_bytes(), b"OLDC")
         self.assertIn("refreshed `CNROM.xhtml`", report.read_text())
 
+    def test_a_report_named_like_a_planned_backup_is_refused(self) -> None:
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup / "CNROM.xhtml"
+        rc = self.run_main(
+            "--pages", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
     def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
         for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):
             with self.subTest(report=str(report)):

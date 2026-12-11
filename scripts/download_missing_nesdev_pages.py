@@ -516,6 +516,13 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if report.is_relative_to(mirror) or entry_dir.is_relative_to(mirror):
             print("error: --report must be outside the mirror", file=sys.stderr)
             return 2
+        # Nor may it be the path of a stale copy this run keeps: the report
+        # is written last and would overwrite that backup (#719 review).
+        if backup_dir is not None and any(
+            report == backup_dir / dest.name for _, _, dest in plan
+        ):
+            print(f"error: --report {report} is a backup this run writes", file=sys.stderr)
+            return 2
         # An existing report is truncated in place, which needs only the
         # file to be writable; creating one needs its directory (#719 review).
         writable = (
