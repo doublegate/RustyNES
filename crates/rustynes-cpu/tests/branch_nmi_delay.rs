@@ -38,10 +38,12 @@ const NMI_HANDLER: u16 = 0x9000;
 /// `nmi_level` at the END of the same cycle (`Cpu::end_cycle` ->
 /// `handle_interrupts`), so `nmi_at = k` makes the line visible to the
 /// end-of-cycle sampler of CPU cycle `k` (1-based) and every cycle after it.
+/// With `pulse` set, the line is high for that one cycle only.
 struct NmiBus {
     ram: Vec<u8>,
     cycles: u64,
     nmi_at: u64,
+    pulse: bool,
 }
 
 impl Bus for NmiBus {
@@ -55,7 +57,11 @@ impl Bus for NmiBus {
         self.cycles += 1;
     }
     fn nmi_level(&self) -> bool {
-        self.cycles >= self.nmi_at
+        if self.pulse {
+            self.cycles == self.nmi_at
+        } else {
+            self.cycles >= self.nmi_at
+        }
     }
 }
 
@@ -67,7 +73,13 @@ impl Bus for NmiBus {
 /// asserted so a test cannot pass on the wrong path: a `BCC +0` that stopped
 /// being taken would land on the same `NOP` and give the same counts for
 /// some edges, but it takes 2 cycles, not 3.
-fn instructions_before_nmi_at(origin: u16, prog: &[u8], first_cycles: u8, nmi_at: u64) -> usize {
+fn instructions_before_nmi_at(
+    origin: u16,
+    prog: &[u8],
+    first_cycles: u8,
+    nmi_at: u64,
+    pulse: bool,
+) -> usize {
     let mut ram = vec![0xEA_u8; 0x1_0000];
     let base = usize::from(origin);
     ram[base..base + prog.len()].copy_from_slice(prog);
@@ -78,6 +90,7 @@ fn instructions_before_nmi_at(origin: u16, prog: &[u8], first_cycles: u8, nmi_at
         ram,
         cycles: 0,
         nmi_at,
+        pulse,
     };
     let mut cpu = Cpu::new();
     cpu.set_pc(origin);
@@ -103,7 +116,7 @@ fn instructions_before_nmi(prog: &[u8], nmi_at: u64) -> usize {
         [0xB0, ..] => 2, // BCS with C clear: not taken
         _ => 3,          // BCC taken without a page cross, LDA zp
     };
-    instructions_before_nmi_at(0x8000, prog, first_cycles, nmi_at)
+    instructions_before_nmi_at(0x8000, prog, first_cycles, nmi_at, false)
 }
 
 /// `BCC +0` with C clear after power-on: taken, no page cross, 3 cycles.
@@ -120,8 +133,27 @@ fn nmi_edge_during_taken_branch_c2_dispatches_one_instruction_later() {
     assert_eq!(
         instructions_before_nmi(&BCC_TAKEN, 2),
         2,
-        "a taken branch must defer an NMI that rose before its third cycle \
-         to the end of the following instruction"
+        "a taken branch must defer an NMI edge that became visible during \
+         its C2 to the end of the following instruction"
+    );
+}
+
+#[test]
+fn one_cycle_nmi_pulse_during_taken_branch_c2_is_latched_not_lost() {
+    // The line is high only at the end of C2, so it is low again for the
+    // rest of the branch. The edge LATCH (`mc_need_nmi`) must keep running
+    // while the dispatch copy is frozen: the NMI is still taken, one
+    // instruction late. If edge detection itself were frozen during C2, the
+    // pulse would be missed and no NMI would ever be dispatched.
+    assert_eq!(
+        instructions_before_nmi_at(0x8000, &LDA_ZP, 3, 2, true),
+        1,
+        "LDA zp control"
+    );
+    assert_eq!(
+        instructions_before_nmi_at(0x8000, &BCC_TAKEN, 3, 2, true),
+        2,
+        "a one-cycle pulse during a taken branch's C2 is latched and dispatched late"
     );
 }
 
@@ -169,7 +201,7 @@ fn nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll() {
     // `BCC +$10` at `$80FD`: operand at `$80FE`, PC `$80FF` -> `$810F`, so
     // the branch is taken and crosses a page: 4 cycles.
     assert_eq!(
-        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 2),
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 2, false),
         1,
         "the poll before the PCH fixup cycle should see an edge from C2"
     );

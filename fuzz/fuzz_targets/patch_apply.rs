@@ -16,7 +16,8 @@
 //!
 //! UPS and BPS check a CRC-32 of the patch itself and of the source ROM before
 //! they decode a single action, so raw input almost never reaches the decode
-//! loops. The "framed" modes therefore append a valid footer: source CRC over
+//! loops. The "framed" modes therefore prepend the encoded source size and
+//! append a valid footer: source CRC over
 //! the ROM, a target CRC taken from the input (so the final output check can
 //! pass or fail), and the patch CRC over everything before it. The raw modes
 //! keep the header and footer checks themselves under the fuzzer.
@@ -32,9 +33,9 @@
 //! | 0 | `apply_ips` | as given |
 //! | 1 | `apply_ips` | `PATCH` + body + `EOF` (+ the body's last 3 bytes as a truncation length when bit 3 of `data[0]` is set) |
 //! | 2 | `apply_ups` | as given |
-//! | 3 | `apply_ups` | `UPS1` + body + valid footer |
+//! | 3 | `apply_ups` | `UPS1` + source size + body + valid footer |
 //! | 4 | `apply_bps` (and `bps_metadata`) | as given |
-//! | 5 | `apply_bps` (and `bps_metadata`) | `BPS1` + body + valid footer |
+//! | 5 | `apply_bps` (and `bps_metadata`) | `BPS1` + source size + body + valid footer |
 //! | 6 | `detect_and_apply` | as given, extension from `data[0] / 7 % 4` (`ips`, `UPS`, `bps`, unknown) |
 //!
 //! Mode 1 is the one that reaches IPS RLE records (a record with length 0)
@@ -55,10 +56,6 @@ use libfuzzer_sys::fuzz_target;
 #[allow(dead_code)]
 #[path = "../../crates/rustynes-frontend/src/patch.rs"]
 mod patch;
-
-/// Largest ROM the harness builds from one input (64 KiB): enough for every
-/// code path, small enough to keep each run fast.
-const MAX_ROM: usize = 0xFFFF;
 
 /// The bound `patch.rs` enforces on declared UPS/BPS output sizes (its own
 /// constant, not a copy).
@@ -86,11 +83,31 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// `magic` + `body` + a footer the UPS/BPS header checks accept: source CRC
-/// over `rom`, `target_crc`, then the CRC of everything before it.
+/// Append `n` in the UPS/BPS variable-width encoding (base 128, little
+/// endian, with the "subtract one after each continuation" step and the high
+/// bit marking the LAST byte).
+fn push_vlv(mut n: u64, out: &mut Vec<u8>) {
+    loop {
+        let low = (n & 0x7F) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(0x80 | low);
+            return;
+        }
+        out.push(low);
+        n -= 1;
+    }
+}
+
+/// `magic` + the encoded source size (`rom.len()`) + `body` + a footer the
+/// UPS/BPS header checks accept: source CRC over `rom`, `target_crc`, then
+/// the CRC of everything before it. Prepending the source size means the
+/// fuzzer does not have to rediscover it inside `body` before any source
+/// read, copy or XOR is reachable.
 fn framed(magic: &[u8], body: &[u8], rom: &[u8], target_crc: u32) -> Vec<u8> {
-    let mut p = Vec::with_capacity(magic.len() + body.len() + 12);
+    let mut p = Vec::with_capacity(magic.len() + 10 + body.len() + 12);
     p.extend_from_slice(magic);
+    push_vlv(rom.len() as u64, &mut p);
     p.extend_from_slice(body);
     p.extend_from_slice(&crc32(rom).to_le_bytes());
     p.extend_from_slice(&target_crc.to_le_bytes());
@@ -103,9 +120,9 @@ fuzz_target!(|data: &[u8]| {
     let [sel, lo, hi, c0, c1, c2, c3, rest @ ..] = data else {
         return;
     };
-    let rom_len = usize::from(u16::from_le_bytes([*lo, *hi]))
-        .min(MAX_ROM)
-        .min(rest.len());
+    // At most 65,535 bytes: enough for every code path, small enough to keep
+    // each run fast.
+    let rom_len = usize::from(u16::from_le_bytes([*lo, *hi])).min(rest.len());
     let (rom, body) = rest.split_at(rom_len);
     let target_crc = u32::from_le_bytes([*c0, *c1, *c2, *c3]);
 
@@ -143,7 +160,7 @@ fuzz_target!(|data: &[u8]| {
 
     if let Ok(out) = result {
         assert!(
-            out.len() <= bound.max(rom.len()),
+            out.len() <= bound,
             "patched output of {} bytes exceeds the format bound {bound}",
             out.len()
         );

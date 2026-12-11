@@ -790,8 +790,9 @@ impl Cpu {
         // NMI, only the edge LATCH above (`mc_need_nmi`) keeps sampling every
         // cycle; its DISPATCH copy (`mc_prev_need_nmi`) is frozen by the
         // `skip_irq_sample && skip_irq_sample_q` gate at the top of this
-        // function, so the quirk covers NMI too: an /NMI edge that rises
-        // before C3 of a taken branch is dispatched one instruction later
+        // function, so the quirk covers NMI too: an /NMI edge that becomes
+        // visible during C2 of a 3-cycle taken branch (after the poll before
+        // C2, before C3) is dispatched one instruction later
         // (pinned by `tests/branch_nmi_delay.rs`; `docs/cpu-6502.md`).
         if self.skip_irq_sample {
             return;

@@ -510,7 +510,18 @@ fn accuracycoin_rp2a03h_matches_the_default_revision() {
         summary_h.unknown,
     );
 
-    let diverging: Vec<String> = accuracy_coin_catalog::catalog()
+    let catalog = accuracy_coin_catalog::catalog();
+    assert_eq!(
+        g.len(),
+        catalog.len(),
+        "one decoded status per catalog entry"
+    );
+    assert_eq!(
+        h.len(),
+        catalog.len(),
+        "one decoded status per catalog entry"
+    );
+    let diverging: Vec<String> = catalog
         .iter()
         .zip(g.iter().zip(h.iter()))
         .filter(|(_, (a, b))| a != b)
@@ -528,8 +539,9 @@ fn accuracycoin_rp2a03h_matches_the_default_revision() {
     assert!(
         diverging.is_empty(),
         "AccuracyCoin result bytes differ between the default revision and RP2A03H \
-         ({} entries): record each in ADR 0033 rather than tuning it away",
-        diverging.len()
+         ({} entries): record each in ADR 0033 rather than tuning it away:\n  {}",
+        diverging.len(),
+        diverging.join("\n  ")
     );
     assert!(failing_h.is_empty(), "failing under RP2A03H: {failing_h:?}");
     assert_eq!(
