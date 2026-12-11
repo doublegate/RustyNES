@@ -43,6 +43,26 @@ Usage
     python3 scripts/download_missing_nesdev_pages.py
     python3 scripts/download_missing_nesdev_pages.py --dry-run
     python3 scripts/download_missing_nesdev_pages.py --report PATH
+
+Refreshing named pages (added 2026-12-10, v3.7.4 RS-3)
+======================================================
+
+The default mode only fills gaps: a page that is present but stale is
+never re-fetched. ``--pages`` refreshes named pages instead, by their
+upstream wiki title (``NES 2.0 Mapper 552``, ``User:TakuikaNinja/FDS
+Registers``, ``RAMBO-1``). Each page is saved under the crawler's
+filename transform (every non-``[A-Za-z0-9_]`` character becomes
+``_``), so the refreshed copy replaces the old one and every existing
+cross-reference keeps resolving. A page that already exists is copied
+into ``--backup-dir`` first, and the run refuses to start without one
+when any named page exists, so a stale copy is moved aside rather than
+lost. Only an HTTP 200 body replaces a page; a 404 or a fetch error
+leaves the old copy in place. Run ``process_raw_nesdev_pages.py``
+afterwards, as for any raw download::
+
+    python3 scripts/download_missing_nesdev_pages.py \\
+        --pages "RAMBO-1" "NES 2.0 Mapper 552" \\
+        --backup-dir salvaged/nesdev-wiki-pre-refresh-2026-12-10
 """
 
 from __future__ import annotations
@@ -299,6 +319,79 @@ def list_missing(target: Path) -> Counter[str]:
     return unresolved
 
 
+def title_to_local_filename(title: str) -> str:
+    """The crawler's filename transform applied to an upstream title.
+
+    Spaces and underscores are the same thing in a MediaWiki title, and
+    every other non-``[A-Za-z0-9_]`` character (``:`` ``/`` ``.`` ``-``)
+    collapses to ``_``. The result is always a bare filename: it cannot
+    contain a path separator, so a title can never write outside the
+    mirror.
+    """
+    return re.sub(r"[^A-Za-z0-9_]", "_", title.strip().replace(" ", "_")) + ".xhtml"
+
+
+def refresh_pages(target: Path, args: argparse.Namespace) -> int:
+    """``--pages`` mode: re-fetch named pages, backing up stale copies."""
+    plan: list[tuple[str, str, Path]] = []
+    for title in args.pages:
+        if not title.strip():
+            print("error: empty page title", file=sys.stderr)
+            return 2
+        wiki_title = title.strip().replace(" ", "_")
+        url = f"{NESDEV_BASE}/wiki/{urllib.parse.quote(wiki_title, safe=':/_-.()')}"
+        plan.append((title, url, target / title_to_local_filename(title)))
+
+    existing = [dest for _, _, dest in plan if dest.exists()]
+    backup_dir: Path | None = None
+    if existing:
+        if not args.backup_dir:
+            print(
+                f"error: {len(existing)} named page(s) already exist; pass "
+                "--backup-dir so the stale copies are kept",
+                file=sys.stderr,
+            )
+            return 2
+        backup_dir = Path(args.backup_dir).resolve()
+        if not args.dry_run:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+
+    refreshed: list[str] = []
+    added: list[str] = []
+    failed: list[str] = []
+    for title, url, dest in plan:
+        if args.dry_run:
+            state = "replace" if dest.exists() else "add"
+            print(f"  [dry] {dest.name:<45} <- {url} ({state})")
+            continue
+        status, body = fetch(url)
+        if status != 200 or not body:
+            failed.append(f"{dest.name} (HTTP {status}) from {url}")
+            print(f"  FAIL {dest.name:<45} <- {url}  (HTTP {status}; old copy kept)")
+        else:
+            if dest.exists():
+                assert backup_dir is not None
+                (backup_dir / dest.name).write_bytes(dest.read_bytes())
+                refreshed.append(dest.name)
+            else:
+                added.append(dest.name)
+            dest.write_bytes(body)
+            print(f"  OK   {dest.name:<45} <- {url}  ({len(body):,} B)")
+        time.sleep(max(args.delay_ms, 0) / 1000.0)
+
+    print()
+    print(f"Refreshed: {len(refreshed)}  Added: {len(added)}  Failed: {len(failed)}")
+    if backup_dir is not None and refreshed:
+        print(f"Stale copies kept in: {backup_dir}")
+    if args.report and not args.dry_run:
+        lines = ["# nesdev_wiki named-page refresh", "", f"Target: `{target}`", ""]
+        lines += [f"- refreshed `{n}`" for n in refreshed]
+        lines += [f"- added `{n}`" for n in added]
+        lines += [f"- FAILED {n}" for n in failed]
+        Path(args.report).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0 if not failed else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -322,6 +415,18 @@ def main(argv: list[str] | None = None) -> int:
         default=200,
         help="Inter-request delay in ms (default: 200 — polite throttle).",
     )
+    parser.add_argument(
+        "--pages",
+        nargs="+",
+        metavar="TITLE",
+        help="Refresh these pages by upstream wiki title instead of filling "
+        "missing ones (see 'Refreshing named pages' above).",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        help="With --pages: copy each existing local page here before "
+        "replacing it. Required when any named page already exists.",
+    )
     args = parser.parse_args(argv)
 
     if args.target:
@@ -331,6 +436,9 @@ def main(argv: list[str] | None = None) -> int:
     if not target.is_dir():
         print(f"error: {target} not a directory", file=sys.stderr)
         return 2
+
+    if args.pages:
+        return refresh_pages(target, args)
 
     missing = list_missing(target)
     print(f"Found {len(missing)} unique missing .xhtml filenames "

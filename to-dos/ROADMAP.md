@@ -1610,6 +1610,68 @@ and the sibling's integration. Slots are proposals for the maintainer.
 | `T-FCG-EEPROM-STATE` | v3.2.0's Bandai FCG state version 3 (the EEPROM protocol record) refused every v3.1.x state of mappers 16, 153 and 159. Read version 2 again, restoring the chip idle and deterministically. **DONE v3.3.0** (red first against blobs a v3.1.0 checkout wrote) | maintainer, 2026-10-15 | v3.3.0 |
 | `T-SURVEY-UNTICKETED` | Triage the 25 items of the line plan's oracle survey that no plan, ticket or CHANGELOG entry names (ACC-11/12/14, AV-01..03, CI-03/06, CR-04/05, DOC-10, LR-01/05/06/07, MAP-04/06, NET-05, PERF-01..03, PROV-01..04; PROV-01 shipped as `T-NTSC-PROVENANCE` under its ticket name): ticket each, or record why not. The survey lived only in session scratch until v3.2.0. **DONE v3.3.0**: all 25 dispositioned in the survey file; two new tickets | [`plans/research/v3.1-line-survey-oracle-backlog.md`](plans/research/v3.1-line-survey-oracle-backlog.md) | v3.3.0 |
 
+## Tickets for v3.7.4, v3.7.5 and later (minted 2026-12-10)
+
+Minted from the 2026-12 digest synthesis,
+`docs/digests/analysis/SYNTHESIS-2026-12.md`; the plan is
+[`plans/v3.7.4-plan.md`](plans/v3.7.4-plan.md), which holds the waves, the
+gates and the ten maintainer decisions (MD-1 to MD-10). The Backlog column
+gives the synthesis ID. ACC-05 keeps its line-plan name and moves from v3.8.0
+into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
+
+| Ticket | What | Backlog | Slot |
+| --- | --- | --- | --- |
+| `T-CPU-BRANCH-NMI-PIN` | Pin the taken-branch NMI delay with a test and a mutant; fix the self-contradicting comment at `cpu.rs:787-789` | AO-7, D12 | v3.7.4 wave 1 |
+| `T-FUZZ-PATCH-APPLY` | A `patch_apply` fuzz target for IPS (with RLE), BPS and UPS | TI-1 | v3.7.4 wave 1 |
+| `T-FDS-LEDGER-WATCHDOG-ROW` | `docs/accuracy-ledger.md:46` states the FDS watchdog condition wrongly (counters reset while `$4023.D0 = 0`; the IRQ needs D7 = 1) | D13 | v3.7.4 wave 1 |
+| `T-HEADER-HORI-TRACK` | NES 2.0 expansion code `$50` (Hori Track) in `header.rs` | IN-1 | v3.7.4 wave 1 |
+| `T-STATE-CONTROLLER-MISMATCH` | A save state made with another controller type (Zapper, Four Score) is refused cleanly | IN-6 | v3.7.4 wave 1 |
+| `T-ACCURACYCOIN-RP2A03H` | AccuracyCoin run under `Cpu2A03Revision::Rp2A03H`; any divergence recorded in ADR 0033 | AO-8 | v3.7.4 wave 1 |
+| `T-PPU-OAMADDR-REGION-GATE` | The OAMADDR-write corruption region gate pinned by a PAL negative test | AO-9 | v3.7.4 wave 1 |
+| `T-FIREWALL-RESEARCH-TREES` | MesenCE binaries as a black-box oracle; emu-russia/breaks, teaguecl and rainbow-net per-tree rules in `docs/agents/provenance-firewall.md` (MD-4, MD-5). **DONE in the v3.7.4 plan PR** | RS-1 | v3.7.4 wave 1 |
+| `T-WIKI-MIRROR-REFRESH-2612` | Refresh the gitignored `nesdev_wiki/` mirror (dated 2026-05-23) for the pages the synthesis needs. **DONE in the v3.7.4 plan PR**: 24 pages via `download_missing_nesdev_pages.py --pages`, verifier 0 unresolved | RS-3 | v3.7.4 wave 1 |
+| `T-M132-READ-DECODE` | Mapper 132 reads decode with the wiki's `$E100` mask; the GeraNES comment replaced by the wiki citation, history recorded (MD-7) | MP-2, D6 | v3.7.4 wave 1 |
+| `T-M184-CHR-MSB` | Sunsoft-1 (184) forces the MSB of the upper CHR bank | MP-3, D7 | v3.7.4 wave 1 |
+| `T-FCG-SDA-DIRECTION` | Bandai LZ93D50 `$800D` bit 7 (direction) gates SDA, for the 24C02 and the mapper-157 X24C01 | MP-4, D5 | v3.7.4 wave 1 |
+| `T-VRC2-6000-LATCH` | VRC2 `$6000-$6FFF` is a 1-bit latch on boards without RAM | MP-5, D14 | v3.7.4 wave 1 |
+| `T-M185-SUBMAPPER0` | Mapper 185's submapper-0 rule re-derived from the wiki, the Mesen2 citation replaced, history recorded (MD-7) | MP-6, D10 | v3.7.4 wave 1 |
+| `T-MAPPERS-552-183-487-595` | Four documented mappers: 552, 183, 487, 595 (217 families to 221) | MP-7 | v3.7.4 wave 2 |
+| `T-RAMBO1-TEAGUECL` | RAMBO-1 (64) against the teaguecl suite (six MIT ROMs, 65 tests, committed; `hdl/` never opened) | MP-1, D11 | v3.7.4 wave 2 |
+| `T-MMC5-AUDIO-240HZ` | MMC5 envelope and length on a fixed M2/7424 divider, phase 0 at power-on (MD-9) | AO-1, D2 | v3.7.4 wave 3 |
+| `T-MMC5-PCM` | MMC5 PCM: 8-bit `$5011`, the `$00` IRQ, the `$5010` read, the read-mode latch; the oracle-vs-sibling `$5010` stem | AO-2, TI-4, D3 | v3.7.4 wave 3 |
+| `T-MMC3-C001-OR` | MMC3 `$C001` double write ORs the counter with `$80` (Sharp) or `$FF` (NEC), BestEffort (MD-8) | AO-3, D4 | v3.7.4 wave 3 |
+| `T-FDS-REFRESH-WATCHDOG` | The FDS DRAM-refresh watchdog (ACC-05, moved from v3.8.0) | AO-5 | v3.7.4 wave 3 |
+| `T-PAL-OAM-REFRESH` | The 2C07's forced OAM refresh across scanlines 265-310 | AO-6, D8 | v3.7.4 wave 3 |
+| `T-PPU-OPEN-BUS-DECAY` | Open-bus decay default about 21 ms (38,400 CPU cycles), a hardware option; joint with the sibling, one epoch rise (MD-3) | AO-4, D1 | v3.7.4 wave 3 |
+| `T-MISTER-MMC5-AUDIO-DIVIDER` | The sibling's MMC5 audio on the same divider; the recorded departures removed | AM-1 | v3.7.4 wave 4 |
+| `T-MISTER-MMC3-C001-OR` | The `$C001` OR quirk in the sibling's MMC3, with a stem and a mutant | AM-2 | v3.7.4 wave 4 |
+| `T-MISTER-OPEN-BUS-DECAY` | The sibling's decay constant to the MD-3 default; the circular "at least 523 ms" rationale retired | AM-3 | v3.7.4 wave 4 |
+| `T-MISTER-FDS-WATCHDOG` | The FDS watchdog in the sibling's RTL | AM-4 | v3.7.4 wave 4 |
+| `T-DBG-DMC-INTERNALS` | DMC shifter, bits and bytes remaining, address and DMA pending in the APU panel, MCP and DAP | DB-1 | v3.7.4 wave 5 |
+| `T-TRACE-SYNC-BIT` | An observation-only SYNC bit in the trace and co-sim columns | DB-2 | v3.7.4 wave 5 |
+| `T-GUEST-PROFILER` | Inclusive and exclusive cycles per JSR target and interrupt handler, over DAP and MCP, behind a feature | DB-3 | v3.7.4 wave 5 |
+| `T-DBG-CONTROLLER-SHIFT` | A controller strobe and shift-register view | DB-5 | v3.7.4 wave 5 |
+| `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 |
+| `T-COMPOSITE-BOARD-STAGE` | The board-level composite output stage as an optional filter, from published schematics | VC-1 | v3.7.4 wave 5 |
+| `T-PALETTE-DECODER-MATRICES` | Palette presets from datasheet decoder matrices | VC-2 | v3.7.4 wave 5 |
+| `T-HORI-TRACK-DEVICE` | The Hori Track device, BestEffort | IN-2 | v3.7.4 wave 5 |
+| `T-FAMICOM-DATA-RECORDER` | The Famicom Data Recorder, WAV or TAP, with movie and snapshot support | IN-3 | v3.7.4 wave 5 |
+| `T-FAMICOM-NETWORK-CONTROLLER` | The Famicom Network Controller (NES 2.0 `$3B`) | IN-4 | v3.7.4 wave 5 |
+| `T-POWERPAD-GESTURE-CHECK` | `powerpadgesture` run locally, result recorded | IN-5 | v3.7.4 wave 5 |
+| `T-RAINBOW-682` | Rainbow (682), BestEffort and tiered, Wi-Fi stubbed; only `NES/mapper-doc.md` read (MD-1) | MP-8 | v3.7.4 wave 5 |
+| `T-TAS-CONSOLE-VERIFIED` | 3-5 console-verified TASVideos movies replayed under `commercial-roms` | TI-2 | v3.7.4 wave 5 |
+| `T-MESENCE-CHANGELOG-CHECKS` | MesenCE 2.2.0 changelog entries turned into wiki-sourced checks and black-box comparisons (MD-4) | RS-2 | v3.7.4 wave 5 |
+| `T-FDSMON-LICENCE` | `fdsmon`'s licence checked before any use as an FDS smoke ROM | RS-4 | v3.7.4 wave 5 |
+| `T-OAM-DECAY-WINDOW-OBS` | *Battletoads* with OAM decay on, observed and recorded; the window stays (MD-10) | AO-10, D9 | v3.7.4 wave 5 |
+| `T-PPU-VARIANTS-READBACK` | Palette and OAMDATA readback per PPU variant audited against `PpuRevision` | AO-11 | v3.7.4 wave 5 |
+| `T-MMC5A-REVISION` | An optional MMC5A revision | AO-12 | v3.7.4 wave 5 |
+| `T-N163-SOUNDRAM-INIT` | The N163 sound-RAM init ROMs run locally | AO-13 | v3.7.4 wave 5 |
+| `T-WIKI-EDIT-AUDIT-2611` | The 2026-11 wiki edits (mappers 179, 345, 359, 016, the Bandai FCG pinout, MMC5) audited against the code | AO-14 | v3.7.4 wave 5 |
+| `T-LOWPRIO-MAPPER-CHECKS` | Namco 108 power-on, 180 oversize PRG, 16 save size, 168 CHR-NVRAM, BNROM bus conflicts, the DMC-DMA extra joypad clock | AO-15 | v3.7.4 wave 5 |
+| `T-MISTER-FPGA-PEER-COMPARE` | The FPGA AccuracyCoin ranking read by hand and compared | AM-5 | v3.7.4 wave 5 |
+| `T-EPSM-YM2608-RUST` | EPSM (NES 2.0 console type `$4`) through a pure-Rust YM2608 FM reimplementation from the chip's documentation; no ymfm dependency (MD-2). v3.7.5's sole focus | AU-2 | v3.7.5 |
+| `T-LUMACODE-CAPTURE` | Pixel-exact ground-truth captures with a Lumacode PPU digitizer compared against oracle frames; closes ADR 0043's "no hardware run" gap and adjudicates the open-bus decay. The hardware will be bought, no deadline (MD-6) | TI-3 | future, no release |
+
 ## Open questions blocking planning
 
 None block the v3.1.0 start. The open maintainer decisions are tabled under
