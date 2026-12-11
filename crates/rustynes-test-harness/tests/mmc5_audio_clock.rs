@@ -128,11 +128,11 @@ fn mmc5_length_expires_within_two_divider_ticks() {
     // Antigravity round). The 2A03's half frame is about 14,915 cycles
     // apart, so the old clock needed between 14,915 and 29,830.
     let n = spin_cycles(0x00);
+    let max_cycles = 2 * DIVIDER + 13;
     assert!(
-        (DIVIDER..=2 * DIVIDER + 13).contains(&n),
+        (DIVIDER..=max_cycles).contains(&n),
         "the length expired {n} CPU cycles after the load; two 240 Hz ticks \
-         take {DIVIDER}..={} cycles",
-        2 * DIVIDER + 10
+         take {DIVIDER}..={max_cycles} cycles"
     );
 }
 

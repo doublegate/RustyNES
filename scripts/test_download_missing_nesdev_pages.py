@@ -15,6 +15,7 @@ directory equal to the mirror destroyed the only copy.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -196,6 +197,25 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
         self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_symlink_inside_the_mirror_is_refused(self) -> None:
+        outside = self.backup.parent / "elsewhere.md"
+        link = self.mirror / "r.md"
+        link.symlink_to(outside)
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(link)), 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "POSIX permissions")
+    def test_a_read_only_report_directory_is_refused(self) -> None:
+        ro = self.backup.parent / "ro"
+        ro.mkdir()
+        ro.chmod(0o500)
+        try:
+            self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(ro / "r.md")), 2)
+        finally:
+            ro.chmod(0o700)
+        self.assertEqual(self.calls, [])
 
     def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
         for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):

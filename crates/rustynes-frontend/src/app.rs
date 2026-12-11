@@ -2170,7 +2170,7 @@ impl App {
     /// instead of being dropped. Returns whether the save succeeded.
     ///
     /// v3.7.4 audit (#695's final Antigravity round): these sites used
-    /// `self.save_config_or_warn();`, and since v3.7.2 a save also stages and
+    /// `let _ = self.save_config();`, and since v3.7.2 a save also stages and
     /// rotates the owner-only backups, so a failed backup, rotation or fsync
     /// vanished without a word (a `RetroAchievements` token change included).
     fn save_config_or_warn(&self) -> bool {

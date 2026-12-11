@@ -45,7 +45,7 @@ rows="$(gh api graphql --paginate -F owner="$owner" -F name="$name" -f query='
         nodes { id databaseId environment createdAt latestStatus { state } }
       }
     }
-  }' --jq '.data.repository.deployments.nodes[] | [.databaseId, (.environment // "NONE"), .createdAt, (.latestStatus.state // "NONE"), .id] | @tsv')"
+  }' --jq '.data.repository.deployments.nodes[] | [.databaseId, (if (.environment // "") == "" then "NONE" else .environment end), .createdAt, (.latestStatus.state // "NONE"), .id] | @tsv')"
 # Listed AFTER the deployments (Antigravity and CodeRabbit on #666): GitHub
 # creates an environment at or before its first deployment, so every deployment
 # listed above has its environment in this later list unless it was really

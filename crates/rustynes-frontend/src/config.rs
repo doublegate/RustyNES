@@ -2953,7 +2953,7 @@ fn newest_backup_already_holds(newest_backup: &Path, previous: &[u8]) -> bool {
     // else put in the slot into memory (v3.7.4 audit of #700's final
     // Antigravity round; `open_backup_slot` documents that threat model).
     let limit = u64::try_from(previous.len()).map_or(u64::MAX, |n| n.saturating_add(1));
-    let mut bytes = Vec::with_capacity(previous.len());
+    let mut bytes = Vec::with_capacity(previous.len().saturating_add(1));
     let holds = file.by_ref().take(limit).read_to_end(&mut bytes).is_ok() && bytes == previous;
     #[cfg(unix)]
     let holds = holds && narrow_backup_mode(&file).is_ok();

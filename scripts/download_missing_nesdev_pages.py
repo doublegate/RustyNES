@@ -341,6 +341,25 @@ def title_to_local_filename(title: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", title.strip().replace(" ", "_")) + ".xhtml"
 
 
+def exclusive_write(dest: Path, body: bytes) -> None:
+    """Create ``dest`` and write ``body`` to it, refusing if anything exists there.
+
+    ``O_CREAT | O_EXCL`` makes "does a backup already exist" and "create it"
+    one step, so a backup that appears between a check and the write can
+    never be replaced (a dangling symlink counts as existing). Raises
+    ``FileExistsError`` in that case; a failed write removes the partial
+    file. For the stale-copy backups, which must never overwrite an earlier
+    run's copy (v3.7.4 audit of #719's Antigravity round).
+    """
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+
+
 def atomic_write(dest: Path, body: bytes) -> None:
     """Write ``body`` to a temporary sibling, then rename it over ``dest``.
 
@@ -443,15 +462,25 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # Checked before any request, as every other refusal is: an
         # unwritable report used to fail only after every page had been
         # fetched and replaced (v3.7.4 audit of #704).
-        report = Path(args.report).resolve()
+        given = Path(args.report).absolute()
+        report = given.resolve()
+        mirror = target.resolve()
         if report.is_dir():
             print(f"error: --report {report} is a directory", file=sys.stderr)
             return 2
         if not report.parent.is_dir():
             print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
             return 2
-        if report == target.resolve() or report.is_relative_to(target.resolve()):
+        # Both the path as given and what it resolves to: a symlink inside the
+        # mirror that points outside it would otherwise pass, and the write
+        # would then go through the mirror's own entry.
+        if report.is_relative_to(mirror) or given.is_relative_to(target.absolute()):
             print("error: --report must be outside the mirror", file=sys.stderr)
+            return 2
+        if not os.access(report.parent, os.W_OK) or (
+            report.exists() and not os.access(report, os.W_OK)
+        ):
+            print(f"error: --report {report} is not writable", file=sys.stderr)
             return 2
 
     if args.dry_run:
@@ -490,15 +519,16 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
                     print(f"  FAIL {dest.name:<45} appeared during the run; left untouched")
                     continue
                 backup = backup_dir / dest.name
-                if backup.exists() or backup.is_symlink():
-                    # Preflight found none; one appeared since. Never
-                    # overwrite a stale copy kept by an earlier run.
+                try:
+                    # Preflight found none; if one appeared since, refuse
+                    # rather than overwrite a stale copy kept by an earlier run.
+                    exclusive_write(backup, dest.read_bytes())
+                except FileExistsError:
                     failed.append(f"{dest.name} (backup {backup} appeared during the run)")
                     print(
                         f"  FAIL {dest.name:<45} its backup appeared during the run; left untouched"
                     )
                     continue
-                atomic_write(backup, dest.read_bytes())
                 atomic_write(dest, body)
                 refreshed.append(dest.name)
             else:

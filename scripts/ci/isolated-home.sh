@@ -64,10 +64,12 @@ fi
 # native or mixed form returns it in mixed form, which both accept.
 if command -v cygpath >/dev/null 2>&1; then
   if [ -n "${CARGO_HOME:-}" ]; then
-    CARGO_HOME="$(cygpath -m "$CARGO_HOME")"
+    CARGO_HOME="$(cygpath -m -- "$CARGO_HOME")"
+    export CARGO_HOME
   fi
   if [ -n "${RUSTUP_HOME:-}" ]; then
-    RUSTUP_HOME="$(cygpath -m "$RUSTUP_HOME")"
+    RUSTUP_HOME="$(cygpath -m -- "$RUSTUP_HOME")"
+    export RUSTUP_HOME
   fi
 fi
 
