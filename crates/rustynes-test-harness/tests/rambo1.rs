@@ -106,13 +106,16 @@ fn run(rom: &str, max_frames: u64) -> Report {
         "{rom}: still running after {max_frames} frames"
     );
     let mut raw = Vec::new();
+    let mut terminated = false;
     for off in 0..REPORT_MAX {
         let b = nes.peek(REPORT + off);
         if b == 0 {
+            terminated = true;
             break;
         }
         raw.push(b);
     }
+    assert!(terminated, "{rom}: report at $0304 has no NUL terminator");
     let text = String::from_utf8_lossy(&raw).into_owned();
     let tests = decode(&text);
     Report {
@@ -134,7 +137,7 @@ fn decode(text: &str) -> Vec<TestLine> {
         let Some((num, rest)) = line.split_once(' ') else {
             continue;
         };
-        if num.len() != 2 {
+        if num.len() != 2 || !num.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
         let Ok(number) = u8::from_str_radix(num, 16) else {

@@ -483,7 +483,8 @@ impl Mapper for Rambo1 {
                     // F-087: switching from A12 mode to CPU mode while the
                     // A12 filter is below 16 (A12 high or toggling in the
                     // last 16 falls) starts the CPU counter early.
-                    let early = !self.irq_cpu_mode && (value & 1) != 0 && self.a12_filter < 16;
+                    let early =
+                        !self.irq_cpu_mode && (value & 1) != 0 && self.a12_filter < A12_FILTER_FULL;
                     self.irq_cpu_mode = (value & 1) != 0;
                     // A full filter becomes "17": the next rise empties it
                     // without clocking, so the first pulse after `$C001` is
@@ -760,6 +761,12 @@ impl Mapper for Rambo1 {
             b
         };
         let bank_select = byte();
+        if bank_select > 0x0F {
+            // `$8000` stores a 4-bit index; nothing else can be saved.
+            return Err(MapperError::Invalid(format!(
+                "RAMBO-1 bank_select {bank_select:#04x} outside 0..=0x0F"
+            )));
+        }
         let prg_mode = byte() != 0;
         let chr_mode = byte() != 0;
         let chr_1k_mode = byte() != 0;
@@ -820,7 +827,8 @@ impl Mapper for Rambo1 {
                 )));
             }
         }
-        let c = scalar_len;
+        // The cursor must have walked exactly the scalar block.
+        assert_eq!(c, scalar_len, "RAMBO-1 load_state cursor out of step");
         self.regs.copy_from_slice(&data[1..17]);
         self.bank_select = bank_select;
         self.prg_mode = prg_mode;
@@ -1471,6 +1479,7 @@ mod tests {
             (1 + 16 + 12, 7),
             (1 + 16 + 14, 18),
             (1 + 16 + 4, 9),
+            (1 + 16, 0x10),
         ] {
             let mut bad = good.clone();
             bad[off] = val;
@@ -1483,6 +1492,21 @@ mod tests {
             m.load_state(&bad),
             Err(MapperError::UnsupportedVersion(3))
         ));
+    }
+
+    /// A CHR-RAM board's state carries the CHR RAM after the CIRAM.
+    #[test]
+    fn save_state_round_trips_chr_ram() {
+        let mut m = Rambo1::new(synth_prg(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xE000, 0);
+        m.ppu_write(0x0123, 0xA5);
+        m.ppu_write(0x2000, 0x5A);
+        let blob = m.save_state();
+        let mut m2 = Rambo1::new(synth_prg(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m2.load_state(&blob).unwrap();
+        assert_eq!(m2.ppu_read(0x0123), 0xA5);
+        assert_eq!(m2.ppu_read(0x2000), 0x5A);
+        assert_eq!(m2.save_state(), blob);
     }
 
     #[test]
