@@ -278,9 +278,14 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // CHR-RAM default suit 199, so no `synth_for` arm is needed: the MMC3 fixes
     // the last 8 KiB bank at $E000, which carries the reset vector, and the
     // board's CHR memory is RAM.
+    //
+    // 36 -> 37 in v3.7.4 (wave 2A): 552, the Taito X1-017 with its PRG bank
+    // bits in wired order (`NES_2.0_Mapper_552`). Its fixed last 8 KiB bank
+    // holds the reset vector, which `synth_rom` writes, so it needs no
+    // `synth_for` arm.
     assert_eq!(
         ids.len(),
-        36,
+        37,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

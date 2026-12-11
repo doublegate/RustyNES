@@ -276,7 +276,13 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // register set and the IRQ cadence but leaves the power-on banks and
         // the counter's mid-frame placement to this model. No redistributable
         // fixture either, so it cannot be gated.
-        | 222 => {
+        | 222
+        // --- v3.7.4 BestEffort (wave 2A), each written from its NESdev page
+        // in the local mirror with no accuracy gate behind it. 552 (Taito
+        // X1-017, wired PRG bit order): the 82 model with `[xxAB CDxx]`
+        // reversed; no 552 dump is staged, and 82's own dumps are what is
+        // gated (Core).
+        | 552 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -398,7 +404,7 @@ mod tests {
         // v3.7.2: 222 (CTC-31), documented behavioural prose only — the page is
         // a reference-emulator pointer and the model chooses what the prose
         // leaves open.
-        222,
+        222, 552, // v3.7.4: X1-017 in wired PRG order; page-only, no 552 dump.
     ];
 
     #[test]

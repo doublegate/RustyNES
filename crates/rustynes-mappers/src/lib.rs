@@ -227,7 +227,7 @@ pub use m077_irem_napoleon::Irem77;
 pub use m078_irem_jaleco78::{M78, M78Variant};
 pub use m079_ave_nina03_06::Nina0379;
 pub use m080_taito_x1_005::TaitoX1005;
-pub use m082_taito_x1_017::TaitoX1017;
+pub use m082_taito_x1_017::{PrgBitOrder, TaitoX1017};
 pub use m083_cony::Cony83;
 pub use m085_vrc7::Vrc7;
 pub use m087_jaleco87::Jaleco87;
@@ -1002,6 +1002,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m82)
         }
+        // v3.7.4: 552 is the same X1-017 with its PRG bank bits in the order
+        // the board wires them (`[xxAB CDxx]`, A13 at bit 5 down to A18 at
+        // bit 0), where 82 keeps the pre-2020 reading (`NES_2.0_Mapper_552`,
+        // "PRG Select 0/1/2"). BestEffort: page-only, no 552 dump staged.
+        552 => Box::new(
+            TaitoX1017::new_m552(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         151 => {
             // Konami VS (Vs. Gradius / Vs. The Goonies): Konami's VRC1
             // silicon on a Nintendo Vs. System board. Banking is byte-identical
