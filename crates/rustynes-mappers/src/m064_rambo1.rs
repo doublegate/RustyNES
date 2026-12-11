@@ -116,6 +116,10 @@ pub struct Rambo1 {
     irq_reload_pending: bool,
     irq_enabled: bool,
     irq_pending: bool,
+    /// A clock brought the counter to an expiry at the previous M2 fall;
+    /// /IRQ asserts at this fall if the interrupt is enabled now (F-050,
+    /// F-074). An expiry while disabled is lost.
+    irq_expire_pending: bool,
     irq_cpu_mode: bool, // false = scanline (A12), true = CPU cycle
     irq_prescaler: u8,  // /4 prescaler for CPU-cycle mode
 
@@ -195,6 +199,7 @@ impl Rambo1 {
             irq_reload_pending: false,
             irq_enabled: false,
             irq_pending: true,
+            irq_expire_pending: false,
             irq_cpu_mode: true,
             // The power-on counter is already running (F-088): it holds $FF
             // and its first clock falls on the first M2 cycle, so with no
@@ -310,8 +315,9 @@ impl Rambo1 {
         physical * NAMETABLE_SIZE + local
     }
 
-    /// Clock the 8-bit IRQ counter. Returns `true` if the IRQ line should
-    /// assert. Shared by scanline and CPU-cycle modes.
+    /// Clock the 8-bit IRQ counter. Returns `true` on an expiry; whether
+    /// /IRQ then asserts depends on the enable at the next M2 fall. Shared
+    /// by scanline and CPU-cycle modes.
     ///
     /// Three cases (teaguecl `docs/emulator_guide.md` 2.2; F-038, F-075,
     /// F-093, F-094): the first clock after `$C001` loads the latch
@@ -325,7 +331,7 @@ impl Rambo1 {
     /// chip gives one. Before v2.9.8 only the decrement path expired, which
     /// lost the post-`$C001` expiry *Skull & Crossbones* needs.
     fn clock_irq(&mut self) -> bool {
-        let expire = if self.irq_reload_pending {
+        if self.irq_reload_pending {
             self.irq_counter = self.irq_latch;
             self.irq_reload_pending = false;
             self.irq_counter == 0
@@ -335,8 +341,7 @@ impl Rambo1 {
         } else {
             self.irq_counter = self.irq_counter.wrapping_sub(1);
             self.irq_counter == 0
-        };
-        expire && self.irq_enabled
+        }
     }
 }
 
@@ -505,6 +510,16 @@ impl Mapper for Rambo1 {
     /// low (15 are not enough), and the short A12 highs of a line's eight
     /// sprite fetches, 1 or 2 falls apart, count once.
     fn notify_cpu_cycle(&mut self) {
+        // An expiry clocked at the previous fall drives /IRQ low at this one,
+        // provided the interrupt is enabled after this cycle's writes: an
+        // `$E001` in the clocking cycle or the next is in time, an `$E000`
+        // in either prevents it (F-050, F-074).
+        if self.irq_expire_pending {
+            self.irq_expire_pending = false;
+            if self.irq_enabled {
+                self.irq_pending = true;
+            }
+        }
         let mut a12_clock = false;
         if self.a12_level {
             a12_clock = self.a12_filter == 16;
@@ -513,9 +528,10 @@ impl Mapper for Rambo1 {
             self.a12_filter += 1;
         }
         if !self.irq_cpu_mode {
-            // A12 (scanline) mode.
+            // A12 (scanline) mode: /IRQ follows the clocking fall by one
+            // fall, so it falls at the second M2 fall after the A12 rise.
             if a12_clock && self.clock_irq() {
-                self.irq_pending = true;
+                self.irq_expire_pending = true;
             }
             return;
         }
@@ -523,7 +539,7 @@ impl Mapper for Rambo1 {
         self.irq_prescaler = self.irq_prescaler.wrapping_add(1);
         if self.irq_prescaler >= 4 {
             self.irq_prescaler = 0;
-            if self.clock_irq() {
+            if self.clock_irq() && self.irq_enabled {
                 self.irq_pending = true;
             }
         }
@@ -598,6 +614,7 @@ impl Mapper for Rambo1 {
         out.push(u8::from(self.irq_reload_pending));
         out.push(u8::from(self.irq_enabled));
         out.push(u8::from(self.irq_pending));
+        out.push(u8::from(self.irq_expire_pending));
         out.push(u8::from(self.irq_cpu_mode));
         out.push(self.irq_prescaler);
         out.push(u8::from(self.a12_level));
@@ -611,8 +628,8 @@ impl Mapper for Rambo1 {
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
-        // 1 (ver) + 16 (regs) + 14 one-byte scalars.
-        let scalar_len = 1 + 16 + 14;
+        // 1 (ver) + 16 (regs) + 15 one-byte scalars.
+        let scalar_len = 1 + 16 + 15;
         let expected = scalar_len + self.vram.len() + chr_part;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
@@ -652,6 +669,8 @@ impl Mapper for Rambo1 {
         self.irq_enabled = data[c] != 0;
         c += 1;
         self.irq_pending = data[c] != 0;
+        c += 1;
+        self.irq_expire_pending = data[c] != 0;
         c += 1;
         self.irq_cpu_mode = data[c] != 0;
         c += 1;
@@ -898,6 +917,51 @@ mod tests {
         }
         // Edge 1 reload 3; edges 2-4 -> 2,1,0 (assert).
         assert!(m.irq_pending());
+    }
+
+    /// A12 mode: /IRQ falls at the second M2 fall after the A12 rise, one
+    /// fall after the clocking fall, and only if the interrupt is enabled at
+    /// that fall (F-050, F-065, F-074; teaguecl `docs/emulator_guide.md` 2.2
+    /// and 3.7). An `$E001` in the clocking cycle or the next is in time, an
+    /// `$E000` in either prevents it, and an expiry while disabled is lost.
+    #[test]
+    fn a12_irq_asserts_one_fall_after_the_clocking_fall() {
+        let setup = || {
+            let mut m = fresh();
+            m.cpu_write(0xC000, 0);
+            m.notify_a12(false);
+            falls(&mut m, 40);
+            m.cpu_write(0xC001, 0);
+            pulse(&mut m, 20); // swallowed
+            m.notify_a12(false);
+            falls(&mut m, 20);
+            m
+        };
+        // Enabled early: not on the clocking fall, on the next one.
+        let mut m = setup();
+        m.cpu_write(0xE001, 0);
+        m.notify_a12(true);
+        falls(&mut m, 1); // the clocking fall: reload to 0, expiry
+        assert!(!m.irq_pending(), "not at the clocking fall");
+        falls(&mut m, 1);
+        assert!(m.irq_pending(), "at the next fall");
+        // $E001 written after the clocking fall is still in time.
+        let mut m = setup();
+        m.notify_a12(true);
+        falls(&mut m, 1);
+        m.cpu_write(0xE001, 0);
+        falls(&mut m, 1);
+        assert!(m.irq_pending(), "$E001 in the cycle after the clock");
+        // $E000 written after the clocking fall prevents it, for good.
+        let mut m = setup();
+        m.cpu_write(0xE001, 0);
+        m.notify_a12(true);
+        falls(&mut m, 1);
+        m.cpu_write(0xE000, 0);
+        falls(&mut m, 1);
+        m.cpu_write(0xE001, 0);
+        falls(&mut m, 4);
+        assert!(!m.irq_pending(), "an expiry while disabled is lost");
     }
 
     /// Latch 0 gives one expiry per `$C001` (F-075, F-093; `g5_a12_irq`
