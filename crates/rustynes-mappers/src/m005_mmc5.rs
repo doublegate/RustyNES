@@ -4000,6 +4000,32 @@ mod tests {
     }
 
     #[test]
+    fn debug_pcm_dac_reports_the_level_and_trip_without_acknowledging() {
+        // v3.7.4: the observer hook the `mmc5_pcmread` probe polls. It must
+        // read the DAC and the trip exactly, and unlike a `$5010` read it
+        // must not clear the trip.
+        let mut m = fresh(8, 8);
+        assert_eq!(m.debug_pcm_dac(), Some((0, false)), "power-on");
+        m.cpu_write(0x5010, 0x80);
+        m.cpu_write(0x5011, 0x40);
+        assert_eq!(m.debug_pcm_dac(), Some((0x40, false)));
+        m.cpu_write(0x5011, 0x00);
+        assert_eq!(m.debug_pcm_dac(), Some((0x40, true)), "a $00 trips");
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((0x40, true)),
+            "a second poll still sees the trip: nothing was acknowledged"
+        );
+        assert!(m.irq_pending(), "and the line is still asserted");
+        assert_eq!(m.cpu_read(0x5010), 0x80);
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((0x40, false)),
+            "a real $5010 read is what acknowledges"
+        );
+    }
+
+    #[test]
     fn pcm_nonzero_write_clears_the_trip() {
         let mut m = fresh(8, 8);
         m.cpu_write(0x5010, 0x80);

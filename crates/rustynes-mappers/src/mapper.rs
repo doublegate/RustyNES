@@ -907,10 +907,11 @@ pub trait Mapper: Send {
     ///
     /// Read-only and side-effect-free: unlike a `$5010` read it acknowledges
     /// nothing, so polling it cannot perturb emulation and the determinism
-    /// contract holds. The bus never calls it; it exists for the
-    /// `mmc5_pcmread` harness probe, which polls it once per CPU instruction to
-    /// record every DAC change. Not on any hot path, so it costs nothing in a
-    /// release build that never asks.
+    /// contract holds. Emulation never calls it (the bus only forwards it to
+    /// `Nes::debug_pcm_dac`); it exists for the `mmc5_pcmread` harness probe,
+    /// which polls it once per CPU instruction to record every DAC change. Not
+    /// on any hot path, so it costs nothing in a build that never asks.
+    #[must_use]
     fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
         None
     }

@@ -27,8 +27,9 @@
 //! PRG offset 383,315). Each trips the IRQ and the next byte clears it. An NMI
 //! whose peek lands on one rewinds the stream there, before the 256-byte run:
 //! where that happens depends on the CPU's timing, so the probe accepts a
-//! rewind at any `$00` and reports which one it was. In this model it is the
-//! lone `$00` at PRG offset 876,426 (frame 3,400). The ROM never sets `$5010` bit 7, so no
+//! rewind at any `$00` and reports which one it was. When this probe was
+//! written it was the lone `$00` at PRG offset 876,426 (frame 3,400); that is
+//! printed, never asserted. The ROM never sets `$5010` bit 7, so no
 //! trip reaches the CPU's /IRQ line ("Cart /IRQ line= NOT(irqTrip AND
 //! irqEnable)"). The probe reads the trip latch itself, through the
 //! side-effect-free `Nes::debug_pcm_dac` accessor; a `$5010` read would
@@ -203,6 +204,13 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
         nes.step_instruction();
         let (dac, now_trip) = nes.debug_pcm_dac().expect("still mapper 5");
         if dac != level {
+            // A change is a non-zero input, and every non-zero input clears
+            // the trip at once ("irqTrip = 0"), not at some later event.
+            assert!(
+                !now_trip,
+                "DAC change {} (to ${dac:02X}) left the PCM IRQ trip set",
+                got.len()
+            );
             let i = got.len();
             got.push(dac);
             level = dac;
@@ -210,7 +218,9 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
                 left = Some((i, nes.frame()));
             }
         }
-        if now_trip && !trip {
+        // Trips in the replay window are the next pass's business: record
+        // only those of the pass that leaves the stream.
+        if now_trip && !trip && left.is_none() {
             rises.push((got.len(), nes.frame()));
         }
         trip = now_trip;
@@ -219,10 +229,12 @@ fn record(nes: &mut Nes, want: &Expectation, budget: u64) -> Recording {
 
 /// Where the stream rewound, as `(j, r, replay)`: the `j`-th trip rise, `r`
 /// changes in, and the changes a restart from there produces. It is the
-/// latest `$00` at or before the departure `d` from which the recorded changes
-/// replay the sample: a restart whose first changes happen to continue the
-/// stream moves the departure later than the rewind, which this search allows
-/// for.
+/// latest `$00` at or before the departure `d` from which the WHOLE recorded
+/// tail (`got[r..]`, through the replay window) replays the sample: a restart
+/// whose first changes happen to continue the stream moves the departure later
+/// than the rewind, which this search allows for, and matching the whole tail
+/// rather than `got[r..=d]` keeps a one-change coincidence at a later `$00`
+/// from being taken for the rewind.
 fn find_rewind(got: &[u8], want: &Expectation, stream: &[u8], d: usize) -> (usize, usize, Vec<u8>) {
     want.trip_rises
         .iter()
@@ -232,9 +244,9 @@ fn find_rewind(got: &[u8], want: &Expectation, stream: &[u8], d: usize) -> (usiz
         .find_map(|(j, &r)| {
             let before = if r == 0 { 0 } else { want.changes[r - 1] };
             let replay = feed(before, stream).changes;
-            got[r..=d]
+            got[r..]
                 .iter()
-                .eq(replay.iter().take(d + 1 - r))
+                .eq(replay.iter().take(got.len() - r))
                 .then_some((j, r, replay))
         })
         .unwrap_or_else(|| {
@@ -247,6 +259,32 @@ fn find_rewind(got: &[u8], want: &Expectation, stream: &[u8], d: usize) -> (usiz
         })
 }
 
+/// The PRG of `rom`, after checking its header: an iNES mapper 5 image, no
+/// trainer (so PRG starts at offset 16), and as many PRG bytes as it declares.
+/// A wrong or truncated file fails here with a message, not on a slice index.
+fn prg_of<'a>(rom: &'a [u8], path: &std::path::Path) -> &'a [u8] {
+    assert!(
+        rom.len() > HEADER_LEN && rom[..4] == *b"NES\x1A",
+        "{} is not an iNES image",
+        path.display()
+    );
+    assert_eq!(
+        (rom[6] >> 4) | (rom[7] & 0xF0),
+        5,
+        "{} is not a mapper 5 image",
+        path.display()
+    );
+    assert_eq!(rom[6] & 0x04, 0, "a trainer would move PRG off offset 16");
+    let prg_len = usize::from(rom[4]) * 0x4000;
+    assert!(
+        rom.len() >= HEADER_LEN + prg_len,
+        "{} is truncated: {} bytes for {prg_len} bytes of PRG",
+        path.display(),
+        rom.len()
+    );
+    &rom[HEADER_LEN..HEADER_LEN + prg_len]
+}
+
 #[test]
 fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -254,6 +292,12 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         .join(ROM_PATH);
     let rom = match std::fs::read(&path) {
         Ok(r) => r,
+        // Only an absent ROM is a skip. A staged ROM that cannot be read (a
+        // permission error, a dangling symlink, an I/O failure) is a failure,
+        // or a broken local setup would report green.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            panic!("cannot read the staged ROM {}: {e}", path.display())
+        }
         Err(e) => {
             eprintln!(
                 "SKIP mmc5_pcmread: cannot read {}: {e}. HeeminTV's mmc5_pcmread_test \
@@ -265,7 +309,7 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         }
     };
 
-    let prg = &rom[HEADER_LEN..];
+    let prg = prg_of(&rom, &path);
     let first_zero = prg
         .iter()
         .position(|&b| b == 0)
@@ -274,6 +318,7 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         .windows(TERMINATOR_LEN)
         .position(|w| w.iter().all(|&b| b == 0))
         .expect("the stream ends in a run of 256 $00 bytes");
+    // `stream_len` indexes the terminator's first byte, inside `prg`.
     let stream = &prg[..stream_len];
     // The terminator's first byte trips the IRQ too; feed it with the stream.
     let want = feed(0, &prg[..=stream_len]);
@@ -317,10 +362,8 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         rises[0].1,
     );
 
-    // 3. Where the stream rewound.
+    // 2. Where the stream rewound, and every trip up to it and no other.
     let (j, r, replay) = find_rewind(&got, &want, stream, d);
-
-    // 2. Every trip up to the rewind, and no other.
     let got_rises: Vec<usize> = rises.iter().map(|r| r.0).collect();
     assert_eq!(
         got_rises,
@@ -345,7 +388,7 @@ fn mmc5_pcm_read_mode_streams_the_sample_and_trips_at_its_end() {
         rises[j].1,
     );
 
-    // 3, continued: the restart replays the sample and clears the trip.
+    // 3. The restart replays the sample and clears the trip.
     let n = RESTART_CHANGES.min(replay.len());
     assert_changes("after the restart", &got[r..r + n], &replay[..n]);
     assert!(

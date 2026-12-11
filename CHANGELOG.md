@@ -59,7 +59,8 @@ cycle-accurate core later replaced.
   No existing golden, snapshot or epoch fingerprint moved; *Shui Guan Pipe*
   adds one first `external_coverage` baseline.
 - **A local probe for HeeminTV's `mmc5_pcmread_test`** (v3.7.4, follow-up to
-  wave 3A's PCM read mode, defect D3). `tests/mmc5_pcmread.rs` runs the ROM
+  wave 3A's PCM read mode, defect D3).
+  `crates/rustynes-test-harness/tests/mmc5_pcmread.rs` runs the ROM
   from the gitignored `tests/roms/external/mmc5-pcmread/` (no licence is
   stated, so neither the ROM nor its source is committed; the test skips
   without them, as in CI) and records every MMC5 DAC change. All 355,265

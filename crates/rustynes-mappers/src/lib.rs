@@ -1974,6 +1974,13 @@ mod tests {
     }
 
     #[test]
+    fn debug_pcm_dac_is_none_without_an_mmc5_pcm_channel() {
+        // The `Mapper::debug_pcm_dac` default: only MMC5 overrides it.
+        let (_, mapper) = parse(&synth_nrom_rom(32, 8)).expect("NROM parses");
+        assert_eq!(mapper.debug_pcm_dac(), None);
+    }
+
+    #[test]
     fn version_is_non_empty() {
         assert_ne!(version(), "");
     }
