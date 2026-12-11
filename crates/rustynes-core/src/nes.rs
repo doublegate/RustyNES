@@ -1875,6 +1875,16 @@ impl Nes {
         self.bus.take_fds_trace()
     }
 
+    /// v3.7.4 — the MMC5 raw-PCM channel as `(dac, irq_trip)`: the 8-bit DAC
+    /// level and the PCM IRQ's trip latch. `None` when the loaded board has no
+    /// such channel. Side-effect-free (it acknowledges nothing, unlike a
+    /// `$5010` read) and off the hot path; the `mmc5_pcmread` harness probe
+    /// polls it once per [`Self::step_instruction`] to record the DAC.
+    #[must_use]
+    pub fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
+        self.bus.debug_pcm_dac()
+    }
+
     /// Re-serialize the (possibly-modified) FDS disk image to the headerless
     /// `.fds` byte layout so the host can write it to a side-car `.fds.sav`
     /// (keyed by [`Self::rom_sha256`]; a console booted from that file reports

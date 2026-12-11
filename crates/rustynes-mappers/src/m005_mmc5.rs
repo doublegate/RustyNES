@@ -2065,6 +2065,12 @@ impl Mapper for Mmc5 {
         // ack here.
     }
 
+    fn debug_pcm_dac(&self) -> Option<(u8, bool)> {
+        // v3.7.4: the DAC level and the trip, read without the `$5010`
+        // acknowledge (see the trait method).
+        Some((self.audio.pcm_sample, self.audio.pcm_irq_trip))
+    }
+
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
         let mut info = crate::mapper::MapperDebugInfo {
             mapper_id: 5,
@@ -3991,6 +3997,56 @@ mod tests {
         assert_eq!(m.cpu_read(0x5010), 0x80, "$5010 bit 7: trip AND enable");
         assert!(!m.irq_pending(), "reading $5010 acknowledges");
         assert_eq!(m.cpu_read(0x5010), 0x00, "the trip is clear");
+    }
+
+    #[test]
+    fn debug_pcm_dac_reports_the_level_and_trip_without_acknowledging() {
+        // v3.7.4: the observer hook the `mmc5_pcmread` probe polls. It must
+        // read the DAC and the trip exactly, and unlike a `$5010` read it
+        // must not clear the trip.
+        let mut m = fresh(8, 8);
+        assert_eq!(m.debug_pcm_dac(), Some((0, false)), "power-on");
+        m.cpu_write(0x5010, 0x80);
+        m.cpu_write(0x5011, 0x40);
+        assert_eq!(m.debug_pcm_dac(), Some((0x40, false)));
+        m.cpu_write(0x5011, 0x00);
+        assert_eq!(m.debug_pcm_dac(), Some((0x40, true)), "a $00 trips");
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((0x40, true)),
+            "a second poll still sees the trip: nothing was acknowledged"
+        );
+        assert!(m.irq_pending(), "and the line is still asserted");
+        assert_eq!(m.cpu_read(0x5010), 0x80);
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((0x40, false)),
+            "a real $5010 read is what acknowledges"
+        );
+    }
+
+    #[test]
+    fn debug_pcm_dac_sees_a_read_mode_trip_with_the_irq_disabled() {
+        // The `mmc5_pcmread` ROM's own configuration: `$5010 = $01`, read
+        // mode with the IRQ enable clear. A `$00` read trips the latch, the
+        // /IRQ line stays high and `$5010` reads bit 7 clear (trip AND
+        // enable), but the observer still reports the trip.
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5114, 0x81); // ROM bank 1 at $8000-$9FFF (mode 3)
+        m.cpu_write(0x5010, 0x01);
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(m.debug_pcm_dac(), Some((1, false)));
+        assert_eq!(m.cpu_read(0x8001), 0);
+        assert_eq!(m.debug_pcm_dac(), Some((1, true)), "the $00 read trips");
+        assert!(!m.irq_pending(), "the disabled IRQ never reaches the line");
+        assert_eq!(m.cpu_peek(0x5010), 0x00, "bit 7 is trip AND enable");
+        assert_eq!(m.debug_pcm_dac(), Some((1, true)), "the latch is still set");
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(
+            m.debug_pcm_dac(),
+            Some((1, false)),
+            "a non-zero read clears it, even one that does not change the level"
+        );
     }
 
     #[test]

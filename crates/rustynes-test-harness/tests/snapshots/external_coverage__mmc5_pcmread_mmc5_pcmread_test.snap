@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mmc5-pcmread/mmc5_pcmread_test.nes
+rom_sha256=557504f98d9476a25fbb52ad35cff7210dcc5cdcf6dbc327b5335329037fa24d
+frames=1141
+fb_bytes=245760
+cycles=33949770
+audio_samples=836505
+audio_fnv1a64=fd25faa914003eed
+checkpoint f900 fb_fnv1a64=918038d8e68a2325
+checkpoint f1100 fb_fnv1a64=918038d8e68a2325
