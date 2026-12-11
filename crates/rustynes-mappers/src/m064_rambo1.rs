@@ -157,25 +157,47 @@ impl Rambo1 {
                 chr_rom.len()
             )));
         };
+        // Power-on state, measured on a real chip (teaguecl
+        // `docs/emulator_guide.md` 1.3; F-001 to F-004, F-035, F-061, F-088,
+        // F-096): PRG R6/R7/RF = $1F, CHR registers 0 in the 1 KiB layout
+        // (K = 1), `$8000` = index F with P = 1, vertical mirroring whatever
+        // the header says, latch $FF, /IRQ asserted until `$E000`, and the
+        // counter already running in CPU-cycle mode. The header's mirroring
+        // is ignored: the chip drives CIRAM A10 itself from `$A000` bit 0.
+        // (A header claiming four-screen is kept, since the RAMBO-1 then
+        // does not drive the nametables at all.)
+        let mut regs = [0u8; 16];
+        regs[6] = 0x1F;
+        regs[7] = 0x1F;
+        regs[Self::RF] = 0x1F;
+        let mirroring = if mirroring == Mirroring::FourScreen {
+            Mirroring::FourScreen
+        } else {
+            Mirroring::Vertical
+        };
         Ok(Self {
             prg_rom,
             chr,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             chr_is_ram,
-            regs: [0; 16],
-            bank_select: 0,
-            prg_mode: false,
+            regs,
+            bank_select: Self::RF as u8,
+            prg_mode: true,
             chr_mode: false,
-            chr_1k_mode: false,
+            chr_1k_mode: true,
             mirroring,
             ciram_from_chr_a17: false,
-            irq_latch: 0,
-            irq_counter: 0,
+            irq_latch: 0xFF,
+            irq_counter: 0xFF,
             irq_reload_pending: false,
             irq_enabled: false,
-            irq_pending: false,
-            irq_cpu_mode: false,
-            irq_prescaler: 0,
+            irq_pending: true,
+            irq_cpu_mode: true,
+            // The power-on counter is already running (F-088): it holds $FF
+            // and its first clock falls on the first M2 cycle, so with no
+            // `$C001` the first expiry is about M2 cycle 1018 (F-098 gives
+            // 1018 +- 4 depending on power history).
+            irq_prescaler: 3,
             last_a12: false,
             a12_low_cycle: 0,
             cpu_cycle: 0,
@@ -646,8 +668,48 @@ mod tests {
         v.into_boxed_slice()
     }
 
+    /// The chip as it powers on, with the header claiming horizontal
+    /// mirroring (as the teaguecl `g1_power_on` ROM's header does on purpose).
+    fn power_on() -> Rambo1 {
+        Rambo1::new(synth_prg(32), synth_chr(64), Mirroring::Horizontal).unwrap()
+    }
+
+    /// A powered-on chip whose power-on /IRQ has been released by `$E000`,
+    /// the first thing a game's IRQ setup does.
     fn fresh() -> Rambo1 {
-        Rambo1::new(synth_prg(32), synth_chr(64), Mirroring::Vertical).unwrap()
+        let mut m = power_on();
+        m.cpu_write(0xE000, 0);
+        m
+    }
+
+    /// Power-on state (teaguecl `docs/emulator_guide.md` 1.3, findings
+    /// F-001 to F-004, F-035, F-061, F-096; `g1_power_on` tests 1 to 6): the
+    /// chip holds /IRQ low until `$E000`, all three switchable PRG windows
+    /// show bank `$1F`, every CHR window shows bank 0 in the 1 KiB layout
+    /// (K = 1), mirroring is vertical whatever the header says, the latch is
+    /// `$FF`, and `$8000` is index F with P = 1, so an `$8001` written before
+    /// any `$8000` lands in RF.
+    #[test]
+    fn power_on_state_matches_the_chip() {
+        let mut m = power_on();
+        assert!(m.irq_pending(), "/IRQ is asserted from power-on");
+        for addr in [0x8000u16, 0xA000, 0xC000, 0xE000] {
+            assert_eq!(m.cpu_read(addr), 0x1F, "PRG window {addr:#06x}");
+        }
+        for slot in 0..8u16 {
+            assert_eq!(m.ppu_read(slot * 0x400), 0, "CHR window {slot}");
+        }
+        assert!(m.chr_1k_mode, "K = 1 at power-on");
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(m.irq_latch, 0xFF);
+        // $8001 first: index F (RF), P = 1 puts RF at $8000.
+        m.cpu_write(0x8001, 5);
+        assert_eq!(m.cpu_read(0x8000), 5);
+        assert_eq!(m.cpu_read(0xC000), 0x1F);
+        assert_eq!(m.ppu_read(0x0000), 0, "CHR untouched by the $8001 write");
+        // $E000 releases it.
+        m.cpu_write(0xE000, 0);
+        assert!(!m.irq_pending());
     }
 
     fn select_write(m: &mut Rambo1, reg: u8, value: u8) {
