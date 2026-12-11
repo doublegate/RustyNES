@@ -72,107 +72,6 @@ cycle-accurate core later replaced.
 - **VRC4 save-state load is atomic.** `Vrc4::load_state` decoded the
   mirroring byte after overwriting the PRG and CHR registers, so a refused
   state left them changed; every fallible field is now decoded first.
-
-### Changed
-
-- **The provenance firewall names four more sources, tree by tree, and the
-  v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
-  maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a
-  black-box output oracle, while its source, pull requests and commit diffs
-  stay closed; emu-russia/breaks' wiki, `Docs/` and `Topo/` die studies may be
-  read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
-  research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
-  and only rainbow-net's `NES/mapper-doc.md` may be read.
-  `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
-  waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
-  the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
-  synthesis item. Nothing emulated changes.
-- **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
-  of the local NESdev wiki mirror.** The script only filled missing pages, so a
-  stale page was never re-fetched. The new mode takes upstream titles, saves
-  each under the mirror's filename rule so existing links keep resolving, and
-  refuses to replace an existing page unless `--backup-dir` keeps the old
-  copy. Before any request it also refuses two titles that name the same
-  file, a title that would leave `/wiki/`, a backup directory inside the
-  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
-  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
-  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
-  pins each refusal and the add, backup and report paths (seventeen tests, no
-  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
-  the 24 pages the synthesis needs.
-
-### Fixed
-
-- **Mapper 64 (Tengen RAMBO-1) now behaves like the chip, and a hardware
-  test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
-  (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
-  which pass on a real 337006 in an NTSC console, are committed with a harness
-  that decodes every per-test verdict (`crates/rustynes-test-harness/tests/rambo1.rs`, `test-roms`).
-  RustyNES passed 33 of the 65. From the research's measured findings (its
-  `hdl/` tree never opened, ADR 0037 MD-5), one finding per change, each red
-  first with a reverting mutant caught:
-  - the IRQ engine runs at M2 falls, with a 16-fall A12 filter (was "3 CPU
-    cycles low", the MMC3 rule);
-  - a `$C001` written while the A12 filter is full (A12 low for 16 falls)
-    swallows the next pulse, so the first scanline interrupt is on pulse L+2
-    and in real rendering on line L, not line L-1; with the filter not full
-    the first qualifying pulse counts and it is on pulse L+1;
-  - /IRQ falls one M2 fall after the clocking fall, testing the enable there,
-    in both modes;
-  - latch 0 expires once per `$C001`, not on every clock: the v2.9.8 rule
-    ("raises its IRQ when a reload lands on 0") held only for the reload after
-    `$C001`, which is the interrupt *Skull & Crossbones* needs;
-  - CPU-cycle mode's first expiry is 4(L+1)+2 cycles after `$C001` (was three
-    early), and four early after an A12-to-CPU switch with the filter low;
-  - the first reload loads the latch unchanged (there is no "+1 kick");
-  - PRG registers are 5 bits and `$E000` is bank `$1F`;
-  - power-on: PRG banks `$1F`, CHR in the 1 KiB layout, `$8000` index F with
-    PRG mode 1, vertical mirroring whatever the header says, latch `$FF`,
-    /IRQ asserted until `$E000`, and the counter already running in CPU mode.
-
-  RAMBO-1 games' frames move, so `EMULATION_EPOCH` rises from 10 to 11: a
-  v3.7.3 `.rnm` movie or netplay peer is refused with a reason. RAMBO-1 save
-  states from v3.7.3 still load (mapper section version 2 reads version 1).
-
-## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
-
-### Changed
-
-- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147**
-  (per-suite counts in [`docs/STATUS.md`](docs/STATUS.md)). Nine
-  upstream commits since `66e87112` (v3.6.2), and none adds or removes a
-  test: the catalog re-extracts byte for byte (152 rows, 147 scored, every
-  result address unchanged). `DMA Landing on Write` now checks the PPU
-  register mirrors, synced to VBlank, before it starts; the shared
-  return-address fix-up (`CopyReturnAddressToByte0`) had a bug fixed; the rest
-  is comments and saved bytes. RustyNES passes all 147 (135 pass, 12 pass with
-  a code, 0 fail) with no emulator change, and no game's frame, sample or bus
-  cycle moved, so the emulation epoch stays 10 (the epoch fingerprint reports
-  the battery as a new probe, since its ROM bytes changed, and nothing as
-  moved). The mirror ROM is rebuilt from the same commit (an unpatched build
-  reproduces upstream's ROM byte for byte).
-- **Every AccuracyCoin sub-test ROM is rebuilt from `a4807f1`.** All 34, of
-  which 31 had been built from upstream sources nobody recorded. 33 of the 34
-  run the same entry as before, chosen by the result address each writes, and
-  re-measure with the same verdict; what moved for them is the encoded
-  `(suite, test)` index (upstream reordered its tables) and the frame each
-  settles on. The 34th, `ppu-misc-2004-stress.nes`, is retargeted on purpose
-  (next entry). The MiSTer sibling's per-entry rung re-runs against the new
-  ROMs.
-- **`ppu-misc-2004-stress.nes` now runs `$2004 Stress Test`.** Since it was
-  first built it had run `$2007 Stress Test` (`$048E`), the same entry as
-  `ppu-misc-2007-stress.nes`, so `$2004 Stress Test` (`$048C`) had no sub-test
-  ROM while appearing to have one. It is retargeted to the entry its name
-  says, and RustyNES passes it. `implied-dummy-reads.nes` and
-  `implied-dummy-reads-v2.nes` remain one ROM under two names (byte-identical
-  before the rebuild too), now stated as
-  such.
-
-### Fixed
-
-- **`accuracycoin_status`'s doc comment gave the catalog as 151 result
-  addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
-  Playback Rate`.
 - **Mapper 132 (TXC 22211) read `$00` at `$4101-$4103`.** The read port
   decoded on the write mask `$E103`; `INES_Mapper_132` decodes reads on
   `$E100`, so every A8-set mirror returns `[xxxx SRRR]`, and D7-D4 now float
@@ -218,6 +117,104 @@ cycle-accurate core later replaced.
   unchanged with the test-ROM and commercial-ROM features (they include
   *TwinBee 3*, *Creatom* and *Battle Rush* among the affected boards), so the
   emulation epoch does not rise.
+- **Mapper 64 (Tengen RAMBO-1) now behaves like the chip, and a hardware
+  test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
+  (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
+  which pass on a real 337006 in an NTSC console, are committed with a harness
+  that decodes every per-test verdict (`crates/rustynes-test-harness/tests/rambo1.rs`, `test-roms`).
+  RustyNES passed 33 of the 65. From the research's measured findings (its
+  `hdl/` tree never opened, ADR 0037 MD-5), one finding per change, each red
+  first with a reverting mutant caught:
+  - the IRQ engine runs at M2 falls, with a 16-fall A12 filter (was "3 CPU
+    cycles low", the MMC3 rule);
+  - a `$C001` written while the A12 filter is full (A12 low for 16 falls)
+    swallows the next pulse, so the first scanline interrupt is on pulse L+2
+    and in real rendering on line L, not line L-1; with the filter not full
+    the first qualifying pulse counts and it is on pulse L+1;
+  - /IRQ falls one M2 fall after the clocking fall, testing the enable there,
+    in both modes;
+  - latch 0 expires once per `$C001`, not on every clock: the v2.9.8 rule
+    ("raises its IRQ when a reload lands on 0") held only for the reload after
+    `$C001`, which is the interrupt *Skull & Crossbones* needs;
+  - CPU-cycle mode's first expiry is 4(L+1)+2 cycles after `$C001` (was three
+    early), and four early after an A12-to-CPU switch with the filter low;
+  - the first reload loads the latch unchanged (there is no "+1 kick");
+  - PRG registers are 5 bits and `$E000` is bank `$1F`;
+  - power-on: PRG banks `$1F`, CHR in the 1 KiB layout, `$8000` index F with
+    PRG mode 1, vertical mirroring whatever the header says, latch `$FF`,
+    /IRQ asserted until `$E000`, and the counter already running in CPU mode.
+
+  RAMBO-1 games' frames move, so `EMULATION_EPOCH` rises from 10 to 11: a
+  v3.7.3 `.rnm` movie or netplay peer is refused with a reason. RAMBO-1 save
+  states from v3.7.3 still load (mapper section version 2 reads version 1).
+
+### Changed
+
+- **The provenance firewall names four more sources, tree by tree, and the
+  v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
+  maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a
+  black-box output oracle, while its source, pull requests and commit diffs
+  stay closed; emu-russia/breaks' wiki, `Docs/` and `Topo/` die studies may be
+  read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
+  research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
+  and only rainbow-net's `NES/mapper-doc.md` may be read.
+  `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
+  waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
+  the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
+  synthesis item. Nothing emulated changes.
+- **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
+  of the local NESdev wiki mirror.** The script only filled missing pages, so a
+  stale page was never re-fetched. The new mode takes upstream titles, saves
+  each under the mirror's filename rule so existing links keep resolving, and
+  refuses to replace an existing page unless `--backup-dir` keeps the old
+  copy. Before any request it also refuses two titles that name the same
+  file, a title that would leave `/wiki/`, a backup directory inside the
+  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
+  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
+  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
+  pins each refusal and the add, backup and report paths (seventeen tests, no
+  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
+  the 24 pages the synthesis needs.
+
+## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
+
+### Changed
+
+- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147**
+  (per-suite counts in [`docs/STATUS.md`](docs/STATUS.md)). Nine
+  upstream commits since `66e87112` (v3.6.2), and none adds or removes a
+  test: the catalog re-extracts byte for byte (152 rows, 147 scored, every
+  result address unchanged). `DMA Landing on Write` now checks the PPU
+  register mirrors, synced to VBlank, before it starts; the shared
+  return-address fix-up (`CopyReturnAddressToByte0`) had a bug fixed; the rest
+  is comments and saved bytes. RustyNES passes all 147 (135 pass, 12 pass with
+  a code, 0 fail) with no emulator change, and no game's frame, sample or bus
+  cycle moved, so the emulation epoch stays 10 (the epoch fingerprint reports
+  the battery as a new probe, since its ROM bytes changed, and nothing as
+  moved). The mirror ROM is rebuilt from the same commit (an unpatched build
+  reproduces upstream's ROM byte for byte).
+- **Every AccuracyCoin sub-test ROM is rebuilt from `a4807f1`.** All 34, of
+  which 31 had been built from upstream sources nobody recorded. 33 of the 34
+  run the same entry as before, chosen by the result address each writes, and
+  re-measure with the same verdict; what moved for them is the encoded
+  `(suite, test)` index (upstream reordered its tables) and the frame each
+  settles on. The 34th, `ppu-misc-2004-stress.nes`, is retargeted on purpose
+  (next entry). The MiSTer sibling's per-entry rung re-runs against the new
+  ROMs.
+- **`ppu-misc-2004-stress.nes` now runs `$2004 Stress Test`.** Since it was
+  first built it had run `$2007 Stress Test` (`$048E`), the same entry as
+  `ppu-misc-2007-stress.nes`, so `$2004 Stress Test` (`$048C`) had no sub-test
+  ROM while appearing to have one. It is retargeted to the entry its name
+  says, and RustyNES passes it. `implied-dummy-reads.nes` and
+  `implied-dummy-reads-v2.nes` remain one ROM under two names (byte-identical
+  before the rebuild too), now stated as
+  such.
+
+### Fixed
+
+- **`accuracycoin_status`'s doc comment gave the catalog as 151 result
+  addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
+  Playback Rate`.
 
 ### Security
 
