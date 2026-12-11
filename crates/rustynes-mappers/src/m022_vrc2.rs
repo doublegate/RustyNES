@@ -505,10 +505,8 @@ impl Mapper for Vrc2 {
         } else {
             None
         };
-        self.prg_lo = data[1];
-        self.prg_mid = data[2];
-        self.chr.copy_from_slice(&data[3..11]);
-        self.mirroring = match data[11] {
+        // Decoded before any field is written, so a bad blob changes nothing.
+        let mirroring = match data[11] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
             2 => Mirroring::SingleScreenA,
@@ -517,6 +515,10 @@ impl Mapper for Vrc2 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
+        self.prg_lo = data[1];
+        self.prg_mid = data[2];
+        self.chr.copy_from_slice(&data[3..11]);
+        self.mirroring = mirroring;
         self.vram.copy_from_slice(&data[12..core_len]);
         let (prg, rest) = data[core_len..].split_at(self.prg_ram.len());
         self.prg_ram.copy_from_slice(prg);
@@ -541,9 +543,11 @@ impl Vrc2 {
         }
     }
 
-    /// Bytes the v2 tail adds: the 8 KiB PRG-RAM, plus the 8 KiB CHR-RAM
-    /// when the cartridge has no CHR-ROM. Derived from the loaded ROM, so a
-    /// save and its load (same ROM, checked by the `.rns` hash tag) agree.
+    /// Bytes after the core: the PRG-RAM (whatever size the header gave;
+    /// none on a latch board), the 8 KiB CHR-RAM when the cartridge has no
+    /// CHR-ROM, and on a latch board (v3) the latch byte. Derived from the
+    /// loaded ROM, so a save and its load (same ROM, checked by the `.rns`
+    /// hash tag) agree.
     fn ram_block_len(&self) -> usize {
         self.prg_ram.len()
             + if self.chr_is_ram {
@@ -848,6 +852,24 @@ mod tests {
         m.cpu_write(0x6000, 0x3C);
         assert_eq!(m.cpu_read(0x6800), 0x3C);
         assert_eq!(m.cpu_read(0x7800), 0x3C);
+    }
+
+    /// A latch board with CHR-RAM: the v3 layout carries the CHR-RAM, then
+    /// the latch (review on #706).
+    #[test]
+    fn vrc2_latch_board_with_chr_ram_round_trips() {
+        let mut rom = vrc2_image(22, 0, None, false);
+        rom[5] = 0; // CHR-RAM
+        rom.truncate(16 + 32 * 1024);
+        let (_c, mut m) = crate::parse(&rom).unwrap();
+        m.cpu_write(0x6000, 0x01);
+        m.ppu_write(0x0123, 0xA7);
+        let blob = m.save_state();
+        assert_eq!(blob[0], 3);
+        let (_c, mut m2) = crate::parse(&rom).unwrap();
+        m2.load_state(&blob).unwrap();
+        assert_eq!(m2.cpu_read(0x6000) & 0x01, 1, "latch restored");
+        assert_eq!(m2.ppu_read(0x0123), 0xA7, "CHR-RAM restored");
     }
 
     #[test]

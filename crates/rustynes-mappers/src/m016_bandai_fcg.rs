@@ -863,7 +863,8 @@ impl BandaiFcg {
             // the external X24C01's SCL ("External EEPROM Clock"). The ASIC's
             // PA12/PA13 inputs are grounded, so only `$0-$3` respond and
             // `$4-$7` do nothing; no CHR bank is selected by any of them. The
-            // SDA the external chip sees is the shared line, `$800D` bit 6.
+            // SDA the external chip sees is the shared line from `$800D`:
+            // bit 6, released (high) while bit 7 selects read (`host_sda`).
             0x0..=0x3 if self.variant == FcgVariant::Datach => {
                 self.ext_scl = value & 0x08 != 0;
                 let sda = host_sda(self.eeprom_ctrl);

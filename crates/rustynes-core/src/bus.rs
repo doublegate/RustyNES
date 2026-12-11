@@ -5663,8 +5663,14 @@ mod partial_drive_tests {
         seed(&mut bus);
         assert_eq!(bus.raw_cpu_read(0x6123), 0x81, "D0 latch, D7-D1 open bus");
         bus.cpu_write(0x6FFF, 0xFE);
-        seed(&mut bus);
-        assert_eq!(bus.raw_cpu_read(0x6000), 0x80, "latch cleared by D0 = 0");
+        // Float an odd byte, so a cleared latch must pull D0 low against it.
+        bus.cpu_write(0x0201, 0x81);
+        assert_eq!(bus.raw_cpu_read(0x0201), 0x81);
+        assert_eq!(
+            bus.raw_cpu_read(0x6000),
+            0x80,
+            "latch cleared drives D0 = 0"
+        );
         seed(&mut bus);
         assert_eq!(bus.raw_cpu_read(0x7000), 0x80, "$7000-$7FFF floats");
     }

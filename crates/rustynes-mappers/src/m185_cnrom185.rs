@@ -307,6 +307,14 @@ impl Mapper for CnRom185 {
                 )));
             }
         };
+        // Outside submappers 4-7 the register never disables CHR, so a
+        // disabled enable there is a state the board cannot reach.
+        if !chr_enabled && !matches!(data[3] & 0x0F, 4..=7) {
+            return Err(MapperError::Invalid(format!(
+                "mapper 185 submapper {} with CHR disabled",
+                data[3] & 0x0F
+            )));
+        }
 
         self.chr_reg_raw = data[1];
         self.chr_bank = data[2];
@@ -498,7 +506,9 @@ mod tests {
             Err(MapperError::UnsupportedVersion(1))
         ));
         let n = good.len();
-        for (at, value) in [(n - 2, 4u8), (n - 1, 2u8)] {
+        // A count of 4, an enable of 2, and (submapper 0) a disabled enable,
+        // which submapper 0 cannot reach.
+        for (at, value) in [(n - 2, 4u8), (n - 1, 2u8), (n - 1, 0u8)] {
             let mut bad = good.clone();
             bad[at] = value;
             m.cpu_write(0x8000, 0x02);
