@@ -353,6 +353,10 @@ def atomic_write(dest: Path, body: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(body)
+        # mkstemp creates 0o600; give the page the mode a plain write would.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
         os.replace(tmp, dest)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -384,7 +388,11 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             return 2
         seen[name] = title
         wiki_title = title.strip().replace(" ", "_")
-        if wiki_title.startswith("/") or ".." in wiki_title.split("/"):
+        if (
+            wiki_title.startswith("/")
+            or {".", ".."} & set(wiki_title.split("/"))
+            or re.search(r"[#?\\<>\[\]{}|]", wiki_title)
+        ):
             print(f"error: title {title!r} is not a wiki page title", file=sys.stderr)
             return 2
         url = f"{NESDEV_BASE}/wiki/{urllib.parse.quote(wiki_title, safe=':/_-.()')}"
@@ -392,14 +400,16 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
 
     existing = [dest for _, _, dest in plan if dest.exists()]
     backup_dir: Path | None = None
-    if existing:
-        if not args.backup_dir:
-            print(
-                f"error: {len(existing)} named page(s) already exist; pass "
-                "--backup-dir so the stale copies are kept",
-                file=sys.stderr,
-            )
-            return 2
+    if existing and not args.backup_dir:
+        print(
+            f"error: {len(existing)} named page(s) already exist; pass "
+            "--backup-dir so the stale copies are kept",
+            file=sys.stderr,
+        )
+        return 2
+    if args.backup_dir:
+        # Validated whenever it is given, so a page that appears during the
+        # run still has somewhere to go.
         backup_dir = Path(args.backup_dir).resolve()
         mirror = target.resolve()
         if backup_dir == mirror or backup_dir.is_relative_to(mirror):

@@ -77,7 +77,7 @@ cycle-accurate core later replaced.
   mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
   stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
   place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
-  pins each refusal and the add, backup and report paths (fifteen tests, no
+  pins each refusal and the add, backup and report paths (seventeen tests, no
   network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
 

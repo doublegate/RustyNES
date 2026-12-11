@@ -113,7 +113,7 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(self.calls, [f"{dl.NESDEV_BASE}/wiki/NES_2.0_Mapper_552"])
 
     def test_empty_and_traversing_titles_are_refused(self) -> None:
-        for bad in ("   ", "../etc/passwd", "/w/index.php", "User:a/../b"):
+        for bad in ("   ", "../etc/passwd", "/w/index.php", "User:a/../b", ".", "A#b", "A?x=1"):
             with self.subTest(title=bad):
                 self.assertEqual(self.run_main("--pages", bad), 2)
         self.assertEqual(self.calls, [])
@@ -123,6 +123,21 @@ class RefreshPagesTest(unittest.TestCase):
         rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.mirror / "old"))
         self.assertEqual(rc, 2)
         self.assertEqual(self.calls, [])
+
+    def test_backup_dir_is_validated_even_for_new_pages(self) -> None:
+        rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.mirror / "old"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    def test_written_page_has_the_umask_mode(self) -> None:
+        import os
+
+        umask = os.umask(0o022)
+        try:
+            self.assertEqual(self.run_main("--pages", "CNROM"), 0)
+        finally:
+            os.umask(umask)
+        self.assertEqual((self.mirror / "CNROM.xhtml").stat().st_mode & 0o777, 0o644)
 
     def test_backup_dir_without_pages_is_a_usage_error(self) -> None:
         with self.assertRaises(SystemExit) as cm:
