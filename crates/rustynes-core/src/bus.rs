@@ -3316,6 +3316,12 @@ impl SystemBus {
     /// itself and so calls `restore_sections` directly, paying one backup
     /// rather than two on run-ahead's per-frame path).
     ///
+    /// The APU's undrained host-rate samples are not in any snapshot, so the
+    /// rollback alone would empty them (it rebuilds the resampler). They are
+    /// lifted out first and handed back on a refusal, so a refused blob
+    /// leaves the pending audio too; a successful load still starts the
+    /// queue empty (v3.7.4, review on #713).
+    ///
     /// # Errors
     ///
     /// Returns [`SnapshotError`] for unknown sections, version mismatches,
@@ -3325,6 +3331,7 @@ impl SystemBus {
         save_state::parse_header(data)?;
         let mut backup = Vec::new();
         self.snapshot_into(&mut backup, [0; save_state::ROM_HASH_TAG_LEN]);
+        let pending_audio = self.apu.take_pending_audio();
         let applied = self.restore_sections(data);
         if applied.is_err() {
             // The bus's own fresh snapshot always restores (the round-trip
@@ -3335,6 +3342,7 @@ impl SystemBus {
                 rolled_back.is_ok(),
                 "rolling the bus back to its own snapshot failed: {rolled_back:?}"
             );
+            self.apu.put_pending_audio(pending_audio);
         }
         applied
     }
@@ -6101,5 +6109,86 @@ mod transactional_restore_tests {
         // And the unmodified blob still loads.
         bus.restore(&b).expect("B loads");
         assert_eq!(bus.snapshot(tag), b);
+    }
+
+    /// Review on #713: a refused restore must keep the APU's undrained
+    /// host-rate samples. The output queue is not serialized, so the
+    /// rollback (which restores the bus's own snapshot, and with it a
+    /// freshly built resampler) used to empty it: a blob with a valid header
+    /// and no sections, refused with `MissingSection` before any section is
+    /// applied, silently dropped the audio queued since the last drain.
+    /// Two buses run the same cycles; only one sees the refused blob, and
+    /// both must then drain the same, non-empty, samples.
+    #[test]
+    fn a_refused_restore_keeps_the_undrained_audio() {
+        let tag = [0u8; save_state::ROM_HASH_TAG_LEN];
+        let mut a = nrom_bus();
+        let mut b = nrom_bus();
+        // Pulse 1 sounding (constant volume 15, a period well inside range),
+        // so the resampler has deltas to emit.
+        for bus in [&mut a, &mut b] {
+            bus.cpu_write(0x4015, 0x01);
+            bus.cpu_write(0x4000, 0xBF);
+            bus.cpu_write(0x4002, 0xFD);
+            bus.cpu_write(0x4003, 0x00);
+        }
+        // An earlier state, so the late-refused blob below really changes
+        // the APU (its resampler phase, filters and channel timers) before
+        // the MAP section is refused, and the rollback has to undo that.
+        for _ in 0..1_000 {
+            a.cpu_clock();
+            b.cpu_clock();
+        }
+        let early = a.snapshot(tag);
+        for _ in 0..30_000 {
+            a.cpu_clock();
+            b.cpu_clock();
+        }
+        let blob = a.snapshot(tag);
+        assert_ne!(early, blob, "the two states differ");
+        let (_, body_off) = save_state::parse_header(&blob).expect("own header");
+        let header_only = &blob[..body_off];
+        assert!(
+            matches!(
+                a.restore(header_only),
+                Err(SnapshotError::MissingSection(_))
+            ),
+            "a header with no sections is refused"
+        );
+        // A blob refused only at its MAP section, after its BUS, PPU and APU
+        // sections (the APU's resampler included) have overwritten the
+        // running state with the earlier one, so the rollback really undoes
+        // an APU change: the queue survives that too.
+        let late_refusal = with_map_body(&early, &[]);
+        assert!(
+            matches!(
+                a.restore(&late_refusal),
+                Err(SnapshotError::SectionInvalid { ref tag, .. }) if tag == "MAP "
+            ),
+            "the MAP section is refused"
+        );
+        let expected = b.drain_audio();
+        assert!(!expected.is_empty(), "the run queued audio");
+        assert_eq!(
+            a.drain_audio(),
+            expected,
+            "the refused restores kept the queued audio"
+        );
+        // And the machine runs on as if neither refusal had happened: the
+        // rollback restores the resampler's own serialized state (phase,
+        // delta window, integrator, filters), so the next samples match too.
+        for _ in 0..30_000 {
+            a.cpu_clock();
+            b.cpu_clock();
+        }
+        let next = b.drain_audio();
+        assert!(!next.is_empty(), "the continued run queued audio");
+        assert_eq!(a.drain_audio(), next, "no discontinuity after a refusal");
+        // A successful load still starts the queue afresh.
+        for _ in 0..30_000 {
+            a.cpu_clock();
+        }
+        a.restore(&blob).expect("own snapshot loads");
+        assert!(a.drain_audio().is_empty(), "a load clears the queue");
     }
 }
