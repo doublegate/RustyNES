@@ -347,7 +347,7 @@ agy_blocking_section_count() {
 # merely mentions the token mid-line (a review of this very code) is neither counted nor stripped.
 agy_verdict_line() {
   awk -v nonce="$1" '
-    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
+    function cand(t) { t = tolower(t); gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
     cand($0) {
       c++
       t = $0; gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
@@ -355,7 +355,8 @@ agy_verdict_line() {
       pre = "AGY-VERDICT " nonce " BLOCKING="
       if (length(nonce) >= 16 && index(t, pre) == 1) {
         v = substr(t, length(pre) + 1)
-        if (v ~ /^[0-9]+$/) { good = 1; n = v + 0 }
+        # Kept as the digit string (leading zeros dropped): `v + 0` prints 1e+06 past 999999.
+        if (v ~ /^[0-9]+$/) { good = 1; n = v; sub(/^0+/, "", n); if (n == "") n = "0" }
       }
       next
     }
@@ -373,7 +374,7 @@ agy_verdict_line() {
 # appears, so neither is ever posted. stdin -> stdout. Args: $1 the run's nonce.
 agy_strip_verdict_lines() {
   awk -v nonce="$1" '
-    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
+    function cand(t) { t = tolower(t); gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
     cand($0) { next }
     { if (length(nonce) >= 16) { while ((i = index($0, nonce)) > 0) $0 = substr($0, 1, i - 1) "[nonce]" substr($0, i + length(nonce)) } print }'
 }

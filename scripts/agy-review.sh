@@ -767,13 +767,17 @@ agy_status_lock_open() {
   case "$wait" in ''|*[!0-9]*) wait=120 ;; esac
   mkdir -p -- "$dir" 2>/dev/null || { log "cannot create the status lock dir ${dir}"; return 1; }
   f="$dir/agy-status-${REPO//[^A-Za-z0-9_.-]/_}-${1//[^0-9]/}.lock"
-  exec {agy_status_lock_fd}>>"$f" || { agy_status_lock_fd=''; log "cannot open the status lock ${f}"; return 1; }
-  if ! flock -w "$wait" "$agy_status_lock_fd"; then
-    exec {agy_status_lock_fd}>&-
-    agy_status_lock_fd=''
+  # Opened into a LOCAL descriptor and published only once flock succeeds: the EXIT trap writes
+  # under the lock unless agy_status_lock_fd is set, so setting it while still blocked in flock (a
+  # SIGTERM there) would let the trap write without holding the lock.
+  local fd
+  exec {fd}>>"$f" || { log "cannot open the status lock ${f}"; return 1; }
+  if ! flock -w "$wait" "$fd"; then
+    exec {fd}>&-
     log "timed out after ${wait}s waiting for the agy-review status lock of PR #${1}"
     return 1
   fi
+  agy_status_lock_fd="$fd"
 }
 agy_status_lock_close() {
   [ -n "${agy_status_lock_fd:-}" ] || return 0

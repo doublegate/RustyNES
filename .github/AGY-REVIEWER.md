@@ -268,7 +268,7 @@ check as `/agy-review`, failing closed), never from a bot, and only with a
 non-empty reason, which becomes the status description
 (`acknowledged: <reason>`, cut to 140 characters). It sets `success` on that
 head, replies naming it, and runs no model. It is refused, with a reply naming
-the current head, when:
+the current head unless noted, when:
 
 - `<sha>` is not a prefix of the PR's **current** head. A push between your
   comment and the job moves the head, and an ack bound to "whatever the head is
@@ -279,7 +279,7 @@ the current head, when:
   round to acknowledge; re-run with `/agy-review`;
 - a review of the head is still pending, or a round **finished after** the ack
   was written: read the new round and ack again;
-- `AGY_COMMIT_STATUS=off`: there is no status to set.
+- `AGY_COMMIT_STATUS=off`: there is no status to set (refused without a reply).
 
 An ack whose permission lookup, head or status lookup fails, or whose
 timestamps are unusable, changes nothing and turns the job red (a 404 from the
