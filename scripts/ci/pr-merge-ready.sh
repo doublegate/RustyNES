@@ -123,7 +123,14 @@ if [ -n "$agy_body" ]; then
 fi
 
 if [ -n "$st_state" ]; then
-  if [ "$st_state" = success ]; then
+  # A commit status is keyed by (repository, sha, context), not by PR: a success set while the same
+  # commit sat on another PR (or before a reopen) must not vouch for THIS PR's review. So the PR's
+  # own review comment must exist and, where it names a sha, name this head.
+  if [ "$st_state" = success ] && [ -z "$agy_body" ]; then
+    fail "agy-review is success on ${head:0:12}, but this PR has no Antigravity review comment"
+  elif [ "$st_state" = success ] && [ -n "$r_sha" ] && [ "$r_sha" != "$head" ]; then
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round reviewed ${r_sha:0:12}"
+  elif [ "$st_state" = success ]; then
     ok "agy-review is success on ${head:0:12} (${st_desc})"
   else
     fail "agy-review is ${st_state} on ${head:0:12}: ${st_desc}"
@@ -165,6 +172,9 @@ if [ -n "$agy_posted" ]; then
   else
     fail "the final agy round (posted ${agy_posted}${r_at:+, reviewed-at ${r_at}}) has no maintainer-side reply after it; last maintainer activity ${last_maint:-never}"
   fi
+else
+  # Never skipped silently: with no review comment there is no final round to have answered.
+  fail "no Antigravity review comment on this PR, so no final round has been answered"
 fi
 
 # --- 3. unresolved review threads ------------------------------------------------------
