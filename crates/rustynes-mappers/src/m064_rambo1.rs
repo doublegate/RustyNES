@@ -403,6 +403,10 @@ impl Mapper for Rambo1 {
                 if addr & 1 == 0 {
                     self.irq_latch = value;
                 } else {
+                    // F-087: switching from A12 mode to CPU mode while the
+                    // A12 filter is below 16 (A12 high or toggling in the
+                    // last 16 falls) starts the CPU counter early.
+                    let early = !self.irq_cpu_mode && (value & 1) != 0 && self.a12_filter < 16;
                     self.irq_cpu_mode = (value & 1) != 0;
                     // A full filter becomes "17": the next rise empties it
                     // without clocking, so the first pulse after `$C001` is
@@ -423,7 +427,13 @@ impl Mapper for Rambo1 {
                     // test 8). With /IRQ one fall after the clock, the first
                     // expiry is at t = 4(L+1)+2, linear in L with no special
                     // case for 0 or 1.
-                    self.irq_cpu_countdown = 6;
+                    //
+                    // The one exception (F-087, `g4_cpu_irq` test 13, on the
+                    // console): an A12-to-CPU switch with the filter below 16
+                    // clocks first at t = 1, so the first expiry is at
+                    // 4(L+1)-2, four cycles early. A CPU-to-CPU rewrite is
+                    // not early, nor is a switch with the filter full.
+                    self.irq_cpu_countdown = if early { 2 } else { 6 };
                 }
             }
             0xE000..=0xFFFF => {
@@ -1123,6 +1133,32 @@ mod tests {
             }
         });
         assert_eq!(t, None, "$E000 in the expiry cycle");
+    }
+
+    /// F-087 (`g4_cpu_irq` test 13): an A12-to-CPU `$C001` while the A12
+    /// filter is below 16 gives the first expiry at 4(L+1)-2; with the
+    /// filter full, and for a CPU-to-CPU rewrite, it is 4(L+1)+2.
+    #[test]
+    fn a12_to_cpu_switch_with_the_filter_low_expires_early() {
+        let run = |a12_recent: bool, from_cpu: bool| {
+            let mut m = fresh();
+            m.cpu_write(0xC000, 2);
+            m.cpu_write(0xC001, u8::from(from_cpu));
+            m.notify_a12(false);
+            falls(&mut m, 40);
+            if a12_recent {
+                m.notify_a12(true);
+                falls(&mut m, 1);
+                m.notify_a12(false);
+                falls(&mut m, 4); // A12 fell 4 falls before the write
+            }
+            m.cpu_write(0xE001, 0);
+            m.cpu_write(0xC001, 1);
+            cpu_irq_fall(&mut m, 100, |_, _| {})
+        };
+        assert_eq!(run(true, false), Some(10), "filter low: 4(L+1)-2");
+        assert_eq!(run(false, false), Some(14), "filter full: 4(L+1)+2");
+        assert_eq!(run(true, true), Some(14), "CPU to CPU is never early");
     }
 
     /// The latch for the next interval is read 3 cycles after an expiry
