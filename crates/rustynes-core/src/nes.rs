@@ -2732,6 +2732,12 @@ impl Nes {
         // measured cost is recorded in `docs/frontend.md` § "Save state files".
         let mut backup = core::mem::take(&mut self.restore_backup);
         self.snapshot_core_into(&mut backup);
+        // v3.7.4 (review on #713): the APU's undrained samples are host
+        // output, in no snapshot, so the rollback below (which rebuilds the
+        // resampler from the backup) would empty them. Lift them out and hand
+        // them back on a refusal; on success the restored resampler's empty
+        // queue stands, as before. A move, so no allocation per frame.
+        let pending_audio = self.bus.apu.take_pending_audio();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -2751,6 +2757,7 @@ impl Nes {
                 rolled_back.is_ok(),
                 "rolling back to this core's own snapshot failed: {rolled_back:?}"
             );
+            self.bus.apu.put_pending_audio(pending_audio);
         }
         self.restore_backup = backup;
         applied?;
@@ -7028,5 +7035,90 @@ mod tests {
             fresh.rom_sha256(),
             "the identity stays the clean image's"
         );
+    }
+
+    /// The machine-level twin of the bus test for the #713 review: a refused
+    /// `Nes::restore` / `restore_quiet` rolls back to its own backup, which
+    /// rebuilds the resampler, so it too must keep the samples queued since
+    /// the last drain. A header with no sections is refused before any
+    /// section is applied.
+    #[test]
+    fn a_refused_machine_restore_keeps_the_undrained_audio() {
+        // The tone NSF sounds pulse 1, so a frame queues real samples.
+        let nsf = synth_tone_nsf();
+        let mut a = Nes::from_nsf(&nsf).unwrap();
+        let mut b = Nes::from_nsf(&nsf).unwrap();
+        a.run_frame();
+        b.run_frame();
+        // An earlier state for the late refusal below, so its applied
+        // sections really change the running machine's APU.
+        let early = a.snapshot();
+        for _ in 0..2 {
+            a.run_frame();
+            b.run_frame();
+        }
+        let blob = a.snapshot();
+        assert_ne!(early, blob, "the two states differ");
+        let (_, body_off) = save_state::parse_header(&blob).expect("own header");
+        let header_only = &blob[..body_off];
+        assert!(
+            matches!(
+                a.restore(header_only),
+                Err(SnapshotError::MissingSection(_))
+            ),
+            "loud restore refused"
+        );
+        assert!(
+            matches!(
+                a.restore_quiet(header_only),
+                Err(SnapshotError::MissingSection(_))
+            ),
+            "quiet restore refused"
+        );
+        // And refused late: the earlier state with its MAP body emptied, so
+        // its BUS, PPU and APU sections (the resampler with them) overwrite
+        // the running state before the NSF board refuses the MAP section,
+        // and the rollback really undoes an APU change.
+        let (_, early_off) = save_state::parse_header(&early).expect("own header");
+        let mut late_refusal = early[..early_off].to_vec();
+        for s in save_state::SectionIter::new(&early[early_off..]) {
+            let s = s.expect("own section");
+            let body: &[u8] = if s.tag == save_state::tag::MAP {
+                &[]
+            } else {
+                s.body
+            };
+            save_state::write_section(&mut late_refusal, s.tag, s.version, body);
+        }
+        for quiet in [false, true] {
+            let refused = if quiet {
+                a.restore_quiet(&late_refusal)
+            } else {
+                a.restore(&late_refusal)
+            };
+            assert!(
+                matches!(
+                    refused,
+                    Err(SnapshotError::SectionInvalid { ref tag, .. }) if tag == "MAP "
+                ),
+                "the MAP section is refused (quiet: {quiet})"
+            );
+        }
+        let expected = b.drain_audio();
+        assert!(!expected.is_empty(), "a frame queued audio");
+        assert_eq!(a.drain_audio(), expected, "every refusal kept the queue");
+        // The machines stay in step afterwards (no resampler discontinuity).
+        a.run_frame();
+        b.run_frame();
+        let next = b.drain_audio();
+        assert!(!next.is_empty(), "the continued run queued audio");
+        assert_eq!(a.drain_audio(), next, "the next frame's audio matches");
+        // A successful load, loud or quiet, still starts the queue afresh.
+        a.run_frame();
+        a.restore(&blob).expect("own snapshot loads");
+        assert!(a.drain_audio().is_empty(), "a loud load clears the queue");
+        a.run_frame();
+        a.restore_quiet(&blob).expect("own snapshot loads quietly");
+        assert!(a.drain_audio().is_empty(), "a quiet load clears the queue");
     }
 }
