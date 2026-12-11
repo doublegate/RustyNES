@@ -393,9 +393,8 @@ copies of the hosted service's docs and tests, Cloudflare's own credential
 documentation, and the tail record above.
 
 **Left in /tmp:** 53,776 files (5.1 GB) of the kinds above; the 181
-background-task output logs; another project's agent slug (37 files) and the
-three other projects' build trees, all of
-which belong to other projects; the zellij log and harness cache-state JSON.
+background-task output logs; another project's agent slug (37 files) and
+three other projects' build trees; the zellij log and harness cache-state JSON.
 
 ## Run 2026-10-27 23:53:24
 
