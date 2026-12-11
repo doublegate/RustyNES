@@ -61,6 +61,16 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **A page-crossing taken branch takes an NMI at its second poll** (v3.7.4
+  wave 3D). `CPU_interrupts` polls interrupts before the PCH fixup cycle (C4)
+  of a taken branch that crosses a page, as well as before C2, and a detection
+  at either point triggers the interrupt. The C4 poll covered IRQ only, so an
+  /NMI edge that arrived during C2 or C3 of a 4-cycle branch was taken one
+  instruction late. `Cpu::branch` now exposes the NMI edge latch at that poll;
+  a 3-cycle branch keeps its documented deferral. Wave 1A's ignored
+  expected-fail probe in `branch_nmi_delay.rs` is now an ordinary test.
+  nestest, blargg `cpu_interrupts_v2`, `instr_timing` and
+  `branch_timing_tests` are unchanged.
 - **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
   `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
   Bits 6-7 are open bus", so all four register addresses read the register.
