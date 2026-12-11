@@ -10,8 +10,13 @@
 //!                            H = CHR 4 KiB bank @ $1000 (bits 4-6)
 //! ```
 //!
-//! The high 4 KiB bank's selectable range is board-specific; the common decode
-//! used by every licensed game treats it as a 3-bit field `(v >> 4) & 7`.
+//! "The most significant bit of H is always set in hardware. (i.e. its range
+//! is 4 to 7)" (`nesdev_wiki/INES_Mapper_184.xhtml`), so the upper bank
+//! selects 4 KiB bank `H | 4`. Until v3.7.4 the upper bank used all three
+//! bits of `H`, which selected banks 0-3 whenever a game wrote `H < 4`
+//! (synthesis MP-3 / D7). The register keeps the written three bits; the
+//! forced MSB is applied where the bank is used, as the hardware wiring does,
+//! so it holds from power-on and the save-state layout is unchanged.
 //!
 //! There is **no IRQ**. Mirroring is fixed from the iNES header.
 //!
@@ -31,6 +36,10 @@ const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 const SAVE_STATE_VERSION: u8 = 1;
+
+/// The upper 4 KiB CHR bank's most significant bit, "always set in hardware"
+/// (`nesdev_wiki/INES_Mapper_184.xhtml`).
+const UPPER_BANK_MSB: u8 = 0x04;
 
 /// Sunsoft-1 mapper (iNES mapper 184).
 pub struct Sunsoft1 {
@@ -94,7 +103,10 @@ impl Sunsoft1 {
     fn chr_offset(&self, addr: u16) -> usize {
         let len = self.chr_rom.len().max(1);
         let half = (addr >> 12) & 0x01; // 0 = $0000, 1 = $1000
-        let bank = (self.chr_bank[half as usize] as usize) * CHR_BANK_4K;
+        let reg = self.chr_bank[half as usize];
+        // The upper bank's MSB is tied high (`INES_Mapper_184`).
+        let reg = if half == 1 { reg | UPPER_BANK_MSB } else { reg };
+        let bank = (reg as usize) * CHR_BANK_4K;
         (bank + (addr as usize & (CHR_BANK_4K - 1))) % len
     }
 }
@@ -175,8 +187,10 @@ impl Mapper for Sunsoft1 {
         };
         info.chr_banks
             .push(("CHR4k@0".into(), format!("{:#04x}", self.chr_bank[0])));
-        info.chr_banks
-            .push(("CHR4k@1".into(), format!("{:#04x}", self.chr_bank[1])));
+        info.chr_banks.push((
+            "CHR4k@1".into(),
+            format!("{:#04x}", self.chr_bank[1] | UPPER_BANK_MSB),
+        ));
         info
     }
 
@@ -240,6 +254,32 @@ mod tests {
         assert_eq!(m.ppu_read(0x1000), 5);
     }
 
+    /// MP-3 (D7). `nesdev_wiki/INES_Mapper_184.xhtml`: "The most significant
+    /// bit of H is always set in hardware. (i.e. its range is 4 to 7)". A
+    /// `$6000` write of `$00` therefore selects 4 KiB bank 4 at PPU `$1000`,
+    /// not bank 0; the lower bank keeps its full 0-7 range. The MSB is forced
+    /// from power-on, before any register write.
+    #[test]
+    fn upper_chr_bank_msb_is_forced() {
+        let mut m = Sunsoft1::new(
+            synth_prg(PRG_BANK_32K),
+            synth_chr_4k(8),
+            Mirroring::Vertical,
+        )
+        .unwrap();
+        assert_eq!(m.ppu_read(0x1000), 4, "power-on upper bank");
+        assert_eq!(m.ppu_read(0x0000), 0, "power-on lower bank");
+        m.cpu_write(0x6000, 0x00);
+        assert_eq!(m.ppu_read(0x1000), 4, "$6000=$00 selects upper bank 4");
+        assert_eq!(m.ppu_peek(0x1000), 4);
+        for h in 0..8u8 {
+            m.cpu_write(0x7FFF, h << 4);
+            assert_eq!(m.ppu_read(0x1000), h | 0x04, "H = {h}");
+        }
+        m.cpu_write(0x6000, 0x02);
+        assert_eq!(m.ppu_read(0x0000), 2, "the lower bank is not forced");
+    }
+
     #[test]
     fn write_outside_window_ignored() {
         let mut m = Sunsoft1::new(
@@ -248,12 +288,12 @@ mod tests {
             Mirroring::Vertical,
         )
         .unwrap();
-        m.cpu_write(0x6000, 0b0010_0001); // low=1, high=2
+        m.cpu_write(0x6000, 0b0010_0001); // low=1, high=2 (bank 2 | 4 = 6)
         assert_eq!(m.ppu_read(0x0000), 1);
-        assert_eq!(m.ppu_read(0x1000), 2);
+        assert_eq!(m.ppu_read(0x1000), 6);
         m.cpu_write(0x8000, 0b0111_0111); // ROM write — must not change banks
         assert_eq!(m.ppu_read(0x0000), 1);
-        assert_eq!(m.ppu_read(0x1000), 2);
+        assert_eq!(m.ppu_read(0x1000), 6);
     }
 
     #[test]

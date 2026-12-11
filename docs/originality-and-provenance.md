@@ -205,7 +205,8 @@ their comments, which records them as consulted:
 
 The maintainer classified all three on 2026-10-15 with the GeraNES and UNROM 512
 cases above: cross-referenced for documented behaviour, not recorded as §1
-derivations, and the comments are kept as written. The behaviour each names is on
+derivations, and the comments are kept as written (for mappers 132 and 185,
+until v3.7.4: see the next paragraph). The behaviour each names is on
 the board's NESdev page (`INES_Mapper_185`, `INES_Mapper_132`, and the Waixing
 mapper pages). The question was raised, not settled, by an automated review; like
 everything in this section it is a record of what the comments say and how the
@@ -213,6 +214,29 @@ maintainer classified them, open to a reviewer who reads the code against the
 sources. `m035_jy_asic.rs`, which also quotes Mesen2 in comments (`// Mesen: ...`),
 is a different case: it is a declared §1 derivation with a `// Provenance:`
 header, and those comments sit inside the derived region.
+
+**Mappers 132 and 185 re-derived from the wiki (v3.7.4, maintainer decision MD-7, 2026-12-10).**
+The v3.7.4 defect review (`docs/digests/analysis/SYNTHESIS-2026-12.md`, rows
+MP-2 and MP-6; defects D6 and D10) met the two cross-referenced modules above
+again, each with a real defect in the logic its comments credited to another
+emulator. The maintainer decided (MD-7) to re-derive the affected logic from
+the NESdev wiki alone, replace the emulator citations with wiki citations, and
+record the history here rather than delete it. No GeraNES or Mesen2 source was
+read for the change. What the comments said, and when:
+
+| Module | Old comment (verbatim) | Where and since | Now |
+| --- | --- | --- | --- |
+| `m132_txc_22211.rs` | module doc: "register-decode correctness verified against the reference emulators (`Mesen2`, `GeraNES`) and the nesdev wiki" | since the module was split out in v2.2.3 (`2db927c7`, 2026-07-23) | the register model is restated from `INES_Mapper_132` ("Registers") and checked against it line by line |
+| `m132_txc_22211.rs` | `cpu_read`: "The read is decoded on (addr & 0x0103) == 0x0100 (cross-referenced against the `GeraNES` reference emulator)." | wording from v2.3.0 (`be4fbef0`, 2026-08-05); the same decode since v2.2.3 | the read decodes on the page's mask `$E100` (D6: the old decode used the write mask `$E103`, so `$4101-$4103` read `$00`), with D7-D4 open bus |
+| `m185_cnrom185.rs` | module doc: "register-decode correctness verified against the `GeraNES` reference emulator (cross-referenced, not copied)" | wording from v2.3.0 (`be4fbef0`) | removed; the module cites `INES_Mapper_185` and `CNROM` |
+| `m185_cnrom185.rs` | `chr_enabled` field: "Powers on ENABLED (Mesen2 `CnromProtect`)"; `chr_enable_for`: "The per-submapper CHR-enable rule (Mesen2 CnromProtect): submapper 0 is a heuristic on the raw written latch" ("low nibble non-zero and the value not `$13`") | first in PR #116 (`1431c6b8`, 2026-06-17), in the module the v2.2.3 split moved to this file | submappers 4-7 compare the latch's low two bits with 0-3 (`INES_Mapper_185`); submapper 0 follows the online page's "Disable CHR-ROM for the first two reads from `$2007` after a reset and then enable it", with no register heuristic; disabled CHR reads `$FF`, which satisfies both *Mighty Bomb Jack* (J) checks on the `CNROM` page |
+
+The local wiki mirror's `CNROM.xhtml` says the submapper-0 values are
+"unknown" and predates the `$2007` rule, so the online pages were read on
+2026-12-10. Both *Mighty Bomb Jack* (J) revisions (PRG0 and PRG1) boot to
+their title screen before and after the change, with byte-identical frames at
+1,200 frames. Like the rest of this section this records what the code and its
+comments say; it is not a certification that no other expression survives.
 
 **Mapper 216 (Bonza / Magic Jewelry II), written from documented behavioural prose (v3.7.2).**
 NESdev publishes no register map for this board, so its behaviour comes from a

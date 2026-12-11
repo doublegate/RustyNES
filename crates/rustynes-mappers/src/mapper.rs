@@ -331,25 +331,28 @@ pub trait Mapper: Send {
     /// bus latch those zeros; this mask lets it keep what was floating there
     /// instead (core audit §4.5).
     ///
-    /// Consulted for every `$4020-$5FFF` read, and for `$8000-$FFFF` only on
+    /// Consulted for every `$4020-$5FFF` read, and for `$6000-$FFFF` only on
     /// a board that declares [`Self::may_drive_partial_prg`], so it costs
-    /// nothing on the `$6000-$FFFF` fetches that dominate CPU time. Default:
-    /// all 8 bits.
+    /// nothing on the `$6000-$FFFF` fetches that dominate CPU time on every
+    /// other board. Default: all 8 bits.
     fn cpu_read_driven_mask(&self, _addr: u16) -> u8 {
         0xFF
     }
 
-    /// Whether [`Self::cpu_read`] can leave some data bits of an
-    /// `$8000-$FFFF` read undriven, so the bus must merge
-    /// [`Self::cpu_read_driven_mask`] for `$8000-$FFFF` too. (`$6000-$7FFF`
-    /// is never merged.)
+    /// Whether [`Self::cpu_read`] can leave some data bits of a
+    /// `$6000-$FFFF` read undriven, so the bus must merge
+    /// [`Self::cpu_read_driven_mask`] for `$6000-$FFFF` too.
     ///
-    /// The bus always merges the mask for `$4020-$5FFF`, but `$8000-$FFFF`
+    /// The bus always merges the mask for `$4020-$5FFF`, but `$6000-$FFFF`
     /// is the hottest read path in the machine, so it asks there only a board
-    /// that declares this. Mapper 59's jumper read is the one board today: it
-    /// returns two DIP bits on D1-D0 and leaves D7-D2 to the CPU bus latch
-    /// (`nesdev_wiki/INES_Mapper_059`). Read once when the bus takes the
-    /// mapper, so it must not depend on runtime state. Default `false`.
+    /// that declares this. Two boards do: mapper 59's jumper read returns two
+    /// DIP bits on D1-D0 and leaves D7-D2 to the CPU bus latch
+    /// (`nesdev_wiki/INES_Mapper_059`), and (v3.7.4) a VRC2 without PRG-RAM
+    /// returns its 1-bit latch on D0 at `$6000-$6FFF` with "open bus for the
+    /// top 7 bits" (`nesdev_wiki/VRC2_and_VRC4`). Until v3.7.4 `$6000-$7FFF`
+    /// was never merged. Read once when the bus takes the mapper, so it must
+    /// not depend on runtime state (the VRC2's answer is fixed by its header
+    /// at construction). Default `false`.
     fn may_drive_partial_prg(&self) -> bool {
         false
     }
@@ -565,6 +568,20 @@ pub trait Mapper: Send {
     /// `true`. Never called by a debugger peek (`Self::nametable_fetch` and
     /// `Self::ppu_peek` stay side-effect-free). Default no-op.
     fn notify_ppu_read(&mut self, _addr: u16) {}
+
+    /// v3.7.4 — the CPU is reading `$2007` (PPUDATA): called with `true`
+    /// immediately before the PPU performs the read, and with `false`
+    /// immediately after it.
+    ///
+    /// Outside rendering the PPU's memory read for a `$2007` access happens
+    /// inside that bracket, so a board can tell it apart from a rendering
+    /// fetch. (During rendering the buffer reload lands a few dots later, from
+    /// the fetch on the bus; it falls outside the bracket.) Only mapper 185
+    /// uses it: for submapper 0, the wiki recommends "Disable `CHR-ROM` for
+    /// the first two reads from `$2007` after a reset and then enable it"
+    /// (`https://www.nesdev.org/wiki/INES_Mapper_185`). A `$2007` read is
+    /// rare, so the call is unconditional. Default: nothing.
+    fn notify_ppu_data_read(&mut self, _active: bool) {}
 
     /// Notify the mapper that the PPU is starting a new rendered scanline.
     ///

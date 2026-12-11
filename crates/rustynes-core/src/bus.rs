@@ -352,11 +352,12 @@ pub struct SystemBus {
     prg_may_unmap: bool,
     /// v3.7.2 — [`Mapper::may_drive_partial_prg`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points. When `false` (every
-    /// board but mapper 59) the `$8000-$FFFF` read path skips the per-read
-    /// `cpu_read_driven_mask` dispatch, as it always has; when `true` the bus
-    /// also merges the mask for `$8000-$FFFF`, exactly as it always does for
-    /// `$4020-$5FFF`. `$6000-$7FFF` is never merged, capability or not.
-    /// Constant per mapper type; NOT part of the save-state.
+    /// board but mapper 59 and a VRC2 without PRG-RAM) the `$6000-$FFFF` read
+    /// path skips the per-read `cpu_read_driven_mask` dispatch, as it always
+    /// has; when `true` the bus also merges the mask for `$6000-$FFFF`,
+    /// exactly as it always does for `$4020-$5FFF`. Until v3.7.4 `$6000-$7FFF`
+    /// was never merged; the VRC2's `$6000-$6FFF` latch drives D0 only.
+    /// Constant per board, fixed at construction; NOT part of the save-state.
     prg_partial_mask: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
@@ -1753,8 +1754,9 @@ impl SystemBus {
 
     /// Compose a mapper read with the CPU bus latch over the windows where a
     /// board drives only some data bits: `$4020-$5FFF` always, and
-    /// `$8000-$FFFF` only for a board that declares
-    /// [`Mapper::may_drive_partial_prg`] (mapper 59's jumper read). The
+    /// `$6000-$FFFF` only for a board that declares
+    /// [`Mapper::may_drive_partial_prg`] (mapper 59's jumper read; since
+    /// v3.7.4 also the VRC2's `$6000-$6FFF` 1-bit latch). The
     /// undriven bits keep the floating-latch value instead of the zeros a
     /// bare `cpu_read` would leak into them (v2.7.2, core audit §4.5).
     ///
@@ -1764,7 +1766,7 @@ impl SystemBus {
     /// a bus cycle. A board that always drives the whole byte (mask `$FF`, or
     /// no partial-PRG capability) gets `raw` back unchanged.
     fn compose_cpu_bus_latch(&self, addr: u16, raw: u8) -> u8 {
-        if addr < 0x6000 || (self.prg_partial_mask && addr >= 0x8000) {
+        if addr < 0x6000 || self.prg_partial_mask {
             let driven = self.mapper.cpu_read_driven_mask(addr);
             (self.open_bus & !driven) | (raw & driven)
         } else {
@@ -1832,6 +1834,16 @@ impl SystemBus {
                 // read consumes state keeps it (v3.2.0: the FFE trainer boot).
                 // The helper reads -- never writes -- `self.open_bus`, so a
                 // peek leaves the latch untouched.
+                // An address the board leaves floating shows the latch alone,
+                // as the production read does: the same gate (`$8000+` asks
+                // only a board that may unmap PRG), no partial-drive merge and
+                // no Game Genie substitution, which acts on the cartridge's
+                // driven byte (v3.7.4: a VRC2 latch board's `$7000-$7FFF`).
+                // `notify_floating_read` is not called: a peek is not a bus
+                // cycle.
+                if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) {
+                    return self.open_bus;
+                }
                 let raw = self.mapper.cpu_peek(addr);
                 let raw = self.compose_cpu_bus_latch(addr, raw);
                 self.apply_genie(addr, raw)
@@ -3623,7 +3635,12 @@ impl SystemBus {
                     // during φ2.
                     sub_dot: 2,
                 };
+                // v3.7.4: a replayed `$2007` read is a real PPUDATA read, so
+                // the mapper hears it bracketed like `ppu_register_read`'s
+                // (`Mapper::notify_ppu_data_read`; mapper 185 counts them).
+                adapter.mapper.notify_ppu_data_read(true);
                 let _ = self.ppu.cpu_read_register(7, &mut adapter);
+                adapter.mapper.notify_ppu_data_read(false);
             }
             0x4015 => {
                 let _ = self.apu.read_status();
@@ -4031,6 +4048,13 @@ impl SystemBus {
     /// PPU register read with side effects.
     fn ppu_register_read(&mut self, addr: u16) -> u8 {
         let reg = (addr & 7) as u8;
+        // v3.7.4: bracket a `$2007` read so a board can tell the PPU's
+        // memory read for it from a rendering fetch (mapper 185's
+        // submapper-0 rule; `Mapper::notify_ppu_data_read`).
+        let data_read = reg == 7;
+        if data_read {
+            self.mapper.notify_ppu_data_read(true);
+        }
         let mut adapter = PpuBusAdapter {
             mapper: self.mapper.as_mut(),
             nt_override: self.nt_mirroring_override,
@@ -4038,7 +4062,11 @@ impl SystemBus {
             // CPU bus access happens during φ2 → sub_dot 2 (M2-high).
             sub_dot: 2,
         };
-        self.ppu.cpu_read_register(reg, &mut adapter)
+        let value = self.ppu.cpu_read_register(reg, &mut adapter);
+        if data_read {
+            self.mapper.notify_ppu_data_read(false);
+        }
+        value
     }
 
     /// PPU register write with side effects.
@@ -5462,6 +5490,24 @@ mod four_score_tests {
         );
     }
 
+    /// Review on #706: the debugger peek of a floating address shows the
+    /// latch with no Game Genie substitution, exactly as the CPU read does
+    /// (the Genie replaces the byte the cartridge drives, and here none is
+    /// driven). Mapper 228 with its absent chip selected floats
+    /// `$8000-$FFFF`.
+    #[test]
+    fn a_peek_of_floating_prg_skips_the_game_genie() {
+        let mut bus = SystemBus::new(&prg_filled_rom(228, 96)).expect("228 parses");
+        bus.add_genie_code("SXIOPO").expect("valid code");
+        let target = bus.genie_codes().next().expect("one code").addr();
+        bus.mapper.cpu_write(0x9000, 0x00);
+        bus.ram[0] = 0x5A;
+        assert_eq!(bus.raw_cpu_read(0x0000), 0x5A);
+        let peek = bus.debug_peek_cpu(target);
+        assert_eq!(peek, 0x5A, "the peek shows the floating latch");
+        assert_eq!(bus.raw_cpu_read(target), peek, "and so does the read");
+    }
+
     #[test]
     fn internal_data_bus_round_trips_through_save_state() {
         // v2.8.0 (libretro audit §2.4). The 2A03's internal data bus is a
@@ -5623,6 +5669,110 @@ mod partial_drive_tests {
         assert_eq!(v & 0xFC, 0x80, "D7-D2 are the CPU bus latch");
         assert_eq!(v, 0x82, "the composed byte");
         assert_eq!(bus.open_bus, 0x82, "and it latches like any other read");
+    }
+
+    /// v3.7.4 (synthesis MP-5 / D14): a VRC2 without PRG-RAM answers
+    /// `$6000-$6FFF` with its 1-bit latch on D0 and "open bus for the top 7
+    /// bits", and `$7000-$7FFF` "only ever return[s] open bus"
+    /// (`nesdev_wiki/VRC2_and_VRC4`, "Microwire interface"). That needs the
+    /// mask merged in `$6000-$7FFF`, which the bus did for no board before.
+    #[test]
+    fn a_vrc2_latch_read_composes_the_bus_latch_and_d0() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2); // 32 KiB PRG
+        rom.push(1); // 8 KiB CHR-ROM
+        rom.push(0x60); // mapper 22 low nibble 6, no battery
+        rom.push(0x10); // mapper mid nibble 1
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000 + 0x2000, 0);
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 22 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        let seed = |bus: &mut SystemBus| {
+            bus.cpu_write(0x0200, 0x80);
+            assert_eq!(bus.raw_cpu_read(0x0200), 0x80);
+        };
+        bus.cpu_write(0x6000, 0x01);
+        seed(&mut bus);
+        assert_eq!(bus.raw_cpu_read(0x6123), 0x81, "D0 latch, D7-D1 open bus");
+        bus.cpu_write(0x6FFF, 0xFE);
+        // Float an odd byte, so a cleared latch must pull D0 low against it.
+        bus.cpu_write(0x0201, 0x81);
+        assert_eq!(bus.raw_cpu_read(0x0201), 0x81);
+        assert_eq!(
+            bus.raw_cpu_read(0x6000),
+            0x80,
+            "latch cleared drives D0 = 0"
+        );
+        seed(&mut bus);
+        assert_eq!(
+            bus.debug_peek_cpu(0x7000),
+            0x80,
+            "the peek shows the float too"
+        );
+        assert_eq!(bus.raw_cpu_read(0x7000), 0x80, "$7000-$7FFF floats");
+    }
+
+    /// v3.7.4 (synthesis MP-6 / D10): the bus brackets each `$2007` read for
+    /// the mapper, so mapper 185 submapper 0 can apply the wiki's "Disable
+    /// CHR-ROM for the first two reads from $2007 after a reset and then
+    /// enable it" (`INES_Mapper_185`). PPUDATA is buffered: read N returns
+    /// the byte fetched by read N-1.
+    #[test]
+    fn mapper_185_sees_its_first_two_2007_reads() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2); // 32 KiB PRG
+        rom.push(1); // 8 KiB CHR-ROM
+        rom.push(0x90); // mapper 185 low nibble 9
+        rom.push(0xB0); // mapper mid nibble 11
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000, 0xFF);
+        rom.extend((0u8..=0xFF).cycle().take(0x2000).map(|b| b ^ 0x5A));
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 185 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        bus.cpu_write(0x2006, 0x00);
+        bus.cpu_write(0x2006, 0x00);
+        let _stale = bus.raw_cpu_read(0x2007); // fetches $0000: disabled
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 1 ($0000) disabled");
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 2 ($0001) disabled");
+        assert_eq!(
+            bus.raw_cpu_read(0x2007),
+            0x02 ^ 0x5A,
+            "fetch 3 ($0002) from CHR"
+        );
+    }
+
+    /// Review on #706: a DMC DMA that halts a `$2007` read replays it
+    /// (`replay_dma_noop_read`), and that replay is a real PPUDATA read, so
+    /// mapper 185 must count it among its first two.
+    #[test]
+    fn mapper_185_counts_a_dma_replayed_2007_read() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2);
+        rom.push(1);
+        rom.push(0x90); // mapper 185
+        rom.push(0xB0);
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000, 0xFF);
+        rom.extend((0u8..=0xFF).cycle().take(0x2000).map(|b| b ^ 0x5A));
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 185 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        assert!(
+            !matches!(bus.apu_region(), ApuRegion::Pal),
+            "an NTSC bus replays"
+        );
+        bus.cpu_write(0x2006, 0x00);
+        bus.cpu_write(0x2006, 0x00);
+        bus.replay_dma_noop_read(0x2007); // read 1: fetches $0000, disabled
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 1 ($0000) disabled");
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 2 ($0001) disabled");
+        assert_eq!(
+            bus.raw_cpu_read(0x2007),
+            0x02 ^ 0x5A,
+            "fetch 3 ($0002) from CHR"
+        );
     }
 
     /// Negative control for the cached `may_drive_partial_prg` gate: a board

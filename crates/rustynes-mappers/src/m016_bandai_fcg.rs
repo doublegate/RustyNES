@@ -239,6 +239,24 @@ struct Eeprom {
     keeps_word_address: bool,
 }
 
+/// The SDA level the host presents to the EEPROM(s) for an `$800D` value.
+///
+/// `$800D` bit 6 is "I²C SDA" and bit 7 is the "Direction bit (1=Enable
+/// Read)" (`nesdev_wiki/INES_Mapper_016.xhtml`; mapper 157's page names both
+/// "Both EEPROM's"). I²C's SDA is an open-drain, wired-AND line with an
+/// external pull-up (the 24C01 / 24C02 datasheets describe SDA as an
+/// open-drain pin): a device either pulls it low or releases it. With the
+/// direction set to read, the host has released its driver so that the
+/// EEPROM can drive the line, and the level it contributes is high whatever
+/// bit 6 holds: `bit 6 OR bit 7`. Written in v3.7.4 from that I²C rule and
+/// the register's documentation (synthesis MP-4 / D5); until then the
+/// EEPROMs saw bit 6 alone, so a direction change could fabricate a START or
+/// STOP. Lives outside the derived `Eeprom` region (it is the mapper's
+/// register decode, not the chip's state machine).
+const fn host_sda(ctrl: u8) -> bool {
+    ctrl & 0xC0 != 0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum I2cMode {
     Idle,
@@ -384,7 +402,10 @@ impl Eeprom {
     /// doing before the load.
     fn idle_after(&mut self, ctrl: u8) {
         self.last_scl = u8::from(ctrl & 0x20 != 0);
-        self.last_sda = u8::from(ctrl & 0x40 != 0);
+        // v3.7.4: the SDA the chip last saw is the host's decoded level
+        // (`host_sda`: bit 6, released high while bit 7 selects read), the
+        // same decode a live `$x00D` write uses.
+        self.last_sda = u8::from(host_sda(ctrl));
         self.mode = I2cMode::Idle;
         self.next_mode = I2cMode::Idle;
         self.chip_addr = 0;
@@ -845,10 +866,11 @@ impl BandaiFcg {
             // the external X24C01's SCL ("External EEPROM Clock"). The ASIC's
             // PA12/PA13 inputs are grounded, so only `$0-$3` respond and
             // `$4-$7` do nothing; no CHR bank is selected by any of them. The
-            // SDA the external chip sees is the shared line, `$800D` bit 6.
+            // SDA the external chip sees is the shared line from `$800D`:
+            // bit 6, released (high) while bit 7 selects read (`host_sda`).
             0x0..=0x3 if self.variant == FcgVariant::Datach => {
                 self.ext_scl = value & 0x08 != 0;
-                let sda = self.eeprom_ctrl & 0x40 != 0;
+                let sda = host_sda(self.eeprom_ctrl);
                 let main = self.main_len();
                 if let Some(ext) = self.ext_eeprom.as_mut() {
                     ext.write_lines(&mut self.nv[main..], self.ext_scl, sda);
@@ -895,16 +917,19 @@ impl BandaiFcg {
             0xD => {
                 self.eeprom_ctrl = value;
                 let main = self.main_len();
+                // Bit 5 = SCL, bit 6 = SDA, bit 7 = direction (1 = read).
+                // The EEPROMs see the host's SDA as released (high) while
+                // bit 7 is set; see `host_sda`.
+                let sda = host_sda(value);
                 if let Some(ee) = self.eeprom.as_mut() {
-                    // Bit 5 = SCL, bit 6 = SDA (host-driven), bit 7 = dir.
                     let scl = (value & 0x20) != 0;
-                    let sda = (value & 0x40) != 0;
                     ee.write_lines(&mut self.nv[..main], scl, sda);
                 }
-                // Mapper 157: bit 6 is "Both EEPROM's I2C SDA"; the external
-                // chip keeps the clock last written to `$8000-$8003`.
+                // Mapper 157: bits 6 and 7 are "Both EEPROM's" SDA and
+                // direction; the external chip keeps the clock last written
+                // to `$8000-$8003`.
                 if let Some(ext) = self.ext_eeprom.as_mut() {
-                    ext.write_lines(&mut self.nv[main..], self.ext_scl, value & 0x40 != 0);
+                    ext.write_lines(&mut self.nv[main..], self.ext_scl, sda);
                 }
             }
             _ => {}
@@ -1832,6 +1857,210 @@ mod tests {
             d.stop();
         }
         assert_eq!(m.sram()[0x12], 0x5A);
+    }
+
+    // ---- `$800D` bit 7, SDA direction (v3.7.4, synthesis MP-4 / D5) --------
+    //
+    // `INES_Mapper_016` documents `$800D` bit 7 as "Direction bit (1=Enable
+    // Read)" and bit 6 as "I²C SDA". I²C's SDA is an open-drain wired-AND
+    // line (the 24C01/24C02 datasheets: SDA is "open-drain", pulled up
+    // externally): a master that has turned its driver around to read is not
+    // pulling the line low, so the level the EEPROM sees from the host is high
+    // whatever bit 6 holds. Until v3.7.4 the EEPROM saw bit 6 alone, so a game
+    // that set bit 7 and left bit 6 at 0 drove SDA low, and toggling bit 6
+    // under bit 7 with SCL high produced START and STOP conditions that the
+    // hardware never sees.
+
+    /// One `$800D` write: SCL (bit 5), SDA (bit 6), direction (bit 7).
+    fn ctl(m: &mut BandaiFcg, scl: bool, sda: bool, read_dir: bool) {
+        let v = (u8::from(scl) << 5) | (u8::from(sda) << 6) | (u8::from(read_dir) << 7);
+        m.cpu_write(0x800D, v);
+    }
+
+    #[test]
+    fn sda_released_while_direction_is_read_makes_no_start_or_stop() {
+        let mut m = BandaiFcg::new(
+            synth_prg(8),
+            synth_chr(16),
+            Mirroring::Vertical,
+            FcgVariant::Lz93d50_24c02,
+        )
+        .unwrap();
+        // Bus idle: SCL high, SDA high, the host driving.
+        ctl(&mut m, true, true, false);
+        assert_eq!(m.eeprom.as_ref().unwrap().mode, I2cMode::Idle);
+        // Turn the host around to read, then drop bit 6 with SCL held high.
+        // The line stays high (released), so this is NOT a START.
+        ctl(&mut m, true, true, true);
+        ctl(&mut m, true, false, true);
+        assert_eq!(
+            m.eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "bit 6 falling under bit 7 = 1 with SCL high is not a START"
+        );
+        // A real START (host driving low) still registers.
+        ctl(&mut m, true, true, false);
+        ctl(&mut m, true, false, false);
+        assert_ne!(
+            m.eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "a driven START"
+        );
+        // Mid-transaction, bit 6 rising under bit 7 = 1 with SCL high is no
+        // STOP either: the line was already released (high) before it.
+        ctl(&mut m, false, false, true);
+        ctl(&mut m, true, false, true);
+        let before = m.eeprom.as_ref().unwrap().mode;
+        ctl(&mut m, true, true, true);
+        assert_eq!(
+            m.eeprom.as_ref().unwrap().mode,
+            before,
+            "bit 6 rising under bit 7 = 1 with SCL high is not a STOP"
+        );
+        // Review on #706: clearing bit 7 while bit 6 is 0 with SCL high
+        // makes the host drive the released (high) line low, which IS a
+        // START.
+        let mut m = BandaiFcg::new(
+            synth_prg(8),
+            synth_chr(16),
+            Mirroring::Vertical,
+            FcgVariant::Lz93d50_24c02,
+        )
+        .unwrap();
+        ctl(&mut m, true, false, true); // released: high
+        assert_eq!(m.eeprom.as_ref().unwrap().mode, I2cMode::Idle);
+        ctl(&mut m, true, false, false); // driven low under a high clock
+        assert_ne!(
+            m.eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "bit 7 falling with bit 6 = 0 and SCL high is a START"
+        );
+    }
+
+    /// The same rule on mapper 157's external X24C01, which shares the SDA
+    /// line (`INES_Mapper_157`: bit 6 "Both EEPROM's I²C SDA", bit 7 "Both
+    /// EEPROM's Direction bit") and is clocked from `$8000-$8003` bit 3.
+    #[test]
+    fn datach_external_eeprom_honours_the_direction_bit() {
+        let mut m =
+            BandaiFcg::new_datach(synth_prg(8), Box::new([]), Mirroring::Vertical, true).unwrap();
+        ctl(&mut m, false, true, false); // main SCL low, SDA high
+        m.cpu_write(0x8000, 0x08); // external SCL high
+        assert_eq!(m.ext_eeprom.as_ref().unwrap().mode, I2cMode::Idle);
+        ctl(&mut m, false, true, true);
+        ctl(&mut m, false, false, true);
+        assert_eq!(
+            m.ext_eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "external chip: released SDA under bit 7 is not a START"
+        );
+        // The external clock path re-sends SDA too: it must send the
+        // released level, not bit 6. Re-writing `$8000` with SCL held high
+        // would otherwise present SDA falling under a high clock.
+        m.cpu_write(0x8000, 0x08);
+        assert_eq!(
+            m.ext_eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "external clock write: released SDA is not a START"
+        );
+        // A driven START on the shared line reaches the external chip.
+        ctl(&mut m, false, true, false);
+        ctl(&mut m, false, false, false);
+        assert_ne!(m.ext_eeprom.as_ref().unwrap().mode, I2cMode::Idle);
+    }
+
+    /// A 24C02 write then random read, MSB-first, where the host reads (data
+    /// bits and its final NACK) by setting the direction bit with bit 6 left
+    /// at 0, the way the register's documentation says a read is enabled.
+    #[test]
+    fn c24c02_round_trip_reading_through_the_direction_bit() {
+        fn send_byte(m: &mut BandaiFcg, byte: u8) -> bool {
+            for i in (0..8).rev() {
+                let bit = (byte >> i) & 1 != 0;
+                ctl(m, false, bit, false);
+                ctl(m, true, bit, false);
+                ctl(m, false, bit, false);
+            }
+            // ACK clock: host releases through the direction bit.
+            ctl(m, false, false, true);
+            ctl(m, true, false, true);
+            let ack = !m.eeprom.as_ref().unwrap().read_sda();
+            ctl(m, false, false, true);
+            ack
+        }
+        fn start(m: &mut BandaiFcg) {
+            ctl(m, false, true, false);
+            ctl(m, true, true, false);
+            ctl(m, true, false, false);
+            ctl(m, false, false, false);
+        }
+        fn stop(m: &mut BandaiFcg) {
+            ctl(m, false, false, false);
+            ctl(m, true, false, false);
+            ctl(m, true, true, false);
+        }
+        fn recv_byte(m: &mut BandaiFcg) -> u8 {
+            let mut got = 0u8;
+            for _ in 0..8 {
+                ctl(m, false, false, true);
+                ctl(m, true, false, true);
+                got = (got << 1) | u8::from(m.cpu_read(0x6000) & 0x10 != 0);
+                ctl(m, false, false, true);
+            }
+            got
+        }
+        let mut m = BandaiFcg::new(
+            synth_prg(8),
+            synth_chr(16),
+            Mirroring::Vertical,
+            FcgVariant::Lz93d50_24c02,
+        )
+        .unwrap();
+        start(&mut m);
+        assert!(send_byte(&mut m, 0xA0), "device select (write) acked");
+        assert!(send_byte(&mut m, 0x37), "word address acked");
+        assert!(send_byte(&mut m, 0xC5), "data acked");
+        stop(&mut m);
+        assert_eq!(m.sram()[0x37], 0xC5);
+        start(&mut m);
+        assert!(send_byte(&mut m, 0xA0), "device select (write) acked");
+        assert!(send_byte(&mut m, 0x38), "word address acked");
+        assert!(send_byte(&mut m, 0x7E), "data acked");
+        stop(&mut m);
+        assert_eq!(m.sram()[0x38], 0x7E);
+
+        start(&mut m);
+        assert!(send_byte(&mut m, 0xA0), "dummy write select acked");
+        assert!(send_byte(&mut m, 0x37), "word address acked");
+        start(&mut m); // repeated START
+        assert!(send_byte(&mut m, 0xA1), "device select (read) acked");
+        let first = recv_byte(&mut m);
+        // Master ACK (review on #706): direction = write, bit 6 = 0 drives
+        // the line low on the ninth clock, so the chip sends the next byte.
+        ctl(&mut m, false, false, false);
+        ctl(&mut m, true, false, false);
+        ctl(&mut m, false, false, false);
+        let second = recv_byte(&mut m);
+        // NACK: the host leaves the line released (direction = read).
+        ctl(&mut m, true, false, true);
+        ctl(&mut m, false, false, true);
+        stop(&mut m);
+        assert_eq!(first, 0xC5, "read-back through $6000 bit 4");
+        assert_eq!(second, 0x7E, "sequential read after a master ACK");
+    }
+
+    /// Review on #706: a version-2 restore (`idle_after`) takes the
+    /// host's SDA through the same decode as a live write, so after `$A0`
+    /// (bit 6 = 0, bit 7 = read) the line it last saw is high and a driven
+    /// `$20` is a START.
+    #[test]
+    fn idle_after_uses_the_decoded_sda() {
+        let mut e = Eeprom::new(false);
+        let mut mem = vec![0u8; e.len()];
+        e.idle_after(0xA0);
+        assert_eq!(e.last_sda, 1, "released by the direction bit");
+        e.write_lines(&mut mem, true, false);
+        assert_ne!(e.mode, I2cMode::Idle, "the driven fall is a START");
     }
 
     #[test]

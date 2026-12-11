@@ -508,9 +508,9 @@ const CHIPS: &[Chip] = &[
             ),
             (
                 "prg_partial_mask",
-                "board identity: Mapper::may_drive_partial_prg, a per-type constant \
-                 (true only for mapper 59), cached beside prg_may_unmap at the same \
-                 two points",
+                "board identity: Mapper::may_drive_partial_prg, a per-board constant \
+                 (true only for mapper 59 and, since v3.7.4, a VRC2 without PRG-RAM), \
+                 cached beside prg_may_unmap at the same two points",
             ),
             (
                 "rom_bytes",

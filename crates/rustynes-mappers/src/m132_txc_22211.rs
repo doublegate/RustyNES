@@ -10,9 +10,20 @@
 //! The simpler TXC board on mapper 36 is in `m036_txc_policeman.rs`; Sachen's
 //! 3011 drives a variant of the same chip, duplicated in `m136_sachen_3011.rs`.
 //!
-//! A best-effort (Tier-2) board: register-decode correctness verified against
-//! the reference emulators (`Mesen2`, `GeraNES`) and the nesdev wiki, with no
-//! commercial-oracle ROM in the tree. Banking math is direct slice indexing and
+//! The register model is written from `nesdev_wiki/INES_Mapper_132.xhtml`
+//! ("Registers"): reads decode on mask `$E100` and return `[xxxx SRRR]` with
+//! D7-D4 open bus; writes decode on mask `$E103` (`$4100` copy/increment,
+//! `$4101` Invert, `$4102` `S`/`PPP`, `$4103` Increment); a write to
+//! `$8000-$FFFF` copies `RRR` to PRG A15, CHR A14 and CHR A13. v3.7.4
+//! re-derived the read decode from that page alone (synthesis MP-2 / D6,
+//! maintainer decision MD-7); until then this paragraph said the decode was
+//! "verified against the reference emulators (`Mesen2`, `GeraNES`)" and the
+//! read site said "cross-referenced against the `GeraNES` reference
+//! emulator". That history is recorded in `docs/originality-and-provenance.md`
+//! section 3.
+//!
+//! A best-effort (Tier-2) board with no commercial-oracle ROM in the tree.
+//! Banking math is direct slice indexing and
 //! every bank select wraps with `% count`, so a register write can never index
 //! out of bounds -- required for the `#![no_std]` chip stack, which cannot
 //! afford a panic on a register access.
@@ -121,6 +132,12 @@ pub struct Txc132 {
 }
 
 impl Txc132 {
+    /// Whether a CPU read at `addr` reaches the chip's read port: mask
+    /// `$E100` compares equal to `$4100` (`INES_Mapper_132`, "Registers").
+    const fn read_port_decoded(addr: u16) -> bool {
+        addr & 0xE100 == 0x4100
+    }
+
     /// Construct a new mapper 132 board.
     ///
     /// # Errors
@@ -167,24 +184,37 @@ impl Mapper for Txc132 {
         MapperCaps::NONE
     }
 
-    // The chip's read port lives at $4100-$5FFF (mapped); only the $4020-$40FF
-    // gap below it is open bus. $8000-$FFFF PRG-ROM stays mapped (the trait
-    // default) — a `!(...)` here would wrongly open-bus the program ROM and the
-    // reset vector, so the board never boots.
+    // The chip's read port answers where `addr & $E100 == $4100`
+    // (`INES_Mapper_132`, "Mask: $E100 / read $4100"): every `$4000-$5FFF`
+    // address with A8 set. The rest of `$4020-$5FFF` is open bus.
+    // `$8000-$FFFF` PRG-ROM stays mapped (the trait default) -- a `!(...)`
+    // here would open-bus the program ROM and the reset vector, so the board
+    // would never boot.
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
         // v2.7.2 (core audit §5.5): with no save RAM, nothing drives
         // `$6000-$7FFF` and it floats; see `Mapper::cpu_read_unmapped`.
-        (matches!(addr, 0x6000..=0x7FFF) && self.sram().is_empty()) || {
-            (0x4020..=0x40FF).contains(&addr)
+        (matches!(addr, 0x6000..=0x7FFF) && self.sram().is_empty())
+            || (matches!(addr, 0x4020..=0x5FFF) && !Self::read_port_decoded(addr))
+    }
+
+    // `[xxxx SRRR]`: the chip drives D3-D0 only; "xxxx" is "open bus".
+    fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
+        if Self::read_port_decoded(addr) {
+            0x0F
+        } else {
+            0xFF
         }
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
-            0x4100..=0x5FFF => {
-                // The read is decoded on (addr & 0x0103) == 0x0100
-                // (cross-referenced against the `GeraNES` reference emulator).
-                if (addr & 0x0103) == 0x0100 {
+            0x4020..=0x5FFF => {
+                // Read decode, mask `$E100` (`INES_Mapper_132`): the write
+                // port's mask `$E103` does not apply to reads, so
+                // `$4101-$4103` read the same `SRRR` as `$4100`. Until v3.7.4
+                // the read used the write mask and `$4101-$4103` read `$00`
+                // (synthesis D6).
+                if Self::read_port_decoded(addr) {
                     self.txc.read() & 0x0F
                 } else {
                     0
@@ -315,6 +345,51 @@ mod tests {
         assert_eq!(m.ppu_read(0x0000), 3); // CHR bank 3
         // Register read window is mapped (not open bus).
         assert!(!m.cpu_read_unmapped(0x4100));
+    }
+
+    /// MP-2 (D6). `nesdev_wiki/INES_Mapper_132.xhtml`, "Registers": the read
+    /// port is decoded on mask `$E100`, so `$4101-$4103` (and every address in
+    /// `$4000-$5FFF` with A8 set) return `[xxxx SRRR]`; the write port keeps
+    /// mask `$E103`. Before v3.7.4 the read was decoded on the write mask, so
+    /// `$4101-$4103` read `$00`.
+    #[test]
+    fn m132_reads_decode_on_mask_e100() {
+        let mut m = Txc132::new(synth_prg_32k(2), synth_chr_8k(4), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4103, 0x00); // Increment off
+        m.cpu_write(0x4101, 0x00); // Invert off
+        m.cpu_write(0x4102, 0x0D); // S = 1, PPP = 5
+        m.cpu_write(0x4100, 0x00); // RRR <- PPP = 5
+        let expected = 0x0D; // S XOR V = 1, RRR = 5
+        for addr in [0x4100u16, 0x4101, 0x4102, 0x4103, 0x41FF, 0x4300, 0x5F7E] {
+            assert!(!m.cpu_read_unmapped(addr), "{addr:#06x} is decoded");
+            assert_eq!(m.cpu_read(addr) & 0x0F, expected, "read at {addr:#06x}");
+        }
+        for addr in [0x4100u16, 0x4101, 0x4103, 0x5F7E] {
+            assert_eq!(
+                m.cpu_read_driven_mask(addr),
+                0x0F,
+                "D7-D4 float at {addr:#06x}"
+            );
+        }
+        // A8 clear: not decoded, so open bus.
+        for addr in [0x4020u16, 0x4200, 0x40FF, 0x5E00] {
+            assert!(m.cpu_read_unmapped(addr), "{addr:#06x} floats");
+        }
+        // Writes keep mask $E103 (review on #706): a write to $4101-$4103
+        // reaches its own register, not $4100's RRR <- PPP copy, which a
+        // read-mask ($E100) write decode would make it.
+        m.cpu_write(0x4102, 0x02); // PPP = 2 (and S = 0)
+        for addr in [0x4101u16, 0x4103] {
+            m.cpu_write(addr, 0x00); // Invert off, Increment off
+            assert_eq!(
+                m.cpu_read(0x4100) & 0x07,
+                5,
+                "{addr:#06x} is not a $4100 write"
+            );
+        }
+        // $4104 & $E103 == $4100: that one is a write mirror of $4100.
+        m.cpu_write(0x4104, 0x00);
+        assert_eq!(m.cpu_read(0x4100) & 0x07, 2, "$4104 copies PPP into RRR");
     }
 
     #[test]

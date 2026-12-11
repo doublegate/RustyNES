@@ -332,7 +332,7 @@ Sorted by number of commercial titles using each mapper.
 | 13 | — | CPROM | 4 | — | — | landed (Phase 4 / S2) | Videomation. |
 | 19 | — | Namco 163 | 4 | yes (landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2 / Phase 2.2) | Mappy-Land, King of Kings, Final Lap, Rolling Thunder, Megami Tensei II.  1-8 wavetable channels playing 4-bit wavetables from 128 B mapper-internal sound RAM.  Address-port at `$F800-$FFFF` (bit 7 = auto-increment, bits 6-0 = 7-bit RAM address) + data-port at `$4800-$4FFF`; per-channel registers at the top of internal RAM (channel 8 at `$78-$7F`, channel 1 at `$40-$47`); 18-bit frequency + 24-bit phase + 6-bit wave-length + nibble-addressed wave start address + 4-bit volume per channel; `$E000` bit 6 = audio-disable.  Gated behind the `mapper-audio` cargo feature. Nametables and CIRAM-as-CHR (v2.7.2, `nesdev_wiki/INES_Mapper_019.xhtml`): `$C000/$C800/$D000/$D800` select each nametable quadrant (`< $E0` a read-only 1 KiB CHR-ROM page, `>= $E0` CIRAM A/B by the low bit), powering on as the header's layout; CHR values `>= $E0` map CIRAM as CHR-RAM unless `$E800` bit 6 (`$0000-$0FFF`) or bit 7 (`$1000-$1FFF`) disables it. Save state v3 carries the `$E800` bits; an older blob loads as both halves disabled, the pre-v2.7.2 behaviour. IRQ: a 15-bit up-counter at `$5000` (low) / `$5800` (`EHHH HHHH`, bit 7 = enable), clocked every CPU cycle while enabled, firing and stopping at `$7FFF`; a `$5800` write with bit 7 clear disables it, and the enable reads back in bit 7 (v2.9.8 -- before then every `$5800` write enabled the counter, which broke *Megami Tensei II*'s raster bands). |
 | 21 | 1, 2 | VRC4a / VRC4c | 4 | — | CPU | landed (Phase 4 / S3) | Konami; Wai Wai World. |
-| 22 | — | VRC2a | 4 | — | — | landed (Phase 4 / S3) | Konami. |
+| 22 | — | VRC2a | 4 | — | — | landed (Phase 4 / S3) | Konami. `$6000-$6FFF` is the 1-bit latch unless the header declares PRG-RAM (v3.7.4; see "v3.7.4 corrections" below). |
 | 23 | 1-3 | VRC4e / VRC4f / VRC2b | 4 | — | CPU | landed (Phase 4 / S3) | Konami. Submapper 3 (VRC2b) is built as the VRC2 from v3.2.0: no IRQ, and H/V mirroring only (the VRC2 ignores bit 1). |
 | 24 | — | VRC6a | 4 | yes (landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2) | Akumajou Densetsu.  3 extra audio channels (2 pulse + 1 sawtooth) gated behind the `mapper-audio` cargo feature.  **Power-on CHR = identity (ASSUMPTION, v2.9.8):** the eight 1 KiB CHR registers (`$D000-$E003`) start at 0-7. NESdev documents no VRC6 power-on state; *Pulsewave Invite* (PD) never writes them and draws its postcard only under this layout (all-zero, the old value, scattered its tiles). The other ten staged mapper 24/26 dumps boot to byte-identical frames either way. Power-on only: `Mapper::reset` keeps the registers, as a soft reset does on almost every board. PRG registers still start at 0 (no documentation or evidence for another value). Applies to mapper 26 as well. |
 | 25 | 1-3 | VRC4b / VRC4d / VRC2c | 4 | — | CPU | landed (Phase 4 / S3) | Konami. Submapper 3 (VRC2c) is built as the VRC2 from v3.2.0, as for mapper 23. |
@@ -351,7 +351,7 @@ boot-smoke (no redistributable behavioral fixtures exist for these boards).
 
 | iNES | Submapper | Name | Audio | IRQ | Notes |
 |------|-----------|------|-------|-----|-------|
-| 16 / 159 | 0,4,5 | Bandai FCG | — | CPU | DBZ, Famicom Jump II. +minimal I2C EEPROM (24C02/24C01). The Datach is mapper 157 (v3.2.0, below). |
+| 16 / 159 | 0,4,5 | Bandai FCG | — | CPU | DBZ, Famicom Jump II. +minimal I2C EEPROM (24C02/24C01); `$800D` bit 7 (read direction) releases SDA (v3.7.4). The Datach is mapper 157 (v3.2.0, below). |
 | 18 | — | Jaleco SS88006 | — (ADPCM decoded-not-emulated) | CPU | Goemon Gaiden, Doropie. Nibble-paired banking; selectable-width IRQ. |
 | 64 | — | Tengen RAMBO-1 | — | A12 + CPU | Klax, Skull & Crossbones. Dual-mode IRQ (reuses MMC3 A12 filter). The zero test follows a reload as well as a decrement, so a latch of 0 asserts on every clock (v2.9.8; *Skull & Crossbones* depends on it). The reload "+1 kick" and the IRQ delay are not modelled. |
 | 65 | — | Irem H3001 | — | CPU | Daiku no Gen-san, Spartan X 2. 16-bit reload-latch down-counter. |
@@ -393,7 +393,7 @@ TC0190 banking shape.
 | 48 | — | Taito TC0690 | — | **A12 scanline** | Don Doko Don 2, Flintstones 2, Jetsons, Bakushou!! Jinsei Gekijou 3. TC0190 banking + an MMC3-style A12 IRQ (`$C000` latch = `value ^ 0xFF`, `$C001` reload, `$C002`/`$C003` enable/disable) + `$E000` bit-6 mirroring. The TC0690 has a 1-CPU-cycle IRQ-assert delay vs MMC3 that is **not** modelled exactly (the MMC3 A12 counter is used as-is — close enough for every licensed game). |
 | 87 | — | Jaleco/Konami CNROM-style | — | — | Argus, Choplifter, The Goonies, City Connection. Fixed PRG + one bit-swapped 8K CHR-bank register in the `$6000-$7FFF` window: `bank = ((v >> 1) & 1) \| ((v << 1) & 2)`. |
 | 89 | — | Sunsoft-2 (Sunsoft-3 board) | — | — | Tenka no Goikenban: Mito Koumon. One `$8000-$FFFF` register: PRG bits 4-6, CHR `((v>>3)&1)<<3 \| (v&7)` (bit 3 = A16), bit 7 = one-screen A/B select; last 16K PRG fixed. Note: **Mito Koumon (the only iNES mapper-89 dump on hand) renders blank** — see `docs/compatibility.md`. |
-| 184 | — | Sunsoft-1 | — | — | Atlantis no Nazo, The Wing of Madoola, Kid Niki. Fixed PRG + two 4K CHR banks from one `$6000-$7FFF` register: bits 0-2 @ `$0000`, bits 4-6 @ `$1000`. |
+| 184 | — | Sunsoft-1 | — | — | Atlantis no Nazo, The Wing of Madoola, Kid Niki. Fixed PRG + two 4K CHR banks from one `$6000-$7FFF` register: bits 0-2 @ `$0000`, bits 4-6 @ `$1000` with the MSB forced, so banks 4-7 (v3.7.4). |
 
 ### Fourth long-tail batch — Taito X1 + arcade RGB (3 families, 48 → 51)
 
@@ -1353,6 +1353,52 @@ as the residual above shows. The boot-smoke sweep's generic fixture reaches
 this board's reset vector — the last 16 KiB is fixed, so no PRG register can
 move it, pinned by `the_reset_vector_always_comes_from_the_fixed_tail` in the
 module rather than by the sweep's no-panic check.
+
+### v3.7.4 corrections: mappers 16 / 157 / 159, 22, 132, 184 and 185
+
+Five small defects found by the v3.7.4 review
+(`docs/digests/analysis/SYNTHESIS-2026-12.md`, rows MP-2 to MP-6), each fixed
+from the NESdev page with a unit test that failed first and a mutant that
+reverts the fix:
+
+- **132 (TXC 22211), read mask.** `INES_Mapper_132` decodes reads on mask
+  `$E100` and writes on `$E103`. Reads used the write mask, so `$4101-$4103`
+  (and every other A8-set mirror) read `$00`; they now return `[xxxx SRRR]`,
+  with D7-D4 open bus (`cpu_read_driven_mask` `$0F`) and the A8-clear part of
+  `$4020-$5FFF` open bus. Re-derived from the wiki under MD-7 (the old
+  comments cited GeraNES; see `docs/originality-and-provenance.md` §3).
+- **184 (Sunsoft-1), upper CHR bank.** "The most significant bit of H is
+  always set in hardware (i.e. its range is 4 to 7)" (`INES_Mapper_184`). The
+  register keeps three bits; the forced bit is applied where the bank is used,
+  so it holds from power-on and the save-state layout is unchanged.
+- **16 / 157 / 159 (Bandai LZ93D50), `$800D` bit 7.** The "Direction bit
+  (1=Enable Read)" releases the host's SDA driver; on I²C's open-drain line the
+  EEPROM then sees SDA high whatever bit 6 holds (`bit 6 OR bit 7`), so a
+  direction change no longer fabricates a START or STOP. Applied to the 24C02 /
+  X24C01 and to mapper 157's external X24C01, including its `$8000-$8003`
+  clock path.
+- **22 / 23.3 / 25.3 (VRC2), `$6000-$7FFF`.** `VRC2_and_VRC4`: "CPU
+  `$6000-$6FFF`: 1 bit latch, or CPU `$6000-$7FFF`: optional 8 KiB RAM". A board
+  has RAM when an NES 2.0 header declares PRG-RAM / PRG-NVRAM or an iNES 1.0
+  header sets the battery bit, and otherwise the latch: D0 read/write at
+  `$6000-$6FFF`, D7-D1 open bus, `$7000-$7FFF` open bus. A latch board
+  declares `may_drive_partial_prg`, and the bus now merges the driven mask
+  over `$6000-$FFFF` (not only `$8000-$FFFF`) for a board that declares it.
+  8 KiB RAM boards are unchanged, save state included (section v2); an NES
+  2.0 header declaring less RAM now gets that size, repeated through the
+  window, and its older 8 KiB states are refused by length. A latch board
+  writes section v3, with no RAM block and its latch byte, and each reads
+  only its own layout, so a pre-v3.7.4 latch-board state (a v2 blob with
+  8 KiB of RAM) is refused as `UnsupportedVersion(2)`.
+- **185 (CNROM copy protection), submapper 0.** Re-derived from the online
+  `INES_Mapper_185` / `CNROM` pages under MD-7: submappers 4-7 enable CHR
+  when the latch's low two bits equal 0-3; submapper 0 disables CHR for "the
+  first two reads from `$2007` after a reset and then enable[s] it", using the
+  new `Mapper::notify_ppu_data_read` bracket the bus puts around each `$2007`
+  read. The old register heuristic ("low nibble non-zero and the value not `$13`") is
+  gone. Disabled CHR still reads `$FF`. Save state v2 adds the `$2007` count
+  and the CHR enable (a v1 state is refused). *Mighty Bomb Jack* (J) PRG0 and PRG1 boot to the
+  title before and after, with byte-identical frames at 1,200.
 
 ### Mapper accuracy tiering (v1.2.0)
 
