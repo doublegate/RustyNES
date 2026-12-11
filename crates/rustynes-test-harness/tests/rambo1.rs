@@ -80,6 +80,8 @@ struct Report {
     status: u8,
     text: String,
     tests: Vec<TestLine>,
+    /// The discovery `INFO` lines, in report order.
+    info: Vec<String>,
 }
 
 /// Run `rom` until its status leaves `$80` (or `max_frames` pass) and decode
@@ -118,10 +120,17 @@ fn run(rom: &str, max_frames: u64) -> Report {
     assert!(terminated, "{rom}: report at $0304 has no NUL terminator");
     let text = String::from_utf8_lossy(&raw).into_owned();
     let tests = decode(&text);
+    let info = text
+        .split('\n')
+        .map(str::trim)
+        .filter(|l| l.starts_with("INFO"))
+        .map(str::to_string)
+        .collect();
     Report {
         status,
         text,
         tests,
+        info,
     }
 }
 
@@ -166,9 +175,26 @@ fn decode(text: &str) -> Vec<TestLine> {
     out
 }
 
-/// Assert every test in `rom` passes, and that it reported `expected` tests.
+/// The discovery `INFO` lines each ROM prints, pinned. Every value is the
+/// console's (upstream `rom/README.txt`) except `g3_bus` test 7's open bus,
+/// which depends on the cartridge's data-line pull-ups ("FF FF FF" on the
+/// development cart; a cart without them reads the high address byte, as
+/// RustyNES does) and is never a failure.
+fn expected_info(rom: &str) -> &'static [&'static str] {
+    match rom {
+        "g3_bus.nes" => &["INFO 40 50 60"],
+        "g4_cpu_irq.nes" => &["INFO 07 17 03"],
+        "g5_a12_irq.nes" => &["INFO 10 FC 07"],
+        "g6_raster.nes" => &["INFO 00 28 98", "INFO 01 00 00"],
+        _ => &[],
+    }
+}
+
+/// Assert every test in `rom` passes, that it reported `expected` tests, and
+/// that its discovery values are the pinned ones.
 fn assert_all_pass(rom: &str, expected: usize, max_frames: u64) {
     let r = run(rom, max_frames);
+    assert_eq!(r.info, expected_info(rom), "{rom}: INFO lines:\n{}", r.text);
     println!("== {rom} (status {:#04x})\n{}", r.status, r.text);
     assert_eq!(
         r.tests.len(),

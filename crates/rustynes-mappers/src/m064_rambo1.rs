@@ -1492,8 +1492,19 @@ mod tests {
         ] {
             let mut bad = good.clone();
             bad[off] = val;
-            assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
-            assert_eq!(m.save_state(), good, "a refused blob changes nothing");
+            // The target holds a different state, so a field written before
+            // the refusal would show in its save_state().
+            let mut other = fresh();
+            select_write(&mut other, 7, 0x11);
+            other.cpu_write(0xC000, 0x77);
+            other.ppu_write(0x2000, 0xEE);
+            let before = other.save_state();
+            assert_ne!(before, good);
+            assert!(matches!(
+                other.load_state(&bad),
+                Err(MapperError::Invalid(_))
+            ));
+            assert_eq!(other.save_state(), before, "a refused blob changes nothing");
         }
         let mut bad = m.save_state();
         bad[0] = 3;
