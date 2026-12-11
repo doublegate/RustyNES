@@ -667,17 +667,23 @@ impl Mapper for Rambo1 {
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
-        // 1 (ver) + 16 (regs) + 15 one-byte scalars.
-        let scalar_len = 1 + 16 + 15;
+        let version = *data.first().ok_or(MapperError::WrongLength {
+            expected: 1,
+            got: 0,
+        })?;
+        // v2: 1 (ver) + 16 (regs) + 15 one-byte scalars. v1 (through
+        // v3.7.3): 1 + 16 + 13 one-byte scalars + two u64 cycle stamps.
+        let scalar_len = match version {
+            SAVE_STATE_VERSION => 1 + 16 + 15,
+            1 => 1 + 16 + 13 + 8 + 8,
+            other => return Err(MapperError::UnsupportedVersion(other)),
+        };
         let expected = scalar_len + self.vram.len() + chr_part;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
-        }
-        if data[0] != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(data[0]));
         }
         self.regs.copy_from_slice(&data[1..17]);
         let mut c = 17usize;
@@ -709,16 +715,36 @@ impl Mapper for Rambo1 {
         c += 1;
         self.irq_pending = data[c] != 0;
         c += 1;
-        self.irq_expire_pending = data[c] != 0;
-        c += 1;
-        self.irq_cpu_mode = data[c] != 0;
-        c += 1;
-        self.irq_cpu_countdown = data[c].clamp(1, 6);
-        c += 1;
-        self.a12_level = data[c] != 0;
-        c += 1;
-        self.a12_filter = data[c].min(17);
-        c += 1;
+        if version == 1 {
+            // A v1 state (v3.7.3 and older) has no filter and no pending
+            // expiry, and its CPU-mode prescaler counted up to 4. Carry
+            // what maps: the prescaler's distance to its next clock becomes
+            // the countdown, the A12 level is kept, and the filter is taken
+            // as full when A12 was low (the usual state between lines and
+            // in vblank) and empty when it was high. The two u64 cycle
+            // stamps have no counterpart and are skipped. The loaded game
+            // continues under the chip's rules from there.
+            self.irq_expire_pending = false;
+            self.irq_cpu_mode = data[c] != 0;
+            c += 1;
+            self.irq_cpu_countdown = 4 - data[c].min(3);
+            c += 1;
+            self.a12_level = data[c] != 0;
+            c += 1;
+            self.a12_filter = if self.a12_level { 0 } else { 16 };
+            c += 16;
+        } else {
+            self.irq_expire_pending = data[c] != 0;
+            c += 1;
+            self.irq_cpu_mode = data[c] != 0;
+            c += 1;
+            self.irq_cpu_countdown = data[c].clamp(1, 6);
+            c += 1;
+            self.a12_level = data[c] != 0;
+            c += 1;
+            self.a12_filter = data[c].min(17);
+            c += 1;
+        }
         self.vram.copy_from_slice(&data[c..c + self.vram.len()]);
         c += self.vram.len();
         if self.chr_is_ram {
@@ -1271,6 +1297,54 @@ mod tests {
         assert!(!m.irq_enabled);
     }
 
+    /// A version-1 state (v3.7.3 layout: thirteen one-byte scalars, then
+    /// the u64 `a12_low_cycle` and `cpu_cycle`) still loads, with its
+    /// registers intact and the new IRQ fields derived; an unknown version
+    /// is refused.
+    #[test]
+    fn save_state_v1_still_loads() {
+        let src = fresh();
+        let mut v1 = vec![1u8];
+        let mut regs = [0u8; 16];
+        regs[6] = 3;
+        regs[Rambo1::RF] = 9;
+        v1.extend_from_slice(&regs);
+        v1.extend_from_slice(&[
+            0x0F, // bank_select
+            0,    // prg_mode
+            0,    // chr_mode
+            1,    // chr_1k_mode
+            1,    // mirroring: Vertical
+            0x42, // latch
+            7,    // counter
+            0,    // reload pending
+            1,    // enabled
+            0,    // pending
+            1,    // cpu mode
+            2,    // prescaler: 2 of 4 counted
+            0,    // last_a12
+        ]);
+        v1.extend_from_slice(&123u64.to_le_bytes());
+        v1.extend_from_slice(&456u64.to_le_bytes());
+        v1.extend_from_slice(&src.vram);
+        let mut m = fresh();
+        m.load_state(&v1).unwrap();
+        assert_eq!(m.cpu_read(0x8000), 3);
+        assert_eq!(m.cpu_read(0xC000), 9);
+        assert_eq!(m.irq_latch, 0x42);
+        assert_eq!(m.irq_counter, 7);
+        assert!(m.irq_cpu_mode && m.irq_enabled);
+        assert_eq!(m.irq_cpu_countdown, 2);
+        assert_eq!(m.a12_filter, 16);
+        assert!(!m.irq_expire_pending);
+        let mut bad = m.save_state();
+        bad[0] = 3;
+        assert!(matches!(
+            m.load_state(&bad),
+            Err(MapperError::UnsupportedVersion(3))
+        ));
+    }
+
     #[test]
     fn save_state_round_trip() {
         let mut m = fresh();
@@ -1287,6 +1361,21 @@ mod tests {
         assert_eq!(m.cpu_read(0xC000), m2.cpu_read(0xC000));
         assert_eq!(m.irq_cpu_mode, m2.irq_cpu_mode);
         assert_eq!(m.ppu_read(0x2000), m2.ppu_read(0x2000));
+        // The version-2 IRQ fields survive mid-interval.
+        let mut m = fresh();
+        m.cpu_write(0xC000, 0);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 1);
+        falls(&mut m, 6); // t = 5: the reload to 0 expired, /IRQ next fall
+        m.notify_a12(true);
+        let mut m2 = fresh();
+        m2.load_state(&m.save_state()).unwrap();
+        assert!(m2.irq_expire_pending);
+        assert_eq!(m2.irq_cpu_countdown, m.irq_cpu_countdown);
+        assert_eq!(m2.a12_filter, m.a12_filter);
+        assert!(m2.a12_level);
+        falls(&mut m2, 1);
+        assert!(m2.irq_pending());
     }
 
     // --- Mapper 158 (Tengen 800037) ------------------------------------
