@@ -25,9 +25,12 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
+
 ### Changed
 
-- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147.** Nine
+- **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147**
+  (per-suite counts in [`docs/STATUS.md`](docs/STATUS.md)). Nine
   upstream commits since `66e87112` (v3.6.2), and none adds or removes a
   test: the catalog re-extracts byte for byte (152 rows, 147 scored, every
   result address unchanged). `DMA Landing on Write` now checks the PPU
@@ -64,20 +67,24 @@ cycle-accurate core later replaced.
 
 ### Security
 
-- **Every config backup is narrowed to owner-only access on each save.**
-  v3.7.2 created every new `config.toml.bak` at 0600, but a backup already
-  sitting at 0644 (an older build's migration backup under a 022 umask, or a
-  manual restore) kept that mode as it moved to `.bak.1` and `.bak.2`, so the
-  RetroAchievements token in it stayed readable by other local users for two
-  more saves. It also stayed readable for as long as saves left it in place:
-  an unchanged save rotates nothing, and a `.bak.2` behind a missing `.bak.1`
-  is never moved. On Unix, every existing backup slot is now narrowed after
-  each save, whether it rotated or not: group and other access, the execute
-  bits and setuid, setgid and sticky are cleared, and no bit is ever added,
-  so a 0400 backup stays 0400 (v3.7.2's no-churn path forced 0600). Each slot
-  is opened with `O_NOFOLLOW | O_NONBLOCK` and chmodded through that
-  descriptor (`fchmod`), so a symlink in a slot, or one swapped in during the
-  save, is skipped and its target is never touched. A slot that cannot be
+- **Every config backup is narrowed to owner-only access on each save that
+  changes the settings.** v3.7.2 created every new `config.toml.bak` at
+  0600, but a backup already sitting at 0644 (an older build's migration
+  backup under a 022 umask, or a manual restore) kept that mode as it moved
+  to `.bak.1` and `.bak.2`, so the RetroAchievements token in it stayed
+  readable by other local users for two more saves. It also stayed readable
+  for as long as saves left it in place: the shortcut taken when `.bak`
+  already holds the previous version rotates nothing, and a `.bak.2` behind
+  a missing `.bak.1` is never moved. On Unix, every existing backup slot is
+  now narrowed by each save that changes `config.toml`, whether it rotated
+  the slot or not. A save whose bytes equal the live file's writes nothing
+  and touches no backup, so an existing readable backup stays as it is until
+  the settings next change (or a `chmod go-rwx` by hand). Narrowing clears
+  group and other access, the execute bits and setuid, setgid and sticky,
+  and never adds a bit, so a 0400 backup stays 0400 (v3.7.2's no-churn path
+  forced 0600). Each slot is opened with `O_NOFOLLOW | O_NONBLOCK` and
+  chmodded through that descriptor (`fchmod`), so a symlink in a slot, or one
+  swapped in during the save, is skipped and its target is never touched. A slot that cannot be
   narrowed (a FAT, exFAT or CIFS mount, a file owned by another user, a slot
   its owner cannot read) produces a warning naming the path and the error and
   does not fail the save. `libc` becomes a plain Unix dependency of
@@ -98,6 +105,32 @@ cycle-accurate core later replaced.
   semver-patch updates within the existing requirements; no manifest
   changed. The four stale `dependabot/*` branches of the closed #682-#686
   were deleted (their updates landed in #696).
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+- **The unverified end-of-head FDS finding is refuted.** v3.7.2's review said
+  `fds.sv`'s write-mode E-rise rule does not exclude the trailing gap, so an
+  E edge past a side's end moves the drive to its seek state with no motor
+  restart. A new claim (28) drives exactly that sequence and shows the
+  mechanism is real but the defect is not: past the side's end every reader
+  of the drive phase gives what the trailing gap gives, so every byte reads
+  `$00`, `$4030.D6` stays set, the drive stays not ready, the next side is
+  untouched, and a motor restart reads block 1. The reviewer's guard, applied
+  as a positive control, changes no observed value, and the oracle shows the
+  same bytes. No RTL logic changed.
+- **The review's smaller items.** The inert `|| sk` / `!sk` guards are kept
+  and their comments corrected (removing either leaves the whole FDS scenario
+  byte-identical); two provenance CI checks that passed when `find` failed now
+  fail closed; claims 24 and 25 assert the post-insertion `$4030.D6` and the
+  ready fall's timing, and three FDS mutants are all caught.
+- **AccuracyCoin `a4807f1` on the core.** Both ladders pass against the
+  re-exported goldens: on-die 356 / 0 / 4, off-die 428 / 0 / 12, identical to
+  v3.7.2. The battery's status bytes match the oracle on all 147 scored
+  entries, and the retargeted `$2004 Stress Test` sub-test passes on both
+  builds.
+- **No new bitstreams.** With no RTL logic change, v3.7.2's seed-1 bitstreams
+  are attached again under v3.7.3 names. A release candidate: no hardware has
+  run any MiSTer bitstream.
 
 ## [3.7.2] - 2026-12-10 - "Welcome" (nine contributed mapper families, 217 in all, a bare desktop launch with the settings file backed up, Rust 1.100.1, and the MiSTer core's FDS and save edges)
 

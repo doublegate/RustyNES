@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.2-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.3-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-217-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -150,9 +150,17 @@ The desktop build keeps its settings in one `config.toml` (on Linux
 `~/.config/rustynes/config.toml`; `rustynes help config` lists the path on
 every platform). A save that changes it first copies the previous file to
 `config.toml.bak`, shifting older copies to `.bak.1` and `.bak.2`, so the three
-previous saved versions are kept. On Unix each copy it creates is readable by your
-user only (`0600`), because the file can hold a RetroAchievements token; on Windows
-they inherit the directory's access, as `config.toml` does. Two
+previous saved versions are kept. On Unix every save that changes it narrows
+each backup to your user only (a new copy is `0600`; group and other access are
+removed from an older one, and nothing is ever widened), because the file can
+hold a RetroAchievements token. A backup that cannot be narrowed keeps its mode
+and the save warns, naming it. One its owner cannot read, such as `0044`, can be
+restricted by hand with `chmod go-rwx` (which, like the emulator, only removes
+access; `chmod` follows a symlink, so check that the `.bak` files are regular
+files first). On a file system without Unix modes (FAT, exFAT, CIFS) `chmod`
+cannot help: access there is set by the mount options (`umask`, `fmask`), or
+move the config directory with `RUSTYNES_CONFIG_DIR`. On Windows the backups
+inherit the directory's access, as `config.toml` does. Two
 environment variables move everything, for a portable install or a second
 profile:
 
@@ -418,7 +426,7 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.2 "Welcome"** (2026-12-10). What it
+RustyNES's current release is **v3.7.3 "Hallmark"** (2026-12-10). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
@@ -440,8 +448,6 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.3:** AccuracyCoin re-synced to its newest upstream release, with every
-  new or changed test passed in both cores.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.
 - **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
