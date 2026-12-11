@@ -313,22 +313,30 @@ impl Rambo1 {
     /// Clock the 8-bit IRQ counter. Returns `true` if the IRQ line should
     /// assert. Shared by scanline and CPU-cycle modes.
     ///
-    /// The zero test follows whichever step ran (NESdev "RAMBO-1", IRQ
-    /// counter operation: "If IRQ counter is now 0 AND IRQs are enabled"),
-    /// so a reload that lands on 0 asserts as well as a decrement that
-    /// reaches 0. A latch of 0 therefore raises the IRQ on every clock,
-    /// which *Skull & Crossbones* relies on. Until v2.9.8 only the
-    /// decrement path asserted.
+    /// Three cases (teaguecl `docs/emulator_guide.md` 2.2; F-038, F-075,
+    /// F-093, F-094): the first clock after `$C001` loads the latch
+    /// unchanged and expires if that is 0; a clock that finds the counter at
+    /// 0 reloads it and never expires; any other clock decrements and
+    /// expires on reaching 0. So latch 0 gives one expiry per `$C001`, and a
+    /// nonzero latch written later resumes counting at the next reload.
+    ///
+    /// History: v2.9.8 let every reload that landed on 0 expire (the NESdev
+    /// page's reading), which gave latch 0 an interrupt on every clock; the
+    /// chip gives one. Before v2.9.8 only the decrement path expired, which
+    /// lost the post-`$C001` expiry *Skull & Crossbones* needs.
     fn clock_irq(&mut self) -> bool {
-        if self.irq_reload_pending {
+        let expire = if self.irq_reload_pending {
             self.irq_counter = self.irq_latch;
             self.irq_reload_pending = false;
+            self.irq_counter == 0
         } else if self.irq_counter == 0 {
             self.irq_counter = self.irq_latch;
+            false
         } else {
             self.irq_counter = self.irq_counter.wrapping_sub(1);
-        }
-        self.irq_counter == 0 && self.irq_enabled
+            self.irq_counter == 0
+        };
+        expire && self.irq_enabled
     }
 }
 
@@ -892,30 +900,60 @@ mod tests {
         assert!(m.irq_pending());
     }
 
+    /// Latch 0 gives one expiry per `$C001` (F-075, F-093; `g5_a12_irq`
+    /// tests 11 and 12, `g4_cpu_irq` test 14, `g6_raster` INFO 0B "01"): the
+    /// reload that follows `$C001` expires when it loads 0, but the automatic
+    /// reload at zero never expires. Latch 1 is the control: every 2nd
+    /// pulse.
+    ///
+    /// This replaces the v2.9.8 rule that a reload landing on 0 always
+    /// asserts (CHANGELOG, "raises its IRQ when a reload lands on 0"), which
+    /// followed the NESdev page and gave an interrupt on every clock.
+    /// *Skull & Crossbones*, the game that change was for, writes `$C000` =
+    /// 0, `$C001` and `$E001` every vblank, so it still gets its interrupt:
+    /// the one the post-`$C001` reload produces.
     #[test]
-    fn zero_latch_reload_asserts_on_every_clock() {
-        // NESdev "RAMBO-1", IRQ counter operation: after the reload-or-
-        // decrement step, "If IRQ counter is now 0 AND IRQs are enabled:
-        // trigger IRQ" -- the check follows a reload too, not only a
-        // decrement. With a latch of 0 every clock reloads 0 and asserts.
-        // Skull & Crossbones writes $C000=0, $C001=0, $E001 every vblank and
-        // waits on the resulting scanline IRQ; without it the game never
-        // leaves a mostly black screen.
+    fn latch_0_expires_once_per_c001() {
+        let count = |latch: u8| {
+            let mut m = fresh();
+            m.cpu_write(0xC000, latch);
+            m.notify_a12(false);
+            falls(&mut m, 40);
+            m.cpu_write(0xC001, 0);
+            m.cpu_write(0xE001, 0);
+            let mut taken = 0;
+            for _ in 0..12 {
+                pulse(&mut m, 20);
+                falls(&mut m, 2);
+                if m.irq_pending() {
+                    taken += 1;
+                    m.cpu_write(0xE000, 0);
+                    m.cpu_write(0xE001, 0);
+                }
+            }
+            taken
+        };
+        assert_eq!(count(0), 1, "latch 0: one expiry per $C001");
+        assert_eq!(count(1), 5, "latch 1: pulses 3, 5, 7, 9, 11");
+        // CPU-cycle mode: one expiry, no repeat every 4 cycles.
         let mut m = fresh();
-        m.cpu_write(0xC000, 0); // latch = 0
-        m.cpu_write(0xC001, 0); // scanline mode, reload pending
-        m.cpu_write(0xE001, 0); // enable
-        let edge = |m: &mut Rambo1| pulse(m, 20);
-        edge(&mut m); // reload path (C001 written): 0 -> assert
-        assert!(m.irq_pending(), "reload to 0 asserts");
-        m.cpu_write(0xE000, 0); // ack + disable
-        m.cpu_write(0xE001, 0); // enable
-        edge(&mut m); // counter-is-0 path: reload 0 -> assert
-        assert!(m.irq_pending(), "zero counter reloading 0 asserts again");
-        // Disabled: the same clock does not assert.
-        m.cpu_write(0xE000, 0);
-        edge(&mut m);
-        assert!(!m.irq_pending());
+        m.cpu_write(0xC000, 0);
+        m.cpu_write(0xC001, 1);
+        m.cpu_write(0xE001, 0);
+        let mut taken = 0;
+        for _ in 0..400 {
+            falls(&mut m, 1);
+            if m.irq_pending() {
+                taken += 1;
+                m.cpu_write(0xE000, 0);
+                m.cpu_write(0xE001, 0);
+            }
+        }
+        assert_eq!(taken, 1, "CPU mode, latch 0: one expiry per $C001");
+        // A nonzero latch written later resumes counting (F-092, F-094).
+        m.cpu_write(0xC000, 2);
+        falls(&mut m, 40);
+        assert!(m.irq_pending(), "latch 2 written later resumes expiries");
     }
 
     #[test]
