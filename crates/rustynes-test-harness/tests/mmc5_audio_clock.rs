@@ -81,7 +81,7 @@ fn program(frame_counter: u8) -> (Vec<u8>, u16, u16) {
         0xD0,
         0xF9, // E023 BNE spin
         0x4C,
-        0x27,
+        0x25,
         0xE0, // E025 JMP $E025 (idle)
     ];
     (code, 0xE01E, 0xE025)
@@ -136,7 +136,7 @@ fn mmc5_length_expires_within_two_divider_ticks() {
 fn mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges() {
     // Reset at $E000: inhibit the APU frame IRQ (the only other IRQ source),
     // enable the PCM IRQ, write $40 then (after CLI) $00 to $5011, then spin. The IRQ handler at $E020 reads $5010 (acknowledging), stores
-    // what it read at $0010, and idles at $E028.
+    // what it read at $0010, and idles at $E02A.
     let code = vec![
         0x78, // E000 SEI
         0xD8, // E001 CLD
@@ -175,4 +175,45 @@ fn mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges() {
         }
     }
     panic!("the PCM IRQ never reached the CPU");
+}
+
+#[test]
+fn mmc5_read_mode_zero_byte_interrupts_the_cpu() {
+    // Read mode: a CPU read of $8000-$BFFF feeds the DAC, and a $00 byte
+    // trips the IRQ as a $00 write does in write mode. PRG bank 0 is mapped
+    // at $8000 and holds $55 at $8100 and $00 at $8101.
+    let code = vec![
+        0x78, // E000 SEI
+        0xD8, // E001 CLD
+        0xA2, 0xFF, // E002 LDX #$FF
+        0x9A, // E004 TXS
+        0xA9, 0x40, // E005 LDA #$40
+        0x8D, 0x17, 0x40, // E007 STA $4017   APU frame IRQ inhibited
+        0xA9, 0x80, // E00A LDA #$80
+        0x8D, 0x14, 0x51, // E00C STA $5114   ROM bank 0 at $8000-$9FFF
+        0xA9, 0x81, // E00F LDA #$81
+        0x8D, 0x10, 0x50, // E011 STA $5010   read mode, PCM IRQ enabled
+        0x58, // E014 CLI
+        0xAD, 0x00, 0x81, // E015 LDA $8100   DAC = $55
+        0xAD, 0x01, 0x81, // E018 LDA $8101   $00: IRQ tripped
+        0x4C, 0x1B, 0xE0, // E01B JMP $E01B
+        0xEA, 0xEA, // E01E-E01F
+        0xAD, 0x10, 0x50, // E020 LDA $5010 (acknowledge)
+        0x85, 0x10, // E023 STA $10
+        0x4C, 0x25, 0xE0, // E025 JMP $E025
+    ];
+    let mut rom = mmc5_rom(&code);
+    rom[16 + 0x7FFE] = 0x20;
+    rom[16 + 0x7FFF] = 0xE0;
+    rom[16 + 0x0100] = 0x55;
+    rom[16 + 0x0101] = 0x00;
+    let mut nes = Nes::from_rom(&rom).expect("synthetic MMC5 image parses");
+    for _ in 0..100_000 {
+        nes.step_instruction();
+        if nes.cpu_snapshot().pc == 0xE025 {
+            assert_eq!(nes.peek(0x0010), 0x80, "$5010 bit 7: trip AND enable");
+            return;
+        }
+    }
+    panic!("a $00 read in PCM read mode never interrupted the CPU");
 }

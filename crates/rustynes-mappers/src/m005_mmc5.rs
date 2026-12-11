@@ -57,8 +57,8 @@
 //! Implemented (continued, audio):
 //! - MMC5 audio extension at `$5000-$5015` (Track C2). Two pulse-wave
 //!   channels (`$5000-$5007`) modelled on the 2A03 pulse but with no
-//!   sweep unit; one raw 7-bit PCM channel via `$5010` (mode bit) +
-//!   `$5011` (sample). Used by Castlevania III: Dracula's Curse
+//!   sweep unit; one raw 8-bit PCM channel via `$5010` (mode, IRQ) +
+//!   `$5011` (sample), with the `$00` IRQ and read mode (v3.7.4). Used by Castlevania III: Dracula's Curse
 //!   (Japan / PAL) and Just Breed. The envelope and length counter run
 //!   on the chip's own audio frame clock, M2 divided by 7424 (about
 //!   241 Hz), which clocks both on every tick and never sees `$4017`
@@ -245,8 +245,9 @@ pub(crate) struct Mmc5Audio {
     /// `$5010` raw byte. Bit 0 = read mode (the DAC takes `$8000-$BFFF`
     /// reads instead of `$5011` writes); bit 7 = PCM IRQ enable.
     pub(crate) pcm_ctrl: u8,
-    /// The 8-bit PCM DAC level (0..=255). Never `$00` after a DAC input: a
-    /// `$00` input trips the IRQ instead of reaching the DAC.
+    /// The 8-bit PCM DAC level (0..=255). 0 at power-on; a DAC input never
+    /// sets it to `$00`, because a `$00` input trips the IRQ instead of
+    /// reaching the DAC.
     pub(crate) pcm_sample: u8,
     /// M2 cycles since the last tick of the 240 Hz audio frame clock.
     pub(crate) frame_divider: u16,
@@ -485,7 +486,10 @@ impl Mmc5Audio {
         (pulse_mix + pcm_mix) - MMC5_MIX_BIAS
     }
 
-    /// Encode the audio state to a save-state tail. Versioned by the
+    /// Encode the audio state to a save-state tail. `frame_divider` and
+    /// `pcm_irq_trip` are not in this tail: `Mmc5::save_state` writes them in
+    /// its own v8 tail, after the detector bytes, so the v7 layout of this
+    /// tail is unchanged. Versioned by the
     /// surrounding MMC5 save-state (see `SAVE_STATE_VERSION`). Layout per
     /// pulse: ctrl-byte(1) + halt(1) + envelope-constant(1) +
     /// envelope-volume(1) + timer_period(2) + timer(2) + step(1) +
@@ -4061,12 +4065,17 @@ mod tests {
     #[test]
     fn pcm_trip_survives_a_save_state_and_a_v7_state_has_none() {
         let mut m = fresh(8, 8);
+        m.cpu_write(0x5011, 0xC0); // an 8-bit level
         m.cpu_write(0x5010, 0x80);
         m.cpu_write(0x5011, 0x00);
         let blob = m.save_state();
         let mut other = fresh(8, 8);
         other.load_state(&blob).unwrap();
         assert!(other.irq_pending(), "the trip is saved");
+        assert_eq!(
+            other.audio.pcm_sample, 0xC0,
+            "bit 7 survives the round trip"
+        );
         // A v7 state predates the trip: it loads with the trip clear.
         let mut v7 = blob[..blob.len() - V8_TAIL_LEN].to_vec();
         v7[0] = 7;
