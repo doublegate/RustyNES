@@ -17,8 +17,8 @@ use by a concurrent Claude Code instance at salvage time.
 | `/tmp/active_docs_to_rename.txt` | `docs/active_docs_to_rename.txt` | Doc-rename worklist |
 
 **Dropped as noise (not salvaged):** 13 `g*.log` cargo build/doc logs
-(regenerable); 7 `hermes-*` files (belong to Hermes Agent / Undertow, not
-RustyNES); `/tmp/dumps/settings.dat` (generic binary, unknown origin).
+(regenerable); 7 files belonging to a private, unrelated
+project (not RustyNES); `/tmp/dumps/settings.dat` (generic binary, unknown origin).
 
 ## 2026-06-15 — tmp-salvage (move, curated)
 
@@ -40,8 +40,8 @@ Curated rescue after the icon work + history rewrite. Files **moved** out of
 (regenerable); all `fds-*` / `rustynes-fds*` / `rustynes-compat` frame-dump PNGs
 (debug captures, regenerable from ROMs); `/tmp/RustyNES/` (session scratch +
 `iconvenv` Python venv); `rustynes-icon-research/` (10.5 MB third-party reference
-photos — re-downloadable, kept out of the public repo); the `hermes-*` files
-(Hermes Agent, not RustyNES); empty/scratch `*.txt`/`*.log`.
+photos — re-downloadable, kept out of the public repo); the files of a private,
+unrelated project (not RustyNES); empty/scratch `*.txt`/`*.log`.
 
 ## 2026-07-14 — tmp-salvage (copy, curated dev tooling)
 
@@ -766,7 +766,7 @@ which belong to other projects; the zellij log and harness cache-state JSON.
   - **Left in /tmp as regenerable:** the Verilator `obj_*` build trees (372 files, about 1 GB) and the weak bulk (about 1,740 files, 3.6 GB, mostly trace and capture data, including the 2.4 GB `v371fix/` traces).
   - **Flagged as git trees, not salvaged:** `sweep-sibling/synth`, `reuse/upstream/pinned` and `reuse/upstream/tmpl`.
 - **Outside the scratch: nothing, by the maintainer's choice.**
-  - Other projects' agent scratch: p5-brush, Infinity-Context, VeridianOS, GH-ListRollup, GH-Nested-Rollup, StarGazer, and the workspace root, whose only RustyNES mentions were another session's salvage reports.
+  - Other projects' agent scratch: Infinity-Context, VeridianOS, GH-ListRollup, StarGazer, two private projects, and the workspace root, whose only RustyNES mentions were another session's salvage reports.
   - StarGazer test JSON that lists starred repositories.
   - Kotlin daemon logs.
 
