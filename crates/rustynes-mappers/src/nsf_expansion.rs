@@ -149,8 +149,11 @@ impl Vrc6Exp {
 
 /// MMC5 audio sub-state for NSF. Reuses the [`Mmc5Audio`] core directly so the
 /// pulse + PCM synthesis is identical to the cartridge path (Workstream G3).
-/// The 2A03 frame-counter cadence (envelope / length clocks) is fanned in by
-/// the NSF mapper, exactly as the bus fans it to a cartridge MMC5.
+/// The envelope / length clocks come from the chip's own M2/7424 frame
+/// divider ([`Mmc5Audio::clock_frame_divider`], v3.7.4 AO-1), advanced from
+/// [`Self::clock`] exactly as a cartridge MMC5 advances it, and never from the
+/// 2A03 frame sequencer (before v3.7.4 the NSF mapper fanned the APU's quarter
+/// and half frame events in here, which followed `$4017`).
 #[derive(Default)]
 struct Mmc5Exp {
     audio: Mmc5Audio,
@@ -165,17 +168,7 @@ impl Mmc5Exp {
             self.audio.pulse1.clock_timer();
             self.audio.pulse2.clock_timer();
         }
-    }
-
-    fn frame_event(&mut self, quarter: bool, half: bool) {
-        if quarter {
-            self.audio.pulse1.clock_envelope();
-            self.audio.pulse2.clock_envelope();
-        }
-        if half {
-            self.audio.pulse1.clock_length();
-            self.audio.pulse2.clock_length();
-        }
+        self.audio.clock_frame_divider();
     }
 
     /// Same mix as `Mmc5::mix_audio` (two pulses + 7-bit PCM, biased to zero),
@@ -234,9 +227,9 @@ impl Mmc5Exp {
 /// Bundle of expansion synth cores requested by an NSF's `$07B` bitfield.
 ///
 /// Constructed by [`NsfExpansion::from_bits`]; only the chips whose bit is set
-/// are allocated. Each per-CPU-cycle [`Self::clock`] / per-frame-event
-/// [`Self::frame_event`] call advances all present cores, and [`Self::mix`]
-/// sums their outputs.
+/// are allocated. Each per-CPU-cycle [`Self::clock`] call advances all present
+/// cores (the MMC5's frame divider included, v3.7.4), and [`Self::mix`] sums
+/// their outputs.
 pub(crate) struct NsfExpansion {
     vrc6: Option<Box<Vrc6Exp>>,
     vrc7: Option<Vrc7Exp>,
@@ -440,14 +433,6 @@ impl NsfExpansion {
         }
     }
 
-    /// Fan an APU frame-counter event (quarter / half frame) to the chips
-    /// that re-use the 2A03 cadence (MMC5 envelope + length clocks).
-    pub(crate) fn frame_event(&mut self, quarter: bool, half: bool) {
-        if let Some(c) = self.mmc5.as_mut() {
-            c.frame_event(quarter, half);
-        }
-    }
-
     /// Sum every live expansion chip into one sample.
     ///
     /// **`i32`, and no longer clamped, as of v2.2.3 (A1).** It used to return
@@ -564,6 +549,33 @@ mod tests {
         exp.cpu_write(0x5015, 0x01);
         exp.cpu_write(0x5003, 0x08); // length index 1 -> table[1] = 254
         assert_eq!(exp.cpu_read(0x5015), Some(0x01));
+    }
+
+    /// v3.7.4 (AO-1): an NSF MMC5 runs on the same M2/7424 frame clock as
+    /// the cartridge, not on the 2A03 frame sequencer. Length index 3 (= 2)
+    /// expires on the second divider tick, clocked by `clock` alone.
+    #[test]
+    fn mmc5_length_expires_on_the_m2_divider_without_frame_events() {
+        use crate::m005_mmc5::MMC5_AUDIO_FRAME_DIVIDER;
+        let mut exp = NsfExpansion::from_bits(EXP_MMC5).expect("mmc5");
+        exp.cpu_write(0x5015, 0x01);
+        exp.cpu_write(0x5000, 0x00); // halt 0
+        exp.cpu_write(0x5002, 0x10);
+        exp.cpu_write(0x5003, 3 << 3); // length index 3 -> 2
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER - 1 {
+            exp.clock();
+        }
+        assert_eq!(
+            exp.cpu_read(0x5015),
+            Some(0x01),
+            "no tick before cycle 7424"
+        );
+        exp.clock();
+        assert_eq!(exp.cpu_read(0x5015), Some(0x01), "first tick: length 1");
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER {
+            exp.clock();
+        }
+        assert_eq!(exp.cpu_read(0x5015), Some(0x00), "second tick: length 0");
     }
 
     #[test]

@@ -59,10 +59,11 @@
 //!   channels (`$5000-$5007`) modelled on the 2A03 pulse but with no
 //!   sweep unit; one raw 7-bit PCM channel via `$5010` (mode bit) +
 //!   `$5011` (sample). Used by Castlevania III: Dracula's Curse
-//!   (Japan / PAL) and Just Breed. Envelope and length-counter
-//!   sub-units share the 2A03 frame-counter cadence — the bus fans
-//!   the APU frame events out via [`crate::mapper::Mapper::notify_frame_event`].
-//!   Behind the `mapper-audio` Cargo feature (default ON); when off,
+//!   (Japan / PAL) and Just Breed. The envelope and length counter run
+//!   on the chip's own audio frame clock, M2 divided by 7424 (about
+//!   241 Hz), which clocks both on every tick and never sees `$4017`
+//!   (v3.7.4, AO-1; before v3.7.4 they followed the 2A03 quarter and half
+//!   frame events). Behind the `mapper-audio` Cargo feature (default ON); when off,
 //!   register decoders still latch state (save-state round-trip
 //!   preserved) but oscillators do not advance and `mix_audio`
 //!   returns silence.
@@ -109,9 +110,7 @@
 )]
 
 use crate::cartridge::Mirroring;
-use crate::mapper::{
-    BgSplitState, ExAttribute, Mapper, MapperCaps, MapperError, MapperFrameEvents,
-};
+use crate::mapper::{BgSplitState, ExAttribute, Mapper, MapperCaps, MapperError};
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
 
@@ -131,7 +130,18 @@ const NAMETABLE_SIZE: usize = 0x0400;
 /// `det_read_this_cycle`) as a tail after the superset pages. A v6 state is
 /// refused: its `in_frame` / `scanline_counter` were the old line counter's,
 /// a line ahead of the detector's, and it carries no detector state.
-const SAVE_STATE_VERSION: u8 = 7;
+///
+/// v8 (v3.7.4): the audio tail grows by [`V8_TAIL_LEN`] bytes after the
+/// detector tail: the 240 Hz audio frame divider (AO-1). A v7 state still
+/// loads, with the divider at 0 (its power-on phase); nothing else in v8
+/// changes the meaning of a v7 byte.
+const SAVE_STATE_VERSION: u8 = 8;
+
+/// The oldest layout [`Mmc5::load_state`] still reads.
+const OLDEST_LOADABLE_VERSION: u8 = 7;
+
+/// Bytes in the v8 tail: the audio frame divider (`u16`, little-endian).
+const V8_TAIL_LEN: usize = 2;
 
 /// The detector's "no previous read" address (`lastAddress := undefined` in
 /// the page's pseudocode). PPU addresses are 14 bits, so no read matches it.
@@ -178,6 +188,16 @@ pub(crate) const MMC5_PCM_SCALE: i16 = 40;
 /// residual DC regardless.
 pub(crate) const MMC5_MIX_BIAS: i16 = i16::midpoint(30 * MMC5_PULSE_SCALE, 127 * MMC5_PCM_SCALE);
 
+/// M2 cycles per tick of the MMC5's own audio frame clock (v3.7.4, AO-1).
+///
+/// nesdev_wiki/MMC5_audio.xhtml: "MMC5 does not have an equivalent frame
+/// sequencer (APU $4017); envelope and length counter are fixed to a 240Hz
+/// update rate. Based on die images, the exact rate appears to be the M2
+/// frequency divided by the simplified integer 7424, which gives 241.079Hz.
+/// However, a bench test has not been performed to confirm this 0.45%
+/// difference." The figure is from die images, not a bench measurement.
+pub(crate) const MMC5_AUDIO_FRAME_DIVIDER: u16 = 7424;
+
 /// 32-entry length-counter lookup table (same as the 2A03 APU).
 /// Indexed by the top 5 bits of `$5003` / `$5007` writes.
 const LENGTH_TABLE: [u8; 32] = [
@@ -219,12 +239,15 @@ pub(crate) struct Mmc5Audio {
     pub(crate) pcm_ctrl: u8,
     /// `$5011` last write — 7-bit linear PCM level (low 7 bits used).
     pub(crate) pcm_sample: u8,
+    /// M2 cycles since the last tick of the 240 Hz audio frame clock.
+    pub(crate) frame_divider: u16,
 }
 
 /// MMC5 audio pulse channel. Same architecture as the 2A03 pulse (duty
 /// sequencer + 11-bit timer + envelope + length counter), but with NO
-/// sweep unit. Length and envelope tick on the APU frame-counter events
-/// fanned out via [`crate::mapper::Mapper::notify_frame_event`].
+/// sweep unit. Length and envelope tick together on the MMC5's own M2/7424
+/// frame clock ([`Mmc5Audio::clock_frame_divider`], v3.7.4), so the length
+/// runs twice as fast as the 2A03's.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Mmc5Pulse {
     /// Duty selection (bits 6-7 of `$5000` / `$5004`).
@@ -299,7 +322,7 @@ impl Mmc5Pulse {
         }
     }
 
-    /// Quarter-frame: clock envelope.
+    /// One tick of the 240 Hz frame clock: clock the envelope.
     pub(crate) fn clock_envelope(&mut self) {
         if self.envelope_start {
             self.envelope_start = false;
@@ -317,8 +340,8 @@ impl Mmc5Pulse {
         }
     }
 
-    /// Half-frame: clock length counter (no sweep — MMC5 pulses have no
-    /// sweep unit).
+    /// One tick of the 240 Hz frame clock: clock the length counter (no
+    /// sweep — MMC5 pulses have no sweep unit).
     pub(crate) fn clock_length(&mut self) {
         if !self.halt && self.length > 0 {
             self.length -= 1;
@@ -352,6 +375,32 @@ impl Mmc5Pulse {
 }
 
 impl Mmc5Audio {
+    /// One M2 (CPU) cycle of the MMC5's own audio frame clock (v3.7.4, AO-1).
+    ///
+    /// The chip has no frame sequencer of its own and does not see `$4017`:
+    /// a free-running M2/[`MMC5_AUDIO_FRAME_DIVIDER`] divider (about
+    /// 241.08 Hz on NTSC) clocks BOTH the envelope and the length counter of
+    /// each pulse on every tick. The wiki: "envelope and length counter are
+    /// fixed to a 240Hz update rate", and the "Length counter operates twice
+    /// as fast as the APU length counter (might be clocked at the envelope
+    /// rate)". Shared by the cartridge ([`Mmc5`]) and the NSF player
+    /// (`crate::nsf_expansion`), so the two cannot disagree.
+    ///
+    /// Phase: the divider is 0 at power-on (MD-9: a decision, the die images
+    /// do not show it), so the first tick lands on the 7424th M2 cycle after
+    /// power-on. A console RESET leaves it running (see [`Mmc5`]'s
+    /// `reset`-free contract); a power cycle rebuilds the mapper, phase 0.
+    pub(crate) fn clock_frame_divider(&mut self) {
+        self.frame_divider += 1;
+        if self.frame_divider >= MMC5_AUDIO_FRAME_DIVIDER {
+            self.frame_divider = 0;
+            self.pulse1.clock_envelope();
+            self.pulse2.clock_envelope();
+            self.pulse1.clock_length();
+            self.pulse2.clock_length();
+        }
+    }
+
     /// Encode the audio state to a save-state tail. Versioned by the
     /// surrounding MMC5 save-state (see `SAVE_STATE_VERSION`). Layout per
     /// pulse: ctrl-byte(1) + halt(1) + envelope-constant(1) +
@@ -1208,13 +1257,14 @@ impl Mapper for Mmc5 {
         let n = self.battery_len();
         &mut self.prg_ram[..n]
     }
-    // v2.8.0 Phase 4 — MMC5: CPU-cycle hook + IRQ + frame-counter-
-    // cadenced audio envelopes (+ expansion audio under `mapper-audio`).
+    // v2.8.0 Phase 4 — MMC5: CPU-cycle hook + IRQ (+ expansion audio under
+    // `mapper-audio`). v3.7.4 (AO-1): no frame-event hook any more; the audio
+    // frame clock is the chip's own M2 divider, run from `notify_cpu_cycle`.
     fn caps(&self) -> MapperCaps {
         MapperCaps {
             cpu_cycle_hook: true,
             audio: cfg!(feature = "mapper-audio"),
-            frame_event_hook: true,
+            frame_event_hook: false,
             irq_source: true,
         }
     }
@@ -1791,11 +1841,12 @@ impl Mapper for Mmc5 {
             }
         }
         self.det_read_this_cycle = false;
-        // No CPU-cycle IRQ for MMC5. However, the audio extension's two
-        // pulse channels tick their 11-bit timer / duty sequencer every
-        // *other* CPU cycle — same as the 2A03 pulses. Envelope &
-        // length-counter clocks arrive via `notify_frame_event` and are
-        // handled separately.
+        // The audio extension's two pulse channels tick their 11-bit timer /
+        // duty sequencer every *other* CPU cycle, as the 2A03 pulses do. Their
+        // envelope and length counter run on the MMC5's own M2/7424 frame
+        // clock (v3.7.4, AO-1), advanced here once per M2 cycle; before
+        // v3.7.4 they followed the 2A03's quarter and half frame events, and
+        // so the `$4017` mode, which the chip never sees.
         #[cfg(feature = "mapper-audio")]
         {
             self.audio_apu_phase = !self.audio_apu_phase;
@@ -1803,31 +1854,7 @@ impl Mapper for Mmc5 {
                 self.audio.pulse1.clock_timer();
                 self.audio.pulse2.clock_timer();
             }
-        }
-    }
-
-    fn notify_frame_event(&mut self, events: MapperFrameEvents) {
-        // MMC5 pulse channels share the 2A03 frame-counter cadence. Quarter
-        // frame -> envelope clock; half frame -> length clock. No sweep.
-        // Without the `mapper-audio` feature the channels do not advance,
-        // but `length` still decrements (cheap, no-effect) since `output`
-        // is gated independently — keeping this branchless under the
-        // feature-OFF build is harmless. We still feature-gate explicitly
-        // to make the audio surface a no-op under the off path.
-        #[cfg(feature = "mapper-audio")]
-        {
-            if events.quarter {
-                self.audio.pulse1.clock_envelope();
-                self.audio.pulse2.clock_envelope();
-            }
-            if events.half {
-                self.audio.pulse1.clock_length();
-                self.audio.pulse2.clock_length();
-            }
-        }
-        #[cfg(not(feature = "mapper-audio"))]
-        {
-            let _ = events;
+            self.audio.clock_frame_divider();
         }
     }
 
@@ -2086,6 +2113,8 @@ impl Mapper for Mmc5 {
         out.push(self.det_idle_cycles);
         out.push(u8::from(self.det_read_this_cycle));
         out.push(u8::from(self.render_window));
+        // v8 tail (v3.7.4): the MMC5 audio frame divider, V8_TAIL_LEN bytes.
+        out.extend_from_slice(&self.audio.frame_divider.to_le_bytes());
         out
     }
 
@@ -2116,12 +2145,19 @@ impl Mapper for Mmc5 {
         // and earlier) is refused as well: its `in_frame` and
         // `scanline_counter` are the old line counter's, a line ahead of the
         // v3.5.0 detector's, and it carries no detector state.
+        // v8 (v3.7.4) loads v7 too: v8 only appends the audio frame divider,
+        // which a v7 state restores at its power-on phase, 0.
         let version = if data.is_empty() { 0 } else { data[0] };
-        if version != SAVE_STATE_VERSION {
+        if !(OLDEST_LOADABLE_VERSION..=SAVE_STATE_VERSION).contains(&version) {
             return Err(MapperError::UnsupportedVersion(version));
         }
-        let expected =
-            core_expected + 1 + Mmc5Audio::TAIL_LEN + self.prg_ram_extra.len() + DETECTOR_TAIL_LEN;
+        let v8_tail = if version >= 8 { V8_TAIL_LEN } else { 0 };
+        let expected = core_expected
+            + 1
+            + Mmc5Audio::TAIL_LEN
+            + self.prg_ram_extra.len()
+            + DETECTOR_TAIL_LEN
+            + v8_tail;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -2163,13 +2199,29 @@ impl Mapper for Mmc5 {
         // The detector's two counters saturate at 2 (matching reads) and 3
         // (idle cycles), so a larger value is one it cannot produce and is
         // refused rather than clamped (the closed-PR review sweep of #624).
-        let det = &data[expected - DETECTOR_TAIL_LEN..];
+        let det_at = expected - v8_tail - DETECTOR_TAIL_LEN;
+        let det = &data[det_at..det_at + DETECTOR_TAIL_LEN];
         if det[2] > 2 || det[4] > 3 {
             return Err(MapperError::Invalid(format!(
                 "MMC5 detector counts out of range (match {}, idle {})",
                 det[2], det[4]
             )));
         }
+        // The audio frame divider wraps to 0 on reaching 7424, so it never
+        // holds more than 7423 (v8).
+        let frame_divider = if version >= 8 {
+            let v8 = &data[expected - V8_TAIL_LEN..];
+            let d = u16::from_le_bytes([v8[0], v8[1]]);
+            if d >= MMC5_AUDIO_FRAME_DIVIDER {
+                return Err(MapperError::Invalid(format!(
+                    "MMC5 audio frame divider {d} is past {}",
+                    MMC5_AUDIO_FRAME_DIVIDER - 1
+                )));
+            }
+            d
+        } else {
+            0
+        };
         let mut cur = 1usize;
         self.prg_mode = data[cur];
         cur += 1;
@@ -2282,13 +2334,15 @@ impl Mapper for Mmc5 {
         self.prg_ram_extra.copy_from_slice(&data[cur..cur + n]);
         cur += n;
         // v7 tail: the scanline detector, validated above.
-        debug_assert_eq!(cur, expected - DETECTOR_TAIL_LEN, "detector offset");
+        debug_assert_eq!(cur, det_at, "detector offset");
         self.det_last_addr = u16::from_le_bytes([data[cur], data[cur + 1]]);
         self.det_match_count = data[cur + 2];
         self.det_armed = data[cur + 3] != 0;
         self.det_idle_cycles = data[cur + 4];
         self.det_read_this_cycle = data[cur + 5] != 0;
         self.render_window = data[cur + 6] != 0;
+        // v8 tail, validated above (0 for a v7 state).
+        self.audio.frame_divider = frame_divider;
         Ok(())
     }
 }
@@ -2315,6 +2369,8 @@ fn nt_summary(byte: u8) -> Mirroring {
 #[allow(clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
+    #[cfg(feature = "mapper-audio")]
+    use crate::mapper::MapperFrameEvents;
 
     fn synth_prg(banks_8k: usize) -> Box<[u8]> {
         let mut v = vec![0u8; banks_8k * PRG_BANK_8K];
@@ -3936,35 +3992,177 @@ mod tests {
         assert_eq!(m.audio.pulse1.step, s);
     }
 
+    // ---- v3.7.4 (AO-1, D2): the MMC5's own 240 Hz audio frame clock ------
+    //
+    // nesdev_wiki/MMC5_audio.xhtml §"Pulse 1": "MMC5 does not have an
+    // equivalent frame sequencer (APU $4017); envelope and length counter are
+    // fixed to a 240Hz update rate. Based on die images, the exact rate
+    // appears to be the M2 frequency divided by the simplified integer 7424",
+    // and the "Length counter operates twice as fast as the APU length
+    // counter (might be clocked at the envelope rate)". The divider's phase
+    // at power-on is undocumented; MD-9 fixes it at 0, so the first clock
+    // lands on the 7424th M2 cycle after power-on.
+
+    /// Prime pulse 1 with a length of 2 (index 3), a decaying envelope and a
+    /// running timer, then return the mapper.
+    #[cfg(feature = "mapper-audio")]
+    fn pulse1_with_length_two() -> Mmc5 {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5015, 0x01);
+        m.cpu_write(0x5000, 0b0000_1111); // duty 0, halt 0, decay, period 15
+        m.cpu_write(0x5002, 0x10);
+        m.cpu_write(0x5003, 3u8 << 3); // length index 3 -> 2
+        assert_eq!(m.audio.pulse1.length, 2);
+        m
+    }
+
     #[test]
     #[cfg(feature = "mapper-audio")]
-    fn audio_frame_event_quarter_clocks_envelope_half_clocks_length() {
-        let mut m = fresh(8, 8);
-        // Enable pulse 1; set non-constant volume, period >= 8, length on.
-        m.cpu_write(0x5015, 0x01);
-        m.cpu_write(0x5000, 0b0000_1111); // duty=0, halt=0, const=0, period=15
-        m.cpu_write(0x5002, 0x10);
-        m.cpu_write(0x5003, 5u8 << 3); // length idx 5 -> 4
-        let initial_length = m.audio.pulse1.length;
-        assert!(initial_length > 0);
-
-        // Quarter-frame -> envelope clock.
-        m.notify_frame_event(MapperFrameEvents {
-            quarter: true,
-            half: false,
-        });
-        // After a single quarter, the envelope_start latch is cleared and
-        // decay is primed at 15. Length unchanged.
-        assert!(!m.audio.pulse1.envelope_start);
+    fn audio_length_expires_on_the_m2_divided_by_7424_clock() {
+        let mut m = pulse1_with_length_two();
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER - 1 {
+            m.notify_cpu_cycle();
+        }
+        assert_eq!(m.audio.pulse1.length, 2, "no clock before M2 cycle 7424");
+        assert!(m.audio.pulse1.envelope_start, "the envelope waits too");
+        m.notify_cpu_cycle();
+        assert_eq!(
+            m.audio.pulse1.length, 1,
+            "the 7424th M2 cycle clocks the length"
+        );
+        assert!(
+            !m.audio.pulse1.envelope_start,
+            "and the envelope, on the same tick"
+        );
         assert_eq!(m.audio.pulse1.envelope_decay, 15);
-        assert_eq!(m.audio.pulse1.length, initial_length);
+        for _ in 0..MMC5_AUDIO_FRAME_DIVIDER - 1 {
+            m.notify_cpu_cycle();
+        }
+        assert_eq!(m.audio.pulse1.length, 1);
+        m.notify_cpu_cycle();
+        assert_eq!(
+            m.audio.pulse1.length, 0,
+            "every 240 Hz tick clocks the length: twice the APU's 120 Hz rate"
+        );
+        assert_eq!(
+            m.cpu_read(0x5015) & 0x01,
+            0,
+            "$5015 bit 0 follows the length"
+        );
+    }
 
-        // Half-frame -> length clock (decrements by 1).
-        m.notify_frame_event(MapperFrameEvents {
-            quarter: false,
-            half: true,
-        });
-        assert_eq!(m.audio.pulse1.length, initial_length - 1);
+    #[test]
+    #[cfg(feature = "mapper-audio")]
+    fn audio_envelope_decays_once_per_divider_tick() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5015, 0x01);
+        m.cpu_write(0x5000, 0b0000_0000); // decay, envelope period 0
+        m.cpu_write(0x5002, 0x10);
+        m.cpu_write(0x5003, 0x08 << 3); // a long length
+        let tick = |m: &mut Mmc5| {
+            for _ in 0..MMC5_AUDIO_FRAME_DIVIDER {
+                m.notify_cpu_cycle();
+            }
+        };
+        tick(&mut m); // start flag -> decay 15
+        assert_eq!(m.audio.pulse1.envelope_decay, 15);
+        tick(&mut m); // period 0: one step per tick
+        assert_eq!(m.audio.pulse1.envelope_decay, 14);
+        tick(&mut m);
+        assert_eq!(m.audio.pulse1.envelope_decay, 13);
+    }
+
+    #[test]
+    #[cfg(feature = "mapper-audio")]
+    fn audio_ignores_the_apu_frame_sequencer() {
+        // Whatever `$4017` mode the 2A03 runs, its quarter and half frame
+        // events no longer reach the MMC5: the board does not advertise the
+        // hook, and the hook (the trait's default) changes nothing.
+        let mut m = pulse1_with_length_two();
+        assert!(!m.caps().frame_event_hook);
+        for _ in 0..8 {
+            m.notify_frame_event(MapperFrameEvents {
+                quarter: true,
+                half: true,
+            });
+        }
+        assert_eq!(m.audio.pulse1.length, 2);
+        assert!(m.audio.pulse1.envelope_start);
+    }
+
+    #[test]
+    fn audio_frame_divider_starts_at_phase_zero_and_survives_a_save_state() {
+        // MD-9: phase 0 at power-on.
+        let mut m = fresh(8, 8);
+        assert_eq!(m.audio.frame_divider, 0);
+        for _ in 0..1234 {
+            m.notify_cpu_cycle();
+        }
+        let expect = if cfg!(feature = "mapper-audio") {
+            1234
+        } else {
+            0
+        };
+        assert_eq!(m.audio.frame_divider, expect);
+        let mut other = fresh(8, 8);
+        other.load_state(&m.save_state()).unwrap();
+        assert_eq!(other.audio.frame_divider, expect);
+        // A console RESET is not an MMC5 reset detection here (the board has
+        // no `Mapper::reset` override), so the phase runs on.
+        m.reset();
+        assert_eq!(m.audio.frame_divider, expect);
+    }
+
+    #[test]
+    fn a_v7_state_loads_with_the_audio_divider_at_phase_zero() {
+        // The house pattern: v8 reads the v7 layout it extends. A v7 blob is
+        // a v8 blob without the V8_TAIL_LEN tail and with version byte 7.
+        let mut src = fresh(8, 8);
+        src.cpu_write(0x5114, 0x85);
+        src.cpu_write(0x5000, 0xBF);
+        src.audio.frame_divider = 4321;
+        let v8 = src.save_state();
+        let mut v7 = v8[..v8.len() - V8_TAIL_LEN].to_vec();
+        v7[0] = 7;
+        let mut dst = fresh(8, 8);
+        dst.audio.frame_divider = 99;
+        dst.load_state(&v7).expect("a v7 state still loads");
+        assert_eq!(dst.audio.frame_divider, 0, "v7 carries no divider: phase 0");
+        assert_eq!(dst.audio.pulse1.duty, 2);
+        // Everything else matches the v8 load byte for byte.
+        let mut via_v8 = fresh(8, 8);
+        via_v8.load_state(&v8).unwrap();
+        via_v8.audio.frame_divider = 0;
+        assert_eq!(dst.save_state(), via_v8.save_state());
+        // v6 stays refused.
+        let mut v6 = v7.clone();
+        v6[0] = 6;
+        assert!(matches!(
+            fresh(8, 8).load_state(&v6),
+            Err(MapperError::UnsupportedVersion(6))
+        ));
+    }
+
+    #[test]
+    fn load_state_refuses_an_audio_divider_the_chip_cannot_hold() {
+        let mut src = fresh(8, 8);
+        src.audio.frame_divider = MMC5_AUDIO_FRAME_DIVIDER - 1;
+        let ok = src.save_state();
+        fresh(8, 8).load_state(&ok).expect("7423 is reachable");
+        let mut bad = ok;
+        let at = bad.len() - V8_TAIL_LEN;
+        bad[at..].copy_from_slice(&MMC5_AUDIO_FRAME_DIVIDER.to_le_bytes());
+        let mut target = fresh(8, 8);
+        let before = target.save_state();
+        assert!(matches!(
+            target.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(
+            target.save_state(),
+            before,
+            "a refused load changes nothing"
+        );
     }
 
     // ---- v2.7.2: PRG-RAM banks (core audit §5.3) ---------------------------

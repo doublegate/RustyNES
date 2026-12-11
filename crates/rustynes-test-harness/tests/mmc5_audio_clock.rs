@@ -1,0 +1,129 @@
+//! v3.7.4 (AO-1, defect D2): the MMC5's audio frame clock is its own.
+//!
+//! `nesdev_wiki/MMC5_audio.xhtml` §"Pulse 1": "MMC5 does not have an
+//! equivalent frame sequencer (APU $4017); envelope and length counter are
+//! fixed to a 240Hz update rate. Based on die images, the exact rate appears to
+//! be the M2 frequency divided by the simplified integer 7424". Until v3.7.4
+//! the oracle clocked the MMC5 envelope on the 2A03 quarter frame and its
+//! length on the half frame, so a length expired at a time that followed the
+//! `$4017` mode.
+//!
+//! These tests run a whole console: a synthetic MMC5 program writes `$4017`,
+//! loads pulse 1's length with 2 and spins on `$5015` until bit 0 clears. The
+//! number of CPU cycles that spin takes must not depend on the `$4017` value,
+//! and it must fit the divider: two ticks of an M2/7424 clock land between
+//! 7,425 and 14,848 cycles after the load, never later.
+
+use rustynes_core::Nes;
+
+/// Ticks of the MMC5 frame clock are this many M2 (CPU) cycles apart.
+const DIVIDER: u64 = 7424;
+
+/// A 32 KiB PRG / 8 KiB CHR mapper-5 image with `program` at `$E000` and every
+/// vector pointing at `$E000` (the program masks IRQs and never enables NMI).
+fn mmc5_rom(program: &[u8]) -> Vec<u8> {
+    let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+    rom.extend_from_slice(b"NES\x1A");
+    rom.extend_from_slice(&[2, 1, 0x50, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut prg = vec![0xEAu8; 0x8000];
+    prg[0x6000..0x6000 + program.len()].copy_from_slice(program);
+    for v in [0x7FFA, 0x7FFC, 0x7FFE] {
+        prg[v] = 0x00;
+        prg[v + 1] = 0xE0;
+    }
+    rom.extend_from_slice(&prg);
+    rom.extend_from_slice(&[0u8; 0x2000]);
+    rom
+}
+
+/// The program, plus the addresses of its spin loop and of its final idle.
+fn program(frame_counter: u8) -> (Vec<u8>, u16, u16) {
+    let code = vec![
+        0x78, // E000 SEI
+        0xD8, // E001 CLD
+        0xA2,
+        0xFF, // E002 LDX #$FF
+        0x9A, // E004 TXS
+        0xA9,
+        frame_counter, // E005 LDA #mode
+        0x8D,
+        0x17,
+        0x40, // E007 STA $4017
+        0xA9,
+        0x01, // E00A LDA #$01
+        0x8D,
+        0x15,
+        0x50, // E00C STA $5015   pulse 1 length enabled
+        0xA9,
+        0x00, // E00F LDA #$00
+        0x8D,
+        0x00,
+        0x50, // E011 STA $5000   halt 0
+        0xA9,
+        0x10, // E014 LDA #$10
+        0x8D,
+        0x02,
+        0x50, // E016 STA $5002
+        0xA9,
+        0x18, // E019 LDA #$18
+        0x8D,
+        0x03,
+        0x50, // E01B STA $5003   length index 3 -> 2
+        0xAD,
+        0x15,
+        0x50, // E01E LDA $5015   spin:
+        0x29,
+        0x01, // E021 AND #$01
+        0xD0,
+        0xF9, // E023 BNE spin
+        0x4C,
+        0x27,
+        0xE0, // E025 JMP $E025 (idle)
+    ];
+    (code, 0xE01E, 0xE025)
+}
+
+/// CPU cycles from the length load to the spin loop seeing it expire.
+fn spin_cycles(frame_counter: u8) -> u64 {
+    let (code, spin, idle) = program(frame_counter);
+    let mut nes = Nes::from_rom(&mmc5_rom(&code)).expect("synthetic MMC5 image parses");
+    let mut start = None;
+    for _ in 0..200_000 {
+        nes.step_instruction();
+        let cpu = nes.cpu_snapshot();
+        if start.is_none() && cpu.pc == spin {
+            start = Some(cpu.cycles);
+        }
+        if cpu.pc == idle {
+            return cpu.cycles - start.expect("the spin loop ran first");
+        }
+    }
+    panic!("$4017 = {frame_counter:#04x}: the MMC5 length never expired");
+}
+
+#[test]
+fn mmc5_length_expiry_does_not_follow_the_4017_mode() {
+    let reference = spin_cycles(0x00);
+    for mode in [0x40u8, 0x80, 0xC0] {
+        assert_eq!(
+            spin_cycles(mode),
+            reference,
+            "$4017 = {mode:#04x}: the MMC5 has no frame sequencer of its own to follow it"
+        );
+    }
+}
+
+#[test]
+fn mmc5_length_expires_within_two_divider_ticks() {
+    // Two ticks of an M2/7424 clock, whatever its phase, are at least one
+    // full period and at most two periods after the load (plus the last
+    // spin iteration, 10 cycles at most). The 2A03's half frame is about
+    // 14,915 cycles apart, so the old clock needed between 14,915 and 29,830.
+    let n = spin_cycles(0x00);
+    assert!(
+        (DIVIDER..=2 * DIVIDER + 10).contains(&n),
+        "the length expired {n} CPU cycles after the load; two 240 Hz ticks \
+         take {DIVIDER}..={} cycles",
+        2 * DIVIDER + 10
+    );
+}
