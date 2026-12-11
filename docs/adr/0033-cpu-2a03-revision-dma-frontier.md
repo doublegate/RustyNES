@@ -132,3 +132,22 @@ pinned by the `rp2a03h_matches_rp2a03g_documented_residual` regression guard.
   Famicom controller re-clocking) is a separate, deferred knob; the default already implements a
   self-consistent point on it (dma_4016_read passes). Follow-up: `T-PS-dmc-glitch-console-type`.
 - No frontend UI is wired for the revision selector this release (core + config API only).
+
+## Amendment (v3.7.4, 2026-12-10): AccuracyCoin `a4807f1` under `Rp2A03H`
+
+AccuracyCoin `a4807f1` (re-synced in v3.7.3) added a die-revision dependence of
+its own: a 3-APU-cycle delay on the load DMA. That is a different axis from the
+double-halt "unexpected read" this ADR models, so the expectation was that
+forcing `Rp2A03H` moves no verdict. Measured rather than assumed: the
+`test-roms`-gated `accuracycoin_rp2a03h_matches_the_default_revision` test
+(`crates/rustynes-test-harness/tests/accuracycoin.rs`) runs the battery through
+the shipped driver twice, once on the default revision and once forced to
+`Rp2A03H`, and compares every result byte.
+
+**Result: 147 of 147 under `Rp2A03H` (135 pass, 12 pass with a code, 0 fail,
+0 not run), and every result byte identical to the default run.** No
+divergence to record. This does not settle the "direction unverified" point
+above: AccuracyCoin still cannot observe the extra read, so the run shows that
+`Rp2A03H` breaks nothing the battery checks, not that it is right. If an
+upstream change ever makes the two runs differ, each differing entry is recorded
+here and the test's expectation follows the hardware, not the default.
