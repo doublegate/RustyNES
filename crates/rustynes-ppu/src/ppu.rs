@@ -3336,7 +3336,17 @@ impl Ppu {
                 // already-armed corruption (e.g. the rendering-disable model) so
                 // the two sources never race. See `docs/ppu-2c02.md` (§OAMADDR
                 // corruption) and `docs/accuracy-ledger.md` for the honesty note.
+                //
+                // v3.7.4 wave 3D (AO-9): a 2C02 bug only. `PPU_registers`
+                // ("OAMADDR precautions"): "in the 2C03, 2C04, 2C05, and
+                // 2C07, OAMADDR works as intended", and "On the Dendy, the
+                // latter bug is required for 2C02 compatibility". So the PAL
+                // 2C07 never arms it, whatever revision is selected; NTSC and
+                // Dendy keep the opt-in model. (The RGB 2C03/2C04/2C05 are
+                // NTSC-timed here and are not a separate `PpuRegion`; the
+                // opt-in stays theirs to choose.)
                 if self.die_revision.models_oamaddr_corruption()
+                    && !matches!(self.region, PpuRegion::Pal)
                     && self.mask.rendering_enabled()
                     && self.is_render_scanline()
                     && !self.oam_corruption_pending
@@ -7963,6 +7973,35 @@ mod tests {
                 0x11,
                 "row 1 byte {i} corrupted from row 0"
             );
+        }
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-9) — the OAMADDR-write corruption is a
+    /// 2C02 bug; the 2C07 is exempt. `nesdev_wiki/PPU_registers.xhtml`
+    /// ("OAMADDR precautions"): "It is known that in the 2C03, 2C04, 2C05,
+    /// and 2C07, OAMADDR works as intended", while "On the Dendy, the latter
+    /// bug is required for 2C02 compatibility". So a PAL PPU never arms the
+    /// row copy even with the opt-in `Rp2c02G` selection, and a Dendy PPU
+    /// (a 2C02-compatible clone on the UA6538) still does.
+    #[test]
+    fn rp2c02g_2003_write_during_render_is_ntsc_and_dendy_only() {
+        for (region, arms) in [
+            (PpuRegion::Ntsc, true),
+            (PpuRegion::Dendy, true),
+            (PpuRegion::Pal, false),
+        ] {
+            let mut p = Ppu::new(region);
+            p.post_reset_mask_remaining = 0;
+            let mut b = TestBus::new();
+            p.set_revision(PpuRevision::Rp2c02G);
+            p.mask = PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE;
+            p.scanline = 10; // visible render line in every region
+            p.cpu_write_register(3, 0x08, &mut b);
+            assert_eq!(
+                p.oam_corruption_pending, arms,
+                "{region:?}: OAMADDR-write corruption armed = {arms}"
+            );
+            assert_eq!(p.oam_addr, 0x08, "{region:?}: the write still sets OAMADDR");
         }
     }
 

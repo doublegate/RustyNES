@@ -61,6 +61,11 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The opt-in OAMADDR-write corruption no longer arms on PAL** (v3.7.4 wave
+  3D, synthesis AO-9). `PPU_registers` says the 2C07's OAMADDR "works as
+  intended" and that the Dendy needs the bug for 2C02 compatibility, so the
+  `Rp2c02G` model's `$2003` row copy is now gated to NTSC and Dendy. The
+  default revision never armed it, so no default frame moves.
 - **A page-crossing taken branch takes an NMI at its second poll** (v3.7.4
   wave 3D). `CPU_interrupts` polls interrupts before the PCH fixup cycle (C4)
   of a taken branch that crosses a page, as well as before C2, and a detection

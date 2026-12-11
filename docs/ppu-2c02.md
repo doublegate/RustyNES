@@ -609,6 +609,15 @@ defers to an already-armed corruption so the two sources never race.
   never corrupt, on any revision.
 - **Default-OFF byte-identity** — the default `Rp2c02H` revision never arms it,
   so the corruption path is inert and the default build is byte-identical.
+- **2C02 only, not the 2C07** (v3.7.4 wave 3D, synthesis AO-9) —
+  `nesdev_wiki/PPU_registers.xhtml` ("OAMADDR precautions"): "It is known that
+  in the 2C03, 2C04, 2C05, and 2C07, OAMADDR works as intended", while "On the
+  Dendy, the latter bug is required for 2C02 compatibility". A PAL PPU therefore
+  never arms the corruption, even with `Rp2c02G` selected; NTSC and Dendy keep
+  the opt-in model. The RGB PPUs (2C03/04/05) are NTSC-timed here and share the
+  NTSC region, so the opt-in stays the user's choice for them. Pinned by
+  `rp2c02g_2003_write_during_render_is_ntsc_and_dendy_only` (red on PAL before
+  the gate; a mutant gating Dendy instead fails it).
 - **Honesty** — the precise 2C02 letter-revision taxonomy of this glitch, and
   its exact per-title byte output, are not independently oracle-verified in this
   cut; RustyNES offers the model as an opt-in approximation keyed to a single
