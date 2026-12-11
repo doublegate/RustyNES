@@ -179,8 +179,8 @@ macro_rules! expansion_devices {
         /// Default expansion device: NES 2.0 header byte 15, bits 0-6.
         ///
         /// The device the game expects at CPU `$4016`/`$4017`, per the Nesdev
-        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$4F`). An
-        /// unassigned code -- `$06` (withdrawn) or `$50-$7F` -- is kept,
+        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$50`). An
+        /// unassigned code -- `$06` or `$51-$7F` -- is kept,
         /// unaltered, in [`ExpansionDevice::Unassigned`]. The header only
         /// *describes* the device: nothing in the core selects an input device
         /// from it.
@@ -188,7 +188,7 @@ macro_rules! expansion_devices {
         #[non_exhaustive]
         pub enum ExpansionDevice {
             $( $(#[$doc])* $variant, )*
-            /// A code the page does not assign (`$06`, `$50-$7F`).
+            /// A code this table does not assign (`$06`, `$51-$7F`).
             Unassigned(u8),
         }
 
@@ -374,6 +374,9 @@ expansion_devices! {
     IbmPcXtKeyboard = 0x4E,
     /// `$4F`: Subor keyboard plus Mega Book mouse.
     SuborKeyboardMegaBookMouse = 0x4F,
+    /// `$50`: Hori Track (assigned on the wiki's "NES 2.0" page after the
+    /// rest of this table was written; added v3.7.4).
+    HoriTrack = 0x50,
 }
 
 /// Parsed header view, format-detected.
@@ -1224,9 +1227,10 @@ mod tests {
             ExpansionDevice::from_code(0x4F),
             ExpansionDevice::SuborKeyboardMegaBookMouse
         );
+        assert_eq!(ExpansionDevice::from_code(0x50), ExpansionDevice::HoriTrack);
         assert_eq!(
-            ExpansionDevice::from_code(0x50),
-            ExpansionDevice::Unassigned(0x50)
+            ExpansionDevice::from_code(0x51),
+            ExpansionDevice::Unassigned(0x51)
         );
         // Bit 7 is not part of the field.
         assert_eq!(
@@ -1696,6 +1700,34 @@ mod tests {
         // Since v2.9.8 every byte of a header with no reserved bits set
         // round-trips through the canonical encoding.
         assert_eq!(canonical_header(&parsed), h);
+    }
+
+    #[test]
+    fn hori_track_expansion_code_round_trips() {
+        // v3.7.4 (IN-1): the wiki's "NES 2.0" page assigns byte-15 code `$50`
+        // to the Hori Track. A header carrying it decodes to the named
+        // variant, re-encodes byte for byte through both the canonical and
+        // the preserving serializer, and editing another field keeps it.
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(&MAGIC);
+        h[4] = 2;
+        h[5] = 1;
+        h[7] = 0x08; // NES 2.0
+        h[15] = 0x50;
+        let parsed = parse_header(&h).unwrap();
+        assert_eq!(parsed.default_expansion_device, ExpansionDevice::HoriTrack);
+        assert_eq!(parsed.default_expansion_device.code(), 0x50);
+        assert_eq!(canonical_header(&parsed), h);
+        assert_eq!(serialize_header_preserving(&parsed, &h), h);
+        let mut edited = parsed;
+        edited.prg_size = 4 * 0x4000;
+        let out = serialize_header_preserving(&edited, &h);
+        assert_eq!(out[4], 4);
+        assert_eq!(out[15], 0x50);
+        assert_eq!(
+            parse_header(&out).unwrap().default_expansion_device,
+            ExpansionDevice::HoriTrack
+        );
     }
 
     #[test]

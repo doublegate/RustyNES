@@ -25,6 +25,14 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **NES 2.0 expansion device `$50`, Hori Track.** The wiki's "NES 2.0" page
+  now assigns byte-15 code `$50` to the Hori Track; the header parser decodes
+  it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
+  header editor names it. It still only describes the device:
+  nothing selects an input device from the header.
+
 ### Changed
 
 - **AccuracyCoin re-synced to upstream `a4807f1`: still 147 of 147.** Nine
