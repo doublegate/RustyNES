@@ -17,8 +17,8 @@ use by a concurrent Claude Code instance at salvage time.
 | `/tmp/active_docs_to_rename.txt` | `docs/active_docs_to_rename.txt` | Doc-rename worklist |
 
 **Dropped as noise (not salvaged):** 13 `g*.log` cargo build/doc logs
-(regenerable); 7 `hermes-*` files (belong to Hermes Agent / Undertow, not
-RustyNES); `/tmp/dumps/settings.dat` (generic binary, unknown origin).
+(regenerable); 7 files belonging to unrelated projects;
+`/tmp/dumps/settings.dat` (generic binary, unknown origin).
 
 ## 2026-06-15 — tmp-salvage (move, curated)
 
@@ -40,8 +40,8 @@ Curated rescue after the icon work + history rewrite. Files **moved** out of
 (regenerable); all `fds-*` / `rustynes-fds*` / `rustynes-compat` frame-dump PNGs
 (debug captures, regenerable from ROMs); `/tmp/RustyNES/` (session scratch +
 `iconvenv` Python venv); `rustynes-icon-research/` (10.5 MB third-party reference
-photos — re-downloadable, kept out of the public repo); the `hermes-*` files
-(Hermes Agent, not RustyNES); empty/scratch `*.txt`/`*.log`.
+photos — re-downloadable, kept out of the public repo); files belonging to unrelated
+projects; empty/scratch `*.txt`/`*.log`.
 
 ## 2026-07-14 — tmp-salvage (copy, curated dev tooling)
 
@@ -318,7 +318,7 @@ salvage and were kept beside it as `<name>.from-tmp-20261018131156.<ext>`:
 | `scratchpad/wiki`, `scratchpad/dl-*` | A clean GitHub wiki clone at `c7cf397` and extracted release downloads |
 | `/tmp/rustynes-atomic-*` (671 dirs), `/tmp/RustyNES/libretro-abi-*`, `/tmp/rustynes-coverage-collide-*` | Test-suite leftovers (30-byte markers) the suites recreate |
 | `/tmp/rustynes-perf` | The A/B queue's live locks |
-| The workspace-root agent slug (`-home-<user>-Code`, 1,611 files), `/tmp/VeridianOS`, Authy and venv trees | Other projects' |
+| The workspace-root agent slug (`-home-<user>-Code`, 1,611 files), another project's `/tmp` tree, Authy and venv trees | Other projects' |
 
 ## 2026-10-18 (later) — session f63c2db0, `scratchpad/v340/` after the release
 
@@ -393,9 +393,8 @@ copies of the hosted service's docs and tests, Cloudflare's own credential
 documentation, and the tail record above.
 
 **Left in /tmp:** 53,776 files (5.1 GB) of the kinds above; the 181
-background-task output logs; the VeridianOS agent slug (37 files) and the
-`rusty2600-target`, `spectre-target` and `octollm-target` build trees, all of
-which belong to other projects; the zellij log and harness cache-state JSON.
+background-task output logs; another project's agent slug (37 files) and
+three other projects' build trees; the zellij log and harness cache-state JSON.
 
 ## Run 2026-10-27 23:53:24
 
@@ -707,7 +706,7 @@ which belong to other projects; the zellij log and harness cache-state JSON.
 - Destination: `salvaged/tmp-scratch/f63c2db0/scratchpad/`, same relative paths (gitignored). Script: `salvaged/tmp-scratch/f63c2db0/mv_salv-20261030.py`.
 - **Moved**: 307 files, 230.7 MB; no identical duplicates; one name collision (`msg3.txt`) written as `msg3.from-tmp-20261030194031.txt`, nothing overwritten. Includes the PR body files (`prs/`), `m5latch/`, `pal/`, `v360/`, `dap/`, and the seven real `goldens-v351/mapper5latch490.*` files.
 - **Not taken**: `sib-ci/` (190 MB throwaway copy of the sibling for the Verilator 5.032 lint repro; its fix is committed as `721c91b`), and 1,583 symlinks in `goldens-v351/` that point into the sibling's `goldens/` and carry no data.
-- Swept and found to be other projects' work, left alone: 1,134 files under the workspace-root scratch slug (one RustyNES mention, an agy runner script), 35 under VeridianOS's slug, 573 loose `/tmp` files.
+- Swept and found to be other projects' work, left alone: 1,134 files under the workspace-root scratch slug (one RustyNES mention, an agy runner script), 35 under another project's slug, 573 loose `/tmp` files.
 
 ## Run 2026-11-04 (after the v3.6.0 release, by hand)
 
@@ -740,7 +739,7 @@ which belong to other projects; the zellij log and harness cache-state JSON.
 - Destination: `salvaged/tmp-scratch/f63c2db0/scratchpad/`, same relative paths (gitignored), by `rsync -a --no-links --backup --suffix=.pre-20261114`. A COPY: the release still uses the scratch.
 - **Copied**: 1,065 files, 136 MB, each `cmp`-checked against its source afterwards. They include the v3.7.1 release-ladder logs (`v37w4b/rel371/{off,on}.log`: off-die 427/0/12, on-die 356/0/4), the ladder-pool equality logs (`v37w4b/eq/`), the seed-sweep logs, the Rust 1.100 gate scripts and logs (`r1100/`), the review replies and PR bodies, and the `.preedit` / `.premut` snapshots. Three existing destination files differed (`msg-docs.txt`, `pr-body.md`, `r5-summary.md`); the older versions are kept as `*.pre-20261114`. `--no-links` skipped one symlink (`v37w4b/ci/shimtest/nonode/cargo`, a test shim) and so cannot repeat the 2026-11-04 self-link trap.
 - **Not taken (regenerable)**: `v37w4b/mkvenv/` (a Python venv, 149 MB), `v37w4b/site/` (a built MkDocs site), `v37w4b/deps/` (downloaded tools, among them `trunk-0.22.1`, already past the 10-day mark), `linasset/` (the published v3.7.0 Linux binary), `v37/android-ndk/` (190 MB), `v37w4b/ci/copt/.oracle-pinned/` (a clone of the oracle), and the FDS golden exports in `v37w4b/fdsfix/{rdy,fg,gold}/` (350 MB, which the oracle exporter can regenerate).
-- Outside the scratch: nothing. The dry run found 927 matches in other projects' agent scratch (VeridianOS 715, MosquitoMagnet-PiHat 173, hekate 24, and 11 under the workspace-root slug, which are other sessions' `opendeck` and `ffctl` work) and left them alone.
+- Outside the scratch: nothing. The dry run found 927 matches in other projects' agent scratch (715, 173 and 24 in three projects' slugs, and 11 under the workspace-root slug, which are other sessions' work) and left them alone.
 
 ## Evidence 2026-11-14: `salvaged/evidence/v3.7.1-fds-side-end/` (written in place, during v3.7.1)
 
@@ -766,8 +765,8 @@ which belong to other projects; the zellij log and harness cache-state JSON.
   - **Left in /tmp as regenerable:** the Verilator `obj_*` build trees (372 files, about 1 GB) and the weak bulk (about 1,740 files, 3.6 GB, mostly trace and capture data, including the 2.4 GB `v371fix/` traces).
   - **Flagged as git trees, not salvaged:** `sweep-sibling/synth`, `reuse/upstream/pinned` and `reuse/upstream/tmpl`.
 - **Outside the scratch: nothing, by the maintainer's choice.**
-  - Other projects' agent scratch: p5-brush, Infinity-Context, VeridianOS, GH-ListRollup, GH-Nested-Rollup, StarGazer, and the workspace root, whose only RustyNES mentions were another session's salvage reports.
-  - StarGazer test JSON that lists starred repositories.
+  - Other projects' agent scratch: six unrelated projects and the workspace root, whose only RustyNES mentions were another session's salvage reports.
+  - Another project's test JSON that lists starred repositories.
   - Kotlin daemon logs.
 
 ## Evidence 2026-11-15/16: `salvaged/evidence/v3.7.1-release-quartus-261115/` (written in place, during the v3.7.1 release)
