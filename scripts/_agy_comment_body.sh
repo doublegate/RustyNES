@@ -207,6 +207,7 @@ AGY_REVIEWED_SHA_PREFIX='<!-- agy-reviewed-sha: '
 # Args: $1 the prefix (AGY_REVIEWED_AT_PREFIX or AGY_REVIEWED_SHA_PREFIX).
 agy_body_header_value() {
   awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" '
+    { sub(/\r$/, "") }
     NR > 8 || $0 == sec || $0 == s { exit }
     index($0, p) == 1 { v = substr($0, length(p) + 1); sub(/ -->$/, "", v); print v; exit }'
 }
@@ -228,13 +229,16 @@ agy_body_reviewed_sha() {
 # ("**Blocking issues**") counts as a heading only when the section itself was opened by one. A
 # fence opened with ``` closes only on ``` (at least as long), and ~~~ likewise, so a review that
 # quotes one kind inside the other keeps the fence state right.
+# shellcheck disable=SC2016  # awk program text: its `$0` belongs to awk, not the shell
 AGY_MD_AWK='
   function norm(t) { gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
   # Returns 1 when line t toggles fence state, updating the open marker.
   function fence_step(t,   m) {
     if (match(t, /^(```+|~~~+)/)) {
       m = substr(t, 1, RLENGTH)
-      if (fence == "") { fence = m; return 1 }
+      # A backtick fence info string cannot contain a backtick (CommonMark), so "```x``` text" is
+      # an inline span, not a fence opener.
+      if (fence == "") { if (substr(m, 1, 1) == "`" && index(substr(t, RLENGTH + 1), "`")) return 0; fence = m; return 1 }
       if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence) && t == m) { fence = ""; return 1 }
     }
     return 0
@@ -387,6 +391,9 @@ agy_gate_status() {
     *) printf 'error\tunrecognized verdict line result\n'; return 0 ;;
   esac
   case "$n" in ''|*[!0-9]*) printf 'error\tunrecognized verdict line result\n'; return 0 ;; esac
+  if [ "$section" = missing ]; then
+    printf 'failure\tno Blocking issues section in the review; read it, then /agy-ack <sha> <reason>\n'; return 0
+  fi
   if [ "$count" != 1 ]; then
     printf 'failure\t%s Blocking issues sections, expected 1; read the round, then /agy-ack <sha> <reason>\n' "$count"; return 0
   fi

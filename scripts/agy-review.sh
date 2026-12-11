@@ -795,14 +795,20 @@ agy_set_status() {
 # Is the PR head still $head_sha? The review's verdict is posted on head_sha, so the content it
 # judged must BE head_sha. `gh pr diff` and `refs/pull/N/head` return "the head now", which a push
 # landing mid-run can move, and the verdict on commit B would then be recorded for commit A.
-# Returns 0 when unchanged; otherwise prints the head it found (or nothing on a failed lookup)
-# and returns 1. A failed lookup counts as moved: "unknown" never vouches for a sha.
+# Returns 0 when unchanged; 1, printing the head it found, when it moved; 2 when three lookups
+# failed (an outage, which is not a moved head and must not be reported as one).
 agy_head_still() {
-  local cur
-  cur="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq '.headRefOid' 2>/dev/null)" || { echo ""; return 1; }
-  [ "$cur" = "${head_sha:-}" ] && return 0
-  printf '%s\n' "$cur"
-  return 1
+  local cur try
+  for try in 1 2 3; do
+    if cur="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq '.headRefOid' 2>/dev/null)" \
+       && [[ $cur =~ ^[0-9a-f]{40}$ ]]; then
+      [ "$cur" = "${head_sha:-}" ] && return 0
+      printf '%s\n' "$cur"
+      return 1
+    fi
+    [ "$try" -lt 3 ] && sleep "$try"
+  done
+  return 2
 }
 # Stop the run when the head moved: `error` on the OLD sha (its review is not a verdict anyone
 # should merge on) and exit 0. The push that moved it started its own run, which reviews the new
@@ -812,11 +818,20 @@ agy_require_head_unchanged() {
   # Nothing to protect without a status, and a dry run must not touch a live PR's gate.
   [ -z "${AGY_DRY_RUN:-}" ] && [ "${AGY_COMMIT_STATUS:-on}" = on ] || return 0
   [[ ${head_sha:-} =~ ^[0-9a-f]{40}$ ]] || return 0
-  if now="$(agy_head_still)"; then return 0; fi
-  log "PR head moved during the review: reviewed ${head_sha}, head is now '${now:-unknown}'"
-  agy_set_status "$head_sha" error "head moved during review; re-run with /agy-review" \
-    || log "could not mark ${head_sha} error"
-  exit 0
+  local rc=0
+  now="$(agy_head_still)" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" -eq 1 ]; then
+    log "PR head moved during the review: reviewed ${head_sha}, head is now ${now}"
+    agy_set_status "$head_sha" error "head moved during review; re-run with /agy-review" \
+      || { log "could not mark ${head_sha} error"; exit 1; }
+    exit 0
+  fi
+  # An outage: the head cannot be confirmed, so no verdict is recorded. Red, so it is noticed (and
+  # the workflow's close-pending step runs if this write fails too).
+  log "could not read the PR head to confirm ${head_sha} is still current; recording error"
+  agy_set_status "$head_sha" error "could not confirm the PR head; re-run with /agy-review" || true
+  exit 1
 }
 # <<< SELFTEST-EXTRACT
 
@@ -936,7 +951,8 @@ _agy_ack_commit() {
     agy_ack_reply "$pr" "Not acknowledged: a review of \`${head}\` is still running. Read its round when it lands, then \`/agy-ack\` again if it is still needed." || true
     return 1
   fi
-  if [[ $cur_at > $when ]]; then
+  # `>=`, not `>`: a round finishing in the same second as the ack fails closed.
+  if ! [[ $when > $cur_at ]]; then
     log "the agy-review status on ${head} (${cur_at}) is newer than the ack (${when}); refused"
     agy_ack_reply "$pr" "Not acknowledged: a review round for \`${head}\` finished after this \`/agy-ack\` was written. Read that round, then \`/agy-ack\` again if it is still needed." || true
     return 1
@@ -2367,7 +2383,7 @@ log "verdict line: ${verdict_line}"
 verdict_tmp="$(mktemp)"
 agy_strip_verdict_lines "$AGY_NONCE" < "$out_file" > "$verdict_tmp"
 cat "$verdict_tmp" > "$out_file"
-rm -f -- "$verdict_tmp"
+rm -f -- "$verdict_tmp"; verdict_tmp=''
 if agy_cap_round "$out_file" "$(( MAX_BODY_BYTES - 4096 ))"; then
   log "review output capped to fit the ${MAX_BODY_BYTES}-byte comment budget"
   agy_scrub_utf8 "$out_file"
@@ -2428,6 +2444,9 @@ round_text="$(grep -v -x -F -- "$MARKER" "$body_file" || true)"
 review_verdict="$(agy_blocking_verdict <<< "$round_text")"
 review_sections="$(agy_blocking_section_count <<< "$round_text")"
 gate_sd="$(agy_gate_status "$verdict_line" "$review_verdict" "$review_sections" "$trunc_reason")"
+# A head that moved during the (minutes-long) agy run stops here, BEFORE the comment is posted, so
+# the PR never shows a round whose sha is then marked error. Re-checked once more in agy_post_verdict.
+agy_require_head_unchanged
 log "final-round verdict: section=${review_verdict} sections=${review_sections} line=${verdict_line} truncated=${trunc_reason:-no} -> ${gate_sd%%$'\t'*}"
 agy_post_verdict() {
   local sd

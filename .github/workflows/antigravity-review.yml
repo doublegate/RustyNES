@@ -210,7 +210,7 @@ jobs:
       - name: Close a review status left pending
         if: (failure() || cancelled()) && steps.review.outputs.status_sha != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATUS_SHA: ${{ steps.review.outputs.status_sha }}
         run: |
           set -eu
@@ -218,12 +218,26 @@ jobs:
             *[!0-9a-f]*) echo "::warning::not a sha: ${STATUS_SHA}"; exit 0 ;;
           esac
           [ "${#STATUS_SHA}" -eq 40 ] || { echo "::warning::not a sha: ${STATUS_SHA}"; exit 0; }
-          state="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${STATUS_SHA}/status?per_page=100" \
-                     --jq '[.statuses[] | select(.context == "agy-review")] | first | .state // ""')"
-          if [ "$state" = pending ]; then
-            jq -n --arg u "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-              '{state: "error", context: "agy-review", target_url: $u,
-                description: "the review job ended without a verdict; re-run with /agy-review"}' \
-              | gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${STATUS_SHA}" --input - >/dev/null
-            echo "::warning::agy-review was still pending on ${STATUS_SHA}; set to error"
+          # Three attempts each, like the script's own status writes: one API blip after a job
+          # timeout must not leave the sha pending.
+          for try in 1 2 3; do
+            if state="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${STATUS_SHA}/status?per_page=100" \
+                          --jq '[.statuses[] | select(.context == "agy-review")] | first | .state // ""')"; then
+              break
+            fi
+            state="unknown"; sleep "$try"
+          done
+          if [ "$state" = pending ] || [ "$state" = unknown ]; then
+            for try in 1 2 3; do
+              if jq -n --arg u "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+                   '{state: "error", context: "agy-review", target_url: $u,
+                     description: "the review job ended without a verdict; re-run with /agy-review"}' \
+                 | gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${STATUS_SHA}" --input - >/dev/null; then
+                echo "::warning::agy-review was ${state} on ${STATUS_SHA}; set to error"
+                exit 0
+              fi
+              sleep "$try"
+            done
+            echo "::error::could not set agy-review to error on ${STATUS_SHA}; it may still read pending"
+            exit 1
           fi

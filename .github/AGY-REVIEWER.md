@@ -284,6 +284,10 @@ write by a review, and an ack's whole read-check-write, hold a per-PR `flock`
 on the runner host (`AGY_STATUS_LOCK_DIR`, default `~/.gemini/antigravity-cli`):
 a round cannot land between an ack's check and its write. A lock that cannot be
 taken within `AGY_STATUS_LOCK_WAIT` seconds (default 120) writes nothing.
+**The lock assumes one runner host** carries the `agy` label for a repository
+(the provisioning model here: one runner per repository on one machine). A
+second host with that label would let a review and an ack race on status
+writes again; do not add one without moving the lock off-host.
 Like `/agy-review`, it takes effect only once this version of the
 reviewer is on the default branch.
 

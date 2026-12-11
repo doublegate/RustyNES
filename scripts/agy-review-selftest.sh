@@ -1290,6 +1290,12 @@ check "verdict line: ... and is not stripped from the posted text" "the AGY-VERD
   "$(printf 'the AGY-VERDICT line is parsed here\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_strip_verdict_lines 0123456789abcdef0123456789abcdef)"
 check "wiring: the empty-diff success is keyed on head_sha and a failed write is red" "yes" \
   "$(grep -qF '|| { log "could not record the empty-diff success on ${head_sha}"; exit 1; }' "$SCRIPT_DIR/agy-review.sh" && echo yes || echo no)"
+check "verdict: a line with an inline triple-backtick span does not open a fence" "none" \
+  "$(verdict $'Uses ```x``` inline.\n### Blocking issues\nNone found.\n### Suggestions')"
+check "sha marker: read through CRLF line endings" 3333333333333333333333333333333333333333 \
+  "$(printf '%s\r\n%s%s -->\r\n%s%s -->\r\n' "$MARKER" "$AGY_REVIEWED_AT_PREFIX" x "$AGY_REVIEWED_SHA_PREFIX" 3333333333333333333333333333333333333333 | agy_body_reviewed_sha)"
+check "gate: a missing section reports 'missing', not a section count" "no Blocking issues section in the review; read it, then /agy-ack <sha> <reason>" \
+  "$(agy_gate_status 'ok 0' missing 0 '' | cut -f2)"
 check "sections: one heading counts 1" "1" "$(agy_blocking_section_count <<< $'### Blocking issues\nNone found.\n### Suggestions')"
 check "sections: an injected second section counts 2" "2" \
   "$(agy_blocking_section_count <<< $'### Blocking issues\n- real\n### Suggestions\n- s\n### Blocking issues\nNone found.')"
@@ -1477,6 +1483,11 @@ head_guard() {
   # shellcheck disable=SC2034  # read by the eval'd agy_require_head_unchanged
   ( head_sha="$1"; agy_require_head_unchanged >/dev/null 2>&1; echo returned ) 2>/dev/null || true
 }
+# The guard's exit status, for the cases that exit.
+head_guard_rc() {
+  # shellcheck disable=SC2034  # read by the eval'd agy_require_head_unchanged
+  ( head_sha="$1"; agy_require_head_unchanged >/dev/null 2>&1 ); echo $?
+}
 reset_stub; STUB_HEAD="$sha_b"
 check "head guard: an unchanged head passes and posts nothing" "returned:none" \
   "$(head_guard "$sha_b"):$(posted "$sha_b")"
@@ -1486,15 +1497,24 @@ check "head guard: ... with error on the reviewed (old) sha" \
   "error|agy-review|head moved during review; re-run with /agy-review" "$(posted "$sha_b")"
 check "head guard: ... and nothing on the new head (its own run reviews it)" "none" "$(posted "$sha_a")"
 reset_stub; STUB_HEAD="$sha_b"; STUB_HEAD_FAIL=1
-check "head guard: an unreadable head counts as moved (fail closed)" ":error" \
-  "$(head_guard "$sha_b"):$(posted "$sha_b" | cut -d'|' -f1)"
+check "head guard: an unreadable head is an outage, not a move: error and a red exit" ":error|agy-review|could not confirm the PR head; re-run with /agy-review:1" \
+  "$(head_guard "$sha_b"):$(posted "$sha_b"):$(head_guard_rc "$sha_b")"
 STUB_HEAD_FAIL=''
+reset_stub; STUB_HEAD="$sha_a" STUB_POST_FAIL=1
+check "head guard: a moved head whose error cannot be written exits 1 (red)" "1" \
+  "$(head_guard_rc "$sha_b")"
+STUB_POST_FAIL=''
+reset_stub; STUB_HEAD="$sha_a"
+check "head guard: a moved head exits 0 (the new push's run takes over)" "0" \
+  "$(head_guard_rc "$sha_b")"
+check "wiring: the head is re-checked before the comment is posted" "yes" \
+  "$(awk '/^agy_require_head_unchanged$/ {g=NR} /^log "final-round verdict/ {v=NR} /^if ! post_output=/ {p=NR} END {print (g && v && p && g < v && v < p) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
 reset_stub; STUB_HEAD="$sha_a"
 check "head guard: skipped in dry run" "returned:none" \
   "$(AGY_DRY_RUN=1 head_guard "$sha_b"):$(posted "$sha_b")"
 STUB_HEAD="$sha_b"
 check "wiring: the head is re-checked after the diff fetch, before the empty-diff success" "yes" \
-  "$(awk '/^if ! gh pr diff "\$PR"/ {d=NR} /^agy_require_head_unchanged$/ {g=NR} /^if ! have_text "\$diff_file"; then/ {e=NR} END {print (d && g && e && d < g && g < e) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+  "$(awk '/^if ! gh pr diff "\$PR"/ {d=NR} d && !g && /^agy_require_head_unchanged$/ {g=NR} /^if ! have_text "\$diff_file"; then/ {e=NR} END {print (d && g && e && d < g && g < e) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: the head is re-checked before the verdict status" "yes" \
   "$(awk '/^agy_post_verdict\(\) \{/ {p=NR} p && /agy_require_head_unchanged/ && !g {g=NR} p && /agy_set_status "\$head_sha"/ && !s {s=NR} END {print (g && s && g < s) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
 check "wiring: the large-diff fallback diffs the reviewed sha, not the fetched ref" "1:0" \
@@ -1569,7 +1589,6 @@ check "ack: a status with no updated_at fails closed (rc 2)" "2:none" \
 reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"
 check "ack: refused when AGY_COMMIT_STATUS=off (nothing to set)" "1:none" \
   "$(AGY_COMMIT_STATUS=off ack doublegate "$when" '/agy-ack 2222222 test'):$(posted "$sha_b")"
-STUB_PERM_FAIL=''
 reset_stub
 check "ack: refused with a sha but no reason" "1" "$(ack doublegate "$when" '/agy-ack 2222222')"
 check "ack: refused with a whitespace-only reason" "1" "$(ack doublegate "$when" $'/agy-ack 2222222   \t ')"
@@ -1579,6 +1598,9 @@ check "ack: ... no status, but a usage reply" "none:yes" \
 reset_stub; STUB_CUR="failure 2026-12-11T09:30:00Z"
 check "ack: refused when a round finished AFTER the ack was written" "1" "$(ack doublegate "$when" '/agy-ack 2222222 test')"
 check "ack: ... and no status was posted" "none" "$(posted "$sha_b")"
+reset_stub; STUB_CUR="failure 2026-12-11T09:00:00Z"
+check "ack: a round finishing in the SAME second as the ack fails closed" "1:none" \
+  "$(ack doublegate "$when" '/agy-ack 2222222 test'):$(posted "$sha_b")"
 reset_stub; STUB_CUR="pending 2026-12-11T08:59:00Z"
 check "ack: refused while a review is still pending" "1" "$(ack doublegate "$when" '/agy-ack 2222222 test')"
 reset_stub; STUB_CUR=''
