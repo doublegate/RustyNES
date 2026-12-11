@@ -147,6 +147,35 @@ const A12_FILTER_FULL: u8 = 16;
 /// F-055).
 const A12_FILTER_SWALLOW: u8 = 17;
 
+/// Refuse version-2 IRQ fields the chip cannot hold: the countdown is 1..=6
+/// and the filter 0..=17 by construction, and an expiry is only ever pending
+/// on a counter at 0 (the clock that set it left 0, and only `$C001` writes
+/// the counter, to 0). Anything else is a corrupt blob, refused rather than
+/// coerced.
+fn validate_v2_irq(
+    countdown: u8,
+    filter: u8,
+    expire_pending: bool,
+    counter: u8,
+) -> Result<(), MapperError> {
+    if !(1..=6).contains(&countdown) {
+        return Err(MapperError::Invalid(format!(
+            "RAMBO-1 irq_cpu_countdown {countdown} outside 1..=6"
+        )));
+    }
+    if filter > A12_FILTER_SWALLOW {
+        return Err(MapperError::Invalid(format!(
+            "RAMBO-1 a12_filter {filter} outside 0..={A12_FILTER_SWALLOW}"
+        )));
+    }
+    if expire_pending && counter != 0 {
+        return Err(MapperError::Invalid(format!(
+            "RAMBO-1 expiry pending with counter {counter:#04x}"
+        )));
+    }
+    Ok(())
+}
+
 /// Decode a saved [`Mirroring`] discriminant.
 fn mirroring_from_byte(b: u8) -> Result<Mirroring, MapperError> {
     Ok(match b {
@@ -244,8 +273,11 @@ impl Rambo1 {
         // the header says, latch $FF, /IRQ asserted until `$E000`, and the
         // counter already running in CPU-cycle mode. The header's mirroring
         // is ignored: the chip drives CIRAM A10 itself from `$A000` bit 0.
-        // (A header claiming four-screen is kept, since the RAMBO-1 then
-        // does not drive the nametables at all.)
+        // (A header claiming four-screen keeps the `FourScreen` value, so
+        // the header's intent stays visible; the mapper has no extra
+        // nametable RAM, so `nametable_offset` still resolves it through
+        // `Mirroring::physical_bank`'s two-page fallback, and an even `$A000`
+        // write replaces it. No RAMBO-1 board is four-screen.)
         let mut regs = [0u8; 16];
         regs[6] = 0x1F;
         regs[7] = 0x1F;
@@ -511,14 +543,15 @@ impl Mapper for Rambo1 {
                     // the first clock is at t = 5, reading the latch as it
                     // is then, so a `$C000` up to 5 cycles after `$C001`
                     // sets the first interval (F-018, F-054; `g4_cpu_irq`
-                    // test 8). With /IRQ one fall after the clock, the first
-                    // expiry is at t = 4(L+1)+2, linear in L with no special
-                    // case for 0 or 1.
+                    // test 8). The counter expires at a clock and /IRQ asserts
+                    // one fall later, so the first /IRQ assertion is at
+                    // t = 4(L+1)+2 (latch 0: expiry at t = 5, /IRQ at t = 6),
+                    // linear in L with no special case for 0 or 1.
                     //
                     // The one exception (F-087, `g4_cpu_irq` test 13, on the
                     // console): an A12-to-CPU switch with the filter below 16
-                    // clocks first at t = 1, so the first expiry is at
-                    // 4(L+1)-2, four cycles early. A CPU-to-CPU rewrite is
+                    // clocks first at t = 1, so the first /IRQ assertion is
+                    // at 4(L+1)-2, four cycles early. A CPU-to-CPU rewrite is
                     // not early, nor is a switch with the filter full.
                     self.irq_cpu_countdown = if early { 2 } else { 6 };
                 }
@@ -645,11 +678,12 @@ impl Mapper for Rambo1 {
         }
         // CPU-cycle mode: a clock every 4 M2 falls. As in A12 mode, /IRQ
         // asserts one fall after the clock that expired, testing the enable
-        // at that fall: an `$E001` or `$E000` written in the expiry's own
-        // cycle counts, one written a cycle later is too late (F-071,
-        // F-072; `g4_cpu_irq` tests 11 and 12). The latch for the next
-        // interval is read at the next clock, 3 cycles after the expiry
-        // (F-091, F-092; test 15), so the period is 4(L+1).
+        // at that assertion fall: an `$E001` or `$E000` written in the
+        // assertion fall's own cycle counts, one written a cycle later is too
+        // late (F-071, F-072; `g4_cpu_irq` tests 11 and 12). The latch for
+        // the next interval is read at the next clock, 3 falls after the
+        // assertion fall (F-091, F-092; test 15), so for a nonzero latch the
+        // /IRQ period is 4(L+1).
         self.irq_cpu_countdown = self.irq_cpu_countdown.saturating_sub(1);
         if self.irq_cpu_countdown == 0 {
             self.irq_cpu_countdown = 4;
@@ -831,18 +865,12 @@ impl Mapper for Rambo1 {
             irq_cpu_countdown = byte();
             a12_level = byte() != 0;
             a12_filter = byte();
-            // Both are in range by construction; anything else is a corrupt
-            // blob, refused rather than coerced.
-            if !(1..=6).contains(&irq_cpu_countdown) {
-                return Err(MapperError::Invalid(format!(
-                    "RAMBO-1 irq_cpu_countdown {irq_cpu_countdown} outside 1..=6"
-                )));
-            }
-            if a12_filter > A12_FILTER_SWALLOW {
-                return Err(MapperError::Invalid(format!(
-                    "RAMBO-1 a12_filter {a12_filter} outside 0..={A12_FILTER_SWALLOW}"
-                )));
-            }
+            validate_v2_irq(
+                irq_cpu_countdown,
+                a12_filter,
+                irq_expire_pending,
+                irq_counter,
+            )?;
         }
         // The cursor must have walked exactly the scalar block.
         assert_eq!(c, scalar_len, "RAMBO-1 load_state cursor out of step");
@@ -1322,8 +1350,9 @@ mod tests {
 
     /// CPU-cycle mode (F-018, F-019, F-028, F-058; `g4_cpu_irq` tests 2, 4
     /// and 10): with t counting M2 falls after the `$C001` write cycle, the
-    /// first expiry is at t = 4(L+1)+2 for every L (0 and 1 included), A12
-    /// is ignored, and the next comes 4(L+1) later.
+    /// first /IRQ assertion is at t = 4(L+1)+2 for every L (0 and 1
+    /// included), A12 is ignored, and for a nonzero latch the next comes
+    /// 4(L+1) later.
     #[test]
     fn cpu_mode_first_expiry_is_4_l_plus_1_plus_2() {
         for latch in [0u8, 1, 2, 4, 16, 255] {
@@ -1347,7 +1376,8 @@ mod tests {
 
     /// The latch is read at the first clock, 5 cycles after `$C001`
     /// (`g4_cpu_irq` test 8), and an `$E001`/`$E000` written in the
-    /// expiry's own cycle counts (tests 11 and 12; F-071, F-072).
+    /// cycle of the /IRQ assertion fall counts (tests 11 and 12; F-071,
+    /// F-072).
     #[test]
     fn cpu_mode_latch_at_cycle_5_and_enable_in_the_expiry_cycle() {
         // $C000 = 1 written in cycle 4 or 5 (before fall 4 or 5) is taken by
@@ -1432,10 +1462,11 @@ mod tests {
         );
     }
 
-    /// The latch for the next interval is read 3 cycles after an expiry
-    /// (F-091, F-092; `g4_cpu_irq` test 15): L = 9, the first expiry (t =
-    /// 42) lost while disabled, `$C000` = 1 in cycle W. W <= 45 gives the
-    /// next expiry at 50; W >= 46 keeps L = 9 and gives 82.
+    /// The latch for the next interval is read 3 falls after a /IRQ
+    /// assertion fall (F-091, F-092; `g4_cpu_irq` test 15): L = 9, the
+    /// first assertion fall (t = 42) lost while disabled, `$C000` = 1 in
+    /// cycle W. W <= 45 gives the next /IRQ at 50; W >= 46 keeps L = 9 and
+    /// gives 82.
     #[test]
     fn cpu_mode_latch_read_three_cycles_after_an_expiry() {
         for (w, expect) in [(44u32, 50u32), (45, 50), (46, 82), (47, 82)] {
@@ -1532,6 +1563,7 @@ mod tests {
             (1 + 16 + 14, 18),
             (1 + 16 + 4, 9),
             (1 + 16, 0x10),
+            (1 + 16 + 10, 1), // an expiry pending while the counter is 7
         ] {
             let mut bad = good.clone();
             bad[off] = val;
