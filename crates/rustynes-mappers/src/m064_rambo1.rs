@@ -1019,11 +1019,16 @@ mod tests {
         assert_eq!(m.irq_counter, 5, "13 low falls must not count");
         pulse(&mut m, 16); // exactly 16: counts
         assert_eq!(m.irq_counter, 4, "16 low falls count");
-        // A high level that never meets a fall is invisible (F-081).
+        // A high level that never meets a fall is invisible (F-081): a
+        // glitch in the middle of a 16-fall low run neither clocks nor
+        // empties the filter, so 8 + 8 falls still count as 16.
+        m.notify_a12(false);
+        falls(&mut m, 8);
         m.notify_a12(true);
         m.notify_a12(false);
-        pulse(&mut m, 16);
-        assert_eq!(m.irq_counter, 3);
+        assert_eq!(m.irq_counter, 4, "the glitch did not clock");
+        pulse(&mut m, 8);
+        assert_eq!(m.irq_counter, 3, "8 + 8 low falls across the glitch count");
     }
 
     #[test]
