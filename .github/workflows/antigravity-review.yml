@@ -22,6 +22,11 @@ permissions:
   # Creating and editing a PR's timeline comment needs Issues OR Pull requests write;
   # pull-requests alone is enough, so `issues: write` is not granted (least privilege).
   pull-requests: write
+  # The `agy-review` commit status on the reviewed head sha: pending while the review runs, then
+  # success (no blocking issues), failure (blocking issues, or no readable verdict) or error (the
+  # review did not complete). A maintainer's `/agy-ack <sha> <reason>` sets success on that head.
+  # Require this context on the default branch to make the review a merge gate.
+  statuses: write
 
 jobs:
   review:
@@ -46,12 +51,15 @@ jobs:
     #    That script also re-checks fork status, because the `issue_comment` payload
     #    carries no head-repo field for the `if:` to gate on — a trusted commenter is
     #    not the same as a trusted diff.
+    #  - `/agy-ack <sha> <reason>` passes the same pre-filter and the same script-side write-access
+    #    gate, and never runs the model: it only sets the `agy-review` status on the PR's head.
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
-       startsWith(github.event.comment.body, '/agy-review') &&
+       (startsWith(github.event.comment.body, '/agy-review') ||
+        startsWith(github.event.comment.body, '/agy-ack')) &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     # Concurrency at the JOB level (NOT workflow level): a job skipped by the `if:`
     # above never enters the group, so an unrelated `issue_comment` on the PR (e.g.
@@ -59,8 +67,15 @@ jobs:
     # cancel-in-progress:false means a second *real* review queues behind the first
     # instead of killing it. Fixes the race where any comment on the PR aborted the
     # running review mid-`agy`.
+    # `/agy-ack` runs in its OWN group (agy-ack-<n>): GitHub keeps one pending job per group and
+    # cancels the older one, so a shared group let an ack cancel a queued review (or a review an
+    # ack). The ack needs no ordering against a review: it refuses while the head's status is
+    # pending, and refuses a round that finished after the ack was written.
     concurrency:
-      group: agy-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      group: >-
+        agy-${{ (github.event_name == 'issue_comment' &&
+                 startsWith(github.event.comment.body, '/agy-ack')) && 'ack' || 'review' }}-${{
+          github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
     runs-on: [self-hosted, agy]
     # Bounded harder than the hosted jobs, not softer: this runs on the
@@ -120,12 +135,19 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Run Antigravity review
+        id: review
         if: steps.reviewer.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # --- optional overrides (uncomment to change) ---
-          # AGY_MODEL: gemini-3-pro        # default: agy's configured model
-          AGY_EFFORT: high                 # low|medium|high
+          # Pinned, not left to agy's configured default: that default is per-host and
+          # silently changes. On the maintainer's host it was Gemini 4 Argon, which
+          # Antigravity removes on 2026-11-30. Gemini 4 Neon is Antigravity's top reasoning
+          # model (512K context), the right fit for adversarial diff review; `high` stays
+          # inside this job's tuned timeouts (xhigh would not). Run `agy models` for IDs.
+          # Source: https://antigravity.google/docs/models/ (verified 2026-11-28).
+          AGY_MODEL: gemini-4-neon         # verified: `agy --model gemini-4-neon --effort high`
+          AGY_EFFORT: high                 # low|medium|high (xhigh: Neon/Hydrogen only)
           # A large diff goes to agy as a file, and reading it at high effort costs 6-8
           # minutes almost whatever its size (1.15 MB: 465 s; 426 KB timed out three times at
           # 397 s under the old 240 s/MiB scaling). The scaling is now 900 s/MiB (the
@@ -179,3 +201,28 @@ jobs:
           # it and dies, rather than being papered over here.
           chmod +x scripts/agy-review.sh scripts/_agy_print.sh
           scripts/agy-review.sh
+
+      # The script's EXIT trap turns its own `pending` into `error` on any failure or SIGTERM, but a
+      # SIGKILL (the job's timeout-minutes, a runner crash) skips the trap. This closes that gap so a
+      # head sha is never left pending forever. It only ever writes `error`, and only over a
+      # status that is STILL pending, so a verdict the script did post is never overwritten.
+      - name: Close a review status left pending
+        if: always() && steps.review.outputs.status_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS_SHA: ${{ steps.review.outputs.status_sha }}
+        run: |
+          set -eu
+          case "$STATUS_SHA" in
+            *[!0-9a-f]*) echo "::warning::not a sha: ${STATUS_SHA}"; exit 0 ;;
+          esac
+          [ "${#STATUS_SHA}" -eq 40 ] || { echo "::warning::not a sha: ${STATUS_SHA}"; exit 0; }
+          state="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${STATUS_SHA}/status?per_page=100" \
+                     --jq '[.statuses[] | select(.context == "agy-review")] | first | .state // ""')"
+          if [ "$state" = pending ]; then
+            jq -n --arg u "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+              '{state: "error", context: "agy-review", target_url: $u,
+                description: "the review job ended without a verdict; re-run with /agy-review"}' \
+              | gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${STATUS_SHA}" --input - >/dev/null
+            echo "::warning::agy-review was still pending on ${STATUS_SHA}; set to error"
+          fi

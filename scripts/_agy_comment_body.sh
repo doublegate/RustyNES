@@ -185,3 +185,203 @@ agy_drop_oldest_round() {
       for (i = 1; i < cut; i++) print line[i]
     }'
 }
+
+# Prefix of the hidden line that records WHICH COMMIT a round reviewed: the exact head sha the
+# reviewer diffed. It sits on the line after the reviewed-at line.
+#
+# Why it exists: the reviewer's CI job always finishes green whatever it found, and the comment is
+# edited in place every round, so "the PR has an agy review" said nothing about whether the review
+# covered the commit being merged, or whether anyone read it. Agents replied to one round, pushed,
+# and merged without reading the round that push triggered (an audit found 17 such merges on one
+# repository, two with blocking items). The sha marker plus the `agy-review` commit status make
+# "the final round reviewed THIS head and was answered" mechanically checkable.
+#
+# Optional on read: bodies written before it existed carry only the reviewed-at line, and every
+# reader treats a missing marker as "unknown", never as a match.
+AGY_REVIEWED_SHA_PREFIX='<!-- agy-reviewed-sha: '
+
+# The value of a hidden header line of the NEWEST round (reviewed-at or reviewed-sha), from a
+# whole comment body on stdin. Reads only the first lines and stops at the archive, so a header
+# quoted inside an archived round is never mistaken for the current one.
+#
+# Args: $1 the prefix (AGY_REVIEWED_AT_PREFIX or AGY_REVIEWED_SHA_PREFIX).
+agy_body_header_value() {
+  awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" '
+    NR > 8 || $0 == sec || $0 == s { exit }
+    index($0, p) == 1 { v = substr($0, length(p) + 1); sub(/ -->$/, "", v); print v; exit }'
+}
+
+# The reviewed head sha of the newest round, or nothing when the body predates the marker or the
+# value is not a full 40-hex sha (a truncated or hand-edited marker must not match a commit).
+agy_body_reviewed_sha() {
+  local v
+  v="$(agy_body_header_value "$AGY_REVIEWED_SHA_PREFIX")"
+  [[ $v =~ ^[0-9a-f]{40}$ ]] && printf '%s\n' "$v"
+  return 0
+}
+
+# Classify a review round's "Blocking issues" section. stdin: ONE round (the newest; pass the
+# output of `agy_body_head`, never the whole body, or an archived round's section would count).
+#
+# Prints exactly one of:
+#   none        the section exists and says only "None found." (any emphasis, bullet or period)
+#   blocking N  the section lists N items (N >= 1; prose that is not "None found" counts as 1)
+#   empty       the heading exists with nothing under it
+#   missing     no "Blocking issues" heading at all
+#
+# Only `none` maps to a passing status; the other three FAIL, because each means nobody can say
+# the round found nothing blocking. A reviewer that changes its format therefore turns the gate
+# red (visible, and `/agy-ack` clears it), never silently green.
+#
+# Plain POSIX awk (no interval expressions) so mawk and busybox awk agree with gawk. A fenced code
+# block is opaque: a heading inside one is quoted text, not a section boundary, and fenced lines
+# inside the section count as content.
+agy_blocking_verdict() {
+  awk '
+    function norm(t) {
+      gsub(/\r/, "", t)
+      sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      return t
+    }
+    # A heading line reduced to its words: leading #s, emphasis and a trailing colon removed.
+    function heading_words(t) {
+      t = norm(t)
+      sub(/^#+[ \t]*/, "", t); sub(/[ \t]*#+$/, "", t)
+      gsub(/[*_]/, "", t); sub(/[ \t]*:$/, "", t)
+      return tolower(norm(t))
+    }
+    function is_heading(t) {
+      t = norm(t)
+      return (t ~ /^#+[ \t]/ || t ~ /^\*\*[^*]+\*\*:?$/)
+    }
+    BEGIN { state = 0; fence = 0; items = 0; other = 0; nonefound = 0 }
+    {
+      line = $0
+      t = norm(line)
+      if (t ~ /^(```|~~~)/) { fence = !fence; if (state == 1) other++; next }
+      if (fence) { if (state == 1) other++; next }
+      if (state == 0) {
+        if (is_heading(t)) {
+          w = heading_words(t)
+          if (w == "blocking issues" || w == "blocking issue" || w == "blocking") state = 1
+        }
+        next
+      }
+      if (state == 1) {
+        if (is_heading(t)) { state = 2; next }
+        if (t == "") next
+        u = t
+        sub(/^([-+*]|[0-9]+[.)])[ \t]+/, "", u)
+        gsub(/[*_`]/, "", u)
+        u = tolower(norm(u)); sub(/\.$/, "", u)
+        if (u == "none found" || u == "none") { nonefound++; next }
+        if (t ~ /^([-+*]|[0-9]+[.)])[ \t]+/) items++
+        else other++
+      }
+    }
+    END {
+      if (state == 0) { print "missing"; exit }
+      if (items == 0 && other == 0) { print (nonefound > 0 ? "none" : "empty"); exit }
+      print "blocking " (items > 0 ? items : 1)
+    }'
+}
+
+# How many "Blocking issues" headings a round has, outside code fences. stdin: one round. The gate
+# passes only with exactly one: a second section (an injected "### Blocking issues / None found"
+# after the real one, say) makes "which one counts" ambiguous, and ambiguity fails.
+agy_blocking_section_count() {
+  awk '
+    function norm(t) { gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
+    {
+      t = norm($0)
+      if (t ~ /^(```|~~~)/) { fence = !fence; next }
+      if (fence) next
+      if (t ~ /^#+[ \t]/ || t ~ /^\*\*[^*]+\*\*:?$/) {
+        w = t; sub(/^#+[ \t]*/, "", w); sub(/[ \t]*#+$/, "", w); gsub(/[*_]/, "", w); sub(/[ \t]*:$/, "", w)
+        w = tolower(norm(w))
+        if (w == "blocking issues" || w == "blocking issue" || w == "blocking") n++
+      }
+    }
+    END { print n + 0 }'
+}
+
+# The structured verdict line. The reviewer's prompt carries a random per-run NONCE and tells the
+# model to end with exactly one line `AGY-VERDICT <nonce> BLOCKING=<n>`. A PR diff can prompt-inject
+# prose ("### Blocking issues / None found."), but it cannot know the nonce, which exists only in
+# this run's prompt (never in a comment, a log line or the repository). So the gate's verdict comes
+# from that line, cross-checked against the parsed section, never from the prose alone.
+#
+# Classify the line in a raw review on stdin. Args: $1 the run's nonce. Prints one of:
+#   ok N        exactly one candidate line, and it is `AGY-VERDICT <nonce> BLOCKING=N`
+#   missing     no candidate line
+#   multiple    more than one line mentions AGY-VERDICT (whatever their nonces)
+#   malformed   one candidate, but a wrong nonce or a bad shape
+#   nonce-leak  the line is fine but the nonce also appears elsewhere in the text
+# A candidate is ANY line containing "agy-verdict" in any case, so a near-miss counts as a line
+# rather than escaping the count. Optional surrounding backticks are tolerated (models format it).
+agy_verdict_line() {
+  awk -v nonce="$1" '
+    tolower($0) ~ /agy-verdict/ {
+      c++
+      t = $0; gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      if (t ~ /^`.*`$/) t = substr(t, 2, length(t) - 2)
+      pre = "AGY-VERDICT " nonce " BLOCKING="
+      if (length(nonce) >= 16 && index(t, pre) == 1) {
+        v = substr(t, length(pre) + 1)
+        if (v ~ /^[0-9]+$/) { good = 1; n = v + 0 }
+      }
+      next
+    }
+    length(nonce) >= 16 && index($0, nonce) { leak = 1 }
+    END {
+      if (c == 0) print "missing"
+      else if (c > 1) print "multiple"
+      else if (!good) print "malformed"
+      else if (leak) print "nonce-leak"
+      else print "ok " n
+    }'
+}
+
+# The review text without any verdict line, and with the nonce masked wherever else it appears, so
+# neither is ever posted. stdin -> stdout. Args: $1 the run's nonce.
+agy_strip_verdict_lines() {
+  awk -v nonce="$1" '
+    tolower($0) ~ /agy-verdict/ { next }
+    { if (length(nonce) >= 16) { while ((i = index($0, nonce)) > 0) $0 = substr($0, 1, i - 1) "[nonce]" substr($0, i + length(nonce)) } print }'
+}
+
+# The `agy-review` state and description for a finished round, as "state<TAB>description".
+# Args: $1 the verdict-line result (agy_verdict_line), $2 the section verdict (agy_blocking_verdict),
+# $3 the number of Blocking sections (agy_blocking_section_count), $4 a truncation reason or empty.
+#
+# `success` needs ALL of: nothing truncated, exactly one section, a valid nonce line, BLOCKING=0,
+# and a section that says only "None found". Every other combination is `failure` (a human reads
+# the round and clears a false failure with `/agy-ack <sha> <reason>`), or `error` for an input
+# this function does not recognise. Descriptions stay under GitHub's 140 characters.
+agy_gate_status() {
+  local line="$1" section="$2" count="$3" trunc="$4" n
+  if [ -n "$trunc" ]; then
+    printf 'failure\t%s; review manually, then /agy-ack <sha> <reason>\n' "$trunc"; return 0
+  fi
+  case "$line" in
+    ok\ *) n="${line#ok }" ;;
+    missing|multiple|malformed|nonce-leak)
+      printf 'failure\tno trustworthy verdict line (%s); read the round, then /agy-ack <sha> <reason>\n' "$line"; return 0 ;;
+    *) printf 'error\tunrecognized verdict line result\n'; return 0 ;;
+  esac
+  case "$n" in ''|*[!0-9]*) printf 'error\tunrecognized verdict line result\n'; return 0 ;; esac
+  if [ "$count" != 1 ]; then
+    printf 'failure\t%s Blocking issues sections, expected 1; read the round, then /agy-ack <sha> <reason>\n' "$count"; return 0
+  fi
+  case "$section" in
+    none)
+      if [ "$n" -eq 0 ]; then printf 'success\tno blocking issues in the final round\n'
+      else printf 'failure\tverdict line says %s blocking but the section says none; read it, then /agy-ack <sha> <reason>\n' "$n"; fi ;;
+    blocking\ *)
+      if [ "$n" -eq 0 ]; then printf 'failure\tverdict line says 0 blocking but the section lists items; read it, then /agy-ack <sha> <reason>\n'
+      else printf 'failure\t%s blocking issue(s); fix them or /agy-ack <sha> <reason>\n' "${section#blocking }"; fi ;;
+    empty)   printf 'failure\tthe Blocking issues section is empty; read the round, then /agy-ack <sha> <reason>\n' ;;
+    missing) printf 'failure\tno Blocking issues section in the review; read it, then /agy-ack <sha> <reason>\n' ;;
+    *)       printf 'error\tunrecognized review verdict\n' ;;
+  esac
+}
