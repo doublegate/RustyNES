@@ -2006,10 +2006,12 @@ memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.
 > (154 NAMCOT-3453 and 243 Sachen SA-020A), **v2.9.6 "Roster" to 191** (the
 > "Tenth batch" in `docs/mappers.md`), **v3.2.0 to 208** (the v3.2.0 sections
 > there: the Datach, the MMC3-derived boards and the TXC / Tengen / Taito /
-> Waixing / multicart / FFE batch), and **v3.7.2 to 217**, the current count,
-> with mappers 319 (HP-898F / KD-7/9-E), 224 (the Jncota KT-008 / AA6023
-> oversize MMC3), 216 (Bonza / Magic Jewelry II), 222 (CTC-31 / *Dragon
-> Ninja*) and 59, 196, 108, 558 and 199, all nine BestEffort. See
+> Waixing / multicart / FFE batch), **v3.7.2 to 217**, with mappers 319
+> (HP-898F / KD-7/9-E), 224 (the Jncota KT-008 / AA6023 oversize MMC3), 216
+> (Bonza / Magic Jewelry II), 222 (CTC-31 / *Dragon Ninja*) and 59, 196, 108,
+> 558 and 199, all nine BestEffort, and **v3.7.4 to 221**, the current count
+> (unreleased), with 552 (Taito X1-017 in wired PRG order), 183 (*Shui Guan
+> Pipe*), 487 (AVE NINA-08) and 595 (NES-4MROM-512), all four BestEffort. See
 > `docs/mappers.md` §Mapper coverage matrix +
 > §Mapper accuracy tiering for the full current list. The "out of scope" notes
 > below were the early-engine scoping; they are retained as history and
@@ -2035,20 +2037,24 @@ families at v2.9.6 "Roster"** (MMC3 boards 12/37/45/47/74/
 `docs/mappers.md` "Tenth batch") → **208 families at v3.2.0** (the v3.2.0
 count: the Bandai Datach 157, MMC3-derived 114/116/165/182/197/215, FFE 6/8/17,
 Tengen 158, TXC 172/173, Taito 207, the 230 and 235 multicarts and Waixing 252)
-→ **217 families at v3.7.2** (the current count: mapper 319, the HP-898F /
+→ **217 families at v3.7.2** (mapper 319, the HP-898F /
 KD-7/9-E, and mapper 224, the Jncota KT-008 / AA6023, from their NESdev pages;
 mappers 216, Bonza / Magic Jewelry II, and 222, CTC-31 / *Dragon Ninja*,
 both written from behavioural prose in Unko whose lineage may include
 reference-emulator source, see `docs/originality-and-provenance.md` §3; and
 mappers 59, BMC-T3H53, 196, the MRCM MMC3 clone, 108, the FDS-conversion
 family, 558, Yànchéng YC-03-09, and 199, Waixing FS309, from their NESdev
-pages), tiered for accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
+pages) → **221 families at v3.7.4** (the current count, unreleased: 552, the
+Taito X1-017 with its PRG bank bits in wired order; 183, *Shui Guan Pipe*'s
+VRC4e clone with a `$6000` PRG-ROM window; 487, AVE NINA-08; and 595,
+NES-4MROM-512; all four from their NESdev pages and BestEffort), tiered for
+accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
 | Tier | Families | Accuracy-gated? | Evidence |
 |------|----------|-----------------|----------|
 | **Core** | 51 | Yes (AccuracyCoin + commercial oracle) | spec-implemented, oracle-locked |
 | **Curated** (v1.2.0 + **v2.1.0 "Fathom" F3** + v2.9.6 + v3.2.0) | 130 | Yes | notable games + decode spec; register-decode unit tests **+ byte-identity boot-snapshot oracle** (`external_extended.rs`). The 14 added at v2.9.6 (13 new families and GTROM) have no redistributable dump; their evidence is a precise register table on the NESdev page, unit tests and a synthetic CC0 boot fixture (`roster_boards.rs`). v3.2.0 adds 16 families booted from real dumps or written from a precise page, and promotes 47, 121, 154, 191 and 243 on local-dump evidence (D23, `docs/compatibility.md`) |
-| **BestEffort** | 36 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.7.2, grouped as in `docs/mappers.md`: 16 NES 2.0 high-id boards, 268-513 including 290; 8 boards with no matching cart, 29, 39, 81, 104, 174, 179, 238 and 261; 50, whose only dump jams at boot; 2 notes-only boards, 194 from v2.9.6 and 230 from v3.2.0, whose unstated choices the boot does not settle; 319 (HP-898F / KD-7/9-E, v3.7.2), a page-only board with a chosen power-on state and a solder pad whose purpose the page does not state; 224 (Jncota KT-008, v3.7.2), written from the mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately unmodelled; and 216 (Bonza / Magic Jewelry II) and 222 (CTC-31 / *Dragon Ninja*), both v3.7.2, whose NESdev pages give no register map of their own and whose models are written from behavioural prose in Unko, with one documented residual on 222; both specifications' lineage may include reference-emulator source, `docs/originality-and-provenance.md` §3; and five more v3.7.2 additions — 59 (BMC-T3H53 / BMC-D1038), a page-only address-latched multicart with an unstated jumper value; 196, the MRCM MMC3 clone whose variant an iNES 1.0 header cannot name, so it runs the page's submapper-0 heuristic; 108, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558 (Yànchéng YC-03-09), whose page documents the 93C66 ports but not the EEPROM protocol, so its save is not implemented; and 199 (Waixing FS309), whose page omits the FS309-specific extra bank registers; 16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 = 36); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
+| **BestEffort** | 40 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them at v3.7.4, grouped as in `docs/mappers.md`: 16 NES 2.0 high-id boards, 268-513 including 290; 8 boards with no matching cart, 29, 39, 81, 104, 174, 179, 238 and 261; 50, whose only dump jams at boot; 2 notes-only boards, 194 from v2.9.6 and 230 from v3.2.0, whose unstated choices the boot does not settle; 319 (HP-898F / KD-7/9-E, v3.7.2), a page-only board with a chosen power-on state and a solder pad whose purpose the page does not state; 224 (Jncota KT-008, v3.7.2), written from the mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately unmodelled; and 216 (Bonza / Magic Jewelry II) and 222 (CTC-31 / *Dragon Ninja*), both v3.7.2, whose NESdev pages give no register map of their own and whose models are written from behavioural prose in Unko, with one documented residual on 222; both specifications' lineage may include reference-emulator source, `docs/originality-and-provenance.md` §3; and five more v3.7.2 additions — 59 (BMC-T3H53 / BMC-D1038), a page-only address-latched multicart with an unstated jumper value; 196, the MRCM MMC3 clone whose variant an iNES 1.0 header cannot name, so it runs the page's submapper-0 heuristic; 108, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558 (Yànchéng YC-03-09), whose page documents the 93C66 ports but not the EEPROM protocol, so its save is not implemented; and 199 (Waixing FS309), whose page omits the FS309-specific extra bank registers; and the four v3.7.4 page-only families — 552 (Taito X1-017, wired PRG order; no 552 dump), 183 (*Shui Guan Pipe*; one local dump boots, but its power-on and reset choices are the model's), 487 (AVE NINA-08; the cartridge was never released) and 595 (NES-4MROM-512; no dump); 16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 = 40); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
 
 The **v2.1.0 "Fathom" F3** sweep promoted **86** families BestEffort → Curated
 (57 already-staged + 29 sourced from GoodNES v3.23b), taking accuracy-gated
@@ -2059,6 +2065,7 @@ families are BestEffort. v3.2.0 makes it **181 of 208**: 16 new families are
 Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted.
 v3.7.2 adds mappers 319, 224, 216 and 222, all BestEffort, and
 mappers 59, 196, 108, 558 and 199, also BestEffort, making it **181 of 217**.
+v3.7.4 adds 552, 183, 487 and 595, all BestEffort, making it **181 of 221**.
 
 A CI-checkable invariant forbids any `BestEffort` mapper from backing an oracle
 ROM (`rustynes-mappers::mapper_tier`; ADR 0011). The remaining tail (unlicensed

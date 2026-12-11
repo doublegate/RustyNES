@@ -32,6 +32,28 @@ cycle-accurate core later replaced.
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
+- **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
+  synthesis MP-7), each written from its page in the local NESdev mirror with
+  unit tests from the page text and a reverting mutant the tests catch:
+  - **552, Taito X1-017 in wired PRG order.** A variant of the mapper 82
+    model (`PrgBitOrder::Mapper552`): `$7EFA-$7EFC` carry PRG A13 at bit 5
+    down to A18 at bit 0, the reverse of 82's reading, so up to 512 KiB is
+    addressable. 82 is unchanged. Both staged 82 dumps, reordered into 552's
+    bank order and re-headered, give byte-identical frames to the originals.
+  - **183, *Shui Guan Pipe*.** The VRC4 wired as `VRC4e` (CPU A2/A3 only)
+    plus an 8 KiB PRG-ROM window at `$6000-$7FFF` banked by A3-A0 of the
+    write address. The GoodNES dump boots to its title.
+  - **487, AVE NINA-08** (the unreleased *Maxivision 30-in-1*): an outer
+    `$4180` register selects NINA-03 banking on the first 512 KiB chip or
+    Color Dreams banking on the other two, with only the active inner
+    register recognised.
+  - **595, NES-4MROM-512.** A five-bit shift register at `$C000-$FFFF` (D0
+    into bit 4, no reset bit) banks 16 KiB at `$8000`; `$8000-$BFFF` flashes
+    the SST39SF040 exactly as on UNROM 512, and the flash is the battery
+    save; 8 KiB PRG-RAM and 16 KiB of PPU RAM with four-screen nametables.
+
+  No existing golden, snapshot or epoch fingerprint moved; *Shui Guan Pipe*
+  adds one first `external_coverage` baseline.
 
 ### Fixed
 
