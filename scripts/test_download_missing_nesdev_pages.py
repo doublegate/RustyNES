@@ -256,6 +256,19 @@ class RefreshPagesTest(unittest.TestCase):
             ro.chmod(0o700)
         self.assertEqual(self.calls, [])
 
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "POSIX permissions")
+    def test_a_writable_report_in_a_read_only_directory_is_accepted(self) -> None:
+        ro = self.backup.parent / "ro2"
+        ro.mkdir()
+        report = ro / "r.md"
+        report.write_text("old")
+        ro.chmod(0o500)
+        try:
+            self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
+            self.assertIn("added `CNROM.xhtml`", report.read_text())
+        finally:
+            ro.chmod(0o700)
+
     def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
         for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):
             with self.subTest(report=str(report)):

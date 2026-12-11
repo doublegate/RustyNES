@@ -494,9 +494,12 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if report.is_relative_to(mirror) or entry_dir.is_relative_to(mirror):
             print("error: --report must be outside the mirror", file=sys.stderr)
             return 2
-        if not os.access(report.parent, os.W_OK) or (
-            report.exists() and not os.access(report, os.W_OK)
-        ):
+        # An existing report is truncated in place, which needs only the
+        # file to be writable; creating one needs its directory (#719 review).
+        writable = (
+            os.access(report, os.W_OK) if report.exists() else os.access(report.parent, os.W_OK)
+        )
+        if not writable:
             print(f"error: --report {report} is not writable", file=sys.stderr)
             return 2
 
