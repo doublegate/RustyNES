@@ -1394,7 +1394,9 @@ gh() {
     "api repos/"*"/collaborators/"*"/permission --jq "*)
       [ -z "$STUB_PERM_FAIL" ] || { echo "HTTP 403: rate limited" >&2; return 1; }
       printf '%s\n' "$STUB_PERM" ;;
-    "pr view "*"--json headRefOid --jq .headRefOid") printf '%s\n' "$STUB_HEAD" ;;
+    "pr view "*"--json headRefOid --jq .headRefOid")
+      [ -z "${STUB_HEAD_FAIL:-}" ] || return 1
+      printf '%s\n' "$STUB_HEAD" ;;
     "api repos/"*"/commits/"*"/status?per_page=100 --jq "*)
       lock_state > "$TMPD/lock-at-read"; printf '%s\n' "${STUB_CUR:- }" ;;
     "api -X POST repos/"*"/statuses/"*" --input -")
@@ -1454,6 +1456,35 @@ check "lock: an ack refuses (rc 2) when the lock stays held" "2:none" \
 # Not `kill`: flock's child (the sleep) inherits the locked descriptor and would outlive it.
 wait "$holder" 2>/dev/null || true
 check "lock: free again once the other holder exits" "unlocked" "$(lock_state)"
+
+# The reviewed content is bound to head_sha (a push mid-run must not move a verdict onto it).
+# agy_require_head_unchanged exits, so each case runs in a subshell and reports its outcome.
+head_guard() {
+  # shellcheck disable=SC2034  # read by the eval'd agy_require_head_unchanged
+  ( head_sha="$1"; agy_require_head_unchanged >/dev/null 2>&1; echo returned ) 2>/dev/null || true
+}
+reset_stub; STUB_HEAD="$sha_b"
+check "head guard: an unchanged head passes and posts nothing" "returned:none" \
+  "$(head_guard "$sha_b"):$(posted "$sha_b")"
+reset_stub; STUB_HEAD="$sha_a"
+check "head guard: a MOVED head stops the run (no verdict)" "" "$(head_guard "$sha_b")"
+check "head guard: ... with error on the reviewed (old) sha" \
+  "error|agy-review|head moved during review; re-run with /agy-review" "$(posted "$sha_b")"
+check "head guard: ... and nothing on the new head (its own run reviews it)" "none" "$(posted "$sha_a")"
+reset_stub; STUB_HEAD="$sha_b"; STUB_HEAD_FAIL=1
+check "head guard: an unreadable head counts as moved (fail closed)" ":error" \
+  "$(head_guard "$sha_b"):$(posted "$sha_b" | cut -d'|' -f1)"
+STUB_HEAD_FAIL=''
+reset_stub; STUB_HEAD="$sha_a"
+check "head guard: skipped in dry run" "returned:none" \
+  "$(AGY_DRY_RUN=1 head_guard "$sha_b"):$(posted "$sha_b")"
+STUB_HEAD="$sha_b"
+check "wiring: the head is re-checked after the diff fetch, before the empty-diff success" "yes" \
+  "$(awk '/^if ! gh pr diff "\$PR"/ {d=NR} /^agy_require_head_unchanged$/ {g=NR} /^if ! have_text "\$diff_file"; then/ {e=NR} END {print (d && g && e && d < g && g < e) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+check "wiring: the head is re-checked before the verdict status" "yes" \
+  "$(awk '/^agy_post_verdict\(\) \{/ {p=NR} p && /agy_require_head_unchanged/ && !g {g=NR} p && /agy_set_status "\$head_sha"/ && !s {s=NR} END {print (g && s && g < s) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+check "wiring: the large-diff fallback diffs the reviewed sha, not the fetched ref" "1:0" \
+  "$(grep -c 'git diff "\$merge_base" "\$head_sha" > "\$diff_file"' "$SCRIPT_DIR/agy-review.sh"):$(grep -c 'git diff "\$merge_base" "\$pr_ref"' "$SCRIPT_DIR/agy-review.sh")"
 
 # The EXIT trap: a sha left pending becomes `error`; a sha with a verdict is left alone.
 cleanup_fn="$(sed -n '/^cleanup() {/,/^}/p' "$SCRIPT_DIR/agy-review.sh")"

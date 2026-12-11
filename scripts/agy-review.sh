@@ -785,6 +785,33 @@ agy_set_status() {
   [ "$own" = 1 ] && agy_status_lock_close
   return "$rc"
 }
+
+# Is the PR head still $head_sha? The review's verdict is posted on head_sha, so the content it
+# judged must BE head_sha. `gh pr diff` and `refs/pull/N/head` return "the head now", which a push
+# landing mid-run can move, and the verdict on commit B would then be recorded for commit A.
+# Returns 0 when unchanged; otherwise prints the head it found (or nothing on a failed lookup)
+# and returns 1. A failed lookup counts as moved: "unknown" never vouches for a sha.
+agy_head_still() {
+  local cur
+  cur="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq '.headRefOid' 2>/dev/null)" || { echo ""; return 1; }
+  [ "$cur" = "${head_sha:-}" ] && return 0
+  printf '%s\n' "$cur"
+  return 1
+}
+# Stop the run when the head moved: `error` on the OLD sha (its review is not a verdict anyone
+# should merge on) and exit 0. The push that moved it started its own run, which reviews the new
+# head. Called after the diff is fetched (before the empty-diff `success`) and before the verdict.
+agy_require_head_unchanged() {
+  local now
+  # Nothing to protect without a status, and a dry run must not touch a live PR's gate.
+  [ -z "${AGY_DRY_RUN:-}" ] && [ "${AGY_COMMIT_STATUS:-on}" = on ] || return 0
+  [[ ${head_sha:-} =~ ^[0-9a-f]{40}$ ]] || return 0
+  if now="$(agy_head_still)"; then return 0; fi
+  log "PR head moved during the review: reviewed ${head_sha}, head is now '${now:-unknown}'"
+  agy_set_status "$head_sha" error "head moved during review; re-run with /agy-review" \
+    || log "could not mark ${head_sha} error"
+  exit 0
+}
 # <<< SELFTEST-EXTRACT
 
 # >>> SELFTEST-EXTRACT: ack command
@@ -1143,7 +1170,15 @@ if ! gh pr diff "$PR" --repo "$REPO" > "$diff_file" 2>"$diff_err"; then
     if [ -z "$merge_base" ]; then
       log "could not compute the merge base for PR #${PR}"; exit 1
     fi
-    git diff "$merge_base" "$pr_ref" > "$diff_file" || {
+    # The fetched `refs/pull/N/head` is "the head at fetch time". Diff the reviewed sha itself,
+    # and only when the fetch delivered exactly it: a push between the metadata read and the
+    # fetch would otherwise review commit B under commit A's status.
+    if [ "$(git rev-parse --verify --quiet "${pr_ref}^{commit}" 2>/dev/null)" != "$head_sha" ]; then
+      log "the fetched PR head is not the reviewed sha ${head_sha}"
+      agy_require_head_unchanged
+      log "refs/pull/${PR}/head disagrees with the unchanged PR head; refusing"; exit 1
+    fi
+    git diff "$merge_base" "$head_sha" > "$diff_file" || {
       log "local git diff failed for PR #${PR}"; exit 1; }
     log "local diff: $(wc -l < "$diff_file") lines, $(wc -c < "$diff_file") bytes"
   else
@@ -1151,6 +1186,11 @@ if ! gh pr diff "$PR" --repo "$REPO" > "$diff_file" 2>"$diff_err"; then
     exit 1
   fi
 fi
+# `gh pr diff` returns the diff of "the PR head now". Re-read the head AFTER fetching it: unchanged
+# means the diff is of head_sha (the sha the status will name); moved means a push landed in
+# between, and the run stops with `error` on the old sha (agy_require_head_unchanged). Also covers
+# the empty-diff `success` just below.
+agy_require_head_unchanged
 
 if ! have_text "$diff_file"; then
   log "empty diff; nothing to review"
@@ -2356,6 +2396,8 @@ agy_post_verdict() {
   local sd
   [[ ${head_sha:-} =~ ^[0-9a-f]{40}$ ]] && [ "$AGY_COMMIT_STATUS" = on ] || return 0
   sd="$gate_sd"
+  # Belt and braces: the head must still be the reviewed sha when the verdict is recorded.
+  agy_require_head_unchanged
   if ! agy_set_status "$head_sha" "${sd%%$'\t'*}" "${sd#*$'\t'}"; then
     # The review is posted but the gate is not set: red, so it is noticed. The EXIT trap then
     # tries `error` on a pending sha; a required check left missing also holds the merge.

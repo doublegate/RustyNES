@@ -226,6 +226,14 @@ line is stripped (and any stray nonce masked) before posting. A diff, prompt or
 review that was truncated never passes: the description reads
 `diff truncated; review manually, then /agy-ack <sha> <reason>`.
 
+**The verdict is bound to one commit.** The status names the head sha read at
+the start of the run, and `gh pr diff` returns "the PR head now", so the head is
+re-read right after the diff is fetched and again before the verdict is posted.
+If a push moved it, the run stops with `error` ("head moved during review") on
+the old sha, and the new push's own run reviews the new head. The large-diff
+fallback diffs the reviewed sha itself, and only when `refs/pull/N/head`
+resolved to it.
+
 The section is parsed from the round exactly as posted, after redaction, and
 the status is set only after the comment lands. The comment carries a hidden
 `<!-- agy-reviewed-sha: <40-hex> -->` line under `agy-reviewed-at`, so a reader
