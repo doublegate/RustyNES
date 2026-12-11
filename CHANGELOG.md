@@ -27,19 +27,20 @@ cycle-accurate core later replaced.
 
 ### Added
 
-- **Twelve Famicom Disk System titles in the coverage corpus.** Each new
-  `fds/` disk has a committed `external_coverage` snapshot and a
+- **Twelve Famicom Disk System titles in the coverage corpus (boot only).**
+  Each new `fds/` disk has a committed `external_coverage` snapshot and a
   `screenshots/external/fds/` capture (19 PNGs there now, 568 under
-  `external/`). The titles were picked for what they do in play: *Super Mario
+  `external/`). The unattended capture pins only the boot: 1,141 frames of
+  Start taps, with no side swap and no disk write, so the behaviours below
+  are why each title was chosen, not what its snapshot exercises. They were
+  picked for what they do in play: *Super Mario
   Brothers* and *Super Mario Brothers 2* (the DRAM-refresh watchdog, #711),
   *Link no Bouken* (multi-side, disk saves), *Nazo no Murasamejou* and *Bubble
   Bobble* (2C33 audio), *Famicom Grand Prix - F1 Race* (writes to disk),
   *Esper Dream* (side swaps), *Famicom Tantei Club - Kieta Koukeisha - Zenpen*
   (a disk-heavy adventure), *Tobidase Daisakusen* (the original of the mapper
   120 conversion already staged), and *Ai Senshi Nicol*, *Gall Force - Eternal
-  Story* and *Kaettekita Mario Brothers* for breadth. The unattended capture
-  pins only the boot: 1,141 frames of Start taps, with no side swap and no
-  disk write. All twelve get past the BIOS to their own title, menu or text
+  Story* and *Kaettekita Mario Brothers* for breadth. All twelve get past the BIOS to their own title, menu or text
   screens with the real BIOS; no ROM or BIOS is committed.
 - **NES 2.0 expansion device `$50`, Hori Track.** The wiki's "NES 2.0" page
   now assigns byte-15 code `$50` to the Hori Track; the header parser decodes

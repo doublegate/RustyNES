@@ -25,10 +25,9 @@ screenshots/
 ```
 
 488 PNGs across 171 subdirs of `external/` at v2.9.8 (556 across 192 at
-v3.7.2, unchanged by that release; 568 across 192 after v3.7.3, once 12
-Famicom Disk System titles brought `fds/` to 19), and 22 in
-`besteffort/` across seven
-BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
+v3.7.2, unchanged by that release; 568 across 192 since #717, whose 12
+Famicom Disk System titles brought `fds/` to 19), and 22 in `besteffort/`
+across seven BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
 the first real-game captures of v3.7.2's new boards (`besteffort/README.md`).
 The subdir names match `tests/roms/external/` exactly, so a screenshot
 maps 1:1 to its ROM directory.
@@ -64,11 +63,17 @@ A handful of games can't produce a meaningful frame and are kept at their best
   ("Bめんを せっとしてね"), Gall Force is still loading ("おまちください")
   and asks for side B by f2000 in a longer `fds_smoke` run. The coverage
   capture never swaps sides, so these are the furthest frames it can reach,
-  not a stuck BIOS. Both, with *Ai Senshi Nicol* (title screen) and
-  *Tobidase Daisakusen* (title with "PLEASE WAIT"), produce the same audio
-  stream, most likely silence: their snapshots share one `audio_fnv1a64` over
-  the same 836,506 samples. Whether the Nicol title is silent on hardware has
-  not been checked.
+  not a stuck BIOS.
+- **Four FDS disks with no audio of their own by f1141** (`fds/`): *Esper
+  Dream*, *Gall Force - Eternal Story*, *Ai Senshi Nicol* (on its title
+  screen) and *Tobidase Daisakusen* (on its title, still showing "PLEASE
+  WAIT"). Their snapshots share one `audio_fnv1a64` over the same 836,506
+  samples. The stream is not silence: it varies, with the same first sample
+  and the same minimum and maximum as other disks such as *Otocky* and
+  *Bubble Bobble*, whose streams then diverge. Four different games producing
+  an identical stream means the shared part is the BIOS boot and none of the
+  four plays a sound of its own in the capture. Whether the Nicol title is
+  silent on hardware has not been checked.
 
 ## Regenerating
 
