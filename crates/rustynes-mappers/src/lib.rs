@@ -152,6 +152,7 @@ mod m319_hp898f;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m558_yc0309;
+mod m595_4mrom;
 mod mapper;
 mod mmc3_boards;
 mod mmc3_boards_ext;
@@ -284,6 +285,7 @@ pub use m319_hp898f::Hp898f;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m558_yc0309::Yc0309;
+pub use m595_4mrom::Nes4mrom512;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
     load_save_data_exact, mirroring_name,
@@ -1030,6 +1032,16 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // outer register's, so the header's is not passed. BestEffort.
         487 => Box::new(
             AveNina08::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 595, NES-4MROM-512: a 512 KiB SST39SF040 flashed through
+        // `$8000-$BFFF` exactly as on UNROM 512, a 16 KiB bank at `$8000`
+        // from a five-bit shift register at `$C000-$FFFF` (D0 into bit 4, no
+        // reset bit), 8 KiB PRG-RAM and 16 KiB of PPU RAM holding CHR and
+        // four nametables (`NES_2.0_Mapper_595`, `m595_4mrom.rs`). Its flash
+        // is its save, so the battery flag is raised below. BestEffort.
+        595 => Box::new(
+            Nes4mrom512::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         151 => {
             // Konami VS (Vs. Gradius / Vs. The Goonies): Konami's VRC1
@@ -1926,7 +1938,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // frontends persist a battery save only when this flag is set, so it is
     // raised here for the boards whose `save_data()` is their flash image.
     let mut cart = cart;
-    if matches!(h.mapper_id, 30 | 111) && !mapper.save_data().is_empty() {
+    // v3.7.4: mapper 595 (NES-4MROM-512) flashes the same chip through the
+    // same window as UNROM 512, and has no unflashable wiring.
+    if matches!(h.mapper_id, 30 | 111 | 595) && !mapper.save_data().is_empty() {
         cart.has_battery = true;
     }
 

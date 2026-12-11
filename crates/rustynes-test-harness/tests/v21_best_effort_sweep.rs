@@ -291,9 +291,13 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     //
     // 38 -> 39: 487, AVE NINA-08 (`NES_2.0_Mapper_487`), a CHR-ROM board
     // that refuses a CHR-RAM image, so it gets the CHR-ROM arm in `synth_for`.
+    //
+    // 39 -> 40: 595, NES-4MROM-512 (`NES_2.0_Mapper_595`). The default 256
+    // KiB CHR-RAM image suits it (the chip holds up to 512 KiB; CHR-ROM is
+    // refused), and its fixed last 16 KiB at `$C000` carries the vectors.
     assert_eq!(
         ids.len(),
-        39,
+        40,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

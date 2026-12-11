@@ -291,7 +291,10 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // 487 (AVE NINA-08): NINA-03 and Color Dreams inner formats under an
         // outer `$4180` register; the cartridge was never released and no
         // dump is staged.
-        | 487 => {
+        | 487
+        // 595 (NES-4MROM-512): a five-bit shift register and mapper 30's
+        // flash model; page-only, no dump staged.
+        | 595 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -416,6 +419,7 @@ mod tests {
         222, 552, // v3.7.4: X1-017 in wired PRG order; page-only, no 552 dump.
         183, // v3.7.4: VRC4e clone + $6000 PRG-ROM window (Shui Guan Pipe).
         487, // v3.7.4: AVE NINA-08, page-only (unreleased cartridge).
+        595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
     ];
 
     #[test]
