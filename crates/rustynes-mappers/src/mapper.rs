@@ -1347,8 +1347,9 @@ mod caps_tests {
         // No PRG buffer: the FFE copier boards (6, 8, 17), whose PRG is the
         // copier's DRAM, and GTROM (111), whose PRG is self-flashable and is
         // its battery save. (UNROM 512, 30, offers it only when it is not
-        // flashable; this test's header asks for no battery.)
-        assert_eq!(prg_none, vec![6, 8, 17, 111], "the no-PRG set moved");
+        // flashable; this test's header asks for no battery.) v3.7.4 adds
+        // NES-4MROM-512 (595), whose flash is likewise always its save.
+        assert_eq!(prg_none, vec![6, 8, 17, 111, 595], "the no-PRG set moved");
         // No CHR buffer although the image carried CHR: boards whose pattern
         // memory is RAM the program writes (an image's CHR, when the parser
         // accepts one, is ignored or loaded into that RAM), plus the FFE

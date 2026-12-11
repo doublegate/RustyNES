@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-183-ShuiGuanPipe/Shui Guan Pipe (Unl) [!].nes
+rom_sha256=94e63340cf6f67fe6abba088995a987e016429d5af1a218d0c7f1a78254c8f54
+frames=1141
+fb_bytes=245760
+cycles=33949774
+audio_samples=836505
+audio_fnv1a64=8ad875acfa8bfaf9
+checkpoint f900 fb_fnv1a64=28746a5e149cd6f6
+checkpoint f1100 fb_fnv1a64=b1374fd053cc2f7a

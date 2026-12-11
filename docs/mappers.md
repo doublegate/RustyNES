@@ -407,7 +407,7 @@ mapper 151 joins mapper 99 as a mapper-driven Vs. signal.
 | iNES | Submapper | Name | Audio | IRQ | Notes |
 |------|-----------|------|-------|-----|-------|
 | 80 | — | Taito X1-005 | — | — | Kyonshiizu 2, Kyoto Ryuu no Tera Satsujin Jiken. A `$7EF0-$7EFF` register window: two 2K CHR banks (`value & 0xFE`, each driving a pair of adjacent 1K slots) + four 1K CHR banks, **three** switchable 8K PRG banks (`$7EFA`→`$8000`, `$7EFC`→`$A000`, `$7EFE`→`$C000`; only `$E000` is fixed to the last bank), `$7EF6` bit-0 mirroring (0 = Horizontal, 1 = Vertical), plus an on-cart 128-byte battery RAM at `$7F00-$7FFF` enabled only after writing `$A3` to **both** `$7EF8` and `$7EF9`. No IRQ. Kyonshiizu 2 renders its title screen (visually verified) — the earlier blank boot was a missing `$7EFE` `$C000` PRG register that stranded the reset bank (also: the `$7EF6` polarity was inverted). |
-| 82 | — | Taito X1-017 | — | (decoded, unused) | Kyuukyoku Harikiri Koushien / Stadium III. Like the X1-005 plus a **CHR A12-inversion mode bit** (`$7EF6` bit 1 swaps the 2K/1K CHR halves between `$0000-$0FFF` and `$1000-$1FFF` — the non-linear X1-017 quirk), **value-shifted** registers (2K CHR banks `value >> 1`; PRG banks `$7EFA-$7EFC` `value >> 2`, ≤128K addressable), and three independently-protected 8K PRG-RAM sub-regions (`$7EF7`=`$CA`, `$7EF8`=`$69`, `$7EF9`=`$84`). The IRQ surface (`$7EFD-$7EFF`) is decoded but never clocked (the licensed games do not use it). `$7EF6` bit 0: 0 = Horizontal, 1 = Vertical. |
+| 82 | — | Taito X1-017 | — | (decoded, unused) | Kyuukyoku Harikiri Koushien / Stadium III. Like the X1-005 plus a **CHR A12-inversion mode bit** (`$7EF6` bit 1 swaps the 2K/1K CHR halves between `$0000-$0FFF` and `$1000-$1FFF` — the non-linear X1-017 quirk), **value-shifted** registers (2K CHR banks `value >> 1`; PRG banks `$7EFA-$7EFC` `value >> 2`; the page says 82's reading cannot address more than 128 KiB on hardware, but the model applies `value >> 2` unmasked, so on a larger 82 image bits 7-6 reach further banks), and three independently-protected 8K PRG-RAM sub-regions (`$7EF7`=`$CA`, `$7EF8`=`$69`, `$7EF9`=`$84`). The IRQ surface (`$7EFD-$7EFF`) is decoded but never clocked (the licensed games do not use it). `$7EF6` bit 0: 0 = Horizontal, 1 = Vertical. NES 2.0 mapper 552 is the same chip with the PRG bank bits in wired order (v3.7.4; see the wave 2A section). |
 | 151 | — | **Konami VS (VRC1 on Vs.)** | — | — | **Vs. Gradius, Vs. The Goonies.** Konami VRC1 silicon (banking byte-identical to mapper 75: three 8K PRG banks `$8000`/`$A000`/`$C000` + fixed last; two 4K CHR windows with `$9000`-driven MSB bits; `$9000` bit 0 = H/V) on a Vs. board. Like mapper 99 it forces `ConsoleType::VsSystem` + the 2C03 RGB PPU (mapper-driven, immune to the byte-7 trap). Verified in-game via Vs. Gradius / Vs. The Goonies (both mapper 151). The unpatched Goonies dump (`Goonies, The (VS).nes`) gained its own `vs_db` row in v2.9.8 (RP2C04-0003, DSW0 `$80`, as the hack row); before it drew its title on the 2C03 palette. **Mislabelled, recorded not forced:** the circulating *Vs. T.K.O. Boxing* dumps (`GVS VS. TKO Boxing.nes` and `VS. TKO Boxing (VS) [!].nes`, byte-identical, SHA-256 `a6332035…`) carry a mapper-151 header, but their code drives a Namco 108: the reset handler writes `$8000 = 6, $8001 = 8, $8000 = 7, $8001 = 9`, and nothing writes `$9000`-`$F000`. VRC1 decodes `$8001` as another PRG write, so the boot goes nowhere (a grey frame). NESdev "Vs. System" lists the Namco 108 (mapper 206) with an extra protection IC for three third-party Vs. games; NES 2.0 encodes T.K.O. Boxing's as Vs. hardware type 2, which RustyNES does not model. The patched `VS TKO Boxing Hack.nes` (mapper 4 header) plays. |
 
 Mapper coverage was staged across Phases 1-4 (the matrix above) and extended
@@ -1400,6 +1400,39 @@ reverts the fix:
   and the CHR enable (a v1 state is refused). *Mighty Bomb Jack* (J) PRG0 and PRG1 boot to the
   title before and after, with byte-identical frames at 1,200.
 
+### v3.7.4 wave 2A: mappers 552, 183, 487 and 595 (BestEffort), and the 136 read decode
+
+Four families written from their pages in the local NESdev mirror
+(`nesdev_wiki/`, refreshed 2026-12-10; synthesis row MP-7 in
+`docs/digests/analysis/SYNTHESIS-2026-12.md`). No reference-emulator source was
+read, and MesenCE PR #310, which adds some of the same boards, was not opened.
+Each has unit tests written from the page, a reverting mutant that those tests
+catch, a row in `tier.rs`, and a place in the BestEffort boot-smoke sweep.
+
+| iNES | Sub | Board (page) | Tier | IRQ | Notes |
+|------|-----|--------------|------|-----|-------|
+| 552 | — | Taito X1-017, wired PRG order (`NES_2.0_Mapper_552`, the "Taito X1-017" page) | BestEffort | (decoded, unused, as 82) | `m082_taito_x1_017.rs`, `PrgBitOrder::Mapper552`. The same chip as 82; only `$7EFA-$7EFC` differ. The page draws 82 as `[xxDC BAxx]` (bit 2 = PRG A13 ... bit 5 = A16, `value >> 2`) and 552 as `[xxAB CDxx]` with bit 5 = A13, bit 4 = A14, bit 3 = A15, bit 2 = A16, bit 1 = A17 and bit 0 = A18: "the PRG mask ROM address lines A13-A18 are connected in reverse order", and 552 "represents the actual way the mask ROM is connected". So the 8 KiB bank is the low six register bits reversed, and up to 512 KiB is addressable. The page says 82's reading cannot address more than 128 KiB on hardware; the model's 82 path applies `value >> 2` unmasked (bits 7-6 reach further banks on a larger image) and is unchanged here. The two numbers describe one cartridge dumped in two orders: a 128 KiB 82 image whose bank `b` is moved to bank `rev4(b)` runs identically under 552 (unit test `m552_runs_an_82_image_with_its_banks_reordered`). **Local check, 2026-12-10:** both staged 82 dumps (*Kyuukyoku Harikiri Koushien* and *Kyuukyoku Harikiri Stadium III*), reordered that way and re-headered as NES 2.0 mapper 552, gave byte-identical frames to the 82 originals at 600 and at 1,500 frames (`coverage_smoke`; *Stadium III* is on its mode-select screen at 1,500). Those converted images are test artifacts, not dumps, and are not staged. No 552 dump is in the library. |
+| 183 | — | VRC4e clone, *Shui Guan Pipe* (`INES_Mapper_183`) | BestEffort | VRC4 | `m183_shui_guan_pipe.rs`. The project's VRC4 (`m021_vrc4.rs`) wired exactly as the page says, "VRC4 A0=CPU A2, VRC4 A1=CPU A3" (a new `183` arm in `vrc_a_bits` decodes those two lines only, not mapper 23's OR of A0/A2 and A1/A3), plus the board's extra circuit. The `$9000` group is decoded by chip register: CPU `$9000` (chip `$9000`) is the mirroring and CPU `$9008` (chip `$9002`, A1 = CPU A3) the PRG swap mode, as `VRC2_and_VRC4` specifies; CPU `$9004` and `$900C` (chip `$9001`, `$9003`) change neither. The wrapper translates these, because the shared `Vrc4::cpu_write` selects swap versus mirroring by chip A0 (a pre-existing defect it shares with 21/23/25, left for a later ticket because fixing it there moves their goldens). Any write to `$6000-$7FFF` (`A~[011. .... .... PPPP]`) loads A3-A0 of the ADDRESS into a latch ("writing to `$6002` would mean bank 2"), and `$6000-$7FFF` reads that 8 KiB PRG-ROM bank ("only banks 0-15 can be swapped"). The page's errata rules out the early `$A000`/mask-`$F80C` register; none is modelled. Choices the page leaves open: no PRG-RAM (the window is ROM, so `sram()` is empty and no battery save is offered), the latch powers on at 0, and a console reset keeps it. **Dump:** *Shui Guan Pipe (Unl) [!]* (GoodNES 3.23b, PRG 256 KiB, CHR 256 KiB, PRG+CHR SHA-1 `97e8d11b756defe576c3778b60cc6dfbe6de3bc1`) boots to its *Gimmick!* title (START / CONTINUE) at 600 frames; staged as `mapper-183-ShuiGuanPipe`, with an `external_coverage` baseline and a screenshot. |
+| 487 | — | AVE NINA-08, the unreleased *Maxivision 30-in-1* (`NES_2.0_Mapper_487`) | BestEffort | — | `m487_ave_nina08.rs`. 32 KiB PRG and 8 KiB CHR windows into 1536 KiB each. Outer `$4180` (mask `$C180`) `[NMCB BBBb]`: C picks the first chip (512 KiB PRG + 512 KiB CHR, NINA-03 inner register at `$4100`, mask `$C180`, `[.... PcCC]`, the format of mapper 79) or the second and third (1024 KiB each, Color Dreams inner register at `$8000-$FFFF`, `[.cCC ...P]`, the format of mapper 11); `BBBB` is A19-A16 (A19 ignored on the first chip); M picks 32 KiB inner banks (A15 from `b`) or 64 KiB (A15 from the inner register's P and c); N is the mirroring (0 = vertical, 1 = horizontal). The images are the three chips in order, so with C = 1 the banks start after the first 512 KiB. Only the active inner register is recognised ("as *Mermaids of Atlantis* retains GNROM writes to `$8000-$FFFF` that must be ignored"). Choices the page leaves open: both inner registers write one latch; everything powers on at 0 and the header's mirroring is not consulted; a reset keeps the registers; no bus conflicts; CHR-ROM is required (a CHR-RAM image is refused). No dump: the cartridge was never released. |
+| 595 | — | NES-4MROM-512 (`NES_2.0_Mapper_595`) | BestEffort | — | `m595_4mrom.rs`. A 512 KiB SST39SF040: 16 KiB switchable at `$8000`, the last 16 KiB fixed at `$C000`. A write to `$C000-$FFFF` shifts the register right by one and puts D0 in bit 4 of the five-bit register, which is PRG A18-A14 for `$8000`: no reset bit and no write count, so five writes always settle a bank and every intermediate value is live, as the page warns. A write to `$8000-$BFFF` goes to the flash, "identical to that of UNROM-512", and does not touch the shift register; the chip model and the save-state sector diff are mapper 30's (`sst39sf040.rs`, `flash_state_len`). 8 KiB PRG-RAM at `$6000`; 16 KiB of PPU RAM holds the 8 KiB of CHR-RAM and four nametables (`$2000-$3EFF` indexed by A13-A0), so the board reports four-screen and serves the nametable hooks itself. The flash is the battery save (the battery flag is raised as for 30 and 111) and the PRG is not offered to the debugger as editable ROM; the PRG-RAM is volatile (the page names no battery). Choices the page leaves open: the shift register powers on at 0 and survives a reset; PRG images from 32 KiB to 512 KiB in 16 KiB steps (smaller ones wrap the bank; a single 16 KiB bank is refused, because the command address `5555h` is in the second bank); CHR-ROM is refused. No dump is in the library. |
+
+**136 (Sachen 3011), read decode.** The 136 half of synthesis D6 (wave 1C
+fixed 132). `INES_Mapper_136` gives "Mask: `$E103`" and "Read
+`$4100-$4103`: `[..RR RRRR]` ... Bits 6-7 are open bus": every one of the
+four register addresses reads the register. The read compared the write
+decode (`addr & $0103 == $0100`), so `$4101-$4103` and their mirrors read as
+open bus and the chip drove D7-D6 low. It now answers where
+`addr & $E100 == $4100` and drives D5-D0 only (`cpu_read_driven_mask`
+returns `$3F`); the A8-clear part of `$4020-$5FFF` stays open bus. The newly decoded addresses read without the legacy write replay below, so a read of `$4102` cannot clear Input, and `cpu_peek` (the debugger) reads the port without any side effect. Red tests first, and the mutant that restores
+the old mask fails both. The staged 136 dump (*Mei Loi Siu Ji (Metal
+Fighter)*) and every other baseline are unchanged. Two other non-page
+behaviours of this module were seen and left for a later ticket, since the
+wave covers only the read decode: a read of a `$4100` mirror (the old read
+decode, `addr & $0103 == $0100`) also replays a write of `$00` there, as it
+did before, and
+the shared accumulator splits the register at three bits (`MASK = $07`) where
+the page's 136 increments bits 0-3 and inverts bits 0-3 and 4-5 separately.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1412,23 +1445,27 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **217 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-36 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **221 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+40 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2
 adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
 (CTC-31), all BestEffort, the last two on documented behavioural prose, and 59
 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108 (the FDS-to-cartridge
 conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
-BestEffort families; see above). Submapper-level exceptions: 91.1 and 176.2 are
+BestEffort families; v3.7.4 adds 552 (Taito X1-017 in wired PRG order),
+183 (*Shui Guan Pipe*), 487 (AVE NINA-08) and 595 (NES-4MROM-512), all
+BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
 BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
 unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **36** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
-register-decode and save-state unit-tested only — the 16 NES 2.0 high-id boards
+The remaining **40** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+register-decode and save-state unit-tested, with no accuracy gate (a few, such
+as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot
+of a local dump, compared only when that dump is staged) — the 16 NES 2.0 high-id boards
 (268/286/289/290/299/301/303/305/306/312/320/336/348/349/366/513, which GoodNES
 v3.23b's iNES-1.0 headers cannot encode); 8 boards with no matching cart
 (29/39/81/104/174/179/238/261); 50, whose only dump (the SMB2j FDS-conversion)
@@ -1447,7 +1484,8 @@ registers are the model's; 558 (Yànchéng YC-03-09, v3.7.2), page-only with
 its 93C66 EEPROM protocol unmodelled, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
-extra bank registers (16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 = 36). 111 left the list at
+extra bank registers; and the four v3.7.4 page-only families, 552, 183, 487
+and 595 (16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 = 40). 111 left the list at
 v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1459,8 +1497,8 @@ minimal iNES / NES 2.0 image for each, and runs ~60 headless frames asserting no
 panic and a well-formed framebuffer. It gates *integration robustness only*
 (register/bank/tick decode never panics or divides by zero), promotes nothing,
 and adds no oracle claim — accuracy stays defined by the Core/Curated gate. The
-two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319** and BMC-T3H53
-**59** validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a
+two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319**, BMC-T3H53
+**59** and AVE NINA-08 **487** (v3.7.4) validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a
 CHR-RAM header with a typed `RomError` (not a panic), so the sweep hands them
 CHR-ROM geometry. **319** also gets a 128 KiB PRG image (a three-bit bank) and
 **59** a 32 KiB one (it powers on in NROM-256 with PRG banks 0/1 at
@@ -1643,6 +1681,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (217 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (221 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

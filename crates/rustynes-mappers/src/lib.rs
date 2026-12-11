@@ -128,6 +128,7 @@ mod m176_bmc_fk23c;
 mod m177_hengedianzi;
 mod m179_hengedianzi;
 mod m180_nichibutsu180;
+mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m196_mrcm;
@@ -148,8 +149,10 @@ mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
 mod m319_hp898f;
+mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m558_yc0309;
+mod m595_4mrom;
 mod mapper;
 mod mmc3_boards;
 mod mmc3_boards_ext;
@@ -227,7 +230,7 @@ pub use m077_irem_napoleon::Irem77;
 pub use m078_irem_jaleco78::{M78, M78Variant};
 pub use m079_ave_nina03_06::Nina0379;
 pub use m080_taito_x1_005::TaitoX1005;
-pub use m082_taito_x1_017::TaitoX1017;
+pub use m082_taito_x1_017::{PrgBitOrder, TaitoX1017};
 pub use m083_cony::Cony83;
 pub use m085_vrc7::Vrc7;
 pub use m087_jaleco87::Jaleco87;
@@ -258,6 +261,7 @@ pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
 pub use m179_hengedianzi::Hengedianzi179;
 pub use m180_nichibutsu180::Nichibutsu180;
+pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
@@ -278,8 +282,10 @@ pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
 pub use m319_hp898f::Hp898f;
+pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m558_yc0309::Yc0309;
+pub use m595_4mrom::Nes4mrom512;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
     load_save_data_exact, mirroring_name,
@@ -1002,6 +1008,41 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m82)
         }
+        // v3.7.4: 552 is the same X1-017 with its PRG bank bits in the order
+        // the board wires them (`[xxAB CDxx]`, A13 at bit 5 down to A18 at
+        // bit 0), where 82 keeps the pre-2020 reading (`NES_2.0_Mapper_552`,
+        // "PRG Select 0/1/2"). BestEffort: page-only, no 552 dump staged.
+        552 => Box::new(
+            TaitoX1017::new_m552(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 183, *Shui Guan Pipe*: the project's VRC4 wired as `VRC4e`
+        // (chip A0 = CPU A2, A1 = CPU A3) plus an 8 KiB PRG-ROM window at
+        // `$6000-$7FFF` whose bank is A3-A0 of the last write there
+        // (`INES_Mapper_183`, `m183_shui_guan_pipe.rs`). BestEffort.
+        183 => Box::new(
+            ShuiGuanPipe183::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 487, AVE NINA-08 (the unreleased *Maxivision 30-in-1*): an
+        // outer `$4180` register picks the chip and the inner format, NINA-03
+        // at `$4100` (first 512 KiB) or Color Dreams at `$8000-$FFFF` (the
+        // next 1024 KiB), only one inner register live at a time
+        // (`NES_2.0_Mapper_487`, `m487_ave_nina08.rs`). Mirroring is the
+        // outer register's, so the header's is not passed. BestEffort.
+        487 => Box::new(
+            AveNina08::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 595, NES-4MROM-512: a 512 KiB SST39SF040 flashed through
+        // `$8000-$BFFF` exactly as on UNROM 512, a 16 KiB bank at `$8000`
+        // from a five-bit shift register at `$C000-$FFFF` (D0 into bit 4, no
+        // reset bit), 8 KiB PRG-RAM and 16 KiB of PPU RAM holding CHR and
+        // four nametables (`NES_2.0_Mapper_595`, `m595_4mrom.rs`). Its flash
+        // is its save, so the battery flag is raised below. BestEffort.
+        595 => Box::new(
+            Nes4mrom512::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         151 => {
             // Konami VS (Vs. Gradius / Vs. The Goonies): Konami's VRC1
             // silicon on a Nintendo Vs. System board. Banking is byte-identical
@@ -1897,7 +1938,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // frontends persist a battery save only when this flag is set, so it is
     // raised here for the boards whose `save_data()` is their flash image.
     let mut cart = cart;
-    if matches!(h.mapper_id, 30 | 111) && !mapper.save_data().is_empty() {
+    // v3.7.4: mapper 595 (NES-4MROM-512) flashes the same chip through the
+    // same window as UNROM 512, and has no unflashable wiring.
+    if matches!(h.mapper_id, 30 | 111 | 595) && !mapper.save_data().is_empty() {
         cart.has_battery = true;
     }
 

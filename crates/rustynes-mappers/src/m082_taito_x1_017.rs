@@ -1,4 +1,4 @@
-//! Taito X1-017 (iNES mapper 82) implementation.
+//! Taito X1-017 (iNES mapper 82 and NES 2.0 mapper 552) implementation.
 //!
 //! A Taito ASIC board (Kyuukyoku Harikiri Koushien, Kyuukyoku Harikiri Stadium
 //! III, SD Keiji - Blader). Like the X1-005 it exposes a register window high
@@ -35,6 +35,36 @@
 //!
 //! The last 8 KiB PRG bank ($E000) is fixed to the final bank.
 //!
+//! **Mapper 552: the same chip, its PRG bank bits in the order the board
+//! wires them (v3.7.4).** Written from `nesdev_wiki/NES_2_0_Mapper_552.xhtml`
+//! (a redirect to the "Taito X1-017" page, section "PRG Select 0/1/2"); no
+//! reference-emulator source was read. The page draws the two readings of
+//! `$7EFA-$7EFC` side by side:
+//!
+//! ```text
+//!   iNES 082:     [xxDC BAxx]  bit 2 = PRG A13, bit 3 = A14, bit 4 = A15, bit 5 = A16
+//!   NES 2.0 552:  [xxAB CDxx]  bit 5 = PRG A13, bit 4 = A14, bit 3 = A15,
+//!                              bit 2 = A16, bit 1 = A17, bit 0 = A18
+//! ```
+//!
+//! and says "NES 2.0 Mapper 552 represents the actual way the mask ROM is
+//! connected and is thus the correct bank order, while iNES Mapper 082
+//! represents the bank order as it was understood before January 2020" --
+//! "the PRG mask ROM address lines A13-A18 are connected in reverse order".
+//! So under 552 the 8 KiB bank number is the low six register bits reversed,
+//! `(value & $3F).reverse_bits() >> 2`, and up to 512 KiB is addressable.
+//! The page says 82's reading "does not support more than 128 KiB of PRG" on
+//! hardware, and that the "bit 6 denotes PRG A17" translation cannot work
+//! because bit 6 "is not connected to any ASIC pin". This model's 82 path
+//! applies `value >> 2` unmasked, so on an 82 image larger than 128 KiB bits
+//! 7-6 do reach further banks (a register write of `$80` selects bank 32 of
+//! 64). It is left exactly as it was, so no existing 82 dump moves. The two numbers describe one cartridge
+//! dumped in two orders: a 128 KiB 82 image whose 8 KiB bank `b` is moved to
+//! bank `rev4(b)` is a 552 image that the same register writes run
+//! identically, which `m552_runs_an_82_image_with_its_banks_reordered` pins.
+//! Everything else on the page (CHR, mirroring, RAM enables, the unused IRQ)
+//! is the shared model below. [`PrgBitOrder`] carries the difference.
+//!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 
 #![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
@@ -56,7 +86,42 @@ const RAM_MAGIC2: u8 = 0x84;
 
 const SAVE_STATE_VERSION: u8 = 1;
 
-/// Taito X1-017 mapper (iNES mapper 82).
+/// How `$7EFA-$7EFC` map onto PRG A13-A18: the only difference between iNES
+/// mapper 82 and NES 2.0 mapper 552 (`NES_2_0_Mapper_552`, "PRG Select
+/// 0/1/2").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrgBitOrder {
+    /// iNES 82, the pre-2020 reading: `[xxDC BAxx]`, bank = `value >> 2`.
+    Mapper82,
+    /// NES 2.0 552, the board's wiring: `[xxAB CDxx]` with A13 at bit 5 down
+    /// to A18 at bit 0, bank = the low six bits reversed.
+    Mapper552,
+}
+
+impl PrgBitOrder {
+    /// The 8 KiB PRG bank number a `$7EFA-$7EFC` write selects.
+    #[must_use]
+    pub const fn bank(self, value: u8) -> u8 {
+        match self {
+            Self::Mapper82 => value >> 2,
+            // Reverse D5..D0: D5 -> bank bit 0 (A13) ... D0 -> bank bit 5
+            // (A18). `reverse_bits` moves D5 to D2, so shift the two
+            // reversed-in D7/D6 positions back out.
+            Self::Mapper552 => (value & 0x3F).reverse_bits() >> 2,
+        }
+    }
+
+    /// The iNES / NES 2.0 mapper number this order belongs to.
+    #[must_use]
+    pub const fn mapper_id(self) -> u16 {
+        match self {
+            Self::Mapper82 => 82,
+            Self::Mapper552 => 552,
+        }
+    }
+}
+
+/// Taito X1-017 mapper (iNES mapper 82, NES 2.0 mapper 552).
 pub struct TaitoX1017 {
     prg_rom: Box<[u8]>,
     chr: Box<[u8]>,
@@ -78,10 +143,14 @@ pub struct TaitoX1017 {
     /// IRQ register surface (latch / control / acknowledge) — stored but the
     /// counter is not clocked (the licensed games never enable it).
     irq_regs: [u8; 2],
+    /// Mapper 82 or 552 PRG bit order. Board identity, fixed at construction,
+    /// so not part of the save state (a state is only ever loaded into the
+    /// same ROM, checked by the `.rns` hash tag).
+    prg_order: PrgBitOrder,
 }
 
 impl TaitoX1017 {
-    /// Construct a new Taito X1-017 mapper.
+    /// Construct a new Taito X1-017 mapper with the iNES mapper 82 PRG order.
     ///
     /// # Errors
     ///
@@ -90,6 +159,35 @@ impl TaitoX1017 {
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
         mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        Self::with_prg_order(prg_rom, chr_rom, mirroring, PrgBitOrder::Mapper82)
+    }
+
+    /// Construct a NES 2.0 mapper 552 board: the X1-017 with its PRG bank
+    /// bits in wired order (see the module docs).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_m552(
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        Self::with_prg_order(prg_rom, chr_rom, mirroring, PrgBitOrder::Mapper552)
+    }
+
+    /// Construct either variant.
+    ///
+    /// # Errors
+    ///
+    /// [`MapperError::Invalid`] when PRG is not a non-zero multiple of 8 KiB
+    /// or CHR-ROM is not a multiple of 1 KiB.
+    pub fn with_prg_order(
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        mirroring: Mirroring,
+        prg_order: PrgBitOrder,
     ) -> Result<Self, MapperError> {
         if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_8K) {
             return Err(MapperError::Invalid(format!(
@@ -121,6 +219,7 @@ impl TaitoX1017 {
             mirroring,
             ram_enable: [0, 0, 0],
             irq_regs: [0, 0],
+            prg_order,
         })
     }
 
@@ -244,9 +343,9 @@ impl Mapper for TaitoX1017 {
             0x7EF7 => self.ram_enable[0] = value,
             0x7EF8 => self.ram_enable[1] = value,
             0x7EF9 => self.ram_enable[2] = value,
-            0x7EFA => self.prg_bank[0] = value >> 2,
-            0x7EFB => self.prg_bank[1] = value >> 2,
-            0x7EFC => self.prg_bank[2] = value >> 2,
+            0x7EFA => self.prg_bank[0] = self.prg_order.bank(value),
+            0x7EFB => self.prg_bank[1] = self.prg_order.bank(value),
+            0x7EFC => self.prg_bank[2] = self.prg_order.bank(value),
             0x7EFD => self.irq_regs[0] = value,
             0x7EFE => self.irq_regs[1] = value,
             _ => {}
@@ -294,8 +393,8 @@ impl Mapper for TaitoX1017 {
 
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
         let mut info = crate::mapper::MapperDebugInfo {
-            mapper_id: 82,
-            name: "Taito X1-017 (82)".into(),
+            mapper_id: self.prg_order.mapper_id(),
+            name: format!("Taito X1-017 ({})", self.prg_order.mapper_id()),
             mirroring: crate::mapper::mirroring_name(self.mirroring),
             ..Default::default()
         };
@@ -467,6 +566,120 @@ mod tests {
         m.cpu_write(0x7EF9, RAM_MAGIC2);
         m.cpu_write(0x7000, 0x66);
         assert_eq!(m.cpu_read(0x7000), 0x66);
+    }
+
+    /// `NES_2_0_Mapper_552`, "PRG Select 0/1/2": `[xxAB CDxx]`, bit 5 = PRG
+    /// A13, bit 4 = A14, bit 3 = A15, bit 2 = A16, bit 1 = A17, bit 0 = A18.
+    /// Each register bit alone selects the bank with that one address line
+    /// high, in all three windows; `$E000` stays the last bank.
+    #[test]
+    fn m552_prg_register_bits_are_wired_in_reverse() {
+        let mut m =
+            TaitoX1017::new_m552(synth_prg(64), synth_chr_1k(8), Mirroring::Horizontal).unwrap();
+        // (register value, bank): D5 -> A13 (bank 1) ... D0 -> A18 (bank 32).
+        let cases = [
+            (0x20u8, 1u8),
+            (0x10, 2),
+            (0x08, 4),
+            (0x04, 8),
+            (0x02, 16),
+            (0x01, 32),
+            (0x3F, 63),
+            (0x00, 0),
+        ];
+        for (value, bank) in cases {
+            for (reg, window) in [(0x7EFAu16, 0x8000u16), (0x7EFB, 0xA000), (0x7EFC, 0xC000)] {
+                m.cpu_write(reg, value);
+                assert_eq!(
+                    m.cpu_read(window),
+                    bank,
+                    "552: {value:#04x} at {reg:#06x} must map bank {bank} at {window:#06x}"
+                );
+            }
+        }
+        // D7-D6 are not connected: they select nothing.
+        m.cpu_write(0x7EFA, 0xE0);
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(m.cpu_read(0xE000), 63);
+    }
+
+    /// Mapper 82 keeps its `value >> 2` reading: the same writes that select
+    /// banks 1/2/4/8 under 82 are D2/D3/D4/D5, the reverse of 552's.
+    #[test]
+    fn m082_order_is_unchanged_by_the_552_variant() {
+        let mut m = TaitoX1017::new(synth_prg(16), synth_chr_1k(8), Mirroring::Horizontal).unwrap();
+        for (value, bank) in [(0x04u8, 1u8), (0x08, 2), (0x10, 4), (0x20, 8), (0x3C, 15)] {
+            m.cpu_write(0x7EFA, value);
+            assert_eq!(m.cpu_read(0x8000), bank, "82: {value:#04x}");
+        }
+        assert_eq!(PrgBitOrder::Mapper82.mapper_id(), 82);
+        assert_eq!(m.debug_info().mapper_id, 82);
+    }
+
+    /// The page's point, as a property: a 128 KiB cartridge dumped in mapper
+    /// 82's order and in its wired (552) order differ by the permutation
+    /// `rev4` on the 8 KiB bank number, and the same register writes read the
+    /// same bytes from both. Every value a 128 KiB 82 game can write
+    /// (`b << 2`, `b` in 0..16) is checked in every window.
+    #[test]
+    fn m552_runs_an_82_image_with_its_banks_reordered() {
+        const fn rev4(b: usize) -> usize {
+            ((b & 1) << 3) | ((b & 2) << 1) | ((b & 4) >> 1) | ((b & 8) >> 3)
+        }
+        let mut image_82 = vec![0u8; 16 * PRG_BANK_8K];
+        for (i, byte) in image_82.iter_mut().enumerate() {
+            *byte = (i.wrapping_mul(31) ^ (i >> 13)) as u8;
+        }
+        let mut image_552 = vec![0u8; image_82.len()];
+        for b in 0..16 {
+            let p = rev4(b);
+            image_552[p * PRG_BANK_8K..(p + 1) * PRG_BANK_8K]
+                .copy_from_slice(&image_82[b * PRG_BANK_8K..(b + 1) * PRG_BANK_8K]);
+        }
+        let mut m82 = TaitoX1017::new(
+            image_82.into_boxed_slice(),
+            synth_chr_1k(8),
+            Mirroring::Horizontal,
+        )
+        .unwrap();
+        let mut m552 = TaitoX1017::new_m552(
+            image_552.into_boxed_slice(),
+            synth_chr_1k(8),
+            Mirroring::Horizontal,
+        )
+        .unwrap();
+        for b in 0..16u8 {
+            for reg in [0x7EFAu16, 0x7EFB, 0x7EFC] {
+                m82.cpu_write(reg, b << 2);
+                m552.cpu_write(reg, b << 2);
+            }
+            for addr in (0x8000u16..=0xFFFF).step_by(0x0101) {
+                assert_eq!(
+                    m82.cpu_read(addr),
+                    m552.cpu_read(addr),
+                    "bank value {b} at {addr:#06x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn m552_save_state_round_trip_and_identity() {
+        let mut m =
+            TaitoX1017::new_m552(synth_prg(64), synth_chr_1k(16), Mirroring::Horizontal).unwrap();
+        m.cpu_write(0x7EFA, 0x01); // bank 32
+        m.cpu_write(0x7EFB, 0x22); // A13 + A17 = bank 17
+        m.cpu_write(0x7EF6, 0x01);
+        let blob = m.save_state();
+        let mut m2 =
+            TaitoX1017::new_m552(synth_prg(64), synth_chr_1k(16), Mirroring::Horizontal).unwrap();
+        m2.load_state(&blob).unwrap();
+        assert_eq!(m2.cpu_read(0x8000), 32);
+        assert_eq!(m2.cpu_read(0xA000), 17);
+        assert_eq!(m2.current_mirroring(), Mirroring::Vertical);
+        let info = m2.debug_info();
+        assert_eq!(info.mapper_id, 552);
+        assert_eq!(info.name, "Taito X1-017 (552)");
     }
 
     #[test]

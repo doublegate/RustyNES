@@ -194,8 +194,9 @@ fn best_effort_ids() -> Vec<u16> {
 /// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
-        // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
-        81 | 174 => synth_rom(id, 0, 16, 4),
+        // NTDEC 81 / 174 and AVE NINA-08 487 require CHR-ROM (a non-zero
+        // multiple of 8 KiB).
+        81 | 174 | 487 => synth_rom(id, 0, 16, 4),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
         // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
         59 => synth_rom(id, 0, 2, 4),
@@ -278,9 +279,25 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // CHR-RAM default suit 199, so no `synth_for` arm is needed: the MMC3 fixes
     // the last 8 KiB bank at $E000, which carries the reset vector, and the
     // board's CHR memory is RAM.
+    //
+    // 36 -> 37 in v3.7.4 (wave 2A): 552, the Taito X1-017 with its PRG bank
+    // bits in wired order (`NES_2.0_Mapper_552`). Its fixed last 8 KiB bank
+    // holds the reset vector, which `synth_rom` writes, so it needs no
+    // `synth_for` arm.
+    //
+    // 37 -> 38: 183, the *Shui Guan Pipe* VRC4e clone with an 8 KiB PRG-ROM
+    // window at `$6000` (`INES_Mapper_183`). The VRC4 fixes the last 8 KiB
+    // bank at `$E000`, so the sentinel's vectors are reached without an arm.
+    //
+    // 38 -> 39: 487, AVE NINA-08 (`NES_2.0_Mapper_487`), a CHR-ROM board
+    // that refuses a CHR-RAM image, so it gets the CHR-ROM arm in `synth_for`.
+    //
+    // 39 -> 40: 595, NES-4MROM-512 (`NES_2.0_Mapper_595`). The default 256
+    // KiB CHR-RAM image suits it (the chip holds up to 512 KiB; CHR-ROM is
+    // refused), and its fixed last 16 KiB at `$C000` carries the vectors.
     assert_eq!(
         ids.len(),
-        36,
+        40,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

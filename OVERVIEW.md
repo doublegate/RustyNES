@@ -79,7 +79,7 @@ RustyNES uses **cycle-accurate** emulation rather than scanline-based shortcuts.
 1. **Emulation enthusiasts** — reference-grade accuracy with a modern, themeable desktop UX and an in-app debugger.
 2. **The TAS community** — frame-perfect deterministic `.rnm` movie record / playback / branching built directly on the determinism contract.
 3. **Netplay users** — GGPO-style rollback netplay (2–4 players), native (UDP) and in the browser (WebRTC).
-4. **Homebrew developers** — broad mapper coverage (217 families), FDS, an instruction/PPU/memory debugger, and an embeddable `no_std` core.
+4. **Homebrew developers** — broad mapper coverage (221 families), FDS, an instruction/PPU/memory debugger, and an embeddable `no_std` core.
 5. **Rust developers** — a clean, modular workspace and a reusable 6502 CPU crate.
 
 ---

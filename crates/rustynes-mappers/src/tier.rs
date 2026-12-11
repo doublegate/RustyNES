@@ -276,7 +276,25 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // register set and the IRQ cadence but leaves the power-on banks and
         // the counter's mid-frame placement to this model. No redistributable
         // fixture either, so it cannot be gated.
-        | 222 => {
+        | 222
+        // --- v3.7.4 BestEffort (wave 2A), each written from its NESdev page
+        // in the local mirror with no accuracy gate behind it. 552 (Taito
+        // X1-017, wired PRG bit order): the 82 model with `[xxAB CDxx]`
+        // reversed; no 552 dump is staged, and 82's own dumps are what is
+        // gated (Core).
+        | 552
+        // 183 (*Shui Guan Pipe*): the VRC4 wired `VRC4e` plus the page's
+        // address-banked `$6000` PRG-ROM window; the one local dump boots,
+        // but a page-only board with model-chosen power-on and reset
+        // behaviour is not accuracy evidence.
+        | 183
+        // 487 (AVE NINA-08): NINA-03 and Color Dreams inner formats under an
+        // outer `$4180` register; the cartridge was never released and no
+        // dump is staged.
+        | 487
+        // 595 (NES-4MROM-512): a five-bit shift register and mapper 30's
+        // flash model; page-only, no dump staged.
+        | 595 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -398,7 +416,10 @@ mod tests {
         // v3.7.2: 222 (CTC-31), documented behavioural prose only — the page is
         // a reference-emulator pointer and the model chooses what the prose
         // leaves open.
-        222,
+        222, 552, // v3.7.4: X1-017 in wired PRG order; page-only, no 552 dump.
+        183, // v3.7.4: VRC4e clone + $6000 PRG-ROM window (Shui Guan Pipe).
+        487, // v3.7.4: AVE NINA-08, page-only (unreleased cartridge).
+        595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
     ];
 
     #[test]

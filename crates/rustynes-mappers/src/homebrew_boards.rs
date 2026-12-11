@@ -48,8 +48,9 @@ const PRG_BANK_4K: usize = 0x1000;
 /// `WrongLength`, reporting the length the bitmap alone needs. A bitmap bit past
 /// the end of the chip is one `encode_sector_diff` never writes, so `Invalid`
 /// (`docs/mappers.md` gotcha 12). The caller has already checked
-/// `data.len() >= fixed`.
-fn flash_state_len(
+/// `data.len() >= fixed`. Shared with mapper 595 (`m595_4mrom.rs`, v3.7.4),
+/// whose flash chip and save-state tail are UNROM 512's.
+pub(crate) fn flash_state_len(
     mapper: u16,
     fixed: usize,
     flash_len: usize,

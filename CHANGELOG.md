@@ -32,6 +32,46 @@ cycle-accurate core later replaced.
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
+- **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
+  synthesis MP-7), each written from its page in the local NESdev mirror with
+  unit tests from the page text and a reverting mutant the tests catch:
+  - **552, Taito X1-017 in wired PRG order.** A variant of the mapper 82
+    model (`PrgBitOrder::Mapper552`): `$7EFA-$7EFC` carry PRG A13 at bit 5
+    down to A18 at bit 0, the reverse of 82's reading, so up to 512 KiB is
+    addressable. 82 is unchanged. Both staged 82 dumps, reordered into 552's
+    bank order and re-headered, give byte-identical frames to the originals.
+  - **183, *Shui Guan Pipe*.** The VRC4 wired as `VRC4e` (CPU A2/A3 only)
+    plus an 8 KiB PRG-ROM window at `$6000-$7FFF` banked by A3-A0 of the
+    write address, with the `$9000` group decoded by chip register (chip
+    `$9002`, CPU `$9008`, is the PRG swap mode). The GoodNES dump boots to
+    its title.
+  - **487, AVE NINA-08** (the unreleased *Maxivision 30-in-1*): an outer
+    `$4180` register selects NINA-03 banking on the first 512 KiB chip or
+    Color Dreams banking on the other two, with only the active inner
+    register recognised.
+  - **595, NES-4MROM-512.** A five-bit shift register at `$C000-$FFFF` (D0
+    into bit 4, no reset bit) banks 16 KiB at `$8000`; `$8000-$BFFF` flashes
+    the SST39SF040 exactly as on UNROM 512, and the flash is the battery
+    save; 8 KiB PRG-RAM and 16 KiB of PPU RAM with four-screen nametables.
+    Images run from 32 KiB to 512 KiB (one 16 KiB bank cannot receive the
+    `5555h` command).
+
+  No existing golden, snapshot or epoch fingerprint moved; *Shui Guan Pipe*
+  adds one first `external_coverage` baseline.
+
+### Fixed
+
+- **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
+  `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
+  Bits 6-7 are open bus", so all four register addresses read the register.
+  The read used the write decode; it now answers where `addr & $E100 ==
+  $4100` and drives D5-D0 only; the newly decoded addresses do not replay
+  the model's legacy `$00` write, and the debugger's peek has no side
+  effect. The 136 half of synthesis D6 (wave 1C fixed 132). The staged 136
+  dump's baseline is unchanged.
+- **VRC4 save-state load is atomic.** `Vrc4::load_state` decoded the
+  mirroring byte after overwriting the PRG and CHR registers, so a refused
+  state left them changed; every fallible field is now decoded first.
 
 ### Changed
 

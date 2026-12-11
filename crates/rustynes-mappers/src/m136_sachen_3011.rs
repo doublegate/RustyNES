@@ -8,7 +8,13 @@
 //!
 //! A best-effort (Tier-2) board: register-decode correctness verified against
 //! the reference emulators (`Mesen2`, `GeraNES`) and the nesdev wiki, with no
-//! commercial-oracle ROM in the tree. Banking math is direct slice indexing and
+//! commercial-oracle ROM in the tree.
+//!
+//! v3.7.4 re-derived the READ decode from `nesdev_wiki/INES_Mapper_136.xhtml`
+//! alone ("Mask: $E103 / Read $4100-$4103: [..RR RRRR] ... Bits 6-7 are open
+//! bus"): the port answers on all four register addresses (`addr & $E100 ==
+//! $4100`) and drives D5-D0 only. The paragraph above is kept as written; it
+//! records how the rest of the module was checked when it landed. Banking math is direct slice indexing and
 //! every bank select wraps with `% count`, so a register write can never index
 //! out of bounds -- required for the `#![no_std]` chip stack, which cannot
 //! afford a panic on a register access.
@@ -160,6 +166,25 @@ pub struct Sachen3011 {
 }
 
 impl Sachen3011 {
+    /// Whether a CPU read at `addr` reaches the chip's read port. The page
+    /// gives "Mask: $E103" with "Read $4100-$4103", so every one of the four
+    /// register addresses reads the register and only A15-A13 and A8 are
+    /// compared: `addr & $E100 == $4100` (v3.7.4; the 136 half of synthesis
+    /// MP-2 / D6, whose 132 half landed in wave 1C).
+    const fn read_port_decoded(addr: u16) -> bool {
+        addr & 0xE100 == 0x4100
+    }
+
+    /// The read port's `[..RR RRRR]` at `addr` (`$4100-$5FFF`), or `$00`
+    /// where it is not decoded (the bus treats those as open bus).
+    fn peek_port(&self, addr: u16) -> u8 {
+        if Self::read_port_decoded(addr) {
+            self.txc.read() & 0x3F
+        } else {
+            0
+        }
+    }
+
     fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
@@ -201,13 +226,25 @@ impl Mapper for Sachen3011 {
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
             0x4100..=0x5FFF => {
-                // $4100 returns the chip read in the low 6 bits.
-                let v = if addr & 0x103 == 0x100 {
-                    self.txc.read() & 0x3F
-                } else {
-                    0
-                };
-                self.txc.write(addr, 0); // refresh output (read has side-effects).
+                // The read port, `[..RR RRRR]` in D5-D0
+                // (`nesdev_wiki/INES_Mapper_136.xhtml`: "Mask: $E103 / Read
+                // $4100-$4103"). All four register addresses read the
+                // register, so the decode is `addr & $E100 == $4100`; until
+                // v3.7.4 the read used the write decode (`addr & $0103 ==
+                // $0100`) and `$4101-$4103` read as open bus. D7-D6 are open
+                // bus (`cpu_read_driven_mask`).
+                let v = self.peek_port(addr);
+                // The pre-v3.7.4 model replays a `$00` write on a read of the
+                // OLD read decode (`addr & $0103 == $0100`, the `$4100`
+                // mirrors), which the page does not describe. It is kept only
+                // there, exactly as before, so no existing behaviour moves;
+                // the addresses v3.7.4 newly decodes (`$4101-$4103` and their
+                // mirrors) read without it, so a read of `$4102` cannot clear
+                // Input (review of #709). The replay itself is a recorded
+                // follow-up in `docs/mappers.md`.
+                if addr & 0x0103 == 0x0100 {
+                    self.txc.write(addr, 0);
+                }
                 v
             }
             0x8000..=0xFFFF => {
@@ -225,12 +262,30 @@ impl Mapper for Sachen3011 {
         }
     }
 
+    /// Side-effect-free read for the debugger: the port's value without the
+    /// legacy write replay `cpu_read` performs.
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x4100..=0x5FFF => self.peek_port(addr),
+            _ => self.cpu_read(addr),
+        }
+    }
+
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
         // v2.7.2 (core audit §5.5): with no save RAM, nothing drives
         // `$6000-$7FFF` and it floats; see `Mapper::cpu_read_unmapped`.
-        (matches!(addr, 0x6000..=0x7FFF) && self.sram().is_empty()) || {
-            // $4100-$5FFF except the protection port reads open bus.
-            (0x4020..=0x5FFF).contains(&addr) && (addr & 0x103 != 0x100)
+        // `$4020-$5FFF` floats except where the read port answers (A8 set).
+        (matches!(addr, 0x6000..=0x7FFF) && self.sram().is_empty())
+            || (matches!(addr, 0x4020..=0x5FFF) && !Self::read_port_decoded(addr))
+    }
+
+    // "Bits 6-7 are open bus" (`INES_Mapper_136`): the chip drives D5-D0
+    // only, and the CPU's data-bus latch supplies D7-D6.
+    fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
+        if Self::read_port_decoded(addr) {
+            0x3F
+        } else {
+            0xFF
         }
     }
 
@@ -364,6 +419,80 @@ mod tests {
         m.cpu_write(0x8000, 0x00); // refresh output
         // output low nibble = accumulator low nibble (3) -> CHR bank 3.
         assert_eq!(m.ppu_read(0x0000), 3);
+    }
+
+    /// v3.7.4 (wave 2A, the 136 half of synthesis MP-2 / D6).
+    /// `nesdev_wiki/INES_Mapper_136.xhtml`, "Registers": "Mask: $E103 /
+    /// Read $4100-$4103: [..RR RRRR] ... Bits 6-7 are open bus." Every one of
+    /// the four register addresses reads the register, so the read port
+    /// answers wherever `addr & $E100 == $4100` (all of `$4000-$5FFF` with A8
+    /// set). Before v3.7.4 the read compared `addr & $0103 == $0100`, the
+    /// write decode, so `$4101-$4103` (and their mirrors) read as open bus
+    /// and the chip drove D7-D6 low.
+    #[test]
+    fn m136_reads_decode_on_all_four_register_addresses() {
+        let mut m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4103, 0x00); // Mode 0: $4100 copies Input
+        m.cpu_write(0x4101, 0x00); // Invert off
+        m.cpu_write(0x4102, 0x05); // Input = 5
+        m.cpu_write(0x4100, 0x00); // Register <- Input
+        let expected = m.cpu_read(0x4100) & 0x3F;
+        for addr in [0x4101u16, 0x4102, 0x4103, 0x41FF, 0x4301, 0x5F02, 0x5FFF] {
+            assert!(
+                !m.cpu_read_unmapped(addr),
+                "{addr:#06x} is a register address"
+            );
+            assert_eq!(m.cpu_read(addr) & 0x3F, expected, "read at {addr:#06x}");
+        }
+        // A8 clear: not decoded, open bus.
+        for addr in [0x4020u16, 0x40FF, 0x4200, 0x5E03] {
+            assert!(m.cpu_read_unmapped(addr), "{addr:#06x} is open bus");
+        }
+    }
+
+    /// "Bits 6-7 are open bus": the chip drives D5-D0 only on its read port.
+    #[test]
+    fn m136_read_port_drives_d5_to_d0_only() {
+        let m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        for addr in [0x4100u16, 0x4101, 0x4102, 0x4103, 0x5DFF] {
+            assert_eq!(
+                m.cpu_read_driven_mask(addr),
+                0x3F,
+                "D7-D6 float at {addr:#06x}"
+            );
+        }
+        assert_eq!(m.cpu_read_driven_mask(0x8000), 0xFF);
+    }
+
+    /// Review of #709: reads at the newly decoded addresses must not replay a
+    /// write. CodeRabbit's case: Input = `$2D` and Register <- Input, then a
+    /// read of `$4102`; a later copy still takes `$2D`, so CHR bank 5.
+    #[test]
+    fn m136_new_read_addresses_have_no_write_side_effect() {
+        let mut m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4102, 0x2D);
+        m.cpu_write(0x4100, 0x00);
+        let _ = m.cpu_read(0x4102);
+        let _ = m.cpu_read(0x4101);
+        let _ = m.cpu_read(0x4103);
+        m.cpu_write(0x4100, 0x00);
+        m.cpu_write(0x8000, 0x00);
+        assert_eq!(m.ppu_read(0x0000), 5, "a $4102 read must not clear Input");
+    }
+
+    /// The debugger's peek reads the port without mutating the chip, at
+    /// `$4100` too.
+    #[test]
+    fn m136_cpu_peek_is_side_effect_free() {
+        let mut m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4102, 0x03);
+        m.cpu_write(0x4100, 0x00);
+        let blob = m.save_state();
+        for addr in [0x4100u16, 0x4101, 0x4102, 0x4103, 0x5100] {
+            let v = m.cpu_peek(addr);
+            assert_eq!(v, m.peek_port(addr));
+        }
+        assert_eq!(m.save_state(), blob, "peeks left the chip unchanged");
     }
 
     #[test]

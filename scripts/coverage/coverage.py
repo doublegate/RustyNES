@@ -393,6 +393,7 @@ FAMILY: dict[int, str] = {
     178: "WaixingEdu",
     179: "Hengedianzi-Variant",
     180: "UNROM-Nichibutsu",
+    183: "ShuiGuanPipe",  # v3.7.4
     184: "Sunsoft1",
     185: "CNROM-Lock",
     191: "Waixing191",
@@ -431,7 +432,10 @@ FAMILY: dict[int, str] = {
     249: "WaixingT9552",
     250: "Nitra",
     319: "HP-898F",  # v3.7.2
+    487: "AVE-NINA-08",  # v3.7.4
+    552: "TaitoX1-017-552",  # v3.7.4
     558: "YC-03-09",  # v3.7.2
+    595: "NES-4MROM-512",  # v3.7.4
 }
 
 
@@ -449,9 +453,10 @@ def mapper_dir_name(mapper: int) -> str:
 # embedded fallback (absorbs categorize_screenshots' static table).
 # --------------------------------------------------------------------------- #
 
-# Matches tier.rs at v3.7.2: 51 Core / 130 Curated / 36 BestEffort (v3.2.0
+# Matches tier.rs at v3.7.4: 51 Core / 130 Curated / 40 BestEffort (v3.2.0
 # promoted 47, 121, 154, 191 and 243 under D23; v3.7.2 added 59, 108, 196,
-# 199, 216, 222, 224, 319 and 558 to BestEffort). Used only if that file
+# 199, 216, 222, 224, 319 and 558 to BestEffort; v3.7.4 added 183, 487, 552
+# and 595). Used only if that file
 # cannot be parsed.
 _FALLBACK_CORE = {
     0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13, 16, 18, 19, 21, 22, 23, 24, 25, 26,
@@ -475,6 +480,8 @@ _FALLBACK_BEST_EFFORT = {
     366, 513, 230,
     # v3.7.2
     59, 108, 196, 199, 216, 222, 224, 319, 558,
+    # v3.7.4
+    183, 487, 552, 595,
 }
 
 SPECIAL_EXTERNAL = {"fds", "pc10", "vs-system"}
