@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-apu"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "libm",
  "thiserror",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-core"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "bitflags",
  "lz4_flex",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-cosim"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "rustynes-core",
  "sha2",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-cpu"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "bitflags",
  "thiserror",
@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-mappers"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "rustynes-apu",
  "thiserror",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "rustynes-ppu"
-version = "3.7.2"
+version = "3.7.3"
 dependencies = [
  "bitflags",
  "libm",
