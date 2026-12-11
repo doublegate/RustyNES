@@ -33,6 +33,15 @@ cycle-accurate core later replaced.
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
 
+### Fixed
+
+- **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
+  `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
+  Bits 6-7 are open bus", so all four register addresses read the register.
+  The read used the write decode; it now answers where `addr & $E100 ==
+  $4100` and drives D5-D0 only. The 136 half of synthesis D6 (wave 1C fixed
+  132). The staged 136 dump's baseline is unchanged.
+
 ### Changed
 
 - **The provenance firewall names four more sources, tree by tree, and the
