@@ -149,6 +149,7 @@ mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
 mod m319_hp898f;
+mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m558_yc0309;
 mod mapper;
@@ -280,6 +281,7 @@ pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
 pub use m319_hp898f::Hp898f;
+pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m558_yc0309::Yc0309;
 pub use mapper::{
@@ -1019,6 +1021,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         183 => Box::new(
             ShuiGuanPipe183::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 487, AVE NINA-08 (the unreleased *Maxivision 30-in-1*): an
+        // outer `$4180` register picks the chip and the inner format, NINA-03
+        // at `$4100` (first 512 KiB) or Color Dreams at `$8000-$FFFF` (the
+        // next 1024 KiB), only one inner register live at a time
+        // (`NES_2.0_Mapper_487`, `m487_ave_nina08.rs`). Mirroring is the
+        // outer register's, so the header's is not passed. BestEffort.
+        487 => Box::new(
+            AveNina08::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         151 => {
             // Konami VS (Vs. Gradius / Vs. The Goonies): Konami's VRC1

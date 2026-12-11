@@ -432,6 +432,7 @@ FAMILY: dict[int, str] = {
     249: "WaixingT9552",
     250: "Nitra",
     319: "HP-898F",  # v3.7.2
+    487: "AVE-NINA-08",  # v3.7.4
     552: "TaitoX1-017-552",  # v3.7.4
     558: "YC-03-09",  # v3.7.2
 }

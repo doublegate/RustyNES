@@ -287,7 +287,11 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // address-banked `$6000` PRG-ROM window; the one local dump boots,
         // but a page-only board with model-chosen power-on and reset
         // behaviour is not accuracy evidence.
-        | 183 => {
+        | 183
+        // 487 (AVE NINA-08): NINA-03 and Color Dreams inner formats under an
+        // outer `$4180` register; the cartridge was never released and no
+        // dump is staged.
+        | 487 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -411,6 +415,7 @@ mod tests {
         // leaves open.
         222, 552, // v3.7.4: X1-017 in wired PRG order; page-only, no 552 dump.
         183, // v3.7.4: VRC4e clone + $6000 PRG-ROM window (Shui Guan Pipe).
+        487, // v3.7.4: AVE NINA-08, page-only (unreleased cartridge).
     ];
 
     #[test]

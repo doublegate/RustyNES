@@ -194,8 +194,9 @@ fn best_effort_ids() -> Vec<u16> {
 /// this sweep's no-panic check.
 fn synth_for(id: u16) -> Vec<u8> {
     match id {
-        // NTDEC 81 / 174 require CHR-ROM (a non-zero multiple of 8 KiB).
-        81 | 174 => synth_rom(id, 0, 16, 4),
+        // NTDEC 81 / 174 and AVE NINA-08 487 require CHR-ROM (a non-zero
+        // multiple of 8 KiB).
+        81 | 174 | 487 => synth_rom(id, 0, 16, 4),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
         // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
         59 => synth_rom(id, 0, 2, 4),
@@ -287,9 +288,12 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 37 -> 38: 183, the *Shui Guan Pipe* VRC4e clone with an 8 KiB PRG-ROM
     // window at `$6000` (`INES_Mapper_183`). The VRC4 fixes the last 8 KiB
     // bank at `$E000`, so the sentinel's vectors are reached without an arm.
+    //
+    // 38 -> 39: 487, AVE NINA-08 (`NES_2.0_Mapper_487`), a CHR-ROM board
+    // that refuses a CHR-RAM image, so it gets the CHR-ROM arm in `synth_for`.
     assert_eq!(
         ids.len(),
-        38,
+        39,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
