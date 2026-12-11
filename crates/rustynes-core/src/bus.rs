@@ -6143,7 +6143,10 @@ mod transactional_restore_tests {
         // rollback really rebuilds the APU: the queue survives that too.
         let late_refusal = with_map_body(&blob, &[]);
         assert!(
-            a.restore(&late_refusal).is_err(),
+            matches!(
+                a.restore(&late_refusal),
+                Err(SnapshotError::SectionInvalid { ref tag, .. }) if tag == "MAP "
+            ),
             "the MAP section is refused"
         );
         let expected = b.drain_audio();

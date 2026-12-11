@@ -7059,9 +7059,36 @@ mod tests {
             ),
             "quiet restore refused"
         );
+        // And refused late: the MAP body is emptied, so the BUS, PPU and APU
+        // sections (the resampler with them) are applied before NROM refuses
+        // it, and the rollback really rebuilds the APU.
+        let mut late_refusal = blob[..body_off].to_vec();
+        for s in save_state::SectionIter::new(&blob[body_off..]) {
+            let s = s.expect("own section");
+            let body: &[u8] = if s.tag == save_state::tag::MAP {
+                &[]
+            } else {
+                s.body
+            };
+            save_state::write_section(&mut late_refusal, s.tag, s.version, body);
+        }
+        for quiet in [false, true] {
+            let refused = if quiet {
+                a.restore_quiet(&late_refusal)
+            } else {
+                a.restore(&late_refusal)
+            };
+            assert!(
+                matches!(
+                    refused,
+                    Err(SnapshotError::SectionInvalid { ref tag, .. }) if tag == "MAP "
+                ),
+                "the MAP section is refused (quiet: {quiet})"
+            );
+        }
         let expected = b.drain_audio();
         assert!(!expected.is_empty(), "a frame queued audio");
-        assert_eq!(a.drain_audio(), expected, "both refusals kept the queue");
+        assert_eq!(a.drain_audio(), expected, "every refusal kept the queue");
         // The machines stay in step afterwards (no resampler discontinuity).
         a.run_frame();
         b.run_frame();

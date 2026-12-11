@@ -232,7 +232,7 @@ expansion-audio NSF). Two layouts per board survive where both are current:
 VRC7 writes v3 without `mapper-audio` and v4 with it, mapper 99 writes v2 with
 the `DualSystem` shared RAM and v3 without, and an NSF writes v1 or v2 by its
 expansion chips. v3.7.4 brought back one older layout on two boards, each
-for a single appended field: the MMC3 core (`m004_mmc3.rs`) reads a version 4
+a tail appended to the current one: the MMC3 core (`m004_mmc3.rs`) reads a version 4
 blob with v5's trailing `c001_clocks` at its power-on value of 2, and FDS
 reads a version 4 blob with v5's watchdog counters at their reset values (see
 the MMC3 counter rule and the FDS save-state note below). A `.rns` file from
