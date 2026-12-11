@@ -25,6 +25,34 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Changed
+
+- **The provenance firewall names four more sources, tree by tree, and the
+  v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
+  maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a
+  black-box output oracle, while its source, pull requests and commit diffs
+  stay closed; emu-russia/breaks' wiki, `Docs/` and `Topo/` die studies may be
+  read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
+  research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
+  and only rainbow-net's `NES/mapper-doc.md` may be read.
+  `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
+  waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
+  the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
+  synthesis item. Nothing emulated changes.
+- **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
+  of the local NESdev wiki mirror.** The script only filled missing pages, so a
+  stale page was never re-fetched. The new mode takes upstream titles, saves
+  each under the mirror's filename rule so existing links keep resolving, and
+  refuses to replace an existing page unless `--backup-dir` keeps the old
+  copy. Before any request it also refuses two titles that name the same
+  file, a title that would leave `/wiki/`, a backup directory inside the
+  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
+  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
+  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
+  pins each refusal and the add, backup and report paths (seventeen tests, no
+  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
+  the 24 pages the synthesis needs.
+
 ## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
 ### Changed
