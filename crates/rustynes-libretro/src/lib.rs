@@ -1054,6 +1054,10 @@ fn apply_console_options(
     if nes.coherent_midline_copy() != correction {
         nes.set_coherent_midline_copy(correction);
     }
+    let decay = options.open_bus_decay_cycles();
+    if nes.open_bus_decay_cycles() != decay {
+        nes.set_open_bus_decay_cycles(decay);
+    }
     if nes.is_vs_system() {
         let dip = options.dip_for(dip_base);
         if nes.vs_dip() != dip {

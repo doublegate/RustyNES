@@ -592,6 +592,39 @@ can arm — `oam_corruption_pending` / `oam_corruption_index` — is already in 
 `PPU_SNAPSHOT_VERSION` v6 tail, so an armed corruption still round-trips.) Set
 via `Nes::set_ppu_revision` / `[emulation] ppu_oamaddr_corruption`.
 
+### PAL 2C07 forced OAM refresh (v3.7.4 wave 3D, synthesis AO-6)
+
+`nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): "the 2C07 (PAL PPU)
+forcibly refreshes OAM during scanlines 265 through 310 (starting 24 scanlines
+after the start of NMI), incrementing the OAM address once every 2 pixels
+(except at pixel 0)". `PPU_registers` adds that on the 2C07 sprite evaluation
+"can never be fully disabled", and (OAMDMA) that the refresh is a window
+"during which OAM cannot be written". RustyNES models both, PAL only:
+
+- **OAMADDR steps** on dots 2, 4, ..., 340 of lines 265-310 (170 a line, 7,820
+  over the window, which is +140 mod 256), with rendering on or off. The window
+  is independent of PPUMASK: the wiki says OAM can still decay with rendering
+  off only "during scanlines 311 and 0-264". The step runs in the general
+  `tick` path; the visible fast path never sees these lines and the optional
+  idle-line fast path excludes them.
+- **Writes are blocked** in the window: a `$2004` write or an OAM DMA byte there
+  leaves OAM unchanged. What a blocked write does to OAMADDR is not documented;
+  it keeps the normal +1.
+- **Not modelled** (no documentary detail): what a `$2004` *read* returns while
+  the refresh is walking, beyond `OAM[OAMADDR]` at the moving address.
+- **NTSC and Dendy are untouched.** The Dendy's vblank covers the same line
+  numbers but its PPU is a 2C02 clone with no such window, so neither region's
+  output can move.
+
+The visible effect for software: an OAM DMA or `$2004` upload must finish before
+line 265 on PAL (24 lines after NMI), and OAMADDR is not where the program left it
+after the window (the pre-render line's dots 257-320 then force it to 0 when
+rendering is on). Pinned by
+`pal_forced_oam_refresh_steps_oamaddr_every_two_dots_on_lines_265_to_310` and
+`pal_forced_oam_refresh_blocks_oam_writes`; mutants that step on dot 0 too (171
+a line) or drop the idle-line exclusion (0 a line under `ppu-idle-line-fast`)
+both fail. The OAM-decay model below is still skipped on PAL entirely.
+
 ### OAMADDR (`$2003`) write corruption (optional, opt-in, default-OFF)
 
 On the earlier `Rp2c02G` revision, writing OAMADDR (`$2003`) while rendering is
@@ -609,6 +642,15 @@ defers to an already-armed corruption so the two sources never race.
   never corrupt, on any revision.
 - **Default-OFF byte-identity** — the default `Rp2c02H` revision never arms it,
   so the corruption path is inert and the default build is byte-identical.
+- **2C02 only, not the 2C07** (v3.7.4 wave 3D, synthesis AO-9) —
+  `nesdev_wiki/PPU_registers.xhtml` ("OAMADDR precautions"): "It is known that
+  in the 2C03, 2C04, 2C05, and 2C07, OAMADDR works as intended", while "On the
+  Dendy, the latter bug is required for 2C02 compatibility". A PAL PPU therefore
+  never arms the corruption, even with `Rp2c02G` selected; NTSC and Dendy keep
+  the opt-in model. The RGB PPUs (2C03/04/05) are NTSC-timed here and share the
+  NTSC region, so the opt-in stays the user's choice for them. Pinned by
+  `rp2c02g_2003_write_during_render_is_ntsc_and_dendy_only` (red on PAL before
+  the gate; a mutant gating Dendy instead fails it).
 - **Honesty** — the precise 2C02 letter-revision taxonomy of this glitch, and
   its exact per-title byte output, are not independently oracle-verified in this
   cut; RustyNES offers the model as an opt-in approximation keyed to a single
@@ -691,7 +733,7 @@ Per `ref-docs/research-report.md` §Internal scroll registers:
 - **OAMADDR write during rendering**: glitches OAMADDR's high 6 bits; OAM data is not modified during rendering writes.
 - **OAMADDR ≥ 8 at rendering start**: row at `OAMADDR & 0xF8` is copied to OAM[0..=7]. (2C02G bug.)
 - **`$2004` attribute-byte read mask**: every 4th OAM byte (at offset 2 within each 4-byte sprite group) is the attribute byte and has bits 2-4 unimplemented; reads return 0 in those bits regardless of what was stored.  Writes still store the full byte.  Required by `ppu_open_bus.nes`.
-- **Open-bus**: PPUSTATUS bits 4-0 reflect last-written-or-read PPU bus value with per-bit-group decay (3-30 ms hardware; we use a coarser **558.7 ms** approximation for emulation — one million CPU cycles at NTSC, the same number the MiSTer DUT carries as 3,000,000 dots).  Three independent decay groups: bits 0-4, bit 5, bits 6-7.  Writes refresh all three groups; reads of $2002 refresh only bits 5-7 (the lower 5 bits' value AND timer carry over); palette $2007 reads refresh only bits 0-5 (the high 2 bits' value AND timer carry over).  Required by `cpu_dummy_writes_ppumem` and `ppu_open_bus` tests 7 and 9.
+- **Open-bus**: PPUSTATUS bits 4-0 reflect last-written-or-read PPU bus value with per-bit-group decay (3-30 ms hardware). Since v3.7.4 (wave 3D, MD-3) the decay is a hardware option, `Nes::set_open_bus_decay_cycles`, in NTSC CPU cycles and rescaled to the same time on PAL and Dendy; the default is **38,400 cycles, 21.46 ms**, the cold 2C02G `ppudecay` reading (`0xA00` x 15; forum t=24639). Until v3.7.4 it was a fixed **558.7 ms** (one million CPU cycles at NTSC, the number the MiSTer DUT carries as 3,000,000 dots until wave 4 moves it in step).  Three independent decay groups: bits 0-4, bit 5, bits 6-7.  Writes refresh all three groups; reads of $2002 refresh only bits 5-7 (the lower 5 bits' value AND timer carry over); palette $2007 reads refresh only bits 0-5 (the high 2 bits' value AND timer carry over).  Required by `cpu_dummy_writes_ppumem` and `ppu_open_bus` tests 7 and 9.
 - **PPUCTRL NMI bit 0→1 while VBL set**: triggers NMI immediately.
 - **Post-reset window**: writes to `$2000`/`$2001`/`$2005`/`$2006` ignored for ~29,658 NTSC CPU cycles after reset (33,132 PAL).
 
@@ -856,9 +898,26 @@ fetch-address comparison cannot adjudicate.
 
 ## Open questions
 
-- **Open-bus decay model.** Per-bit-group with **558.7 ms** decay (one million CPU cycles at NTSC; the "~600 ms" this line and `Ppu`'s comment carried was wrong by 7%), three timers — bits 0-4 / bit 5 / bits 6-7 — independently refreshed by writes and the subset of reads that drive each bit group.  See "Open-bus" entry above and `Ppu::refresh_open_bus`.
-  **The deadline is a deliberate, measured deviation from the documentation, not
-  an approximation nobody checked.** `PPU_registers.xhtml` says "at least one bit
+- **Open-bus decay model.** Per-bit-group, three timers — bits 0-4 / bit 5 / bits 6-7 — independently refreshed by writes and the subset of reads that drive each bit group.  See "Open-bus" entry above and `Ppu::refresh_open_bus`.
+  **Resolved in v3.7.4 (wave 3D, synthesis AO-4, maintainer decision MD-3).**
+  The reload is a hardware option (`HardwareOptions::open_bus_decay_cycles`,
+  `[emulation] ppu_open_bus_decay_cycles`, libretro `rustynes_open_bus_decay`)
+  in NTSC CPU cycles, clamped to 1,790..=1,000,000 and rescaled per region
+  (38,400 is 35,672 PAL and 38,050 Dendy cycles, the same 21.46 ms). Default
+  **38,400**: the cold 2C02G reading of lidnariq's public-domain `ppudecay`
+  (forum t=24639, `0xA00` raw counts x 15 CPU cycles); warm consoles read about
+  `0x200`-`0x600` (4-12 ms), and 1,000,000 (558.7 ms) reproduces v3.7.3.
+  **Local `ppudecay` run (v3.7.4):** the forum ROM (SHA-256 `c303bf90...`, its
+  16 KiB AxROM PRG mirrored to 32 KiB because the core refuses a 16 KiB AxROM)
+  run for 3,600 frames reads fastest = slowest = **`0x09FC`** at the default
+  (inside hardware's `0x200`-`0xB2B`; the model decays all three groups on one
+  reload, so fastest and slowest agree), `0x0214` at 8,000 cycles, and no
+  reading at the legacy value (`0xFFFF` / `0x0000`: its 16-bit counter cannot
+  reach `0x1046B`). `ppu_open_bus`, AccuracyCoin 147/147,
+  `cpu_dummy_writes_ppumem` and nestest stay green at the default.
+  The history that follows describes the pre-v3.7.4 constant.
+  **The old deadline was a deliberate, measured deviation from the
+  documentation, not an approximation nobody checked.** `PPU_registers.xhtml` says "at least one bit
   ... decays after 3ms to 30ms, faster when the PPU is warm"; this model is ~19x
   slower. Swept at v2.6.3: `ppu_open_bus.nes` constrains only `< 1000 ms` (its
   decay checks are 100 x `delay_msec 10` loops asserting the value has reached

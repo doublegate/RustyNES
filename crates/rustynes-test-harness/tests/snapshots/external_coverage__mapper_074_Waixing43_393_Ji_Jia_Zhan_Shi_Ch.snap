@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-074-Waixing43-393/Ji Jia Zhan Shi (Ch).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949775
 audio_samples=836505
-audio_fnv1a64=ea647178ddb0e14c
+audio_fnv1a64=8ff7ca2faba36314
 checkpoint f900 fb_fnv1a64=1719dca5cef7a325
 checkpoint f1100 fb_fnv1a64=5235c4b92f9e4612

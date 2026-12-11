@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-004-3-MC-ACC/Alien 3 (USA).zip
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949773
 audio_samples=836505
-audio_fnv1a64=fabff9b80aa4faea
+audio_fnv1a64=f1e5dc8dc614edaa
 checkpoint f900 fb_fnv1a64=87984f3617b9ae13
 checkpoint f1100 fb_fnv1a64=b828f25fd38efc9b

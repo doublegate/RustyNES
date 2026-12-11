@@ -2883,6 +2883,24 @@ impl Cpu {
             if !self.mc_run_irq {
                 self.mc_run_irq = bus.irq_level() && !self.irq_sample_i_flag;
             }
+            // v3.7.4 wave 3: the same C4-start poll applies to NMI.
+            // `CPU_interrupts.xhtml` says *interrupts* are polled before the
+            // PCH fixup cycle of a page-crossing taken branch, and a detection
+            // at either polling point (before C2, before C4) triggers the
+            // interrupt. The edge LATCH `mc_need_nmi` has kept sampling every
+            // cycle (`handle_interrupts`), so it now holds every /NMI edge
+            // visible by the end of C3; only the DISPATCH copy
+            // `mc_prev_need_nmi` was frozen. Expose the latch to it here
+            // (can-set, never clear, like the IRQ poll above). The freeze gate
+            // stays shut through C4, so the copy survives to the next `step()`
+            // dispatch and the NMI is taken straight after the branch rather
+            // than one instruction later. A 3-cycle (non-crossing) branch has
+            // no second poll and keeps its deferral. Pinned by
+            // `tests/branch_nmi_delay.rs`
+            // (`nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll`).
+            if self.mc_need_nmi {
+                self.mc_prev_need_nmi = true;
+            }
             // C4 page-cross dummy read at the unfixed address.
             let dummy = (old_pc & 0xFF00) | (new_pc & 0x00FF);
             let _ = self.read1(bus, dummy);

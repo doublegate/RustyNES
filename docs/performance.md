@@ -1789,6 +1789,59 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.7.4 wave 3D — the PAL OAM refresh hook, the C4 NMI poll and the open-bus option (instruction counts; `ab_check.sh` deferred to the cut)
+
+Wave 3D (#715) touched `Ppu::tick` (the AO-6 2C07 forced-refresh step) and
+`Cpu::branch` (the page-crossing NMI poll), so its rule required an
+`ab_check.sh` A/B. Six runs were made against `117b8d3e` on a host shared with
+other v3.7.4 agents (load average 6 to 26). **All six are void** by the
+script's own rule: the order-bias control (the reference re-benched against
+itself, last) must report no drift, and it drifted as far as the candidate
+deltas did. Point estimates, candidate / control, per workload (`nestest`,
+`flowing_palette`, `nestest_fast`, `flowing_palette_fast`):
+
+| run | tree | candidate | control (reference vs itself) |
+| --- | --- | --- | --- |
+| 1 | `11c9f15c`, inline hook | +1.7 / +7.8 / +40.7 / +27.9% | -1.6 / +1.2 / -4.8 / +0.0% |
+| 2 | `11c9f15c`, inline hook | +4.0 / +9.3 / +3.7 / +6.3% | -1.5 / +1.5 / +3.6 / +11.7% |
+| 3 | scanline-first inline test | +20.2 / -24.1 / -11.1 / -13.7% | +22.5 / -15.7 / -15.2 / -4.3% |
+| 4 | scanline-first inline test | -9.7 / -0.7 / -30.1 / +3.1% | -12.2 / +11.0 / -4.2 / -35.7% |
+| 5 | `1336d129` | -38.1 / -46.9 / -39.4 / -40.8% | -43.7 / -48.7 / -38.9 / -43.7% |
+| 6 | `1336d129` | +1.6 / +113.0 / +79.8 / +86.3% | +99.3 / +103.7 / +99.0 / +82.7% |
+
+The cost was measured instead with a load-independent instrument:
+`perf stat -e instructions:u -r 3` over 600 frames of a throwaway `--release`
+driver (`Nes::from_rom` + `run_frame`, fast dot path on or off), built from
+`117b8d3e` and from the branch:
+
+| workload | inline hook (`11c9f15c`) | `1336d129` |
+| --- | --- | --- |
+| nestest, fast dot path | +0.54% | +0.23% |
+| nestest, general path | +1.45% | +0.40% |
+| flowing_palette, fast dot path | +1.87% | +1.68% |
+| flowing_palette, general path | +1.96% | +1.70% |
+
+Building the hook out (`if false && ...`) reproduced the base counts exactly,
+and so did the head with the open-bus default set back to 1,000,000: the whole
+delta is the AO-6 hook, and neither the C4 NMI poll nor the open-bus option
+adds an instruction. `1336d129` caches the refresh-line test once per scanline
+and moves the step into the `else` of the existing `if render_line` branch as
+a `#[cold] #[inline(never)]` helper (an inlined helper measured +0.70% /
++1.24% and was not taken). The remaining ~1.7% on `flowing_palette` (rendering
+off, every dot on the general path) is codegen around the hook, not the
+predicate.
+
+Wall time, alternating base and branch on one core (`taskset -c 3`), six runs
+each of 600 frames, medians of user time: `flowing_palette` fast 1.62 / 1.60 s
+(-1.2%), general 1.635 / 1.625 s (-0.6%); `nestest` fast 2.42 / 2.41 s
+(-0.4%), general 2.80 / 2.835 s (+1.3%). Within noise in both directions: no
+measurable regression.
+
+**Decision (coordinator, 2026-12-11):** merged on this evidence. The
+`ab_check.sh` A/B is **deferred to the v3.7.4 release cut on a quiet host**,
+where it covers the whole release (`to-dos/plans/v3.7.4-plan.md`, "Gates on
+the cut tree").
+
 ### v2.9.8 — pacing coverage: 60 Hz, Fifo, and run-ahead (the configurations v2.9.3 left unmeasured)
 
 **Finding: presents are even in every configuration measured; run-ahead

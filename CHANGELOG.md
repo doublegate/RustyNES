@@ -78,6 +78,38 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **PPU open-bus decay defaults to 21 ms and is a hardware option** (v3.7.4
+  wave 3D, synthesis AO-4, maintainer decision MD-3). The open-bus latch held
+  a value for 558.7 ms; real consoles take 3 to 30 ms. The default is now
+  38,400 NTSC CPU cycles (21.46 ms), the cold 2C02G reading of lidnariq's
+  `ppudecay` (forum t=24639), rescaled to the same time on PAL and Dendy.
+  `[emulation] ppu_open_bus_decay_cycles`, a Settings combo box (4, 8, 12, 21,
+  30 or 559 ms) and the libretro option `rustynes_open_bus_decay` choose it;
+  559 ms reproduces v3.7.3. Movies record it (`.rnm` format 9; format-8
+  movies are refused, as epoch 11 already refuses them) and netplay peers must
+  match it. Run locally, `ppudecay` reads `0x09FC` at the default, inside
+  hardware's `0x200`-`0xB2B`.
+- **The PAL 2C07's forced OAM refresh** (v3.7.4 wave 3D, synthesis AO-6).
+  `PPU_OAM` says the 2C07 refreshes OAM on scanlines 265-310, stepping the OAM
+  address once every 2 dots (except dot 0), and `PPU_registers` that OAM
+  cannot be written during that window. On PAL, OAMADDR now steps on dots
+  2-340 of those lines (rendering on or off), and a `$2004` write or OAM DMA
+  byte there is dropped. NTSC and Dendy are unchanged.
+- **The opt-in OAMADDR-write corruption no longer arms on PAL** (v3.7.4 wave
+  3D, synthesis AO-9). `PPU_registers` says the 2C07's OAMADDR "works as
+  intended" and that the Dendy needs the bug for 2C02 compatibility, so the
+  `Rp2c02G` model's `$2003` row copy is now gated to NTSC and Dendy. The
+  default revision never armed it, so no default frame moves.
+- **A page-crossing taken branch takes an NMI at its second poll** (v3.7.4
+  wave 3D). `CPU_interrupts` polls interrupts before the PCH fixup cycle (C4)
+  of a taken branch that crosses a page, as well as before C2, and a detection
+  at either point triggers the interrupt. The C4 poll covered IRQ only, so an
+  /NMI edge that arrived during C2 or C3 of a 4-cycle branch was taken one
+  instruction late. `Cpu::branch` now exposes the NMI edge latch at that poll;
+  a 3-cycle branch keeps its documented deferral. Wave 1A's ignored
+  expected-fail probe in `branch_nmi_delay.rs` is now an ordinary test.
+  nestest, blargg `cpu_interrupts_v2`, `instr_timing` and
+  `branch_timing_tests` are unchanged.
 - **MMC5 audio: the envelope and length counter run on the MMC5's own
   frame clock** (v3.7.4 wave 3A, synthesis AO-1, defect D2). The wiki's
   "MMC5 audio" page: the chip "does not have an equivalent frame sequencer
