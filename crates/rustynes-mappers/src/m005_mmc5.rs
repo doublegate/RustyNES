@@ -4027,8 +4027,20 @@ mod tests {
         let mut m = fresh(8, 8);
         m.cpu_write(0x5010, 0x80);
         m.cpu_write(0x5011, 0x00);
+        // The scanline IRQ, pending and enabled, at the same time.
+        m.irq_pending = true;
+        m.irq_enabled = true;
         assert!(m.irq_pending());
-        // `$5204` acknowledges only the scanline IRQ.
+        // `$5010` acknowledges only the PCM IRQ ...
+        assert_eq!(m.cpu_read(0x5010), 0x80);
+        assert!(!m.audio.pcm_irq_trip);
+        assert!(m.irq_pending(), "the scanline IRQ still holds the line");
+        // ... and `$5204` only the scanline IRQ.
+        let _ = m.cpu_read(0x5204);
+        assert!(!m.irq_pending());
+        // In the other order: `$5204` leaves a PCM trip in place.
+        m.cpu_write(0x5011, 0x00);
+        m.irq_pending = true;
         let _ = m.cpu_read(0x5204);
         assert!(m.irq_pending(), "the PCM IRQ is not acknowledged by $5204");
         let _ = m.cpu_read(0x5010);
@@ -4049,7 +4061,12 @@ mod tests {
         assert_eq!(m.cpu_read(0xC000), 3);
         assert_eq!(m.audio.pcm_sample, !2u8, "$C000 is outside the window");
         assert_eq!(m.cpu_peek(0x8000), 1);
-        assert!(!m.irq_pending());
+        assert_eq!(m.cpu_peek(0x8001), 0);
+        assert!(
+            !m.irq_pending(),
+            "a debugger peek of a $00 byte trips nothing"
+        );
+        assert_eq!(m.audio.pcm_sample, !2u8, "nor feeds the DAC");
         // A $00 byte read keeps the DAC and trips the IRQ, as a $00 write does.
         assert_eq!(m.cpu_read(0x8001), 0);
         assert_eq!(m.audio.pcm_sample, !2u8);
@@ -4080,6 +4097,7 @@ mod tests {
         let mut v7 = blob[..blob.len() - V8_TAIL_LEN].to_vec();
         v7[0] = 7;
         let mut old = fresh(8, 8);
+        old.audio.pcm_irq_trip = true; // a stale trip the load must clear
         old.load_state(&v7).unwrap();
         assert!(!old.audio.pcm_irq_trip);
         assert!(!old.irq_pending());
@@ -4242,7 +4260,12 @@ mod tests {
     #[cfg(feature = "mapper-audio")]
     fn pulse1_with_length_two() -> Mmc5 {
         let mut m = fresh(8, 8);
-        m.cpu_write(0x5015, 0x01);
+        m.cpu_write(0x5015, 0x03);
+        // Pulse 2 gets the same length so the tests also pin that both
+        // channels clock on the one tick.
+        m.cpu_write(0x5004, 0b0000_1111);
+        m.cpu_write(0x5006, 0x10);
+        m.cpu_write(0x5007, 3u8 << 3);
         m.cpu_write(0x5000, 0b0000_1111); // duty 0, halt 0, decay, period 15
         m.cpu_write(0x5002, 0x10);
         m.cpu_write(0x5003, 3u8 << 3); // length index 3 -> 2
@@ -4264,6 +4287,8 @@ mod tests {
             m.audio.pulse1.length, 1,
             "the 7424th M2 cycle clocks the length"
         );
+        assert_eq!(m.audio.pulse2.length, 1, "of both pulses");
+        assert!(!m.audio.pulse2.envelope_start);
         assert!(
             !m.audio.pulse1.envelope_start,
             "and the envelope, on the same tick"
@@ -4279,9 +4304,9 @@ mod tests {
             "every 240 Hz tick clocks the length: twice the APU's 120 Hz rate"
         );
         assert_eq!(
-            m.cpu_read(0x5015) & 0x01,
+            m.cpu_read(0x5015) & 0x03,
             0,
-            "$5015 bit 0 follows the length"
+            "$5015 bits 0-1 follow the lengths"
         );
     }
 
