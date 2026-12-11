@@ -1284,14 +1284,17 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   offers 4, 8, 12, 21, 30 and 559 ms (the last is every release before
   v3.7.4); a hand-edited value shows as itself and the core clamps it to
   1,790..=1,000,000. It is pushed through `push_ppu_hardware_config` on every
-  ROM load and Power Cycle, and on a Settings change through the
-  `SettingsApply::console_model` flag (`App::apply_console_model`), since it
-  writes no RAM and is safe mid-game. A hardware option: movies record it
+  ROM load and Power Cycle, and on a Settings change through its own
+  `SettingsApply::open_bus_decay` flag (`App::apply_open_bus_decay`), since it
+  writes no RAM and is safe mid-game; a live change is deferred to the next
+  ROM load while a netplay session or a movie runs, because the peers agreed
+  on the value and a snapshot does not carry it. A hardware option: movies record it
   (`HardwareOptions`, `.rnm` format 9, minimum 9) and netplay peers must
   match it (the configuration digest). The libretro core offers the same
   six choices as `rustynes_open_bus_decay` (Emulation category), recorded in
-  byte 13 of its save-state options record (0 = the default, so an older
-  record reads as 21 ms).
+  byte 13 of its save-state options record as a fixed code, not the menu
+  index: 0 is 559 ms, because every record before v3.7.4 holds 0 there and
+  ran at that decay, and 1 is the 21 ms default.
 - **Input** — the rebind grids + Port-2 device selector, now with contextual
   **device config** (v1.5.0 D4): SNES-mouse reported sensitivity + pointer-speed
   multiplier, Arkanoid Vaus pointer-speed, and the Power Pad / Family Trainer mat

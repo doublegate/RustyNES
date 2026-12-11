@@ -73,7 +73,7 @@ pub use ppu::{
     FRAMEBUFFER_LEN, FRAMEBUFFER_PIXELS, OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
     OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,
     OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, Ppu, PpuRegion, PpuRevision, SCREEN_HEIGHT,
-    SCREEN_WIDTH,
+    SCREEN_WIDTH, clamp_open_bus_decay_cycles,
 };
 #[cfg(feature = "hd-pack")]
 pub use ppu::{HD_CHR_RAM, HD_TILE_NONE, HdSprite, HdTileSource};

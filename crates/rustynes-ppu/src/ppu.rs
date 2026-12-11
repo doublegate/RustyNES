@@ -395,17 +395,33 @@ pub const OPEN_BUS_DECAY_MAX_NTSC_CYCLES: u32 = OPEN_BUS_DECAY_LEGACY_NTSC_CYCLE
 /// clock / 15. Integer arithmetic only (`no_std`, deterministic).
 const fn open_bus_decay_reload_for(region: PpuRegion, ntsc_cycles: u32) -> u32 {
     // Hz as exact fractions: NTSC 236_250_000 / 132, PAL 53_203_425 / 32,
-    // Dendy 53_203_425 / 30. reload = n * f_region / f_ntsc.
+    // Dendy 53_203_425 / 30, so reload = n * f_region / f_ntsc =
+    // n * (53_203_425 * 132) / ((32 or 30) * 236_250_000). Reduced by their
+    // GCD (300) so `u32::MAX * num` fits a `u64` for every input, not only
+    // the clamped ones (v3.7.4 review). Both ratios are below 1, so the result
+    // never exceeds `ntsc_cycles` and the narrowing cannot truncate.
     let (num, den): (u64, u64) = match region {
         PpuRegion::Ntsc => return ntsc_cycles,
-        PpuRegion::Pal => (53_203_425 * 132, 32 * 236_250_000),
-        PpuRegion::Dendy => (53_203_425 * 132, 30 * 236_250_000),
+        PpuRegion::Pal => (23_409_507, 25_200_000),
+        PpuRegion::Dendy => (23_409_507, 23_625_000),
     };
-    let r = (ntsc_cycles as u64 * num + den / 2) / den;
-    if r > u32::MAX as u64 {
-        u32::MAX
+    ((ntsc_cycles as u64 * num + den / 2) / den) as u32
+}
+
+/// Clamp an open-bus decay setting in NTSC CPU cycles (v3.7.4).
+///
+/// The bounds are [`OPEN_BUS_DECAY_MIN_NTSC_CYCLES`] and
+/// [`OPEN_BUS_DECAY_MAX_NTSC_CYCLES`], as [`Ppu::set_open_bus_decay_cycles`]
+/// applies them. Public so a host can show and record the value the core will
+/// actually run.
+#[must_use]
+pub const fn clamp_open_bus_decay_cycles(ntsc_cycles: u32) -> u32 {
+    if ntsc_cycles < OPEN_BUS_DECAY_MIN_NTSC_CYCLES {
+        OPEN_BUS_DECAY_MIN_NTSC_CYCLES
+    } else if ntsc_cycles > OPEN_BUS_DECAY_MAX_NTSC_CYCLES {
+        OPEN_BUS_DECAY_MAX_NTSC_CYCLES
     } else {
-        r as u32
+        ntsc_cycles
     }
 }
 
@@ -2120,13 +2136,7 @@ impl Ppu {
     /// and the netplay digest): config, not save-state. A group already
     /// counting keeps its count; the new reload applies from its next refresh.
     pub const fn set_open_bus_decay_cycles(&mut self, ntsc_cycles: u32) {
-        let c = if ntsc_cycles < OPEN_BUS_DECAY_MIN_NTSC_CYCLES {
-            OPEN_BUS_DECAY_MIN_NTSC_CYCLES
-        } else if ntsc_cycles > OPEN_BUS_DECAY_MAX_NTSC_CYCLES {
-            OPEN_BUS_DECAY_MAX_NTSC_CYCLES
-        } else {
-            ntsc_cycles
-        };
+        let c = clamp_open_bus_decay_cycles(ntsc_cycles);
         self.open_bus_decay_setting = c;
         self.open_bus_decay_reload = open_bus_decay_reload_for(self.region, c);
     }
@@ -4176,7 +4186,7 @@ impl Ppu {
                 // OAMADDR, so they are not idle; they take the general path.
                 self.cached_idle_line = !self.cached_render_line
                     && self.scanline != self.region.vblank_start_line()
-                    && !self.pal_oam_refresh_line();
+                    && !self.cached_pal_oam_refresh;
             }
             self.flags_cached_scanline = self.scanline;
         }
@@ -7093,6 +7103,18 @@ impl Ppu {
             || self.scanline == self.region.prerender_line()
     }
 
+    /// One dot of the 2C07 forced refresh, called only on a refresh line
+    /// (`cached_pal_oam_refresh`): OAMADDR +1 on every even dot except 0.
+    /// Out of line and cold so the per-dot hot path carries only the cached
+    /// flag test (see the call site in `tick`).
+    #[cold]
+    #[inline(never)]
+    const fn pal_oam_refresh_step(&mut self) {
+        if self.dot & 1 == 0 && self.dot != 0 {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+        }
+    }
+
     /// v3.7.4 wave 3D (synthesis AO-6) — whether this scanline is inside the
     /// 2C07's forced OAM-refresh window.
     ///
@@ -7108,18 +7130,6 @@ impl Ppu {
     /// the same line numbers) have no such window, so their output cannot
     /// move. RustyNES-own code, written from the wiki text; it is not part of
     /// the Mesen2-derived OAM-decay region (that model is skipped on PAL).
-    /// One dot of the 2C07 forced refresh, called only on a refresh line
-    /// (`cached_pal_oam_refresh`): OAMADDR +1 on every even dot except 0.
-    /// Out of line and cold so the per-dot hot path carries only the cached
-    /// flag test (see the call site in `tick`).
-    #[cold]
-    #[inline(never)]
-    const fn pal_oam_refresh_step(&mut self) {
-        if self.dot & 1 == 0 && self.dot != 0 {
-            self.oam_addr = self.oam_addr.wrapping_add(1);
-        }
-    }
-
     #[inline]
     const fn pal_oam_refresh_line(&self) -> bool {
         matches!(self.region, PpuRegion::Pal)
@@ -8238,6 +8248,10 @@ mod tests {
         );
         // The PAL lines either side of the window do not step OAMADDR.
         assert_eq!(run_lines(PpuRegion::Pal, 242, 23, off), 0, "PAL 242-264");
+        assert_eq!(run_lines(PpuRegion::Pal, 311, 1, off), 0, "PAL 311");
+        // The window's first and last lines step; 264 and 311 do not.
+        assert_eq!(run_lines(PpuRegion::Pal, 264, 2, off), 170, "PAL 264-265");
+        assert_eq!(run_lines(PpuRegion::Pal, 310, 2, off), 170, "PAL 310-311");
         // Dendy and NTSC have no forced refresh.
         assert_eq!(run_lines(PpuRegion::Dendy, 265, 46, off), 0, "Dendy");
         assert_eq!(run_lines(PpuRegion::Ntsc, 242, 19, off), 0, "NTSC vblank");
@@ -8268,13 +8282,56 @@ mod tests {
         p.cpu_write_register(4, 0xAB, &mut b);
         p.oam_dma_write(0xCD);
         assert_eq!((p.oam[0x10], p.oam[0x11]), (0xAB, 0xCD), "before line 265");
-        // NTSC has no window at all: the same write on line 260 lands.
-        let (mut n, mut nb) = (Ppu::new(PpuRegion::Ntsc), TestBus::new());
-        n.post_reset_mask_remaining = 0;
-        n.scanline = 260;
-        n.oam_addr = 0x10;
-        n.cpu_write_register(4, 0xAB, &mut nb);
-        assert_eq!(n.oam[0x10], 0xAB);
+        // The window's boundaries: 264 and 311 write, 265 and 310 do not;
+        // a blocked write still advances OAMADDR by 1 and latches open bus.
+        for (line, lands) in [(264, true), (265, false), (310, false), (311, true)] {
+            p.scanline = line;
+            p.oam[0x20] = 0x11;
+            p.oam_addr = 0x20;
+            p.cpu_write_register(4, 0x5A, &mut b);
+            assert_eq!(p.oam[0x20] == 0x5A, lands, "PAL line {line}");
+            assert_eq!(p.oam_addr, 0x21, "PAL line {line}: OAMADDR +1");
+            assert_eq!(
+                p.open_bus, 0x5A,
+                "PAL line {line}: the write latches open bus"
+            );
+        }
+        // Dendy (vblank on the same line numbers) and NTSC have no window.
+        for (region, line) in [(PpuRegion::Dendy, 280), (PpuRegion::Ntsc, 260)] {
+            let (mut n, mut nb) = (Ppu::new(region), TestBus::new());
+            n.post_reset_mask_remaining = 0;
+            n.scanline = line;
+            n.oam_addr = 0x10;
+            n.cpu_write_register(4, 0xAB, &mut nb);
+            n.oam_dma_write(0xCD);
+            assert_eq!(
+                (n.oam[0x10], n.oam[0x11]),
+                (0xAB, 0xCD),
+                "{region:?} line {line}"
+            );
+        }
+    }
+
+    /// v3.7.4 review: the reload rescale is exact and overflow-free for every
+    /// `u32`, not only the clamped range, and never exceeds the NTSC count.
+    #[test]
+    fn open_bus_decay_rescale_holds_for_every_u32() {
+        for n in [0u32, 1, 38_400, 1_000_000, u32::MAX] {
+            assert_eq!(open_bus_decay_reload_for(PpuRegion::Ntsc, n), n);
+            for r in [PpuRegion::Pal, PpuRegion::Dendy] {
+                assert!(open_bus_decay_reload_for(r, n) <= n, "{r:?} {n}");
+            }
+        }
+        assert_eq!(open_bus_decay_reload_for(PpuRegion::Pal, 38_400), 35_672);
+        assert_eq!(open_bus_decay_reload_for(PpuRegion::Dendy, 38_400), 38_050);
+        assert_eq!(
+            clamp_open_bus_decay_cycles(0),
+            OPEN_BUS_DECAY_MIN_NTSC_CYCLES
+        );
+        assert_eq!(
+            clamp_open_bus_decay_cycles(u32::MAX),
+            OPEN_BUS_DECAY_MAX_NTSC_CYCLES
+        );
     }
 
     /// v3.7.4 wave 3D (synthesis AO-9) — the OAMADDR-write corruption is a

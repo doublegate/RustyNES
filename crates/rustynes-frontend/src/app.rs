@@ -612,7 +612,9 @@ fn push_ppu_hardware_config(config: &crate::config::Config, nes: &mut Nes) {
     nes.set_mmc3_revision_override(config.emulation.mmc3_irq_revision.to_core());
     // v3.7.4 (MD-3) — the PPU open-bus decay, a hardware option (default the
     // cold 2C02G `ppudecay` reading, 21.46 ms).
-    nes.set_open_bus_decay_cycles(config.emulation.ppu_open_bus_decay_cycles);
+    nes.set_open_bus_decay_cycles(rustynes_core::clamp_open_bus_decay_cycles(
+        config.emulation.ppu_open_bus_decay_cycles,
+    ));
 }
 
 /// v2.9.8 — the `[emulation] famicom_console` choice as a
@@ -7599,14 +7601,42 @@ impl App {
     /// work RAM, so it must not run on a mid-game Settings change for this knob.
     fn apply_console_model(&self) {
         let model = console_model_for(&self.config);
-        // v3.7.4 (MD-3) — the open-bus decay rides this push: like the console
-        // model it is a hardware option that is safe to set mid-game (it
-        // writes no RAM; a group already counting keeps its count).
-        let decay = self.config.emulation.ppu_open_bus_decay_cycles;
-        self.emu.lock().for_each_console(|nes| {
-            nes.set_console_model(model);
-            nes.set_open_bus_decay_cycles(decay);
-        });
+        self.emu
+            .lock()
+            .for_each_console(|nes| nes.set_console_model(model));
+    }
+
+    /// v3.7.4 (MD-3) — push `[emulation] ppu_open_bus_decay_cycles` into the
+    /// running console(s) after a Settings change. Safe mid-game: it writes
+    /// no RAM, and a bit group already counting keeps its count.
+    ///
+    /// Not while a netplay session or a movie is running (v3.7.4 review): the
+    /// decay is a hardware option both peers agreed on in the handshake, the
+    /// session never re-checks it, and it is not in a snapshot, so a live
+    /// change would desync the peers and re-run rolled-back frames under the
+    /// new timing; a movie holds its own recorded value. The stored setting
+    /// then takes effect at the next ROM load or power cycle
+    /// (`push_ppu_hardware_config`).
+    fn apply_open_bus_decay(&self) {
+        let decay = rustynes_core::clamp_open_bus_decay_cycles(
+            self.config.emulation.ppu_open_bus_decay_cycles,
+        );
+        if self.netplay_is_active() {
+            eprintln!(
+                "rustynes: open-bus decay change deferred: netplay peers must keep \
+                 the hardware options they agreed on; it applies at the next ROM load"
+            );
+            return;
+        }
+        let mut emu = self.emu.lock();
+        if emu.movie.is_recording() || emu.movie.is_playing() {
+            eprintln!(
+                "rustynes: open-bus decay change deferred while a movie records or \
+                 plays; it applies at the next ROM load"
+            );
+            return;
+        }
+        emu.for_each_console(|nes| nes.set_open_bus_decay_cycles(decay));
     }
 
     /// v1.4.0 Workstream C — query the loaded mapper's expansion-audio chip name
@@ -12958,6 +12988,11 @@ impl ApplicationHandler<AppEvent> for App {
                 if settings.console_model {
                     self.apply_console_model();
                 }
+                // v3.7.4 (MD-3) — open-bus decay live-apply, its own flag so a
+                // console-model change does not re-push it (and vice versa).
+                if settings.open_bus_decay {
+                    self.apply_open_bus_decay();
+                }
                 // v1.0.0 — act on a Save-States manager Save / Load click this
                 // frame, routing through the existing slot handlers; a Save
                 // invalidates that slot's cached thumbnail so the grid refreshes.
@@ -14853,6 +14888,7 @@ mod tests {
             "apply_oam_decay",
             "apply_fast_dotloop",
             "apply_console_model",
+            "apply_open_bus_decay",
             "apply_active_palette",
         ] {
             let (_, rest) = prod

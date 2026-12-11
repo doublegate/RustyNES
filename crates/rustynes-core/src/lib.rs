@@ -130,6 +130,7 @@ pub use rustynes_mappers::{Barcode, BarcodeError};
 pub use rustynes_ppu::{
     OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES,
     OPEN_BUS_DECAY_MAX_NTSC_CYCLES, OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, PpuRevision,
+    clamp_open_bus_decay_cycles,
 };
 pub use save_state::{
     BinReader, BinWriter, FORMAT_VERSION, HEADER_LEN, Header, MAGIC, MIN_FORMAT_VERSION,

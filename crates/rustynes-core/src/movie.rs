@@ -2675,7 +2675,7 @@ mod tests {
     /// it. All three are refused as too old, with the reason the message
     /// gives, rather than replayed.
     #[test]
-    fn a_format_6_or_7_movie_is_refused_as_too_old_with_its_reason() {
+    fn a_format_6_7_or_8_movie_is_refused_as_too_old_with_its_reason() {
         assert_eq!(MIN_MOVIE_FORMAT_VERSION, 9);
         for old in [6u16, 7, 8] {
             let mut bytes = Movie::new(

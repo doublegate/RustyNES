@@ -68,9 +68,8 @@ pub const OPEN_BUS_DECAY_KEY: &CStr = c"rustynes_open_bus_decay";
 
 /// The open-bus decay choices: `(value, label, NTSC CPU cycles)`, the
 /// default first (v0 takes it from the first value). The value string is
-/// what a frontend stores; the index is what a save state's options record
-/// carries (byte 13), so the order is part of that record and only grows at
-/// the end.
+/// what a frontend stores; a save state's options record carries a separate
+/// code ([`OPEN_BUS_DECAY_RECORD_CODES`]), not this menu index.
 pub const OPEN_BUS_DECAY_CHOICES: [(&CStr, &CStr, u32); 6] = [
     (
         c"21",
@@ -87,6 +86,14 @@ pub const OPEN_BUS_DECAY_CHOICES: [(&CStr, &CStr, u32); 6] = [
         rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES,
     ),
 ];
+
+/// The byte each [`OPEN_BUS_DECAY_CHOICES`] entry is recorded as in byte 13
+/// of a save state's options record, by menu index. Code 0 is the 559 ms
+/// legacy choice because every record before v3.7.4 has 0 there and ran at
+/// that decay (v3.7.4 review: binding byte 13 to the menu index would have
+/// decoded every older state as 21 ms). The codes never change; a new choice
+/// takes the next unused one.
+pub const OPEN_BUS_DECAY_RECORD_CODES: [u8; 6] = [1, 2, 3, 4, 5, 0];
 
 /// [`OPEN_BUS_DECAY_CHOICES`] as the `(value, label)` list an [`OptionSpec`]
 /// takes.
@@ -398,7 +405,7 @@ impl OptionValues {
     /// | 10 | CPU overclock, 1-4 |
     /// | 11 | Vs. DIP switches forced (mask) |
     /// | 12 | their positions (within the mask) |
-    /// | 13 | open-bus decay, an index into [`OPEN_BUS_DECAY_CHOICES`] (v3.7.4; 0, the default, in every earlier record) |
+    /// | 13 | open-bus decay, a code from [`OPEN_BUS_DECAY_RECORD_CODES`] (v3.7.4; every earlier record has 0, the 559 ms those builds ran) |
     /// | 14-15 | 0 |
     ///
     /// Every field is an option a netplay peer or a replay must share: what
@@ -414,7 +421,8 @@ impl OptionValues {
         out[10] = self.cpu_overclock;
         out[11] = self.dip_mask;
         out[12] = self.dip_value;
-        out[13] = self.open_bus_decay;
+        out[13] = OPEN_BUS_DECAY_RECORD_CODES
+            [self.open_bus_decay as usize % OPEN_BUS_DECAY_CHOICES.len()];
         out
     }
 
@@ -434,9 +442,13 @@ impl OptionValues {
         if t[12] & !t[11] != 0 {
             return Err("a DIP switch position outside the forced mask");
         }
-        if usize::from(t[13]) >= OPEN_BUS_DECAY_CHOICES.len() {
+        let Some(open_bus_decay) = OPEN_BUS_DECAY_RECORD_CODES
+            .iter()
+            .position(|&c| c == t[13])
+            .and_then(|i| u8::try_from(i).ok())
+        else {
             return Err("an unknown open-bus decay choice");
-        }
+        };
         if t[14..] != [0, 0] {
             return Err("non-zero reserved bytes");
         }
@@ -444,7 +456,7 @@ impl OptionValues {
             four_score: t[9] & 1 != 0,
             sprite_limit_disabled: t[9] & 2 != 0,
             game_corrections_off: t[9] & 4 != 0,
-            open_bus_decay: t[13],
+            open_bus_decay,
             cpu_overclock: t[10],
             dip_mask: t[11],
             dip_value: t[12],
@@ -749,9 +761,9 @@ mod tests {
         }
     }
 
-    /// v3.7.4 (MD-3): the open-bus decay option reads by value string,
-    /// defaults to the cold 2C02G reading, and a pre-v3.7.4 record (byte 13
-    /// zero) decodes as that default.
+    /// v3.7.4 (MD-3): the open-bus decay option reads by value string and
+    /// defaults to the cold 2C02G reading; a pre-v3.7.4 record (byte 13
+    /// zero) decodes as the 559 ms those builds ran, not as the new default.
     #[test]
     fn the_open_bus_decay_option_reads_and_records_its_choice() {
         assert_eq!(
@@ -768,6 +780,17 @@ mod tests {
             state.extend_from_slice(&v.trailer());
             assert_eq!(split_state(&state).unwrap().1, Some(v));
         }
+        let mut old = vec![0u8; 8];
+        old.extend_from_slice(&OptionValues::STOCK.trailer());
+        let at = old.len() - STATE_TRAILER_LEN + 13;
+        old[at] = 0;
+        let legacy = split_state(&old).unwrap().1.unwrap();
+        assert_eq!(
+            legacy.open_bus_decay_cycles(),
+            rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES,
+            "a v3.7.3 record runs at the decay it was saved under"
+        );
+        assert_eq!(OptionValues::STOCK.trailer()[13], 1, "the default's code");
         let bogus = OptionValues::read(|key| (key == OPEN_BUS_DECAY_KEY).then(|| "17".to_owned()));
         assert_eq!(
             bogus.open_bus_decay, 0,

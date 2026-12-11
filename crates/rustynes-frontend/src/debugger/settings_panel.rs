@@ -141,6 +141,9 @@ pub struct SettingsApply {
     /// app pushes it into the core through its own path (not the whole PPU
     /// knob set, which would re-run the power-on RAM fill mid-game).
     pub console_model: bool,
+    /// v3.7.4 (MD-3) — `[emulation] ppu_open_bus_decay_cycles` changed; the app
+    /// pushes it into the core (deferred while netplay or a movie runs).
+    pub open_bus_decay: bool,
 }
 
 impl SettingsApply {
@@ -168,6 +171,7 @@ impl SettingsApply {
             || self.fast_dotloop
             || self.overclock
             || self.console_model
+            || self.open_bus_decay
     }
 }
 
@@ -1898,14 +1902,15 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
     }
 
     // v3.7.4 (MD-3) — the PPU open-bus decay. A hardware option (movies record
-    // it, netplay peers must match it), applied live through the console-model
-    // push. Presets in NTSC CPU cycles; a hand-edited value shows as itself.
+    // it, netplay peers must match it), applied live through its own
+    // `SettingsApply::open_bus_decay` flag. Presets in NTSC CPU cycles, in
+    // ascending order; a hand-edited in-range value shows as itself.
     {
         const PRESETS: [(u32, &str); 6] = [
-            (rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, "21 ms"),
             (7_159, "4 ms"),
             (14_318, "8 ms"),
             (21_477, "12 ms"),
+            (rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, "21 ms"),
             (53_693, "30 ms"),
             (rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, "559 ms"),
         ];
@@ -1923,6 +1928,11 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
                 },
             )
         };
+        // Shown as the core will run it: a hand-edited value outside the core's
+        // range is clamped here too, so the box never names a decay the core
+        // is not using (v3.7.4 review).
+        config.emulation.ppu_open_bus_decay_cycles =
+            rustynes_core::clamp_open_bus_decay_cycles(config.emulation.ppu_open_bus_decay_cycles);
         let before = config.emulation.ppu_open_bus_decay_cycles;
         ui.horizontal(|ui| {
             ui.label(crate::t!(SetOpenBusDecay))
@@ -1940,7 +1950,7 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
                 });
         });
         if config.emulation.ppu_open_bus_decay_cycles != before {
-            state.apply.console_model = true;
+            state.apply.open_bus_decay = true;
             save_config(config);
         }
     }

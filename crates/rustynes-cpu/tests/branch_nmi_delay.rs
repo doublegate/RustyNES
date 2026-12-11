@@ -204,3 +204,22 @@ fn nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll() {
         "the poll before the PCH fixup cycle should see an edge from C2"
     );
 }
+
+/// v3.7.4 review: the other two edges of a 4-cycle branch. An edge visible
+/// at the end of C3 is still before the C4 poll, so it too is taken straight
+/// after the branch (1); one visible only at the end of C4 is past every
+/// poll, so the freeze gate keeps it for the following instruction (2), as
+/// for any instruction's last cycle.
+#[test]
+fn page_crossing_branch_c3_edge_is_caught_and_c4_edge_is_late() {
+    assert_eq!(
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 3, false),
+        1,
+        "an edge from C3 is seen by the poll before C4"
+    );
+    assert_eq!(
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 4, false),
+        2,
+        "an edge in C4 is late, as in any last cycle"
+    );
+}
