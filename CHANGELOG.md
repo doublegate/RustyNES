@@ -66,14 +66,20 @@ cycle-accurate core later replaced.
   `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
   waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
   the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
-  item. Nothing emulated changes.
+  synthesis item. Nothing emulated changes.
 - **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
   of the local NESdev wiki mirror.** The script only filled missing pages, so a
   stale page was never re-fetched. The new mode takes upstream titles, saves
   each under the mirror's filename rule so existing links keep resolving, and
   refuses to replace an existing page unless `--backup-dir` keeps the old
-  copy; only an HTTP 200 body replaces one. The gitignored mirror (dated
-  2026-05-23) was refreshed with it for the 24 pages the synthesis needs.
+  copy. Before any request it also refuses two titles that name the same
+  file, a backup directory that is the mirror itself, and a backup directory
+  that already holds a copy (so a retry cannot overwrite the first run's
+  stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
+  place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
+  pins each refusal (nine tests, no network; four fail against the first
+  draft). The gitignored mirror (dated 2026-05-23) was refreshed with it for
+  the 24 pages the synthesis needs.
 
 ### Fixed
 

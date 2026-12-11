@@ -1642,7 +1642,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-MMC3-C001-OR` | MMC3 `$C001` double write ORs the counter with `$80` (Sharp) or `$FF` (NEC), BestEffort (MD-8) | AO-3, D4 | v3.7.4 wave 3 |
 | `T-FDS-REFRESH-WATCHDOG` | The FDS DRAM-refresh watchdog (ACC-05, moved from v3.8.0) | AO-5 | v3.7.4 wave 3 |
 | `T-PAL-OAM-REFRESH` | The 2C07's forced OAM refresh across scanlines 265-310 | AO-6, D8 | v3.7.4 wave 3 |
-| `T-PPU-OPEN-BUS-DECAY` | Open-bus decay default about 21 ms (38,400 CPU cycles), a hardware option; joint with the sibling, one epoch rise (MD-3) | AO-4, D1 | v3.7.4 wave 3 |
+| `T-PPU-OPEN-BUS-DECAY` | Open-bus decay default about 21 ms (38,400 CPU cycles), a hardware option; joint with the sibling, one epoch rise (MD-3). The stale "~600 ms" comment at `ppu.rs:2926` is corrected earlier, in wave 1 | AO-4, D1 | v3.7.4 wave 3 |
 | `T-MISTER-MMC5-AUDIO-DIVIDER` | The sibling's MMC5 audio on the same divider; the recorded departures removed | AM-1 | v3.7.4 wave 4 |
 | `T-MISTER-MMC3-C001-OR` | The `$C001` OR quirk in the sibling's MMC3, with a stem and a mutant | AM-2 | v3.7.4 wave 4 |
 | `T-MISTER-OPEN-BUS-DECAY` | The sibling's decay constant to the MD-3 default; the circular "at least 523 ms" rationale retired | AM-3 | v3.7.4 wave 4 |

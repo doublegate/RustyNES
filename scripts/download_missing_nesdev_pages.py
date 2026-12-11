@@ -56,8 +56,13 @@ filename transform (every non-``[A-Za-z0-9_]`` character becomes
 cross-reference keeps resolving. A page that already exists is copied
 into ``--backup-dir`` first, and the run refuses to start without one
 when any named page exists, so a stale copy is moved aside rather than
-lost. Only an HTTP 200 body replaces a page; a 404 or a fetch error
-leaves the old copy in place. Run ``process_raw_nesdev_pages.py``
+lost. It also refuses, before any request, two titles that name the
+same file, a backup directory that is the mirror itself, and a backup
+directory that already holds a copy of a named page (a retry goes into
+a new directory, so the first run's stale copies survive). Only a
+non-empty HTTP 200 body replaces a page, written to a temporary file
+and renamed over the old one; a 404 or a fetch error leaves the old
+copy in place. Run ``process_raw_nesdev_pages.py``
 afterwards, as for any raw download::
 
     python3 scripts/download_missing_nesdev_pages.py \\
@@ -68,6 +73,7 @@ afterwards, as for any raw download::
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import time
@@ -324,23 +330,53 @@ def title_to_local_filename(title: str) -> str:
 
     Spaces and underscores are the same thing in a MediaWiki title, and
     every other non-``[A-Za-z0-9_]`` character (``:`` ``/`` ``.`` ``-``)
-    collapses to ``_``. The result is always a bare filename: it cannot
-    contain a path separator, so a title can never write outside the
-    mirror.
+    is replaced by ``_``, one for one (runs are not collapsed). The
+    result is always a bare filename: it cannot contain a path
+    separator, so a title can never write outside the mirror. The
+    transform is many-to-one (``RAMBO-1`` and ``RAMBO 1`` give the same
+    file), so ``refresh_pages`` refuses titles that collide.
     """
     return re.sub(r"[^A-Za-z0-9_]", "_", title.strip().replace(" ", "_")) + ".xhtml"
 
 
+def atomic_write(dest: Path, body: bytes) -> None:
+    """Write ``body`` to a temporary sibling, then rename it over ``dest``.
+
+    An interruption or a full disk leaves either the old file or the new
+    one, never a truncated page.
+    """
+    tmp = dest.with_name(f".{dest.name}.tmp")
+    tmp.write_bytes(body)
+    os.replace(tmp, dest)
+
+
 def refresh_pages(target: Path, args: argparse.Namespace) -> int:
-    """``--pages`` mode: re-fetch named pages, backing up stale copies."""
+    """``--pages`` mode: re-fetch named pages, backing up stale copies.
+
+    Every check that can refuse the run happens before the first request
+    or write: an empty title, two titles naming the same file, a missing
+    or unusable ``--backup-dir``, a backup directory that is the mirror
+    itself, and a backup that already exists (a second run into the same
+    directory would otherwise overwrite the original stale copy with the
+    first run's fresh one).
+    """
     plan: list[tuple[str, str, Path]] = []
+    seen: dict[str, str] = {}
     for title in args.pages:
         if not title.strip():
             print("error: empty page title", file=sys.stderr)
             return 2
+        name = title_to_local_filename(title)
+        if name in seen:
+            print(
+                f"error: titles {seen[name]!r} and {title!r} both map to {name}",
+                file=sys.stderr,
+            )
+            return 2
+        seen[name] = title
         wiki_title = title.strip().replace(" ", "_")
         url = f"{NESDEV_BASE}/wiki/{urllib.parse.quote(wiki_title, safe=':/_-.()')}"
-        plan.append((title, url, target / title_to_local_filename(title)))
+        plan.append((title, url, target / name))
 
     existing = [dest for _, _, dest in plan if dest.exists()]
     backup_dir: Path | None = None
@@ -353,42 +389,73 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             )
             return 2
         backup_dir = Path(args.backup_dir).resolve()
-        if not args.dry_run:
+        if backup_dir == target:
+            print("error: --backup-dir must not be the mirror itself", file=sys.stderr)
+            return 2
+        if backup_dir.exists() and not backup_dir.is_dir():
+            print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
+            return 2
+        clashes = [d.name for d in existing if (backup_dir / d.name).exists()]
+        if clashes:
+            print(
+                f"error: {len(clashes)} backup(s) already exist in {backup_dir} "
+                f"(first: {clashes[0]}); use a new --backup-dir so no earlier "
+                "stale copy is overwritten",
+                file=sys.stderr,
+            )
+            return 2
+
+    if args.dry_run:
+        for _, url, dest in plan:
+            state = "replace" if dest.exists() else "add"
+            print(f"  [dry] {dest.name:<45} <- {url} ({state})")
+        print(f"\nPlanned: {len(plan)} ({len(existing)} replace, "
+              f"{len(plan) - len(existing)} add)")
+        return 0
+
+    if backup_dir is not None:
+        try:
             backup_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"error: cannot create --backup-dir: {exc}", file=sys.stderr)
+            return 2
 
     refreshed: list[str] = []
     added: list[str] = []
     failed: list[str] = []
-    for title, url, dest in plan:
-        if args.dry_run:
-            state = "replace" if dest.exists() else "add"
-            print(f"  [dry] {dest.name:<45} <- {url} ({state})")
-            continue
+    for i, (_, url, dest) in enumerate(plan):
+        if i:
+            time.sleep(max(args.delay_ms, 0) / 1000.0)
         status, body = fetch(url)
         if status != 200 or not body:
-            failed.append(f"{dest.name} (HTTP {status}) from {url}")
-            print(f"  FAIL {dest.name:<45} <- {url}  (HTTP {status}; old copy kept)")
+            why = f"HTTP {status}" if status != 200 else "HTTP 200, empty body"
+            kept = "old copy kept" if dest.exists() else "nothing written"
+            failed.append(f"{dest.name} ({why}) from {url}")
+            print(f"  FAIL {dest.name:<45} <- {url}  ({why}; {kept})")
+            continue
+        if dest.exists():
+            assert backup_dir is not None  # every existing page was checked above
+            (backup_dir / dest.name).write_bytes(dest.read_bytes())
+            refreshed.append(dest.name)
         else:
-            if dest.exists():
-                assert backup_dir is not None
-                (backup_dir / dest.name).write_bytes(dest.read_bytes())
-                refreshed.append(dest.name)
-            else:
-                added.append(dest.name)
-            dest.write_bytes(body)
-            print(f"  OK   {dest.name:<45} <- {url}  ({len(body):,} B)")
-        time.sleep(max(args.delay_ms, 0) / 1000.0)
+            added.append(dest.name)
+        atomic_write(dest, body)
+        print(f"  OK   {dest.name:<45} <- {url}  ({len(body):,} B)")
 
     print()
     print(f"Refreshed: {len(refreshed)}  Added: {len(added)}  Failed: {len(failed)}")
     if backup_dir is not None and refreshed:
         print(f"Stale copies kept in: {backup_dir}")
-    if args.report and not args.dry_run:
+    if args.report:
         lines = ["# nesdev_wiki named-page refresh", "", f"Target: `{target}`", ""]
         lines += [f"- refreshed `{n}`" for n in refreshed]
         lines += [f"- added `{n}`" for n in added]
         lines += [f"- FAILED {n}" for n in failed]
-        Path(args.report).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            Path(args.report).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"error: cannot write --report: {exc}", file=sys.stderr)
+            return 2
     return 0 if not failed else 1
 
 
