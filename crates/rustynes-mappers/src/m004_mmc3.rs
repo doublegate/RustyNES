@@ -83,12 +83,13 @@ const PRG_RAM_DEFAULT: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-/// v3 (v2.9.6) appends the MMC6 PRG-RAM state and the MC-ACC prescaler.
-/// Only v3 is read since v2.9.8 (ADR 0042); v1 and v2 used to load with the
-/// later fields at defaults.
+/// v3 (v2.9.6) appended the MMC6 PRG-RAM state and the MC-ACC prescaler; v4
+/// (v2.9.9) replaced v3's byte 19 with `irq_assert_pending_next_cycle`. v1
+/// to v3 are refused since v2.9.8 / v2.9.9 (ADR 0042).
 ///
 /// v5 (v3.7.4, AO-3) appends `c001_clocks`, the counter clocks seen since
-/// the last `$C001` write, which the double-write quirk reads.
+/// the last ordinary `$C001` write, which the double-write quirk reads. v4
+/// still loads, with that byte at its power-on value.
 const SAVE_STATE_VERSION: u8 = 5;
 
 /// Byte offset of the revision tag in the tagged blob `save_state` emits.
@@ -200,9 +201,10 @@ pub struct Mmc3 {
     irq_counter: u8,
     irq_reload_value: u8,
     irq_reload_pending: bool,
-    /// Counter clocks since the last `$C001` write, saturating at 2 (v3.7.4,
-    /// AO-3). A `$C001` write when this is exactly 1 is the double-write
-    /// quirk: see [`Mmc3::write_c001`].
+    /// Counter clocks since the last ordinary `$C001` write, saturating at 2
+    /// (v3.7.4, AO-3). A `$C001` write when this is exactly 1 is the
+    /// double-write quirk: see [`Mmc3::write_c001`]. The quirk itself parks it
+    /// at 2, so it fires only on the clock that performed a reload.
     c001_clocks: u8,
     irq_enabled: bool,
     irq_pending_line: bool,
@@ -672,6 +674,13 @@ impl Mmc3 {
     /// pending and the second write repeats it; with two or more it is an
     /// ordinary write. Neither case is measured directly; both follow the
     /// wiki's "two intervening timer clocks" rule of thumb.
+    ///
+    /// A quirked write requests no reload, so the clock after it is an
+    /// ordinary decrement, not a reload. Whether a further write one clock
+    /// later quirks again is unmeasured; this model says no (the count is
+    /// parked at 2), keeping the condition to what the hardware tests
+    /// exercised: the one clock that performed an ordinary write's reload
+    /// (#713 review).
     fn write_c001(&mut self) {
         if self.c001_clocks == 1 && self.variant != Mmc3Variant::McAcc {
             self.irq_counter |= match self.revision {
@@ -679,11 +688,12 @@ impl Mmc3 {
                 Mmc3Revision::Nec => 0xFF,
             };
             self.irq_reload_pending = false;
+            self.c001_clocks = 2;
         } else {
             self.irq_counter = 0;
             self.irq_reload_pending = true;
+            self.c001_clocks = 0;
         }
-        self.c001_clocks = 0;
     }
 
     /// Clock the IRQ counter on a filtered A12 rising edge, and report
@@ -1707,20 +1717,22 @@ mod tests {
     #[test]
     fn sharp_asserts_on_reload_to_zero_after_nonzero_clear() {
         let mut m = fresh(8, 8);
-        // Prime the counter to a non-zero value: write reload_value=1,
-        // $C001 (counter was 0 — silent), one A12 (silent reload to 1).
-        m.cpu_write(0xC000, 1);
+        // Prime the counter to a non-zero value: write reload_value=2,
+        // $C001 (counter was 0 — silent), one A12 (silent reload to 2), then
+        // a second A12 (2 -> 1, silent). Two clocks before the next `$C001`
+        // keep this test off the double-write quirk (v3.7.4, AO-3), which a
+        // single clock would trigger, and leave the counter non-zero.
+        m.cpu_write(0xC000, 2);
         m.cpu_write(0xC001, 0);
         m.cpu_write(0xE001, 0);
         a12_rise(&mut m);
-        assert_eq!(m.irq_counter, 1);
-        assert!(!m.irq_pending(), "silent reload, no assertion");
-        // A second clock before the next `$C001`: one clock between two
-        // writes is the double-write quirk (v3.7.4, AO-3), which this test
-        // is not about. It decrements 1 -> 0 and asserts; acknowledge it.
+        assert_eq!(m.irq_counter, 2);
         a12_rise(&mut m);
-        m.cpu_write(0xE000, 0);
-        m.cpu_write(0xE001, 0);
+        assert_eq!(m.irq_counter, 1);
+        assert!(
+            !m.irq_pending(),
+            "silent reload and decrement, no assertion"
+        );
         // Now write reload_value=0 and $C001 again (counter WAS non-zero
         // at this write, so the next A12 rise asserts on Sharp).
         m.cpu_write(0xC000, 0);
@@ -1782,15 +1794,16 @@ mod tests {
             Mmc3Revision::Nec,
         )
         .unwrap();
-        m.cpu_write(0xC000, 1);
+        m.cpu_write(0xC000, 2);
         m.cpu_write(0xC001, 0);
         m.cpu_write(0xE001, 0);
         a12_rise(&mut m);
         // Two clocks between the `$C001` writes, so the second is not the
-        // double-write quirk (v3.7.4, AO-3); the 1 -> 0 IRQ is acknowledged.
+        // double-write quirk (v3.7.4, AO-3); the counter is left at 1, as
+        // this test's v3.1.0 form had it, so the write clears a non-zero one.
         a12_rise(&mut m);
-        m.cpu_write(0xE000, 0);
-        m.cpu_write(0xE001, 0);
+        assert_eq!(m.irq_counter, 1);
+        assert!(!m.irq_pending());
         m.cpu_write(0xC000, 0);
         m.cpu_write(0xC001, 0);
         a12_rise(&mut m);
@@ -2662,5 +2675,56 @@ mod tests {
         r.load_state(&v4).expect("v4 loads");
         assert_eq!(r.c001_clocks, 2);
         assert_eq!(r.irq_reload_value, 0x28);
+    }
+
+    /// #713 review: a quirked write requests no reload, so a third write one
+    /// clock after it (a decrement, not a reload) is an ordinary write, not a
+    /// second quirk. `$C000=$28`, `$C001`, clock, `$C001` (Sharp: `$A8`),
+    /// clock (`$A7`), `$C001`: an ordinary reload, so `$29` clocks follow.
+    #[test]
+    fn a_c001_one_clock_after_a_quirked_write_is_ordinary() {
+        for revision in [Mmc3Revision::Sharp, Mmc3Revision::Nec] {
+            let mut m = fresh(8, 8);
+            m.revision = revision;
+            m.cpu_write(0xC000, 0x28);
+            m.cpu_write(0xE001, 0);
+            m.cpu_write(0xC001, 0);
+            a12_rise(&mut m);
+            m.cpu_write(0xC001, 0);
+            assert!(!m.irq_reload_pending, "{revision:?}: the quirk");
+            a12_rise(&mut m);
+            m.cpu_write(0xC001, 0);
+            assert!(m.irq_reload_pending, "{revision:?}: an ordinary write");
+            assert_eq!(rises_until_irq(&mut m), Some(0x29), "{revision:?}");
+        }
+    }
+
+    /// The MC-ACC's counter (falling edges through a divide-by-8 prescaler)
+    /// was never measured, so the quirk is not applied to it: a `$C001`
+    /// one counter clock after another is an ordinary clear and request.
+    #[test]
+    fn the_mc_acc_does_not_take_the_c001_quirk() {
+        let mut m = fresh(8, 8);
+        m.variant = Mmc3Variant::McAcc;
+        m.cpu_write(0xC000, 0x28);
+        m.cpu_write(0xC001, 0);
+        m.c001_clocks = 1;
+        m.irq_counter = 0x28;
+        m.cpu_write(0xC001, 0);
+        assert_eq!(m.irq_counter, 0);
+        assert!(m.irq_reload_pending);
+    }
+
+    /// A version 5 blob missing its trailing clock count is refused as the
+    /// wrong length, not read as a version 4 one.
+    #[test]
+    fn a_truncated_version_5_blob_is_refused() {
+        let m = fresh(8, 8);
+        let mut v5 = m.save_state();
+        v5.pop();
+        assert!(matches!(
+            fresh(8, 8).load_state(&v5),
+            Err(MapperError::WrongLength { .. })
+        ));
     }
 }

@@ -8677,8 +8677,8 @@ mod tests {
     /// v3.7.4 (AO-3 probe): with rendering off, a palette update raises A12
     /// exactly once. `$2006 = $3F,$00` puts `v = $3F00` (bit 12 set) on the
     /// address bus, and the `$2007` writes that follow stay in `$3Fxx`, so
-    /// A12 does not fall again until the program points `v` back below
-    /// `$1000`. This is the clock *Astyanax* gives its MMC3 between its two
+    /// A12 does not fall again until the program points `v` at an address
+    /// with bit 12 clear (here `$2000`). This is the clock *Astyanax* gives its MMC3 between its two
     /// `$C001` writes (forum t=26832, p310667: "setting $2006 to $3Fxx clocks
     /// the MMC3, but only once"), and the reason its double-write quirk is
     /// reachable here at all.

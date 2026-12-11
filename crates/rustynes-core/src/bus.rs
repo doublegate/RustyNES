@@ -3301,6 +3301,8 @@ impl SystemBus {
     /// Returns [`SnapshotError`] for unknown sections, version mismatches,
     /// or malformed bodies; the bus is then unchanged.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
+        // A blob refused at its header mutates nothing, so it needs no backup.
+        save_state::parse_header(data)?;
         let mut backup = Vec::new();
         self.snapshot_into(&mut backup, [0; save_state::ROM_HASH_TAG_LEN]);
         let applied = self.restore_sections(data);
@@ -6073,6 +6075,9 @@ mod transactional_restore_tests {
             a,
             "a refused restore must leave the bus, PPU, APU and mapper as they were"
         );
+        // Live state too, not only the snapshot (after the comparison: a
+        // CPU-side read moves the open-bus latch, which the snapshot holds).
+        assert_eq!(bus.peek_cpu(0x0010), 0x55, "RAM is A's");
         // And the unmodified blob still loads.
         bus.restore(&b).expect("B loads");
         assert_eq!(bus.snapshot(tag), b);

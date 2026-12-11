@@ -714,6 +714,14 @@ mod tests {
             (25, 2, "VRC4d", [0x9000, 0x9008, 0x9004, 0x900C]),
             (23, 1, "VRC4f", [0x9000, 0x9001, 0x9002, 0x9003]),
             (23, 2, "VRC4e", [0x9000, 0x9004, 0x9008, 0x900C]),
+            // iNES 1.0 (submapper 0) ORs each pin's candidate lines, so both
+            // wirings of each mapper decode the same way (#713 review).
+            (21, 0, "21/0 as VRC4a", [0x9000, 0x9002, 0x9004, 0x9006]),
+            (21, 0, "21/0 as VRC4c", [0x9000, 0x9040, 0x9080, 0x90C0]),
+            (23, 0, "23/0 as VRC4f", [0x9000, 0x9001, 0x9002, 0x9003]),
+            (23, 0, "23/0 as VRC4e", [0x9000, 0x9004, 0x9008, 0x900C]),
+            (25, 0, "25/0 as VRC4b", [0x9000, 0x9002, 0x9001, 0x9003]),
+            (25, 0, "25/0 as VRC4d", [0x9000, 0x9008, 0x9004, 0x900C]),
         ] {
             let mut m =
                 Vrc4::new(synth(32), synth_chr(8), mapper, sub, Mirroring::Vertical).unwrap();
