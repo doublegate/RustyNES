@@ -313,6 +313,46 @@ count that fits must still match the blob's own length exactly. Pinned by
 which is red only when the mapper tests run on a 32-bit target — the host suite
 and the host-run `save_state` fuzz target could not see this.
 
+### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
+
+The 2C33 refreshes its DRAM rows on CPU cycles that do not access PRG-RAM, and a
+watchdog raises an IRQ when too few such cycles happen. `fds.rs` models it from
+the `NESdev` Wiki text only (*Family Computer Disk System* and
+*User:TakuikaNinja/FDS Registers*, "DRAM Refresh Watchdog" and "Disk I/O
+reset"):
+
+- **Refresh counter**, 7 bits: held at 0 while `$4023.D0 = 0`; otherwise
+  increments on every CPU cycle whose access is outside PRG-RAM (`$6000-$DFFF`)
+  and pauses on cycles that access PRG-RAM. Internal RAM, PPU and APU
+  registers, the FDS registers and the BIOS all count as refresh cycles.
+- **Timer**, 12 bits: held at 4095 while `$4023.D0 = 0`; reloads with 3245 when
+  the refresh counter overflows (127 -> 0), otherwise decrements every cycle.
+- **IRQ**: an underflow (0 -> `$FFF`) with `$4023.D7 = 1` sets `$4030.D1` and
+  asserts `/IRQ`. Both counters keep running while it is asserted.
+- **Acknowledge**: clearing `$4023.D7` (counters untouched, further IRQs
+  disabled); reading `$4030` (every FDS IRQ except the byte-transfer flag);
+  clearing `$4023.D0` (disables the source and resets the counters).
+- **Not modelled**: the analog DRAM decay when a program ignores the watchdog.
+  It varies between RAM adapters and DRAM parts; PRG-RAM keeps its contents.
+
+**Where the classification comes from.** The 2C33 decodes its own address
+range, so the device marks a PRG-RAM cycle in its own `cpu_read` / `cpu_write`
+(`cpu_peek` does not, a debugger read is not a bus cycle) and no `SystemBus`
+change was needed: every access that never reaches the cartridge is a refresh
+cycle by construction, and non-FDS boards run the unchanged path. Because the
+bus calls `notify_cpu_cycle` at the start of a cycle, before its access, the
+watchdog step consumes the previous cycle's classification: the watchdog runs
+one CPU cycle behind the access stream, uniformly. No documented test resolves
+the IRQ edge to one cycle.
+
+**Save state.** The FDS blob is version 5 (a 4-byte watchdog tail). A v4 blob
+still loads, with the watchdog held at its reset values and `$4023.D7` clear
+until the program next writes `$4023` (the BIOS writes `$83` on reset); values
+wider than 7 / 12 bits are refused. Pinned by the `fds::tests::watchdog_*`
+tests, each with a mutant that reverts its rule, and by
+`fds_4030d1_addr_with_real_bios`, which asserts that TakuikaNinja's probe
+prints real PRG-RAM return addresses instead of `XXXX`.
+
 ## Mapper coverage matrix (Phase 4 status)
 
 Sorted by number of commercial titles using each mapper.

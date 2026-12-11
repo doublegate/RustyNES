@@ -58,6 +58,20 @@ cycle-accurate core later replaced.
 
   No existing golden, snapshot or epoch fingerprint moved; *Shui Guan Pipe*
   adds one first `external_coverage` baseline.
+- **The FDS DRAM-refresh watchdog** (v3.7.4 wave 3C, synthesis AO-5, ACC-05),
+  from the NESdev Wiki text only. A 7-bit refresh counter advances on CPU
+  cycles outside PRG-RAM and pauses on PRG-RAM cycles; a 12-bit timer reloads
+  with 3245 when it overflows and otherwise decrements; an underflow with
+  `$4023.D7` set raises the IRQ and `$4030.D1`. `$4023.D0 = 0` holds both
+  counters at 0 / 4095 and acknowledges the IRQ; clearing D7 or reading
+  `$4030` also acknowledges it. The analog DRAM decay is not modelled.
+  TakuikaNinja's `FDS-4030D1-Addr` probe now prints real return addresses
+  instead of `XXXX`, and its gated test asserts that. The FDS save-state
+  section is now version 5; version 4 states still load, with the watchdog
+  held at reset and its IRQ disabled until the program next writes `$4023`.
+  Moved: only the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot; the
+  eight commercial FDS snapshots, `fdsirqtests` and every non-FDS artifact
+  are unchanged. The epoch is already 11 for v3.7.4.
 
 ### Fixed
 

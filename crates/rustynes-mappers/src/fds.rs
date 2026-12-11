@@ -132,6 +132,28 @@ const CHR_RAM_LEN: usize = 0x2000;
 /// order at a rate it can service.
 pub const DISK_BYTE_CYCLES: u32 = 149;
 
+/// DRAM-refresh watchdog: the 12-bit CPU-cycle timer's value while
+/// `$4023.D0 = 0` holds the watchdog in reset ("all 1s = 4095").
+///
+/// Source: the `NESdev` Wiki, *Family Computer Disk System* § DRAM Refresh
+/// Watchdog and *User:TakuikaNinja/FDS Registers* (the same text); refreshed
+/// mirror of 2026-12-10. v3.7.4 wave 3C (AO-5 / ACC-05).
+pub const WATCHDOG_TIMER_RESET: u16 = 0x0FFF;
+
+/// DRAM-refresh watchdog: the value the 12-bit timer reloads with each time
+/// the 7-bit refresh counter overflows (127 -> 0).
+///
+/// A refresh-counter overflow needs 128 refresh cycles (CPU cycles spent
+/// outside PRG-RAM), so code that leaves PRG-RAM often keeps reloading the
+/// timer and never lets it reach zero; code that stays in PRG-RAM (a `JMP *`
+/// idle loop at `$6000-$DFFF`, the "everything in NMI" pattern) stops the
+/// refresh counter and the timer underflows 3,246 cycles after its last
+/// reload. Same wiki source as [`WATCHDOG_TIMER_RESET`].
+pub const WATCHDOG_TIMER_RELOAD: u16 = 3245;
+
+/// The refresh counter is 7 bits wide; this masks an increment back into it.
+const WATCHDOG_REFRESH_MASK: u8 = 0x7F;
+
 /// Deterministic "not ready" window (CPU cycles) opened after a side is
 /// inserted. Real hardware spins the disk up + seeks the head, which is not
 /// modelled cycle-exactly here; this short fixed window keeps `$4032` bit 1
@@ -1342,6 +1364,29 @@ pub struct Fds {
     /// Byte most recently latched into the read shift register ($4031).
     read_data: u8,
 
+    // --- DRAM-refresh watchdog (v3.7.4 wave 3C, AO-5 / ACC-05) ---
+    /// 7-bit refresh counter: the DRAM row the 2C33 refreshes next. Held at 0
+    /// while `$4023.D0 = 0`; otherwise it advances on every CPU cycle spent
+    /// outside PRG-RAM and pauses on cycles that access PRG-RAM.
+    wd_refresh: u8,
+    /// 12-bit CPU-cycle timer. Held at [`WATCHDOG_TIMER_RESET`] while
+    /// `$4023.D0 = 0`; reloads with [`WATCHDOG_TIMER_RELOAD`] when
+    /// `wd_refresh` overflows, otherwise decrements every CPU cycle and wraps
+    /// from 0 to `$FFF` (the underflow that raises the IRQ).
+    wd_timer: u16,
+    /// `$4023.D7`: watchdog IRQs enabled.
+    wd_irq_enabled: bool,
+    /// `$4030.D1`: a watchdog IRQ occurred and is not yet acknowledged.
+    wd_irq_flag: bool,
+    /// Whether a CPU access since the last watchdog step decoded to PRG-RAM
+    /// (`$6000-$DFFF`). Set by [`Mapper::cpu_read`] / [`Mapper::cpu_write`]
+    /// and consumed by the next [`Mapper::notify_cpu_cycle`]. Every access the
+    /// 2C33 does not decode as PRG-RAM (internal RAM, PPU and APU registers,
+    /// the FDS registers, the BIOS) leaves it clear, which is the refresh
+    /// cycle the wiki describes. See [`Fds::step_watchdog`] for why the step
+    /// sees the previous cycle's access.
+    wd_prg_ram_access: bool,
+
     // --- IRQ line ---
     irq_pending: bool,
 
@@ -1415,6 +1460,13 @@ impl Fds {
             transfer: TransferState::Idle,
             transfer_timer: 0,
             read_data: 0,
+            // Power-on: `$4023` reads as written $00, so the watchdog starts
+            // held in reset (refresh 0, timer 4095) with its IRQ disabled.
+            wd_refresh: 0,
+            wd_timer: WATCHDOG_TIMER_RESET,
+            wd_irq_enabled: false,
+            wd_irq_flag: false,
+            wd_prg_ram_access: false,
             irq_pending: false,
             read_skipping_gap: true,
             spun_up: false,
@@ -1761,12 +1813,67 @@ impl Fds {
         self.recompute_irq_line();
     }
 
-    /// Recompute the shared IRQ line from the two latched flags.
+    /// Recompute the shared IRQ line from the latched flags (timer, watchdog,
+    /// and the byte-transfer flag when its IRQ is armed).
     fn recompute_irq_line(&mut self) {
         // The IRQ line is the OR of the timer IRQ and (when armed) the disk
         // byte-transfer IRQ. Disk IRQs are only asserted while
         // `irq_on_transfer`; once the flag is cleared the line drops.
-        self.irq_pending = self.timer_irq_flag || (self.irq_on_transfer && self.byte_transfer_flag);
+        self.irq_pending = self.timer_irq_flag
+            || self.wd_irq_flag
+            || (self.irq_on_transfer && self.byte_transfer_flag);
+    }
+
+    /// One CPU cycle of the 2C33's DRAM-refresh watchdog (v3.7.4 wave 3C,
+    /// AO-5 / ACC-05), called from [`Mapper::notify_cpu_cycle`] while
+    /// `$4023.D0 = 1` (while it is 0 the `$4023` write has already set the
+    /// reset values and the watchdog holds them).
+    ///
+    /// The `NESdev` Wiki's model, implemented from its text only:
+    ///
+    /// - the **7-bit refresh counter** increments on every cycle spent
+    ///   accessing memory outside PRG-RAM (a `/RAS`-only refresh of the row it
+    ///   names) and pauses on cycles that access PRG-RAM (`$6000-$DFFF`);
+    /// - the **12-bit timer** reloads with [`WATCHDOG_TIMER_RELOAD`] when the
+    ///   refresh counter overflows, and otherwise decrements every cycle;
+    /// - an **underflow** (0 -> `$FFF`) with `$4023.D7 = 1` raises the IRQ and
+    ///   sets `$4030.D1`. Both counters keep running while it is asserted.
+    ///
+    /// The analog DRAM decay the wiki describes for a program that ignores the
+    /// watchdog is **not** modelled: it varies between RAM adapters and DRAM
+    /// parts, so PRG-RAM keeps its contents.
+    ///
+    /// **Which cycle is classified.** The bus calls `notify_cpu_cycle` at the
+    /// *start* of a CPU cycle, before that cycle's access, so the
+    /// classification consumed here is the previous cycle's: the 2C33 sees its
+    /// own address decode ([`Mapper::cpu_read`] / [`Mapper::cpu_write`] set
+    /// `wd_prg_ram_access` for `$6000-$DFFF`), and an access that never reaches
+    /// the cartridge (internal RAM, PPU and APU registers) leaves the flag
+    /// clear, which is a refresh cycle. The whole watchdog therefore runs one
+    /// CPU cycle behind the access stream, uniformly; no documented test
+    /// resolves the IRQ edge to a single cycle, and the `4030d1-addr` probe
+    /// reports the interrupted instruction's address, which a one-cycle shift
+    /// moves only when the edge falls on an instruction boundary.
+    fn step_watchdog(&mut self) {
+        let prg_ram_cycle = core::mem::take(&mut self.wd_prg_ram_access);
+        let overflow = if prg_ram_cycle {
+            false
+        } else {
+            self.wd_refresh = (self.wd_refresh + 1) & WATCHDOG_REFRESH_MASK;
+            self.wd_refresh == 0
+        };
+        if overflow {
+            self.wd_timer = WATCHDOG_TIMER_RELOAD;
+        } else if self.wd_timer == 0 {
+            // Underflow: the 12-bit timer wraps to all 1s.
+            self.wd_timer = WATCHDOG_TIMER_RESET;
+            if self.wd_irq_enabled {
+                self.wd_irq_flag = true;
+                self.irq_pending = true;
+            }
+        } else {
+            self.wd_timer -= 1;
+        }
     }
 
     /// Decode a `$4025` control write into the individual control bits.
@@ -1881,6 +1988,9 @@ impl Fds {
         if self.timer_irq_flag {
             v |= 0x01; // bit 0: timer IRQ
         }
+        if self.wd_irq_flag {
+            v |= 0x02; // bit 1: DRAM-refresh watchdog IRQ
+        }
         if self.byte_transfer_flag {
             v |= 0x80; // bit 7: byte-transfer flag (NOT bit 1)
         }
@@ -1894,7 +2004,10 @@ impl Fds {
         // does NOT clear the byte-transfer flag nor acknowledge its IRQ — only a
         // $4024/$4031 service does (Takuika die-scan reference). Leaving the
         // byte-transfer flag latched here is what lets the BIOS poll $4030.D7.
+        // The watchdog IRQ ($4030.D1) is one of the "all IRQs" a read
+        // acknowledges.
         self.timer_irq_flag = false;
+        self.wd_irq_flag = false;
         self.recompute_irq_line();
         v
     }
@@ -1935,6 +2048,9 @@ impl Fds {
         let mut v = 0u8;
         if self.timer_irq_flag {
             v |= 0x01;
+        }
+        if self.wd_irq_flag {
+            v |= 0x02;
         }
         if self.byte_transfer_flag {
             v |= 0x80;
@@ -2045,11 +2161,13 @@ impl Fds {
         data: &[u8],
         mut off: usize,
         base: usize,
+        version: u8,
     ) -> Result<(), MapperError> {
         let saved_sides = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
         off += 4;
         // Validate the full length now that the side count is known. v4 appends
-        // the continuous head-seek tail after the v3 fields.
+        // the continuous head-seek tail after the v3 fields; v5 appends the
+        // watchdog tail after that.
         //
         // Checked arithmetic (core audit v2.9.2 AUD-01). The count is untrusted
         // and `usize` is 32 bits on the wasm32 / armv7 / i686 targets RustyNES
@@ -2061,11 +2179,12 @@ impl Fds {
         // any count whose length does not fit in `usize` cannot describe it, and
         // any count that does fit must match `data.len()` exactly. The bound on
         // `saved_sides` is therefore the blob's own length, on every target.
-        let v4_extra = FDS_V4_TAIL_LEN;
+        let has_v5_tail = version >= FDS_SAVE_VERSION;
+        let tail_extra = FDS_V4_TAIL_LEN + if has_v5_tail { FDS_V5_TAIL_LEN } else { 0 };
         let expected = saved_sides
             .checked_mul(FDS_SIDE_LEN)
             .and_then(|sides_len| {
-                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + v4_extra)
+                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + tail_extra)
             })
             .ok_or_else(|| {
                 MapperError::Invalid(format!(
@@ -2114,6 +2233,37 @@ impl Fds {
         // total bytes read — preserving the "offset == consumed" invariant so
         // any future tail extension starts from the correct position.
         off += 4;
+        if has_v5_tail {
+            // v5 DRAM-refresh watchdog tail. The counters are 7 and 12 bits
+            // wide; a blob carrying a wider value did not come from this core,
+            // so it is refused rather than masked into a state the hardware
+            // cannot reach.
+            let refresh = data[off];
+            off += 1;
+            let timer = u16::from_le_bytes([data[off], data[off + 1]]);
+            off += 2;
+            let wd_flags = data[off];
+            off += 1;
+            if refresh > WATCHDOG_REFRESH_MASK || timer > WATCHDOG_TIMER_RESET || wd_flags > 0x07 {
+                return Err(MapperError::Invalid(format!(
+                    "FDS watchdog state out of range: refresh {refresh:#04X}, \
+                     timer {timer:#06X}, flags {wd_flags:#04X}"
+                )));
+            }
+            self.wd_refresh = refresh;
+            self.wd_timer = timer;
+            self.wd_irq_enabled = (wd_flags & 0x01) != 0;
+            self.wd_irq_flag = (wd_flags & 0x02) != 0;
+            self.wd_prg_ram_access = (wd_flags & 0x04) != 0;
+        } else {
+            // A v4 blob predates the watchdog: restore it held at its reset
+            // values with `$4023.D7` clear (see `FDS_SAVE_VERSION`).
+            self.wd_refresh = 0;
+            self.wd_timer = WATCHDOG_TIMER_RESET;
+            self.wd_irq_enabled = false;
+            self.wd_irq_flag = false;
+            self.wd_prg_ram_access = false;
+        }
         // The decode must have consumed exactly the blob the length check at the
         // top validated (`expected == data.len()`); assert the invariant and, in
         // doing so, read `off` on every path (no `unused_assignments`).
@@ -2147,11 +2297,26 @@ impl Fds {
 ///   opt-in flag + the `pre_rewind_head` distance. Strictly additive: a v1/v2/v3
 ///   blob restores with the model disabled and `pre_rewind_head` = 0 (the
 ///   byte-identical default).
-const FDS_SAVE_VERSION: u8 = 4;
+/// - v5 (v3.7.4 wave 3C): appends the **DRAM-refresh watchdog** tail
+///   ([`FDS_V5_TAIL_LEN`]) after the v4 tail: the 7-bit refresh counter, the
+///   12-bit timer, and a flags byte (`$4023.D7`, the `$4030.D1` flag, and the
+///   pending PRG-RAM-access classification). A **v4 blob still loads**: it
+///   was made by a core with no watchdog, so it restores with the watchdog
+///   held at its reset values (refresh 0, timer 4095) and `$4023.D7` clear,
+///   i.e. no watchdog IRQ until the program next writes `$4023` with D7 set
+///   (the BIOS writes `$83` on every reset). v3 and older stay refused.
+const FDS_SAVE_VERSION: u8 = 5;
+
+/// The previous layout, which [`Mapper::load_state`] still accepts.
+const FDS_SAVE_VERSION_V4: u8 = 4;
 
 /// Extra bytes the v4 disk tail appends after the v3 tail: the
 /// `analog_head_seek` flag (1 byte) + `pre_rewind_head` (u32, 4 bytes).
 const FDS_V4_TAIL_LEN: usize = 1 + 4;
+
+/// Extra bytes the v5 tail appends after the v4 tail: `wd_refresh` (1 byte),
+/// `wd_timer` (u16, 2 bytes) and the watchdog flags byte (1 byte).
+const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
 
 impl Mapper for Fds {
     fn sram(&self) -> &[u8] {
@@ -2191,14 +2356,28 @@ impl Mapper for Fds {
                 }
             }
             0x4090..=0x4097 => self.audio.read_reg(addr).unwrap_or(0),
-            // PRG-RAM at $6000-$DFFF.
-            0x6000..=0xDFFF => self.prg_ram[(addr - 0x6000) as usize],
+            // PRG-RAM at $6000-$DFFF. The access pauses the watchdog's
+            // refresh counter for this cycle (see `step_watchdog`).
+            0x6000..=0xDFFF => {
+                self.wd_prg_ram_access = true;
+                self.prg_ram[(addr - 0x6000) as usize]
+            }
             // BIOS at $E000-$FFFF.
             0xE000..=0xFFFF => self.bios[(addr - 0xE000) as usize],
             // Everything else in the device window reads as open bus; the bus's
             // floating-latch handling owns the exact value, so return 0 here.
             _ => 0,
         }
+    }
+
+    /// A debugger read is not a bus cycle, so it must not mark the next
+    /// watchdog step as a PRG-RAM cycle. Otherwise the same as `cpu_read`
+    /// (including its existing `$4030` read side effects).
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        let classified = self.wd_prg_ram_access;
+        let v = self.cpu_read(addr);
+        self.wd_prg_ram_access = classified;
+        v
     }
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
@@ -2230,13 +2409,25 @@ impl Mapper for Fds {
             0x4023 => {
                 self.disk_io_enabled = (value & 0x01) != 0;
                 self.sound_io_enabled = (value & 0x02) != 0;
+                // D7: DRAM-refresh watchdog IRQ enable. Clearing it
+                // acknowledges a pending watchdog IRQ and disables further
+                // ones, but leaves the watchdog's counters alone.
+                self.wd_irq_enabled = (value & 0x80) != 0;
+                if !self.wd_irq_enabled {
+                    self.wd_irq_flag = false;
+                }
                 if !self.disk_io_enabled {
                     // Clearing disk registers immediately stops the timer and
                     // acks pending timer IRQs (also disables disk IRQs).
                     self.timer_irq_enabled = false;
                     self.timer_irq_flag = false;
-                    self.recompute_irq_line();
+                    // It also disables (and so acknowledges) the watchdog IRQ
+                    // and holds the watchdog in reset until D0 is set again.
+                    self.wd_irq_flag = false;
+                    self.wd_refresh = 0;
+                    self.wd_timer = WATCHDOG_TIMER_RESET;
                 }
+                self.recompute_irq_line();
             }
             // $4024 write data register: the byte to load into the shift
             // register on the next byte-transfer tick (stored to the medium in
@@ -2256,8 +2447,12 @@ impl Mapper for Fds {
                     self.audio.write_reg(addr, value);
                 }
             }
-            // PRG-RAM at $6000-$DFFF (writable).
-            0x6000..=0xDFFF => self.prg_ram[(addr - 0x6000) as usize] = value,
+            // PRG-RAM at $6000-$DFFF (writable); a PRG-RAM cycle for the
+            // watchdog, as a read is.
+            0x6000..=0xDFFF => {
+                self.wd_prg_ram_access = true;
+                self.prg_ram[(addr - 0x6000) as usize] = value;
+            }
             // BIOS / unmapped: ignore.
             _ => {}
         }
@@ -2303,6 +2498,15 @@ impl Mapper for Fds {
         // Sound channel runs every CPU cycle (independent of disk I/O).
         #[cfg(feature = "mapper-audio")]
         self.audio.clock();
+
+        // DRAM-refresh watchdog: runs every cycle while disk I/O is enabled
+        // ($4023.D0 = 0 holds it in reset). The PRG-RAM classification is
+        // consumed either way so a held watchdog does not carry a stale one.
+        if self.disk_io_enabled {
+            self.step_watchdog();
+        } else {
+            self.wd_prg_ram_access = false;
+        }
 
         // Timer IRQ: decrement each CPU cycle while enabled.
         if self.timer_irq_enabled {
@@ -2489,17 +2693,26 @@ impl Mapper for Fds {
         // model disabled and `pre_rewind_head` = 0 (the byte-identical default).
         out.push(u8::from(self.analog_head_seek));
         out.extend_from_slice(&(self.pre_rewind_head as u32).to_le_bytes());
+        // --- v5 watchdog tail ---
+        out.push(self.wd_refresh);
+        out.extend_from_slice(&self.wd_timer.to_le_bytes());
+        let mut wd_flags = 0u8;
+        wd_flags |= u8::from(self.wd_irq_enabled);
+        wd_flags |= u8::from(self.wd_irq_flag) << 1;
+        wd_flags |= u8::from(self.wd_prg_ram_access) << 2;
+        out.push(wd_flags);
         out
     }
 
     #[allow(clippy::too_many_lines)]
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         // Device state, then the FdsAudio tail, the disk tail and the
-        // head-seek tail. Only v4 is read since v2.9.8 (ADR 0042); v1-v3 used
-        // to load with the later tails at their defaults.
+        // head-seek tail, then (v5) the watchdog tail. v5 and v4 are read; v4
+        // restores the watchdog at its reset values (see FDS_SAVE_VERSION).
+        // v1-v3 are refused since v2.9.8 (ADR 0042).
         let base = 1 + self.prg_ram.len() + self.chr_ram.len() + 4 + 4 + 2 + 2 + 4 + 4 + 2;
         let version = data.first().copied().unwrap_or(0);
-        if version != FDS_SAVE_VERSION {
+        if version != FDS_SAVE_VERSION && version != FDS_SAVE_VERSION_V4 {
             return Err(MapperError::UnsupportedVersion(version));
         }
         // The disk tail is variable-length (it embeds its own side count as the
@@ -2581,8 +2794,8 @@ impl Mapper for Fds {
         self.audio.read_tail(&data[off..off + FdsAudio::TAIL_LEN])?;
         off += FdsAudio::TAIL_LEN;
         // v3 disk tail (mutable disk contents + insert / write-path state) and
-        // the v4 head-seek tail.
-        self.load_disk_tail(data, off, base)?;
+        // the v4 head-seek tail, then the v5 watchdog tail when present.
+        self.load_disk_tail(data, off, base, version)?;
         // Rebuild the wire image from the (possibly modified) inserted side and
         // clamp the restored head into it. The wire image is derived state — it
         // is reconstructed from the saved raw side contents rather than stored.
@@ -2613,6 +2826,13 @@ impl Mapper for Fds {
                 ),
                 (String::from("repeat"), format!("{}", self.timer_irq_repeat)),
                 (String::from("pending"), format!("{}", self.irq_pending)),
+                (
+                    String::from("watchdog"),
+                    format!(
+                        "refresh {:#04X} timer {:#05X} D7 {} D1 {}",
+                        self.wd_refresh, self.wd_timer, self.wd_irq_enabled, self.wd_irq_flag
+                    ),
+                ),
             ],
             extra: vec![
                 (
@@ -2928,6 +3148,245 @@ mod tests {
         assert!(!fds.irq_pending());
     }
 
+    // --- v3.7.4 wave 3C: DRAM-refresh watchdog (AO-5 / ACC-05) ---
+    //
+    // Each rule below is pinned from the NESdev Wiki text (Family Computer
+    // Disk System § DRAM Refresh Watchdog; User:TakuikaNinja/FDS Registers),
+    // and each test was run against a mutant that reverts its rule (listed in
+    // the PR body) and caught it.
+
+    /// One CPU cycle as the bus drives it: an access (`$6000` = PRG-RAM,
+    /// `$0200` = internal RAM, which never reaches the cartridge), then the
+    /// watchdog step at the next cycle boundary.
+    fn wd_cycle(fds: &mut Fds, prg_ram: bool) {
+        if prg_ram {
+            let _ = fds.cpu_read(0x6000);
+        }
+        fds.notify_cpu_cycle();
+    }
+
+    /// Run `n` cycles that all access PRG-RAM (the refresh counter frozen).
+    fn wd_prg_cycles(fds: &mut Fds, n: u32) {
+        for _ in 0..n {
+            wd_cycle(fds, true);
+        }
+    }
+
+    #[test]
+    fn watchdog_reset_values_while_d0_clear() {
+        let mut fds = make_device(1);
+        // Power-on: $4023 = $00 holds the watchdog in reset.
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (0, 4095));
+        for _ in 0..10 {
+            wd_cycle(&mut fds, false);
+        }
+        assert_eq!(
+            (fds.wd_refresh, fds.wd_timer),
+            (0, 4095),
+            "D0 = 0 holds both counters at their reset values"
+        );
+        // Run it, then clear D0 again: back to 0 / 4095 at once.
+        fds.cpu_write(0x4023, 0x83);
+        for _ in 0..10 {
+            wd_cycle(&mut fds, false);
+        }
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (10, 4085));
+        fds.cpu_write(0x4023, 0x82);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (0, 4095));
+        wd_cycle(&mut fds, false);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (0, 4095));
+    }
+
+    #[test]
+    fn watchdog_reloads_3245_on_refresh_overflow() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x01);
+        // 127 refresh cycles: the 7-bit counter reaches 127, no overflow yet.
+        for _ in 0..127 {
+            wd_cycle(&mut fds, false);
+        }
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (127, 4095 - 127));
+        // The 128th wraps it to 0 and reloads the timer instead of decrementing.
+        wd_cycle(&mut fds, false);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (0, 3245));
+        wd_cycle(&mut fds, false);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (1, 3244));
+        // A program that keeps leaving PRG-RAM never lets the timer run out.
+        fds.cpu_write(0x4023, 0x81);
+        for _ in 0..100_000 {
+            wd_cycle(&mut fds, false);
+        }
+        assert!(!fds.wd_irq_flag && !fds.irq_pending());
+        assert!(fds.wd_timer >= 3245 - 127);
+    }
+
+    #[test]
+    fn watchdog_refresh_pauses_on_prg_ram_cycles() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x01);
+        wd_cycle(&mut fds, false);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (1, 4094));
+        // Reads and writes anywhere in $6000-$DFFF pause the refresh counter;
+        // the timer still decrements every cycle.
+        for addr in [0x6000u16, 0x7FFF, 0x8000, 0xDFFF] {
+            let _ = fds.cpu_read(addr);
+            fds.notify_cpu_cycle();
+            fds.cpu_write(addr, 0x00);
+            fds.notify_cpu_cycle();
+        }
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (1, 4094 - 8));
+        // The BIOS ($E000-$FFFF) and the registers are outside PRG-RAM.
+        for addr in [0xE000u16, 0xFFFF, 0x4030, 0x4092] {
+            let _ = fds.cpu_read(addr);
+            fds.notify_cpu_cycle();
+        }
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (5, 4094 - 12));
+        // A side-effect-free peek is not a bus cycle and classifies nothing.
+        let _ = fds.cpu_peek(0x6000);
+        fds.notify_cpu_cycle();
+        assert_eq!(
+            fds.wd_refresh, 6,
+            "a peek must not pause the refresh counter"
+        );
+    }
+
+    #[test]
+    fn watchdog_irq_on_underflow_with_d7_set() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x81);
+        // From 4095 the timer reaches 0 after 4095 PRG-RAM-only cycles...
+        wd_prg_cycles(&mut fds, 4095);
+        assert_eq!(fds.wd_timer, 0);
+        assert!(!fds.irq_pending());
+        // ...and the next cycle underflows it (0 -> $FFF), raising the IRQ.
+        wd_prg_cycles(&mut fds, 1);
+        assert_eq!(fds.wd_timer, 0x0FFF);
+        assert!(fds.irq_pending(), "underflow with D7 = 1 asserts /IRQ");
+        assert_eq!(fds.cpu_read(0x4030) & 0x02, 0x02, "$4030.D1 reports it");
+    }
+
+    #[test]
+    fn watchdog_d7_gates_the_irq() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x01); // D0 = 1, D7 = 0
+        wd_prg_cycles(&mut fds, 4096);
+        assert_eq!(fds.wd_timer, 0x0FFF, "the timer still underflows");
+        assert!(!fds.irq_pending(), "but D7 = 0 raises no IRQ");
+        assert_eq!(fds.cpu_read(0x4030) & 0x02, 0, "and $4030.D1 stays clear");
+    }
+
+    /// Bring a device to a pending watchdog IRQ (D0 = D7 = 1).
+    fn wd_fire(fds: &mut Fds) {
+        fds.cpu_write(0x4023, 0x83);
+        wd_prg_cycles(fds, 4096);
+        assert!(fds.irq_pending() && fds.wd_irq_flag);
+    }
+
+    #[test]
+    fn watchdog_ack_by_clearing_d7_keeps_the_counters() {
+        let mut fds = make_device(1);
+        wd_fire(&mut fds);
+        wd_cycle(&mut fds, false);
+        let counters = (fds.wd_refresh, fds.wd_timer);
+        fds.cpu_write(0x4023, 0x03); // D7 -> 0, D0 stays 1
+        assert!(!fds.irq_pending(), "clearing D7 acknowledges the IRQ");
+        assert_eq!(fds.cpu_read(0x4030) & 0x02, 0);
+        assert_eq!(
+            (fds.wd_refresh, fds.wd_timer),
+            counters,
+            "clearing D7 does not touch the watchdog state"
+        );
+        // And disables further IRQs from this source.
+        wd_prg_cycles(&mut fds, 8192);
+        assert!(!fds.irq_pending());
+    }
+
+    #[test]
+    fn watchdog_ack_by_reading_4030() {
+        let mut fds = make_device(1);
+        wd_fire(&mut fds);
+        assert_eq!(fds.cpu_read(0x4030) & 0x02, 0x02);
+        assert!(!fds.irq_pending(), "reading $4030 acknowledges it");
+        assert!(!fds.wd_irq_flag);
+        assert_eq!(
+            fds.cpu_read(0x4030) & 0x02,
+            0,
+            "a second read sees it clear"
+        );
+        // D7 stays set: the next underflow raises it again.
+        wd_prg_cycles(&mut fds, 4096);
+        assert!(fds.irq_pending());
+    }
+
+    #[test]
+    fn watchdog_ack_by_clearing_d0() {
+        let mut fds = make_device(1);
+        wd_fire(&mut fds);
+        wd_cycle(&mut fds, false);
+        fds.cpu_write(0x4023, 0x82); // D0 -> 0, D7 stays 1
+        assert!(!fds.irq_pending(), "disabling disk I/O acknowledges it");
+        assert_eq!(fds.cpu_read(0x4030) & 0x02, 0);
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (0, 4095));
+        wd_prg_cycles(&mut fds, 8192);
+        assert!(!fds.irq_pending(), "and the held watchdog raises nothing");
+    }
+
+    #[test]
+    fn watchdog_keeps_counting_while_irq_asserted() {
+        let mut fds = make_device(1);
+        wd_fire(&mut fds);
+        // Unacknowledged: both counters keep running.
+        for _ in 0..5 {
+            wd_cycle(&mut fds, false);
+        }
+        assert_eq!((fds.wd_refresh, fds.wd_timer), (5, 0x0FFF - 5));
+        assert!(fds.wd_irq_flag);
+        // The CPU taking the IRQ drops the line; the next underflow (still
+        // unacknowledged at $4030) raises it again.
+        fds.irq_acknowledge();
+        wd_prg_cycles(&mut fds, 0x0FFF - 5);
+        assert_eq!(fds.wd_timer, 0);
+        assert!(!fds.irq_pending());
+        wd_prg_cycles(&mut fds, 1);
+        assert!(fds.irq_pending(), "a second underflow re-asserts /IRQ");
+    }
+
+    #[test]
+    fn watchdog_state_round_trips_and_v4_loads() {
+        let mut fds = make_device(1);
+        fds.cpu_write(0x4023, 0x83);
+        for _ in 0..40 {
+            wd_cycle(&mut fds, false);
+        }
+        let _ = fds.cpu_read(0x6000); // a pending PRG-RAM classification
+        let blob = fds.save_state();
+        assert_eq!(blob[0], 5);
+        let mut other = make_device(1);
+        other.load_state(&blob).expect("v5 loads");
+        assert_eq!(
+            (other.wd_refresh, other.wd_timer, other.wd_irq_enabled),
+            (40, 4095 - 40, true)
+        );
+        assert!(other.wd_prg_ram_access);
+        // A v4 blob (no watchdog tail) loads held at reset with D7 clear.
+        let mut v4 = blob[..blob.len() - FDS_V5_TAIL_LEN].to_vec();
+        v4[0] = 4;
+        other.load_state(&v4).expect("v4 still loads");
+        assert_eq!(
+            (other.wd_refresh, other.wd_timer, other.wd_irq_enabled),
+            (0, 4095, false)
+        );
+        // An out-of-range watchdog value is refused, not masked.
+        let mut bad = blob.clone();
+        let n = bad.len();
+        bad[n - 3] = 0x00;
+        bad[n - 2] = 0x10; // timer $1000: 13 bits
+        assert!(matches!(
+            other.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+    }
+
     #[test]
     fn reload_value_writable_with_disk_io_off() {
         let mut fds = make_device(1);
@@ -3083,8 +3542,10 @@ mod tests {
         // Restore into a fresh device with the same disk + BIOS.
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
-        assert_eq!(fresh.cpu_read(0x6000), 0xAB);
-        assert_eq!(fresh.cpu_read(0x7FFF), 0xCD);
+        // `cpu_peek`, not `cpu_read`: a read is a PRG-RAM bus cycle that the
+        // watchdog records (v3.7.4), which would change the re-serialized blob.
+        assert_eq!(fresh.cpu_peek(0x6000), 0xAB);
+        assert_eq!(fresh.cpu_peek(0x7FFF), 0xCD);
         assert_eq!(fresh.ppu_read(0x0100), 0xEF);
         assert_eq!(fresh.timer_reload, fds.timer_reload);
         assert_eq!(fresh.timer_counter, fds.timer_counter);
@@ -3125,11 +3586,11 @@ mod tests {
     fn load_state_rejects_a_side_count_whose_length_wraps_on_32_bit() {
         let mut fds = make_device(2);
         let blob = fds.save_state();
-        assert_eq!(blob[0], 4, "fixture assumes the v4 layout");
+        assert_eq!(blob[0], 5, "fixture assumes the v5 layout");
         let base = 1 + fds.prg_ram.len() + fds.chr_ram.len() + 4 + 4 + 2 + 2 + 4 + 4 + 2;
         let sides_at = base + FdsAudio::TAIL_LEN;
-        // inserted(4) + insert_not_ready(4) + disk_flags(1) + the v4 tail.
-        let trailer = 4 + 4 + 1 + FDS_V4_TAIL_LEN;
+        // inserted(4) + insert_not_ready(4) + disk_flags(1) + the v4 and v5 tails.
+        let trailer = 4 + 4 + 1 + FDS_V4_TAIL_LEN + FDS_V5_TAIL_LEN;
         for hostile in [1u32 << 30, (1u32 << 30) + 1, 3u32 << 30, u32::MAX] {
             let mut crafted = blob[..sides_at].to_vec();
             crafted.extend_from_slice(&hostile.to_le_bytes());
@@ -3444,10 +3905,7 @@ mod tests {
             fds.notify_cpu_cycle();
         }
         let blob = fds.save_state();
-        assert_eq!(
-            blob[0], 4,
-            "FDS save version is 4 (Capstone head-seek tail)"
-        );
+        assert_eq!(blob[0], 5, "FDS save version is 5 (v3.7.4 watchdog tail)");
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
@@ -3539,15 +3997,17 @@ mod tests {
         assert_eq!(Mapper::mix_audio(&mut fds), 0);
     }
 
-    /// v2.9.8 (ADR 0042): only the current (v4) layout loads. v1 (no audio
-    /// tail), v2 (no disk tail) and v3 (no head-seek tail) used to load with
-    /// those parts at their defaults.
+    /// v2.9.8 (ADR 0042): v1 (no audio tail), v2 (no disk tail) and v3 (no
+    /// head-seek tail) used to load with those parts at their defaults and are
+    /// refused now. v4 (no watchdog tail) still loads since v3.7.4 (see
+    /// `watchdog_state_round_trips_and_v4_loads`).
     #[test]
     fn pre_v4_blobs_are_refused() {
         let mut fds = make_device(1);
         let blob = fds.save_state();
         let disk_tail = 4 + FDS_SIDE_LEN + 4 + 4 + 1;
-        let mut v3 = blob[..blob.len() - FDS_V4_TAIL_LEN].to_vec();
+        let v4 = &blob[..blob.len() - FDS_V5_TAIL_LEN];
+        let mut v3 = v4[..v4.len() - FDS_V4_TAIL_LEN].to_vec();
         v3[0] = 3;
         let mut v2 = v3[..v3.len() - disk_tail].to_vec();
         v2[0] = 2;
@@ -3937,7 +4397,7 @@ mod tests {
         assert!(fds.disk_is_dirty());
         assert_eq!(fds.transfer, TransferState::Writing);
         let blob = fds.save_state();
-        assert_eq!(blob[0], 4, "FDS save version bumped to 4 (Capstone)");
+        assert_eq!(blob[0], 5, "FDS save version bumped to 5 (v3.7.4 watchdog)");
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
@@ -4080,7 +4540,7 @@ mod tests {
         fds.set_analog_head_seek(true);
         fds.pre_rewind_head = 12_345;
         let blob = fds.save_state();
-        assert_eq!(blob[0], 4);
+        assert_eq!(blob[0], 5);
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
         assert!(fresh.analog_head_seek(), "v4 restores the opt-in flag");
