@@ -148,23 +148,22 @@ cycle-accurate core later replaced.
   so nobody had read it. Every item was
   triaged against `main`; the real ones are fixed here:
   - **CI:** `scripts/ci/isolated-home.sh` handed native `rustup` an MSYS
-    `RUSTUP_HOME` on Windows (`/c/Users/<user>/.rustup`, seen in the
-    `test (windows-latest)` log); it now converts `CARGO_HOME` and
-    `RUSTUP_HOME` with `cygpath -m`. A `thin` `test_roms_profile` dispatch
-    runs `test-roms` with the cargo cache off, so it can no longer restore,
-    or on `main` save, the default fat-LTO cache. The wiki refresh script's
-    unit tests now run in the lint job. `full-build` sets
-    `RUSTYNES_REQUIRE_EXE_ICON` for the whole job, `web.yml` watches the
-    web icon set, and `prune-deployments.sh` maps a null or empty
-    environment to `NONE` so its tab-separated fields stay aligned. `scripts/coverage/coverage.py` has its executable bit
-    back. The UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
-  - **Frontend:** a settings save that fails at one of the twelve sites that
+    `RUSTUP_HOME` on Windows (`/c/Users/<user>/.rustup`, seen in the `test
+    (windows-latest)` log); it now converts `CARGO_HOME` and `RUSTUP_HOME`
+    with `cygpath -m`. A `thin` `test_roms_profile` dispatch runs `test-roms`
+    with the cargo cache off, so it can no longer restore, or on `main` save,
+    the default fat-LTO cache. The wiki refresh script's unit tests now run in
+    the lint job. `full-build` sets `RUSTYNES_REQUIRE_EXE_ICON` for the whole
+    job, `web.yml` watches the web icon set, and `prune-deployments.sh` maps a
+    null or empty environment to `NONE` so its tab-separated fields stay
+    aligned. `scripts/coverage/coverage.py` has its executable bit back. The
+    UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
+  - **Frontend:** a settings save that fails at one of the eleven sites that
     used to drop it (menu toggles, RetroAchievements login and logout, the
     recent-ROM list) is shown in the status bar and written to stderr. The
     sites that already logged a failure (the auto-save, palette and BIOS
-    paths) keep reporting it on stderr.
-    The no-churn backup check reads at most one byte more than the config
-    it compares. In unit tests
+    paths) keep reporting it on stderr. The no-churn backup check reads at
+    most one byte more than the config it compares. In unit tests
     `Config::default_path` is `None` even with `RUSTYNES_CONFIG_DIR` set. The
     three *ring* TLS agents name `TlsProvider::Rustls` explicitly, and the
     deprecation allowance covers only the one deprecated call.

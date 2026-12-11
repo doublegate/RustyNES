@@ -513,7 +513,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # An existing report is truncated in place, which needs only the
         # file to be writable; creating one needs its directory (#719 review).
         writable = (
-            os.access(report, os.W_OK) if report.exists() else os.access(report.parent, os.W_OK)
+            os.access(report, os.W_OK)
+            if report.exists()
+            else os.access(report.parent, os.W_OK | os.X_OK)
         )
         if not writable:
             print(f"error: --report {report} is not writable", file=sys.stderr)
