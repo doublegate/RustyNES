@@ -2722,6 +2722,12 @@ impl Nes {
         // measured cost is recorded in `docs/frontend.md` § "Save state files".
         let mut backup = core::mem::take(&mut self.restore_backup);
         self.snapshot_core_into(&mut backup);
+        // v3.7.4 (review on #713): the APU's undrained samples are host
+        // output, in no snapshot, so the rollback below (which rebuilds the
+        // resampler from the backup) would empty them. Lift them out and hand
+        // them back on a refusal; on success the restored resampler's empty
+        // queue stands, as before. A move, so no allocation per frame.
+        let pending_audio = self.bus.apu.take_pending_audio();
         let applied = self.apply_snapshot(data);
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
@@ -2741,6 +2747,7 @@ impl Nes {
                 rolled_back.is_ok(),
                 "rolling back to this core's own snapshot failed: {rolled_back:?}"
             );
+            self.bus.apu.put_pending_audio(pending_audio);
         }
         self.restore_backup = backup;
         applied?;
@@ -7018,5 +7025,33 @@ mod tests {
             fresh.rom_sha256(),
             "the identity stays the clean image's"
         );
+    }
+
+    /// The machine-level twin of the bus test for the #713 review: a refused
+    /// `Nes::restore` / `restore_quiet` rolls back to its own backup, which
+    /// rebuilds the resampler, so it too must keep the samples queued since
+    /// the last drain. A header with no sections is refused before any
+    /// section is applied.
+    #[test]
+    fn a_refused_machine_restore_keeps_the_undrained_audio() {
+        // The tone NSF sounds pulse 1, so a frame queues real samples.
+        let nsf = synth_tone_nsf();
+        let mut a = Nes::from_nsf(&nsf).unwrap();
+        let mut b = Nes::from_nsf(&nsf).unwrap();
+        for _ in 0..3 {
+            a.run_frame();
+            b.run_frame();
+        }
+        let blob = a.snapshot();
+        let (_, body_off) = save_state::parse_header(&blob).expect("own header");
+        let header_only = blob[..body_off].to_vec();
+        assert!(a.restore(&header_only).is_err(), "loud restore refused");
+        assert!(
+            a.restore_quiet(&header_only).is_err(),
+            "quiet restore refused"
+        );
+        let expected = b.drain_audio();
+        assert!(!expected.is_empty(), "a frame queued audio");
+        assert_eq!(a.drain_audio(), expected, "both refusals kept the queue");
     }
 }

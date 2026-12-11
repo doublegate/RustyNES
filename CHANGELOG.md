@@ -78,6 +78,18 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **A refused save-state load keeps the audio not yet drained** (v3.7.4,
+  review on #713). The APU's queue of finished host-rate samples is not part
+  of any snapshot, so the rollback after a refused load, which rebuilds the
+  resampler from the running machine's own snapshot, emptied it: a blob with
+  a valid header and no sections dropped the samples queued since the last
+  drain. `SystemBus::restore` and `Nes::restore` / `restore_quiet` now lift
+  the queue out first and put it back on a refusal; a successful load still
+  starts the queue empty. Frames and samples are unchanged.
+- **The MMC3 save-state paragraph in `docs/mappers.md`** named version 4 as
+  current and said version 3 is refused. The section has been version 5 since
+  #713 (a trailing `c001_clocks` byte); version 4 still loads with that byte
+  at 2, and versions 1 to 3 are refused.
 - **PPU open-bus decay defaults to 21 ms and is a hardware option** (v3.7.4
   wave 3D, synthesis AO-4, maintainer decision MD-3). The open-bus latch held
   a value for 558.7 ms; real consoles take 3 to 30 ms. The default is now
