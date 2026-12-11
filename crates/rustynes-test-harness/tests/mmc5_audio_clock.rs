@@ -8,7 +8,11 @@
 //! length on the half frame, so a length expired at a time that followed the
 //! `$4017` mode.
 //!
-//! These tests run a whole console: a synthetic MMC5 program writes `$4017`,
+//! v3.7.4 (AO-2, defect D3) adds the PCM IRQ: a `$00` written to `$5011`
+//! trips it, and with `$5010` bit 7 set it reaches the CPU on the cartridge
+//! /IRQ line ("Cart /IRQ line= NOT(irqTrip AND irqEnable)").
+//!
+//! The clock tests run a whole console: a synthetic MMC5 program writes `$4017`,
 //! loads pulse 1's length with 2 and spins on `$5015` until bit 0 clears. The
 //! number of CPU cycles that spin takes must not depend on the `$4017` value,
 //! and it must fit the divider: two ticks of an M2/7424 clock land between
@@ -126,4 +130,49 @@ fn mmc5_length_expires_within_two_divider_ticks() {
          take {DIVIDER}..={} cycles",
         2 * DIVIDER + 10
     );
+}
+
+#[test]
+fn mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges() {
+    // Reset at $E000: inhibit the APU frame IRQ (the only other IRQ source),
+    // enable the PCM IRQ, write $40 then (after CLI) $00 to $5011, then spin. The IRQ handler at $E020 reads $5010 (acknowledging), stores
+    // what it read at $0010, and idles at $E028.
+    let code = vec![
+        0x78, // E000 SEI
+        0xD8, // E001 CLD
+        0xA2, 0xFF, // E002 LDX #$FF
+        0x9A, // E004 TXS
+        0xA9, 0x40, // E005 LDA #$40
+        0x8D, 0x17, 0x40, // E007 STA $4017   APU frame IRQ inhibited
+        0xA9, 0x80, // E00A LDA #$80
+        0x8D, 0x10, 0x50, // E00C STA $5010   PCM IRQ enabled, write mode
+        0xA9, 0x40, // E00F LDA #$40
+        0x8D, 0x11, 0x50, // E011 STA $5011   DAC = $40
+        0x58, // E014 CLI
+        0xA9, 0x00, // E015 LDA #$00
+        0x8D, 0x11, 0x50, // E017 STA $5011   $00: DAC kept, IRQ tripped
+        0x4C, 0x1A, 0xE0, // E01A JMP $E01A
+        0xEA, 0xEA, 0xEA, // E01D-E01F
+        0xAD, 0x10, 0x50, // E020 LDA $5010 (acknowledge)
+        0x85, 0x10, // E023 STA $10
+        0xAD, 0x10, 0x50, // E025 LDA $5010 (now clear)
+        0x85, 0x11, // E028 STA $11
+        0x4C, 0x2A, 0xE0, // E02A JMP $E02A
+    ];
+    let mut rom = mmc5_rom(&code);
+    // IRQ/BRK vector -> $E020 (header 16 bytes + PRG offset $7FFE).
+    rom[16 + 0x7FFE] = 0x20;
+    rom[16 + 0x7FFF] = 0xE0;
+    let mut nes = Nes::from_rom(&rom).expect("synthetic MMC5 image parses");
+    // 100,000 instructions is far past an APU frame, so a frame IRQ would
+    // have fired by then had $4017 not inhibited it.
+    for _ in 0..100_000 {
+        nes.step_instruction();
+        if nes.cpu_snapshot().pc == 0xE02A {
+            assert_eq!(nes.peek(0x0010), 0x80, "$5010 bit 7: trip AND enable");
+            assert_eq!(nes.peek(0x0011), 0x00, "the first read acknowledged");
+            return;
+        }
+    }
+    panic!("the PCM IRQ never reached the CPU");
 }

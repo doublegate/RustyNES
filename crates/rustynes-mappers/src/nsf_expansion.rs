@@ -42,7 +42,7 @@
 )]
 
 use crate::fds::FdsAudio;
-use crate::m005_mmc5::{MMC5_MIX_BIAS, MMC5_PCM_SCALE, MMC5_PULSE_SCALE, Mmc5Audio};
+use crate::m005_mmc5::Mmc5Audio;
 use crate::m019_namco163::Namco163Audio;
 use crate::m024_vrc6::{VRC6_MIX_SCALE, Vrc6Pulse, Vrc6Saw};
 use crate::m069_sunsoft_fme7::Sunsoft5BAudio;
@@ -171,22 +171,13 @@ impl Mmc5Exp {
         self.audio.clock_frame_divider();
     }
 
-    /// Same mix as `Mmc5::mix_audio` (two pulses + 7-bit PCM, biased to zero),
-    /// referencing the shared [`MMC5_PULSE_SCALE`] / [`MMC5_PCM_SCALE`] /
-    /// [`MMC5_MIX_BIAS`] consts (v2.1.6) so an NSF MMC5 tune is level-matched to
-    /// an MMC5 cartridge and the two mixers can never drift (see
-    /// `Mmc5::mix_audio`).
+    /// Same mix as `Mmc5::mix_audio`: both call [`Mmc5Audio::mix`] (two
+    /// pulses + the 8-bit PCM DAC, biased towards zero, on the shared
+    /// `MMC5_PULSE_SCALE` / `MMC5_PCM_SCALE` /
+    /// `MMC5_MIX_BIAS` levels), so an NSF MMC5 tune is level-matched to an
+    /// MMC5 cartridge and the two mixers can never drift.
     fn mix(&self) -> i16 {
-        let p1 = i16::from(self.audio.pulse1.output());
-        let p2 = i16::from(self.audio.pulse2.output());
-        let pcm = if (self.audio.pcm_ctrl & 0x01) == 0 {
-            i16::from(self.audio.pcm_sample)
-        } else {
-            0
-        };
-        let pulse_mix = (p1 + p2) * MMC5_PULSE_SCALE;
-        let pcm_mix = pcm * MMC5_PCM_SCALE;
-        (pulse_mix + pcm_mix) - MMC5_MIX_BIAS
+        self.audio.mix()
     }
 
     fn write(&mut self, addr: u16, value: u8) {
@@ -198,11 +189,11 @@ impl Mmc5Exp {
             0x5006 => self.audio.pulse2.write_timer_lo(value),
             0x5007 => self.audio.pulse2.write_timer_hi(value),
             0x5010 => self.audio.pcm_ctrl = value,
-            0x5011 => {
-                if (self.audio.pcm_ctrl & 0x01) == 0 {
-                    self.audio.pcm_sample = value & 0x7F;
-                }
-            }
+            // v3.7.4 (AO-2): 8 bits, write mode only, and a `$00` leaves the
+            // DAC where it was. The trip it latches never reaches a CPU: the
+            // NSF mapper's IRQ line is its play timer's, and an NSF has no
+            // `$5010` read port or read-mode `$8000-$BFFF` feed.
+            0x5011 => self.audio.write_pcm_data(value),
             0x5015 => {
                 self.audio.pulse1.set_length_enabled((value & 0x01) != 0);
                 self.audio.pulse2.set_length_enabled((value & 0x02) != 0);
@@ -576,6 +567,23 @@ mod tests {
             exp.clock();
         }
         assert_eq!(exp.cpu_read(0x5015), Some(0x00), "second tick: length 0");
+    }
+
+    /// v3.7.4 (AO-2): the NSF MMC5 PCM shares the cartridge rules through the
+    /// shared [`Mmc5Audio`] core: `$5011` is 8 bits wide, a `$00` write leaves
+    /// the DAC where it was, and read mode no longer silences the DAC.
+    #[test]
+    fn mmc5_pcm_is_eight_bit_and_a_zero_write_keeps_the_dac() {
+        use crate::m005_mmc5::MMC5_PCM_SCALE;
+        let mut exp = NsfExpansion::from_bits(EXP_MMC5).expect("mmc5");
+        let silent = exp.mix();
+        exp.cpu_write(0x5011, 0x90);
+        let level = exp.mix();
+        assert_eq!(level - silent, 0x90 * i32::from(MMC5_PCM_SCALE));
+        exp.cpu_write(0x5011, 0x00);
+        assert_eq!(exp.mix(), level, "a $00 write does not change the DAC");
+        exp.cpu_write(0x5010, 0x01);
+        assert_eq!(exp.mix(), level, "read mode keeps the DAC audible");
     }
 
     #[test]

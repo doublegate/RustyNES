@@ -132,16 +132,18 @@ const NAMETABLE_SIZE: usize = 0x0400;
 /// a line ahead of the detector's, and it carries no detector state.
 ///
 /// v8 (v3.7.4): the audio tail grows by [`V8_TAIL_LEN`] bytes after the
-/// detector tail: the 240 Hz audio frame divider (AO-1). A v7 state still
-/// loads, with the divider at 0 (its power-on phase); nothing else in v8
-/// changes the meaning of a v7 byte.
+/// detector tail: the 240 Hz audio frame divider (AO-1) and the PCM IRQ trip
+/// (AO-2). A v7 state still loads, with the divider at 0 (its power-on phase)
+/// and the trip clear. `pcm_sample` keeps its byte; a v7 one is at most
+/// `$7F`, which v8 reads as the same level.
 const SAVE_STATE_VERSION: u8 = 8;
 
 /// The oldest layout [`Mmc5::load_state`] still reads.
 const OLDEST_LOADABLE_VERSION: u8 = 7;
 
-/// Bytes in the v8 tail: the audio frame divider (`u16`, little-endian).
-const V8_TAIL_LEN: usize = 2;
+/// Bytes in the v8 tail: the audio frame divider (`u16`, little-endian) and
+/// the PCM IRQ trip (0 or 1).
+const V8_TAIL_LEN: usize = 3;
 
 /// The detector's "no previous read" address (`lastAddress := undefined` in
 /// the page's pseudocode). PPU addresses are 14 bits, so no read matches it.
@@ -179,13 +181,18 @@ const PRG_RAM_SUPERSET: usize = 0x1_0000;
 
 /// Per-pulse linear scale for the two MMC5 square channels (0..=15 each).
 pub(crate) const MMC5_PULSE_SCALE: i16 = 650;
-/// Linear scale for the 7-bit raw PCM channel (0..=127) — ~half the pulse gain.
+/// Linear scale per step of the raw PCM DAC. The DAC is 8 bits wide (0..=255,
+/// v3.7.4); a step is the same size it was when the channel was modelled as
+/// 7 bits, so a value below `$80` is exactly as loud as before and the top
+/// bit doubles the range (the wiki: "using the extra high bit of input it can
+/// become twice as loud").
 pub(crate) const MMC5_PCM_SCALE: i16 = 40;
-/// DC bias subtracted to centre the AC signal on zero (half the maximum linear
-/// sum `(15+15) * PULSE + 127 * PCM`). Derived from the scales via
-/// `i16::midpoint` so it can never drift out of sync (`midpoint(30*650,
-/// 127*40) = 12290`). The APU mixer's downstream high-pass filters remove any
-/// residual DC regardless.
+/// DC bias subtracted to centre the AC signal near zero. It is the v2.1.6
+/// figure, half of `(15+15) * PULSE + 127 * PCM`, kept when the DAC widened to
+/// 8 bits in v3.7.4 so that the DC level of every MMC5 title that never sets
+/// `$5011` bit 7 is unchanged (`midpoint(30*650, 127*40) = 12290`). The APU
+/// mixer's downstream high-pass filters remove any residual DC regardless, and
+/// the 8-bit peak still fits: `19500 + 255*40 - 12290 = 17410`.
 pub(crate) const MMC5_MIX_BIAS: i16 = i16::midpoint(30 * MMC5_PULSE_SCALE, 127 * MMC5_PCM_SCALE);
 
 /// M2 cycles per tick of the MMC5's own audio frame clock (v3.7.4, AO-1).
@@ -220,12 +227,13 @@ const DUTY_TABLE: [[u8; 8]; 4] = [
 /// - `$5000-$5003`: Pulse 1 (control, unused, timer-lo, length+timer-hi).
 ///   Identical to APU `$4000-$4003` but with NO sweep unit at `$5001`.
 /// - `$5004-$5007`: Pulse 2 (same shape).
-/// - `$5010`: PCM control (bit 0: 0 = write-mode / output PCM, 1 = read-mode
-///   / silenced; bit 7: IRQ enable — not modelled in v0, no IRQ source on
-///   our side).
-/// - `$5011`: PCM 8-bit raw sample (only the low 7 bits contribute to output
-///   per Mesen2 / nesdev: writing `$00` mutes the channel, which programs
-///   use as the canonical silence value).
+/// - `$5010`: PCM mode / IRQ (write: bit 0 = read mode, bit 7 = IRQ enable;
+///   read: bit 7 = IRQ trip AND enable, which the read acknowledges; bit 0 =
+///   revision, 0 for the letterless MMC5 modelled here). v3.7.4 (AO-2).
+/// - `$5011`: the 8-bit PCM DAC (all 8 bits, v3.7.4). Written directly in
+///   write mode; in read mode the DAC instead takes every CPU read of
+///   `$8000-$BFFF`. Either way a `$00` leaves the DAC where it was and trips
+///   the PCM IRQ, and any other value clears the trip.
 /// - `$5015`: Status. Bit 0 = pulse-1 length > 0; bit 1 = pulse-2 length > 0.
 ///   On write, bits 0/1 enable/disable each pulse length counter (same
 ///   contract as `$4015` for the 2A03 pulses; no DMC bit since there's no
@@ -234,13 +242,17 @@ const DUTY_TABLE: [[u8; 8]; 4] = [
 pub(crate) struct Mmc5Audio {
     pub(crate) pulse1: Mmc5Pulse,
     pub(crate) pulse2: Mmc5Pulse,
-    /// `$5010` raw byte. Bit 0 = read-mode (silences PCM); bit 7 = PCM IRQ
-    /// enable (not modelled).
+    /// `$5010` raw byte. Bit 0 = read mode (the DAC takes `$8000-$BFFF`
+    /// reads instead of `$5011` writes); bit 7 = PCM IRQ enable.
     pub(crate) pcm_ctrl: u8,
-    /// `$5011` last write — 7-bit linear PCM level (low 7 bits used).
+    /// The 8-bit PCM DAC level (0..=255). Never `$00` after a DAC input: a
+    /// `$00` input trips the IRQ instead of reaching the DAC.
     pub(crate) pcm_sample: u8,
     /// M2 cycles since the last tick of the 240 Hz audio frame clock.
     pub(crate) frame_divider: u16,
+    /// The PCM IRQ's `irqTrip` latch (the wiki's pseudocode name): set by a
+    /// `$00` DAC input, cleared by any other DAC input and by a `$5010` read.
+    pub(crate) pcm_irq_trip: bool,
 }
 
 /// MMC5 audio pulse channel. Same architecture as the 2A03 pulse (duty
@@ -399,6 +411,78 @@ impl Mmc5Audio {
             self.pulse1.clock_length();
             self.pulse2.clock_length();
         }
+    }
+
+    /// True in PCM read mode (`$5010` bit 0).
+    fn pcm_read_mode(&self) -> bool {
+        self.pcm_ctrl & 0x01 != 0
+    }
+
+    /// A value presented to the PCM DAC (a `$5011` write in write mode, a
+    /// `$8000-$BFFF` read in read mode). The wiki's pseudocode: "if(value=0)
+    /// irqTrip=1 else irqTrip=0", and "If you try to assign a value of $00,
+    /// the DAC is not changed".
+    fn pcm_dac_input(&mut self, value: u8) {
+        if value == 0 {
+            self.pcm_irq_trip = true;
+        } else {
+            self.pcm_irq_trip = false;
+            self.pcm_sample = value;
+        }
+    }
+
+    /// `$5011` write: reaches the DAC in write mode only ("Ignores direct
+    /// writes in PCM read-mode").
+    pub(crate) fn write_pcm_data(&mut self, value: u8) {
+        if !self.pcm_read_mode() {
+            self.pcm_dac_input(value);
+        }
+    }
+
+    /// A CPU read the cartridge answered at `addr` with `value`: in read mode
+    /// a read of `$8000-$BFFF` is also a DAC input ("Write-by-read writes to
+    /// this register in PCM read-mode").
+    pub(crate) fn observe_cpu_read(&mut self, addr: u16, value: u8) {
+        if self.pcm_read_mode() && (0x8000..=0xBFFF).contains(&addr) {
+            self.pcm_dac_input(value);
+        }
+    }
+
+    /// Whether the PCM IRQ holds the cartridge's /IRQ line low: "Cart /IRQ
+    /// line= NOT(irqTrip AND irqEnable)".
+    pub(crate) fn pcm_irq(&self) -> bool {
+        self.pcm_irq_trip && self.pcm_ctrl & 0x80 != 0
+    }
+
+    /// `$5010` as a read would return it, without the acknowledge: bit 7 =
+    /// trip AND enable, bit 0 = revision (0, the letterless MMC5; the
+    /// MMC5A's `$01` is synthesis row AO-12, not modelled). The other bits are
+    /// returned as 0, the approximation the rest of `$5000-$5FFF` uses.
+    pub(crate) fn peek_pcm_status(&self) -> u8 {
+        if self.pcm_irq() { 0x80 } else { 0x00 }
+    }
+
+    /// `$5010` read: [`Self::peek_pcm_status`], then "Reading $5010
+    /// acknowledges the IRQ and clears this flag" (irqTrip = 0, whether or
+    /// not the enable let bit 7 read 1).
+    pub(crate) fn read_pcm_status(&mut self) -> u8 {
+        let v = self.peek_pcm_status();
+        self.pcm_irq_trip = false;
+        v
+    }
+
+    /// The MMC5 audio mix: two pulses (0..=15 each) plus the 8-bit PCM DAC,
+    /// biased towards zero. Shared by the cartridge (`Mmc5::mix_audio`) and
+    /// the NSF player (`crate::nsf_expansion`), so they cannot drift apart.
+    /// Read mode does not silence the DAC (v3.7.4): it only changes where the
+    /// DAC's input comes from, and the DAC holds its level in between.
+    pub(crate) fn mix(&self) -> i16 {
+        let p1 = i16::from(self.pulse1.output());
+        let p2 = i16::from(self.pulse2.output());
+        let pcm = i16::from(self.pcm_sample);
+        let pulse_mix = (p1 + p2) * MMC5_PULSE_SCALE; // 0..=19500
+        let pcm_mix = pcm * MMC5_PCM_SCALE; // 0..=10200
+        (pulse_mix + pcm_mix) - MMC5_MIX_BIAS
     }
 
     /// Encode the audio state to a save-state tail. Versioned by the
@@ -1301,7 +1385,14 @@ impl Mapper for Mmc5 {
             if addr & 0xFFFE == 0xFFFA {
                 self.leave_frame_and_acknowledge();
             }
-            return self.read_prg_window(addr);
+            let value = self.read_prg_window(addr);
+            // v3.7.4 (AO-2): in PCM read mode a `$8000-$BFFF` read also
+            // feeds the DAC. One compare on the hot path while read mode is
+            // off (`addr < 0xC000` is checked only when it is on).
+            if self.audio.pcm_ctrl & 0x01 != 0 {
+                self.audio.observe_cpu_read(addr, value);
+            }
+            return value;
         }
         match addr {
             // Audio status (`$5015`): bit 0 = pulse-1 length > 0, bit 1 =
@@ -1317,10 +1408,12 @@ impl Mapper for Mmc5 {
                 v
             }
 
-            // Other audio range registers are write-only on real hardware
-            // ($5000-$5014 except $5011 in PCM read-mode — which would be
-            // a CPU-side sample-delivery port we don't model in v0).
-            // Falls through to the catch-all $5000-$5FFF "open bus = 0".
+            // PCM status (`$5010`, v3.7.4): bit 7 = IRQ trip AND enable; the
+            // read acknowledges (clears the trip).
+            0x5010 => self.audio.read_pcm_status(),
+
+            // The other audio registers are write-only on real hardware and
+            // fall through to the catch-all $5000-$5FFF "open bus = 0".
 
             // Multiplier readback — most-significant byte and
             // least-significant byte of the 16-bit product.
@@ -1378,6 +1471,8 @@ impl Mapper for Mmc5 {
             0x5204 => {
                 (if self.irq_pending { 0x80 } else { 0 }) | (if self.in_frame { 0x40 } else { 0 })
             }
+            // No PCM acknowledge from a peek.
+            0x5010 => self.audio.peek_pcm_status(),
             _ => self.cpu_read(addr),
         }
     }
@@ -1400,21 +1495,15 @@ impl Mapper for Mmc5 {
             0x5007 => self.audio.pulse2.write_timer_hi(value),
             // $5008-$500F: unused on real hardware (open bus). Absorb writes.
             0x5008..=0x500F => {}
-            // $5010: PCM control. Bit 0 = mode select (0 = write/output;
-            // 1 = read-mode/CPU-side sample delivery, which silences PCM
-            // output). Bit 7 = PCM IRQ enable (not modelled — we have no
-            // PCM-side IRQ source).
+            // $5010: PCM mode / IRQ. Bit 0 = mode (0 = write mode: `$5011`
+            // feeds the DAC; 1 = read mode: `$8000-$BFFF` reads feed it).
+            // Bit 7 = PCM IRQ enable. The trip is left alone (v3.7.4).
             0x5010 => {
                 self.audio.pcm_ctrl = value;
             }
-            // $5011: PCM data. In write-mode (`$5010` bit 0 = 0), the low
-            // 7 bits drive the PCM channel output level. In read-mode the
-            // write is ignored.
-            0x5011 => {
-                if (self.audio.pcm_ctrl & 0x01) == 0 {
-                    self.audio.pcm_sample = value & 0x7F;
-                }
-            }
+            // $5011: the 8-bit PCM DAC, write mode only; `$00` trips the IRQ
+            // and leaves the DAC (v3.7.4, AO-2; was `value & 0x7F`, stored).
+            0x5011 => self.audio.write_pcm_data(value),
             // $5012-$5014: unused.
             0x5012..=0x5014 => {}
             // $5015: per-channel length-enable. Bit 0 -> pulse 1, bit 1 ->
@@ -1860,34 +1949,19 @@ impl Mapper for Mmc5 {
 
     #[cfg(feature = "mapper-audio")]
     fn mix_audio(&mut self) -> i32 {
-        // Two pulse outputs (each 0..=15) plus one 7-bit PCM level.
-        //
-        // PCM is silenced when `$5010` bit 0 = 1 (read-mode) -- the chip
-        // is then sourcing samples back to the CPU rather than outputting.
-        let p1 = i16::from(self.audio.pulse1.output());
-        let p2 = i16::from(self.audio.pulse2.output());
-        let pcm = if (self.audio.pcm_ctrl & 0x01) == 0 {
-            i16::from(self.audio.pcm_sample) // 0..=127
-        } else {
-            0
-        };
         // v2.1.6 — hardware-accurate levels. The nesdev wiki §"MMC5 audio" and
         // Mesen2 both note the MMC5 pulses use the SAME DAC/gain as the 2A03
-        // pulses, so a full-volume MMC5 square must be ~equal in loudness to a
-        // full-volume 2A03 square. A single pulse toggling 0↔15 must therefore
-        // swing the mixer by ~`0.1488 * 65536 ≈ 9755` raw units (the 2A03
-        // `pulse_table[15]` amplitude after the bus's `/65536` normalization) —
-        // i.e. a per-pulse scale of `9755/15 ≈ 650`. The 7-bit raw PCM keeps its
-        // documented ~half-gain relative to the pulses (`40 ≈ 650/16`). Peak
-        // stays in range: `(15+15)*650 + 127*40 = 24580 < i16::MAX`, so a Koei
-        // PCM-voice + dual-pulse passage never clips. Before v2.1.6 this was
-        // `256`/`16` (≈0.39x the 2A03 pulse — ~6.8 dB too quiet). Bias = half
-        // the peak so the AC signal is centred (the bus HPF removes any residual
-        // DC regardless). See `docs/mappers.md` §MMC5 audio. The scale/bias
-        // constants are shared with the NSF path so they can't drift.
-        let pulse_mix = (p1 + p2) * MMC5_PULSE_SCALE; // 0..=19500
-        let pcm_mix = pcm * MMC5_PCM_SCALE; // 0..=5080
-        i32::from((pulse_mix + pcm_mix) - MMC5_MIX_BIAS)
+        // pulses, so a full-volume MMC5 square must be ~equal in loudness to a full-volume
+        // 2A03 square. A single pulse toggling 0↔15 must therefore swing the
+        // mixer by ~`0.1488 * 65536 ≈ 9755` raw units (the 2A03
+        // `pulse_table[15]` amplitude after the bus's `/65536` normalization)
+        // — i.e. a per-pulse scale of `9755/15 ≈ 650`. The raw PCM keeps its
+        // documented ~half-gain per step (`40 ≈ 650/16`); v3.7.4 widened the
+        // DAC to 8 bits and stopped read mode from silencing it. Peak stays
+        // in range: `(15+15)*650 + 255*40 - 12290 = 17410 < i16::MAX`. See
+        // `docs/mappers.md` §MMC5 audio. The math lives in
+        // [`Mmc5Audio::mix`], shared with the NSF path so it cannot drift.
+        i32::from(self.audio.mix())
     }
 
     fn snoops_ppu_reads(&self) -> bool {
@@ -1977,11 +2051,14 @@ impl Mapper for Mmc5 {
     }
 
     fn irq_pending(&self) -> bool {
-        self.irq_pending && self.irq_enabled
+        // Two sources drive the one cartridge /IRQ line: the scanline IRQ
+        // and, since v3.7.4 (AO-2), the PCM IRQ (trip AND enable).
+        (self.irq_pending && self.irq_enabled) || self.audio.pcm_irq()
     }
 
     fn irq_acknowledge(&mut self) {
-        // MMC5 acks via reading $5204; we don't ack here.
+        // MMC5 acks via reading $5204 (scanline) or $5010 (PCM); we don't
+        // ack here.
     }
 
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
@@ -2015,6 +2092,13 @@ impl Mapper for Mmc5 {
             .push(("pending".into(), format!("{}", self.irq_pending)));
         info.irq_state
             .push(("in_frame".into(), format!("{}", self.in_frame)));
+        // v3.7.4 (AO-2): the PCM IRQ, the cartridge line's second source.
+        info.irq_state
+            .push(("pcm_trip".into(), format!("{}", self.audio.pcm_irq_trip)));
+        info.irq_state.push((
+            "pcm_enabled".into(),
+            format!("{}", self.audio.pcm_ctrl & 0x80 != 0),
+        ));
         info.irq_state.push((
             "detector".into(),
             format!(
@@ -2113,8 +2197,10 @@ impl Mapper for Mmc5 {
         out.push(self.det_idle_cycles);
         out.push(u8::from(self.det_read_this_cycle));
         out.push(u8::from(self.render_window));
-        // v8 tail (v3.7.4): the MMC5 audio frame divider, V8_TAIL_LEN bytes.
+        // v8 tail (v3.7.4): the MMC5 audio frame divider and the PCM IRQ
+        // trip, V8_TAIL_LEN bytes.
         out.extend_from_slice(&self.audio.frame_divider.to_le_bytes());
+        out.push(u8::from(self.audio.pcm_irq_trip));
         out
     }
 
@@ -2145,8 +2231,9 @@ impl Mapper for Mmc5 {
         // and earlier) is refused as well: its `in_frame` and
         // `scanline_counter` are the old line counter's, a line ahead of the
         // v3.5.0 detector's, and it carries no detector state.
-        // v8 (v3.7.4) loads v7 too: v8 only appends the audio frame divider,
-        // which a v7 state restores at its power-on phase, 0.
+        // v8 (v3.7.4) loads v7 too: v8 only appends the audio frame divider
+        // and the PCM IRQ trip, which a v7 state restores at power-on values
+        // (phase 0, trip clear).
         let version = if data.is_empty() { 0 } else { data[0] };
         if !(OLDEST_LOADABLE_VERSION..=SAVE_STATE_VERSION).contains(&version) {
             return Err(MapperError::UnsupportedVersion(version));
@@ -2209,7 +2296,7 @@ impl Mapper for Mmc5 {
         }
         // The audio frame divider wraps to 0 on reaching 7424, so it never
         // holds more than 7423 (v8).
-        let frame_divider = if version >= 8 {
+        let (frame_divider, pcm_irq_trip) = if version >= 8 {
             let v8 = &data[expected - V8_TAIL_LEN..];
             let d = u16::from_le_bytes([v8[0], v8[1]]);
             if d >= MMC5_AUDIO_FRAME_DIVIDER {
@@ -2218,9 +2305,16 @@ impl Mapper for Mmc5 {
                     MMC5_AUDIO_FRAME_DIVIDER - 1
                 )));
             }
-            d
+            // The trip is one latch bit.
+            if v8[2] > 1 {
+                return Err(MapperError::Invalid(format!(
+                    "MMC5 PCM IRQ trip byte {} is not 0 or 1",
+                    v8[2]
+                )));
+            }
+            (d, v8[2] != 0)
         } else {
-            0
+            (0, false)
         };
         let mut cur = 1usize;
         self.prg_mode = data[cur];
@@ -2341,8 +2435,9 @@ impl Mapper for Mmc5 {
         self.det_idle_cycles = data[cur + 4];
         self.det_read_this_cycle = data[cur + 5] != 0;
         self.render_window = data[cur + 6] != 0;
-        // v8 tail, validated above (0 for a v7 state).
+        // v8 tail, validated above (power-on values for a v7 state).
         self.audio.frame_divider = frame_divider;
+        self.audio.pcm_irq_trip = pcm_irq_trip;
         Ok(())
     }
 }
@@ -3831,24 +3926,154 @@ mod tests {
         assert_eq!(mix, 64 * 40 - 12290);
     }
 
+    // ---- v3.7.4 (AO-2, D3): the PCM channel per nesdev_wiki/MMC5_audio ----
+    //
+    // "$5011 ... 8-bit PCM data ... all 8 bits are used." "The MMC5's DAC is
+    // changed either by writing a value to $5011 (in write mode) or reading a
+    // value from $8000-BFFF (in read mode). If you try to assign a value of
+    // $00, the DAC is not changed; an IRQ is generated instead and must be
+    // acknowledged by reading $5010." The IRQ pseudocode: on a DAC write (write
+    // mode) or DAC read (read mode), irqTrip = (value == 0); on a $5010 write,
+    // irqEnable = bit 7; on a $5010 read, bit 7 = irqTrip AND irqEnable, then
+    // irqTrip = 0; "Cart /IRQ line= NOT(irqTrip AND irqEnable)".
+
     #[test]
     #[cfg(feature = "mapper-audio")]
-    fn audio_5010_read_mode_silences_pcm() {
+    fn audio_read_mode_keeps_the_dac_audible() {
+        // Read mode changes where the DAC's input comes from, not whether the
+        // DAC is heard (before v3.7.4 read mode silenced the channel).
         let mut m = fresh(8, 8);
-        m.cpu_write(0x5011, 100); // would mix to 100*16 above bias
-        let mix_write_mode = m.mix_audio();
-        // Switch to read-mode: PCM output is silenced.
+        m.cpu_write(0x5011, 100);
+        let write_mode = m.mix_audio();
         m.cpu_write(0x5010, 0x01);
-        let mix_read_mode = m.mix_audio();
-        // In read-mode the PCM contribution drops to 0, so mix returns to
-        // the bias only. The delta should equal the pre-switch PCM
-        // contribution.
-        assert_ne!(mix_write_mode, mix_read_mode);
-        // v2.1.6: bias is now -12290 (hardware-accurate 650/40 level scale).
-        assert_eq!(mix_read_mode, -12290);
-        // Also: writes to $5011 in read-mode are dropped.
+        assert_eq!(m.mix_audio(), write_mode, "the DAC holds 100 in read mode");
+        assert_eq!(write_mode, 100 * 40 - 12290);
+        // Direct writes are ignored in read mode.
         m.cpu_write(0x5011, 50);
         assert_eq!(m.audio.pcm_sample, 100);
+    }
+
+    #[test]
+    fn pcm_5011_takes_all_eight_bits() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5011, 0xC0);
+        assert_eq!(m.audio.pcm_sample, 0xC0, "bit 7 is data, not masked off");
+        m.cpu_write(0x5011, 0xFF);
+        assert_eq!(m.audio.pcm_sample, 0xFF);
+    }
+
+    #[test]
+    #[cfg(feature = "mapper-audio")]
+    fn pcm_eight_bit_level_reaches_the_mixer() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5011, 0xC0);
+        assert_eq!(m.mix_audio(), 0xC0 * 40 - 12290);
+    }
+
+    #[test]
+    fn pcm_zero_write_keeps_the_dac_and_trips_the_irq() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5010, 0x80); // write mode, IRQ enabled
+        m.cpu_write(0x5011, 0x40);
+        assert!(!m.irq_pending());
+        m.cpu_write(0x5011, 0x00);
+        assert_eq!(
+            m.audio.pcm_sample, 0x40,
+            "a $00 write does not change the DAC"
+        );
+        assert!(m.irq_pending(), "it raises the PCM IRQ instead");
+        assert_eq!(m.cpu_peek(0x5010), 0x80, "a peek sees the IRQ ...");
+        assert!(m.irq_pending(), "... and does not acknowledge it");
+        assert_eq!(m.cpu_read(0x5010), 0x80, "$5010 bit 7: trip AND enable");
+        assert!(!m.irq_pending(), "reading $5010 acknowledges");
+        assert_eq!(m.cpu_read(0x5010), 0x00, "the trip is clear");
+    }
+
+    #[test]
+    fn pcm_nonzero_write_clears_the_trip() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5010, 0x80);
+        m.cpu_write(0x5011, 0x00);
+        assert!(m.irq_pending());
+        m.cpu_write(0x5011, 0x22);
+        assert!(!m.irq_pending(), "irqTrip = 0 on a non-zero DAC write");
+        assert_eq!(m.audio.pcm_sample, 0x22);
+    }
+
+    #[test]
+    fn pcm_irq_line_is_trip_and_enable() {
+        let mut m = fresh(8, 8);
+        // Disabled: the trip latches but the line stays high.
+        m.cpu_write(0x5011, 0x00);
+        assert!(!m.irq_pending());
+        // Enabling afterwards asserts the line: /IRQ = NOT(trip AND enable).
+        m.cpu_write(0x5010, 0x80);
+        assert!(m.irq_pending());
+        // Disabling drops it without acknowledging; re-enabling raises it.
+        m.cpu_write(0x5010, 0x00);
+        assert!(!m.irq_pending());
+        assert_eq!(m.cpu_read(0x5010), 0x00, "bit 7 reads trip AND enable");
+        // That read cleared the trip even though bit 7 read 0.
+        m.cpu_write(0x5010, 0x80);
+        assert!(!m.irq_pending());
+    }
+
+    #[test]
+    fn pcm_irq_and_scanline_irq_share_the_cartridge_line() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5010, 0x80);
+        m.cpu_write(0x5011, 0x00);
+        assert!(m.irq_pending());
+        // `$5204` acknowledges only the scanline IRQ.
+        let _ = m.cpu_read(0x5204);
+        assert!(m.irq_pending(), "the PCM IRQ is not acknowledged by $5204");
+        let _ = m.cpu_read(0x5010);
+        assert!(!m.irq_pending());
+    }
+
+    #[test]
+    fn pcm_read_mode_latches_8000_to_bfff_reads() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5114, 0x81); // ROM bank 1 at $8000-$9FFF (mode 3)
+        m.cpu_write(0x5115, 0x82); // ROM bank 2 at $A000-$BFFF
+        m.cpu_write(0x5116, 0x83); // ROM bank 3 at $C000-$DFFF
+        m.cpu_write(0x5010, 0x81); // read mode, IRQ enabled
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert_eq!(m.audio.pcm_sample, 1, "a read of $8000 latches the DAC");
+        assert_eq!(m.cpu_read(0xBFFF), !2u8);
+        assert_eq!(m.audio.pcm_sample, !2u8, "so does $BFFF");
+        assert_eq!(m.cpu_read(0xC000), 3);
+        assert_eq!(m.audio.pcm_sample, !2u8, "$C000 is outside the window");
+        assert_eq!(m.cpu_peek(0x8000), 1);
+        assert!(!m.irq_pending());
+        // A $00 byte read keeps the DAC and trips the IRQ, as a $00 write does.
+        assert_eq!(m.cpu_read(0x8001), 0);
+        assert_eq!(m.audio.pcm_sample, !2u8);
+        assert!(m.irq_pending());
+        assert_eq!(m.cpu_read(0x5010), 0x80);
+        assert!(!m.irq_pending());
+        // In write mode the same reads leave the DAC alone.
+        m.cpu_write(0x5010, 0x00);
+        let _ = m.cpu_read(0x8000);
+        assert_eq!(m.audio.pcm_sample, !2u8);
+    }
+
+    #[test]
+    fn pcm_trip_survives_a_save_state_and_a_v7_state_has_none() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5010, 0x80);
+        m.cpu_write(0x5011, 0x00);
+        let blob = m.save_state();
+        let mut other = fresh(8, 8);
+        other.load_state(&blob).unwrap();
+        assert!(other.irq_pending(), "the trip is saved");
+        // A v7 state predates the trip: it loads with the trip clear.
+        let mut v7 = blob[..blob.len() - V8_TAIL_LEN].to_vec();
+        v7[0] = 7;
+        let mut old = fresh(8, 8);
+        old.load_state(&v7).unwrap();
+        assert!(!old.audio.pcm_irq_trip);
+        assert!(!old.irq_pending());
     }
 
     /// `docs/mappers.md` rule 12: `load_state` refuses a value the board's own
@@ -4151,7 +4376,7 @@ mod tests {
         fresh(8, 8).load_state(&ok).expect("7423 is reachable");
         let mut bad = ok;
         let at = bad.len() - V8_TAIL_LEN;
-        bad[at..].copy_from_slice(&MMC5_AUDIO_FRAME_DIVIDER.to_le_bytes());
+        bad[at..at + 2].copy_from_slice(&MMC5_AUDIO_FRAME_DIVIDER.to_le_bytes());
         let mut target = fresh(8, 8);
         let before = target.save_state();
         assert!(matches!(
@@ -4163,6 +4388,14 @@ mod tests {
             before,
             "a refused load changes nothing"
         );
+        // The PCM IRQ trip is one bit: 2 is refused too (v8, AO-2).
+        let mut bad_trip = fresh(8, 8).save_state();
+        let last = bad_trip.len() - 1;
+        bad_trip[last] = 2;
+        assert!(matches!(
+            fresh(8, 8).load_state(&bad_trip),
+            Err(MapperError::Invalid(_))
+        ));
     }
 
     // ---- v2.7.2: PRG-RAM banks (core audit §5.3) ---------------------------

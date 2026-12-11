@@ -76,6 +76,17 @@ cycle-accurate core later replaced.
   the APU frame events any more, so MMC5 and the NSF mapper no longer
   advertise `frame_event_hook`. MMC5 save-state v8 carries the divider; a v7
   state still loads, at phase 0.
+- **MMC5 audio: the PCM channel follows the wiki** (v3.7.4 wave 3A, synthesis
+  AO-2, defect D3). `$5011` now uses all 8 bits (it was masked to 7). A `$00`
+  presented to the DAC no longer reaches it: the DAC keeps its level and the
+  PCM IRQ trips, and any other value clears the trip. `$5010` reads back bit 7
+  = trip AND enable and acknowledges, and the PCM IRQ drives the cartridge
+  /IRQ line beside the scanline IRQ. In read mode (`$5010` bit 0) CPU reads of
+  `$8000-$BFFF` feed the DAC, with the same `$00` rule, and the channel is no
+  longer silenced. The NSF player shares the 8-bit, `$00` and read-mode-audible
+  rules (its trip reaches no CPU). The IRQ trip joins MMC5 save-state v8; a v7
+  state loads with it clear. *Shin 4 Nin Uchi Mahjong* is the one commercial
+  `$5011` user; `mmc5_pcmread_test` was not available to run.
 - **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
   `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
   Bits 6-7 are open bus", so all four register addresses read the register.
