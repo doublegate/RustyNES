@@ -58,9 +58,10 @@
 //!   `sram()` (the `$6000` window that libretro, `RetroAchievements` and open
 //!   bus use) and is carried in save states.
 //! - **Image size.** The chip is 512 KiB; a PRG image is accepted when it is a
-//!   non-zero multiple of 16 KiB no larger than that, and a smaller one wraps
-//!   the bank number modulo its bank count. CHR-ROM is refused: the board has
-//!   only RAM on the PPU bus.
+//!   multiple of 16 KiB from 32 KiB to that, and a smaller one wraps the bank
+//!   number modulo its bank count. A 16 KiB image is refused: the flash
+//!   command address `5555h` is in the second bank, so one bank could never
+//!   be flashed. CHR-ROM is refused: the board has only RAM on the PPU bus.
 //!
 //! `BestEffort` (ADR 0011): page-only, no dump staged.
 
@@ -103,16 +104,19 @@ impl Nes4mrom512 {
     ///
     /// # Errors
     ///
-    /// [`MapperError::Invalid`] when the PRG is not a non-zero multiple of
-    /// 16 KiB no larger than the 512 KiB chip, or when the image carries
-    /// CHR-ROM.
+    /// [`MapperError::Invalid`] when the PRG is not a multiple of 16 KiB
+    /// from 32 KiB (the flash command `5555h` lies in the second bank) to the
+    /// 512 KiB chip, or when the image carries CHR-ROM.
     pub fn new(prg_rom: Box<[u8]>, chr_rom: &[u8]) -> Result<Self, MapperError> {
-        if prg_rom.is_empty()
+        // At least two banks: the flash command `5555h` lies in the second
+        // 16 KiB (`$9555` with bank 1), so a one-bank image could never
+        // receive a command (review of #709).
+        if prg_rom.len() < 2 * PRG_BANK_16K
             || !prg_rom.len().is_multiple_of(PRG_BANK_16K)
             || prg_rom.len() > FLASH_LEN
         {
             return Err(MapperError::Invalid(format!(
-                "mapper 595 PRG-ROM size {} is not a non-zero multiple of 16 KiB up to 512 KiB",
+                "mapper 595 PRG-ROM size {} is not a multiple of 16 KiB from 32 KiB to 512 KiB",
                 prg_rom.len()
             )));
         }
@@ -488,9 +492,15 @@ mod tests {
         assert_eq!(m.cpu_read(0x8000), 2);
         assert_eq!(m.cpu_read(0xC000), 3);
         assert!(Nes4mrom512::new(vec![0u8; 0x2000].into_boxed_slice(), &[]).is_err());
+        // One 16 KiB bank cannot hold the `5555h` command address.
+        assert!(Nes4mrom512::new(vec![0u8; PRG_BANK_16K].into_boxed_slice(), &[]).is_err());
         assert!(Nes4mrom512::new(vec![0u8; 2 * FLASH_LEN].into_boxed_slice(), &[]).is_err());
         assert!(
-            Nes4mrom512::new(vec![0u8; PRG_BANK_16K].into_boxed_slice(), &[0u8; 0x2000]).is_err()
+            Nes4mrom512::new(
+                vec![0u8; 2 * PRG_BANK_16K].into_boxed_slice(),
+                &[0u8; 0x2000]
+            )
+            .is_err()
         );
     }
 

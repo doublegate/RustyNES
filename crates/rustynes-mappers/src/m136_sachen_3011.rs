@@ -175,6 +175,16 @@ impl Sachen3011 {
         addr & 0xE100 == 0x4100
     }
 
+    /// The read port's `[..RR RRRR]` at `addr` (`$4100-$5FFF`), or `$00`
+    /// where it is not decoded (the bus treats those as open bus).
+    fn peek_port(&self, addr: u16) -> u8 {
+        if Self::read_port_decoded(addr) {
+            self.txc.read() & 0x3F
+        } else {
+            0
+        }
+    }
+
     fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
@@ -223,12 +233,18 @@ impl Mapper for Sachen3011 {
                 // v3.7.4 the read used the write decode (`addr & $0103 ==
                 // $0100`) and `$4101-$4103` read as open bus. D7-D6 are open
                 // bus (`cpu_read_driven_mask`).
-                let v = if Self::read_port_decoded(addr) {
-                    self.txc.read() & 0x3F
-                } else {
-                    0
-                };
-                self.txc.write(addr, 0); // refresh output (read has side-effects).
+                let v = self.peek_port(addr);
+                // The pre-v3.7.4 model replays a `$00` write on a read of the
+                // OLD read decode (`addr & $0103 == $0100`, the `$4100`
+                // mirrors), which the page does not describe. It is kept only
+                // there, exactly as before, so no existing behaviour moves;
+                // the addresses v3.7.4 newly decodes (`$4101-$4103` and their
+                // mirrors) read without it, so a read of `$4102` cannot clear
+                // Input (review of #709). The replay itself is a recorded
+                // follow-up in `docs/mappers.md`.
+                if addr & 0x0103 == 0x0100 {
+                    self.txc.write(addr, 0);
+                }
                 v
             }
             0x8000..=0xFFFF => {
@@ -243,6 +259,15 @@ impl Mapper for Sachen3011 {
                 self.prg_rom[(addr as usize & 0x7FFF) % self.prg_rom.len()]
             }
             _ => 0,
+        }
+    }
+
+    /// Side-effect-free read for the debugger: the port's value without the
+    /// legacy write replay `cpu_read` performs.
+    fn cpu_peek(&mut self, addr: u16) -> u8 {
+        match addr {
+            0x4100..=0x5FFF => self.peek_port(addr),
+            _ => self.cpu_read(addr),
         }
     }
 
@@ -437,6 +462,37 @@ mod tests {
             );
         }
         assert_eq!(m.cpu_read_driven_mask(0x8000), 0xFF);
+    }
+
+    /// Review of #709: reads at the newly decoded addresses must not replay a
+    /// write. CodeRabbit's case: Input = `$2D` and Register <- Input, then a
+    /// read of `$4102`; a later copy still takes `$2D`, so CHR bank 5.
+    #[test]
+    fn m136_new_read_addresses_have_no_write_side_effect() {
+        let mut m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4102, 0x2D);
+        m.cpu_write(0x4100, 0x00);
+        let _ = m.cpu_read(0x4102);
+        let _ = m.cpu_read(0x4101);
+        let _ = m.cpu_read(0x4103);
+        m.cpu_write(0x4100, 0x00);
+        m.cpu_write(0x8000, 0x00);
+        assert_eq!(m.ppu_read(0x0000), 5, "a $4102 read must not clear Input");
+    }
+
+    /// The debugger's peek reads the port without mutating the chip, at
+    /// `$4100` too.
+    #[test]
+    fn m136_cpu_peek_is_side_effect_free() {
+        let mut m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x4102, 0x03);
+        m.cpu_write(0x4100, 0x00);
+        let blob = m.save_state();
+        for addr in [0x4100u16, 0x4101, 0x4102, 0x4103, 0x5100] {
+            let v = m.cpu_peek(addr);
+            assert_eq!(v, m.peek_port(addr));
+        }
+        assert_eq!(m.save_state(), blob, "peeks left the chip unchanged");
     }
 
     #[test]

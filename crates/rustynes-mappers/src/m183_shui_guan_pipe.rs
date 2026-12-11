@@ -32,6 +32,15 @@
 //! The VRC4 supplies the `$8000-$FFFF` PRG banking, the 1 KiB CHR banks, the
 //! mirroring register and the IRQ counter unchanged.
 //!
+//! **The `$9000` group is decoded by chip register** (`VRC2_and_VRC4`,
+//! "Registers"): chip `$9000` (CPU `$9000`) is the nametable arrangement and
+//! chip `$9002` (CPU `$9008`) the PRG swap mode; chip `$9001` (CPU `$9004`)
+//! and `$9003` (CPU `$900C`) change neither on this board. The shared
+//! `Vrc4::cpu_write` picks swap versus mirroring by the chip's A0, a
+//! pre-existing defect it shares with mappers 21/23/25 whose fix would move
+//! their goldens, so this wrapper translates the two live registers (review
+//! of #709); see `cpu_write`.
+//!
 //! Choices the page does not make, each pinned by a test below:
 //!
 //! - **No PRG-RAM.** The `$6000-$7FFF` window is PRG-ROM, so the board
@@ -128,6 +137,24 @@ impl Mapper for ShuiGuanPipe183 {
             // bits; the data bus is ignored. The write does not reach the
             // VRC4, whose own `$6000` RAM is not on this board.
             0x6000..=0x7FFF => self.prg_6000 = (addr & 0x0F) as u8,
+            // The `$9000` group by CHIP register (chip A0 = CPU A2, chip A1 =
+            // CPU A3; `VRC2_and_VRC4`, "Registers"): chip `$9000` is the
+            // nametable arrangement, chip `$9002` (A1) the PRG swap mode
+            // ("VRC4 only has this register at $9000 only. $9002 is used to
+            // select PRG swap mode instead"), chip `$9003` the external
+            // select (nothing on this board) and chip `$9001` nothing on a
+            // VRC4. The shared `Vrc4::cpu_write` picks swap versus mirroring
+            // by the chip's A0 instead (a pre-existing defect it shares with
+            // mappers 21/23/25, whose fix moves their goldens and is
+            // recorded for a later ticket), so this board translates its two
+            // live registers onto the addresses that arm decodes as intended:
+            // `$9000` stays `$9000`, and chip `$9002` (CPU `$9008`) goes in
+            // as CPU `$9004` (A2 set = the arm's swap path).
+            0x9000..=0x9FFF => match (addr >> 2) & 0x03 {
+                0 => self.inner.cpu_write(0x9000, value),
+                2 => self.inner.cpu_write(0x9004, value),
+                _ => {}
+            },
             _ => self.inner.cpu_write(addr, value),
         }
     }
@@ -313,6 +340,34 @@ mod tests {
         assert_eq!(m.debug_info().mapper_id, 183);
     }
 
+    /// Review of #709: chip `$9000` (CPU `$9000`) is the mirroring register
+    /// and chip `$9002` (CPU `$9008`, chip A1 = CPU A3) the PRG swap mode;
+    /// CPU `$9004` (chip `$9001`) and `$900C` (chip `$9003`) change neither.
+    #[test]
+    fn m183_9000_group_decodes_by_chip_register() {
+        let mut m = board();
+        m.cpu_write(0x8000, 9);
+        assert_eq!(m.cpu_read(0x8000), 9);
+        assert_eq!(m.cpu_read(0xC000), 30, "swap off: $C000 = second-to-last");
+        // Chip $9002: swap mode on, mirroring untouched.
+        let before = m.current_mirroring();
+        m.cpu_write(0x9008, 0x02);
+        assert_eq!(m.cpu_read(0x8000), 30, "swap on: $8000 = second-to-last");
+        assert_eq!(m.cpu_read(0xC000), 9);
+        assert_eq!(m.current_mirroring(), before);
+        // Chip $9000: mirroring, swap untouched.
+        m.cpu_write(0x9000, 0x01);
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+        m.cpu_write(0x9000, 0x00);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(m.cpu_read(0x8000), 30);
+        // Chip $9001 and $9003 change neither.
+        m.cpu_write(0x9004, 0x03);
+        m.cpu_write(0x900C, 0x00);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(m.cpu_read(0x8000), 30);
+    }
+
     /// A ROM with fewer than 16 banks wraps the latch modulo its bank count.
     #[test]
     fn m183_window_wraps_on_a_small_rom() {
@@ -348,5 +403,15 @@ mod tests {
         assert!(m3.load_state(&bad).is_err());
         assert_eq!(m3.cpu_read(0x6000), 1, "a refused state changes nothing");
         assert!(m3.load_state(&blob[..1]).is_err());
+
+        // Review of #709: a correct-length blob whose inner mirroring byte
+        // is invalid is refused before any inner register changes.
+        let mut bad_inner = blob;
+        bad_inner[2 + 1] = 0x07; // inner PRG_lo
+        bad_inner[2 + 12] = 0xFF; // inner mirroring: invalid
+        let mut m4 = board();
+        m4.cpu_write(0x8000, 2);
+        assert!(m4.load_state(&bad_inner).is_err());
+        assert_eq!(m4.cpu_read(0x8000), 2, "the inner PRG bank was not changed");
     }
 }

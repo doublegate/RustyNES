@@ -52,10 +52,13 @@
 //! represents the bank order as it was understood before January 2020" --
 //! "the PRG mask ROM address lines A13-A18 are connected in reverse order".
 //! So under 552 the 8 KiB bank number is the low six register bits reversed,
-//! `(value & $3F).reverse_bits() >> 2`, and up to 512 KiB is addressable,
-//! where 82 stops at 128 KiB (`value >> 2` keeps bits 7-6, which the page says
-//! "is not connected to any ASIC pin"; the 82 path is left exactly as it was,
-//! so no existing 82 dump moves). The two numbers describe one cartridge
+//! `(value & $3F).reverse_bits() >> 2`, and up to 512 KiB is addressable.
+//! The page says 82's reading "does not support more than 128 KiB of PRG" on
+//! hardware, and that the "bit 6 denotes PRG A17" translation cannot work
+//! because bit 6 "is not connected to any ASIC pin". This model's 82 path
+//! applies `value >> 2` unmasked, so on an 82 image larger than 128 KiB bits
+//! 7-6 do reach further banks (a register write of `$80` selects bank 32 of
+//! 64). It is left exactly as it was, so no existing 82 dump moves. The two numbers describe one cartridge
 //! dumped in two orders: a 128 KiB 82 image whose 8 KiB bank `b` is moved to
 //! bank `rev4(b)` is a 552 image that the same register writes run
 //! identically, which `m552_runs_an_82_image_with_its_banks_reordered` pins.

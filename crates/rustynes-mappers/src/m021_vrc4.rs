@@ -489,11 +489,11 @@ impl Mapper for Vrc4 {
                 got: data.len(),
             });
         }
-        self.prg_lo = data[1];
-        self.prg_mid = data[2];
-        self.prg_swap = data[3] != 0;
-        self.chr.copy_from_slice(&data[4..12]);
-        self.mirroring = match data[12] {
+        // Every fallible field is decoded before the first assignment, so a
+        // refused state leaves the board as it was (v3.7.4, review of #709:
+        // the mirroring byte used to be checked after the PRG and CHR
+        // registers had already been overwritten).
+        let mirroring = match data[12] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
             2 => Mirroring::SingleScreenA,
@@ -502,16 +502,22 @@ impl Mapper for Vrc4 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
+        let irq_prescaler = i32::from_le_bytes(
+            data[18..22]
+                .try_into()
+                .map_err(|_| MapperError::Invalid("prescaler".into()))?,
+        );
+        self.prg_lo = data[1];
+        self.prg_mid = data[2];
+        self.prg_swap = data[3] != 0;
+        self.chr.copy_from_slice(&data[4..12]);
+        self.mirroring = mirroring;
         self.irq_latch = data[13];
         self.irq_counter = data[14];
         self.irq_enabled = data[15] != 0;
         self.irq_enable_after_ack = data[16] != 0;
         self.irq_mode_scanline = data[17] != 0;
-        self.irq_prescaler = i32::from_le_bytes(
-            data[18..22]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("prescaler".into()))?,
-        );
+        self.irq_prescaler = irq_prescaler;
         self.irq_pending = data[22] != 0;
         self.vram.copy_from_slice(&data[23..core_len]);
         let (prg, chr) = data[core_len..].split_at(self.prg_ram.len());
