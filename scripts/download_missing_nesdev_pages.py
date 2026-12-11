@@ -74,6 +74,7 @@ afterwards, as for any raw download::
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import re
 import sys
@@ -341,6 +342,33 @@ def title_to_local_filename(title: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", title.strip().replace(" ", "_")) + ".xhtml"
 
 
+def exclusive_write(dest: Path, body: bytes) -> None:
+    """Create ``dest`` and write ``body`` to it, refusing if anything exists there.
+
+    ``O_CREAT | O_EXCL`` makes "does a backup already exist" and "create it"
+    one step, so a backup that appears between a check and the write can
+    never be replaced (a dangling symlink counts as existing). Raises
+    ``FileExistsError`` in that case; a failed write removes the partial
+    file. For the stale-copy backups, which must never overwrite an earlier
+    run's copy (v3.7.4 audit of #719's Antigravity round).
+    """
+    # Mode "x" is O_CREAT | O_EXCL (with O_CLOEXEC and, on Windows, binary
+    # mode); a FileExistsError from `open` leaves nothing to clean up.
+    fh = open(dest, "xb")  # noqa: SIM115 - closed by the `with` below
+    try:
+        # The flush in `with`'s exit (a full disk, an I/O error) is inside
+        # the `try` too, so a partial backup is never left behind.
+        with fh:
+            fh.write(body)
+    except BaseException:
+        # Best effort: a failing cleanup must not replace the original error.
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def atomic_write(dest: Path, body: bytes) -> None:
     """Write ``body`` to a temporary sibling, then rename it over ``dest``.
 
@@ -392,6 +420,11 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             wiki_title.startswith("/")
             or {".", ".."} & set(wiki_title.split("/"))
             or re.search(r"[#?\\<>\[\]{}|]", wiki_title)
+            # ASCII control characters (a pasted newline or tab included) are
+            # no part of a page title either (v3.7.4 audit of #704). Checked
+            # on the title AS GIVEN: `strip()` above would hide a leading or
+            # trailing newline or tab (#719 review).
+            or re.search(r"[\x00-\x1f\x7f]", title)
         ):
             print(f"error: title {title!r} is not a wiki page title", file=sys.stderr)
             return 2
@@ -418,7 +451,15 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if backup_dir.exists() and not backup_dir.is_dir():
             print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
             return 2
-        clashes = [d.name for d in existing if (backup_dir / d.name).exists()]
+        # Over EVERY planned page, not only those on disk now: a page that
+        # appears during the run is backed up too, and must not overwrite an
+        # earlier run's stale copy either (v3.7.4 audit of #704). A dangling
+        # symlink counts as taken.
+        clashes = [
+            dest.name
+            for _, _, dest in plan
+            if (backup_dir / dest.name).exists() or (backup_dir / dest.name).is_symlink()
+        ]
         if clashes:
             print(
                 f"error: {len(clashes)} backup(s) already exist in {backup_dir} "
@@ -426,6 +467,74 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
                 "stale copy is overwritten",
                 file=sys.stderr,
             )
+            return 2
+
+    if args.report:
+        # Checked before any request, as every other refusal is: an
+        # unwritable report used to fail only after every page had been
+        # fetched and replaced (v3.7.4 audit of #704).
+        given = Path(args.report).absolute()
+        # The directory the report's own entry lives in, resolved the way the
+        # OS will open it (symlinks first, then `..`): never `normpath`, which
+        # collapses `..` lexically and so misreads `<link-into-mirror>/../r.md`
+        # (#719 review). `<mirror>/../r.md` resolves outside and is accepted.
+        # A symlink loop makes `resolve()` raise (RuntimeError before Python
+        # 3.13, OSError after); refuse it here like any other bad path.
+        try:
+            report = given.resolve()
+            mirror = target.resolve()
+            entry_dir = given.parent.resolve()
+        except (OSError, RuntimeError) as exc:
+            print(f"error: --report {args.report} cannot be resolved: {exc}", file=sys.stderr)
+            return 2
+        # Newer Pythons resolve a symlink loop without raising; `stat` still
+        # reports ELOOP, which the final write would hit after the fetches.
+        if given.is_symlink():
+            try:
+                os.stat(given)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    print(f"error: --report {args.report} is a symlink loop", file=sys.stderr)
+                    return 2
+        if report.is_dir():
+            print(f"error: --report {report} is a directory", file=sys.stderr)
+            return 2
+        # A report inside the --backup-dir that this run creates (before any
+        # request) is fine even though the directory does not exist yet; its
+        # creation is checked when it happens (#719 review).
+        in_new_backup_dir = (
+            backup_dir is not None and not backup_dir.exists() and entry_dir == backup_dir
+        )
+        # `given.parent` too: `resolve()` collapses `..` across a directory
+        # that does not exist, which the later open would not.
+        if not in_new_backup_dir and (not given.parent.is_dir() or not report.parent.is_dir()):
+            print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
+            return 2
+        # Both where the write lands and where its entry lives: a symlink
+        # inside the mirror that points outside it would otherwise pass, and
+        # the write would then go through the mirror's own entry.
+        if report.is_relative_to(mirror) or entry_dir.is_relative_to(mirror):
+            print("error: --report must be outside the mirror", file=sys.stderr)
+            return 2
+        # Nor may it be the path of a stale copy this run keeps: the report
+        # is written last and would overwrite that backup (#719 review).
+        if backup_dir is not None and any(
+            report == backup_dir / dest.name for _, _, dest in plan
+        ):
+            print(f"error: --report {report} is a backup this run writes", file=sys.stderr)
+            return 2
+        # An existing report is truncated in place, which needs only the
+        # file to be writable; creating one needs its directory (#719 review).
+        writable = (
+            in_new_backup_dir
+            or (
+                os.access(report, os.W_OK)
+                if report.exists()
+                else os.access(report.parent, os.W_OK | os.X_OK)
+            )
+        )
+        if not writable:
+            print(f"error: --report {report} is not writable", file=sys.stderr)
             return 2
 
     if args.dry_run:
@@ -463,7 +572,17 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
                     failed.append(f"{dest.name} (appeared during the run; no --backup-dir)")
                     print(f"  FAIL {dest.name:<45} appeared during the run; left untouched")
                     continue
-                atomic_write(backup_dir / dest.name, dest.read_bytes())
+                backup = backup_dir / dest.name
+                try:
+                    # Preflight found none; if one appeared since, refuse
+                    # rather than overwrite a stale copy kept by an earlier run.
+                    exclusive_write(backup, dest.read_bytes())
+                except FileExistsError:
+                    failed.append(f"{dest.name} (backup {backup} appeared during the run)")
+                    print(
+                        f"  FAIL {dest.name:<45} its backup appeared during the run; left untouched"
+                    )
+                    continue
                 atomic_write(dest, body)
                 refreshed.append(dest.name)
             else:

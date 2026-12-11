@@ -2164,6 +2164,40 @@ impl App {
         }
     }
 
+    /// [`Self::save_config`] for the sites that have no caller to hand an
+    /// error to (menu toggles, `RetroAchievements` login/logout, the recent-ROM
+    /// list): a failure is reported on stderr, as the periodic auto-save does,
+    /// instead of being dropped. Returns whether the save succeeded.
+    ///
+    /// v3.7.4 audit (#695's final Antigravity round): these sites used
+    /// `let _ = self.save_config();`, and since v3.7.2 a save also stages and
+    /// rotates the owner-only backups, so a failed backup, rotation or fsync
+    /// vanished without a word (a `RetroAchievements` token change included).
+    ///
+    /// The failure is also put in the status bar (#719 review: the desktop
+    /// launcher runs without a terminal, so stderr alone reached nobody), and
+    /// written to stderr without `eprintln!`, which panics if stderr is a
+    /// closed or full pipe: a failed save must not end the session. A caller
+    /// that reports its own success sets that status BEFORE calling this, so
+    /// a failure replaces it rather than the other way round.
+    fn save_config_or_warn(&mut self) -> bool {
+        match self.save_config() {
+            Ok(()) => true,
+            Err(e) => {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rustynes: saving the settings failed: {e}"
+                );
+                self.ui
+                    .set_status(crate::ui_shell::StatusMessage::error(format!(
+                        "Saving the settings failed: {e}"
+                    )));
+                false
+            }
+        }
+    }
+
     /// v3.7.2 — whether this native session was started WITH a ROM argument,
     /// whatever its bytes turn out to be. `on_gfx_ready` starts the console
     /// exactly when this is true, so an empty or invalid file fails in
@@ -2568,7 +2602,6 @@ impl App {
         // status toast. Resuming from a user pause is intentional: loading a ROM
         // is an explicit "start playing this" gesture.
         self.config.recent_roms.add(path.to_path_buf());
-        let _ = self.save_config();
         if self.ui.paused {
             self.set_paused(false);
         }
@@ -2577,6 +2610,9 @@ impl App {
                 "Loaded: {}",
                 self.rom_label
             )));
+        // After the "Loaded" status, so a failed save's error replaces it
+        // (#719 review).
+        self.save_config_or_warn();
         eprintln!("rustynes: loaded {}", path.display());
     }
 
@@ -2690,7 +2726,7 @@ impl App {
             };
             if let Some(key) = key {
                 self.config.graphics.hd_packs.insert(key, path);
-                let _ = self.save_config();
+                self.save_config_or_warn();
             }
         }
     }
@@ -2755,14 +2791,15 @@ impl App {
                 .as_ref()
                 .map(|n| crate::save_state::hex_sha256(n.rom_sha256()))
         };
-        if let Some(key) = key
-            && self.config.graphics.hd_packs.remove(&key).is_some()
-        {
-            let _ = self.save_config();
-        }
+        // The success status first, so a failed save's error replaces it.
         self.ui.set_status(crate::ui_shell::StatusMessage::success(
             "HD pack unloaded".to_string(),
         ));
+        if let Some(key) = key
+            && self.config.graphics.hd_packs.remove(&key).is_some()
+        {
+            self.save_config_or_warn();
+        }
     }
 
     /// v1.7.0 "Forge" G5 — start recording an HD-pack STARTER pack from live
@@ -5829,13 +5866,13 @@ impl App {
                 // succeeds (polled in `persist_ra_token_if_new`).
                 self.config.retroachievements.username = username;
                 self.config.retroachievements.enabled = true;
-                let _ = self.save_config();
+                self.save_config_or_warn();
             }
             CheevosRequest::Logout => {
                 ra.logout();
                 self.config.retroachievements.token.clear();
                 self.config.retroachievements.enabled = false;
-                let _ = self.save_config();
+                self.save_config_or_warn();
             }
             CheevosRequest::SetHardcore(on) => self.set_ra_hardcore(on),
         }
@@ -5896,7 +5933,6 @@ impl App {
         }
         let switched_on = self.ra.as_mut().is_some_and(|ra| ra.set_hardcore(on));
         self.config.retroachievements.hardcore = on;
-        let _ = self.save_config();
         if let Some(debugger) = self.debugger.as_mut() {
             debugger.set_hardcore_active(on);
         }
@@ -5920,6 +5956,9 @@ impl App {
                 debugger.reapply_genie_codes(nes);
             }
         }
+        // Last, after any status above, so a failed save's error replaces it
+        // (#719 review).
+        self.save_config_or_warn();
     }
 
     /// v2.7.0 — if a login just completed, persist the returned token to config
@@ -5945,7 +5984,7 @@ impl App {
             {
                 self.config.retroachievements.username = name;
             }
-            let _ = self.save_config();
+            self.save_config_or_warn();
         }
     }
 
@@ -6014,10 +6053,11 @@ impl App {
             }
             MenuAction::ClearRecent => {
                 self.config.recent_roms.paths.clear();
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = self.save_config();
+                // The status first, so a failed save's error replaces it.
                 self.ui
                     .set_status(StatusMessage::info("Recent ROMs cleared"));
+                #[cfg(not(target_arch = "wasm32"))]
+                self.save_config_or_warn();
             }
             MenuAction::CloseRom => {
                 self.close_rom();
@@ -7718,7 +7758,7 @@ impl App {
             }
         }
         self.config.graphics.palette_file = None;
-        let _ = self.save_config();
+        self.save_config_or_warn();
     }
 
     /// v1.0.0 — set the emulation-speed factor (one of [`Self::SPEED_PRESETS`],
@@ -8417,9 +8457,10 @@ impl App {
         let np = &self.config.netplay;
         let base = np.edge_publish.then(|| np.hosted_base()).flatten()?;
         let (key, minted_key) = self.config.netplay.edge_publish_key_or_mint();
-        if minted_key {
-            let _ = self.save_config();
-        }
+        // Saved here, before the `?` below, so a minted key persists even if
+        // no URL is built; a failure then keeps the status bar (#719 review:
+        // the spectator notice below would otherwise replace the error).
+        let saved = !minted_key || self.save_config_or_warn();
         // Viewers present no key, so an empty match id is minted random
         // (unguessable) for this session only, and announced so the host can
         // pass it on.
@@ -8427,7 +8468,7 @@ impl App {
         // The URL first: a base or key `spectate_url` refuses publishes
         // nothing, so the id must not be announced as watchable (#648, agy).
         let url = rustynes_netplay::spectate_url(&base, &match_id, Some(&key))?;
-        if minted_id {
+        if minted_id && saved {
             self.ui.set_status(StatusMessage::info(format!(
                 "Spectators can watch this match through the relay with id {match_id} \
                  (a new id each match)"
@@ -12897,7 +12938,7 @@ impl ApplicationHandler<AppEvent> for App {
                         gfx.disable_crt();
                         Self::apply_ntsc_mode(gfx, &self.config.graphics);
                     }
-                    let _ = self.save_config();
+                    self.save_config_or_warn();
                 }
                 if settings.crt_scanline
                     && let Some(gfx) = self.gfx.as_mut()
@@ -13356,6 +13397,32 @@ mod tests {
             "the MRU list is updated in memory"
         );
         app.close_rom();
+    }
+
+    /// v3.7.4 audit (#695's final Antigravity round): a failed settings save
+    /// at a site with no caller to return it to is reported, not dropped.
+    /// The destination sits under a regular FILE, so the save fails on every
+    /// platform without touching anything outside the tempdir.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_settings_save_is_reported() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").expect("write the blocker");
+        let mut app = test_app(None);
+        app.config_path = Some(blocker.join("config.toml"));
+        assert!(app.save_config().is_err(), "the save itself fails");
+        assert!(!app.save_config_or_warn(), "and the wrapper says so");
+        assert!(
+            app.ui
+                .status_message
+                .as_ref()
+                .is_some_and(|m| m.text.starts_with("Saving the settings failed")),
+            "and the status bar shows it"
+        );
+        app.config_path = Some(dir.path().join("config.toml"));
+        assert!(app.save_config_or_warn(), "a writable destination saves");
+        assert!(dir.path().join("config.toml").exists());
     }
 
     /// v3.7.2 — a bare launch starts in exactly the state File > Close ROM

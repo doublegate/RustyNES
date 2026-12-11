@@ -216,7 +216,7 @@ gradle wrapper --gradle-version 8.11.1   # first time, materialises ./gradlew
 ./gradlew :app:bundlePlayRelease         # play release AAB
 ```
 
-**Prebuilt Rust (`-PrustynesPrebuiltLibs=<dir>`, v3.7.0).** With this property
+**Prebuilt Rust (`-PrustynesPrebuiltLibs=<dir>`, v3.7.1).** With this property
 set, `preBuild` depends on `usePrebuiltRust` instead of `uniffiBindgen` (and so
 `cargoNdkBuild`): no cargo runs, and the libraries and bindings are copied from
 `<dir>` into the same two places the cargo tasks write. The layout is what CI's
@@ -411,7 +411,7 @@ both crates for arm64 + x86_64, generates the Kotlin bindings, checks **16 KB EL
 alignment** on the shipped arm64 `.so`, and uploads the libraries and bindings
 (`rustynes-android-prebuilt`). The JVM unit-test job and the best-effort AAB
 bundle download that artifact and pass `-PrustynesPrebuiltLibs` (above), so
-neither installs Rust or re-runs cargo-ndk (since v3.7.0; until then each
+neither installs Rust or re-runs cargo-ndk (since v3.7.1; until then each
 repeated the whole cross-build through `cargoNdkBuild`). It is **not** a
 required check — accuracy is gated only on host CI.
 

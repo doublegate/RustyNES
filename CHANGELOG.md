@@ -142,6 +142,49 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The final Antigravity rounds of #695-#714 and twelve older PRs
+  (#597-#671), answered** (v3.7.4 audit). agy edits one comment per PR in
+  place, and on 29 merged PRs its last round was newer than the last reply,
+  so nobody had read it. Every item was
+  triaged against `main`; the real ones are fixed here:
+  - **CI:** `scripts/ci/isolated-home.sh` handed native `rustup` an MSYS
+    `RUSTUP_HOME` on Windows (`/c/Users/<user>/.rustup`, seen in the `test
+    (windows-latest)` log); it now converts `CARGO_HOME` and `RUSTUP_HOME`
+    with `cygpath -m`. A `thin` `test_roms_profile` dispatch runs `test-roms`
+    with the cargo cache off, so it can no longer restore, or on `main` save,
+    the default fat-LTO cache. The wiki refresh script's unit tests now run in
+    the lint job. `full-build` sets `RUSTYNES_REQUIRE_EXE_ICON` for the whole
+    job, `web.yml` watches the web icon set, and `prune-deployments.sh` maps a
+    null or empty environment to `NONE` so its tab-separated fields stay
+    aligned. `scripts/coverage/coverage.py` has its executable bit back. The
+    UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
+  - **Frontend:** a settings save that fails at one of the eleven sites that
+    used to drop it (menu toggles, RetroAchievements login and logout, the
+    recent-ROM list) is shown in the status bar and written to stderr. The
+    sites that already logged a failure (the auto-save, palette and BIOS
+    paths) keep reporting it on stderr. The no-churn backup check reads at
+    most one byte more than the config it compares. In unit tests
+    `Config::default_path` is `None` even with `RUSTYNES_CONFIG_DIR` set. The
+    three *ring* TLS agents name `TlsProvider::Rustls` explicitly, and the
+    deprecation allowance covers only the one deprecated call.
+  - **Tests and tooling:** the REUSE licence-expression audit requires
+    `GPL-3.0-or-later` beside the upstream licence and reads more comment
+    forms; the RP2A03H AccuracyCoin parity test compares raw result bytes; the
+    VRC4 unconnected-line test can now see a misdecoded swap; two MMC5 PCM
+    read-mode edges are pinned; the MMC5 clock test's latency bound is 13
+    cycles, not 10; the patch fuzz target's IPS truncation length has its own
+    bytes, and its `detect_and_apply` IPS case is held to the IPS bound; the
+    wiki refresh script refuses, before any request, control characters in a
+    title, a backup clash for any planned page and an unusable `--report`;
+    a backup that appears during the run fails that page only (the run goes
+    on, and the report is still written after the loop).
+  - **Docs:** corrected counts (AccuracyCoin's 30, not 31, unrecorded
+    sub-test builds; the digest analyses' summary tallies), a ticket for the
+    mapper 136 follow-ups (`T-M136-TXC-FOLLOWUPS`), the KI-1 plan row
+    (a battery write-back finishes, only a load is cancelled), and a rule in
+    `docs/agents/review-bots.md`: re-read agy's comment at its latest
+    `agy-reviewed-at` before every merge.
+
 - **A refused save-state load keeps the audio not yet drained** (v3.7.4,
   review on #713). The APU's queue of finished host-rate samples is not part
   of any snapshot, so the rollback after a refused load, which rebuilds the
@@ -302,12 +345,14 @@ cycle-accurate core later replaced.
   now uses the read's own gate and returns the latch. A DMC DMA that replays
   a halted `$2007` read now reports it to the mapper like any other PPUDATA
   read (mapper 185 counts it).
-- These five changes move no committed golden, snapshot or epoch fingerprint:
-  the mapper and core suites and the harness's `external_coverage`,
-  `external_extended`, `external_real_games` and `epoch_fingerprint` pass
-  unchanged with the test-ROM and commercial-ROM features (they include
-  *TwinBee 3*, *Creatom* and *Battle Rush* among the affected boards), so the
-  emulation epoch does not rise.
+- The six changes above (mappers 132, 184 and 185, the Bandai `$800D`
+  direction bit, the VRC2 latch, and the debugger's CPU peek) move no
+  committed golden, snapshot or epoch fingerprint: the mapper and core suites
+  and the harness's `external_coverage`, `external_extended`,
+  `external_real_games` and `epoch_fingerprint` pass unchanged with the
+  test-ROM and commercial-ROM features (they include *TwinBee 3*, *Creatom*
+  and *Battle Rush* among the affected boards), so on their own they would
+  not raise the emulation epoch. The RAMBO-1 change below does, to 11.
 - **Mapper 64 (Tengen RAMBO-1) now behaves like the chip, and a hardware
   test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
   (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
@@ -385,7 +430,7 @@ cycle-accurate core later replaced.
   moved). The mirror ROM is rebuilt from the same commit (an unpatched build
   reproduces upstream's ROM byte for byte).
 - **Every AccuracyCoin sub-test ROM is rebuilt from `a4807f1`.** All 34, of
-  which 31 had been built from upstream sources nobody recorded. 33 of the 34
+  which 30 had been built from upstream sources nobody recorded. 33 of the 34
   run the same entry as before, chosen by the result address each writes, and
   re-measure with the same verdict; what moved for them is the encoded
   `(suite, test)` index (upstream reordered its tables) and the frame each

@@ -15,6 +15,7 @@ directory equal to the mirror destroyed the only copy.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -129,9 +130,8 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(self.calls, [])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX permission bits")
     def test_written_page_has_the_umask_mode(self) -> None:
-        import os
-
         umask = os.umask(0o022)
         try:
             self.assertEqual(self.run_main("--pages", "CNROM"), 0)
@@ -162,6 +162,146 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(self.calls, [])
         self.assertFalse(self.backup.exists())
+
+    # v3.7.4 audit of #704's final Antigravity round.
+
+    def test_control_characters_in_titles_are_refused(self) -> None:
+        for bad in ("RAMBO\n1", "A\tB", "A\x00B", "A\x7fB", "CNROM\n", "\tCNROM"):
+            with self.subTest(title=bad):
+                self.assertEqual(self.run_main("--pages", bad), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_backup_clash_for_a_page_not_yet_on_disk_is_refused(self) -> None:
+        # The page is new now, but if it appeared during the run its backup
+        # would overwrite this earlier stale copy.
+        self.backup.mkdir()
+        (self.backup / "CNROM.xhtml").write_bytes(b"EARLIER")
+        rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.backup / "CNROM.xhtml").read_bytes(), b"EARLIER")
+
+    def test_a_backup_that_appears_during_the_run_is_not_overwritten(self) -> None:
+        (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
+        real = dl.fetch
+
+        planted = False
+
+        def racing_fetch(url: str) -> tuple[int, bytes]:
+            # Something else writes the backup between preflight and write,
+            # exactly once: a rewrite on a later fetch could hide an overwrite
+            # or a deletion.
+            nonlocal planted
+            if not planted:
+                (self.backup / "RAMBO_1.xhtml").write_bytes(b"RACE")
+                planted = True
+            return real(url)
+
+        dl.fetch = racing_fetch
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup.parent / "report.md"
+        rc = self.run_main(
+            "--pages", "RAMBO-1", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
+        self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
+        # The run goes on past the clash, and the report is still written.
+        self.assertTrue((self.mirror / "CNROM.xhtml").read_bytes().startswith(b"NEW:"))
+        self.assertIn("FAILED RAMBO_1.xhtml", report.read_text())
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_symlink_loop_is_refused_before_any_request(self) -> None:
+        loop = self.backup.parent / "loop.md"
+        loop.symlink_to(loop)
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(loop)), 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_dangling_symlink_backup_counts_as_taken(self) -> None:
+        self.backup.mkdir()
+        (self.backup / "CNROM.xhtml").symlink_to(self.backup / "nowhere")
+        rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32", "Win32 collapses `missing\\..` before the filesystem")
+    def test_a_report_under_a_missing_directory_and_dotdot_is_refused(self) -> None:
+        report = self.backup.parent / "missing" / ".." / "r.md"
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_report_that_only_passes_through_the_mirror_is_accepted(self) -> None:
+        report = self.mirror / ".." / "r.md"
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
+        self.assertTrue((self.mirror.parent / "r.md").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_reached_through_a_link_into_the_mirror_is_refused(self) -> None:
+        (self.mirror / "sub").mkdir()
+        link = self.backup.parent / "into-mirror"
+        link.symlink_to(self.mirror / "sub")
+        rc = self.run_main("--pages", "CNROM", "--report", f"{link}/../r.md")
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_symlink_inside_the_mirror_is_refused(self) -> None:
+        outside = self.backup.parent / "elsewhere.md"
+        link = self.mirror / "r.md"
+        link.symlink_to(outside)
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(link)), 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "POSIX permissions")
+    def test_a_read_only_report_directory_is_refused(self) -> None:
+        ro = self.backup.parent / "ro"
+        ro.mkdir()
+        ro.chmod(0o500)
+        try:
+            self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(ro / "r.md")), 2)
+        finally:
+            ro.chmod(0o700)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "POSIX permissions")
+    def test_a_writable_report_in_a_read_only_directory_is_accepted(self) -> None:
+        ro = self.backup.parent / "ro2"
+        ro.mkdir()
+        report = ro / "r.md"
+        report.write_text("old")
+        ro.chmod(0o500)
+        try:
+            self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
+            self.assertIn("added `CNROM.xhtml`", report.read_text())
+        finally:
+            ro.chmod(0o700)
+
+    def test_a_report_in_the_backup_dir_this_run_creates_is_accepted(self) -> None:
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup / "report.md"
+        rc = self.run_main(
+            "--pages", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.backup / "CNROM.xhtml").read_bytes(), b"OLDC")
+        self.assertIn("refreshed `CNROM.xhtml`", report.read_text())
+
+    def test_a_report_named_like_a_planned_backup_is_refused(self) -> None:
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup / "CNROM.xhtml"
+        rc = self.run_main(
+            "--pages", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
+        for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):
+            with self.subTest(report=str(report)):
+                self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.mirror / "CNROM.xhtml").exists())
 
 
 if __name__ == "__main__":

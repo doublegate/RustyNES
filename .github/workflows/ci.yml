@@ -463,6 +463,13 @@ jobs:
       # core.fileMode=false trees (#667).
       - name: Antigravity reviewer selftest
         run: bash scripts/agy-review-selftest.sh
+      # The nesdev wiki mirror's `--pages` refresh (v3.7.4, #704) has a
+      # stdlib-only, network-free unittest suite (`fetch` is replaced), which
+      # nothing ran until the v3.7.4 audit of #704's final Antigravity round.
+      # ~0.1 s. `-I`: isolated mode; the test adds its own directory to
+      # `sys.path` explicitly.
+      - name: nesdev wiki refresh script tests
+        run: python3 -I scripts/test_download_missing_nesdev_pages.py
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # `rustynes-cosim` is EXCLUDED from the workspace, so `--workspace` above
@@ -745,6 +752,11 @@ jobs:
         # macos-15, not macos-14: the 14 image is deprecated (runner-images
         # #13518, brownouts from 2026-10-05, unsupported from 2026-11-02).
         os: [macos-15, windows-latest]
+    env:
+      # On Windows `build.rs` must embed the icon pack's `RustyNES.ico`; a
+      # resource-compiler failure is fatal (see the build step). Job-level so
+      # every cargo step of this job sees the same value.
+      RUSTYNES_REQUIRE_EXE_ICON: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -758,9 +770,12 @@ jobs:
       # `release.yml`). On macOS, the `RustyNES.app` bundle is assembled around
       # this build, then linted (`plutil`), signed ad hoc and verified
       # (`codesign --verify --strict`) by the same script the release runs.
+      # `RUSTYNES_REQUIRE_EXE_ICON` is job-level (`env:` above), not on this
+      # step: `build.rs` declares `rerun-if-env-changed` on it, so a value set
+      # here and unset on the test step below re-ran the build script and
+      # rebuilt the crate there (v3.7.4 audit of #656's final Antigravity
+      # round).
       - run: cargo build -p rustynes-frontend --features full --locked
-        env:
-          RUSTYNES_REQUIRE_EXE_ICON: "1"
       - name: RustyNES.app assembles, lints and verifies (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -840,6 +855,16 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           cache-key: test-roms
+          # T-CI-TESTROMS-LTO: a `thin` dispatch runs with NO cargo cache, so
+          # it can neither restore nor save one. Its override is exported
+          # after rust-setup (below), so rust-cache would have hashed the
+          # default profile into the key: the run restored the fat-LTO cache,
+          # and a `thin` dispatch on `main` (where `save-if` lets a save
+          # through) could write its mixed fat/thin `target/` back under the
+          # ordinary `test-roms` key, with the repository's cache already near
+          # the 10 GB cap (#698's final Antigravity round). Every other event
+          # leaves the input empty and keeps the cache.
+          cache: ${{ (github.event_name == 'workflow_dispatch' && inputs.test_roms_profile == 'thin') && 'false' || 'true' }}
           # A failure here is at the TEST stage (a ROM assertion), so keep the
           # expensive release-mode dependency compile cached rather than
           # discarding it.
@@ -864,8 +889,8 @@ jobs:
       # `cargo test --release -p rustynes-test-harness -p rustynes-mappers --features rustynes-test-harness/test-roms,rustynes-mappers/test-roms`.
       #
       # T-CI-TESTROMS-LTO: only a dispatch that asks for it exports the
-      # override, and only AFTER rust-setup, so the cache key (which hashes
-      # CARGO_* variables at restore time) is the same as an ordinary run's.
+      # override. Such a run has the cargo cache switched off (the rust-setup
+      # step above), so nothing it builds reaches a cache entry.
       - name: Release-profile override (dispatch input)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_roms_profile == 'thin' }}
         shell: bash

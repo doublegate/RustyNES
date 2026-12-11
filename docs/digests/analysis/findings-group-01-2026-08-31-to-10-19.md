@@ -15,7 +15,10 @@ items are recorded only from the digests' own prose.
 ## Summary
 
 32 NES items and 6 cross-system items: 12 already in RustyNES, 7 partial, 6
-new, 13 not applicable or unverified. Most of each digest's external section was
+new, 13 not applicable or unverified. (Review correction, v3.7.4 audit
+of #707: the item table's Class column gives 14 already, 6 partial, 6 new and 12
+not applicable or unverified, row 14-16 counted as three items. The table is
+the record.) Most of each digest's external section was
 quiet. The AccuracyCoin churn in these digests is covered: RustyNES was at
 147/147 at `66e87112`, and the upstream commits since (including the changed
 "DMA Landing on Write" test) are the v3.7.3 re-sync.

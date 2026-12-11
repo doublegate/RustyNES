@@ -42,6 +42,9 @@ on:
       - "scripts/render_privacy.py"
       - "LICENSE"
       - "NOTICE"
+      # `web/index.html` copies the web icon set from here (`copy-file`); a
+      # change to it alone must rebuild and redeploy (v3.7.4 audit of #656).
+      - "assets/RustyNES_Icon_Pack/web/**"
   pull_request:
     branches: [main]
     # `ready_for_review` runs the build on a PR opened as a draft; see the
@@ -61,6 +64,9 @@ on:
       - "scripts/render_privacy.py"
       - "LICENSE"
       - "NOTICE"
+      # `web/index.html` copies the web icon set from here (`copy-file`); a
+      # change to it alone must rebuild and redeploy (v3.7.4 audit of #656).
+      - "assets/RustyNES_Icon_Pack/web/**"
   workflow_dispatch:
 
 # Read-only by default. `pages: write` and `id-token: write` are granted per

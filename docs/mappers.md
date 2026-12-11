@@ -1502,8 +1502,9 @@ open bus and the chip drove D7-D6 low. It now answers where
 returns `$3F`); the A8-clear part of `$4020-$5FFF` stays open bus. The newly decoded addresses read without the legacy write replay below, so a read of `$4102` cannot clear Input, and `cpu_peek` (the debugger) reads the port without any side effect. Red tests first, and the mutant that restores
 the old mask fails both. The staged 136 dump (*Mei Loi Siu Ji (Metal
 Fighter)*) and every other baseline are unchanged. Two other non-page
-behaviours of this module were seen and left for a later ticket, since the
-wave covers only the read decode: a read of a `$4100` mirror (the old read
+behaviours of this module were seen and left for a later ticket
+(`T-M136-TXC-FOLLOWUPS` in `to-dos/ROADMAP.md`), since the wave covers only
+the read decode: a read of a `$4100` mirror (the old read
 decode, `addr & $0103 == $0100`) also replays a write of `$00` there, as it
 did before, and
 the shared accumulator splits the register at three bits (`MASK = $07`) where

@@ -524,11 +524,19 @@ fn accuracycoin_rp2a03h_matches_the_default_revision() {
     let diverging: Vec<String> = catalog
         .iter()
         .zip(g.iter().zip(h.iter()))
-        .filter(|(_, (a, b))| a != b)
+        // The RAW result bytes as well as the decoded statuses (v3.7.4 audit
+        // of #705's final Antigravity round): the doc comment promises every
+        // scored byte, and two bytes that decode to the same status would
+        // otherwise hide a divergence.
+        .filter(|(entry, (a, b))| {
+            let at = usize::from(entry.result_addr);
+            a != b || default.ram[at] != forced_h.ram[at]
+        })
         .map(|(entry, (a, b))| {
+            let at = usize::from(entry.result_addr);
             format!(
-                "{} :: {} (${:04X}): default {a:?}, RP2A03H {b:?}",
-                entry.suite, entry.name, entry.result_addr
+                "{} :: {} (${:04X}): default {a:?} (${:02X}), RP2A03H {b:?} (${:02X})",
+                entry.suite, entry.name, entry.result_addr, default.ram[at], forced_h.ram[at]
             )
         })
         .collect();

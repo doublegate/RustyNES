@@ -528,6 +528,13 @@ impl Mmc5Audio {
         out.push(p.envelope_decay);
     }
 
+    /// Decode the tail [`Self::write_tail`] wrote. Like it, this covers only
+    /// the v7 fields: `frame_divider` and `pcm_irq_trip` are left as they
+    /// are, and `Mmc5::load_state` restores them from its own v8 tail (or
+    /// resets them for a v7 state). A future caller of this pair, an NSF
+    /// save state for instance, must carry those two fields itself, or they
+    /// silently survive from before the load (v3.7.4 audit of #712's final
+    /// Antigravity round).
     fn read_tail(&mut self, data: &[u8]) -> Result<(), MapperError> {
         if data.len() != Self::TAIL_LEN {
             return Err(MapperError::Invalid(format!(
@@ -4047,6 +4054,25 @@ mod tests {
             Some((1, false)),
             "a non-zero read clears it, even one that does not change the level"
         );
+    }
+
+    /// v3.7.4 audit (#712's final Antigravity round): the two read-mode
+    /// edges the other PCM tests leave open. A `$00` written to `$5011` in
+    /// read mode is ignored like any direct write, so it trips nothing; and a
+    /// non-zero `$8000-$BFFF` read clears a trip, as a non-zero write does in
+    /// write mode ("if(value=0) irqTrip=1 else irqTrip=0").
+    #[test]
+    fn pcm_read_mode_ignores_a_zero_write_and_a_nonzero_read_clears_the_trip() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5114, 0x81); // ROM bank 1 at $8000-$9FFF (mode 3)
+        m.cpu_write(0x5010, 0x81); // read mode, IRQ enabled
+        m.cpu_write(0x5011, 0x00);
+        assert!(!m.irq_pending(), "a $00 write in read mode trips nothing");
+        assert_eq!(m.cpu_read(0x8001), 0); // a $00 byte trips the IRQ
+        assert!(m.irq_pending());
+        assert_eq!(m.cpu_read(0x8000), 1);
+        assert!(!m.irq_pending(), "a non-zero read clears the trip");
+        assert_eq!(m.audio.pcm_sample, 1);
     }
 
     #[test]

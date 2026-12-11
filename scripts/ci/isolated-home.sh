@@ -52,6 +52,26 @@ fi
 if [ -z "${RUSTUP_HOME:-}" ] && [ -n "${HOME:-}" ]; then
   export RUSTUP_HOME="$HOME/.rustup"
 fi
+# On Windows (Git Bash) `$HOME` is an MSYS path (/c/Users/...), which MSYS
+# translates only for arguments and the variables it knows, never for
+# CARGO_HOME / RUSTUP_HOME: native cargo.exe and rustup.exe would be handed a
+# path they cannot open. Hand them the mixed form (C:/Users/...), as `scratch`
+# below. Not latent: on `windows-latest` the toolchain action exports a native
+# CARGO_HOME, but RUSTUP_HOME is unset, and this script derived
+# RUSTUP_HOME=/c/Users/<user>/.rustup (run 48810413983, job
+# 150091923383, `test (windows-latest)`). That job passed anyway; how rustup
+# resolved the MSYS path was not traced. `cygpath -m` of a path already in
+# native or mixed form returns it in mixed form, which both accept.
+if command -v cygpath >/dev/null 2>&1; then
+  if [ -n "${CARGO_HOME:-}" ]; then
+    CARGO_HOME="$(cygpath -m -- "$CARGO_HOME")"
+    export CARGO_HOME
+  fi
+  if [ -n "${RUSTUP_HOME:-}" ]; then
+    RUSTUP_HOME="$(cygpath -m -- "$RUSTUP_HOME")"
+    export RUSTUP_HOME
+  fi
+fi
 
 scratch="$(mktemp -d "$RUNNER_TEMP/rustynes-test-home.XXXXXX")"
 # On Windows (Git Bash) hand native programs a mixed-form path (C:/...), which

@@ -379,10 +379,14 @@ const NON_GPL_UPSTREAM_LICENCES: &[&str] = &[
     "LGPL-2.1-or-later",
     "LGPL-2.1-only",
     "LGPL-3.0-or-later",
+    "LGPL-3.0-only",
+    "MPL-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "Apache-2.0",
     "Zlib",
+    "0BSD",
+    "BSL-1.0",
 ];
 
 /// The upstream licences a `SPDX-FileComment` names, in the form section 3 of
@@ -399,8 +403,12 @@ fn parenthesised_licences(comment: &str) -> Vec<&str> {
     while let Some(open) = rest.find('(') {
         let after = &rest[open + 1..];
         let Some(close) = after.find(')') else { break };
+        // `trim_start`: "( MIT )" names MIT too; `;` and `/` end the token as
+        // `,` does, so "(MIT; see NOTICE)" is read as MIT, not "MIT;" (v3.7.4
+        // audit of #697's final Antigravity round).
         let first = after[..close]
-            .split(|c: char| c == ',' || c.is_whitespace())
+            .trim_start()
+            .split(|c: char| matches!(c, ',' | ';' | '/') || c.is_whitespace())
             .next()
             .unwrap_or("");
         if NON_GPL_UPSTREAM_LICENCES.contains(&first) {
@@ -421,6 +429,9 @@ fn parenthesised_licences_reads_the_comment_forms_in_use() {
         parenthesised_licences("Mesen2 (GPL-3.0-or-later) and TriCNES (MIT)"),
         ["MIT"]
     );
+    assert_eq!(parenthesised_licences("foo ( MIT )"), ["MIT"]);
+    assert_eq!(parenthesised_licences("foo (MIT; see NOTICE)"), ["MIT"]);
+    assert_eq!(parenthesised_licences("foo (ISC/2-clause)"), ["ISC"]);
     let none: [&str; 0] = [];
     assert_eq!(parenthesised_licences("puNES (GPL-2.0-or-later)"), none);
     assert_eq!(
@@ -455,7 +466,10 @@ fn every_derived_file_names_its_non_gpl_upstream_licence_in_its_expression() {
         let terms: Vec<&str> = expr.split(" AND ").map(str::trim).collect();
         for lic in parenthesised_licences(a.comment.as_deref().unwrap_or("")) {
             checked += 1;
-            if !terms.contains(&lic) {
+            // Both halves: the project's own licence AND the upstream's. An
+            // expression of the upstream licence alone (`"MIT"`) passed this
+            // check until the v3.7.4 audit of #697's final Antigravity round.
+            if !terms.contains(&lic) || !terms.contains(&"GPL-3.0-or-later") {
                 problems.push(format!(
                     "{file}: SPDX-FileComment names the upstream licence {lic}, but the \
                      expression is {expr:?}; write \"GPL-3.0-or-later AND {lic}\""
@@ -464,7 +478,9 @@ fn every_derived_file_names_its_non_gpl_upstream_licence_in_its_expression() {
         }
     }
     assert!(
-        checked >= 5,
+        // Six are in use (measured in the v3.7.4 audit); `>= 5` let one drop
+        // out unnoticed.
+        checked >= 6,
         "only {checked} non-GPL upstream licences found in the derived files' comments; \
          the parser is wrong"
     );

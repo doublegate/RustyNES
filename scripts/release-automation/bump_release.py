@@ -366,6 +366,9 @@ CHAIN_TAIL_DOCS = (
     "VERSION-PLAN.md",
     "README.md",
     "AGENTS.md",
+    # The release-line chain moved here from AGENTS.md in #663 (v3.7.4 audit
+    # of #663's final Antigravity round); keep in step with the Rust list.
+    "docs/agents/release-line.md",
     "docs/STATUS.md",
     "ROADMAP.md",
 )

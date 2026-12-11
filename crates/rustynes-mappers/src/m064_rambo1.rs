@@ -941,8 +941,13 @@ mod tests {
     /// (K = 1), mirroring is vertical whatever the header says, the latch is
     /// `$FF`, and `$8000` is index F with P = 1, so an `$8001` written before
     /// any `$8000` lands in RF.
-    /// A four-screen header is kept (the chip then drives no CIRAM A10);
-    /// every other header mirroring powers on as vertical.
+    /// A four-screen header is kept as the power-on value, so the header's
+    /// intent stays visible; the board has no extra nametable RAM, so it
+    /// resolves through `Mirroring::physical_bank`'s two-page fallback until
+    /// an `$A000` write replaces it, as the constructor says. (Until the
+    /// v3.7.4 audit of #710's final Antigravity round this said the chip
+    /// "then drives no CIRAM A10", which contradicted the constructor.)
+    /// Every other header mirroring powers on as vertical.
     #[test]
     fn power_on_keeps_only_a_four_screen_header() {
         for (header, want) in [
