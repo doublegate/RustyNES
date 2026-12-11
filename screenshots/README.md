@@ -25,8 +25,8 @@ screenshots/
 ```
 
 488 PNGs across 171 subdirs of `external/` at v2.9.8 (556 across 192 at
-v3.7.2, unchanged by that release; 568 across 192 for the unreleased v3.7.4,
-whose 12 new Famicom Disk System titles bring `fds/` to 19), and 22 in
+v3.7.2, unchanged by that release; 568 across 192 after v3.7.3, once 12
+Famicom Disk System titles brought `fds/` to 19), and 22 in
 `besteffort/` across seven
 BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
 the first real-game captures of v3.7.2's new boards (`besteffort/README.md`).
@@ -63,8 +63,12 @@ A handful of games can't produce a meaningful frame and are kept at their best
   capture ends on the game's own text on black: Esper Dream asks for side B
   ("Bめんを せっとしてね"), Gall Force is still loading ("おまちください")
   and asks for side B by f2000 in a longer `fds_smoke` run. The coverage
-  capture never swaps sides,
-  so these are the furthest frames it can reach, not a stuck BIOS.
+  capture never swaps sides, so these are the furthest frames it can reach,
+  not a stuck BIOS. Both, with *Ai Senshi Nicol* (title screen) and
+  *Tobidase Daisakusen* (title with "PLEASE WAIT"), produce the same audio
+  stream, most likely silence: their snapshots share one `audio_fnv1a64` over
+  the same 836,506 samples. Whether the Nicol title is silent on hardware has
+  not been checked.
 
 ## Regenerating
 
