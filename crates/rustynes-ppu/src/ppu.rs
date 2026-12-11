@@ -374,6 +374,14 @@ impl PpuRegion {
     }
 }
 
+/// v3.7.4 wave 3D (synthesis AO-6) — first scanline of the 2C07's forced
+/// OAM refresh: 24 lines after the vblank NMI line 241
+/// (`nesdev_wiki/PPU_OAM.xhtml`). See `Ppu::pal_oam_refresh_line`.
+const PAL_OAM_REFRESH_FIRST_LINE: i16 = 265;
+/// Last scanline of the 2C07's forced OAM refresh (inclusive); 311 is the
+/// PAL pre-render line, where ordinary sprite evaluation takes over.
+const PAL_OAM_REFRESH_LAST_LINE: i16 = 310;
+
 /// v2.1.7 P5 — selectable 2C02 die revision, gating revision-dependent quirks.
 ///
 /// Additive and **default-off**: the [`Default`] ([`Self::Rp2c02H`]) preserves
@@ -2839,6 +2847,14 @@ impl Ppu {
         // "writing any value to any PPU port ... will fill this latch"
         // (`nesdev_wiki/PPU_registers`). The MiSTer core did this all along.
         self.touch_open_bus(value);
+        // v3.7.4 wave 3D (AO-6): a DMA byte is a `$2004` write, and inside the
+        // 2C07's forced-refresh window (lines 265-310) "OAM cannot be
+        // written" (`PPU_registers`, OAMDMA): the byte is dropped and only
+        // OAMADDR advances, as for a direct write there.
+        if self.pal_oam_refresh_line() {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+            return;
+        }
         self.oam[self.oam_addr as usize] = value;
         // v2.3.2 "Lucid" — every byte of the burst is attributed to the ONE
         // `STA $4014` that triggered it (the LATCHED context, not the live one:
@@ -3379,6 +3395,13 @@ impl Ppu {
                     // rendering, then expects subsequent reads at
                     // OAMADDR=4 (= (1+4) & $FC) to read OAM[4].
                     self.oam_addr = self.oam_addr.wrapping_add(4) & 0xFC;
+                } else if self.pal_oam_refresh_line() {
+                    // v3.7.4 wave 3D (AO-6): inside the 2C07's forced-refresh
+                    // window "OAM cannot be written" (`PPU_registers`,
+                    // OAMDMA), so the byte is dropped. What the blocked write
+                    // does to OAMADDR is not documented; it keeps the normal
+                    // +1 (the refresh's own steps are in `tick`).
+                    self.oam_addr = self.oam_addr.wrapping_add(1);
                 } else {
                     self.oam[self.oam_addr as usize] = value;
                     // v2.3.2 "Lucid" — attribute only the branch that actually
@@ -4050,8 +4073,11 @@ impl Ppu {
             // `scanline` + `region` and shares their `flags_cached_scanline` key.
             #[cfg(feature = "ppu-idle-line-fast")]
             {
-                self.cached_idle_line =
-                    !self.cached_render_line && self.scanline != self.region.vblank_start_line();
+                // v3.7.4 (AO-6): the 2C07's forced-refresh lines step
+                // OAMADDR, so they are not idle; they take the general path.
+                self.cached_idle_line = !self.cached_render_line
+                    && self.scanline != self.region.vblank_start_line()
+                    && !self.pal_oam_refresh_line();
             }
             self.flags_cached_scanline = self.scanline;
         }
@@ -4059,6 +4085,16 @@ impl Ppu {
         let pre_render = self.cached_pre_render;
         let render_line = self.cached_render_line;
         let rendering = self.mask.rendering_enabled();
+        // v3.7.4 wave 3D (synthesis AO-6): the 2C07's forced OAM refresh steps
+        // OAMADDR once every two dots (2, 4, ..., 340; "except at pixel 0") on
+        // lines 265-310, rendering on or off. Visible and pre-render lines
+        // never satisfy the line test, so the A1 visible fast path above
+        // cannot skip a step, and the idle-line fast path excludes these
+        // lines (`cached_idle_line`). On NTSC and Dendy the region test fails
+        // first and nothing changes.
+        if self.dot & 1 == 0 && self.dot != 0 && self.pal_oam_refresh_line() {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+        }
         // v2.6.18 derivation: re-point the delayed gate to the swept depth
         // BEFORE `rendering_gate` and every other consumer reads it this dot.
         // Depth 1 leaves it exactly as the tick-end assignment left it, so the
@@ -6955,6 +6991,28 @@ impl Ppu {
         self.scanline >= 0 && self.scanline <= self.region.last_visible_line()
             || self.scanline == self.region.prerender_line()
     }
+
+    /// v3.7.4 wave 3D (synthesis AO-6) — whether this scanline is inside the
+    /// 2C07's forced OAM-refresh window.
+    ///
+    /// `nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): "the 2C07 (PAL PPU)
+    /// forcibly refreshes OAM during scanlines 265 through 310 (starting 24
+    /// scanlines after the start of NMI), incrementing the OAM address once
+    /// every 2 pixels (except at pixel 0)". `PPU_registers` adds that on the
+    /// 2C07 sprite evaluation "can never be fully disabled", and (OAMDMA) that
+    /// the refresh is a window "during which OAM cannot be written". The
+    /// window does not depend on PPUMASK: the same paragraph says OAM can
+    /// still decay with rendering off only "during scanlines 311 and 0-264".
+    /// PAL only; the NTSC 2C02 and the Dendy clone (whose vblank runs over
+    /// the same line numbers) have no such window, so their output cannot
+    /// move. RustyNES-own code, written from the wiki text; it is not part of
+    /// the Mesen2-derived OAM-decay region (that model is skipped on PAL).
+    #[inline]
+    const fn pal_oam_refresh_line(&self) -> bool {
+        matches!(self.region, PpuRegion::Pal)
+            && self.scanline >= PAL_OAM_REFRESH_FIRST_LINE
+            && self.scanline <= PAL_OAM_REFRESH_LAST_LINE
+    }
 }
 
 /// Resolve an address in `$3F00-$3FFF` to a palette RAM index, applying the
@@ -7974,6 +8032,85 @@ mod tests {
                 "row 1 byte {i} corrupted from row 0"
             );
         }
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-6) — the 2C07's forced OAM refresh.
+    /// `nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): the 2C07 "forcibly
+    /// refreshes OAM during scanlines 265 through 310 ... incrementing the OAM
+    /// address once every 2 pixels (except at pixel 0)", whether or not
+    /// rendering is enabled (`PPU_registers`: on the 2C07 sprite evaluation
+    /// "can never be fully disabled"). Dots 2, 4, ..., 340 are 170 increments
+    /// a line; 46 lines give 7,820, which is 140 mod 256. NTSC and Dendy have
+    /// no such window, and the PAL lines either side of it are untouched.
+    #[test]
+    fn pal_forced_oam_refresh_steps_oamaddr_every_two_dots_on_lines_265_to_310() {
+        fn run_lines(region: PpuRegion, from: i16, lines: i16, mask: PpuMask) -> u8 {
+            let mut p = Ppu::new(region);
+            p.post_reset_mask_remaining = 0;
+            let mut b = TestBus::new();
+            p.mask = mask;
+            p.scanline = from - 1;
+            p.dot = 340;
+            p.oam_addr = 0;
+            for _ in 0..(i32::from(lines) * 341) {
+                p.tick(&mut b);
+            }
+            p.oam_addr
+        }
+        let off = PpuMask::empty();
+        // One refresh line: 170 steps, rendering off.
+        assert_eq!(run_lines(PpuRegion::Pal, 265, 1, off), 170);
+        // The whole window: 46 x 170 = 7,820 = 140 (mod 256).
+        assert_eq!(run_lines(PpuRegion::Pal, 265, 46, off), 140);
+        // Rendering enabled does not stop it (vblank lines render nothing).
+        assert_eq!(
+            run_lines(
+                PpuRegion::Pal,
+                265,
+                1,
+                PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE
+            ),
+            170
+        );
+        // The PAL lines either side of the window do not step OAMADDR.
+        assert_eq!(run_lines(PpuRegion::Pal, 242, 23, off), 0, "PAL 242-264");
+        // Dendy and NTSC have no forced refresh.
+        assert_eq!(run_lines(PpuRegion::Dendy, 265, 46, off), 0, "Dendy");
+        assert_eq!(run_lines(PpuRegion::Ntsc, 242, 19, off), 0, "NTSC vblank");
+    }
+
+    /// AO-6, the other half of the same paragraph: `PPU_registers` (OAMDMA):
+    /// the 2C07's forced refresh is a window "during which OAM cannot be
+    /// written". A `$2004` write or a DMA byte there leaves OAM unchanged; the
+    /// same write before line 265 lands.
+    #[test]
+    fn pal_forced_oam_refresh_blocks_oam_writes() {
+        let (mut p, mut b) = (Ppu::new(PpuRegion::Pal), TestBus::new());
+        p.post_reset_mask_remaining = 0;
+        p.mask = PpuMask::empty();
+        p.oam[0x10] = 0x11;
+        p.oam[0x11] = 0x22;
+        p.scanline = 280;
+        p.oam_addr = 0x10;
+        p.cpu_write_register(4, 0xAB, &mut b);
+        p.oam_dma_write(0xCD);
+        assert_eq!(
+            p.oam[0x10], 0x11,
+            "$2004 write in the refresh window dropped"
+        );
+        assert_eq!(p.oam[0x11], 0x22, "DMA byte in the refresh window dropped");
+        p.scanline = 250;
+        p.oam_addr = 0x10;
+        p.cpu_write_register(4, 0xAB, &mut b);
+        p.oam_dma_write(0xCD);
+        assert_eq!((p.oam[0x10], p.oam[0x11]), (0xAB, 0xCD), "before line 265");
+        // NTSC has no window at all: the same write on line 260 lands.
+        let (mut n, mut nb) = (Ppu::new(PpuRegion::Ntsc), TestBus::new());
+        n.post_reset_mask_remaining = 0;
+        n.scanline = 260;
+        n.oam_addr = 0x10;
+        n.cpu_write_register(4, 0xAB, &mut nb);
+        assert_eq!(n.oam[0x10], 0xAB);
     }
 
     /// v3.7.4 wave 3D (synthesis AO-9) — the OAMADDR-write corruption is a

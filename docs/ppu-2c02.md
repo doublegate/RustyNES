@@ -592,6 +592,39 @@ can arm — `oam_corruption_pending` / `oam_corruption_index` — is already in 
 `PPU_SNAPSHOT_VERSION` v6 tail, so an armed corruption still round-trips.) Set
 via `Nes::set_ppu_revision` / `[emulation] ppu_oamaddr_corruption`.
 
+### PAL 2C07 forced OAM refresh (v3.7.4 wave 3D, synthesis AO-6)
+
+`nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): "the 2C07 (PAL PPU)
+forcibly refreshes OAM during scanlines 265 through 310 (starting 24 scanlines
+after the start of NMI), incrementing the OAM address once every 2 pixels
+(except at pixel 0)". `PPU_registers` adds that on the 2C07 sprite evaluation
+"can never be fully disabled", and (OAMDMA) that the refresh is a window
+"during which OAM cannot be written". RustyNES models both, PAL only:
+
+- **OAMADDR steps** on dots 2, 4, ..., 340 of lines 265-310 (170 a line, 7,820
+  over the window, which is +140 mod 256), with rendering on or off. The window
+  is independent of PPUMASK: the wiki says OAM can still decay with rendering
+  off only "during scanlines 311 and 0-264". The step runs in the general
+  `tick` path; the visible fast path never sees these lines and the optional
+  idle-line fast path excludes them.
+- **Writes are blocked** in the window: a `$2004` write or an OAM DMA byte there
+  leaves OAM unchanged. What a blocked write does to OAMADDR is not documented;
+  it keeps the normal +1.
+- **Not modelled** (no documentary detail): what a `$2004` *read* returns while
+  the refresh is walking, beyond `OAM[OAMADDR]` at the moving address.
+- **NTSC and Dendy are untouched.** The Dendy's vblank covers the same line
+  numbers but its PPU is a 2C02 clone with no such window, so neither region's
+  output can move.
+
+The visible effect for software: an OAM DMA or `$2004` upload must finish before
+line 265 on PAL (24 lines after NMI), and OAMADDR is not where the program left it
+after the window (the pre-render line's dots 257-320 then force it to 0 when
+rendering is on). Pinned by
+`pal_forced_oam_refresh_steps_oamaddr_every_two_dots_on_lines_265_to_310` and
+`pal_forced_oam_refresh_blocks_oam_writes`; mutants that step on dot 0 too (171
+a line) or drop the idle-line exclusion (0 a line under `ppu-idle-line-fast`)
+both fail. The OAM-decay model below is still skipped on PAL entirely.
+
 ### OAMADDR (`$2003`) write corruption (optional, opt-in, default-OFF)
 
 On the earlier `Rp2c02G` revision, writing OAMADDR (`$2003`) while rendering is

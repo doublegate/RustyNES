@@ -61,6 +61,12 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The PAL 2C07's forced OAM refresh** (v3.7.4 wave 3D, synthesis AO-6).
+  `PPU_OAM` says the 2C07 refreshes OAM on scanlines 265-310, stepping the OAM
+  address once every 2 dots (except dot 0), and `PPU_registers` that OAM
+  cannot be written during that window. On PAL, OAMADDR now steps on dots
+  2-340 of those lines (rendering on or off), and a `$2004` write or OAM DMA
+  byte there is dropped. NTSC and Dendy are unchanged.
 - **The opt-in OAMADDR-write corruption no longer arms on PAL** (v3.7.4 wave
   3D, synthesis AO-9). `PPU_registers` says the 2C07's OAMADDR "works as
   intended" and that the Dendy needs the bug for 2C02 compatibility, so the
