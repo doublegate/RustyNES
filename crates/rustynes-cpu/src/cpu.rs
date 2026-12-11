@@ -786,9 +786,13 @@ impl Cpu {
         // (AccuracyCoin `Interrupt flag latency` Test A; TriCNES polls at
         // C2-start only, plus a can-set poll at C4-start handled in
         // `branch()`). The `mc_prev_run_irq` copy above still runs, so the
-        // held end-of-C1 value is what the next `step()` dispatch reads. NMI
-        // edge detection above is untouched (sampled every cycle, per
-        // hardware — the quirk is IRQ-only).
+        // held end-of-C1 value is what the next `step()` dispatch reads. For
+        // NMI, only the edge LATCH above (`mc_need_nmi`) keeps sampling every
+        // cycle; its DISPATCH copy (`mc_prev_need_nmi`) is frozen by the
+        // `skip_irq_sample && skip_irq_sample_q` gate at the top of this
+        // function, so the quirk covers NMI too: an /NMI edge that rises
+        // before C3 of a taken branch is dispatched one instruction later
+        // (pinned by `tests/branch_nmi_delay.rs`; `docs/cpu-6502.md`).
         if self.skip_irq_sample {
             return;
         }
