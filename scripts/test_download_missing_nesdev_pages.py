@@ -185,12 +185,16 @@ class RefreshPagesTest(unittest.TestCase):
         (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
         real = dl.fetch
 
+        planted = False
+
         def racing_fetch(url: str) -> tuple[int, bytes]:
             # Something else writes the backup between preflight and write,
-            # once: a rewrite on the second fetch could hide an overwrite.
-            racer = self.backup / "RAMBO_1.xhtml"
-            if not racer.exists():
-                racer.write_bytes(b"RACE")
+            # exactly once: a rewrite on a later fetch could hide an overwrite
+            # or a deletion.
+            nonlocal planted
+            if not planted:
+                (self.backup / "RAMBO_1.xhtml").write_bytes(b"RACE")
+                planted = True
             return real(url)
 
         dl.fetch = racing_fetch
@@ -212,6 +216,11 @@ class RefreshPagesTest(unittest.TestCase):
         (self.backup / "CNROM.xhtml").symlink_to(self.backup / "nowhere")
         rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
         self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_report_under_a_missing_directory_and_dotdot_is_refused(self) -> None:
+        report = self.backup.parent / "missing" / ".." / "r.md"
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)
         self.assertEqual(self.calls, [])
 
     def test_a_report_that_only_passes_through_the_mirror_is_accepted(self) -> None:

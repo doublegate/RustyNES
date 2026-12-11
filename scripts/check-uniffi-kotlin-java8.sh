@@ -33,7 +33,7 @@ fi
 # splits the two code paths cannot bring back one of them unnoticed (v3.7.4
 # audit of #696's final Antigravity round). The qualified name, as UniFFI's
 # Java 9+ template imports or calls it; the Java 8 form has no such reference.
-if grep -nE 'java\.lang\.ref\.Cleaner' "$kt"; then
+if grep -nF 'java.lang.ref.Cleaner' "$kt"; then
   echo "::error::$kt uses java.lang.ref.Cleaner (Java 9 / Android API 33)," \
     "but minSdk is 26: UniFFI's java_8_compatible setting (crates/rustynes-mobile/uniffi.toml) was not applied"
   exit 1

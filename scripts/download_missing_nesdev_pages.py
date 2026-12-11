@@ -360,7 +360,11 @@ def exclusive_write(dest: Path, body: bytes) -> None:
         with fh:
             fh.write(body)
     except BaseException:
-        dest.unlink(missing_ok=True)
+        # Best effort: a failing cleanup must not replace the original error.
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
 
@@ -479,7 +483,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if report.is_dir():
             print(f"error: --report {report} is a directory", file=sys.stderr)
             return 2
-        if not report.parent.is_dir():
+        # `given.parent` too: `resolve()` collapses `..` across a directory
+        # that does not exist, which the later open would not.
+        if not given.parent.is_dir() or not report.parent.is_dir():
             print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
             return 2
         # Both where the write lands and where its entry lives: a symlink

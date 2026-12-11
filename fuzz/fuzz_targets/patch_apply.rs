@@ -161,7 +161,7 @@ fuzz_target!(|data: &[u8]| {
             // `detect_and_apply` dispatches on the extension alone, so an
             // `ips` result is held to IPS's own, tighter bound (v3.7.4 audit
             // of #705's final Antigravity round).
-            let bound = if ext == "ips" {
+            let bound = if ext.eq_ignore_ascii_case("ips") {
                 MAX_IPS_OUTPUT
             } else {
                 MAX_PATCH_OUTPUT
