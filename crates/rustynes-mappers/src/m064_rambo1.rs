@@ -89,7 +89,7 @@ const CHR_BANK_1K: usize = 0x0400;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-const SAVE_STATE_VERSION: u8 = 1;
+const SAVE_STATE_VERSION: u8 = 2;
 
 /// Tengen RAMBO-1 mapper (iNES mapper 64).
 pub struct Rambo1 {
@@ -119,10 +119,13 @@ pub struct Rambo1 {
     irq_cpu_mode: bool, // false = scanline (A12), true = CPU cycle
     irq_prescaler: u8,  // /4 prescaler for CPU-cycle mode
 
-    // A12 filter state (scanline mode).
-    last_a12: bool,
-    a12_low_cycle: u64,
-    cpu_cycle: u64,
+    /// The PPU A12 level as the PPU last drove it. The chip samples it only
+    /// at M2 falls (F-081), so a glitch between two falls is invisible.
+    a12_level: bool,
+    /// The A12 filter: the number of consecutive M2 falls that saw A12 low,
+    /// saturating at 16 (F-022, F-084). A rise clocks the counter only when
+    /// it finds the filter at 16.
+    a12_filter: u8,
 }
 
 impl Rambo1 {
@@ -198,9 +201,10 @@ impl Rambo1 {
             // `$C001` the first expiry is about M2 cycle 1018 (F-098 gives
             // 1018 +- 4 depending on power history).
             irq_prescaler: 3,
-            last_a12: false,
-            a12_low_cycle: 0,
-            cpu_cycle: 0,
+            a12_level: false,
+            // Not full at power-on: about 8 M2 falls after a short power
+            // cycle (F-085), which matters only for the first pulses.
+            a12_filter: 8,
         })
     }
 
@@ -464,25 +468,40 @@ impl Mapper for Rambo1 {
     }
 
     fn notify_a12_at_sub_dot(&mut self, level: bool, _sub_dot: u8) {
-        // Scanline (PPU A12) mode only; CPU-cycle mode ignores A12.
-        if self.irq_cpu_mode {
-            self.last_a12 = level;
-            return;
-        }
-        if !self.last_a12 && level {
-            let gap = self.cpu_cycle.saturating_sub(self.a12_low_cycle);
-            if gap >= 3 && self.clock_irq() {
-                self.irq_pending = true;
-            }
-        } else if self.last_a12 && !level {
-            self.a12_low_cycle = self.cpu_cycle;
-        }
-        self.last_a12 = level;
+        // Only the level is kept: the chip looks at A12 at M2 falls, which
+        // `notify_cpu_cycle` models.
+        self.a12_level = level;
     }
 
+    /// One M2 falling edge.
+    ///
+    /// The core calls this at the start of every CPU cycle, after the
+    /// previous cycle's bus access, so each call stands for the M2 fall that
+    /// ended the previous cycle: the writes of that cycle are already applied
+    /// (the chip takes a cycle's writes before its fall), and an /IRQ change
+    /// made here is first sampled by the CPU at the end of the current
+    /// cycle, as the real /IRQ falling at an M2 fall is first seen in the
+    /// next cycle's phi2.
+    ///
+    /// The A12 filter (teaguecl `docs/emulator_guide.md` 2.2; F-022, F-023,
+    /// F-050 to F-052, F-084): at every fall, A12 low counts the filter up
+    /// to 16; A12 high clocks the counter if the filter stood at 16 and
+    /// empties it. So a rise counts only after 16 consecutive falls with A12
+    /// low (15 are not enough), and the short A12 highs of a line's eight
+    /// sprite fetches, 1 or 2 falls apart, count once.
     fn notify_cpu_cycle(&mut self) {
-        self.cpu_cycle = self.cpu_cycle.wrapping_add(1);
+        let mut a12_clock = false;
+        if self.a12_level {
+            a12_clock = self.a12_filter == 16;
+            self.a12_filter = 0;
+        } else if self.a12_filter < 16 {
+            self.a12_filter += 1;
+        }
         if !self.irq_cpu_mode {
+            // A12 (scanline) mode.
+            if a12_clock && self.clock_irq() {
+                self.irq_pending = true;
+            }
             return;
         }
         // CPU-cycle mode: clock the counter every 4 CPU cycles.
@@ -566,9 +585,8 @@ impl Mapper for Rambo1 {
         out.push(u8::from(self.irq_pending));
         out.push(u8::from(self.irq_cpu_mode));
         out.push(self.irq_prescaler);
-        out.push(u8::from(self.last_a12));
-        out.extend_from_slice(&self.a12_low_cycle.to_le_bytes());
-        out.extend_from_slice(&self.cpu_cycle.to_le_bytes());
+        out.push(u8::from(self.a12_level));
+        out.push(self.a12_filter);
         out.extend_from_slice(&self.vram);
         if self.chr_is_ram {
             out.extend_from_slice(&self.chr);
@@ -578,8 +596,8 @@ impl Mapper for Rambo1 {
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         let chr_part = if self.chr_is_ram { self.chr.len() } else { 0 };
-        // 1 (ver) + 16 (regs) + 1+1+1+1+1+1+1+1+1+1+1+1+1 (13 scalars) + 8 + 8
-        let scalar_len = 1 + 16 + 13 + 8 + 8;
+        // 1 (ver) + 16 (regs) + 14 one-byte scalars.
+        let scalar_len = 1 + 16 + 14;
         let expected = scalar_len + self.vram.len() + chr_part;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
@@ -624,20 +642,10 @@ impl Mapper for Rambo1 {
         c += 1;
         self.irq_prescaler = data[c];
         c += 1;
-        self.last_a12 = data[c] != 0;
+        self.a12_level = data[c] != 0;
         c += 1;
-        self.a12_low_cycle = u64::from_le_bytes(
-            data[c..c + 8]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("a12_low_cycle truncated".into()))?,
-        );
-        c += 8;
-        self.cpu_cycle = u64::from_le_bytes(
-            data[c..c + 8]
-                .try_into()
-                .map_err(|_| MapperError::Invalid("cpu_cycle truncated".into()))?,
-        );
-        c += 8;
+        self.a12_filter = data[c].min(17);
+        c += 1;
         self.vram.copy_from_slice(&data[c..c + self.vram.len()]);
         c += self.vram.len();
         if self.chr_is_ram {
@@ -717,6 +725,47 @@ mod tests {
         m.cpu_write(0x8001, value);
     }
 
+    /// `n` M2 falls with A12 at its current level.
+    fn falls(m: &mut Rambo1, n: usize) {
+        for _ in 0..n {
+            m.notify_cpu_cycle();
+        }
+    }
+
+    /// One A12 pulse as the teaguecl ROMs make it: A12 low for `low` M2
+    /// falls, then high for one fall (the fall that can clock the counter),
+    /// then low again.
+    fn pulse(m: &mut Rambo1, low: usize) {
+        m.notify_a12(false);
+        falls(m, low);
+        m.notify_a12(true);
+        falls(m, 1);
+        m.notify_a12(false);
+    }
+
+    /// A12 filter (F-022, F-084; `g5_a12_irq` tests 4 and 5): a rise clocks
+    /// the counter only after 16 consecutive M2 falls with A12 low; 15 are
+    /// not enough, and the filter counts falls, not time.
+    #[test]
+    fn a12_rise_needs_16_low_m2_falls() {
+        let mut m = fresh();
+        m.cpu_write(0xC000, 5);
+        m.cpu_write(0xC001, 0);
+        pulse(&mut m, 20); // reload: counter = 5
+        assert_eq!(m.irq_counter, 5);
+        pulse(&mut m, 15); // too short: no clock
+        assert_eq!(m.irq_counter, 5, "15 low falls must not count");
+        pulse(&mut m, 13);
+        assert_eq!(m.irq_counter, 5, "13 low falls must not count");
+        pulse(&mut m, 16); // exactly 16: counts
+        assert_eq!(m.irq_counter, 4, "16 low falls count");
+        // A high level that never meets a fall is invisible (F-081).
+        m.notify_a12(true);
+        m.notify_a12(false);
+        pulse(&mut m, 16);
+        assert_eq!(m.irq_counter, 3);
+    }
+
     #[test]
     fn prg_three_switchable_plus_fixed_last() {
         let mut m = fresh();
@@ -784,11 +833,7 @@ mod tests {
         m.cpu_write(0xC001, 0); // scanline mode (bit 0 = 0), reload pending
         m.cpu_write(0xE001, 0); // enable
         for _ in 0..5 {
-            m.notify_a12(false);
-            for _ in 0..4 {
-                m.notify_cpu_cycle();
-            }
-            m.notify_a12(true);
+            pulse(&mut m, 20);
         }
         // Edge 1 reload 3; edges 2-4 -> 2,1,0 (assert).
         assert!(m.irq_pending());
@@ -807,13 +852,7 @@ mod tests {
         m.cpu_write(0xC000, 0); // latch = 0
         m.cpu_write(0xC001, 0); // scanline mode, reload pending
         m.cpu_write(0xE001, 0); // enable
-        let edge = |m: &mut Rambo1| {
-            m.notify_a12(false);
-            for _ in 0..4 {
-                m.notify_cpu_cycle();
-            }
-            m.notify_a12(true);
-        };
+        let edge = |m: &mut Rambo1| pulse(m, 20);
         edge(&mut m); // reload path (C001 written): 0 -> assert
         assert!(m.irq_pending(), "reload to 0 asserts");
         m.cpu_write(0xE000, 0); // ack + disable
