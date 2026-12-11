@@ -167,7 +167,7 @@ fn decode(text: &str) -> Vec<TestLine> {
 }
 
 /// Assert every test in `rom` passes, and that it reported `expected` tests.
-fn assert_all_pass(rom: &str, max_frames: u64, expected: usize) {
+fn assert_all_pass(rom: &str, expected: usize, max_frames: u64) {
     let r = run(rom, max_frames);
     println!("== {rom} (status {:#04x})\n{}", r.status, r.text);
     assert_eq!(
@@ -228,32 +228,38 @@ fn rambo1_suite_decodes_65_tests() {
 
 #[test]
 fn rambo1_g1_power_on() {
-    assert_all_pass(SUITE[0].0, SUITE[0].2, SUITE[0].1);
+    let (rom, expected, frames) = SUITE[0];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
 fn rambo1_g2_banking() {
-    assert_all_pass(SUITE[1].0, SUITE[1].2, SUITE[1].1);
+    let (rom, expected, frames) = SUITE[1];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
 fn rambo1_g3_bus() {
-    assert_all_pass(SUITE[2].0, SUITE[2].2, SUITE[2].1);
+    let (rom, expected, frames) = SUITE[2];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
 fn rambo1_g4_cpu_irq() {
-    assert_all_pass(SUITE[3].0, SUITE[3].2, SUITE[3].1);
+    let (rom, expected, frames) = SUITE[3];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
 fn rambo1_g5_a12_irq() {
-    assert_all_pass(SUITE[4].0, SUITE[4].2, SUITE[4].1);
+    let (rom, expected, frames) = SUITE[4];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
 fn rambo1_g6_raster() {
-    assert_all_pass(SUITE[5].0, SUITE[5].2, SUITE[5].1);
+    let (rom, expected, frames) = SUITE[5];
+    assert_all_pass(rom, expected, frames);
 }
 
 #[test]
