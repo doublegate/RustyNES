@@ -569,6 +569,20 @@ pub trait Mapper: Send {
     /// `Self::ppu_peek` stay side-effect-free). Default no-op.
     fn notify_ppu_read(&mut self, _addr: u16) {}
 
+    /// v3.7.4 — the CPU is reading `$2007` (PPUDATA): called with `true`
+    /// immediately before the PPU performs the read, and with `false`
+    /// immediately after it.
+    ///
+    /// Outside rendering the PPU's memory read for a `$2007` access happens
+    /// inside that bracket, so a board can tell it apart from a rendering
+    /// fetch. (During rendering the buffer reload lands a few dots later, from
+    /// the fetch on the bus; it falls outside the bracket.) Only mapper 185
+    /// uses it: for submapper 0, the wiki recommends "Disable `CHR-ROM` for
+    /// the first two reads from `$2007` after a reset and then enable it"
+    /// (`https://www.nesdev.org/wiki/INES_Mapper_185`). A `$2007` read is
+    /// rare, so the call is unconditional. Default: nothing.
+    fn notify_ppu_data_read(&mut self, _active: bool) {}
+
     /// Notify the mapper that the PPU is starting a new rendered scanline.
     ///
     /// Called by the PPU at dot 0 of each visible scanline and of the

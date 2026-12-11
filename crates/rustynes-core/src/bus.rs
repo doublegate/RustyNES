@@ -4033,6 +4033,13 @@ impl SystemBus {
     /// PPU register read with side effects.
     fn ppu_register_read(&mut self, addr: u16) -> u8 {
         let reg = (addr & 7) as u8;
+        // v3.7.4: bracket a `$2007` read so a board can tell the PPU's
+        // memory read for it from a rendering fetch (mapper 185's
+        // submapper-0 rule; `Mapper::notify_ppu_data_read`).
+        let data_read = reg == 7;
+        if data_read {
+            self.mapper.notify_ppu_data_read(true);
+        }
         let mut adapter = PpuBusAdapter {
             mapper: self.mapper.as_mut(),
             nt_override: self.nt_mirroring_override,
@@ -4040,7 +4047,11 @@ impl SystemBus {
             // CPU bus access happens during φ2 → sub_dot 2 (M2-high).
             sub_dot: 2,
         };
-        self.ppu.cpu_read_register(reg, &mut adapter)
+        let value = self.ppu.cpu_read_register(reg, &mut adapter);
+        if data_read {
+            self.mapper.notify_ppu_data_read(false);
+        }
+        value
     }
 
     /// PPU register write with side effects.
@@ -5656,6 +5667,36 @@ mod partial_drive_tests {
         assert_eq!(bus.raw_cpu_read(0x6000), 0x80, "latch cleared by D0 = 0");
         seed(&mut bus);
         assert_eq!(bus.raw_cpu_read(0x7000), 0x80, "$7000-$7FFF floats");
+    }
+
+    /// v3.7.4 (synthesis MP-6 / D10): the bus brackets each `$2007` read for
+    /// the mapper, so mapper 185 submapper 0 can apply the wiki's "Disable
+    /// CHR-ROM for the first two reads from $2007 after a reset and then
+    /// enable it" (`INES_Mapper_185`). PPUDATA is buffered: read N returns
+    /// the byte fetched by read N-1.
+    #[test]
+    fn mapper_185_sees_its_first_two_2007_reads() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2); // 32 KiB PRG
+        rom.push(1); // 8 KiB CHR-ROM
+        rom.push(0x90); // mapper 185 low nibble 9
+        rom.push(0xB0); // mapper mid nibble 11
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000, 0xFF);
+        rom.extend((0u8..=0xFF).cycle().take(0x2000).map(|b| b ^ 0x5A));
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 185 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        bus.cpu_write(0x2006, 0x00);
+        bus.cpu_write(0x2006, 0x00);
+        let _stale = bus.raw_cpu_read(0x2007); // fetches $0000: disabled
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 1 ($0000) disabled");
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 2 ($0001) disabled");
+        assert_eq!(
+            bus.raw_cpu_read(0x2007),
+            0x02 ^ 0x5A,
+            "fetch 3 ($0002) from CHR"
+        );
     }
 
     /// Negative control for the cached `may_drive_partial_prg` gate: a board

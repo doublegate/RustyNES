@@ -1,20 +1,46 @@
 //! CNROM with CHR copy protection (mapper 185).
 //!
-//! Electrically a stock CNROM, but the board's CHR-ROM is used as a
-//! protection check: the game reads a known pattern back from CHR and, if the
-//! value is wrong, the board disables CHR entirely so the screen fills with
-//! garbage. Emulating it means modelling the *disable*, not just the banking
-//! -- and the exact value that counts as "correct" varies by submapper, which
-//! is why the decode matches on submapper rather than assuming one rule.
+//! Electrically a stock CNROM, but the CHR-ROM's chip-select pins (CS1/CS2)
+//! are tied at manufacture to one value of the CNROM latch; "if another value
+//! is active, CHR-ROM is disabled, meaning that reading from the pattern
+//! tables returns open bus", and the game checks for that as copy protection
+//! (`https://www.nesdev.org/wiki/CNROM`). "Mapper 185 always has AND-type bus
+//! conflicts." Stock CNROM is in `m003_cnrom.rs`.
 //!
-//! Stock CNROM is in `m003_cnrom.rs`.
+//! # The CHR enable (written from the wiki; v3.7.4, synthesis MP-6 / D10)
 //!
-//! A best-effort (Tier-2) board: register-decode correctness verified against
-//! the `GeraNES` reference emulator (cross-referenced, not copied)
-//! and the nesdev wiki, with no commercial-oracle ROM in the tree. Banking math
-//! is direct slice indexing and every bank select wraps with `% count`, so a
-//! register write can never index out of bounds -- required for the `#![no_std]`
-//! chip stack, which cannot afford a panic on a register access.
+//! - **Submappers 4-7** name the enabling value: CHR answers iff the latch's
+//!   low two bits equal 0, 1, 2 or 3 respectively (`INES_Mapper_185`).
+//! - **Submapper 0** ("CHR-ROM-enabling CS1/CS2 values unknown", every iNES
+//!   1.0 image): the current `INES_Mapper_185` and `CNROM` pages recommend
+//!   "Disable CHR-ROM for the first two reads from $2007 after a reset and
+//!   then enable it", which "will work with all known games". It is applied
+//!   literally: the bus brackets each `$2007` read
+//!   (`Mapper::notify_ppu_data_read`), CHR answers open bus for the PPU's
+//!   memory read inside the first two brackets since power-on or reset, and
+//!   CHR is enabled at every other time, rendering fetches included. No
+//!   register value disables it. (The local wiki mirror predates this text;
+//!   the online pages were read on 2026-12-10.)
+//! - **Disabled CHR** reads `$FF`. The wiki says the open-bus value
+//!   "should" theoretically be the low byte of the address but that real
+//!   behaviour varies, and lists two checks a board must pass: *Mighty Bomb
+//!   Jack* (J) PRG0 needs PPU `$0000` to read other than `$00` (its board
+//!   has a 10k pull-up on CHR D0) and PRG1 needs `$0001` to read other than
+//!   `$3C`. `$FF` passes both.
+//!
+//! Until v3.7.4 this module said its register decode was "verified against
+//! the `GeraNES` reference emulator (cross-referenced, not copied)" and
+//! attributed the power-on enable and the per-submapper rule to "Mesen2
+//! `CnromProtect`", and submapper 0 used a register heuristic
+//! (`(value & $0F) != 0 && value != $13`). Under maintainer decision MD-7
+//! the enable logic was re-derived from the wiki text alone; the history is
+//! in `docs/originality-and-provenance.md` section 3.
+//!
+//! A best-effort (Tier-2) board with no commercial-oracle ROM in the tree.
+//! Banking math is direct slice indexing and every bank select wraps with
+//! `% count`, so a register write can never index out of bounds -- required
+//! for the `#![no_std]` chip stack, which cannot afford a panic on a register
+//! access.
 //!
 //! See `tier.rs` (`MapperTier::BestEffort`), `docs/adr/0011-mapper-tiering.md`,
 //! and `docs/mappers.md` §Mapper coverage matrix.
@@ -30,7 +56,16 @@ const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-const SAVE_STATE_VERSION: u8 = 1;
+/// v2 (v3.7.4) appends the submapper-0 `$2007` read count; a v1 blob is
+/// refused (ADR 0042: only the current layout is read).
+const SAVE_STATE_VERSION: u8 = 2;
+
+/// Submapper 0: the `$2007` reads after a reset during which CHR is disabled.
+const DISABLED_DATA_READS: u8 = 2;
+
+/// What a pattern-table read returns while CHR-ROM is disabled (see the
+/// module documentation).
+const CHR_DISABLED_VALUE: u8 = 0xFF;
 
 // ---------------------------------------------------------------------------
 // Shared nametable helper (mirrors the one in the other simple-mapper modules).
@@ -50,12 +85,18 @@ pub struct CnRom185 {
     vram: Box<[u8]>,
     chr_reg_raw: u8,
     chr_bank: u8,
-    /// CHR-ROM enable latch. Powers on ENABLED (Mesen2 `CnromProtect`); the
-    /// protection write may disable it. Initialising this to a derived-from-
-    /// `chr_reg_raw=0` value left CHR reading $FF before the first register
-    /// write, so the title screen never drew -> blank boot.
+    /// Submappers 4-7: whether the latched value matches the board's chip
+    /// select. Powers on enabled: before the first write the latch value is
+    /// not a game's choice, and the wiki's submapper-0 rule likewise has CHR
+    /// on outside the two disabled reads. Always `true` on submapper 0.
     chr_enabled: bool,
     sub_mapper: u8,
+    /// Submapper 0: `$2007` reads begun since power-on or reset, saturating
+    /// at `DISABLED_DATA_READS + 1`.
+    data_reads: u8,
+    /// Inside a `$2007` read's bracket (`Mapper::notify_ppu_data_read`).
+    /// Never true between CPU instructions, so not part of a save state.
+    in_data_read: bool,
     mirroring: Mirroring,
 }
 
@@ -95,21 +136,36 @@ impl CnRom185 {
             chr_bank: 0,
             chr_enabled: true,
             sub_mapper: sub_mapper & 0x0F,
+            data_reads: 0,
+            in_data_read: false,
             mirroring,
         })
     }
 
-    // The per-submapper CHR-enable rule (Mesen2 CnromProtect): submapper 0 is a
-    // heuristic on the raw written latch; 4..=7 are exact low-2-bit matches.
-    #[allow(clippy::verbose_bit_mask)]
+    /// Whether the latched `value` enables CHR (`INES_Mapper_185`):
+    /// submappers 4-7 compare its low two bits with 0-3; submapper 0 (and
+    /// any other) does not disable CHR from the register.
     const fn chr_enable_for(&self, value: u8) -> bool {
         match self.sub_mapper {
-            4 => (value & 0x03) == 0,
-            5 => (value & 0x03) == 1,
-            6 => (value & 0x03) == 2,
-            7 => (value & 0x03) == 3,
-            // Submapper 0 heuristic: enabled iff low nibble nonzero and != $13.
-            _ => (value & 0x0F) != 0 && value != 0x13,
+            4..=7 => (value & 0x03) == self.sub_mapper - 4,
+            _ => true,
+        }
+    }
+
+    /// Whether a pattern-table read answers from CHR-ROM now: the register
+    /// rule, and on submapper 0 not inside one of the first two `$2007`
+    /// reads.
+    const fn chr_visible(&self) -> bool {
+        self.chr_enabled && !(self.in_data_read && self.data_reads <= DISABLED_DATA_READS)
+    }
+
+    fn chr_byte(&self, addr: u16) -> u8 {
+        if self.chr_visible() {
+            let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
+            let bank = (self.chr_bank as usize) % count;
+            self.chr_rom[bank * CHR_BANK_8K + addr as usize]
+        } else {
+            CHR_DISABLED_VALUE
         }
     }
 
@@ -159,17 +215,7 @@ impl Mapper for CnRom185 {
     fn ppu_read(&mut self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
-            0x0000..=0x1FFF => {
-                if self.chr_enabled {
-                    let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                    let bank = (self.chr_bank as usize) % count;
-                    self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-                } else {
-                    // CHR disabled by protection: the open bus reads $FF (D0 is
-                    // held high by a pull-up, which $FF already satisfies).
-                    0xFF
-                }
-            }
+            0x0000..=0x1FFF => self.chr_byte(addr),
             0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
             _ => 0,
         }
@@ -178,17 +224,7 @@ impl Mapper for CnRom185 {
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
-            0x0000..=0x1FFF => {
-                if self.chr_enabled {
-                    let count = (self.chr_rom.len() / CHR_BANK_8K).max(1);
-                    let bank = (self.chr_bank as usize) % count;
-                    self.chr_rom[bank * CHR_BANK_8K + addr as usize]
-                } else {
-                    // CHR disabled by protection: the open bus reads $FF (D0 is
-                    // held high by a pull-up, which $FF already satisfies).
-                    0xFF
-                }
-            }
+            0x0000..=0x1FFF => self.chr_byte(addr),
             0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.mirroring)],
             _ => 0,
         }
@@ -202,40 +238,70 @@ impl Mapper for CnRom185 {
         }
     }
 
+    fn notify_ppu_data_read(&mut self, active: bool) {
+        // Only submapper 0 counts; on 4-7 the register alone decides.
+        if self.sub_mapper == 0 {
+            if active {
+                self.data_reads = self
+                    .data_reads
+                    .saturating_add(1)
+                    .min(DISABLED_DATA_READS + 1);
+            }
+            self.in_data_read = active;
+        }
+    }
+
+    // "Disable CHR-ROM for the first two reads from $2007 after a reset":
+    // the count starts again. The latch itself keeps its value, as CNROM's
+    // does.
+    fn reset(&mut self) {
+        self.data_reads = 0;
+        self.in_data_read = false;
+    }
+
     fn current_mirroring(&self) -> Mirroring {
         self.mirroring
     }
 
     fn save_state(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(4 + self.vram.len());
+        let mut out = Vec::with_capacity(5 + self.vram.len());
         out.push(SAVE_STATE_VERSION);
         out.push(self.chr_reg_raw);
         out.push(self.chr_bank);
         out.push(self.sub_mapper);
         out.extend_from_slice(&self.vram);
+        out.push(self.data_reads);
         out
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
-        let expected = 4 + self.vram.len();
+        if let Some(&v) = data.first()
+            && v != SAVE_STATE_VERSION
+        {
+            return Err(MapperError::UnsupportedVersion(v));
+        }
+        let expected = 5 + self.vram.len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
         }
-        if data[0] != SAVE_STATE_VERSION {
-            return Err(MapperError::UnsupportedVersion(data[0]));
+        let data_reads = data[expected - 1];
+        if data_reads > DISABLED_DATA_READS + 1 {
+            return Err(MapperError::Invalid(format!(
+                "mapper 185 $2007 read count {data_reads}"
+            )));
         }
         self.chr_reg_raw = data[1];
         self.chr_bank = data[2];
         self.sub_mapper = data[3] & 0x0F;
-        // chr_enabled is a deterministic function of the latched register +
-        // submapper, so it is reconstructed rather than serialised (keeps the
-        // save format stable). Power-on (chr_reg_raw == 0) restores to enabled
-        // only if the heuristic agrees; the first write re-evaluates anyway.
+        // chr_enabled is a function of the latched register and submapper,
+        // so it is reconstructed rather than serialised.
         self.chr_enabled = self.chr_enable_for(self.chr_reg_raw);
         self.vram.copy_from_slice(&data[4..4 + self.vram.len()]);
+        self.data_reads = data_reads;
+        self.in_data_read = false;
         Ok(())
     }
 }
@@ -257,8 +323,42 @@ mod tests {
         vec![fill; bytes].into_boxed_slice()
     }
 
+    /// CHR answers from power-on, before any register write or `$2007`
+    /// read, on every submapper (a rendering fetch is never disabled on
+    /// submapper 0).
     #[test]
-    fn m185_chr_disable_protection_default() {
+    fn m185_chr_enabled_at_power_on() {
+        for sub in [0u8, 4, 5, 6, 7] {
+            let m = CnRom185::new(
+                synth_prg(PRG_BANK_32K, 0xFF),
+                synth_chr_8k(4),
+                Mirroring::Vertical,
+                sub,
+            )
+            .unwrap();
+            assert_eq!(m.ppu_peek(0x0000), 0, "submapper {sub}");
+        }
+    }
+
+    /// One `$2007` read as the bus brackets it: the PPU's memory read at
+    /// `addr` happens between the two notifications.
+    fn data_read(m: &mut CnRom185, addr: u16) -> u8 {
+        m.notify_ppu_data_read(true);
+        let v = m.ppu_read(addr);
+        assert_eq!(m.ppu_peek(addr), v, "peek agrees inside the read");
+        m.notify_ppu_data_read(false);
+        v
+    }
+
+    /// MP-6 (D10), re-derived from the wiki (MD-7). The current
+    /// `INES_Mapper_185` / `CNROM` pages, for submapper 0 ("CHR-ROM-enabling
+    /// CS1/CS2 values unknown"): "Disable CHR-ROM for the first two reads
+    /// from $2007 after a reset and then enable it." No register value
+    /// disables CHR on submapper 0, and rendering fetches are not `$2007`
+    /// reads. Until v3.7.4 submapper 0 disabled CHR on a register heuristic
+    /// (`(value & $0F) != 0 && value != $13`).
+    #[test]
+    fn m185_submapper_0_disables_chr_for_the_first_two_2007_reads() {
         let mut m = CnRom185::new(
             synth_prg(PRG_BANK_32K, 0xFF),
             synth_chr_8k(4),
@@ -266,19 +366,78 @@ mod tests {
             0,
         )
         .unwrap();
-        // Power-on: CHR is ENABLED before any register write (Mesen2), so the
-        // title screen draws. (The old derive-from-zero model read $FF here.)
-        assert_eq!(m.ppu_read(0x0000), 0);
-        // Submapper-0 heuristic: enabled iff (value & 0x0F) != 0 and value != $13.
-        // Write 1 -> enabled, bank = 1 & mask.
-        m.cpu_write(0x8000, 1);
-        assert_eq!(m.ppu_read(0x0000), 1);
-        // Write 0 -> CHR disabled -> reads $FF.
+        m.cpu_write(0x8000, 0x01);
+        assert_eq!(
+            m.ppu_read(0x0000),
+            1,
+            "a rendering fetch before any $2007 read"
+        );
+        assert_eq!(
+            data_read(&mut m, 0x0000),
+            0xFF,
+            "1st $2007 read: CHR disabled"
+        );
+        assert_eq!(m.ppu_read(0x0000), 1, "between the reads, CHR is there");
+        assert_eq!(
+            data_read(&mut m, 0x0000),
+            0xFF,
+            "2nd $2007 read: CHR disabled"
+        );
+        assert_eq!(data_read(&mut m, 0x0000), 1, "3rd $2007 read: CHR enabled");
+        // No register value disables CHR on submapper 0.
+        for v in [0x00u8, 0x13, 0x10, 0x20] {
+            m.cpu_write(0x8000, v);
+            assert_eq!(m.ppu_read(0x0000), v & 0x03, "value {v:#04x} leaves CHR on");
+            assert_eq!(data_read(&mut m, 0x0000), v & 0x03);
+        }
+        // A save state mid-count carries the count.
+        let mut m = CnRom185::new(
+            synth_prg(PRG_BANK_32K, 0xFF),
+            synth_chr_8k(4),
+            Mirroring::Vertical,
+            0,
+        )
+        .unwrap();
+        assert_eq!(data_read(&mut m, 0x0000), 0xFF);
+        let blob = m.save_state();
+        let mut m2 = CnRom185::new(
+            synth_prg(PRG_BANK_32K, 0xFF),
+            synth_chr_8k(4),
+            Mirroring::Vertical,
+            0,
+        )
+        .unwrap();
+        m2.load_state(&blob).unwrap();
+        assert_eq!(data_read(&mut m2, 0x0000), 0xFF, "restored: one read left");
+        assert_eq!(data_read(&mut m2, 0x0000), 0, "restored: then enabled");
+        // "after a reset": the count starts again.
+        m2.reset();
+        assert_eq!(
+            data_read(&mut m2, 0x0000),
+            0xFF,
+            "after reset: disabled again"
+        );
+        assert_eq!(data_read(&mut m2, 0x0000), 0xFF);
+        assert_eq!(data_read(&mut m2, 0x0000), 0);
+    }
+
+    /// Submappers 4-7 are unaffected by `$2007` reads: the register alone
+    /// selects whether CHR answers.
+    #[test]
+    fn m185_submapper_4_ignores_2007_reads() {
+        let mut m = CnRom185::new(
+            synth_prg(PRG_BANK_32K, 0xFF),
+            synth_chr_8k(4),
+            Mirroring::Vertical,
+            4,
+        )
+        .unwrap();
         m.cpu_write(0x8000, 0);
-        assert_eq!(m.ppu_read(0x0000), 0xFF);
-        // Write $13 -> the documented disabled sentinel -> $FF.
-        m.cpu_write(0x8000, 0x13);
-        assert_eq!(m.ppu_read(0x0000), 0xFF);
+        assert_eq!(
+            data_read(&mut m, 0x0000),
+            0,
+            "enabled value: CHR on the 1st read"
+        );
     }
 
     #[test]
