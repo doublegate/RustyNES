@@ -267,6 +267,12 @@ const KNOWN_BLANK: &[&str] = &[
     // (`screenshots/README.md`, "Known non-rendering frames").
     "mapper-216-Bonza/Videopoker Bonza (R) (REVA).nes",
     "mapper-216-Bonza/Videopoker Bonza (R) (REVB).nes",
+    // Added at v3.7.4: HeeminTV's MMC5 PCM read-mode test, staged for its own
+    // probe (`mmc5_pcmread.rs`). It is an audio test with no display: no CHR,
+    // and its program only enables rendering to clock the MMC5 scanline IRQ
+    // that paces the sample reads, so every frame is the backdrop by design.
+    // Its `.snap` still pins the frame and the audio hash.
+    "mmc5-pcmread/mmc5_pcmread_test.nes",
     "vs-system/GVS Balloon Fight (Dual).nes",
     "vs-system/GVS Balloon Fight.nes",
     "vs-system/GVS Mahjong.nes",

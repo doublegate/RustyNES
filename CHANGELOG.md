@@ -70,7 +70,11 @@ cycle-accurate core later replaced.
   pre-v3.7.4 silence fails it with no DAC change at all. A side-effect-free
   `Nes::debug_pcm_dac` accessor (the `Mapper::debug_pcm_dac` default, `None`
   for every board but MMC5) exposes the DAC and the trip; nothing on the hot
-  path calls it. No golden, snapshot or epoch fingerprint moved.
+  path calls it. `external_coverage` sweeps every directory under
+  `tests/roms/external/`, so the ROM also gets a first coverage baseline, as
+  the `fds-takuikaninja` probes have, and a `KNOWN_BLANK` entry: it is an
+  audio test with no CHR, so every frame is the backdrop. No existing golden,
+  snapshot or epoch fingerprint moved.
 
 ### Fixed
 
