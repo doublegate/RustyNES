@@ -153,10 +153,14 @@ every platform). A save that changes it first copies the previous file to
 previous saved versions are kept. On Unix every save that changes it narrows
 each backup to your user only (a new copy is `0600`; group and other access are
 removed from an older one, and nothing is ever widened), because the file can
-hold a RetroAchievements token. A backup that cannot be narrowed (one its owner cannot
-read, or on a file system without Unix modes) keeps its mode and the save warns,
-naming it; restrict it by hand (`chmod go-rwx`). On Windows they inherit the
-directory's access, as `config.toml` does. Two
+hold a RetroAchievements token. A backup that cannot be narrowed keeps its mode
+and the save warns, naming it. One its owner cannot read, such as `0044`, can be
+restricted by hand with `chmod go-rwx` (which, like the emulator, only removes
+access; `chmod` follows a symlink, so check that the `.bak` files are regular
+files first). On a file system without Unix modes (FAT, exFAT, CIFS) `chmod`
+cannot help: access there is set by the mount options (`umask`, `fmask`), or
+move the config directory with `RUSTYNES_CONFIG_DIR`. On Windows the backups
+inherit the directory's access, as `config.toml` does. Two
 environment variables move everything, for a portable install or a second
 profile:
 
@@ -422,7 +426,7 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.3 "Assay"** (2026-12-10). What it
+RustyNES's current release is **v3.7.3 "Hallmark"** (2026-12-10). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).

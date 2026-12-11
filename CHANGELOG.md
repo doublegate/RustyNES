@@ -25,7 +25,7 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
-## [3.7.3] - 2026-12-10 - "Assay" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
+## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
 ### Changed
 
