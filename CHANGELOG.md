@@ -61,6 +61,40 @@ cycle-accurate core later replaced.
 - **`accuracycoin_status`'s doc comment gave the catalog as 151 result
   addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
   Playback Rate`.
+- **Mapper 132 (TXC 22211) read `$00` at `$4101-$4103`.** The read port
+  decoded on the write mask `$E103`; `INES_Mapper_132` decodes reads on
+  `$E100`, so every A8-set mirror returns `[xxxx SRRR]`, and D7-D4 now float
+  as open bus. Re-derived from the wiki (maintainer decision MD-7), with the
+  old GeraNES citation recorded in `docs/originality-and-provenance.md`.
+- **Sunsoft-1 (mapper 184) could select upper CHR banks 0-3.** "The most
+  significant bit of H is always set in hardware" (`INES_Mapper_184`): the
+  `$1000` bank is now `H | 4`, from power-on.
+- **Bandai LZ93D50 (mappers 16, 157, 159) ignored the `$800D` direction
+  bit.** With bit 7 set (read) the host's SDA driver is released, so on the
+  open-drain line the EEPROM sees SDA high whatever bit 6 holds; toggling bit
+  6 under it no longer fabricates I²C START or STOP conditions. Applies to the
+  24C02, the X24C01 and mapper 157's external X24C01.
+- **VRC2 (mapper 22, and 23 / 25 submapper 3) had 8 KiB of RAM at
+  `$6000-$7FFF` on every board.** `VRC2_and_VRC4` gives a 1-bit latch at
+  `$6000-$6FFF` (D0; D7-D1 and all of `$7000-$7FFF` open bus) unless the board
+  has RAM. RAM is now kept only where the header declares it (NES 2.0
+  PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit); those boards and their
+  save states are unchanged. The bus merges a board's driven-bit mask over
+  `$6000-$FFFF` for a board that declares `may_drive_partial_prg` (it was
+  `$8000-$FFFF`). A latch board's save state from an earlier release is
+  refused.
+- **Mapper 185 submapper 0 disabled CHR on a register heuristic.** Rewritten
+  from the wiki (MD-7): CHR is disabled for "the first two reads from `$2007`
+  after a reset and then enable[d]" (`INES_Mapper_185`), through a new
+  `Mapper::notify_ppu_data_read` bracket around each `$2007` read; submappers
+  4-7 keep their exact-match rule. *Mighty Bomb Jack* (J) PRG0 and PRG1 boot
+  as before. The mapper's save state moves to version 2.
+- These five changes move no committed golden, snapshot or epoch fingerprint:
+  the mapper and core suites and the harness's `external_coverage`,
+  `external_extended`, `external_real_games` and `epoch_fingerprint` pass
+  unchanged with the test-ROM and commercial-ROM features (they include
+  *TwinBee 3*, *Creatom* and *Battle Rush* among the affected boards), so the
+  emulation epoch does not rise.
 
 ### Security
 
