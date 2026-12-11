@@ -142,7 +142,7 @@ fn decode(text: &str) -> Vec<TestLine> {
         };
         // The verdict is the last space-separated token, so a name that
         // happened to end in PASS/FAIL/SKIP letters cannot match.
-        let Some((name, verdict)) = rest.trim_end().rsplit_once(' ') else {
+        let Some((name, verdict)) = rest.rsplit_once(' ') else {
             continue;
         };
         if !matches!(verdict, "PASS" | "FAIL" | "SKIP") {

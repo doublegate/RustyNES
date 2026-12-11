@@ -134,6 +134,27 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
 const SAVE_STATE_VERSION: u8 = 2;
 
+/// The A12 filter value at which a rise clocks the counter: 16 consecutive
+/// M2 falls with A12 low (F-022, F-084).
+const A12_FILTER_FULL: u8 = 16;
+/// The value a `$C001` write gives a full filter: A12 low keeps it, and the
+/// next rise empties it without clocking, swallowing that pulse (F-052,
+/// F-055).
+const A12_FILTER_SWALLOW: u8 = 17;
+
+/// Decode a saved [`Mirroring`] discriminant.
+fn mirroring_from_byte(b: u8) -> Result<Mirroring, MapperError> {
+    Ok(match b {
+        0 => Mirroring::Horizontal,
+        1 => Mirroring::Vertical,
+        2 => Mirroring::SingleScreenA,
+        3 => Mirroring::SingleScreenB,
+        4 => Mirroring::FourScreen,
+        5 => Mirroring::MapperControlled,
+        other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
+    })
+}
+
 /// Tengen RAMBO-1 mapper (iNES mapper 64).
 pub struct Rambo1 {
     prg_rom: Box<[u8]>,
@@ -173,8 +194,9 @@ pub struct Rambo1 {
     /// at M2 falls (F-081), so a glitch between two falls is invisible.
     a12_level: bool,
     /// The A12 filter: the number of consecutive M2 falls that saw A12 low,
-    /// saturating at 16 (F-022, F-084). A rise clocks the counter only when
-    /// it finds the filter at 16.
+    /// saturating at [`A12_FILTER_FULL`] (16; F-022, F-084), plus the
+    /// [`A12_FILTER_SWALLOW`] state (17) a `$C001` write gives a full filter.
+    /// A rise clocks the counter only when it finds the filter at 16.
     a12_filter: u8,
 }
 
@@ -467,8 +489,8 @@ impl Mapper for Rambo1 {
                     // without clocking, so the first pulse after `$C001` is
                     // swallowed when A12 had been low for 16 falls (F-052,
                     // F-055). The write does this in either mode.
-                    if self.a12_filter == 16 {
-                        self.a12_filter = 17;
+                    if self.a12_filter == A12_FILTER_FULL {
+                        self.a12_filter = A12_FILTER_SWALLOW;
                     }
                     // Every write restarts the counter in the selected mode:
                     // its next clock reloads the latch unchanged (F-024,
@@ -598,9 +620,9 @@ impl Mapper for Rambo1 {
         }
         let mut a12_clock = false;
         if self.a12_level {
-            a12_clock = self.a12_filter == 16;
+            a12_clock = self.a12_filter == A12_FILTER_FULL;
             self.a12_filter = 0;
-        } else if self.a12_filter < 16 {
+        } else if self.a12_filter < A12_FILTER_FULL {
             self.a12_filter += 1;
         }
         if !self.irq_cpu_mode {
@@ -728,100 +750,97 @@ impl Mapper for Rambo1 {
                 got: data.len(),
             });
         }
-        if version == SAVE_STATE_VERSION {
-            // Validate the v2 IRQ fields before mutating anything: the
-            // countdown is 1..=6 and the filter 0..=17 by construction, so
-            // anything else is a corrupt blob, refused rather than coerced.
-            let countdown = data[1 + 16 + 12];
-            let filter = data[1 + 16 + 14];
-            if !(1..=6).contains(&countdown) {
-                return Err(MapperError::Invalid(format!(
-                    "RAMBO-1 irq_cpu_countdown {countdown} outside 1..=6"
-                )));
-            }
-            if filter > 17 {
-                return Err(MapperError::Invalid(format!(
-                    "RAMBO-1 a12_filter {filter} outside 0..=17"
-                )));
-            }
-        }
-        self.regs.copy_from_slice(&data[1..17]);
+        // Parse every field into locals and validate it; `self` is assigned
+        // only once the whole blob has been accepted, so a corrupt state
+        // leaves the mapper exactly as it was.
         let mut c = 17usize;
-        self.bank_select = data[c];
-        c += 1;
-        self.prg_mode = data[c] != 0;
-        c += 1;
-        self.chr_mode = data[c] != 0;
-        c += 1;
-        self.chr_1k_mode = data[c] != 0;
-        c += 1;
-        self.mirroring = match data[c] {
-            0 => Mirroring::Horizontal,
-            1 => Mirroring::Vertical,
-            2 => Mirroring::SingleScreenA,
-            3 => Mirroring::SingleScreenB,
-            4 => Mirroring::FourScreen,
-            5 => Mirroring::MapperControlled,
-            other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
+        let mut byte = || {
+            let b = data[c];
+            c += 1;
+            b
         };
-        c += 1;
-        self.irq_latch = data[c];
-        c += 1;
-        self.irq_counter = data[c];
-        c += 1;
-        self.irq_reload_pending = data[c] != 0;
-        c += 1;
-        self.irq_enabled = data[c] != 0;
-        c += 1;
-        self.irq_pending = data[c] != 0;
-        c += 1;
+        let bank_select = byte();
+        let prg_mode = byte() != 0;
+        let chr_mode = byte() != 0;
+        let chr_1k_mode = byte() != 0;
+        let mirroring = mirroring_from_byte(byte())?;
+        let irq_latch = byte();
+        let irq_counter = byte();
+        let irq_reload_pending = byte() != 0;
+        let irq_enabled = byte() != 0;
+        let irq_pending = byte() != 0;
+        let (irq_expire_pending, irq_cpu_mode, irq_cpu_countdown, a12_level, a12_filter);
         if version == 1 {
             // A v1 state (v3.7.3 and older) has no filter and no pending
-            // expiry, and its CPU-mode prescaler counted up to 4. Carry
-            // what maps: the prescaler's distance to its next clock becomes
-            // the countdown, the A12 level is kept, and the filter is the
-            // number of cycles A12 had been low, from the two u64 stamps v1
-            // kept (`cpu_cycle` counted the same per-cycle calls the filter
-            // counts, `a12_low_cycle` was its value at the last A12 fall),
-            // saturated at 16, or 0 when A12 was high. So a state saved
-            // between two sprite fetches does not come back with a full
-            // filter and clock early. The loaded game continues under the
-            // chip's rules from there.
-            self.irq_expire_pending = false;
-            self.irq_cpu_mode = data[c] != 0;
-            c += 1;
-            self.irq_cpu_countdown = 4 - data[c].min(3);
-            c += 1;
-            self.a12_level = data[c] != 0;
-            c += 1;
-            let stamp = |at: usize| {
-                let mut b = [0u8; 8];
-                b.copy_from_slice(&data[at..at + 8]);
-                u64::from_le_bytes(b)
-            };
-            let low_for = stamp(c + 8).saturating_sub(stamp(c));
-            self.a12_filter = if self.a12_level {
+            // expiry, and its CPU-mode prescaler counted 0..=3, clocking as
+            // it wrapped from 3. Carry what maps: the prescaler's distance to
+            // its next clock becomes the countdown, the A12 level is kept,
+            // and the filter is the number of cycles A12 had been low, from
+            // the two u64 stamps v1 kept (`cpu_cycle` counted the same
+            // per-cycle calls the filter counts, `a12_low_cycle` was its
+            // value at the last A12 fall), saturated at 16, or 0 when A12
+            // was high. So a state saved between two sprite fetches does not
+            // come back with a full filter and clock early. The loaded game
+            // continues under the chip's rules from there.
+            irq_expire_pending = false;
+            irq_cpu_mode = byte() != 0;
+            let prescaler = byte();
+            if prescaler > 3 {
+                return Err(MapperError::Invalid(format!(
+                    "RAMBO-1 v1 irq_prescaler {prescaler} outside 0..=3"
+                )));
+            }
+            irq_cpu_countdown = 4 - prescaler;
+            a12_level = byte() != 0;
+            let mut stamp = || u64::from_le_bytes(core::array::from_fn(|_| byte()));
+            let a12_low_cycle = stamp();
+            let cpu_cycle = stamp();
+            let low_for = cpu_cycle.saturating_sub(a12_low_cycle);
+            a12_filter = if a12_level {
                 0
             } else {
-                u8::try_from(low_for.min(16)).unwrap_or(16)
+                u8::try_from(low_for.min(u64::from(A12_FILTER_FULL))).unwrap_or(A12_FILTER_FULL)
             };
-            c += 16;
         } else {
-            self.irq_expire_pending = data[c] != 0;
-            c += 1;
-            self.irq_cpu_mode = data[c] != 0;
-            c += 1;
-            self.irq_cpu_countdown = data[c];
-            c += 1;
-            self.a12_level = data[c] != 0;
-            c += 1;
-            self.a12_filter = data[c];
-            c += 1;
+            irq_expire_pending = byte() != 0;
+            irq_cpu_mode = byte() != 0;
+            irq_cpu_countdown = byte();
+            a12_level = byte() != 0;
+            a12_filter = byte();
+            // Both are in range by construction; anything else is a corrupt
+            // blob, refused rather than coerced.
+            if !(1..=6).contains(&irq_cpu_countdown) {
+                return Err(MapperError::Invalid(format!(
+                    "RAMBO-1 irq_cpu_countdown {irq_cpu_countdown} outside 1..=6"
+                )));
+            }
+            if a12_filter > A12_FILTER_SWALLOW {
+                return Err(MapperError::Invalid(format!(
+                    "RAMBO-1 a12_filter {a12_filter} outside 0..={A12_FILTER_SWALLOW}"
+                )));
+            }
         }
+        let c = scalar_len;
+        self.regs.copy_from_slice(&data[1..17]);
+        self.bank_select = bank_select;
+        self.prg_mode = prg_mode;
+        self.chr_mode = chr_mode;
+        self.chr_1k_mode = chr_1k_mode;
+        self.mirroring = mirroring;
+        self.irq_latch = irq_latch;
+        self.irq_counter = irq_counter;
+        self.irq_reload_pending = irq_reload_pending;
+        self.irq_enabled = irq_enabled;
+        self.irq_pending = irq_pending;
+        self.irq_expire_pending = irq_expire_pending;
+        self.irq_cpu_mode = irq_cpu_mode;
+        self.irq_cpu_countdown = irq_cpu_countdown;
+        self.a12_level = a12_level;
+        self.a12_filter = a12_filter;
         self.vram.copy_from_slice(&data[c..c + self.vram.len()]);
-        c += self.vram.len();
         if self.chr_is_ram {
-            self.chr.copy_from_slice(&data[c..c + self.chr.len()]);
+            let at = c + self.vram.len();
+            self.chr.copy_from_slice(&data[at..at + self.chr.len()]);
         }
         Ok(())
     }
@@ -1286,8 +1305,9 @@ mod tests {
     /// expiry's own cycle counts (tests 11 and 12; F-071, F-072).
     #[test]
     fn cpu_mode_latch_at_cycle_5_and_enable_in_the_expiry_cycle() {
-        // $C000 = 1 written in cycle 4 (before fall 4) is used: 4*2+2 = 10.
-        // Written in cycle 6 it is not: L = 4 gives 22.
+        // $C000 = 1 written in cycle 4 or 5 (before fall 4 or 5) is taken by
+        // the first clock at t = 5: 4*2+2 = 10. Written in cycle 6 it is
+        // not: L = 4 gives 22. The boundary is between 5 and 6.
         for (w, expect) in [(4u32, 10u32), (5, 10), (6, 22)] {
             let mut m = fresh();
             m.cpu_write(0xC000, 4);
@@ -1429,11 +1449,33 @@ mod tests {
         let mut m2 = fresh();
         m2.load_state(&v1).unwrap();
         assert_eq!(m2.a12_filter, 2);
-        // A corrupt v2 countdown or filter is refused, not coerced.
-        for (off, val) in [(1 + 16 + 12, 0u8), (1 + 16 + 12, 7), (1 + 16 + 14, 18)] {
-            let mut bad = m.save_state();
+        // A12 high when saved: the filter is empty.
+        let a12_at = stamps - 1;
+        v1[a12_at] = 1;
+        let mut m3 = fresh();
+        m3.load_state(&v1).unwrap();
+        assert!(m3.a12_level);
+        assert_eq!(m3.a12_filter, 0);
+        // A v1 prescaler outside 0..=3 is refused.
+        let mut bad_v1 = v1.clone();
+        bad_v1[a12_at - 1] = 4;
+        assert!(matches!(
+            m3.load_state(&bad_v1),
+            Err(MapperError::Invalid(_))
+        ));
+        // A corrupt v2 countdown, filter or mirroring is refused, not
+        // coerced, and leaves the mapper's state untouched.
+        let good = m.save_state();
+        for (off, val) in [
+            (1 + 16 + 12, 0u8),
+            (1 + 16 + 12, 7),
+            (1 + 16 + 14, 18),
+            (1 + 16 + 4, 9),
+        ] {
+            let mut bad = good.clone();
             bad[off] = val;
             assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
+            assert_eq!(m.save_state(), good, "a refused blob changes nothing");
         }
         let mut bad = m.save_state();
         bad[0] = 3;
