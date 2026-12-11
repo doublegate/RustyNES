@@ -186,8 +186,11 @@ class RefreshPagesTest(unittest.TestCase):
         real = dl.fetch
 
         def racing_fetch(url: str) -> tuple[int, bytes]:
-            # Something else writes the backup between preflight and write.
-            (self.backup / "RAMBO_1.xhtml").write_bytes(b"RACE")
+            # Something else writes the backup between preflight and write,
+            # once: a rewrite on the second fetch could hide an overwrite.
+            racer = self.backup / "RAMBO_1.xhtml"
+            if not racer.exists():
+                racer.write_bytes(b"RACE")
             return real(url)
 
         dl.fetch = racing_fetch
@@ -215,6 +218,15 @@ class RefreshPagesTest(unittest.TestCase):
         report = self.mirror / ".." / "r.md"
         self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
         self.assertTrue((self.mirror.parent / "r.md").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_reached_through_a_link_into_the_mirror_is_refused(self) -> None:
+        (self.mirror / "sub").mkdir()
+        link = self.backup.parent / "into-mirror"
+        link.symlink_to(self.mirror / "sub")
+        rc = self.run_main("--pages", "CNROM", "--report", f"{link}/../r.md")
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_a_report_symlink_inside_the_mirror_is_refused(self) -> None:

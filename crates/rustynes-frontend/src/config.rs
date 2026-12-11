@@ -5122,10 +5122,6 @@ start = "Start"
         assert!(link.is_symlink(), "the link stays a link");
     }
 
-    /// A live file `A` whose matching `.bak` sits at `mode`, beside a `.bak.1`
-    /// holding `B`, so a test can see that the no-churn shortcut rotated
-    /// nothing.
-    #[cfg(unix)]
     /// #719 review: the bounded read (at most `previous.len() + 1` bytes)
     /// still tells a `.bak` that merely STARTS with the config from one that
     /// holds it, whether it is one byte or many longer, and still matches
@@ -5156,6 +5152,10 @@ start = "Start"
         );
     }
 
+    /// A live file `A` whose matching `.bak` sits at `mode`, beside a `.bak.1`
+    /// holding `B`, so a test can see that the no-churn shortcut rotated
+    /// nothing.
+    #[cfg(unix)]
     fn matching_backup_at(mode: u32) -> (tempfile::TempDir, PathBuf, Vec<PathBuf>) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("tempdir");

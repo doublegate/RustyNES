@@ -353,13 +353,15 @@ def exclusive_write(dest: Path, body: bytes) -> None:
     """
     # Mode "x" is O_CREAT | O_EXCL (with O_CLOEXEC and, on Windows, binary
     # mode); a FileExistsError from `open` leaves nothing to clean up.
-    with open(dest, "xb") as fh:
-        try:
+    fh = open(dest, "xb")  # noqa: SIM115 - closed by the `with` below
+    try:
+        # The flush in `with`'s exit (a full disk, an I/O error) is inside
+        # the `try` too, so a partial backup is never left behind.
+        with fh:
             fh.write(body)
-        except BaseException:
-            fh.close()
-            dest.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
 
 
 def atomic_write(dest: Path, body: bytes) -> None:
@@ -466,24 +468,24 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # Checked before any request, as every other refusal is: an
         # unwritable report used to fail only after every page had been
         # fetched and replaced (v3.7.4 audit of #704).
-        # `normpath` collapses `..` lexically, so `<mirror>/../r.md` is not
-        # mistaken for a path inside the mirror (#719 review).
-        given = Path(os.path.normpath(Path(args.report).absolute()))
+        given = Path(args.report).absolute()
         report = given.resolve()
         mirror = target.resolve()
+        # The directory the report's own entry lives in, resolved the way the
+        # OS will open it (symlinks first, then `..`): never `normpath`, which
+        # collapses `..` lexically and so misreads `<link-into-mirror>/../r.md`
+        # (#719 review). `<mirror>/../r.md` resolves outside and is accepted.
+        entry_dir = given.parent.resolve()
         if report.is_dir():
             print(f"error: --report {report} is a directory", file=sys.stderr)
             return 2
         if not report.parent.is_dir():
             print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
             return 2
-        # Both the path as given and what it resolves to: a symlink inside the
-        # mirror that points outside it would otherwise pass, and the write
-        # would then go through the mirror's own entry.
-        # The resolved path, and every directory on the path as given,
-        # resolved: a symlink inside the mirror (reached under any alias of
-        # it) that points outside would otherwise pass.
-        if report.is_relative_to(mirror) or any(p.resolve() == mirror for p in given.parents):
+        # Both where the write lands and where its entry lives: a symlink
+        # inside the mirror that points outside it would otherwise pass, and
+        # the write would then go through the mirror's own entry.
+        if report.is_relative_to(mirror) or entry_dir.is_relative_to(mirror):
             print("error: --report must be outside the mirror", file=sys.stderr)
             return 2
         if not os.access(report.parent, os.W_OK) or (
