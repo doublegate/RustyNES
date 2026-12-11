@@ -57,7 +57,8 @@ cross-reference keeps resolving. A page that already exists is copied
 into ``--backup-dir`` first, and the run refuses to start without one
 when any named page exists, so a stale copy is moved aside rather than
 lost. It also refuses, before any request, two titles that name the
-same file, a backup directory that is the mirror itself, and a backup
+same file, a title that would leave ``/wiki/``, a backup directory
+inside the mirror, and a backup
 directory that already holds a copy of a named page (a retry goes into
 a new directory, so the first run's stale copies survive). Only a
 non-empty HTTP 200 body replaces a page, written to a temporary file
@@ -76,6 +77,7 @@ import argparse
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -343,11 +345,18 @@ def atomic_write(dest: Path, body: bytes) -> None:
     """Write ``body`` to a temporary sibling, then rename it over ``dest``.
 
     An interruption or a full disk leaves either the old file or the new
-    one, never a truncated page.
+    one, never a truncated page. The temporary name is unique per call
+    (``mkstemp``), and it is removed if the write or the rename fails.
     """
-    tmp = dest.with_name(f".{dest.name}.tmp")
-    tmp.write_bytes(body)
-    os.replace(tmp, dest)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def refresh_pages(target: Path, args: argparse.Namespace) -> int:
@@ -375,6 +384,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             return 2
         seen[name] = title
         wiki_title = title.strip().replace(" ", "_")
+        if wiki_title.startswith("/") or ".." in wiki_title.split("/"):
+            print(f"error: title {title!r} is not a wiki page title", file=sys.stderr)
+            return 2
         url = f"{NESDEV_BASE}/wiki/{urllib.parse.quote(wiki_title, safe=':/_-.()')}"
         plan.append((title, url, target / name))
 
@@ -389,8 +401,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             )
             return 2
         backup_dir = Path(args.backup_dir).resolve()
-        if backup_dir == target:
-            print("error: --backup-dir must not be the mirror itself", file=sys.stderr)
+        mirror = target.resolve()
+        if backup_dir == mirror or backup_dir.is_relative_to(mirror):
+            print("error: --backup-dir must be outside the mirror", file=sys.stderr)
             return 2
         if backup_dir.exists() and not backup_dir.is_dir():
             print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
@@ -433,13 +446,23 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             failed.append(f"{dest.name} ({why}) from {url}")
             print(f"  FAIL {dest.name:<45} <- {url}  ({why}; {kept})")
             continue
-        if dest.exists():
-            assert backup_dir is not None  # every existing page was checked above
-            (backup_dir / dest.name).write_bytes(dest.read_bytes())
-            refreshed.append(dest.name)
-        else:
-            added.append(dest.name)
-        atomic_write(dest, body)
+        try:
+            if dest.exists():
+                if backup_dir is None:
+                    # Created by something else since the preflight check.
+                    failed.append(f"{dest.name} (appeared during the run; no --backup-dir)")
+                    print(f"  FAIL {dest.name:<45} appeared during the run; left untouched")
+                    continue
+                atomic_write(backup_dir / dest.name, dest.read_bytes())
+                atomic_write(dest, body)
+                refreshed.append(dest.name)
+            else:
+                atomic_write(dest, body)
+                added.append(dest.name)
+        except OSError as exc:
+            failed.append(f"{dest.name} ({exc})")
+            print(f"  FAIL {dest.name:<45} {exc}")
+            continue
         print(f"  OK   {dest.name:<45} <- {url}  ({len(body):,} B)")
 
     print()
@@ -504,6 +527,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {target} not a directory", file=sys.stderr)
         return 2
 
+    if args.backup_dir and not args.pages:
+        parser.error("--backup-dir is only meaningful with --pages")
     if args.pages:
         return refresh_pages(target, args)
 

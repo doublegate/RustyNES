@@ -106,6 +106,41 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
         self.assertEqual((self.mirror / "CNROM.xhtml").read_bytes(), b"OLDC")
 
+    def test_new_page_needs_no_backup_dir(self) -> None:
+        rc = self.run_main("--pages", "NES 2.0 Mapper 552")
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.mirror / "NES_2_0_Mapper_552.xhtml").exists())
+        self.assertEqual(self.calls, [f"{dl.NESDEV_BASE}/wiki/NES_2.0_Mapper_552"])
+
+    def test_empty_and_traversing_titles_are_refused(self) -> None:
+        for bad in ("   ", "../etc/passwd", "/w/index.php", "User:a/../b"):
+            with self.subTest(title=bad):
+                self.assertEqual(self.run_main("--pages", bad), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_backup_dir_inside_mirror_is_refused(self) -> None:
+        (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
+        rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.mirror / "old"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+
+    def test_backup_dir_without_pages_is_a_usage_error(self) -> None:
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main("--backup-dir", str(self.backup))
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_failures_write_no_backup(self) -> None:
+        (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
+        self.responses[f"{dl.NESDEV_BASE}/wiki/RAMBO-1"] = (500, b"")
+        rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 1)
+        self.assertEqual(list(self.backup.iterdir()), [])
+
+    def test_report_is_written(self) -> None:
+        report = self.backup.parent / "report.md"
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
+        self.assertIn("added `CNROM.xhtml`", report.read_text())
+
     def test_dry_run_writes_nothing(self) -> None:
         (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
         rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.backup), "--dry-run")

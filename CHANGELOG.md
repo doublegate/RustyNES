@@ -73,12 +73,12 @@ cycle-accurate core later replaced.
   each under the mirror's filename rule so existing links keep resolving, and
   refuses to replace an existing page unless `--backup-dir` keeps the old
   copy. Before any request it also refuses two titles that name the same
-  file, a backup directory that is the mirror itself, and a backup directory
-  that already holds a copy (so a retry cannot overwrite the first run's
+  file, a title that would leave `/wiki/`, a backup directory inside the
+  mirror, and a backup directory that already holds a copy (so a retry cannot overwrite the first run's
   stale copies); only a non-empty HTTP 200 body replaces a page, renamed into
   place from a temporary file. `scripts/test_download_missing_nesdev_pages.py`
-  pins each refusal (nine tests, no network; four fail against the first
-  draft). The gitignored mirror (dated 2026-05-23) was refreshed with it for
+  pins each refusal and the add, backup and report paths (fifteen tests, no
+  network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
 
 ### Fixed
