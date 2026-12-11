@@ -158,9 +158,11 @@ cycle-accurate core later replaced.
     web icon set, and `prune-deployments.sh` maps a null or empty
     environment to `NONE` so its tab-separated fields stay aligned. `scripts/coverage/coverage.py` has its executable bit
     back. The UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
-  - **Frontend:** a settings save that fails at a site with no caller to tell
-    (menu toggles, RetroAchievements login and logout, the recent-ROM list)
-    is shown in the status bar and written to stderr instead of dropped.
+  - **Frontend:** a settings save that fails at one of the twelve sites that
+    used to drop it (menu toggles, RetroAchievements login and logout, the
+    recent-ROM list) is shown in the status bar and written to stderr. The
+    sites that already logged a failure (the auto-save, palette and BIOS
+    paths) keep reporting it on stderr.
     The no-churn backup check reads at most one byte more than the config
     it compares. In unit tests
     `Config::default_path` is `None` even with `RUSTYNES_CONFIG_DIR` set. The

@@ -211,6 +211,13 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertIn("FAILED RAMBO_1.xhtml", report.read_text())
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
+    def test_a_report_symlink_loop_is_refused_before_any_request(self) -> None:
+        loop = self.backup.parent / "loop.md"
+        loop.symlink_to(loop)
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(loop)), 2)
+        self.assertEqual(self.calls, [])
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_a_dangling_symlink_backup_counts_as_taken(self) -> None:
         self.backup.mkdir()
         (self.backup / "CNROM.xhtml").symlink_to(self.backup / "nowhere")

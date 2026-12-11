@@ -74,6 +74,7 @@ afterwards, as for any raw download::
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import re
 import sys
@@ -473,13 +474,28 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # unwritable report used to fail only after every page had been
         # fetched and replaced (v3.7.4 audit of #704).
         given = Path(args.report).absolute()
-        report = given.resolve()
-        mirror = target.resolve()
         # The directory the report's own entry lives in, resolved the way the
         # OS will open it (symlinks first, then `..`): never `normpath`, which
         # collapses `..` lexically and so misreads `<link-into-mirror>/../r.md`
         # (#719 review). `<mirror>/../r.md` resolves outside and is accepted.
-        entry_dir = given.parent.resolve()
+        # A symlink loop makes `resolve()` raise (RuntimeError before Python
+        # 3.13, OSError after); refuse it here like any other bad path.
+        try:
+            report = given.resolve()
+            mirror = target.resolve()
+            entry_dir = given.parent.resolve()
+        except (OSError, RuntimeError) as exc:
+            print(f"error: --report {args.report} cannot be resolved: {exc}", file=sys.stderr)
+            return 2
+        # Newer Pythons resolve a symlink loop without raising; `stat` still
+        # reports ELOOP, which the final write would hit after the fetches.
+        if given.is_symlink():
+            try:
+                os.stat(given)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    print(f"error: --report {args.report} is a symlink loop", file=sys.stderr)
+                    return 2
         if report.is_dir():
             print(f"error: --report {report} is a directory", file=sys.stderr)
             return 2
