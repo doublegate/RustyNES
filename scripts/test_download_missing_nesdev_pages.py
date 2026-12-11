@@ -277,6 +277,16 @@ class RefreshPagesTest(unittest.TestCase):
         finally:
             ro.chmod(0o700)
 
+    def test_a_report_in_the_backup_dir_this_run_creates_is_accepted(self) -> None:
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup / "report.md"
+        rc = self.run_main(
+            "--pages", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.backup / "CNROM.xhtml").read_bytes(), b"OLDC")
+        self.assertIn("refreshed `CNROM.xhtml`", report.read_text())
+
     def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
         for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):
             with self.subTest(report=str(report)):

@@ -499,9 +499,15 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if report.is_dir():
             print(f"error: --report {report} is a directory", file=sys.stderr)
             return 2
+        # A report inside the --backup-dir that this run creates (before any
+        # request) is fine even though the directory does not exist yet; its
+        # creation is checked when it happens (#719 review).
+        in_new_backup_dir = (
+            backup_dir is not None and not backup_dir.exists() and entry_dir == backup_dir
+        )
         # `given.parent` too: `resolve()` collapses `..` across a directory
         # that does not exist, which the later open would not.
-        if not given.parent.is_dir() or not report.parent.is_dir():
+        if not in_new_backup_dir and (not given.parent.is_dir() or not report.parent.is_dir()):
             print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
             return 2
         # Both where the write lands and where its entry lives: a symlink
@@ -513,9 +519,12 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # An existing report is truncated in place, which needs only the
         # file to be writable; creating one needs its directory (#719 review).
         writable = (
-            os.access(report, os.W_OK)
-            if report.exists()
-            else os.access(report.parent, os.W_OK | os.X_OK)
+            in_new_backup_dir
+            or (
+                os.access(report, os.W_OK)
+                if report.exists()
+                else os.access(report.parent, os.W_OK | os.X_OK)
+            )
         )
         if not writable:
             print(f"error: --report {report} is not writable", file=sys.stderr)
