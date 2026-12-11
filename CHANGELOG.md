@@ -88,8 +88,8 @@ cycle-accurate core later replaced.
   state loads with it clear. *Shin 4 Nin Uchi Mahjong* is the one commercial
   `$5011` user; `mmc5_pcmread_test` was not available to run.
 - **MMC3: the `$C001` double write (v3.7.4 wave 3B, AO-3), BestEffort.** A
-  second `$C001` write after exactly one counter clock now takes no reload
-  request and ORs the counter with `$80` on the Sharp revision (the default)
+  `$C001` write exactly one counter clock after an ordinary `$C001` write (the
+  clock that performed its reload) now takes no reload request and ORs the counter with `$80` on the Sharp revision (the default)
   and `$FF` on the NEC one (submapper 4, or the revision override), per the
   hardware results in forum thread t=26832 (C001TEST with `$C000=$28`: `$A8`
   on Sharp MMC3B/C, `$FF` on NEC MMC3B/C, `$29` without the quirk). On NEC,
@@ -114,7 +114,9 @@ cycle-accurate core later replaced.
   against mirroring by the chip's A0, so chip `$9002` set the mirroring and
   chip `$9001`/`$9003` the swap. Per `VRC2_and_VRC4`, chip `$9000` is
   mirroring, `$9002` the swap mode, and `$9001`/`$9003` neither. Mapper 183's
-  wrapper no longer translates its writes around the old decode. Moved: both
+  wrapper no longer translates its writes around the old decode. An explicit
+  NES 2.0 submapper 1 or 2 now decodes only its variant's pair of address
+  lines; submapper 0 keeps the OR of both candidates. Moved: both
   *San Guo Zhi* (mapper 252) snapshots, the boot capture and the
   `extended_m252_san_guo_zhi` question screen, which now open the
   personality test at its START node instead of mid-map with blacked-out
