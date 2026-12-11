@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Nazo no Murasamejou (Japan).fds
+rom_sha256=af1c7cc0d8be39d2ed9d4790a2860d856d1698376e65ecca669b9be7f3462d48
+frames=1141
+fb_bytes=245760
+cycles=33949812
+audio_samples=836506
+audio_fnv1a64=68e884d4738e4240
+checkpoint f900 fb_fnv1a64=c1926370086ad79b
+checkpoint f1100 fb_fnv1a64=c1926370086ad79b

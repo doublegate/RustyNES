@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Esper Dream (Japan) (Rev 1) (Disk Writer).fds
+rom_sha256=b6527373aaa483636c25aa3dac564636ba5314bcbcaad2f0f4d988f09589fca8
+frames=1141
+fb_bytes=245760
+cycles=33949840
+audio_samples=836506
+audio_fnv1a64=d4869cfe720b441b
+checkpoint f900 fb_fnv1a64=a903b8956b5d1825
+checkpoint f1100 fb_fnv1a64=a903b8956b5d1825

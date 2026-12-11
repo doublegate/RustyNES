@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Bubble Bobble (Japan).fds
+rom_sha256=ffe10099c0075e330fee0f04709e9c9b1ad78526633d9587746b7083ededc63a
+frames=1141
+fb_bytes=245760
+cycles=33949817
+audio_samples=836506
+audio_fnv1a64=3310dbf52d6d5a2f
+checkpoint f900 fb_fnv1a64=130d3118b112829f
+checkpoint f1100 fb_fnv1a64=a53d411824bcd298

@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Link no Bouken - The Legend of Zelda 2 (Japan) (Rev 1).fds
+rom_sha256=e700ded6700405654ea4c127d502effc1beda1a669822edb5ae2d36949fac64f
+frames=1141
+fb_bytes=245760
+cycles=33949820
+audio_samples=836506
+audio_fnv1a64=4245334970293a55
+checkpoint f900 fb_fnv1a64=2b905feab1b17619
+checkpoint f1100 fb_fnv1a64=2b905feab1b17619

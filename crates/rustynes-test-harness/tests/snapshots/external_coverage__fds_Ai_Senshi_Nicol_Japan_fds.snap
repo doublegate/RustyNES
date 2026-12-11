@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Ai Senshi Nicol (Japan).fds
+rom_sha256=1cf0fa4bd69764ab2b00f38d603c9371ec6cdcac9f1aedceb79ee42b2fb23d04
+frames=1141
+fb_bytes=245760
+cycles=33949830
+audio_samples=836506
+audio_fnv1a64=d4869cfe720b441b
+checkpoint f900 fb_fnv1a64=070a0733c78c0c11
+checkpoint f1100 fb_fnv1a64=070a0733c78c0c11
