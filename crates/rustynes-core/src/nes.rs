@@ -7044,14 +7044,36 @@ mod tests {
         }
         let blob = a.snapshot();
         let (_, body_off) = save_state::parse_header(&blob).expect("own header");
-        let header_only = blob[..body_off].to_vec();
-        assert!(a.restore(&header_only).is_err(), "loud restore refused");
+        let header_only = &blob[..body_off];
         assert!(
-            a.restore_quiet(&header_only).is_err(),
+            matches!(
+                a.restore(header_only),
+                Err(SnapshotError::MissingSection(_))
+            ),
+            "loud restore refused"
+        );
+        assert!(
+            matches!(
+                a.restore_quiet(header_only),
+                Err(SnapshotError::MissingSection(_))
+            ),
             "quiet restore refused"
         );
         let expected = b.drain_audio();
         assert!(!expected.is_empty(), "a frame queued audio");
         assert_eq!(a.drain_audio(), expected, "both refusals kept the queue");
+        // The machines stay in step afterwards (no resampler discontinuity).
+        a.run_frame();
+        b.run_frame();
+        let next = b.drain_audio();
+        assert!(!next.is_empty(), "the continued run queued audio");
+        assert_eq!(a.drain_audio(), next, "the next frame's audio matches");
+        // A successful load, loud or quiet, still starts the queue afresh.
+        a.run_frame();
+        a.restore(&blob).expect("own snapshot loads");
+        assert!(a.drain_audio().is_empty(), "a loud load clears the queue");
+        a.run_frame();
+        a.restore_quiet(&blob).expect("own snapshot loads quietly");
+        assert!(a.drain_audio().is_empty(), "a quiet load clears the queue");
     }
 }

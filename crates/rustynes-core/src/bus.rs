@@ -6138,13 +6138,31 @@ mod transactional_restore_tests {
             ),
             "a header with no sections is refused"
         );
+        // A blob refused only at its MAP section, after its BUS, PPU and APU
+        // sections (the APU's resampler included) have been applied, so the
+        // rollback really rebuilds the APU: the queue survives that too.
+        let late_refusal = with_map_body(&blob, &[]);
+        assert!(
+            a.restore(&late_refusal).is_err(),
+            "the MAP section is refused"
+        );
         let expected = b.drain_audio();
         assert!(!expected.is_empty(), "the run queued audio");
         assert_eq!(
             a.drain_audio(),
             expected,
-            "the refused restore kept the queued audio"
+            "the refused restores kept the queued audio"
         );
+        // And the machine runs on as if neither refusal had happened: the
+        // rollback restores the resampler's own serialized state (phase,
+        // delta window, integrator, filters), so the next samples match too.
+        for _ in 0..30_000 {
+            a.cpu_clock();
+            b.cpu_clock();
+        }
+        let next = b.drain_audio();
+        assert!(!next.is_empty(), "the continued run queued audio");
+        assert_eq!(a.drain_audio(), next, "no discontinuity after a refusal");
         // A successful load still starts the queue afresh.
         for _ in 0..30_000 {
             a.cpu_clock();

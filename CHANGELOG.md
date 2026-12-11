@@ -85,7 +85,8 @@ cycle-accurate core later replaced.
   a valid header and no sections dropped the samples queued since the last
   drain. `SystemBus::restore` and `Nes::restore` / `restore_quiet` now lift
   the queue out first and put it back on a refusal; a successful load still
-  starts the queue empty. Frames and samples are unchanged.
+  starts the queue empty. Emulation output (frames, samples, snapshot
+  bytes) is unchanged; only a refused load's handling of the queue differs.
 - **The MMC3 save-state paragraph in `docs/mappers.md`** named version 4 as
   current and said version 3 is refused. The section has been version 5 since
   #713 (a trailing `c001_clocks` byte); version 4 still loads with that byte
