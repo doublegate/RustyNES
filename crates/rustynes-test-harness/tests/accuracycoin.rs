@@ -472,3 +472,82 @@ fn accuracycoin_pass_rate_meets_floor() {
         summary.assigned(),
     );
 }
+
+/// v3.7.4 (AO-8): the whole battery under the RP2A03H die revision.
+///
+/// `Cpu2A03Revision::Rp2A03H` models one thing the default RP2A03G does not:
+/// the extra "unexpected" read when a DMC DMA halts the CPU twice (ADR 0033;
+/// `rustynes-core` `lib.rs`). `AccuracyCoin` `a4807f1` gained a revision
+/// dependence of its own upstream, a 3-APU-cycle load-DMA delay, which is a
+/// different axis, so the expectation recorded in ADR 0033 is that forcing H
+/// moves no verdict. This test measures that rather than assuming it.
+///
+/// It runs the battery twice through the same driver, once on the default
+/// revision and once forced to H, and compares every scored result byte (a
+/// verdict AND its error code), so a divergence that kept the pass count
+/// would still show. A divergence is recorded in ADR 0033, not tuned away:
+/// the expected answer under H is whatever the hardware does, which no public
+/// test pins for this axis.
+#[test]
+fn accuracycoin_rp2a03h_matches_the_default_revision() {
+    use rustynes_core::Cpu2A03Revision;
+
+    let rom = accuracy_coin::rom_path();
+    let default = accuracy_coin::run_battery_rom(&rom, 72_000);
+    let forced_h =
+        accuracy_coin::run_battery_rom_with_revision(&rom, 72_000, Cpu2A03Revision::Rp2A03H);
+
+    let g = accuracy_coin_catalog::decode_results(&default.ram).expect("2 KiB work RAM");
+    let h = accuracy_coin_catalog::decode_results(&forced_h.ram).expect("2 KiB work RAM");
+    let summary_h = accuracy_coin_catalog::summarise(&h);
+    let failing_h = accuracy_coin_catalog::failing_tests(&h);
+    println!(
+        "AccuracyCoin under RP2A03H: pass={} pass_with_code={} fail={} not_run={} unknown={}",
+        summary_h.pass,
+        summary_h.pass_with_code,
+        summary_h.fail,
+        summary_h.not_run,
+        summary_h.unknown,
+    );
+
+    let catalog = accuracy_coin_catalog::catalog();
+    assert_eq!(
+        g.len(),
+        catalog.len(),
+        "one decoded status per catalog entry"
+    );
+    assert_eq!(
+        h.len(),
+        catalog.len(),
+        "one decoded status per catalog entry"
+    );
+    let diverging: Vec<String> = catalog
+        .iter()
+        .zip(g.iter().zip(h.iter()))
+        .filter(|(_, (a, b))| a != b)
+        .map(|(entry, (a, b))| {
+            format!(
+                "{} :: {} (${:04X}): default {a:?}, RP2A03H {b:?}",
+                entry.suite, entry.name, entry.result_addr
+            )
+        })
+        .collect();
+    for d in &diverging {
+        println!("  divergence: {d}");
+    }
+
+    assert!(
+        diverging.is_empty(),
+        "AccuracyCoin result bytes differ between the default revision and RP2A03H \
+         ({} entries): record each in ADR 0033 rather than tuning it away:\n  {}",
+        diverging.len(),
+        diverging.join("\n  ")
+    );
+    assert!(failing_h.is_empty(), "failing under RP2A03H: {failing_h:?}");
+    assert_eq!(
+        summary_h.pass + summary_h.pass_with_code,
+        EXPECTED_PASS_COUNT,
+        "AccuracyCoin under RP2A03H passed {} tests, expected {EXPECTED_PASS_COUNT}",
+        summary_h.pass + summary_h.pass_with_code,
+    );
+}

@@ -28,6 +28,7 @@ threads through `rustc`. Install with `rustup toolchain install nightly`.
 | `save_state` | `parse_header` + `Nes::extract_thumbnail` + `restore_quiet` | untrusted `.rns` file: header + section length prefixes |
 | `movie` | `Movie::deserialize` | untrusted `.rnm` file: header, embedded `.rns` start-point, per-frame stream |
 | `movie_import` | `import_fm2` / `import_bk2` / `import_fcm` / `import_fmv` / `import_vmv` | untrusted foreign movies; the first byte selects the importer (v3.2.0) |
+| `patch_apply` | `apply_ips` / `apply_ups` / `apply_bps` / `bps_metadata` / `detect_and_apply` (frontend `patch.rs`, by `#[path]`) | untrusted downloaded soft-patches; framed modes supply the IPS markers or a valid UPS/BPS CRC footer (v3.7.4) |
 
 The v2.2.0 targets cover the remaining untrusted-input boundaries: the two
 CPU-facing chip register files, the netplay network parsers (highest value —

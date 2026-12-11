@@ -180,7 +180,7 @@ commit is the missing piece that would automate them.
 
 ## Layer 5 — fuzz testing
 
-Nine `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (a standalone crate,
+Ten `cargo-fuzz` harnesses under `fuzz/fuzz_targets/` (a standalone crate,
 nightly-only because libFuzzer needs it):
 
 - **`cartridge_parser`**: arbitrary `&[u8]` → `parse()`. Must not panic; errors typed.
@@ -196,8 +196,13 @@ nightly-only because libFuzzer needs it):
   `.fcm`, `.fmv`, `.vmv`), selected by the first input byte. Promoted from a
   v2.9.9 probe that pushed 200,000 mutated inputs through them; clean over 2,000,000
   inputs when added.
+- **`patch_apply`** (v3.7.4): the frontend's IPS (including RLE records), UPS and
+  BPS soft-patch appliers, compiled in from `rustynes-frontend/src/patch.rs` by
+  `#[path]` so the fuzz crate does not build the GPU stack. "Framed" modes add the
+  `PATCH`/`EOF` markers or a valid UPS/BPS CRC footer so the decode loops are
+  reached. Clean over 1,716,229 inputs in a 10-minute seed-1 run when added.
 
-**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all nine are built and each
+**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all ten are built and each
 runs 20,000 inputs from seed 1, so a failure is reproducible, and a crash input is
 uploaded as an artifact. Before v2.9.4 no workflow built them. Locally:
 `cd fuzz && cargo +nightly fuzz run <target> -O -- -runs=20000 -seed=1`. Under a

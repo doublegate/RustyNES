@@ -1261,7 +1261,7 @@ jobs:
   # libFuzzer needs nightly; the fuzz crate is its own workspace (fuzz/Cargo.toml),
   # so the project pin in rust-toolchain.toml does not apply to it.
   fuzz:
-    name: fuzz (9 targets, fixed seed)
+    name: fuzz (10 targets, fixed seed)
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
     runs-on: ubuntu-26.04
@@ -1292,7 +1292,7 @@ jobs:
           cargo +nightly fuzz build -O --target x86_64-unknown-linux-gnu
           targets=$(cargo +nightly fuzz list)
           n=$(printf '%s\n' "$targets" | grep -c .)
-          [ "$n" -ge 9 ] || { echo "::error::expected at least 9 fuzz targets, found $n"; exit 1; }
+          [ "$n" -ge 10 ] || { echo "::error::expected at least 10 fuzz targets, found $n"; exit 1; }
           # Run EVERY target even after one crashes, so a single run reports
           # all of them rather than the first (agy on #574).
           failed=""

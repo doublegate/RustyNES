@@ -66,7 +66,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rustynes_core::{Buttons, Nes};
+use rustynes_core::{Buttons, Cpu2A03Revision, Nes};
 
 /// Number of cells in the result grid (10 rows × 16 cols).
 pub const GRID_CELLS: usize = 160;
@@ -308,6 +308,34 @@ pub struct BatteryRun {
 /// Panics if the ROM cannot be read or does not parse.
 #[must_use]
 pub fn run_battery_rom(rom: &std::path::Path, max_frames: u64) -> BatteryRun {
+    run_battery_rom_inner(rom, max_frames, None)
+}
+
+/// Run the `AccuracyCoin` battery with the 2A03 die revision forced to
+/// `revision` before the first frame (v3.7.4, AO-8).
+///
+/// The same boot-and-press-Start driver as [`run_battery_rom`]; the only
+/// difference is one [`Nes::set_cpu_2a03_revision`] call straight after the
+/// ROM is parsed. [`run_battery_rom`] makes no such call, so the shipped gate
+/// runs on the console's default revision exactly as before.
+///
+/// # Panics
+///
+/// Panics if the ROM cannot be read or does not parse.
+#[must_use]
+pub fn run_battery_rom_with_revision(
+    rom: &std::path::Path,
+    max_frames: u64,
+    revision: Cpu2A03Revision,
+) -> BatteryRun {
+    run_battery_rom_inner(rom, max_frames, Some(revision))
+}
+
+fn run_battery_rom_inner(
+    rom: &std::path::Path,
+    max_frames: u64,
+    revision: Option<Cpu2A03Revision>,
+) -> BatteryRun {
     // v2.0 Phase 6 (mc-ppu-subpos): allow sweeping the analog `$2001` write
     // delay + the `$2007` fetch-buffer per-phase offsets at runtime (no
     // rebuild). `RUSTYNES_MASK_DELAY` sets the PPUMASK write delay (dots);
@@ -321,6 +349,9 @@ pub fn run_battery_rom(rom: &std::path::Path, max_frames: u64) -> BatteryRun {
     let bytes = fs::read(rom)
         .unwrap_or_else(|e| panic!("read AccuracyCoin.nes: {e} (path={})", rom.display()));
     let mut nes = Nes::from_rom(&bytes).expect("parse AccuracyCoin.nes (NROM)");
+    if let Some(revision) = revision {
+        nes.set_cpu_2a03_revision(revision);
+    }
 
     // 1) Wait for the title splash + menu to render.
     for _ in 0..300 {
