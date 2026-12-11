@@ -375,14 +375,21 @@ mod tests {
         for addr in [0x4020u16, 0x4200, 0x40FF, 0x5E00] {
             assert!(m.cpu_read_unmapped(addr), "{addr:#06x} floats");
         }
-        // Writes keep mask $E103: $4104 is not $4100's mirror for a write.
-        m.cpu_write(0x4102, 0x02); // PPP = 2
-        m.cpu_write(0x4104, 0x00); // $4104 & $E103 == $4100: RRR <- PPP
-        assert_eq!(
-            m.cpu_read(0x4100) & 0x07,
-            2,
-            "$4104 & $E103 == $4100 is a write mirror"
-        );
+        // Writes keep mask $E103 (review on #706): a write to $4101-$4103
+        // reaches its own register, not $4100's RRR <- PPP copy, which a
+        // read-mask ($E100) write decode would make it.
+        m.cpu_write(0x4102, 0x02); // PPP = 2 (and S = 0)
+        for addr in [0x4101u16, 0x4103] {
+            m.cpu_write(addr, 0x00); // Invert off, Increment off
+            assert_eq!(
+                m.cpu_read(0x4100) & 0x07,
+                5,
+                "{addr:#06x} is not a $4100 write"
+            );
+        }
+        // $4104 & $E103 == $4100: that one is a write mirror of $4100.
+        m.cpu_write(0x4104, 0x00);
+        assert_eq!(m.cpu_read(0x4100) & 0x07, 2, "$4104 copies PPP into RRR");
     }
 
     #[test]

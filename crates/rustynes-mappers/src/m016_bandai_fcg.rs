@@ -1913,6 +1913,24 @@ mod tests {
             before,
             "bit 6 rising under bit 7 = 1 with SCL high is not a STOP"
         );
+        // Review on #706: clearing bit 7 while bit 6 is 0 with SCL high
+        // makes the host drive the released (high) line low, which IS a
+        // START.
+        let mut m = BandaiFcg::new(
+            synth_prg(8),
+            synth_chr(16),
+            Mirroring::Vertical,
+            FcgVariant::Lz93d50_24c02,
+        )
+        .unwrap();
+        ctl(&mut m, true, false, true); // released: high
+        assert_eq!(m.eeprom.as_ref().unwrap().mode, I2cMode::Idle);
+        ctl(&mut m, true, false, false); // driven low under a high clock
+        assert_ne!(
+            m.eeprom.as_ref().unwrap().mode,
+            I2cMode::Idle,
+            "bit 7 falling with bit 6 = 0 and SCL high is a START"
+        );
     }
 
     /// The same rule on mapper 157's external X24C01, which shares the SDA
@@ -1977,6 +1995,16 @@ mod tests {
             ctl(m, true, false, false);
             ctl(m, true, true, false);
         }
+        fn recv_byte(m: &mut BandaiFcg) -> u8 {
+            let mut got = 0u8;
+            for _ in 0..8 {
+                ctl(m, false, false, true);
+                ctl(m, true, false, true);
+                got = (got << 1) | u8::from(m.cpu_read(0x6000) & 0x10 != 0);
+                ctl(m, false, false, true);
+            }
+            got
+        }
         let mut m = BandaiFcg::new(
             synth_prg(8),
             synth_chr(16),
@@ -1990,24 +2018,31 @@ mod tests {
         assert!(send_byte(&mut m, 0xC5), "data acked");
         stop(&mut m);
         assert_eq!(m.sram()[0x37], 0xC5);
+        start(&mut m);
+        assert!(send_byte(&mut m, 0xA0), "device select (write) acked");
+        assert!(send_byte(&mut m, 0x38), "word address acked");
+        assert!(send_byte(&mut m, 0x7E), "data acked");
+        stop(&mut m);
+        assert_eq!(m.sram()[0x38], 0x7E);
 
         start(&mut m);
         assert!(send_byte(&mut m, 0xA0), "dummy write select acked");
         assert!(send_byte(&mut m, 0x37), "word address acked");
         start(&mut m); // repeated START
         assert!(send_byte(&mut m, 0xA1), "device select (read) acked");
-        let mut got = 0u8;
-        for _ in 0..8 {
-            ctl(&mut m, false, false, true);
-            ctl(&mut m, true, false, true);
-            got = (got << 1) | u8::from(m.cpu_read(0x6000) & 0x10 != 0);
-            ctl(&mut m, false, false, true);
-        }
+        let first = recv_byte(&mut m);
+        // Master ACK (review on #706): direction = write, bit 6 = 0 drives
+        // the line low on the ninth clock, so the chip sends the next byte.
+        ctl(&mut m, false, false, false);
+        ctl(&mut m, true, false, false);
+        ctl(&mut m, false, false, false);
+        let second = recv_byte(&mut m);
         // NACK: the host leaves the line released (direction = read).
         ctl(&mut m, true, false, true);
         ctl(&mut m, false, false, true);
         stop(&mut m);
-        assert_eq!(got, 0xC5, "read-back through $6000 bit 4");
+        assert_eq!(first, 0xC5, "read-back through $6000 bit 4");
+        assert_eq!(second, 0x7E, "sequential read after a master ACK");
     }
 
     #[test]

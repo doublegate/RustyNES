@@ -9,7 +9,8 @@
 //! other small shared helpers rather than coupling board modules).
 //!
 //! VRC2 exposes a one-byte CHR latch and, unlike VRC4, has **no IRQ counter**
-//! and no on-cart audio.
+//! and no on-cart audio. Its siblings: `m021_vrc4.rs`, `m073_vrc3.rs`,
+//! `m024_vrc6.rs`, `m085_vrc7.rs`, `m075_vrc1.rs`.
 //!
 //! # `$6000-$7FFF`
 //!
@@ -21,8 +22,7 @@
 //! Only one VRC2 game carried 8 KiB of RAM, on an external decode. So a board
 //! has the RAM when its header declares it (NES 2.0 PRG-RAM or PRG-NVRAM, or
 //! the iNES 1.0 battery bit) and the latch otherwise; until v3.7.4 every VRC2
-//! had 8 KiB of RAM there (synthesis MP-5 / D14). Its siblings: `m021_vrc4.rs`, `m073_vrc3.rs`,
-//! `m024_vrc6.rs`, `m085_vrc7.rs`, `m075_vrc1.rs`.
+//! had 8 KiB of RAM there (synthesis MP-5 / D14).
 //!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 
@@ -67,7 +67,20 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// CHR-RAM when present. Since v2.9.8 (ADR 0042)
 /// `load_state` reads v2 only and refuses a v1 blob, which it used to load
 /// with the RAM left untouched.
+///
+/// v2 remains the layout of a board WITH PRG-RAM, byte for byte. A board
+/// without it (the `$6000-$6FFF` 1-bit latch, v3.7.4) writes
+/// [`VRC2_LATCH_SECTION_VERSION`] instead.
 const VRC2_SECTION_VERSION: u8 = 2;
+
+/// v3 (v3.7.4): the layout of a latch board: v2's core and CHR-RAM, no
+/// PRG-RAM block, then the latch byte. A distinct version keeps the two
+/// layouts apart (a 1-byte-RAM board and a latch board would otherwise have
+/// the same length) and makes a latch-board state from before v3.7.4,
+/// which was written as v2 with 8 KiB of RAM, an explicit
+/// `UnsupportedVersion` rather than a length error. Each board reads only
+/// its own layout (ADR 0042), as VRC7 and mapper 99 already do with theirs.
+const VRC2_LATCH_SECTION_VERSION: u8 = 3;
 
 /// The largest PRG-RAM the `$6000-$7FFF` window holds.
 const PRG_RAM_MAX: usize = 8 * 1024;
@@ -171,8 +184,11 @@ impl Vrc2 {
     }
 
     /// Construct a VRC2 board with `prg_ram_bytes` of PRG-RAM at
-    /// `$6000-$7FFF` (clamped to 8 KiB, mirrored when smaller), or, when it
-    /// is 0, the `$6000-$6FFF` 1-bit latch (`VRC2_and_VRC4`, "Banks").
+    /// `$6000-$7FFF`, or, when it is 0, the `$6000-$6FFF` 1-bit latch
+    /// (`VRC2_and_VRC4`, "Banks"). A size above the 8 KiB window is clamped
+    /// to it; a smaller one repeats through the window (`$6000 + i` is cell
+    /// `i % size`), whether or not it is a power of two. The ROM loader only
+    /// passes header sizes (NES 2.0 sizes are `64 << n`).
     ///
     /// # Errors
     ///
@@ -440,7 +456,7 @@ impl Mapper for Vrc2 {
 
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(20 + self.vram.len() + self.ram_block_len());
-        out.push(VRC2_SECTION_VERSION);
+        out.push(self.section_version());
         out.push(self.prg_lo);
         out.push(self.prg_mid);
         out.extend_from_slice(&self.chr);
@@ -451,10 +467,8 @@ impl Mapper for Vrc2 {
         if self.chr_is_ram {
             out.extend_from_slice(&self.chr_rom);
         }
-        // v3.7.4: a latch board (no PRG-RAM) appends its latch byte. A RAM
-        // board's layout is unchanged, so the version stays 2; a latch
-        // board's state from before v3.7.4 (which carried 8 KiB of RAM) is
-        // refused by its length.
+        // v3.7.4: a latch board (no PRG-RAM) appends its latch byte under
+        // version 3; a RAM board's v2 layout is unchanged.
         if self.has_latch() {
             out.push(self.latch);
         }
@@ -465,8 +479,9 @@ impl Mapper for Vrc2 {
         let version = data.first().copied().unwrap_or(0);
         // Only the current layout is read (v2.9.8, ADR 0042). A v1 blob, which
         // stopped before the RAM block, is refused rather than loaded with the
-        // RAM left as it was.
-        if version != VRC2_SECTION_VERSION {
+        // RAM left as it was; so is the other board kind's layout (v2 on a
+        // latch board, v3 on a RAM board). Checked before the length.
+        if version != self.section_version() {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let ram_len = self.ram_block_len();
@@ -516,6 +531,16 @@ impl Mapper for Vrc2 {
 }
 
 impl Vrc2 {
+    /// The save-state layout this board writes and reads: v2 with PRG-RAM,
+    /// v3 for the latch board.
+    fn section_version(&self) -> u8 {
+        if self.has_latch() {
+            VRC2_LATCH_SECTION_VERSION
+        } else {
+            VRC2_SECTION_VERSION
+        }
+    }
+
     /// Bytes the v2 tail adds: the 8 KiB PRG-RAM, plus the 8 KiB CHR-RAM
     /// when the cartridge has no CHR-ROM. Derived from the loaded ROM, so a
     /// save and its load (same ROM, checked by the `.rns` hash tag) agree.
@@ -755,6 +780,39 @@ mod tests {
         }
     }
 
+    /// The two layouts are kept apart (review on #706): a RAM board reads v2
+    /// only and a latch board v3 only, the version checked before the
+    /// length; a latch value above 1 is refused before anything is written.
+    #[test]
+    fn vrc2_save_state_layouts_refuse_each_other() {
+        let latch_rom = vrc2_image(22, 0, None, false);
+        let ram_rom = vrc2_image(22, 0, None, true);
+        let (_c, mut latch) = crate::parse(&latch_rom).unwrap();
+        let (_c, mut ram) = crate::parse(&ram_rom).unwrap();
+        let latch_blob = latch.save_state();
+        let ram_blob = ram.save_state();
+        assert_eq!(latch_blob[0], 3, "latch board writes v3");
+        assert_eq!(ram_blob[0], 2, "RAM board keeps v2");
+        // A pre-v3.7.4 latch-board state was a v2 RAM-board blob.
+        assert!(matches!(
+            latch.load_state(&ram_blob),
+            Err(MapperError::UnsupportedVersion(2))
+        ));
+        assert!(matches!(
+            ram.load_state(&latch_blob),
+            Err(MapperError::UnsupportedVersion(3))
+        ));
+        let mut bad = latch_blob;
+        *bad.last_mut().unwrap() = 2;
+        latch.cpu_write(0x6000, 1);
+        let before = latch.save_state();
+        assert!(matches!(
+            latch.load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(latch.save_state(), before, "nothing written on refusal");
+    }
+
     /// The boards that have RAM keep it, unchanged: the battery bit on an
     /// iNES 1.0 header, or PRG-RAM / PRG-NVRAM in an NES 2.0 header.
     #[test]
@@ -764,6 +822,10 @@ mod tests {
             (
                 "NES 2.0 mapper 23/3, 8 KiB PRG-RAM",
                 vrc2_image(23, 3, Some(7), false),
+            ),
+            (
+                "NES 2.0 mapper 25/3, 8 KiB PRG-NVRAM",
+                vrc2_image(25, 3, Some(0x70), true),
             ),
         ] {
             let (_cart, mut m) = crate::parse(&rom).expect("parses");
@@ -775,6 +837,17 @@ mod tests {
             assert_eq!(m.cpu_read(0x7E14), 0xA5, "{what}");
             assert_eq!(m.cpu_read(0x6000), 0x5A, "{what}");
         }
+    }
+
+    /// A header smaller than the window repeats through it: NES 2.0 byte 10
+    /// low nibble 5 is `64 << 5` = 2 KiB, so `$6800` is `$6000`'s cell.
+    #[test]
+    fn vrc2_small_prg_ram_repeats_through_the_window() {
+        let (_c, mut m) = crate::parse(&vrc2_image(23, 3, Some(5), false)).unwrap();
+        assert_eq!(m.sram().len(), 2 * 1024);
+        m.cpu_write(0x6000, 0x3C);
+        assert_eq!(m.cpu_read(0x6800), 0x3C);
+        assert_eq!(m.cpu_read(0x7800), 0x3C);
     }
 
     #[test]

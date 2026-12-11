@@ -81,8 +81,9 @@ cycle-accurate core later replaced.
   PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit); those boards and their
   save states are unchanged. The bus merges a board's driven-bit mask over
   `$6000-$FFFF` for a board that declares `may_drive_partial_prg` (it was
-  `$8000-$FFFF`). A latch board's save state from an earlier release is
-  refused.
+  `$8000-$FFFF`). A latch board saves as VRC2 section version 3, so its
+  state from an earlier release (a version 2 blob with 8 KiB of RAM) is
+  refused by version.
 - **Mapper 185 submapper 0 disabled CHR on a register heuristic.** Rewritten
   from the wiki (MD-7): CHR is disabled for "the first two reads from `$2007`
   after a reset and then enable[d]" (`INES_Mapper_185`), through a new

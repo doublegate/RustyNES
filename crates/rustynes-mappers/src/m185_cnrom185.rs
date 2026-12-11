@@ -56,8 +56,11 @@ const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const NAMETABLE_SIZE_U16: u16 = 0x0400;
 
-/// v2 (v3.7.4) appends the submapper-0 `$2007` read count; a v1 blob is
-/// refused (ADR 0042: only the current layout is read).
+/// v2 (v3.7.4) appends the submapper-0 `$2007` read count and the CHR
+/// enable; a v1 blob is refused (ADR 0042: only the current layout is read).
+/// The enable is stored rather than recomputed from the latch because the
+/// power-on state (enabled, latch 0) is not a function of the latch on
+/// submappers 5-7, where a latch of 0 written by the game disables CHR.
 const SAVE_STATE_VERSION: u8 = 2;
 
 /// Submapper 0: the `$2007` reads after a reset during which CHR is disabled.
@@ -264,13 +267,14 @@ impl Mapper for CnRom185 {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(5 + self.vram.len());
+        let mut out = Vec::with_capacity(6 + self.vram.len());
         out.push(SAVE_STATE_VERSION);
         out.push(self.chr_reg_raw);
         out.push(self.chr_bank);
         out.push(self.sub_mapper);
         out.extend_from_slice(&self.vram);
         out.push(self.data_reads);
+        out.push(u8::from(self.chr_enabled));
         out
     }
 
@@ -280,25 +284,34 @@ impl Mapper for CnRom185 {
         {
             return Err(MapperError::UnsupportedVersion(v));
         }
-        let expected = 5 + self.vram.len();
+        let expected = 6 + self.vram.len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
         }
-        let data_reads = data[expected - 1];
+        // Validated before the first field is written.
+        let data_reads = data[expected - 2];
         if data_reads > DISABLED_DATA_READS + 1 {
             return Err(MapperError::Invalid(format!(
                 "mapper 185 $2007 read count {data_reads}"
             )));
         }
+        let chr_enabled = match data[expected - 1] {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(MapperError::Invalid(format!(
+                    "mapper 185 CHR enable {other}"
+                )));
+            }
+        };
+
         self.chr_reg_raw = data[1];
         self.chr_bank = data[2];
         self.sub_mapper = data[3] & 0x0F;
-        // chr_enabled is a function of the latched register and submapper,
-        // so it is reconstructed rather than serialised.
-        self.chr_enabled = self.chr_enable_for(self.chr_reg_raw);
+        self.chr_enabled = chr_enabled;
         self.vram.copy_from_slice(&data[4..4 + self.vram.len()]);
         self.data_reads = data_reads;
         self.in_data_read = false;
@@ -438,6 +451,64 @@ mod tests {
             0,
             "enabled value: CHR on the 1st read"
         );
+    }
+
+    /// Review on #706: the power-on enable survives a save state on
+    /// submappers 5-7 (latch 0 would recompute to disabled), and the v2
+    /// layout refuses v1 blobs and values it cannot hold, before writing.
+    #[test]
+    fn m185_save_state_keeps_the_enable_and_refuses_bad_blobs() {
+        for sub in [5u8, 6, 7] {
+            let m = CnRom185::new(
+                synth_prg(PRG_BANK_32K, 0xFF),
+                synth_chr_8k(4),
+                Mirroring::Vertical,
+                sub,
+            )
+            .unwrap();
+            let blob = m.save_state();
+            let mut m2 = CnRom185::new(
+                synth_prg(PRG_BANK_32K, 0xFF),
+                synth_chr_8k(4),
+                Mirroring::Vertical,
+                sub,
+            )
+            .unwrap();
+            m2.cpu_write(0x8000, 0x00); // a game's latch of 0: disabled on 5-7
+            assert_eq!(m2.ppu_peek(0x0000), 0xFF);
+            m2.load_state(&blob).unwrap();
+            assert_eq!(
+                m2.ppu_peek(0x0000),
+                0,
+                "submapper {sub}: power-on enable restored"
+            );
+        }
+        let mut m = CnRom185::new(
+            synth_prg(PRG_BANK_32K, 0xFF),
+            synth_chr_8k(4),
+            Mirroring::Vertical,
+            0,
+        )
+        .unwrap();
+        let good = m.save_state();
+        let mut v1 = good.clone();
+        v1[0] = 1;
+        assert!(matches!(
+            m.load_state(&v1),
+            Err(MapperError::UnsupportedVersion(1))
+        ));
+        let n = good.len();
+        for (at, value) in [(n - 2, 4u8), (n - 1, 2u8)] {
+            let mut bad = good.clone();
+            bad[at] = value;
+            m.cpu_write(0x8000, 0x02);
+            let before = m.save_state();
+            assert!(
+                matches!(m.load_state(&bad), Err(MapperError::Invalid(_))),
+                "byte {at} = {value}"
+            );
+            assert_eq!(m.save_state(), before, "nothing written on refusal");
+        }
     }
 
     #[test]

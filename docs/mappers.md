@@ -1384,9 +1384,10 @@ reverts the fix:
   `$6000-$6FFF`, D7-D1 open bus, `$7000-$7FFF` open bus. A latch board
   declares `may_drive_partial_prg`, and the bus now merges the driven mask
   over `$6000-$FFFF` (not only `$8000-$FFFF`) for a board that declares it.
-  RAM boards are unchanged, save state included; a latch board's state
-  appends its latch byte (VRC2 section version stays 2, and a pre-v3.7.4
-  latch-board state, which carried 8 KiB of RAM, is refused by its length).
+  RAM boards are unchanged, save state included (section v2); a latch board
+  writes section v3, with no RAM block and its latch byte, and each reads
+  only its own layout, so a pre-v3.7.4 latch-board state (a v2 blob with
+  8 KiB of RAM) is refused as `UnsupportedVersion(2)`.
 - **185 (CNROM copy protection), submapper 0.** Re-derived from the online
   `INES_Mapper_185` / `CNROM` pages under MD-7: submappers 4-7 enable CHR
   when the latch's low two bits equal 0-3; submapper 0 disables CHR for "the
@@ -1394,7 +1395,7 @@ reverts the fix:
   new `Mapper::notify_ppu_data_read` bracket the bus puts around each `$2007`
   read. The old register heuristic ("low nibble non-zero and the value not `$13`") is
   gone. Disabled CHR still reads `$FF`. Save state v2 adds the `$2007` count
-  (a v1 state is refused). *Mighty Bomb Jack* (J) PRG0 and PRG1 boot to the
+  and the CHR enable (a v1 state is refused). *Mighty Bomb Jack* (J) PRG0 and PRG1 boot to the
   title before and after, with byte-identical frames at 1,200.
 
 ### Mapper accuracy tiering (v1.2.0)
