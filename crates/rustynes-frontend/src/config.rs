@@ -5126,6 +5126,36 @@ start = "Start"
     /// holding `B`, so a test can see that the no-churn shortcut rotated
     /// nothing.
     #[cfg(unix)]
+    /// #719 review: the bounded read (at most `previous.len() + 1` bytes)
+    /// still tells a `.bak` that merely STARTS with the config from one that
+    /// holds it, whether it is one byte or many longer, and still matches
+    /// an exact copy.
+    #[test]
+    fn a_backup_that_only_starts_with_the_config_does_not_hold_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bak = dir.path().join("config.toml.bak");
+        for extra in [&b"x"[..], &b"xyz"[..], &[0u8; 4096][..]] {
+            let mut body = b"A = 1\n".to_vec();
+            body.extend_from_slice(extra);
+            std::fs::write(&bak, &body).expect("write");
+            assert!(
+                !newest_backup_already_holds(&bak, b"A = 1\n"),
+                "{} extra",
+                extra.len()
+            );
+        }
+        std::fs::write(&bak, b"A = 1\n").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        }
+        assert!(
+            newest_backup_already_holds(&bak, b"A = 1\n"),
+            "an exact copy holds it"
+        );
+    }
+
     fn matching_backup_at(mode: u32) -> (tempfile::TempDir, PathBuf, Vec<PathBuf>) {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("tempdir");

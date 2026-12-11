@@ -351,13 +351,15 @@ def exclusive_write(dest: Path, body: bytes) -> None:
     file. For the stale-copy backups, which must never overwrite an earlier
     run's copy (v3.7.4 audit of #719's Antigravity round).
     """
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
-    try:
-        with os.fdopen(fd, "wb") as fh:
+    # Mode "x" is O_CREAT | O_EXCL (with O_CLOEXEC and, on Windows, binary
+    # mode); a FileExistsError from `open` leaves nothing to clean up.
+    with open(dest, "xb") as fh:
+        try:
             fh.write(body)
-    except BaseException:
-        dest.unlink(missing_ok=True)
-        raise
+        except BaseException:
+            fh.close()
+            dest.unlink(missing_ok=True)
+            raise
 
 
 def atomic_write(dest: Path, body: bytes) -> None:
@@ -464,7 +466,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # Checked before any request, as every other refusal is: an
         # unwritable report used to fail only after every page had been
         # fetched and replaced (v3.7.4 audit of #704).
-        given = Path(args.report).absolute()
+        # `normpath` collapses `..` lexically, so `<mirror>/../r.md` is not
+        # mistaken for a path inside the mirror (#719 review).
+        given = Path(os.path.normpath(Path(args.report).absolute()))
         report = given.resolve()
         mirror = target.resolve()
         if report.is_dir():
@@ -476,7 +480,10 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         # Both the path as given and what it resolves to: a symlink inside the
         # mirror that points outside it would otherwise pass, and the write
         # would then go through the mirror's own entry.
-        if report.is_relative_to(mirror) or given.is_relative_to(target.absolute()):
+        # The resolved path, and every directory on the path as given,
+        # resolved: a symlink inside the mirror (reached under any alias of
+        # it) that points outside would otherwise pass.
+        if report.is_relative_to(mirror) or any(p.resolve() == mirror for p in given.parents):
             print("error: --report must be outside the mirror", file=sys.stderr)
             return 2
         if not os.access(report.parent, os.W_OK) or (

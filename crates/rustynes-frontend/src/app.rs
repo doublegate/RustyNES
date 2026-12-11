@@ -2602,7 +2602,6 @@ impl App {
         // status toast. Resuming from a user pause is intentional: loading a ROM
         // is an explicit "start playing this" gesture.
         self.config.recent_roms.add(path.to_path_buf());
-        self.save_config_or_warn();
         if self.ui.paused {
             self.set_paused(false);
         }
@@ -2611,6 +2610,9 @@ impl App {
                 "Loaded: {}",
                 self.rom_label
             )));
+        // After the "Loaded" status, so a failed save's error replaces it
+        // (#719 review).
+        self.save_config_or_warn();
         eprintln!("rustynes: loaded {}", path.display());
     }
 
@@ -5931,7 +5933,6 @@ impl App {
         }
         let switched_on = self.ra.as_mut().is_some_and(|ra| ra.set_hardcore(on));
         self.config.retroachievements.hardcore = on;
-        self.save_config_or_warn();
         if let Some(debugger) = self.debugger.as_mut() {
             debugger.set_hardcore_active(on);
         }
@@ -5955,6 +5956,9 @@ impl App {
                 debugger.reapply_genie_codes(nes);
             }
         }
+        // Last, after any status above, so a failed save's error replaces it
+        // (#719 review).
+        self.save_config_or_warn();
     }
 
     /// v2.7.0 — if a login just completed, persist the returned token to config

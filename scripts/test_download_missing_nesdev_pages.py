@@ -132,8 +132,6 @@ class RefreshPagesTest(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "POSIX permission bits")
     def test_written_page_has_the_umask_mode(self) -> None:
-        import os
-
         umask = os.umask(0o022)
         try:
             self.assertEqual(self.run_main("--pages", "CNROM"), 0)
@@ -193,10 +191,17 @@ class RefreshPagesTest(unittest.TestCase):
             return real(url)
 
         dl.fetch = racing_fetch
-        rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.backup))
+        (self.mirror / "CNROM.xhtml").write_bytes(b"OLDC")
+        report = self.backup.parent / "report.md"
+        rc = self.run_main(
+            "--pages", "RAMBO-1", "CNROM", "--backup-dir", str(self.backup), "--report", str(report)
+        )
         self.assertEqual(rc, 1)
         self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
         self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
+        # The run goes on past the clash, and the report is still written.
+        self.assertTrue((self.mirror / "CNROM.xhtml").read_bytes().startswith(b"NEW:"))
+        self.assertIn("FAILED RAMBO_1.xhtml", report.read_text())
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_a_dangling_symlink_backup_counts_as_taken(self) -> None:
@@ -205,6 +210,11 @@ class RefreshPagesTest(unittest.TestCase):
         rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
         self.assertEqual(rc, 2)
         self.assertEqual(self.calls, [])
+
+    def test_a_report_that_only_passes_through_the_mirror_is_accepted(self) -> None:
+        report = self.mirror / ".." / "r.md"
+        self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 0)
+        self.assertTrue((self.mirror.parent / "r.md").exists())
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_a_report_symlink_inside_the_mirror_is_refused(self) -> None:

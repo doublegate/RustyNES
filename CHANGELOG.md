@@ -127,12 +127,13 @@ cycle-accurate core later replaced.
     or on `main` save, the default fat-LTO cache. The wiki refresh script's
     unit tests now run in the lint job. `full-build` sets
     `RUSTYNES_REQUIRE_EXE_ICON` for the whole job, and `web.yml` watches the
-    web icon set. `scripts/coverage/coverage.py` has its executable bit back. The UniFFI Java 8 guard also rejects
-    `java.lang.ref.Cleaner`.
+    web icon set. `scripts/coverage/coverage.py` has its executable bit
+    back. The UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
   - **Frontend:** a settings save that fails at a site with no caller to tell
     (menu toggles, RetroAchievements login and logout, the recent-ROM list)
-    is reported on stderr instead of dropped. The no-churn backup check reads
-    at most one byte more than the config it compares. In unit tests
+    is shown in the status bar and written to stderr instead of dropped.
+    The no-churn backup check reads at most one byte more than the config
+    it compares. In unit tests
     `Config::default_path` is `None` even with `RUSTYNES_CONFIG_DIR` set. The
     three *ring* TLS agents name `TlsProvider::Rustls` explicitly, and the
     deprecation allowance covers only the one deprecated call.
