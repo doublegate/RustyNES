@@ -72,6 +72,81 @@ cycle-accurate core later replaced.
 - **VRC4 save-state load is atomic.** `Vrc4::load_state` decoded the
   mirroring byte after overwriting the PRG and CHR registers, so a refused
   state left them changed; every fallible field is now decoded first.
+- **Mapper 132 (TXC 22211) read `$00` at `$4101-$4103`.** The read port
+  decoded on the write mask `$E103`; `INES_Mapper_132` decodes reads on
+  `$E100`, so every A8-set mirror returns `[xxxx SRRR]`, and D7-D4 now float
+  as open bus. Re-derived from the wiki (maintainer decision MD-7), with the
+  old GeraNES citation recorded in `docs/originality-and-provenance.md`.
+- **Sunsoft-1 (mapper 184) could select upper CHR banks 0-3.** "The most
+  significant bit of H is always set in hardware" (`INES_Mapper_184`): the
+  `$1000` bank is now `H | 4`, from power-on.
+- **Bandai LZ93D50 (mappers 16, 157, 159) ignored the `$800D` direction
+  bit.** With bit 7 set (read) the host's SDA driver is released, so on the
+  open-drain line the EEPROM sees SDA high whatever bit 6 holds; toggling bit
+  6 under it no longer fabricates I²C START or STOP conditions. Applies to the
+  24C02, the X24C01 and mapper 157's external X24C01.
+- **VRC2 (mapper 22, and 23 / 25 submapper 3) had 8 KiB of RAM at
+  `$6000-$7FFF` on every board.** `VRC2_and_VRC4` gives a 1-bit latch at
+  `$6000-$6FFF` (D0; D7-D1 and all of `$7000-$7FFF` open bus) unless the board
+  has RAM. RAM is now kept only where the header declares it (NES 2.0
+  PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit), at the declared size.
+  An 8 KiB board and its save states are unchanged. An NES 2.0 header that
+  declares less (for example 2 KiB) now gets that much RAM, repeated through
+  the window, so its earlier save states (which carried 8 KiB) are refused
+  by length. The bus merges a board's driven-bit mask over
+  `$6000-$FFFF` for a board that declares `may_drive_partial_prg` (it was
+  `$8000-$FFFF`). A latch board saves as VRC2 section version 3, so its
+  state from an earlier release (a version 2 blob with 8 KiB of RAM) is
+  refused by version.
+- **Mapper 185 submapper 0 disabled CHR on a register heuristic.** Rewritten
+  from the wiki (MD-7): CHR is disabled for "the first two reads from `$2007`
+  after a reset and then enable[d]" (`INES_Mapper_185`), through a new
+  `Mapper::notify_ppu_data_read` bracket around each `$2007` read; submappers
+  4-7 keep their exact-match rule. *Mighty Bomb Jack* (J) PRG0 and PRG1 boot
+  as before. The mapper's save state moves to version 2.
+- **The debugger's CPU peek could disagree with the CPU read on a floating
+  address.** `debug_peek_cpu` (the hex viewer, `Nes::peek` and its users)
+  returned the mapper's value, partial-drive merge and Game Genie
+  substitution applied, where the CPU read sees only the open-bus latch. It
+  now uses the read's own gate and returns the latch. A DMC DMA that replays
+  a halted `$2007` read now reports it to the mapper like any other PPUDATA
+  read (mapper 185 counts it).
+- These five changes move no committed golden, snapshot or epoch fingerprint:
+  the mapper and core suites and the harness's `external_coverage`,
+  `external_extended`, `external_real_games` and `epoch_fingerprint` pass
+  unchanged with the test-ROM and commercial-ROM features (they include
+  *TwinBee 3*, *Creatom* and *Battle Rush* among the affected boards), so the
+  emulation epoch does not rise.
+- **Mapper 64 (Tengen RAMBO-1) now behaves like the chip, and a hardware
+  test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
+  (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
+  which pass on a real 337006 in an NTSC console, are committed with a harness
+  that decodes every per-test verdict (`crates/rustynes-test-harness/tests/rambo1.rs`, `test-roms`).
+  RustyNES passed 33 of the 65. From the research's measured findings (its
+  `hdl/` tree never opened, ADR 0037 MD-5), one finding per change, each red
+  first with a reverting mutant caught:
+  - the IRQ engine runs at M2 falls, with a 16-fall A12 filter (was "3 CPU
+    cycles low", the MMC3 rule);
+  - a `$C001` written while the A12 filter is full (A12 low for 16 falls)
+    swallows the next pulse, so the first scanline interrupt is on pulse L+2
+    and in real rendering on line L, not line L-1; with the filter not full
+    the first qualifying pulse counts and it is on pulse L+1;
+  - /IRQ falls one M2 fall after the clocking fall, testing the enable there,
+    in both modes;
+  - latch 0 expires once per `$C001`, not on every clock: the v2.9.8 rule
+    ("raises its IRQ when a reload lands on 0") held only for the reload after
+    `$C001`, which is the interrupt *Skull & Crossbones* needs;
+  - CPU-cycle mode's first expiry is 4(L+1)+2 cycles after `$C001` (was three
+    early), and four early after an A12-to-CPU switch with the filter low;
+  - the first reload loads the latch unchanged (there is no "+1 kick");
+  - PRG registers are 5 bits and `$E000` is bank `$1F`;
+  - power-on: PRG banks `$1F`, CHR in the 1 KiB layout, `$8000` index F with
+    PRG mode 1, vertical mirroring whatever the header says, latch `$FF`,
+    /IRQ asserted until `$E000`, and the counter already running in CPU mode.
+
+  RAMBO-1 games' frames move, so `EMULATION_EPOCH` rises from 10 to 11: a
+  v3.7.3 `.rnm` movie or netplay peer is refused with a reason. RAMBO-1 save
+  states from v3.7.3 still load (mapper section version 2 reads version 1).
 
 ### Changed
 
@@ -140,51 +215,6 @@ cycle-accurate core later replaced.
 - **`accuracycoin_status`'s doc comment gave the catalog as 151 result
   addresses up to `$0497`.** It is 152 up to `$0498` since v3.6.2 added `DMC
   Playback Rate`.
-- **Mapper 132 (TXC 22211) read `$00` at `$4101-$4103`.** The read port
-  decoded on the write mask `$E103`; `INES_Mapper_132` decodes reads on
-  `$E100`, so every A8-set mirror returns `[xxxx SRRR]`, and D7-D4 now float
-  as open bus. Re-derived from the wiki (maintainer decision MD-7), with the
-  old GeraNES citation recorded in `docs/originality-and-provenance.md`.
-- **Sunsoft-1 (mapper 184) could select upper CHR banks 0-3.** "The most
-  significant bit of H is always set in hardware" (`INES_Mapper_184`): the
-  `$1000` bank is now `H | 4`, from power-on.
-- **Bandai LZ93D50 (mappers 16, 157, 159) ignored the `$800D` direction
-  bit.** With bit 7 set (read) the host's SDA driver is released, so on the
-  open-drain line the EEPROM sees SDA high whatever bit 6 holds; toggling bit
-  6 under it no longer fabricates I²C START or STOP conditions. Applies to the
-  24C02, the X24C01 and mapper 157's external X24C01.
-- **VRC2 (mapper 22, and 23 / 25 submapper 3) had 8 KiB of RAM at
-  `$6000-$7FFF` on every board.** `VRC2_and_VRC4` gives a 1-bit latch at
-  `$6000-$6FFF` (D0; D7-D1 and all of `$7000-$7FFF` open bus) unless the board
-  has RAM. RAM is now kept only where the header declares it (NES 2.0
-  PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit), at the declared size.
-  An 8 KiB board and its save states are unchanged. An NES 2.0 header that
-  declares less (for example 2 KiB) now gets that much RAM, repeated through
-  the window, so its earlier save states (which carried 8 KiB) are refused
-  by length. The bus merges a board's driven-bit mask over
-  `$6000-$FFFF` for a board that declares `may_drive_partial_prg` (it was
-  `$8000-$FFFF`). A latch board saves as VRC2 section version 3, so its
-  state from an earlier release (a version 2 blob with 8 KiB of RAM) is
-  refused by version.
-- **Mapper 185 submapper 0 disabled CHR on a register heuristic.** Rewritten
-  from the wiki (MD-7): CHR is disabled for "the first two reads from `$2007`
-  after a reset and then enable[d]" (`INES_Mapper_185`), through a new
-  `Mapper::notify_ppu_data_read` bracket around each `$2007` read; submappers
-  4-7 keep their exact-match rule. *Mighty Bomb Jack* (J) PRG0 and PRG1 boot
-  as before. The mapper's save state moves to version 2.
-- **The debugger's CPU peek could disagree with the CPU read on a floating
-  address.** `debug_peek_cpu` (the hex viewer, `Nes::peek` and its users)
-  returned the mapper's value, partial-drive merge and Game Genie
-  substitution applied, where the CPU read sees only the open-bus latch. It
-  now uses the read's own gate and returns the latch. A DMC DMA that replays
-  a halted `$2007` read now reports it to the mapper like any other PPUDATA
-  read (mapper 185 counts it).
-- These five changes move no committed golden, snapshot or epoch fingerprint:
-  the mapper and core suites and the harness's `external_coverage`,
-  `external_extended`, `external_real_games` and `epoch_fingerprint` pass
-  unchanged with the test-ROM and commercial-ROM features (they include
-  *TwinBee 3*, *Creatom* and *Battle Rush* among the affected boards), so the
-  emulation epoch does not rise.
 
 ### Security
 
