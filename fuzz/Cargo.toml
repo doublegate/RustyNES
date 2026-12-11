@@ -28,6 +28,10 @@ rustynes-ppu = { path = "../crates/rustynes-ppu" }
 rustynes-apu = { path = "../crates/rustynes-apu" }
 rustynes-netplay = { path = "../crates/rustynes-netplay", default-features = false }
 rustynes-core = { path = "../crates/rustynes-core" }
+# v3.7.4 (TI-1) — the `patch_apply` target compiles the frontend's
+# `src/patch.rs` in by `#[path]` (it needs only `thiserror`), so the fuzz
+# crate does not have to build the frontend's GPU / audio stack.
+thiserror = { version = "2.0", default-features = false }
 
 # Match workspace profile choices but with reasonable fuzz defaults.
 [profile.release]
@@ -93,6 +97,13 @@ bench = false
 [[bin]]
 name = "movie_import"
 path = "fuzz_targets/movie_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch_apply"
+path = "fuzz_targets/patch_apply.rs"
 test = false
 doc = false
 bench = false
