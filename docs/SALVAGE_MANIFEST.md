@@ -17,7 +17,7 @@ use by a concurrent Claude Code instance at salvage time.
 | `/tmp/active_docs_to_rename.txt` | `docs/active_docs_to_rename.txt` | Doc-rename worklist |
 
 **Dropped as noise (not salvaged):** 13 `g*.log` cargo build/doc logs
-(regenerable); 7 files belonging to an unrelated project;
+(regenerable); 7 files belonging to unrelated projects;
 `/tmp/dumps/settings.dat` (generic binary, unknown origin).
 
 ## 2026-06-15 — tmp-salvage (move, curated)
@@ -40,8 +40,8 @@ Curated rescue after the icon work + history rewrite. Files **moved** out of
 (regenerable); all `fds-*` / `rustynes-fds*` / `rustynes-compat` frame-dump PNGs
 (debug captures, regenerable from ROMs); `/tmp/RustyNES/` (session scratch +
 `iconvenv` Python venv); `rustynes-icon-research/` (10.5 MB third-party reference
-photos — re-downloadable, kept out of the public repo); the files belonging to an
-unrelated project; empty/scratch `*.txt`/`*.log`.
+photos — re-downloadable, kept out of the public repo); files belonging to unrelated
+projects; empty/scratch `*.txt`/`*.log`.
 
 ## 2026-07-14 — tmp-salvage (copy, curated dev tooling)
 
@@ -767,7 +767,7 @@ which belong to other projects; the zellij log and harness cache-state JSON.
   - **Flagged as git trees, not salvaged:** `sweep-sibling/synth`, `reuse/upstream/pinned` and `reuse/upstream/tmpl`.
 - **Outside the scratch: nothing, by the maintainer's choice.**
   - Other projects' agent scratch: six unrelated projects and the workspace root, whose only RustyNES mentions were another session's salvage reports.
-  - StarGazer test JSON that lists starred repositories.
+  - Another project's test JSON that lists starred repositories.
   - Kotlin daemon logs.
 
 ## Evidence 2026-11-15/16: `salvaged/evidence/v3.7.1-release-quartus-261115/` (written in place, during the v3.7.1 release)
