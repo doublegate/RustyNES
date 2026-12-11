@@ -403,6 +403,21 @@ impl BlipBuf {
         n
     }
 
+    /// Move the finalized, undrained samples out, leaving the queue empty
+    /// (v3.7.4). For the APU's transactional-restore plumbing
+    /// (`Apu::take_pending_audio`); the queue is host output and in no
+    /// snapshot. A move, so it allocates nothing.
+    #[must_use]
+    pub(crate) fn take_samples(&mut self) -> Vec<f32> {
+        core::mem::take(&mut self.samples)
+    }
+
+    /// Install a queue lifted by [`Self::take_samples`], replacing the one
+    /// held now (after a rollback, the rebuilt resampler's empty queue).
+    pub(crate) fn put_samples(&mut self, samples: Vec<f32>) {
+        self.samples = samples;
+    }
+
     /// Drain all finalized samples into a new `Vec`.
     ///
     /// The filled buffer goes to the caller, and a fresh one with the same

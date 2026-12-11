@@ -803,29 +803,35 @@ impl Apu {
         self.blip.drain(out)
     }
 
-    /// Lift out the finalized samples still awaiting a drain, leaving the
-    /// queue empty (v3.7.4, review on #713).
+    /// Internal plumbing for transactional restore; not a frontend API.
+    /// Drain audio with [`Self::drain_audio`] / [`Self::drain_audio_into`].
     ///
-    /// The queue is host-side output, not machine state, so
-    /// [`Self::snapshot`] does not carry it and [`Self::restore`] rebuilds
-    /// the resampler with an empty one. A caller that restores
-    /// transactionally (`SystemBus::restore`, `Nes::restore`) takes the
-    /// queue first and, when the blob is refused and it rolls back to its
-    /// own snapshot, hands it back with [`Self::put_pending_audio`]: a
-    /// refused load must not discard audio the frontend has not drained. On
-    /// success the taken queue is dropped, as the rebuilt resampler's
-    /// empty one always replaced it. `mem::take` moves the buffer, so this
-    /// allocates nothing on run-ahead's per-frame restore.
+    /// Lifts out the finalized samples still awaiting a drain, leaving the
+    /// queue empty (v3.7.4, review on #713). The queue is host-side output,
+    /// not machine state, so [`Self::snapshot`] does not carry it and
+    /// [`Self::restore`] rebuilds the resampler with an empty one. The
+    /// core's transactional restore (`SystemBus::restore`, `Nes::restore`)
+    /// takes the queue first and, when the blob is refused and it rolls back
+    /// to its own snapshot, hands it back with [`Self::put_pending_audio`]:
+    /// a refused load must not discard audio the frontend has not drained.
+    /// On success the taken queue is dropped, as the rebuilt resampler's
+    /// empty one always replaced it. A move, so run-ahead's per-frame
+    /// restore allocates nothing. `pub` only because the caller is in
+    /// another crate; hidden from the documentation for that reason.
+    #[doc(hidden)]
     #[must_use]
     pub fn take_pending_audio(&mut self) -> Vec<f32> {
-        core::mem::take(&mut self.blip.samples)
+        self.blip.take_samples()
     }
 
-    /// Put back a queue lifted by [`Self::take_pending_audio`], replacing
+    /// Internal plumbing for transactional restore; not a frontend API.
+    ///
+    /// Puts back a queue lifted by [`Self::take_pending_audio`], replacing
     /// whatever the resampler holds now (after a rollback, its rebuilt empty
     /// queue).
+    #[doc(hidden)]
     pub fn put_pending_audio(&mut self, samples: Vec<f32>) {
-        self.blip.samples = samples;
+        self.blip.put_samples(samples);
     }
 
     /// Has a DMC DMA request been raised?  The bus polls this each CPU cycle
