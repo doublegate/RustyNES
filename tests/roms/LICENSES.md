@@ -154,6 +154,26 @@ The Holy Mapperel ROMs for mappers 28, 78.3, 118, and 180 are also committed
 under `extra/mappers/` (same Damian Yerrick zlib license) for manual
 investigation; see "Additional committed test-ROM directories" below.
 
+## Tengen RAMBO-1 hardware suite (Chris Teague)
+
+| File | Source | Mapper | Author | License |
+|------|--------|--------|--------|---------|
+| `rambo1/g1_power_on.nes` ... `g6_raster.nes` (six ROMs, 65 tests) | `teaguecl/nes_tengen_rambo1_research`, `rom/build/` at `19f06123a05d8d8e183a13dec31d9b6ef19f3554` | RAMBO-1 (64) | Chris Teague | MIT |
+| `rambo1/LICENSE` | the repository's top-level `LICENSE` | n/a | Chris Teague | MIT |
+
+Source URL: <https://github.com/teaguecl/nes_tengen_rambo1_research>. The
+repository licenses its code, firmware, test ROM sources and build files under
+MIT and its documents and measurements (`docs/`, `results/`) under CC BY 4.0;
+only the six built test ROMs are committed here, byte-identical to the
+upstream images (the MD5 sums in its top-level README match). Every test was
+run on a real RAMBO-1 (337006) in an NTSC console. Each ROM reports through
+`$0300` (status), `$0301-$0303` (signature `DE B0 61`) and a zero-terminated
+ASCII report from `$0304`; `crates/rustynes-test-harness/tests/rambo1.rs`
+decodes the report into its 65 per-test verdicts. Only the repository's
+`rom/`, `docs/` and `results/` trees may be read; its `hdl/` tree and
+everything else in it are a black box (ADR 0037, MD-5 in
+`docs/agents/provenance-firewall.md`). See `rambo1/README.md`.
+
 ## DPCM Letterbox (Damian Yerrick / Tepples)
 
 | File | Source | Mapper | Author | License |
