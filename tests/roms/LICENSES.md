@@ -172,7 +172,10 @@ ASCII report from `$0304`; `crates/rustynes-test-harness/tests/rambo1.rs`
 decodes the report into its 65 per-test verdicts. Only the repository's
 `rom/`, `docs/` and `results/` trees may be read; its `hdl/` tree and
 everything else in it are a black box (ADR 0037, MD-5 in
-`docs/agents/provenance-firewall.md`). See `rambo1/README.md`.
+`docs/agents/provenance-firewall.md`). The top-level `LICENSE`,
+`LICENSE-docs.md` and `README.md` (the MD5 table) were also read, outside
+that allowance; `rambo1/README.md` records exactly what was read and that the
+maintainer's ruling on those three metadata files is pending.
 
 ## DPCM Letterbox (Damian Yerrick / Tepples)
 

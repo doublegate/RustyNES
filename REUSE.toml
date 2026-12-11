@@ -417,7 +417,7 @@ SPDX-FileComment = "Holy Mapperel (https://github.com/pinobatch/holy-mapperel): 
 path = ["tests/roms/rambo1/*.nes", "tests/roms/rambo1/LICENSE"]
 SPDX-FileCopyrightText = "2026 Chris Teague"
 SPDX-License-Identifier = "MIT"
-SPDX-FileComment = "Tengen RAMBO-1 hardware test ROMs (https://github.com/teaguecl/nes_tengen_rambo1_research, rom/build/ at 19f06123a05d8d8e183a13dec31d9b6ef19f3554); upstream MIT LICENSE vendored at tests/roms/rambo1/LICENSE. Only rom/, docs/ and results/ of that repository are read; hdl/ is a black box (ADR 0037, MD-5)."
+SPDX-FileComment = "Tengen RAMBO-1 hardware test ROMs (https://github.com/teaguecl/nes_tengen_rambo1_research, rom/build/ at 19f06123a05d8d8e183a13dec31d9b6ef19f3554); upstream MIT LICENSE vendored at tests/roms/rambo1/LICENSE. Only rom/, docs/ and results/ of that repository may be read (ADR 0037, MD-5); hdl/ was never opened. The top-level LICENSE, LICENSE-docs.md and README MD5 table were also read, outside that allowance: see tests/roms/rambo1/README.md."
 
 [[annotations]]
 path = "tests/roms/dpcmletterbox/**"

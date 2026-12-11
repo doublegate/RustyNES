@@ -107,15 +107,16 @@ cycle-accurate core later replaced.
   test suite gates it: 65 of 65.** Chris Teague's six RAMBO-1 test ROMs
   (`tests/roms/rambo1/`, MIT, from `teaguecl/nes_tengen_rambo1_research`),
   which pass on a real 337006 in an NTSC console, are committed with a harness
-  that decodes every per-test verdict (`tests/rambo1.rs`, `test-roms`).
+  that decodes every per-test verdict (`crates/rustynes-test-harness/tests/rambo1.rs`, `test-roms`).
   RustyNES passed 33 of the 65. From the research's measured findings (its
   `hdl/` tree never opened, ADR 0037 MD-5), one finding per change, each red
   first with a reverting mutant caught:
   - the IRQ engine runs at M2 falls, with a 16-fall A12 filter (was "3 CPU
     cycles low", the MMC3 rule);
-  - a `$C001` written with A12 low swallows the next pulse, so the first
-    scanline interrupt is on pulse L+2 and in real rendering on line L, not
-    line L-1;
+  - a `$C001` written while the A12 filter is full (A12 low for 16 falls)
+    swallows the next pulse, so the first scanline interrupt is on pulse L+2
+    and in real rendering on line L, not line L-1; with the filter not full
+    the first qualifying pulse counts and it is on pulse L+1;
   - /IRQ falls one M2 fall after the clocking fall, testing the enable there,
     in both modes;
   - latch 0 expires once per `$C001`, not on every clock: the v2.9.8 rule

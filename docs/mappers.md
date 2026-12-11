@@ -347,7 +347,9 @@ Sorted by number of commercial titles using each mapper.
 ### First long-tail batch (14 families, 25 → 39)
 
 Spec-implemented from the nesdev wiki with register/IRQ/nametable unit tests +
-boot-smoke (no redistributable behavioral fixtures exist for these boards).
+boot-smoke (no redistributable behavioral fixtures exist for these boards,
+except mapper 64, which since v3.7.4 is gated by six MIT hardware test ROMs:
+see its row).
 
 | iNES | Submapper | Name | Audio | IRQ | Notes |
 |------|-----------|------|-------|-----|-------|

@@ -45,7 +45,6 @@
 //! prints every decoded report.
 
 #![cfg(feature = "test-roms")]
-#![allow(clippy::doc_markdown)]
 
 mod common;
 
@@ -175,32 +174,75 @@ fn decode(text: &str) -> Vec<TestLine> {
     out
 }
 
-/// The discovery `INFO` lines each ROM prints, pinned. Every value is the
-/// console's (upstream `rom/README.txt`) except `g3_bus` test 7's open bus,
-/// which depends on the cartridge's data-line pull-ups ("FF FF FF" on the
-/// development cart; a cart without them reads the high address byte, as
-/// RustyNES does) and is never a failure.
-fn expected_info(rom: &str) -> &'static [&'static str] {
-    match rom {
-        "g3_bus.nes" => &["INFO 40 50 60"],
-        "g4_cpu_irq.nes" => &["INFO 07 17 03"],
-        "g5_a12_irq.nes" => &["INFO 10 FC 07"],
-        "g6_raster.nes" => &["INFO 00 28 98", "INFO 01 00 00"],
-        _ => &[],
-    }
+/// One ROM of the suite and what it must report.
+struct Rom {
+    file: &'static str,
+    /// The number of tests it reports; they are numbered `01..=tests`.
+    tests: u8,
+    /// A frame budget (G6 runs a 4-second demo first and needs about 380
+    /// frames; the others a few).
+    frames: u64,
+    /// The discovery `INFO` lines, in report order, pinned. Every value is
+    /// the console's (upstream `rom/README.txt`) except `g3_bus` test 7's
+    /// open bus, which depends on the cartridge's data-line pull-ups ("FF FF
+    /// FF" on the development cart; a cart without them reads the high
+    /// address byte, as this emulator does) and is never a failure.
+    info: &'static [&'static str],
 }
 
-/// Assert every test in `rom` passes, that it reported `expected` tests, and
-/// that its discovery values are the pinned ones.
-fn assert_all_pass(rom: &str, expected: usize, max_frames: u64) {
-    let r = run(rom, max_frames);
-    assert_eq!(r.info, expected_info(rom), "{rom}: INFO lines:\n{}", r.text);
-    println!("== {rom} (status {:#04x})\n{}", r.status, r.text);
+/// The six ROMs.
+const SUITE: [Rom; 6] = [
+    Rom {
+        file: "g1_power_on.nes",
+        tests: 6,
+        frames: 120,
+        info: &[],
+    },
+    Rom {
+        file: "g2_banking.nes",
+        tests: 14,
+        frames: 120,
+        info: &[],
+    },
+    Rom {
+        file: "g3_bus.nes",
+        tests: 7,
+        frames: 120,
+        info: &["INFO 40 50 60"],
+    },
+    Rom {
+        file: "g4_cpu_irq.nes",
+        tests: 15,
+        frames: 120,
+        info: &["INFO 07 17 03"],
+    },
+    Rom {
+        file: "g5_a12_irq.nes",
+        tests: 12,
+        frames: 120,
+        info: &["INFO 10 FC 07"],
+    },
+    Rom {
+        file: "g6_raster.nes",
+        tests: 11,
+        frames: 600,
+        info: &["INFO 00 28 98", "INFO 01 00 00"],
+    },
+];
+
+/// Assert that `rom` reports exactly its tests `01..=tests`, once each, all
+/// passing, with status `$00` and its pinned discovery values. The verdicts
+/// are checked before the `INFO` lines so a regression names its failing
+/// tests first.
+fn assert_all_pass(rom: &Rom) {
+    let name = rom.file;
+    let r = run(name, rom.frames);
+    println!("== {name} (status {:#04x})\n{}", r.status, r.text);
+    let ids: Vec<u8> = r.tests.iter().map(|t| t.number).collect();
+    let want: Vec<u8> = (1..=rom.tests).collect();
     assert_eq!(
-        r.tests.len(),
-        expected,
-        "{rom}: decoded {} tests, expected {expected}:\n{}",
-        r.tests.len(),
+        ids, want,
+        "{name}: test numbers decoded (each expected exactly once, in order):\n{}",
         r.text
     );
     let failed: Vec<String> = r
@@ -219,73 +261,58 @@ fn assert_all_pass(rom: &str, expected: usize, max_frames: u64) {
         .collect();
     assert!(
         failed.is_empty(),
-        "{rom}: {} of {expected} tests did not pass (status {:#04x}):\n{}",
+        "{name}: {} of {} tests did not pass (status {:#04x}):\n{}",
         failed.len(),
+        rom.tests,
         r.status,
         failed.join("\n")
     );
     assert_eq!(
         r.status, 0x00,
-        "{rom}: status {:#04x} with every line PASS",
+        "{name}: status {:#04x} with every line PASS",
         r.status
     );
+    assert_eq!(r.info, rom.info, "{name}: INFO lines:\n{}", r.text);
 }
 
-/// The six ROMs, their test counts and a frame budget (G6 runs a 4-second
-/// demo first and needs about 380 frames; the others a few).
-const SUITE: [(&str, usize, u64); 6] = [
-    ("g1_power_on.nes", 6, 120),
-    ("g2_banking.nes", 14, 120),
-    ("g3_bus.nes", 7, 120),
-    ("g4_cpu_irq.nes", 15, 120),
-    ("g5_a12_irq.nes", 12, 120),
-    ("g6_raster.nes", 11, 600),
-];
-
 /// The inventory: 6 + 14 + 7 + 15 + 12 + 11 = 65. Each per-ROM test below
-/// asserts its own decoded count against this table, so the suite cannot
-/// pass by reporting fewer tests; this test pins the table itself without
-/// running the ROMs a second time.
+/// asserts its own test numbers against this table, so the suite cannot
+/// pass by reporting fewer (or repeated) tests; this test pins the table
+/// itself without running the ROMs a second time.
 #[test]
 fn rambo1_suite_decodes_65_tests() {
-    let total: usize = SUITE.iter().map(|(_, n, _)| n).sum();
+    let total: usize = SUITE.iter().map(|r| usize::from(r.tests)).sum();
     assert_eq!(total, 65);
 }
 
 #[test]
 fn rambo1_g1_power_on() {
-    let (rom, expected, frames) = SUITE[0];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[0]);
 }
 
 #[test]
 fn rambo1_g2_banking() {
-    let (rom, expected, frames) = SUITE[1];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[1]);
 }
 
 #[test]
 fn rambo1_g3_bus() {
-    let (rom, expected, frames) = SUITE[2];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[2]);
 }
 
 #[test]
 fn rambo1_g4_cpu_irq() {
-    let (rom, expected, frames) = SUITE[3];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[3]);
 }
 
 #[test]
 fn rambo1_g5_a12_irq() {
-    let (rom, expected, frames) = SUITE[4];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[4]);
 }
 
 #[test]
 fn rambo1_g6_raster() {
-    let (rom, expected, frames) = SUITE[5];
-    assert_all_pass(rom, expected, frames);
+    assert_all_pass(&SUITE[5]);
 }
 
 #[test]

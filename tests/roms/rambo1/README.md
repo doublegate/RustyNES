@@ -13,6 +13,18 @@ Six test ROMs by Chris Teague, written from measurements of a real RAMBO-1
 - **Firewall:** only the upstream `rom/`, `docs/` and `results/` trees may be
   read. Its `hdl/` tree, its reference model and everything else in it are a
   black box (ADR 0037; MD-5 in `docs/agents/provenance-firewall.md`).
+- **What was read, exactly (2026-12-11).** The clone was sparse: only `rom/`,
+  `docs/`, `results/` and the top-level `LICENSE`, `LICENSE-docs.md` and
+  `README.md` were checked out, so `hdl/` and the reference model were never
+  on disk. Inside the permitted trees, only `rom/README.md`, `rom/README.txt`
+  and `docs/emulator_guide.md` were read. Outside them, three top-level
+  metadata files were read: `LICENSE` and `LICENSE-docs.md`, which the wave's
+  brief said to check for the licences, and the MD5 table of the top-level
+  `README.md`. That table is outside the MD-5 allowance. It holds no hardware
+  description, but it is recorded here and needs the maintainer's ruling,
+  either an exception for the three metadata files or a re-derivation from
+  the permitted trees alone. The MD5 sums above were computed locally; the
+  statement that they match upstream rests on that README.
 
 | ROM | Tests | Subject | MD5 |
 |---|---|---|---|

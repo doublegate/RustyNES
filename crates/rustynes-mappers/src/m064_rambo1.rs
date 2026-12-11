@@ -98,9 +98,13 @@
 //!   while disabled is lost.
 //! - **CPU-cycle mode** (F-018, F-019, F-028, F-087, F-091): t counts falls
 //!   from the `$C001` write cycle's own fall (t = 0); clocks at t = 5, then
-//!   every 4; first expiry at 4(L+1)+2, period 4(L+1), the next latch read 3
-//!   cycles after an expiry. An A12-to-CPU switch with the filter below 16
-//!   clocks first at t = 1 (expiry 4(L+1)-2).
+//!   every 4. The counter expires at a clock and /IRQ asserts at the next
+//!   fall, so the first /IRQ is at t = 4(L+1)+2 (for L = 0 the counter
+//!   expires at t = 5 and /IRQ asserts at t = 6). For a nonzero latch the
+//!   /IRQ repeats every 4(L+1), and the next interval's latch is read 3 falls
+//!   after each /IRQ fall (the next clock); latch 0 expires only once. An
+//!   A12-to-CPU switch with the filter below 16 clocks first at t = 1 (first
+//!   /IRQ at 4(L+1)-2).
 //! - **Power-on** (F-001 to F-004, F-035, F-061, F-085, F-088, F-096): PRG
 //!   R6/R7/RF = `$1F`, CHR 0 with K = 1, `$8000` = index F with P = 1,
 //!   vertical mirroring, latch `$FF`, /IRQ asserted, the counter running in
@@ -308,8 +312,12 @@ impl Rambo1 {
     /// `$1F`, not "the last bank" (F-010; teaguecl `docs/emulator_guide.md`
     /// 1.2 and 4A.3; `g2_banking` tests 3 and 4). For the power-of-two sizes
     /// up to 256 KiB that boards carry, `$1F` modulo the bank count is the
-    /// last bank, so this only differs from the MMC3 reading for an image
-    /// larger than the chip can address.
+    /// last bank, so for those this only differs from the MMC3 reading for an
+    /// image larger than the chip can address. The constructor also accepts
+    /// non-power-of-two images (any multiple of 8 KiB), which no RAMBO-1
+    /// board carries; for those `$E000` is bank `$1F` modulo the bank count,
+    /// not the last bank: a 48 KiB image (6 banks) reads its vectors from
+    /// bank 1, where the pre-v3.7.4 mapping read bank 5.
     fn prg_offset(&self, addr: u16) -> usize {
         let total = (self.prg_rom.len() / PRG_BANK_8K).max(1);
         let last = usize::from(Self::PRG_BANK_MASK);
@@ -788,11 +796,15 @@ impl Mapper for Rambo1 {
             // value at the last A12 fall seen in scanline mode), saturated at
             // 16, or 0 when A12 was high. So a state saved between two sprite
             // fetches does not come back with a full filter and clock early.
-            // v1 did not track A12 falls in CPU-cycle mode, so a state saved
-            // there can come back with a full filter after a recent A12
-            // toggle; the data to do better is not in the blob, and it only
-            // matters for a CPU-to-A12 switch in the first frame after the
-            // load. The loaded game continues under the chip's rules.
+            // v1 did not track A12 falls in CPU-cycle mode, and switching to
+            // scanline mode did not refresh the stamp, so the stamp can be
+            // stale in two cases: a state saved in CPU mode, and a state
+            // saved in scanline mode shortly after a switch from CPU mode.
+            // Either can come back with a full filter after a recent A12
+            // toggle, and a later `$C001` then swallows the next qualifying
+            // pulse. The v1 blob holds no history that tells these apart
+            // from a genuine long low run. The loaded game continues under
+            // the chip's rules.
             irq_expire_pending = false;
             irq_cpu_mode = byte() != 0;
             let prescaler = byte();
