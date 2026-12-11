@@ -203,11 +203,12 @@ jobs:
           scripts/agy-review.sh
 
       # The script's EXIT trap turns its own `pending` into `error` on any failure or SIGTERM, but a
-      # SIGKILL (the job's timeout-minutes, a runner crash) skips the trap. This closes that gap so a
+      # SIGKILL (the job's timeout-minutes, a runner crash) skips the trap. Only on a failed or
+      # cancelled job (a clean run needs no clean-up, and an API blip here must not redden it). This closes that gap so a
       # head sha is never left pending forever. It only ever writes `error`, and only over a
       # status that is STILL pending, so a verdict the script did post is never overwritten.
       - name: Close a review status left pending
-        if: always() && steps.review.outputs.status_sha != ''
+        if: (failure() || cancelled()) && steps.review.outputs.status_sha != ''
         env:
           GH_TOKEN: ${{ github.token }}
           STATUS_SHA: ${{ steps.review.outputs.status_sha }}

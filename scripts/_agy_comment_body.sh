@@ -220,8 +220,46 @@ agy_body_reviewed_sha() {
   return 0
 }
 
-# Classify a review round's "Blocking issues" section. stdin: ONE round (the newest; pass the
-# output of `agy_body_head`, never the whole body, or an archived round's section would count).
+# Shared awk for the Blocking-section readers: heading detection with LEVELS, and fences that
+# close only on the marker that opened them.
+#
+# A section ends only at a heading of the same or a higher level (`####` subheadings and bold item
+# titles inside a `### Blocking issues` section are content, not a boundary). A bold-only line
+# ("**Blocking issues**") counts as a heading only when the section itself was opened by one. A
+# fence opened with ``` closes only on ``` (at least as long), and ~~~ likewise, so a review that
+# quotes one kind inside the other keeps the fence state right.
+AGY_MD_AWK='
+  function norm(t) { gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
+  # Returns 1 when line t toggles fence state, updating the open marker.
+  function fence_step(t,   m) {
+    if (match(t, /^(```+|~~~+)/)) {
+      m = substr(t, 1, RLENGTH)
+      if (fence == "") { fence = m; return 1 }
+      if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence) && t == m) { fence = ""; return 1 }
+    }
+    return 0
+  }
+  # Markdown heading level (1-6), 0 when not one.
+  function hlevel(t) { if (match(t, /^#+[ \t]/)) return RLENGTH - 1; return 0 }
+  function is_bold_line(t) { return (t ~ /^\*\*[^*]+\*\*:?$/) }
+  function words(t) {
+    sub(/^#+[ \t]*/, "", t); sub(/[ \t]*#+$/, "", t); gsub(/[*_]/, "", t); sub(/[ \t]*:$/, "", t)
+    return tolower(norm(t))
+  }
+  function is_blocking_heading(t,   w) {
+    if (!(hlevel(t) > 0 || is_bold_line(t))) return 0
+    w = words(t)
+    return (w == "blocking issues" || w == "blocking issue" || w == "blocking")
+  }
+  # Does t end a section opened at level lvl (0 = opened by a bold line)?
+  function ends_section(t,   l) {
+    l = hlevel(t)
+    if (lvl > 0) return (l > 0 && l <= lvl)
+    return (l > 0 || is_bold_line(t))
+  }
+'
+
+# Classify a review round's "Blocking issues" section. stdin: ONE round (the newest).
 #
 # Prints exactly one of:
 #   none        the section exists and says only "None found." (any emphasis, bullet or period)
@@ -229,46 +267,26 @@ agy_body_reviewed_sha() {
 #   empty       the heading exists with nothing under it
 #   missing     no "Blocking issues" heading at all
 #
-# Only `none` maps to a passing status; the other three FAIL, because each means nobody can say
-# the round found nothing blocking. A reviewer that changes its format therefore turns the gate
-# red (visible, and `/agy-ack` clears it), never silently green.
+# Only `none` can pass the gate; the other three FAIL, because each means nobody can say the round
+# found nothing blocking. A reviewer that changes its format therefore turns the gate red
+# (visible, and `/agy-ack` clears it), never silently green.
 #
-# Plain POSIX awk (no interval expressions) so mawk and busybox awk agree with gawk. A fenced code
-# block is opaque: a heading inside one is quoted text, not a section boundary, and fenced lines
-# inside the section count as content.
+# Plain POSIX awk (no interval expressions) so mawk and busybox awk agree with gawk. A fenced
+# block is opaque: a heading inside one is quoted text, and fenced lines inside the section count
+# as content.
 agy_blocking_verdict() {
-  awk '
-    function norm(t) {
-      gsub(/\r/, "", t)
-      sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-      return t
-    }
-    # A heading line reduced to its words: leading #s, emphasis and a trailing colon removed.
-    function heading_words(t) {
-      t = norm(t)
-      sub(/^#+[ \t]*/, "", t); sub(/[ \t]*#+$/, "", t)
-      gsub(/[*_]/, "", t); sub(/[ \t]*:$/, "", t)
-      return tolower(norm(t))
-    }
-    function is_heading(t) {
-      t = norm(t)
-      return (t ~ /^#+[ \t]/ || t ~ /^\*\*[^*]+\*\*:?$/)
-    }
-    BEGIN { state = 0; fence = 0; items = 0; other = 0; nonefound = 0 }
+  awk "$AGY_MD_AWK"'
+    BEGIN { state = 0; fence = ""; items = 0; other = 0; nonefound = 0; lvl = 0 }
     {
-      line = $0
-      t = norm(line)
-      if (t ~ /^(```|~~~)/) { fence = !fence; if (state == 1) other++; next }
-      if (fence) { if (state == 1) other++; next }
+      t = norm($0)
+      if (fence_step(t)) { if (state == 1) other++; next }
+      if (fence != "") { if (state == 1) other++; next }
       if (state == 0) {
-        if (is_heading(t)) {
-          w = heading_words(t)
-          if (w == "blocking issues" || w == "blocking issue" || w == "blocking") state = 1
-        }
+        if (is_blocking_heading(t)) { state = 1; lvl = hlevel(t) }
         next
       }
       if (state == 1) {
-        if (is_heading(t)) { state = 2; next }
+        if (ends_section(t)) { state = 2; next }
         if (t == "") next
         u = t
         sub(/^([-+*]|[0-9]+[.)])[ \t]+/, "", u)
@@ -290,17 +308,13 @@ agy_blocking_verdict() {
 # passes only with exactly one: a second section (an injected "### Blocking issues / None found"
 # after the real one, say) makes "which one counts" ambiguous, and ambiguity fails.
 agy_blocking_section_count() {
-  awk '
-    function norm(t) { gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); return t }
+  awk "$AGY_MD_AWK"'
+    BEGIN { fence = ""; n = 0 }
     {
       t = norm($0)
-      if (t ~ /^(```|~~~)/) { fence = !fence; next }
-      if (fence) next
-      if (t ~ /^#+[ \t]/ || t ~ /^\*\*[^*]+\*\*:?$/) {
-        w = t; sub(/^#+[ \t]*/, "", w); sub(/[ \t]*#+$/, "", w); gsub(/[*_]/, "", w); sub(/[ \t]*:$/, "", w)
-        w = tolower(norm(w))
-        if (w == "blocking issues" || w == "blocking issue" || w == "blocking") n++
-      }
+      if (fence_step(t)) next
+      if (fence != "") next
+      if (is_blocking_heading(t)) n++
     }
     END { print n + 0 }'
 }
@@ -314,14 +328,16 @@ agy_blocking_section_count() {
 # Classify the line in a raw review on stdin. Args: $1 the run's nonce. Prints one of:
 #   ok N        exactly one candidate line, and it is `AGY-VERDICT <nonce> BLOCKING=N`
 #   missing     no candidate line
-#   multiple    more than one line mentions AGY-VERDICT (whatever their nonces)
+#   multiple    more than one candidate line (whatever their nonces)
 #   malformed   one candidate, but a wrong nonce or a bad shape
 #   nonce-leak  the line is fine but the nonce also appears elsewhere in the text
-# A candidate is ANY line containing "agy-verdict" in any case, so a near-miss counts as a line
-# rather than escaping the count. Optional surrounding backticks are tolerated (models format it).
+# A candidate is a line that STARTS (after blanks and an optional backtick) with "agy-verdict" in
+# any case, so a near-miss counts as a line rather than escaping the count, while prose that
+# merely mentions the token mid-line (a review of this very code) is neither counted nor stripped.
 agy_verdict_line() {
   awk -v nonce="$1" '
-    tolower($0) ~ /agy-verdict/ {
+    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (index(t, "agy-verdict") == 1) }
+    cand($0) {
       c++
       t = $0; gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
       if (t ~ /^`.*`$/) t = substr(t, 2, length(t) - 2)
@@ -342,11 +358,12 @@ agy_verdict_line() {
     }'
 }
 
-# The review text without any verdict line, and with the nonce masked wherever else it appears, so
-# neither is ever posted. stdin -> stdout. Args: $1 the run's nonce.
+# The review text without its candidate verdict line(s), and with the nonce masked wherever else it
+# appears, so neither is ever posted. stdin -> stdout. Args: $1 the run's nonce.
 agy_strip_verdict_lines() {
   awk -v nonce="$1" '
-    tolower($0) ~ /agy-verdict/ { next }
+    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (index(t, "agy-verdict") == 1) }
+    cand($0) { next }
     { if (length(nonce) >= 16) { while ((i = index($0, nonce)) > 0) $0 = substr($0, 1, i - 1) "[nonce]" substr($0, i + length(nonce)) } print }'
 }
 

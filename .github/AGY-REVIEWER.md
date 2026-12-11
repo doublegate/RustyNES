@@ -240,8 +240,12 @@ the status is set only after the comment lands. The comment carries a hidden
 (or a merge checker) can tell which commit the newest round reviewed; comments
 written before it existed still parse, with the sha read as unknown. A run that
 ends without a verdict turns its own `pending` into `error` in the `EXIT` trap,
-and the workflow's **Close a review status left pending** step covers a SIGKILL
-(the job's timeout), so a sha is never left pending forever.
+and the workflow's **Close a review status left pending** step (run only on a
+failed or cancelled job) covers a SIGKILL (the job's timeout), so a sha is never
+left pending forever. The Blocking-section parser ends the section only at a
+heading of the same or a higher level (a `####` subheading or a bold item title
+inside it is content), and a code fence closes only on the marker that opened
+it.
 
 **Make it a required check.** In the default branch's ruleset (or branch
 protection), require the status check `agy-review`. A push then holds the merge
@@ -263,8 +267,15 @@ the current head, when:
   when the job runs" would approve a commit nobody read;
 - the head has **no** `agy-review` status: no review ran, so there is no round to
   acknowledge (this includes a fork PR, where the review never runs);
+- the head's status is `error`: the review did not complete, so there is no
+  round to acknowledge; re-run with `/agy-review`;
 - a review of the head is still pending, or a round **finished after** the ack
-  was written: read the new round and ack again.
+  was written: read the new round and ack again;
+- `AGY_COMMIT_STATUS=off`: there is no status to set.
+
+An ack whose permission lookup, head or status lookup fails, or whose
+timestamps are unusable, changes nothing and turns the job red (a 404 from the
+permission lookup is a plain "no write access").
 
 A push re-runs the review and replaces the ack. Acks run in their own
 concurrency group (`agy-ack-<n>`), so an ack can never cancel or replace a

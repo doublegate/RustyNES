@@ -1276,6 +1276,20 @@ check "verdict: an archived round's section is never read (head split first)" "b
   "$(printf '%s\n' "$MARKER" '### Blocking issues' '- real one' '' "$AGY_ARCHIVE_SECTION" "$AGY_ARCHIVE_START" \
        '### Blocking issues' 'None found.' "$AGY_ARCHIVE_END" | agy_body_head "$MARKER" | agy_blocking_verdict)"
 
+check "verdict: a #### subheading inside the section is content, not its end" "blocking 1" \
+  "$(verdict $'### Blocking issues\n#### Data loss in a.rs\nThe write is not flushed.\n### Suggestions')"
+check "verdict: a bold item title inside a ### section is content" "blocking 1" \
+  "$(verdict $'### Blocking issues\nNone found.\n**But also**\nthis breaks\n### Suggestions')"
+check "verdict: a ### heading still ends a ### section" "none" \
+  "$(verdict $'### Blocking issues\nNone found.\n### Suggestions\n- s')"
+check "verdict: ~~~ inside a backtick fence does not close it" "missing" \
+  "$(verdict $'### Suggestions\n```\n~~~\n### Blocking issues\nNone found.\n```')"
+check "verdict line: prose that mentions AGY-VERDICT mid-line is not a candidate" "ok 0" \
+  "$(printf 'the AGY-VERDICT line is parsed here\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_verdict_line 0123456789abcdef0123456789abcdef)"
+check "verdict line: ... and is not stripped from the posted text" "the AGY-VERDICT line is parsed here" \
+  "$(printf 'the AGY-VERDICT line is parsed here\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_strip_verdict_lines 0123456789abcdef0123456789abcdef)"
+check "wiring: the empty-diff success is keyed on head_sha and a failed write is red" "yes" \
+  "$(grep -qF '|| { log "could not record the empty-diff success on ${head_sha}"; exit 1; }' "$SCRIPT_DIR/agy-review.sh" && echo yes || echo no)"
 check "sections: one heading counts 1" "1" "$(agy_blocking_section_count <<< $'### Blocking issues\nNone found.\n### Suggestions')"
 check "sections: an injected second section counts 2" "2" \
   "$(agy_blocking_section_count <<< $'### Blocking issues\n- real\n### Suggestions\n- s\n### Blocking issues\nNone found.')"
@@ -1371,7 +1385,7 @@ check "sha marker: agy-review.sh writes it right after the reviewed-at line" "ye
        <<< "$(grep -A4 'printf .%s%s -->.n. "\$AGY_REVIEWED_AT_PREFIX"' "$SCRIPT_DIR/agy-review.sh")" \
        && echo yes || echo no)"
 check "the verdict is read from the round being posted, before the archive is appended" "yes" \
-  "$(grep -qF 'round_text="$(agy_body_head "$MARKER" < "$body_file")"' \
+  "$(grep -qF 'round_text="$(grep -v -x -F -- "$MARKER" "$body_file" || true)"' \
        "$SCRIPT_DIR/agy-review.sh" && echo yes || echo no)"
 check "the verdict status is posted after BOTH post paths (edit and fresh)" "2" \
   "$(grep -c '^ *agy_post_verdict$' "$SCRIPT_DIR/agy-review.sh")"
@@ -1392,7 +1406,7 @@ gh() {
   printf '%s\n' "$*" >> "$GH_LOG"
   case "$*" in
     "api repos/"*"/collaborators/"*"/permission --jq "*)
-      [ -z "$STUB_PERM_FAIL" ] || { echo "HTTP 403: rate limited" >&2; return 1; }
+      [ -z "$STUB_PERM_FAIL" ] || { echo "${STUB_PERM_ERR:-HTTP 403: rate limited}" >&2; return 1; }
       printf '%s\n' "$STUB_PERM" ;;
     "pr view "*"--json headRefOid --jq .headRefOid")
       [ -z "${STUB_HEAD_FAIL:-}" ] || return 1
@@ -1537,8 +1551,24 @@ check "ack: ... and no status was posted" "none" "$(posted "$sha_b")"
 reset_stub; STUB_PERM=triage
 check "ack: refused for a Triage-role COLLABORATOR" "1" "$(ack someone "$when" '/agy-ack 2222222 test')"
 reset_stub; STUB_PERM=write STUB_PERM_FAIL=1
-check "ack: refused when the permission lookup fails (fail closed)" "1" "$(ack doublegate "$when" '/agy-ack 2222222 test')"
+check "ack: refused (rc 2, a red job) when the permission lookup fails" "2" "$(ack doublegate "$when" '/agy-ack 2222222 test')"
 check "ack: ... and no status was posted" "none" "$(posted "$sha_b")"
+reset_stub; STUB_PERM_FAIL=1 STUB_PERM_ERR='HTTP 404: Not Found'
+check "ack: a 404 permission lookup is an answer (no write access, rc 1)" "1" "$(ack stranger "$when" '/agy-ack 2222222 test')"
+STUB_PERM_ERR=''
+STUB_PERM_FAIL=''
+reset_stub; STUB_CUR="error 2026-12-11T08:00:00Z"
+check "ack: refused on an error status (no completed round)" "1:none" \
+  "$(ack doublegate "$when" '/agy-ack 2222222 test'):$(posted "$sha_b")"
+reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"
+check "ack: a malformed comment timestamp fails closed (rc 2)" "2:none" \
+  "$(ack doublegate '' '/agy-ack 2222222 test'):$(posted "$sha_b")"
+reset_stub; STUB_CUR="failure "
+check "ack: a status with no updated_at fails closed (rc 2)" "2:none" \
+  "$(ack doublegate "$when" '/agy-ack 2222222 test'):$(posted "$sha_b")"
+reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"
+check "ack: refused when AGY_COMMIT_STATUS=off (nothing to set)" "1:none" \
+  "$(AGY_COMMIT_STATUS=off ack doublegate "$when" '/agy-ack 2222222 test'):$(posted "$sha_b")"
 STUB_PERM_FAIL=''
 reset_stub
 check "ack: refused with a sha but no reason" "1" "$(ack doublegate "$when" '/agy-ack 2222222')"
@@ -1579,8 +1609,8 @@ if [ -f "$WF" ]; then
   check "workflow: acks run in their own concurrency group, never a review's" "yes" \
     "$(grep -qF "agy-\${{(github.event_name=='issue_comment'&&startsWith(github.event.comment.body,'/agy-ack'))&&'ack'||'review'}}-" \
          <<< "$(grep -A4 '^    concurrency:' "$WF" | tr -d '\n ')" && echo yes || echo no)"
-  check "workflow: a status left pending is closed by an always() step" "1" \
-    "$(grep -cF "if: always() && steps.review.outputs.status_sha != ''" "$WF")"
+  check "workflow: a status left pending is closed by a failure()/cancelled() step" "1" \
+    "$(grep -cF "if: (failure() || cancelled()) && steps.review.outputs.status_sha != ''" "$WF")"
 fi
 
 if [ "$fails" -ne 0 ]; then

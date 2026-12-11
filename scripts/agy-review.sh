@@ -679,8 +679,14 @@ agy_has_write_access() {
           | cut -c1-400)"
     log "denying by default. A 404 here is an ordinary non-collaborator; a 401/403 or a rate"
     log "limit means the token is the problem and EVERY review will skip until it is fixed."
+    # A 404 is an answer ("not a collaborator"): 1. Anything else is an outage: 2, still a denial
+    # for every caller that tests `||`, but one an ack can tell apart from "no write access" and
+    # turn into a red job rather than a silent skip.
+    if grep -q 'HTTP 404' "$_perm_err"; then
+      rm -f "$_perm_err"; return 1
+    fi
     rm -f "$_perm_err"
-    return 1
+    return 2
   fi
   case "$_perm" in
     admin|maintain|write) return 0 ;;
@@ -862,7 +868,17 @@ agy_handle_ack() {
   local pr="$1" who="$2" when="$3" body="$4" parsed sha reason head
   parsed="$(agy_ack_parse <<< "$body")" || { log "not an /agy-ack command"; return 1; }
   sha="${parsed%%$'\t'*}"; reason="${parsed#*$'\t'}"
-  agy_has_write_access "$who" || { log "commenter '${who}' lacks write access; /agy-ack refused"; return 1; }
+  local wrc=0
+  agy_has_write_access "$who" || wrc=$?
+  case "$wrc" in
+    0) ;;
+    1) log "commenter '${who}' lacks write access; /agy-ack refused"; return 1 ;;
+    *) log "the write-access lookup for '${who}' failed; /agy-ack refused"; return 2 ;;
+  esac
+  if [ "${AGY_COMMIT_STATUS:-on}" != on ]; then
+    log "AGY_COMMIT_STATUS=${AGY_COMMIT_STATUS}: there is no status to acknowledge; refused"
+    return 1
+  fi
   head="$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq '.headRefOid')" \
     || { log "could not read PR #${pr}'s head; /agy-ack refused"; return 2; }
   [[ $head =~ ^[0-9a-f]{40}$ ]] || { log "PR #${pr} head '${head}' is not a sha; /agy-ack refused"; return 2; }
@@ -894,9 +910,25 @@ _agy_ack_commit() {
            --jq '[.statuses[] | select(.context == "agy-review")] | first // {} | "\(.state // "") \(.updated_at // "")"')" \
     || { log "could not read the current agy-review status of ${head}; /agy-ack refused"; return 2; }
   cur_state="${cur%% *}"; cur_at="${cur#* }"
+  # Both timestamps must be well formed, or the "round finished after the ack" check below could
+  # not run; skipping it would fail OPEN. A malformed value is an API problem: rc 2.
+  local iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+  if ! [[ $when =~ $iso ]]; then
+    log "the ack comment's created_at '${when}' is not a timestamp; /agy-ack refused"; return 2
+  fi
+  if [ -n "$cur_state" ] && ! [[ $cur_at =~ $iso ]]; then
+    log "the agy-review status of ${head} has no usable updated_at ('${cur_at}'); /agy-ack refused"; return 2
+  fi
   if [ -z "$cur_state" ]; then
     log "no agy-review status on ${head}; /agy-ack refused"
     agy_ack_reply "$pr" "Not acknowledged: \`${head}\` has no \`agy-review\` status, so no review round exists to acknowledge. Run \`/agy-review\` first." || true
+    return 1
+  fi
+  # `error` means no round completed (agy failed, timed out, or the head moved), so there is no
+  # round to have read: refused like a missing status. Re-run with /agy-review.
+  if [ "$cur_state" = error ]; then
+    log "the agy-review status on ${head} is error (no completed round); /agy-ack refused"
+    agy_ack_reply "$pr" "Not acknowledged: the review of \`${head}\` did not complete (status \`error\`), so there is no round to acknowledge. Re-run with \`/agy-review\`." || true
     return 1
   fi
   if [ "$cur_state" = pending ]; then
@@ -904,7 +936,7 @@ _agy_ack_commit() {
     agy_ack_reply "$pr" "Not acknowledged: a review of \`${head}\` is still running. Read its round when it lands, then \`/agy-ack\` again if it is still needed." || true
     return 1
   fi
-  if [ -n "$cur_at" ] && [ -n "$when" ] && [[ $cur_at > $when ]]; then
+  if [[ $cur_at > $when ]]; then
     log "the agy-review status on ${head} (${cur_at}) is newer than the ack (${when}); refused"
     agy_ack_reply "$pr" "Not acknowledged: a review round for \`${head}\` finished after this \`/agy-ack\` was written. Read that round, then \`/agy-ack\` again if it is still needed." || true
     return 1
@@ -1196,8 +1228,11 @@ if ! have_text "$diff_file"; then
   log "empty diff; nothing to review"
   # Nothing to review is nothing blocking; leaving the sha pending (or error) would hold a merge
   # of an empty PR for no reason.
-  if [ -n "${agy_status_sha:-}" ]; then
-    agy_set_status "$agy_status_sha" success "empty diff; nothing to review" || true
+  # Keyed on head_sha, not on whether `pending` was posted: a transient failure there must not
+  # skip this. A failed write is red (exit 1), and the trap then turns the pending into error.
+  if [ -z "${AGY_DRY_RUN:-}" ] && [ "$AGY_COMMIT_STATUS" = on ] && [[ ${head_sha:-} =~ ^[0-9a-f]{40}$ ]]; then
+    agy_set_status "$head_sha" success "empty diff; nothing to review" \
+      || { log "could not record the empty-diff success on ${head_sha}"; exit 1; }
   fi
   exit 0
 fi
@@ -2387,7 +2422,9 @@ fi
 # taken from agy's raw output above, the posted round's Blocking section, the number of such
 # sections, and whether anything was truncated. The prose alone can be prompt-injected; the line
 # alone could disagree with what readers see. They must agree.
-round_text="$(agy_body_head "$MARKER" < "$body_file")"
+# The body holds only the new round here, so it is read whole minus the marker line: the
+# sentinel-based split would stop early on a review that quotes an archive sentinel.
+round_text="$(grep -v -x -F -- "$MARKER" "$body_file" || true)"
 review_verdict="$(agy_blocking_verdict <<< "$round_text")"
 review_sections="$(agy_blocking_section_count <<< "$round_text")"
 gate_sd="$(agy_gate_status "$verdict_line" "$review_verdict" "$review_sections" "$trunc_reason")"
