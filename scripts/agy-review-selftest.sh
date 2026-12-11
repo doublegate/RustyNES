@@ -1307,6 +1307,10 @@ check "verdict line: 'agy-verdicts are ...' at a line start is not a candidate" 
   "$(printf 'agy-verdicts are parsed below\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_verdict_line 0123456789abcdef0123456789abcdef)"
 check "sha marker: a header without its closing --> is not read" "" \
   "$(printf '%s\n%s%s\n' "$MARKER" "$AGY_REVIEWED_SHA_PREFIX" 3333333333333333333333333333333333333333 | agy_body_reviewed_sha)"
+check "verdict line: a bare CRLF candidate still counts" "multiple" \
+  "$(printf 'AGY-VERDICT\r\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_verdict_line 0123456789abcdef0123456789abcdef)"
+check "verdict line: a count past 999999 stays a plain integer" "ok 1000000" \
+  "$(printf 'AGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=001000000\n' | agy_verdict_line 0123456789abcdef0123456789abcdef)"
 check "sections: one heading counts 1" "1" "$(agy_blocking_section_count <<< $'### Blocking issues\nNone found.\n### Suggestions')"
 check "sections: an injected second section counts 2" "2" \
   "$(agy_blocking_section_count <<< $'### Blocking issues\n- real\n### Suggestions\n- s\n### Blocking issues\nNone found.')"
@@ -1483,6 +1487,9 @@ for _ in $(seq 1 50); do [ "$(lock_state)" = locked ] && break; sleep 0.1; done
 reset_stub
 check "lock: a status write refuses when the lock stays held (fail closed)" "1:none" \
   "$(rc=0; agy_set_status "$sha_a" success x 2>/dev/null || rc=$?; echo "$rc:$(posted "$sha_a")")"
+# shellcheck disable=SC2154  # set by the eval'd status functions
+check "lock: a timed-out open never publishes the descriptor (the trap must not think it holds it)" "1:" \
+  "$(rc=0; agy_status_lock_open 42 2>/dev/null || rc=$?; echo "$rc:${agy_status_lock_fd:-}")"
 reset_stub
 check "lock: an ack refuses (rc 2) when the lock stays held" "2:none" \
   "$(echo "$(ack doublegate 2026-12-11T09:00:00Z '/agy-ack 2222222 test'):$(posted "$sha_b")")"

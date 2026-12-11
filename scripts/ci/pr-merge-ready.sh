@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# pr-merge-ready.sh -- refuse to call a PR merge-ready until every review bot's LAST word has
+# been read and answered, and the required gates are green.
+#
+#   bash scripts/ci/pr-merge-ready.sh [-R owner/repo] [--explain] <pr-number>
+#
+# Exits 0 only when ALL of these hold; otherwise prints one `FAIL:` line per failed check and
+# exits 1 (2 for a usage error or an API failure, which is never read as "ready"):
+#
+#   1. agy-review. The PR head sha has the `agy-review` commit status `success` (posted by the
+#      Antigravity reviewer, or set by a maintainer's `/agy-ack <sha> <reason>`). For a PR whose
+#      reviewer predates the status, the fallback is the review comment: its newest round must
+#      be no older than the head commit's committer date and list no blocking items.
+#   2. agy answered. A maintainer-side comment, review or review reply exists AFTER the final
+#      agy round was posted (the review comment's last edit). This is the rule agents broke: they
+#      answered round N, pushed, and merged without reading round N+1.
+#   3. Zero unresolved review threads (GraphQL reviewThreads).
+#   4. Every CodeRabbit review whose BODY carries findings outside the threads ("Outside diff
+#      comments", "Outside the diff (N)", "Additional findings (N)", "Minor comments") has a
+#      maintainer-side comment or reply created after it. Those findings never become threads,
+#      so check 3 cannot see them.
+#   5. The required check `CI success` is SUCCESS, and the PR is MERGEABLE.
+#
+# "Maintainer-side" means a non-bot author whose association is OWNER, MEMBER or COLLABORATOR.
+# A merged or closed PR is evaluated the same way (mergeability is then not applicable), which
+# answers "would this have been merge-ready", the question an audit asks.
+#
+# Why (v3.7.4): the reviewer's CI job is green whatever it finds and edits one comment in place,
+# so a green PR said nothing about whether the final round was read. 17 merged PRs (#695-#714)
+# had an unanswered final round, two with blocking items. Run this before every merge.
+#
+# Requires bash, gh (authenticated) and jq. Read-only: it never writes to GitHub.
+set -euo pipefail
+
+REPO="doublegate/RustyNES"
+EXPLAIN=0
+PR=""
+usage() { echo "usage: $0 [-R owner/repo] [--explain] <pr-number>" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -R|--repo) [ $# -ge 2 ] || usage; REPO="$2"; shift 2 ;;
+    --explain) EXPLAIN=1; shift ;;
+    -h|--help) sed -n '3,34p' "$0"; exit 0 ;;
+    -*) usage ;;
+    *) [ -z "$PR" ] || usage; PR="$1"; shift ;;
+  esac
+done
+case "$PR" in ''|*[!0-9]*) usage ;; esac
+[[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
+  || { echo "invalid repo '$REPO'" >&2; exit 2; }
+
+# The reviewer's own comment-format helpers (marker prefixes, the newest-round split, the
+# Blocking-section parser), sourced rather than re-implemented so the two cannot drift.
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+BODY_LIB="$HERE/../_agy_comment_body.sh"
+[ -f "$BODY_LIB" ] || { echo "missing $BODY_LIB" >&2; exit 2; }
+# shellcheck source=scripts/_agy_comment_body.sh
+. "$BODY_LIB"
+AGY_MARKER='<!-- antigravity-pr-review -->'
+
+# Scratch files: the comment and review lists can be far larger than one argv value allows.
+TMP="$(mktemp -d)"
+trap 'rm -rf -- "${TMP:?}"' EXIT
+
+fails=0
+fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
+ok() { [ "$EXPLAIN" = 1 ] && echo "ok:   $*"; return 0; }
+note() { [ "$EXPLAIN" = 1 ] && echo "      $*"; return 0; }
+api_die() { echo "error: $* (an API failure is never read as ready)" >&2; exit 2; }
+# All paginated REST lists, merged into one array.
+list() { gh api "$1" --paginate 2>"$TMP/err" | jq -s 'add // []'; }
+
+# gh's stderr is kept out of the report (it prints usage hints there) unless the call fails.
+pr_json="$(gh pr view "$PR" -R "$REPO" --json number,state,mergedAt,headRefOid,mergeable,statusCheckRollup 2>"$TMP/err")" \
+  || api_die "gh pr view $PR failed: $(head -c 300 "$TMP/err")"
+head="$(jq -r '.headRefOid' <<< "$pr_json")"
+state="$(jq -r '.state' <<< "$pr_json")"
+[[ $head =~ ^[0-9a-f]{40}$ ]] || api_die "PR #$PR head '$head' is not a sha"
+[ "$EXPLAIN" = 1 ] && echo "PR ${REPO}#${PR}: state ${state}, head ${head}"
+if [ "$state" != OPEN ]; then
+  echo "note: PR #$PR is ${state}$(jq -r 'if .mergedAt then " (merged " + .mergedAt + ")" else "" end' <<< "$pr_json"); reporting whether it would have been merge-ready at its final head"
+fi
+
+list "repos/${REPO}/issues/${PR}/comments" > "$TMP/ic.json" || api_die "listing comments failed: $(head -c 300 "$TMP/err")"
+list "repos/${REPO}/pulls/${PR}/comments" > "$TMP/rc.json" || api_die "listing review comments failed: $(head -c 300 "$TMP/err")"
+list "repos/${REPO}/pulls/${PR}/reviews" > "$TMP/rv.json" || api_die "listing reviews failed: $(head -c 300 "$TMP/err")"
+
+# Every maintainer-side activity time (comments, review replies, submitted reviews), sorted. For a
+# merged PR only activity up to the merge counts: a reply written afterwards (an audit's follow-up)
+# did not inform the merge.
+cutoff="$(jq -r '.mergedAt // "9999"' <<< "$pr_json")"
+maint_times="$(jq -rn --arg cut "$cutoff" --slurpfile ic "$TMP/ic.json" --slurpfile rc "$TMP/rc.json" --slurpfile rv "$TMP/rv.json" '
+  def maint: (.user.type != "Bot") and ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))
+             and (((.body // "") | startswith("<!-- antigravity-pr-review -->")) | not);
+  ([$ic[0][], $rc[0][] | select(maint) | .created_at] + [$rv[0][] | select(maint) | .submitted_at // empty])
+  | map(select(. <= $cut)) | sort | .[]')"
+last_maint="$(tail -n 1 <<< "$maint_times")"
+# The earliest maintainer-side time strictly at or after $1, or nothing.
+maint_after() { awk -v t="$1" '$0 >= t { print; exit }' <<< "$maint_times"; }
+
+# --- 1. agy-review -------------------------------------------------------------
+status="$(gh api "repos/${REPO}/commits/${head}/status?per_page=100" \
+            --jq '[.statuses[] | select(.context == "agy-review")] | first // {}')" \
+  || api_die "reading the combined status of ${head} failed"
+st_state="$(jq -r '.state // ""' <<< "$status")"
+st_desc="$(jq -r '.description // ""' <<< "$status")"
+
+# The review comment: its body STARTS with the marker. Older rounds here were posted with the owner's
+# token (author `doublegate`), newer ones as `github-actions[bot]`; take the most recently edited,
+# which holds the final round. (Its own creation is excluded from maintainer activity above.)
+agy_comment="$(jq --arg m "$AGY_MARKER" '[.[] | select((.body // "") | startswith($m))
+                  | select(.user.type == "Bot" or .author_association == "OWNER")]
+                  | sort_by(.updated_at) | last // {}' "$TMP/ic.json")"
+agy_body="$(jq -r '.body // ""' <<< "$agy_comment")"
+agy_posted="$(jq -r '.updated_at // ""' <<< "$agy_comment")"
+round="" r_sha="" r_at=""
+if [ -n "$agy_body" ]; then
+  round="$(agy_body_head "$AGY_MARKER" <<< "$agy_body")"
+  r_sha="$(agy_body_reviewed_sha <<< "$agy_body")"
+  r_at="$(agy_body_header_value "$AGY_REVIEWED_AT_PREFIX" <<< "$agy_body")"
+  note "agy comment: newest round reviewed-at '${r_at:-?}', reviewed-sha '${r_sha:-<none: older reviewer>}', last posted ${agy_posted}"
+fi
+
+if [ -n "$st_state" ]; then
+  # A commit status is keyed by (repository, sha, context), not by PR: a success set while the same
+  # commit sat on another PR (or before a reopen) must not vouch for THIS PR's review. So the PR's
+  # own review comment must exist and, where it names a sha, name this head.
+  if [ "$st_state" = success ] && [ -z "$agy_body" ]; then
+    fail "agy-review is success on ${head:0:12}, but this PR has no Antigravity review comment"
+  elif [ "$st_state" = success ] && [ "$r_sha" != "$head" ]; then
+    # The status and the sha marker were introduced together (#720), so a review of this head on
+    # this PR always carries the marker; a missing one is not evidence and fails (re-run /agy-review).
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round reviewed ${r_sha:-<no agy-reviewed-sha marker>}"
+  elif [ "$st_state" = success ]; then
+    ok "agy-review is success on ${head:0:12} (${st_desc})"
+  else
+    fail "agy-review is ${st_state} on ${head:0:12}: ${st_desc}"
+  fi
+elif [ -z "$agy_body" ]; then
+  fail "no agy-review status on ${head:0:12} and no Antigravity review comment on the PR"
+elif [ -n "$r_sha" ]; then
+  if [ "$r_sha" = "$head" ]; then
+    fail "the newest agy round reviewed ${head:0:12} but no agy-review status was posted (statuses permission?)"
+  else
+    fail "the newest agy round reviewed ${r_sha:0:12}, not the head ${head:0:12}: the head's round has not been posted yet"
+  fi
+else
+  # Legacy fallback: a reviewer that predates the status and the sha marker.
+  head_date="$(gh api "repos/${REPO}/commits/${head}" --jq '.commit.committer.date')" \
+    || api_die "reading head commit ${head} failed"
+  r_iso=""
+  if [[ $r_at =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2})\ UTC$ ]]; then
+    # Minute resolution: the round's EARLIEST second, so a commit later in the same minute fails.
+    r_iso="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}:00Z"
+  fi
+  verdict="$(agy_blocking_verdict <<< "$round")"
+  note "legacy agy comment (no sha marker): round ${r_iso:-?} vs head committed ${head_date}; blocking: ${verdict}"
+  if [ -z "$r_iso" ]; then
+    fail "the agy comment has no readable agy-reviewed-at line and no agy-review status"
+  elif [[ $r_iso < $head_date ]]; then
+    fail "the newest agy round (${r_at}) predates the head commit (${head_date}): stale, the head's round has not been posted"
+  elif [ "$verdict" != none ]; then
+    fail "the newest agy round lists blocking issues (${verdict}) and this reviewer cannot be /agy-ack'ed"
+  else
+    ok "legacy agy round (${r_at}) postdates the head commit and lists no blocking issues"
+  fi
+fi
+
+# --- 2. agy answered ---------------------------------------------------------------
+if [ -n "$agy_posted" ]; then
+  answer="$(maint_after "$agy_posted")"
+  if [ -n "$answer" ]; then
+    ok "the final agy round (posted ${agy_posted}) has a maintainer-side reply at ${answer}"
+  else
+    fail "the final agy round (posted ${agy_posted}${r_at:+, reviewed-at ${r_at}}) has no maintainer-side reply after it; last maintainer activity ${last_maint:-never}"
+  fi
+else
+  # Never skipped silently: with no review comment there is no final round to have answered.
+  fail "no Antigravity review comment on this PR, so no final round has been answered"
+fi
+
+# --- 3. unresolved review threads ------------------------------------------------------
+owner="${REPO%%/*}" name="${REPO#*/}"
+# shellcheck disable=SC2016  # GraphQL variables, not shell
+threads="$(gh api graphql --paginate -f owner="$owner" -f name="$name" -F number="$PR" -f query='
+  query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved path comments(first: 1) { nodes { author { login } url } } }
+      } } } }' | jq -s '[.[].data.repository.pullRequest.reviewThreads.nodes[]]')" \
+  || api_die "the reviewThreads query failed"
+unresolved="$(jq '[.[] | select(.isResolved | not)]' <<< "$threads")"
+n_unres="$(jq 'length' <<< "$unresolved")"
+if [ "$n_unres" -eq 0 ]; then
+  ok "0 unresolved review threads (of $(jq 'length' <<< "$threads"))"
+else
+  fail "${n_unres} unresolved review thread(s)"
+  jq -r '.[] | "      - \(.path) (\(.comments.nodes[0].author.login // "?")) \(.comments.nodes[0].url // "")"' <<< "$unresolved"
+fi
+
+# --- 4. CodeRabbit review bodies -----------------------------------------------------------
+cr="$(jq -c '[.[] | select(.user.login == "coderabbitai[bot]")
+               | select((.body // "") | test("Outside diff (range )?comments|Outside the diff \\([0-9]+\\)|Additional findings \\([0-9]+\\)|Minor comments"; "i"))
+               | select(.submitted_at != null) | {id, submitted_at, html_url}]' "$TMP/rv.json")"
+n_cr="$(jq 'length' <<< "$cr")"
+cr_bad=0
+while IFS=$'\t' read -r at url; do
+  [ -n "$at" ] || continue
+  answer="$(maint_after "$at")"
+  if [ -n "$answer" ]; then
+    note "CodeRabbit body findings at ${at} answered at ${answer}"
+  else
+    fail "CodeRabbit review ${url} (${at}) carries findings in its body with no maintainer-side reply after it"
+    cr_bad=1
+  fi
+done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
+[ "$cr_bad" = 1 ] || ok "${n_cr} CodeRabbit review(s) with body findings, each answered"
+
+# --- 5. CI success and mergeability -------------------------------------------------------
+# A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
+ci="$(jq -r '[(.statusCheckRollup // [])[] | select((.name // .context) == "CI success")
+              | (if (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
+        <<< "$pr_json")"
+if [ "$ci" = SUCCESS ]; then
+  ok "required check 'CI success' is SUCCESS"
+else
+  fail "required check 'CI success' is ${ci}"
+fi
+mergeable="$(jq -r '.mergeable' <<< "$pr_json")"
+if [ "$state" != OPEN ]; then
+  note "mergeability not applicable (${state})"
+elif [ "$mergeable" = MERGEABLE ]; then
+  ok "PR is MERGEABLE"
+else
+  fail "PR mergeable state is ${mergeable}"
+fi
+
+if [ "$fails" -gt 0 ]; then
+  echo "NOT merge-ready: ${fails} check(s) failed (PR ${REPO}#${PR}, head ${head})"
+  exit 1
+fi
+# The full sha, for `gh pr merge --match-head-commit`: a push after this check then refuses the merge.
+echo "merge-ready: PR ${REPO}#${PR}, head ${head}"

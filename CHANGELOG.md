@@ -129,6 +129,16 @@ cycle-accurate core later replaced.
   omission of the first-install bootstrap steps. Why: the review job is green
   whatever it finds, and 17 merged PRs (#695 to #714) had an unanswered final
   round, two with blocking items. Developer tooling only; no emulator change.
+- **`scripts/ci/pr-merge-ready.sh <pr>`, a local pre-merge checker.** It exits
+  non-zero, with one reason per failure, unless the head sha's `agy-review`
+  status is `success` (for an older review comment: a round no older than the
+  head commit, with no blocking items), a maintainer-side reply follows the
+  final agy round, no review thread is unresolved, every CodeRabbit review body
+  with outside-diff findings has a reply after it, `CI success` passed and the
+  PR is mergeable. `--explain` lists what it checked; `-R` picks another
+  repository. Run on #710 it reports the unanswered 08:00 round that merge
+  skipped. `docs/agents/ci-and-release.md` makes running it the merge rule.
+  Developer tooling only; no emulator change.
 
 ### Fixed
 
