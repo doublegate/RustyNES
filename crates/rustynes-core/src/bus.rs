@@ -1834,15 +1834,17 @@ impl SystemBus {
                 // read consumes state keeps it (v3.2.0: the FFE trainer boot).
                 // The helper reads -- never writes -- `self.open_bus`, so a
                 // peek leaves the latch untouched.
-                // An address the board leaves floating shows the latch, as the
-                // production read does (v3.7.4: a VRC2 latch board's
-                // `$7000-$7FFF`); `notify_floating_read` is not called, since
-                // a peek is not a bus cycle.
-                let raw = if self.mapper.cpu_read_unmapped(addr) {
-                    self.open_bus
-                } else {
-                    self.mapper.cpu_peek(addr)
-                };
+                // An address the board leaves floating shows the latch alone,
+                // as the production read does: the same gate (`$8000+` asks
+                // only a board that may unmap PRG), no partial-drive merge and
+                // no Game Genie substitution, which acts on the cartridge's
+                // driven byte (v3.7.4: a VRC2 latch board's `$7000-$7FFF`).
+                // `notify_floating_read` is not called: a peek is not a bus
+                // cycle.
+                if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) {
+                    return self.open_bus;
+                }
+                let raw = self.mapper.cpu_peek(addr);
                 let raw = self.compose_cpu_bus_latch(addr, raw);
                 self.apply_genie(addr, raw)
             }
@@ -5486,6 +5488,24 @@ mod four_score_tests {
             0x5A,
             "235 empty socket floats the bus"
         );
+    }
+
+    /// Review on #706: the debugger peek of a floating address shows the
+    /// latch with no Game Genie substitution, exactly as the CPU read does
+    /// (the Genie replaces the byte the cartridge drives, and here none is
+    /// driven). Mapper 228 with its absent chip selected floats
+    /// `$8000-$FFFF`.
+    #[test]
+    fn a_peek_of_floating_prg_skips_the_game_genie() {
+        let mut bus = SystemBus::new(&prg_filled_rom(228, 96)).expect("228 parses");
+        bus.add_genie_code("SXIOPO").expect("valid code");
+        let target = bus.genie_codes().next().expect("one code").addr();
+        bus.mapper.cpu_write(0x9000, 0x00);
+        bus.ram[0] = 0x5A;
+        assert_eq!(bus.raw_cpu_read(0x0000), 0x5A);
+        let peek = bus.debug_peek_cpu(target);
+        assert_eq!(peek, 0x5A, "the peek shows the floating latch");
+        assert_eq!(bus.raw_cpu_read(target), peek, "and so does the read");
     }
 
     #[test]
