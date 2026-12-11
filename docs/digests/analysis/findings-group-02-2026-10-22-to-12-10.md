@@ -230,7 +230,11 @@ directory.
 
 **RustyNES today.** `m064_rambo1.rs:67-68` says the reload kick and the
 one-cycle assertion delay are "not separately modelled". A 4-cycle prescaler
-exists, reset on `$C001`. None of the newer findings is modelled. The sibling
+exists, reset on `$C001`. None of the newer findings is modelled. (Review
+correction, 2026-12-10: two rules are already modelled: the first clock after
+`$C001` loads the latch unchanged, and R8/R9 keep their values when written with
+K=0. The other findings still apply; wave 2B of v3.7.4 measures all of them
+against the teaguecl suite.) The sibling
 likely shares this; NES_MiSTer's own RAMBO-1 fix is HDL and off-limits. The
 NewRisingSun heuristics in the thread were derived from emulators, so they are
 not facts to adopt.

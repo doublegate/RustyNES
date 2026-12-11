@@ -7,6 +7,26 @@ Synthesis of the three per-period analyses in this directory, written
 **[G1]** and [`findings-group-02-2026-10-22-to-12-10.md`](findings-group-02-2026-10-22-to-12-10.md)
 **[G2]**, which together cover the 45 digests in `docs/digests/`.
 
+> **Status note (2026-12-10, added at review).** The research below describes
+> the tree at `41630c23` (v3.7.2) and is kept as written. Since then, v3.7.4
+> wave 1 has landed the following:
+>
+> - #705: AO-7, TI-1, D13, the AO-4 comment, IN-1, IN-6 and AO-8.
+> - #706: MP-2 to MP-6. Mapper 132 now reads on `$E100`, mapper 184 forces the
+>   upper CHR MSB, Bandai `$800D` honours bit 7, the VRC2 latch is in place,
+>   and mapper 185 was re-derived from the wiki.
+>
+> Two corrections from review:
+>
+> - RAMBO-1 (D11, MP-1) already models two of the listed rules: the first
+>   clock after `$C001` loads the latch unchanged, and R8/R9 keep their K=0
+>   writes.
+> - AO-1 must also cover the MMC5 NSF path: `Mmc5Exp::frame_event` in
+>   `crates/rustynes-mappers/src/nsf_expansion.rs:170-177` clocks NSF envelopes
+>   and lengths separately, so the fix needs an NSF-specific gate as well.
+>
+> `to-dos/plans/v3.7.4-plan.md` is the live status.
+
 Every RustyNES claim was re-checked against the working tree at `41630c23`
 (v3.7.2, `main`) and, where relevant, against the sibling `RustyNES_MiSTer`
 working tree. The sibling's own RTL was read only outside `// Provenance:`
@@ -34,7 +54,8 @@ TriCNES-derived code was opened. No repository file was edited.
      documentation only.
 2. **RAMBO-1 (mapper 64) has a committable, hardware-verified test suite**
    [G2 3]. `teaguecl/nes_tengen_rambo1_research` holds six ROMs and 65 tests
-   (MIT). None of its findings is modelled (`m064_rambo1.rs:67-70`). Affected
+   (MIT). Most of its findings are not modelled (`m064_rambo1.rs:67-70`; two
+   already are, per the status note above). Affected
    games: *Skull & Crossbones*, *Klax*, *Hard Drivin'*, *Shinobi* and *Rolling
    Thunder*.
 3. **The FDS DRAM-refresh watchdog (ACC-05) is unblocked** [G0 #14, G2 2]. The
