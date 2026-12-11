@@ -62,10 +62,11 @@
 //!
 //! ## Hardware model (v3.7.4)
 //!
-//! The IRQ logic follows the measurements of the teaguecl RAMBO-1 research
-//! (`docs/emulator_guide.md` and `docs/findings.md` of
-//! <https://github.com/teaguecl/nes_tengen_rambo1_research>, CC BY 4.0;
-//! finding numbers F-nnn below), implemented from that prose and pinned by its
+//! The IRQ logic follows the measurements of the teaguecl RAMBO-1 research,
+//! implemented from the prose of its `docs/emulator_guide.md` and
+//! `rom/README.txt` (<https://github.com/teaguecl/nes_tengen_rambo1_research>,
+//! CC BY 4.0; the F-nnn numbers below are the finding numbers the guide
+//! cites, defined in its `docs/findings.md`, which was not read) and pinned by its
 //! six MIT test ROMs (`tests/roms/rambo1/`, 65 tests, every one passing on a
 //! real 337006 in an NTSC console; the harness is
 //! `crates/rustynes-test-harness/tests/rambo1.rs`). The repository's `hdl/`
@@ -912,6 +913,21 @@ mod tests {
     /// (K = 1), mirroring is vertical whatever the header says, the latch is
     /// `$FF`, and `$8000` is index F with P = 1, so an `$8001` written before
     /// any `$8000` lands in RF.
+    /// A four-screen header is kept (the chip then drives no CIRAM A10);
+    /// every other header mirroring powers on as vertical.
+    #[test]
+    fn power_on_keeps_only_a_four_screen_header() {
+        for (header, want) in [
+            (Mirroring::FourScreen, Mirroring::FourScreen),
+            (Mirroring::Horizontal, Mirroring::Vertical),
+            (Mirroring::Vertical, Mirroring::Vertical),
+            (Mirroring::SingleScreenA, Mirroring::Vertical),
+        ] {
+            let m = Rambo1::new(synth_prg(32), synth_chr(64), header).unwrap();
+            assert_eq!(m.current_mirroring(), want, "header {header:?}");
+        }
+    }
+
     #[test]
     fn power_on_state_matches_the_chip() {
         let mut m = power_on();
@@ -994,7 +1010,7 @@ mod tests {
     /// on pulse L+1.
     #[test]
     fn c001_with_a_full_filter_swallows_the_first_pulse() {
-        for latch in [1u8, 2, 3, 8] {
+        for latch in [0u8, 1, 2, 3, 8] {
             let mut m = fresh();
             m.cpu_write(0xC000, latch);
             m.notify_a12(false);
@@ -1399,6 +1415,21 @@ mod tests {
         assert_eq!(run(true, false), Some(10), "filter low: 4(L+1)-2");
         assert_eq!(run(false, false), Some(14), "filter full: 4(L+1)+2");
         assert_eq!(run(true, true), Some(14), "CPU to CPU is never early");
+        // The swallow state (17) counts as full: a second `$C001` in A12
+        // mode leaves it at 17, and the switch that follows is not early.
+        let mut m = fresh();
+        m.cpu_write(0xC000, 2);
+        m.notify_a12(false);
+        falls(&mut m, 40);
+        m.cpu_write(0xC001, 0);
+        assert_eq!(m.a12_filter, A12_FILTER_SWALLOW);
+        m.cpu_write(0xE001, 0);
+        m.cpu_write(0xC001, 1);
+        assert_eq!(
+            cpu_irq_fall(&mut m, 100, |_, _| {}),
+            Some(14),
+            "17 is not early"
+        );
     }
 
     /// The latch for the next interval is read 3 cycles after an expiry
