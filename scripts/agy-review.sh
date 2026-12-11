@@ -182,7 +182,8 @@ agy_record_denied() {
 # trap after the normal path) adds nothing. Called on the normal path and from cleanup(), so an
 # early exit that removes the jail runtime dir still keeps the list.
 agy_flush_denied() {
-  local src="${agy_jail_rt:-}/egress-denied.txt" dl
+  [ -n "${agy_jail_rt:-}" ] || return 0
+  local src="${agy_jail_rt}/egress-denied.txt" dl
   [ -s "$src" ] || return 0
   dl="${AGY_EGRESS_DENIED_LOG:-$HOME/.gemini/antigravity-cli/agy-egress-denied.log}"
   if agy_record_denied "$src" "$dl" "${REPO:-?}#${PR:-?}"; then
@@ -716,6 +717,8 @@ agy_has_write_access() {
 _agy_post_status() {
   local sha="$1" state="$2" desc="$3" url="" err="" try
   [ "${AGY_COMMIT_STATUS:-on}" = on ] || return 0
+  # A dry run never writes a live PR's gate, whichever path reaches here (review or ack).
+  if [ -n "${AGY_DRY_RUN:-}" ]; then log "AGY_DRY_RUN: not posting agy-review=${state} on ${sha}"; return 0; fi
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { log "not posting status: '${sha}' is not a commit sha"; return 1; }
   case "$state" in pending|success|failure|error) ;; *) log "not posting status: bad state '${state}'"; return 1 ;; esac
   if [ -n "${GITHUB_RUN_ID:-}" ]; then
@@ -735,7 +738,7 @@ _agy_post_status() {
       fi
       return 0
     fi
-    [ "$try" -lt 3 ] && sleep "$try"
+    if [ "$try" -lt 3 ]; then sleep "$try"; fi
   done
   log "could not post status agy-review=${state} on ${sha}: $(printf '%s' "$err" | tr '\n' ' ' \
         | sed -E 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]+/<redacted-token>/g' | cut -c1-300)"
@@ -881,6 +884,9 @@ agy_ack_parse() {
 # It never runs the model and never reads the diff.
 agy_handle_ack() {
   local pr="$1" who="$2" when="$3" body="$4" parsed sha reason head
+  # A dry run is a hand run for inspecting a review; it must never approve a live PR (the status
+  # write and the reply would both be real). Refused before anything is read.
+  if [ -n "${AGY_DRY_RUN:-}" ]; then log "AGY_DRY_RUN: /agy-ack is not carried out in a dry run"; return 1; fi
   parsed="$(agy_ack_parse <<< "$body")" || { log "not an /agy-ack command"; return 1; }
   sha="${parsed%%$'\t'*}"; reason="${parsed#*$'\t'}"
   local wrc=0
@@ -1069,7 +1075,9 @@ if [ -z "${AGY_DRY_RUN:-}" ] && [ "$AGY_COMMIT_STATUS" = on ]; then
     agy_set_status "$head_sha" pending "review in progress" \
       || log "warning: could not mark ${head_sha} pending; the final status is still attempted"
   else
-    log "warning: PR #${PR} head '${head_sha}' is not a commit sha; no agy-review status can be posted"
+    # Fail closed: a review whose verdict cannot be recorded must not end green.
+    log "PR #${PR} head '${head_sha}' is not a commit sha; no agy-review status can be recorded; refusing"
+    exit 1
   fi
 fi
 
@@ -1224,7 +1232,8 @@ if ! gh pr diff "$PR" --repo "$REPO" > "$diff_file" 2>"$diff_err"; then
     if [ "$(git rev-parse --verify --quiet "${pr_ref}^{commit}" 2>/dev/null)" != "$head_sha" ]; then
       log "the fetched PR head is not the reviewed sha ${head_sha}"
       agy_require_head_unchanged
-      log "refs/pull/${PR}/head disagrees with the unchanged PR head; refusing"; exit 1
+      # Reached with the guard skipped (dry run, AGY_COMMIT_STATUS=off) or the head unmoved.
+      log "refs/pull/${PR}/head is not the reviewed sha ${head_sha}; refusing to review a different commit"; exit 1
     fi
     git diff "$merge_base" "$head_sha" > "$diff_file" || {
       log "local git diff failed for PR #${PR}"; exit 1; }

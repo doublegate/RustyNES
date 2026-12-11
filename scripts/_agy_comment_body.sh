@@ -209,7 +209,7 @@ agy_body_header_value() {
   awk -v p="$1" -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" '
     { sub(/\r$/, "") }
     NR > 8 || $0 == sec || $0 == s { exit }
-    index($0, p) == 1 { v = substr($0, length(p) + 1); sub(/ -->$/, "", v); print v; exit }'
+    index($0, p) == 1 { v = substr($0, length(p) + 1); if (sub(/ -->$/, "", v)) print v; exit }'
 }
 
 # The reviewed head sha of the newest round, or nothing when the body predates the marker or the
@@ -244,7 +244,7 @@ AGY_MD_AWK='
     return 0
   }
   # Markdown heading level (1-6), 0 when not one.
-  function hlevel(t) { if (match(t, /^#+[ \t]/)) return RLENGTH - 1; return 0 }
+  function hlevel(t) { if (match(t, /^#+[ \t]/) && RLENGTH - 1 <= 6) return RLENGTH - 1; return 0 }
   function is_bold_line(t) { return (t ~ /^\*\*[^*]+\*\*:?$/) }
   function words(t) {
     sub(/^#+[ \t]*/, "", t); sub(/[ \t]*#+$/, "", t); gsub(/[*_]/, "", t); sub(/[ \t]*:$/, "", t)
@@ -282,6 +282,7 @@ agy_blocking_verdict() {
   awk "$AGY_MD_AWK"'
     BEGIN { state = 0; fence = ""; items = 0; other = 0; nonefound = 0; lvl = 0 }
     {
+      raw = $0; gsub(/\r/, "", raw)
       t = norm($0)
       if (fence_step(t)) { if (state == 1) other++; next }
       if (fence != "") { if (state == 1) other++; next }
@@ -292,17 +293,23 @@ agy_blocking_verdict() {
       if (state == 1) {
         if (ends_section(t)) { state = 2; next }
         if (t == "") next
+        # A thematic break (---, ***, ___) is layout, not content.
+        if (t ~ /^(-[ \t]*-[ \t]*-[- \t]*|\*[ \t]*\*[ \t]*\*[* \t]*|_[ \t]*_[ \t]*_[_ \t]*)$/) next
         u = t
         sub(/^([-+*]|[0-9]+[.)])[ \t]+/, "", u)
         gsub(/[*_`]/, "", u)
         u = tolower(norm(u)); sub(/\.$/, "", u)
         if (u == "none found" || u == "none") { nonefound++; next }
-        if (t ~ /^([-+*]|[0-9]+[.)])[ \t]+/) items++
+        # Only a top-level list item is a new item; an indented one is detail of the item above.
+        if (t ~ /^([-+*]|[0-9]+[.)])[ \t]+/ && raw !~ /^[ \t]/) items++
+        else if (t ~ /^([-+*]|[0-9]+[.)])[ \t]+/) nested++
         else other++
       }
     }
     END {
       if (state == 0) { print "missing"; exit }
+      # Nested detail with no top-level item above it is still content (fail closed).
+      if (items == 0) other += nested
       if (items == 0 && other == 0) { print (nonefound > 0 ? "none" : "empty"); exit }
       print "blocking " (items > 0 ? items : 1)
     }'
@@ -340,7 +347,7 @@ agy_blocking_section_count() {
 # merely mentions the token mid-line (a review of this very code) is neither counted nor stripped.
 agy_verdict_line() {
   awk -v nonce="$1" '
-    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (index(t, "agy-verdict") == 1) }
+    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
     cand($0) {
       c++
       t = $0; gsub(/\r/, "", t); sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
@@ -366,7 +373,7 @@ agy_verdict_line() {
 # appears, so neither is ever posted. stdin -> stdout. Args: $1 the run's nonce.
 agy_strip_verdict_lines() {
   awk -v nonce="$1" '
-    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (index(t, "agy-verdict") == 1) }
+    function cand(t) { t = tolower(t); sub(/^[ \t]+/, "", t); sub(/^`/, "", t); return (t ~ /^agy-verdict([ \t`]|$)/) }
     cand($0) { next }
     { if (length(nonce) >= 16) { while ((i = index($0, nonce)) > 0) $0 = substr($0, 1, i - 1) "[nonce]" substr($0, i + length(nonce)) } print }'
 }
@@ -405,7 +412,6 @@ agy_gate_status() {
       if [ "$n" -eq 0 ]; then printf 'failure\tverdict line says 0 blocking but the section lists items; read it, then /agy-ack <sha> <reason>\n'
       else printf 'failure\t%s blocking issue(s); fix them or /agy-ack <sha> <reason>\n' "${section#blocking }"; fi ;;
     empty)   printf 'failure\tthe Blocking issues section is empty; read the round, then /agy-ack <sha> <reason>\n' ;;
-    missing) printf 'failure\tno Blocking issues section in the review; read it, then /agy-ack <sha> <reason>\n' ;;
     *)       printf 'error\tunrecognized review verdict\n' ;;
   esac
 }

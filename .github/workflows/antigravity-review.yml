@@ -225,18 +225,25 @@ jobs:
                           --jq '[.statuses[] | select(.context == "agy-review")] | first | .state // ""')"; then
               break
             fi
-            state="unknown"; sleep "$try"
+            state="unknown"
+            if [ "$try" -lt 3 ]; then sleep "$try"; fi
           done
-          if [ "$state" = pending ] || [ "$state" = unknown ]; then
+          # Only a status that is still `pending` is overwritten: an unreadable one might be a
+          # verdict or an ack, so the step goes red instead of clobbering it.
+          if [ "$state" = unknown ]; then
+            echo "::error::could not read agy-review on ${STATUS_SHA}; it may still read pending"
+            exit 1
+          fi
+          if [ "$state" = pending ]; then
             for try in 1 2 3; do
               if jq -n --arg u "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
                    '{state: "error", context: "agy-review", target_url: $u,
                      description: "the review job ended without a verdict; re-run with /agy-review"}' \
                  | gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${STATUS_SHA}" --input - >/dev/null; then
-                echo "::warning::agy-review was ${state} on ${STATUS_SHA}; set to error"
+                echo "::warning::agy-review was still pending on ${STATUS_SHA}; set to error"
                 exit 0
               fi
-              sleep "$try"
+              if [ "$try" -lt 3 ]; then sleep "$try"; fi
             done
             echo "::error::could not set agy-review to error on ${STATUS_SHA}; it may still read pending"
             exit 1

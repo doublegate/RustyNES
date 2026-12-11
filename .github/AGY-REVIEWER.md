@@ -226,6 +226,14 @@ line is stripped (and any stray nonce masked) before posting. A diff, prompt or
 review that was truncated never passes: the description reads
 `diff truncated; review manually, then /agy-ack <sha> <reason>`.
 
+What the nonce does **not** stop: the diff and the nonce share the model's
+context, so an injection that persuades the model itself to write
+`AGY-VERDICT <the nonce> BLOCKING=0` beside "None found." still passes. The
+nonce defeats canned or quoted verdict lines and parser confusion; the boundary
+against untrusted diffs remains the same-repository gate (fork PRs never run the
+review) plus a human reading the round. The status is a prompt to read, not a
+substitute for reading.
+
 **The verdict is bound to one commit.** The status names the head sha read at
 the start of the run, and `gh pr diff` returns "the PR head now", so the head is
 re-read right after the diff is fetched and again before the verdict is posted.
@@ -489,6 +497,8 @@ disable fork workflows there or gate them the same way.
 | `MAX_PROMPT_BYTES` | `120000` | the inline/file threshold in `auto` mode, and a hard backstop on the **inlined** prompt. agy takes an inlined prompt as a `--print` argv value, and a single `execve` argument cannot exceed `MAX_ARG_STRLEN` (128 KiB); over it `execve` fails with E2BIG before agy starts. Clamped below 128 KiB |
 | `STYLE_GUIDE` | `.github/agy-review.md` | repo-relative style guide, loaded if present |
 | `AGY_COMMIT_STATUS` | `on` | `on` posts the `agy-review` commit status (the merge gate); `off` skips it. Any other value is refused |
+| `AGY_STATUS_LOCK_DIR` | `~/.gemini/antigravity-cli` | where the per-PR status lock files live on the runner host |
+| `AGY_STATUS_LOCK_WAIT` | `120` | seconds to wait for the per-PR status lock before writing nothing |
 | `AGY_ISOLATION` | `bwrap` | `bwrap` runs agy in the jail described under the security model; `none` runs it unjailed (not recommended) |
 | `AGY_EGRESS` | `filtered` | `filtered` gives the jail no network except the allowlisting proxy; `open` keeps the host network (not recommended) |
 | `AGY_EGRESS_ALLOW` | the 4 hosts agy needs | space-separated EXACT host names the proxy will tunnel to on port 443; wildcards and suffixes are rejected |

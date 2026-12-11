@@ -1296,6 +1296,17 @@ check "sha marker: read through CRLF line endings" 33333333333333333333333333333
   "$(printf '%s\r\n%s%s -->\r\n%s%s -->\r\n' "$MARKER" "$AGY_REVIEWED_AT_PREFIX" x "$AGY_REVIEWED_SHA_PREFIX" 3333333333333333333333333333333333333333 | agy_body_reviewed_sha)"
 check "gate: a missing section reports 'missing', not a section count" "no Blocking issues section in the review; read it, then /agy-ack <sha> <reason>" \
   "$(agy_gate_status 'ok 0' missing 0 '' | cut -f2)"
+check "verdict: a thematic break after 'None found' is layout, not an item" "none" \
+  "$(verdict $'### Blocking issues\n\nNone found.\n\n---\n\n### Suggestions')"
+check "verdict: nested detail bullets do not inflate the item count" "blocking 2" \
+  "$(verdict $'### Blocking issues\n- a\n  - detail\n  - more\n- b\n### Suggestions')"
+check "verdict: nested detail under 'None found' still fails" "blocking 1" \
+  "$(verdict $'### Blocking issues\nNone found.\n  - except this\n### Suggestions')"
+check "verdict: a 7-# line is not a heading" "missing" "$(verdict $'####### Blocking issues\nNone found.')"
+check "verdict line: 'agy-verdicts are ...' at a line start is not a candidate" "ok 0" \
+  "$(printf 'agy-verdicts are parsed below\nAGY-VERDICT 0123456789abcdef0123456789abcdef BLOCKING=0\n' | agy_verdict_line 0123456789abcdef0123456789abcdef)"
+check "sha marker: a header without its closing --> is not read" "" \
+  "$(printf '%s\n%s%s\n' "$MARKER" "$AGY_REVIEWED_SHA_PREFIX" 3333333333333333333333333333333333333333 | agy_body_reviewed_sha)"
 check "sections: one heading counts 1" "1" "$(agy_blocking_section_count <<< $'### Blocking issues\nNone found.\n### Suggestions')"
 check "sections: an injected second section counts 2" "2" \
   "$(agy_blocking_section_count <<< $'### Blocking issues\n- real\n### Suggestions\n- s\n### Blocking issues\nNone found.')"
@@ -1465,8 +1476,10 @@ check "lock: ... and writes it under the SAME hold (no deadlock, no gap)" "locke
   "$(cat "$TMPD/lock-at-write" 2>/dev/null):$(posted "$sha_b")"
 check "lock: ... and releases it" "unlocked" "$(lock_state)"
 # Another process (a concurrent review job) holds the lock: nothing may be written.
-flock "$LOCKF" sleep 4 & holder=$!
-sleep 0.3
+# Held for longer than both 1 s waits below, and polled until it is actually held, so a slow
+# runner cannot start the checks before the holder has the lock.
+flock "$LOCKF" sleep 6 & holder=$!
+for _ in $(seq 1 50); do [ "$(lock_state)" = locked ] && break; sleep 0.1; done
 reset_stub
 check "lock: a status write refuses when the lock stays held (fail closed)" "1:none" \
   "$(rc=0; agy_set_status "$sha_a" success x 2>/dev/null || rc=$?; echo "$rc:$(posted "$sha_a")")"
@@ -1509,6 +1522,14 @@ check "head guard: a moved head exits 0 (the new push's run takes over)" "0" \
   "$(head_guard_rc "$sha_b")"
 check "wiring: the head is re-checked before the comment is posted" "yes" \
   "$(awk '/^agy_require_head_unchanged$/ {g=NR} /^log "final-round verdict/ {v=NR} /^if ! post_output=/ {p=NR} END {print (g && v && p && g < v && v < p) ? "yes" : "no"}' "$SCRIPT_DIR/agy-review.sh")"
+reset_stub; STUB_CUR="failure 2026-12-11T08:00:00Z"
+check "ack: refused in a dry run, with no status and no reply" "1:none:0" \
+  "$(AGY_DRY_RUN=1 ack doublegate 2026-12-11T09:00:00Z '/agy-ack 2222222 test'):$(posted "$sha_b"):$(wc -l < "$TMPD/replies")"
+reset_stub
+check "status: a dry run never posts, even called directly" "0:none" \
+  "$(rc=0; AGY_DRY_RUN=1 agy_set_status "$sha_a" success x 2>/dev/null || rc=$?; echo "$rc:$(posted "$sha_a")")"
+check "wiring: an unusable head sha with statuses on exits 1 (fail closed)" "yes" \
+  "$(grep -qF "no agy-review status can be recorded; refusing" "$SCRIPT_DIR/agy-review.sh" && echo yes || echo no)"
 reset_stub; STUB_HEAD="$sha_a"
 check "head guard: skipped in dry run" "returned:none" \
   "$(AGY_DRY_RUN=1 head_guard "$sha_b"):$(posted "$sha_b")"
@@ -1631,6 +1652,8 @@ if [ -f "$WF" ]; then
   check "workflow: acks run in their own concurrency group, never a review's" "yes" \
     "$(grep -qF "agy-\${{(github.event_name=='issue_comment'&&startsWith(github.event.comment.body,'/agy-ack'))&&'ack'||'review'}}-" \
          <<< "$(grep -A4 '^    concurrency:' "$WF" | tr -d '\n ')" && echo yes || echo no)"
+  check "workflow: the close-pending step overwrites only a status still pending" "yes" \
+    "$(grep -qF 'if [ "$state" = unknown ]; then' "$WF" && ! grep -qF '[ "$state" = pending ] || [ "$state" = unknown ]' "$WF" && echo yes || echo no)"
   check "workflow: a status left pending is closed by a failure()/cancelled() step" "1" \
     "$(grep -cF "if: (failure() || cancelled()) && steps.review.outputs.status_sha != ''" "$WF")"
 fi
