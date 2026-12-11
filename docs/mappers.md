@@ -337,7 +337,8 @@ reset"):
 
 **Where the classification comes from.** The 2C33 decodes its own address
 range, so the device marks a PRG-RAM cycle in its own `cpu_read` / `cpu_write`
-(`cpu_peek` does not, a debugger read is not a bus cycle) and no `SystemBus`
+(`cpu_peek` does not, a debugger read is not a bus cycle; since v3.7.4 a peek of
+`$4030` or `$4031` also acknowledges nothing) and no `SystemBus`
 change was needed: every access that never reaches the cartridge is a refresh
 cycle by construction, and non-FDS boards run the unchanged path. Because the
 bus calls `notify_cpu_cycle` at the start of a cycle, before its access, the
@@ -346,9 +347,11 @@ one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
 **Save state.** The FDS blob is version 5 (a 4-byte watchdog tail). A v4 blob
-still loads, with the watchdog held at its reset values and `$4023.D7` clear
-until the program next writes `$4023` (the BIOS writes `$83` on reset); values
-wider than 7 / 12 bits are refused. Pinned by the `fds::tests::watchdog_*`
+still loads, with the watchdog counters initialised to their reset values (they
+run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
+watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
+reset). Values wider than 7 / 12 bits, or unknown flag bits, are refused
+before anything is restored; cross-field combinations are not checked. Pinned by the `fds::tests::watchdog_*`
 tests, each with a mutant that reverts its rule, and by
 `fds_4030d1_addr_with_real_bios`, which asserts that TakuikaNinja's probe
 prints real PRG-RAM return addresses instead of `XXXX`.

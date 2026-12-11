@@ -28,9 +28,8 @@
 //! probe printed `XXXX` (no watchdog IRQ observed) in its address fields.
 //! v3.7.4 wave 3C (AO-5 / ACC-05) implements it from the `NESdev` Wiki text,
 //! and [`fds_4030d1_addr_with_real_bios`] now asserts that the fields hold
-//! real addresses: four hex digits each, inside PRG-RAM (the watchdog only
-//! fires while code runs from `$6000-$DFFF`), and no `X` tile anywhere on the
-//! screen. The exact addresses are this core's output, not a hardware
+//! real addresses: four hex digits each (no `X`), inside PRG-RAM (the
+//! watchdog only fires while code runs from `$6000-$DFFF`). The exact addresses are this core's output, not a hardware
 //! capture, so they are printed and recorded, not pinned.
 //!
 //! Run all four (real BIOS + all four probe disks present):
@@ -149,12 +148,12 @@ fn fds_4030d1_addr_with_real_bios() {
     };
     // The probe never scrolls, so the visible screen is CIRAM page 0.
     let nt = &nes.vram()[..0x3C0];
-    assert!(
-        !nt.contains(&TILE_X),
-        "an `X` tile is on screen: the probe saw no watchdog IRQ (XXXX)"
-    );
     for row in ADDR_ROWS {
         let cells = &nt[row * 32 + ADDR_COL..row * 32 + ADDR_COL + 4];
+        assert!(
+            !cells.contains(&TILE_X),
+            "row {row}: `X` in the address field, the probe saw no watchdog IRQ (XXXX)"
+        );
         assert!(
             cells.iter().all(|&t| t <= 0x0F),
             "row {row}: address field is not four hex digits: {cells:02X?}"

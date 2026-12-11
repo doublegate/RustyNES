@@ -68,7 +68,9 @@ cycle-accurate core later replaced.
   TakuikaNinja's `FDS-4030D1-Addr` probe now prints real return addresses
   instead of `XXXX`, and its gated test asserts that. The FDS save-state
   section is now version 5; version 4 states still load, with the watchdog
-  held at reset and its IRQ disabled until the program next writes `$4023`.
+  counters initialised to their reset values and its IRQ disabled until the
+  program next writes `$4023`. A debugger peek of `$4030` / `$4031` no longer
+  acknowledges anything (it acknowledged the timer IRQ before).
   Moved: only the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot; the
   eight commercial FDS snapshots, `fdsirqtests` and every non-FDS artifact
   are unchanged. The epoch is already 11 for v3.7.4.
