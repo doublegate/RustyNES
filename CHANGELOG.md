@@ -111,6 +111,24 @@ cycle-accurate core later replaced.
   Moved: only the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot; the
   eight commercial FDS snapshots, `fdsirqtests` and every non-FDS artifact
   are unchanged. The epoch is already 11 for v3.7.4.
+- **The Antigravity reviewer posts an `agy-review` commit status, and accepts
+  `/agy-ack <sha> <reason>`.** Re-synced from the template (`21393ae`). Each
+  review run marks the head sha it diffed `pending`, then `success` only when
+  nothing was truncated, the posted round has exactly one "Blocking issues"
+  section saying "None found.", and the model's final
+  `AGY-VERDICT <nonce> BLOCKING=0` line carries that run's secret nonce (so a
+  diff cannot inject the verdict); anything else is `failure`, and a review
+  that does not finish is `error`. The review comment carries an
+  `agy-reviewed-sha` marker naming that sha. `/agy-ack <sha> <reason>`, from a
+  commenter with write access only, sets `success` on that sha without a model
+  run; it is refused unless the sha prefixes the current head, when the head
+  has no status yet, while a review is running, and when a round finished
+  after it was written. Acks run in their own concurrency group. The workflow
+  gains `statuses: write`. The sync also brings the template's pinned review model
+  (`gemini-4-neon`) and its egress-log and redaction fixes; RustyNES keeps its
+  omission of the first-install bootstrap steps. Why: the review job is green
+  whatever it finds, and 17 merged PRs (#695 to #714) had an unanswered final
+  round, two with blocking items. Developer tooling only; no emulator change.
 
 ### Fixed
 

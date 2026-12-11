@@ -192,6 +192,116 @@ to `.agy-review-work/` in the checkout and required `/.agy-review-work/` in
   model), and there reviews start once the reviewer is on the default branch;
   until then the review step is skipped with a warning.
 - **On demand:** comment **`/agy-review`** on any PR to (re)run it.
+- **Override:** comment **`/agy-ack <sha> <reason>`** to set the `agy-review`
+  status to `success` on that head after you have read and answered its
+  blocking items (see the merge gate below). No model run.
+
+### The merge gate: the `agy-review` commit status
+
+The review job's own check is green whatever the review found, and the comment
+is edited in place every round, so neither says whether the **final** round was
+clean or whether anyone read it. Agents answered one round, pushed, and merged
+without reading the round that push triggered; an audit of one repository found
+17 such merges, two with blocking items. So every review run also posts a
+commit status, context **`agy-review`**, on the exact head sha it diffed:
+
+<!-- markdownlint-disable MD013 -->
+| State | When |
+| --- | --- |
+| `pending` | the review has started on this sha |
+| `success` | all of: nothing truncated, exactly one **Blocking issues** section saying only "None found.", and one valid `AGY-VERDICT <nonce> BLOCKING=0` line; or an empty diff; or a maintainer's `/agy-ack` |
+| `failure` | anything else: listed items, other prose, an empty, missing or duplicated section, a missing, duplicated, malformed or disagreeing verdict line, or a truncated diff, prompt or review (a format change fails closed, never green) |
+| `error` | the review did not complete: agy failed or timed out, the post was refused, or the job was killed |
+<!-- markdownlint-enable MD013 -->
+
+**Why a nonce.** The status comes from model output, and a PR diff can
+prompt-inject a fake "### Blocking issues / None found." So each run draws a
+random 128-bit nonce, puts it only in that run's prompt (never in a comment, a
+log line or the repository), and tells the model to end with exactly one line,
+`AGY-VERDICT <nonce> BLOCKING=<n>`. The gate trusts that line, matched against
+the run's nonce, and requires it to agree with the posted section: `BLOCKING=0`
+beside listed items, a second Blocking section, a second verdict line (a forged
+one with a wrong nonce counts), or the nonce echoed anywhere else all fail. The
+line is stripped (and any stray nonce masked) before posting. A diff, prompt or
+review that was truncated never passes: the description reads
+`diff truncated; review manually, then /agy-ack <sha> <reason>`.
+
+What the nonce does **not** stop: the diff and the nonce share the model's
+context, so an injection that persuades the model itself to write
+`AGY-VERDICT <the nonce> BLOCKING=0` beside "None found." still passes. The
+nonce defeats canned or quoted verdict lines and parser confusion; the boundary
+against untrusted diffs remains the same-repository gate (fork PRs never run the
+review) plus a human reading the round. The status is a prompt to read, not a
+substitute for reading.
+
+**The verdict is bound to one commit.** The status names the head sha read at
+the start of the run, and `gh pr diff` returns "the PR head now", so the head is
+re-read right after the diff is fetched and again before the verdict is posted.
+If a push moved it, the run stops with `error` ("head moved during review") on
+the old sha, and the new push's own run reviews the new head. The large-diff
+fallback diffs the reviewed sha itself, and only when `refs/pull/N/head`
+resolved to it.
+
+The section is parsed from the round exactly as posted, after redaction, and
+the status is set only after the comment lands. The comment carries a hidden
+`<!-- agy-reviewed-sha: <40-hex> -->` line under `agy-reviewed-at`, so a reader
+(or a merge checker) can tell which commit the newest round reviewed; comments
+written before it existed still parse, with the sha read as unknown. A run that
+ends without a verdict turns its own `pending` into `error` in the `EXIT` trap,
+and the workflow's **Close a review status left pending** step (run only on a
+failed or cancelled job) covers a SIGKILL (the job's timeout), so a sha is never
+left pending forever. The Blocking-section parser ends the section only at a
+heading of the same or a higher level (a `####` subheading or a bold item title
+inside it is content), and a code fence closes only on the marker that opened
+it.
+
+**Make it a required check.** In the default branch's ruleset (or branch
+protection), require the status check `agy-review`. A push then holds the merge
+until the round for the new head is posted and clean. Because the status is per
+commit, a stale `success` on an older head never satisfies the rule.
+
+**`/agy-ack <sha> <reason>`** is the override for a blocking item you have read
+and answered (a false positive, or a deliberate deferral). `<sha>` names the
+commit whose round you read (7 to 40 hex characters). It is accepted only on a
+PR, only from a commenter with **write access** (the same `agy_has_write_access`
+check as `/agy-review`, failing closed), never from a bot, and only with a
+non-empty reason, which becomes the status description
+(`acknowledged: <reason>`, cut to 140 characters). It sets `success` on that
+head, replies naming it, and runs no model. It is refused, with a reply naming
+the current head, when:
+
+- `<sha>` is not a prefix of the PR's **current** head. A push between your
+  comment and the job moves the head, and an ack bound to "whatever the head is
+  when the job runs" would approve a commit nobody read;
+- the head has **no** `agy-review` status: no review ran, so there is no round to
+  acknowledge (this includes a fork PR, where the review never runs);
+- the head's status is `error`: the review did not complete, so there is no
+  round to acknowledge; re-run with `/agy-review`;
+- a review of the head is still pending, or a round **finished after** the ack
+  was written: read the new round and ack again;
+- `AGY_COMMIT_STATUS=off`: there is no status to set.
+
+An ack whose permission lookup, head or status lookup fails, or whose
+timestamps are unusable, changes nothing and turns the job red (a 404 from the
+permission lookup is a plain "no write access").
+
+A push re-runs the review and replaces the ack. Acks run in their own
+concurrency group (`agy-ack-<n>`), so an ack can never cancel or replace a
+queued review. Because GitHub then no longer serializes the two, every status
+write by a review, and an ack's whole read-check-write, hold a per-PR `flock`
+on the runner host (`AGY_STATUS_LOCK_DIR`, default `~/.gemini/antigravity-cli`):
+a round cannot land between an ack's check and its write. A lock that cannot be
+taken within `AGY_STATUS_LOCK_WAIT` seconds (default 120) writes nothing.
+**The lock assumes one runner host** carries the `agy` label for a repository
+(the provisioning model here: one runner per repository on one machine). A
+second host with that label would let a review and an ack race on status
+writes again; do not add one without moving the lock off-host.
+Like `/agy-review`, it takes effect only once this version of the
+reviewer is on the default branch.
+
+The workflow needs `statuses: write` (granted in the shipped `permissions:`). The
+status is posted with the job's `GITHUB_TOKEN`, so it appears as
+`github-actions`. `AGY_COMMIT_STATUS=off` disables it.
 
 ### One comment per PR, appended to — never replaced
 
@@ -257,6 +367,9 @@ yours to accept:
   `scripts/agy-review.sh`, which asks the permissions API for the commenter and
   fails closed; the script also re-checks that the PR is not from a fork, because
   the `issue_comment` payload has no head-repo field for the `if:` to gate on.
+  `/agy-ack` passes the same write-access gate (plus a refusal of any bot's
+  comment); it reads no diff and runs no model, and it needs an existing
+  `agy-review` status on the named head.
 - **First-install bootstrap (the template's workflow only):** as shipped in the
   template, on a repository whose default branch has no reviewer yet, the
   workflow runs the PR head's scripts once, only for a same-repo branch whose
@@ -372,8 +485,8 @@ disable fork workflows there or gate them the same way.
 <!-- markdownlint-disable MD013 -->
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGY_MODEL` | *(agy default)* | e.g. `gemini-3-pro`; run `agy models` to see IDs |
-| `AGY_EFFORT` | `high` | reasoning effort: `low` / `medium` / `high` |
+| `AGY_MODEL` | `gemini-4-neon` | model ID; run `agy models` to see IDs. Pinned because agy's configured default is per-host and changes silently (Gemini 4 Argon, a common default, is removed 2026-11-30). Set to the empty string to use agy's default |
+| `AGY_EFFORT` | `high` | reasoning effort: `low` / `medium` / `high` (`xhigh` on Neon and Hydrogen only; exceeds this job's timeouts) |
 | `AGY_PRINT_TIMEOUT` | `10m` | base wait for a single `agy --print`; raised for a large diff (next row). Setting it pins it and turns the raise off. Was `5m`: mid-size inlined diffs at `high` effort timed out at that base |
 | `AGY_TIMEOUT_SECONDS_PER_MIB` | `900` | extra seconds per MiB of diff. A diff handed over as a file costs agy 6-8 minutes almost whatever its size, so this is deliberately steep (240 left a 426 KB diff at 397 s, too little) |
 | `AGY_PRINT_TIMEOUT_MAX_SECONDS` | `1800` (workflow: `900`) | ceiling on one attempt after the raise |
@@ -383,6 +496,9 @@ disable fork workflows there or gate them the same way.
 | `MAX_DIFF_BYTES` | `5000000` | sanity cap on a pathological diff (5 MB). Not the arg-size limit — a large diff goes to agy as a file, not an argv value |
 | `MAX_PROMPT_BYTES` | `120000` | the inline/file threshold in `auto` mode, and a hard backstop on the **inlined** prompt. agy takes an inlined prompt as a `--print` argv value, and a single `execve` argument cannot exceed `MAX_ARG_STRLEN` (128 KiB); over it `execve` fails with E2BIG before agy starts. Clamped below 128 KiB |
 | `STYLE_GUIDE` | `.github/agy-review.md` | repo-relative style guide, loaded if present |
+| `AGY_COMMIT_STATUS` | `on` | `on` posts the `agy-review` commit status (the merge gate); `off` skips it. Any other value is refused |
+| `AGY_STATUS_LOCK_DIR` | `~/.gemini/antigravity-cli` | where the per-PR status lock files live on the runner host |
+| `AGY_STATUS_LOCK_WAIT` | `120` | seconds to wait for the per-PR status lock before writing nothing |
 | `AGY_ISOLATION` | `bwrap` | `bwrap` runs agy in the jail described under the security model; `none` runs it unjailed (not recommended) |
 | `AGY_EGRESS` | `filtered` | `filtered` gives the jail no network except the allowlisting proxy; `open` keeps the host network (not recommended) |
 | `AGY_EGRESS_ALLOW` | the 4 hosts agy needs | space-separated EXACT host names the proxy will tunnel to on port 443; wildcards and suffixes are rejected |
