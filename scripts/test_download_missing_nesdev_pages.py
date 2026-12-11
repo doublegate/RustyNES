@@ -218,6 +218,7 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(self.calls, [])
 
+    @unittest.skipIf(sys.platform == "win32", "Win32 collapses `missing\\..` before the filesystem")
     def test_a_report_under_a_missing_directory_and_dotdot_is_refused(self) -> None:
         report = self.backup.parent / "missing" / ".." / "r.md"
         self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)

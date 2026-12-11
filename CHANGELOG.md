@@ -154,8 +154,9 @@ cycle-accurate core later replaced.
     runs `test-roms` with the cargo cache off, so it can no longer restore,
     or on `main` save, the default fat-LTO cache. The wiki refresh script's
     unit tests now run in the lint job. `full-build` sets
-    `RUSTYNES_REQUIRE_EXE_ICON` for the whole job, and `web.yml` watches the
-    web icon set. `scripts/coverage/coverage.py` has its executable bit
+    `RUSTYNES_REQUIRE_EXE_ICON` for the whole job, `web.yml` watches the
+    web icon set, and `prune-deployments.sh` maps a null or empty
+    environment to `NONE` so its tab-separated fields stay aligned. `scripts/coverage/coverage.py` has its executable bit
     back. The UniFFI Java 8 guard also rejects `java.lang.ref.Cleaner`.
   - **Frontend:** a settings save that fails at a site with no caller to tell
     (menu toggles, RetroAchievements login and logout, the recent-ROM list)
