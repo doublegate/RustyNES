@@ -120,7 +120,7 @@ cycle-accurate core later replaced.
   so nobody had read it. Every item was
   triaged against `main`; the real ones are fixed here:
   - **CI:** `scripts/ci/isolated-home.sh` handed native `rustup` an MSYS
-    `RUSTUP_HOME` on Windows (`/c/Users/runneradmin/.rustup`, seen in the
+    `RUSTUP_HOME` on Windows (`/c/Users/<user>/.rustup`, seen in the
     `test (windows-latest)` log); it now converts `CARGO_HOME` and
     `RUSTUP_HOME` with `cygpath -m`. A `thin` `test_roms_profile` dispatch
     runs `test-roms` with the cargo cache off, so it can no longer restore,

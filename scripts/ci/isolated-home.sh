@@ -58,7 +58,7 @@ fi
 # path they cannot open. Hand them the mixed form (C:/Users/...), as `scratch`
 # below. Not latent: on `windows-latest` the toolchain action exports a native
 # CARGO_HOME, but RUSTUP_HOME is unset, and this script derived
-# RUSTUP_HOME=/c/Users/runneradmin/.rustup (run 48810413983, job
+# RUSTUP_HOME=/c/Users/<user>/.rustup (run 48810413983, job
 # 150091923383, `test (windows-latest)`). That job passed anyway; how rustup
 # resolved the MSYS path was not traced. `cygpath -m` of a path already in
 # native or mixed form returns it in mixed form, which both accept.
