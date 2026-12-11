@@ -59,12 +59,18 @@ impl Bus for NmiBus {
     }
 }
 
-/// Run `prog` at `$8000` (the rest of memory is `NOP`) with /NMI rising at
+/// Run `prog` at `origin` (the rest of memory is `NOP`) with /NMI rising at
 /// cycle `nmi_at`, and return how many instructions completed before the NMI
 /// sequence was dispatched.
-fn instructions_before_nmi(prog: &[u8], nmi_at: u64) -> usize {
+///
+/// `first_cycles` is the cycle count the first instruction must take. It is
+/// asserted so a test cannot pass on the wrong path: a `BCC +0` that stopped
+/// being taken would land on the same `NOP` and give the same counts for
+/// some edges, but it takes 2 cycles, not 3.
+fn instructions_before_nmi_at(origin: u16, prog: &[u8], first_cycles: u8, nmi_at: u64) -> usize {
     let mut ram = vec![0xEA_u8; 0x1_0000];
-    ram[0x8000..0x8000 + prog.len()].copy_from_slice(prog);
+    let base = usize::from(origin);
+    ram[base..base + prog.len()].copy_from_slice(prog);
     let [lo, hi] = NMI_HANDLER.to_le_bytes();
     ram[0xFFFA] = lo;
     ram[0xFFFB] = hi;
@@ -74,14 +80,30 @@ fn instructions_before_nmi(prog: &[u8], nmi_at: u64) -> usize {
         nmi_at,
     };
     let mut cpu = Cpu::new();
-    cpu.set_pc(0x8000);
+    cpu.set_pc(origin);
     for completed in 0..16 {
         let cycles = cpu.step(&mut bus);
+        if completed == 0 && cpu.pc != NMI_HANDLER {
+            assert_eq!(
+                cycles, first_cycles,
+                "first instruction took {cycles} cycles, expected {first_cycles}"
+            );
+        }
         if cycles == 7 && cpu.pc == NMI_HANDLER {
             return completed;
         }
     }
     panic!("NMI rising at cycle {nmi_at} was never dispatched");
+}
+
+/// [`instructions_before_nmi_at`] for a program at `$8000`, with the first
+/// instruction's cycle count implied by the program.
+fn instructions_before_nmi(prog: &[u8], nmi_at: u64) -> usize {
+    let first_cycles = match prog {
+        [0xB0, ..] => 2, // BCS with C clear: not taken
+        _ => 3,          // BCC taken without a page cross, LDA zp
+    };
+    instructions_before_nmi_at(0x8000, prog, first_cycles, nmi_at)
 }
 
 /// `BCC +0` with C clear after power-on: taken, no page cross, 3 cycles.
@@ -125,4 +147,30 @@ fn untaken_branch_polls_like_a_two_cycle_instruction() {
     // `BCS +0` with C clear: not taken, 2 cycles. An edge at the end of C1
     // is seen by its normal second-to-last-cycle poll, so no delay applies.
     assert_eq!(instructions_before_nmi(&[0xB0, 0x00], 1), 1);
+    // An edge in its last cycle (C2) is late, as for any instruction.
+    assert_eq!(instructions_before_nmi(&[0xB0, 0x00], 2), 2);
+}
+
+/// Open divergence, recorded rather than fixed (v3.7.4 review of AO-7).
+///
+/// `CPU_interrupts.xhtml`: "for taken branches that cross a page boundary,
+/// interrupts are polled before the PCH fixup cycle", and a detection at
+/// either polling point triggers the interrupt. An /NMI edge visible at the
+/// end of C2 of a 4-cycle page-crossing branch should therefore be seen by
+/// the poll before C4 and taken straight after the branch (1). The core
+/// freezes the NMI dispatch copy for the whole branch (`handle_interrupts`;
+/// the C4 re-poll in `Cpu::branch` covers IRQ only), so it currently defers
+/// the NMI one instruction (2). Fixing it would move CPU timing, which a
+/// hardening wave must not do, so this stays an ignored expected-fail probe
+/// (`cargo test -p rustynes-cpu --test branch_nmi_delay -- --ignored`).
+#[test]
+#[ignore = "known divergence: page-crossing taken branch defers NMI past its C4 poll"]
+fn nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll() {
+    // `BCC +$10` at `$80FD`: operand at `$80FE`, PC `$80FF` -> `$810F`, so
+    // the branch is taken and crosses a page: 4 cycles.
+    assert_eq!(
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 2),
+        1,
+        "the poll before the PCH fixup cycle should see an edge from C2"
+    );
 }

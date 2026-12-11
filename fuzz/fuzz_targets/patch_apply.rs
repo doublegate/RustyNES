@@ -22,12 +22,15 @@
 //! keep the header and footer checks themselves under the fuzzer.
 //!
 //! Input layout: `data[0]` selects the mode, `data[1..3]` is a little-endian
-//! ROM length (clamped to what is left), then the ROM, then the patch body.
+//! ROM length (clamped to what is left), `data[3..7]` is the target CRC the
+//! framed modes write into their footer, then the ROM, then the patch body.
+//! The target CRC has its own bytes so that the fuzzer can steer the final
+//! output check without mutating the action stream it is checking.
 //!
 //! | `data[0] % 7` | applier | patch bytes |
 //! |---|---|---|
 //! | 0 | `apply_ips` | as given |
-//! | 1 | `apply_ips` | `PATCH` + body + `EOF` (+ the input's last 3 bytes as a truncation length when bit 3 of `data[0]` is set) |
+//! | 1 | `apply_ips` | `PATCH` + body + `EOF` (+ the body's last 3 bytes as a truncation length when bit 3 of `data[0]` is set) |
 //! | 2 | `apply_ups` | as given |
 //! | 3 | `apply_ups` | `UPS1` + body + valid footer |
 //! | 4 | `apply_bps` (and `bps_metadata`) | as given |
@@ -57,8 +60,9 @@ mod patch;
 /// code path, small enough to keep each run fast.
 const MAX_ROM: usize = 0xFFFF;
 
-/// The bound `patch.rs` enforces on declared UPS/BPS output sizes.
-const MAX_PATCH_OUTPUT: usize = 64 * 1024 * 1024;
+/// The bound `patch.rs` enforces on declared UPS/BPS output sizes (its own
+/// constant, not a copy).
+const MAX_PATCH_OUTPUT: usize = patch::MAX_PATCH_OUTPUT;
 
 /// IPS can only grow a ROM to its largest addressable byte: a 24-bit offset
 /// plus a 16-bit length (or RLE run).
@@ -96,17 +100,14 @@ fn framed(magic: &[u8], body: &[u8], rom: &[u8], target_crc: u32) -> Vec<u8> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let [sel, lo, hi, rest @ ..] = data else {
+    let [sel, lo, hi, c0, c1, c2, c3, rest @ ..] = data else {
         return;
     };
     let rom_len = usize::from(u16::from_le_bytes([*lo, *hi]))
         .min(MAX_ROM)
         .min(rest.len());
     let (rom, body) = rest.split_at(rom_len);
-    // Target CRC for the framed modes: the body's last four bytes, if any.
-    let target_crc = body.len().checked_sub(4).map_or(0, |i| {
-        u32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]])
-    });
+    let target_crc = u32::from_le_bytes([*c0, *c1, *c2, *c3]);
 
     let (result, bound) = match sel % 7 {
         0 => (patch::apply_ips(rom, body), MAX_IPS_OUTPUT),
@@ -116,9 +117,7 @@ fuzz_target!(|data: &[u8]| {
             p.extend_from_slice(body);
             p.extend_from_slice(b"EOF");
             if sel & 0x08 != 0 {
-                if let Some(tail) = body.get(body.len().saturating_sub(3)..) {
-                    p.extend_from_slice(tail);
-                }
+                p.extend_from_slice(&body[body.len().saturating_sub(3)..]);
             }
             (patch::apply_ips(rom, &p), MAX_IPS_OUTPUT)
         }

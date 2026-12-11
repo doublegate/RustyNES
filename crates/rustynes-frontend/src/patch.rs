@@ -31,6 +31,11 @@
 //! The CRC32 used by UPS and BPS is the standard IEEE / zip CRC-32 (reflected,
 //! polynomial `0xEDB8_8320`), the same one `game_db` uses.
 
+// Kept dependency-light on purpose: `fuzz/fuzz_targets/patch_apply.rs`
+// compiles this file in by `#[path]` (so the fuzz crate does not build the
+// frontend's GPU and audio stack), and the fuzz crate provides only
+// `thiserror`. A `use crate::...` of another frontend module, or a new
+// dependency, here breaks the fuzz build: move such code to a sibling module.
 use thiserror::Error;
 
 /// Errors raised by the soft-patch appliers.
@@ -154,7 +159,10 @@ pub fn bps_metadata(patch: &[u8]) -> Option<&[u8]> {
 /// most a few MiB; 64 MiB is far above any legitimate target yet rejects a
 /// malformed/hostile patch declaring a huge size that would OOM the allocation
 /// (Gemini security-high + Copilot, PR #74).
-const MAX_PATCH_OUTPUT: usize = 64 * 1024 * 1024;
+///
+/// `pub(crate)` so the `patch_apply` fuzz target, which compiles this file in
+/// by `#[path]`, asserts against this value rather than a copy of it.
+pub(crate) const MAX_PATCH_OUTPUT: usize = 64 * 1024 * 1024;
 
 /// Apply an IPS soft-patch to `rom`, returning the patched ROM.
 ///
