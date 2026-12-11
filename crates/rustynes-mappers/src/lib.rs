@@ -128,6 +128,7 @@ mod m176_bmc_fk23c;
 mod m177_hengedianzi;
 mod m179_hengedianzi;
 mod m180_nichibutsu180;
+mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m196_mrcm;
@@ -258,6 +259,7 @@ pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
 pub use m179_hengedianzi::Hengedianzi179;
 pub use m180_nichibutsu180::Nichibutsu180;
+pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
@@ -1008,6 +1010,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // "PRG Select 0/1/2"). BestEffort: page-only, no 552 dump staged.
         552 => Box::new(
             TaitoX1017::new_m552(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4: 183, *Shui Guan Pipe*: the project's VRC4 wired as `VRC4e`
+        // (chip A0 = CPU A2, A1 = CPU A3) plus an 8 KiB PRG-ROM window at
+        // `$6000-$7FFF` whose bank is A3-A0 of the last write there
+        // (`INES_Mapper_183`, `m183_shui_guan_pipe.rs`). BestEffort.
+        183 => Box::new(
+            ShuiGuanPipe183::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         151 => {

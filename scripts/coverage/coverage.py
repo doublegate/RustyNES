@@ -393,6 +393,7 @@ FAMILY: dict[int, str] = {
     178: "WaixingEdu",
     179: "Hengedianzi-Variant",
     180: "UNROM-Nichibutsu",
+    183: "ShuiGuanPipe",  # v3.7.4
     184: "Sunsoft1",
     185: "CNROM-Lock",
     191: "Waixing191",

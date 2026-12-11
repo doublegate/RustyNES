@@ -85,6 +85,7 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 /// | 22     | A1                  | A0                     |  (VRC2a — A0/A1 SWAPPED)
 /// | 23     | A0, A2              | A1, A3                 |  (VRC4e/f, VRC2b)
 /// | 25     | A1, A3              | A0, A2                 |  (VRC4b/d, VRC2c — swapped)
+/// | 183    | A2                  | A3                     |  (VRC4e clone, *Shui Guan Pipe*)
 ///
 /// VRC2a (mapper 22) and VRC2c (mapper 25) both wire the chip's A0 register
 /// pin to CPU A1 and A1 to CPU A0 (the swap); VRC2b (mapper 23) is straight.
@@ -103,6 +104,11 @@ fn vrc_a_bits(mapper_id: u16, _submapper: u8, addr: u16) -> (bool, bool) {
         21 => (bit(1) | bit(6), bit(2) | bit(7)),
         22 => (bit(1), bit(0)), // VRC2a: A0/A1 SWAPPED (chip A0<-CPU A1)
         25 => (bit(1) | bit(3), bit(0) | bit(2)), // VRC2c/VRC4b/d: swapped
+        // v3.7.4: mapper 183's VRC4 clone is wired in the VRC4e
+        // configuration only, "VRC4 A0=CPU A2, VRC4 A1=CPU A3"
+        // (`INES_Mapper_183`); it is one board, so there is no second line to
+        // OR in.
+        183 => (bit(2), bit(3)),
         // Mapper 23 (and any other VRC2/4 fallback).
         _ => (bit(0) | bit(2), bit(1) | bit(3)),
     }
@@ -518,6 +524,12 @@ impl Mapper for Vrc4 {
 }
 
 impl Vrc4 {
+    /// The PRG-ROM image, for boards that wrap the VRC4 and map more of it
+    /// than the chip does (mapper 183's `$6000-$7FFF` window, v3.7.4).
+    pub(crate) fn prg_rom(&self) -> &[u8] {
+        &self.prg_rom
+    }
+
     /// The 1 KiB CHR bank register for PPU slot `slot` (`0..8`, one per
     /// 1 KiB of `$0000-$1FFF`). For boards that wrap the VRC4 and intercept
     /// particular bank numbers (mapper 252's CHR-RAM pages, v3.2.0).

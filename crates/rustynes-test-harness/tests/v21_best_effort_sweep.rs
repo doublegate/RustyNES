@@ -283,9 +283,13 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // bits in wired order (`NES_2.0_Mapper_552`). Its fixed last 8 KiB bank
     // holds the reset vector, which `synth_rom` writes, so it needs no
     // `synth_for` arm.
+    //
+    // 37 -> 38: 183, the *Shui Guan Pipe* VRC4e clone with an 8 KiB PRG-ROM
+    // window at `$6000` (`INES_Mapper_183`). The VRC4 fixes the last 8 KiB
+    // bank at `$E000`, so the sentinel's vectors are reached without an arm.
     assert_eq!(
         ids.len(),
-        37,
+        38,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

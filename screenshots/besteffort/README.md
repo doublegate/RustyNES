@@ -1,5 +1,12 @@
 # BestEffort mapper boot-smoke screenshots (v1.3.0 D1)
 
+> **v3.7.4: one directory, `mapper-183-ShuiGuanPipe`.** *Shui Guan Pipe
+> (Unl)*, the only local dump among wave 2A's four new families, in gameplay
+> at the `external_coverage` harness's `final` frame (1141), with its `.snap`
+> baseline. No dump in the library decodes to 487, 552 or 595 (552's two
+> checks used 82 dumps reordered into 552's bank order; those are test
+> artifacts, not dumps, and are neither staged nor captured here).
+>
 > **v3.7.2: seven directories, 22 PNGs.** The first real-game captures of
 > v3.7.2's new boards, the `external_coverage` harness's `final` frame (frame
 > 1141, after the default capture script's five single-frame START taps, during frames 241, 391, 541, 691 and 841, counted from 1 like the checkpoint labels) for every dump in the maintainer's library whose header
