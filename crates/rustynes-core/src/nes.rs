@@ -2804,7 +2804,9 @@ impl Nes {
     /// go through.
     fn apply_snapshot(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
         // Restore bus first — it consumes BUS / PPU / APU / MAP sections.
-        self.bus.restore(data)?;
+        // `restore_sections`, not the transactional `SystemBus::restore`:
+        // `restore_inner` already backs up and rolls back the whole machine.
+        self.bus.restore_sections(data)?;
         // Then walk the sections again to find the CPU body.
         let (_h, body_off) = save_state::parse_header(data)?;
         let mut saw_cpu = false;

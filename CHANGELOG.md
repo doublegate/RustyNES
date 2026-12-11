@@ -136,6 +136,45 @@ cycle-accurate core later replaced.
   rules (its trip reaches no CPU). The IRQ trip joins MMC5 save-state v8; a v7
   state loads with it clear. *Shin 4 Nin Uchi Mahjong* is the one commercial
   `$5011` user; `mmc5_pcmread_test` was not available to run.
+- **MMC3: the `$C001` double write (v3.7.4 wave 3B, AO-3), BestEffort.** A
+  `$C001` write exactly one counter clock after an ordinary `$C001` write (the
+  clock that performed its reload) now takes no reload request and ORs the counter with `$80` on the Sharp revision (the default)
+  and `$FF` on the NEC one (submapper 4, or the revision override), per the
+  hardware results in forum thread t=26832 (C001TEST with `$C000=$28`: `$A8`
+  on Sharp MMC3B/C, `$FF` on NEC MMC3B/C, `$29` without the quirk). On NEC,
+  *Astyanax*'s level-intro writes (`$BF`, one palette clock, `$BF`) push the
+  status-bar IRQ out of the frame, as on the console. The MMC3 save-state blob
+  is version 5 (one trailing byte, the clocks since `$C001`); version 4 still
+  loads. The Sharp MMC3A, the NEC MMC3A (measured `$F8`) and the MMC6B are not
+  modelled separately (`docs/mappers.md`). The blargg MMC3 suites give the
+  same status and frames on both revisions with and without it. Run locally
+  (not committed; no licence stated): C001TEST prints `00A8` under Sharp and
+  `00FF` under NEC, as the hardware did; N-K's `mmc3irqtest` version 2 at
+  `$C000=00` draws an IRQ on every line under Sharp and a single one under
+  NEC, and version 1 shows the OR `$80` / OR `$FF` pictures; *Astyanax* (USA)
+  under NEC draws the garbled status bar for one frame on the ROUND 1-1 card,
+  and under Sharp the normal one. A palette `$2006 = $3Fxx` write with
+  rendering off raises A12 once in RustyNES (pinned in `rustynes-ppu`), which
+  is the clock *Astyanax* gives the counter. Moved: the boot capture of
+  *Super New Year Cart 15-in-1* (mapper 45, an MMC3 multicart: its attract
+  fight one CPU cycle later, `cycles` +1), re-blessed with its screenshot.
+- **VRC4: the `$9000` group decoded by chip register.** The shared VRC4 core
+  (mappers 21, 23, 25, and the 183 and 252 boards) chose the PRG swap mode
+  against mirroring by the chip's A0, so chip `$9002` set the mirroring and
+  chip `$9001`/`$9003` the swap. Per `VRC2_and_VRC4`, chip `$9000` is
+  mirroring, `$9002` the swap mode, and `$9001`/`$9003` neither. Mapper 183's
+  wrapper no longer translates its writes around the old decode. An explicit
+  NES 2.0 submapper 1 or 2 now decodes only its variant's pair of address
+  lines; submapper 0 keeps the OR of both candidates. Moved: both
+  *San Guo Zhi* (mapper 252) snapshots, the boot capture and the
+  `extended_m252_san_guo_zhi` question screen, which now open the
+  personality test at its START node instead of mid-map with blacked-out
+  portraits; re-blessed with the screenshot. No mapper 21, 23, 25 or 183
+  snapshot moved.
+- **`SystemBus::restore` is all-or-nothing.** It applied the BUS, PPU and APU
+  sections before the mapper could refuse its MAP section, leaving a direct
+  caller with a hybrid bus; it now snapshots the bus and rolls back on any
+  failure, as `Nes::restore` already did for the whole machine.
 - **Mapper 136 (Sachen 3011) read `$4101-$4103` as open bus.**
   `INES_Mapper_136` gives "Mask: $E103 / Read $4100-$4103: [..RR RRRR] ...
   Bits 6-7 are open bus", so all four register addresses read the register.

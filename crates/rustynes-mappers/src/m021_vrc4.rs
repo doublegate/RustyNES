@@ -98,17 +98,30 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 /// use $0/$1/$2/$3).  NES 2.0 submappers, when present, pin a single line;
 /// OR-ing the candidate lines is a superset that decodes those correctly
 /// because a given ROM only toggles one of the board-tied lines.
-fn vrc_a_bits(mapper_id: u16, _submapper: u8, addr: u16) -> (bool, bool) {
+///
+/// v3.7.4 (#713 review): an explicit NES 2.0 submapper 1 or 2 now pins its
+/// variant's single pair of lines, as the wiki's variant table wires them,
+/// instead of the OR. On a VRC4a board A6/A7 are not connected, so CPU
+/// `$9080` is chip `$9000`; under the OR it read as chip `$9002`, which with
+/// the chip-register `$9000` decode would have been the swap mode. Submapper
+/// 0 (iNES 1.0, which cannot say which board) keeps the OR.
+fn vrc_a_bits(mapper_id: u16, submapper: u8, addr: u16) -> (bool, bool) {
     let bit = |n: u16| (addr >> n) & 1 != 0;
-    match mapper_id {
-        21 => (bit(1) | bit(6), bit(2) | bit(7)),
-        22 => (bit(1), bit(0)), // VRC2a: A0/A1 SWAPPED (chip A0<-CPU A1)
-        25 => (bit(1) | bit(3), bit(0) | bit(2)), // VRC2c/VRC4b/d: swapped
+    match (mapper_id, submapper) {
+        (21, 1) => (bit(1), bit(2)), // VRC4a
+        (21, 2) => (bit(6), bit(7)), // VRC4c
+        (23, 1) => (bit(0), bit(1)), // VRC4f
+        (23, 2) => (bit(2), bit(3)), // VRC4e
+        (25, 1) => (bit(1), bit(0)), // VRC4b
+        (25, 2) => (bit(3), bit(2)), // VRC4d
+        (21, _) => (bit(1) | bit(6), bit(2) | bit(7)),
+        (22, _) => (bit(1), bit(0)), // VRC2a: A0/A1 SWAPPED (chip A0<-CPU A1)
+        (25, _) => (bit(1) | bit(3), bit(0) | bit(2)), // VRC2c/VRC4b/d: swapped
         // v3.7.4: mapper 183's VRC4 clone is wired in the VRC4e
         // configuration only, "VRC4 A0=CPU A2, VRC4 A1=CPU A3"
         // (`INES_Mapper_183`); it is one board, so there is no second line to
         // OR in.
-        183 => (bit(2), bit(3)),
+        (183, _) => (bit(2), bit(3)),
         // Mapper 23 (and any other VRC2/4 fallback).
         _ => (bit(0) | bit(2), bit(1) | bit(3)),
     }
@@ -291,9 +304,21 @@ impl Mapper for Vrc4 {
         let (a0, a1) = vrc_a_bits(self.mapper_id, self.submapper, addr);
         match addr & 0xF000 {
             0x8000 => self.prg_lo = value & 0x1F,
+            // The `$9000` group by CHIP register (`VRC2_and_VRC4`,
+            // "Registers"): chip `$9000` mirroring; chip `$9002` (the chip's
+            // A1) the PRG swap mode, since "VRC4 only has mirroring control
+            // at $9000 only. $9002 is used to select PRG swap mode instead";
+            // chip `$9003` the external select (an active-low strobe no
+            // Konami board uses) and chip `$9001` nothing on a VRC4.
+            //
+            // v3.7.4: until then the swap was chosen by the chip's A0, so
+            // chip `$9002` wrote the mirroring and chip `$9001`/`$9003` the
+            // swap, on every VRC4 variant of mappers 21, 23 and 25 (and the
+            // mapper 183 and 252 boards built on this core). Mapper 183's
+            // wrapper translated its two live registers around it (#709);
+            // with the decode fixed it passes writes straight through.
             0x9000 => match (a0, a1) {
-                (false, false) | (false, true) => {
-                    // Mirroring control.
+                (false, false) => {
                     self.mirroring = match value & 0x03 {
                         0 => Mirroring::Vertical,
                         1 => Mirroring::Horizontal,
@@ -301,10 +326,8 @@ impl Mapper for Vrc4 {
                         _ => Mirroring::SingleScreenB,
                     };
                 }
-                (true, false) | (true, true) => {
-                    // PRG mode swap.
-                    self.prg_swap = (value & 0x02) != 0;
-                }
+                (false, true) => self.prg_swap = (value & 0x02) != 0,
+                (true, _) => {}
             },
             0xA000 => self.prg_mid = value & 0x1F,
             0xB000 => self.write_chr_reg(if a1 { 1 } else { 0 }, !a0, value),
@@ -685,5 +708,94 @@ mod tests {
             .load_state(&blob[..blob.len() - 1])
             .expect_err("a truncated v2 blob must be rejected");
         assert!(matches!(err, MapperError::WrongLength { .. }), "{err:?}");
+    }
+
+    /// v3.7.4: the `$9000` group is decoded by CHIP register (`VRC2_and_VRC4`,
+    /// "Registers"): chip `$9000` is mirroring, chip `$9002` (the chip's A1)
+    /// the PRG swap mode ("VRC4 only has mirroring control at $9000 only.
+    /// $9002 is used to select PRG swap mode instead"), chip `$9003` the
+    /// external select, and chip `$9001` nothing on a VRC4. Each row is a
+    /// variant's CPU addresses for chip `$9000`, `$9001`, `$9002`, `$9003`
+    /// (the wiki's variant table). Until v3.7.4 the swap was chosen by the
+    /// chip's A0, so chip `$9002` wrote mirroring and `$9001`/`$9003` the swap.
+    /// #713 review: an explicit submapper decodes only its own pair of
+    /// lines, so a write on a line its board leaves unconnected aliases chip
+    /// `$9000` (mirroring), not chip `$9002` (the swap mode).
+    #[test]
+    fn vrc4_explicit_submapper_ignores_unconnected_lines() {
+        for (mapper, sub, alias) in [
+            (21u16, 1u8, 0x9080u16),
+            (21, 2, 0x9004),
+            (23, 2, 0x9002),
+            (23, 1, 0x9008),
+            (25, 1, 0x900C),
+            (25, 2, 0x9003),
+        ] {
+            let mut m =
+                Vrc4::new(synth(32), synth_chr(8), mapper, sub, Mirroring::Vertical).unwrap();
+            m.cpu_write(0x8000, 9);
+            m.cpu_write(alias, 0x01);
+            assert_eq!(
+                m.current_mirroring(),
+                Mirroring::Horizontal,
+                "{mapper}/{sub} ${alias:04X}"
+            );
+            assert_eq!(
+                m.cpu_read(0x8000),
+                9,
+                "{mapper}/{sub} ${alias:04X}: no swap"
+            );
+        }
+    }
+
+    #[test]
+    fn vrc4_9000_group_is_decoded_by_chip_register() {
+        for (mapper, sub, name, [m9000, m9001, m9002, m9003]) in [
+            (21u16, 1u8, "VRC4a", [0x9000u16, 0x9002, 0x9004, 0x9006]),
+            (21, 2, "VRC4c", [0x9000, 0x9040, 0x9080, 0x90C0]),
+            (25, 1, "VRC4b", [0x9000, 0x9002, 0x9001, 0x9003]),
+            (25, 2, "VRC4d", [0x9000, 0x9008, 0x9004, 0x900C]),
+            (23, 1, "VRC4f", [0x9000, 0x9001, 0x9002, 0x9003]),
+            (23, 2, "VRC4e", [0x9000, 0x9004, 0x9008, 0x900C]),
+            // iNES 1.0 (submapper 0) ORs each pin's candidate lines, so both
+            // wirings of each mapper decode the same way (#713 review).
+            (21, 0, "21/0 as VRC4a", [0x9000, 0x9002, 0x9004, 0x9006]),
+            (21, 0, "21/0 as VRC4c", [0x9000, 0x9040, 0x9080, 0x90C0]),
+            (23, 0, "23/0 as VRC4f", [0x9000, 0x9001, 0x9002, 0x9003]),
+            (23, 0, "23/0 as VRC4e", [0x9000, 0x9004, 0x9008, 0x900C]),
+            (25, 0, "25/0 as VRC4b", [0x9000, 0x9002, 0x9001, 0x9003]),
+            (25, 0, "25/0 as VRC4d", [0x9000, 0x9008, 0x9004, 0x900C]),
+        ] {
+            let mut m =
+                Vrc4::new(synth(32), synth_chr(8), mapper, sub, Mirroring::Vertical).unwrap();
+            m.cpu_write(0x8000, 9);
+            assert_eq!(m.cpu_read(0xC000), 30, "{name}: swap off at power-on");
+            // Chip $9002: swap on, mirroring untouched.
+            m.cpu_write(m9002, 0x03);
+            assert_eq!(m.cpu_read(0x8000), 30, "{name}: chip $9002 swaps");
+            assert_eq!(m.cpu_read(0xC000), 9, "{name}: chip $9002 swaps");
+            assert_eq!(
+                m.current_mirroring(),
+                Mirroring::Vertical,
+                "{name}: $9002 is not mirroring"
+            );
+            // Chip $9000: mirroring, swap untouched.
+            m.cpu_write(m9000, 0x01);
+            assert_eq!(
+                m.current_mirroring(),
+                Mirroring::Horizontal,
+                "{name}: chip $9000"
+            );
+            assert_eq!(m.cpu_read(0x8000), 30, "{name}: $9000 is not the swap");
+            // Chip $9001 and $9003 change neither.
+            m.cpu_write(m9001, 0x00);
+            m.cpu_write(m9003, 0x00);
+            assert_eq!(
+                m.current_mirroring(),
+                Mirroring::Horizontal,
+                "{name}: $9001/$9003"
+            );
+            assert_eq!(m.cpu_read(0x8000), 30, "{name}: $9001/$9003");
+        }
     }
 }

@@ -36,10 +36,9 @@
 //! "Registers"): chip `$9000` (CPU `$9000`) is the nametable arrangement and
 //! chip `$9002` (CPU `$9008`) the PRG swap mode; chip `$9001` (CPU `$9004`)
 //! and `$9003` (CPU `$900C`) change neither on this board. The shared
-//! `Vrc4::cpu_write` picks swap versus mirroring by the chip's A0, a
-//! pre-existing defect it shares with mappers 21/23/25 whose fix would move
-//! their goldens, so this wrapper translates the two live registers (review
-//! of #709); see `cpu_write`.
+//! `Vrc4::cpu_write` decodes the group this way itself since v3.7.4; before
+//! that it picked swap versus mirroring by the chip's A0, and this wrapper
+//! translated the two live registers around it (review of #709).
 //!
 //! Choices the page does not make, each pinned by a test below:
 //!
@@ -137,24 +136,12 @@ impl Mapper for ShuiGuanPipe183 {
             // bits; the data bus is ignored. The write does not reach the
             // VRC4, whose own `$6000` RAM is not on this board.
             0x6000..=0x7FFF => self.prg_6000 = (addr & 0x0F) as u8,
-            // The `$9000` group by CHIP register (chip A0 = CPU A2, chip A1 =
-            // CPU A3; `VRC2_and_VRC4`, "Registers"): chip `$9000` is the
-            // nametable arrangement, chip `$9002` (A1) the PRG swap mode
-            // ("VRC4 only has this register at $9000 only. $9002 is used to
-            // select PRG swap mode instead"), chip `$9003` the external
-            // select (nothing on this board) and chip `$9001` nothing on a
-            // VRC4. The shared `Vrc4::cpu_write` picks swap versus mirroring
-            // by the chip's A0 instead (a pre-existing defect it shares with
-            // mappers 21/23/25, whose fix moves their goldens and is
-            // recorded for a later ticket), so this board translates its two
-            // live registers onto the addresses that arm decodes as intended:
-            // `$9000` stays `$9000`, and chip `$9002` (CPU `$9008`) goes in
-            // as CPU `$9004` (A2 set = the arm's swap path).
-            0x9000..=0x9FFF => match (addr >> 2) & 0x03 {
-                0 => self.inner.cpu_write(0x9000, value),
-                2 => self.inner.cpu_write(0x9004, value),
-                _ => {}
-            },
+            // Everything else, the `$9000` group included, is the VRC4's.
+            // Until v3.7.4 this board translated chip `$9000` and `$9002`
+            // around the shared core's A0-keyed `$9000` decode (#709); the
+            // core now decodes by chip register itself (`Vrc4::cpu_write`),
+            // so the writes pass straight through and
+            // `m183_9000_group_decodes_by_chip_register` still holds.
             _ => self.inner.cpu_write(addr, value),
         }
     }
