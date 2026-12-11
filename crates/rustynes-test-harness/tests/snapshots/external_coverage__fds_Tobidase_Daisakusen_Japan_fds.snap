@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Tobidase Daisakusen (Japan).fds
+rom_sha256=b988dd652debf0f8282e0e12a70727b1c36a0ac7a373fe48f96a1fe771b60e51
+frames=1141
+fb_bytes=245760
+cycles=33949821
+audio_samples=836506
+audio_fnv1a64=d4869cfe720b441b
+checkpoint f900 fb_fnv1a64=5337b478f96cb895
+checkpoint f1100 fb_fnv1a64=5337b478f96cb895

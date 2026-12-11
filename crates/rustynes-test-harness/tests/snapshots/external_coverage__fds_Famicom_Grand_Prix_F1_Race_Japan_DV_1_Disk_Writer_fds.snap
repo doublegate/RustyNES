@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Famicom Grand Prix - F1 Race (Japan) (DV 1) (Disk Writer).fds
+rom_sha256=7f34fdb865e613d717e1755b9d3a53c5146b2b0d2ab9daf312330676838b7578
+frames=1141
+fb_bytes=245760
+cycles=33949818
+audio_samples=836506
+audio_fnv1a64=72125d54f2d23758
+checkpoint f900 fb_fnv1a64=c1e2084cf972f83b
+checkpoint f1100 fb_fnv1a64=2ffb5f322920d076

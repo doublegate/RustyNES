@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+assertion_line: 908
+expression: text
+---
+rom=fds/Kaettekita Mario Brothers (Japan) (Disk Writer).fds
+rom_sha256=567cfbaf1ee5cedde9ca775f01cfc62e678a42efc3f869dc4f89c9ee0c969233
+frames=1141
+fb_bytes=245760
+cycles=33949824
+audio_samples=836506
+audio_fnv1a64=c60433cf1e78934f
+checkpoint f900 fb_fnv1a64=fee3a3300d9cdb1f
+checkpoint f1100 fb_fnv1a64=fee3a3300d9cdb1f

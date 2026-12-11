@@ -25,7 +25,9 @@ screenshots/
 ```
 
 488 PNGs across 171 subdirs of `external/` at v2.9.8 (556 across 192 at
-v3.7.2, unchanged by that release), and 22 in `besteffort/` across seven
+v3.7.2, unchanged by that release; 568 across 192 for the unreleased v3.7.4,
+whose 12 new Famicom Disk System titles bring `fds/` to 19), and 22 in
+`besteffort/` across seven
 BestEffort families at v3.7.2: 230, 268 and 290, plus 108, 196, 216 and 222,
 the first real-game captures of v3.7.2's new boards (`besteffort/README.md`).
 The subdir names match `tests/roms/external/` exactly, so a screenshot
@@ -57,6 +59,12 @@ A handful of games can't produce a meaningful frame and are kept at their best
   screen, whose black lower band with one stray sprite (rows 161-224) is where
   the known mid-frame split residual sits: see the *Super Bros. 8* residual
   note under mapper 222 in `docs/mappers.md`.
+- **Esper Dream** and **Gall Force - Eternal Story** (`fds/`) — the
+  capture ends on the game's own text on black: Esper Dream asks for side B
+  ("Bめんを せっとしてね"), Gall Force is still loading ("おまちください")
+  and asks for side B by f2000 in a longer `fds_smoke` run. The coverage
+  capture never swaps sides,
+  so these are the furthest frames it can reach, not a stuck BIOS.
 
 ## Regenerating
 
