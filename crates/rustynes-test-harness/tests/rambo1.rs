@@ -140,14 +140,15 @@ fn decode(text: &str) -> Vec<TestLine> {
         let Ok(number) = u8::from_str_radix(num, 16) else {
             continue;
         };
-        let rest = rest.trim_end();
-        let Some(verdict) = ["PASS", "FAIL", "SKIP"]
-            .into_iter()
-            .find(|v| rest.ends_with(v))
-        else {
+        // The verdict is the last space-separated token, so a name that
+        // happened to end in PASS/FAIL/SKIP letters cannot match.
+        let Some((name, verdict)) = rest.trim_end().rsplit_once(' ') else {
             continue;
         };
-        let name = rest[..rest.len() - verdict.len()].trim().to_string();
+        if !matches!(verdict, "PASS" | "FAIL" | "SKIP") {
+            continue;
+        }
+        let name = name.trim().to_string();
         let detail = lines
             .get(i + 1)
             .filter(|l| l.starts_with("CODE"))
@@ -212,20 +213,14 @@ const SUITE: [(&str, usize, u64); 6] = [
     ("g6_raster.nes", 11, 600),
 ];
 
+/// The inventory: 6 + 14 + 7 + 15 + 12 + 11 = 65. Each per-ROM test below
+/// asserts its own decoded count against this table, so the suite cannot
+/// pass by reporting fewer tests; this test pins the table itself without
+/// running the ROMs a second time.
 #[test]
 fn rambo1_suite_decodes_65_tests() {
     let total: usize = SUITE.iter().map(|(_, n, _)| n).sum();
     assert_eq!(total, 65);
-    let mut decoded = 0;
-    let mut passed = 0;
-    for (rom, n, frames) in SUITE {
-        let r = run(rom, frames);
-        assert_eq!(r.tests.len(), n, "{rom}:\n{}", r.text);
-        decoded += r.tests.len();
-        passed += r.tests.iter().filter(|t| t.verdict == "PASS").count();
-    }
-    println!("RAMBO-1 suite: {passed} of {decoded} pass");
-    assert_eq!(decoded, 65);
 }
 
 #[test]

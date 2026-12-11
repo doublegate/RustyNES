@@ -728,6 +728,23 @@ impl Mapper for Rambo1 {
                 got: data.len(),
             });
         }
+        if version == SAVE_STATE_VERSION {
+            // Validate the v2 IRQ fields before mutating anything: the
+            // countdown is 1..=6 and the filter 0..=17 by construction, so
+            // anything else is a corrupt blob, refused rather than coerced.
+            let countdown = data[1 + 16 + 12];
+            let filter = data[1 + 16 + 14];
+            if !(1..=6).contains(&countdown) {
+                return Err(MapperError::Invalid(format!(
+                    "RAMBO-1 irq_cpu_countdown {countdown} outside 1..=6"
+                )));
+            }
+            if filter > 17 {
+                return Err(MapperError::Invalid(format!(
+                    "RAMBO-1 a12_filter {filter} outside 0..=17"
+                )));
+            }
+        }
         self.regs.copy_from_slice(&data[1..17]);
         let mut c = 17usize;
         self.bank_select = data[c];
@@ -762,11 +779,14 @@ impl Mapper for Rambo1 {
             // A v1 state (v3.7.3 and older) has no filter and no pending
             // expiry, and its CPU-mode prescaler counted up to 4. Carry
             // what maps: the prescaler's distance to its next clock becomes
-            // the countdown, the A12 level is kept, and the filter is taken
-            // as full when A12 was low (the usual state between lines and
-            // in vblank) and empty when it was high. The two u64 cycle
-            // stamps have no counterpart and are skipped. The loaded game
-            // continues under the chip's rules from there.
+            // the countdown, the A12 level is kept, and the filter is the
+            // number of cycles A12 had been low, from the two u64 stamps v1
+            // kept (`cpu_cycle` counted the same per-cycle calls the filter
+            // counts, `a12_low_cycle` was its value at the last A12 fall),
+            // saturated at 16, or 0 when A12 was high. So a state saved
+            // between two sprite fetches does not come back with a full
+            // filter and clock early. The loaded game continues under the
+            // chip's rules from there.
             self.irq_expire_pending = false;
             self.irq_cpu_mode = data[c] != 0;
             c += 1;
@@ -774,18 +794,28 @@ impl Mapper for Rambo1 {
             c += 1;
             self.a12_level = data[c] != 0;
             c += 1;
-            self.a12_filter = if self.a12_level { 0 } else { 16 };
+            let stamp = |at: usize| {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&data[at..at + 8]);
+                u64::from_le_bytes(b)
+            };
+            let low_for = stamp(c + 8).saturating_sub(stamp(c));
+            self.a12_filter = if self.a12_level {
+                0
+            } else {
+                u8::try_from(low_for.min(16)).unwrap_or(16)
+            };
             c += 16;
         } else {
             self.irq_expire_pending = data[c] != 0;
             c += 1;
             self.irq_cpu_mode = data[c] != 0;
             c += 1;
-            self.irq_cpu_countdown = data[c].clamp(1, 6);
+            self.irq_cpu_countdown = data[c];
             c += 1;
             self.a12_level = data[c] != 0;
             c += 1;
-            self.a12_filter = data[c].min(17);
+            self.a12_filter = data[c];
             c += 1;
         }
         self.vram.copy_from_slice(&data[c..c + self.vram.len()]);
@@ -860,6 +890,17 @@ mod tests {
         // $E000 releases it.
         m.cpu_write(0xE000, 0);
         assert!(!m.irq_pending());
+        // The counter has been running in CPU mode since power-on (F-088):
+        // with no `$C001`, an `$E001` gets the first expiry at M2 cycle 1018,
+        // counting the first cycle as 1.
+        let mut m = power_on();
+        m.cpu_write(0xE000, 0);
+        m.cpu_write(0xE001, 0);
+        let first = (1..=2000u32).find(|_| {
+            m.notify_cpu_cycle();
+            m.irq_pending()
+        });
+        assert_eq!(first, Some(1018), "power-on expiry, F-088");
     }
 
     fn select_write(m: &mut Rambo1, reg: u8, value: u8) {
@@ -1090,7 +1131,9 @@ mod tests {
         for _ in 0..5 {
             pulse(&mut m, 20);
         }
-        // Edge 1 reload 3; edges 2-4 -> 2,1,0 (assert).
+        // Pulse 1 reloads 3 (the filter was not full at `$C001`); pulses
+        // 2-4 count 2, 1, 0, and pulse 4's expiry asserts /IRQ at the next
+        // fall, inside pulse 5's low stretch.
         assert!(m.irq_pending());
     }
 
@@ -1378,8 +1421,20 @@ mod tests {
         assert_eq!(m.irq_counter, 7);
         assert!(m.irq_cpu_mode && m.irq_enabled);
         assert_eq!(m.irq_cpu_countdown, 2);
-        assert_eq!(m.a12_filter, 16);
+        assert_eq!(m.a12_filter, 16, "A12 low for 333 cycles: full");
         assert!(!m.irq_expire_pending);
+        // A12 low for only 2 cycles when saved: the filter is 2, not full.
+        let stamps = v1.len() - src.vram.len() - 16;
+        v1[stamps..stamps + 8].copy_from_slice(&454u64.to_le_bytes());
+        let mut m2 = fresh();
+        m2.load_state(&v1).unwrap();
+        assert_eq!(m2.a12_filter, 2);
+        // A corrupt v2 countdown or filter is refused, not coerced.
+        for (off, val) in [(1 + 16 + 12, 0u8), (1 + 16 + 12, 7), (1 + 16 + 14, 18)] {
+            let mut bad = m.save_state();
+            bad[off] = val;
+            assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
+        }
         let mut bad = m.save_state();
         bad[0] = 3;
         assert!(matches!(
