@@ -3287,11 +3287,40 @@ impl SystemBus {
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
     /// is restored separately by [`crate::Nes::restore`].
     ///
+    /// All or nothing (v3.7.4): the sections are applied as they are walked
+    /// (`restore_sections`), and the mapper's `load_state` can refuse its MAP
+    /// section only after the BUS, PPU and APU sections are in, so the bus
+    /// is snapshotted first and put back when any stage fails. A refused
+    /// blob leaves the bus, the chips and the mapper unchanged, as
+    /// [`crate::Nes::restore`] does for the whole machine (which rolls back
+    /// itself and so calls `restore_sections` directly, paying one backup
+    /// rather than two on run-ahead's per-frame path).
+    ///
     /// # Errors
     ///
     /// Returns [`SnapshotError`] for unknown sections, version mismatches,
-    /// or malformed bodies.
+    /// or malformed bodies; the bus is then unchanged.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
+        let mut backup = Vec::new();
+        self.snapshot_into(&mut backup, [0; save_state::ROM_HASH_TAG_LEN]);
+        let applied = self.restore_sections(data);
+        if applied.is_err() {
+            // The bus's own fresh snapshot always restores (the round-trip
+            // invariant every save-state test pins); if it somehow did not,
+            // the original error is still the one worth reporting.
+            let rolled_back = self.restore_sections(&backup);
+            debug_assert!(
+                rolled_back.is_ok(),
+                "rolling the bus back to its own snapshot failed: {rolled_back:?}"
+            );
+        }
+        applied
+    }
+
+    /// The body of [`Self::restore`] without the rollback: sections are
+    /// applied as they are walked, so an error can leave some applied. Only
+    /// for a caller that rolls back itself ([`crate::Nes::restore`]).
+    pub(crate) fn restore_sections(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
         let (header, body_off) = save_state::parse_header(data)?;
         let _ = header; // currently informational
         let mut saw_bus = false;
@@ -5979,5 +6008,73 @@ mod n163_nametable_tests {
             0xA7,
             "and the other way"
         );
+    }
+}
+
+#[cfg(test)]
+mod transactional_restore_tests {
+    use super::*;
+    use rustynes_cpu::Bus;
+
+    /// Minimal NROM, as `four_score_tests::test_bus`.
+    fn nrom_bus() -> SystemBus {
+        let mut rom = Vec::with_capacity(16 + 0x4000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(1);
+        rom.push(1);
+        rom.extend_from_slice(&[0u8; 10]);
+        rom.extend_from_slice(&[0u8; 0x4000]);
+        rom.extend_from_slice(&[0u8; 0x2000]);
+        SystemBus::new(&rom).expect("synthetic NROM parses")
+    }
+
+    /// Re-emit `blob` with its MAP section body replaced by `map_body`.
+    fn with_map_body(blob: &[u8], map_body: &[u8]) -> Vec<u8> {
+        let (_, body_off) = save_state::parse_header(blob).expect("own header");
+        let mut out = blob[..body_off].to_vec();
+        for s in save_state::SectionIter::new(&blob[body_off..]) {
+            let s = s.expect("own section");
+            let body = if s.tag == save_state::tag::MAP {
+                map_body
+            } else {
+                s.body
+            };
+            save_state::write_section(&mut out, s.tag, s.version, body);
+        }
+        out
+    }
+
+    /// v3.7.4 (wave 2B core ticket): a blob whose MAP section the mapper's
+    /// `load_state` refuses must leave the bus exactly as it was. Until
+    /// v3.7.4 `SystemBus::restore` applied the BUS, PPU and APU sections as
+    /// it walked them, so the refusal arrived after those three had already
+    /// been overwritten by the rejected blob (`Nes::restore` rolled the
+    /// whole machine back, but a direct caller of the bus did not).
+    #[test]
+    fn a_refused_mapper_section_leaves_the_bus_unchanged() {
+        let mut bus = nrom_bus();
+        let tag = [0u8; save_state::ROM_HASH_TAG_LEN];
+        // State B: RAM, the PPU address latch and an APU register written.
+        bus.cpu_write(0x0010, 0xAB);
+        bus.cpu_write(0x2006, 0x21);
+        bus.cpu_write(0x4000, 0x3F);
+        let b = bus.snapshot(tag);
+        // State A, the running state, differs in every one of those.
+        let mut bus = nrom_bus();
+        bus.cpu_write(0x0010, 0x55);
+        bus.cpu_write(0x4000, 0x80);
+        let a = bus.snapshot(tag);
+        assert_ne!(a, b);
+        // B with a MAP body NROM refuses (wrong length).
+        let bad = with_map_body(&b, &[]);
+        assert!(bus.restore(&bad).is_err(), "the MAP section is refused");
+        assert_eq!(
+            bus.snapshot(tag),
+            a,
+            "a refused restore must leave the bus, PPU, APU and mapper as they were"
+        );
+        // And the unmodified blob still loads.
+        bus.restore(&b).expect("B loads");
+        assert_eq!(bus.snapshot(tag), b);
     }
 }

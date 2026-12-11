@@ -2709,6 +2709,14 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   22 µs against about 850 µs for the restore itself, well under 1% of a
   frame. `restore` and `restore_quiet` now differ only in the rewind ring and
   the timeline generation.
+- **`SystemBus::restore` is all-or-nothing by itself too** (v3.7.4). It
+  applies the BUS, PPU and APU sections as it walks them, and the mapper's
+  `load_state` can refuse the MAP section only afterwards, so a direct caller
+  of the bus (not going through `Nes`) was left with a hybrid. It now
+  snapshots the bus first and puts it back on any failure
+  (`a_refused_mapper_section_leaves_the_bus_unchanged`). `Nes`'s restore
+  paths call the unchecked `restore_sections` instead, since they already
+  back up the whole machine, so run-ahead still pays one backup per frame.
 - **A Vs. `DualSystem` restore is atomic across both consoles** (v2.9.0,
   NC-05). `VsDualSystem::restore` applied main and then sub, so a rejected sub
   block left main on the file's timeline. Main is now snapshotted first and
