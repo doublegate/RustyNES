@@ -333,3 +333,8 @@ WARP.md
 tests/roms/**/*.lst
 tests/roms/**/*.fns
 tests/roms/**/*.nl
+
+# Emulation news digests (docs/digests/emulation-digest-*.md) quote third-party
+# articles and release notes, so they stay local. Only the analysis written
+# from them (docs/digests/analysis/) is tracked; maintainer decision 2026-12-10.
+/docs/digests/emulation-digest-*.md
