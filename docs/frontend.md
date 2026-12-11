@@ -2727,6 +2727,17 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   from a different ROM as allowed; the per-section validation is what keeps
   a foreign state from crashing the core. A PRG+CHR-keyed tag would make the
   check possible and is a format change for the maintainer to weigh.
+- **A state restores the input device it was recorded with, by decision**
+  (v3.7.4, IN-6). The BUS section carries each port's expansion device (a
+  tag byte plus that device's fields) and the Four Score flag, and the
+  restore re-attaches exactly those. A state recorded with a Zapper or a
+  Four Score therefore loads into a standard-controller session with no
+  error and switches the session to the state's device, and a standard
+  state unplugs a session's Zapper. The state is a whole-machine snapshot:
+  this keeps replays, rewind, run-ahead and netplay rollback deterministic,
+  and refusing would break ordinary loads (Stella, by contrast, refuses a
+  state whose controller differs). Pinned by
+  `crates/rustynes-core/tests/save_state_input_device.rs`.
 
 ## Battery saves (`.sav`, native, v2.7.3)
 
