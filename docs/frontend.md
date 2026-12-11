@@ -1277,7 +1277,24 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   model and its limits are specified in `docs/ppu-2c02.md` (§Famicom console
   model); it takes full effect from the next power-cycle or ROM load. Movies
   record it and netplay compares it (v2.9.8; see "What a movie records and a
-  netplay peer must match" below).
+  netplay peer must match" below). From v3.7.4 the group also carries **PPU
+  open-bus decay** — `[emulation] ppu_open_bus_decay_cycles`, in NTSC CPU
+  cycles (default 38,400 = 21.46 ms, the cold 2C02G `ppudecay` reading; a
+  config written before the key existed loads that default). The combo box
+  offers 4, 8, 12, 21, 30 and 559 ms (the last is every release before
+  v3.7.4); a hand-edited value shows as itself and the core clamps it to
+  1,790..=1,000,000. It is pushed through `push_ppu_hardware_config` on every
+  ROM load and Power Cycle, and on a Settings change through its own
+  `SettingsApply::open_bus_decay` flag (`App::apply_open_bus_decay`), since it
+  writes no RAM and is safe mid-game; a live change is deferred to the next
+  ROM load while a netplay session or a movie runs, because the peers agreed
+  on the value and a snapshot does not carry it. A hardware option: movies record it
+  (`HardwareOptions`, `.rnm` format 9, minimum 9) and netplay peers must
+  match it (the configuration digest). The libretro core offers the same
+  six choices as `rustynes_open_bus_decay` (Emulation category), recorded in
+  byte 13 of its save-state options record as a fixed code, not the menu
+  index: 0 is 559 ms, because every record before v3.7.4 holds 0 there and
+  ran at that decay, and 1 is the 21 ms default.
 - **Input** — the rebind grids + Port-2 device selector, now with contextual
   **device config** (v1.5.0 D4): SNES-mouse reported sensitivity + pointer-speed
   multiplier, Arkanoid Vaus pointer-speed, and the Power Pad / Family Trainer mat
@@ -2709,6 +2726,14 @@ v1.0.0 added a `[ui]` section and a few top-level keys:
   22 µs against about 850 µs for the restore itself, well under 1% of a
   frame. `restore` and `restore_quiet` now differ only in the rewind ring and
   the timeline generation.
+- **`SystemBus::restore` is all-or-nothing by itself too** (v3.7.4). It
+  applies the BUS, PPU and APU sections as it walks them, and the mapper's
+  `load_state` can refuse the MAP section only afterwards, so a direct caller
+  of the bus (not going through `Nes`) was left with a hybrid. It now
+  snapshots the bus first and puts it back on any failure
+  (`a_refused_mapper_section_leaves_the_bus_unchanged`). `Nes`'s restore
+  paths call the unchecked `restore_sections` instead, since they already
+  back up the whole machine, so run-ahead still pays one backup per frame.
 - **A Vs. `DualSystem` restore is atomic across both consoles** (v2.9.0,
   NC-05). `VsDualSystem::restore` applied main and then sub, so a rejected sub
   block left main on the file's timeline. Main is now snapshotted first and
@@ -3096,6 +3121,7 @@ compared.
 | `set_ppu_revision` | yes: the `$2003` OAM corruption on `Rp2c02G` | option |
 | `set_cpu_2a03_revision` | yes: the DMA unit's extra halt-read | option |
 | `set_oam_decay` | yes: OAM rows decay | option |
+| `set_open_bus_decay_cycles` (v3.7.4) | yes: how long a PPU open-bus read returns the last value | option (`.rnm` format 9) |
 | `set_power_on_ram` (Zeroed / Seeded / Filled) | yes: work RAM and open bus at power-on | option |
 | `set_power_up_palette` | yes: palette RAM at power-on, readable by games | option |
 | `set_extra_scanlines` (overclock) | yes: CPU time per frame | option |

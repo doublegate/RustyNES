@@ -2814,7 +2814,9 @@ impl Nes {
     /// go through.
     fn apply_snapshot(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
         // Restore bus first — it consumes BUS / PPU / APU / MAP sections.
-        self.bus.restore(data)?;
+        // `restore_sections`, not the transactional `SystemBus::restore`:
+        // `restore_inner` already backs up and rolls back the whole machine.
+        self.bus.restore_sections(data)?;
         // Then walk the sections again to find the CPU body.
         let (_h, body_off) = save_state::parse_header(data)?;
         let mut saw_cpu = false;
@@ -3424,6 +3426,28 @@ impl Nes {
     #[must_use]
     pub const fn oam_decay_enabled(&self) -> bool {
         self.bus.oam_decay_enabled()
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — how long
+    /// the PPU open-bus latch holds a value before each bit group decays to 0,
+    /// in **NTSC CPU cycles** (rescaled to the same time on PAL and Dendy);
+    /// clamped to `OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES`.
+    ///
+    /// Default `OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES` = 38,400 (21.46 ms), the
+    /// cold 2C02G `ppudecay` reading; a warm console reads about 4-12 ms, and
+    /// `OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES` (1,000,000, 558.7 ms) reproduces
+    /// v3.7.3 and earlier. A hardware option: recorded in movies and the
+    /// netplay digest (`HardwareOptions::open_bus_decay_cycles`), kept across
+    /// a power cycle, not part of the save-state.
+    pub const fn set_open_bus_decay_cycles(&mut self, ntsc_cycles: u32) {
+        self.bus.set_open_bus_decay_cycles(ntsc_cycles);
+    }
+
+    /// v3.7.4 — the PPU open-bus decay setting in NTSC CPU cycles
+    /// ([`Self::set_open_bus_decay_cycles`]).
+    #[must_use]
+    pub const fn open_bus_decay_cycles(&self) -> u32 {
+        self.bus.open_bus_decay_cycles()
     }
 
     /// v2.1.7 P5 — select the emulated 2C02 die revision (see [`PpuRevision`]).

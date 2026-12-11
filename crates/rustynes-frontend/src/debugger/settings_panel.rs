@@ -141,6 +141,9 @@ pub struct SettingsApply {
     /// app pushes it into the core through its own path (not the whole PPU
     /// knob set, which would re-run the power-on RAM fill mid-game).
     pub console_model: bool,
+    /// v3.7.4 (MD-3) — `[emulation] ppu_open_bus_decay_cycles` changed; the app
+    /// pushes it into the core (deferred while netplay or a movie runs).
+    pub open_bus_decay: bool,
 }
 
 impl SettingsApply {
@@ -168,6 +171,7 @@ impl SettingsApply {
             || self.fast_dotloop
             || self.overclock
             || self.console_model
+            || self.open_bus_decay
     }
 }
 
@@ -1893,6 +1897,60 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         });
         if config.emulation.mmc3_irq_revision != before {
             state.apply.console_model = true;
+            save_config(config);
+        }
+    }
+
+    // v3.7.4 (MD-3) — the PPU open-bus decay. A hardware option (movies record
+    // it, netplay peers must match it), applied live through its own
+    // `SettingsApply::open_bus_decay` flag. Presets in NTSC CPU cycles, in
+    // ascending order; a hand-edited in-range value shows as itself.
+    {
+        const PRESETS: [(u32, &str); 6] = [
+            (7_159, "4 ms"),
+            (14_318, "8 ms"),
+            (21_477, "12 ms"),
+            (rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, "21 ms"),
+            (53_693, "30 ms"),
+            (rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES, "559 ms"),
+        ];
+        let label = |c: u32| {
+            PRESETS.iter().find(|(v, _)| *v == c).map_or_else(
+                || format!("{c} {}", crate::t!(SetOpenBusDecayCycles)),
+                |(v, ms)| {
+                    if *v == rustynes_core::OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES {
+                        format!("{ms} ({})", crate::t!(SetOpenBusDecayDefault))
+                    } else if *v == rustynes_core::OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES {
+                        format!("{ms} ({})", crate::t!(SetOpenBusDecayLegacy))
+                    } else {
+                        (*ms).to_string()
+                    }
+                },
+            )
+        };
+        // Shown as the core will run it: a hand-edited value outside the core's
+        // range is clamped here too, so the box never names a decay the core
+        // is not using (v3.7.4 review).
+        config.emulation.ppu_open_bus_decay_cycles =
+            rustynes_core::clamp_open_bus_decay_cycles(config.emulation.ppu_open_bus_decay_cycles);
+        let before = config.emulation.ppu_open_bus_decay_cycles;
+        ui.horizontal(|ui| {
+            ui.label(crate::t!(SetOpenBusDecay))
+                .on_hover_text(crate::t!(SetOpenBusDecayHover));
+            egui::ComboBox::from_id_salt("emu-open-bus-decay")
+                .selected_text(label(before))
+                .show_ui(ui, |ui| {
+                    for (v, _) in PRESETS {
+                        ui.selectable_value(
+                            &mut config.emulation.ppu_open_bus_decay_cycles,
+                            v,
+                            label(v),
+                        );
+                    }
+                });
+        });
+        if config.emulation.ppu_open_bus_decay_cycles != before {
+            state.apply.open_bus_decay = true;
             save_config(config);
         }
     }

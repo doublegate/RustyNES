@@ -51,7 +51,10 @@ use crate::Region;
 use crate::genie::GenieCode;
 use crate::nes::{ConsoleModel, Nes, PowerOnRam};
 use crate::save_state::{BinReader, BinWriter};
-use rustynes_ppu::{PaletteInit, PpuRevision};
+use rustynes_ppu::{
+    OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, OPEN_BUS_DECAY_MAX_NTSC_CYCLES,
+    OPEN_BUS_DECAY_MIN_NTSC_CYCLES, PaletteInit, PpuRevision,
+};
 
 /// Why an options or board block could not be decoded.
 ///
@@ -103,7 +106,7 @@ const MAX_GENIE_CODES: usize = u8::MAX as usize;
 /// | 8 | v3.6.0 | NSF playback: a 60 Hz NSF's `play` routine runs every frame again (the driver inhibits the APU frame IRQ and enables the NMI after the PPU's warm-up, T-AUDIO-STEMS), and the driver moved from `$5000` to `$5100`, clear of the MMC5 status port, so an MMC5 NSF plays. No golden or fingerprint covers an NSF, so nothing recorded moved; raised by the maintainer's call (2026-10-24) because NSF audio and bus traffic change from the same inputs. The same epoch carries the noise-channel fix: the LFSR now shifts every table period in CPU cycles, as the NESdev page gives it, instead of every 2 x (N + 1); 112 commercial and test-ROM audio hashes moved, no frame or cycle count |
 /// | 9 | v3.6.1 | the MMC5's background-fetch window closes on the in-frame flag's idle rule while rendering (a few dots into line 240) and at a vertical blank whose flag a `$2002` read suppressed (T-MMC5-WINDOW-END), so a `$2007` CHR access there reads the bank registers; and the MMC5 split's first two tiles of a frame, fetched on the pre-render line, take row `$5201 + 0` instead of `($5201 + 261) % 240` (`+ 311` on PAL and Dendy). No golden, snapshot or fingerprint moved (4,048 tests, *Uchuu Keibitai SDF* included); raised by v3.5.1's precedent, because a frame and a bus value change from the same inputs for software that splits the first two columns with `$5201` set or reads CHR on line 240 |
 /// | 10 | v3.6.2 | *Rad Racer*'s per-game coherent mid-line copy correction (`coherent_midline_copy`, ADR 0051), on by default for the game's three dumps only: a delayed `$2006` copy whose countdown ends inside a background fetch group is held to the end of that group, so no tile is fetched from two addresses. A deliberate departure from hardware; its 8-pixel dash in the sand on line 139, about one race frame in eleven, is gone, and the game's default frames change. Recorded in movies (`.rnm` format 8, minimum 8) and the netplay digest; protocol 9 unchanged, since a v3.6.1 peer is refused on the epoch. The attribute-read rule this release first carried was withdrawn (ADR 0030, 2026-11-06), so no other game's output moves |
-/// | 11 | v3.7.4 | the Tengen RAMBO-1 implementation shared by mappers 64 and 158 follows the teaguecl hardware measurements and passes all 65 tests of its six test ROMs, which exercise mapper 64 directly (synthesis MP-1): every IRQ event at an M2 fall, a 16-fall A12 filter that a `$C001` written while it is full moves to a swallow state (the next pulse is swallowed, so a scanline interrupt lands on line L, not L - 1), /IRQ one fall after the clock, latch 0 expiring once per `$C001`, CPU-cycle expiries at 4(L+1)+2, 5-bit PRG banks and the chip's power-on state. *Hard Drivin'* and *Skull & Crossbones* coverage snapshots moved: their frame hashes and audio, and for *Skull & Crossbones* also its cycle count (33,949,960 to 33,949,771) and 4 audio samples over the run, because its per-line interrupt stream changed (latch 0 no longer re-fires on every line) and with it the frames' rendering timing; the fingerprint panel has no RAMBO-1 probe |
+/// | 11 | v3.7.4 | the Tengen RAMBO-1 implementation shared by mappers 64 and 158 follows the teaguecl hardware measurements and passes all 65 tests of its six test ROMs, which exercise mapper 64 directly (synthesis MP-1): every IRQ event at an M2 fall, a 16-fall A12 filter that a `$C001` written while it is full moves to a swallow state (the next pulse is swallowed, so a scanline interrupt lands on line L, not L - 1), /IRQ one fall after the clock, latch 0 expiring once per `$C001`, CPU-cycle expiries at 4(L+1)+2, 5-bit PRG banks and the chip's power-on state. *Hard Drivin'* and *Skull & Crossbones* coverage snapshots moved: their frame hashes and audio, and for *Skull & Crossbones* also its cycle count (33,949,960 to 33,949,771) and 4 audio samples over the run, because its per-line interrupt stream changed (latch 0 no longer re-fires on every line) and with it the frames' rendering timing; the fingerprint panel has no RAMBO-1 probe. Wave 3D adds three more under the same epoch: a page-crossing taken branch takes an NMI at its C4 poll (49 coverage / extended snapshots moved: audio in 48, cycle counts in 11, frames at f900 in 7 and at f1100 in 5); the PPU open-bus decay defaults to 21.46 ms instead of 558.7 ms and becomes the option `open_bus_decay_cycles` (the AccuracyCoin fingerprint's work-RAM hash and blargg `01-vbl_basics`'s terminus hash moved, both on stale stack bytes that held an open-bus read; frames and verdicts unchanged); and the PAL 2C07 steps OAMADDR through its forced refresh on lines 265-310 and drops OAM writes there (nothing recorded moved) |
 pub const EMULATION_EPOCH: u32 = 11;
 
 /// Every host-settable option that changes what the emulated console does.
@@ -178,6 +181,13 @@ pub struct HardwareOptions {
     /// The active Game Genie codes, canonical upper-case strings in address
     /// order ([`Nes::add_genie_code`]).
     pub genie_codes: Vec<String>,
+    /// The PPU open-bus decay in NTSC CPU cycles
+    /// ([`Nes::set_open_bus_decay_cycles`]), v3.7.4 (MD-3). Default
+    /// [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`] (38,400, 21.46 ms, the cold
+    /// 2C02G `ppudecay` reading); decoding refuses a value outside
+    /// `OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES`,
+    /// which the core would clamp and so could not replay as written.
+    pub open_bus_decay_cycles: u32,
 }
 
 impl Default for HardwareOptions {
@@ -202,6 +212,7 @@ impl Default for HardwareOptions {
             vs_ppu_type: None,
             mirroring_override: None,
             genie_codes: Vec::new(),
+            open_bus_decay_cycles: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
         }
     }
 }
@@ -228,6 +239,7 @@ impl HardwareOptions {
             vs_ppu_type: Some(nes.vs_ppu_type()),
             mirroring_override: nes.mirroring_override(),
             genie_codes: nes.genie_codes().map(|g| g.code().to_string()).collect(),
+            open_bus_decay_cycles: nes.open_bus_decay_cycles(),
         }
     }
 
@@ -306,6 +318,9 @@ impl HardwareOptions {
         if nes.mirroring_override() != self.mirroring_override {
             nes.set_mirroring_override(self.mirroring_override);
         }
+        if nes.open_bus_decay_cycles() != self.open_bus_decay_cycles {
+            nes.set_open_bus_decay_cycles(self.open_bus_decay_cycles);
+        }
         // The live codes iterate in address order, as `capture` records them,
         // so an unchanged list compares equal without sorting.
         if !nes
@@ -363,7 +378,8 @@ impl HardwareOptions {
     /// since `.rnm` format 8, v3.6.2), Four Score, Zapper light model, Vs.
     /// DIP, Vs. PPU type (`0xFF` = the header's), mirroring override (`0` =
     /// none, else variant + 1), then a code count and each Game Genie code as
-    /// a length byte plus ASCII. Every enum is an explicit byte, never a
+    /// a length byte plus ASCII, then the open-bus decay as a `u32` (NTSC CPU
+    /// cycles; since `.rnm` format 9, v3.7.4). Every enum is an explicit byte, never a
     /// discriminant cast, so reordering a Rust enum cannot silently change
     /// what an old file means.
     pub fn write_to(&self, w: &mut BinWriter) {
@@ -414,6 +430,12 @@ impl HardwareOptions {
             w.u8(u8::try_from(bytes.len()).unwrap_or(u8::MAX));
             w.bytes(&bytes[..bytes.len().min(usize::from(u8::MAX))]);
         }
+        // Clamped as the core clamps it, so a hand-built out-of-range value
+        // records what `apply_live` actually runs and the record always
+        // decodes (v3.7.4 review).
+        w.u32(rustynes_ppu::clamp_open_bus_decay_cycles(
+            self.open_bus_decay_cycles,
+        ));
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict: an unknown enum byte, a
@@ -503,6 +525,12 @@ impl HardwareOptions {
             by_addr.insert(code.addr(), code.code().to_string());
         }
         let genie_codes: Vec<String> = by_addr.into_values().collect();
+        let open_bus_decay_cycles = r.u32().map_err(|_| "truncated")?;
+        if !(OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES)
+            .contains(&open_bus_decay_cycles)
+        {
+            return Err("open-bus decay is outside the core's range");
+        }
         Ok(Self {
             console_model,
             ppu_revision,
@@ -521,6 +549,7 @@ impl HardwareOptions {
             vs_ppu_type,
             mirroring_override,
             genie_codes,
+            open_bus_decay_cycles,
         })
     }
 
@@ -581,6 +610,10 @@ impl HardwareOptions {
             "mirroring override",
         );
         check(self.genie_codes != other.genie_codes, "Game Genie codes");
+        check(
+            self.open_bus_decay_cycles != other.open_bus_decay_cycles,
+            "open-bus decay",
+        );
         out
     }
 }
@@ -874,7 +907,61 @@ mod tests {
             mirroring_override: Some(Mirroring::SingleScreenB),
             // Address order, the canonical form `read_from` produces.
             genie_codes: alloc::vec!["AAEAULPA".to_string(), "SXIOPO".to_string()],
+            open_bus_decay_cycles: 8_000,
         }
+    }
+
+    /// v3.7.4 (MD-3): the open-bus decay is recorded, defaults to the cold
+    /// 2C02G `ppudecay` reading, round-trips through a console, and a value
+    /// the core would clamp is refused rather than replayed differently.
+    #[test]
+    fn the_open_bus_decay_is_an_option_with_a_bounded_range() {
+        assert_eq!(
+            HardwareOptions::default().open_bus_decay_cycles,
+            OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
+        );
+        for (cycles, ok) in [
+            (OPEN_BUS_DECAY_MIN_NTSC_CYCLES, true),
+            (OPEN_BUS_DECAY_MAX_NTSC_CYCLES, true),
+            (OPEN_BUS_DECAY_MIN_NTSC_CYCLES - 1, false),
+            (OPEN_BUS_DECAY_MAX_NTSC_CYCLES + 1, false),
+            (0, false),
+        ] {
+            // A file carries the value in its last four bytes; patch it there,
+            // since `write_to` itself records only in-range (clamped) values.
+            let mut bytes = HardwareOptions::default().to_bytes();
+            let at = bytes.len() - 4;
+            bytes[at..].copy_from_slice(&cycles.to_le_bytes());
+            let decoded = HardwareOptions::read_from(&mut BinReader::new(&bytes));
+            assert_eq!(decoded.is_ok(), ok, "open-bus decay {cycles}");
+        }
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        assert_eq!(
+            HardwareOptions::capture(&nes).open_bus_decay_cycles,
+            OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES
+        );
+        let opts = HardwareOptions {
+            open_bus_decay_cycles: 8_000,
+            ..HardwareOptions::default()
+        };
+        opts.apply_live(&mut nes).expect("no Genie codes");
+        assert_eq!(nes.open_bus_decay_cycles(), 8_000);
+        assert_eq!(HardwareOptions::capture(&nes).open_bus_decay_cycles, 8_000);
+        // An out-of-range hand-built value records the clamped value the
+        // core runs, so the record decodes and replays as applied.
+        let wild = HardwareOptions {
+            open_bus_decay_cycles: 0,
+            ..HardwareOptions::default()
+        };
+        let back = HardwareOptions::read_from(&mut BinReader::new(&wild.to_bytes()));
+        assert_eq!(
+            back.map(|o| o.open_bus_decay_cycles),
+            Ok(OPEN_BUS_DECAY_MIN_NTSC_CYCLES)
+        );
+        assert_eq!(
+            HardwareOptions::default().differences(&opts),
+            ["open-bus decay"]
+        );
     }
 
     /// NC-13 (v2.9.9 re-audit): a list in file order, or with a duplicate,

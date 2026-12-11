@@ -183,20 +183,18 @@ fn untaken_branch_polls_like_a_two_cycle_instruction() {
     assert_eq!(instructions_before_nmi(&[0xB0, 0x00], 2), 2);
 }
 
-/// Open divergence, recorded rather than fixed (v3.7.4 review of AO-7).
+/// The second polling point of a page-crossing taken branch (v3.7.4 wave 3).
 ///
 /// `CPU_interrupts.xhtml`: "for taken branches that cross a page boundary,
 /// interrupts are polled before the PCH fixup cycle", and a detection at
 /// either polling point triggers the interrupt. An /NMI edge visible at the
-/// end of C2 of a 4-cycle page-crossing branch should therefore be seen by
-/// the poll before C4 and taken straight after the branch (1). The core
-/// freezes the NMI dispatch copy for the whole branch (`handle_interrupts`;
-/// the C4 re-poll in `Cpu::branch` covers IRQ only), so it currently defers
-/// the NMI one instruction (2). Fixing it would move CPU timing, which a
-/// hardening wave must not do, so this stays an ignored expected-fail probe
-/// (`cargo test -p rustynes-cpu --test branch_nmi_delay -- --ignored`).
+/// end of C2 of a 4-cycle page-crossing branch is therefore seen by the poll
+/// before C4 and taken straight after the branch (1), where a 3-cycle branch
+/// (no second poll) defers it one instruction (2, above). Recorded in wave 1A
+/// as an ignored expected-fail probe; `Cpu::branch` now exposes the NMI edge
+/// latch at its C4-start poll, as it already did for IRQ. Mutant: deleting
+/// that line returns this case to 2.
 #[test]
-#[ignore = "known divergence: page-crossing taken branch defers NMI past its C4 poll"]
 fn nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll() {
     // `BCC +$10` at `$80FD`: operand at `$80FE`, PC `$80FF` -> `$810F`, so
     // the branch is taken and crosses a page: 4 cycles.
@@ -204,5 +202,24 @@ fn nmi_edge_during_page_crossing_branch_c2_is_caught_by_the_c4_poll() {
         instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 2, false),
         1,
         "the poll before the PCH fixup cycle should see an edge from C2"
+    );
+}
+
+/// v3.7.4 review: the other two edges of a 4-cycle branch. An edge visible
+/// at the end of C3 is still before the C4 poll, so it too is taken straight
+/// after the branch (1); one visible only at the end of C4 is past every
+/// poll, so the freeze gate keeps it for the following instruction (2), as
+/// for any instruction's last cycle.
+#[test]
+fn page_crossing_branch_c3_edge_is_caught_and_c4_edge_is_late() {
+    assert_eq!(
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 3, false),
+        1,
+        "an edge from C3 is seen by the poll before C4"
+    );
+    assert_eq!(
+        instructions_before_nmi_at(0x80FD, &[0x90, 0x10], 4, 4, false),
+        2,
+        "an edge in C4 is late, as in any last cycle"
     );
 }

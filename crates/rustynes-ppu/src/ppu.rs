@@ -374,6 +374,65 @@ impl PpuRegion {
     }
 }
 
+/// The default PPU open-bus decay in NTSC CPU cycles (v3.7.4, MD-3).
+///
+/// The cold 2C02G `ppudecay` reading, `0xA00` x 15 = 38,400 cycles, 21.46 ms
+/// at 1,789,773 Hz (nesdev forum t=24639; the wiki's band is "3ms to 30ms,
+/// faster when warm"). Synthesis AO-4. See [`Ppu::set_open_bus_decay_cycles`].
+pub const OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES: u32 = 38_400;
+/// The open-bus decay every release before v3.7.4 used: one million NTSC CPU
+/// cycles, 558.7 ms. Kept reachable as an option value.
+pub const OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES: u32 = 1_000_000;
+/// Smallest accepted open-bus decay setting: 1,790 NTSC CPU cycles, 1.0 ms,
+/// below the wiki's 3 ms floor so a user can still go past it.
+pub const OPEN_BUS_DECAY_MIN_NTSC_CYCLES: u32 = 1_790;
+/// Largest accepted open-bus decay setting: the legacy value, 558.7 ms.
+pub const OPEN_BUS_DECAY_MAX_NTSC_CYCLES: u32 = OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES;
+
+/// Rescale an open-bus decay given in NTSC CPU cycles to the same duration on
+/// `region`'s CPU clock, rounded to the nearest cycle. NTSC CPU =
+/// 236.25 MHz / 11 / 12; PAL = 26.6017125 MHz / 16; Dendy = the PAL master
+/// clock / 15. Integer arithmetic only (`no_std`, deterministic).
+const fn open_bus_decay_reload_for(region: PpuRegion, ntsc_cycles: u32) -> u32 {
+    // Hz as exact fractions: NTSC 236_250_000 / 132, PAL 53_203_425 / 32,
+    // Dendy 53_203_425 / 30, so reload = n * f_region / f_ntsc =
+    // n * (53_203_425 * 132) / ((32 or 30) * 236_250_000). Reduced by their
+    // GCD (300) so `u32::MAX * num` fits a `u64` for every input, not only
+    // the clamped ones (v3.7.4 review). Both ratios are below 1, so the result
+    // never exceeds `ntsc_cycles` and the narrowing cannot truncate.
+    let (num, den): (u64, u64) = match region {
+        PpuRegion::Ntsc => return ntsc_cycles,
+        PpuRegion::Pal => (23_409_507, 25_200_000),
+        PpuRegion::Dendy => (23_409_507, 23_625_000),
+    };
+    ((ntsc_cycles as u64 * num + den / 2) / den) as u32
+}
+
+/// Clamp an open-bus decay setting in NTSC CPU cycles (v3.7.4).
+///
+/// The bounds are [`OPEN_BUS_DECAY_MIN_NTSC_CYCLES`] and
+/// [`OPEN_BUS_DECAY_MAX_NTSC_CYCLES`], as [`Ppu::set_open_bus_decay_cycles`]
+/// applies them. Public so a host can show and record the value the core will
+/// actually run.
+#[must_use]
+pub const fn clamp_open_bus_decay_cycles(ntsc_cycles: u32) -> u32 {
+    if ntsc_cycles < OPEN_BUS_DECAY_MIN_NTSC_CYCLES {
+        OPEN_BUS_DECAY_MIN_NTSC_CYCLES
+    } else if ntsc_cycles > OPEN_BUS_DECAY_MAX_NTSC_CYCLES {
+        OPEN_BUS_DECAY_MAX_NTSC_CYCLES
+    } else {
+        ntsc_cycles
+    }
+}
+
+/// v3.7.4 wave 3D (synthesis AO-6) — first scanline of the 2C07's forced
+/// OAM refresh: 24 lines after the vblank NMI line 241
+/// (`nesdev_wiki/PPU_OAM.xhtml`). See `Ppu::pal_oam_refresh_line`.
+const PAL_OAM_REFRESH_FIRST_LINE: i16 = 265;
+/// Last scanline of the 2C07's forced OAM refresh (inclusive); 311 is the
+/// PAL pre-render line, where ordinary sprite evaluation takes over.
+const PAL_OAM_REFRESH_LAST_LINE: i16 = 310;
+
 /// v2.1.7 P5 — selectable 2C02 die revision, gating revision-dependent quirks.
 ///
 /// Additive and **default-off**: the [`Default`] ([`Self::Rp2c02H`]) preserves
@@ -697,6 +756,16 @@ pub struct Ppu {
     /// must not refresh the low 5 bits' decay timer; palette $2007 reads
     /// must not refresh the high 2 bits' decay timer).
     pub(crate) open_bus_decay: [u32; 3],
+    /// v3.7.4 wave 3D (MD-3) — the open-bus decay hardware option, in NTSC
+    /// CPU cycles ([`Self::set_open_bus_decay_cycles`]; default
+    /// [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`]). Config, re-applied by the host
+    /// and carried across a power cycle; **not** in the save-state (the
+    /// running counters `open_bus_decay` are).
+    pub(crate) open_bus_decay_setting: u32,
+    /// The reload [`Self::refresh_open_bus`] arms each group with: the setting
+    /// scaled to this region's CPU clock, so the decay lasts the same time on
+    /// every console. Derived from `open_bus_decay_setting` + `region`.
+    pub(crate) open_bus_decay_reload: u32,
 
     // === NMI line + frame counter ===
     /// `true` while the PPU is asserting NMI.
@@ -1035,6 +1104,11 @@ pub struct Ppu {
     pub(crate) cached_visible: bool,
     pub(crate) cached_pre_render: bool,
     pub(crate) cached_render_line: bool,
+    /// v3.7.4 (AO-6) — this scanline is inside the 2C07's forced OAM-refresh
+    /// window ([`Self::pal_oam_refresh_line`]); derived from `scanline` +
+    /// `region` and keyed by the same [`Self::flags_cached_scanline`]
+    /// sentinel. NOT part of the snapshot.
+    pub(crate) cached_pal_oam_refresh: bool,
     /// v2.2.3 P2 — `true` on an **idle** line: not visible, not pre-render, and
     /// not the VBL-set line (`vblank_start_line`). On NTSC that is line 240
     /// (post-render) plus lines 242..=260 — 20 of 262. Such a line issues no
@@ -1621,6 +1695,11 @@ impl Ppu {
             oam_decay_enabled: false,
             open_bus: 0,
             open_bus_decay: [0; 3],
+            open_bus_decay_setting: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+            open_bus_decay_reload: open_bus_decay_reload_for(
+                region,
+                OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+            ),
             nmi_line: false,
             suppress_vbl_this_frame: false,
             last_a12_level: false,
@@ -1707,6 +1786,7 @@ impl Ppu {
             cached_visible: false,
             cached_pre_render: false,
             cached_render_line: false,
+            cached_pal_oam_refresh: false,
             #[cfg(feature = "ppu-idle-line-fast")]
             cached_idle_line: false,
             flags_cached_scanline: i16::MIN,
@@ -2033,6 +2113,39 @@ impl Ppu {
         self.coherent_midline_copy = prev.coherent_midline_copy;
         self.fast_dotloop = prev.fast_dotloop;
         self.set_oam_decay(prev.oam_decay_enabled);
+        self.set_open_bus_decay_cycles(prev.open_bus_decay_setting);
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-4, maintainer decision MD-3) — set how
+    /// long the PPU's open-bus latch holds a value before each bit group
+    /// decays to 0, in **NTSC CPU cycles** (1,789,773 Hz); clamped to
+    /// [`OPEN_BUS_DECAY_MIN_NTSC_CYCLES`] to [`OPEN_BUS_DECAY_MAX_NTSC_CYCLES`].
+    ///
+    /// The value is a time expressed in NTSC cycles, not a cycle count: on
+    /// PAL and Dendy it is rescaled to the same duration on that console's
+    /// CPU clock (38,400 becomes 35,672 and 38,050), because the decay is an
+    /// analog discharge, not a counter.
+    ///
+    /// Default [`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`] (38,400, 21.46 ms): the
+    /// cold 2C02G `ppudecay` reading, `0xA00` x 15 CPU cycles (forum t=24639).
+    /// The wiki gives "3ms to 30ms, faster when warm"; a warm console reads
+    /// about 4-12 ms (7,159-21,477). [`OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES`]
+    /// reproduces v3.7.3 and earlier (558.7 ms).
+    ///
+    /// A hardware option (`HardwareOptions::open_bus_decay_cycles`, in movies
+    /// and the netplay digest): config, not save-state. A group already
+    /// counting keeps its count; the new reload applies from its next refresh.
+    pub const fn set_open_bus_decay_cycles(&mut self, ntsc_cycles: u32) {
+        let c = clamp_open_bus_decay_cycles(ntsc_cycles);
+        self.open_bus_decay_setting = c;
+        self.open_bus_decay_reload = open_bus_decay_reload_for(self.region, c);
+    }
+
+    /// The open-bus decay setting in NTSC CPU cycles
+    /// ([`Self::set_open_bus_decay_cycles`]).
+    #[must_use]
+    pub const fn open_bus_decay_cycles(&self) -> u32 {
+        self.open_bus_decay_setting
     }
 
     /// v2.1.4 F2.3 — enable or disable the optional OAM-decay accuracy model.
@@ -2839,6 +2952,14 @@ impl Ppu {
         // "writing any value to any PPU port ... will fill this latch"
         // (`nesdev_wiki/PPU_registers`). The MiSTer core did this all along.
         self.touch_open_bus(value);
+        // v3.7.4 wave 3D (AO-6): a DMA byte is a `$2004` write, and inside the
+        // 2C07's forced-refresh window (lines 265-310) "OAM cannot be
+        // written" (`PPU_registers`, OAMDMA): the byte is dropped and only
+        // OAMADDR advances, as for a direct write there.
+        if self.pal_oam_refresh_line() {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+            return;
+        }
         self.oam[self.oam_addr as usize] = value;
         // v2.3.2 "Lucid" — every byte of the burst is attributed to the ONE
         // `STA $4014` that triggered it (the LATCHED context, not the live one:
@@ -2868,8 +2989,13 @@ impl Ppu {
         self.post_reset_mask_remaining = self.post_reset_mask_remaining.saturating_sub(1);
         // Open-bus decay: per-bit-group, three independent timers.  When a
         // group's timer hits 0 those bits clear in the latch.  Per
-        // docs/ppu-2c02.md, real hardware decays in 3-30 ms; we use
-        // **558.7 ms** — one million CPU cycles at NTSC.
+        // docs/ppu-2c02.md, real hardware decays in 3-30 ms.  Since v3.7.4
+        // (wave 3D, MD-3) the reload is a hardware option,
+        // `open_bus_decay_reload`, defaulting to the cold 2C02G `ppudecay`
+        // reading: 38,400 NTSC CPU cycles, 21.46 ms
+        // (`OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES`).  Until v3.7.4 it was the
+        // constant **558.7 ms** — one million CPU cycles at NTSC — and the
+        // history below is about that constant.
         //
         // The figure in this comment used to read "~600 ms (≈ 1,073,447 CPU
         // cycles at NTSC, rounded to one million)".  The arithmetic in the
@@ -2888,12 +3014,13 @@ impl Ppu {
         // 30 ms, the documented upper bound.
         //
         // So this constant is NOT forced by the corpus: a documentation-derived
-        // value is measurably available.  It is kept at one million because
-        // changing it changes shipped emulator behaviour for every game that
-        // reads open bus after a long gap, and no test in this repository can
-        // adjudicate which is right — the wiki's band and this model differ by
-        // ~19×, and neither has an independent oracle here.  Recorded as a
-        // deliberate hold rather than a derivation.  See
+        // value is measurably available.  It was kept at one million until
+        // v3.7.4 because changing it changes shipped emulator behaviour for
+        // every game that reads open bus after a long gap, and no test in this
+        // repository could adjudicate which is right.  The maintainer's MD-3
+        // decision (v3.7.4) adopts the forum `ppudecay` measurements
+        // (t=24639) as that oracle: the default is the cold 2C02G reading, and
+        // a warm-console 4-12 ms is one option away.  See
         // `RustyNES_MiSTer/docs/rung3-ppu.md`, where the same constant is
         // reproduced as 3,000,000 dots and the DUT-side sweep is written up.
         // NOTE (v2.3.1 G5): reformulating this as a deadline comparison instead
@@ -2923,11 +3050,6 @@ impl Ppu {
     /// reads — but not by palette reads).
     const OPEN_BUS_GROUP_MASKS: [u8; 3] = [0x1F, 0x20, 0xC0];
 
-    /// Decay-timer reload value: one million CPU cycles, 558.7 ms at NTSC
-    /// (`docs/ppu-2c02.md`, "Open-bus"). This line said "~600 ms" until
-    /// v3.7.4; the value itself is unchanged.
-    const OPEN_BUS_DECAY_RELOAD: u32 = 1_000_000;
-
     /// Refresh the open-bus latch.  `group_mask` is a bitmap selecting which
     /// of the three decay groups to refresh: bit 0 = bits 0-4, bit 1 = bit 5,
     /// bit 2 = bits 6-7.  Only the bits in those groups are copied from
@@ -2939,7 +3061,7 @@ impl Ppu {
             if (group_mask >> i) & 1 == 1 {
                 let m = Self::OPEN_BUS_GROUP_MASKS[i];
                 self.open_bus = (self.open_bus & !m) | (value & m);
-                self.open_bus_decay[i] = Self::OPEN_BUS_DECAY_RELOAD;
+                self.open_bus_decay[i] = self.open_bus_decay_reload;
             }
             i += 1;
         }
@@ -3336,7 +3458,17 @@ impl Ppu {
                 // already-armed corruption (e.g. the rendering-disable model) so
                 // the two sources never race. See `docs/ppu-2c02.md` (§OAMADDR
                 // corruption) and `docs/accuracy-ledger.md` for the honesty note.
+                //
+                // v3.7.4 wave 3D (AO-9): a 2C02 bug only. `PPU_registers`
+                // ("OAMADDR precautions"): "in the 2C03, 2C04, 2C05, and
+                // 2C07, OAMADDR works as intended", and "On the Dendy, the
+                // latter bug is required for 2C02 compatibility". So the PAL
+                // 2C07 never arms it, whatever revision is selected; NTSC and
+                // Dendy keep the opt-in model. (The RGB 2C03/2C04/2C05 are
+                // NTSC-timed here and are not a separate `PpuRegion`; the
+                // opt-in stays theirs to choose.)
                 if self.die_revision.models_oamaddr_corruption()
+                    && !matches!(self.region, PpuRegion::Pal)
                     && self.mask.rendering_enabled()
                     && self.is_render_scanline()
                     && !self.oam_corruption_pending
@@ -3369,6 +3501,13 @@ impl Ppu {
                     // rendering, then expects subsequent reads at
                     // OAMADDR=4 (= (1+4) & $FC) to read OAM[4].
                     self.oam_addr = self.oam_addr.wrapping_add(4) & 0xFC;
+                } else if self.pal_oam_refresh_line() {
+                    // v3.7.4 wave 3D (AO-6): inside the 2C07's forced-refresh
+                    // window "OAM cannot be written" (`PPU_registers`,
+                    // OAMDMA), so the byte is dropped. What the blocked write
+                    // does to OAMADDR is not documented; it keeps the normal
+                    // +1 (the refresh's own steps are in `tick`).
+                    self.oam_addr = self.oam_addr.wrapping_add(1);
                 } else {
                     self.oam[self.oam_addr as usize] = value;
                     // v2.3.2 "Lucid" — attribute only the branch that actually
@@ -4030,6 +4169,9 @@ impl Ppu {
                 self.scanline >= 0 && self.scanline <= self.region.last_visible_line();
             self.cached_pre_render = self.scanline == self.region.prerender_line();
             self.cached_render_line = self.cached_visible || self.cached_pre_render;
+            // v3.7.4 (AO-6): the 2C07 forced-refresh window, cached with the
+            // other per-scanline classification flags.
+            self.cached_pal_oam_refresh = self.pal_oam_refresh_line();
             // v2.2.3 P2 — an "idle" line: neither visible nor pre-render, and not
             // the VBL-set line. That is the post-render line (240) plus every
             // vblank line except 241 — 20 of the 262 NTSC lines. On such a line
@@ -4040,8 +4182,11 @@ impl Ppu {
             // `scanline` + `region` and shares their `flags_cached_scanline` key.
             #[cfg(feature = "ppu-idle-line-fast")]
             {
-                self.cached_idle_line =
-                    !self.cached_render_line && self.scanline != self.region.vblank_start_line();
+                // v3.7.4 (AO-6): the 2C07's forced-refresh lines step
+                // OAMADDR, so they are not idle; they take the general path.
+                self.cached_idle_line = !self.cached_render_line
+                    && self.scanline != self.region.vblank_start_line()
+                    && !self.cached_pal_oam_refresh;
             }
             self.flags_cached_scanline = self.scanline;
         }
@@ -4118,6 +4263,18 @@ impl Ppu {
         // stops once rendering is gated off.
         if render_line {
             self.tick_oam_corruption(rendering);
+        } else if self.cached_pal_oam_refresh {
+            // v3.7.4 wave 3D (synthesis AO-6): the 2C07's forced OAM refresh
+            // steps OAMADDR once every two dots (2, 4, ..., 340; "except at
+            // pixel 0") on lines 265-310, rendering on or off. Those lines are
+            // never render lines, so the step rides the `else` of this existing
+            // branch and costs render-line dots nothing; the A1 visible fast
+            // path never serves these lines and the idle-line fast path
+            // excludes them (`cached_idle_line`). The line test is cached once
+            // per scanline and the step is cold and out of line: an inline
+            // per-dot test measured +0.5-2% user instructions per NTSC frame
+            // (`perf stat -e instructions:u`) from codegen alone.
+            self.pal_oam_refresh_step();
         }
         self.prev_rendering_enabled = rendering;
         // v2.0 (ae30785): update the 1-dot-delayed copy AFTER this dot's gate
@@ -6945,6 +7102,40 @@ impl Ppu {
         self.scanline >= 0 && self.scanline <= self.region.last_visible_line()
             || self.scanline == self.region.prerender_line()
     }
+
+    /// One dot of the 2C07 forced refresh, called only on a refresh line
+    /// (`cached_pal_oam_refresh`): OAMADDR +1 on every even dot except 0.
+    /// Out of line and cold so the per-dot hot path carries only the cached
+    /// flag test (see the call site in `tick`).
+    #[cold]
+    #[inline(never)]
+    const fn pal_oam_refresh_step(&mut self) {
+        if self.dot & 1 == 0 && self.dot != 0 {
+            self.oam_addr = self.oam_addr.wrapping_add(1);
+        }
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-6) — whether this scanline is inside the
+    /// 2C07's forced OAM-refresh window.
+    ///
+    /// `nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): "the 2C07 (PAL PPU)
+    /// forcibly refreshes OAM during scanlines 265 through 310 (starting 24
+    /// scanlines after the start of NMI), incrementing the OAM address once
+    /// every 2 pixels (except at pixel 0)". `PPU_registers` adds that on the
+    /// 2C07 sprite evaluation "can never be fully disabled", and (OAMDMA) that
+    /// the refresh is a window "during which OAM cannot be written". The
+    /// window does not depend on PPUMASK: the same paragraph says OAM can
+    /// still decay with rendering off only "during scanlines 311 and 0-264".
+    /// PAL only; the NTSC 2C02 and the Dendy clone (whose vblank runs over
+    /// the same line numbers) have no such window, so their output cannot
+    /// move. RustyNES-own code, written from the wiki text; it is not part of
+    /// the Mesen2-derived OAM-decay region (that model is skipped on PAL).
+    #[inline]
+    const fn pal_oam_refresh_line(&self) -> bool {
+        matches!(self.region, PpuRegion::Pal)
+            && self.scanline >= PAL_OAM_REFRESH_FIRST_LINE
+            && self.scanline <= PAL_OAM_REFRESH_LAST_LINE
+    }
 }
 
 /// Resolve an address in `$3F00-$3FFF` to a palette RAM index, applying the
@@ -7966,6 +8157,212 @@ mod tests {
         }
     }
 
+    /// v3.7.4 wave 3D (synthesis AO-4 / MD-3) — the open-bus decay default is
+    /// the cold 2C02G `ppudecay` reading, 0xA00 x 15 = 38,400 NTSC CPU cycles
+    /// (21.46 ms), scaled to the same time on the PAL and Dendy CPU clocks
+    /// (35,672 and 38,050 cycles), and settable as a hardware option (the
+    /// v3.7.3 value, 1,000,000 cycles, stays reachable).
+    #[test]
+    fn open_bus_decays_after_the_configured_cycles_scaled_per_region() {
+        fn decays_after(p: &mut Ppu) -> u32 {
+            let mut b = TestBus::new();
+            p.post_reset_mask_remaining = 0;
+            p.cpu_write_register(0, 0xFF, &mut b); // latch $FF in every group
+            let mut n = 0u32;
+            while p.open_bus != 0 {
+                p.on_cpu_cycle();
+                n += 1;
+                assert!(n <= 2_000_000, "the latch never decayed");
+            }
+            n
+        }
+        assert_eq!(OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES, 38_400);
+        for (region, want) in [
+            (PpuRegion::Ntsc, 38_400),
+            (PpuRegion::Pal, 35_672),
+            (PpuRegion::Dendy, 38_050),
+        ] {
+            let mut p = Ppu::new(region);
+            assert_eq!(
+                p.open_bus_decay_cycles(),
+                38_400,
+                "{region:?} default setting"
+            );
+            assert_eq!(decays_after(&mut p), want, "{region:?} default decay");
+        }
+        let mut p = Ppu::new(PpuRegion::Ntsc);
+        p.set_open_bus_decay_cycles(OPEN_BUS_DECAY_LEGACY_NTSC_CYCLES);
+        assert_eq!(decays_after(&mut p), 1_000_000, "the v3.7.3 value");
+        p.set_open_bus_decay_cycles(8_000); // a warm console, ~4.5 ms
+        assert_eq!(decays_after(&mut p), 8_000);
+        // Out-of-range settings clamp to the documented bounds.
+        p.set_open_bus_decay_cycles(0);
+        assert_eq!(p.open_bus_decay_cycles(), OPEN_BUS_DECAY_MIN_NTSC_CYCLES);
+        p.set_open_bus_decay_cycles(u32::MAX);
+        assert_eq!(p.open_bus_decay_cycles(), OPEN_BUS_DECAY_MAX_NTSC_CYCLES);
+        // A power cycle (`adopt_settings_from`) keeps the setting.
+        p.set_open_bus_decay_cycles(12_345);
+        let mut q = Ppu::new(PpuRegion::Ntsc);
+        q.adopt_settings_from(&p);
+        assert_eq!(q.open_bus_decay_cycles(), 12_345);
+        assert_eq!(decays_after(&mut q), 12_345);
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-6) — the 2C07's forced OAM refresh.
+    /// `nesdev_wiki/PPU_OAM.xhtml` ("Dynamic RAM decay"): the 2C07 "forcibly
+    /// refreshes OAM during scanlines 265 through 310 ... incrementing the OAM
+    /// address once every 2 pixels (except at pixel 0)", whether or not
+    /// rendering is enabled (`PPU_registers`: on the 2C07 sprite evaluation
+    /// "can never be fully disabled"). Dots 2, 4, ..., 340 are 170 increments
+    /// a line; 46 lines give 7,820, which is 140 mod 256. NTSC and Dendy have
+    /// no such window, and the PAL lines either side of it are untouched.
+    #[test]
+    fn pal_forced_oam_refresh_steps_oamaddr_every_two_dots_on_lines_265_to_310() {
+        fn run_lines(region: PpuRegion, from: i16, lines: i16, mask: PpuMask) -> u8 {
+            let mut p = Ppu::new(region);
+            p.post_reset_mask_remaining = 0;
+            let mut b = TestBus::new();
+            p.mask = mask;
+            p.scanline = from - 1;
+            p.dot = 340;
+            p.oam_addr = 0;
+            for _ in 0..(i32::from(lines) * 341) {
+                p.tick(&mut b);
+            }
+            p.oam_addr
+        }
+        let off = PpuMask::empty();
+        // One refresh line: 170 steps, rendering off.
+        assert_eq!(run_lines(PpuRegion::Pal, 265, 1, off), 170);
+        // The whole window: 46 x 170 = 7,820 = 140 (mod 256).
+        assert_eq!(run_lines(PpuRegion::Pal, 265, 46, off), 140);
+        // Rendering enabled does not stop it (vblank lines render nothing).
+        assert_eq!(
+            run_lines(
+                PpuRegion::Pal,
+                265,
+                1,
+                PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE
+            ),
+            170
+        );
+        // The PAL lines either side of the window do not step OAMADDR.
+        assert_eq!(run_lines(PpuRegion::Pal, 242, 23, off), 0, "PAL 242-264");
+        assert_eq!(run_lines(PpuRegion::Pal, 311, 1, off), 0, "PAL 311");
+        // The window's first and last lines step; 264 and 311 do not.
+        assert_eq!(run_lines(PpuRegion::Pal, 264, 2, off), 170, "PAL 264-265");
+        assert_eq!(run_lines(PpuRegion::Pal, 310, 2, off), 170, "PAL 310-311");
+        // Dendy and NTSC have no forced refresh.
+        assert_eq!(run_lines(PpuRegion::Dendy, 265, 46, off), 0, "Dendy");
+        assert_eq!(run_lines(PpuRegion::Ntsc, 242, 19, off), 0, "NTSC vblank");
+    }
+
+    /// AO-6, the other half of the same paragraph: `PPU_registers` (OAMDMA):
+    /// the 2C07's forced refresh is a window "during which OAM cannot be
+    /// written". A `$2004` write or a DMA byte there leaves OAM unchanged; the
+    /// same write before line 265 lands.
+    #[test]
+    fn pal_forced_oam_refresh_blocks_oam_writes() {
+        let (mut p, mut b) = (Ppu::new(PpuRegion::Pal), TestBus::new());
+        p.post_reset_mask_remaining = 0;
+        p.mask = PpuMask::empty();
+        p.oam[0x10] = 0x11;
+        p.oam[0x11] = 0x22;
+        p.scanline = 280;
+        p.oam_addr = 0x10;
+        p.cpu_write_register(4, 0xAB, &mut b);
+        p.oam_dma_write(0xCD);
+        assert_eq!(
+            p.oam[0x10], 0x11,
+            "$2004 write in the refresh window dropped"
+        );
+        assert_eq!(p.oam[0x11], 0x22, "DMA byte in the refresh window dropped");
+        p.scanline = 250;
+        p.oam_addr = 0x10;
+        p.cpu_write_register(4, 0xAB, &mut b);
+        p.oam_dma_write(0xCD);
+        assert_eq!((p.oam[0x10], p.oam[0x11]), (0xAB, 0xCD), "before line 265");
+        // The window's boundaries: 264 and 311 write, 265 and 310 do not;
+        // a blocked write still advances OAMADDR by 1 and latches open bus.
+        for (line, lands) in [(264, true), (265, false), (310, false), (311, true)] {
+            p.scanline = line;
+            p.oam[0x20] = 0x11;
+            p.oam_addr = 0x20;
+            p.cpu_write_register(4, 0x5A, &mut b);
+            assert_eq!(p.oam[0x20] == 0x5A, lands, "PAL line {line}");
+            assert_eq!(p.oam_addr, 0x21, "PAL line {line}: OAMADDR +1");
+            assert_eq!(
+                p.open_bus, 0x5A,
+                "PAL line {line}: the write latches open bus"
+            );
+        }
+        // Dendy (vblank on the same line numbers) and NTSC have no window.
+        for (region, line) in [(PpuRegion::Dendy, 280), (PpuRegion::Ntsc, 260)] {
+            let (mut n, mut nb) = (Ppu::new(region), TestBus::new());
+            n.post_reset_mask_remaining = 0;
+            n.scanline = line;
+            n.oam_addr = 0x10;
+            n.cpu_write_register(4, 0xAB, &mut nb);
+            n.oam_dma_write(0xCD);
+            assert_eq!(
+                (n.oam[0x10], n.oam[0x11]),
+                (0xAB, 0xCD),
+                "{region:?} line {line}"
+            );
+        }
+    }
+
+    /// v3.7.4 review: the reload rescale is exact and overflow-free for every
+    /// `u32`, not only the clamped range, and never exceeds the NTSC count.
+    #[test]
+    fn open_bus_decay_rescale_holds_for_every_u32() {
+        for n in [0u32, 1, 38_400, 1_000_000, u32::MAX] {
+            assert_eq!(open_bus_decay_reload_for(PpuRegion::Ntsc, n), n);
+            for r in [PpuRegion::Pal, PpuRegion::Dendy] {
+                assert!(open_bus_decay_reload_for(r, n) <= n, "{r:?} {n}");
+            }
+        }
+        assert_eq!(open_bus_decay_reload_for(PpuRegion::Pal, 38_400), 35_672);
+        assert_eq!(open_bus_decay_reload_for(PpuRegion::Dendy, 38_400), 38_050);
+        assert_eq!(
+            clamp_open_bus_decay_cycles(0),
+            OPEN_BUS_DECAY_MIN_NTSC_CYCLES
+        );
+        assert_eq!(
+            clamp_open_bus_decay_cycles(u32::MAX),
+            OPEN_BUS_DECAY_MAX_NTSC_CYCLES
+        );
+    }
+
+    /// v3.7.4 wave 3D (synthesis AO-9) — the OAMADDR-write corruption is a
+    /// 2C02 bug; the 2C07 is exempt. `nesdev_wiki/PPU_registers.xhtml`
+    /// ("OAMADDR precautions"): "It is known that in the 2C03, 2C04, 2C05,
+    /// and 2C07, OAMADDR works as intended", while "On the Dendy, the latter
+    /// bug is required for 2C02 compatibility". So a PAL PPU never arms the
+    /// row copy even with the opt-in `Rp2c02G` selection, and a Dendy PPU
+    /// (a 2C02-compatible clone on the UA6538) still does.
+    #[test]
+    fn rp2c02g_2003_write_during_render_is_ntsc_and_dendy_only() {
+        for (region, arms) in [
+            (PpuRegion::Ntsc, true),
+            (PpuRegion::Dendy, true),
+            (PpuRegion::Pal, false),
+        ] {
+            let mut p = Ppu::new(region);
+            p.post_reset_mask_remaining = 0;
+            let mut b = TestBus::new();
+            p.set_revision(PpuRevision::Rp2c02G);
+            p.mask = PpuMask::SHOW_BG | PpuMask::SHOW_SPRITE;
+            p.scanline = 10; // visible render line in every region
+            p.cpu_write_register(3, 0x08, &mut b);
+            assert_eq!(
+                p.oam_corruption_pending, arms,
+                "{region:?}: OAMADDR-write corruption armed = {arms}"
+            );
+            assert_eq!(p.oam_addr, 0x08, "{region:?}: the write still sets OAMADDR");
+        }
+    }
+
     #[test]
     fn rp2c02g_2003_write_outside_render_does_not_corrupt() {
         // Even on the corrupting revision, a $2003 write with rendering disabled
@@ -8672,6 +9069,32 @@ mod tests {
         p.cpu_write_register(6, 0x02, &mut b);
         p.cpu_write_register(6, 0x34, &mut b);
         assert_eq!(b.a12_count, 2);
+    }
+
+    /// v3.7.4 (AO-3 probe): with rendering off, a palette update raises A12
+    /// exactly once. `$2006 = $3F,$00` puts `v = $3F00` (bit 12 set) on the
+    /// address bus, and the `$2007` writes that follow stay in `$3Fxx`, so
+    /// A12 does not fall again until the program points `v` at an address
+    /// with bit 12 clear (here `$2000`). This is the clock *Astyanax* gives its MMC3 between its two
+    /// `$C001` writes (forum t=26832, p310667: "setting $2006 to $3Fxx clocks
+    /// the MMC3, but only once"), and the reason its double-write quirk is
+    /// reachable here at all.
+    #[test]
+    fn a_palette_update_with_rendering_off_raises_a12_once() {
+        let (mut p, mut b) = fresh_ppu();
+        p.cpu_write_register(1, 0x00, &mut b); // rendering off
+        p.cpu_write_register(6, 0x3F, &mut b);
+        p.cpu_write_register(6, 0x00, &mut b);
+        assert_eq!(b.a12_count, 1, "$2006 = $3F00 raises A12");
+        assert!(b.last_a12);
+        for i in 0..32 {
+            p.cpu_write_register(7, i, &mut b);
+        }
+        assert_eq!(b.a12_count, 1, "$2007 within $3Fxx keeps A12 high");
+        p.cpu_write_register(6, 0x20, &mut b);
+        p.cpu_write_register(6, 0x00, &mut b);
+        assert_eq!(b.a12_count, 2, "pointing v back at $2000 drops it");
+        assert!(!b.last_a12);
     }
 
     // -------------------------------------------------------------------

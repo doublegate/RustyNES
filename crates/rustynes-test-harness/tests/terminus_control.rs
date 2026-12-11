@@ -90,10 +90,18 @@ const _STIMULUS_NOTE: () = ();
 ///
 /// Re-bless ONLY together with a written reason for every workload that moved,
 /// and only after reading the first differing frame.
+///
+/// v3.7.4 wave 3D re-bless (01-vbl_basics only; was `0x1484_9546_BA06_AD6E`):
+/// the open-bus decay default moved from 558.7 ms to 21.46 ms (MD-3). First
+/// differing frame 7; every frame's framebuffer is identical and the ROM still
+/// prints "Passed". What moved is two stale stack bytes in work RAM: `$01FC`
+/// `$1F` -> `$00` and `$01FD` `$B4` -> `$B6`, a pushed value read from the
+/// PPU open bus (its low five bits had decayed to 0) and the pushed status
+/// with Z set by that read. The other two workloads did not move.
 const EXPECTED: &[(&str, u64)] = &[
     (
         "tests/roms/blargg/ppu_vbl_nmi/01-vbl_basics.nes",
-        0x1484_9546_BA06_AD6E,
+        0xDCC2_FC8D_0279_9C30,
     ),
     (
         "tests/roms/blargg/sprite_hit_tests/01.basics.nes",

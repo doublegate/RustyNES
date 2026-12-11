@@ -16,7 +16,7 @@
 //! ```text
 //! HEADER:
 //!     magic           : "RNESMOV1"   (8 bytes)
-//!     format version  : u16 LE        (currently 7 = MOVIE_FORMAT_VERSION)
+//!     format version  : u16 LE        (currently 9 = MOVIE_FORMAT_VERSION)
 //!     emulation epoch : u32 LE        (format 5+; `EMULATION_EPOCH`, ADR 0045)
 //!     region          : u8            (0 = NTSC, 1 = PAL, 2 = Dendy)
 //!     flags           : u8            (bit0 = embedded save-state start point,
@@ -124,16 +124,24 @@ pub const MOVIE_MAGIC: &[u8; 8] = b"RNESMOV1";
 ///   record is one byte shorter and would decode as garbage, so v7 is
 ///   refused. No replayable movie is lost: every v7 movie was recorded under
 ///   epoch 9 or earlier, which v3.6.2 (epoch 10) refuses anyway.
-pub const MOVIE_FORMAT_VERSION: u16 = 8;
+/// - **v9 (v3.7.4, MD-3)**: the [`crate::HardwareOptions`] record gains the
+///   PPU open-bus decay (`open_bus_decay_cycles`, a `u32` after the Game
+///   Genie codes), now a hardware option whose default moved from 558.7 ms
+///   to 21.46 ms. A v8 options record is four bytes shorter and would
+///   decode as truncated, so v8 is refused. No replayable movie is lost:
+///   every v8 movie was recorded under epoch 10 or earlier, which v3.7.4
+///   (epoch 11) refuses anyway.
+pub const MOVIE_FORMAT_VERSION: u16 = 9;
 
-/// The oldest container version this build replays: v8.
+/// The oldest container version this build replays: v9.
 ///
-/// v8 is the first that records the coherent mid-line copy correction (v7
+/// v9 is the first that records the open-bus decay, v8 the coherent mid-line
+/// copy correction (v7
 /// first recorded the non-controller inputs, v6 first
 /// recorded the CPU overclock and the sprite-limit option, v5 the emulation
 /// epoch, v4 the board, v3 the options). Older movies fail with
 /// [`MovieError::FormatTooOld`].
-pub const MIN_MOVIE_FORMAT_VERSION: u16 = 8;
+pub const MIN_MOVIE_FORMAT_VERSION: u16 = 9;
 
 /// Peek a `.rnm` blob's header to learn its recording epoch.
 ///
@@ -2662,13 +2670,14 @@ mod tests {
     /// records the controllers only, so a Zapper, Vs. or FDS run in one
     /// would replay without its trigger, coins or disk swaps; and v3.6.2
     /// (`T-RADRACER-COHERENT-COPY`): a format-7 movie (v3.5.0 to v3.6.1) has
-    /// no coherent mid-line copy byte in its options record. Both are
-    /// refused as too old, with the reason the message gives, rather than
-    /// replayed.
+    /// no coherent mid-line copy byte in its options record; and v3.7.4
+    /// (MD-3): a format-8 movie (v3.6.2 to v3.7.3) has no open-bus decay in
+    /// it. All three are refused as too old, with the reason the message
+    /// gives, rather than replayed.
     #[test]
-    fn a_format_6_or_7_movie_is_refused_as_too_old_with_its_reason() {
-        assert_eq!(MIN_MOVIE_FORMAT_VERSION, 8);
-        for old in [6u16, 7] {
+    fn a_format_6_7_or_8_movie_is_refused_as_too_old_with_its_reason() {
+        assert_eq!(MIN_MOVIE_FORMAT_VERSION, 9);
+        for old in [6u16, 7, 8] {
             let mut bytes = Movie::new(
                 Region::Ntsc,
                 [0; 32],
@@ -2681,7 +2690,7 @@ mod tests {
             bytes[8..10].copy_from_slice(&old.to_le_bytes());
             let err = Movie::deserialize(&bytes).expect_err("an old format is refused");
             assert!(
-                matches!(err, MovieError::FormatTooOld { got, min: 8 } if got == old),
+                matches!(err, MovieError::FormatTooOld { got, min: 9 } if got == old),
                 "{err:?}"
             );
             let text = alloc::string::ToString::to_string(&err);
