@@ -246,7 +246,7 @@ jobs:
     # app's JVM tests (`android/app/src/test/`: SocdTest, PersistenceTest), so
     # they had only ever run by hand -- and v2.9.2 added SocdTest precisely to pin
     # a mobile behaviour. `preBuild` needs the Rust libraries and the UniFFI
-    # bindings; since v3.7.0 it takes them from cross-build's artifact
+    # bindings; since v3.7.1 it takes them from cross-build's artifact
     # (`-PrustynesPrebuiltLibs`) instead of re-running cargo-ndk, which had
     # been about 10 of this job's minutes on every run.
     needs: cross-build
@@ -334,7 +334,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # v3.7.0: the Rust is compiled once, in cross-build. Until then this job
+      # v3.7.1: the Rust is compiled once, in cross-build. Until then this job
       # and kotlin-unit-tests each re-ran the same cargo-ndk build (and the
       # host uniffi-bindgen) through Gradle's `cargoNdkBuild` / `uniffiBindgen`,
       # which `preBuild` depends on: a median ~11 minutes of this job and ~10

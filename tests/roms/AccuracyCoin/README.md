@@ -232,7 +232,7 @@ has a `legacy-unrecorded` row. 33 of the 34 were rebuilt to run the entry
 their recorded result address names, and the re-measurement found the same
 address, entry and oracle verdict for each; their encoded `(suite, test)` and
 settling frame moved. The 34th, `ppu-misc-2004-stress`, was retargeted on
-purpose to `$2004 Stress Test` (below). The note at the top of that file has
+purpose to `$2004 Stress Test` (above). The note at the top of that file has
 the detail, including how the build path was proven before anything was
 replaced.
 

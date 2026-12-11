@@ -225,6 +225,12 @@ fn http_agent(allow: Vec<String>) -> ureq::Agent {
 /// The script-IPC agent settings, applied over `builder`. Split from
 /// [`http_agent`] so a test can start from a builder that already carries a
 /// proxy, as `Agent::config_builder()` does when `HTTP_PROXY` & co. are set.
+///
+/// This function OWNS the TLS settings: it replaces whatever `tls_config` the
+/// builder carries with [`crate::ring_tls`], so a caller must not configure
+/// TLS on `builder` and expect it to survive (v3.7.4 audit of #696's final
+/// Antigravity round). The rest of `builder` (a proxy, for one) is kept
+/// unless a setting below replaces it.
 #[cfg(feature = "script-ipc")]
 fn http_config(
     builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,

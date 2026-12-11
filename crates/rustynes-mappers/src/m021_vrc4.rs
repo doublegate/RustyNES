@@ -734,10 +734,14 @@ mod tests {
             let mut m =
                 Vrc4::new(synth(32), synth_chr(8), mapper, sub, Mirroring::Vertical).unwrap();
             m.cpu_write(0x8000, 9);
-            m.cpu_write(alias, 0x01);
+            // `$03`, not `$01` (v3.7.4 audit of #713's final Antigravity
+            // round): bit 1 is the swap-mode bit, so a write misdecoded as
+            // chip `$9002` now sets the swap and the "no swap" check below
+            // can fail. With `$01` it passed whatever the decode was.
+            m.cpu_write(alias, 0x03);
             assert_eq!(
                 m.current_mirroring(),
-                Mirroring::Horizontal,
+                Mirroring::SingleScreenB,
                 "{mapper}/{sub} ${alias:04X}"
             );
             assert_eq!(

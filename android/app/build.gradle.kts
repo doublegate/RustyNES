@@ -45,7 +45,7 @@ val rustAbis: List<String> = (builtAbis + shipAbi).distinct()
 // The cdylibs cargo-ndk writes into `jniLibs/<abi>/`, one per crate it builds.
 val rustLibs = listOf("librustynes_mobile.so", "librustynes_android.so")
 
-// v3.7.0: `-PrustynesPrebuiltLibs=<dir>` takes the Rust libraries and the UniFFI
+// v3.7.1 (#651, merged after v3.7.0): `-PrustynesPrebuiltLibs=<dir>` takes the Rust libraries and the UniFFI
 // Kotlin bindings from a directory instead of building them, so CI compiles the
 // Rust once (android.yml's `cross-build`, which uploads exactly this layout) and
 // its two Gradle jobs no longer repeat that ~10-minute cargo-ndk build each:

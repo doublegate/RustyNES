@@ -344,17 +344,23 @@ pub const RA_USER_AGENT: &str = concat!(
 /// provider every target has built since v1.8. Per agent, not through a
 /// process-wide `CryptoProvider::install_default` that another crate could race.
 ///
-/// `allow(deprecated)`: rustls 0.23.48 deprecates `ring::default_provider`
+/// `expect(deprecated)`, on that one call: rustls 0.23.48 deprecates `ring::default_provider`
 /// because *ring* has no post-quantum key exchange. Adopting aws-lc-rs (and the
 /// C build it brings to every desktop, mobile and libretro target) is a
 /// maintainer decision recorded in `docs/agents/dependencies.md`, not one a
-/// dependency sweep takes on its own.
-#[allow(deprecated)]
+/// dependency sweep takes on its own. The provider KIND is named too
+/// (`TlsProvider::Rustls`, today's default), so a later default or a unified
+/// `native-tls` feature cannot switch it underneath the *ring* provider (v3.7.4
+/// audit of #696's final Antigravity round).
 fn ring_tls() -> ureq::tls::TlsConfig {
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum key exchange; see above"
+    )]
+    let ring = rustls::crypto::ring::default_provider();
     ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(ring))
         .build()
 }
 
@@ -505,16 +511,20 @@ mod tests {
     /// and checks that agent's OWN TLS config, not the helper's: a provider is
     /// set, and it is *ring*'s (the same key-exchange groups, none of them the
     /// post-quantum ML-KEM hybrid aws-lc-rs's default offers first).
-    #[allow(deprecated)]
     #[test]
     fn the_shipped_agent_uses_the_ring_provider() {
         let agent = ra_agent();
+        assert_eq!(
+            agent.config().tls_config().provider(),
+            ureq::tls::TlsProvider::Rustls
+        );
         let provider = agent
             .config()
             .tls_config()
             .unversioned_rustls_crypto_provider()
             .as_ref()
             .expect("the agent names a rustls provider");
+        #[expect(deprecated, reason = "ring has no post-quantum key exchange")]
         let ring = rustls::crypto::ring::default_provider();
         let names = |p: &rustls::crypto::CryptoProvider| {
             p.kx_groups

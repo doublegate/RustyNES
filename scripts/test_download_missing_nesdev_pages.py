@@ -129,6 +129,7 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(self.calls, [])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX permission bits")
     def test_written_page_has_the_umask_mode(self) -> None:
         import os
 
@@ -162,6 +163,46 @@ class RefreshPagesTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(self.calls, [])
         self.assertFalse(self.backup.exists())
+
+    # v3.7.4 audit of #704's final Antigravity round.
+
+    def test_control_characters_in_titles_are_refused(self) -> None:
+        for bad in ("RAMBO\n1", "A\tB", "A\x00B", "A\x7fB"):
+            with self.subTest(title=bad):
+                self.assertEqual(self.run_main("--pages", bad), 2)
+        self.assertEqual(self.calls, [])
+
+    def test_a_backup_clash_for_a_page_not_yet_on_disk_is_refused(self) -> None:
+        # The page is new now, but if it appeared during the run its backup
+        # would overwrite this earlier stale copy.
+        self.backup.mkdir()
+        (self.backup / "CNROM.xhtml").write_bytes(b"EARLIER")
+        rc = self.run_main("--pages", "CNROM", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.backup / "CNROM.xhtml").read_bytes(), b"EARLIER")
+
+    def test_a_backup_that_appears_during_the_run_is_not_overwritten(self) -> None:
+        (self.mirror / "RAMBO_1.xhtml").write_bytes(b"OLD")
+        real = dl.fetch
+
+        def racing_fetch(url: str) -> tuple[int, bytes]:
+            # Something else writes the backup between preflight and write.
+            (self.backup / "RAMBO_1.xhtml").write_bytes(b"RACE")
+            return real(url)
+
+        dl.fetch = racing_fetch
+        rc = self.run_main("--pages", "RAMBO-1", "--backup-dir", str(self.backup))
+        self.assertEqual(rc, 1)
+        self.assertEqual((self.backup / "RAMBO_1.xhtml").read_bytes(), b"RACE")
+        self.assertEqual((self.mirror / "RAMBO_1.xhtml").read_bytes(), b"OLD")
+
+    def test_an_unusable_report_path_is_refused_before_any_request(self) -> None:
+        for report in (self.backup.parent / "missing" / "r.md", self.mirror / "r.md", self.mirror):
+            with self.subTest(report=str(report)):
+                self.assertEqual(self.run_main("--pages", "CNROM", "--report", str(report)), 2)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.mirror / "CNROM.xhtml").exists())
 
 
 if __name__ == "__main__":

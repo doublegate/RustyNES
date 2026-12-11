@@ -132,12 +132,13 @@
 #
 # `upstream_commit` is the AccuracyCoin commit the ROM was BUILT from. Since
 # v3.7.3 every row is `a4807f1` (see the v3.7.3 note above). Until then it was
-# `legacy-unrecorded` for the 31 that predated this manifest -- a footnote
+# `legacy-unrecorded` for the 30 rows still recorded that way (four already
+# named a commit) -- a footnote
 # rather than a gap, because the `result_addr` column pinned what each ROM ran
 # without it. What it cost: a legacy ROM did not carry upstream's later fixes,
 # the two known ones being the `INC <ErrorCode` insertions
 # (`TEST_MisalignedOAM2Addr` in `9bc42d1e`, `TEST_FrozenOAM2Inc2` in
-# `46199ae4`). Neither routine was entered by any of the 31, so no failure code
+# `46199ae4`). Neither routine was entered by any of the 30, so no failure code
 # was affected.
 #
 # RETRACTION, retained (46199ae4 re-sync). The v2.6.20 note here said the

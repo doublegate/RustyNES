@@ -31,7 +31,7 @@
 //! | `data[0] % 7` | applier | patch bytes |
 //! |---|---|---|
 //! | 0 | `apply_ips` | as given |
-//! | 1 | `apply_ips` | `PATCH` + body + `EOF` (+ the body's last 3 bytes as a truncation length when bit 3 of `data[0]` is set) |
+//! | 1 | `apply_ips` | `PATCH` + body + `EOF` (+ `c0 c1 c2`, the CRC bytes mode 1 does not otherwise use, as a 3-byte truncation length when bit 3 of `data[0]` is set) |
 //! | 2 | `apply_ups` | as given |
 //! | 3 | `apply_ups` | `UPS1` + source size + body + valid footer |
 //! | 4 | `apply_bps` (and `bps_metadata`) | as given |
@@ -134,7 +134,11 @@ fuzz_target!(|data: &[u8]| {
             p.extend_from_slice(body);
             p.extend_from_slice(b"EOF");
             if sel & 0x08 != 0 {
-                p.extend_from_slice(&body[body.len().saturating_sub(3)..]);
+                // Its own three bytes, not the body's last three (v3.7.4
+                // audit of #705's final Antigravity round): those coupled the
+                // truncation length to the final IPS record, and gave fewer
+                // than three bytes when the body was shorter.
+                p.extend_from_slice(&[*c0, *c1, *c2]);
             }
             (patch::apply_ips(rom, &p), MAX_IPS_OUTPUT)
         }
@@ -154,7 +158,15 @@ fuzz_target!(|data: &[u8]| {
         }
         _ => {
             let ext = ["ips", "UPS", "bps", "xdelta"][usize::from(sel / 7 % 4)];
-            (patch::detect_and_apply(rom, body, ext), MAX_PATCH_OUTPUT)
+            // `detect_and_apply` dispatches on the extension alone, so an
+            // `ips` result is held to IPS's own, tighter bound (v3.7.4 audit
+            // of #705's final Antigravity round).
+            let bound = if ext == "ips" {
+                MAX_IPS_OUTPUT
+            } else {
+                MAX_PATCH_OUTPUT
+            };
+            (patch::detect_and_apply(rom, body, ext), bound)
         }
     };
 

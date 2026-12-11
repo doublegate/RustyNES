@@ -31,9 +31,11 @@ Cargo.lock
 # points. They are reproducible from a pinned commit, so none belong in the
 # tree. When a co-simulation rung adds a format, add its suffix here (the list
 # fell behind four times); check with
-#   for s in ckpt obs boot index_fb ram ram_init fetch apu dut; do
+#   for s in ckpt obs boot index_fb index_fb_frames ram ram_init fetch apu dut ext_audio; do
 #     git check-ignore -q "x.$s.bin" || echo "NOT IGNORED: $s"; done
-# `*.ram.bin` does not match `<stem>.ram_init.bin`; both are needed.
+#   git check-ignore -q x.ppu_state.csv || echo "NOT IGNORED: ppu_state"
+# `*.ram.bin` does not match `<stem>.ram_init.bin`; both are needed, and
+# likewise `*.index_fb.bin` / `<stem>.index_fb_frames.bin`.
 *.ckpt.bin
 *.obs.bin
 *.boot.bin
@@ -44,6 +46,11 @@ Cargo.lock
 *.irq.csv
 *.dut.bin
 *.apu.bin
+# `--fb-every-frame`, `--ext-audio-trace` and `--ppu-state-trace` (the
+# exporter's doc table); missing here until the v3.7.4 audit of #666.
+*.index_fb_frames.bin
+*.ext_audio.bin
+*.ppu_state.csv
 # Deliberately broad: the exporter names it `<rom-stem>.manifest.txt`. If a
 # manifest ever needs tracking, re-include it explicitly.
 *.manifest.txt
@@ -337,4 +344,7 @@ tests/roms/**/*.nl
 # Emulation news digests (docs/digests/emulation-digest-*.md) quote third-party
 # articles and release notes, so they stay local. Only the analysis written
 # from them (docs/digests/analysis/) is tracked; maintainer decision 2026-12-10.
-/docs/digests/emulation-digest-*.md
+# An allowlist, not a filename pattern (v3.7.4 audit of #707): a raw digest
+# under another name, a scratch fetch or a subdirectory must not slip in.
+/docs/digests/*
+!/docs/digests/analysis/

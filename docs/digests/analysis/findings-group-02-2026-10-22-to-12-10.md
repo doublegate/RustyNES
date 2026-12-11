@@ -1,6 +1,7 @@
 # Digest findings, group 02 (digests 2026-10-22 to 2026-12-10, 15 digests)
 
-Research agent report, 2026-12-10, saved verbatim. Research only: no
+Research agent report, 2026-12-10, saved as written apart from review
+corrections, each marked as one where it sits. Research only: no
 repository file was edited by the agent. The 11-09 and 12-10 digests had no NES
 items, and each digest's RustyNES section (the project's own news) is not
 counted.
@@ -16,7 +17,11 @@ box, and only `rom/`, `docs/` and `results/` may be read.
 
 33 NES-relevant items plus 6 cross-system techniques. Of the 33: 5 already in
 RustyNES, 10 partial, 3 new ideas, 3 likely defects RustyNES shares (items 10,
-13 and 20; 13 is also partial), 13 not applicable.
+13 and 20; 13 is also partial), 13 not applicable. (Review correction, v3.7.4
+audit of #707: the item table's Class column gives 5 already, 9 partial
+(item 23's composite half included), 2 new (items 22 and 26), 3 likely
+defects and 15 not applicable, item 13 counted as both partial and a defect.
+The table is the record.)
 
 Top 5:
 
@@ -34,7 +39,8 @@ Top 5:
 3. **RAMBO-1 (mapper 64).** Hardware-measured findings and six MIT-licensed test
    ROMs with 65 tests (`teaguecl/nes_tengen_rambo1_research`). RustyNES models
    neither the IRQ delays nor the first-clock, A12-filter and power-on rules
-   (`m064_rambo1.rs:67-68`).
+   (`m064_rambo1.rs:67-68`). (Review correction: two rules are already
+   modelled; see item 13 below.)
 4. **Bandai LZ93D50 `$800D` bit 7 (possible defect).** RustyNES ignores the
    direction bit and drives SDA from bit 6 regardless
    (`m016_bandai_fcg.rs:895-908`). A MAME commit subject says SDA must be forced

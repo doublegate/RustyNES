@@ -2362,20 +2362,31 @@ impl Config {
     /// `cfg(test)` refusals below do not apply or `directories` ignores
     /// `HOME`. Also usable for a portable or second profile.
     ///
-    /// In this crate's unit tests (`cfg(test)`) the platform directory is
-    /// never consulted: without [`CONFIG_DIR_ENV`] this is `None`, so a test
-    /// cannot obtain the developer's real `config.toml` path from it and hand
-    /// it to `save_to` or `fs::write`, around the refusals in
-    /// [`Self::save`] / [`Self::load_or_default`]. The same rule as
-    /// [`Self::default_data_dir`].
+    /// In this crate's unit tests (`cfg(test)`) this is always `None`, so a
+    /// test cannot obtain a real `config.toml` path from it and hand it to
+    /// `save_to` or `fs::write`, around the refusals in [`Self::save`] /
+    /// [`Self::load_or_default`]. The same rule as [`Self::default_data_dir`].
+    /// v3.7.4 audit (#695's final Antigravity round): until then a non-empty
+    /// [`CONFIG_DIR_ENV`] still resolved here under `cfg(test)`, and a
+    /// developer who points it at a real second profile would have exposed
+    /// that profile's config to every unit test. `dir_or_override` is
+    /// tested directly.
     #[must_use]
+    #[cfg_attr(test, allow(clippy::missing_const_for_fn))]
     pub fn default_path() -> Option<PathBuf> {
         #[cfg(test)]
-        let platform = None;
+        {
+            None
+        }
         #[cfg(not(test))]
-        let platform = ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
-            .map(|d| d.config_dir().to_path_buf());
-        dir_or_override(std::env::var_os(CONFIG_DIR_ENV), platform).map(|d| d.join("config.toml"))
+        {
+            dir_or_override(
+                std::env::var_os(CONFIG_DIR_ENV),
+                ProjectDirs::from(APP_QUALIFIER, APP_ORG, APP_NAME)
+                    .map(|d| d.config_dir().to_path_buf()),
+            )
+            .map(|d| d.join("config.toml"))
+        }
     }
 
     /// Resolve the standard data dir (used for save-state slots).
@@ -2937,8 +2948,13 @@ fn newest_backup_already_holds(newest_backup: &Path, previous: &[u8]) -> bool {
     let Ok(Some(mut file)) = open_backup_slot(newest_backup) else {
         return false;
     };
+    // Read at most one byte more than `previous`: enough to tell a longer
+    // file from a match, without pulling an arbitrarily large file someone
+    // else put in the slot into memory (v3.7.4 audit of #700's final
+    // Antigravity round; `open_backup_slot` documents that threat model).
+    let limit = u64::try_from(previous.len()).map_or(u64::MAX, |n| n.saturating_add(1));
     let mut bytes = Vec::with_capacity(previous.len());
-    let holds = file.read_to_end(&mut bytes).is_ok() && bytes == previous;
+    let holds = file.by_ref().take(limit).read_to_end(&mut bytes).is_ok() && bytes == previous;
     #[cfg(unix)]
     let holds = holds && narrow_backup_mode(&file).is_ok();
     holds
@@ -5428,19 +5444,30 @@ start = "Start"
         );
     }
 
-    /// v3.7.2 — in unit tests `default_path` never resolves the platform
-    /// directory: without `RUSTYNES_CONFIG_DIR` it is `None`, so no test can
-    /// obtain the developer's real config path from it.
+    /// v3.7.2 — in unit tests `default_path` never resolves a config path.
+    /// v3.7.4 audit (#695's final Antigravity round): not even through
+    /// `RUSTYNES_CONFIG_DIR`, which a developer may point at a real second
+    /// profile. The test reads the variable only to say whether it was set:
+    /// CI always sets it (`scripts/ci/isolated-home.sh`), so this is the
+    /// branch that runs there, and the one that failed before the fix.
     #[test]
     fn unit_tests_cannot_obtain_the_real_config_path() {
-        match std::env::var_os(CONFIG_DIR_ENV).filter(|d| !d.is_empty()) {
-            None => assert_eq!(Config::default_path(), None),
-            Some(dir) => assert_eq!(
-                Config::default_path(),
-                Some(PathBuf::from(dir).join("config.toml"))
-            ),
-        }
+        let set = std::env::var_os(CONFIG_DIR_ENV).is_some_and(|d| !d.is_empty());
+        assert_eq!(
+            Config::default_path(),
+            None,
+            "RUSTYNES_CONFIG_DIR {}",
+            if set { "set" } else { "unset" }
+        );
         assert_eq!(Config::default_data_dir(), None);
+    }
+
+    /// v3.7.4 audit (#695's final Antigravity round): the `cfg(test)` refusal
+    /// in `load_or_default` had no test of its own, unlike `save`'s.
+    #[test]
+    #[should_panic(expected = "would read (and may migrate)")]
+    fn load_or_default_refuses_in_tests() {
+        let _ = Config::load_or_default();
     }
 
     /// The env-var overrides take precedence only when set and non-empty.
@@ -5474,13 +5501,16 @@ start = "Start"
             backups[2].file_name().expect("name").as_bytes(),
             b"conf\xffig.toml.bak.2"
         );
-        // And a real save / change round-trips through them. Only on Linux:
-        // the name-building above is pure byte work and holds on every Unix,
-        // but whether the FILESYSTEM accepts a non-UTF-8 name is not. Linux
-        // filesystems store arbitrary bytes; macOS's APFS requires valid UTF-8
-        // and refuses the create with EILSEQ ("Illegal byte sequence"), which
-        // failed this test on main's `test (macos-latest)` (run 48471118419).
-        #[cfg(target_os = "linux")]
+        // And a real save / change round-trips through them, everywhere but
+        // macOS: the name-building above is pure byte work and holds on every
+        // Unix, but whether the FILESYSTEM accepts a non-UTF-8 name is not.
+        // Linux and the BSDs' native filesystems store arbitrary bytes; macOS's
+        // APFS requires valid UTF-8 and refuses the create with EILSEQ
+        // ("Illegal byte sequence"), which failed this test on main's
+        // `test (macos-latest)` (run 48471118419). (`not(macos)`, not `linux`,
+        // since the v3.7.4 audit of #699's final Antigravity round, so another
+        // Unix keeps the round trip rather than running neither branch.)
+        #[cfg(not(target_os = "macos"))]
         {
             save_bytes_keeping_backups(&path, b"one", |p, b| std::fs::write(p, b)).expect("first");
             save_bytes_keeping_backups(&path, b"two", |p, b| std::fs::write(p, b)).expect("second");

@@ -241,7 +241,8 @@ impl Mapper for Sachen3011 {
                 // the addresses v3.7.4 newly decodes (`$4101-$4103` and their
                 // mirrors) read without it, so a read of `$4102` cannot clear
                 // Input (review of #709). The replay itself is a recorded
-                // follow-up in `docs/mappers.md`.
+                // follow-up in `docs/mappers.md`, ticket
+                // `T-M136-TXC-FOLLOWUPS` (`to-dos/ROADMAP.md`).
                 if addr & 0x0103 == 0x0100 {
                     self.txc.write(addr, 0);
                 }

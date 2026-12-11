@@ -28,4 +28,14 @@ if grep -nE 'reachabilityFence[[:space:]]*\(' "$kt"; then
     "but minSdk is 26: UniFFI's java_8_compatible setting (crates/rustynes-mobile/uniffi.toml) was not applied"
   exit 1
 fi
-echo "OK: $kt has no reachabilityFence call (java_8_compatible in effect)"
+# The same setting also keeps `java.lang.ref.Cleaner` (Java 9 / Android API 33)
+# out of the generated code; check it separately, so a UniFFI release that
+# splits the two code paths cannot bring back one of them unnoticed (v3.7.4
+# audit of #696's final Antigravity round). The qualified name, as UniFFI's
+# Java 9+ template imports or calls it; the Java 8 form has no such reference.
+if grep -nE 'java\.lang\.ref\.Cleaner' "$kt"; then
+  echo "::error::$kt uses java.lang.ref.Cleaner (Java 9 / Android API 33)," \
+    "but minSdk is 26: UniFFI's java_8_compatible setting (crates/rustynes-mobile/uniffi.toml) was not applied"
+  exit 1
+fi
+echo "OK: $kt has no reachabilityFence call and no java.lang.ref.Cleaner (java_8_compatible in effect)"

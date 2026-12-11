@@ -120,12 +120,16 @@ fn mmc5_length_expiry_does_not_follow_the_4017_mode() {
 #[test]
 fn mmc5_length_expires_within_two_divider_ticks() {
     // Two ticks of an M2/7424 clock, whatever its phase, are at least one
-    // full period and at most two periods after the load (plus the last
-    // spin iteration, 10 cycles at most). The 2A03's half frame is about
-    // 14,915 cycles apart, so the old clock needed between 14,915 and 29,830.
+    // full period and at most two periods after the load, plus the loop's
+    // latency: if the second tick lands just after `LDA $5015` has read the
+    // register, the loop still runs AND (2) + taken BNE (3) + LDA (4) +
+    // AND (2) + BNE not taken (2) = 13 cycles before it reaches the idle
+    // (this said "10 cycles at most" until the v3.7.4 audit of #712's final
+    // Antigravity round). The 2A03's half frame is about 14,915 cycles
+    // apart, so the old clock needed between 14,915 and 29,830.
     let n = spin_cycles(0x00);
     assert!(
-        (DIVIDER..=2 * DIVIDER + 10).contains(&n),
+        (DIVIDER..=2 * DIVIDER + 13).contains(&n),
         "the length expired {n} CPU cycles after the load; two 240 Hz ticks \
          take {DIVIDER}..={} cycles",
         2 * DIVIDER + 10

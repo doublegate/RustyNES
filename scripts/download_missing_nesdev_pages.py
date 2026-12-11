@@ -392,6 +392,9 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
             wiki_title.startswith("/")
             or {".", ".."} & set(wiki_title.split("/"))
             or re.search(r"[#?\\<>\[\]{}|]", wiki_title)
+            # ASCII control characters (a pasted newline or tab included) are
+            # no part of a page title either (v3.7.4 audit of #704).
+            or re.search(r"[\x00-\x1f\x7f]", wiki_title)
         ):
             print(f"error: title {title!r} is not a wiki page title", file=sys.stderr)
             return 2
@@ -418,7 +421,15 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
         if backup_dir.exists() and not backup_dir.is_dir():
             print(f"error: --backup-dir {backup_dir} is not a directory", file=sys.stderr)
             return 2
-        clashes = [d.name for d in existing if (backup_dir / d.name).exists()]
+        # Over EVERY planned page, not only those on disk now: a page that
+        # appears during the run is backed up too, and must not overwrite an
+        # earlier run's stale copy either (v3.7.4 audit of #704). A dangling
+        # symlink counts as taken.
+        clashes = [
+            dest.name
+            for _, _, dest in plan
+            if (backup_dir / dest.name).exists() or (backup_dir / dest.name).is_symlink()
+        ]
         if clashes:
             print(
                 f"error: {len(clashes)} backup(s) already exist in {backup_dir} "
@@ -426,6 +437,21 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
                 "stale copy is overwritten",
                 file=sys.stderr,
             )
+            return 2
+
+    if args.report:
+        # Checked before any request, as every other refusal is: an
+        # unwritable report used to fail only after every page had been
+        # fetched and replaced (v3.7.4 audit of #704).
+        report = Path(args.report).resolve()
+        if report.is_dir():
+            print(f"error: --report {report} is a directory", file=sys.stderr)
+            return 2
+        if not report.parent.is_dir():
+            print(f"error: --report's directory {report.parent} does not exist", file=sys.stderr)
+            return 2
+        if report == target.resolve() or report.is_relative_to(target.resolve()):
+            print("error: --report must be outside the mirror", file=sys.stderr)
             return 2
 
     if args.dry_run:
@@ -463,7 +489,16 @@ def refresh_pages(target: Path, args: argparse.Namespace) -> int:
                     failed.append(f"{dest.name} (appeared during the run; no --backup-dir)")
                     print(f"  FAIL {dest.name:<45} appeared during the run; left untouched")
                     continue
-                atomic_write(backup_dir / dest.name, dest.read_bytes())
+                backup = backup_dir / dest.name
+                if backup.exists() or backup.is_symlink():
+                    # Preflight found none; one appeared since. Never
+                    # overwrite a stale copy kept by an earlier run.
+                    failed.append(f"{dest.name} (backup {backup} appeared during the run)")
+                    print(
+                        f"  FAIL {dest.name:<45} its backup appeared during the run; left untouched"
+                    )
+                    continue
+                atomic_write(backup, dest.read_bytes())
                 atomic_write(dest, body)
                 refreshed.append(dest.name)
             else:

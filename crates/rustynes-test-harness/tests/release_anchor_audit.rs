@@ -909,6 +909,10 @@ fn a_chain_that_names_its_tail_the_current_release_names_the_current_one() {
         "VERSION-PLAN.md",
         "README.md",
         "AGENTS.md",
+        // The release-line chain moved here from AGENTS.md in #663 (v3.7.4
+        // audit of #663's final Antigravity round); keep in step with
+        // `CHAIN_TAIL_DOCS` in `scripts/release-automation/bump_release.py`.
+        "docs/agents/release-line.md",
         "docs/STATUS.md",
         "ROADMAP.md",
     ];
