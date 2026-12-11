@@ -78,8 +78,11 @@ cycle-accurate core later replaced.
   `$6000-$7FFF` on every board.** `VRC2_and_VRC4` gives a 1-bit latch at
   `$6000-$6FFF` (D0; D7-D1 and all of `$7000-$7FFF` open bus) unless the board
   has RAM. RAM is now kept only where the header declares it (NES 2.0
-  PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit); those boards and their
-  save states are unchanged. The bus merges a board's driven-bit mask over
+  PRG-RAM / PRG-NVRAM, or the iNES 1.0 battery bit), at the declared size.
+  An 8 KiB board and its save states are unchanged. An NES 2.0 header that
+  declares less (for example 2 KiB) now gets that much RAM, repeated through
+  the window, so its earlier save states (which carried 8 KiB) are refused
+  by length. The bus merges a board's driven-bit mask over
   `$6000-$FFFF` for a board that declares `may_drive_partial_prg` (it was
   `$8000-$FFFF`). A latch board saves as VRC2 section version 3, so its
   state from an earlier release (a version 2 blob with 8 KiB of RAM) is

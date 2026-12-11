@@ -1384,7 +1384,9 @@ reverts the fix:
   `$6000-$6FFF`, D7-D1 open bus, `$7000-$7FFF` open bus. A latch board
   declares `may_drive_partial_prg`, and the bus now merges the driven mask
   over `$6000-$FFFF` (not only `$8000-$FFFF`) for a board that declares it.
-  RAM boards are unchanged, save state included (section v2); a latch board
+  8 KiB RAM boards are unchanged, save state included (section v2); an NES
+  2.0 header declaring less RAM now gets that size, repeated through the
+  window, and its older 8 KiB states are refused by length. A latch board
   writes section v3, with no RAM block and its latch byte, and each reads
   only its own layout, so a pre-v3.7.4 latch-board state (a v2 blob with
   8 KiB of RAM) is refused as `UnsupportedVersion(2)`.

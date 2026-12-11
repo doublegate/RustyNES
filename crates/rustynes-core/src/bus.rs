@@ -1834,7 +1834,15 @@ impl SystemBus {
                 // read consumes state keeps it (v3.2.0: the FFE trainer boot).
                 // The helper reads -- never writes -- `self.open_bus`, so a
                 // peek leaves the latch untouched.
-                let raw = self.mapper.cpu_peek(addr);
+                // An address the board leaves floating shows the latch, as the
+                // production read does (v3.7.4: a VRC2 latch board's
+                // `$7000-$7FFF`); `notify_floating_read` is not called, since
+                // a peek is not a bus cycle.
+                let raw = if self.mapper.cpu_read_unmapped(addr) {
+                    self.open_bus
+                } else {
+                    self.mapper.cpu_peek(addr)
+                };
                 let raw = self.compose_cpu_bus_latch(addr, raw);
                 self.apply_genie(addr, raw)
             }
@@ -3625,7 +3633,12 @@ impl SystemBus {
                     // during φ2.
                     sub_dot: 2,
                 };
+                // v3.7.4: a replayed `$2007` read is a real PPUDATA read, so
+                // the mapper hears it bracketed like `ppu_register_read`'s
+                // (`Mapper::notify_ppu_data_read`; mapper 185 counts them).
+                adapter.mapper.notify_ppu_data_read(true);
                 let _ = self.ppu.cpu_read_register(7, &mut adapter);
+                adapter.mapper.notify_ppu_data_read(false);
             }
             0x4015 => {
                 let _ = self.apu.read_status();
@@ -5672,6 +5685,11 @@ mod partial_drive_tests {
             "latch cleared drives D0 = 0"
         );
         seed(&mut bus);
+        assert_eq!(
+            bus.debug_peek_cpu(0x7000),
+            0x80,
+            "the peek shows the float too"
+        );
         assert_eq!(bus.raw_cpu_read(0x7000), 0x80, "$7000-$7FFF floats");
     }
 
@@ -5696,6 +5714,38 @@ mod partial_drive_tests {
         bus.cpu_write(0x2006, 0x00);
         bus.cpu_write(0x2006, 0x00);
         let _stale = bus.raw_cpu_read(0x2007); // fetches $0000: disabled
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 1 ($0000) disabled");
+        assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 2 ($0001) disabled");
+        assert_eq!(
+            bus.raw_cpu_read(0x2007),
+            0x02 ^ 0x5A,
+            "fetch 3 ($0002) from CHR"
+        );
+    }
+
+    /// Review on #706: a DMC DMA that halts a `$2007` read replays it
+    /// (`replay_dma_noop_read`), and that replay is a real PPUDATA read, so
+    /// mapper 185 must count it among its first two.
+    #[test]
+    fn mapper_185_counts_a_dma_replayed_2007_read() {
+        let mut rom = Vec::with_capacity(16 + 0x8000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(2);
+        rom.push(1);
+        rom.push(0x90); // mapper 185
+        rom.push(0xB0);
+        rom.extend_from_slice(&[0u8; 8]);
+        rom.resize(16 + 0x8000, 0xFF);
+        rom.extend((0u8..=0xFF).cycle().take(0x2000).map(|b| b ^ 0x5A));
+        let (cart, mapper) = rustynes_mappers::parse(&rom).expect("mapper 185 parses");
+        let mut bus = SystemBus::from_cart_and_mapper(cart, mapper, DEFAULT_SAMPLE_RATE);
+        assert!(
+            !matches!(bus.apu_region(), ApuRegion::Pal),
+            "an NTSC bus replays"
+        );
+        bus.cpu_write(0x2006, 0x00);
+        bus.cpu_write(0x2006, 0x00);
+        bus.replay_dma_noop_read(0x2007); // read 1: fetches $0000, disabled
         assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 1 ($0000) disabled");
         assert_eq!(bus.raw_cpu_read(0x2007), 0xFF, "fetch 2 ($0001) disabled");
         assert_eq!(

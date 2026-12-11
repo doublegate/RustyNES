@@ -402,7 +402,10 @@ impl Eeprom {
     /// doing before the load.
     fn idle_after(&mut self, ctrl: u8) {
         self.last_scl = u8::from(ctrl & 0x20 != 0);
-        self.last_sda = u8::from(ctrl & 0x40 != 0);
+        // v3.7.4: the SDA the chip last saw is the host's decoded level
+        // (`host_sda`: bit 6, released high while bit 7 selects read), the
+        // same decode a live `$x00D` write uses.
+        self.last_sda = u8::from(host_sda(ctrl));
         self.mode = I2cMode::Idle;
         self.next_mode = I2cMode::Idle;
         self.chip_addr = 0;
@@ -2044,6 +2047,20 @@ mod tests {
         stop(&mut m);
         assert_eq!(first, 0xC5, "read-back through $6000 bit 4");
         assert_eq!(second, 0x7E, "sequential read after a master ACK");
+    }
+
+    /// Review on #706: a version-2 restore (`idle_after`) takes the
+    /// host's SDA through the same decode as a live write, so after `$A0`
+    /// (bit 6 = 0, bit 7 = read) the line it last saw is high and a driven
+    /// `$20` is a START.
+    #[test]
+    fn idle_after_uses_the_decoded_sda() {
+        let mut e = Eeprom::new(false);
+        let mut mem = vec![0u8; e.len()];
+        e.idle_after(0xA0);
+        assert_eq!(e.last_sda, 1, "released by the direction bit");
+        e.write_lines(&mut mem, true, false);
+        assert_ne!(e.mode, I2cMode::Idle, "the driven fall is a START");
     }
 
     #[test]
