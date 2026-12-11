@@ -42,13 +42,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -R|--repo) [ $# -ge 2 ] || usage; REPO="$2"; shift 2 ;;
     --explain) EXPLAIN=1; shift ;;
-    -h|--help) sed -n '3,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,34p' "$0"; exit 0 ;;
     -*) usage ;;
     *) [ -z "$PR" ] || usage; PR="$1"; shift ;;
   esac
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
-[[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "invalid repo '$REPO'" >&2; exit 2; }
+[[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
+  || { echo "invalid repo '$REPO'" >&2; exit 2; }
 
 # The reviewer's own comment-format helpers (marker prefixes, the newest-round split, the
 # Blocking-section parser), sourced rather than re-implemented so the two cannot drift.
@@ -82,9 +83,9 @@ if [ "$state" != OPEN ]; then
   echo "note: PR #$PR is ${state}$(jq -r 'if .mergedAt then " (merged " + .mergedAt + ")" else "" end' <<< "$pr_json"); reporting whether it would have been merge-ready at its final head"
 fi
 
-list "repos/${REPO}/issues/${PR}/comments" > "$TMP/ic.json" || api_die "listing comments failed"
-list "repos/${REPO}/pulls/${PR}/comments" > "$TMP/rc.json" || api_die "listing review comments failed"
-list "repos/${REPO}/pulls/${PR}/reviews" > "$TMP/rv.json" || api_die "listing reviews failed"
+list "repos/${REPO}/issues/${PR}/comments" > "$TMP/ic.json" || api_die "listing comments failed: $(head -c 300 "$TMP/err")"
+list "repos/${REPO}/pulls/${PR}/comments" > "$TMP/rc.json" || api_die "listing review comments failed: $(head -c 300 "$TMP/err")"
+list "repos/${REPO}/pulls/${PR}/reviews" > "$TMP/rv.json" || api_die "listing reviews failed: $(head -c 300 "$TMP/err")"
 
 # Every maintainer-side activity time (comments, review replies, submitted reviews), sorted. For a
 # merged PR only activity up to the merge counts: a reply written afterwards (an audit's follow-up)
@@ -128,8 +129,10 @@ if [ -n "$st_state" ]; then
   # own review comment must exist and, where it names a sha, name this head.
   if [ "$st_state" = success ] && [ -z "$agy_body" ]; then
     fail "agy-review is success on ${head:0:12}, but this PR has no Antigravity review comment"
-  elif [ "$st_state" = success ] && [ -n "$r_sha" ] && [ "$r_sha" != "$head" ]; then
-    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round reviewed ${r_sha:0:12}"
+  elif [ "$st_state" = success ] && [ "$r_sha" != "$head" ]; then
+    # The status and the sha marker were introduced together (#720), so a review of this head on
+    # this PR always carries the marker; a missing one is not evidence and fails (re-run /agy-review).
+    fail "agy-review is success on ${head:0:12}, but this PR's newest agy round reviewed ${r_sha:-<no agy-reviewed-sha marker>}"
   elif [ "$st_state" = success ]; then
     ok "agy-review is success on ${head:0:12} (${st_desc})"
   else
@@ -149,7 +152,8 @@ else
     || api_die "reading head commit ${head} failed"
   r_iso=""
   if [[ $r_at =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2})\ UTC$ ]]; then
-    r_iso="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}:59Z"   # minute resolution: the round's latest second
+    # Minute resolution: the round's EARLIEST second, so a commit later in the same minute fails.
+    r_iso="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}:00Z"
   fi
   verdict="$(agy_blocking_verdict <<< "$round")"
   note "legacy agy comment (no sha marker): round ${r_iso:-?} vs head committed ${head_date}; blocking: ${verdict}"
@@ -180,7 +184,7 @@ fi
 # --- 3. unresolved review threads ------------------------------------------------------
 owner="${REPO%%/*}" name="${REPO#*/}"
 # shellcheck disable=SC2016  # GraphQL variables, not shell
-threads="$(gh api graphql --paginate -F owner="$owner" -F name="$name" -F number="$PR" -f query='
+threads="$(gh api graphql --paginate -f owner="$owner" -f name="$name" -F number="$PR" -f query='
   query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $number) {
       reviewThreads(first: 100, after: $endCursor) {
@@ -199,8 +203,8 @@ fi
 
 # --- 4. CodeRabbit review bodies -----------------------------------------------------------
 cr="$(jq -c '[.[] | select(.user.login == "coderabbitai[bot]")
-               | select((.body // "") | test("Outside diff comments|Outside the diff \\([0-9]+\\)|Additional findings \\([0-9]+\\)|Minor comments"; "i"))
-               | {id, submitted_at, html_url}]' "$TMP/rv.json")"
+               | select((.body // "") | test("Outside diff (range )?comments|Outside the diff \\([0-9]+\\)|Additional findings \\([0-9]+\\)|Minor comments"; "i"))
+               | select(.submitted_at != null) | {id, submitted_at, html_url}]' "$TMP/rv.json")"
 n_cr="$(jq 'length' <<< "$cr")"
 cr_bad=0
 while IFS=$'\t' read -r at url; do
@@ -216,8 +220,9 @@ done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 [ "$cr_bad" = 1 ] || ok "${n_cr} CodeRabbit review(s) with body findings, each answered"
 
 # --- 5. CI success and mergeability -------------------------------------------------------
-ci="$(jq -r '[.statusCheckRollup[] | select((.name // .context) == "CI success")
-              | (.conclusion // .state // "")] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
+# A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
+ci="$(jq -r '[(.statusCheckRollup // [])[] | select((.name // .context) == "CI success")
+              | (if (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
         <<< "$pr_json")"
 if [ "$ci" = SUCCESS ]; then
   ok "required check 'CI success' is SUCCESS"
