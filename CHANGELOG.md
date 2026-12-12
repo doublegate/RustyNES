@@ -399,7 +399,8 @@ cycle-accurate core later replaced.
   the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
   synthesis item. Nothing emulated changes.
 - **The firewall's per-repository lists now carry the 2026-12-11 amendment.**
-  The emu-russia/breaks, teaguecl RAMBO-1 and rainbow-net entries in
+  The `emu-russia/breaks`, `teaguecl/nes_tengen_rambo1_research` and
+  `BrokeStudio/rainbow-net` entries in
   `docs/agents/provenance-firewall.md` each state that the repository's
   top-level licence files and README are readable metadata, so their "only"
   lists no longer read as contradicting the maintainer's amendment. The dated
