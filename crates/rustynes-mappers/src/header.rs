@@ -1769,8 +1769,16 @@ mod tests {
             format!("{:?}", parsed.default_expansion_device),
             "FourScoreAndHoriAdapter"
         );
-        // Both sides of the boundary: no code is left unassigned below `$51`,
-        // and every code from `$51` up still is.
+    }
+
+    #[test]
+    fn expansion_device_table_covers_the_wiki_range() {
+        // The wiki's "NES 2.0" page assigns every code from `$00` to `$50`;
+        // `$51-$7F` are unassigned. Both sides of the boundary, and every
+        // code round-trips.
+        for code in 0..=0x7Fu8 {
+            assert_eq!(ExpansionDevice::from_code(code).code(), code);
+        }
         for code in 0..=0x50u8 {
             assert!(
                 !matches!(

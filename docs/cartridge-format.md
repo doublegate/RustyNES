@@ -155,10 +155,9 @@ it is parsed into `Header::default_expansion_device` (`ExpansionDevice`: the
 NESdev codes `$00-$50` by name, `Unassigned(n)` for `$51-$7F`;
 `Unspecified` on iNES 1.0), but nothing selects an input device from it: the
 frontend still assumes standard controllers unless mapper or test harness metadata
-overrides it. v3.7.4 named the two codes the wiki's "NES 2.0" page assigned
-after the table was first written: `$50` (Hori Track) and `$06` (a Four Score
-on bit 0 plus a Hori 4-player adapter on bit 1, eight players). Both are
-recognised and not emulated: the Four Score overlay is four players on bit 0.
+overrides it. Named is not emulated: `$06` (a Four Score on bit 0 plus a Hori
+4-player adapter on bit 1, eight players) and `$50` (Hori Track), for example,
+are recognised, while the Four Score overlay is four players on bit 0.
 Full use of this field belongs with the v1.x expanded-input work, especially
 for Zapper, Four Score, Famicom expansion devices, and special controllers.
 
