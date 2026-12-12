@@ -27,6 +27,31 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **A console-verified TAS replay gate (TI-2, `T-TAS-CONSOLE-VERIFIED`).**
+  `tas_bk2_replay.rs` (under `commercial-roms`) imports TASVideos movies that
+  carry the console-verified badge through `bk2_interop::import_bk2`, replays
+  them from the canonical power-on start, and checks each against its recorded
+  outcome. It first checks the local ROM against the movie's `SHA1` and skips a
+  movie made on another dump. Of five movies, 7280M (*Super Mario Bros. 2*) is
+  skipped (no local dump matches), and *Adventures of Lolo 2*, *Alfred
+  Chicken*, *10-Yard Fight* and *Adventure Island* all desync. Each desync is
+  recorded in `docs/accuracy-ledger.md` with its end-of-run framebuffer hash,
+  so a change that alters a replay fails the gate; nothing was tuned for a
+  movie. Follow-up `T-TAS-DESYNC-TRIAGE`. Movies and ROMs stay local in
+  `tests/roms/external/tas/`.
+- **An EEPROM battery round-trip gate for the 24C02 boards
+  (`T-EEPROM-BATTERY-GATE`).** `eeprom_battery_round_trip.rs` plays the game's
+  side of the I2C bus from `INES_Mapper_157`, writes a pattern, reads it back,
+  saves, loads the save into a fresh board and reads it again, for mapper 16
+  submapper 5 and the Datach (157) main unit. No battery gate covered an
+  EEPROM board before.
+- **Research verdicts recorded (RS-2, RS-4, AM-5).** MesenCE 2.2.0's PAL and FDS
+  changelog entries each have a verdict, and a black-box run of the MesenCE
+  binary matches RustyNES on `pal_apu_tests` (10/10) and `fdsirqtests` (21/21,
+  two disks). `fdsmon` has no licence and is not used. The metalgamesolid
+  AccuracyCoin ranking was read: the sibling has no hardware score to place in
+  it (ADR 0043).
+
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
   IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
@@ -195,6 +220,14 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **FDS: the `$4025.D4` CRC transfer bit on a disk write.** The wiki's
+  "CRC Transfer Control (1: transfer CRC value)" was not modelled: at the end of
+  a block write the stale `$4024` latch was stored over the block's CRC and the
+  gap after it, so a game that re-reads what it wrote found a broken block.
+  The controller's own CRC now stays there. Found on *Tobidase Daisakusen*,
+  which rewrites its file-amount block after Start; that game is still stuck
+  on "PLEASE WAIT" for a second reason (`T-FDS-TOBIDASE-FILECOUNT`). No
+  snapshot or golden writes to a disk, so no default output moves.
 - **Wave 5 audits (AO-10 to AO-15, v3.7.4): three mapper defects fixed, two
   deferred, the rest recorded.** Every verdict is in `docs/accuracy-ledger.md`
   ("Wave 5 audits"). Fixed, each with no default golden moved:

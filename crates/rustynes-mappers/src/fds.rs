@@ -1634,7 +1634,19 @@ impl Fds {
                     // them, so the existing block geometry stays valid.
                     let raw_off = self.wire_head_to_raw(self.head);
                     let written_pos = self.head;
-                    self.wire[self.head] = self.write_data;
+                    // `$4025.D4` set ("CRC Transfer Control (1: transfer CRC
+                    // value)", nesdev_wiki/Family_Computer_Disk_System): the
+                    // controller shifts out its own CRC here, not the `$4024`
+                    // latch. That CRC is the one `resynth_block_crc` already
+                    // placed after the block's payload, so a framing position
+                    // (CRC, or the gap after it while the bit stays set) keeps
+                    // what the wire holds. Storing the stale latch there broke
+                    // the block's CRC and the next block's lead-in (Tobidase
+                    // Daisakusen's file-amount rewrite looped on it).
+                    let crc_transfer = (self.control & 0x10) != 0;
+                    if raw_off.is_some() || !crc_transfer {
+                        self.wire[self.head] = self.write_data;
+                    }
                     if let Some(off) = raw_off
                         && off < self.disk.side(idx).len()
                     {
@@ -4692,6 +4704,36 @@ mod tests {
             Err(FdsMediumError::CrcMismatch { block: 0, .. }) => {}
             other => panic!("expected a block-0 CRC mismatch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn crc_transfer_bit_writes_the_crc_not_the_data_latch() {
+        // nesdev_wiki/Family_Computer_Disk_System, $4025: bit 4 is "CRC Transfer
+        // Control (1: transfer CRC value)". When a block write ends, the BIOS sets
+        // it and the controller shifts out its own CRC, not the $4024 latch. The
+        // latch still holds the block's last byte (or whatever the program left
+        // there), and storing it at the CRC positions (and in the gap after
+        // them, while the bit stays set) corrupted the block's CRC and the next
+        // block's lead-in: Tobidase Daisakusen rewrites its file-amount block at
+        // start-up, re-reads it, finds the damage, and retries forever on its
+        // "PLEASE WAIT" screen.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        let blk = fds.wire_map[0];
+        let payload: Vec<u8> =
+            fds.wire[blk.wire_payload_start..blk.wire_payload_start + blk.len].to_vec();
+        seek_head(&mut fds, blk.wire_payload_start);
+        write_bytes(&mut fds, &payload);
+        // End of block: CRC transfer on, write mode, CRC enabled; the latch
+        // holds a stale non-zero byte for the next five byte times.
+        fds.cpu_write(0x4025, 0b0111_0000);
+        fds.update_transfer_state();
+        fds.cpu_write(0x4024, 0x29);
+        for _ in 0..5 * DISK_BYTE_CYCLES {
+            fds.notify_cpu_cycle();
+        }
+        fds.medium_write_verify()
+            .expect("the CRC and the following gap survive the end-of-block CRC transfer");
     }
 
     #[test]

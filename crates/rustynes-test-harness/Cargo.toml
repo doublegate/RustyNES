@@ -97,6 +97,11 @@ png = "0.18"
 # (it is std-agnostic for fixed-output hashing), so the workspace dep is used
 # as-is here.
 sha2 = { workspace = true }
+# SHA-1 for the TAS replay gate (`tas_bk2_replay`): a BizHawk `.bk2` names its
+# ROM by the SHA-1 of the headerless image, so the gate checks the local dump
+# against the movie before replaying, and skips a movie made on another dump
+# instead of reporting a meaningless desync.
+sha1 = { workspace = true }
 # Parses REUSE.toml in `provenance_record_audit` (every derived file must keep
 # its upstream copyright holder there). Already a workspace dependency, so the
 # lockfile does not change.
