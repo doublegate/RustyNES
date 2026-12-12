@@ -153,6 +153,7 @@ mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m558_yc0309;
 mod m595_4mrom;
+mod m682_rainbow;
 mod mapper;
 mod mmc3_boards;
 mod mmc3_boards_ext;
@@ -286,6 +287,7 @@ pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
+pub use m682_rainbow::Rainbow;
 pub use mapper::{
     BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError, MapperFrameEvents,
     load_save_data_exact, mirroring_name,
@@ -1042,6 +1044,22 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         595 => Box::new(
             Nes4mrom512::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // v3.7.4 (MP-8, MD-1): 682, Broke Studio's Rainbow, written from
+        // `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG and CHR
+        // banking modes over ROM, RAM and 8 KiB of FPGA-RAM, per-nametable
+        // chip selection, an MMC5-like scanline IRQ and a CPU-cycle IRQ, with
+        // the Wi-Fi chip stubbed (`m682_rainbow.rs`). The header's CHR-RAM and
+        // CHR-ROM may both be present. BestEffort.
+        682 => Box::new(
+            Rainbow::new(
+                prg_rom,
+                chr_rom,
+                h.prg_ram_window() as usize,
+                (h.chr_ram_size + h.chr_nvram_size) as usize,
+                h.has_battery,
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         151 => {
             // Konami VS (Vs. Gradius / Vs. The Goonies): Konami's VRC1

@@ -294,7 +294,14 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         | 487
         // 595 (NES-4MROM-512): a five-bit shift register and mapper 30's
         // flash model; page-only, no dump staged.
-        | 595 => {
+        | 595
+        // --- v3.7.4 BestEffort (wave 5, MP-8 / MD-1). 682 (Broke Studio's
+        // Rainbow): written from `rainbow-net`'s `NES/mapper-doc.md` alone,
+        // a document that contradicts itself on the scanline-IRQ pending flag
+        // and states no licence; no test ROM exists, the Wi-Fi chip is a
+        // stub, and the one local dump (*Super Tilt Bro.*) is a boot check,
+        // not accuracy evidence.
+        | 682 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -420,6 +427,7 @@ mod tests {
         183, // v3.7.4: VRC4e clone + $6000 PRG-ROM window (Shui Guan Pipe).
         487, // v3.7.4: AVE NINA-08, page-only (unreleased cartridge).
         595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
+        682, // v3.7.4: Rainbow, from rainbow-net's mapper-doc.md; Wi-Fi stubbed.
     ];
 
     #[test]

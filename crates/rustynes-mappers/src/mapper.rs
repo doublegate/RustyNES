@@ -363,6 +363,36 @@ pub trait Mapper: Send {
         false
     }
 
+    /// v3.7.4 — whether this board takes part in CPU reads of the
+    /// `$4000-$401F` addresses the 2A03 itself does not drive (everything
+    /// but `$4015-$4017`), so the bus must ask [`Self::apu_window_read`].
+    ///
+    /// Those reads are open bus on a stock console, but the cartridge sees
+    /// them on its edge connector and may drive the data bus. Only the
+    /// Rainbow board (mapper 682) does: reading `$4011` returns its IPCM
+    /// sample and can acknowledge its CPU-cycle IRQ
+    /// (`rainbow-net` `NES/mapper-doc.md`, "IPCM sample (`$4011`,
+    /// read-only)"). Read once when the bus takes the mapper, so it must not
+    /// depend on runtime state. Default `false`, which keeps the bus's
+    /// open-bus arm, and so every other board, exactly as before.
+    fn drives_apu_window_reads(&self) -> bool {
+        false
+    }
+
+    /// v3.7.4 — a CPU read at `addr` in the undriven part of `$4000-$401F`
+    /// (see [`Self::drives_apu_window_reads`]), with its side effects.
+    /// `Some(v)` drives `v` onto the data bus; `None` leaves the bus floating.
+    /// Called only on boards that declare [`Self::drives_apu_window_reads`].
+    fn apu_window_read(&mut self, _addr: u16) -> Option<u8> {
+        None
+    }
+
+    /// v3.7.4 — [`Self::apu_window_read`] for the debugger: the same byte,
+    /// no side effects.
+    fn apu_window_peek(&self, _addr: u16) -> Option<u8> {
+        None
+    }
+
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
     /// + nametable mirror window). Used as the BG-side / generic fetch path.
     fn ppu_read(&mut self, addr: u16) -> u8;
