@@ -366,6 +366,129 @@ for AO-14 the 2026-11 edits were read as old/new wikitext from the live wiki
 | AO-15 H / late-G back-to-back DMC DMA joypad clock | **NO-BASIS** | `DMA` "Bugs": "On RP2A03H and late RP2A03G CPUs, when playback is stopped implicitly on the same APU cycle that a reload DMA would schedule ..., an unexpected reload DMA occurs from the same address"; the extra joypad clock is that DMA's reads landing on `$4016` / `$4017`. `Cpu2A03Revision` gates a different mechanism (the DMC/OAM double-halt parked re-read, ADR 0033), and no in-tree ROM exercises the implicit-stop case, so there is nothing to measure a change against |
 | Mapper 136 follow-up (wave 2A) | **DEFECT-FIXED** | `INES_Mapper_136`: Register latched by the `$4100` write (Mode 0 copies Input with bits 0-3 inverted by Invert; Mode 1 increments bits 0-3, keeping 4-5), read back with bits 4-5 inverted by Invert and no side effect; Output := Register on a `$8000` write; CHR = Output & 7, PRG A15 = Output bit 4. The old model was mapper 132's shape (a 3-bit adder, D5-D3 live from `$4102`, a `$4100` replay on read, PRG fixed). Rewritten from the page; the *Metal Fighter* coverage snapshot did not move. Six new unit tests, all red on the old model; each mutant caught. `Sachen3011` save state v2 (a v1 state is refused) |
 
+## Wave 5 research gates (v3.7.4)
+
+The plan's TI-2, RS-2, RS-4 and AM-5 rows, the stuck *Tobidase Daisakusen*
+disk from #717, and the digest's missing EEPROM battery gate. Verdicts use the
+wave 5 audit vocabulary above, plus **DESYNC** (a console-verified movie that
+our replay does not follow, recorded and not tuned for) and **MATCH** (a
+black-box comparison with MesenCE that agrees screen for screen).
+
+### TI-2: console-verified TAS movies (`tas_bk2_replay.rs`, `commercial-roms`)
+
+Each movie is a TASVideos publication with the console-verified badge,
+imported with `bk2_interop::import_bk2` and replayed from its canonical
+power-on start, then 300 idle frames. The ROM must match the movie's `SHA1`
+header; for every movie here that is the SHA-1 of the whole iNES file. The
+movies and ROMs stay local (`tests/roms/external/tas/` and its `rom/`, gitignored): TASVideos
+licenses site content CC BY 2.0, but its movie pages ask not to be hot-linked.
+Each desync's end-of-run framebuffer hash is pinned, so a change that alters a
+replay fails the gate and the movie is looked at again.
+
+| Movie | Recorded on | Verdict | Evidence |
+|---|---|---|---|
+| 7280M *Super Mario Bros. 2* (U), "game end glitch" | BizHawk 2.11.1 SubNESHawk | **NOT RUN** | Its `SHA1` (D3F8CFD7...) matches no local dump, whole or headerless: GoodNES PRG0 and PRG1 and No-Intro Rev 1 all differ. Skipped with a note. Replayed on the PRG0 image anyway (not evidence), Toad clears the first area of 1-1 and never takes the door the run needs |
+| 3421M *Adventures of Lolo 2* (U) "Pro levels" | BizHawk 1.13.0 NesHawk | **DESYNC** | Ends on the title screen instead of the ending; end hash `0xafba60770a824ca3` |
+| 5767M *Alfred Chicken* (U) | BizHawk 2.9.1 NesHawk | **DESYNC** | Ends on the title screen (Press start, last score 70); `0x7f70aea68ad60a62` |
+| 3650M *10-Yard Fight* (J) | BizHawk 2.2.1 QuickNES | **DESYNC** | The movie taps Start on frames 3, 7, 9 and 11. Our replay starts the game on the first tap and the next three toggle pause, so it sits paused at the first kickoff (High School, 60:00, 0-0) for all 33,723 frames. The same end at every input offset tried (-1 to +30 frames), so it is not a one-frame alignment difference between the importer and BizHawk. `0x15514eff854e39e4` |
+| 3667M *Adventure Island* (U) | BizHawk 1.12.1 QuickNES | **DESYNC** | Ends on the title screen (PUSH START); `0x403e5fb36eef5c36`. `#[ignore]`d for its run time (128,945 frames, about 15 minutes in release) |
+
+None of the four replayable movies syncs. The importer was checked as far as
+the movies allow: the controller columns map (the player moves as the log
+says), no movie presses the console's Power or Reset after frame 0, and the
+power-on RAM fill (zeroed, `$FF`) does not change either short movie's end.
+The 10-Yard Fight start is the clearest lead: the game takes Start taps two
+frames apart as pause toggles in our replay and not in QuickNES's. Whether
+the difference is ours (controller polling or power-on timing) or the
+recording core's is not settled here; follow-up `T-TAS-DESYNC-TRIAGE`.
+
+### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
+
+The changelog text only (`nesdev-org/MesenAutoUpdate`
+`Mesen2.2.0_Changelog.txt`); no MesenCE source, pull request or diff was
+opened. The binary is the user's installed AppImage
+(`~/AppImages/mesen.appimage`, SHA-256 `2365e956...`, its `settings.json`
+reports version 2.2.1), run headless with `--testrunner` and a Lua script that
+prints the nametable as text after a fixed frame count, under a scratch `HOME`
+holding a copy of the settings and the BIOS (`disksys.rom`, SHA-256
+`fdc1a76e...`). Our side is the same nametable readout.
+
+| Changelog entry | Verdict | Evidence |
+|---|---|---|
+| "PPU: Reimplemented PAL forced OAM refresh to match hardware behavior" | **Covered by AO-6** | Modelled from `PPU_OAM` in wave 3 (`T-PAL-OAM-REFRESH`); nothing in the entry text adds a check |
+| "PPU: Limited OAM corruption to NTSC and Dendy PPUs (except $2003 write corruption on Dendy)" | **NO-BASIS** | `PPU_registers` documents the OAMADDR-write corruption for the 2C02G only and says nothing of the PAL or Dendy PPUs, so the wiki cannot check the region split or the Dendy exception. RustyNES models the corruption only as an opt-in per die revision (`models_oamaddr_corruption`, off by default; a declared TriCNES-derived region, not read); nothing changed |
+| "FDS: Significantly improved accuracy to match new research" | **NO-BASIS** (entry), **MATCH** (output) | The entry names no behaviour to check. Black box: `fdsirqtests.fds` and `fdsirqtestsV7_patched.fds` (V7 2017-09-22) at frame 2,400 show all 21 rows `O` on both MesenCE and RustyNES, line for line |
+| "FDS: Updated most of the debug labels and descriptions"; "FDS: Improved performance 25-30% when using automatic disk switching" | **NO-BASIS** | Debugger text and performance; no emulated behaviour |
+| PAL APU (no changelog entry; the plan's black-box target) | **MATCH** | `pal_apu_tests`, all ten ROMs, NES 2.0-stamped PAL as `pal_apu_tests.rs` does: MesenCE prints PASSED on all ten, as RustyNES's suite does (10/10). Control: the unstamped `04.clock_jitter` FAILS (#2) on MesenCE, so its PAL run was a real PAL run |
+
+### RS-4: `fdsmon`
+
+**Not used: no licence.** `TakuikaNinja/fdsmon` ("A port of Woz Monitor for
+the Famicom Disk System") has no licence file and GitHub reports none; its
+README says it is based on `TakuikaNinja/nesmon` (also unlicensed) and
+originally on the Woz Monitor code and documentation from sbprojects.net.
+Without a grant it cannot be committed, and a local-only smoke ROM would add
+nothing the committed FDS corpus does not already cover. Only the repository
+metadata and README were read.
+
+### AM-5: the metalgamesolid AccuracyCoin ranking
+
+"NES Accuracy FINAL RANKING! 22 Systems Tested with AccuracyCoin!"
+(metalgamesolid.com, 17 October 2025; the live site fails TLS, read from the
+Internet Archive capture of 2025-11-11). It ran the 129-test AccuracyCoin of
+that date, scored out of 128. S tier, 128/128: an unmodified NES with an
+Everdrive and five DE10-Nano-class MiSTer boards. A tier (114-127): Analogue
+Pocket (agg23 core and a Terminator2K2 edit), Mesen standalone, a LavaRGB
+Famicom, Sipeed Tang Console 138K and Tang 20K. B: Mesen's RetroArch core. C:
+Nestopia (both), Analogue NT Noir, QuickNES, the Pocket "Spiritualized" core,
+FCEUMM, FCEUX. D: Jnes, BizHawk (crashed). **Comparison:** our sibling core runs
+the newer 147-test AccuracyCoin (`a4807f1`) in co-simulation against this
+oracle, which passes 147/147, but **no hardware has run any bitstream**
+(ADR 0043), so it has no score comparable to the ranking's board results. The
+ranking also predates 18 of the tests we run. Nothing to change.
+
+### *Tobidase Daisakusen* (FDS) stuck on "PLEASE WAIT" (#717)
+
+**Partly diagnosed; one defect fixed; the stall remains.** With no input, the
+disk reaches its title and "PRESS START" by frame 900, as MesenCE's does
+(black box). The stall follows a Start press: MesenCE then shows the game's
+"PLACE SIDE B" screen, while ours stays on "PLEASE WAIT". `fds_trace`-style
+tracing shows why it waits: after Start the game rewrites side A's
+file-amount block (the image says 9 files; it writes 8), re-reads it, and
+retries the write for ever. Two causes were looked for:
+
+- **DEFECT-FIXED: `$4025.D4`, the CRC transfer bit, was not modelled on
+  writes.** `Family_Computer_Disk_System` documents D4 as "CRC Transfer
+  Control (1: transfer CRC value)". At the end of a block write the BIOS sets
+  it and the controller shifts out its CRC; RustyNES stored the stale `$4024`
+  latch at the CRC positions and in the gap after them, which broke the
+  block's CRC and the next block's lead-in (the re-read found a stray `$29`
+  where the gap was). Fixed in `Fds::store_byte`, pinned by
+  `crc_transfer_bit_writes_the_crc_not_the_data_latch` (red before).
+  No default output moves: no snapshot or golden writes to a disk.
+- **Still open:** with the fix, the re-read gets the new count (8) and a clean
+  gap after the block, but the two CRC bytes read back as `$00 $00`, and the
+  first byte delivered from the next block is `$02` where a file-header block
+  (`$03`) should start. The game then rewrites again. So the rewritten medium
+  is still not what a real drive leaves; how the controller frames a
+  rewritten block (its CRC on the wire, the gap it writes after it) needs
+  more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
+  game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
+  declared puNES-derived region, was not read.
+
+### EEPROM battery round trip (Datach / 24C02)
+
+**Added: `eeprom_battery_round_trip.rs`** (synthetic, default build). The game's
+side of the I²C bus, written from `INES_Mapper_157` (`$800D` SCL bit 5, SDA bit
+6, direction bit 7; `$6000` bit 4 data out; device address `1010 000b`),
+writes a pattern, reads it back, takes `save_data()`, loads it into a fresh
+board and reads it back again, for mapper 16 submapper 5 (LZ93D50 + 24C02) and
+mapper 157 (the Datach main unit's 24C02). The EEPROM model itself sits in a
+declared Mesen2-derived region of `m016_bandai_fcg.rs` and was driven only
+through the `Mapper` trait. A synthetic test was used because a local dump
+would need scripted play to reach a save. The two test-side mutants (skip the
+load; flip one saved byte) fail it.
+
 ## Ignored-test dispositions
 
 Every `#[ignore]`'d test in the workspace at v2.1.0, with its disposition (20

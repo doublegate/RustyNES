@@ -299,6 +299,13 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   `HEAD_RESEEK_CYCLES` not-ready window with a position-dependent seek. **With the
   model disabled (the default) a non-writing `.fds` run is byte-identical** to
   prior releases; the model state round-trips the **v4** save-state tail.
+- **The CRC transfer bit on writes (v3.7.4).** `$4025.D4` is "CRC Transfer
+  Control (1: transfer CRC value)" (`Family_Computer_Disk_System`). While it is
+  set during a write, the controller shifts out its own CRC, not the `$4024`
+  latch, so `store_byte` leaves the CRC that `resynth_block_crc` placed after
+  the payload (and the gap after it) as it is. Before, the stale latch was
+  stored there and a game re-reading its own write found a broken block.
+  Pinned by `crc_transfer_bit_writes_the_crc_not_the_data_latch`.
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC
