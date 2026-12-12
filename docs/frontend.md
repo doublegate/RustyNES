@@ -2313,7 +2313,11 @@ they ride the current PPU-dot scheduler.
   (it is the profiler's input, so the Trace panel shows records while a
   profile runs), and restarts from zero on a timeline jump (reset, state load,
   rewind). The profiler reads the ring after each frame and adds nothing to
-  the run loop. Part of `full`.
+  the run loop. Part of `full`. Two limits: Stop restores the ring to its
+  state at Start, so toggling the Trace panel while a profile runs can leave
+  the ring on or off against the panel's wish until it is toggled again; and
+  the frame that completes a timeline jump is not attributed (the restart
+  happens at that frame's pump).
 
 - **Memory access counter + uninitialized-read detection (C2)** —
   `debugger::access_counter::MemoryAccessCounter` is a Mesen2-`MemoryAccessCounter`-class

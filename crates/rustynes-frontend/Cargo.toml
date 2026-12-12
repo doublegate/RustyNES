@@ -179,7 +179,7 @@ debug-hooks = ["rustynes-core/debug-hooks", "rustynes-probe/debug-hooks"]
 # The profiler reads the core's debug-hooks instruction trace ring after each
 # frame and adds nothing to the run loop; without the feature none of it is
 # compiled. Part of `full`.
-guest-profiler = ["rustynes-core/guest-profiler"]
+guest-profiler = ["debug-hooks", "rustynes-core/guest-profiler"]
 
 # v1.6.0 "Studio" Workstream G — A/V recording (default OFF, native-only).
 #

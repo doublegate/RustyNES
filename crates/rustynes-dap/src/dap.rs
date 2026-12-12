@@ -916,6 +916,7 @@ impl<W: Write> Server<'_, W> {
         Ok(json!({
             "running": true,
             "lastFrame": totals(p.last_frame()),
+            "lastPeriod": totals(p.last_period()),
             "totals": totals(p.totals()),
             "entries": entries,
         }))

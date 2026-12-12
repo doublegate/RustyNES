@@ -64,6 +64,18 @@
 //!   `Nes::step_instruction`, which does not record), those cycles are charged
 //!   to the innermost frame and counted in [`PeriodTotals::untraced`], so the
 //!   totals stay exact and the loss is visible.
+//! - Call [`GuestProfiler::absorb`] after every `run_frame`, and before any
+//!   untraced stepping (`Nes::step_instruction`) that follows traced
+//!   execution in the same period. Untraced cycles *before* a period's first
+//!   record are detected and reported as untraced; cycles stepped *after* its
+//!   last record cannot be told apart from that record's own instruction, so
+//!   they are charged to it (and its call / return classification reads the
+//!   post-step `S`). The frontend pump, the MCP session and the DAP engine
+//!   all absorb after every `run_frame`, so they never leave such a tail.
+//! - An interrupt is labelled NMI when its handler is the `$FFFA` vector's
+//!   target. A cartridge whose `$FFFA` and `$FFFE` vectors share one handler
+//!   therefore has its IRQ and `BRK` entries labelled NMI; an IRQ taken just
+//!   before a `BRK` opcode is labelled `BRK`.
 //! - A reset, power cycle or state load ([`crate::Nes::timeline_generation`]
 //!   changes) restarts the profile from zero at the next [`GuestProfiler::absorb`],
 //!   and [`GuestProfiler::start`] clears the shared trace ring so records from
@@ -319,7 +331,8 @@ impl GuestProfiler {
     /// The most recently completed emulated frame's totals: every period
     /// since the frame before it ended, summed. With `absorb` called after
     /// each `run_frame` (including the partial ones a breakpoint returns),
-    /// `cycles` is exactly that frame's CPU cycles.
+    /// `cycles` is exactly that frame's CPU cycles. A caller that runs several
+    /// frames between two calls gets their sum here, with `frame` the last.
     #[must_use]
     pub const fn last_frame(&self) -> PeriodTotals {
         self.last_frame

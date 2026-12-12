@@ -1345,14 +1345,6 @@ mod tests {
         }
     }
 
-    /// The decoder refuses what it does not understand rather than silently
-    /// ignoring it.
-    ///
-    /// Byte 15 is a reserved pad and bits 5-7 of byte 14 are undefined (bit 4
-    /// is SYNC since v3.7.4). A
-    /// producer writing something there is a producer this reader no longer
-    /// understands, and reading its records as if nothing had changed is how a
-    /// format divergence becomes a DUT divergence.
     /// v3.7.4 DB-2: SYNC is flag bit 4 and nothing else; the default
     /// projection never sets it, so the default stream is the pre-v3.7.4
     /// stream byte for byte.
@@ -1373,6 +1365,14 @@ mod tests {
         assert_eq!(Observable::from_cycle_record_with_sync(&r).encode(), a);
     }
 
+    /// The decoder refuses what it does not understand rather than silently
+    /// ignoring it.
+    ///
+    /// Byte 15 is a reserved pad and bits 5-7 of byte 14 are undefined (bit 4
+    /// is SYNC since v3.7.4). A
+    /// producer writing something there is a producer this reader no longer
+    /// understands, and reading its records as if nothing had changed is how a
+    /// format divergence becomes a DUT divergence.
     #[test]
     fn the_decoder_rejects_records_it_does_not_understand() {
         let good = obs(7).encode();

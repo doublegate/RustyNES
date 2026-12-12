@@ -449,10 +449,14 @@ fn profiler_rows(
                 .label(e.target)
                 .map_or_else(String::new, |l| format!(" {l}"))
         };
+        let addr = if e.kind == rustynes_core::profiler::EntryKind::Root {
+            "-----".to_owned()
+        } else {
+            format!("${:04X}", e.target)
+        };
         rows.push(format!(
-            "{:<4} ${:04X}{name:<12} calls {:>6}  excl {:>9}  incl {:>9}",
+            "{:<4} {addr}{name:<12} calls {:>6}  excl {:>9}  incl {:>9}",
             e.kind.label(),
-            e.target,
             e.calls,
             e.exclusive,
             e.inclusive

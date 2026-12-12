@@ -72,7 +72,7 @@ the project; the protocol it relies on is what the tests drive.
 | Variables | Locals (parameters first) per frame, Globals, Registers (`A` `X` `Y` `P` with flags, `S`, `PC`, and an expandable `DMC` entry: shift register, bits remaining, silence, sample buffer, current address, bytes remaining, DMA pending, DAC, IRQ enable, loop; v3.7.4) |
 | Evaluate | a variable name, a register name, or `$XXXX` / `0xXXXX` for one byte |
 | Memory | `readMemory` over the CPU bus, without register side effects (reading `$2002` does not clear VBlank) |
-| Profile | **`guest-profiler` feature only** (v3.7.4, off by default): the custom `profile` request, `action` `start` / `stop` / `report` (default) and `top` (1-512, default 32). Per `JSR` target and per NMI / IRQ / `BRK` handler: calls, inclusive and exclusive CPU cycles; `lastFrame` and `totals`. Answered while stopped |
+| Profile | **`guest-profiler` feature only** (v3.7.4, off by default): the custom `profile` request, `action` `start` / `stop` / `report` (default) and `top` (1-512, default 32). Per `JSR` target and per NMI / IRQ / `BRK` handler: calls, inclusive and exclusive CPU cycles; `lastFrame`, `lastPeriod` and `totals`. Answered while stopped |
 
 The profiler is fed after every `run_frame` the engine makes, including the
 partial ones its function hooks and breakpoints return, and sums those into

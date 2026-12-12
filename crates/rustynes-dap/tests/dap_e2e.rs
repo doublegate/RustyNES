@@ -469,6 +469,7 @@ fn the_profile_request_reports_over_the_wire() {
     let r = c.ok("profile", json!({"action": "report", "top": 8}));
     assert_eq!(r["running"], true, "{r}");
     assert_eq!(r["totals"]["attributed"], r["totals"]["cycles"], "{r}");
+    assert!(r["lastPeriod"]["cycles"].is_u64(), "{r}");
     assert!(
         r["entries"]
             .as_array()
