@@ -487,7 +487,7 @@ Six on-cart expansion sound chips are synthesized and summed into the external-a
 | Namco 163  | 19 / 210         | `Namco163Audio` (1-8 time-multiplexed wavetable channels) | round-robin channel update every 15 CPU cycles    |
 | Sunsoft 5B | 69 (FME-7)       | `Sunsoft5BAudio` (3 tone + noise + envelope)          | every CPU cycle                |
 
-All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
+All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The one exception is the Rainbow (mapper 682), below: its channels clock in every build because the IPCM sample is CPU-visible at `$4011`, and the feature gates only its expansion mix. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
 
 ### MMC5 audio frame clock (v3.7.4)
 
@@ -520,7 +520,9 @@ mixes them only while `$41A9` enables EXP6 or EXP9 (both off after reset).
 shifted left one bit (`$00-$7A`); the game writes it to the DMC DAC itself, so
 the 2A03 path is unchanged. That read reaches the board through
 `Mapper::drives_apu_window_reads`, which only 682 sets: `$4011` stays open bus
-for every other board.
+for every other board. The channels clock whether or not `mapper-audio` is on, so the
+`$4011` value does not depend on a build feature; the feature gates only the
+EXP6 / EXP9 mix.
 
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 

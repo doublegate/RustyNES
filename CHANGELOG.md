@@ -44,7 +44,7 @@ cycle-accurate core later replaced.
   is not committed). A CPU `$4011` read now reaches a board that asks for it
   (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
-  BestEffort). Audio and the extended video modes follow in a second change.
+  BestEffort). Audio and the extended video modes are in the entry below.
 - **Mapper 682, Rainbow, tiers 2 and 3: audio and the extended video modes.**
   `T-RAINBOW-682`, plan row MP-8 (#732).
   The two pulses and the saw are the VRC6 channels at `$41A0-$41A8`, mixed

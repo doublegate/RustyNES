@@ -1533,23 +1533,35 @@ fn oam_ext_update_stores_every_fourth_byte_to_42xx() {
 
 #[test]
 fn oam_routines_cost_what_the_document_says() {
-    // LDA #imm is 2 cycles and STA abs 4; JSR and RTS are 6 each.
+    // LDA #imm is 2 cycles and STA abs 4; JSR and RTS are 6 each. The walk
+    // steps by instruction, so shadow bytes that look like opcodes ($60,
+    // $8D) are operands, as the CPU sees them.
     let mut m = board();
     m.cpu_write(0x4243, 63);
+    for i in 0..0x100u16 {
+        let v = if i % 2 == 0 { 0x60 } else { 0x8D };
+        m.cpu_write(0x4F00 + i, v);
+        m.cpu_write(0x4E00 + i, v);
+    }
     let cost = |m: &mut Rainbow, entry: u16| {
         let mut cycles = 12;
         let mut a = entry;
         loop {
             match m.cpu_read(a) {
-                0xA9 => cycles += 2,
-                0x8D => cycles += 4,
+                0xA9 => {
+                    cycles += 2;
+                    a += 2;
+                }
+                0x8D => {
+                    cycles += 4;
+                    a += 3;
+                }
                 0x60 => {
                     m.notify_floating_read(a + 1, 0);
                     return cycles;
                 }
-                _ => {}
+                op => panic!("unexpected opcode ${op:02X} at ${a:04X}"),
             }
-            a += 1;
         }
     };
     assert_eq!(cost(&mut m, 0x4280), 1548, "OAM slow update");
@@ -1943,4 +1955,71 @@ fn a_forced_blank_inside_a_line_keeps_its_window() {
     m.notify_ppu_read(0x2005);
     idle(&mut m, 4);
     assert_eq!(m.nametable_fetch(0x2005), Some(0x11), "the PPU stopped");
+}
+
+#[test]
+fn chr_reads_are_impure_only_in_sprite_extended_mode() {
+    let mut m = board();
+    assert!(m.chr_reads_are_pure());
+    let before = m.save_state();
+    rendering(&mut m);
+    let rendered = m.save_state();
+    for a in 0..16u16 {
+        let _ = m.ppu_read_sprite(a * 16);
+    }
+    assert_eq!(
+        m.save_state(),
+        rendered,
+        "ordinary sprite reads change nothing"
+    );
+    assert_ne!(before, rendered);
+    m.cpu_write(0x4120, 0x20);
+    assert!(!m.chr_reads_are_pure());
+    let _ = m.ppu_read_sprite(0);
+    assert_eq!(m.spr_fetch, 1, "extended mode counts the fetch");
+}
+
+#[test]
+fn an_interrupt_handler_reading_past_the_routine_does_not_end_it() {
+    let mut m = board();
+    m.cpu_write(0x4243, 0);
+    let len = 4 * 5 + 1;
+    let after = 0x4280 + len;
+    for a in 0x4280..0x4285u16 {
+        let _ = m.cpu_read(a);
+    }
+    // An IRQ: its vector fetch reaches the board, then the handler reads
+    // the address one past the routine (floating).
+    let _ = m.cpu_read(0xFFFE);
+    assert!(m.cpu_read_unmapped(after));
+    m.notify_floating_read(after, 0);
+    assert_eq!(m.routine, 1, "still under way");
+    assert_eq!(m.cpu_read(0x4285), 0xA9, "RTI resumes it");
+    for a in 0x4286..after - 1 {
+        let _ = m.cpu_read(a);
+    }
+    // An IRQ just before the `RTS`: its dummy fetch reads the `RTS` opcode,
+    // then the vector, then the handler reads past the routine.
+    assert_eq!(m.cpu_read(after - 1), 0x60);
+    let _ = m.cpu_read(0xFFFE);
+    m.notify_floating_read(after, 0);
+    assert_eq!(m.routine, 1, "the vector fetch disarmed the end");
+    // The real RTS: its opcode, then the read after it.
+    assert_eq!(m.cpu_read(after - 1), 0x60);
+    m.notify_floating_read(after, 0);
+    assert_eq!(m.routine, 0);
+}
+
+#[test]
+fn load_state_refuses_a_saw_accumulator_at_step_0() {
+    let mut m = board();
+    m.cpu_write(0x41A8, 0x80); // saw on
+    let blob = m.save_state();
+    // The saw block: FIXED_STATE_LEN + two pulses (7 each) + rate, then
+    // enabled, step, acc.
+    let mut bad = blob.clone();
+    let saw = FIXED_STATE_LEN + 14;
+    assert!(m.load_state(&blob).is_ok());
+    bad[saw + 7] = 0xF8;
+    assert!(m.load_state(&bad).is_err());
 }

@@ -1228,9 +1228,11 @@ mod caps_tests {
         assert!(checked > 150, "only {checked} boards were checked");
         assert_eq!(
             impure,
-            // v3.2.0: 165 (MMC3 + MMC2-style CHR latches). v3.7.4: 682 (the
-            // Rainbow counts sprite pattern reads for Sprite Extended Mode).
-            vec![9, 10, 35, 90, 96, 163, 165, 209, 211, 682],
+            // v3.2.0: 165 (MMC3 + MMC2-style CHR latches). The Rainbow (682)
+            // is pure here, at power-on: it counts sprite pattern reads only
+            // in Sprite Extended Mode (`$4120` bit 5), and reports impure
+            // only then (its own test).
+            vec![9, 10, 35, 90, 96, 163, 165, 209, 211],
             "the impure set moved"
         );
     }

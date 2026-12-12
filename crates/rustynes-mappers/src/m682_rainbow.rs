@@ -368,6 +368,9 @@ pub struct Rainbow {
     /// The auto-generated OAM routine under way: 0 none, 1 slow, 2 ext. Its
     /// bytes are served by offset from its entry point (`routine_at`).
     routine: u8,
+    /// The board's last CPU read was the routine's `RTS` opcode: only the
+    /// read right after it (the `RTS`'s second cycle) ends the routine.
+    rts_fetched: bool,
 
     /// Resolved `$8000-$FFFF` in 4 KiB slots.
     prg_slots: [Src; 8],
@@ -521,6 +524,7 @@ impl Rainbow {
             spr_count: 0,
             spr_list: [0; 8],
             routine: 0,
+            rts_fetched: false,
         };
         m.apply_reset_table();
         Ok(m)
@@ -1245,7 +1249,7 @@ impl Rainbow {
             self.spr_count,
         ]);
         out.extend_from_slice(&self.spr_list);
-        out.push(self.routine);
+        out.push(self.routine | (u8::from(self.rts_fetched) << 7));
     }
 
     /// Decode and check the block [`Self::push_t23`] wrote into a scratch
@@ -1279,7 +1283,9 @@ impl Rainbow {
         let split_first_nt = r.u16();
         let [split_attr, split_col, spr_fetch, spr_count] = r.arr::<4>();
         let spr_list: [u8; 8] = r.arr();
-        let routine = r.u8();
+        let routine_byte = r.u8();
+        let routine = routine_byte & 0x7F;
+        let rts_fetched = routine_byte & 0x80 != 0;
         let bad = pulses
             .iter()
             .any(|p| p.period > 0x0FFF || p.timer > 0x0FFF || p.step > 0x0F)
@@ -1306,6 +1312,9 @@ impl Rainbow {
             || spr_count > 8
             || spr_list.iter().any(|&i| i > 63)
             || routine > 2
+            || (rts_fetched && routine == 0)
+            // The saw's accumulator is cleared with its step at 0.
+            || (saw.step == 0 && saw.acc != 0)
             || enables.iter().any(|&e| e > 1)
             // A disabled channel's duty step (and the saw's accumulator) is
             // held at 0 by the `$41A2` / `$41A5` / `$41A8` write.
@@ -1327,6 +1336,7 @@ impl Rainbow {
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
+            rts_fetched,
         })
     }
 
@@ -1342,6 +1352,7 @@ impl Rainbow {
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
+            rts_fetched,
         } = t;
         [self.pulse1, self.pulse2] = pulses;
         self.saw = saw;
@@ -1368,6 +1379,7 @@ impl Rainbow {
         self.spr_count = spr_count;
         self.spr_list = spr_list;
         self.routine = routine;
+        self.rts_fetched = rts_fetched;
     }
 }
 
@@ -1420,11 +1432,15 @@ impl Mapper for Rainbow {
     fn notify_floating_read(&mut self, addr: u16, _value: u8) {
         // `RTS` reads the byte after its opcode on its second cycle: that
         // read, one past the routine, is how the board knows it returned.
-        if self.routine != 0
+        // An interrupt handler reading the same address does not end it:
+        // its vector fetch went through the board after the last routine
+        // byte and disarmed `rts_fetched`.
+        if self.rts_fetched
             && addr == Self::routine_base(self.routine).wrapping_add(self.routine_len(self.routine))
         {
             self.routine = 0;
         }
+        self.rts_fetched = false;
     }
 
     fn may_unmap_prg_rom(&self) -> bool {
@@ -1433,6 +1449,9 @@ impl Mapper for Rainbow {
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
+        // Any read the board sees after the `RTS` opcode (an interrupt's
+        // vector fetch, a handler's own reads) disarms the routine's end.
+        self.rts_fetched = false;
         match addr {
             0x4151 => {
                 let v = self.status_4151();
@@ -1452,6 +1471,7 @@ impl Mapper for Rainbow {
                     // it ends at the `RTS`'s second-cycle read of the byte
                     // after it (`notify_floating_read`).
                     self.routine = kind;
+                    self.rts_fetched = pos + 1 == self.routine_len(kind);
                     self.routine_byte(kind, pos)
                 }
                 None => 0,
@@ -1627,18 +1647,23 @@ impl Mapper for Rainbow {
     }
 
     fn chr_reads_are_pure(&self) -> bool {
-        // A sprite pattern read advances the Sprite Extended Mode fetch
-        // count (`spr_fetch`), which is part of the save state.
-        false
+        // In Sprite Extended Mode a sprite pattern read advances the fetch
+        // count (`spr_fetch`), which is part of the save state; out of it a
+        // sprite read is a plain CHR read, so the PPU's extra-sprite pass
+        // (the sprite-limit removal option) stays available.
+        self.chr_ctrl & 0x20 == 0
     }
 
     fn ppu_read_sprite(&mut self, addr: u16) -> u8 {
-        if self.spr_fetch == 0 && self.chr_ctrl & 0x20 != 0 {
+        if self.chr_ctrl & 0x20 == 0 {
+            return self.chr_byte(addr);
+        }
+        if self.spr_fetch == 0 {
             self.evaluate_sprites();
         }
         let slot = self.spr_fetch / 2;
         self.spr_fetch = self.spr_fetch.saturating_add(1);
-        if self.chr_ctrl & 0x20 != 0 && self.rendering() && slot < self.spr_count {
+        if self.rendering() && slot < self.spr_count {
             let i = usize::from(self.spr_list[usize::from(slot)]);
             // "CHR bank size is fixed in this mode (4K or 8K depending on
             // sprite size)": 8x8 takes `$4240` bits 0-2 (1M steps), 8x16
@@ -1904,6 +1929,7 @@ impl Mapper for Rainbow {
         self.spr_fetch = 0;
         self.spr_count = 0;
         self.routine = 0;
+        self.rts_fetched = false;
         self.apply_reset_table();
     }
 
@@ -2218,13 +2244,14 @@ struct T23 {
     counters: [u8; 4],
     spr_list: [u8; 8],
     routine: u8,
+    rts_fetched: bool,
 }
 
 /// Bytes of the tier 2-3 block ([`Rainbow::push_t23`]).
 const T23_STATE_LEN: usize = 2 * 7 + 8 // pulses, saw
     + 5 + 6 + 6 // audio / fill, window, sprite + OAM
     + 2 + 2 + 4 + 8 // ext latch, first window fetch, counters, sprite list
-    + 1; // OAM routine
+    + 1; // OAM routine, bit 7 its `RTS` fetched
 
 /// A cursor over a length-checked save-state blob.
 struct Reader<'a> {
