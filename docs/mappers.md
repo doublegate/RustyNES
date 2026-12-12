@@ -1558,7 +1558,9 @@ specifies field by field; A is recorded in `docs/accuracy-ledger.md`.
 fetch is its index in the line plus 2 (fetches 32-33 are the next line's
 columns 0-1; the right-edge partial column 32 is inside the window when column
 31 is, reading source column 32 plus the scroll, and column 33 is never
-substituted); "rendering" means the PPU's fetch window (line start to vblank)
+substituted; the line detector matches a window-substituted first fetch as
+the address the PPU bus carries, so a scrolled window does not hide lines from
+the scanline IRQ); "rendering" means the PPU's fetch window (line start to vblank)
 with `$2001` bit 3 or 4 set; the board's CIRAM powers on zeroed; the sprite
 evaluation takes the first eight in OAM order from the board's own copy; the
 OAM routine bytes are the `LDA #imm` / `STA abs` sequence the document's cycle

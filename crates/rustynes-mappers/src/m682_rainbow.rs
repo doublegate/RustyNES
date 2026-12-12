@@ -205,6 +205,8 @@ const DET_NO_ADDR: u16 = 0xFFFF;
 const CIRAM_SIZE: usize = 0x0800;
 /// No background extended-mode bank latched for the current tile.
 const NO_BG_EXT: u16 = 0xFFFF;
+/// No window tile is the line's first fetch.
+const NO_SPLIT_NT: u16 = 0xFFFF;
 
 /// Where one CPU or PPU window reads from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +355,10 @@ pub struct Rainbow {
     split_attr: u8,
     /// `bg_split_state` calls since the line began (0..34).
     split_col: u8,
+    /// The window address the line's first nametable fetch will read, if
+    /// the window covers it ([`NO_SPLIT_NT`] otherwise): see
+    /// `notify_ppu_read`.
+    split_first_nt: u16,
     /// Sprite pattern reads since the line began, and the sprites (OAM
     /// indices) this line's fetches are for.
     spr_fetch: u8,
@@ -511,6 +517,7 @@ impl Rainbow {
             split_active: false,
             split_attr: 0,
             split_col: 0,
+            split_first_nt: NO_SPLIT_NT,
             spr_fetch: 0,
             spr_count: 0,
             spr_list: [0; 8],
@@ -1210,6 +1217,7 @@ impl Rainbow {
                 | (u8::from(self.split_active) << 3),
         ]);
         out.extend_from_slice(&self.bg_ext_latch.to_le_bytes());
+        out.extend_from_slice(&self.split_first_nt.to_le_bytes());
         out.extend_from_slice(&[
             self.split_attr,
             self.split_col,
@@ -1250,6 +1258,7 @@ impl Rainbow {
         let win: [u8; 6] = r.arr();
         let [spr_hi, slow, ext, limit, oam_addr, flags] = r.arr::<6>();
         let bg_ext_latch = r.u16();
+        let split_first_nt = r.u16();
         let [split_attr, split_col, spr_fetch, spr_count] = r.arr::<4>();
         let spr_list: [u8; 8] = r.arr();
         let routine = r.u8();
@@ -1276,6 +1285,7 @@ impl Rainbow {
             || limit > 63
             || flags > 0x0F
             || (bg_ext_latch != NO_BG_EXT && bg_ext_latch > 0x07FF)
+            || (split_first_nt != NO_SPLIT_NT && !(0x2000..=0x23BF).contains(&split_first_nt))
             || split_attr > 4
             || spr_count > 8
             || spr_list.iter().any(|&i| i > 63)
@@ -1304,6 +1314,7 @@ impl Rainbow {
             win,
             oam: [spr_hi, slow, ext, limit, oam_addr, flags],
             bg_ext_latch,
+            split_first_nt,
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
@@ -1320,6 +1331,7 @@ impl Rainbow {
             win,
             oam: [spr_hi, slow, ext, limit, oam_addr, flags],
             bg_ext_latch,
+            split_first_nt,
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
@@ -1344,6 +1356,7 @@ impl Rainbow {
         self.render_window = flags & 4 != 0;
         self.split_active = flags & 8 != 0;
         self.bg_ext_latch = bg_ext_latch;
+        self.split_first_nt = split_first_nt;
         self.split_attr = split_attr;
         self.split_col = split_col;
         self.spr_fetch = spr_fetch;
@@ -1573,6 +1586,17 @@ impl Mapper for Rainbow {
 
     fn notify_ppu_read(&mut self, addr: u16) {
         self.det_read_this_cycle = true;
+        // The board watches the PPU's address bus, where the line's first
+        // nametable fetch carries the same address as the two before it,
+        // whatever data the window then substitutes. This PPU model fetches
+        // a window tile at the window's own address instead, so that one
+        // read is matched as the address the bus would have shown.
+        let addr = if addr == self.split_first_nt {
+            self.split_first_nt = NO_SPLIT_NT;
+            self.det_last_addr
+        } else {
+            addr
+        };
         if self.det_armed {
             self.det_armed = false;
             self.scanline_detected();
@@ -1661,6 +1685,9 @@ impl Mapper for Rainbow {
         self.split_active = false;
         self.split_attr = 0;
         self.bg_ext_latch = NO_BG_EXT;
+        if k == 0 {
+            self.split_first_nt = NO_SPLIT_NT;
+        }
         if self.chr_ctrl & 0x10 == 0 || k >= 34 {
             return None;
         }
@@ -1722,8 +1749,12 @@ impl Mapper for Rainbow {
         } else {
             NO_BG_EXT
         };
+        let nt_addr = 0x2000 | ((src_row / 8) << 5) | src_col;
+        if k == 0 {
+            self.split_first_nt = nt_addr;
+        }
         Some(BgSplitState {
-            nt_addr: 0x2000 | ((src_row / 8) << 5) | src_col,
+            nt_addr,
             at_addr: 0x23C0 | ((src_row / 32) << 3) | (src_col >> 2),
             fine_y: (src_row & 0x07).to_le_bytes()[0],
             chr_bank: 0,
@@ -1734,6 +1765,7 @@ impl Mapper for Rainbow {
         self.render_window = true;
         self.split_col = 0;
         self.spr_fetch = 0;
+        self.spr_count = 0;
         // The PPU holds OAMADDR at 0 through dots 257-320 of every rendered
         // line (`nesdev_wiki` "PPU registers", OAMADDR), so the board's copy
         // of it restarts with each rendered line too.
@@ -1804,6 +1836,10 @@ impl Mapper for Rainbow {
             if self.det_idle_cycles == 3 {
                 // Out of frame this only forgets the detector's history.
                 self.leave_frame();
+                // With rendering on, an idle run means the PPU stopped
+                // fetching (line 240 or vblank): its accesses from here on
+                // are not rendering fetches.
+                self.render_window = false;
             }
         }
         self.det_read_this_cycle = false;
@@ -1850,6 +1886,7 @@ impl Mapper for Rainbow {
         self.split_active = false;
         self.split_attr = 0;
         self.split_col = 0;
+        self.split_first_nt = NO_SPLIT_NT;
         self.bg_ext_latch = NO_BG_EXT;
         self.spr_fetch = 0;
         self.spr_count = 0;
@@ -2166,6 +2203,7 @@ struct T23 {
     win: [u8; 6],
     oam: [u8; 6],
     bg_ext_latch: u16,
+    split_first_nt: u16,
     counters: [u8; 4],
     spr_list: [u8; 8],
     routine: u8,
@@ -2176,7 +2214,7 @@ struct T23 {
 /// Bytes of the tier 2-3 block ([`Rainbow::push_t23`]).
 const T23_STATE_LEN: usize = 2 * 7 + 8 // pulses, saw
     + 5 + 6 + 6 // audio / fill, window, sprite + OAM
-    + 2 + 4 + 8 // ext latch, split / sprite counters, sprite list
+    + 2 + 2 + 4 + 8 // ext latch, first window fetch, counters, sprite list
     + 1 + 2 + 2; // OAM routine
 
 /// A cursor over a length-checked save-state blob.

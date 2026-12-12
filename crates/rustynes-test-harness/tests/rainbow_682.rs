@@ -342,3 +342,41 @@ fn window_split_draws_on_the_console() {
         assert_eq!(px(x, y), px(16, 16), "({x}, {y}) is outside");
     }
 }
+
+/// The scanline IRQ still counts lines under a full-width window: each
+/// line's first nametable fetch then reads the window, and the detector must
+/// still see the three matching addresses the PPU bus carries (the
+/// substitution is data, not address, on the board). The program enables a
+/// window over the whole screen, scrolled seven columns so its addresses
+/// differ from the background's, arms the IRQ on line 20 and counts it.
+#[test]
+fn the_scanline_irq_counts_lines_under_a_full_window() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA9, 0x10, 0x8D, 0x20, 0x41,             // window on
+        0xA9, 0x1F, 0x8D, 0x71, 0x41,             // columns 0-31
+        0xA9, 0xEF, 0x8D, 0x73, 0x41,             // lines 0-239
+        0xA9, 0x07, 0x8D, 0x74, 0x41,             // coarse X scroll 7
+        0xA9, 0x80, 0x8D, 0x6E, 0x41,             // IRQ -> $804D
+        0xA9, 0x4D, 0x8D, 0x6F, 0x41,
+        0xA9, 0x02, 0x8D, 0x6B, 0x41,
+        0xA9, 0x14, 0x8D, 0x50, 0x41,             // line 20
+        0xA9, 0x01, 0x8D, 0x53, 0x41, 0x8D, 0x51, 0x41,
+        0xA9, 0x18, 0x8D, 0x01, 0x20, 0x58,
+        0x4C, 0x4A, 0x80,                         // $804A: JMP *
+        0x48, 0xAD, 0x50, 0x41, 0x85, 0x10,       // $804D: $10 = line
+        0xAD, 0x51, 0x41, 0xE6, 0x13, 0x68, 0x40, // acknowledge, count
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..12 {
+        nes.run_frame();
+    }
+    let irqs = nes.peek(0x0013);
+    assert!(
+        (5..=12).contains(&irqs),
+        "one scanline IRQ a frame, got {irqs}"
+    );
+    assert_eq!(nes.peek(0x0010), 20, "and on line 20");
+}

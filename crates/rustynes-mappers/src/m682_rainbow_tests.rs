@@ -1825,3 +1825,46 @@ fn oamaddr_restarts_with_each_rendered_line() {
     m.notify_scanline_start();
     assert_eq!(m.oam_addr, 0, "rendering: held at 0 through dots 257-320");
 }
+
+#[test]
+fn a_window_over_the_first_fetch_does_not_hide_the_line() {
+    // A full-width window: the line's first nametable fetch (dot 1, screen
+    // column 2) reads the window's address, but the bus carries the same
+    // address as the two fetches before it, so the line is still detected.
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.cpu_write(0x4174, 7);
+    rendering(&mut m);
+    render_line(&mut m, 0x2000); // ends with the dot-337/339 pair
+    m.notify_scanline_start();
+    let s = m.bg_split_state(0, 0).expect("the window covers column 2");
+    assert_ne!(s.nt_addr, 0x2000);
+    m.notify_ppu_read(s.nt_addr);
+    m.notify_ppu_read(0x23C0);
+    assert!(m.in_frame, "line 0 detected through the window");
+    // Only the first fetch is translated.
+    assert_eq!(m.split_first_nt, NO_SPLIT_NT);
+}
+
+#[test]
+fn a_new_line_forgets_the_last_lines_sprites() {
+    let mut m = board();
+    m.spr_count = 3;
+    m.notify_scanline_start();
+    assert_eq!(m.spr_count, 0);
+}
+
+#[test]
+fn the_fetch_window_closes_when_the_ppu_stops_fetching() {
+    let mut m = board();
+    rendering(&mut m);
+    assert!(m.rendering());
+    m.notify_ppu_read(0x2000);
+    idle(&mut m, 4);
+    assert!(
+        !m.rendering(),
+        "line 240: idle, so no longer rendering fetches"
+    );
+}
