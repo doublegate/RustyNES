@@ -248,12 +248,22 @@ run --required-check "" 7
 check "an empty --required-check is a usage error" '[ "$RC" = 2 ] && has "usage:"'
 
 reset_fixtures
+run --required-check
+check "--required-check with no argument at all is a usage error" '[ "$RC" = 2 ] && has "usage:"'
 run --required-check 7
-check "--required-check with no name is a usage error" '[ "$RC" = 2 ] && has "usage:"'
+check "--required-check that eats the PR number leaves a usage error" '[ "$RC" = 2 ] && has "usage:"'
 run --required-check --explain 7
 check "a flag is not taken as a check name" '[ "$RC" = 2 ] && has "usage:"'
-run --required-check "CI success" --required-check "CI success" 7
-check "a repeated --required-check is evaluated once" '[ "$RC" = 0 ] && ! has FAIL'
+run --explain --required-check "CI success" --required-check "CI success" 7
+check "a repeated --required-check is evaluated once" \
+  '[ "$RC" = 0 ] && [ "$(grep -cF "required check '"'"'CI success'"'"' is SUCCESS" <<< "$OUT")" = 1 ]'
+# Names that contain spaces, or are words of another name, are all distinct checks.
+run --required-check "CI success" --required-check "CI" --required-check "build (ubuntu)" --required-check "build" 7
+check "a check name inside another is still required" \
+  '[ "$RC" = 1 ] && has "FAIL: required check '"'"'CI'"'"' is MISSING" && has "FAIL: required check '"'"'build'"'"' is MISSING" && has "NOT merge-ready: 2 check(s) failed"'
+run --required-check "build" --required-check "lint" --required-check "build lint" 7
+check "a name spanning two others is still required" \
+  '[ "$RC" = 1 ] && has "FAIL: required check '"'"'build lint'"'"' is MISSING"'
 fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "SUCCESS"}'
 run 7
 check "a commit-status (StatusContext) CI success counts" '[ "$RC" = 0 ]'

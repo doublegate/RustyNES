@@ -49,10 +49,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -R|--repo) [ $# -ge 2 ] || usage; REPO="$2"; shift 2 ;;
     # A check name never starts with `-`: `--required-check --explain 7` is a usage error, not a
-    # check called "--explain". A repeated name is kept once.
+    # check called "--explain". A repeated name is kept once, compared EXACTLY: check names
+    # contain spaces ("CI success"), so a space-joined substring test would drop "CI" after it.
     --required-check)
       [ $# -ge 2 ] && [ -n "$2" ] && [[ $2 != -* ]] || usage
-      [[ " ${REQUIRED_CHECKS[*]:-} " == *" $2 "* ]] || REQUIRED_CHECKS+=("$2")
+      dup=0
+      if [ "${#REQUIRED_CHECKS[@]}" -gt 0 ]; then
+        for existing in "${REQUIRED_CHECKS[@]}"; do [ "$existing" != "$2" ] || dup=1; done
+      fi
+      [ "$dup" = 1 ] || REQUIRED_CHECKS+=("$2")
       shift 2 ;;
     --explain) EXPLAIN=1; shift ;;
     # The header comment, through the line before `set -euo pipefail`, is the help text.
@@ -62,8 +67,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
-# `${arr[*]:-}`: expanding an empty array under `set -u` is an error on bash < 4.4.
-[ -n "${REQUIRED_CHECKS[*]:-}" ] || REQUIRED_CHECKS=("CI success")
+# `${#arr[@]}`, not `"${arr[@]}"`: expanding an empty array under `set -u` errors on bash < 4.4.
+[ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || REQUIRED_CHECKS=("CI success")
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
   || { echo "invalid repo '$REPO'" >&2; exit 2; }
 
