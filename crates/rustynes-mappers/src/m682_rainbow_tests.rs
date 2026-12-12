@@ -3,6 +3,9 @@
 //! and IRQ rule of `rainbow-net` `NES/mapper-doc.md`. Each names the rule it
 //! pins; the mutant that each one catches is listed in the v3.7.4 PR.
 
+// Test fixtures write page indices and register halves as bytes on purpose.
+#![allow(clippy::cast_possible_truncation)]
+
 use super::*;
 
 /// 1 MiB of PRG-ROM whose every 4 KiB page opens with its page index (low
@@ -985,4 +988,35 @@ fn ram_sizes_past_the_board_are_refused() {
     assert!(Rainbow::new(prg(8), chr(16), 256 * 1024, 0, false).is_ok());
     assert!(Rainbow::new(prg(8), chr(16), 512 * 1024, 0, false).is_err());
     assert!(Rainbow::new(prg(8), chr(16), 0, 512 * 1024, false).is_err());
+}
+
+#[test]
+fn load_state_refuses_unreachable_scanline_combinations() {
+    let m = board();
+    let blob = m.save_state();
+    // The flags word is the last two bytes of the fixed block (bit 1
+    // pending, bit 2 In-Frame); the jitter count is byte 68.
+    let (flags, jitter) = (FIXED_STATE_LEN - 2, 68);
+    assert_eq!(blob[jitter - 2], m.scan_latch);
+    let mut n = board();
+    let mut bad = blob.clone();
+    bad[flags] |= 0b010;
+    assert!(n.load_state(&bad).is_err(), "pending out of frame");
+    let mut bad = blob.clone();
+    bad[jitter] = 3;
+    bad[flags] |= 0b100;
+    assert!(n.load_state(&bad).is_err(), "jitter with nothing pending");
+    let mut ok = blob;
+    ok[jitter] = 3;
+    ok[flags] |= 0b110;
+    assert!(n.load_state(&ok).is_ok(), "pending in frame, counting");
+}
+
+#[test]
+fn reset_clears_the_detector_idle_count() {
+    let mut m = board();
+    idle(&mut m, 2);
+    m.det_read_this_cycle = true;
+    m.reset();
+    assert_eq!((m.det_idle_cycles, m.det_read_this_cycle), (0, false));
 }

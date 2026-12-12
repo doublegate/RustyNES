@@ -1056,7 +1056,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 prg_rom,
                 chr_rom,
                 h.prg_ram_window() as usize,
-                (h.chr_ram_size + h.chr_nvram_size) as usize,
+                h.chr_ram_size.saturating_add(h.chr_nvram_size) as usize,
                 h.has_battery,
             )
             .map_err(|e| RomError::InvalidConfig(e.to_string()))?,

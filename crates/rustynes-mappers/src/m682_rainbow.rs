@@ -117,8 +117,6 @@
 //! Tier 3 (extended modes) and tier 2 (audio) registers are accepted and
 //! ignored by this tier; `docs/mappers.md` lists what each tier covers.
 
-#![allow(clippy::cast_possible_truncation)]
-
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
@@ -677,10 +675,10 @@ impl Rainbow {
     /// when nothing drives the bus.
     fn peek_prg(&self, addr: u16) -> Option<u8> {
         match addr {
-            0xFFFA if self.vec_ctrl & 0x01 != 0 => return Some(self.nmi_vec as u8),
-            0xFFFB if self.vec_ctrl & 0x01 != 0 => return Some((self.nmi_vec >> 8) as u8),
-            0xFFFE if self.vec_ctrl & 0x02 != 0 => return Some(self.irq_vec as u8),
-            0xFFFF if self.vec_ctrl & 0x02 != 0 => return Some((self.irq_vec >> 8) as u8),
+            0xFFFA if self.vec_ctrl & 0x01 != 0 => return Some(self.nmi_vec.to_le_bytes()[0]),
+            0xFFFB if self.vec_ctrl & 0x01 != 0 => return Some(self.nmi_vec.to_le_bytes()[1]),
+            0xFFFE if self.vec_ctrl & 0x02 != 0 => return Some(self.irq_vec.to_le_bytes()[0]),
+            0xFFFF if self.vec_ctrl & 0x02 != 0 => return Some(self.irq_vec.to_le_bytes()[1]),
             _ => {}
         }
         let low = usize::from(addr & 0x0FFF);
@@ -916,7 +914,8 @@ impl Mapper for Rainbow {
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         let a = usize::from(addr & 0x1FFF);
         match self.chr_slots[a >> 9] {
-            Src::Rom(o) => Some(wrap(o + (a & 0x1FF), self.chr_rom.len()) as u32),
+            // CHR-ROM is at most 8 MiB (`Rainbow::new`), so the offset fits.
+            Src::Rom(o) => u32::try_from(wrap(o + (a & 0x1FF), self.chr_rom.len())).ok(),
             _ => None,
         }
     }
@@ -1033,8 +1032,12 @@ impl Mapper for Rainbow {
     }
 
     fn reset(&mut self) {
-        // The scanline tracking restarts with the registers.
+        // The scanline tracking restarts with the registers, idle count
+        // included, so the state after a reset does not depend on where in
+        // a CPU cycle it landed.
         self.leave_frame();
+        self.det_read_this_cycle = false;
+        self.det_idle_cycles = 0;
         self.apply_reset_table();
     }
 
@@ -1077,12 +1080,7 @@ impl Mapper for Rainbow {
         MapperDebugInfo {
             mapper_id: 682,
             name: "Rainbow (682)".into(),
-            mirroring: match self.mirroring_summary() {
-                Mirroring::Horizontal => "Horizontal",
-                Mirroring::Vertical => "Vertical",
-                Mirroring::SingleScreenA | Mirroring::SingleScreenB => "SingleScreen",
-                _ => "MapperControlled",
-            },
+            mirroring: crate::mapper::mirroring_name(self.mirroring_summary()),
             prg_banks,
             chr_banks,
             irq_state: vec![
@@ -1220,6 +1218,10 @@ impl Mapper for Rainbow {
             || nt_ctrl[4] & 0xD0 != 0x80
             || !(SCAN_OFFSET_MIN..=SCAN_OFFSET_MAX).contains(&scan_offset)
             || det_match_count > 2
+            // Out of frame nothing is counted or pending; nothing pending
+            // means a zero jitter count.
+            || (bits & 0b100 == 0 && (reads_since_detect != 0 || bits & 0b10 != 0))
+            || (bits & 0b10 == 0 && scan_jitter != 0)
             || det_idle_cycles > 3
             || auto_addr > 0x1FFF
             || vec_ctrl > 3

@@ -90,7 +90,9 @@ fn super_tilt_bro_boots_offline_to_its_menu() {
         let h = fnv1a(nes.run_frame());
         if let Some(dir) = &dump {
             if frame % 10 == 0 {
-                std::fs::write(format!("{dir}/f{frame:05}.rgba"), nes.framebuffer()).unwrap();
+                let path = format!("{dir}/f{frame:05}.rgba");
+                std::fs::write(&path, nes.framebuffer())
+                    .unwrap_or_else(|e| panic!("cannot write {path}: {e}"));
             }
             println!("frame {frame} hash {h:#018x}");
         }
@@ -157,4 +159,64 @@ fn a_cpu_4011_read_reaches_the_board_and_acknowledges() {
         "the CPU-cycle IRQ was active before the read"
     );
     assert_eq!(nes.peek(0x0011), 0x00, "the $4011 read acknowledged it");
+}
+
+/// The scanline IRQ, driven by the real 2C02's fetches through
+/// `Mapper::notify_ppu_read`, and vector redirection taken by the real 6502.
+///
+/// The program turns the APU frame IRQ off, waits two vblanks, redirects IRQ to `irq` and NMI to `nmi`
+/// (`$416B-$416F`), arms the scanline IRQ on line 20 at offset 1, turns
+/// rendering and the NMI on, and spins. `irq` stores `$4150` (the current
+/// line), `$4161` (the IRQ status) and `$4151` (In-Frame / `HBlank`, which
+/// acknowledges) to `$10-$12` and counts in `$13`; `nmi` counts in `$16`.
+/// The ROM's own vectors point at handlers that would write `$EE` to `$14`
+/// / `$15`, so a vector that was not redirected shows.
+#[test]
+fn the_scanline_irq_and_vector_redirection_work_on_the_console() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A,             // SEI CLD LDX #$FF TXS
+        0xA9, 0x40, 0x8D, 0x17, 0x40,             // no APU frame IRQ
+        0x2C, 0x02, 0x20, 0x10, 0xFB,             // vblank
+        0x2C, 0x02, 0x20, 0x10, 0xFB,             // vblank
+        0xA9, 0x80, 0x8D, 0x6E, 0x41,             // IRQ -> $8048
+        0xA9, 0x48, 0x8D, 0x6F, 0x41,
+        0xA9, 0x80, 0x8D, 0x6C, 0x41,             // NMI -> $805C
+        0xA9, 0x5C, 0x8D, 0x6D, 0x41,
+        0xA9, 0x03, 0x8D, 0x6B, 0x41,             // redirect both
+        0xA9, 0x14, 0x8D, 0x50, 0x41,             // latch: line 20
+        0xA9, 0x01, 0x8D, 0x53, 0x41,             // offset 1
+        0x8D, 0x51, 0x41,                         // enable
+        0xA9, 0x18, 0x8D, 0x01, 0x20,             // rendering on
+        0xA9, 0x80, 0x8D, 0x00, 0x20,             // NMI on
+        0x58,                                     // CLI
+        0x4C, 0x45, 0x80,                         // $8045: JMP *
+        // $8048 irq
+        0x48, 0xAD, 0x50, 0x41, 0x85, 0x10, 0xAD, 0x61, 0x41, 0x85, 0x11,
+        0xAD, 0x51, 0x41, 0x85, 0x12, 0xE6, 0x13, 0x68, 0x40,
+        0xE6, 0x16, 0x40,                         // $805C nmi
+        0xA9, 0xEE, 0x85, 0x14, 0x40,             // $805F irq_rom
+        0xA9, 0xEE, 0x85, 0x15, 0x40,             // $8064 nmi_rom
+    ];
+    let mut rom = synthetic(&code);
+    // NMI and IRQ vectors in ROM: the handlers that must never run.
+    let prg = 16;
+    rom[prg + 0x7FFA..prg + 0x7FFC].copy_from_slice(&[0x64, 0x80]);
+    rom[prg + 0x7FFE..prg + 0x8000].copy_from_slice(&[0x5F, 0x80]);
+    let mut nes = Nes::from_rom(&rom).expect("synthetic 682 parses");
+    for _ in 0..12 {
+        nes.run_frame();
+    }
+    let irqs = nes.peek(0x0013);
+    let nmis = nes.peek(0x0016);
+    assert!(
+        (5..=12).contains(&irqs),
+        "one scanline IRQ a frame, got {irqs}"
+    );
+    assert!(nmis >= 5, "one NMI a frame, got {nmis}");
+    assert_eq!(nes.peek(0x0010), 20, "$4150 read in the handler: line 20");
+    assert_eq!(nes.peek(0x0011), 0x80, "$4161: the scanline IRQ is active");
+    assert_eq!(nes.peek(0x0012) & 0x40, 0x40, "$4151: In-Frame");
+    assert_eq!(nes.peek(0x0014), 0x00, "the ROM IRQ vector was not taken");
+    assert_eq!(nes.peek(0x0015), 0x00, "the ROM NMI vector was not taken");
 }
