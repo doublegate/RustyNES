@@ -46,6 +46,10 @@ static MAP_SETS: AtomicU32 = AtomicU32::new(0);
 static TRIGGER: AtomicBool = AtomicBool::new(false);
 /// Every line the core wrote through the fake frontend's log interface.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The lines the core logged during the one-time start-up in [`frontend`]
+/// (`retro_set_environment` through `retro_init`), kept apart because later
+/// tests clear [`LOGGED`].
+static STARTUP_LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// `input_poll` calls since the counter was last cleared.
 static POLLS: AtomicU32 = AtomicU32::new(0);
 /// `input_state` calls for `RETRO_DEVICE_JOYPAD` since last cleared.
@@ -643,6 +647,13 @@ fn frontend() -> MutexGuard<'static, ()> {
             rust_libretro::retro_set_input_state(Some(input_state));
             rust_libretro::retro_init();
         }
+        let startup = LOGGED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        *STARTUP_LOGGED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = startup;
     });
     SUPPORT_EXT.store(true, SeqCst);
     TRIGGER.store(false, SeqCst);
@@ -829,6 +840,28 @@ fn messages_reach_the_frontends_log_interface() {
     assert!(
         logged.iter().any(|line| line.starts_with("Loading ")),
         "the load message must reach the frontend's log, got {logged:?}"
+    );
+}
+
+/// v3.7.4 (`T-LIBRETRO-NOTICES`): at start-up the core tells the frontend's
+/// log, once, where the licence and the third-party notices are -- the core
+/// archive the buildbot publishes carries nothing but the library, so this
+/// line and the embedded texts (`notices`) are what a user can reach.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn startup_names_the_licence_and_the_notices_once() {
+    let _frontend = frontend();
+    let startup = STARTUP_LOGGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let hits = startup
+        .iter()
+        .filter(|line| line.as_str() == crate::notices::STARTUP_LINE)
+        .count();
+    assert_eq!(
+        hits, 1,
+        "the start-up log must carry the notices line exactly once, got {startup:?}"
     );
 }
 

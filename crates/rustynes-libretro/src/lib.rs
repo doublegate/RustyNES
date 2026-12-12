@@ -89,6 +89,7 @@ use rustynes_core::{Emu, Nes, Region, VsDualSystem};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 
+pub mod notices;
 mod options;
 
 /// Test-only switch: the next `retro_run` panics inside the frame, so the
@@ -2703,7 +2704,7 @@ impl Core for RustyNesLibretro {
         }
     }
 
-    fn on_set_environment(&mut self, _initial: bool, ctx: &mut SetEnvironmentContext) {
+    fn on_set_environment(&mut self, initial: bool, ctx: &mut SetEnvironmentContext) {
         // SAFETY: The Libretro API guarantees that the context provides a valid environment
         // callback pointer. `set_pixel_format` and `set_input_descriptors` invoke safe FFI
         // abstractions over that valid pointer.
@@ -2718,6 +2719,14 @@ impl Core for RustyNesLibretro {
                 .ok()
                 .flatten()
                 .and_then(|c| c.log);
+
+            // v3.7.4 (T-LIBRETRO-NOTICES): say once, at start-up, where the
+            // licence and the third-party notices are. The buildbot's archive
+            // carries only this library, so the texts are inside it
+            // (`notices`); this line tells a user they are there.
+            if initial {
+                self.log(retro_log_level::RETRO_LOG_INFO, notices::STARTUP_LINE);
+            }
 
             // XRGB8888 is preferred by RustyNES because it maps well to standard 32-bit GPU textures.
             if !rust_libretro::environment::set_pixel_format(cb, PixelFormat::XRGB8888) {
