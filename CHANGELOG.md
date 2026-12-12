@@ -142,7 +142,7 @@ cycle-accurate core later replaced.
 - **`pr-merge-ready.sh` has an offline selftest, in CI, and three follow-ups
   from #721's final review round.** `scripts/ci/pr-merge-ready-selftest.sh`
   serves fixtures through a `gh` stub on PATH and checks the ready verdict and
-  every FAIL line the script can print (29 cases, about a second, no network);
+  every FAIL line the script can print (37 cases, about a second, no network);
   CI's lint job runs it beside the reviewer selftest. The script now pins
   `LC_ALL=C`, because its verdicts compare timestamps as strings; asks for
   `per_page=100` on its comment and review lists; and takes

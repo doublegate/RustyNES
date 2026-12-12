@@ -161,7 +161,7 @@ run 7
 check "the three REST lists ask for per_page=100" \
   '[ "$(grep -cE "(issues/7/comments|pulls/7/comments|pulls/7/reviews)\?per_page=100 --paginate" "$STUB_DIR/calls.log")" = 3 ]'
 check "no REST list call goes out without per_page" \
-  '[ "$(grep -cE "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log")" = 3 ] && ! grep -E "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log" | grep -qv "per_page=100"'
+  '[ "$(grep -cE "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log")" = 3 ] && [ -z "$(grep -E "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log" | grep -v "per_page=100")" ]'
 # Four comments, split two and two: the agy round is on the stub's FIRST page and the maintainer's
 # answer on the SECOND, so a script that kept either page alone fails this case.
 check "the agy round (page 1) and its answer (page 2) are both read" \
@@ -248,6 +248,36 @@ run --required-check "" 7
 check "an empty --required-check is a usage error" '[ "$RC" = 2 ] && has "usage:"'
 
 reset_fixtures
+run --required-check 7
+check "--required-check with no name is a usage error" '[ "$RC" = 2 ] && has "usage:"'
+run --required-check --explain 7
+check "a flag is not taken as a check name" '[ "$RC" = 2 ] && has "usage:"'
+run --required-check "CI success" --required-check "CI success" 7
+check "a repeated --required-check is evaluated once" '[ "$RC" = 0 ] && ! has FAIL'
+fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "SUCCESS"}'
+run 7
+check "a commit-status (StatusContext) CI success counts" '[ "$RC" = 0 ]'
+fx pr.json '.statusCheckRollup[0] = {context: "CI success", state: "PENDING"}'
+run 7
+check "a pending StatusContext fails" '[ "$RC" = 1 ] && has "FAIL: required check '"'"'CI success'"'"' is PENDING"'
+
+# An inline review reply (pulls/N/comments) answers a round as a comment does.
+reset_fixtures
+fx ic.json '.[3].created_at = "2026-12-12T09:55:00Z"'
+fx rc.json '[{user: {login: "doublegate", type: "User"}, author_association: "OWNER", body: "Fixed.",
+              created_at: "2026-12-12T10:07:00Z", path: "src/a.rs"}]'
+run 7
+check "an inline review reply after the round answers it" '[ "$RC" = 0 ]'
+
+reset_fixtures
+run --explain 7
+check "--explain lists each passed check" \
+  '[ "$RC" = 0 ] && [ "$(grep -c "^ok: " <<< "$OUT")" -ge 5 ]'
+run --help
+check "--help prints the header through the requirements line" \
+  '[ "$RC" = 0 ] && has "pr-merge-ready.sh -- refuse to call a PR merge-ready" && has "Requires bash, gh" && ! has "set -euo pipefail"'
+
+reset_fixtures
 fx pr.json '.mergeable = "CONFLICTING"'
 run 7
 check "a conflicting PR fails" '[ "$RC" = 1 ] && has "FAIL: PR mergeable state is CONFLICTING"'
@@ -256,7 +286,7 @@ check "a conflicting PR fails" '[ "$RC" = 1 ] && has "FAIL: PR mergeable state i
 reset_fixtures
 run -R other-owner/other.repo --required-check "build (ubuntu)" 7
 check "-R reads the named repository, with its own required check" \
-  '[ "$RC" = 0 ] && has "merge-ready: PR other-owner/other.repo#7" && ! grep -q "doublegate" "$STUB_DIR/calls.log" && grep -qF "repos/other-owner/other.repo/issues/7/comments?per_page=100" "$STUB_DIR/calls.log" && grep -qF "owner=other-owner" "$STUB_DIR/calls.log" && grep -qF -- "-R other-owner/other.repo" "$STUB_DIR/calls.log"'
+  '[ "$RC" = 0 ] && has "merge-ready: PR other-owner/other.repo#7" && ! grep -q "doublegate" "$STUB_DIR/calls.log" && ! grep -q "RustyNES" "$STUB_DIR/calls.log" && grep -qF "name=other.repo" "$STUB_DIR/calls.log" && grep -qF "repos/other-owner/other.repo/issues/7/comments?per_page=100" "$STUB_DIR/calls.log" && grep -qF "owner=other-owner" "$STUB_DIR/calls.log" && grep -qF -- "-R other-owner/other.repo" "$STUB_DIR/calls.log"'
 
 reset_fixtures
 run -R "../x" 7

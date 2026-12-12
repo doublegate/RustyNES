@@ -48,7 +48,12 @@ usage() { echo "usage: $0 [-R owner/repo] [--required-check NAME]... [--explain]
 while [ $# -gt 0 ]; do
   case "$1" in
     -R|--repo) [ $# -ge 2 ] || usage; REPO="$2"; shift 2 ;;
-    --required-check) [ $# -ge 2 ] && [ -n "$2" ] || usage; REQUIRED_CHECKS+=("$2"); shift 2 ;;
+    # A check name never starts with `-`: `--required-check --explain 7` is a usage error, not a
+    # check called "--explain". A repeated name is kept once.
+    --required-check)
+      [ $# -ge 2 ] && [ -n "$2" ] && [[ $2 != -* ]] || usage
+      [[ " ${REQUIRED_CHECKS[*]:-} " == *" $2 "* ]] || REQUIRED_CHECKS+=("$2")
+      shift 2 ;;
     --explain) EXPLAIN=1; shift ;;
     # The header comment, through the line before `set -euo pipefail`, is the help text.
     -h|--help) sed -n '3,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
@@ -57,7 +62,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
-# `${arr[*]:-}`, not `${#arr[@]}`: an empty array under `set -u` is an error on bash < 4.4.
+# `${arr[*]:-}`: expanding an empty array under `set -u` is an error on bash < 4.4.
 [ -n "${REQUIRED_CHECKS[*]:-}" ] || REQUIRED_CHECKS=("CI success")
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
   || { echo "invalid repo '$REPO'" >&2; exit 2; }
