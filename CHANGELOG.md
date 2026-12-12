@@ -58,6 +58,7 @@ cycle-accurate core later replaced.
   so every code from `$00` to `$50` now has a name, and the header editor
   shows it. The device is recognised, not emulated: the Four Score overlay is
   four players on bit 0, and nothing selects an input device from the header.
+  A caller matching `Unassigned(0x06)` explicitly now gets the named variant.
 - **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
   synthesis MP-7), each written from its page in the local NESdev mirror with
   unit tests from the page text and a reverting mutant the tests catch:

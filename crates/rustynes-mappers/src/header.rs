@@ -228,13 +228,8 @@ expansion_devices! {
     VsSystem4016 = 0x04,
     /// `$05`: Vs. System, 1P via `$4017`.
     VsSystem4017 = 0x05,
-    /// `$06`: NES Four Score on `$4016`/`$4017` bit 0 plus a Hori 4-player
-    /// adapter on bit 1, for eight players (assigned on the wiki's "NES 2.0"
-    /// page after the rest of this table was written; added v3.7.4).
-    /// Recognised, not emulated: the core's Four Score overlay is four
-    /// players on bit 0, and nothing models the Hori adapter's bit-1 pair, so
-    /// a session for such a header runs with whatever devices the user plugs
-    /// in, as for every other code here.
+    /// `$06`: NES Four Score on bit 0 plus a Hori 4-player adapter on bit 1,
+    /// eight players. Not emulated: the Four Score overlay is bit 0 only.
     FourScoreAndHoriAdapter = 0x06,
     /// `$07`: Vs. Zapper.
     VsZapper = 0x07,
@@ -1769,7 +1764,13 @@ mod tests {
             parse_header(&out).unwrap().default_expansion_device,
             ExpansionDevice::FourScoreAndHoriAdapter
         );
-        // No code is left unassigned below `$51`.
+        // The header editor shows the device through its derived `Debug`.
+        assert_eq!(
+            format!("{:?}", parsed.default_expansion_device),
+            "FourScoreAndHoriAdapter"
+        );
+        // Both sides of the boundary: no code is left unassigned below `$51`,
+        // and every code from `$51` up still is.
         for code in 0..=0x50u8 {
             assert!(
                 !matches!(
@@ -1777,6 +1778,13 @@ mod tests {
                     ExpansionDevice::Unassigned(_)
                 ),
                 "code {code:#04x} is assigned on the wiki's NES 2.0 page"
+            );
+        }
+        for code in 0x51..=0x7Fu8 {
+            assert_eq!(
+                ExpansionDevice::from_code(code),
+                ExpansionDevice::Unassigned(code),
+                "code {code:#04x} is unassigned on the wiki's NES 2.0 page"
             );
         }
     }
