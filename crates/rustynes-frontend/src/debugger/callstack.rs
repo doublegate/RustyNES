@@ -439,6 +439,10 @@ fn profiler_rows(
             String::new()
         }
     )];
+    rows.push(format!(
+        "since Start: {} cycles (the rows below are cumulative)",
+        p.totals().cycles
+    ));
     for e in p.report().into_iter().take(top) {
         // The root has no address of its own (target 0); a zero-page label
         // at `$0000` must not name it.

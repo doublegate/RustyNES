@@ -241,6 +241,65 @@ fn an_empty_absorb_keeps_the_last_period() {
     assert_eq!(p.totals(), total);
 }
 
+/// Recursion: a routine's inclusive time counts each cycle once, however
+/// many of its own frames are open.
+///
+/// ```text
+/// C00F loop: LDX #5 / JSR $C030 / JMP $C00F
+/// C030 rec:  DEX / BEQ done / JSR rec
+/// C036 done: RTS
+/// ```
+///
+/// Every cycle inside `rec` is `rec`'s own (it calls nothing else), so its
+/// inclusive and exclusive times must be equal; charging inclusive time once
+/// per open frame would make inclusive about three times larger.
+#[test]
+fn recursion_counts_inclusive_cycles_once() {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0xA2, 0x05, 0x20, 0x30, 0xC0, 0x4C, 0x0F, 0xC0]);
+    p.resize(0x30, 0);
+    p.extend_from_slice(&[0xCA, 0xF0, 0x03, 0x20, 0x30, 0xC0, 0x60]);
+    let mut nes = Nes::from_rom(&nrom(&p, &[0x40], &[0x40])).expect("rom");
+    nes.run_frame();
+    let mut prof = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut prof, 10);
+    let rec = prof.entry_for(EntryKind::Subroutine, 0xC030).expect("rec");
+    assert!(rec.calls > 1_000, "{rec:?}");
+    assert_eq!(rec.inclusive, rec.exclusive, "{rec:?}");
+    assert!(prof.open_frames().len() <= 6, "{:?}", prof.open_frames());
+}
+
+/// A hardware IRQ (the APU frame counter's, acknowledged by reading `$4015`)
+/// is an IRQ entry, not NMI or `BRK`.
+///
+/// ```text
+/// C00F LDA #0 / STA $4017 / CLI   ; 4-step sequence, frame IRQ on
+/// C015 loop: JMP $C015
+/// C180 irq:  LDA $4015 / INC $01 / RTI   ; 7 + 4 + 5 + 6 = 22 per IRQ
+/// ```
+#[test]
+fn a_hardware_irq_is_an_irq_entry() {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0xA9, 0x00, 0x8D, 0x17, 0x40, 0x58, 0x4C, 0x15, 0xC0]);
+    let irq = [0xAD, 0x15, 0x40, 0xE6, 0x01, 0x40];
+    let mut nes = Nes::from_rom(&nrom(&p, &[0x40], &irq)).expect("rom");
+    nes.run_frame();
+    let mut prof = GuestProfiler::start(&mut nes);
+    let before = nes.cpu_bus_peek(0x0001);
+    run(&mut nes, &mut prof, 30);
+    let handled = u64::from(nes.cpu_bus_peek(0x0001).wrapping_sub(before));
+    let irq = prof.entry_for(EntryKind::Irq, 0xC180).expect("irq");
+    assert!(irq.calls >= 25, "{irq:?}");
+    assert!(
+        irq.calls == handled || irq.calls == handled + 1,
+        "{} IRQs profiled, {handled} counted",
+        irq.calls
+    );
+    per_call(irq.exclusive, irq.calls, 22, "IRQ handler");
+    assert!(prof.entry_for(EntryKind::Nmi, 0xC180).is_none());
+    assert!(prof.entry_for(EntryKind::Brk, 0xC180).is_none());
+}
+
 /// The gate on a real program: nestest, whose NMI, DMA and call mix are not
 /// hand-shaped. Every frame's attributed cycles equal its CPU cycles.
 #[test]

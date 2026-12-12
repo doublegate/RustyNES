@@ -908,7 +908,13 @@ impl<W: Write> Server<'_, W> {
             .take(usize::try_from(top).unwrap_or(32))
             .map(|e| {
                 json!({
-                    "kind": e.kind.label(), "target": format!("${:04X}", e.target),
+                    "kind": e.kind.label(),
+                    // The root has no address of its own.
+                    "target": if e.kind == rustynes_core::profiler::EntryKind::Root {
+                        Value::Null
+                    } else {
+                        json!(format!("${:04X}", e.target))
+                    },
                     "calls": e.calls, "inclusive": e.inclusive, "exclusive": e.exclusive,
                 })
             })

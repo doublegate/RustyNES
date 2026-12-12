@@ -80,6 +80,10 @@
 //!   changes) restarts the profile from zero at the next [`GuestProfiler::absorb`],
 //!   and [`GuestProfiler::start`] clears the shared trace ring so records from
 //!   an abandoned timeline are never attributed.
+//! - A routine that pulls its own return address (`PLA / PLA`, as an
+//!   inline-argument routine does before pushing an adjusted one) raises `S`
+//!   past its entry value, so its frame closes at the first `PLA` and the
+//!   rest of its body is charged to the caller.
 //! - `S` is compared as an unsigned byte; a program that wraps the stack
 //!   through `$00` confuses the return detection.
 
