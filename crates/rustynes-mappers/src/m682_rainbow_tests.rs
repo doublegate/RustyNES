@@ -1165,22 +1165,23 @@ fn mix_needs_exp6_or_exp9_and_follows_the_master_volume() {
     let mut m = board();
     assert!(m.caps().audio);
     two_loud_pulses(&mut m);
-    m.cpu_write(0x41A0, 0x80); // pulse 1 at volume 0: sum 15, off-centre
+    m.cpu_write(0x41A0, 0x80); // pulse 1 at volume 0: sum 15
     assert_eq!(m.mix_audio(), 0, "EXP6 and EXP9 off");
     m.cpu_write(0x41A9, 0x04);
     assert_eq!(m.mix_audio(), 0, "IPCM alone is not the cartridge output");
-    m.cpu_write(0x41A0, 0x8F);
     for out in [0x01u8, 0x02] {
         m.cpu_write(0x41A9, out);
-        assert_eq!(m.mix_audio(), 0, "sum 30 is the midpoint");
+        assert_eq!(m.mix_audio(), 15 * 650, "{out:#04x}: the VRC6 level");
     }
-    m.cpu_write(0x41A0, 0x80);
-    assert_eq!(m.mix_audio(), -15 * 650);
     m.cpu_write(0x41AA, 0x05);
-    assert_eq!(m.mix_audio(), -15 * 650 * 5 / 15);
+    assert_eq!(m.mix_audio(), 15 * 650 * 5 / 15, "the master volume");
+    // Silence is 0 at any master volume: enabling steps nothing.
+    m.cpu_write(0x41A3, 0x80);
+    assert_eq!(m.mix_audio(), 0);
 }
 
-#[cfg(feature = "mapper-audio")]
+// Not feature-gated: the IPCM sample is CPU-visible, so the channels run
+// in every build.
 #[test]
 fn channels_clock_once_per_m2() {
     let mut m = board();
@@ -1330,10 +1331,11 @@ fn window_start_after_stop_wraps_and_prefetch_is_the_next_line() {
     m.cpu_write(0x4172, 0);
     m.cpu_write(0x4173, 239);
     let tiles = split_line(&mut m, 50);
-    // Columns 30, 31 (fetches 28, 29), 32 & 33 wrap to 0, 1 (fetches 30,
-    // 31), and the next line's columns 0, 1 (fetches 32, 33).
+    // Columns 30, 31 (fetches 28, 29), the right-edge partial column 32
+    // (fetch 30), which goes with column 31, and the next line's columns 0
+    // and 1 (fetches 32, 33). Column 33 (fetch 31) is never on screen.
     let inside: Vec<usize> = (0..34).filter(|&k| tiles[k].is_some()).collect();
-    assert_eq!(inside, vec![28, 29, 30, 31, 32, 33]);
+    assert_eq!(inside, vec![28, 29, 30, 32, 33]);
     // Lines wrap too: start 200, stop 5 covers line 3 but not 100.
     m.cpu_write(0x4172, 200);
     m.cpu_write(0x4173, 5);
@@ -1687,4 +1689,80 @@ fn load_state_refuses_window_control_bits_no_write_sets() {
     let mut bad = blob;
     bad[at] = 0x90; // bit 4 is unused
     assert!(n.load_state(&bad).is_err());
+}
+
+#[test]
+fn the_right_edge_column_goes_with_column_31() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4173, 239);
+    for (stop, edge) in [(30u8, false), (31, true)] {
+        m.cpu_write(0x4170, 0);
+        m.cpu_write(0x4171, stop);
+        let t = split_line(&mut m, 10);
+        assert_eq!(t[30].is_some(), edge, "stop {stop}");
+        assert!(t[31].is_none(), "column 33 is never on screen");
+    }
+}
+
+#[test]
+fn the_prerender_prefetch_is_line_0_and_line_0_prefetches_line_1() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4172, 1);
+    m.cpu_write(0x4173, 1); // the window is line 1 only
+    // Pre-render: the PPU passes 0, nothing is in frame yet.
+    assert!(split_line(&mut m, 0)[32].is_none(), "line 0's tiles");
+    // Line 0: in frame, so its prefetch is line 1's.
+    m.in_frame = true;
+    m.scanline = 0;
+    let t = split_line(&mut m, 0);
+    assert!(t[0].is_none() && t[32].is_some());
+}
+
+#[test]
+fn reset_drops_the_per_fetch_state() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x30);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.notify_ppu_register_write(0x2000, 0x20);
+    rendering(&mut m);
+    assert!(m.bg_split_state(10, 0).is_some());
+    let _ = m.cpu_read(0x4280);
+    m.reset();
+    assert!(!m.rendering() && !m.sprite_16 && !m.split_active);
+    assert_eq!((m.routine, m.bg_ext_latch), (0, NO_BG_EXT));
+    assert!(m.cpu_read_unmapped(0x4281), "the routine was abandoned");
+    // `$2001` was cleared too: the next line is not a rendering line until
+    // the game writes it again.
+    m.notify_scanline_start();
+    assert!(!m.rendering());
+}
+
+#[test]
+fn fill_mode_takes_precedence_over_the_extended_modes() {
+    let mut m = board();
+    m.cpu_write(0x412A, 0x20 | 0x03);
+    m.cpu_write(0x5000, 0xFF);
+    rendering(&mut m);
+    assert_eq!(m.peek_ex_attribute(v_of(0, 0)), None);
+    assert_eq!(m.bg_ext_latch, NO_BG_EXT);
+}
+
+#[test]
+fn load_state_refuses_bad_booleans_and_routine_positions() {
+    let m = board();
+    let blob = m.save_state();
+    let mut n = board();
+    // The pulse 1 enable byte: FIXED_STATE_LEN + ctrl(1) + period(2).
+    let mut bad = blob.clone();
+    bad[FIXED_STATE_LEN + 3] = 2;
+    assert!(n.load_state(&bad).is_err(), "an enable of 2");
+    // The routine fields are the block's last five bytes.
+    let r = FIXED_STATE_LEN + T23_STATE_LEN - 5;
+    let mut bad = blob;
+    bad[r + 1] = 7; // a position with no routine
+    assert!(n.load_state(&bad).is_err(), "a position with no routine");
 }

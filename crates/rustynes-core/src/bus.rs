@@ -6264,8 +6264,8 @@ mod oam_dma_snoop_tests {
     /// v3.7.4: a `$4014` write hands the Rainbow (mapper 682) the page the
     /// OAM DMA copies (`Mapper::notify_oam_dma`), so its Sprite Extended
     /// Mode's copy of OAM follows a DMA as the cartridge edge would see it.
-    /// The mapper keeps that copy as the 256 bytes before its last 64 in its
-    /// save state (`m682_rainbow.rs`, the RAM tail).
+    /// Checked against the other path the board snoops: 256 `$2004` writes
+    /// of the same bytes leave the board in exactly the same state.
     #[test]
     fn a_4014_write_hands_the_page_to_a_board_that_snoops() {
         let mut rom = alloc::vec![
@@ -6275,18 +6275,24 @@ mod oam_dma_snoop_tests {
         prg[0x7FFC] = 0x00;
         prg[0x7FFD] = 0x80;
         rom.extend_from_slice(&prg);
-        let mut nes = crate::Nes::from_rom(&rom).expect("synthetic 682");
-        let bus = nes.bus_mut();
+        let mut by_dma = crate::Nes::from_rom(&rom).expect("synthetic 682");
+        let mut by_writes = crate::Nes::from_rom(&rom).expect("synthetic 682");
+        let bus = by_dma.bus_mut();
         assert!(bus.oam_dma_snoop);
         for i in 0..=u8::MAX {
             bus.cpu_write(0x0300 + u16::from(i), i ^ 0x5A);
         }
         bus.cpu_write(0x2003, 0x00);
         bus.cpu_write(0x4014, 0x03);
-        let state = bus.mapper.save_state();
-        let oam = &state[state.len() - 320..state.len() - 64];
-        for (i, &b) in (0..=u8::MAX).zip(oam.iter()) {
-            assert_eq!(b, i ^ 0x5A, "OAM byte {i}");
+        let other = by_writes.bus_mut();
+        other.cpu_write(0x2003, 0x00);
+        for i in 0..=u8::MAX {
+            other.cpu_write(0x2004, i ^ 0x5A);
         }
+        assert_eq!(
+            by_dma.bus_mut().mapper.save_state(),
+            by_writes.bus_mut().mapper.save_state(),
+            "the board saw the same OAM either way"
+        );
     }
 }

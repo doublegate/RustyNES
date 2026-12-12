@@ -433,7 +433,7 @@ impl Rainbow {
         let total_prg_ram = prg_ram_size.saturating_add(prg_nvram_size);
         if total_prg_ram > MAX_RAM || chr_ram_size > MAX_RAM {
             return Err(MapperError::Invalid(format!(
-                "mapper 682 PRG-RAM {prg_ram_size} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
+                "mapper 682 PRG-RAM {total_prg_ram} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
             )));
         }
         let mut m = Self {
@@ -748,7 +748,7 @@ impl Rainbow {
     /// The nametable byte the PPU sees at `addr`, side-effect free.
     fn nt_view(&self, addr: u16) -> u8 {
         if self.rendering() {
-            if self.split_active {
+            if self.split_active && self.chr_ctrl & 0x10 != 0 {
                 return self.window_byte(addr);
             }
             let table = usize::from((addr >> 10) & 0x03);
@@ -1117,6 +1117,8 @@ impl Rainbow {
             // "Values 240–255 are clamped to 239."
             0x4175 => self.win[5] = value.min(239),
             0x4190 => self.wifi_cfg = value & 0x03,
+            0x4193 => self.wifi_rx_page = value & 0x07,
+            0x4194 => self.wifi_tx_page = value & 0x07,
             0x41A0 => self.pulse1.ctrl = value,
             0x41A3 => self.pulse2.ctrl = value,
             0x41A1 => self.pulse1.period = (self.pulse1.period & 0x0F00) | u16::from(value),
@@ -1140,8 +1142,6 @@ impl Rainbow {
             0x4241 => self.oam_slow_page = value & 0x07,
             0x4242 => self.oam_ext_page = value & 0x07,
             0x4243 => self.oam_limit = value & 0x3F,
-            0x4193 => self.wifi_rx_page = value & 0x07,
-            0x4194 => self.wifi_tx_page = value & 0x07,
             // `$4191` / `$4192` writes (acknowledge, send) find no ESP, and
             // `$41FF` "must not be written by application software".
             _ => {}
@@ -1227,10 +1227,12 @@ impl Rainbow {
     /// the blob has passed.
     fn decode_t23(r: &mut Reader<'_>) -> Result<T23, MapperError> {
         let mut pulses = [Vrc6Pulse::default(), Vrc6Pulse::default()];
-        for p in &mut pulses {
+        let mut enables = [0u8; 3];
+        for (p, en) in pulses.iter_mut().zip(enables.iter_mut()) {
             p.ctrl = r.u8();
             p.period = r.u16();
-            p.enabled = r.u8() != 0;
+            *en = r.u8();
+            p.enabled = *en != 0;
             p.timer = r.u16();
             p.step = r.u8();
         }
@@ -1239,7 +1241,8 @@ impl Rainbow {
             period: r.u16(),
             ..Vrc6Saw::default()
         };
-        saw.enabled = r.u8() != 0;
+        enables[2] = r.u8();
+        saw.enabled = enables[2] != 0;
         saw.timer = r.u16();
         saw.step = r.u8();
         saw.acc = r.u8();
@@ -1276,7 +1279,16 @@ impl Rainbow {
             || split_attr > 4
             || spr_count > 8
             || spr_list.iter().any(|&i| i > 63)
-            || routine > 2;
+            || routine > 2
+            || enables.iter().any(|&e| e > 1)
+            // No routine: no position. A routine under way has served at
+            // least its first byte, from `$4280` / `$4282` on, and at most
+            // the slow update's 64 x 4 x 5 bytes.
+            || (routine == 0 && (routine_pos != 0 || routine_next != 0))
+            || (routine != 0
+                && (routine_pos == 0
+                    || routine_pos > 1280
+                    || !(0x4281..=0x4783).contains(&routine_next)));
         if bad {
             return Err(MapperError::Invalid(
                 "mapper 682 audio or extended-mode state holds a value no write produces".into(),
@@ -1608,6 +1620,13 @@ impl Mapper for Rainbow {
 
     fn peek_ex_attribute(&mut self, v: u16) -> Option<ExAttribute> {
         let ctrl = self.nt_ctrl[usize::from((v >> 10) & 0x03)];
+        // Fill mode supplies the tile and the palette itself ("the same tile
+        // index ($4124) and background palette ($4125) at every position"),
+        // so it takes precedence over the extended modes, as in the window.
+        if ctrl & 0x20 != 0 {
+            self.bg_ext_latch = NO_BG_EXT;
+            return None;
+        }
         let ext = self.ext_byte(ctrl, usize::from(v & 0x03FF));
         // "10: Background Extended Mode": the tile's pattern fetches use the
         // per-tile 4K bank; "01: Attribute Extended Mode": its palette.
@@ -1636,16 +1655,30 @@ impl Mapper for Rainbow {
         self.split_col = self.split_col.saturating_add(1);
         self.split_active = false;
         self.split_attr = 0;
+        self.bg_ext_latch = NO_BG_EXT;
         if self.chr_ctrl & 0x10 == 0 || k >= 34 {
             return None;
         }
+        // One vertical coordinate for the whole line: the PPU's own line
+        // number, and the next line for the two prefetched tiles. The PPU
+        // passes 0 on the pre-render line too; its prefetch is line 0's, and
+        // In-Frame (set at line 0's detection, clear through vblank) tells
+        // the two apart.
         let (col, y) = if k < 32 {
-            ((k + 2) & 0x1F, scanline_y)
-        } else if self.in_frame {
-            (k - 32, u16::from(self.scanline) + 1)
-        } else {
-            // The pre-render line prefetches line 0's first two tiles.
+            (k + 2, scanline_y)
+        } else if scanline_y == 0 && !self.in_frame {
             (k - 32, 0)
+        } else {
+            (k - 32, scanline_y + 1)
+        };
+        // Column 32 is the partial tile at the right edge (seen with a fine X
+        // scroll): it belongs to the window when column 31 does, so a window
+        // reaching the right edge reaches it, and a window starting at column
+        // 0 does not wrap onto it. Column 33 is never on screen.
+        let col = match col {
+            32 => 31,
+            33 => return None,
+            c => c,
         };
         let within = |v: u16, start: u16, stop: u16| {
             if start <= stop {
@@ -1734,10 +1767,11 @@ impl Mapper for Rainbow {
         // on the cartridge audio path when EXP6 or EXP9 is enabled (`$41A9`
         // bits 0-1; both off after reset, so a game hears nothing until it
         // turns one on).
+        // Not centred: silence is 0 whatever `$41A9` and `$41AA` say, so
+        // turning an output on or changing the master volume with the
+        // channels quiet steps nothing.
         if self.audio_out & 0x03 != 0 {
-            (i32::from(self.audio_sum()) - 30)
-                * i32::from(VRC6_MIX_SCALE)
-                * i32::from(self.master_vol)
+            i32::from(self.audio_sum()) * i32::from(VRC6_MIX_SCALE) * i32::from(self.master_vol)
                 / 15
         } else {
             0
@@ -1763,12 +1797,12 @@ impl Mapper for Rainbow {
         if self.scan_pending {
             self.scan_jitter = self.scan_jitter.wrapping_add(1);
         }
-        #[cfg(feature = "mapper-audio")]
-        {
-            self.pulse1.clock();
-            self.pulse2.clock();
-            self.saw.clock();
-        }
+        // The channels run whether or not `mapper-audio` mixes them: the
+        // IPCM sample is CPU-visible at `$4011`, so it must not depend on a
+        // build feature (only `mix_audio` does).
+        self.pulse1.clock();
+        self.pulse2.clock();
+        self.saw.clock();
         // "This bit is toggled on every falling edge of M2."
         self.parity = !self.parity;
         // "While enabled, a non-zero counter is decremented once per CPU
@@ -1790,6 +1824,22 @@ impl Mapper for Rainbow {
         self.leave_frame();
         self.det_read_this_cycle = false;
         self.det_idle_cycles = 0;
+        // A console reset clears the PPU's `$2000` / `$2001` without a CPU
+        // write the board could see, so the snooped copies and every
+        // per-fetch latch restart too, and a routine under way is
+        // abandoned.
+        self.sprite_16 = false;
+        self.mask_render = false;
+        self.render_window = false;
+        self.split_active = false;
+        self.split_attr = 0;
+        self.split_col = 0;
+        self.bg_ext_latch = NO_BG_EXT;
+        self.spr_fetch = 0;
+        self.spr_count = 0;
+        self.routine = 0;
+        self.routine_pos = 0;
+        self.routine_next = 0;
         self.apply_reset_table();
     }
 
