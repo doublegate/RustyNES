@@ -33,8 +33,8 @@ cycle-accurate core later replaced.
   reader's current address and bytes remaining, and whether a DMA request is
   pending. The same state is in `rustynes-mcp`'s `cpu_state` (a `dmc` object)
   and under `rustynes-dap`'s Registers scope (an expandable `DMC` entry).
-  New read-only API: `rustynes_core::DmcDebugView` in
-  `Nes::apu_snapshot().dmc_state`, and `Apu::dmc_shift_register` /
+  New read-only API: `Nes::dmc_snapshot()` returning a `DmcDebugView`
+  (`#[non_exhaustive]`; `ApuDebugView` is unchanged), and `Apu::dmc_shift_register` /
   `dmc_sample_buffer` / `dmc_current_addr` / `dmc_bytes_remaining`. Panel
   tests pin the rows against planted programs (a 17-byte sample played out,
   the shifter tracking `$FF >> (8 - bits_remaining)`), with mutants caught.
@@ -51,9 +51,11 @@ cycle-accurate core later replaced.
   testbench reads the 23-column CSV and rejects flag bit 4: without `--sync`
   all seven nestest artifacts are byte-identical to the previous exporter's,
   and with it the 5,062,680 records equal the default stream once bit 4 is
-  masked. `CycleRecord::sync` and `Observable::sync` carry it; the core sets
-  it only with `irq-timing-trace` and `cpu-instr-cycle-trace`, so default
-  builds compile none of it.
+  masked. The bits ride beside the records (`IrqTrace::syncs`,
+  `SyncIrqArtifacts::syncs`, `Observable::encode_with_sync` /
+  `decode_with_sync`), so `CycleRecord`, `Observable` and `IrqArtifacts` keep
+  their fields; the core sets them only with `irq-timing-trace` and
+  `cpu-instr-cycle-trace`, so default builds compile none of it.
 - **A guest 6502 profiler (v3.7.4 DB-3), behind the new default-off
   `guest-profiler` feature.** Inclusive and exclusive CPU cycles and call
   counts per `JSR` target and per NMI, IRQ and `BRK` handler, with per-frame

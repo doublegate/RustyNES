@@ -549,7 +549,7 @@ impl Session {
         let c = self.nes.cpu_snapshot();
         // v3.7.4 DB-1: the DMC's internals ride the register view, since the
         // DMC's DMA steals CPU cycles and so explains timings this view shows.
-        let d = self.nes.apu_snapshot().dmc_state;
+        let d = self.nes.dmc_snapshot();
         ToolOutput::json(json!({
             "pc": c.pc, "a": c.a, "x": c.x, "y": c.y, "s": c.s, "p": c.p,
             "cycles": c.cycles, "jammed": c.jammed, "frame": self.nes.frame(),

@@ -827,7 +827,7 @@ impl<W: Write> Server<'_, W> {
                 }));
             }
             REF_DMC => {
-                let d = engine.nes().apu_snapshot().dmc_state;
+                let d = engine.nes().dmc_snapshot();
                 let buffer = d
                     .sample_buffer
                     .map_or_else(|| "empty".to_owned(), |b| format!("${b:02X}"));

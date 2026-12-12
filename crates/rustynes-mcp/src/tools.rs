@@ -19,14 +19,21 @@ use serde::Deserialize;
 
 use crate::input::PadsArg;
 
-/// Every declared tool, in catalogue order.
+/// Every declared tool, in catalogue order. A slice, so its type is the same
+/// with and without the `guest-profiler` feature (Cargo features must stay
+/// additive): the feature only lengthens it by `profile`.
 #[cfg(not(feature = "guest-profiler"))]
-pub const TOOL_NAMES: [&str; 25] = BASE_TOOL_NAMES;
+pub const TOOL_NAMES: &[&str] = &BASE_TOOL_NAMES;
 
-/// Every declared tool, in catalogue order: the base set plus `profile`
-/// (v3.7.4 DB-3, the `guest-profiler` feature).
+/// Every declared tool, in catalogue order. A slice, so its type is the same
+/// with and without the `guest-profiler` feature: the base set plus `profile`
+/// (v3.7.4 DB-3).
 #[cfg(feature = "guest-profiler")]
-pub const TOOL_NAMES: [&str; 26] = {
+pub const TOOL_NAMES: &[&str] = &PROFILED_TOOL_NAMES;
+
+/// The base set plus `profile`.
+#[cfg(feature = "guest-profiler")]
+const PROFILED_TOOL_NAMES: [&str; 26] = {
     let mut names = [""; 26];
     let mut i = 0;
     while i < BASE_TOOL_NAMES.len() {

@@ -88,6 +88,7 @@ pub fn show(
     nes: &mut Nes,
 ) {
     let apu = nes.apu_snapshot();
+    let dmc = nes.dmc_snapshot();
     let ports = [nes.controller_snapshot(0), nes.controller_snapshot(1)];
     state.pulse1.push(f32::from(apu.pulse1) / 15.0);
     state.pulse2.push(f32::from(apu.pulse2) / 15.0);
@@ -129,7 +130,7 @@ pub fn show(
             egui::CollapsingHeader::new("DMC internals")
                 .default_open(true)
                 .show(ui, |ui| {
-                    for row in dmc_rows(&apu.dmc_state) {
+                    for row in dmc_rows(&dmc) {
                         ui.monospace(row);
                     }
                 });
@@ -255,7 +256,7 @@ mod tests {
         for _ in 0..80 {
             nes.step_instruction();
         }
-        let d = nes.apu_snapshot().dmc_state;
+        let d = nes.dmc_snapshot();
         // The memory reader advances the address once per byte it fetches,
         // so address and count stay in step mid-sample (nesdev APU DMC,
         // "Memory reader").
@@ -291,7 +292,7 @@ mod tests {
         let mut checked = 0;
         for _ in 0..1_500 {
             nes.step_instruction();
-            let d = nes.apu_snapshot().dmc_state;
+            let d = nes.dmc_snapshot();
             if d.silence || d.bits_remaining == 0 {
                 continue;
             }
@@ -314,7 +315,7 @@ mod tests {
         let mut nes = Nes::from_rom(&nrom(DMC_PROGRAM)).expect("rom");
         // Two frames is ~59,000 cycles; the sample is 17 x 8 x 54 = 7,344.
         run_two_frames(&mut nes);
-        let d = nes.apu_snapshot().dmc_state;
+        let d = nes.dmc_snapshot();
         let rows = dmc_rows(&d);
         // 136 zero bits from 64 floor the DAC at 0; the reader stopped one
         // past the 17th byte; the buffer drained; no DMA is owed.
@@ -387,6 +388,7 @@ mod tests {
         let before = nes.snapshot();
         for _ in 0..3 {
             let _ = nes.apu_snapshot();
+            let _ = nes.dmc_snapshot();
             let _ = nes.controller_snapshot(0);
             let _ = nes.controller_snapshot(1);
         }

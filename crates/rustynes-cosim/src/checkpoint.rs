@@ -134,13 +134,6 @@ pub struct Observable {
     pub irq_line_at_low: bool,
     /// The same pin, sampled on the high half.
     pub irq_line_at_high: bool,
-    /// v3.7.4 DB-2 — the 6502's SYNC: this cycle is an opcode fetch. Carried
-    /// only by [`Self::from_cycle_record_with_sync`]; the default projection
-    /// [`Self::from_cycle_record`] leaves it `false`, so the default wire
-    /// stream, its hashes and the `MiSTer` testbench that reimplements them are
-    /// unchanged (that testbench's decoder rejects flag bit 4). It is DUT-
-    /// observable, not pin-observable: the 2A03 brings no SYNC pin out.
-    pub sync: bool,
 }
 
 impl Observable {
@@ -191,20 +184,7 @@ impl Observable {
             nmi_line: r.nmi_line,
             irq_line_at_low: r.irq_pending_mapper_at_low || r.irq_pending_apu_at_low,
             irq_line_at_high: r.irq_pending_mapper_at_high || r.irq_pending_apu_at_high,
-            // Excluded from the default projection; see the field.
-            sync: false,
         }
-    }
-
-    /// [`Self::from_cycle_record`] with the SYNC bit carried (v3.7.4 DB-2),
-    /// the projection `nes_golden_export --sync` uses. Every other field is
-    /// the default projection's, so masking flag bit 4 out of this stream's
-    /// encoding gives the default stream back byte for byte.
-    #[must_use]
-    pub const fn from_cycle_record_with_sync(r: &CycleRecord) -> Self {
-        let mut o = Self::from_cycle_record(r);
-        o.sync = r.sync;
-        o
     }
 
     /// The fixed little-endian wire encoding, pinned by a test.
@@ -212,7 +192,8 @@ impl Observable {
     /// Layout, byte offsets: `cpu_cycle` 0..8, `pc` 8..10, `bus_addr` 10..12,
     /// `bus_data` 12, `bus_access` 13, flags 14, pad 15. Flag bits: 0
     /// `put_cycle`, 1 `nmi_line`, 2 `irq_line_at_low`, 3 `irq_line_at_high`,
-    /// 4 `sync` (v3.7.4, zero unless the stream was projected with SYNC). The trailing pad byte
+    /// 4 `sync` (v3.7.4; always zero here, set only by
+    /// [`Self::encode_with_sync`]). The trailing pad byte
     /// is explicit and always zero so the C++ side cannot accidentally hash
     /// uninitialised struct padding -- the classic way two correct
     /// implementations of the same layout disagree.
@@ -224,8 +205,7 @@ impl Observable {
         let flags = (self.put_cycle as u8)
             | ((self.nmi_line as u8) << 1)
             | ((self.irq_line_at_low as u8) << 2)
-            | ((self.irq_line_at_high as u8) << 3)
-            | ((self.sync as u8) << 4);
+            | ((self.irq_line_at_high as u8) << 3);
         [
             c[0],
             c[1],
@@ -244,6 +224,35 @@ impl Observable {
             flags,
             0,
         ]
+    }
+
+    /// v3.7.4 DB-2 — [`Self::encode`] with the 6502 SYNC (opcode-fetch) bit
+    /// in flag bit 4, the encoding `nes_golden_export --sync` writes. With
+    /// `sync == false` it is [`Self::encode`] byte for byte. SYNC travels
+    /// beside the observable rather than in it, so this public struct is
+    /// unchanged; the default stream, its hashes and the `MiSTer` testbench
+    /// that reimplements them (whose decoder rejects bit 4) are untouched.
+    #[must_use]
+    pub const fn encode_with_sync(&self, sync: bool) -> [u8; ENCODED_LEN] {
+        let mut e = self.encode();
+        e[14] |= (sync as u8) << 4;
+        e
+    }
+
+    /// v3.7.4 DB-2 — parse one record written by [`Self::encode_with_sync`],
+    /// returning the SYNC bit beside the observable. [`Self::decode`] keeps
+    /// refusing flag bit 4, as a reader of the default stream should.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::decode`], except that flag bit 4 is accepted.
+    pub fn decode_with_sync(bytes: &[u8]) -> Result<(Self, bool), &'static str> {
+        let mut b: [u8; ENCODED_LEN] = bytes
+            .try_into()
+            .map_err(|_| "observable record is not 16 bytes")?;
+        let sync = b[14] & 0x10 != 0;
+        b[14] &= !0x10;
+        Ok((Self::decode(&b)?, sync))
     }
 }
 
@@ -275,7 +284,7 @@ impl Observable {
         let b: [u8; ENCODED_LEN] = bytes
             .try_into()
             .map_err(|_| "observable record is not 16 bytes")?;
-        if b[14] & 0xE0 != 0 {
+        if b[14] & 0xF0 != 0 {
             return Err("observable record has undefined flag bits set");
         }
         if b[15] != 0 {
@@ -294,7 +303,6 @@ impl Observable {
             nmi_line: b[14] & 2 != 0,
             irq_line_at_low: b[14] & 4 != 0,
             irq_line_at_high: b[14] & 8 != 0,
-            sync: b[14] & 0x10 != 0,
         })
     }
 }
@@ -310,6 +318,18 @@ pub fn observables_to_bytes(records: &[Observable]) -> Vec<u8> {
     let mut out = Vec::with_capacity(records.len() * ENCODED_LEN);
     for r in records {
         out.extend_from_slice(&r.encode());
+    }
+    out
+}
+
+/// v3.7.4 DB-2 — [`observables_to_bytes`] with each record's SYNC bit
+/// ([`Observable::encode_with_sync`]); `syncs` is in step with `records`, and
+/// a missing entry reads as `false`.
+#[must_use]
+pub fn observables_to_bytes_with_sync(records: &[Observable], syncs: &[bool]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(records.len() * ENCODED_LEN);
+    for (i, r) in records.iter().enumerate() {
+        out.extend_from_slice(&r.encode_with_sync(syncs.get(i).copied().unwrap_or(false)));
     }
     out
 }
@@ -376,15 +396,26 @@ impl Hasher {
 
     /// Fold one cycle in, emitting a checkpoint when the interval is reached.
     pub fn push(&mut self, o: &Observable) {
-        for b in o.encode() {
+        self.push_encoded(o.cpu_cycle, o.encode());
+    }
+
+    /// v3.7.4 DB-2 — [`Self::push`] with the SYNC bit folded in (flag bit 4,
+    /// [`Observable::encode_with_sync`]). With `sync == false` the hash is
+    /// [`Self::push`]'s.
+    pub fn push_with_sync(&mut self, o: &Observable, sync: bool) {
+        self.push_encoded(o.cpu_cycle, o.encode_with_sync(sync));
+    }
+
+    fn push_encoded(&mut self, cpu_cycle: u64, encoded: [u8; ENCODED_LEN]) {
+        for b in encoded {
             self.state ^= u64::from(b);
             self.state = self.state.wrapping_mul(FNV_PRIME);
         }
-        self.last_cycle = o.cpu_cycle;
+        self.last_cycle = cpu_cycle;
         self.counted += 1;
         if self.counted.is_multiple_of(self.interval) {
             self.checkpoints.push(Checkpoint {
-                through_cycle: o.cpu_cycle,
+                through_cycle: cpu_cycle,
                 hash: self.state,
             });
         }
@@ -736,7 +767,6 @@ mod tests {
             dmc_bits_remaining_post: 0,
             dmc_silence_post: false,
             dmc_buffer_full_post: false,
-            sync: false,
         }
     }
 
@@ -751,7 +781,6 @@ mod tests {
             nmi_line: false,
             irq_line_at_low: cycle.is_multiple_of(7),
             irq_line_at_high: cycle.is_multiple_of(11),
-            sync: false,
         }
     }
 
@@ -779,7 +808,6 @@ mod tests {
             nmi_line: false,
             irq_line_at_low: true,
             irq_line_at_high: false,
-            sync: false,
         };
         assert_eq!(
             o.encode(),
@@ -1349,27 +1377,33 @@ mod tests {
     /// projection never sets it, so the default stream is the pre-v3.7.4
     /// stream byte for byte.
     #[test]
-    fn sync_is_flag_bit_four_and_absent_from_the_default_projection() {
-        let mut r = record(42);
-        r.sync = true;
-        let plain = Observable::from_cycle_record(&r);
-        let with = Observable::from_cycle_record_with_sync(&r);
-        assert!(!plain.sync, "the default projection carries no SYNC");
-        assert!(with.sync);
-        let (a, b) = (plain.encode(), with.encode());
-        assert_eq!(b[14], a[14] | 0x10, "SYNC is bit 4 of the flag byte");
-        let mut masked = b;
+    fn sync_is_flag_bit_four_and_absent_from_the_default_encoding() {
+        let o = obs(42);
+        let (plain, with) = (o.encode(), o.encode_with_sync(true));
+        assert_eq!(with[14], plain[14] | 0x10, "SYNC is bit 4 of the flag byte");
+        let mut masked = with;
         masked[14] &= !0x10;
-        assert_eq!(masked, a, "SYNC moves nothing but bit 4");
-        r.sync = false;
-        assert_eq!(Observable::from_cycle_record_with_sync(&r).encode(), a);
+        assert_eq!(masked, plain, "SYNC moves nothing but bit 4");
+        assert_eq!(o.encode_with_sync(false), plain);
+        assert_eq!(Observable::decode_with_sync(&with), Ok((o, true)));
+        assert_eq!(Observable::decode_with_sync(&plain), Ok((o, false)));
+        // The default reader still refuses a SYNC-carrying record.
+        assert!(Observable::decode(&with).is_err());
+        // And the hash with every SYNC false is the default hash.
+        let (mut a, mut b) = (Hasher::new(4), Hasher::new(4));
+        for c in 0..16 {
+            a.push(&obs(c));
+            b.push_with_sync(&obs(c), false);
+        }
+        assert_eq!(a.finish(), b.finish());
     }
 
     /// The decoder refuses what it does not understand rather than silently
     /// ignoring it.
     ///
-    /// Byte 15 is a reserved pad and bits 5-7 of byte 14 are undefined (bit 4
-    /// is SYNC since v3.7.4). A
+    /// Byte 15 is a reserved pad and bits 4-7 of byte 14 are undefined to the
+    /// default reader (bit 4 is SYNC since v3.7.4, read by
+    /// `decode_with_sync`). A
     /// producer writing something there is a producer this reader no longer
     /// understands, and reading its records as if nothing had changed is how a
     /// format divergence becomes a DUT divergence.
@@ -1389,18 +1423,22 @@ mod tests {
             "undefined flag bit accepted"
         );
 
-        // v3.7.4 DB-2: bit 4 is SYNC, defined, and round-trips.
+        // v3.7.4 DB-2: bit 4 is SYNC. The default reader refuses it (the
+        // pre-v3.7.4 behaviour, unchanged); `decode_with_sync` accepts it,
+        // and refuses bits 5-7 just the same.
         let mut sync = good;
         sync[14] |= 0x10;
-        let decoded = Observable::decode(&sync).expect("bit 4 is SYNC");
-        assert!(decoded.sync);
-        assert_eq!(decoded.encode(), sync);
-        assert_eq!(
-            Observable {
-                sync: false,
-                ..decoded
-            },
-            Observable::decode(&good).expect("good")
+        assert!(
+            Observable::decode(&sync).is_err(),
+            "SYNC in the default stream"
+        );
+        let (decoded, bit) = Observable::decode_with_sync(&sync).expect("bit 4 is SYNC");
+        assert!(bit);
+        assert_eq!(decoded.encode_with_sync(bit), sync);
+        assert_eq!(decoded, Observable::decode(&good).expect("good"));
+        assert!(
+            Observable::decode_with_sync(&flags).is_err(),
+            "bit 5 accepted"
         );
 
         let mut access = good;

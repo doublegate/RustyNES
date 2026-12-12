@@ -831,7 +831,7 @@ pub struct SystemBus {
     /// instruction (`trace_instr`) or a hardware-interrupt sequence
     /// (`trace_interrupt_fetch`), and consumed by the next cycle whose bus
     /// access is the CPU's own read, which `trace_end_cycle` then stamps
-    /// `CycleRecord::sync`. A DMA's halt and transfer cycles before that read
+    /// the record's SYNC bit (`IrqTrace::syncs`). A DMA's halt and transfer cycles before that read
     /// are DMA accesses, so they never consume it. Observation only: nothing
     /// in the emulation reads it.
     #[cfg(feature = "irq-timing-trace")]
@@ -5100,10 +5100,9 @@ impl Bus for SystemBus {
             dmc_bits_remaining_post: self.apu.dmc_bits_remaining(),
             dmc_silence_post: self.apu.dmc_silence(),
             dmc_buffer_full_post: self.apu.dmc_buffer_full(),
-            sync,
         };
         if let Some(t) = self.irq_trace.as_mut() {
-            t.push(rec);
+            t.push_with_sync(rec, sync);
         }
     }
 }

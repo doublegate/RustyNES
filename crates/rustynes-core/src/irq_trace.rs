@@ -274,14 +274,6 @@ pub struct CycleRecord {
     pub dmc_silence_post: bool,
     /// DMC sample-buffer-occupied flag at end-of-cycle.
     pub dmc_buffer_full_post: bool,
-    /// v3.7.4 DB-2 — the 6502's SYNC output: this cycle is an opcode fetch
-    /// (an instruction's first cycle, or the discarded fetch that opens a
-    /// hardware-interrupt sequence). Observation only, and only produced with
-    /// `cpu-instr-cycle-trace` on (it is `false` otherwise). The 2A03 brings
-    /// no SYNC pin out, so this is the 6502 core's internal T1 state, recovered
-    /// from the instruction boundary. Not in [`IrqTrace::to_csv`]'s 23
-    /// columns; [`IrqTrace::to_csv_with_sync`] appends it.
-    pub sync: bool,
 }
 
 /// Per-CPU-cycle IRQ trace.
@@ -294,6 +286,14 @@ pub struct CycleRecord {
 #[derive(Debug)]
 pub struct IrqTrace {
     records: Vec<CycleRecord>,
+    /// v3.7.4 DB-2 — the 6502's SYNC output per record, in step with
+    /// `records`: `true` when that cycle is an opcode fetch (an instruction's
+    /// first cycle, or the discarded fetch that opens a hardware-interrupt
+    /// sequence). Kept beside [`CycleRecord`] rather than in it, so that
+    /// public struct is unchanged. Only produced with `cpu-instr-cycle-trace`
+    /// on (all `false` otherwise). The 2A03 brings no SYNC pin out, so this is
+    /// the 6502 core's T1 state recovered from the instruction boundary.
+    syncs: Vec<bool>,
     /// Service-cycle (vector-fetch) events captured by the CPU's
     /// `service_interrupt` path via `Bus::notify_irq_service`.  Added
     /// Phase 1.2 of Track C1 attempt 14 to close the schema asymmetry
@@ -328,6 +328,7 @@ impl IrqTrace {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             records: Vec::with_capacity(capacity),
+            syncs: Vec::with_capacity(capacity),
             // Service events are vastly rarer than per-cycle records
             // (interrupts service ≪ once per ~1k cycles on the target
             // ROMs).  Start with a small capacity that grows as needed.
@@ -367,11 +368,26 @@ impl IrqTrace {
 
     /// Push a new record.  Silently drops if the buffer is at capacity.
     pub fn push(&mut self, rec: CycleRecord) {
+        self.push_with_sync(rec, false);
+    }
+
+    /// [`Self::push`] with the record's SYNC bit (v3.7.4 DB-2); the bit is
+    /// dropped with the record when the trace is full.
+    pub fn push_with_sync(&mut self, rec: CycleRecord, sync: bool) {
         if self.records.len() < self.capacity {
             self.records.push(rec);
+            self.syncs.push(sync);
         } else {
             self.overflow = self.overflow.saturating_add(1);
         }
+    }
+
+    /// v3.7.4 DB-2 — the SYNC bit of each record, in step with
+    /// [`Self::records`].
+    #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
+    pub fn syncs(&self) -> &[bool] {
+        &self.syncs
     }
 
     /// Borrow the service events captured so far.
@@ -444,7 +460,7 @@ impl IrqTrace {
     }
 
     /// v3.7.4 DB-2 — [`Self::to_csv`] with a 24th column, `sync`, appended
-    /// (the 6502 opcode-fetch bit, [`CycleRecord::sync`]). The first 23
+    /// (the 6502 opcode-fetch bit, [`Self::syncs`]). The first 23
     /// columns of every line are byte-identical to [`Self::to_csv`]'s, so a
     /// reader of the 23-column golden that splits on commas and ignores
     /// trailing fields reads it unchanged; the default stays 23 columns
@@ -491,7 +507,7 @@ impl IrqTrace {
         );
         out.push_str(if with_sync { ",sync\n" } else { "\n" });
         let mut prev: Option<&CycleRecord> = None;
-        for r in &self.records {
+        for (i, r) in self.records.iter().enumerate() {
             if !keep(r, prev) {
                 prev = Some(r);
                 continue;
@@ -536,7 +552,8 @@ impl IrqTrace {
                 r.bus_data,
             );
             if with_sync {
-                let _ = write!(&mut out, ",{}", u8::from(r.sync));
+                let sync = self.syncs.get(i).copied().unwrap_or(false);
+                let _ = write!(&mut out, ",{}", u8::from(sync));
             }
             out.push('\n');
             prev = Some(r);
@@ -661,7 +678,6 @@ mod tests {
             dmc_bits_remaining_post: 0,
             dmc_silence_post: false,
             dmc_buffer_full_post: false,
-            sync: false,
         }
     }
 

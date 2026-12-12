@@ -26,7 +26,7 @@
 //! the suite stays fast while still crossing NMIs.
 
 use rustynes_cosim::Oracle;
-use rustynes_cosim::checkpoint::{ENCODED_LEN, Observable};
+use rustynes_cosim::checkpoint::{ENCODED_LEN, Observable, observables_to_bytes_with_sync};
 
 const FRAMES: u64 = 12;
 const CAPACITY: usize = 400_000;
@@ -37,38 +37,46 @@ fn rom() -> Vec<u8> {
     std::fs::read(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
-fn run(sync: bool) -> rustynes_cosim::IrqArtifacts {
+/// One run's artifacts, and the SYNC bits beside its observables (all
+/// `false` for a default run).
+fn run(sync: bool) -> (rustynes_cosim::IrqArtifacts, Vec<bool>) {
     let mut o = Oracle::new(&rom(), 0).expect("parse rom");
     o.enable_irq_trace(CAPACITY);
     o.advance_frames(FRAMES);
-    let a = if sync {
-        o.take_irq_artifacts_with_sync(4096)
+    let (a, syncs) = if sync {
+        let s = o.take_irq_artifacts_with_sync(4096).expect("armed");
+        (s.artifacts, s.syncs)
     } else {
-        o.take_irq_artifacts(4096)
-    }
-    .expect("the trace was armed");
+        let a = o.take_irq_artifacts(4096).expect("armed");
+        let n = a.observables.len();
+        (a, vec![false; n])
+    };
     assert!(
         a.checkpoints.is_ok(),
         "the trace overflowed; raise CAPACITY"
     );
-    a
+    assert_eq!(syncs.len(), a.observables.len());
+    (a, syncs)
 }
 
 #[test]
 fn sync_moves_nothing_but_flag_bit_four() {
-    let plain = run(false);
-    let with = run(true);
+    let (plain, _) = run(false);
+    let (with, syncs) = run(true);
     assert_eq!(plain.observables.len(), with.observables.len());
     assert!(
         plain.observables.len() > 300_000,
         "the window is {} cycles, short of 12 frames",
         plain.observables.len()
     );
-    for (p, w) in plain.observables.iter().zip(&with.observables) {
-        let mut masked: [u8; ENCODED_LEN] = w.encode();
+    assert_eq!(plain.observables, with.observables, "the observables moved");
+    let bytes = observables_to_bytes_with_sync(&with.observables, &syncs);
+    for (i, p) in plain.observables.iter().enumerate() {
+        let mut masked = [0u8; ENCODED_LEN];
+        masked.copy_from_slice(&bytes[i * ENCODED_LEN..(i + 1) * ENCODED_LEN]);
+        assert_eq!(masked[14] & 0x10 != 0, syncs[i], "cycle {}", p.cpu_cycle);
         masked[14] &= !0x10;
         assert_eq!(masked, p.encode(), "cycle {} moved", p.cpu_cycle);
-        assert!(!p.sync, "the default projection carries SYNC");
     }
     let (pl, wl): (Vec<&str>, Vec<&str>) =
         (plain.csv.lines().collect(), with.csv.lines().collect());
@@ -86,9 +94,9 @@ fn sync_moves_nothing_but_flag_bit_four() {
 
 #[test]
 fn sync_marks_every_opcode_fetch_and_nothing_else() {
-    let with = run(true);
+    let (with, syncs) = run(true);
     let obs: &[Observable] = &with.observables;
-    let sync: Vec<usize> = (0..obs.len()).filter(|&i| obs[i].sync).collect();
+    let sync: Vec<usize> = (0..obs.len()).filter(|&i| syncs[i]).collect();
     assert!(sync.len() > 100_000, "{} SYNC cycles", sync.len());
     let mut interrupt_fetches = 0;
     for (k, &i) in sync.iter().enumerate() {
@@ -113,10 +121,10 @@ fn sync_marks_every_opcode_fetch_and_nothing_else() {
         }
     }
     assert!(interrupt_fetches > 0, "the window crossed no NMI");
-    for w in obs.windows(2) {
+    for (i, w) in obs.windows(2).enumerate() {
         if w[1].pc != w[0].pc {
             assert!(
-                w[1].sync,
+                syncs[i + 1],
                 "PC changed off a SYNC cycle at {}",
                 w[1].cpu_cycle
             );
@@ -154,9 +162,9 @@ fn dmc_dma_cycles_never_carry_sync_and_a_stolen_fetch_still_gets_one() {
     let mut o = Oracle::new(&rom, 0).expect("rom");
     o.enable_irq_trace(CAPACITY);
     o.advance_frames(4);
-    let a = o.take_irq_artifacts_with_sync(4096).expect("armed");
-    assert!(a.checkpoints.is_ok(), "the trace overflowed");
-    let obs = &a.observables;
+    let s = o.take_irq_artifacts_with_sync(4096).expect("armed");
+    assert!(s.artifacts.checkpoints.is_ok(), "the trace overflowed");
+    let (obs, syncs) = (&s.artifacts.observables, &s.syncs);
     let dma = |x: &Observable| x.bus_access == 3 || x.bus_access == 4;
     let dma_cycles = obs.iter().filter(|x| dma(x)).count();
     assert!(
@@ -166,11 +174,11 @@ fn dmc_dma_cycles_never_carry_sync_and_a_stolen_fetch_still_gets_one() {
     let mut stolen_fetches = 0;
     for (i, x) in obs.iter().enumerate() {
         assert!(
-            !(x.sync && dma(x)),
+            !(syncs[i] && dma(x)),
             "SYNC on a DMA cycle at {}",
             x.cpu_cycle
         );
-        if x.sync {
+        if syncs[i] {
             assert_eq!(x.bus_access, 1, "SYNC off a CPU read at {}", x.cpu_cycle);
             assert_eq!(
                 x.bus_addr, x.pc,

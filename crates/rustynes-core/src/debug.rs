@@ -90,9 +90,6 @@ pub struct ApuDebugView {
     pub frame_irq: bool,
     /// DMC IRQ pending.
     pub dmc_irq: bool,
-    /// v3.7.4 DB-1 — the DMC's internal units, which the channel output alone
-    /// does not show.
-    pub dmc_state: DmcDebugView,
 }
 
 /// v3.7.4 DB-1 — the DMC channel's internals: the output unit, the sample
@@ -100,11 +97,15 @@ pub struct ApuDebugView {
 ///
 /// Every field is read through a `const` getter; taking the view changes no
 /// state, so the determinism contract holds with any debugger surface open.
+/// Taken by [`crate::Nes::dmc_snapshot`]; a separate view rather than a field
+/// of [`ApuDebugView`], so that struct is unchanged. `#[non_exhaustive]`, so
+/// a later field is not a breaking change.
 // Four bools: silence, DMA pending, IRQ enable and loop are four distinct
 // hardware flags and the view exists to name them, so a bitfield would hide
 // exactly what it is for.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DmcDebugView {
     /// The output unit's shift register; bit 0 is the next delta applied to
     /// the DAC.
@@ -141,6 +142,7 @@ pub struct DmcDebugView {
 /// that ENDS a read, so a read leaves a shift owed, which `pending_shift`
 /// shows and the next read applies first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct ControllerDebugView {
     /// The buttons the frontend holds, in report order (bit 0 = A, 1 = B,
     /// 2 = Select, 3 = Start, 4 = Up, 5 = Down, 6 = Left, 7 = Right).

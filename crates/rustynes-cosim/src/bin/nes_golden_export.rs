@@ -763,10 +763,11 @@ fn write(path: &Path, bytes: &[u8]) {
 fn write_irq_artifacts(o: &mut Oracle, base: &Path, interval: u64, sync: bool) -> (usize, usize) {
     let taken = if sync {
         o.take_irq_artifacts_with_sync(interval)
+            .map(|s| (s.artifacts, Some(s.syncs)))
     } else {
-        o.take_irq_artifacts(interval)
+        o.take_irq_artifacts(interval).map(|a| (a, None))
     };
-    let Some(a) = taken else {
+    let Some((a, syncs)) = taken else {
         eprintln!("  WARNING: irq trace was armed but returned nothing");
         return (0, 0);
     };
@@ -781,7 +782,10 @@ fn write_irq_artifacts(o: &mut Oracle, base: &Path, interval: u64, sync: bool) -
     let observable_count = a.observables.len();
     write(
         &suffixed(base, "obs.bin"),
-        &rustynes_cosim::checkpoint::observables_to_bytes(&a.observables),
+        &syncs.as_ref().map_or_else(
+            || rustynes_cosim::checkpoint::observables_to_bytes(&a.observables),
+            |s| rustynes_cosim::checkpoint::observables_to_bytes_with_sync(&a.observables, s),
+        ),
     );
 
     match a.checkpoints {

@@ -3150,18 +3150,26 @@ impl Nes {
             external: apu.external_out(),
             frame_irq: apu.frame_irq_pending(),
             dmc_irq: apu.dmc_irq_pending(),
-            dmc_state: crate::debug::DmcDebugView {
-                shift_register: apu.dmc_shift_register(),
-                bits_remaining: apu.dmc_bits_remaining(),
-                silence: apu.dmc_silence(),
-                sample_buffer: apu.dmc_sample_buffer(),
-                current_addr: apu.dmc_current_addr(),
-                bytes_remaining: apu.dmc_bytes_remaining(),
-                dma_pending: apu.dmc_dma_pending(),
-                dac: apu.dmc.dac,
-                irq_enable: apu.dmc.irq_enable,
-                loop_flag: apu.dmc.loop_flag,
-            },
+        }
+    }
+
+    /// v3.7.4 DB-1 — the DMC channel's internals (shift register, bits
+    /// remaining, sample buffer, memory reader, DMA request). Read-only; a
+    /// separate view so [`ApuDebugView`] keeps its fields.
+    #[must_use]
+    pub const fn dmc_snapshot(&self) -> crate::debug::DmcDebugView {
+        let apu = self.bus.apu();
+        crate::debug::DmcDebugView {
+            shift_register: apu.dmc_shift_register(),
+            bits_remaining: apu.dmc_bits_remaining(),
+            silence: apu.dmc_silence(),
+            sample_buffer: apu.dmc_sample_buffer(),
+            current_addr: apu.dmc_current_addr(),
+            bytes_remaining: apu.dmc_bytes_remaining(),
+            dma_pending: apu.dmc_dma_pending(),
+            dac: apu.dmc.dac,
+            irq_enable: apu.dmc.irq_enable,
+            loop_flag: apu.dmc.loop_flag,
         }
     }
 
