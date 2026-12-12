@@ -1766,3 +1766,62 @@ fn load_state_refuses_bad_booleans_and_routine_positions() {
     bad[r + 1] = 7; // a position with no routine
     assert!(n.load_state(&bad).is_err(), "a position with no routine");
 }
+
+#[test]
+fn a_state_saved_after_a_routine_finishes_loads() {
+    let mut m = board();
+    m.cpu_write(0x4243, 0);
+    let mut a = 0x4280u16;
+    while m.cpu_read(a) != 0x60 {
+        a += 1;
+    }
+    assert_eq!((m.routine, m.routine_pos, m.routine_next), (0, 0, 0));
+    let blob = m.save_state();
+    let mut n = board();
+    n.load_state(&blob)
+        .expect("a finished routine leaves a loadable state");
+    // Mid-routine states load too, at either entry point.
+    let _ = m.cpu_read(0x4282);
+    let _ = m.cpu_read(0x4283);
+    let blob = m.save_state();
+    n.load_state(&blob).expect("mid ext update");
+}
+
+#[test]
+fn window_fill_suppresses_both_extended_modes() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.cpu_write(0x412F, 0x20 | 0x03);
+    m.cpu_write(0x5000, 0xFF);
+    rendering(&mut m);
+    let s = m.bg_split_state(0, 0).expect("inside");
+    assert_eq!(m.bg_ext_latch, NO_BG_EXT);
+    assert_eq!(m.split_attr, 0);
+    assert_eq!(m.nametable_fetch(s.at_addr), Some(0x00), "the fill palette");
+}
+
+#[test]
+fn the_right_edge_column_reads_the_next_source_column() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.cpu_write(0x4174, 3);
+    let t = split_line(&mut m, 0);
+    // Fetch 29 is column 31 (source 2), fetch 30 column 32 (source 3).
+    assert_eq!(t[29].expect("31").nt_addr & 0x1F, 2);
+    assert_eq!(t[30].expect("32").nt_addr & 0x1F, 3);
+}
+
+#[test]
+fn oamaddr_restarts_with_each_rendered_line() {
+    let mut m = board();
+    m.notify_ppu_register_write(0x2003, 0x40);
+    m.notify_scanline_start();
+    assert_eq!(m.oam_addr, 0x40, "not rendering: kept");
+    m.notify_ppu_register_write(0x2001, 0x18);
+    m.notify_scanline_start();
+    assert_eq!(m.oam_addr, 0, "rendering: held at 0 through dots 257-320");
+}

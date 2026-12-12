@@ -1285,10 +1285,13 @@ impl Rainbow {
             // least its first byte, from `$4280` / `$4282` on, and at most
             // the slow update's 64 x 4 x 5 bytes.
             || (routine == 0 && (routine_pos != 0 || routine_next != 0))
+            // A routine under way has served `routine_pos` bytes from its
+            // entry point (`$4280` slow, `$4282` ext), at most 64 x 4 x 5
+            // (slow) or 64 x 5 (ext).
+            || (routine == 1 && (routine_pos == 0 || routine_pos > 1280))
+            || (routine == 2 && (routine_pos == 0 || routine_pos > 320))
             || (routine != 0
-                && (routine_pos == 0
-                    || routine_pos > 1280
-                    || !(0x4281..=0x4783).contains(&routine_next)));
+                && routine_next != (0x4280 + 2 * (u16::from(routine) - 1)).wrapping_add(routine_pos));
         if bad {
             return Err(MapperError::Invalid(
                 "mapper 682 audio or extended-mode state holds a value no write produces".into(),
@@ -1422,6 +1425,8 @@ impl Mapper for Rainbow {
                     let (byte, last) = self.routine_byte(kind, pos);
                     if last {
                         self.routine = 0;
+                        self.routine_pos = 0;
+                        self.routine_next = 0;
                     } else {
                         self.routine = kind;
                         self.routine_pos = pos + 1;
@@ -1597,7 +1602,7 @@ impl Mapper for Rainbow {
     }
 
     fn ppu_read_sprite(&mut self, addr: u16) -> u8 {
-        if self.spr_fetch == 0 {
+        if self.spr_fetch == 0 && self.chr_ctrl & 0x20 != 0 {
             self.evaluate_sprites();
         }
         let slot = self.spr_fetch / 2;
@@ -1675,7 +1680,9 @@ impl Mapper for Rainbow {
         // scroll): it belongs to the window when column 31 does, so a window
         // reaching the right edge reaches it, and a window starting at column
         // 0 does not wrap onto it. Column 33 is never on screen.
-        let col = match col {
+        // The bounds test takes column 32 as 31; its source column is still
+        // 32 + the coarse scroll, the tile after column 31's.
+        let bounds_col = match col {
             32 => 31,
             33 => return None,
             c => c,
@@ -1689,7 +1696,7 @@ impl Mapper for Rainbow {
         };
         if y >= 240
             || !within(
-                u16::from(col),
+                u16::from(bounds_col),
                 u16::from(self.win[0]),
                 u16::from(self.win[1]),
             )
@@ -1704,10 +1711,13 @@ impl Mapper for Rainbow {
         let ctrl = self.nt_ctrl[4];
         let ext = self.ext_byte(ctrl, usize::from((src_row / 8) * 32 + src_col));
         self.split_active = true;
-        if ctrl & 0x01 != 0 {
+        // Fill mode supplies the tile and palette, so it suppresses both
+        // extended modes here as on the four nametables.
+        let fill = ctrl & 0x20 != 0;
+        if ctrl & 0x01 != 0 && !fill {
             self.split_attr = (ext >> 6) + 1;
         }
-        self.bg_ext_latch = if ctrl & 0x02 != 0 {
+        self.bg_ext_latch = if ctrl & 0x02 != 0 && !fill {
             self.bg_ext_bank(ext)
         } else {
             NO_BG_EXT
@@ -1724,6 +1734,12 @@ impl Mapper for Rainbow {
         self.render_window = true;
         self.split_col = 0;
         self.spr_fetch = 0;
+        // The PPU holds OAMADDR at 0 through dots 257-320 of every rendered
+        // line (`nesdev_wiki` "PPU registers", OAMADDR), so the board's copy
+        // of it restarts with each rendered line too.
+        if self.mask_render {
+            self.oam_addr = 0;
+        }
     }
 
     fn notify_vblank(&mut self) {
