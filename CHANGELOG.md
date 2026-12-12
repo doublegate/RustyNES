@@ -50,6 +50,14 @@ cycle-accurate core later replaced.
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
+- **NES 2.0 expansion device `$06`, Four Score plus Hori 4-player adapter.**
+  The wiki's "NES 2.0" page now assigns byte-15 code `$06` to an NES Four
+  Score on `$4016`/`$4017` bit 0 plus a Hori 4-player adapter on bit 1, for
+  eight players. The header parser decodes it as
+  `ExpansionDevice::FourScoreAndHoriAdapter` instead of `Unassigned(0x06)`,
+  so every code from `$00` to `$50` now has a name, and the header editor
+  shows it. The device is recognised, not emulated: the Four Score overlay is
+  four players on bit 0, and nothing selects an input device from the header.
 - **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
   synthesis MP-7), each written from its page in the local NESdev mirror with
   unit tests from the page text and a reverting mutant the tests catch:
