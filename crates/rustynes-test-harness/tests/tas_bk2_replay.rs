@@ -76,6 +76,12 @@ enum Outcome {
         /// Predicate on the machine after the last input plus the tail.
         check: fn(&mut Nes) -> bool,
     },
+    /// Never replayed: no local dump matches the movie. Running it (the right
+    /// dump staged) fails until its real outcome is recorded here.
+    NotYetReplayed {
+        /// Why it has not run.
+        why: &'static str,
+    },
     /// Desyncs. `end_fnv` is the FNV-1a of our replay's final framebuffer.
     KnownDesync {
         /// Where and how the replay leaves the movie, from its end screen.
@@ -106,28 +112,39 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Read the first member of a ZIP held in memory whose name satisfies `pred`.
-fn zip_member(archive: &[u8], pred: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).ok()?;
+/// `Ok(None)` when no member matches. A member that is not the one sought is
+/// skipped even if it cannot be opened; an error opening or reading the one
+/// sought is returned as it is, so a corrupt archive is not reported as a
+/// missing member.
+fn zip_member(archive: &[u8], pred: impl Fn(&str) -> bool) -> Result<Option<Vec<u8>>, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| e.to_string())?;
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i).ok()?;
-        let name = f.name().ok()?.into_owned();
+        let Ok(mut f) = zip.by_index(i) else {
+            continue;
+        };
+        let Ok(name) = f.name().map(std::borrow::Cow::into_owned) else {
+            continue;
+        };
         if pred(&name) {
             let mut out = Vec::new();
-            f.read_to_end(&mut out).ok()?;
-            return Some(out);
+            f.read_to_end(&mut out)
+                .map_err(|e| format!("reading `{name}`: {e}"))?;
+            return Ok(Some(out));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Unwrap TASVideos' outer ZIP if present, then read the two text members.
 /// A malformed archive is a broken local fixture, so it fails the test with
-/// a message rather than being skipped.
+/// the underlying error rather than being skipped.
 fn bk2_text(id: &str, download: &[u8]) -> (String, String) {
     let inner = zip_member(download, |n| n.to_ascii_lowercase().ends_with(".bk2"))
+        .unwrap_or_else(|e| panic!("{id}: the download is not a readable ZIP: {e}"))
         .unwrap_or_else(|| download.to_vec());
     let member = |name: &str| {
         let bytes = zip_member(&inner, |n| n == name)
+            .unwrap_or_else(|e| panic!("{id}: the .bk2 is not a readable ZIP: {e}"))
             .unwrap_or_else(|| panic!("{id}: the .bk2 has no `{name}` member"));
         String::from_utf8(bytes).unwrap_or_else(|_| panic!("{id}: `{name}` is not UTF-8"))
     };
@@ -156,9 +173,16 @@ fn sha1_hex(bytes: &[u8]) -> String {
 /// movie's; otherwise the machine after the last input plus the idle tail.
 fn replay(id: &str) -> Option<Nes> {
     let dir = tas_dir();
-    let (Ok(rom), Ok(download)) = (
-        std::fs::read(dir.join("rom").join(format!("{id}.nes"))),
-        std::fs::read(dir.join(format!("{id}.bk2"))),
+    // Only a file that is not there skips: any other I/O error is a broken
+    // local setup and fails the test with its cause.
+    let read = |path: PathBuf| match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("{id}: cannot read {}: {e}", path.display()),
+    };
+    let (Some(rom), Some(download)) = (
+        read(dir.join("rom").join(format!("{id}.nes"))),
+        read(dir.join(format!("{id}.bk2"))),
     ) else {
         eprintln!("[tas] {id}: local ROM or movie not staged; skipped");
         return None;
@@ -168,10 +192,11 @@ fn replay(id: &str) -> Option<Nes> {
     // image after the 16-byte iNES header.
     let whole = sha1_hex(&rom);
     let body = sha1_hex(rom.get(16..).unwrap_or(&[]));
-    if let Some(theirs) = header_sha1(&header)
-        && theirs != whole
-        && theirs != body
-    {
+    let Some(theirs) = header_sha1(&header) else {
+        eprintln!("[tas] {id}: the movie names no ROM (no SHA1 header); skipped");
+        return None;
+    };
+    if theirs != whole && theirs != body {
         eprintln!(
             "[tas] {id}: the local dump (SHA-1 {whole}) is not the movie's ROM ({theirs}); skipped"
         );
@@ -202,9 +227,10 @@ fn replay(id: &str) -> Option<Nes> {
     );
     if let Ok(out) = std::env::var("RUSTYNES_TAS_DUMP") {
         let path = Path::new(&out).join(format!("{id}-end.png"));
-        if std::fs::create_dir_all(&out).is_ok() && write_png(&path, nes.framebuffer()).is_ok() {
-            eprintln!("[tas] {id}: wrote {}", path.display());
-        }
+        std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{id}: cannot create {out}: {e}"));
+        write_png(&path, nes.framebuffer())
+            .unwrap_or_else(|e| panic!("{id}: cannot write {}: {e}", path.display()));
+        eprintln!("[tas] {id}: wrote {}", path.display());
     }
     Some(nes)
 }
@@ -227,6 +253,11 @@ fn run_case(case: &TasCase) {
             check(&mut nes),
             "{}: the console-verified movie did not reach its end state ({end_state}): a \
              desync. Record it in docs/accuracy-ledger.md (TI-2); do not tune for it",
+            case.id
+        ),
+        Outcome::NotYetReplayed { why } => panic!(
+            "{}: this movie now replays ({why}); look at its end screen \
+             (RUSTYNES_TAS_DUMP) and record its real outcome here and in the ledger",
             case.id
         ),
         Outcome::KnownDesync { observed, end_fnv } => {
@@ -252,9 +283,8 @@ fn run_case(case: &TasCase) {
 fn tas_7280m_super_mario_bros_2() {
     run_case(&TasCase {
         id: "7280M",
-        outcome: Outcome::KnownDesync {
-            observed: "not yet replayed on the movie's own dump",
-            end_fnv: 0,
+        outcome: Outcome::NotYetReplayed {
+            why: "no local dump matched its SHA-1 when this was written",
         },
     });
 }

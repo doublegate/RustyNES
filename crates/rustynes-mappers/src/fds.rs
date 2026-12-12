@@ -1643,6 +1643,14 @@ impl Fds {
                     // what the wire holds. Storing the stale latch there broke
                     // the block's CRC and the next block's lead-in (Tobidase
                     // Daisakusen's file-amount rewrite looped on it).
+                    //
+                    // A payload position is still written when D4 is set. The
+                    // model keeps each block's geometry from the image (the
+                    // BIOS rewrites a block in place, same length), so with D4
+                    // set the head is normally past the payload already; a
+                    // payload byte landing then is a program raising D4 early,
+                    // and storing it keeps the raw side and the resynthesized
+                    // CRC consistent with what the wire shows.
                     let crc_transfer = (self.control & 0x10) != 0;
                     if raw_off.is_some() || !crc_transfer {
                         self.wire[self.head] = self.write_data;
@@ -4720,18 +4728,30 @@ mod tests {
         let mut fds = make_device(1);
         enable_disk_io(&mut fds);
         let blk = fds.wire_map[0];
-        let payload: Vec<u8> =
+        // Rewrite the block with its last byte changed, so its CRC must be
+        // re-synthesized (a CRC left over from the image would not match).
+        let mut payload: Vec<u8> =
             fds.wire[blk.wire_payload_start..blk.wire_payload_start + blk.len].to_vec();
+        let last = payload.len() - 1;
+        payload[last] ^= 0x5A;
         seek_head(&mut fds, blk.wire_payload_start);
         write_bytes(&mut fds, &payload);
-        // End of block: CRC transfer on, write mode, CRC enabled; the latch
-        // holds a stale non-zero byte for the next five byte times.
+        let crc_pos = blk.wire_payload_start + blk.len;
+        assert_eq!(fds.head, crc_pos, "the payload write ends at the CRC");
+        // End of block: CRC transfer (D4) on; motor on (D1 = 0), write mode
+        // (D2 = 0), CRC enabled (D6), D5 set as the BIOS always sets it. The
+        // latch holds a stale non-zero byte for the next five byte times.
         fds.cpu_write(0x4025, 0b0111_0000);
         fds.update_transfer_state();
         fds.cpu_write(0x4024, 0x29);
         for _ in 0..5 * DISK_BYTE_CYCLES {
             fds.notify_cpu_cycle();
         }
+        assert_eq!(
+            fds.head,
+            crc_pos + 5,
+            "the five byte times were transferred (the write path was exercised)"
+        );
         fds.medium_write_verify()
             .expect("the CRC and the following gap survive the end-of-block CRC transfer");
     }
