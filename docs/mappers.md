@@ -1510,6 +1510,66 @@ did before, and
 the shared accumulator splits the register at three bits (`MASK = $07`) where
 the page's 136 increments bits 0-3 and inverts bits 0-3 and 4-5 separately.
 
+### v3.7.4 wave 5: mapper 682, Broke Studio's Rainbow (BestEffort)
+
+Synthesis row MP-8, decision MD-1 (BestEffort, built in tiers, Wi-Fi
+stubbed). Written from one document only, as MD-5 requires: `NES/mapper-doc.md`
+in `github.com/BrokeStudio/rainbow-net` (commit `b624abb9fba9`, 2026-12-03).
+The repository's README was read as metadata; it has no licence file and
+states no licence. No other file of that repository and no reference-emulator
+source was opened. The local mirror's `NES_2.0_Mapper_682` page is a stub
+pointing at the same document.
+
+| iNES | Sub | Board (source) | Tier | IRQ | Notes |
+|------|-----|----------------|------|-----|-------|
+| 682 | — | Rainbow (`rainbow-net` `NES/mapper-doc.md`) | BestEffort | PPU scanline (MMC5-like) + 16-bit CPU cycle | `m682_rainbow.rs`. **Tier 1 (this module so far):** PRG-ROM modes 0-4 (`$4100` bits 2-0, `1xx` = mode 4) over eight `$4108-$410F` / `$4118-$411F` register pairs, each `C....UUU` + `LLLLLLLL`, bank counted in window units, chip bit 7 = PRG-ROM / PRG-RAM; the `$6000` window in 8K or 4K+4K (`$4100` bit 7) over PRG-ROM, PRG-RAM or FPGA-RAM (`$4106-$4107` / `$4116-$4117`, `CC...UUU`); 8 KiB FPGA-RAM at `$4800` (its last 2K) and `$5000` (`$4115` bit 0); CHR modes 0-4 (`$4120` bits 2-0) over CHR-ROM or CHR-RAM (both may be present) with 14-bit banks from `$4130-$414F`, or the fixed FPGA-RAM 4K; each nametable on CIRAM (bank bit 0), CHR-RAM, FPGA-RAM (bank bits 1-0) or CHR-ROM (`$4126-$412D`); the scanline IRQ (`$4150-$4154`) and the CPU-cycle IRQ (`$4157-$415B`, `$4011` acknowledge); the FPGA-RAM auto reader/writer (`$415C-$415F`); `$4160` = `$21` (emulator, version 1); `$4161` IRQ status; NMI/IRQ vector redirection (`$416B-$416F`); and the Wi-Fi stub (`$4190` read back, `$4191` = `$00`, `$4192` = `$80`, no IRQ, no network). The reset table is applied at power-on and on a console reset. A CPU `$4011` read reaches the board through the new `Mapper::apu_window_read` hook (`drives_apu_window_reads`, false for every other board). **Tiers 2 and 3** (VRC6-like audio and IPCM; fill mode, attribute and background extended modes, window split, sprite extended mode, the auto-generated OAM routines, CIRAM pattern tables) are not in this tier. |
+
+**Scanline IRQ.** "Scanline IRQ is very close to MMC5's", so the line detector
+is the MMC5's (three reads of one nametable address, detection on the next
+read; In-Frame clears after three M2 cycles with no PPU read). The first
+detection of a frame is line 0, and `$00` is a real target. Counting the
+detection read itself as read 1, the compare is made at read `$4153`, that is
+`$4153 - 1` reads after detection: "Offset 1 corresponds to the mapper's
+detection of the start of the scanline" and each step is "two PPU dots", one
+PPU read during rendering. Latch values 242-255 never pend; pending clears with
+In-Frame. `$4151` reads HBlank (from read 128, counting the detection read,
+dot 258) and In-Frame, and acknowledges; `$4154` counts M2 cycles while
+pending. **Approximation:** this PPU model issues a sprite slot's two pattern
+reads together with the slot's second garbage nametable read, at dot 260 + 8k,
+rather than at dots 262 and 264, so in dots 258-320 the read count can run up
+to two steps (four dots) ahead of the two-dot schedule, and an offset landing
+there (about 130-160) can assert up to four dots early. Recorded in
+`docs/accuracy-ledger.md`.
+
+**Saves.** The header's PRG-NVRAM is the save: the PRG-RAM chip holds the
+non-volatile part first (bank 0, at `$6000` after power-on) and the volatile
+part after it, and only the first is persisted. A header declaring CHR-NVRAM is
+refused, since battery-backed CHR-RAM has no save path here.
+
+**The `$4151` / `$4161` contradiction** (plan MP-8). Reading A: "very close to
+MMC5's", whose `$5204` bit 7 is the pending flag, so `$4151` bit 7 would be
+pending. Reading B: the version-1 register diagram gives `$4151` as `HF.. ....`
+(HBlank, In-Frame), and the version table says version 1 "updated register
+`$4151` to remove the IRQ pending flag (now read from `$4161`)". The model
+implements B, because it reports version 1 at `$4160` and B is what version 1
+specifies field by field; A is recorded in `docs/accuracy-ledger.md`.
+
+**Choices the document leaves open**, each pinned by a unit test: registers
+outside the reset table power on at `$00`, except the `$6000` window, which
+powers on as PRG-RAM bank 0 (so `$6000` is the board's RAM, as
+`sram_cpu_window` assumes); PRG-RAM selected on a board without it floats the
+bus; readable registers drive all eight bits; writes to ROM are ignored (the
+document gives no flash protocol, so a flash save is not modelled).
+
+**Local boot check.** *Super Tilt Bro.* (sgadrat, WTFPL source; the Rainbow
+build from the itch.io Linux bundle, 1 MiB PRG-ROM, 32 KiB CHR-RAM, PAL) boots
+offline to its title screen ("PRESS ANY BUTTON", drawn by about frame 100) and,
+with Start pressed at frame 400, to its "GAME MODE" menu (drawn by about frame
+430); `rainbow_682.rs` pins the frame hashes at 300 and 700. The ROM stays
+local (`tests/roms/external/rainbow-682/local/`). Unit tests:
+`m682_rainbow_tests.rs`, one or more per register and IRQ rule, each with a
+caught mutant (listed in the PR).
+
 ### v3.7.4 wave 5: audits AO-10 to AO-15 and the mapper-136 follow-up
 
 The verdicts are in `docs/accuracy-ledger.md` ("Wave 5 audits"); the mapper
@@ -1573,8 +1633,8 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **221 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-40 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **222 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+41 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2
 adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
@@ -1582,15 +1642,15 @@ adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
 (BMC-T3H53 / BMC-D1038), 196 (the MRCM MMC3 clone), 108 (the FDS-to-cartridge
 conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
 BestEffort families; v3.7.4 adds 552 (Taito X1-017 in wired PRG order),
-183 (*Shui Guan Pipe*), 487 (AVE NINA-08) and 595 (NES-4MROM-512), all
-BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
+183 (*Shui Guan Pipe*), 487 (AVE NINA-08), 595 (NES-4MROM-512) and 682
+(Broke Studio's Rainbow), all BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
 BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
 unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **40** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **41** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested, with no accuracy gate (a few, such
 as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot
 of a local dump, compared only when that dump is staged) — the 16 NES 2.0 high-id boards
@@ -1612,8 +1672,9 @@ registers are the model's; 558 (Yànchéng YC-03-09, v3.7.2), page-only with
 its 93C66 EEPROM protocol unmodelled, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
-extra bank registers; and the four v3.7.4 page-only families, 552, 183, 487
-and 595 (16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 = 40). 111 left the list at
+extra bank registers; the four v3.7.4 page-only families, 552, 183, 487
+and 595; and 682 (Rainbow, v3.7.4 wave 5), written from a vendor document
+(16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 = 41). 111 left the list at
 v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**

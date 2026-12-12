@@ -70,6 +70,25 @@ cycle-accurate core later replaced.
   frontend call stack used moved to `rustynes_core::callflow` so both share
   it.
 
+- **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
+  IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
+  `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
+  `$6000` window over PRG-ROM, PRG-RAM or FPGA-RAM, 8 KiB FPGA-RAM at `$4800`
+  and `$5000`, five CHR modes over CHR-ROM, CHR-RAM or FPGA-RAM, per-nametable
+  chip selection, the MMC5-like scanline IRQ with its two-dot offset, the
+  16-bit CPU-cycle IRQ (with the `$4011` acknowledge), the FPGA-RAM auto
+  reader/writer, the version and IRQ-status registers and vector redirection.
+  The Wi-Fi chip is a stub: it reads idle, never interrupts and touches no
+  network. The header's PRG-NVRAM is the battery save; a header declaring
+  CHR-NVRAM is refused. The document contradicts itself on where the scanline IRQ's pending
+  flag is read (`$4151` or `$4161`); the model takes the version-1 layout and
+  records the other reading in `docs/accuracy-ledger.md`. *Super Tilt Bro.*
+  boots offline to its title and its "GAME MODE" menu (a local check; the ROM
+  is not committed). A CPU `$4011` read now reaches a board that asks for it
+  (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
+  arm, so no frame, sample or bus cycle moves. 222 mapper families (41
+  BestEffort). Audio and the extended video modes follow in a second change.
+
 - **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
   selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =
   MMC5A") and `$5209` / `$520A` run the 16-bit M2 hardware timer with its own
