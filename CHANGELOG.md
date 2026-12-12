@@ -191,6 +191,15 @@ cycle-accurate core later replaced.
   decay hangs at the start of stage 1 with the 3,000-cycle window and runs
   with 4,100 or more (AO-10, recorded; the window stays, MD-10).
 
+- **The hosted relay's rate-limit test no longer flakes on loaded CI
+  runners** (`services/hosted/`; failed on #699 and twice on #710). It sent a
+  fixed 70 batches and polled 2 s for the close, but the relay's bucket (a
+  burst of 60, refilled at 30 a second when each message is processed) trips
+  on 70 only if the relay gets through them in about 0.37 s; on a slow runner
+  nothing was over the rate. The test now sends in bursts until the close
+  arrives and waits on the close event, checking its code and reason; every
+  close wait in the suite now waits on the event (`waitForClose`, a 15 s
+  bound) instead of a 2 s poll. Test-only; the relay is unchanged.
 - **The libretro core carries its licence and third-party notices
   (`T-LIBRETRO-NOTICES`, a v3.7.3 known issue).** The libretro buildbot
   archives only the core library, so the core shipped without the GPL text and
