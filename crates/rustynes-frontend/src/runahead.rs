@@ -181,6 +181,49 @@ impl RunAhead {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    /// v3.7.4 DB-3: run-ahead (depth 1, the default) with the guest profiler
+    /// running. The visible frame is speculative and `finish` rolls it back;
+    /// its trace records must never be attributed, so every pump attributes
+    /// exactly the persistent frame's cycles.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn run_ahead_frames_never_reach_the_guest_profiler() {
+        let rom = crate::runahead::tests::profiler_rom();
+        let mut nes = Nes::from_rom(&rom).expect("rom");
+        for _ in 0..4 {
+            nes.run_frame();
+        }
+        let mut p = rustynes_core::profiler::GuestProfiler::start(&mut nes);
+        let mut ra = RunAhead::default();
+        for _ in 0..6 {
+            let before = nes.cpu().cycles;
+            ra.run_frame_ahead(&mut nes, 1);
+            ra.finish(&mut nes);
+            let t = p.absorb(&mut nes);
+            assert_eq!(t.cycles, nes.cpu().cycles - before, "{t:?}");
+            assert_eq!(t.attributed, t.cycles, "speculative cycles charged: {t:?}");
+        }
+    }
+
+    /// `loop: JSR sub / JMP loop`, `sub: NOP / RTS`, NROM, planted here.
+    #[cfg(feature = "guest-profiler")]
+    pub(super) fn profiler_rom() -> Vec<u8> {
+        let mut prg = vec![0u8; 16 * 1024];
+        let program = [
+            0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0x20, 0x20, 0xC0, 0x4C, 0x05, 0xC0,
+        ];
+        prg[..program.len()].copy_from_slice(&program);
+        prg[0x20..0x22].copy_from_slice(&[0xEA, 0x60]);
+        prg[0x3FF0] = 0x40;
+        prg[0x3FFA..0x3FFC].copy_from_slice(&[0xF0, 0xFF]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        prg[0x3FFE..0x4000].copy_from_slice(&[0xF0, 0xFF]);
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rom.extend_from_slice(&prg);
+        rom
+    }
     use super::*;
     use rustynes_core::Buttons;
     use std::path::PathBuf;

@@ -1651,10 +1651,11 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-MISTER-MMC3-C001-OR` | The `$C001` OR quirk in the sibling's MMC3, with a stem and a mutant | AM-2 | v3.7.4 wave 4 |
 | `T-MISTER-OPEN-BUS-DECAY` | The sibling's decay constant to the MD-3 default; the circular "at least 523 ms" rationale retired | AM-3 | v3.7.4 wave 4 |
 | `T-MISTER-FDS-WATCHDOG` | The FDS watchdog in the sibling's RTL | AM-4 | v3.7.4 wave 4 |
-| `T-DBG-DMC-INTERNALS` | DMC shifter, bits and bytes remaining, address and DMA pending in the APU panel, MCP and DAP | DB-1 | v3.7.4 wave 5 |
-| `T-TRACE-SYNC-BIT` | An observation-only SYNC bit in the trace and co-sim columns | DB-2 | v3.7.4 wave 5 |
-| `T-GUEST-PROFILER` | Inclusive and exclusive cycles per JSR target and interrupt handler, over DAP and MCP, behind a feature | DB-3 | v3.7.4 wave 5 |
-| `T-DBG-CONTROLLER-SHIFT` | A controller strobe and shift-register view | DB-5 | v3.7.4 wave 5 |
+| `T-DBG-DMC-INTERNALS` | DMC shifter, bits and bytes remaining, address and DMA pending in the APU panel, MCP and DAP | DB-1 | v3.7.4 wave 5 (**done**, #730) |
+| `T-TRACE-SYNC-BIT` | An observation-only SYNC bit in the trace and co-sim columns | DB-2 | v3.7.4 wave 5 (**done**, #730: opt-in `nes_golden_export --sync`; the sibling's adoption is a follow-up, `T-MISTER-SYNC-COLUMN`) |
+| `T-GUEST-PROFILER` | Inclusive and exclusive cycles per JSR target and interrupt handler, over DAP and MCP, behind a feature | DB-3 | v3.7.4 wave 5 (**done**, #730: the `guest-profiler` feature) |
+| `T-DBG-CONTROLLER-SHIFT` | A controller strobe and shift-register view | DB-5 | v3.7.4 wave 5 (**done**, #730) |
+| `T-MISTER-SYNC-COLUMN` | Adopt the oracle's opt-in SYNC column in the sibling: `tb/checkpoint.h` accepts flag bit 4, the RTL drives SYNC gated off during DMA halt and transfer cycles, and the goldens are exported with `--sync` | DB-2 follow-up (#730) | at the maintainer's choice |
 | `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 |
 | `T-COMPOSITE-BOARD-STAGE` | The board-level composite output stage as an optional filter, from published schematics | VC-1 | v3.7.4 wave 5 |
 | `T-PALETTE-DECODER-MATRICES` | Palette presets from datasheet decoder matrices | VC-2 | v3.7.4 wave 5 |

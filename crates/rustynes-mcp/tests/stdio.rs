@@ -99,7 +99,7 @@ fn an_mcp_client_drives_the_binary_over_stdio() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, rustynes_mcp::tools::TOOL_NAMES, "{list}");
+    assert_eq!(names, rustynes_mcp::tools::tool_names(), "{list}");
     let write_ram = &list["result"]["tools"][10];
     assert_eq!(write_ram["name"], "write_ram");
     assert_eq!(

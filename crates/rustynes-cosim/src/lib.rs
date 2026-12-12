@@ -582,6 +582,36 @@ impl Oracle {
     /// `-6` and `nes_golden_export` rejects `0` on the command line.
     pub fn take_irq_artifacts(&mut self, interval: u64) -> Option<IrqArtifacts> {
         let trace = self.nes.bus_mut().take_irq_trace()?;
+        Some(Self::artifacts_from(&trace, interval, None))
+    }
+
+    /// [`Self::take_irq_artifacts`] with the 6502 SYNC bit (v3.7.4 DB-2)
+    /// carried in all three artifacts: a 24th CSV column, flag bit 4 of each
+    /// observable record's encoding, and therefore the checkpoint hashes. The
+    /// observables themselves are the default projection; the bits ride
+    /// beside them in [`SyncIrqArtifacts::syncs`], so neither
+    /// [`IrqArtifacts`] nor [`checkpoint::Observable`] changes shape. Opt-in
+    /// (`nes_golden_export --sync`) because the `MiSTer` sibling's testbench
+    /// reads the default 23-column CSV and rejects flag bit 4; the default
+    /// artifacts are unchanged byte for byte.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::take_irq_artifacts`].
+    pub fn take_irq_artifacts_with_sync(&mut self, interval: u64) -> Option<SyncIrqArtifacts> {
+        let trace = self.nes.bus_mut().take_irq_trace()?;
+        let syncs = trace.syncs().to_vec();
+        let artifacts = Self::artifacts_from(&trace, interval, Some(&syncs));
+        Some(SyncIrqArtifacts { artifacts, syncs })
+    }
+
+    /// The three artifacts from one taken trace; with `syncs`, the SYNC bit
+    /// is in the CSV and the hashes.
+    fn artifacts_from(
+        trace: &rustynes_core::irq_trace::IrqTrace,
+        interval: u64,
+        syncs: Option<&[bool]>,
+    ) -> IrqArtifacts {
         let dropped = trace.overflow();
         let checkpoints = if dropped > 0 {
             Err(CheckpointError::TraceOverflowed {
@@ -590,8 +620,12 @@ impl Oracle {
             })
         } else {
             let mut h = checkpoint::Hasher::new(interval);
-            for r in trace.records() {
-                h.push(&checkpoint::Observable::from_cycle_record(r));
+            for (i, r) in trace.records().iter().enumerate() {
+                let o = checkpoint::Observable::from_cycle_record(r);
+                match syncs {
+                    Some(s) => h.push_with_sync(&o, s.get(i).copied().unwrap_or(false)),
+                    None => h.push(&o),
+                }
             }
             Ok(h.finish())
         };
@@ -600,11 +634,15 @@ impl Oracle {
             .iter()
             .map(checkpoint::Observable::from_cycle_record)
             .collect();
-        Some(IrqArtifacts {
-            csv: trace.to_csv(),
+        IrqArtifacts {
+            csv: if syncs.is_some() {
+                trace.to_csv_with_sync()
+            } else {
+                trace.to_csv()
+            },
             checkpoints,
             observables,
-        })
+        }
     }
 
     /// Rolling hash checkpoints over the observable per-cycle tuple, or `None`
@@ -673,6 +711,20 @@ pub struct IrqArtifacts {
     /// a re-run, even though hashing them would claim a coverage they do not
     /// have.
     pub observables: Vec<checkpoint::Observable>,
+}
+
+/// v3.7.4 DB-2 — [`IrqArtifacts`] carrying the 6502 SYNC bit.
+///
+/// The CSV and the checkpoints include it; the bits themselves sit beside
+/// the observables, in step with [`IrqArtifacts::observables`]. Write them
+/// with [`checkpoint::observables_to_bytes_with_sync`].
+#[derive(Debug, Clone)]
+pub struct SyncIrqArtifacts {
+    /// The artifacts: a 24-column CSV and SYNC-carrying checkpoint hashes;
+    /// the observables are the default projection.
+    pub artifacts: IrqArtifacts,
+    /// Each observable's SYNC bit.
+    pub syncs: Vec<bool>,
 }
 
 /// Why a checkpoint stream could not be produced.

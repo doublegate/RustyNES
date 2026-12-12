@@ -52,6 +52,55 @@ cycle-accurate core later replaced.
   AccuracyCoin ranking was read: the sibling has no hardware score to place in
   it (ADR 0043).
 
+- **DMC internals in the debugger (v3.7.4 DB-1, `T-DBG-DMC-INTERNALS`, #730).** The APU panel gains a
+  **DMC internals** section: the output unit's shift register and bits
+  remaining (silent or playing), the sample buffer, the DAC, the memory
+  reader's current address and bytes remaining, and whether a DMA request is
+  pending. The same state is in `rustynes-mcp`'s `cpu_state` (a `dmc` object)
+  and under `rustynes-dap`'s Registers scope (an expandable `DMC` entry).
+  New read-only API: `Nes::dmc_snapshot()` returning a `DmcDebugView`
+  (`#[non_exhaustive]`; `ApuDebugView` is unchanged), and `Apu::dmc_shift_register` /
+  `dmc_sample_buffer` / `dmc_current_addr` / `dmc_bytes_remaining`. Panel
+  tests pin the rows against planted programs (a 17-byte sample played out,
+  the shifter tracking `$FF >> (8 - bits_remaining)`), with mutants caught.
+- **Controller ports in the debugger (v3.7.4 DB-5, `T-DBG-CONTROLLER-SHIFT`, #730).** The APU panel gains a
+  **Controller ports ($4016 / $4017)** section: per port the strobe latch, the
+  shift register, a shift owed by the last read, the bit the next read returns,
+  and the held buttons. New read-only API: `Nes::controller_snapshot(port)`
+  returning a `ControllerDebugView`.
+- **The 6502 SYNC bit in the co-simulation trace (v3.7.4 DB-2, `T-TRACE-SYNC-BIT`, #730), opt-in.**
+  `nes_golden_export --sync` adds a 24th `sync` column to `irq.csv`, sets flag
+  bit 4 of each `obs.bin` record on an opcode fetch (an instruction's first
+  cycle, or the discarded fetch that opens an interrupt sequence), and so
+  includes it in the `ckpt.bin` hashes. Off by default because the MiSTer
+  testbench reads the 23-column CSV and rejects flag bit 4: without `--sync`
+  all seven nestest artifacts are byte-identical to the previous exporter's,
+  and with it the 5,062,680 records equal the default stream once bit 4 is
+  masked. The bits ride beside the records (`IrqTrace::syncs`,
+  `SyncIrqArtifacts::syncs`, `Observable::encode_with_sync` /
+  `decode_with_sync`), so `CycleRecord`, `Observable` and `IrqArtifacts` keep
+  their fields; the core sets them only with `irq-timing-trace` and
+  `cpu-instr-cycle-trace`, so default builds compile none of it.
+- **A guest 6502 profiler (v3.7.4 DB-3, `T-GUEST-PROFILER`, #730), behind the new default-off
+  `guest-profiler` feature.** Inclusive and exclusive CPU cycles and call
+  counts per `JSR` target and per NMI, IRQ and `BRK` handler, with per-frame
+  totals that equal the frame's CPU cycles. `rustynes_core::profiler` reads
+  the `debug-hooks` instruction trace ring after each frame and adds nothing
+  to the run loop; it recognises calls by `JSR` plus the stack pointer, so an
+  interrupt landing just before a `JSR` or `RTS` and a stack reset in a
+  handler are both read correctly. Exposed as a **Profiler** section in the
+  CPU panel (frontend `guest-profiler`, part of `full`), the `profile` tool in
+  `rustynes-mcp` and a custom `profile` request in `rustynes-dap` (each behind
+  its own `guest-profiler` feature). The 6502 opcode-length table the
+  frontend call stack used moved to `rustynes_core::callflow` so both share
+  it. Rewinds are handled: a restore drops the abandoned future's trace
+  records from the ring (so run-ahead's rolled-back frame is never
+  attributed), and a profile restarts on a reset, a state load or a cycle
+  counter that went backwards. The standard controller view is withheld
+  under the Four Score or a non-standard device, whose reads follow another
+  protocol. `cargo deny`'s yanked-crate failure is cleared by moving
+  `owned_ttf_parser` to 0.25.3 (with `ab_glyph` 0.2.33).
+
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
   IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
@@ -507,6 +556,23 @@ cycle-accurate core later replaced.
   states from v3.7.3 still load (mapper section version 2 reads version 1).
 
 ### Changed
+
+- **The Antigravity reviewer is re-synced with the template (`3bd839a`),
+  which now carries the agy items #662 and #671 left open.** The #719 audit
+  declined them here as template-owned; they were applied in the template and
+  come back through `install-into-repo.sh`'s file set, with RustyNES's one
+  delta (no first-install bootstrap steps) kept. The filed large-diff copy is
+  UTF-8 scrubbed after the byte cap. The bwrap jail binds agy, its helper,
+  the prompt and the sandbox at fixed `/run` paths instead of their host
+  paths, so the runner's `~/actions-runner/...` tree no longer appears inside
+  the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
+  workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
+  a small diff too. The dropped-round reader drains its input (no SIGPIPE
+  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
+  dies, and the denied-target log keeps printable ASCII only and records no
+  blank targets. The selftest grows from 436 to 456 checks; each new check was confirmed by a reverting
+  mutant.
 
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the

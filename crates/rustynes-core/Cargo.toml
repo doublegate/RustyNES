@@ -78,6 +78,13 @@ cosim-interrupt-inject = []
 # stop the frame early or record state) and never mutate emulation, so even with the
 # feature ON the persistent timeline is unchanged.
 debug-hooks = ["std", "rustynes-ppu/debug-hooks", "rustynes-apu/debug-hooks"]
+# v3.7.4 DB-3 — the guest 6502 profiler (`rustynes_core::profiler`): inclusive
+# and exclusive cycles per JSR target and interrupt handler, read after the fact
+# from the `debug-hooks` instruction trace ring. OFF by default and adds no code
+# to the run loop even when on; a build without it compiles none of the module.
+# The frontend, `rustynes-dap` and `rustynes-mcp` forward it through their own
+# default-off `guest-profiler` features.
+guest-profiler = ["debug-hooks"]
 # v1.2.0 beta.2 (Workstream C3) — HD-pack tile-source telemetry. Forwards to
 # `rustynes-ppu/hd-pack`, which gates the per-pixel `HdTileSource` export inside
 # `emit_pixel`. Off by default so the shipped / wasm / no_std builds are
