@@ -16,9 +16,10 @@
 //! - **The ROM must be the movie's ROM.** A `.bk2` names its ROM by a SHA-1
 //!   (`SHA1` header). For every movie here it is the SHA-1 of the whole iNES
 //!   file, header included; the gate also accepts the headerless image's. It
-//!   checks the local dump first and SKIPS a movie made on another dump, with
-//!   a note:
-//!   replaying a movie on the wrong revision says nothing about the emulator.
+//!   checks the local dump first. A movie never replayed (`NotYetReplayed`)
+//!   is SKIPPED on another dump, with a note: replaying a movie on the wrong
+//!   revision says nothing about the emulator. A movie with a recorded
+//!   outcome FAILS on another dump, since its fixture is then misconfigured.
 //! - Each movie has a recorded [`Outcome`]. A movie that reaches its end
 //!   state is asserted with a predicate written from the end screen. A movie
 //!   that **desyncs** is recorded as such, here and in
@@ -119,13 +120,18 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 fn zip_member(archive: &[u8], pred: impl Fn(&str) -> bool) -> Result<Option<Vec<u8>>, String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| e.to_string())?;
     for i in 0..zip.len() {
-        let Ok(mut f) = zip.by_index(i) else {
-            continue;
-        };
-        let Ok(name) = f.name().map(std::borrow::Cow::into_owned) else {
+        // The name comes from the central directory, before the entry is
+        // opened, so only the sought member's open and read errors matter.
+        let Some(Ok(name)) = zip
+            .name_for_index(i)
+            .map(|r| r.map(std::borrow::Cow::into_owned))
+        else {
             continue;
         };
         if pred(&name) {
+            let mut f = zip
+                .by_index(i)
+                .map_err(|e| format!("opening `{name}`: {e}"))?;
             let mut out = Vec::new();
             f.read_to_end(&mut out)
                 .map_err(|e| format!("reading `{name}`: {e}"))?;
@@ -146,7 +152,7 @@ fn bk2_text(id: &str, download: &[u8]) -> (String, String) {
         let bytes = zip_member(&inner, |n| n == name)
             .unwrap_or_else(|e| panic!("{id}: the .bk2 is not a readable ZIP: {e}"))
             .unwrap_or_else(|| panic!("{id}: the .bk2 has no `{name}` member"));
-        String::from_utf8(bytes).unwrap_or_else(|_| panic!("{id}: `{name}` is not UTF-8"))
+        String::from_utf8(bytes).unwrap_or_else(|e| panic!("{id}: `{name}` is not UTF-8: {e}"))
     };
     (member(BK2_HEADER_MEMBER), member(BK2_INPUT_LOG_MEMBER))
 }
@@ -171,7 +177,7 @@ fn sha1_hex(bytes: &[u8]) -> String {
 
 /// Replay one movie. `None` when its files are absent or the dump is not the
 /// movie's; otherwise the machine after the last input plus the idle tail.
-fn replay(id: &str) -> Option<Nes> {
+fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
     let dir = tas_dir();
     // Only a file that is not there skips: any other I/O error is a broken
     // local setup and fails the test with its cause.
@@ -192,11 +198,22 @@ fn replay(id: &str) -> Option<Nes> {
     // image after the 16-byte iNES header.
     let whole = sha1_hex(&rom);
     let body = sha1_hex(rom.get(16..).unwrap_or(&[]));
+    // A movie with a recorded outcome was replayed on its own dump, so a
+    // staged ROM that does not match (or a movie that names none) is a
+    // misconfigured fixture and fails. Only a movie never replayed skips.
     let Some(theirs) = header_sha1(&header) else {
+        assert!(
+            !strict_identity,
+            "{id}: the movie names no ROM (no SHA1 header)"
+        );
         eprintln!("[tas] {id}: the movie names no ROM (no SHA1 header); skipped");
         return None;
     };
     if theirs != whole && theirs != body {
+        assert!(
+            !strict_identity,
+            "{id}: the staged dump (SHA-1 {whole}) is not the movie's ROM ({theirs})"
+        );
         eprintln!(
             "[tas] {id}: the local dump (SHA-1 {whole}) is not the movie's ROM ({theirs}); skipped"
         );
@@ -225,7 +242,10 @@ fn replay(id: &str) -> Option<Nes> {
         meta.rerecord_count,
         fnv1a64(nes.framebuffer()),
     );
-    if let Ok(out) = std::env::var("RUSTYNES_TAS_DUMP") {
+    if let Some(out) = std::env::var("RUSTYNES_TAS_DUMP")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
         let path = Path::new(&out).join(format!("{id}-end.png"));
         std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{id}: cannot create {out}: {e}"));
         write_png(&path, nes.framebuffer())
@@ -245,7 +265,8 @@ fn write_png(path: &Path, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>>
 }
 
 fn run_case(case: &TasCase) {
-    let Some(mut nes) = replay(case.id) else {
+    let strict = !matches!(case.outcome, Outcome::NotYetReplayed { .. });
+    let Some(mut nes) = replay(case.id, strict) else {
         return;
     };
     match &case.outcome {

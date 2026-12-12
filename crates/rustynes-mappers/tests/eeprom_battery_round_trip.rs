@@ -28,10 +28,6 @@
 //! into it, and read the pattern back over I²C again. A host that loses an
 //! EEPROM save, or a board that exposes the wrong bytes, fails here.
 
-// Every `as u8` here builds a byte PATTERN from an index (ROM fill, word
-// addresses below 256), where keeping only the low byte is the intent.
-#![allow(clippy::cast_possible_truncation)]
-
 use rustynes_mappers::{Mapper, parse};
 
 /// `$800D` bits, from the wiki page cited above.
@@ -46,14 +42,17 @@ const DEV_WRITE: u8 = 0xA0;
 /// An NES 2.0 image for `mapper`/`submapper` with a battery, `nvram_shift`
 /// in byte 10's PRG-NVRAM nibble (64 << n bytes; 0 = none) and either 256 KiB
 /// of CHR-ROM or CHR-RAM.
-fn image(mapper: u16, submapper: u8, nvram_shift: u8, chr_rom: bool) -> Vec<u8> {
+// The `as u8` casts build byte PATTERNS (ROM fill, header nibbles), where
+// keeping only the low byte is the intent.
+#[allow(clippy::cast_possible_truncation)]
+fn image(mapper: u16, submapper: u8, nvram_shift: u8, chr_rom: bool, battery: bool) -> Vec<u8> {
     let prg_units: u8 = 16; // 256 KiB
     let chr_units: u8 = if chr_rom { 32 } else { 0 };
     let mut h = [0u8; 16];
     h[0..4].copy_from_slice(b"NES\x1A");
     h[4] = prg_units;
     h[5] = chr_units;
-    h[6] = (((mapper & 0x0F) as u8) << 4) | 0b0000_0010; // battery
+    h[6] = (((mapper & 0x0F) as u8) << 4) | if battery { 0b0000_0010 } else { 0 };
     h[7] = ((mapper & 0xF0) as u8) | 0b0000_1000; // NES 2.0
     h[8] = (submapper << 4) | ((mapper >> 8) as u8 & 0x0F);
     h[10] = nvram_shift << 4;
@@ -174,9 +173,14 @@ fn round_trip(img: &[u8], label: &str) {
     let (_cart, mut first) = parse(img).unwrap_or_else(|e| panic!("{label}: parse: {e}"));
     {
         let mut b = bus(first.as_mut());
-        for (i, &v) in pattern.iter().enumerate() {
-            b.eeprom_write(base + i as u8, v);
+        for (addr, &v) in (base..).zip(pattern.iter()) {
+            b.eeprom_write(addr, v);
         }
+        // The two ends of the 256-byte array, against an off-by-one.
+        b.eeprom_write(0x00, 0xA5);
+        b.eeprom_write(0xFF, 0x3C);
+        assert_eq!(b.eeprom_read(0x00, 1), vec![0xA5], "{label}: address $00");
+        assert_eq!(b.eeprom_read(0xFF, 1), vec![0x3C], "{label}: address $FF");
         assert_eq!(
             b.eeprom_read(base, pattern.len()),
             pattern,
@@ -205,6 +209,16 @@ fn round_trip(img: &[u8], label: &str) {
         pattern,
         "{label}: after load_save_data the EEPROM does not read back over I2C"
     );
+    assert_eq!(
+        (save[0x00], save[0xFF]),
+        (0xA5, 0x3C),
+        "{label}: save_data() does not hold the array's two ends"
+    );
+    assert_eq!(
+        (b.eeprom_read(0x00, 1)[0], b.eeprom_read(0xFF, 1)[0]),
+        (0xA5, 0x3C),
+        "{label}: the array's two ends do not survive the round trip"
+    );
     // And an address never written still reads the fresh-EEPROM value the
     // first board's save carried for it.
     assert_eq!(
@@ -217,7 +231,10 @@ fn round_trip(img: &[u8], label: &str) {
 #[test]
 fn mapper_16_submapper_5_24c02_battery_round_trip() {
     // 64 << 2 = 256 bytes of PRG-NVRAM: the 24C02.
-    round_trip(&image(16, 5, 2, true), "mapper 16/5 (LZ93D50 + 24C02)");
+    round_trip(
+        &image(16, 5, 2, true, true),
+        "mapper 16/5 (LZ93D50 + 24C02)",
+    );
 }
 
 #[test]
@@ -225,7 +242,19 @@ fn mapper_157_datach_main_unit_24c02_battery_round_trip() {
     // No PRG-NVRAM in the header: the main unit's 24C02 is not the cartridge's
     // (nesdev_wiki/INES_Mapper_157), and CHR is 8 KiB of RAM.
     round_trip(
-        &image(157, 0, 0, false),
+        &image(157, 0, 0, false, true),
         "mapper 157 (Datach main unit 24C02)",
+    );
+}
+
+#[test]
+fn mapper_157_main_unit_24c02_round_trips_without_a_cartridge_battery_bit() {
+    // The main unit's EEPROM belongs to the main unit, not the cartridge
+    // (`INES_Mapper_157`), and five of the six local Datach dumps carry no
+    // battery bit. The board must still keep and expose it; whether a HOST
+    // persists it without the bit is `T-EEPROM-NO-BATTERY-BIT`.
+    round_trip(
+        &image(157, 0, 0, false, false),
+        "mapper 157 without the battery bit",
     );
 }
