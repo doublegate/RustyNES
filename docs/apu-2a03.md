@@ -509,6 +509,19 @@ From `nesdev_wiki/MMC5_audio.xhtml` ("PCM description" and its IRQ pseudocode), 
 - **Not modelled:** reset detection (the wiki's `irqTrip=0` "On Reset Detection"; no MMC5 register models it), and the power-on DAC level (the wiki observed `$EF` or `$FF`; the core starts at 0). In the NSF player the trip never reaches a CPU: the NSF mapper's IRQ line is its play timer's, and an NSF has no `$5010` read port or read-mode feed.
 - Save state: the trip is in the v8 tail (a v7 state loads with it clear). Pinned by the `pcm_*` unit tests in `m005_mmc5.rs`, `mmc5_pcm_is_eight_bit_and_a_zero_write_keeps_the_dac` (NSF) and `mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges` (whole console). Read mode is also probed against HeeminTV's `mmc5_pcmread_test` by `crates/rustynes-test-harness/tests/mmc5_pcmread.rs`. The copy used is the archive the maintainer supplied, not the MesenCE pull-request attachment that the provenance rules (MD-4) keep closed. The ROM states no licence, so it is local-only, staged gitignored under `tests/roms/external/mmc5-pcmread/`, and the test prints a SKIP notice and passes without it (as in CI); a staged ROM that cannot be read fails. With it, every DAC change must follow the sample (repeated values collapsed), the trip must rise at each `$00` the stream reaches, and playback must restart after the program rewinds at a `$00`.
 
+### Rainbow audio and IPCM (mapper 682, v3.7.4)
+
+The Rainbow board's two pulses and saw "work exactly like VRC6 audio
+expansion minus the frequency scaling register" (`rainbow-net`
+`NES/mapper-doc.md`), so `m682_rainbow.rs` drives this crate's VRC6 channels
+at the VRC6 level (`VRC6_MIX_SCALE`), scaled by the `$41AA` master volume, and
+mixes them only while `$41A9` enables EXP6 or EXP9 (both off after reset).
+`$41A9` bit 2 (IPCM) instead makes a CPU `$4011` read return the channels' sum
+shifted left one bit (`$00-$7A`); the game writes it to the DMC DAC itself, so
+the 2A03 path is unchanged. That read reaches the board through
+`Mapper::drives_apu_window_reads`, which only 682 sets: `$4011` stays open bus
+for every other board.
+
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 
 Each chip's `mix_audio()` is scaled so its full-volume square sits at the **relative loudness the hardware produces vs the 2A03 pulse**, calibrated against the reference-emulator field (Mesen2 was RustyNES's historical accuracy bar, but VRC6 was recalibrated *away* from it in v2.2.7 — Mesen2 is the loud outlier for VRC6; see the v2.2.7 note below), measured by the bbbradsmith `db_*` decibel-comparison ROMs. The reference is Mesen2 `NesSoundMixer::GetOutputVolume` (2A03 pulse peak `95.88*5000/(8128/15+100) ≈ 746.9`; linear expansion weights VRC6 `×5`·internally-`×15`, MMC5 `×43`, N163 `×20`, 5B `×15`, VRC7 `×1`), cross-checked against nestopia / puNES / fceux / tetanes. **v2.2.7 "Timbre II" re-corrected the VRC6 target away from that Mesen2 weighting** — a NESdev-forum reviewer flagged VRC6 as too loud, and a cross-reference across the eleven reference emulators surveyed as oracles plus the NESdev wiki confirmed Mesen2's `×5` is the outlier, not the field: the wiki states that "at maximum volume, the pulse channels of the VRC6 are roughly equivalent to the pulse channels of the 2A03," and rustico / tetanes / BizHawk each encode a VRC6 pulse as *exactly* a 2A03 pulse (ares / higan / nestopia reach the same figure via a `sum/61` normalization). MMC5 / N163 / 5B keep their Mesen2-derived targets, which the same cross-reference corroborates. The `crates/rustynes-test-harness/tests/audio_expansion.rs` `level_db_*` oracle asserts the measured expansion-vs-reference ratio from each ROM's rendered waveform:

@@ -78,6 +78,9 @@ fn super_tilt_bro_boots_offline_to_its_menu() {
     let Some(rom) = load() else { return };
     let mut nes = Nes::from_rom(&rom).expect("the ROM parses as mapper 682");
     let dump = std::env::var("RAINBOW_BOOT_DUMP").ok();
+    if let Some(dir) = &dump {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("cannot create {dir}: {e}"));
+    }
     let mut title_hash = 0;
     let mut menu_hash = 0;
     for frame in 1..=MENU_FRAME {
@@ -90,9 +93,9 @@ fn super_tilt_bro_boots_offline_to_its_menu() {
         let h = fnv1a(nes.run_frame());
         if let Some(dir) = &dump {
             if frame % 10 == 0 {
-                let path = format!("{dir}/f{frame:05}.rgba");
+                let path = std::path::Path::new(dir).join(format!("f{frame:05}.rgba"));
                 std::fs::write(&path, nes.framebuffer())
-                    .unwrap_or_else(|e| panic!("cannot write {path}: {e}"));
+                    .unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
             }
             println!("frame {frame} hash {h:#018x}");
         }
@@ -263,4 +266,154 @@ fn non_ciram_nametables_work_through_the_ppu() {
         0x5C,
         "and the PPU reads $2005 back from it"
     );
+}
+
+/// Tiers 2 and 3 on the console: the 6502 runs the auto-generated OAM slow
+/// update (`JSR $4280`, 64 sprites from the `$4F00` shadow page) and reads
+/// the result back through `$2003` / `$2004`; then, with pulse 1 at full
+/// volume ("ignore duty") and IPCM on (`$41A9` bit 2), it reads the IPCM
+/// sample at `$4011`: 15, doubled.
+#[test]
+fn the_oam_routine_and_ipcm_work_on_the_console() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA2, 0x00,                               // LDX #0
+        0x8A, 0x49, 0x5A, 0x9D, 0x00, 0x4F,       // $4F00,X = X ^ $5A
+        0xE8, 0xD0, 0xF7,                         // INX, BNE
+        0xA9, 0x3F, 0x8D, 0x43, 0x42,             // 64 sprites
+        0xA9, 0x00, 0x8D, 0x03, 0x20,             // OAMADDR 0
+        0x20, 0x80, 0x42,                         // JSR $4280
+        0xA9, 0x05, 0x8D, 0x03, 0x20,
+        0xAD, 0x04, 0x20, 0x85, 0x10,             // $10 = OAM[5]
+        0xA9, 0x8F, 0x8D, 0xA0, 0x41,             // pulse 1: volume 15
+        0xA9, 0x80, 0x8D, 0xA2, 0x41,             // enable
+        0xA9, 0x04, 0x8D, 0xA9, 0x41,             // IPCM on
+        0xAD, 0x11, 0x40, 0x85, 0x11,             // $11 = $4011
+        0x4C, 0x45, 0x80,                         // JMP *
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    assert_eq!(nes.peek(0x0010), 0x05 ^ 0x5A, "OAM byte 5 came from $4F05");
+    assert_eq!(nes.peek(0x0011), 30, "the IPCM sample");
+}
+
+/// Window Split on the console: the background (CIRAM, all tile 0, blank)
+/// shows the backdrop; the window (`$4120` bit 4, columns 8-15, lines
+/// 64-127, its nametable FPGA-RAM block 0, all tile 1, solid colour 1) shows
+/// palette colour 1, through the real PPU's fetches and the board's
+/// `bg_split_state`.
+#[test]
+fn window_split_draws_on_the_console() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA9, 0x50, 0x8D, 0x20, 0x41,             // CHR-RAM, window on
+        0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20,
+        0xA9, 0xFF, 0xA2, 0x08, 0x8D, 0x07, 0x20, 0xCA, 0xD0, 0xFA, // tile 1
+        0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20,
+        0xA9, 0x0F, 0x8D, 0x07, 0x20, 0xA9, 0x30, 0x8D, 0x07, 0x20, // palette
+        0xA9, 0x01, 0xA2, 0x00, 0x9D, 0x00, 0x50, 0x9D, 0x00, 0x51,
+        0x9D, 0x00, 0x52, 0x9D, 0x00, 0x53, 0xE8, 0xD0, 0xF1,       // FPGA NT
+        0xA9, 0x00, 0xA2, 0x40, 0xCA, 0x9D, 0xC0, 0x53, 0xD0, 0xFA, // its AT
+        0xA9, 0x08, 0x8D, 0x70, 0x41, 0xA9, 0x0F, 0x8D, 0x71, 0x41,
+        0xA9, 0x40, 0x8D, 0x72, 0x41, 0xA9, 0x7F, 0x8D, 0x73, 0x41,
+        0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20,
+        0xA9, 0x00, 0x8D, 0x05, 0x20, 0xA9, 0x00, 0x8D, 0x05, 0x20,
+        0xA9, 0x0A, 0x8D, 0x01, 0x20,             // background on
+        0x4C, 0x8B, 0x80,                         // JMP *
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..6 {
+        nes.run_frame();
+    }
+    let fb = nes.framebuffer();
+    let px = |x: usize, y: usize| fb[(y * 256 + x) * 4..(y * 256 + x) * 4 + 3].to_vec();
+    let window = px(96, 96);
+    assert_ne!(window, px(16, 16), "inside the window is colour 1");
+    for (x, y) in [(64, 64), (127, 127), (100, 70)] {
+        assert_eq!(px(x, y), window, "({x}, {y}) is inside");
+    }
+    for (x, y) in [(63, 96), (128, 96), (96, 63), (96, 128), (200, 200)] {
+        assert_eq!(px(x, y), px(16, 16), "({x}, {y}) is outside");
+    }
+}
+
+/// The scanline IRQ still counts lines under a full-width window: each
+/// line's first nametable fetch then reads the window, and the detector must
+/// still see the three matching addresses the PPU bus carries (the
+/// substitution is data, not address, on the board). The program enables a
+/// window over the whole screen, scrolled seven columns so its addresses
+/// differ from the background's, arms the IRQ on line 20 and counts it.
+#[test]
+fn the_scanline_irq_counts_lines_under_a_full_window() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA9, 0x10, 0x8D, 0x20, 0x41,             // window on
+        0xA9, 0x1F, 0x8D, 0x71, 0x41,             // columns 0-31
+        0xA9, 0xEF, 0x8D, 0x73, 0x41,             // lines 0-239
+        0xA9, 0x07, 0x8D, 0x74, 0x41,             // coarse X scroll 7
+        0xA9, 0x80, 0x8D, 0x6E, 0x41,             // IRQ -> $804D
+        0xA9, 0x4D, 0x8D, 0x6F, 0x41,
+        0xA9, 0x02, 0x8D, 0x6B, 0x41,
+        0xA9, 0x14, 0x8D, 0x50, 0x41,             // line 20
+        0xA9, 0x01, 0x8D, 0x53, 0x41, 0x8D, 0x51, 0x41,
+        0xA9, 0x18, 0x8D, 0x01, 0x20, 0x58,
+        0x4C, 0x4A, 0x80,                         // $804A: JMP *
+        0x48, 0xAD, 0x50, 0x41, 0x85, 0x10,       // $804D: $10 = line
+        0xAD, 0x51, 0x41, 0xE6, 0x13, 0x68, 0x40, // acknowledge, count
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..12 {
+        nes.run_frame();
+    }
+    let irqs = nes.peek(0x0013);
+    assert!(
+        (5..=12).contains(&irqs),
+        "one scanline IRQ a frame, got {irqs}"
+    );
+    assert_eq!(nes.peek(0x0010), 20, "and on line 20");
+}
+
+/// The OAM slow update survives interrupts: a periodic CPU-cycle IRQ (every
+/// 97 cycles) fires about fifteen times inside `JSR $4280` (1548 cycles),
+/// each with the interrupt's dummy opcode fetches inside the routine and an
+/// `RTI` back into it, and the 256 bytes still all land in OAM.
+#[test]
+fn the_oam_routine_survives_interrupts() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA2, 0x00, 0x8A, 0x49, 0x5A, 0x9D, 0x00, 0x4F, 0xE8, 0xD0, 0xF7,
+        0xA9, 0x3F, 0x8D, 0x43, 0x42,             // 64 sprites
+        0xA9, 0x00, 0x8D, 0x03, 0x20,             // OAMADDR 0
+        0xA9, 0x80, 0x8D, 0x6E, 0x41,             // IRQ -> $8068
+        0xA9, 0x68, 0x8D, 0x6F, 0x41,
+        0xA9, 0x02, 0x8D, 0x6B, 0x41,
+        0xA9, 0x00, 0x8D, 0x58, 0x41,             // latch 97
+        0xA9, 0x61, 0x8D, 0x59, 0x41,
+        0xA9, 0x03, 0x8D, 0x5A, 0x41,             // E = A = 1: periodic
+        0x58,                                     // CLI
+        0x20, 0x80, 0x42,                         // JSR $4280
+        0x78, 0xA9, 0x00, 0x8D, 0x5A, 0x41,       // SEI, timer off
+        0xA9, 0x05, 0x8D, 0x03, 0x20, 0xAD, 0x04, 0x20, 0x85, 0x10,
+        0xA9, 0xC9, 0x8D, 0x03, 0x20, 0xAD, 0x04, 0x20, 0x85, 0x11,
+        0x4C, 0x65, 0x80,                         // $8065: JMP *
+        0x48, 0xE6, 0x14, 0x8D, 0x5B, 0x41, 0x68, 0x40, // $8068: count, ack
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let irqs = nes.peek(0x0014);
+    assert!(irqs >= 10, "the IRQ fired inside the routine, {irqs} times");
+    assert_eq!(nes.peek(0x0010), 0x05 ^ 0x5A, "OAM byte 5");
+    assert_eq!(nes.peek(0x0011), 0xC9 ^ 0x5A, "OAM byte $C9");
 }

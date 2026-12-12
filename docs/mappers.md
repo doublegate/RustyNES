@@ -1522,7 +1522,7 @@ pointing at the same document.
 
 | iNES | Sub | Board (source) | Tier | IRQ | Notes |
 |------|-----|----------------|------|-----|-------|
-| 682 | — | Rainbow (`rainbow-net` `NES/mapper-doc.md`) | BestEffort | PPU scanline (MMC5-like) + 16-bit CPU cycle | `m682_rainbow.rs`. **Tier 1 (this module so far):** PRG-ROM modes 0-4 (`$4100` bits 2-0, `1xx` = mode 4) over eight `$4108-$410F` / `$4118-$411F` register pairs, each `C....UUU` + `LLLLLLLL`, bank counted in window units, chip bit 7 = PRG-ROM / PRG-RAM; the `$6000` window in 8K or 4K+4K (`$4100` bit 7) over PRG-ROM, PRG-RAM or FPGA-RAM (`$4106-$4107` / `$4116-$4117`, `CC...UUU`); 8 KiB FPGA-RAM at `$4800` (its last 2K) and `$5000` (`$4115` bit 0); CHR modes 0-4 (`$4120` bits 2-0) over CHR-ROM or CHR-RAM (both may be present) with 14-bit banks from `$4130-$414F`, or the fixed FPGA-RAM 4K; each nametable on CIRAM (bank bit 0), CHR-RAM, FPGA-RAM (bank bits 1-0) or CHR-ROM (`$4126-$412D`); the scanline IRQ (`$4150-$4154`) and the CPU-cycle IRQ (`$4157-$415B`, `$4011` acknowledge); the FPGA-RAM auto reader/writer (`$415C-$415F`); `$4160` = `$21` (emulator, version 1); `$4161` IRQ status; NMI/IRQ vector redirection (`$416B-$416F`); and the Wi-Fi stub (`$4190` read back, `$4191` = `$00`, `$4192` = `$80`, no IRQ, no network). The reset table is applied at power-on and on a console reset. A CPU `$4011` read reaches the board through the new `Mapper::apu_window_read` hook (`drives_apu_window_reads`, false for every other board). **Tiers 2 and 3** (VRC6-like audio and IPCM; fill mode, attribute and background extended modes, window split, sprite extended mode, the auto-generated OAM routines, CIRAM pattern tables) are not in this tier. |
+| 682 | — | Rainbow (`rainbow-net` `NES/mapper-doc.md`) | BestEffort | PPU scanline (MMC5-like) + 16-bit CPU cycle | `m682_rainbow.rs`, all three tiers. **Tier 1:** PRG-ROM modes 0-4 (`$4100` bits 2-0, `1xx` = mode 4) over eight `$4108-$410F` / `$4118-$411F` register pairs, each `C....UUU` + `LLLLLLLL`, bank counted in window units, chip bit 7 = PRG-ROM / PRG-RAM; the `$6000` window in 8K or 4K+4K (`$4100` bit 7) over PRG-ROM, PRG-RAM or FPGA-RAM (`$4106-$4107` / `$4116-$4117`, `CC...UUU`); 8 KiB FPGA-RAM at `$4800` (its last 2K) and `$5000` (`$4115` bit 0); CHR modes 0-4 (`$4120` bits 2-0) over CHR-ROM or CHR-RAM (both may be present) with 14-bit banks from `$4130-$414F`, or the fixed FPGA-RAM 4K; each nametable on CIRAM (bank bit 0), CHR-RAM, FPGA-RAM (bank bits 1-0) or CHR-ROM (`$4126-$412D`); the scanline IRQ (`$4150-$4154`) and the CPU-cycle IRQ (`$4157-$415B`, `$4011` acknowledge); the FPGA-RAM auto reader/writer (`$415C-$415F`); `$4160` = `$21` (emulator, version 1); `$4161` IRQ status; NMI/IRQ vector redirection (`$416B-$416F`); and the Wi-Fi stub (`$4190` read back, `$4191` = `$00`, `$4192` = `$80`, no IRQ, no network). The reset table is applied at power-on and on a console reset. A CPU `$4011` read reaches the board through the new `Mapper::apu_window_read` hook (`drives_apu_window_reads`, false for every other board). **Tier 2:** the VRC6 channels at `$41A0-$41A8` (no frequency-scaling register), mixed while `$41A9` enables EXP6 or EXP9, scaled by `$41AA`; `$41A9` bit 2 makes a `$4011` read return the sum doubled (IPCM). **Tier 3:** fill mode; Attribute and Background Extended Modes (palette through `peek_ex_attribute`, a per-tile 4K CHR bank with the `$4121` 256K offset); Window Split through `bg_split_state`, from the board's own count of the line's 34 tile fetches, with coarse X / fine Y scroll and the window nametable's own fill and extended modes; Sprite Extended Mode from the board's own OAM copy (`$2003` / `$2004` and, through the new `Mapper::notify_oam_dma`, OAM DMA) and its own first-eight evaluation; the `$4280` / `$4282` OAM routines as a generated `LDA #imm` / `STA abs` stream (exactly 1548 and 396 cycles for 64 sprites, as documented); and CIRAM as pattern tables, the board holding CIRAM itself. |
 
 **Scanline IRQ.** "Scanline IRQ is very close to MMC5's", so the line detector
 is the MMC5's (three reads of one nametable address, detection on the next
@@ -1553,6 +1553,22 @@ pending. Reading B: the version-1 register diagram gives `$4151` as `HF.. ....`
 `$4151` to remove the IRQ pending flag (now read from `$4161`)". The model
 implements B, because it reports version 1 at `$4160` and B is what version 1
 specifies field by field; A is recorded in `docs/accuracy-ledger.md`.
+
+**Tier-3 model choices**, each pinned by a test: the window column of a
+fetch is its index in the line plus 2 (fetches 32-33 are the next line's
+columns 0-1; the right-edge partial column 32 is inside the window when column
+31 is, reading source column 32 plus the scroll, and column 33 is never
+substituted; the line detector matches a window-substituted first fetch as
+the address the PPU bus carries, so a scrolled window does not hide lines from
+the scanline IRQ); "rendering" means the PPU's fetch window (line start to vblank)
+with `$2001` bit 3 or 4 set; the board's CIRAM powers on zeroed; the sprite
+evaluation takes the first eight in OAM order from the board's own copy; the
+OAM routine bytes are the `LDA #imm` / `STA abs` sequence the document's cycle
+counts imply, served by offset from the entry point while the routine is
+under way (so the slow update passes over `$4282`, and an interrupt or a DMC
+DMA inside it re-reads the same bytes), ending at the `RTS`'s read of the byte
+after it. The `$4011`
+IPCM read and the `$4014` page hand-over are bus hooks that only 682 sets.
 
 **Choices the document leaves open**, each pinned by a unit test: registers
 outside the reset table power on at `$00`, except the `$6000` window, which

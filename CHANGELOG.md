@@ -45,6 +45,17 @@ cycle-accurate core later replaced.
   (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
   BestEffort). Audio and the extended video modes follow in a second change.
+- **Mapper 682, Rainbow, tiers 2 and 3: audio and the extended video modes.**
+  The two pulses and the saw are the VRC6 channels at `$41A0-$41A8`, mixed
+  while `$41A9` enables EXP6 or EXP9 and scaled by `$41AA`; with IPCM on, a
+  `$4011` read returns their sum doubled. Fill mode, Attribute and Background
+  Extended Modes, Window Split (with its own scroll, nametable and modes),
+  Sprite Extended Mode (from the board's own OAM copy, fed by `$2003` /
+  `$2004` and, through the new `Mapper::notify_oam_dma`, by OAM DMA), the
+  auto-generated `$4280` / `$4282` OAM routines (1548 and 396 cycles for 64
+  sprites, as documented) and CIRAM as pattern tables. *Super Tilt Bro.*'s
+  title and menu frames are unchanged. The `$4014` hand-over is read only by
+  682, so no other board's output moves.
 
 - **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
   selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =

@@ -393,6 +393,31 @@ pub trait Mapper: Send {
         None
     }
 
+    /// v3.7.4 — whether this board wants [`Self::notify_oam_dma`]. Read once
+    /// when the bus takes the mapper, so it must not depend on runtime
+    /// state. Default `false`, which keeps the `$4014` write exactly as it
+    /// was for every other board.
+    fn snoops_oam_dma(&self) -> bool {
+        false
+    }
+
+    /// v3.7.4 — the CPU wrote `$4014`: `page` is the 256 bytes the OAM DMA
+    /// is about to copy to `$2004`, read side-effect free at the write.
+    ///
+    /// On the console those 256 writes cross the cartridge edge as `$2004`
+    /// writes, and a board can watch them. Only the Rainbow board (mapper
+    /// 682) does: its Sprite Extended Mode keeps its own copy of OAM
+    /// ("The mapper tracks OAM updates by observing CPU writes to $2003 and
+    /// $2004. On original NES/Famicom hardware, this also supports OAM DMA
+    /// through $4014", `rainbow-net` `NES/mapper-doc.md`). The page is
+    /// handed over whole when the DMA is armed rather than byte by byte
+    /// from inside the DMA engine; the CPU is halted for the whole
+    /// transfer, so nothing it runs can tell the difference (a board reading
+    /// its copy while the PPU renders during the DMA would see it complete
+    /// early, which no documented board does). Called only on
+    /// boards that declare [`Self::snoops_oam_dma`]. Default: nothing.
+    fn notify_oam_dma(&mut self, _page: &[u8; 256]) {}
+
     /// Read a byte from the PPU address space `$0000-$3FFF` (pattern table
     /// + nametable mirror window). Used as the BG-side / generic fetch path.
     fn ppu_read(&mut self, addr: u16) -> u8;
@@ -1203,8 +1228,9 @@ mod caps_tests {
         assert!(checked > 150, "only {checked} boards were checked");
         assert_eq!(
             impure,
-            // v3.2.0: 165 (MMC3 + MMC2-style CHR latches).
-            vec![9, 10, 35, 90, 96, 163, 165, 209, 211],
+            // v3.2.0: 165 (MMC3 + MMC2-style CHR latches). v3.7.4: 682 (the
+            // Rainbow counts sprite pattern reads for Sprite Extended Mode).
+            vec![9, 10, 35, 90, 96, 163, 165, 209, 211, 682],
             "the impure set moved"
         );
     }

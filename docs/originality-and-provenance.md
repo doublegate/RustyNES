@@ -295,7 +295,9 @@ was opened. `crates/rustynes-mappers/src/m682_rainbow.rs` is independent Rust in
 the crate's board idioms; it quotes short phrases of the document as citations
 and says at the site which choices the document leaves open. Where the document
 says the scanline IRQ is "very close to MMC5's", the model reuses this crate's
-own MMC5 line detector (written from the NESdev MMC5 page). Recorded here in §3 rather than §1 because no code is derived; the
+own MMC5 line detector (written from the NESdev MMC5 page), and the audio
+channels are this crate's VRC6 channels, as the document directs ("work
+exactly like VRC6 audio expansion"). Recorded here in §3 rather than §1 because no code is derived; the
 unknown licence of the document is a fact for human review, not a clearance.
 
 **Status, not a verdict.** The paragraphs above record what was examined and what
