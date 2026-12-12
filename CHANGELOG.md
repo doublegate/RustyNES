@@ -27,6 +27,22 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
+  selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =
+  MMC5A") and `$5209` / `$520A` run the 16-bit M2 hardware timer with its own
+  IRQ, independent of `$5204` and cleared by a RESET (`MMC5`, "MMC5A"). The
+  default stays the letterless MMC5, so no default frame, sample or bus
+  cycle moves. Configuration only: not in `HardwareOptions`, movies or
+  netplay, and no frontend control yet. The MMC5 save state is v9 (the timer);
+  v7 and v8 still load.
+- **Two local N163 sound-RAM probes** (AO-13): `n163_soundram.rs` runs the
+  forum's `n163_soundram` and `n163_soundram_init` from the gitignored
+  `tests/roms/external/n163-soundram/` (no licence; skipped without them).
+  The init dump is all zero. The read-back follows `Namco_163_audio`'s 2024
+  bench result that the auto-increment stops at `$7F`, which disagrees with
+  the 2022 program's own expected screen (it assumed a wrap); recorded, not
+  changed.
+
 - **Twelve Famicom Disk System titles in the coverage corpus (boot only).**
   Each new `fds/` disk has a committed `external_coverage` snapshot and a
   `screenshots/external/fds/` capture (19 PNGs there now, 568 under
@@ -141,6 +157,21 @@ cycle-accurate core later replaced.
   Developer tooling only; no emulator change.
 
 ### Fixed
+
+- **Wave 5 audits (AO-10 to AO-15, v3.7.4): three mapper defects fixed, two
+  deferred, the rest recorded.** Every verdict is in `docs/accuracy-ledger.md`
+  ("Wave 5 audits"). Fixed, each with no default golden moved:
+  - mapper 136 (Sachen 3011) rewritten from `INES_Mapper_136`: four adder bits,
+    a Register latched by `$4100`, bits 4-5 inverted on read, no side effect
+    on a read, PRG A15 from Output bit 4 (`T-M136-TXC-FOLLOWUPS`; state v2);
+  - mapper 180 takes the full bank byte past 128 KiB (oversize), keeping
+    three bits at or under it;
+  - BNROM (mapper 34, NES 2.0 submapper 2) has its AND-type bus conflicts.
+  Deferred with red `#[ignore]`d tests: the Vs. System RGB PPUs read palette
+  RAM, which `PPU_variants` says they cannot (AO-11); mapper 16 submapper 5
+  gives a no-EEPROM board a 24C02 (AO-15). *Battletoads* with the opt-in OAM
+  decay hangs at the start of stage 1 with the 3,000-cycle window and runs
+  with 4,100 or more (AO-10, recorded; the window stays, MD-10).
 
 - **The final Antigravity rounds of #695-#714 and twelve older PRs
   (#597-#671), answered** (v3.7.4 audit). agy edits one comment per PR in

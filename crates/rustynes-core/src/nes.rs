@@ -3378,6 +3378,25 @@ impl Nes {
         self.bus.mmc3_revision_override()
     }
 
+    /// v3.7.4 (wave 5, AO-12) — select the MMC5 die revision: the letterless
+    /// [`rustynes_mappers::Mmc5Revision::Mmc5`] (the default, byte-identical
+    /// to every earlier release) or the opt-in
+    /// [`rustynes_mappers::Mmc5Revision::Mmc5A`] (`$5010` bit 0 reads 1, and
+    /// the `$5209` / `$520A` hardware timer with its IRQ). Returns whether the
+    /// loaded board is an MMC5 that applied it; the setting is kept either
+    /// way. Configuration, not save state: it is re-applied after a load and
+    /// a power cycle. Not part of [`crate::HardwareOptions`], so a movie or a
+    /// netplay session does not record it; no frontend control sets it yet.
+    pub fn set_mmc5_revision(&mut self, revision: rustynes_mappers::Mmc5Revision) -> bool {
+        self.bus.set_mmc5_revision(revision)
+    }
+
+    /// v3.7.4 — the configured MMC5 die revision.
+    #[must_use]
+    pub const fn mmc5_revision(&self) -> rustynes_mappers::Mmc5Revision {
+        self.bus.mmc5_revision()
+    }
+
     /// v1.7.0 F3 — the configured extra-scanline overclock count (`0` = stock).
     #[must_use]
     pub const fn extra_scanlines(&self) -> u16 {

@@ -383,7 +383,7 @@ Sorted by number of commercial titles using each mapper.
 | 2 | 0-2 | UxROM | 2 | — | — | landed (Phase 2) | UNROM, UOROM, etc. CHR-RAM only. |
 | 3 | 0-2 | CNROM | 2 | — | — | landed (Phase 2) | Bus conflict required. |
 | 4 | 0-4 | MMC3 (and MMC6, sub 1) | 4 | — | A12 | landed (Phase 4 / S1) | Sharp vs NEC IRQ revision; default Sharp. v3.1.0: `Nes::set_mmc3_revision_override` selects the alternate (NEC) revision for any mapper-4 ROM, and its `$C001` reload to 0 now asserts as documented, so `mmc3_test_2/6-MMC3_alt` passes under it. The IRQ line is raised at the first per-cycle hook after the A12 rise (v2.9.9, pitfall 2). `mmc3_test/5-MMC3` and `mmc3_test_2/5-MMC3` pass; both `4-scanline_timing` ROMs pass all 13 sub-tests since T-MMC3-BG-A12, a PPU change (`docs/ppu-2c02.md` pitfall 4); they failed at sub-test 9 from v2.9.9. **The `$C001` double write (v3.7.4, AO-3), BestEffort (MD-8):** a `$C001` write exactly one counter clock after an ordinary `$C001` write (the clock that performed its reload) takes no reload request and ORs the counter with `$80` on the Sharp revision and `$FF` on the NEC one (forum t=26832: C001TEST, `$C000=$28`, gives `$A8` on Sharp MMC3B and MMC3C and `$FF` on NEC MMC3B and MMC3C; *Astyanax*, NEC, misses its status-bar IRQ at every level intro). Zero or two-plus clocks between the writes is an ordinary reload, and so is a write one clock after a quirked write (`$C001`, clock, `$C001`, clock, `$C001` quirks once; unmeasured, chosen in review of #713). Untested chips, not modelled: the **Sharp MMC3A** (ORs `$80`, but no IRQ on an automatic reload to 0), the **NEC MMC3C** beyond C001TEST, and the **MMC6B** (never measured; MMC6 follows the selected revision); the NEC MMC3A measured `$F8` (OR `$F0` or `$F8`) and is modelled as `$FF`. The `mmc3_test`, `mmc3_test_2` and `mmc3_irq_tests` ROMs give the same status and frames under both revisions with and without the quirk. |
-| 5 | — | MMC5 | 4 | yes (landed) | scanline + PCM | v0+v1 landed (Phase 4 / S4) | Banking + scanline IRQ + ExRAM modes 10/11 + multiplier (v0). Fill mode (`$5106`/`$5107`), dual sprite/BG CHR registers used for sprite tile fetches, ExGrafix per-tile attribute + CHR override (mode 01) (v1). Vertical split-screen (`$5200-$5202`) via `bg_split_state` (Castlevania III J status bar) and the MMC5 audio extension (two pulse + raw PCM, `$5000-$5015`, behind the default-on `mapper-audio` feature) landed. Audio frame clock (v3.7.4, AO-1): the envelope and length counter both tick on the chip's own M2/7424 divider (about 241 Hz, from die images; phase 0 at power-on, MD-9; a console RESET leaves it running), never on the 2A03 frame sequencer, so the length runs twice as fast as the APU's and ignores `$4017`; save-state v8 carries the divider and still loads v7. PCM (v3.7.4, AO-2): `$5011` is 8 bits; a `$00` DAC input leaves the DAC and trips the PCM IRQ, any other clears it; read mode feeds the DAC from CPU reads of `$8000-$BFFF` instead of silencing it; `$5010` reads bit 7 = trip AND enable and acknowledges; the PCM IRQ shares the cartridge /IRQ line with the scanline IRQ and its trip is in the v8 tail. Read mode is probed against HeeminTV's `mmc5_pcmread_test` by `crates/rustynes-test-harness/tests/mmc5_pcmread.rs` (local only: the ROM states no licence and stays gitignored, so the test skips without it): every DAC change follows the sample, the trip rises at each `$00`, and playback restarts after the program's rewind. PRG-RAM banking (v2.7.2, `nesdev_wiki/MMC5.xhtml` §"PRG-RAM configurations"): `$5113` and RAM-mode `$5114-$5116` page the RAM by the bank value's low three bits over the wiki's 64 KiB "compatible superset for all games", because PRG-RAM sizes in headers are unreliable (*L'Empereur*'s NES 2.0 dump under-declares its ETROM board); a 16 KiB window takes A13 from the CPU. `sram()` is the battery-backed part of the header's declared RAM: all of it, except ETROM's 16 KiB, where only the first chip is saved. |
+| 5 | — | MMC5 | 4 | yes (landed) | scanline + PCM | v0+v1 landed (Phase 4 / S4) | Banking + scanline IRQ + ExRAM modes 10/11 + multiplier (v0). Fill mode (`$5106`/`$5107`), dual sprite/BG CHR registers used for sprite tile fetches, ExGrafix per-tile attribute + CHR override (mode 01) (v1). Vertical split-screen (`$5200-$5202`) via `bg_split_state` (Castlevania III J status bar) and the MMC5 audio extension (two pulse + raw PCM, `$5000-$5015`, behind the default-on `mapper-audio` feature) landed. Audio frame clock (v3.7.4, AO-1): the envelope and length counter both tick on the chip's own M2/7424 divider (about 241 Hz, from die images; phase 0 at power-on, MD-9; a console RESET leaves it running), never on the 2A03 frame sequencer, so the length runs twice as fast as the APU's and ignores `$4017`; save-state v8 carries the divider and still loads v7 (v9, v3.7.4 wave 5, adds the MMC5A timer). Optional MMC5A revision (v3.7.4, AO-12; default the letterless MMC5): `$5010` bit 0 and the `$5209` / `$520A` timer, see "v3.7.4 wave 5". PCM (v3.7.4, AO-2): `$5011` is 8 bits; a `$00` DAC input leaves the DAC and trips the PCM IRQ, any other clears it; read mode feeds the DAC from CPU reads of `$8000-$BFFF` instead of silencing it; `$5010` reads bit 7 = trip AND enable and acknowledges; the PCM IRQ shares the cartridge /IRQ line with the scanline IRQ and its trip is in the v8 tail. Read mode is probed against HeeminTV's `mmc5_pcmread_test` by `crates/rustynes-test-harness/tests/mmc5_pcmread.rs` (local only: the ROM states no licence and stays gitignored, so the test skips without it): every DAC change follows the sample, the trip rises at each `$00`, and playback restarts after the program's rewind. PRG-RAM banking (v2.7.2, `nesdev_wiki/MMC5.xhtml` §"PRG-RAM configurations"): `$5113` and RAM-mode `$5114-$5116` page the RAM by the bank value's low three bits over the wiki's 64 KiB "compatible superset for all games", because PRG-RAM sizes in headers are unreliable (*L'Empereur*'s NES 2.0 dump under-declares its ETROM board); a 16 KiB window takes A13 from the CPU. `sram()` is the battery-backed part of the header's declared RAM: all of it, except ETROM's 16 KiB, where only the first chip is saved. |
 | 7 | 0-2 | AxROM | 2 | — | — | landed (Phase 2) | Single-screen mirroring control. |
 | 9 | — | MMC2 | 4 | — | — | landed (Phase 4 / S2) | Punch-Out; latched CHR per fetch ($FD/$FE). |
 | 10 | — | MMC4 | 4 | — | — | landed (Phase 4 / S2) | Like MMC2 with full PRG banking. |
@@ -396,7 +396,7 @@ Sorted by number of commercial titles using each mapper.
 | 24 | — | VRC6a | 4 | yes (landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2) | Akumajou Densetsu.  3 extra audio channels (2 pulse + 1 sawtooth) gated behind the `mapper-audio` cargo feature.  **Power-on CHR = identity (ASSUMPTION, v2.9.8):** the eight 1 KiB CHR registers (`$D000-$E003`) start at 0-7. NESdev documents no VRC6 power-on state; *Pulsewave Invite* (PD) never writes them and draws its postcard only under this layout (all-zero, the old value, scattered its tiles). The other ten staged mapper 24/26 dumps boot to byte-identical frames either way. Power-on only: `Mapper::reset` keeps the registers, as a soft reset does on almost every board. PRG registers still start at 0 (no documentation or evidence for another value). Applies to mapper 26 as well. |
 | 25 | 1-3 | VRC4b / VRC4d / VRC2c | 4 | — | CPU | landed (Phase 4 / S3) | Konami. Submapper 3 (VRC2c) is built as the VRC2 from v3.2.0, as for mapper 23. |
 | 26 | — | VRC6b | 4 | yes (landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2) | Madara, Esper Dream 2.  Same channels as VRC6a; A0/A1 swap.  Same identity power-on CHR assumption as mapper 24. |
-| 34 | 0-2 | BNROM / NINA-001 | 4 | — | — | landed (Phase 4 / S2) | Submapper 1 selects NINA-001. |
+| 34 | 0-2 | BNROM / NINA-001 | 4 | — | — | landed (Phase 4 / S2) | Submapper 1 selects NINA-001. Submapper 2 (BNROM) models the board's AND-type bus conflicts (v3.7.4). |
 | 66 | — | GxROM | 2 | — | — | landed (Phase 2) | Bus conflict. |
 | 69 | — | Sunsoft FME-7 | 4 | yes (5B, landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2 / Phase 2.1) | Gimmick!  Sunsoft 5B = YM2149F clone: 3 squares + 32-step envelope generator + 17-bit LFSR noise.  Two-write protocol via `$C000-$DFFF` (address latch) and `$E000-$FFFF` (data); audio gated behind the `mapper-audio` cargo feature. |
 | 71 | 0, 1 | Camerica BF9093 / BF9097 | 4 | — | — | landed (Phase 4 / S2) | Codemasters titles. The bank select answers only at `$C000-$FFFF` (from v3.3.0, `T-MAPPER71-DECODE`; it took `$8000-$BFFF` too before, which neither the NESdev page nor Kevin Horton's Camerica notes allow). Submapper 1 (*Fire Hawk*, BF9097) has the single-screen register at `$8000-$9FFF` from power-on; from v3.2.0 submapper 0 (every iNES 1.0 image) keeps its header mirroring until the first `$9000-$9FFF` write, then switches to it, per the NESdev page's compatibility advice (only *Fire Hawk* writes there). Other submappers ignore it. |
@@ -1509,6 +1509,53 @@ decode, `addr & $0103 == $0100`) also replays a write of `$00` there, as it
 did before, and
 the shared accumulator splits the register at three bits (`MASK = $07`) where
 the page's 136 increments bits 0-3 and inverts bits 0-3 and 4-5 separately.
+
+### v3.7.4 wave 5: audits AO-10 to AO-15 and the mapper-136 follow-up
+
+The verdicts are in `docs/accuracy-ledger.md` ("Wave 5 audits"); the mapper
+changes are:
+
+- **136 (Sachen 3011), the JV001 registers** (`T-M136-TXC-FOLLOWUPS`, closed).
+  Rewritten from `INES_Mapper_136`'s five registers. A `$4100` write in Mode 0
+  copies Input into Register with bits 0-3 inverted when Invert is set; in
+  Mode 1 it increments bits 0-3 and keeps bits 4-5. A read of `$4100-$4103`
+  returns Register with bits 4-5 inverted when Invert is set, and has no side
+  effect (the `$00` replay on the `$4100` mirrors is gone). A `$8000-$FFFF`
+  write copies Register to Output; CHR bank = Output & 7, and the 32 KiB PRG
+  bank = Output bit 4 (*Mahjong Companion*'s extra wire). The old model was
+  mapper 132's shape: a three-bit adder, D5-D3 read live from the last
+  `$4102`, Output bit 4 from Input bit 3, and PRG fixed. *Metal Fighter*'s
+  coverage snapshot is unchanged. Save state v2; a v1 state is refused.
+- **180 (Nichibutsu), oversize PRG.** The bank register keeps the board's
+  three bits (`xxxx xPPP`) for an image of 128 KiB or less, so every such
+  image banks as before, and takes the full byte past 128 KiB, as the page's
+  "128K/4096K" capacity and the oversize convention allow. It used to wrap a
+  larger image at bank 7.
+- **34 (BNROM), bus conflicts.** "The original BNROM board is always subject
+  to AND-type bus conflicts": now modelled for NES 2.0 submapper 2, "the BNROM
+  circuit board" (`M34::with_bus_conflicts`). Submapper 0 and iNES 1.0 images
+  keep the conflict-free register, since a header without a submapper may
+  describe one of the conflict-free clones oversize homebrew is built on.
+- **5 (MMC5), the optional MMC5A** (`Mmc5Revision`, default the letterless
+  `Mmc5`). With `Mmc5A`, `$5010` reads bit 0 as 1 and `$5209` / `$520A` run
+  the 16-bit hardware timer: each byte overwrites its half of the counter; a
+  `$5209` write with a non-zero count starts it (a `$520A` write does not);
+  it decrements on every M2 rise; `$0001` -> `$0000` sets the timer IRQ flag
+  and stops it; a `$5209` read returns the flag in bit 7 (`$00` while it
+  runs) and acknowledges; the IRQ shares the cartridge line but not `$5204`;
+  a console RESET clears the timer and its IRQ. A count overwritten to
+  `$0000` while running stops without an IRQ (the page does not say). The
+  CL3 / SL3 controls (`$5207`, `$5208`) and the `$5800-$5BFF` strobes drive
+  pins nothing here connects. The revision is configuration
+  (`Nes::set_mmc5_revision`), re-applied on a power cycle and not part of the
+  save state; it is not in `HardwareOptions` and no frontend control sets it.
+  The MMC5 save state is v9: four bytes for the timer after the v8 tail; a v7
+  or v8 state loads with the timer stopped.
+- **16 (Bandai FCG), submapper 5 without an EEPROM** is a deferred defect: the
+  loader gives every submapper-5 image a 24C02, so a board whose NES 2.0
+  header declares no PRG-NVRAM (*Crayon Shin-chan: Ora to Poi Poi*) gets a
+  256-byte battery save. Pinned by an `#[ignore]`d red test; the fix would
+  change that title's save layout, so it waits for the maintainer.
 
 ### Mapper accuracy tiering (v1.2.0)
 

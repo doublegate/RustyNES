@@ -608,6 +608,11 @@ pub struct SystemBus {
     /// for the header's. Configuration, re-applied to every mapper the bus
     /// builds (a power cycle rebuilds it); only mapper 4 acts on it.
     mmc3_revision_override: Option<rustynes_mappers::Mmc3Revision>,
+    /// v3.7.4 (wave 5, AO-12): the MMC5 die revision (configuration,
+    /// re-applied to a fresh or restored mapper like the MMC3 override). The
+    /// default, the letterless MMC5, is byte-identical to every earlier
+    /// release.
+    mmc5_revision: rustynes_mappers::Mmc5Revision,
     /// The master clocks the CPU cycle in progress takes under the overclock,
     /// [`overclock_cycle_len`] of `overclock_phase`; `cpu_div_cached` at
     /// `x1`. This is what [`Bus::cpu_divider`] returns. It changes only at a
@@ -1049,6 +1054,7 @@ impl SystemBus {
             ppu_div_cached,
             cpu_overclock: 1,
             mmc3_revision_override: None,
+            mmc5_revision: rustynes_mappers::Mmc5Revision::Mmc5,
             cpu_div_effective: cpu_div_cached,
             overclock_phase: 0,
             apu_cycle: 0,
@@ -1337,6 +1343,8 @@ impl SystemBus {
                     self.mapper
                         .set_mmc3_revision_override(self.mmc3_revision_override);
                 }
+                // v3.7.4 (wave 5, AO-12): likewise the MMC5 revision.
+                self.mapper.set_mmc5_revision(self.mmc5_revision);
             }
             self.rom_bytes = Some(bytes);
         }
@@ -1493,6 +1501,20 @@ impl SystemBus {
     #[must_use]
     pub const fn mmc3_revision_override(&self) -> Option<rustynes_mappers::Mmc3Revision> {
         self.mmc3_revision_override
+    }
+
+    /// v3.7.4 (wave 5, AO-12) — select the MMC5 die revision. Returns whether
+    /// the board applied it (only an MMC5, mapper 5, does); the setting is
+    /// kept either way and re-applied to a rebuilt or restored mapper.
+    pub fn set_mmc5_revision(&mut self, revision: rustynes_mappers::Mmc5Revision) -> bool {
+        self.mmc5_revision = revision;
+        self.mapper.set_mmc5_revision(revision)
+    }
+
+    /// v3.7.4 — the configured MMC5 die revision.
+    #[must_use]
+    pub const fn mmc5_revision(&self) -> rustynes_mappers::Mmc5Revision {
+        self.mmc5_revision
     }
 
     /// v3.1.0 (`T-SPRITE-LIMIT`) — draw the sprites beyond the eighth on a
@@ -3445,6 +3467,9 @@ impl SystemBus {
         // reported `None`, and the reverse. A no-op on every other board.
         self.mapper
             .set_mmc3_revision_override(self.mmc3_revision_override);
+        // The MMC5 revision (v3.7.4, wave 5 AO-12) needs no re-apply here:
+        // the MMC5's MAP section does not carry it, so the restored mapper
+        // keeps the configured one (`mmc5a_revision.rs`).
         // RW-0 fix: under R1, `dmc_driven_externally` is NOT serialized (it is
         // build configuration, not emulated state), so after `apu.restore` it
         // reverts to the `Apu::new` default (`false`), which STOPS `put_cycle`

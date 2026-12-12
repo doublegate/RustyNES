@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=n163-soundram/n163_soundram.nes
+rom_sha256=e2980b0fe7d291e448708f0a6ef10fb7a171faa7c60c0a086a2564689fcb199f
+frames=1141
+fb_bytes=245760
+cycles=33949773
+audio_samples=836505
+audio_fnv1a64=9b347ca7ed24b247
+checkpoint f900 fb_fnv1a64=b397d261cec7e454
+checkpoint f1100 fb_fnv1a64=b397d261cec7e454
