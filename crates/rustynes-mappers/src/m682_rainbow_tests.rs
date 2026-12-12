@@ -2026,3 +2026,20 @@ fn load_state_refuses_a_saw_accumulator_at_step_0() {
     bad[saw + 7] = 0xF8;
     assert!(m.load_state(&bad).is_err());
 }
+
+#[test]
+fn a_running_saw_round_trips_through_save_state_at_every_step() {
+    // load_state refuses a saw with a non-zero accumulator at step 0; the
+    // saw must never save such a state while running.
+    let mut m = board();
+    m.cpu_write(0x41A6, 0x2F); // saw rate
+    m.cpu_write(0x41A7, 0x01); // period low
+    m.cpu_write(0x41A8, 0x80); // saw on
+    for cycle in 0..4000 {
+        m.notify_cpu_cycle();
+        let blob = m.save_state();
+        let mut n = board();
+        n.load_state(&blob)
+            .unwrap_or_else(|e| panic!("cycle {cycle}: {e:?}"));
+    }
+}
