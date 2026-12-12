@@ -151,6 +151,18 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The libretro core carries its licence and third-party notices
+  (`T-LIBRETRO-NOTICES`, a v3.7.3 known issue).** The libretro buildbot
+  archives only the core library, so the core shipped without the GPL text and
+  the MIT and ISC notices its derived code requires. It now embeds the
+  repository-root `LICENSE` and `NOTICE`, byte for byte, as the exported
+  NUL-terminated symbols `rustynes_license_text` and `rustynes_notice_text`
+  (about 56 KB), writes one line to the frontend's log at start-up saying where
+  they are, and the `.info` `notes` (shown under Core Information) links both
+  files. Unit tests compare the embedded texts with the files, a C-ABI test
+  checks the start-up line, and `libretro_info_audit` checks the `notes` links.
+  The matching changes to libretro's own `.info` copy and documentation page
+  are prepared for the maintainer, not submitted. No emulator change.
 - **The final Antigravity rounds of #695-#714 and twelve older PRs
   (#597-#671), answered** (v3.7.4 audit). agy edits one comment per PR in
   place, and on 29 merged PRs its last round was newer than the last reply,

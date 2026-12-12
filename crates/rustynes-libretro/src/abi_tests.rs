@@ -46,6 +46,10 @@ static MAP_SETS: AtomicU32 = AtomicU32::new(0);
 static TRIGGER: AtomicBool = AtomicBool::new(false);
 /// Every line the core wrote through the fake frontend's log interface.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The lines the core logged during the one-time start-up in [`frontend`]
+/// (`retro_set_environment` through `retro_init`), kept apart because later
+/// tests clear [`LOGGED`].
+static STARTUP_LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// `input_poll` calls since the counter was last cleared.
 static POLLS: AtomicU32 = AtomicU32::new(0);
 /// `input_state` calls for `RETRO_DEVICE_JOYPAD` since last cleared.
@@ -643,6 +647,8 @@ fn frontend() -> MutexGuard<'static, ()> {
             rust_libretro::retro_set_input_state(Some(input_state));
             rust_libretro::retro_init();
         }
+        let startup = held(&LOGGED).clone();
+        *held(&STARTUP_LOGGED) = startup;
     });
     SUPPORT_EXT.store(true, SeqCst);
     TRIGGER.store(false, SeqCst);
@@ -829,6 +835,33 @@ fn messages_reach_the_frontends_log_interface() {
     assert!(
         logged.iter().any(|line| line.starts_with("Loading ")),
         "the load message must reach the frontend's log, got {logged:?}"
+    );
+}
+
+/// v3.7.4 (`T-LIBRETRO-NOTICES`): at start-up the core tells the frontend's
+/// log, once, where the licence and the third-party notices are -- the core
+/// archive the buildbot publishes carries nothing but the library, so this
+/// line and the embedded texts (`notices`) are what a user can reach. A later
+/// `retro_set_environment` (frontends call it again) must not repeat it.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn startup_names_the_licence_and_the_notices_once() {
+    let _frontend = frontend();
+    let expected = crate::notices::startup_line();
+    let startup = held(&STARTUP_LOGGED).clone();
+    let hits = startup.iter().filter(|line| **line == expected).count();
+    assert_eq!(
+        hits, 1,
+        "the start-up log must carry the notices line exactly once, got {startup:?}"
+    );
+    held(&LOGGED).clear();
+    // SAFETY: a frontend may call `retro_set_environment` again at any time;
+    // the callback is the harness's own, valid for the process.
+    unsafe { rust_libretro::retro_set_environment(Some(environment)) };
+    let again = held(&LOGGED).clone();
+    assert!(
+        !again.contains(&expected),
+        "a second retro_set_environment repeated the notices line: {again:?}"
     );
 }
 
