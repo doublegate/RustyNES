@@ -256,8 +256,10 @@ impl Rainbow {
     /// `prg_ram_size` is the header's whole PRG-RAM window (volatile plus
     /// non-volatile), `chr_ram_size` its CHR-RAM. The board carries CHR-ROM,
     /// CHR-RAM or both ("Pattern tables can be mapped to
-    /// CHR-ROM/CHR-RAM/FPGA-RAM/CIRAM"); an image with neither gets 8 KiB of
-    /// CHR-RAM, the iNES 1.0 convention.
+    /// CHR-ROM/CHR-RAM/FPGA-RAM/CIRAM"). The sizes are the header's: an
+    /// iNES 1.0 image without CHR-ROM already reports a nominal 8 KiB of
+    /// CHR-RAM (`Header::chr_ram_size`), and an NES 2.0 image that declares
+    /// none has none, so `$4120` chip `01` is then an absent chip.
     ///
     /// # Errors
     ///
@@ -290,11 +292,6 @@ impl Rainbow {
                 "mapper 682 PRG-RAM {prg_ram_size} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
             )));
         }
-        let chr_ram_size = if chr_rom.is_empty() && chr_ram_size == 0 {
-            0x2000
-        } else {
-            chr_ram_size
-        };
         let mut m = Self {
             prg_rom,
             chr_rom,
@@ -753,6 +750,8 @@ impl Rainbow {
                 self.scan_enabled = false;
                 self.clear_scan_pending();
             }
+            // "offset will be set to 1 if you try to set it to 0", "value
+            // will be capped to 170 if you try to set it to a higher value".
             0x4153 => self.scan_offset = value.clamp(SCAN_OFFSET_MIN, SCAN_OFFSET_MAX),
             // "Any write to this register will reset the parity bit to 0."
             0x4157 => self.parity = false,
@@ -1092,6 +1091,8 @@ impl Mapper for Rainbow {
             chr_banks,
             irq_state: vec![
                 ("scanline latch".into(), format!("{}", self.scan_latch)),
+                ("scanline offset".into(), format!("{}", self.scan_offset)),
+                ("jitter".into(), format!("{}", self.scan_jitter)),
                 ("scanline".into(), format!("{}", self.scanline)),
                 ("in frame".into(), format!("{}", self.in_frame)),
                 ("scanline pending".into(), format!("{}", self.scan_pending)),
@@ -1104,7 +1105,24 @@ impl Mapper for Rainbow {
                 ),
                 ("cpu pending".into(), format!("{}", self.cpu_pending)),
             ],
-            extra: vec![("Wi-Fi".into(), "stubbed (no ESP)".into())],
+            extra: vec![
+                ("Wi-Fi".into(), "stubbed (no ESP)".into()),
+                (
+                    "nametables $412A-$412D".into(),
+                    format!(
+                        "{:02X?} banks {:02X?}",
+                        &self.nt_ctrl[..4],
+                        &self.nt_bank[..4]
+                    ),
+                ),
+                (
+                    "vectors $416B".into(),
+                    format!(
+                        "{:#04x} NMI {:#06x} IRQ {:#06x}",
+                        self.vec_ctrl, self.nmi_vec, self.irq_vec
+                    ),
+                ),
+            ],
             irq_kind: "PPU scanline + CPU cycle (Rainbow)",
             ..MapperDebugInfo::default()
         }

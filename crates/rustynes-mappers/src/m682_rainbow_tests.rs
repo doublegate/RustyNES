@@ -843,7 +843,8 @@ fn undocumented_register_reads_float() {
         assert!(m.cpu_read_unmapped(a), "${a:04X}");
     }
     for a in [
-        0x4100u16, 0x4120, 0x4150, 0x4151, 0x4154, 0x4157, 0x415F, 0x4160, 0x4161,
+        0x4100u16, 0x4120, 0x4150, 0x4151, 0x4154, 0x4157, 0x415F, 0x4160, 0x4161, 0x4190, 0x4191,
+        0x4192,
     ] {
         assert!(!m.cpu_read_unmapped(a), "${a:04X}");
     }
@@ -902,8 +903,11 @@ fn load_state_refuses_bad_blobs_atomically() {
 #[test]
 fn constructor_bounds() {
     assert!(Rainbow::new(Box::default(), chr(1), 0, 0, false).is_err());
-    let m = Rainbow::new(prg(8), Box::default(), 0, 0, false).unwrap();
-    assert_eq!(m.chr_ram.len(), 0x2000, "no CHR at all: 8 KiB of CHR-RAM");
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, false).unwrap();
+    assert!(m.chr_ram.is_empty(), "no CHR declared: none invented");
+    m.cpu_write(0x4120, 0x40);
+    m.ppu_write(0x0010, 0x77);
+    assert_eq!(m.ppu_read(0x0010), 0x00, "CHR-RAM is an absent chip");
     let m = Rainbow::new(prg(8), chr(16), 0, 0x8000, false).unwrap();
     assert_eq!((m.chr_rom.len(), m.chr_ram.len()), (0x2000, 0x8000), "both");
 }
@@ -997,19 +1001,23 @@ fn load_state_refuses_unreachable_scanline_combinations() {
     // The flags word is the last two bytes of the fixed block (bit 1
     // pending, bit 2 In-Frame); the jitter byte is found by changing it.
     let flags = FIXED_STATE_LEN - 2;
-    let mut marked = board();
-    marked.scan_jitter = 0xA5;
-    let jitter = (0..blob.len())
-        .find(|&i| marked.save_state()[i] != blob[i])
-        .expect("the jitter count is in the state");
+    let find = |set: fn(&mut Rainbow)| {
+        let mut marked = board();
+        set(&mut marked);
+        let b = marked.save_state();
+        (0..blob.len())
+            .find(|&i| b[i] != blob[i])
+            .expect("the field is in the state")
+    };
+    let jitter = find(|m| m.scan_jitter = 0xA5);
+    let reads = find(|m| m.reads_since_detect = 0xA5);
     let mut n = board();
     let mut bad = blob.clone();
     bad[flags] |= 0b010;
     assert!(n.load_state(&bad).is_err(), "pending out of frame");
     let in_frame = |b: &mut Vec<u8>| {
         b[flags] |= 0b100;
-        // In frame, the detection read counts as 1 (byte after scanline).
-        let reads = jitter + 2;
+        // In frame, the detection read counts as 1.
         b[reads] = 1;
     };
     let mut bad = blob.clone();

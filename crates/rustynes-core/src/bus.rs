@@ -367,7 +367,8 @@ pub struct SystemBus {
     apu_window_reads: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
-    /// [`PpuBusAdapter`]. When `false` (every board but the MMC5) the PPU's
+    /// [`PpuBusAdapter`]. When `false` (every board but the MMC5 and, since
+    /// v3.7.4, the Rainbow, mapper 682) the PPU's
     /// per-read `notify_ppu_read` stops at one branch in the adapter instead
     /// of a virtual call. Constant per mapper type; NOT part of the
     /// save-state.
