@@ -1662,7 +1662,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-FAMICOM-DATA-RECORDER` | The Famicom Data Recorder, WAV or TAP, with movie and snapshot support | IN-3 | v3.7.4 wave 5 |
 | `T-FAMICOM-NETWORK-CONTROLLER` | The Famicom Network Controller (NES 2.0 `$3B`) | IN-4 | v3.7.4 wave 5 |
 | `T-POWERPAD-GESTURE-CHECK` | `powerpadgesture` run locally, result recorded | IN-5 | v3.7.4 wave 5 |
-| `T-RAINBOW-682` | Rainbow (682), BestEffort and tiered, Wi-Fi stubbed; only `NES/mapper-doc.md` read (MD-1) | MP-8 | v3.7.4 wave 5 |
+| `T-RAINBOW-682` | Rainbow (682), BestEffort and tiered, Wi-Fi stubbed; only `NES/mapper-doc.md` read (MD-1). **DONE v3.7.4** (#731 tier 1, banking and both IRQs; #732 tiers 2-3, audio and the extended video modes). Remaining: the ESP Wi-Fi link is stubbed by decision (MD-1), and the sprite-window read batching is a recorded approximation (`docs/accuracy-ledger.md`) | MP-8 | v3.7.4 wave 5 |
 | `T-TAS-CONSOLE-VERIFIED` | 3-5 console-verified TASVideos movies replayed under `commercial-roms` | TI-2 | v3.7.4 wave 5 |
 | `T-MESENCE-CHANGELOG-CHECKS` | MesenCE 2.2.0 changelog entries turned into wiki-sourced checks and black-box comparisons (MD-4) | RS-2 | v3.7.4 wave 5 |
 | `T-FDSMON-LICENCE` | `fdsmon`'s licence checked before any use as an FDS smoke ROM | RS-4 | v3.7.4 wave 5 |

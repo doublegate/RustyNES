@@ -28,7 +28,7 @@ cycle-accurate core later replaced.
 ### Added
 
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
-  IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
+  IRQs).** v3.7.4 wave 5, `T-RAINBOW-682`, plan row MP-8, decision MD-1 (#731). Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
   `$6000` window over PRG-ROM, PRG-RAM or FPGA-RAM, 8 KiB FPGA-RAM at `$4800`
   and `$5000`, five CHR modes over CHR-ROM, CHR-RAM or FPGA-RAM, per-nametable
@@ -46,6 +46,7 @@ cycle-accurate core later replaced.
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
   BestEffort). Audio and the extended video modes follow in a second change.
 - **Mapper 682, Rainbow, tiers 2 and 3: audio and the extended video modes.**
+  `T-RAINBOW-682`, plan row MP-8 (#732).
   The two pulses and the saw are the VRC6 channels at `$41A0-$41A8`, mixed
   while `$41A9` enables EXP6 or EXP9 and scaled by `$41AA`; with IPCM on, a
   `$4011` read returns their sum doubled. Fill mode, Attribute and Background

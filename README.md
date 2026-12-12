@@ -199,7 +199,8 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - **222 mapper families**, written from the NESdev wiki (and, for two boards,
   documented behavioural prose; for the Rainbow board, mapper 682, its
-  maker's published mapper document; see
+  maker's published mapper document, with its expansion audio and extended
+  video modes and the Wi-Fi link stubbed; see
   [`docs/originality-and-provenance.md`](docs/originality-and-provenance.md))
   and pinned by test ROMs, unit tests and a commercial-ROM oracle. [`docs/mappers.md`](docs/mappers.md)
   lists every family, its tier and its evidence.
