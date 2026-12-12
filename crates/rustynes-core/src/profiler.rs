@@ -269,6 +269,12 @@ impl GuestProfiler {
             self.charge(d);
             period.untraced += d;
             period.attributed += d;
+            // A routine may have returned during the untraced stretch (an
+            // instruction step over its `RTS`): close what the first
+            // record's `S` says has gone, before charging that record.
+            if let Some(r) = recs.first() {
+                self.close_above(r.s);
+            }
         }
 
         let (cpu_pc, cpu_s) = (nes.cpu().pc, nes.cpu().s);

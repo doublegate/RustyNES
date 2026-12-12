@@ -353,6 +353,56 @@ fn untraced_cycles_are_attributed_and_reported() {
     assert_eq!(t.attributed, t.cycles);
 }
 
+/// A routine that returns during an untraced stretch (instruction steps over
+/// its `RTS`) is closed before the first traced instruction after the
+/// stretch is charged, so that instruction goes to the caller.
+///
+/// From the loop's `JSR` (`$C00F`, `S` = `$FF`): traced, `JSR sub` / `JSR
+/// sub2` / `NOP` / `NOP`, stopping before sub2's `RTS` (`$C042`); untraced,
+/// sub2's `RTS`, sub's `NOP`, sub's `RTS` (14 cycles); traced again, `JMP`
+/// / `JSR sub` / `JSR sub2`, stopping at sub2's entry. sub2's first call
+/// owns its two `NOP`s (4) and the untraced stretch charged to it as the
+/// innermost frame (14): 18. The `JMP` (3) is the root's; a profiler that
+/// charged it before closing the returned frames would give sub2 21.
+#[test]
+fn a_return_inside_an_untraced_gap_closes_the_frame_first() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    nes.set_breakpoints_enabled(true);
+    nes.add_breakpoint(0xC00F);
+    while nes.take_break_hit() != Some(0xC00F) {
+        nes.run_frame();
+    }
+    nes.remove_breakpoint(0xC00F);
+    let mut p = GuestProfiler::start(&mut nes);
+
+    nes.add_breakpoint(0xC042);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC042));
+    let _ = p.absorb(&mut nes);
+    assert_eq!(p.open_frames().len(), 3, "root, sub, sub2");
+    nes.remove_breakpoint(0xC042);
+    let mut stepped = 0u64;
+    for _ in 0..3 {
+        stepped += u64::from(nes.step_instruction());
+    }
+    assert_eq!(nes.cpu().pc, 0xC012, "back at the loop's JMP");
+    assert_eq!(stepped, 14);
+
+    nes.add_breakpoint(0xC040);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC040));
+    let t = p.absorb(&mut nes);
+    assert_eq!(t.untraced, 14, "{t:?}");
+    let sub2 = p.entry_for(EntryKind::Subroutine, 0xC040).expect("sub2");
+    assert_eq!(sub2.calls, 2);
+    assert_eq!(sub2.exclusive, 4 + 14, "{sub2:?}");
+    let totals = p.totals();
+    assert_eq!(totals.attributed, totals.cycles);
+}
+
 /// Taking a report changes nothing in the machine.
 #[test]
 fn profiling_is_observation_only() {

@@ -272,7 +272,9 @@ for all seven files, and with `--sync` all 5,062,680 `obs.bin` records equal
 the default stream once bit 4 is masked (1,688,287 SYNC cycles, all CPU reads,
 167 of them interrupt fetches each followed 7 cycles later by the handler's).
 Adopting it in the testbench needs the decoder to accept bit 4 and the RTL to
-drive SYNC; until then the sibling's hashes do not include it.
+drive SYNC, gated off during DMA halt and transfer cycles (a real 6502 holds
+T1, and so SYNC, high while RDY stalls it; this oracle marks only the CPU's
+completed read); until then the sibling's hashes do not include it.
 
 The framebuffer is exported **pre-palette** on purpose: a palette difference must
 not be able to masquerade as a rendering difference. A trace that is armed and

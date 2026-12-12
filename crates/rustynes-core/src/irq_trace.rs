@@ -449,6 +449,10 @@ impl IrqTrace {
     /// reader of the 23-column golden that splits on commas and ignores
     /// trailing fields reads it unchanged; the default stays 23 columns
     /// because the `MiSTer` sibling's testbench consumes that schema.
+    ///
+    /// The column is only meaningful with `cpu-instr-cycle-trace` on as well
+    /// (its hooks set the owed fetch); built with `irq-timing-trace` alone it
+    /// is all zeros. `rustynes-cosim` enables both.
     #[must_use]
     pub fn to_csv_with_sync(&self) -> String {
         self.render_csv(|_, _| true, true)
