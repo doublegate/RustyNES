@@ -179,16 +179,17 @@ macro_rules! expansion_devices {
         /// Default expansion device: NES 2.0 header byte 15, bits 0-6.
         ///
         /// The device the game expects at CPU `$4016`/`$4017`, per the Nesdev
-        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$50`). An
-        /// unassigned code -- `$06` or `$51-$7F` -- is kept,
-        /// unaltered, in [`ExpansionDevice::Unassigned`]. The header only
+        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$50`).
+        /// An unassigned code (`$51-$7F`) is kept, unaltered, in
+        /// [`ExpansionDevice::Unassigned`]. Bit 7 is not part of the field: a
+        /// byte with it set decodes as its low seven bits. The header only
         /// *describes* the device: nothing in the core selects an input device
         /// from it.
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         #[non_exhaustive]
         pub enum ExpansionDevice {
             $( $(#[$doc])* $variant, )*
-            /// A code this table does not assign (`$06`, `$51-$7F`).
+            /// A code this table does not assign (`$51-$7F`).
             Unassigned(u8),
         }
 
@@ -228,6 +229,9 @@ expansion_devices! {
     VsSystem4016 = 0x04,
     /// `$05`: Vs. System, 1P via `$4017`.
     VsSystem4017 = 0x05,
+    /// `$06`: NES Four Score on bit 0 plus a Hori 4-player adapter on bit 1,
+    /// eight players. Not emulated: the Four Score overlay is bit 0 only.
+    FourScoreAndHoriAdapter = 0x06,
     /// `$07`: Vs. Zapper.
     VsZapper = 0x07,
     /// `$08`: Zapper (`$4017`).
@@ -1217,7 +1221,7 @@ mod tests {
         // Spot checks against the NESdev table.
         assert_eq!(
             ExpansionDevice::from_code(0x06),
-            ExpansionDevice::Unassigned(0x06)
+            ExpansionDevice::FourScoreAndHoriAdapter
         );
         assert_eq!(
             ExpansionDevice::from_code(0x08),
@@ -1728,6 +1732,70 @@ mod tests {
             parse_header(&out).unwrap().default_expansion_device,
             ExpansionDevice::HoriTrack
         );
+    }
+
+    #[test]
+    fn four_score_and_hori_adapter_expansion_code_round_trips() {
+        // The wiki's "NES 2.0" page assigns byte-15 code `$06` to an
+        // NES Four Score on bit 0 plus a Hori 4-player adapter on bit 1 (eight
+        // players). Before, `$06` decoded to `Unassigned(0x06)`. A header
+        // carrying it decodes to the named variant, re-encodes byte for byte
+        // through both serializers, and editing another field keeps it. The
+        // header still only describes the device: nothing selects one from it.
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(&MAGIC);
+        h[4] = 2;
+        h[5] = 1;
+        h[7] = 0x08; // NES 2.0
+        h[15] = 0x06;
+        let parsed = parse_header(&h).unwrap();
+        assert_eq!(
+            parsed.default_expansion_device,
+            ExpansionDevice::FourScoreAndHoriAdapter
+        );
+        assert_eq!(parsed.default_expansion_device.code(), 0x06);
+        assert_eq!(canonical_header(&parsed), h);
+        assert_eq!(serialize_header_preserving(&parsed, &h), h);
+        let mut edited = parsed;
+        edited.prg_size = 4 * 0x4000;
+        let out = serialize_header_preserving(&edited, &h);
+        assert_eq!(out[4], 4);
+        assert_eq!(out[15], 0x06);
+        assert_eq!(
+            parse_header(&out).unwrap().default_expansion_device,
+            ExpansionDevice::FourScoreAndHoriAdapter
+        );
+        // The header editor shows the device through its derived `Debug`.
+        assert_eq!(
+            format!("{:?}", parsed.default_expansion_device),
+            "FourScoreAndHoriAdapter"
+        );
+    }
+
+    #[test]
+    fn expansion_device_table_covers_the_wiki_range() {
+        // The wiki's "NES 2.0" page assigns every code from `$00` to `$50`;
+        // `$51-$7F` are unassigned. Both sides of the boundary, and every
+        // code round-trips.
+        for code in 0..=0x7Fu8 {
+            assert_eq!(ExpansionDevice::from_code(code).code(), code);
+        }
+        for code in 0..=0x50u8 {
+            assert!(
+                !matches!(
+                    ExpansionDevice::from_code(code),
+                    ExpansionDevice::Unassigned(_)
+                ),
+                "code {code:#04x} is assigned on the wiki's NES 2.0 page"
+            );
+        }
+        for code in 0x51..=0x7Fu8 {
+            assert_eq!(
+                ExpansionDevice::from_code(code),
+                ExpansionDevice::Unassigned(code),
+                "code {code:#04x} is unassigned on the wiki's NES 2.0 page"
+            );
+        }
     }
 
     #[test]

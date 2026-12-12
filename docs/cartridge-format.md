@@ -152,12 +152,14 @@ above still holds for an image no database row describes.
 
 Byte 15 bits 0-6 identify the default expansion or input device. Since v2.9.8
 it is parsed into `Header::default_expansion_device` (`ExpansionDevice`: the
-NESdev codes `$00-$4F` by name, `Unassigned(n)` for `$06` and `$50-$7F`;
+NESdev codes `$00-$50` by name, `Unassigned(n)` for `$51-$7F`;
 `Unspecified` on iNES 1.0), but nothing selects an input device from it: the
 frontend still assumes standard controllers unless mapper or test harness metadata
-overrides it. Full use of this field belongs with the v1.x expanded-input
-work, especially for Zapper, Four Score, Famicom expansion devices, and
-special controllers.
+overrides it. Named is not emulated: `$06` (a Four Score on bit 0 plus a Hori
+4-player adapter on bit 1, eight players) and `$50` (Hori Track), for example,
+are recognised, while the Four Score overlay is four players on bit 0.
+Full use of this field belongs with the v1.x expanded-input work, especially
+for Zapper, Four Score, Famicom expansion devices, and special controllers.
 
 ## Public API
 
