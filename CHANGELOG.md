@@ -398,6 +398,13 @@ cycle-accurate core later replaced.
   waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
   the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
   synthesis item. Nothing emulated changes.
+- **The firewall's per-repository lists now carry the 2026-12-11 amendment.**
+  The emu-russia/breaks, teaguecl RAMBO-1 and rainbow-net entries in
+  `docs/agents/provenance-firewall.md` each state that the repository's
+  top-level licence files and README are readable metadata, so their "only"
+  lists no longer read as contradicting the maintainer's amendment. The dated
+  amendment is kept, as history, after the lists. Wording only: the rule does
+  not change.
 - **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
   of the local NESdev wiki mirror.** The script only filled missing pages, so a
   stale page was never re-fetched. The new mode takes upstream titles, saves
