@@ -179,9 +179,10 @@ macro_rules! expansion_devices {
         /// Default expansion device: NES 2.0 header byte 15, bits 0-6.
         ///
         /// The device the game expects at CPU `$4016`/`$4017`, per the Nesdev
-        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$50`). An
-        /// unassigned code -- `$51-$7F` -- is kept,
-        /// unaltered, in [`ExpansionDevice::Unassigned`]. The header only
+        /// wiki's "NES 2.0" page, §"Default Expansion Device" (codes `$00-$50`).
+        /// An unassigned code (`$51-$7F`) is kept, unaltered, in
+        /// [`ExpansionDevice::Unassigned`]. Bit 7 is not part of the field: a
+        /// byte with it set decodes as its low seven bits. The header only
         /// *describes* the device: nothing in the core selects an input device
         /// from it.
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -1735,7 +1736,7 @@ mod tests {
 
     #[test]
     fn four_score_and_hori_adapter_expansion_code_round_trips() {
-        // v3.7.4: the wiki's "NES 2.0" page assigns byte-15 code `$06` to an
+        // The wiki's "NES 2.0" page assigns byte-15 code `$06` to an
         // NES Four Score on bit 0 plus a Hori 4-player adapter on bit 1 (eight
         // players). Before, `$06` decoded to `Unassigned(0x06)`. A header
         // carrying it decodes to the named variant, re-encodes byte for byte
