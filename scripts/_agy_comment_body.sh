@@ -106,9 +106,10 @@ agy_body_dropped_count() {
   awk -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" -v r="$AGY_ROUND_MARK" '
     $0 == sec { between = 1; next }
     $0 == s   { between = 0; pre = 1; next }
-    pre && $0 == r { exit }
+    done { next }
+    pre && $0 == r { done = 1; next }
     (between || pre) && match($0, /^<sub>[0-9]+ earlier round\(s\) dropped/) {
-      n = substr($0, 6); sub(/[^0-9].*$/, "", n); print n + 0; found = 1; exit
+      n = substr($0, 6); sub(/[^0-9].*$/, "", n); print n + 0; found = 1; done = 1; next
     }
     END { if (!found) print 0 }'
 }
