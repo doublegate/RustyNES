@@ -17,12 +17,16 @@
 //!
 //! So the core carries both texts. Each is exported as a NUL-terminated byte
 //! array under an unmangled name, `rustynes_license_text` and
-//! `rustynes_notice_text`. An exported symbol of a `cdylib` is part of its
-//! dynamic symbol table, so neither the compiler nor the linker may drop it,
-//! and every core archive the buildbot publishes holds the full texts:
-//! `strings rustynes_libretro.so` shows them, and any program can read them by
-//! symbol. The core also names them, with their published URLs, in the
-//! frontend's log once at start-up ([`STARTUP_LINE`]).
+//! `rustynes_notice_text`. In a `cdylib` (the desktop and Android cores) an
+//! exported symbol is in the dynamic symbol table, so the linker keeps it:
+//! `strings rustynes_libretro.so` shows the texts, and any program can read
+//! them by symbol. A `staticlib` (the iOS / tvOS / console cores) is linked
+//! into the frontend, where `#[used]` alone does not stop a section-GC link
+//! from dropping an unreferenced static; there the guarantee comes from
+//! [`startup_line`], which reads both statics through `black_box` and is
+//! called from `on_set_environment`, so the texts are kept wherever the core
+//! is. The core names them, with their published URLs, in the frontend's log
+//! once, as soon as the log interface is known.
 //!
 //! The bytes come from the repository-root files through `include_bytes!`, so
 //! there is no second copy to drift: a build is always carrying the `LICENSE`
@@ -82,15 +86,25 @@ pub const LICENSE_URL: &str = "https://github.com/doublegate/RustyNES/blob/main/
 /// See [`LICENSE_URL`].
 pub const NOTICE_URL: &str = "https://github.com/doublegate/RustyNES/blob/main/NOTICE";
 
-/// The line the core writes to the frontend's log once at start-up.
-pub const STARTUP_LINE: &str = concat!(
-    "RustyNES is free software under the GNU GPL, version 3 or later, and contains ",
-    "third-party code under the MIT and ISC licences. This core carries the licence ",
-    "and the third-party notices as the symbols rustynes_license_text and ",
-    "rustynes_notice_text; they are also published at ",
-    "https://github.com/doublegate/RustyNES/blob/main/LICENSE and ",
-    "https://github.com/doublegate/RustyNES/blob/main/NOTICE."
-);
+/// The start-up log line: the licence, the third-party licences, both
+/// symbols, both published URLs and both texts' sizes.
+///
+/// The sizes are read through [`core::hint::black_box`], so the compiler
+/// cannot fold them into constants and both statics stay referenced from
+/// live code (`on_set_environment`). That is what keeps them in a static
+/// link with section garbage collection, where `#[used]` is not enough.
+#[must_use]
+pub fn startup_line() -> String {
+    let license = core::hint::black_box(&rustynes_license_text).len() - 1;
+    let notice = core::hint::black_box(&rustynes_notice_text).len() - 1;
+    format!(
+        "RustyNES is free software under the GNU GPL, version 3 or later, and contains \
+         third-party code under the MIT and ISC licences. This core carries the licence \
+         and the third-party notices as the symbols rustynes_license_text and \
+         rustynes_notice_text; they are also published at {LICENSE_URL} and {NOTICE_URL} \
+         (LICENSE {license} bytes, NOTICE {notice} bytes)."
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -144,16 +158,19 @@ mod tests {
     /// files that exist at the repository root.
     #[test]
     fn startup_line_names_the_symbols_and_the_published_files() {
+        let line = startup_line();
+        assert!(line.ends_with(&format!(
+            "(LICENSE {} bytes, NOTICE {} bytes).",
+            root_file("LICENSE").len(),
+            root_file("NOTICE").len()
+        )));
         for needle in [
             "rustynes_license_text",
             "rustynes_notice_text",
             LICENSE_URL,
             NOTICE_URL,
         ] {
-            assert!(
-                STARTUP_LINE.contains(needle),
-                "start-up line lacks {needle}"
-            );
+            assert!(line.contains(needle), "start-up line lacks {needle}");
         }
         for url in [LICENSE_URL, NOTICE_URL] {
             let name = url.rsplit('/').next().unwrap();

@@ -89,7 +89,7 @@ use rustynes_core::{Emu, Nes, Region, VsDualSystem};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 
-pub mod notices;
+mod notices;
 mod options;
 
 /// Test-only switch: the next `retro_run` panics inside the frame, so the
@@ -447,6 +447,12 @@ pub struct RustyNesLibretro {
     /// put in its own log (agy, #556).
     log_printf: retro_log_printf_t,
 
+    /// Whether the licence and notices line ([`notices::startup_line`]) has
+    /// reached the frontend's log in this init cycle. Set the first time a
+    /// log interface is known, not on the first `retro_set_environment`:
+    /// a frontend may answer `GET_LOG_INTERFACE` only on a later call.
+    notices_logged: bool,
+
     /// Which libretro device the frontend has assigned to each of the four
     /// ports, as told to us by `retro_set_controller_port_device`.
     ///
@@ -526,6 +532,7 @@ impl Default for RustyNesLibretro {
             memory_maps_registered: false,
             poisoned: false,
             log_printf: None,
+            notices_logged: false,
             // Every port starts as a joypad, which is what the frontend assumes
             // until it says otherwise via `retro_set_controller_port_device`.
             port_devices: [RETRO_DEVICE_JOYPAD; 4],
@@ -2704,7 +2711,7 @@ impl Core for RustyNesLibretro {
         }
     }
 
-    fn on_set_environment(&mut self, initial: bool, ctx: &mut SetEnvironmentContext) {
+    fn on_set_environment(&mut self, _initial: bool, ctx: &mut SetEnvironmentContext) {
         // SAFETY: The Libretro API guarantees that the context provides a valid environment
         // callback pointer. `set_pixel_format` and `set_input_descriptors` invoke safe FFI
         // abstractions over that valid pointer.
@@ -2720,12 +2727,14 @@ impl Core for RustyNesLibretro {
                 .flatten()
                 .and_then(|c| c.log);
 
-            // v3.7.4 (T-LIBRETRO-NOTICES): say once, at start-up, where the
-            // licence and the third-party notices are. The buildbot's archive
-            // carries only this library, so the texts are inside it
-            // (`notices`); this line tells a user they are there.
-            if initial {
-                self.log(retro_log_level::RETRO_LOG_INFO, notices::STARTUP_LINE);
+            // v3.7.4 (T-LIBRETRO-NOTICES): say once, as soon as the frontend's
+            // log is known, where the licence and the third-party notices
+            // are. The buildbot's archive carries only this library, so the
+            // texts are inside it (`notices`); this line tells a user they are
+            // there. It also reads both statics, which keeps them in any link.
+            if self.log_printf.is_some() && !self.notices_logged {
+                self.notices_logged = true;
+                self.log(retro_log_level::RETRO_LOG_INFO, &notices::startup_line());
             }
 
             // XRGB8888 is preferred by RustyNES because it maps well to standard 32-bit GPU textures.
@@ -2909,8 +2918,10 @@ impl Core for RustyNesLibretro {
         self.nes = None;
         self.dual = None;
         self.poisoned = false;
-        // The log interface is valid only until `retro_deinit`.
+        // The log interface is valid only until `retro_deinit`; the next init
+        // cycle names the notices again.
         self.log_printf = None;
+        self.notices_logged = false;
         // The next init cycle declares the core options again: the frontend
         // may have dropped them with this one (libretro re-audit NL-05).
         self.options_declared = false;
@@ -3240,6 +3251,7 @@ retro_core!(RustyNesLibretro {
     memory_maps_registered: false,
     poisoned: false,
     log_printf: None,
+    notices_logged: false,
     port_devices: [RETRO_DEVICE_JOYPAD; 4],
     options: options::OptionValues::STOCK,
     options_declared: false,

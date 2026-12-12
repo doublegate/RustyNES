@@ -326,9 +326,10 @@ fn libretro_info_notes_point_to_the_licence_and_the_notices() {
             notes.contains(&url),
             "`rustynes_libretro.info` notes do not link {url}"
         );
+        let constant = format!("pub const {file}_URL: &str = \"{url}\";");
         assert!(
-            notices.contains(&format!("\"{url}\"")),
-            "notices.rs does not publish {url}: the .info and the core disagree"
+            notices.lines().any(|l| l.trim() == constant),
+            "notices.rs does not define `{constant}`: the .info and the core disagree"
         );
         assert!(
             workspace_root().join(file).is_file(),

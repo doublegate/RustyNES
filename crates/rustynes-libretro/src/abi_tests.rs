@@ -846,22 +846,30 @@ fn messages_reach_the_frontends_log_interface() {
 /// v3.7.4 (`T-LIBRETRO-NOTICES`): at start-up the core tells the frontend's
 /// log, once, where the licence and the third-party notices are -- the core
 /// archive the buildbot publishes carries nothing but the library, so this
-/// line and the embedded texts (`notices`) are what a user can reach.
+/// line and the embedded texts (`notices`) are what a user can reach. A later
+/// `retro_set_environment` (frontends call it again) must not repeat it.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn startup_names_the_licence_and_the_notices_once() {
     let _frontend = frontend();
+    let expected = crate::notices::startup_line();
     let startup = STARTUP_LOGGED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let hits = startup
-        .iter()
-        .filter(|line| line.as_str() == crate::notices::STARTUP_LINE)
-        .count();
+    let hits = startup.iter().filter(|line| **line == expected).count();
     assert_eq!(
         hits, 1,
         "the start-up log must carry the notices line exactly once, got {startup:?}"
+    );
+    held(&LOGGED).clear();
+    // SAFETY: a frontend may call `retro_set_environment` again at any time;
+    // the callback is the harness's own, valid for the process.
+    unsafe { rust_libretro::retro_set_environment(Some(environment)) };
+    let again = held(&LOGGED).clone();
+    assert!(
+        !again.contains(&expected),
+        "a second retro_set_environment repeated the notices line: {again:?}"
     );
 }
 
