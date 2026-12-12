@@ -21,7 +21,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { type Action, Relay, encodeSignal, parseSignal } from "../src/protocol";
-import { type TestClient, connectStub, sleep, waitFor } from "./helpers";
+import { type TestClient, connectStub, sleep, waitFor, waitForClose } from "./helpers";
 import vectors from "./vectors/signaling-vectors.json";
 
 type Expect = { send: { to: number; text: string } } | { close: number };
@@ -100,7 +100,7 @@ async function replay(sc: Scenario, objectName: string, evictEachStep: boolean):
       () => [...want].every(([id, list]) => (clients.get(id)?.inbox.length ?? 0) >= list.length),
       `step ${i} deliveries`,
     );
-    for (const id of wantClosed) await waitFor(() => clients.get(id)!.closed(), `close of ${id}`);
+    for (const id of wantClosed) await waitForClose(clients.get(id)!, `close of ${id}`);
     // A step with no visible effect still has to be processed before the
     // next one; give the object a moment (socket order covers the rest).
     if (step.expect.length === 0) await sleep(25);

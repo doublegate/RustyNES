@@ -41,4 +41,10 @@ export default defineConfig({
       },
     }),
   ],
+  test: {
+    // Above test/helpers.ts CLOSE_BOUND_MS (15 s), with room for setup, so a
+    // close that arrives late fails with waitForClose's own message instead of
+    // vitest's generic 5 s test timeout (review on #728).
+    testTimeout: 30_000,
+  },
 });
