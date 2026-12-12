@@ -647,13 +647,8 @@ fn frontend() -> MutexGuard<'static, ()> {
             rust_libretro::retro_set_input_state(Some(input_state));
             rust_libretro::retro_init();
         }
-        let startup = LOGGED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        *STARTUP_LOGGED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = startup;
+        let startup = held(&LOGGED).clone();
+        *held(&STARTUP_LOGGED) = startup;
     });
     SUPPORT_EXT.store(true, SeqCst);
     TRIGGER.store(false, SeqCst);
@@ -853,10 +848,7 @@ fn messages_reach_the_frontends_log_interface() {
 fn startup_names_the_licence_and_the_notices_once() {
     let _frontend = frontend();
     let expected = crate::notices::startup_line();
-    let startup = STARTUP_LOGGED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let startup = held(&STARTUP_LOGGED).clone();
     let hits = startup.iter().filter(|line| **line == expected).count();
     assert_eq!(
         hits, 1,

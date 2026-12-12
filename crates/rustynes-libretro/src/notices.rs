@@ -65,16 +65,21 @@ const fn nul_terminated<const N: usize>(text: &[u8]) -> [u8; N] {
 
 /// The GPL text, NUL-terminated, exported as `rustynes_license_text`.
 ///
-/// `#[unsafe(no_mangle)]` keeps the name stable and exports it from the
-/// `cdylib`; `#[used]` keeps it in the object file even though no Rust code
-/// reads it, which also matters for the `staticlib` builds.
+/// The C declaration is an array, not a pointer:
+/// `extern const char rustynes_license_text[];` -- the symbol's address is
+/// the first byte of the text (what `dlsym` returns), and the text ends at
+/// its one NUL. `#[unsafe(no_mangle)]` keeps the name stable and exports it
+/// from the `cdylib`; `#[used]` keeps it in the object file; [`startup_line`]
+/// references it from live code for static links.
 // The exported C name is the contract, so it stays lower case.
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
 #[used]
 pub static rustynes_license_text: [u8; LICENSE.len() + 1] = nul_terminated(LICENSE);
 
-/// The `NOTICE` text, NUL-terminated, exported as `rustynes_notice_text`.
+/// The `NOTICE` text, NUL-terminated, exported as `rustynes_notice_text`:
+/// `extern const char rustynes_notice_text[];`, as for
+/// [`rustynes_license_text`].
 // The exported C name is the contract, so it stays lower case.
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
@@ -95,8 +100,11 @@ pub const NOTICE_URL: &str = "https://github.com/doublegate/RustyNES/blob/main/N
 /// link with section garbage collection, where `#[used]` is not enough.
 #[must_use]
 pub fn startup_line() -> String {
-    let license = core::hint::black_box(&rustynes_license_text).len() - 1;
-    let notice = core::hint::black_box(&rustynes_notice_text).len() - 1;
+    // As slices: an array reference's `len()` is its type's constant, so
+    // only a slice length read through `black_box` is a real read of each
+    // static's address, which is what anchors the symbol in the link.
+    let license = core::hint::black_box(rustynes_license_text.as_slice()).len() - 1;
+    let notice = core::hint::black_box(rustynes_notice_text.as_slice()).len() - 1;
     format!(
         "RustyNES is free software under the GNU GPL, version 3 or later, and contains \
          third-party code under the MIT and ISC licences. This core carries the licence \
