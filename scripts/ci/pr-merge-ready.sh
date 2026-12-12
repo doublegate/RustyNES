@@ -4,7 +4,7 @@
 # pr-merge-ready.sh -- refuse to call a PR merge-ready until every review bot's LAST word has
 # been read and answered, and the required gates are green.
 #
-#   bash scripts/ci/pr-merge-ready.sh [-R owner/repo] [--explain] <pr-number>
+#   bash scripts/ci/pr-merge-ready.sh [-R owner/repo] [--required-check NAME]... [--explain] <pr-number>
 #
 # Exits 0 only when ALL of these hold; otherwise prints one `FAIL:` line per failed check and
 # exits 1 (2 for a usage error or an API failure, which is never read as "ready"):
@@ -21,7 +21,9 @@
 #      comments", "Outside the diff (N)", "Additional findings (N)", "Minor comments") has a
 #      maintainer-side comment or reply created after it. Those findings never become threads,
 #      so check 3 cannot see them.
-#   5. The required check `CI success` is SUCCESS, and the PR is MERGEABLE.
+#   5. Every required check is SUCCESS, and the PR is MERGEABLE. The required checks default to
+#      this repository's `CI success`; `--required-check NAME` (repeatable) replaces that list, for
+#      a repository given with `-R` whose branch protection names other checks.
 #
 # "Maintainer-side" means a non-bot author whose association is OWNER, MEMBER or COLLABORATOR.
 # A merged or closed PR is evaluated the same way (mergeability is then not applicable), which
@@ -32,22 +34,30 @@
 # had an unanswered final round, two with blocking items. Run this before every merge.
 #
 # Requires bash, gh (authenticated) and jq. Read-only: it never writes to GitHub.
+# Self-test (offline, `gh` replaced by a fixture stub): bash scripts/ci/pr-merge-ready-selftest.sh
 set -euo pipefail
+# Every verdict here compares ISO-8601 timestamps as strings (`sort`, awk `>=`, `[[ < ]]`), which
+# is only chronological under byte order. A UTF-8 locale's collation is not byte order, so pin it.
+export LC_ALL=C
 
 REPO="doublegate/RustyNES"
 EXPLAIN=0
 PR=""
-usage() { echo "usage: $0 [-R owner/repo] [--explain] <pr-number>" >&2; exit 2; }
+REQUIRED_CHECKS=()
+usage() { echo "usage: $0 [-R owner/repo] [--required-check NAME]... [--explain] <pr-number>" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     -R|--repo) [ $# -ge 2 ] || usage; REPO="$2"; shift 2 ;;
+    --required-check) [ $# -ge 2 ] && [ -n "$2" ] || usage; REQUIRED_CHECKS+=("$2"); shift 2 ;;
     --explain) EXPLAIN=1; shift ;;
-    -h|--help) sed -n '3,34p' "$0"; exit 0 ;;
+    # The header comment, through the line before `set -euo pipefail`, is the help text.
+    -h|--help) sed -n '3,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
     -*) usage ;;
     *) [ -z "$PR" ] || usage; PR="$1"; shift ;;
   esac
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
+[ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || REQUIRED_CHECKS=("CI success")
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
   || { echo "invalid repo '$REPO'" >&2; exit 2; }
 
@@ -69,8 +79,14 @@ fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 ok() { [ "$EXPLAIN" = 1 ] && echo "ok:   $*"; return 0; }
 note() { [ "$EXPLAIN" = 1 ] && echo "      $*"; return 0; }
 api_die() { echo "error: $* (an API failure is never read as ready)" >&2; exit 2; }
-# All paginated REST lists, merged into one array.
-list() { gh api "$1" --paginate 2>"$TMP/err" | jq -s 'add // []'; }
+# All paginated REST lists, merged into one array. `per_page=100` (the REST maximum) rather than
+# the default 30: a long review history is a handful of requests instead of many, which keeps the
+# check inside the rate limit and shrinks the window in which a page can shift under a new comment.
+list() {
+  local sep='?'
+  [[ $1 == *\?* ]] && sep='&'
+  gh api "${1}${sep}per_page=100" --paginate 2>"$TMP/err" | jq -s 'add // []'
+}
 
 # gh's stderr is kept out of the report (it prints usage hints there) unless the call fails.
 pr_json="$(gh pr view "$PR" -R "$REPO" --json number,state,mergedAt,headRefOid,mergeable,statusCheckRollup 2>"$TMP/err")" \
@@ -219,16 +235,18 @@ while IFS=$'\t' read -r at url; do
 done < <(jq -r '.[] | [.submitted_at, .html_url] | @tsv' <<< "$cr")
 [ "$cr_bad" = 1 ] || ok "${n_cr} CodeRabbit review(s) with body findings, each answered"
 
-# --- 5. CI success and mergeability -------------------------------------------------------
+# --- 5. required checks and mergeability --------------------------------------------------
 # A running CheckRun has conclusion "" (not null) and a status; a fresh head may have no rollup.
-ci="$(jq -r '[(.statusCheckRollup // [])[] | select((.name // .context) == "CI success")
-              | (if (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
-        <<< "$pr_json")"
-if [ "$ci" = SUCCESS ]; then
-  ok "required check 'CI success' is SUCCESS"
-else
-  fail "required check 'CI success' is ${ci}"
-fi
+for check in "${REQUIRED_CHECKS[@]}"; do
+  ci="$(jq -r --arg name "$check" '[(.statusCheckRollup // [])[] | select((.name // .context) == $name)
+                | (if (.conclusion // "") != "" then .conclusion else (.state // .status // "PENDING") end)] | if length == 0 then "MISSING" else (map(ascii_upcase) | unique | join(",")) end' \
+          <<< "$pr_json")"
+  if [ "$ci" = SUCCESS ]; then
+    ok "required check '${check}' is SUCCESS"
+  else
+    fail "required check '${check}' is ${ci}"
+  fi
+done
 mergeable="$(jq -r '.mergeable' <<< "$pr_json")"
 if [ "$state" != OPEN ]; then
   note "mergeability not applicable (${state})"
