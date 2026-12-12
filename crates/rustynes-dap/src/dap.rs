@@ -14,10 +14,11 @@
 //! | `launch` | `program` (an iNES / NES 2.0 image), `debugInfo` (a cc65 `.dbg` or an llvm-mos ELF; default: `<program>.elf`, then `<stem>.dbg`), `sourceRoot`, `stopOnEntry`; then the `initialized` event |
 //! | `setBreakpoints` / `setFunctionBreakpoints` / `setInstructionBreakpoints` | arm the core's exec breakpoints at a line's statement starts / a function's entry / an address |
 //! | `configurationDone` | start running (or stop at entry) |
-//! | `threads`, `stackTrace`, `scopes`, `variables` | one thread (the 6502); the shadow call stack; Locals, Globals, Registers |
+//! | `threads`, `stackTrace`, `scopes`, `variables` | one thread (the 6502); the shadow call stack; Locals, Globals, Registers (with an expandable `DMC` entry: shift register, bits remaining, sample buffer, current address, bytes remaining, DMA pending) |
 //! | `continue`, `next`, `stepIn`, `stepOut`, `pause` | run, line steps (instruction steps with `granularity: "instruction"`), pause |
 //! | `evaluate` | a variable name, a register name, or `$XXXX` / `0xXXXX` (one byte) |
 //! | `readMemory` | side-effect-free CPU-bus bytes, base64 |
+//! | `profile` (custom; `guest-profiler` feature) | the guest 6502 profiler: `action` `start` / `stop` / `report`, `top`; inclusive and exclusive cycles per `JSR` target and interrupt handler, and the last frame's totals |
 //! | `disconnect` / `terminate` | end the session |
 //!
 //! While the machine runs, the server keeps reading: the engine's run loop
@@ -52,6 +53,9 @@ const THREAD: i64 = 1;
 const REF_GLOBALS: i64 = 1;
 /// `variablesReference` of the Registers scope.
 const REF_REGISTERS: i64 = 2;
+/// `variablesReference` of the DMC entry inside Registers (v3.7.4 DB-1): the
+/// channel's shift register, sample buffer, memory reader and DMA request.
+const REF_DMC: i64 = 3;
 /// `variablesReference` of frame `n`'s Locals is `REF_LOCALS + n`.
 const REF_LOCALS: i64 = 1000;
 
@@ -426,6 +430,9 @@ impl<W: Write> Server<'_, W> {
                 | "stepOut"
                 | "continue"
         );
+        // v3.7.4 DB-3: `profile` exists only with the feature; without it the
+        // request falls through to "not supported", running or not.
+        let needs_stop = needs_stop || (cfg!(feature = "guest-profiler") && command == "profile");
         if needs_stop && running {
             self.respond(req, Err("the program is running; pause it first".into()))?;
             return Ok(Flow::Go);
@@ -522,6 +529,11 @@ impl<W: Write> Server<'_, W> {
             }
             "readMemory" => {
                 let r = self.read_memory(args);
+                self.respond(req, r)?;
+            }
+            #[cfg(feature = "guest-profiler")]
+            "profile" => {
+                let r = self.profile(args);
                 self.respond(req, r)?;
             }
             "continue" => {
@@ -806,6 +818,33 @@ impl<W: Write> Server<'_, W> {
                 ] {
                     out.push(json!({"name": name, "value": value, "variablesReference": 0}));
                 }
+                // v3.7.4 DB-1: the DMC's internals as an expandable child, so
+                // the six CPU registers stay the scope's first lines.
+                out.push(json!({
+                    "name": "DMC",
+                    "value": "APU DMC channel",
+                    "variablesReference": REF_DMC,
+                }));
+            }
+            REF_DMC => {
+                let d = engine.nes().dmc_snapshot();
+                let buffer = d
+                    .sample_buffer
+                    .map_or_else(|| "empty".to_owned(), |b| format!("${b:02X}"));
+                for (name, value) in [
+                    ("shift_register", format!("%{:08b}", d.shift_register)),
+                    ("bits_remaining", d.bits_remaining.to_string()),
+                    ("silence", d.silence.to_string()),
+                    ("sample_buffer", buffer),
+                    ("current_addr", format!("${:04X}", d.current_addr)),
+                    ("bytes_remaining", d.bytes_remaining.to_string()),
+                    ("dma_pending", d.dma_pending.to_string()),
+                    ("dac", d.dac.to_string()),
+                    ("irq_enable", d.irq_enable.to_string()),
+                    ("loop", d.loop_flag.to_string()),
+                ] {
+                    out.push(json!({"name": name, "value": value, "variablesReference": 0}));
+                }
             }
             r if r >= REF_LOCALS => {
                 let i = usize::try_from(r - REF_LOCALS).map_err(|_| "bad reference")?;
@@ -824,6 +863,69 @@ impl<W: Write> Server<'_, W> {
             _ => return Err(format!("no variables reference {r}")),
         }
         Ok(json!({"variables": out}))
+    }
+
+    /// v3.7.4 DB-3, the `guest-profiler` feature: the custom `profile`
+    /// request. `action` is `start` (begin, or restart from zero), `stop`, or
+    /// `report` (the default); `top` caps the entries (default 32, 1-512).
+    /// Answered only while stopped, like `variables`.
+    #[cfg(feature = "guest-profiler")]
+    fn profile(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {
+        // A present argument of the wrong type is an error, not a default.
+        let action = match arg(args, "action") {
+            None => "report",
+            Some(v) => v.as_str().ok_or("action is a string")?,
+        };
+        let top = match arg(args, "top") {
+            None => 32,
+            Some(v) => v.as_u64().ok_or("top is an integer 1-512")?,
+        };
+        if !(1..=512).contains(&top) {
+            return Err("top is 1-512".into());
+        }
+        let engine = self.engine.as_mut().ok_or("no program launched")?;
+        match action {
+            "start" => engine.profiler_start(),
+            "stop" => {
+                engine.profiler_stop();
+                return Ok(json!({"running": false}));
+            }
+            "report" => {}
+            other => return Err(format!("unknown profile action `{other}`")),
+        }
+        let Some(p) = engine.profiler_report() else {
+            return Ok(json!({"running": false}));
+        };
+        let totals = |t: rustynes_core::profiler::PeriodTotals| {
+            json!({
+                "frame": t.frame, "cycles": t.cycles, "attributed": t.attributed,
+                "instructions": t.instructions, "untraced": t.untraced,
+            })
+        };
+        let entries: Vec<Value> = p
+            .report()
+            .into_iter()
+            .take(usize::try_from(top).unwrap_or(32))
+            .map(|e| {
+                json!({
+                    "kind": e.kind.label(),
+                    // The root has no address of its own.
+                    "target": if e.kind == rustynes_core::profiler::EntryKind::Root {
+                        Value::Null
+                    } else {
+                        json!(format!("${:04X}", e.target))
+                    },
+                    "calls": e.calls, "inclusive": e.inclusive, "exclusive": e.exclusive,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "running": true,
+            "lastFrame": totals(p.last_frame()),
+            "lastPeriod": totals(p.last_period()),
+            "totals": totals(p.totals()),
+            "entries": entries,
+        }))
     }
 
     fn evaluate(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {

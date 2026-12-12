@@ -345,3 +345,40 @@ fn repeated_calls_at_one_depth_do_not_accumulate_frames() {
         }
     }
 }
+
+/// v3.7.4 DB-3 (`guest-profiler`): the profiler runs under the engine's
+/// hooks and breakpoints. The engine stops `run_frame` at every function
+/// entry hook, so a frame arrives in many partial periods, and their totals
+/// must still be exact; `add3`'s entry is a `JSR` target the profiler counts
+/// once per call.
+#[cfg(feature = "guest-profiler")]
+#[test]
+fn the_profiler_counts_add3_and_attributes_every_cycle() {
+    use rustynes_core::profiler::EntryKind;
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let add3 = e
+            .info()
+            .and_then(|i| i.function_named("add3"))
+            .map(|f| f.low)
+            .expect("add3");
+        e.profiler_start();
+        let f = file(&e);
+        e.set_source_breakpoints(f, &[common::line("add3-body")])
+            .expect("armed");
+        for _ in 0..3 {
+            assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+        }
+        let p = e.profiler_report().expect("running");
+        let t = p.totals();
+        assert!(t.cycles > 0, "{}: {t:?}", fx.name);
+        assert_eq!(t.attributed, t.cycles, "{}: {t:?}", fx.name);
+        let entry = p
+            .entry_for(EntryKind::Subroutine, add3)
+            .unwrap_or_else(|| panic!("{}: add3 ${add3:04X} not profiled", fx.name));
+        assert_eq!(entry.calls, 3, "{}: {entry:?}", fx.name);
+        assert!(entry.inclusive >= entry.exclusive, "{}", fx.name);
+        e.profiler_stop();
+        assert!(e.profiler_report().is_none());
+    }
+}

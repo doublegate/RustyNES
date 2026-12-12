@@ -173,6 +173,14 @@ browser-cheevos = []
 # enable). The output-only `debug-hooks` core code is determinism-neutral.
 debug-hooks = ["rustynes-core/debug-hooks", "rustynes-probe/debug-hooks"]
 
+# v3.7.4 DB-3 — the guest 6502 profiler (default OFF). Adds a "Profiler"
+# section under the CPU panel's call stack: inclusive and exclusive CPU cycles
+# per JSR target and interrupt handler, from `rustynes-core/guest-profiler`.
+# The profiler reads the core's debug-hooks instruction trace ring after each
+# frame and adds nothing to the run loop; without the feature none of it is
+# compiled. Part of `full`.
+guest-profiler = ["debug-hooks", "rustynes-core/guest-profiler"]
+
 # v1.6.0 "Studio" Workstream G — A/V recording (default OFF, native-only).
 #
 # Adds the `av_record` frontend module: a read-only tap that pipes the
@@ -217,6 +225,7 @@ full = [
     "debug-hooks",
     "av-record",
     "memif",
+    "guest-profiler",
 ]
 
 [[bin]]

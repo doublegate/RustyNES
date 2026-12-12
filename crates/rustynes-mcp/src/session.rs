@@ -216,6 +216,12 @@ pub struct Session {
     /// state check (the second layer) catches a write the first layer let
     /// through. No tool or argument reaches it.
     lua_writes_locked: bool,
+    /// v3.7.4 DB-3: the guest profiler on the main machine, while running.
+    /// Fed after every main-machine frame; restarted on any jump in the
+    /// machine's timeline (reset, fork adoption), whose cycle counter it can
+    /// no longer follow.
+    #[cfg(feature = "guest-profiler")]
+    profiler: Option<rustynes_core::profiler::GuestProfiler>,
 }
 
 impl Session {
@@ -238,6 +244,8 @@ impl Session {
             out_dir: config.out_dir,
             running: false,
             lua_writes_locked: true,
+            #[cfg(feature = "guest-profiler")]
+            profiler: None,
         })
     }
 
@@ -266,6 +274,10 @@ impl Session {
         self.journal.rec.capture_input(input);
         self.nes.run_frame();
         drop_audio(&mut self.nes);
+        #[cfg(feature = "guest-profiler")]
+        if let Some(p) = self.profiler.as_mut() {
+            p.absorb(&mut self.nes);
+        }
         if let Some(pc) = self.nes.take_break_hit() {
             // The frame just captured did not finish, and a replay with no
             // breakpoint would finish it: the record restarts here.
@@ -375,9 +387,12 @@ impl Session {
                 }
                 let why = format!("{:?} reset", a.kind).to_lowercase();
                 self.journal.restart(&self.nes, why);
+                self.restart_profiler();
                 Ok(self.cpu_state())
             }
             "lua_eval" => self.lua_eval(&parse(args)?),
+            #[cfg(feature = "guest-profiler")]
+            "profile" => self.profile(&parse(args)?),
             "fork_create" => self.fork_create(&parse(args)?),
             "fork_run" => self.fork_run(&parse(args)?),
             "fork_diff" => self.fork_diff(&parse(args)?),
@@ -390,6 +405,7 @@ impl Session {
                     .map_err(|e| ToolError::Failed(e.to_string()))?;
                 self.journal
                     .restart(&self.nes, format!("adopted fork {}", a.fork));
+                self.restart_profiler();
                 Ok(ToolOutput::json(json!({
                     "adopted": a.fork,
                     "main": MachineDigest::of(&self.nes).summary(),
@@ -457,11 +473,98 @@ impl Session {
         }))
     }
 
+    /// A running profile cannot follow a jump in the machine's timeline: its
+    /// cycle cursor and open frames belong to the old one. Restart it from
+    /// the new state so its counts stay true (v3.7.4 DB-3).
+    #[allow(
+        clippy::missing_const_for_fn,
+        clippy::unused_self,
+        clippy::needless_pass_by_ref_mut
+    )]
+    fn restart_profiler(&mut self) {
+        #[cfg(feature = "guest-profiler")]
+        if let Some(p) = self.profiler.as_mut() {
+            p.reset(&mut self.nes);
+        }
+    }
+
+    /// `profile` (v3.7.4 DB-3).
+    #[cfg(feature = "guest-profiler")]
+    fn profile(&mut self, a: &crate::tools::ProfileArgs) -> ToolResult {
+        use crate::tools::ProfileAction;
+        use rustynes_core::profiler::GuestProfiler;
+        let top = a.top.unwrap_or(32);
+        if top == 0 || top > 512 {
+            return Err(ToolError::InvalidArgs("top is 1-512".into()));
+        }
+        match a.action {
+            ProfileAction::Start => {
+                self.refuse_while_running("profile start")?;
+                self.profiler = Some(GuestProfiler::start(&mut self.nes));
+            }
+            ProfileAction::Stop => {
+                self.profiler = None;
+                self.nes.set_trace_enabled(false);
+                return Ok(ToolOutput::json(json!({ "running": false })));
+            }
+            ProfileAction::Report => {}
+        }
+        let Some(p) = self.profiler.as_mut() else {
+            return Ok(ToolOutput::json(json!({ "running": false })));
+        };
+        // Bring it up to the current cycle first: `step_instructions` runs
+        // untraced and only a frame absorbs, so without this a report after
+        // instruction steps would miss their cycles.
+        p.absorb(&mut self.nes);
+        let p = &*p;
+        let totals = |t: rustynes_core::profiler::PeriodTotals| {
+            json!({
+                "frame": t.frame, "cycles": t.cycles, "attributed": t.attributed,
+                "instructions": t.instructions, "untraced": t.untraced,
+            })
+        };
+        let entries: Vec<Value> = p
+            .report()
+            .into_iter()
+            .take(top as usize)
+            .map(|e| {
+                json!({
+                    "kind": e.kind.label(), "target": e.target, "calls": e.calls,
+                    "inclusive": e.inclusive, "exclusive": e.exclusive,
+                })
+            })
+            .collect();
+        Ok(ToolOutput::json(json!({
+            "running": true,
+            // The last COMPLETED frame (breakpoint-split periods summed), and
+            // the most recent period on its own.
+            "last_frame": totals(p.last_frame()),
+            "last_period": totals(p.last_period()),
+            "totals": totals(p.totals()),
+            "entries": entries,
+        })))
+    }
+
     fn cpu_state(&self) -> ToolOutput {
         let c = self.nes.cpu_snapshot();
+        // v3.7.4 DB-1: the DMC's internals ride the register view, since the
+        // DMC's DMA steals CPU cycles and so explains timings this view shows.
+        let d = self.nes.dmc_snapshot();
         ToolOutput::json(json!({
             "pc": c.pc, "a": c.a, "x": c.x, "y": c.y, "s": c.s, "p": c.p,
             "cycles": c.cycles, "jammed": c.jammed, "frame": self.nes.frame(),
+            "dmc": {
+                "shift_register": d.shift_register,
+                "bits_remaining": d.bits_remaining,
+                "silence": d.silence,
+                "sample_buffer": d.sample_buffer,
+                "current_addr": d.current_addr,
+                "bytes_remaining": d.bytes_remaining,
+                "dma_pending": d.dma_pending,
+                "dac": d.dac,
+                "irq_enable": d.irq_enable,
+                "loop": d.loop_flag,
+            },
             "text": observe::cpu_text(&self.nes),
         }))
     }

@@ -31,6 +31,10 @@ mod bus;
 pub use bus::instr_trace;
 pub mod bk2_interop;
 mod bus_snapshot;
+// v3.7.4 DB-3 — the 6502 opcode-length / control-flow table the frontend's
+// call-stack tracker and the guest profiler share. Pure; debug builds only.
+#[cfg(feature = "debug-hooks")]
+pub mod callflow;
 mod controller;
 #[cfg(feature = "cpu-boot-trace")]
 pub mod cpu_boot_trace;
@@ -54,6 +58,9 @@ mod movie;
 mod movie_extra;
 pub mod movie_interop;
 mod nes;
+// v3.7.4 DB-3 — the guest 6502 profiler, behind its own default-off feature.
+#[cfg(feature = "guest-profiler")]
+pub mod profiler;
 mod rewind;
 pub mod save_state;
 pub mod scheduler;
@@ -94,7 +101,8 @@ pub use bus::{AccessRec, EventBpKind, EventBreakHit, EventKind, EventRec, Interr
 pub use bus_snapshot::{EXPANSION_DEVICE_MAX_LEN, SAVE_STATE_DEVICE_HEADROOM};
 pub use controller::{Buttons, Controller};
 pub use debug::{
-    ApuDebugView, CpuDebugView, MapperDebugView, PpuDebugView, RomSpace, RomWriteError,
+    ApuDebugView, ControllerDebugView, CpuDebugView, DmcDebugView, MapperDebugView, PpuDebugView,
+    RomSpace, RomWriteError,
 };
 pub use genie::{GenieCode, GenieError};
 pub use hardware_options::{

@@ -834,6 +834,15 @@ pub struct SystemBus {
     /// DMA-insertion cycles. `0` unless `cpu-instr-cycle-trace` is on.
     #[cfg(feature = "irq-timing-trace")]
     pub(crate) trace_last_pc: u16,
+    /// v3.7.4 DB-2 — an opcode fetch is owed: set when the CPU starts an
+    /// instruction (`trace_instr`) or a hardware-interrupt sequence
+    /// (`trace_interrupt_fetch`), and consumed by the next cycle whose bus
+    /// access is the CPU's own read, which `trace_end_cycle` then stamps
+    /// the record's SYNC bit (`IrqTrace::syncs`). A DMA's halt and transfer cycles before that read
+    /// are DMA accesses, so they never consume it. Observation only: nothing
+    /// in the emulation reads it.
+    #[cfg(feature = "irq-timing-trace")]
+    pub(crate) trace_sync_pending: bool,
     /// R1-path PPU position captured at cycle-start (`cpu_clock`) for the
     /// `trace_end_cycle` diagnostic push.
     #[cfg(feature = "irq-timing-trace")]
@@ -1096,6 +1105,8 @@ impl SystemBus {
             trace_bus_data: 0,
             #[cfg(feature = "irq-timing-trace")]
             trace_last_pc: 0,
+            #[cfg(feature = "irq-timing-trace")]
+            trace_sync_pending: false,
             #[cfg(feature = "irq-timing-trace")]
             trace_r1_scanline_start: 0,
             #[cfg(feature = "irq-timing-trace")]
@@ -5030,6 +5041,20 @@ impl Bus for SystemBus {
         #[cfg(feature = "irq-timing-trace")]
         {
             self.trace_last_pc = pc;
+            self.trace_sync_pending = true;
+        }
+    }
+
+    /// v3.7.4 DB-2: a hardware-interrupt sequence begins with an opcode fetch
+    /// whose byte is discarded (the 6502 forces `BRK` into the instruction
+    /// register), and SYNC is high on that cycle as on any opcode fetch
+    /// (Visual6502 wiki, "6502 Timing States" and "Interrupt Recognition
+    /// Stages"). Arms the same owed-fetch flag `trace_instr` does.
+    #[cfg(feature = "cpu-instr-cycle-trace")]
+    fn trace_interrupt_fetch(&mut self) {
+        #[cfg(feature = "irq-timing-trace")]
+        {
+            self.trace_sync_pending = true;
         }
     }
 
@@ -5043,9 +5068,17 @@ impl Bus for SystemBus {
     #[cfg(feature = "irq-timing-trace")]
     fn trace_end_cycle(&mut self) {
         if self.irq_trace.is_none() {
+            // v3.7.4 DB-2: no owed fetch outlives a cycle while the trace is
+            // disarmed, so arming it mid-instruction cannot stamp a stale SYNC.
+            self.trace_sync_pending = false;
             return;
         }
         let bus_access = core::mem::replace(&mut self.trace_bus_access, BusAccess::Idle);
+        // v3.7.4 DB-2: the owed opcode fetch lands on the first CPU read.
+        let sync = self.trace_sync_pending && matches!(bus_access, BusAccess::Read);
+        if sync {
+            self.trace_sync_pending = false;
+        }
         let bus_addr = core::mem::take(&mut self.trace_bus_addr);
         let bus_data = core::mem::take(&mut self.trace_bus_data);
         let mapper_irq = self.mapper.irq_pending();
@@ -5088,7 +5121,7 @@ impl Bus for SystemBus {
             dmc_buffer_full_post: self.apu.dmc_buffer_full(),
         };
         if let Some(t) = self.irq_trace.as_mut() {
-            t.push(rec);
+            t.push_with_sync(rec, sync);
         }
     }
 }

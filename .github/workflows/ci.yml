@@ -546,6 +546,13 @@ jobs:
         run: cargo clippy -p rustynes-core --all-targets --features ppu-state-trace -- -D warnings
       - name: clippy (ppu-fetch-trace)
         run: cargo clippy -p rustynes-core --all-targets --features ppu-fetch-trace -- -D warnings
+      # v3.7.4 DB-3 — the default-off guest profiler and the two servers that
+      # forward it. Without these lines its feature-gated code is never linted.
+      - name: clippy (guest-profiler)
+        run: |
+          cargo clippy -p rustynes-core --all-targets --features guest-profiler -- -D warnings
+          cargo clippy -p rustynes-mcp -p rustynes-dap --all-targets --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler -- -D warnings
+          cargo clippy -p rustynes-frontend --all-targets --features guest-profiler -- -D warnings
       # The HARNESS's trace-gated binaries, which the four steps above do not
       # reach: they lint `rustynes-core` with each feature, and
       # `cpu_boot_trace_diff` / `irq_trace_diff` live behind the same feature
@@ -725,6 +732,10 @@ jobs:
           cargo test -p rustynes-ppu --features debug-hooks,hd-pack
           cargo test -p rustynes-apu --features debug-hooks
           cargo test -p rustynes-script --features script-ipc,script-sqlite
+          # v3.7.4 DB-3 — the guest profiler's gates (per-frame totals equal
+          # the frame's CPU cycles) and its MCP / DAP surfaces, default-off.
+          cargo test -p rustynes-core --features guest-profiler --test guest_profiler
+          cargo test -p rustynes-mcp -p rustynes-dap --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler
 
   # v2.9.7 — the release binary is the `full` build (release.yml), and until
   # now nothing compiled `full` on macOS or Windows: its clippy and tests run

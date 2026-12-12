@@ -1102,6 +1102,21 @@ impl Nes {
         self.trace.iter().copied().collect()
     }
 
+    /// v3.7.4 DB-3 — copy the trace records that started at or after CPU cycle
+    /// `cycle`, oldest first: what the guest profiler has not yet attributed.
+    /// This is a binary search plus a copy of the tail, so it relies on the
+    /// ring being in cycle order, which holds within one timeline. A reset,
+    /// power cycle or state load can move the cycle counter backwards; the
+    /// profiler clears the ring when it starts and restarts when
+    /// [`Self::timeline_generation`] changes, so it never searches a ring that
+    /// spans two timelines.
+    #[cfg(feature = "guest-profiler")]
+    #[must_use]
+    pub fn trace_since(&self, cycle: u64) -> alloc::vec::Vec<TraceRec> {
+        let skip = self.trace.partition_point(|r| r.cycle < cycle);
+        self.trace.iter().skip(skip).copied().collect()
+    }
+
     /// Copy the most recent `n` trace records (oldest-first) — for the live
     /// trace panel's tail view, cheaper than [`Self::trace_records`] on a full
     /// ring.
@@ -3136,6 +3151,37 @@ impl Nes {
             frame_irq: apu.frame_irq_pending(),
             dmc_irq: apu.dmc_irq_pending(),
         }
+    }
+
+    /// v3.7.4 DB-1 — the DMC channel's internals (shift register, bits
+    /// remaining, sample buffer, memory reader, DMA request). Read-only; a
+    /// separate view so [`ApuDebugView`] keeps its fields.
+    #[must_use]
+    pub const fn dmc_snapshot(&self) -> crate::debug::DmcDebugView {
+        let apu = self.bus.apu();
+        crate::debug::DmcDebugView {
+            shift_register: apu.dmc_shift_register(),
+            bits_remaining: apu.dmc_bits_remaining(),
+            silence: apu.dmc_silence(),
+            sample_buffer: apu.dmc_sample_buffer(),
+            current_addr: apu.dmc_current_addr(),
+            bytes_remaining: apu.dmc_bytes_remaining(),
+            dma_pending: apu.dmc_dma_pending(),
+            dac: apu.dmc.dac,
+            irq_enable: apu.dmc.irq_enable,
+            loop_flag: apu.dmc.loop_flag,
+        }
+    }
+
+    /// v3.7.4 DB-5 — the serial state of the standard controller on `port`
+    /// (0 = `$4016`, 1 = `$4017`): the strobe latch, the shift register, the
+    /// owed clock edge and the bit the next read returns. `None` for any other
+    /// port. Read-only: [`crate::Controller::peek`] does not shift, so taking
+    /// the view leaves the next real read unchanged.
+    #[must_use]
+    pub fn controller_snapshot(&self, port: usize) -> Option<crate::debug::ControllerDebugView> {
+        let c = self.bus.controllers.get(port)?;
+        Some(c.debug_view())
     }
 
     /// Set the APU per-channel enable mask (a UI playback overlay, NOT NES

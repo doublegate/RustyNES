@@ -27,9 +27,9 @@
 //! | file | format | consumed by |
 //! |---|---|---|
 //! | `<stem>.boot.bin` | `CpuBootTrace` binary | `cpu_boot_trace_diff` |
-//! | `<stem>.irq.csv` | per-cycle IRQ/bus CSV | `scripts/irq_trace_cross_diff.py` |
+//! | `<stem>.irq.csv` | per-cycle IRQ/bus CSV (23 columns; 24 with `--sync`) | `scripts/irq_trace_cross_diff.py` |
 //! | `<stem>.ckpt.bin` | rolling per-cycle hash checkpoints | `checkpoint_diff` |
-//! | `<stem>.obs.bin` | full-capture observable stream, 16-byte records | the testbench's self-diff, and a window re-run |
+//! | `<stem>.obs.bin` | full-capture observable stream, 16-byte records (flag bit 4 = SYNC with `--sync`) | the testbench's self-diff, and a window re-run |
 //! | `<stem>.index_fb.bin` | 256x240 LE `u16` | the testbench's frame comparison |
 //! | `<stem>.fetch.bin` | per-dot PPU bus addresses, 12-byte records | rung 3's background-fetch gate |
 //! | `<stem>.ext_audio.bin` | per-CPU-cycle expansion audio, 12-byte records (`u64` cycle, `i32` code) | the `MiSTer` core's Sunsoft 5B gate (v3.4.0) |
@@ -136,6 +136,12 @@ struct Args {
     /// frame only, so a display option that is right on the last frame and
     /// wrong on the others would pass a one-frame gate.
     fb_every_frame: bool,
+    /// `--sync` (v3.7.4 DB-2): carry the 6502 SYNC (opcode-fetch) bit in the
+    /// `--irq-trace` artifacts -- a 24th `irq.csv` column, flag bit 4 of every
+    /// `obs.bin` record, and so the `ckpt.bin` hashes. OFF by default because
+    /// the `MiSTer` testbench reads the 23-column CSV and rejects flag bit 4;
+    /// the default artifacts are byte-identical to an exporter without it.
+    sync: bool,
 }
 
 /// v3.2.0 (item 8): the STIMULUS the `RustyNES_MiSTer` input and cheat gates
@@ -406,7 +412,7 @@ fn usage() -> ! {
         "usage: nes_golden_export --rom <path> --out <dir> [--bios <path>] [--seed N] [--frames N]\n\
          \x20                       [--boot-trace START..END] [--irq-trace CAP]\n\
          \x20                       [--fetch-trace CAP] [--apu-trace CAP] [--ext-audio-trace CAP]\n\
-         \x20                       [--checkpoint-interval N]\n\
+         \x20                       [--checkpoint-interval N] [--sync]\n\
          \x20                       [--inject-instructions N] [--inject-hold N]\n\
          \x20                       [--inject-nmi-at N] [--inject-irq-at N]\n\
          \x20                       [--press-start A:B] [--sprite-limit-off] [--fb-every-frame]\n\
@@ -472,6 +478,7 @@ fn parse_args() -> Args {
     let mut press_start: Option<(u64, u64)> = None;
     let mut devices = DeviceArgs::default();
     let (mut sprite_limit_off, mut fb_every_frame) = (false, false);
+    let mut sync = false;
 
     let mut i = 0;
     // Every value-taking arm below advances `i` by TWO, not one: this loop has
@@ -637,6 +644,10 @@ fn parse_args() -> Args {
                 fb_every_frame = true;
                 i += 1;
             }
+            "--sync" => {
+                sync = true;
+                i += 1;
+            }
             "--checkpoint-interval" => {
                 checkpoint_interval = need(i).parse().unwrap_or_else(|_| usage());
                 if checkpoint_interval == 0 {
@@ -647,6 +658,12 @@ fn parse_args() -> Args {
             }
             _ => usage(),
         }
+    }
+    if sync && irq_trace.is_none() {
+        // `--sync` only changes the `--irq-trace` artifacts; alone it would
+        // write `sync = true` into a manifest with nothing it describes.
+        eprintln!("--sync needs --irq-trace");
+        usage();
     }
     Args {
         rom: rom.unwrap_or_else(|| usage()),
@@ -687,6 +704,7 @@ fn parse_args() -> Args {
         devices,
         sprite_limit_off,
         fb_every_frame,
+        sync,
     }
 }
 
@@ -742,8 +760,14 @@ fn write(path: &Path, bytes: &[u8]) {
 /// asking for the CSV and then the checkpoints would silently yield an
 /// unarmed-looking `None` for whichever came second -- and `None` there is
 /// indistinguishable from "the trace was never armed".
-fn write_irq_artifacts(o: &mut Oracle, base: &Path, interval: u64) -> (usize, usize) {
-    let Some(a) = o.take_irq_artifacts(interval) else {
+fn write_irq_artifacts(o: &mut Oracle, base: &Path, interval: u64, sync: bool) -> (usize, usize) {
+    let taken = if sync {
+        o.take_irq_artifacts_with_sync(interval)
+            .map(|s| (s.artifacts, Some(s.syncs)))
+    } else {
+        o.take_irq_artifacts(interval).map(|a| (a, None))
+    };
+    let Some((a, syncs)) = taken else {
         eprintln!("  WARNING: irq trace was armed but returned nothing");
         return (0, 0);
     };
@@ -758,7 +782,10 @@ fn write_irq_artifacts(o: &mut Oracle, base: &Path, interval: u64) -> (usize, us
     let observable_count = a.observables.len();
     write(
         &suffixed(base, "obs.bin"),
-        &rustynes_cosim::checkpoint::observables_to_bytes(&a.observables),
+        &syncs.as_ref().map_or_else(
+            || rustynes_cosim::checkpoint::observables_to_bytes(&a.observables),
+            |s| rustynes_cosim::checkpoint::observables_to_bytes_with_sync(&a.observables, s),
+        ),
     );
 
     match a.checkpoints {
@@ -1339,6 +1366,22 @@ fn open_oracle(args: &Args, rom: &[u8]) -> (Oracle, String) {
     (o, line)
 }
 
+/// The manifest lines for the boolean options, each written only when set, as
+/// the device lines are, so every manifest from a run without the option stays
+/// byte-identical to the exporter before it. `RustyNES_MiSTer`'s Makefile looks
+/// for `sprite_limit_off = true`; `sync = true` (v3.7.4 DB-2) tells a reader the
+/// `obs.bin` carries SYNC in flag bit 4.
+fn option_lines(args: &Args) -> String {
+    let mut s = String::new();
+    if args.sprite_limit_off {
+        s.push_str("sprite_limit_off = true\n");
+    }
+    if args.sync {
+        s.push_str("sync         = true\n");
+    }
+    s
+}
+
 fn main() {
     let args = parse_args();
     // Refuse a contradictory argument set before ANY side effect: no output
@@ -1447,7 +1490,7 @@ fn main() {
         }
     }
     let (checkpoint_count, observable_count) = if args.irq_trace.is_some() {
-        write_irq_artifacts(&mut o, &base, args.checkpoint_interval)
+        write_irq_artifacts(&mut o, &base, args.checkpoint_interval, args.sync)
     } else {
         (0, 0)
     };
@@ -1480,14 +1523,7 @@ fn main() {
         args.checkpoint_interval,
         checkpoint_count,
         observable_count,
-        // Written only when set, as the device lines are, so every manifest
-        // from a run without the option stays byte-identical to the
-        // exporter before it; `RustyNES_MiSTer`'s Makefile looks for `true`.
-        if args.sprite_limit_off {
-            "sprite_limit_off = true\n"
-        } else {
-            ""
-        },
+        option_lines(&args),
         bios_line,
     );
     write(&suffixed(&base, "manifest.txt"), manifest.as_bytes());
@@ -1562,6 +1598,7 @@ mod tests {
             devices: super::DeviceArgs::default(),
             sprite_limit_off: false,
             fb_every_frame: false,
+            sync: false,
         };
 
         // v3.4.0: the expansion-audio trace is drained where the APU trace is,
@@ -1682,7 +1719,7 @@ mod tests {
         std::fs::write(suffixed(&base, "irq.csv"), b"stale csv").expect("stale csv");
         std::fs::write(suffixed(&base, "ckpt.bin"), b"stale ckpt").expect("stale ckpt");
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            super::write_irq_artifacts(&mut o, &base, 4096)
+            super::write_irq_artifacts(&mut o, &base, 4096, false)
         }));
         let csv_exists = suffixed(&base, "irq.csv").exists();
         let ckpt_exists = suffixed(&base, "ckpt.bin").exists();
@@ -1746,6 +1783,7 @@ mod device_tests {
             devices,
             sprite_limit_off: false,
             fb_every_frame: false,
+            sync: false,
         }
     }
 
