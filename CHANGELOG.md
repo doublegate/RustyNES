@@ -404,7 +404,7 @@ cycle-accurate core later replaced.
   `docs/agents/provenance-firewall.md` each state that the repository's
   top-level licence files and README are readable metadata, so their "only"
   lists no longer read as contradicting the maintainer's amendment. The dated
-  amendment is kept, as history, after the lists. Wording only: the rule does
+  amendment is kept, as history, after the list. Wording only: the rule does
   not change.
 - **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
   of the local NESdev wiki mirror.** The script only filled missing pages, so a
