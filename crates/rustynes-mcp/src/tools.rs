@@ -6,7 +6,7 @@
 //! argument type is `deny_unknown_fields`: an invented option (`"space":
 //! "prg"` on `write_ram`, say) is refused, not ignored.
 //!
-//! [`TOOL_NAMES`] is the authority for "declared". The dispatcher in
+//! [`tool_names`] (with [`TOOL_NAMES`], the featureless set) is the authority for "declared". The dispatcher in
 //! [`crate::session`] and [`crate::host`] handles exactly these names; a test
 //! (`every_declared_tool_dispatches`) holds the two sets equal, so a tool cannot
 //! be reachable without being declared, or declared without being reachable.
@@ -19,17 +19,27 @@ use serde::Deserialize;
 
 use crate::input::PadsArg;
 
-/// Every declared tool, in catalogue order. A slice, so its type is the same
-/// with and without the `guest-profiler` feature (Cargo features must stay
-/// additive): the feature only lengthens it by `profile`.
-#[cfg(not(feature = "guest-profiler"))]
-pub const TOOL_NAMES: &[&str] = &BASE_TOOL_NAMES;
+/// Every tool a build without `guest-profiler` declares, in catalogue order.
+///
+/// Unchanged since v3.7.3; [`tool_names`] is the full list for the current
+/// build (v3.7.4 DB-3 adds `profile` with the feature).
+pub const TOOL_NAMES: [&str; 25] = BASE_TOOL_NAMES;
 
-/// Every declared tool, in catalogue order. A slice, so its type is the same
-/// with and without the `guest-profiler` feature: the base set plus `profile`
-/// (v3.7.4 DB-3).
-#[cfg(feature = "guest-profiler")]
-pub const TOOL_NAMES: &[&str] = &PROFILED_TOOL_NAMES;
+/// Every tool this build declares, in catalogue order.
+///
+/// [`TOOL_NAMES`], plus `profile` with the `guest-profiler` feature (v3.7.4
+/// DB-3). A slice, so the signature is the same with and without it.
+#[must_use]
+pub const fn tool_names() -> &'static [&'static str] {
+    #[cfg(feature = "guest-profiler")]
+    {
+        &PROFILED_TOOL_NAMES
+    }
+    #[cfg(not(feature = "guest-profiler"))]
+    {
+        &BASE_TOOL_NAMES
+    }
+}
 
 /// The base set plus `profile`.
 #[cfg(feature = "guest-profiler")]
