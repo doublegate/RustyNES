@@ -41,22 +41,27 @@ set -euo pipefail
 all="$*"
 printf 'LC_ALL=%s|%s\n' "${LC_ALL:-}" "${all//$'\n'/ }" >> "$STUB_DIR/calls.log"
 [ ! -f "$STUB_DIR/fail" ] || { echo "stub: forced API failure" >&2; exit 1; }
+# A failure scoped to one REST list (the file holds a substring of the path).
+if [ -f "$STUB_DIR/fail_path" ] && [[ ${2:-} == *"$(cat "$STUB_DIR/fail_path")"* ]]; then
+  echo "stub: forced failure of ${2:-}" >&2
+  exit 1
+fi
 # A list is served as two pages (two JSON arrays on stdout), which is what `--paginate` prints for
 # a two-page list; the script must merge them.
 pages() { jq -c '.[0:(length / 2 | floor)]' "$1"; jq -c '.[(length / 2 | floor):]' "$1"; }
 jqflag=""
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
-  [ "${args[$i]}" = --jq ] && jqflag="${args[$((i + 1))]}"
+  [ "${args[$i]}" = --jq ] && jqflag="${args[$((i + 1))]:-}"
 done
-case "$1 $2" in
+case "${1:-} ${2:-}" in
   "pr view") cat "$STUB_DIR/pr.json"; exit 0 ;;
   "api graphql")
     jq -c '{data: {repository: {pullRequest: {reviewThreads: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: .}}}}}' \
       "$STUB_DIR/threads.json"
     exit 0 ;;
 esac
-[ "$1" = api ] || { echo "stub: unexpected gh $*" >&2; exit 1; }
+[ "${1:-}" = api ] || { echo "stub: unexpected gh $*" >&2; exit 1; }
 path="${2%%\?*}"
 case "$path" in
   repos/*/issues/*/comments) pages "$STUB_DIR/ic.json" ;;
@@ -92,6 +97,8 @@ reset_fixtures() {
        created_at: "2026-12-12T08:00:00Z", updated_at: "2026-12-12T08:00:00Z"},
       {user: {login: "github-actions[bot]", type: "Bot"}, author_association: "NONE", body: $b,
        created_at: "2026-12-12T09:00:00Z", updated_at: "2026-12-12T10:00:00Z"},
+      {user: {login: "context7[bot]", type: "Bot"}, author_association: "NONE", body: "Docs preview ready.",
+       created_at: "2026-12-12T09:10:00Z", updated_at: "2026-12-12T09:10:00Z"},
       {user: {login: "doublegate", type: "User"}, author_association: "OWNER", body: "Round answered.",
        created_at: "2026-12-12T10:05:00Z", updated_at: "2026-12-12T10:05:00Z"}]' > "$STUB_DIR/ic.json"
   echo '[]' > "$STUB_DIR/rc.json"
@@ -137,7 +144,15 @@ check "a ready PR is merge-ready" '[ "$RC" = 0 ] && has "merge-ready: PR doubleg
 # --- LC_ALL is pinned, whatever the caller's locale -----------------------------------------------
 reset_fixtures
 LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 run 7
-check "every gh call runs under LC_ALL=C" \
+check "every gh call runs under LC_ALL=C, over an exported caller LC_ALL" \
+  '[ "$RC" = 0 ] && [ -s "$STUB_DIR/calls.log" ] && ! grep -qv "^LC_ALL=C|" "$STUB_DIR/calls.log"'
+# With LC_ALL unset in the caller, only an EXPORTED pin reaches gh: a bare `LC_ALL=C` would not.
+reset_fixtures
+saved_lc_all="${LC_ALL-}" had_lc_all="${LC_ALL+set}"
+unset LC_ALL
+LANG=en_US.UTF-8 run 7
+if [ -n "$had_lc_all" ]; then export LC_ALL="$saved_lc_all"; fi
+check "every gh call runs under LC_ALL=C when the caller sets only LANG" \
   '[ "$RC" = 0 ] && [ -s "$STUB_DIR/calls.log" ] && ! grep -qv "^LC_ALL=C|" "$STUB_DIR/calls.log"'
 
 # --- per_page on every paginated list, and the two pages merged ---------------------------------------
@@ -146,10 +161,11 @@ run 7
 check "the three REST lists ask for per_page=100" \
   '[ "$(grep -cE "(issues/7/comments|pulls/7/comments|pulls/7/reviews)\?per_page=100 --paginate" "$STUB_DIR/calls.log")" = 3 ]'
 check "no REST list call goes out without per_page" \
-  '! grep -E "(comments|reviews)( |$)" "$STUB_DIR/calls.log" | grep -qv "per_page=100"'
-# The maintainer's answer is the last of three comments, so it is on the stub's second page: a
-# script that read only the first page would call the round unanswered.
-check "a reply on the second page counts" '[ "$RC" = 0 ]'
+  '[ "$(grep -cE "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log")" = 3 ] && ! grep -E "/(comments|reviews)(\?| |$)" "$STUB_DIR/calls.log" | grep -qv "per_page=100"'
+# Four comments, split two and two: the agy round is on the stub's FIRST page and the maintainer's
+# answer on the SECOND, so a script that kept either page alone fails this case.
+check "the agy round (page 1) and its answer (page 2) are both read" \
+  '[ "$RC" = 0 ] && [ "$(jq -c ".[0:2] | map(.user.login)" "$STUB_DIR/ic.json")" = "[\"doublegate\",\"github-actions[bot]\"]" ] && [ "$(jq -r ".[3].body" "$STUB_DIR/ic.json")" = "Round answered." ]'
 
 # --- 1. agy-review -----------------------------------------------------------------------------------
 reset_fixtures
@@ -171,13 +187,13 @@ check "a success status with no review comment on the PR fails" \
 
 # --- 2. the final round answered --------------------------------------------------------------------
 reset_fixtures
-fx ic.json '.[2].created_at = "2026-12-12T09:55:00Z"'
+fx ic.json '.[3].created_at = "2026-12-12T09:55:00Z"'
 run 7
 check "a reply older than the final round does not answer it" \
   '[ "$RC" = 1 ] && has "FAIL: the final agy round (posted 2026-12-12T10:00:00Z" && has "has no maintainer-side reply after it"'
 
 reset_fixtures
-fx ic.json '.[2].author_association = "NONE"'
+fx ic.json '.[3].author_association = "NONE"'
 run 7
 check "a reply by a non-maintainer does not answer the round" '[ "$RC" = 1 ] && has "has no maintainer-side reply after it"'
 
@@ -240,7 +256,7 @@ check "a conflicting PR fails" '[ "$RC" = 1 ] && has "FAIL: PR mergeable state i
 reset_fixtures
 run -R other-owner/other.repo --required-check "build (ubuntu)" 7
 check "-R reads the named repository, with its own required check" \
-  '[ "$RC" = 0 ] && has "merge-ready: PR other-owner/other.repo#7" && ! grep -q "repos/doublegate/" "$STUB_DIR/calls.log" && grep -q "repos/other-owner/other.repo/issues/7/comments?per_page=100" "$STUB_DIR/calls.log"'
+  '[ "$RC" = 0 ] && has "merge-ready: PR other-owner/other.repo#7" && ! grep -q "doublegate" "$STUB_DIR/calls.log" && grep -qF "repos/other-owner/other.repo/issues/7/comments?per_page=100" "$STUB_DIR/calls.log" && grep -qF "owner=other-owner" "$STUB_DIR/calls.log" && grep -qF -- "-R other-owner/other.repo" "$STUB_DIR/calls.log"'
 
 reset_fixtures
 run -R "../x" 7
@@ -252,6 +268,14 @@ reset_fixtures
 touch "$STUB_DIR/fail"
 run 7
 check "an API failure exits 2 and is never read as ready" '[ "$RC" = 2 ] && has "an API failure is never read as ready" && ! has merge-ready'
+
+# A failure inside list() (gh api ... | jq -s) must not become an empty list: that is pipefail.
+for ep in issues/7/comments pulls/7/comments pulls/7/reviews; do
+  reset_fixtures
+  printf '%s' "$ep" > "$STUB_DIR/fail_path"
+  run 7
+  check "a failed $ep list exits 2, not an empty list" '[ "$RC" = 2 ] && has "an API failure is never read as ready" && ! has merge-ready'
+done
 
 echo "pr-merge-ready selftest: ${pass} passed, ${failn} failed"
 [ "$failn" -eq 0 ]

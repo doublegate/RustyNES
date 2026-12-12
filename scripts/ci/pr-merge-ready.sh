@@ -57,7 +57,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$PR" in ''|*[!0-9]*) usage ;; esac
-[ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || REQUIRED_CHECKS=("CI success")
+# `${arr[*]:-}`, not `${#arr[@]}`: an empty array under `set -u` is an error on bash < 4.4.
+[ -n "${REQUIRED_CHECKS[*]:-}" ] || REQUIRED_CHECKS=("CI success")
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! $REPO =~ (^|/)\.\.?(/|$) ]] \
   || { echo "invalid repo '$REPO'" >&2; exit 2; }
 
