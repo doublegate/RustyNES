@@ -118,8 +118,8 @@ fn screen_row(nes: &mut Nes, row: u16) -> Option<[u8; 8]> {
     Some(out)
 }
 
-/// Every printed row from screen row 4 down, stopping at the first that is
-/// not eight hex pairs (the blank line, or the end of the dump).
+/// Every row in `first..=last` that holds eight hex pairs, in screen order;
+/// the others (blank rows, the gap before the 17th line) are skipped.
 fn printed_rows(nes: &mut Nes, first: u16, last: u16) -> Vec<[u8; 8]> {
     (first..=last).filter_map(|r| screen_row(nes, r)).collect()
 }

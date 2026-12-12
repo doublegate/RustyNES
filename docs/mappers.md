@@ -1544,7 +1544,11 @@ changes are:
   and stops it; a `$5209` read returns the flag in bit 7 (`$00` while it
   runs) and acknowledges; the IRQ shares the cartridge line but not `$5204`;
   a console RESET clears the timer and its IRQ. A count overwritten to
-  `$0000` while running stops without an IRQ (the page does not say). The
+  `$0000` while running stops without an IRQ, and a restart before the
+  acknowledge keeps the flag, which the next `$5209` read reports and clears
+  (the page covers neither). The letterless chip never holds timer state:
+  selecting it, or restoring a state saved under the MMC5A onto it, clears
+  the timer and its IRQ, and its timer neither runs nor drives `/IRQ`. The
   CL3 / SL3 controls (`$5207`, `$5208`) and the `$5800-$5BFF` strobes drive
   pins nothing here connects. The revision is configuration
   (`Nes::set_mmc5_revision`), re-applied on a power cycle and not part of the

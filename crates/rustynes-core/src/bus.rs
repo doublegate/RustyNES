@@ -609,7 +609,8 @@ pub struct SystemBus {
     /// builds (a power cycle rebuilds it); only mapper 4 acts on it.
     mmc3_revision_override: Option<rustynes_mappers::Mmc3Revision>,
     /// v3.7.4 (wave 5, AO-12): the MMC5 die revision (configuration,
-    /// re-applied to a fresh or restored mapper like the MMC3 override). The
+    /// re-applied to a mapper a power cycle rebuilds; a restore keeps the
+    /// mapper's own, which its state does not carry). The
     /// default, the letterless MMC5, is byte-identical to every earlier
     /// release.
     mmc5_revision: rustynes_mappers::Mmc5Revision,
@@ -1505,7 +1506,7 @@ impl SystemBus {
 
     /// v3.7.4 (wave 5, AO-12) — select the MMC5 die revision. Returns whether
     /// the board applied it (only an MMC5, mapper 5, does); the setting is
-    /// kept either way and re-applied to a rebuilt or restored mapper.
+    /// kept either way and re-applied to a mapper a power cycle rebuilds.
     pub fn set_mmc5_revision(&mut self, revision: rustynes_mappers::Mmc5Revision) -> bool {
         self.mmc5_revision = revision;
         self.mapper.set_mmc5_revision(revision)

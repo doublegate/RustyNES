@@ -3384,8 +3384,9 @@ impl Nes {
     /// [`rustynes_mappers::Mmc5Revision::Mmc5A`] (`$5010` bit 0 reads 1, and
     /// the `$5209` / `$520A` hardware timer with its IRQ). Returns whether the
     /// loaded board is an MMC5 that applied it; the setting is kept either
-    /// way. Configuration, not save state: it is re-applied after a load and
-    /// a power cycle. Not part of [`crate::HardwareOptions`], so a movie or a
+    /// way. Configuration, not save state: the bus re-applies it when a power
+    /// cycle rebuilds the board, and a restore keeps it because the mapper's
+    /// state does not carry it. Not part of [`crate::HardwareOptions`], so a movie or a
     /// netplay session does not record it; no frontend control sets it yet.
     pub fn set_mmc5_revision(&mut self, revision: rustynes_mappers::Mmc5Revision) -> bool {
         self.bus.set_mmc5_revision(revision)
