@@ -59,6 +59,10 @@
 //!   `Nes::step_instruction`, which does not record), those cycles are charged
 //!   to the innermost frame and counted in [`PeriodTotals::untraced`], so the
 //!   totals stay exact and the loss is visible.
+//! - A reset, power cycle or state load ([`crate::Nes::timeline_generation`]
+//!   changes) restarts the profile from zero at the next [`GuestProfiler::absorb`],
+//!   and [`GuestProfiler::start`] clears the shared trace ring so records from
+//!   an abandoned timeline are never attributed.
 //! - `S` is compared as an unsigned byte; a program that wraps the stack
 //!   through `$00` confuses the return detection.
 
@@ -167,6 +171,10 @@ pub struct GuestProfiler {
     frame_at_cursor: u64,
     frame_acc: PeriodTotals,
     last_frame: PeriodTotals,
+    /// [`Nes::timeline_generation`] at the start. A reset, power cycle or
+    /// state load replaces the timeline (and can move the cycle counter
+    /// backwards); the next [`Self::absorb`] sees the change and restarts.
+    generation: u64,
 }
 
 impl GuestProfiler {
@@ -175,6 +183,11 @@ impl GuestProfiler {
     /// it off; the trace panel shares it).
     pub fn start(nes: &mut Nes) -> Self {
         nes.set_trace_enabled(true);
+        // The ring may hold records from an abandoned timeline (a power cycle
+        // or an earlier state moves the cycle counter backwards), which would
+        // break `trace_since`'s cycle ordering. Start it empty; the Trace
+        // panel, which shares it, starts its history again too.
+        nes.clear_trace();
         let mut p = Self {
             entries: Vec::new(),
             index: BTreeMap::new(),
@@ -187,6 +200,7 @@ impl GuestProfiler {
             frame_at_cursor: nes.frame(),
             frame_acc: PeriodTotals::default(),
             last_frame: PeriodTotals::default(),
+            generation: nes.timeline_generation(),
         };
         let root = p.entry(EntryKind::Root, 0);
         p.entries[root].calls = 1;
@@ -202,6 +216,16 @@ impl GuestProfiler {
     /// each `run_frame` for per-frame totals. Reads `nes` only (the opcode
     /// peeks are the side-effect-free debugger peek).
     pub fn absorb(&mut self, nes: &mut Nes) -> PeriodTotals {
+        if nes.timeline_generation() != self.generation {
+            // The timeline was replaced under us: the cursor, the open frames
+            // and the ring's older records belong to the old one. Restart from
+            // here and report an empty period.
+            self.reset(nes);
+            return PeriodTotals {
+                frame: nes.frame(),
+                ..PeriodTotals::default()
+            };
+        }
         let now = nes.cpu().cycles;
         let start = self.cursor;
         let recs = nes.trace_since(start);

@@ -80,6 +80,56 @@ fn profile_totals_equal_each_frames_cpu_cycles() {
     assert_ne!(before, common::main_snapshot(&h), "frames ran");
     assert_eq!(common::main_snapshot(&h2), common::main_snapshot(&h));
 
+    // Instruction steps run untraced; a report brings the profile up to the
+    // current cycle, so their cycles are attributed (and counted untraced)
+    // without waiting for another frame.
+    let before = ok(&h, "profile", Value::Null)["totals"].clone();
+    ok(&h, "step_instructions", json!({ "count": 50 }));
+    let after = ok(&h, "profile", Value::Null)["totals"].clone();
+    let grew =
+        after["cycles"].as_u64().expect("cycles") - before["cycles"].as_u64().expect("cycles");
+    assert!(
+        grew >= 100,
+        "50 instructions are at least 100 cycles: {grew}"
+    );
+    assert_eq!(
+        after["untraced"].as_u64().expect("untraced")
+            - before["untraced"].as_u64().expect("untraced"),
+        grew
+    );
+    assert_eq!(after["attributed"], after["cycles"]);
+
+    // A breakpoint splits a frame across two calls; `last_frame` is the whole
+    // frame (both pieces), `last_period` only the second.
+    ok(&h, "step_frames", json!({ "frames": 1 }));
+    let cycles = |h: &rustynes_mcp::Host| {
+        ok(h, "cpu_state", Value::Null)["cycles"]
+            .as_u64()
+            .expect("cycles")
+    };
+    let frame_start = cycles(&h);
+    ok(&h, "breakpoint_add", json!({ "pc": common::AFTER_READ_PC }));
+    ok(&h, "step_frames", json!({ "frames": 1 }));
+    assert_eq!(
+        ok(&h, "cpu_state", Value::Null)["pc"],
+        common::AFTER_READ_PC,
+        "stopped at the breakpoint"
+    );
+    ok(
+        &h,
+        "breakpoint_remove",
+        json!({ "pc": common::AFTER_READ_PC }),
+    );
+    ok(&h, "step_frames", json!({ "frames": 1 }));
+    let r = ok(&h, "profile", Value::Null);
+    let frame = r["last_frame"]["cycles"].as_u64().expect("cycles");
+    assert_eq!(frame, cycles(&h) - frame_start, "{r}");
+    assert!(
+        r["last_period"]["cycles"].as_u64().expect("cycles") < frame,
+        "{r}"
+    );
+    assert_eq!(r["last_frame"]["attributed"], r["last_frame"]["cycles"]);
+
     // A reset jumps the timeline; the profile restarts with it.
     ok(&h, "reset", json!({ "kind": "power" }));
     let r = ok(&h, "profile", Value::Null);

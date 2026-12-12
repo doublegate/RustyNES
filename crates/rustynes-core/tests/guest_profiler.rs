@@ -259,6 +259,48 @@ fn breakpoint_split_frames_still_total_the_frames_cpu_cycles() {
     }
 }
 
+/// A power cycle or an earlier state moves the cycle counter backwards and
+/// leaves the ring holding the abandoned timeline's records. Without a restart
+/// those records would be attributed again; with it, every later frame is
+/// exact again.
+#[test]
+fn a_timeline_jump_restarts_the_profile() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let early = nes.snapshot();
+    let mut p = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut p, 5);
+    assert!(p.totals().cycles > 100_000);
+
+    // Back to an earlier state, with no call to `reset`: `absorb` notices.
+    nes.restore(&early).expect("restore");
+    nes.run_frame();
+    let t = p.absorb(&mut nes);
+    assert_eq!(t.cycles, 0, "the jump restarts the profile: {t:?}");
+    assert_eq!(p.totals().cycles, 0);
+    run(&mut nes, &mut p, 5);
+    let t = p.totals();
+    assert_eq!(t.attributed, t.cycles, "{t:?}");
+
+    // And a power cycle.
+    nes.power_cycle();
+    let _ = p.absorb(&mut nes);
+    assert_eq!(p.totals().cycles, 0);
+    for _ in 0..4 {
+        nes.run_frame();
+        let _ = p.absorb(&mut nes);
+    }
+    run(&mut nes, &mut p, 5);
+    let t = p.totals();
+    assert_eq!(t.attributed, t.cycles, "{t:?}");
+    assert_eq!(
+        p.report().iter().map(|e| e.exclusive).sum::<u64>(),
+        t.cycles
+    );
+}
+
 /// Cycles the ring did not record (here, `step_instruction`, which does not
 /// trace) are still attributed, and reported as untraced.
 #[test]

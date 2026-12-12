@@ -509,9 +509,14 @@ impl Session {
             }
             ProfileAction::Report => {}
         }
-        let Some(p) = self.profiler.as_ref() else {
+        let Some(p) = self.profiler.as_mut() else {
             return Ok(ToolOutput::json(json!({ "running": false })));
         };
+        // Bring it up to the current cycle first: `step_instructions` runs
+        // untraced and only a frame absorbs, so without this a report after
+        // instruction steps would miss their cycles.
+        p.absorb(&mut self.nes);
+        let p = &*p;
         let totals = |t: rustynes_core::profiler::PeriodTotals| {
             json!({
                 "frame": t.frame, "cycles": t.cycles, "attributed": t.attributed,
@@ -531,7 +536,10 @@ impl Session {
             .collect();
         Ok(ToolOutput::json(json!({
             "running": true,
-            "last_frame": totals(p.last_period()),
+            // The last COMPLETED frame (breakpoint-split periods summed), and
+            // the most recent period on its own.
+            "last_frame": totals(p.last_frame()),
+            "last_period": totals(p.last_period()),
             "totals": totals(p.totals()),
             "entries": entries,
         })))

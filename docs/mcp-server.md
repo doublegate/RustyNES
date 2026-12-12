@@ -63,7 +63,7 @@ lists of button names, case-insensitive: `A`, `B`, `Select`, `Start`, `Up`,
 | `fork_delete` | `fork` | Discard a fork |
 | `movie_export` | `source`, `name?` | The movie as base64 `.rnm` (+ SHA-256); with `name`, also `<out-dir>/<name>.rnm` |
 | `movie_verify` | `source` | Replay the movie on a fresh machine and compare state byte for byte |
-| `profile` | `action?` (`start`/`stop`/`report`, default `report`), `top?` (1-512, default 32) | **Only with the `guest-profiler` feature** (v3.7.4, off by default). The guest 6502 profiler on the main machine: per `JSR` target and per NMI / IRQ / `BRK` handler, calls and inclusive and exclusive CPU cycles, highest exclusive first; `last_frame` and `totals` (cycles, attributed, instructions, untraced). Fed after every main-machine frame; a reset or `fork_adopt` restarts it |
+| `profile` | `action?` (`start`/`stop`/`report`, default `report`), `top?` (1-512, default 32) | **Only with the `guest-profiler` feature** (v3.7.4, off by default). The guest 6502 profiler on the main machine: per `JSR` target and per NMI / IRQ / `BRK` handler, calls and inclusive and exclusive CPU cycles, highest exclusive first; `last_frame` (the last completed frame, breakpoint-split runs summed), `last_period` and `totals` (cycles, attributed, instructions, untraced). Fed after every main-machine frame and brought up to the current cycle by each report, so `step_instructions` cycles show as untraced; a reset, `fork_adopt` or any other timeline jump restarts it |
 
 `profile` reads the core's instruction trace ring after each frame and adds
 nothing to the run loop; without the feature the tool is not declared, so the
