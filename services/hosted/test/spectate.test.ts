@@ -14,7 +14,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { CLIENT_IP_HEADER } from "../src/env";
 import { type Spectate, SYNC_MAGIC, classify } from "../src/spectate";
-import { sleep, waitFor } from "./helpers";
+import { CLOSE_BOUND_MS, type Closable, closeSignal, sleep, waitFor, waitForClose } from "./helpers";
 import vectors from "./vectors/spectate-vectors.json";
 
 /** A protocol 10 `Sync`: tag 2, magic, epoch, ROM hash, config hash, share. */
@@ -41,16 +41,14 @@ function inputs(start: number, count: number, n = 2): Uint8Array {
   return b;
 }
 
-interface Client {
+interface Client extends Closable {
   ws: WebSocket;
   frames: Uint8Array[];
-  closed: () => boolean;
 }
 
 function wrapBinary(ws: WebSocket): Client {
   ws.accept();
   const frames: Uint8Array[] = [];
-  let closed = false;
   // workerd delivers a binary message to a test-side client as a Blob; the
   // chain keeps the frames in arrival order while each is read.
   let chain = Promise.resolve();
@@ -61,10 +59,7 @@ function wrapBinary(ws: WebSocket): Client {
       frames.push(d instanceof Blob ? new Uint8Array(await d.arrayBuffer()) : new Uint8Array(d as ArrayBuffer));
     });
   });
-  ws.addEventListener("close", () => {
-    closed = true;
-  });
-  return { ws, frames, closed: () => closed };
+  return { ws, frames, ...closeSignal(ws) };
 }
 
 let counter = 0;
@@ -252,7 +247,7 @@ describe("relay", () => {
     first.ws.close(1000, "");
     await sleep(20);
     const second = await connect(match, `role=publish&key=${KEY}`);
-    await waitFor(() => old.closed(), "the first match's viewer is closed");
+    await waitForClose(old, "the first match's viewer is closed");
     expect((await stub.stats()).frames).toBe(0);
     second.ws.send(sync(10, 9)); // the new session may be another game
     second.ws.send(inputs(0, 8));
@@ -274,17 +269,55 @@ describe("relay", () => {
     pub.ws.send(sync());
     pub.ws.send(inputs(0, 8));
     pub.ws.send(inputs(16, 8));
-    await waitFor(() => pub.closed(), "the publisher is closed on the gap");
+    expect(await waitForClose(pub, "the publisher is closed on the gap")).toEqual({
+      code: 1008,
+      reason: "a gap in the inputs",
+    });
     expect((await env.SPECTATE.getByName(`match:${match}`).stats()).frames).toBe(8);
   });
 
-  it("a publisher over the message rate is closed, not left stalled", async () => {
-    const match = freshMatch();
-    const pub = await connect(match, `role=publish&key=${KEY}`);
-    pub.ws.send(sync());
-    for (let f = 0; f < 70; f++) pub.ws.send(inputs(f, 1));
-    await waitFor(() => pub.closed(), "the publisher is closed on the rate");
-  });
+  // v3.7.4: this test sent a fixed 70 batches and polled 2 s for the close,
+  // and flaked on loaded CI runners (#699, and twice on #710). Two races: the
+  // poll's deadline, and the bucket itself. The relay refills 30 tokens a
+  // second on top of a burst of 60, timed when each message is processed, so
+  // 70 batches trip it only if the relay gets through them in about 0.37 s;
+  // on a slow runner it does not, nothing is over the rate, and no close ever
+  // comes. Now the test keeps sending, in bursts, until the close arrives
+  // (bounded), and waits on the close event itself, with its code and reason,
+  // so it is the rate close and not some other.
+  it(
+    "a publisher over the message rate is closed, not left stalled",
+    async () => {
+      const match = freshMatch();
+      const pub = await connect(match, `role=publish&key=${KEY}`);
+      pub.ws.send(sync());
+      // One budget for the whole wait: sending and the final close wait share
+      // CLOSE_BOUND_MS, so a missing close fails with waitForClose's message
+      // well inside the test's own timeout.
+      const deadline = Date.now() + CLOSE_BOUND_MS;
+      let frame = 0;
+      sending: while (!pub.closed() && Date.now() < deadline) {
+        for (let i = 0; i < 100; i++) {
+          const batch = inputs(frame++, 1);
+          try {
+            pub.ws.send(batch);
+          } catch (e) {
+            if (pub.closed() || pub.ws.readyState !== WebSocket.OPEN) break sending; // closed under the burst
+            throw e;
+          }
+        }
+        // 100 batches per ~20 ms is ~150x the bucket's 30/s refill, without
+        // flooding a slow runner's queue; a close ends the wait at once.
+        await Promise.race([pub.whenClosed, sleep(20)]);
+      }
+      const left = Math.max(1, deadline - Date.now()) + 1_000;
+      expect(await waitForClose(pub, "the publisher is closed on the rate", left)).toEqual({
+        code: 1008,
+        reason: "publishing too fast",
+      });
+    },
+    2 * CLOSE_BOUND_MS,
+  );
 
   // v3.7.0 review (#646, Cursor security): any id a viewer named built an
   // object that wrote its address salt to storage and then answered 404, with

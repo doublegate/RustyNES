@@ -8,7 +8,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import "../src/index";
 import { type Lobby, MAX_FRAME_BYTES } from "../src/lobby";
-import { connectStub, sleep, waitFor, wrap } from "./helpers";
+import { connectStub, sleep, waitFor, waitForClose, wrap } from "./helpers";
 
 const err = (reason: string) => `{"type":"error","reason":"${reason}"}`;
 
@@ -97,7 +97,7 @@ describe("boundary rules", () => {
     const stub = env.LOBBY.getByName("big-frame");
     const c = await connectStub(stub, "198.51.100.3");
     c.send(`{"type":"offer","from":0,"to":1,"sdp":"${"x".repeat(MAX_FRAME_BYTES)}"}`);
-    await waitFor(() => c.closed(), "close");
+    await waitForClose(c, "close");
     expect(c.inbox).toEqual([err("frame too large")]);
   });
 
@@ -106,7 +106,7 @@ describe("boundary rules", () => {
     const c = await connectStub(stub, "198.51.100.4");
     // 6,000 three-byte characters: 6,000 UTF-16 units but 18,000 bytes.
     c.send(`{"type":"offer","from":0,"to":1,"sdp":"${"€".repeat(6000)}"}`);
-    await waitFor(() => c.closed(), "close");
+    await waitForClose(c, "close");
     expect(c.inbox).toEqual([err("frame too large")]);
   });
 
@@ -122,7 +122,7 @@ describe("boundary rules", () => {
     for (const [i, [frame, reason]] of cases.entries()) {
       const c = await connectStub(stub, `198.51.100.${10 + i}`);
       c.send(frame);
-      await waitFor(() => c.closed(), `close for ${frame}`);
+      await waitForClose(c, `close for ${frame}`);
       expect(c.inbox, frame).toEqual([err(reason)]);
     }
     // The boundary admits what the apps generate.
@@ -146,7 +146,7 @@ describe("boundary rules", () => {
     await waitFor(() => c.inbox.length === limit + 1, "peer-joined");
     // One room too many: refused, and the peer in its current room is told.
     c.send(`{"type":"join","room":"one-too-many","max_players":2}`);
-    await waitFor(() => c.closed(), "close");
+    await waitForClose(c, "close");
     expect(c.inbox.at(-1)).toBe(err("rate limited"));
     await waitFor(() => peer.inbox.length === 2, "peer-left");
     expect(peer.inbox[1]).toBe('{"type":"peer-left","slot":0}');
@@ -162,7 +162,7 @@ describe("boundary rules", () => {
     const stub = env.LOBBY.getByName("flood");
     const c = await connectStub(stub, "198.51.100.50");
     for (let i = 0; i < 200; i++) c.send('{"type":"list-rooms","rom_hash":""}');
-    await waitFor(() => c.closed(), "close");
+    await waitForClose(c, "close");
     expect(c.inbox.at(-1)).toBe(err("rate limited"));
     expect(c.inbox.length).toBeLessThan(200);
   });

@@ -136,10 +136,19 @@ const NAMETABLE_SIZE: usize = 0x0400;
 /// (AO-2). A v7 state still loads, with the divider at 0 (its power-on phase)
 /// and the trip clear. `pcm_sample` keeps its byte; a v7 one is at most
 /// `$7F`, which v8 reads as the same level.
-const SAVE_STATE_VERSION: u8 = 8;
+///
+/// v9 (v3.7.4, wave 5 AO-12): [`V9_TAIL_LEN`] bytes after the v8 tail, the
+/// MMC5A hardware timer (`$5209` / `$520A`): the 16-bit count, the running
+/// flag and the IRQ flag. On the letterless MMC5 (the default revision) they
+/// never leave zero. A v7 or v8 state loads with the timer stopped and clear.
+const SAVE_STATE_VERSION: u8 = 9;
 
 /// The oldest layout [`Mmc5::load_state`] still reads.
 const OLDEST_LOADABLE_VERSION: u8 = 7;
+
+/// Bytes in the v9 tail: the MMC5A timer count (`u16`, little-endian), the
+/// running flag and the timer IRQ flag (0 or 1 each).
+const V9_TAIL_LEN: usize = 4;
 
 /// Bytes in the v8 tail: the audio frame divider (`u16`, little-endian) and
 /// the PCM IRQ trip (0 or 1).
@@ -614,6 +623,33 @@ impl PrgSlot {
     }
 }
 
+/// Which MMC5 die the board carries (v3.7.4, wave 5 AO-12).
+///
+/// `nesdev_wiki/MMC5.xhtml`: "A later MMC5A revision was introduced with a
+/// few extra features, but all released games do not rely on these features
+/// and are compatible with the original MMC5." The default is the letterless
+/// [`Self::Mmc5`], the model every release before v3.7.4 ran, so a default
+/// build is byte-identical. [`Self::Mmc5A`] is opt-in configuration, set
+/// through `Nes::set_mmc5_revision`, kept by the bus across a power cycle
+/// (which rebuilds the board) and by the mapper across a restore (the save
+/// state does not carry it). Selecting the letterless chip, or restoring
+/// onto it, drops any MMC5A timer state, which that chip does not have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mmc5Revision {
+    /// The letterless MMC5 (default).
+    #[default]
+    Mmc5,
+    /// The MMC5A: `$5010` bit 0 reads 1 ("Revision (0 = Letterless MMC5. 1 =
+    /// MMC5A.)", `MMC5_audio`) and the 16-bit hardware timer at `$5209` /
+    /// `$520A` with its own IRQ. `$5207` / `$5208` (the CL3 / SL3 pin
+    /// controls) and the `$5800-$5BFF` peripheral strobes drive pins no
+    /// emulated board connects, so they have no visible effect here; the
+    /// letterless chip's `$2005` 3-bit CHR A0-A2 counter, which the MMC5A
+    /// lacks, is not modelled on either revision ("It is not known how or
+    /// when the counter does that").
+    Mmc5A,
+}
+
 /// MMC5 mapper (iNES mapper 5).
 ///
 /// # Scanline detection (v3.5.0)
@@ -831,6 +867,20 @@ pub struct Mmc5 {
     /// timer / duty sequencer every other CPU cycle. We toggle this on
     /// each `notify_cpu_cycle`.
     audio_apu_phase: bool,
+
+    // === MMC5A (v3.7.4, wave 5 AO-12) ===
+    /// The die revision; configuration, not state.
+    revision: Mmc5Revision,
+    /// MMC5A `$5209` (low) / `$520A` (high): "an internal 16-bit counter
+    /// that decrements each CPU cycle, specifically on the rising edge of
+    /// M2".
+    timer: u16,
+    /// The timer is counting: started by a `$5209` write with a non-zero
+    /// count, stopped by the `$0001` -> `$0000` transition or a reset.
+    timer_running: bool,
+    /// The hardware timer IRQ flag (`$5209` read bit 7), independent of
+    /// `$5204`.
+    timer_irq: bool,
 }
 
 /// Where a CPU access lands in PRG-RAM terms (v2.7.2).
@@ -943,7 +993,72 @@ impl Mmc5 {
             current_mirroring_summary: initial_mirroring,
             audio: Mmc5Audio::default(),
             audio_apu_phase: false,
+            revision: Mmc5Revision::Mmc5,
+            timer: 0,
+            timer_running: false,
+            timer_irq: false,
         })
+    }
+
+    /// The die revision this board models (v3.7.4, wave 5 AO-12).
+    #[must_use]
+    pub const fn revision(&self) -> Mmc5Revision {
+        self.revision
+    }
+
+    /// Select the die revision. Configuration, not state: a save state does
+    /// not carry it. Selecting the letterless MMC5 clears the MMC5A timer,
+    /// its running flag and its IRQ, so a timer started under the MMC5A
+    /// cannot keep `/IRQ` asserted on a chip with no `$5209` to acknowledge
+    /// it (Antigravity on #729).
+    pub const fn set_revision(&mut self, revision: Mmc5Revision) {
+        self.revision = revision;
+        if matches!(revision, Mmc5Revision::Mmc5) {
+            self.clear_timer();
+        }
+    }
+
+    /// Stop the MMC5A timer and drop its IRQ: a RESET ("it clears the timer
+    /// if active, and it clears the IRQ and IRQ flag if set"), and any state
+    /// the letterless chip cannot hold.
+    const fn clear_timer(&mut self) {
+        self.timer = 0;
+        self.timer_running = false;
+        self.timer_irq = false;
+    }
+
+    /// `$5010` bit 0: "Revision (0 = Letterless MMC5. 1 = MMC5A.)".
+    const fn revision_bit(&self) -> u8 {
+        match self.revision {
+            Mmc5Revision::Mmc5 => 0,
+            Mmc5Revision::Mmc5A => 1,
+        }
+    }
+
+    /// MMC5A `$5209` read: "Reading this register reports the IRQ flag, then
+    /// automatically clears the IRQ and IRQ flag"; "Reading register $5209
+    /// while the timer is running reports $00". The flag is set only as the
+    /// timer stops, so those agree unless a program restarts the timer
+    /// without first acknowledging it, a case the page does not cover; the
+    /// read then reports the flag it acknowledges, so `$5209` and `/IRQ`
+    /// never disagree (Antigravity on #729).
+    const fn timer_status(&self) -> u8 {
+        if self.timer_irq { 0x80 } else { 0 }
+    }
+
+    /// One M2 rise of the MMC5A timer: "The transition from counter value
+    /// $0001 to $0000 generates an IRQ and sets the hardware timer IRQ flag.
+    /// The timer stops at this point."
+    const fn clock_timer(&mut self) {
+        // The letterless MMC5 has no timer; `set_revision` and `load_state`
+        // keep its fields at zero, and this gate keeps it so regardless.
+        if self.timer_running && matches!(self.revision, Mmc5Revision::Mmc5A) {
+            self.timer = self.timer.wrapping_sub(1);
+            if self.timer == 0 {
+                self.timer_running = false;
+                self.timer_irq = true;
+            }
+        }
     }
 
     /// True iff the PRG-RAM protect "magic pair" is currently unlocked.
@@ -1421,7 +1536,15 @@ impl Mapper for Mmc5 {
 
             // PCM status (`$5010`, v3.7.4): bit 7 = IRQ trip AND enable; the
             // read acknowledges (clears the trip).
-            0x5010 => self.audio.read_pcm_status(),
+            0x5010 => self.audio.read_pcm_status() | self.revision_bit(),
+
+            // MMC5A hardware timer status (v3.7.4, wave 5 AO-12); the read
+            // acknowledges. The letterless MMC5 has no register here.
+            0x5209 if self.revision == Mmc5Revision::Mmc5A => {
+                let v = self.timer_status();
+                self.timer_irq = false;
+                v
+            }
 
             // The other audio registers are write-only on real hardware and
             // fall through to the catch-all $5000-$5FFF "open bus = 0".
@@ -1483,7 +1606,9 @@ impl Mapper for Mmc5 {
                 (if self.irq_pending { 0x80 } else { 0 }) | (if self.in_frame { 0x40 } else { 0 })
             }
             // No PCM acknowledge from a peek.
-            0x5010 => self.audio.peek_pcm_status(),
+            0x5010 => self.audio.peek_pcm_status() | self.revision_bit(),
+            // No timer acknowledge from a peek either.
+            0x5209 if self.revision == Mmc5Revision::Mmc5A => self.timer_status(),
             _ => self.cpu_read(addr),
         }
     }
@@ -1615,6 +1740,24 @@ impl Mapper for Mmc5 {
             }
             0x5206 => {
                 self.mul_b = value;
+            }
+            // MMC5A hardware timer (v3.7.4, wave 5 AO-12): "Each 8-bit value
+            // is written directly to an internal 16-bit counter ...
+            // Additional writes while the timer is running will directly
+            // overwrite that portion of the counter." A `$5209` write starts
+            // it "if the 16-bit timer value does not equal $0000"; a `$520A`
+            // write does not. A count overwritten to `$0000` while running
+            // stops without an IRQ (no `$0001` -> `$0000` transition), a case
+            // the page does not cover.
+            0x5209 if self.revision == Mmc5Revision::Mmc5A => {
+                self.timer = (self.timer & 0xFF00) | u16::from(value);
+                self.timer_running = self.timer != 0;
+            }
+            0x520A if self.revision == Mmc5Revision::Mmc5A => {
+                self.timer = (self.timer & 0x00FF) | (u16::from(value) << 8);
+                if self.timer == 0 {
+                    self.timer_running = false;
+                }
             }
             // ExRAM CPU writes. Behavior depends on mode and rendering
             // state; v0 simplifies:
@@ -1903,6 +2046,20 @@ impl Mapper for Mmc5 {
         self.current_mirroring_summary
     }
 
+    fn set_mmc5_revision(&mut self, revision: Mmc5Revision) -> bool {
+        self.set_revision(revision);
+        true
+    }
+
+    /// The console's RESET. The MMC5A timer: "If the MMC5 detects a reset,
+    /// it clears the timer if active, and it clears the IRQ and IRQ flag if
+    /// set" (v3.7.4, wave 5 AO-12). The letterless MMC5's timer fields never
+    /// leave zero, so this changes nothing there. The other "reset detection
+    /// is used" registers are not modelled (unchanged).
+    fn reset(&mut self) {
+        self.clear_timer();
+    }
+
     fn notify_a12(&mut self, _level: bool) {
         // MMC5 does NOT use A12 for IRQ — it has its own scanline detector.
         // Intentionally empty.
@@ -1941,6 +2098,9 @@ impl Mapper for Mmc5 {
             }
         }
         self.det_read_this_cycle = false;
+        // MMC5A timer (v3.7.4, wave 5 AO-12); never running on the letterless
+        // MMC5, so one predictable branch there.
+        self.clock_timer();
         // The audio extension's two pulse channels tick their 11-bit timer /
         // duty sequencer every *other* CPU cycle, as the 2A03 pulses do. Their
         // envelope and length counter run on the MMC5's own M2/7424 frame
@@ -2064,7 +2224,12 @@ impl Mapper for Mmc5 {
     fn irq_pending(&self) -> bool {
         // Two sources drive the one cartridge /IRQ line: the scanline IRQ
         // and, since v3.7.4 (AO-2), the PCM IRQ (trip AND enable).
-        (self.irq_pending && self.irq_enabled) || self.audio.pcm_irq()
+        // Since v3.7.4 (wave 5 AO-12), also the MMC5A timer IRQ: "This
+        // register's IRQ operation is completely independent from register
+        // $5204."
+        (self.irq_pending && self.irq_enabled)
+            || self.audio.pcm_irq()
+            || (self.timer_irq && matches!(self.revision, Mmc5Revision::Mmc5A))
     }
 
     fn irq_acknowledge(&mut self) {
@@ -2218,6 +2383,10 @@ impl Mapper for Mmc5 {
         // trip, V8_TAIL_LEN bytes.
         out.extend_from_slice(&self.audio.frame_divider.to_le_bytes());
         out.push(u8::from(self.audio.pcm_irq_trip));
+        // v9 tail (v3.7.4, wave 5 AO-12): the MMC5A timer, V9_TAIL_LEN bytes.
+        out.extend_from_slice(&self.timer.to_le_bytes());
+        out.push(u8::from(self.timer_running));
+        out.push(u8::from(self.timer_irq));
         out
     }
 
@@ -2256,12 +2425,14 @@ impl Mapper for Mmc5 {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let v8_tail = if version >= 8 { V8_TAIL_LEN } else { 0 };
+        let v9_tail = if version >= 9 { V9_TAIL_LEN } else { 0 };
         let expected = core_expected
             + 1
             + Mmc5Audio::TAIL_LEN
             + self.prg_ram_extra.len()
             + DETECTOR_TAIL_LEN
-            + v8_tail;
+            + v8_tail
+            + v9_tail;
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -2303,7 +2474,7 @@ impl Mapper for Mmc5 {
         // The detector's two counters saturate at 2 (matching reads) and 3
         // (idle cycles), so a larger value is one it cannot produce and is
         // refused rather than clamped (the closed-PR review sweep of #624).
-        let det_at = expected - v8_tail - DETECTOR_TAIL_LEN;
+        let det_at = expected - v9_tail - v8_tail - DETECTOR_TAIL_LEN;
         let det = &data[det_at..det_at + DETECTOR_TAIL_LEN];
         if det[2] > 2 || det[4] > 3 {
             return Err(MapperError::Invalid(format!(
@@ -2314,7 +2485,7 @@ impl Mapper for Mmc5 {
         // The audio frame divider wraps to 0 on reaching 7424, so it never
         // holds more than 7423 (v8).
         let (frame_divider, pcm_irq_trip) = if version >= 8 {
-            let v8 = &data[expected - V8_TAIL_LEN..];
+            let v8 = &data[expected - v9_tail - V8_TAIL_LEN..expected - v9_tail];
             let d = u16::from_le_bytes([v8[0], v8[1]]);
             if d >= MMC5_AUDIO_FRAME_DIVIDER {
                 return Err(MapperError::Invalid(format!(
@@ -2332,6 +2503,20 @@ impl Mapper for Mmc5 {
             (d, v8[2] != 0)
         } else {
             (0, false)
+        };
+        // The MMC5A timer (v9): two flags, and a running timer always holds a
+        // non-zero count (it stops on reaching `$0000`).
+        let (timer, timer_running, timer_irq) = if version >= 9 {
+            let v9 = &data[expected - V9_TAIL_LEN..];
+            let t = u16::from_le_bytes([v9[0], v9[1]]);
+            if v9[2] > 1 || v9[3] > 1 || (v9[2] == 1 && t == 0) {
+                return Err(MapperError::Invalid(format!(
+                    "MMC5A timer state {v9:02X?} is not one the chip can hold"
+                )));
+            }
+            (t, v9[2] != 0, v9[3] != 0)
+        } else {
+            (0, false, false)
         };
         let mut cur = 1usize;
         self.prg_mode = data[cur];
@@ -2455,6 +2640,15 @@ impl Mapper for Mmc5 {
         // v8 tail, validated above (power-on values for a v7 state).
         self.audio.frame_divider = frame_divider;
         self.audio.pcm_irq_trip = pcm_irq_trip;
+        self.timer = timer;
+        self.timer_running = timer_running;
+        self.timer_irq = timer_irq;
+        // The revision is configuration and survives the load; a letterless
+        // MMC5 drops timer state saved under the MMC5A (Antigravity / Codex
+        // on #729).
+        if matches!(self.revision, Mmc5Revision::Mmc5) {
+            self.clear_timer();
+        }
         Ok(())
     }
 }
@@ -4176,7 +4370,7 @@ mod tests {
             "bit 7 survives the round trip"
         );
         // A v7 state predates the trip: it loads with the trip clear.
-        let mut v7 = blob[..blob.len() - V8_TAIL_LEN].to_vec();
+        let mut v7 = blob[..blob.len() - V9_TAIL_LEN - V8_TAIL_LEN].to_vec();
         v7[0] = 7;
         let mut old = fresh(8, 8);
         old.audio.pcm_irq_trip = true; // a stale trip the load must clear
@@ -4457,13 +4651,14 @@ mod tests {
     #[test]
     fn a_v7_state_loads_with_the_audio_divider_at_phase_zero() {
         // The house pattern: v8 reads the v7 layout it extends. A v7 blob is
-        // a v8 blob without the V8_TAIL_LEN tail and with version byte 7.
+        // a v8 blob without the V8_TAIL_LEN tail and with version byte 7
+        // (and, since v9, without the V9_TAIL_LEN tail first).
         let mut src = fresh(8, 8);
         src.cpu_write(0x5114, 0x85);
         src.cpu_write(0x5000, 0xBF);
         src.audio.frame_divider = 4321;
-        let v8 = src.save_state();
-        let mut v7 = v8[..v8.len() - V8_TAIL_LEN].to_vec();
+        let v9 = src.save_state();
+        let mut v7 = v9[..v9.len() - V9_TAIL_LEN - V8_TAIL_LEN].to_vec();
         v7[0] = 7;
         let mut dst = fresh(8, 8);
         dst.audio.frame_divider = 99;
@@ -4471,10 +4666,10 @@ mod tests {
         assert_eq!(dst.audio.frame_divider, 0, "v7 carries no divider: phase 0");
         assert_eq!(dst.audio.pulse1.duty, 2);
         // Everything else matches the v8 load byte for byte.
-        let mut via_v8 = fresh(8, 8);
-        via_v8.load_state(&v8).unwrap();
-        via_v8.audio.frame_divider = 0;
-        assert_eq!(dst.save_state(), via_v8.save_state());
+        let mut via_v9 = fresh(8, 8);
+        via_v9.load_state(&v9).unwrap();
+        via_v9.audio.frame_divider = 0;
+        assert_eq!(dst.save_state(), via_v9.save_state());
         // v6 stays refused.
         let mut v6 = v7.clone();
         v6[0] = 6;
@@ -4491,7 +4686,7 @@ mod tests {
         let ok = src.save_state();
         fresh(8, 8).load_state(&ok).expect("7423 is reachable");
         let mut bad = ok;
-        let at = bad.len() - V8_TAIL_LEN;
+        let at = bad.len() - V9_TAIL_LEN - V8_TAIL_LEN;
         bad[at..at + 2].copy_from_slice(&MMC5_AUDIO_FRAME_DIVIDER.to_le_bytes());
         let mut target = fresh(8, 8);
         let before = target.save_state();
@@ -4639,5 +4834,251 @@ mod tests {
         m.cpu_write(0x5115, 0x03); // RAM, low bit ignored
         assert_eq!(m.cpu_read(0x8000), 0x22);
         assert_eq!(m.cpu_read(0xA000), 0x33);
+    }
+
+    // -----------------------------------------------------------------
+    // MMC5A (v3.7.4, wave 5 AO-12), `nesdev_wiki/MMC5.xhtml` "MMC5A" and
+    // `MMC5_audio.xhtml` "PCM Mode/IRQ ($5010)".
+    // -----------------------------------------------------------------
+
+    fn mmc5a() -> Mmc5 {
+        let mut m = fresh(8, 8);
+        m.set_revision(Mmc5Revision::Mmc5A);
+        m
+    }
+
+    /// `$5010` read bit 0: "Revision (0 = Letterless MMC5. 1 = MMC5A.)".
+    #[test]
+    fn mmc5a_5010_bit_0_reads_the_revision() {
+        let mut m = fresh(8, 8);
+        assert_eq!(m.revision(), Mmc5Revision::Mmc5, "the default");
+        assert_eq!(m.cpu_read(0x5010) & 0x01, 0);
+        assert_eq!(m.cpu_peek(0x5010) & 0x01, 0);
+        let mut a = mmc5a();
+        assert_eq!(a.cpu_read(0x5010) & 0x01, 1);
+        assert_eq!(a.cpu_peek(0x5010) & 0x01, 1);
+        // Bit 7 (trip AND enable) is unaffected by the revision bit.
+        a.cpu_write(0x5010, 0x80);
+        a.cpu_write(0x5011, 0x00);
+        assert_eq!(a.cpu_read(0x5010), 0x81);
+        assert_eq!(a.cpu_read(0x5010), 0x01, "the read acknowledged the trip");
+    }
+
+    /// "The timer automatically starts when writing any value to register
+    /// $5209 ... decrements each CPU cycle ... The transition from counter
+    /// value $0001 to $0000 generates an IRQ and sets the hardware timer IRQ
+    /// flag. The timer stops at this point. Reading this register reports the
+    /// IRQ flag, then automatically clears the IRQ and IRQ flag."
+    #[test]
+    fn mmc5a_timer_counts_m2_and_raises_its_irq_at_zero() {
+        let mut m = mmc5a();
+        m.cpu_write(0x520A, 0x00);
+        m.cpu_write(0x5209, 0x03);
+        m.notify_cpu_cycle();
+        m.notify_cpu_cycle();
+        assert!(!m.irq_pending(), "two of three cycles");
+        assert_eq!(m.cpu_read(0x5209), 0x00, "running: reads $00");
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending(), "$0001 -> $0000 raises the IRQ");
+        assert_eq!(m.cpu_peek(0x5209), 0x80, "a peek does not acknowledge");
+        assert!(m.irq_pending());
+        assert_eq!(m.cpu_read(0x5209), 0x80, "bit 7 = the timer IRQ flag");
+        assert!(!m.irq_pending(), "the read acknowledged");
+        assert_eq!(m.cpu_read(0x5209), 0x00);
+        for _ in 0..70_000 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending(), "the timer stopped at $0000");
+    }
+
+    /// "to write value $0100, you would first write $01 (MSB) to register
+    /// $520A, which does not start the timer. Then write $00 (LSB) to
+    /// register $5209, which at that point will start the timer".
+    #[test]
+    fn mmc5a_520a_loads_the_high_byte_without_starting() {
+        let mut m = mmc5a();
+        m.cpu_write(0x520A, 0x01);
+        for _ in 0..1000 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending(), "a $520A write alone does not start it");
+        m.cpu_write(0x5209, 0x00); // $0100, starts
+        for _ in 0..255 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending());
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending(), "the 256th M2 rise");
+        // A $5209 write of a zero count does not start it.
+        let mut z = mmc5a();
+        z.cpu_write(0x5209, 0x00);
+        for _ in 0..70_000 {
+            z.notify_cpu_cycle();
+        }
+        assert!(!z.irq_pending(), "$0000 does not start");
+    }
+
+    /// "This register's IRQ operation is completely independent from
+    /// register $5204. Disabling interrupts through $5204 has no effect on,
+    /// and reading $5204 does not report on, IRQs generated these
+    /// registers."
+    #[test]
+    fn mmc5a_timer_irq_is_independent_of_5204() {
+        let mut m = mmc5a();
+        m.cpu_write(0x5204, 0x00); // scanline IRQ disabled
+        m.cpu_write(0x5209, 0x01);
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending());
+        assert_eq!(m.cpu_read(0x5204) & 0x80, 0, "$5204 does not report it");
+        assert!(m.irq_pending(), "nor does reading $5204 acknowledge it");
+    }
+
+    /// "If the MMC5 detects a reset, it clears the timer if active, and it
+    /// clears the IRQ and IRQ flag if set."
+    #[test]
+    fn mmc5a_reset_clears_the_timer_and_its_irq() {
+        let mut m = mmc5a();
+        m.cpu_write(0x5209, 0x01);
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending());
+        m.reset();
+        assert!(!m.irq_pending());
+        m.cpu_write(0x5209, 0x05);
+        m.reset();
+        for _ in 0..10 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending(), "an active timer is cleared");
+    }
+
+    /// The letterless MMC5 (the default) has none of it: "Registers $5207,
+    /// $5208, $5209, $520A, and range $5800-$5BFF are present only in
+    /// MMC5A." A timer write changes nothing; the state stays byte-identical.
+    #[test]
+    fn letterless_mmc5_has_no_timer() {
+        let mut m = fresh(8, 8);
+        let before = m.save_state();
+        m.cpu_write(0x520A, 0x00);
+        m.cpu_write(0x5209, 0x02);
+        assert_eq!(m.save_state(), before, "the writes land nowhere");
+        for _ in 0..4 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending());
+        assert_eq!(m.cpu_read(0x5209), 0x00);
+    }
+
+    /// The v9 tail carries a running timer; a v8 state loads with it
+    /// stopped and clear; a running timer at `$0000` is refused.
+    #[test]
+    fn mmc5a_timer_survives_a_save_state_and_v8_loads_it_clear() {
+        let mut src = mmc5a();
+        src.cpu_write(0x520A, 0x12);
+        src.cpu_write(0x5209, 0x34);
+        src.notify_cpu_cycle();
+        let blob = src.save_state();
+        assert_eq!(blob[0], 9);
+        let mut dst = mmc5a();
+        dst.load_state(&blob).unwrap();
+        assert_eq!(dst.save_state(), blob);
+        // Saved at $1233 after one M2 rise: $1233 more to the IRQ, not one
+        // fewer.
+        for _ in 0..0x1232 {
+            dst.notify_cpu_cycle();
+        }
+        assert!(!dst.irq_pending(), "one rise short");
+        dst.notify_cpu_cycle();
+        assert!(dst.irq_pending(), "it resumed where it was saved");
+
+        let mut v8 = blob[..blob.len() - V9_TAIL_LEN].to_vec();
+        v8[0] = 8;
+        let mut old = mmc5a();
+        old.cpu_write(0x5209, 0x01);
+        old.notify_cpu_cycle();
+        old.load_state(&v8).expect("a v8 state loads");
+        assert!(
+            !old.irq_pending(),
+            "v8 restores the timer stopped and clear"
+        );
+
+        let mut bad = blob;
+        let at = bad.len() - V9_TAIL_LEN;
+        bad[at..at + 2].copy_from_slice(&[0, 0]); // count 0 but running
+        assert!(matches!(
+            mmc5a().load_state(&bad),
+            Err(MapperError::Invalid(_))
+        ));
+    }
+
+    /// Antigravity / Codex on #729: timer state from the MMC5A must not
+    /// survive onto the letterless chip, whose `$5209` cannot acknowledge it.
+    /// Both paths: switching the revision, and restoring a state saved under
+    /// the MMC5A.
+    #[test]
+    fn mmc5a_timer_state_does_not_reach_the_letterless_chip() {
+        let mut m = mmc5a();
+        m.cpu_write(0x5209, 0x01);
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending());
+        let pending = m.save_state();
+        m.set_revision(Mmc5Revision::Mmc5);
+        assert!(!m.irq_pending(), "switching drops the timer IRQ");
+
+        let mut running = mmc5a();
+        running.cpu_write(0x5209, 0x10);
+        let running = running.save_state();
+        for blob in [&pending, &running] {
+            let mut l = fresh(8, 8);
+            l.load_state(blob).unwrap();
+            assert!(!l.irq_pending());
+            for _ in 0..0x20 {
+                l.notify_cpu_cycle();
+            }
+            assert!(!l.irq_pending(), "no timer runs on the letterless chip");
+            let saved = l.save_state();
+            assert_eq!(
+                &saved[saved.len() - V9_TAIL_LEN..],
+                &[0, 0, 0, 0],
+                "the timer tail is cleared"
+            );
+        }
+    }
+
+    /// A restart before the acknowledge keeps `$5209` and `/IRQ` in step:
+    /// the read reports the flag it clears.
+    #[test]
+    fn mmc5a_5209_reports_the_flag_it_acknowledges() {
+        let mut m = mmc5a();
+        m.cpu_write(0x5209, 0x01);
+        m.notify_cpu_cycle(); // expired, flag set
+        m.cpu_write(0x5209, 0x05); // restarted, not acknowledged
+        assert!(m.irq_pending());
+        assert_eq!(m.cpu_peek(0x5209), 0x80);
+        assert_eq!(m.cpu_read(0x5209), 0x80);
+        assert!(!m.irq_pending());
+    }
+
+    /// "Additional writes while the timer is running will directly overwrite
+    /// that portion of the counter", and a count overwritten to `$0000`
+    /// stops it without an IRQ (no `$0001` -> `$0000` transition).
+    #[test]
+    fn mmc5a_writes_overwrite_a_running_timer() {
+        let mut m = mmc5a();
+        m.cpu_write(0x520A, 0x01);
+        m.cpu_write(0x5209, 0x00); // $0100
+        m.notify_cpu_cycle(); // $00FF
+        m.cpu_write(0x520A, 0x00); // still $00FF, running
+        m.cpu_write(0x5209, 0x02); // $0002
+        m.notify_cpu_cycle();
+        assert!(!m.irq_pending());
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending(), "the overwritten count ran out");
+        let _ = m.cpu_read(0x5209);
+        m.cpu_write(0x5209, 0x09); // running again
+        m.cpu_write(0x5209, 0x00); // overwritten to $0000
+        for _ in 0..0x20 {
+            m.notify_cpu_cycle();
+        }
+        assert!(!m.irq_pending(), "stopped at $0000 without an IRQ");
     }
 }
