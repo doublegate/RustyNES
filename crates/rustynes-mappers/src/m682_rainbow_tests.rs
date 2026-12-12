@@ -159,7 +159,7 @@ fn prg_mode_4_is_eight_4k_banks_and_1xx_decodes_as_mode_4() {
 
 #[test]
 fn prg_bank_upper_bits_reach_past_256_banks() {
-    // 4 KiB mode with 256 pages: bank $1xx wraps modulo the image.
+    // 4 KiB mode on an 8 MiB image: the 11-bit bank $7FF is the last page.
     let mut m = Rainbow::new(prg(2048), chr(16), 0, 0, false).unwrap();
     m.cpu_write(0x4100, 0x04);
     set_prg(&mut m, 0, 0x7FF);
@@ -917,4 +917,72 @@ fn a_chr_ram_only_image_starts_on_the_absent_chr_rom() {
     m.cpu_write(0x4120, 0x40);
     m.ppu_write(0x0123, 0x77);
     assert_eq!(m.ppu_read(0x0123), 0x77);
+}
+
+#[test]
+fn small_chips_mirror_through_a_larger_window() {
+    // 2 KiB of PRG-RAM in the 8 KiB `$6000` window, and 6 KiB (not a
+    // power of two): every byte of the window reaches the chip.
+    for size in [0x0800usize, 0x1800] {
+        let mut m = Rainbow::new(prg(8), chr(16), size, 0, false).unwrap();
+        m.cpu_write(0x7FFF, 0x5A);
+        assert_eq!(m.prg_ram[0x1FFF % size], 0x5A, "{size}");
+        assert!(!m.cpu_read_unmapped(0x7FFF));
+        assert_eq!(m.cpu_read(0x7FFF), 0x5A);
+    }
+    // 768 bytes of CHR-RAM (not a multiple of a 512-byte slot) under an
+    // 8 KiB bank: `$03FF` is byte $3FF mod $300 = $FF.
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0x300, false).unwrap();
+    m.cpu_write(0x4120, 0x40);
+    m.ppu_write(0x03FF, 0x66);
+    assert_eq!(m.chr_ram[0xFF], 0x66);
+    assert_eq!(m.ppu_read(0x03FF), 0x66);
+    assert_eq!(m.ppu_read(0x00FF), 0x66, "the same byte");
+}
+
+#[test]
+fn chr_phys_names_only_real_chr_rom() {
+    let m = Rainbow::new(prg(8), Box::default(), 0, 0x8000, false).unwrap();
+    assert_eq!(m.chr_phys(0x0010), None, "no CHR-ROM on this image");
+    let mut m = board();
+    set_chr(&mut m, 0, 3);
+    assert_eq!(m.chr_phys(0x0010), Some(3 * 0x2000 + 0x10));
+    m.cpu_write(0x4120, 0x40);
+    assert_eq!(m.chr_phys(0x0010), None, "CHR-RAM is not CHR-ROM");
+}
+
+#[test]
+fn chr_control_bit_3_is_unused() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0xFF);
+    assert_eq!(m.cpu_read(0x4120), 0xF7);
+}
+
+#[test]
+fn reset_restarts_the_scanline_tracking() {
+    let mut m = board();
+    render_frame_lines(&mut m, 3);
+    assert!(m.in_frame);
+    m.reset();
+    assert!(!m.in_frame);
+    assert_eq!(m.cpu_read(0x4150), 0xFF);
+    assert_eq!((m.det_match_count, m.det_armed), (0, false));
+}
+
+#[test]
+fn idle_cycles_forget_the_detector_history_out_of_frame_too() {
+    let mut m = board();
+    m.notify_ppu_read(0x2000);
+    m.notify_ppu_read(0x2000);
+    assert_eq!(m.det_match_count, 1);
+    idle(&mut m, 4);
+    assert_eq!(m.det_match_count, 0);
+    assert_eq!(m.det_last_addr, DET_NO_ADDR);
+}
+
+#[test]
+fn ram_sizes_past_the_board_are_refused() {
+    assert!(Rainbow::new(prg(8), chr(16), 256 * 1024, 0, false).is_ok());
+    assert!(Rainbow::new(prg(8), chr(16), 512 * 1024, 0, false).is_err());
+    assert!(Rainbow::new(prg(8), chr(16), 0, 512 * 1024, false).is_err());
 }

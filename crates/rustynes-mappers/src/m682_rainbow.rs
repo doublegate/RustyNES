@@ -273,6 +273,7 @@ impl Rainbow {
         battery: bool,
     ) -> Result<Self, MapperError> {
         const MAX_ROM: usize = 8 * 1024 * 1024;
+        const MAX_RAM: usize = 256 * 1024;
         if prg_rom.is_empty() || prg_rom.len() > MAX_ROM {
             return Err(MapperError::Invalid(format!(
                 "mapper 682 PRG-ROM size {} is outside 1 byte..8 MiB",
@@ -283,6 +284,12 @@ impl Rainbow {
             return Err(MapperError::Invalid(format!(
                 "mapper 682 CHR-ROM size {} is larger than 8 MiB",
                 chr_rom.len()
+            )));
+        }
+        // "32 KiB, 128 KiB or 256 KiB of PRG-RAM" and of CHR-RAM.
+        if prg_ram_size > MAX_RAM || chr_ram_size > MAX_RAM {
+            return Err(MapperError::Invalid(format!(
+                "mapper 682 PRG-RAM {prg_ram_size} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
             )));
         }
         let chr_ram_size = if chr_rom.is_empty() && chr_ram_size == 0 {
@@ -384,10 +391,12 @@ impl Rainbow {
         let hi = self.prg_hi[r];
         let bank = (usize::from(hi & 0x07) << 8) | usize::from(self.prg_lo[r]);
         let raw = bank * size + inner;
-        // An absent PRG-RAM resolves to an empty slice, which reads as
-        // floating and takes no write (`read_src`, `write_src`).
+        // PRG-ROM is never empty (`Rainbow::new` refuses that); an absent
+        // PRG-RAM floats the bus and takes no write.
         if hi & 0x80 == 0 {
             Src::Rom(wrap(raw, self.prg_rom.len()))
+        } else if self.prg_ram.is_empty() {
+            Src::None
         } else {
             Src::Ram(wrap(raw, self.prg_ram.len()))
         }
@@ -400,6 +409,7 @@ impl Rainbow {
         let raw = bank * size + inner;
         match hi >> 6 {
             0 | 1 => Src::Rom(wrap(raw, self.prg_rom.len())),
+            2 if self.prg_ram.is_empty() => Src::None,
             2 => Src::Ram(wrap(raw, self.prg_ram.len())),
             // "If using PRG-RAM 8K mode, then bank number is ignored since
             // FPGA-RAM is only 8K. If using PRG-RAM 4K mode, then only the
@@ -459,7 +469,11 @@ impl Rainbow {
             };
             let raw = self.chr_bank(r) * size + inner;
             self.chr_slots[s] = match chip {
+                // An absent chip reads `$00` and takes no write (and is not a
+                // CHR-ROM offset for `chr_phys`).
+                0 if self.chr_rom.is_empty() => Src::None,
                 0 => Src::Rom(wrap(raw, self.chr_rom.len())),
+                1 if self.chr_ram.is_empty() => Src::None,
                 1 => Src::Ram(wrap(raw, self.chr_ram.len())),
                 // "fixed 4K mapping; $0000-$0FFF mirrored at $1000-$1FFF,
                 // banking settings are ignored".
@@ -473,9 +487,11 @@ impl Rainbow {
     #[inline]
     fn read_src(&self, src: Src, low: usize) -> Option<u8> {
         match src {
-            Src::Rom(o) => self.prg_rom.get(o + low).copied(),
-            Src::Ram(o) => self.prg_ram.get(o + low).copied(),
-            Src::Fpga(o) => self.fpga.get(o + low).copied(),
+            // Every offset wraps modulo its chip, so a chip smaller than the
+            // window, or not a multiple of it, mirrors rather than floats.
+            Src::Rom(o) => Some(self.prg_rom[wrap(o + low, self.prg_rom.len())]),
+            Src::Ram(o) => Some(self.prg_ram[wrap(o + low, self.prg_ram.len())]),
+            Src::Fpga(o) => Some(self.fpga[(o + low) & (FPGA_RAM_SIZE - 1)]),
             Src::None => None,
         }
     }
@@ -485,8 +501,8 @@ impl Rainbow {
         let a = usize::from(addr & 0x1FFF);
         let low = a & 0x1FF;
         match self.chr_slots[a >> 9] {
-            Src::Rom(o) => self.chr_rom.get(o + low).copied().unwrap_or(0),
-            Src::Ram(o) => self.chr_ram.get(o + low).copied().unwrap_or(0),
+            Src::Rom(o) => self.chr_rom[wrap(o + low, self.chr_rom.len())],
+            Src::Ram(o) => self.chr_ram[wrap(o + low, self.chr_ram.len())],
             Src::Fpga(o) => self.fpga[(o + low) & 0x0FFF],
             Src::None => 0,
         }
@@ -678,9 +694,8 @@ impl Rainbow {
     fn write_src(&mut self, src: Src, low: usize, value: u8) {
         match src {
             Src::Ram(o) => {
-                if let Some(b) = self.prg_ram.get_mut(o + low) {
-                    *b = value;
-                }
+                let i = wrap(o + low, self.prg_ram.len());
+                self.prg_ram[i] = value;
             }
             Src::Fpga(o) => self.fpga[(o + low) & (FPGA_RAM_SIZE - 1)] = value,
             // ROM writes would be flash commands, which the document does
@@ -713,7 +728,8 @@ impl Rainbow {
                 self.rebuild_prg();
             }
             0x4120 => {
-                self.chr_ctrl = value;
+                // `CCSW.BBB`: bit 3 is unused and reads back 0.
+                self.chr_ctrl = value & 0xF7;
                 self.rebuild_chr();
             }
             0x4126..=0x4129 => self.nt_bank[usize::from(addr - 0x4126)] = value,
@@ -900,7 +916,7 @@ impl Mapper for Rainbow {
     fn chr_phys(&self, addr: u16) -> Option<u32> {
         let a = usize::from(addr & 0x1FFF);
         match self.chr_slots[a >> 9] {
-            Src::Rom(o) => Some((o + (a & 0x1FF)) as u32),
+            Src::Rom(o) => Some(wrap(o + (a & 0x1FF), self.chr_rom.len()) as u32),
             _ => None,
         }
     }
@@ -914,9 +930,8 @@ impl Mapper for Rainbow {
         let low = a & 0x1FF;
         match self.chr_slots[a >> 9] {
             Src::Ram(o) => {
-                if let Some(b) = self.chr_ram.get_mut(o + low) {
-                    *b = value;
-                }
+                let i = wrap(o + low, self.chr_ram.len());
+                self.chr_ram[i] = value;
             }
             Src::Fpga(o) => self.fpga[(o + low) & 0x0FFF] = value,
             Src::Rom(_) | Src::None => {}
@@ -991,7 +1006,8 @@ impl Mapper for Rainbow {
             self.det_idle_cycles = 0;
         } else if self.det_idle_cycles < 3 {
             self.det_idle_cycles += 1;
-            if self.det_idle_cycles == 3 && self.in_frame {
+            if self.det_idle_cycles == 3 {
+                // Out of frame this only forgets the detector's history.
                 self.leave_frame();
             }
         }
@@ -1017,6 +1033,8 @@ impl Mapper for Rainbow {
     }
 
     fn reset(&mut self) {
+        // The scanline tracking restarts with the registers.
+        self.leave_frame();
         self.apply_reset_table();
     }
 
@@ -1038,6 +1056,16 @@ impl Mapper for Rainbow {
                 hex((u32::from(self.prg_hi[i]) << 8) | u32::from(self.prg_lo[i])),
             ));
         }
+        for i in 0..2 {
+            prg_banks.push((
+                format!("${:04X}/${:04X}", 0x4106 + i, 0x4116 + i),
+                hex((u32::from(self.wram_hi[i]) << 8) | u32::from(self.wram_lo[i])),
+            ));
+        }
+        prg_banks.push((
+            String::from("$4115 FPGA-RAM"),
+            hex(u32::from(self.fpga_bank)),
+        ));
         let mut chr_banks = Vec::new();
         chr_banks.push((String::from("$4120 ctrl"), hex(u32::from(self.chr_ctrl))));
         for i in 0..16 {
@@ -1186,6 +1214,7 @@ impl Mapper for Rainbow {
             || prg_hi.iter().any(|v| v & !0x87 != 0)
             || wram_hi.iter().any(|v| v & !0xC7 != 0)
             || fpga_bank > 1
+            || chr_ctrl & 0x08 != 0
             || chr_hi.iter().any(|v| v & !0x3F != 0)
             || nt_ctrl[..4].iter().any(|v| v & 0x10 != 0)
             || nt_ctrl[4] & 0xD0 != 0x80

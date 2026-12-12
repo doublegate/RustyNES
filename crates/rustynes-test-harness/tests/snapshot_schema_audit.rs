@@ -529,6 +529,12 @@ const CHIPS: &[Chip] = &[
                  cached beside prg_may_unmap at the same two points",
             ),
             (
+                "apu_window_reads",
+                "board identity: Mapper::drives_apu_window_reads, a per-type constant \
+                 (true only for the Rainbow, mapper 682, since v3.7.4), cached beside \
+                 prg_may_unmap at the same two points",
+            ),
+            (
                 "rom_bytes",
                 "board identity: the ROM image itself; a save state never carries it",
             ),

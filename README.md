@@ -198,7 +198,8 @@ the frontend's unit tests cannot obtain the real config path at all
 ### Cartridges
 
 - **222 mapper families**, written from the NESdev wiki (and, for two boards,
-  documented behavioural prose; see
+  documented behavioural prose; for the Rainbow board, mapper 682, its
+  maker's published mapper document; see
   [`docs/originality-and-provenance.md`](docs/originality-and-provenance.md))
   and pinned by test ROMs, unit tests and a commercial-ROM oracle. [`docs/mappers.md`](docs/mappers.md)
   lists every family, its tier and its evidence.
