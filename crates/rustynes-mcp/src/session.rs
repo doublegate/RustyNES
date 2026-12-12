@@ -624,8 +624,18 @@ impl Session {
             if self.nes.cpu().is_jammed() {
                 break;
             }
+            #[cfg(feature = "guest-profiler")]
+            let frame = self.nes.frame();
             cycles += u64::from(self.nes.step_instruction());
             ran += 1;
+            // v3.7.4 DB-3: close the profiler's frame at the instruction that
+            // completes it, so its totals never include part of the next one.
+            #[cfg(feature = "guest-profiler")]
+            if self.nes.frame() != frame
+                && let Some(p) = self.profiler.as_mut()
+            {
+                p.absorb(&mut self.nes);
+            }
         }
         drop_audio(&mut self.nes);
         // A replay runs whole frames, so a stop mid-frame begins a new record.

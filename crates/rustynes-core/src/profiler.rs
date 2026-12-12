@@ -76,11 +76,14 @@
 //!   target. A cartridge whose `$FFFA` and `$FFFE` vectors share one handler
 //!   therefore has its IRQ and `BRK` entries labelled NMI; an IRQ taken just
 //!   before a `BRK` opcode is labelled `BRK`.
-//! - Records a rolled-back speculative run left in the ring (run-ahead's
-//!   hidden frame, undone by a quiet restore that does not change the
-//!   timeline generation) start at or after the current cycle; they are
-//!   discarded, never attributed, and the ring is cleared so its cycle order
-//!   holds.
+//! - A rolled-back speculative run (run-ahead's hidden frame, netplay's
+//!   resimulation) is undone by a quiet restore that does not change the
+//!   timeline generation. `Nes::restore_quiet` drops the abandoned future's
+//!   records from the ring itself, so the ring stays in cycle order by
+//!   construction; `absorb` also restarts when the cycle counter has gone
+//!   below its cursor, and discards (never attributes) any record at or
+//!   after the current cycle or out of order, clearing the ring if it finds
+//!   one.
 //! - A reset, power cycle or state load ([`crate::Nes::timeline_generation`]
 //!   changes) restarts the profile from zero at the next [`GuestProfiler::absorb`],
 //!   and [`GuestProfiler::start`] clears the shared trace ring so records from
@@ -203,6 +206,22 @@ pub struct GuestProfiler {
     generation: u64,
 }
 
+/// Keep the records that are one run of this timeline: strictly ascending
+/// start cycles, all before `now`. Returns them and whether anything was
+/// discarded (a record at or after `now`, or the records up to the last place
+/// the cycles go backwards).
+fn this_timeline(mut recs: Vec<crate::TraceRec>, now: u64) -> (Vec<crate::TraceRec>, bool) {
+    let cut = recs.iter().position(|r| r.cycle >= now);
+    if let Some(cut) = cut {
+        recs.truncate(cut);
+    }
+    let back = recs.windows(2).rposition(|w| w[1].cycle <= w[0].cycle);
+    if let Some(back) = back {
+        recs.drain(..=back);
+    }
+    (recs, cut.is_some() || back.is_some())
+}
+
 impl GuestProfiler {
     /// A profiler that starts attributing at `nes`'s current cycle, with the
     /// instruction trace ring switched on (it stays on until the caller turns
@@ -254,6 +273,28 @@ impl GuestProfiler {
         }
         let now = nes.cpu().cycles;
         let start = self.cursor;
+        if now < start {
+            // The cycle counter went backwards with no generation change (a
+            // quiet restore to before the cursor): the open frames and the
+            // cursor belong to a future that no longer exists. Restart here.
+            self.reset(nes);
+            return PeriodTotals {
+                frame: nes.frame(),
+                ..PeriodTotals::default()
+            };
+        }
+        // Everything recorded since the cursor, kept only while it is a run
+        // of this timeline: strictly ascending start cycles, all before the
+        // current cycle. Restores drop a rolled-back future from the ring
+        // themselves (`Nes::restore_quiet`); this is the second line. A record
+        // at or after `now`, or one that goes backwards, marks a discontinuity
+        // the profiler cannot attribute, so the records before the last
+        // discontinuity are discarded (their cycles then count as untraced)
+        // and the ring is cleared to restore its order.
+        let (recs, discontinuity) = this_timeline(nes.trace_since(start), now);
+        if discontinuity {
+            nes.clear_trace();
+        }
         if now == start {
             // Nothing ran since the last call (a report straight after a
             // frame): leave the last period and the frame totals alone.
@@ -261,17 +302,6 @@ impl GuestProfiler {
                 frame: nes.frame(),
                 ..PeriodTotals::default()
             };
-        }
-        let mut recs = nes.trace_since(start);
-        // Records at or past the current cycle belong to a future the host
-        // discarded without a timeline-generation change: run-ahead runs a
-        // hidden frame and rolls back with a quiet restore. They are not this
-        // timeline's, so they are dropped, and the ring is cleared below
-        // because they would otherwise sit above the next real records and
-        // break the cycle order `trace_since` searches.
-        let speculative = recs.iter().position(|r| r.cycle >= now);
-        if let Some(cut) = speculative {
-            recs.truncate(cut);
         }
         let nmi_handler =
             u16::from(nes.cpu_bus_peek(0xFFFA)) | (u16::from(nes.cpu_bus_peek(0xFFFB)) << 8);
@@ -301,7 +331,8 @@ impl GuestProfiler {
             let (next_pc, next_s, next_cycle) = recs
                 .get(i + 1)
                 .map_or((cpu_pc, cpu_s, now), |n| (n.pc, n.s, n.cycle));
-            let d = next_cycle.saturating_sub(r.cycle);
+            // Ascending by construction (filtered above), so never negative.
+            let d = next_cycle - r.cycle;
             let op = nes.cpu_bus_peek(r.pc);
             let sequential = next_pc == fallthrough(r.pc, op);
             if next_s == r.s.wrapping_sub(3) && (op == OP_BRK || !sequential) {
@@ -327,9 +358,6 @@ impl GuestProfiler {
             period.attributed += d;
         }
         self.close_above(cpu_s);
-        if speculative.is_some() {
-            nes.clear_trace();
-        }
         period.cycles = now.saturating_sub(start);
         self.cursor = now.max(start);
         self.last = period;

@@ -478,7 +478,17 @@ impl Engine {
 
     fn exec_one(&mut self) {
         self.arrive();
+        #[cfg(feature = "guest-profiler")]
+        let frame = self.nes.frame();
         self.nes.step_instruction();
+        // v3.7.4 DB-3: close the profiler's frame at the instruction that
+        // completes it, so its totals never include part of the next one.
+        #[cfg(feature = "guest-profiler")]
+        if self.nes.frame() != frame
+            && let Some(p) = self.profiler.as_mut()
+        {
+            p.absorb(&mut self.nes);
+        }
         self.arrive();
     }
 

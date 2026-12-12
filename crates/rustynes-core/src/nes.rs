@@ -2827,6 +2827,20 @@ impl Nes {
             // here and this call is a no-op on that path.
             self.bus.apu.clear_audio_provenance_history();
         }
+        // v3.7.4 DB-3: drop the instruction-trace records from the future the
+        // restore abandoned (everything that started at or after the restored
+        // cycle). Run-ahead's rollback and netplay's resimulation are quiet
+        // restores that do not change the timeline generation, so without
+        // this the ring would hold a discarded future above the records that
+        // replace it, out of cycle order. Debug telemetry only; emulation
+        // never reads the ring.
+        #[cfg(feature = "debug-hooks")]
+        {
+            let now = self.cpu.cycles;
+            while self.trace.back().is_some_and(|r| r.cycle >= now) {
+                self.trace.pop_back();
+            }
+        }
         Ok(())
     }
 

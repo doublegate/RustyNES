@@ -132,6 +132,17 @@ fn profile_totals_equal_each_frames_cpu_cycles() {
     assert!(end - stop > 0 && end - stop < frame, "{r}");
     assert_eq!(r["last_frame"]["attributed"], r["last_frame"]["cycles"]);
 
+    // Instruction steps that cross a frame boundary: the completed frame is
+    // closed at the instruction that ends it, so `last_frame` is one whole
+    // frame (29,780 or 29,781 CPU cycles, give or take the instruction it
+    // ends on), never a frame plus part of the next.
+    ok(&h, "step_frames", json!({ "frames": 1 }));
+    ok(&h, "step_instructions", json!({ "count": 25_000 }));
+    let r = ok(&h, "profile", Value::Null);
+    let f = r["last_frame"]["cycles"].as_u64().expect("cycles");
+    assert!((29_770..=29_790).contains(&f), "last_frame {f} cycles: {r}");
+    assert_eq!(r["last_frame"]["attributed"], r["last_frame"]["cycles"]);
+
     // A reset jumps the timeline; the profile restarts with it.
     ok(&h, "reset", json!({ "kind": "power" }));
     let r = ok(&h, "profile", Value::Null);

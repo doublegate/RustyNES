@@ -492,6 +492,62 @@ fn a_rolled_back_speculative_frame_is_not_attributed() {
     );
 }
 
+/// A speculative frame rolled back while the profiler is caught up (`now`
+/// equals its cursor): the rolled-back records must leave the ring, or the
+/// next real frame's records land below them and both runs get attributed.
+#[test]
+fn a_quiet_restore_while_caught_up_leaves_no_stale_records() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let mut p = GuestProfiler::start(&mut nes);
+    for _ in 0..4 {
+        nes.run_frame();
+        let _ = p.absorb(&mut nes);
+        let snap = nes.snapshot();
+        nes.run_frame(); // speculative
+        nes.restore_quiet(&snap).expect("restore");
+        // The ring holds nothing from the abandoned future.
+        let now = nes.cpu().cycles;
+        assert!(nes.trace_records().iter().all(|r| r.cycle < now));
+        let t = p.absorb(&mut nes); // now == cursor
+        assert_eq!(t.cycles, 0);
+        let before = nes.cpu().cycles;
+        nes.run_frame();
+        let t = p.absorb(&mut nes);
+        assert_eq!(t.cycles, nes.cpu().cycles - before, "{t:?}");
+        assert_eq!(t.attributed, t.cycles, "{t:?}");
+    }
+    let t = p.totals();
+    assert_eq!(t.attributed, t.cycles);
+    assert_eq!(
+        p.report().iter().map(|e| e.exclusive).sum::<u64>(),
+        t.cycles
+    );
+}
+
+/// A quiet restore to before the cursor (no generation change) restarts the
+/// profile instead of pinning the cursor in a future that no longer exists.
+#[test]
+fn a_quiet_restore_before_the_cursor_restarts_the_profile() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let early = nes.snapshot();
+    let mut p = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut p, 3);
+    nes.restore_quiet(&early).expect("restore");
+    let t = p.absorb(&mut nes);
+    assert_eq!(t.cycles, 0, "{t:?}");
+    assert_eq!(p.totals().cycles, 0, "the profile restarted");
+    run(&mut nes, &mut p, 3);
+    let t = p.totals();
+    assert!(t.cycles > 80_000, "{t:?}");
+    assert_eq!(t.attributed, t.cycles);
+}
+
 /// Taking a report changes nothing in the machine.
 #[test]
 fn profiling_is_observation_only() {
