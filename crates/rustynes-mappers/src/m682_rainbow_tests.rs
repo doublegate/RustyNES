@@ -995,20 +995,37 @@ fn load_state_refuses_unreachable_scanline_combinations() {
     let m = board();
     let blob = m.save_state();
     // The flags word is the last two bytes of the fixed block (bit 1
-    // pending, bit 2 In-Frame); the jitter count is byte 68.
-    let (flags, jitter) = (FIXED_STATE_LEN - 2, 68);
-    assert_eq!(blob[jitter - 2], m.scan_latch);
+    // pending, bit 2 In-Frame); the jitter byte is found by changing it.
+    let flags = FIXED_STATE_LEN - 2;
+    let mut marked = board();
+    marked.scan_jitter = 0xA5;
+    let jitter = (0..blob.len())
+        .find(|&i| marked.save_state()[i] != blob[i])
+        .expect("the jitter count is in the state");
     let mut n = board();
     let mut bad = blob.clone();
     bad[flags] |= 0b010;
     assert!(n.load_state(&bad).is_err(), "pending out of frame");
+    let in_frame = |b: &mut Vec<u8>| {
+        b[flags] |= 0b100;
+        // In frame, the detection read counts as 1 (byte after scanline).
+        let reads = jitter + 2;
+        b[reads] = 1;
+    };
     let mut bad = blob.clone();
+    in_frame(&mut bad);
     bad[jitter] = 3;
-    bad[flags] |= 0b100;
     assert!(n.load_state(&bad).is_err(), "jitter with nothing pending");
+    let mut bad = blob.clone();
+    bad[flags] |= 0b100;
+    assert!(
+        n.load_state(&bad).is_err(),
+        "in frame with no detection read"
+    );
     let mut ok = blob;
+    in_frame(&mut ok);
     ok[jitter] = 3;
-    ok[flags] |= 0b110;
+    ok[flags] |= 0b010;
     assert!(n.load_state(&ok).is_ok(), "pending in frame, counting");
 }
 
@@ -1019,4 +1036,23 @@ fn reset_clears_the_detector_idle_count() {
     m.det_read_this_cycle = true;
     m.reset();
     assert_eq!((m.det_idle_cycles, m.det_read_this_cycle), (0, false));
+}
+
+#[test]
+fn chr_mode_bits_1xx_all_decode_as_512_byte_banks() {
+    for mode in [0x04u8, 0x05, 0x06, 0x07] {
+        let mut m = Rainbow::new(prg(8), chr(0x100), 0, 0, false).unwrap();
+        m.cpu_write(0x4120, mode);
+        set_chr(&mut m, 15, 0x33);
+        assert_eq!(chr_page(&mut m, 0x1E00), 0x33, "mode {mode:#x}");
+    }
+}
+
+#[test]
+fn leaving_the_frame_forgets_the_line() {
+    let mut m = board();
+    render_frame_lines(&mut m, 5);
+    assert_eq!(m.scanline, 3);
+    idle(&mut m, 4);
+    assert_eq!((m.in_frame, m.scanline), (false, 0));
 }

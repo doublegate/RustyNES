@@ -463,6 +463,7 @@ impl Rainbow {
                 1 => (s / 8, 0x1000, (s % 8) * 0x200),
                 2 => (s / 4, 0x0800, (s % 4) * 0x200),
                 3 => (s / 2, 0x0400, (s % 2) * 0x200),
+                // "1xx: 512B CHR mode 4", as the `$4120` diagram gives it.
                 _ => (s, 0x0200, 0),
             };
             let raw = self.chr_bank(r) * size + inner;
@@ -617,6 +618,7 @@ impl Rainbow {
 
     const fn leave_frame(&mut self) {
         self.in_frame = false;
+        self.scanline = 0;
         self.reads_since_detect = 0;
         self.clear_scan_pending();
         self.det_last_addr = DET_NO_ADDR;
@@ -652,7 +654,7 @@ impl Rainbow {
             0x4151 => self.status_4151(),
             0x4154 => self.scan_jitter,
             0x4157 => u8::from(self.parity) << 7,
-            0x415F => self.fpga[usize::from(self.auto_addr) & (FPGA_RAM_SIZE - 1)],
+            0x415F => self.fpga[self.auto_index()],
             0x4160 => VERSION_BYTE,
             0x4161 => self.status_4161(),
             0x4190 => self.wifi_cfg,
@@ -762,7 +764,7 @@ impl Rainbow {
             0x415D => self.auto_addr = (self.auto_addr & 0x1F00) | u16::from(value),
             0x415E => self.auto_inc = value,
             0x415F => {
-                self.fpga[usize::from(self.auto_addr) & (FPGA_RAM_SIZE - 1)] = value;
+                self.fpga[self.auto_index()] = value;
                 self.step_auto_addr();
             }
             0x416B => self.vec_ctrl = value & 0x03,
@@ -778,6 +780,11 @@ impl Rainbow {
             // and 3 registers are not decoded by this tier.
             _ => {}
         }
+    }
+
+    /// The FPGA-RAM byte the auto reader/writer points at.
+    fn auto_index(&self) -> usize {
+        usize::from(self.auto_addr) & (FPGA_RAM_SIZE - 1)
     }
 
     /// "The auto reader/writer address should be in the $0000-$1FFF range":
@@ -844,7 +851,7 @@ impl Mapper for Rainbow {
                 v
             }
             0x415F => {
-                let v = self.fpga[usize::from(self.auto_addr) & (FPGA_RAM_SIZE - 1)];
+                let v = self.fpga[self.auto_index()];
                 self.step_auto_addr();
                 v
             }
@@ -1220,7 +1227,11 @@ impl Mapper for Rainbow {
             || det_match_count > 2
             // Out of frame nothing is counted or pending; nothing pending
             // means a zero jitter count.
-            || (bits & 0b100 == 0 && (reads_since_detect != 0 || bits & 0b10 != 0))
+            || (bits & 0b100 == 0 && (reads_since_detect != 0 || scanline != 0 || bits & 0b10 != 0))
+            // In frame, the detection read already counts as 1; an armed
+            // detector has seen its two matches.
+            || (bits & 0b100 != 0 && reads_since_detect == 0)
+            || (bits & 0b1000 != 0 && det_match_count != 2)
             || (bits & 0b10 == 0 && scan_jitter != 0)
             || det_idle_cycles > 3
             || auto_addr > 0x1FFF

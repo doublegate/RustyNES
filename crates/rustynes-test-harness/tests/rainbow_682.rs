@@ -142,9 +142,10 @@ fn a_cpu_4011_read_reaches_the_board_and_acknowledges() {
         0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
         0xAD, 0x61, 0x41, 0x85, 0x10, // $10 = $4161 (pending)
         0xAD, 0x11, 0x40,             // LDA $4011
+        0x85, 0x17,                   // $17 = what the read returned
         0xAD, 0x61, 0x41, 0x85, 0x11, // $11 = $4161 (acknowledged)
         0xA9, 0x5A, 0x85, 0x12,       // $12 = $5A: done
-        0x4C, 0x27, 0x80,             // JMP *
+        0x4C, 0x29, 0x80,             // JMP *
     ];
     let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
     // The first `run_frame` returns at the power-on frame boundary,
@@ -159,6 +160,9 @@ fn a_cpu_4011_read_reaches_the_board_and_acknowledges() {
         "the CPU-cycle IRQ was active before the read"
     );
     assert_eq!(nes.peek(0x0011), 0x00, "the $4011 read acknowledged it");
+    // With IPCM off the board drives nothing: the read returns open bus,
+    // the high byte of the operand address.
+    assert_eq!(nes.peek(0x0017), 0x40, "$4011 floats");
 }
 
 /// The scanline IRQ, driven by the real 2C02's fetches through
@@ -219,4 +223,44 @@ fn the_scanline_irq_and_vector_redirection_work_on_the_console() {
     assert_eq!(nes.peek(0x0012) & 0x40, 0x40, "$4151: In-Frame");
     assert_eq!(nes.peek(0x0014), 0x00, "the ROM IRQ vector was not taken");
     assert_eq!(nes.peek(0x0015), 0x00, "the ROM NMI vector was not taken");
+}
+
+/// Non-CIRAM nametables through the PPU's own `$2006` / `$2007` path: `$2000`
+/// on FPGA-RAM 1K block 1 (`$412A` = `$80`, `$4126` = 1) and `$2400` on
+/// CHR-RAM 1K block 2 (`$412B` = `$40`, `$4127` = 2). The program writes one
+/// byte through each, then reads the first back through the CPU's FPGA-RAM
+/// window (`$5405`) and through `$2007`, and the second through the pattern
+/// table (`$0810`, with `$4120` selecting CHR-RAM), so the nametable hooks are exercised through
+/// the bus adapter, not only on the board.
+#[test]
+fn non_ciram_nametables_work_through_the_ppu() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA9, 0x80, 0x8D, 0x2A, 0x41, 0xA9, 0x01, 0x8D, 0x26, 0x41,
+        0xA9, 0x40, 0x8D, 0x2B, 0x41, 0xA9, 0x02, 0x8D, 0x27, 0x41,
+        0xA9, 0x40, 0x8D, 0x20, 0x41,
+        0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x05, 0x8D, 0x06, 0x20,
+        0xA9, 0x5C, 0x8D, 0x07, 0x20,             // $2005 <- $5C
+        0xA9, 0x24, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20,
+        0xA9, 0xA7, 0x8D, 0x07, 0x20,             // $2410 <- $A7
+        0xAD, 0x05, 0x54, 0x85, 0x10,             // $10 = FPGA-RAM $405
+        0xA9, 0x08, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20,
+        0xAD, 0x07, 0x20, 0xAD, 0x07, 0x20, 0x85, 0x11, // $11 = CHR $0810
+        0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x05, 0x8D, 0x06, 0x20,
+        0xAD, 0x07, 0x20, 0xAD, 0x07, 0x20, 0x85, 0x12, // $12 = PPU $2005
+        0x4C, 0x6F, 0x80,                         // JMP *
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    assert_eq!(nes.peek(0x0010), 0x5C, "$2005 went to FPGA-RAM block 1");
+    assert_eq!(nes.peek(0x0011), 0xA7, "$2410 went to CHR-RAM block 2");
+    assert_eq!(
+        nes.peek(0x0012),
+        0x5C,
+        "and the PPU reads $2005 back from it"
+    );
 }
