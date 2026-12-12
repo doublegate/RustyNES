@@ -2288,6 +2288,9 @@ impl DebuggerOverlay {
             if let Some(req) = step {
                 self.callstack.request_step(req);
             }
+            // v3.7.4 DB-3: a profiler button takes effect now, paused or not.
+            #[cfg(feature = "guest-profiler")]
+            self.callstack.apply_profiler_request(nes);
         }
         if self.show_ppu {
             ppu_panel::show(

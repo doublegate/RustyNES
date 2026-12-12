@@ -659,6 +659,12 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
+    if sync && irq_trace.is_none() {
+        // `--sync` only changes the `--irq-trace` artifacts; alone it would
+        // write `sync = true` into a manifest with nothing it describes.
+        eprintln!("--sync needs --irq-trace");
+        usage();
+    }
     Args {
         rom: rom.unwrap_or_else(|| usage()),
         out: out.unwrap_or_else(|| usage()),

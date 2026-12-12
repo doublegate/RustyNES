@@ -53,7 +53,12 @@
 //!
 //! - The opcode at a recorded PC is read when the profiler runs, not when the
 //!   instruction ran, so self-modifying code rewritten within the same period
-//!   can be misread (the frontend tracker has the same limit).
+//!   can be misread (the frontend tracker has the same limit). Likewise on a
+//!   bank-switched cartridge: the opcode and the `$FFFA` vector are read
+//!   through the banks mapped when the profiler runs, so code in a bank that
+//!   was switched out during the period can be misdecoded, and routines in
+//!   different banks at the same CPU address share one entry (the key is the
+//!   CPU address, not the bank).
 //! - The ring holds [`crate::Nes::TRACE_CAP`] instructions. If more run
 //!   between two profiler calls, or cycles run with no record (for example
 //!   `Nes::step_instruction`, which does not record), those cycles are charged
@@ -228,6 +233,14 @@ impl GuestProfiler {
         }
         let now = nes.cpu().cycles;
         let start = self.cursor;
+        if now == start {
+            // Nothing ran since the last call (a report straight after a
+            // frame): leave the last period and the frame totals alone.
+            return PeriodTotals {
+                frame: nes.frame(),
+                ..PeriodTotals::default()
+            };
+        }
         let recs = nes.trace_since(start);
         let nmi_handler =
             u16::from(nes.cpu_bus_peek(0xFFFA)) | (u16::from(nes.cpu_bus_peek(0xFFFB)) << 8);

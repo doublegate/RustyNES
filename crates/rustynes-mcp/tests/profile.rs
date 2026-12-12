@@ -115,6 +115,7 @@ fn profile_totals_equal_each_frames_cpu_cycles() {
         common::AFTER_READ_PC,
         "stopped at the breakpoint"
     );
+    let stop = cycles(&h);
     ok(
         &h,
         "breakpoint_remove",
@@ -123,11 +124,12 @@ fn profile_totals_equal_each_frames_cpu_cycles() {
     ok(&h, "step_frames", json!({ "frames": 1 }));
     let r = ok(&h, "profile", Value::Null);
     let frame = r["last_frame"]["cycles"].as_u64().expect("cycles");
-    assert_eq!(frame, cycles(&h) - frame_start, "{r}");
-    assert!(
-        r["last_period"]["cycles"].as_u64().expect("cycles") < frame,
-        "{r}"
-    );
+    let end = cycles(&h);
+    assert_eq!(frame, end - frame_start, "{r}");
+    // The report's own catch-up absorbs nothing (no cycle ran since the
+    // frame), so it must leave the last period alone: the second piece.
+    assert_eq!(r["last_period"]["cycles"], end - stop, "{r}");
+    assert!(end - stop > 0 && end - stop < frame, "{r}");
     assert_eq!(r["last_frame"]["attributed"], r["last_frame"]["cycles"]);
 
     // A reset jumps the timeline; the profile restarts with it.

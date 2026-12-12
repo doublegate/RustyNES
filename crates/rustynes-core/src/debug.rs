@@ -100,7 +100,7 @@ pub struct ApuDebugView {
 ///
 /// Every field is read through a `const` getter; taking the view changes no
 /// state, so the determinism contract holds with any debugger surface open.
-// Five bools: silence, DMA pending, IRQ enable and loop are four distinct
+// Four bools: silence, DMA pending, IRQ enable and loop are four distinct
 // hardware flags and the view exists to name them, so a bitfield would hide
 // exactly what it is for.
 #[allow(clippy::struct_excessive_bools)]

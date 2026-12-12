@@ -5023,6 +5023,9 @@ impl Bus for SystemBus {
     #[cfg(feature = "irq-timing-trace")]
     fn trace_end_cycle(&mut self) {
         if self.irq_trace.is_none() {
+            // v3.7.4 DB-2: no owed fetch outlives a cycle while the trace is
+            // disarmed, so arming it mid-instruction cannot stamp a stale SYNC.
+            self.trace_sync_pending = false;
             return;
         }
         let bus_access = core::mem::replace(&mut self.trace_bus_access, BusAccess::Idle);

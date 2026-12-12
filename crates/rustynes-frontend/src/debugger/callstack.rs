@@ -151,6 +151,10 @@ pub struct CallstackTracker {
     /// restarts at the next pump.
     #[cfg(feature = "guest-profiler")]
     profiler_stale: bool,
+    /// Whether the trace ring was on before the profiler turned it on, so
+    /// Stop can put it back.
+    #[cfg(feature = "guest-profiler")]
+    trace_was_on: bool,
     /// Current call stack, innermost frame last.
     stack: VecDeque<StackFrame>,
     /// A pending step request, plus the stack depth captured when it was made
@@ -198,9 +202,31 @@ impl CallstackTracker {
     #[cfg(feature = "guest-profiler")]
     #[must_use]
     pub fn profiler_button_pending(&self) -> bool {
-        let pending = self.profiler_request.take();
-        self.profiler_request.set(pending);
-        pending.is_some()
+        self.profiler_request.get().is_some()
+    }
+
+    /// v3.7.4 DB-3: apply a pressed profiler button now. Called right after
+    /// the CPU panel draws (so a button works while paused, with no frame to
+    /// pump) and again from the per-frame pump. Start records whether the
+    /// trace ring was already on (the Trace panel shares it) and Stop puts it
+    /// back that way, so stopping a profile never leaves the ring recording
+    /// for nobody, nor turns off a ring the Trace panel is using.
+    #[cfg(feature = "guest-profiler")]
+    pub fn apply_profiler_request(&mut self, nes: &mut Nes) {
+        use rustynes_core::profiler::GuestProfiler;
+        match self.profiler_request.take() {
+            Some(ProfilerAction::Start) => {
+                if self.profiler.is_none() {
+                    self.trace_was_on = nes.trace_enabled();
+                }
+                self.profiler = Some(GuestProfiler::start(nes));
+                self.profiler_stale = false;
+            }
+            Some(ProfilerAction::Stop) if self.profiler.take().is_some() => {
+                nes.set_trace_enabled(self.trace_was_on);
+            }
+            Some(ProfilerAction::Stop) | None => {}
+        }
     }
 
     /// v3.7.4 DB-3: the running profile, if any.
@@ -216,18 +242,9 @@ impl CallstackTracker {
     /// ring on while profiling (the ring is debug state, not emulation).
     #[cfg(feature = "guest-profiler")]
     pub fn profile_frame(&mut self, nes: &mut Nes) {
-        use rustynes_core::profiler::GuestProfiler;
-        match self.profiler_request.take() {
-            Some(ProfilerAction::Start) => {
-                self.profiler = Some(GuestProfiler::start(nes));
-                self.profiler_stale = false;
-                return;
-            }
-            Some(ProfilerAction::Stop) => {
-                self.profiler = None;
-                return;
-            }
-            None => {}
+        if self.profiler_request.get().is_some() {
+            self.apply_profiler_request(nes);
+            return;
         }
         let stale = std::mem::take(&mut self.profiler_stale);
         if let Some(p) = self.profiler.as_mut() {
@@ -423,9 +440,15 @@ fn profiler_rows(
         }
     )];
     for e in p.report().into_iter().take(top) {
-        let name = symbols
-            .label(e.target)
-            .map_or_else(String::new, |l| format!(" {l}"));
+        // The root has no address of its own (target 0); a zero-page label
+        // at `$0000` must not name it.
+        let name = if e.kind == rustynes_core::profiler::EntryKind::Root {
+            String::new()
+        } else {
+            symbols
+                .label(e.target)
+                .map_or_else(String::new, |l| format!(" {l}"))
+        };
         rows.push(format!(
             "{:<4} ${:04X}{name:<12} calls {:>6}  excl {:>9}  incl {:>9}",
             e.kind.label(),
@@ -692,6 +715,24 @@ mod tests {
                     && r.contains(&format!("calls {:>6}", sub.calls))),
             "{rows:?}"
         );
+
+        // Stop puts the trace ring back as it was before Start (off here),
+        // and works with no frame run (the panel applies it at once).
+        assert!(nes.trace_enabled(), "the profile turned the ring on");
+        t.profiler_request.set(Some(ProfilerAction::Stop));
+        t.apply_profiler_request(&mut nes);
+        assert!(!t.profiling());
+        assert!(!nes.trace_enabled(), "Stop restored the ring's state");
+        // With the ring already on (the Trace panel using it), Stop leaves
+        // it on.
+        nes.set_trace_enabled(true);
+        t.profiler_request.set(Some(ProfilerAction::Start));
+        t.apply_profiler_request(&mut nes);
+        t.profiler_request.set(Some(ProfilerAction::Stop));
+        t.apply_profiler_request(&mut nes);
+        assert!(nes.trace_enabled(), "the Trace panel's ring stayed on");
+        t.profiler_request.set(Some(ProfilerAction::Start));
+        t.apply_profiler_request(&mut nes);
 
         // A timeline jump restarts the profile from zero at the next pump.
         t.clear();

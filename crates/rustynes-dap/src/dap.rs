@@ -424,13 +424,15 @@ impl<W: Write> Server<'_, W> {
                 | "scopes"
                 | "variables"
                 | "evaluate"
-                | "profile"
                 | "readMemory"
                 | "next"
                 | "stepIn"
                 | "stepOut"
                 | "continue"
         );
+        // v3.7.4 DB-3: `profile` exists only with the feature; without it the
+        // request falls through to "not supported", running or not.
+        let needs_stop = needs_stop || (cfg!(feature = "guest-profiler") && command == "profile");
         if needs_stop && running {
             self.respond(req, Err("the program is running; pause it first".into()))?;
             return Ok(Flow::Go);
@@ -869,10 +871,15 @@ impl<W: Write> Server<'_, W> {
     /// Answered only while stopped, like `variables`.
     #[cfg(feature = "guest-profiler")]
     fn profile(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {
-        let action = arg(args, "action")
-            .and_then(Value::as_str)
-            .unwrap_or("report");
-        let top = arg(args, "top").and_then(Value::as_u64).unwrap_or(32);
+        // A present argument of the wrong type is an error, not a default.
+        let action = match arg(args, "action") {
+            None => "report",
+            Some(v) => v.as_str().ok_or("action is a string")?,
+        };
+        let top = match arg(args, "top") {
+            None => 32,
+            Some(v) => v.as_u64().ok_or("top is an integer 1-512")?,
+        };
         if !(1..=512).contains(&top) {
             return Err("top is 1-512".into());
         }

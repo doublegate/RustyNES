@@ -477,6 +477,15 @@ fn the_profile_request_reports_over_the_wire() {
     );
     let bad = c.call("profile", json!({"action": "explode"}));
     assert_eq!(bad["success"], false);
+    // A present argument of the wrong type is refused, not defaulted.
+    for args in [
+        json!({"action": 123}),
+        json!({"top": -1}),
+        json!({"top": "bad"}),
+    ] {
+        let bad = c.call("profile", args.clone());
+        assert_eq!(bad["success"], false, "{args}");
+    }
     assert_eq!(c.ok("profile", json!({"action": "stop"}))["running"], false);
     c.ok("disconnect", json!({}));
 }

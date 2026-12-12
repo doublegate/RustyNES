@@ -176,34 +176,69 @@ fn brk_is_profiled_as_its_own_handler_kind() {
 }
 
 /// A handler that never returns but resets the stack (`LDX #$FF / TXS`, then
-/// `JMP` back to the loop) closes every frame it abandoned.
+/// `JMP` back to the start) closes every frame it abandoned.
+///
+/// ```text
+/// C014 main: JSR $C030       ; a 10-deep chain of JSRs
+/// C030..   : JSR next ...    ; the tenth spins at JMP *
+/// C100 nmi : LDX #$FF / TXS / JMP $C014
+/// ```
+///
+/// Each frame climbs 10 deep and each NMI throws the whole chain away, so
+/// the open stack stays at most root + 10 (+ the NMI while it runs). A
+/// profiler that only closed frames on `RTS` / `RTI` would add 11 frames per
+/// NMI and pass 200 within 20 frames.
 #[test]
 fn a_stack_reset_closes_abandoned_frames() {
     let mut p = PROLOGUE.to_vec();
-    p.extend_from_slice(&[0xA9, 0x80, 0x8D, 0x00, 0x20]);
-    // C014 loop: JSR $C030 / JMP $C014 ; C030 sub: JSR $C030 (unbounded recursion
-    // until the NMI resets the stack)
-    p.extend_from_slice(&[0x20, 0x30, 0xC0, 0x4C, 0x14, 0xC0]);
+    p.extend_from_slice(&[0xA9, 0x80, 0x8D, 0x00, 0x20]); // NMI on
+    p.extend_from_slice(&[0x20, 0x30, 0xC0]); // C014: jsr $C030
     p.resize(0x30, 0);
-    p.extend_from_slice(&[0x20, 0x30, 0xC0]);
-    // nmi: LDX #$FF / TXS / JMP $C014
+    for k in 0..9u8 {
+        // C030 + 3k: jsr C033 + 3k
+        let next = 0x33 + 3 * k;
+        p.extend_from_slice(&[0x20, next, 0xC0]);
+    }
+    let spin = u8::try_from(p.len()).expect("fits");
+    p.extend_from_slice(&[0x4C, spin, 0xC0]); // the tenth: jmp *
     let nmi = [0xA2, 0xFF, 0x9A, 0x4C, 0x14, 0xC0];
     let mut nes = Nes::from_rom(&nrom(&p, &nmi, &[0x40])).expect("rom");
     nes.run_frame();
     let mut prof = GuestProfiler::start(&mut nes);
-    run(&mut nes, &mut prof, 20);
-    // The recursion is bounded by one frame of runtime, and every NMI closes
-    // all of it, so the open stack is never the whole recursion of every
-    // frame added together.
+    let mut deepest = 0;
+    for _ in 0..20 {
+        run(&mut nes, &mut prof, 1);
+        deepest = deepest.max(prof.open_frames().len());
+    }
+    assert!(deepest >= 11, "the chain was entered ({deepest} frames)");
+    assert!(deepest <= 12, "abandoned frames stayed open ({deepest})");
+    let first = prof
+        .entry_for(EntryKind::Subroutine, 0xC030)
+        .expect("chain");
+    let nmi = prof.entry_for(EntryKind::Nmi, 0xC100).expect("nmi");
+    assert!(nmi.calls >= 15, "{nmi:?}");
+    // One trip down the chain per NMI (plus the first).
     assert!(
-        prof.open_frames().len() < 3_000,
-        "{} open frames",
-        prof.open_frames().len()
+        first.calls == nmi.calls || first.calls == nmi.calls + 1,
+        "{first:?} {nmi:?}"
     );
-    let sub = prof.entry_for(EntryKind::Subroutine, 0xC030).expect("sub");
-    // Recursion: the inclusive time is charged once per cycle, not once per
-    // nesting level, so it cannot exceed the run.
-    assert!(sub.inclusive <= prof.totals().cycles);
+}
+
+/// A call with nothing run since the last one (a report straight after a
+/// frame) changes no totals and keeps the last period.
+#[test]
+fn an_empty_absorb_keeps_the_last_period() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    nes.run_frame();
+    let mut p = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut p, 3);
+    let (period, frame, total) = (p.last_period(), p.last_frame(), p.totals());
+    assert!(period.cycles > 0);
+    let t = p.absorb(&mut nes);
+    assert_eq!(t.cycles, 0);
+    assert_eq!(p.last_period(), period);
+    assert_eq!(p.last_frame(), frame);
+    assert_eq!(p.totals(), total);
 }
 
 /// The gate on a real program: nestest, whose NMI, DMA and call mix are not
