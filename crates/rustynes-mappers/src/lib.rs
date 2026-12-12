@@ -192,7 +192,7 @@ pub use m001_mmc1::Mmc1;
 pub use m002_uxrom::UxRom;
 pub use m003_cnrom::CnRom;
 pub use m004_mmc3::{Mmc3, Mmc3Revision, Mmc3Variant};
-pub use m005_mmc5::Mmc5;
+pub use m005_mmc5::{Mmc5, Mmc5Revision};
 pub use m007_axrom::AxRom;
 pub use m009_mmc2::Mmc2;
 pub use m010_mmc4::Mmc4;
@@ -717,8 +717,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 M34Variant::Bnrom
             };
+            // Wave 5 (v3.7.4, AO-15): NES 2.0 submapper 2 is "the BNROM
+            // circuit board", "always subject to AND-type bus conflicts"
+            // (`INES_Mapper_034`).
             let m34 = M34::new(prg_rom, chr_rom, h.mirroring, variant)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_bus_conflicts(h.is_nes2 && h.submapper == 2);
             Box::new(m34)
         }
         66 => {

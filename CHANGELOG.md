@@ -36,7 +36,8 @@ cycle-accurate core later replaced.
   16-bit CPU-cycle IRQ (with the `$4011` acknowledge), the FPGA-RAM auto
   reader/writer, the version and IRQ-status registers and vector redirection.
   The Wi-Fi chip is a stub: it reads idle, never interrupts and touches no
-  network. The document contradicts itself on where the scanline IRQ's pending
+  network. The header's PRG-NVRAM is the battery save; a header declaring
+  CHR-NVRAM is refused. The document contradicts itself on where the scanline IRQ's pending
   flag is read (`$4151` or `$4161`); the model takes the version-1 layout and
   records the other reading in `docs/accuracy-ledger.md`. *Super Tilt Bro.*
   boots offline to its title and its "GAME MODE" menu (a local check; the ROM
@@ -44,6 +45,22 @@ cycle-accurate core later replaced.
   (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
   BestEffort). Audio and the extended video modes follow in a second change.
+
+- **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
+  selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =
+  MMC5A") and `$5209` / `$520A` run the 16-bit M2 hardware timer with its own
+  IRQ, independent of `$5204` and cleared by a RESET (`MMC5`, "MMC5A"). The
+  default stays the letterless MMC5, so no default frame, sample or bus
+  cycle moves. Configuration only: not in `HardwareOptions`, movies or
+  netplay, and no frontend control yet. The MMC5 save state is v9 (the timer);
+  v7 and v8 still load.
+- **Two local N163 sound-RAM probes** (AO-13): `n163_soundram.rs` runs the
+  forum's `n163_soundram` and `n163_soundram_init` from the gitignored
+  `tests/roms/external/n163-soundram/` (no licence; skipped without them).
+  The init dump is all zero. The read-back follows `Namco_163_audio`'s 2024
+  bench result that the auto-increment stops at `$7F`, which disagrees with
+  the 2022 program's own expected screen (it assumed a wrap); recorded, not
+  changed.
 
 - **Twelve Famicom Disk System titles in the coverage corpus (boot only).**
   Each new `fds/` disk has a committed `external_coverage` snapshot and a
@@ -68,6 +85,15 @@ cycle-accurate core later replaced.
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
+- **NES 2.0 expansion device `$06`, Four Score plus Hori 4-player adapter.**
+  The wiki's "NES 2.0" page now assigns byte-15 code `$06` to an NES Four
+  Score on `$4016`/`$4017` bit 0 plus a Hori 4-player adapter on bit 1, for
+  eight players. The header parser decodes it as
+  `ExpansionDevice::FourScoreAndHoriAdapter` instead of `Unassigned(0x06)`,
+  so every code from `$00` to `$50` now has a name, and the header editor
+  shows it. The device is recognised, not emulated: the Four Score overlay is
+  four players on bit 0, and nothing selects an input device from the header.
+  A caller matching `Unassigned(0x06)` explicitly now gets the named variant.
 - **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
   synthesis MP-7), each written from its page in the local NESdev mirror with
   unit tests from the page text and a reverting mutant the tests catch:
@@ -157,9 +183,54 @@ cycle-accurate core later replaced.
   repository. Run on #710 it reports the unanswered 08:00 round that merge
   skipped. `docs/agents/ci-and-release.md` makes running it the merge rule.
   Developer tooling only; no emulator change.
+- **`pr-merge-ready.sh` has an offline selftest, in CI, and three follow-ups
+  from #721's final review round.** `scripts/ci/pr-merge-ready-selftest.sh`
+  serves fixtures through a `gh` stub on PATH and checks the ready verdict and
+  every FAIL line the script can print (40 cases, about a second, no network);
+  CI's lint job runs it beside the reviewer selftest. The script now pins
+  `LC_ALL=C`, because its verdicts compare timestamps as strings; asks for
+  `per_page=100` on its comment and review lists; and takes
+  `--required-check NAME` (repeatable) to replace the default `CI success` for
+  a repository given with `-R`. Developer tooling only; no emulator change.
 
 ### Fixed
 
+- **Wave 5 audits (AO-10 to AO-15, v3.7.4): three mapper defects fixed, two
+  deferred, the rest recorded.** Every verdict is in `docs/accuracy-ledger.md`
+  ("Wave 5 audits"). Fixed, each with no default golden moved:
+  - mapper 136 (Sachen 3011) rewritten from `INES_Mapper_136`: four adder bits,
+    a Register latched by `$4100`, bits 4-5 inverted on read, no side effect
+    on a read, PRG A15 from Output bit 4 (`T-M136-TXC-FOLLOWUPS`; state v2);
+  - mapper 180 takes the full bank byte past 128 KiB (oversize), keeping
+    three bits at or under it;
+  - BNROM (mapper 34, NES 2.0 submapper 2) has its AND-type bus conflicts.
+  Deferred with red `#[ignore]`d tests: the Vs. System RGB PPUs read palette
+  RAM, which `PPU_variants` says they cannot (AO-11); mapper 16 submapper 5
+  gives a no-EEPROM board a 24C02 (AO-15). *Battletoads* with the opt-in OAM
+  decay hangs at the start of stage 1 with the 3,000-cycle window and runs
+  with 4,100 or more (AO-10, recorded; the window stays, MD-10).
+
+- **The hosted relay's rate-limit test no longer flakes on loaded CI
+  runners** (`services/hosted/`; failed on #699 and twice on #710). It sent a
+  fixed 70 batches and polled 2 s for the close, but the relay's bucket (a
+  burst of 60, refilled at 30 a second when each message is processed) trips
+  on 70 only if the relay gets through them in about 0.37 s; on a slow runner
+  nothing was over the rate. The test now sends in bursts until the close
+  arrives and waits on the close event, checking its code and reason; every
+  close wait in the suite now waits on the event (`waitForClose`, a 15 s
+  bound) instead of a 2 s poll. Test-only; the relay is unchanged.
+- **The libretro core carries its licence and third-party notices
+  (`T-LIBRETRO-NOTICES`, a v3.7.3 known issue).** The libretro buildbot
+  archives only the core library, so the core shipped without the GPL text and
+  the MIT and ISC notices its derived code requires. It now embeds the
+  repository-root `LICENSE` and `NOTICE`, byte for byte, as the exported
+  NUL-terminated symbols `rustynes_license_text` and `rustynes_notice_text`
+  (about 56 KB), writes one line to the frontend's log at start-up saying where
+  they are, and the `.info` `notes` (shown under Core Information) links both
+  files. Unit tests compare the embedded texts with the files, a C-ABI test
+  checks the start-up line, and `libretro_info_audit` checks the `notes` links.
+  The matching changes to libretro's own `.info` copy and documentation page
+  are prepared for the maintainer, not submitted. No emulator change.
 - **The final Antigravity rounds of #695-#714 and twelve older PRs
   (#597-#671), answered** (v3.7.4 audit). agy edits one comment per PR in
   place, and on 29 merged PRs its last round was newer than the last reply,
@@ -416,6 +487,14 @@ cycle-accurate core later replaced.
   waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
   the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
   synthesis item. Nothing emulated changes.
+- **The firewall's per-repository lists now carry the 2026-12-11 amendment.**
+  The `emu-russia/breaks`, `teaguecl/nes_tengen_rambo1_research` and
+  `BrokeStudio/rainbow-net` entries in
+  `docs/agents/provenance-firewall.md` each state that the repository's
+  top-level licence files and README are readable metadata, so their "only"
+  lists no longer read as contradicting the maintainer's amendment. The dated
+  amendment is kept, as history, after the list. Wording only: the rule does
+  not change.
 - **`scripts/download_missing_nesdev_pages.py --pages` refreshes named pages
   of the local NESdev wiki mirror.** The script only filled missing pages, so a
   stale page was never re-fetched. The new mode takes upstream titles, saves

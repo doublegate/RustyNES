@@ -2885,4 +2885,34 @@ mod tests {
             assert!(m.save_data().iter().all(|&b| b == 0), "{variant:?}");
         }
     }
+
+    /// Wave 5 (v3.7.4, AO-15), DEFECT-DEFERRED: `INES_Mapper_016`'s game list
+    /// gives submapper 5 boards with no EEPROM NES 2.0 byte 10 `$00`
+    /// (*Crayon Shin-chan: Ora to Poi Poi*, LZ93D50, "-") and the 24C02 ones
+    /// `$20` (256 bytes). The loader picks the 24C02 for every submapper-5
+    /// image, so a no-EEPROM board gets a 256-byte battery save and an
+    /// EEPROM answering on `$6000-$7FFF`. The fix changes that board's
+    /// battery file and save-state layout, so it waits for the maintainer
+    /// (`docs/accuracy-ledger.md`, "Wave 5 audits").
+    #[test]
+    #[ignore = "AO-15 DEFECT-DEFERRED: submapper 5 ignores NES 2.0 byte 10; the fix changes a save layout"]
+    fn submapper_5_without_declared_nvram_has_no_eeprom() {
+        let mut r = vec![0u8; 16 + 128 * 1024 + 128 * 1024];
+        r[..4].copy_from_slice(b"NES\x1A");
+        r[4] = 8; // 128 KiB PRG
+        r[5] = 16; // 128 KiB CHR
+        r[6] = 0x00; // mapper 16 low nibble 0
+        r[7] = 0x08 | 0x10; // NES 2.0, mapper 16 high nibble 1
+        r[8] = 5 << 4; // submapper 5
+        r[10] = 0x00; // no PRG-RAM, no PRG-NVRAM
+        let (_cart, m) = crate::parse(&r).expect("mapper 16 parses");
+        assert!(
+            m.sram().is_empty(),
+            "no EEPROM declared, so no battery save"
+        );
+        assert!(
+            m.cpu_read_unmapped(0x6000),
+            "and no EEPROM answering on $6000-$7FFF (open bus)"
+        );
+    }
 }

@@ -456,6 +456,14 @@ pub trait Mapper: Send {
         false
     }
 
+    /// v3.7.4 (wave 5, AO-12) — select the MMC5 die revision. Returns whether
+    /// this board is an MMC5 that applied it; every other board ignores it
+    /// (the default). [`crate::Mmc5Revision::Mmc5`], the letterless chip, is
+    /// what every MMC5 board models unless told otherwise.
+    fn set_mmc5_revision(&mut self, _revision: crate::Mmc5Revision) -> bool {
+        false
+    }
+
     /// Write a byte to the PPU address space `$0000-$3FFF`.
     fn ppu_write(&mut self, addr: u16, value: u8);
 

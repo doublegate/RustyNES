@@ -75,6 +75,10 @@ pub struct M34 {
     chr_bank_hi: u8,
     variant: M34Variant,
     mirroring: Mirroring,
+    /// AND-type bus conflicts on the BNROM `$8000-$FFFF` register (wave 5,
+    /// v3.7.4, AO-15): set only for an NES 2.0 submapper 2 image
+    /// ([`M34::with_bus_conflicts`]). Configuration from the header, not state.
+    bus_conflicts: bool,
 }
 
 impl M34 {
@@ -117,7 +121,24 @@ impl M34 {
             chr_bank_hi: 0,
             variant,
             mirroring,
+            bus_conflicts: false,
         })
+    }
+
+    /// Model BNROM's AND-type bus conflicts (wave 5, v3.7.4, AO-15).
+    ///
+    /// `INES_Mapper_034`: "The original BNROM board is always subject to
+    /// AND-type bus conflicts: the effective value is the value being
+    /// written bitwise-AND'd with the PRG-ROM content at the address being
+    /// written to." The loader turns this on only for NES 2.0 submapper 2,
+    /// which the page defines as "the BNROM circuit board"; a submapper-0
+    /// image (iNES 1.0 included) may be one of the conflict-free clones the
+    /// oversize homebrew runs on, so it keeps the conflict-free register.
+    /// No effect on NINA-001, whose registers sit in the RAM window.
+    #[must_use]
+    pub const fn with_bus_conflicts(mut self, on: bool) -> Self {
+        self.bus_conflicts = on;
+        self
     }
 }
 
@@ -169,7 +190,13 @@ impl Mapper for M34 {
                 let off = (addr - 0x6000) as usize % self.prg_ram.len();
                 self.prg_ram[off] = value;
             }
-            (M34Variant::Bnrom, 0x8000..=0xFFFF) => self.prg_bank = value,
+            (M34Variant::Bnrom, 0x8000..=0xFFFF) => {
+                self.prg_bank = if self.bus_conflicts {
+                    value & self.cpu_read(addr)
+                } else {
+                    value
+                };
+            }
             _ => {}
         }
     }
@@ -460,5 +487,62 @@ mod tests {
             .load_state(&blob[..blob.len() - 1])
             .expect_err("a truncated v2 blob must be rejected");
         assert!(matches!(err, MapperError::WrongLength { .. }), "{err:?}");
+    }
+
+    /// Wave 5 (v3.7.4, AO-15): with bus conflicts on (NES 2.0 submapper 2),
+    /// the BNROM register takes the written value AND the PRG byte at
+    /// the address written; without them it takes the value as written.
+    #[test]
+    fn m34_bnrom_bus_conflict_ands_with_the_prg_byte() {
+        // Like `synth`, but the untagged bytes are `$FF`, so a write to one
+        // of them is not masked.
+        let prg = || {
+            let mut v = vec![0xFFu8; 8 * PRG_BANK_8K];
+            for b in 0..8 {
+                v[b * PRG_BANK_8K] = b as u8;
+            }
+            v.into_boxed_slice()
+        };
+        let mk = |on: bool| {
+            M34::new(prg(), Box::new([]), Mirroring::Vertical, M34Variant::Bnrom)
+                .unwrap()
+                .with_bus_conflicts(on)
+        };
+        // `$8000` in bank 0 holds 0 (the 8 KiB tag), so a write of 1 there
+        // ANDs to bank 0; `$8001` holds `$FF`, so the write goes through.
+        let mut m = mk(true);
+        m.cpu_write(0x8000, 1);
+        assert_eq!(m.cpu_read(0x8000), 0, "1 & 0 = bank 0");
+        m.cpu_write(0x8001, 1);
+        assert_eq!(m.cpu_read(0x8000), 4, "1 & $FF = bank 1 (8 KiB tag 4)");
+        let mut free = mk(false);
+        free.cpu_write(0x8000, 1);
+        assert_eq!(free.cpu_read(0x8000), 4, "no conflicts: bank 1");
+    }
+
+    /// The loader turns the conflicts on for NES 2.0 submapper 2 only: a
+    /// write of 1 to `$8000` (PRG byte 0) stays in bank 0 there, and reaches
+    /// bank 1 on submapper 0 and on an iNES 1.0 image.
+    #[test]
+    fn parse_enables_bus_conflicts_on_submapper_2_only() {
+        fn rom(nes2_sub: Option<u8>) -> Vec<u8> {
+            let mut r = vec![0u8; 16 + 64 * 1024];
+            r[..4].copy_from_slice(b"NES\x1A");
+            r[4] = 4; // 64 KiB PRG, CHR-RAM
+            r[6] = 0x21; // mapper 34 low nibble, vertical
+            r[7] = 0x20; // mapper 34 high nibble
+            if let Some(sub) = nes2_sub {
+                r[7] |= 0x08;
+                r[8] = sub << 4;
+            }
+            // Bank 1's first byte tags it.
+            r[16 + 32 * 1024] = 0x5A;
+            r
+        }
+        for (sub, expect) in [(None, 0x5A), (Some(0), 0x5A), (Some(2), 0x00)] {
+            let (_cart, mut m) = crate::parse(&rom(sub)).expect("mapper 34 parses");
+            m.cpu_write(0x8000, 1);
+            assert_eq!(m.cpu_read(0x8000), expect, "submapper {sub:?}");
+        }
     }
 }

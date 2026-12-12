@@ -304,3 +304,40 @@ fn libretro_source_names_no_retired_design() {
         );
     }
 }
+
+/// The `notes` must tell a `RetroArch` user where the licence and the
+/// third-party notices are (v3.7.4, `T-LIBRETRO-NOTICES`, plan KI-4).
+///
+/// The buildbot's core archive carries only the library, so the core embeds
+/// both texts (`crates/rustynes-libretro/src/notices.rs`), and the `.info`
+/// `notes` -- which `RetroArch` shows under Core Information -- names the
+/// licence and links both files. The links must name files that exist at the
+/// workspace root, and must be the URLs the core itself logs at start-up, so
+/// the two pointers cannot disagree.
+#[test]
+fn libretro_info_notes_point_to_the_licence_and_the_notices() {
+    let notes = field(&info_file(), "notes");
+    let notices =
+        std::fs::read_to_string(workspace_root().join("crates/rustynes-libretro/src/notices.rs"))
+            .expect("read notices.rs");
+    for file in ["LICENSE", "NOTICE"] {
+        let url = format!("https://github.com/doublegate/RustyNES/blob/main/{file}");
+        assert!(
+            notes.contains(&url),
+            "`rustynes_libretro.info` notes do not link {url}"
+        );
+        let constant = format!("pub const {file}_URL: &str = \"{url}\";");
+        assert!(
+            notices.lines().any(|l| l.trim() == constant),
+            "notices.rs does not define `{constant}`: the .info and the core disagree"
+        );
+        assert!(
+            workspace_root().join(file).is_file(),
+            "{file} is linked from the .info but missing at the workspace root"
+        );
+    }
+    assert!(
+        notes.contains("GPL-3.0-or-later") && notes.contains("MIT") && notes.contains("ISC"),
+        "the notes must name the core's licence and the third-party licences: {notes}"
+    );
+}

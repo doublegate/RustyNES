@@ -8530,6 +8530,32 @@ mod tests {
         assert!(v & 0x80 != 0, "VBL still reported in bit 7");
     }
 
+    /// Wave 5 (v3.7.4, AO-11), DEFECT-DEFERRED. `PPU_variants`: the RP2C03B
+    /// is "believed identical to 2C02B. OAMDATA and PPU palette are not
+    /// readable"; the RP2C04s are "Equivalent to 2C02D"; the RC2C05-01 to -04
+    /// "behave like 2C03"; and on the RP2C02E-0 "and all previous
+    /// revisions, OAMDATA and palette RAM are not readable". `PPU_registers`:
+    /// "On PPUs that do not support reading palette RAM, this memory range
+    /// behaves the same as the rest of PPU memory", so a `$3F00` read returns
+    /// the read buffer, as a `$2000` read does. Every PPU here reads the
+    /// palette directly, the Vs. System's RGB PPUs included. Fixing it moves
+    /// the Vs. path's `$2007` reads, so it waits for the maintainer
+    /// (`docs/accuracy-ledger.md`, "Wave 5 audits").
+    #[test]
+    #[ignore = "AO-11 DEFECT-DEFERRED: the RGB PPUs read palette RAM, which the wiki says they cannot"]
+    fn rgb_2c03_palette_read_returns_the_read_buffer() {
+        let (mut p, mut b) = fresh_ppu();
+        p.set_palette(crate::palette::PpuPalette::Rgb2C03, false, 0);
+        p.palette_ram[palette_index(0x3F00)] = 0x15;
+        p.data_buffer = 0xAB;
+        p.v = 0x3F00;
+        let v = p.cpu_read_register(7, &mut b);
+        assert_eq!(
+            v, 0xAB,
+            "a 2C03 cannot read palette RAM: the buffer comes back"
+        );
+    }
+
     #[test]
     fn non_2c05_2002_keeps_open_bus_low_bits() {
         // Without is_2c05, the low 5 bits remain open-bus (byte-identical to
