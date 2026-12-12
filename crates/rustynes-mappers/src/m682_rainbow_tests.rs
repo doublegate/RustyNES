@@ -350,8 +350,12 @@ fn ciram_nametables_use_the_bank_low_bit() {
     assert_eq!(m.current_mirroring(), Mirroring::Vertical);
     assert_eq!(m.nametable_address(0x2C05), 0x405);
     assert_eq!(m.nametable_address(0x2805), 0x005);
-    assert_eq!(m.nametable_fetch(0x2000), None);
-    assert!(!m.nametable_write(0x2000, 1));
+    // Since tier 3 the board holds CIRAM itself (it can also be a pattern
+    // table), so it serves the read and takes the write.
+    assert!(m.nametable_write(0x2C05, 0x3E));
+    assert_eq!(m.ciram[0x405], 0x3E);
+    assert_eq!(m.nametable_fetch(0x2405), Some(0x3E), "same page 1");
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x00), "page 0");
 }
 
 #[test]
@@ -1094,4 +1098,593 @@ fn chr_nvram_is_refused_and_prg_nvram_becomes_the_save() {
     // Byte 10 = $77: 8 KiB volatile + 8 KiB non-volatile PRG-RAM.
     let (_cart, m) = crate::parse(&image(0x77, 0x07)).expect("parses");
     assert_eq!((m.sram().len(), m.save_data().len()), (0x4000, 0x2000));
+}
+
+// ----------------------------------------------------------------------
+// Tier 2: audio ($41A0-$41AA) and the IPCM sample
+// ----------------------------------------------------------------------
+
+/// Pulse 1 and 2 at full volume with "ignore duty", so each outputs 15.
+fn two_loud_pulses(m: &mut Rainbow) {
+    m.cpu_write(0x41A0, 0x8F);
+    m.cpu_write(0x41A2, 0x80);
+    m.cpu_write(0x41A3, 0x8F);
+    m.cpu_write(0x41A5, 0x80);
+}
+
+#[test]
+fn audio_registers_drive_the_vrc6_channels() {
+    let mut m = board();
+    two_loud_pulses(&mut m);
+    assert_eq!(m.audio_sum(), 30);
+    m.cpu_write(0x41A1, 0x34);
+    m.cpu_write(0x41A2, 0x82);
+    assert_eq!(m.pulse1.period, 0x234);
+    m.cpu_write(0x41A6, 0xFF);
+    assert_eq!(m.saw.rate, 0x3F, "six bits");
+    m.cpu_write(0x41A7, 0x56);
+    m.cpu_write(0x41A8, 0x87);
+    assert_eq!((m.saw.period, m.saw.enabled), (0x756, true));
+    // "Enable (0: channel disabled)": the channel falls silent.
+    m.pulse1.step = 9;
+    m.cpu_write(0x41A2, 0x02);
+    assert_eq!(m.pulse1.output(), 0);
+    assert_eq!(m.pulse1.step, 0, "a disabled pulse restarts its duty");
+}
+
+#[test]
+fn ipcm_returns_the_sum_doubled_without_the_master_volume() {
+    let mut m = board();
+    two_loud_pulses(&mut m);
+    assert_eq!(m.apu_window_peek(0x4011), None, "IPCM off after reset");
+    m.cpu_write(0x41A9, 0x04);
+    assert_eq!(m.apu_window_peek(0x4011), Some(60));
+    m.cpu_write(0x41AA, 0x00);
+    assert_eq!(m.apu_window_read(0x4011), Some(60), "$41AA does not apply");
+    assert_eq!(m.apu_window_peek(0x4010), None, "only $4011");
+    m.cpu_write(0x41A0, 0x83);
+    assert_eq!(
+        m.apu_window_peek(0x4011),
+        Some(36),
+        "per-channel volume applies"
+    );
+}
+
+#[test]
+fn reset_silences_the_outputs_and_restores_the_master_volume() {
+    let mut m = board();
+    m.cpu_write(0x41A9, 0x07);
+    m.cpu_write(0x41AA, 0x03);
+    m.reset();
+    assert_eq!((m.audio_out, m.master_vol), (0x00, 0x0F));
+}
+
+#[cfg(feature = "mapper-audio")]
+#[test]
+fn mix_needs_exp6_or_exp9_and_follows_the_master_volume() {
+    let mut m = board();
+    assert!(m.caps().audio);
+    two_loud_pulses(&mut m);
+    m.cpu_write(0x41A0, 0x80); // pulse 1 at volume 0: sum 15, off-centre
+    assert_eq!(m.mix_audio(), 0, "EXP6 and EXP9 off");
+    m.cpu_write(0x41A9, 0x04);
+    assert_eq!(m.mix_audio(), 0, "IPCM alone is not the cartridge output");
+    m.cpu_write(0x41A0, 0x8F);
+    for out in [0x01u8, 0x02] {
+        m.cpu_write(0x41A9, out);
+        assert_eq!(m.mix_audio(), 0, "sum 30 is the midpoint");
+    }
+    m.cpu_write(0x41A0, 0x80);
+    assert_eq!(m.mix_audio(), -15 * 650);
+    m.cpu_write(0x41AA, 0x05);
+    assert_eq!(m.mix_audio(), -15 * 650 * 5 / 15);
+}
+
+#[cfg(feature = "mapper-audio")]
+#[test]
+fn channels_clock_once_per_m2() {
+    let mut m = board();
+    m.cpu_write(0x41A0, 0x0F);
+    m.cpu_write(0x41A1, 0x00);
+    m.cpu_write(0x41A2, 0x80);
+    // Period 0: the duty step advances every cycle.
+    idle(&mut m, 3);
+    assert_eq!(m.pulse1.step, 3);
+}
+
+// ----------------------------------------------------------------------
+// Tier 3: fill mode, CIRAM, extended modes, window, sprites, OAM routines
+// ----------------------------------------------------------------------
+
+/// Put the board in a rendered line: rendering on, inside the PPU's
+/// fetch window.
+fn rendering(m: &mut Rainbow) {
+    m.notify_ppu_register_write(0x2001, 0x18);
+    m.notify_scanline_start();
+}
+
+#[test]
+fn fill_mode_applies_only_while_rendering() {
+    let mut m = board();
+    m.cpu_write(0x412A, 0x20);
+    m.cpu_write(0x4124, 0x55);
+    m.cpu_write(0x4125, 0xFE);
+    assert!(m.nametable_write(0x2005, 0x11), "CIRAM is the board's");
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x11), "not rendering");
+    rendering(&mut m);
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x55));
+    assert_eq!(
+        m.nametable_fetch(0x23C1),
+        Some(0xAA),
+        "palette 2 in all four"
+    );
+    assert_eq!(
+        m.nametable_fetch(0x2805),
+        Some(0x00),
+        "other tables unaffected"
+    );
+    m.notify_vblank();
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x11));
+    m.notify_ppu_register_write(0x2001, 0x00);
+    m.notify_scanline_start();
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x11), "rendering disabled");
+    // Either `$2001` enable bit (3: background, 4: sprites) means rendering.
+    for mask in [0x08u8, 0x10] {
+        m.notify_ppu_register_write(0x2001, mask);
+        assert_eq!(m.nametable_fetch(0x2005), Some(0x55), "{mask:#04x}");
+    }
+}
+
+#[test]
+fn ciram_serves_nametables_and_pattern_tables_alike() {
+    let mut m = board();
+    // $2400 on CIRAM page 1 (the reset table puts $2800 there).
+    m.cpu_write(0x4127, 0x01);
+    assert!(m.nametable_write(0x2406, 0x5C));
+    assert_eq!(m.ciram[0x406], 0x5C);
+    // "11: CIRAM (fixed 2K mapping; $0000–$07FF is mirrored …)".
+    m.cpu_write(0x4120, 0xC3);
+    assert_eq!(m.ppu_read(0x0406), 0x5C);
+    assert_eq!(m.ppu_read(0x1C06), 0x5C, "mirrored, banking ignored");
+    m.ppu_write(0x0007, 0xA7);
+    assert_eq!(m.nametable_fetch(0x2007), Some(0xA7), "and the other way");
+}
+
+/// Tile `idx` of nametable `table`, as the PPU's `v` would hold it.
+fn v_of(table: u16, idx: u16) -> u16 {
+    (table << 10) | idx
+}
+
+#[test]
+fn attribute_extended_mode_replaces_the_palette() {
+    let mut m = board();
+    // $2400: CIRAM, Attribute Extended Mode, data in the 3rd 1K.
+    m.cpu_write(0x412B, 0x01 | (2 << 2));
+    m.cpu_write(0x5000 + 0x800 + 37, 0xC5);
+    let ex = m.peek_ex_attribute(v_of(1, 37)).expect("attribute mode");
+    assert_eq!(ex.palette, 3);
+    assert_eq!(m.bg_ext_latch, NO_BG_EXT, "no CHR change in 01");
+    assert_eq!(m.peek_ex_attribute(v_of(0, 37)), None, "$2000 has none");
+}
+
+#[test]
+fn background_extended_mode_banks_each_tile_by_4k() {
+    let mut m = Rainbow::new(prg(8), chr(0x4000), 0, 0, 0).unwrap();
+    // $2000: Background Extended Mode only, data in the 1st 1K.
+    m.cpu_write(0x412A, 0x02);
+    m.cpu_write(0x4121, 0x21); // five bits: 1
+    m.cpu_write(0x5000 + 64, 0x45); // palette bits are not CHR: bank 5
+    rendering(&mut m);
+    assert_eq!(
+        m.peek_ex_attribute(v_of(0, 64)),
+        None,
+        "palette from AT in 10"
+    );
+    // Bank = 5 | 1 << 6 = 69: 4K bank 69 is 512-byte page 552.
+    assert_eq!(chr_page(&mut m, 0x0000), 69 * 8);
+    assert_eq!(
+        chr_page(&mut m, 0x1E00),
+        69 * 8 + 7,
+        "$1000 reads the same 4K"
+    );
+    // Both modes: the palette and the bank.
+    m.cpu_write(0x412A, 0x03);
+    let ex = m.peek_ex_attribute(v_of(0, 64)).expect("11");
+    assert_eq!((ex.palette, ex.chr_bank), (1, 69));
+    // Outside rendering the CHR banking registers apply again.
+    m.notify_vblank();
+    assert_eq!(chr_page(&mut m, 0x0000), 0);
+}
+
+/// Drive one line's 34 `bg_split_state` queries and collect the answers.
+fn split_line(m: &mut Rainbow, y: u16) -> Vec<Option<BgSplitState>> {
+    m.notify_scanline_start();
+    (0..34).map(|_| m.bg_split_state(y, 0)).collect()
+}
+
+#[test]
+fn window_split_covers_its_columns_and_lines() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4170, 4);
+    m.cpu_write(0x4171, 6);
+    m.cpu_write(0x4172, 10);
+    m.cpu_write(0x4173, 20);
+    let tiles = split_line(&mut m, 15);
+    // Fetch k is screen column k + 2: columns 4..=6 are fetches 2..=4.
+    let inside: Vec<usize> = (0..34).filter(|&k| tiles[k].is_some()).collect();
+    assert_eq!(inside, vec![2, 3, 4]);
+    assert!(split_line(&mut m, 9).iter().all(Option::is_none), "above");
+    assert!(split_line(&mut m, 21).iter().all(Option::is_none), "below");
+    // Off: nothing.
+    m.cpu_write(0x4120, 0x00);
+    assert!(split_line(&mut m, 15).iter().all(Option::is_none));
+}
+
+#[test]
+fn window_start_after_stop_wraps_and_prefetch_is_the_next_line() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4170, 30);
+    m.cpu_write(0x4171, 1);
+    m.cpu_write(0x4172, 0);
+    m.cpu_write(0x4173, 239);
+    let tiles = split_line(&mut m, 50);
+    // Columns 30, 31 (fetches 28, 29), 32 & 33 wrap to 0, 1 (fetches 30,
+    // 31), and the next line's columns 0, 1 (fetches 32, 33).
+    let inside: Vec<usize> = (0..34).filter(|&k| tiles[k].is_some()).collect();
+    assert_eq!(inside, vec![28, 29, 30, 31, 32, 33]);
+    // Lines wrap too: start 200, stop 5 covers line 3 but not 100.
+    m.cpu_write(0x4172, 200);
+    m.cpu_write(0x4173, 5);
+    m.cpu_write(0x4170, 0);
+    m.cpu_write(0x4171, 31);
+    assert!(split_line(&mut m, 3)[0].is_some());
+    assert!(split_line(&mut m, 100)[0].is_none());
+    // The prefetch of the line after the window's last is outside it.
+    m.in_frame = true;
+    m.scanline = 5;
+    let t = split_line(&mut m, 5);
+    assert!(t[0].is_some() && t[32].is_none(), "line 6's prefetch");
+}
+
+#[test]
+fn window_scroll_and_nametable_come_from_its_registers() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.cpu_write(0x4174, 3); // coarse X
+    m.cpu_write(0x4175, 0xFF); // "clamped to 239"
+    assert_eq!(m.win[5], 239);
+    m.cpu_write(0x4175, 18);
+    m.cpu_write(0x412E, 0x02); // window nametable: FPGA-RAM 1K block 2
+    rendering(&mut m);
+    let tiles: Vec<_> = (0..34).map(|_| m.bg_split_state(100, 0)).collect();
+    // Fetch 0 is column 2; source column 2 + 3 = 5. Source row
+    // (100 + 18) % 240 = 118: coarse 14, fine 6.
+    let s = tiles[0].expect("inside");
+    assert_eq!(s.nt_addr, 0x2000 | (14 << 5) | 5);
+    assert_eq!(s.at_addr, 0x23C0 | (3 << 3) | 1);
+    assert_eq!(s.fine_y, 6);
+    // Its nametable byte is FPGA-RAM block 2, whatever $412A says.
+    m.cpu_write(0x5000 + 0x800 + (14 * 32 + 5), 0x9D);
+    let tiles: Vec<_> = split_line(&mut m, 100);
+    let s = tiles[0].expect("inside");
+    assert_eq!(m.nametable_fetch(s.nt_addr), Some(0x9D));
+    // Source rows wrap at 240.
+    let s = split_line(&mut m, 230)[0].expect("inside");
+    assert_eq!(s.fine_y, ((230 + 18) % 240 % 8) as u8);
+}
+
+#[test]
+fn window_has_its_own_fill_and_attribute_mode() {
+    let mut m = board();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    // Window: Attribute Extended Mode, data in the 4th 1K.
+    m.cpu_write(0x412F, 0x01 | (3 << 2));
+    assert_eq!(m.nt_ctrl[4] >> 6, 2, "forced to FPGA-RAM");
+    m.cpu_write(0x5000 + 0xC00 + 2, 0x80); // source tile (0, 2): palette 2
+    rendering(&mut m);
+    let s = m.bg_split_state(0, 0).expect("inside");
+    assert_eq!(m.nametable_fetch(s.at_addr), Some(0xAA));
+    // Fill.
+    m.cpu_write(0x412F, 0x20);
+    m.cpu_write(0x4124, 0x31);
+    rendering(&mut m);
+    let s = m.bg_split_state(0, 0).expect("inside");
+    assert_eq!(m.nametable_fetch(s.nt_addr), Some(0x31));
+}
+
+/// Write OAM entry `i` through `$2003` / `$2004`.
+fn put_sprite(m: &mut Rainbow, i: u8, y: u8) {
+    m.notify_ppu_register_write(0x2003, i * 4);
+    for b in [y, 0, 0, 0] {
+        m.notify_ppu_register_write(0x2004, b);
+    }
+}
+
+#[test]
+fn sprite_extended_mode_banks_each_sprite() {
+    let mut m = Rainbow::new(prg(8), chr(0x4000), 0, 0, 0).unwrap();
+    m.cpu_write(0x4120, 0x20);
+    for i in 0..64 {
+        put_sprite(&mut m, i, 0xF0);
+    }
+    put_sprite(&mut m, 3, 9);
+    put_sprite(&mut m, 7, 10);
+    m.cpu_write(0x4203, 5);
+    m.cpu_write(0x4207, 6);
+    m.cpu_write(0x4240, 0x09); // three bits: 1
+    m.in_frame = true;
+    m.scanline = 12;
+    rendering(&mut m);
+    // Slot 0 is sprite 3: 4K bank 5 | 1 << 8 = 261, page 261 * 8.
+    assert_eq!(usize::from(m.ppu_read_sprite(0x0000)), (261 * 8) & 0xFF);
+    assert_eq!(usize::from(m.ppu_read_sprite(0x0001)), (261 * 8) >> 8);
+    // Slot 1 is sprite 7: bank 262.
+    assert_eq!(usize::from(m.ppu_read_sprite(0x1000)), (262 * 8) & 0xFF);
+    let _ = m.ppu_read_sprite(0x1001);
+    // Slot 2 has no sprite: the normal banking.
+    assert_eq!(m.ppu_read_sprite(0x0200), 1);
+    // Sprite Extended Mode off (`$4120` bit 5): every slot banks normally.
+    m.cpu_write(0x4120, 0x00);
+    rendering(&mut m);
+    assert_eq!(m.ppu_read_sprite(0x0000), 0, "page 0 of bank 0");
+    m.cpu_write(0x4120, 0x20);
+    // 8x16: 8K banks, upper bits 0-1.
+    m.notify_ppu_register_write(0x2000, 0x20);
+    m.cpu_write(0x4240, 0x06);
+    rendering(&mut m);
+    // Sprites 3 (rows 9-24) and 7 (10-25) still cover line 12.
+    let bank = 5 | (2 << 8);
+    assert_eq!(
+        usize::from(m.ppu_read_sprite(0x1000)),
+        (bank * 16 + 8) & 0xFF
+    );
+}
+
+#[test]
+fn sprite_tracking_takes_the_first_eight_in_oam_order() {
+    let mut m = board();
+    for i in 0..64 {
+        put_sprite(&mut m, i, if i % 2 == 0 { 40 } else { 0xF0 });
+    }
+    m.in_frame = true;
+    m.scanline = 44;
+    m.evaluate_sprites();
+    assert_eq!(m.spr_count, 8);
+    assert_eq!(m.spr_list, [0, 2, 4, 6, 8, 10, 12, 14]);
+    m.scanline = 48;
+    m.evaluate_sprites();
+    assert_eq!(m.spr_count, 0, "an 8x8 sprite at 40 covers 40..=47");
+    m.in_frame = false;
+    m.scanline = 44;
+    m.evaluate_sprites();
+    assert_eq!(m.spr_count, 0, "the pre-render line has none");
+}
+
+#[test]
+fn oam_dma_lands_from_oamaddr() {
+    let mut m = board();
+    assert!(m.snoops_oam_dma());
+    m.notify_ppu_register_write(0x2003, 0x10);
+    let mut page = [0u8; 256];
+    for (i, b) in page.iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    m.notify_oam_dma(&page);
+    assert_eq!(m.shadow_oam[0x10], 0);
+    assert_eq!(m.shadow_oam[0x0F], 0xFF, "wraps");
+    // Mirrors of $2004 count, as the PPU decodes them.
+    m.notify_ppu_register_write(0x3FF3, 0x00);
+    m.notify_ppu_register_write(0x200C, 0x77);
+    assert_eq!(m.shadow_oam[0], 0x77);
+}
+
+#[test]
+fn oam_slow_update_streams_lda_sta_2004_from_the_shadow_page() {
+    let mut m = board();
+    m.cpu_write(0x4243, 0); // sprite 0 only: four bytes
+    for i in 0..4u16 {
+        m.cpu_write(0x4F00 + i, 0x10 + i as u8); // "$4241 $07": $4F00
+    }
+    assert!(m.cpu_read_unmapped(0x4281), "not inside a routine");
+    assert_eq!(m.cpu_peek(0x4280), 0xA9);
+    let mut code = Vec::new();
+    let mut a = 0x4280u16;
+    loop {
+        assert!(!m.cpu_read_unmapped(a));
+        let b = m.cpu_read(a);
+        code.push(b);
+        a += 1;
+        if b == 0x60 {
+            break;
+        }
+    }
+    let mut want = Vec::new();
+    for i in 0..4u8 {
+        want.extend_from_slice(&[0xA9, 0x10 + i, 0x8D, 0x04, 0x20]);
+    }
+    want.push(0x60);
+    assert_eq!(code, want);
+    assert!(m.cpu_read_unmapped(a), "the routine has ended");
+}
+
+#[test]
+fn oam_ext_update_stores_every_fourth_byte_to_42xx() {
+    let mut m = board();
+    m.cpu_write(0x4243, 1);
+    m.cpu_write(0x4242, 0x02); // $4A00
+    m.cpu_write(0x4A00, 0xB0);
+    m.cpu_write(0x4A04, 0xB1);
+    let code: Vec<u8> = (0..11).map(|i| m.cpu_read(0x4282 + i)).collect();
+    assert_eq!(
+        code,
+        vec![
+            0xA9, 0xB0, 0x8D, 0x00, 0x42, 0xA9, 0xB1, 0x8D, 0x01, 0x42, 0x60
+        ]
+    );
+}
+
+#[test]
+fn oam_routines_cost_what_the_document_says() {
+    // LDA #imm is 2 cycles and STA abs 4; JSR and RTS are 6 each.
+    let mut m = board();
+    m.cpu_write(0x4243, 63);
+    let cost = |m: &mut Rainbow, entry: u16| {
+        let mut cycles = 12;
+        let mut a = entry;
+        loop {
+            match m.cpu_read(a) {
+                0xA9 => cycles += 2,
+                0x8D => cycles += 4,
+                0x60 => return cycles,
+                _ => {}
+            }
+            a += 1;
+        }
+    };
+    assert_eq!(cost(&mut m, 0x4280), 1548, "OAM slow update");
+    assert_eq!(cost(&mut m, 0x4282), 396, "OAM ext update");
+}
+
+#[test]
+fn a_routine_continues_through_the_other_entry_point() {
+    let mut m = board();
+    m.cpu_write(0x4243, 0);
+    assert_eq!(m.cpu_read(0x4280), 0xA9);
+    assert_eq!(m.cpu_read(0x4281), m.fpga[0x1F00]);
+    // $4282 is the slow update's third byte here, not the ext entry.
+    assert_eq!(m.cpu_read(0x4282), 0x8D);
+    assert_eq!(m.cpu_peek(0x4283), 0x04);
+    assert_eq!(m.cpu_peek(0x4283), 0x04, "a peek does not advance");
+}
+
+#[test]
+fn tier_2_3_state_round_trips_and_bad_values_are_refused() {
+    let mut m = board();
+    two_loud_pulses(&mut m);
+    m.cpu_write(0x41A9, 0x05);
+    m.cpu_write(0x4120, 0x30);
+    m.cpu_write(0x4171, 9);
+    m.cpu_write(0x4203, 0x44);
+    put_sprite(&mut m, 2, 30);
+    m.nametable_write(0x2001, 0x66);
+    let _ = m.cpu_read(0x4280);
+    let blob = m.save_state();
+    let mut n = board();
+    n.load_state(&blob).expect("loads");
+    assert_eq!(n.save_state(), blob);
+    assert_eq!(n.ciram[1], 0x66);
+    assert_eq!(n.routine, 1);
+    // `$41A9` holds three bits: a fourth is refused, and nothing changes.
+    let mut bad = blob.clone();
+    let at = FIXED_STATE_LEN + 22;
+    assert_eq!(bad[at], 0x05, "the audio_out byte");
+    bad[at] = 0x08;
+    let mut k = board();
+    let before = k.save_state();
+    assert!(k.load_state(&bad).is_err());
+    assert_eq!(k.save_state(), before);
+}
+
+#[test]
+fn both_irq_sources_are_independent() {
+    let mut m = board();
+    m.cpu_write(0x4150, 0);
+    m.cpu_write(0x4153, 1);
+    m.cpu_write(0x4151, 0);
+    arm_cpu_irq(&mut m, 1, 0x01);
+    render_line(&mut m, 0x2000);
+    m.notify_ppu_read(0x2000);
+    m.notify_ppu_read(0x23C0);
+    assert!(m.scan_pending && m.cpu_pending);
+    assert_eq!(m.cpu_peek(0x4161), 0xC0, "both active");
+    m.cpu_write(0x415B, 0);
+    assert_eq!(m.cpu_peek(0x4161), 0x80, "the scanline IRQ stays");
+    assert!(m.irq_pending());
+    arm_cpu_irq(&mut m, 1, 0x01);
+    idle(&mut m, 1);
+    let _ = m.cpu_read(0x4151);
+    assert_eq!(m.cpu_peek(0x4161), 0x40, "the CPU-cycle IRQ stays");
+    assert!(m.irq_pending());
+}
+
+#[test]
+fn nametables_on_absent_chips_read_zero_and_take_nothing() {
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, 0).unwrap();
+    m.cpu_write(0x412A, 0x40); // CHR-RAM, none present
+    m.cpu_write(0x412B, 0xC0); // CHR-ROM, none present
+    assert!(m.nametable_write(0x2005, 0x11));
+    assert!(m.nametable_write(0x2405, 0x22));
+    assert_eq!(m.nametable_fetch(0x2005), Some(0));
+    assert_eq!(m.nametable_fetch(0x2405), Some(0));
+}
+
+#[test]
+fn load_state_refuses_impossible_detector_addresses() {
+    let m = board();
+    let blob = m.save_state();
+    let mut marked = board();
+    marked.det_last_addr = 0x1234;
+    let b = marked.save_state();
+    let at = (0..blob.len())
+        .find(|&i| b[i] != blob[i])
+        .expect("in the state");
+    let mut n = board();
+    let mut bad = blob.clone();
+    bad[at..at + 2].copy_from_slice(&0x4000u16.to_le_bytes());
+    assert!(n.load_state(&bad).is_err(), "not a PPU address");
+    let mut bad = blob;
+    bad[at..at + 2].copy_from_slice(&0x0123u16.to_le_bytes());
+    bad[at + 2] = 1; // a match counted on a pattern address
+    assert!(n.load_state(&bad).is_err());
+}
+
+#[test]
+fn offset_170_compares_at_the_next_lines_first_read() {
+    // Read 170 counting the detection read is the next line's dot-2 fetch,
+    // the third matching read, one read before that line's detection.
+    let mut m = board();
+    m.cpu_write(0x4150, 0);
+    m.cpu_write(0x4153, 170);
+    render_line(&mut m, 0x2000); // pre-render
+    render_line(&mut m, 0x2000); // line 0: detection at its read 1
+    assert!(!m.scan_pending, "reads 1-169 of line 0");
+    m.notify_ppu_read(0x2000); // line 1, dot 2: read 170 of line 0
+    assert!(m.scan_pending);
+    assert_eq!(m.scanline, 0, "before line 1's detection");
+}
+
+#[test]
+fn nametables_mirror_through_3000() {
+    let mut m = board();
+    m.cpu_write(0x412A, 0x80); // $2000 on FPGA-RAM block 0
+    m.cpu_write(0x5005, 0x6B);
+    assert_eq!(m.ppu_peek(0x3005), 0x6B);
+    assert_eq!(m.ppu_peek(0x3005), m.ppu_peek(0x2005));
+    m.ppu_write(0x3006, 0x1C);
+    assert_eq!(m.fpga[0x006], 0x1C);
+}
+
+#[test]
+fn load_state_refuses_window_control_bits_no_write_sets() {
+    let m = board();
+    let blob = m.save_state();
+    let mut marked = board();
+    marked.nt_ctrl[4] = 0x81;
+    let b = marked.save_state();
+    let at = (0..blob.len())
+        .find(|&i| b[i] != blob[i])
+        .expect("in the state");
+    let mut n = board();
+    let mut bad = blob.clone();
+    bad[at] = 0x00; // not FPGA-RAM: "forced to FPGA-RAM for $412F"
+    assert!(n.load_state(&bad).is_err());
+    let mut bad = blob;
+    bad[at] = 0x90; // bit 4 is unused
+    assert!(n.load_state(&bad).is_err());
 }

@@ -19,7 +19,7 @@
 //! expansion audio, (3) the extended video modes. The Wi-Fi side is a stub:
 //! nothing here touches a network.
 //!
-//! # Memory map (tier 1)
+//! # Memory map
 //!
 //! ```text
 //!   CPU $4100-$41FF  registers (below)
@@ -58,6 +58,12 @@
 //! IRQ pending flag is also cleared when the mapper's In-Frame flag clears."
 //! The `HBlank` flag is set from "pixel 256+": the 128th read after detection
 //! (PPU dot 258), until the next detection.
+//!
+//! Two boundaries follow from counting reads, and are the model's, not the
+//! document's: `HBlank` stays set through dots 1-3 of the next line, until
+//! that line's detection read; and offset 170, the line's last read, falls
+//! on the next line's first fetch, so on line 239 (followed by line 240,
+//! which fetches nothing) offsets above 169 never compare.
 //!
 //! **CPU-cycle IRQ (`$4157-$415B`).** A 16-bit down counter clocked once per
 //! M2 while enabled and non-zero; at zero it sets pending and reloads from
@@ -121,14 +127,59 @@
 //!   scope" and gives no command protocol, so writes to ROM are ignored and a
 //!   flash save is not modelled.
 //!
-//! Tier 3 (extended modes) and tier 2 (audio) registers are accepted and
-//! ignored by this tier; `docs/mappers.md` lists what each tier covers.
+//! # Tier 2: audio (`$41A0-$41AA`)
+//!
+//! "Channels registers work exactly like VRC6 audio expansion minus the
+//! frequency scaling register", so the two pulses and the saw are this
+//! crate's VRC6 channels (`m024_vrc6.rs`), clocked once per M2, at the VRC6's
+//! level. They reach the cartridge audio path only while `$41A9` enables
+//! EXP6 or EXP9 (both off after reset), scaled by the `$41AA` master volume.
+//! With `$41A9` bit 2 (IPCM) set, a CPU `$4011` read returns the three
+//! channels' sum shifted left one bit (`$00-$7A`), per-channel volumes
+//! applied and the master volume not; the game copies it to the DAC itself.
+//! EPSM (`$401C-$401F`) needs an external module and is v3.7.5's subject.
+//!
+//! # Tier 3: extended modes
+//!
+//! - **Fill mode** (`$412A-$412F` bit 5, `$4124` / `$4125`): while the PPU
+//!   renders, the nametable reads the fill tile and palette; outside
+//!   rendering the memory reads normally.
+//! - **Attribute and Background Extended Modes** (bits 1-0, the extended
+//!   bytes in the 1K of FPGA-RAM bits 3-2 name): the palette replaces the
+//!   attribute (`Mapper::peek_ex_attribute`), and the background pattern
+//!   fetches of the tile use a 4K bank from the byte's bits 0-5 and `$4121`
+//!   bits 0-4, ignoring the CHR banking registers.
+//! - **Window Split** (`$4120` bit 4, `$4170-$4175`): the PPU's
+//!   `bg_split_state` query is answered from the board's own count of the
+//!   line's 34 tile fetches (the "absolute screen position"), the window's
+//!   coarse X and fine Y scroll, and the window nametable (always FPGA-RAM,
+//!   `$412E` / `$412F`, with its own fill and extended modes).
+//! - **Sprite Extended Mode** (`$4120` bit 5, `$4200-$4240`): the board keeps
+//!   its own OAM copy from `$2003` / `$2004` writes and OAM DMA
+//!   (`Mapper::notify_oam_dma`), finds the first eight sprites on each line
+//!   in OAM order, and serves each sprite's pattern fetches from its own 4K
+//!   (8x8) or 8K (8x16) bank.
+//! - **Auto-generated OAM procedures** (`$4241-$4243`, `$4280` / `$4282`): a
+//!   CPU read at an entry point starts a generated `LDA #imm` / `STA abs`
+//!   stream ending in `RTS`, served byte by byte to the following
+//!   sequential reads; the document's cycle counts (1548 and 396 for 64
+//!   sprites) are exactly what that sequence costs.
+//! - **CIRAM pattern tables** (`$4120` = `11xxxxxx`): the board holds the
+//!   console's 2 KiB CIRAM itself, so the nametables and the pattern tables
+//!   see one memory. It powers on zeroed.
+//!
+//! Each tier-3 rule is a model of prose, not of a timing diagram: where the
+//! document gives no cycle (the window's fetch count, the sprite tracking,
+//! the routine bytes), the choice is named above and pinned by a test.
 
 use crate::cartridge::Mirroring;
-use crate::mapper::{Mapper, MapperCaps, MapperDebugInfo, MapperError};
+#[cfg(feature = "mapper-audio")]
+use crate::m024_vrc6::VRC6_MIX_SCALE;
+use crate::m024_vrc6::{Vrc6Pulse, Vrc6Saw};
+use crate::mapper::{BgSplitState, ExAttribute, Mapper, MapperCaps, MapperDebugInfo, MapperError};
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 
-const SAVE_STATE_VERSION: u8 = 1;
+const SAVE_STATE_VERSION: u8 = 2;
 
 /// FPGA-RAM is 8 KiB: "first 4K are shared between CPU and PPU", the next 2K
 /// general purpose, the "last 2K" the ESP mailbox, mapped at `$4800`.
@@ -148,6 +199,12 @@ const SCAN_LATCH_MAX: u8 = 241;
 const HBLANK_READ_COUNT: u8 = 128;
 /// No address seen yet by the line detector.
 const DET_NO_ADDR: u16 = 0xFFFF;
+/// CIRAM, the console's 2 KiB of nametable RAM. Since tier 3 the board model
+/// holds it (`Rainbow::ciram`): the Rainbow can map it as pattern tables too,
+/// so one copy must serve both windows.
+const CIRAM_SIZE: usize = 0x0800;
+/// No background extended-mode bank latched for the current tile.
+const NO_BG_EXT: u16 = 0xFFFF;
 
 /// Where one CPU or PPU window reads from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,12 +305,81 @@ pub struct Rainbow {
     wifi_rx_page: u8,
     wifi_tx_page: u8,
 
+    // --- Tier 2: audio (`$41A0-$41AA`) ---
+    pulse1: Vrc6Pulse,
+    pulse2: Vrc6Pulse,
+    saw: Vrc6Saw,
+    /// `$41A9`: bit 0 EXP6, bit 1 EXP9, bit 2 IPCM.
+    audio_out: u8,
+    /// `$41AA`: master volume of the EXP6/EXP9 outputs.
+    master_vol: u8,
+
+    // --- Tier 3: extended modes ---
+    /// `$4121` (5 bits): Background Extended Mode 256K CHR offset.
+    bg_ext_hi: u8,
+    /// `$4124` / `$4125`: fill-mode tile and palette.
+    fill_tile: u8,
+    fill_attr: u8,
+    /// `$4170-$4175`: window start/stop column, start/stop line, coarse X
+    /// and fine Y scroll.
+    win: [u8; 6],
+    /// `$4200-$423F` and `$4240`: Sprite Extended Mode banks.
+    spr_lo: Box<[u8]>,
+    spr_hi: u8,
+    /// `$4241` / `$4242` / `$4243`: OAM routine pages and sprite limit.
+    oam_slow_page: u8,
+    oam_ext_page: u8,
+    oam_limit: u8,
+    /// The console's 2 KiB CIRAM, owned here (see [`CIRAM_SIZE`]).
+    ciram: Box<[u8]>,
+    /// The mapper's copy of OAM, tracked from `$2003` / `$2004` writes and
+    /// OAM DMA, for Sprite Extended Mode.
+    shadow_oam: Box<[u8]>,
+    oam_addr: u8,
+    /// `$2000` bit 5 (8x16 sprites), snooped.
+    sprite_16: bool,
+    /// `$2001` bits 3-4 (rendering enabled), snooped.
+    mask_render: bool,
+    /// Set at the start of each PPU line, cleared at vertical blank: while
+    /// set and `mask_render` is on, PPU fetches are rendering fetches.
+    render_window: bool,
+    /// The 4 KiB bank (11 bits) Background Extended Mode chose for the tile
+    /// being fetched, or [`NO_BG_EXT`].
+    bg_ext_latch: u16,
+    /// The current tile is inside the window: its nametable and attribute
+    /// fetches come from the window nametable.
+    split_active: bool,
+    /// The window tile's Attribute Extended Mode palette, plus one (0 = none).
+    split_attr: u8,
+    /// `bg_split_state` calls since the line began (0..34).
+    split_col: u8,
+    /// Sprite pattern reads since the line began, and the sprites (OAM
+    /// indices) this line's fetches are for.
+    spr_fetch: u8,
+    spr_count: u8,
+    spr_list: [u8; 8],
+    /// The auto-generated OAM routine being served: 0 none, 1 slow, 2 ext;
+    /// the byte index into it, and the address its next byte is read from.
+    routine: u8,
+    routine_pos: u16,
+    routine_next: u16,
+
     /// Resolved `$8000-$FFFF` in 4 KiB slots.
     prg_slots: [Src; 8],
     /// Resolved `$6000-$7FFF` in 4 KiB slots.
     wram_slots: [Src; 2],
     /// Resolved PPU `$0000-$1FFF` in 512-byte slots.
     chr_slots: [Src; 16],
+}
+
+/// `$41A2` / `$41A5`: "E... FFFF", the period's high bits and the enable;
+/// a disabled channel's duty step restarts, as on the VRC6.
+fn write_pulse_hi(p: &mut Vrc6Pulse, value: u8) {
+    p.period = (p.period & 0x00FF) | (u16::from(value & 0x0F) << 8);
+    p.enabled = value & 0x80 != 0;
+    if !p.enabled {
+        p.step = 0;
+    }
 }
 
 /// `x % len`, or 0 for an empty chip (callers check for one first).
@@ -271,15 +397,17 @@ impl Rainbow {
     /// RAM, and only that part is the save (`Mapper::save_data`).
     /// `chr_ram_size` is the header's (volatile) CHR-RAM. The board carries CHR-ROM,
     /// CHR-RAM or both ("Pattern tables can be mapped to
-    /// CHR-ROM/CHR-RAM/FPGA-RAM/CIRAM"). The sizes are the header's: an
-    /// iNES 1.0 image without CHR-ROM already reports a nominal 8 KiB of
-    /// CHR-RAM (`Header::chr_ram_size`), and an NES 2.0 image that declares
-    /// none has none, so `$4120` chip `01` is then an absent chip.
+    /// CHR-ROM/CHR-RAM/FPGA-RAM/CIRAM"). The sizes are the NES 2.0 header's
+    /// (682 cannot be encoded in iNES 1.0): an image that declares no CHR-RAM
+    /// has none, so `$4120` chip `01` is then an absent chip.
     ///
     /// # Errors
     ///
     /// Refuses an image with no PRG-ROM, or one larger than the board's
     /// "Up to 8 MiB" of PRG-ROM or CHR-ROM.
+    // One flat initialiser of every register and memory; the bounds checks
+    // above it are the only logic.
+    #[allow(clippy::too_many_lines)]
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
@@ -302,8 +430,8 @@ impl Rainbow {
             )));
         }
         // "32 KiB, 128 KiB or 256 KiB of PRG-RAM" and of CHR-RAM.
-        let prg_ram_size = prg_ram_size.saturating_add(prg_nvram_size);
-        if prg_ram_size > MAX_RAM || chr_ram_size > MAX_RAM {
+        let total_prg_ram = prg_ram_size.saturating_add(prg_nvram_size);
+        if total_prg_ram > MAX_RAM || chr_ram_size > MAX_RAM {
             return Err(MapperError::Invalid(format!(
                 "mapper 682 PRG-RAM {prg_ram_size} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
             )));
@@ -311,7 +439,7 @@ impl Rainbow {
         let mut m = Self {
             prg_rom,
             chr_rom,
-            prg_ram: vec![0u8; prg_ram_size].into_boxed_slice(),
+            prg_ram: vec![0u8; total_prg_ram].into_boxed_slice(),
             chr_ram: vec![0u8; chr_ram_size].into_boxed_slice(),
             fpga: vec![0u8; FPGA_RAM_SIZE].into_boxed_slice(),
             save_len: prg_nvram_size,
@@ -359,6 +487,36 @@ impl Rainbow {
             prg_slots: [Src::None; 8],
             wram_slots: [Src::None; 2],
             chr_slots: [Src::None; 16],
+            pulse1: Vrc6Pulse::default(),
+            pulse2: Vrc6Pulse::default(),
+            saw: Vrc6Saw::default(),
+            audio_out: 0,
+            master_vol: 0x0F,
+            bg_ext_hi: 0,
+            fill_tile: 0,
+            fill_attr: 0,
+            win: [0; 6],
+            spr_lo: vec![0u8; 64].into_boxed_slice(),
+            spr_hi: 0,
+            oam_slow_page: 7,
+            oam_ext_page: 6,
+            oam_limit: 0,
+            ciram: vec![0u8; CIRAM_SIZE].into_boxed_slice(),
+            shadow_oam: vec![0u8; 256].into_boxed_slice(),
+            oam_addr: 0,
+            sprite_16: false,
+            mask_render: false,
+            render_window: false,
+            bg_ext_latch: NO_BG_EXT,
+            split_active: false,
+            split_attr: 0,
+            split_col: 0,
+            spr_fetch: 0,
+            spr_count: 0,
+            spr_list: [0; 8],
+            routine: 0,
+            routine_pos: 0,
+            routine_next: 0,
         };
         m.apply_reset_table();
         Ok(m)
@@ -388,6 +546,13 @@ impl Rainbow {
         // Vector redirection off; Wi-Fi off.
         self.vec_ctrl = 0x00;
         self.wifi_cfg = 0x00;
+        // Auto-generated OAM procedures: "$4241 $07", "$4242 $06".
+        self.oam_slow_page = 0x07;
+        self.oam_ext_page = 0x06;
+        // Audio: "$41A9 $00 Disable EXP6/EXP9 outputs and disable IPCM",
+        // "$41AA $0F Set default master volume".
+        self.audio_out = 0x00;
+        self.master_vol = 0x0F;
         self.rebuild_prg();
         self.rebuild_chr();
     }
@@ -490,7 +655,9 @@ impl Rainbow {
                 // "fixed 4K mapping; $0000-$0FFF mirrored at $1000-$1FFF,
                 // banking settings are ignored".
                 2 => Src::Fpga((s % 8) * 0x200),
-                // CIRAM pattern tables are tier 3.
+                // CIRAM: served by `chr_byte` from `self.ciram` ("fixed 2K
+                // mapping … CHR banking mode and bank registers are
+                // ignored").
                 _ => Src::None,
             };
         }
@@ -516,8 +683,164 @@ impl Rainbow {
             Src::Rom(o) => self.chr_rom[wrap(o + low, self.chr_rom.len())],
             Src::Ram(o) => self.chr_ram[wrap(o + low, self.chr_ram.len())],
             Src::Fpga(o) => self.fpga[(o + low) & 0x0FFF],
+            Src::None if self.chr_ctrl >> 6 == 3 => self.ciram[a & (CIRAM_SIZE - 1)],
             Src::None => 0,
         }
+    }
+
+    /// A pattern byte from a 4 KiB bank of the `$4120` chip, ignoring the
+    /// CHR banking registers (Background and Sprite Extended Modes): CHR-ROM
+    /// and CHR-RAM by `bank`, FPGA-RAM and CIRAM at their fixed mapping.
+    fn chr_banked(&self, bank: usize, size: usize, addr: u16) -> u8 {
+        let off = bank * size + usize::from(addr) % size;
+        match self.chr_ctrl >> 6 {
+            0 if self.chr_rom.is_empty() => 0,
+            0 => self.chr_rom[off % self.chr_rom.len()],
+            1 if self.chr_ram.is_empty() => 0,
+            1 => self.chr_ram[off % self.chr_ram.len()],
+            2 => self.fpga[usize::from(addr) & 0x0FFF],
+            _ => self.ciram[usize::from(addr) & (CIRAM_SIZE - 1)],
+        }
+    }
+
+    /// The pattern byte a background fetch reads at `addr`: the tile's
+    /// Background Extended Mode bank when one is latched ("CHR banks are
+    /// always 4K in this mode", the bank from the extended byte bits 0-5 and
+    /// `$4121` bits 0-4), the normal banking otherwise.
+    fn bg_pattern(&self, addr: u16) -> u8 {
+        if self.bg_ext_latch != NO_BG_EXT && self.rendering() {
+            self.chr_banked(usize::from(self.bg_ext_latch), 0x1000, addr & 0x0FFF)
+        } else {
+            self.chr_byte(addr)
+        }
+    }
+
+    /// PPU fetches are rendering fetches.
+    const fn rendering(&self) -> bool {
+        self.render_window && self.mask_render
+    }
+
+    /// A fill-mode nametable byte: "the same tile index ($4124) and
+    /// background palette ($4125) at every position".
+    const fn fill_byte(&self, local: usize) -> u8 {
+        if local < 0x03C0 {
+            self.fill_tile
+        } else {
+            (self.fill_attr & 0x03) * 0x55
+        }
+    }
+
+    /// A nametable byte while the current tile is inside the window: the
+    /// window nametable is always FPGA-RAM ("forced to FPGA-RAM for $412F"),
+    /// with its own fill and Attribute Extended Mode.
+    fn window_byte(&self, addr: u16) -> u8 {
+        let local = usize::from(addr & 0x03FF);
+        let ctrl = self.nt_ctrl[4];
+        if ctrl & 0x20 != 0 {
+            return self.fill_byte(local);
+        }
+        if local >= 0x03C0 && self.split_attr != 0 {
+            return (self.split_attr - 1) * 0x55;
+        }
+        self.fpga[usize::from(self.nt_bank[4] & 0x03) * 0x400 + local]
+    }
+
+    /// The nametable byte the PPU sees at `addr`, side-effect free.
+    fn nt_view(&self, addr: u16) -> u8 {
+        if self.rendering() {
+            if self.split_active {
+                return self.window_byte(addr);
+            }
+            let table = usize::from((addr >> 10) & 0x03);
+            if self.nt_ctrl[table] & 0x20 != 0 {
+                return self.fill_byte(usize::from(addr & 0x03FF));
+            }
+        }
+        self.nt_byte(addr)
+    }
+
+    /// The extended byte for tile `idx` (0..960) of a nametable whose
+    /// control is `ctrl`: "1K destination in 4K FPGA-RAM" (`DD`).
+    fn ext_byte(&self, ctrl: u8, idx: usize) -> u8 {
+        self.fpga[usize::from((ctrl >> 2) & 0x03) * 0x400 + (idx & 0x03FF)]
+    }
+
+    /// The Background Extended Mode bank for an extended byte: bits 0-5 a
+    /// 4K bank, `$4121` bits 0-4 the 256K offset.
+    fn bg_ext_bank(&self, ext: u8) -> u16 {
+        u16::from(ext & 0x3F) | (u16::from(self.bg_ext_hi & 0x1F) << 6)
+    }
+
+    /// The first eight sprites, in OAM order, whose rows cover the current
+    /// line, from the mapper's own OAM copy ("Sprite Extended Mode requires
+    /// the mapper to track each sprite's Y position").
+    fn evaluate_sprites(&mut self) {
+        self.spr_count = 0;
+        if !self.in_frame {
+            return;
+        }
+        let height: i16 = if self.sprite_16 { 16 } else { 8 };
+        let line = i16::from(self.scanline);
+        for i in 0..64u8 {
+            let y = i16::from(self.shadow_oam[usize::from(i) * 4]);
+            if (0..height).contains(&(line - y)) {
+                self.spr_list[usize::from(self.spr_count)] = i;
+                self.spr_count += 1;
+                if self.spr_count == 8 {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The routine and byte index a CPU read at `addr` gets from the
+    /// auto-generated OAM procedures, if any: the next byte of a routine
+    /// under way, or the first byte of one at its entry point.
+    const fn routine_at(&self, addr: u16) -> Option<(u8, u16)> {
+        if self.routine != 0 && addr == self.routine_next {
+            Some((self.routine, self.routine_pos))
+        } else if addr == 0x4280 {
+            Some((1, 0))
+        } else if addr == 0x4282 {
+            Some((2, 0))
+        } else {
+            None
+        }
+    }
+
+    /// Byte `pos` of routine `kind`, and whether it is the last (`RTS`).
+    ///
+    /// The document gives the entry points, the data layout and the cost
+    /// ("1548 cycles including the initial jsr and the final rts" for 64
+    /// sprites, "396 cycles" for the ext update), not the code. `LDA #imm`
+    /// (2 cycles) and `STA abs` (4) per byte is the sequence that costs
+    /// exactly that: 256 x 6 + 12 = 1548 and 64 x 6 + 12 = 396. The slow
+    /// update stores each shadow byte to `$2004`; the ext update stores
+    /// every fourth byte to `$4200 + i`.
+    fn routine_byte(&self, kind: u8, pos: u16) -> (u8, bool) {
+        let sprites = u16::from(self.oam_limit & 0x3F) + 1;
+        let (n, page) = if kind == 1 {
+            (sprites * 4, self.oam_slow_page)
+        } else {
+            (sprites, self.oam_ext_page)
+        };
+        if pos >= n * 5 {
+            return (0x60, true);
+        }
+        let i = pos / 5;
+        let src = if kind == 1 { i } else { i * 4 };
+        let data = self.fpga[0x1800 + usize::from(page & 0x07) * 0x100 + usize::from(src)];
+        let byte = match (pos % 5, kind) {
+            (0, _) => 0xA9,
+            (1, _) => data,
+            (2, _) => 0x8D,
+            (3, 1) => 0x04,
+            (4, 1) => 0x20,
+            // `$4200 + i`, `i` < 64.
+            (3, _) => i.to_le_bytes()[0],
+            _ => 0x42,
+        };
+        (byte, false)
     }
 
     // ------------------------------------------------------------------
@@ -530,26 +853,22 @@ impl Rainbow {
         (self.nt_ctrl[table] >> 6, self.nt_bank[table])
     }
 
-    /// The byte a non-CIRAM nametable holds at `addr`; `None` for CIRAM.
-    fn nt_byte(&self, addr: u16) -> Option<u8> {
+    /// The byte the nametable at `addr` holds, from whichever chip it is on.
+    fn nt_byte(&self, addr: u16) -> u8 {
         let local = usize::from(addr & 0x03FF);
         let (chip, bank) = self.nt_target(addr);
         let block = usize::from(bank) * 0x400 + local;
         match chip {
-            0 => None,
-            1 => Some(if self.chr_ram.is_empty() {
-                0
-            } else {
-                self.chr_ram[wrap(block, self.chr_ram.len())]
-            }),
+            // "Only the lower bit of the corresponding nametable bank
+            // register is used".
+            0 => self.ciram[usize::from(bank & 1) * 0x400 + local],
+            1 if self.chr_ram.is_empty() => 0,
+            1 => self.chr_ram[wrap(block, self.chr_ram.len())],
             // "Only the two lower bits of the corresponding nametable bank
             // register are used to address one of the four 1K blocks".
-            2 => Some(self.fpga[usize::from(bank & 0x03) * 0x400 + local]),
-            _ => Some(if self.chr_rom.is_empty() {
-                0
-            } else {
-                self.chr_rom[wrap(block, self.chr_rom.len())]
-            }),
+            2 => self.fpga[usize::from(bank & 0x03) * 0x400 + local],
+            _ if self.chr_rom.is_empty() => 0,
+            _ => self.chr_rom[wrap(block, self.chr_rom.len())],
         }
     }
 
@@ -680,8 +999,10 @@ impl Rainbow {
     }
 
     fn fpga_window(&self, addr: u16) -> usize {
+        debug_assert!((0x4800..=0x5FFF).contains(&addr), "${addr:04X}");
         match addr {
             0x4800..=0x4FFF => 0x1800 + usize::from(addr & 0x07FF),
+            // `$5000-$5FFF` (callers pass nothing else).
             _ => usize::from(self.fpga_bank & 1) * 0x1000 + usize::from(addr & 0x0FFF),
         }
     }
@@ -689,6 +1010,7 @@ impl Rainbow {
     /// The byte at `$6000-$FFFF` with vector redirection applied; `None`
     /// when nothing drives the bus.
     fn peek_prg(&self, addr: u16) -> Option<u8> {
+        debug_assert!(addr >= 0x6000, "${addr:04X}");
         match addr {
             0xFFFA if self.vec_ctrl & 0x01 != 0 => return Some(self.nmi_vec.to_le_bytes()[0]),
             0xFFFB if self.vec_ctrl & 0x01 != 0 => return Some(self.nmi_vec.to_le_bytes()[1]),
@@ -745,6 +1067,9 @@ impl Rainbow {
                 self.chr_ctrl = value & 0xF7;
                 self.rebuild_chr();
             }
+            0x4121 => self.bg_ext_hi = value & 0x1F,
+            0x4124 => self.fill_tile = value,
+            0x4125 => self.fill_attr = value & 0x03,
             0x4126..=0x4129 => self.nt_bank[usize::from(addr - 0x4126)] = value,
             0x412A..=0x412D => self.nt_ctrl[usize::from(addr - 0x412A)] = value & 0xEF,
             0x412E => self.nt_bank[4] = value,
@@ -787,12 +1112,38 @@ impl Rainbow {
             0x416D => self.nmi_vec = (self.nmi_vec & 0xFF00) | u16::from(value),
             0x416E => self.irq_vec = (self.irq_vec & 0x00FF) | (u16::from(value) << 8),
             0x416F => self.irq_vec = (self.irq_vec & 0xFF00) | u16::from(value),
+            0x4170 | 0x4171 | 0x4174 => self.win[usize::from(addr - 0x4170)] = value & 0x1F,
+            0x4172 | 0x4173 => self.win[usize::from(addr - 0x4170)] = value,
+            // "Values 240–255 are clamped to 239."
+            0x4175 => self.win[5] = value.min(239),
             0x4190 => self.wifi_cfg = value & 0x03,
+            0x41A0 => self.pulse1.ctrl = value,
+            0x41A3 => self.pulse2.ctrl = value,
+            0x41A1 => self.pulse1.period = (self.pulse1.period & 0x0F00) | u16::from(value),
+            0x41A4 => self.pulse2.period = (self.pulse2.period & 0x0F00) | u16::from(value),
+            0x41A7 => self.saw.period = (self.saw.period & 0x0F00) | u16::from(value),
+            0x41A2 => write_pulse_hi(&mut self.pulse1, value),
+            0x41A5 => write_pulse_hi(&mut self.pulse2, value),
+            0x41A6 => self.saw.rate = value & 0x3F,
+            0x41A8 => {
+                self.saw.period = (self.saw.period & 0x00FF) | (u16::from(value & 0x0F) << 8);
+                self.saw.enabled = value & 0x80 != 0;
+                if !self.saw.enabled {
+                    self.saw.step = 0;
+                    self.saw.acc = 0;
+                }
+            }
+            0x41A9 => self.audio_out = value & 0x07,
+            0x41AA => self.master_vol = value & 0x0F,
+            0x4200..=0x423F => self.spr_lo[usize::from(addr - 0x4200)] = value,
+            0x4240 => self.spr_hi = value & 0x07,
+            0x4241 => self.oam_slow_page = value & 0x07,
+            0x4242 => self.oam_ext_page = value & 0x07,
+            0x4243 => self.oam_limit = value & 0x3F,
             0x4193 => self.wifi_rx_page = value & 0x07,
             0x4194 => self.wifi_tx_page = value & 0x07,
-            // `$4191` / `$4192` writes (acknowledge, send) find no ESP;
-            // `$41FF` "must not be written by application software"; tier 2
-            // and 3 registers are not decoded by this tier.
+            // `$4191` / `$4192` writes (acknowledge, send) find no ESP, and
+            // `$41FF` "must not be written by application software".
             _ => {}
         }
     }
@@ -809,7 +1160,183 @@ impl Rainbow {
     }
 
     fn ram_tail_len(&self) -> usize {
-        self.prg_ram.len() + self.chr_ram.len() + FPGA_RAM_SIZE
+        T23_STATE_LEN
+            + self.prg_ram.len()
+            + self.chr_ram.len()
+            + FPGA_RAM_SIZE
+            + CIRAM_SIZE
+            + 256
+            + 64
+    }
+
+    /// The three channels' summed output, 0..=61 (two 4-bit pulses and the
+    /// saw's 5-bit accumulator), before the master volume.
+    fn audio_sum(&self) -> u8 {
+        self.pulse1.output() + self.pulse2.output() + self.saw.output()
+    }
+
+    /// The tier 2 and 3 state, in [`Rainbow::save_state`] order.
+    fn push_t23(&self, out: &mut Vec<u8>) {
+        for p in [&self.pulse1, &self.pulse2] {
+            out.push(p.ctrl);
+            out.extend_from_slice(&p.period.to_le_bytes());
+            out.push(u8::from(p.enabled));
+            out.extend_from_slice(&p.timer.to_le_bytes());
+            out.push(p.step);
+        }
+        out.push(self.saw.rate);
+        out.extend_from_slice(&self.saw.period.to_le_bytes());
+        out.push(u8::from(self.saw.enabled));
+        out.extend_from_slice(&self.saw.timer.to_le_bytes());
+        out.push(self.saw.step);
+        out.push(self.saw.acc);
+        out.extend_from_slice(&[
+            self.audio_out,
+            self.master_vol,
+            self.bg_ext_hi,
+            self.fill_tile,
+            self.fill_attr,
+        ]);
+        out.extend_from_slice(&self.win);
+        out.extend_from_slice(&[
+            self.spr_hi,
+            self.oam_slow_page,
+            self.oam_ext_page,
+            self.oam_limit,
+            self.oam_addr,
+            u8::from(self.sprite_16)
+                | (u8::from(self.mask_render) << 1)
+                | (u8::from(self.render_window) << 2)
+                | (u8::from(self.split_active) << 3),
+        ]);
+        out.extend_from_slice(&self.bg_ext_latch.to_le_bytes());
+        out.extend_from_slice(&[
+            self.split_attr,
+            self.split_col,
+            self.spr_fetch,
+            self.spr_count,
+        ]);
+        out.extend_from_slice(&self.spr_list);
+        out.push(self.routine);
+        out.extend_from_slice(&self.routine_pos.to_le_bytes());
+        out.extend_from_slice(&self.routine_next.to_le_bytes());
+    }
+
+    /// Decode and check the block [`Self::push_t23`] wrote into a scratch
+    /// copy; [`Rainbow::load_state`] assigns it only once every field of
+    /// the blob has passed.
+    fn decode_t23(r: &mut Reader<'_>) -> Result<T23, MapperError> {
+        let mut pulses = [Vrc6Pulse::default(), Vrc6Pulse::default()];
+        for p in &mut pulses {
+            p.ctrl = r.u8();
+            p.period = r.u16();
+            p.enabled = r.u8() != 0;
+            p.timer = r.u16();
+            p.step = r.u8();
+        }
+        let mut saw = Vrc6Saw {
+            rate: r.u8(),
+            period: r.u16(),
+            ..Vrc6Saw::default()
+        };
+        saw.enabled = r.u8() != 0;
+        saw.timer = r.u16();
+        saw.step = r.u8();
+        saw.acc = r.u8();
+        let [audio_out, master_vol, bg_ext_hi, fill_tile, fill_attr] = r.arr::<5>();
+        let win: [u8; 6] = r.arr();
+        let [spr_hi, slow, ext, limit, oam_addr, flags] = r.arr::<6>();
+        let bg_ext_latch = r.u16();
+        let [split_attr, split_col, spr_fetch, spr_count] = r.arr::<4>();
+        let spr_list: [u8; 8] = r.arr();
+        let routine = r.u8();
+        let routine_pos = r.u16();
+        let routine_next = r.u16();
+        let bad = pulses
+            .iter()
+            .any(|p| p.period > 0x0FFF || p.timer > 0x0FFF || p.step > 0x0F)
+            || saw.rate > 0x3F
+            || saw.period > 0x0FFF
+            || saw.timer > 0x0FFF
+            || saw.step > 13
+            || audio_out > 7
+            || master_vol > 15
+            || bg_ext_hi > 0x1F
+            || fill_attr > 3
+            || win[0] > 31
+            || win[1] > 31
+            || win[4] > 31
+            || win[5] > 239
+            || spr_hi > 7
+            || slow > 7
+            || ext > 7
+            || limit > 63
+            || flags > 0x0F
+            || (bg_ext_latch != NO_BG_EXT && bg_ext_latch > 0x07FF)
+            || split_attr > 4
+            || spr_count > 8
+            || spr_list.iter().any(|&i| i > 63)
+            || routine > 2;
+        if bad {
+            return Err(MapperError::Invalid(
+                "mapper 682 audio or extended-mode state holds a value no write produces".into(),
+            ));
+        }
+        Ok(T23 {
+            pulses,
+            saw,
+            regs: [audio_out, master_vol, bg_ext_hi, fill_tile, fill_attr],
+            win,
+            oam: [spr_hi, slow, ext, limit, oam_addr, flags],
+            bg_ext_latch,
+            counters: [split_attr, split_col, spr_fetch, spr_count],
+            spr_list,
+            routine,
+            routine_pos,
+            routine_next,
+        })
+    }
+
+    const fn apply_t23(&mut self, t: T23) {
+        let T23 {
+            pulses,
+            saw,
+            regs: [audio_out, master_vol, bg_ext_hi, fill_tile, fill_attr],
+            win,
+            oam: [spr_hi, slow, ext, limit, oam_addr, flags],
+            bg_ext_latch,
+            counters: [split_attr, split_col, spr_fetch, spr_count],
+            spr_list,
+            routine,
+            routine_pos,
+            routine_next,
+        } = t;
+        [self.pulse1, self.pulse2] = pulses;
+        self.saw = saw;
+        self.audio_out = audio_out;
+        self.master_vol = master_vol;
+        self.bg_ext_hi = bg_ext_hi;
+        self.fill_tile = fill_tile;
+        self.fill_attr = fill_attr;
+        self.win = win;
+        self.spr_hi = spr_hi;
+        self.oam_slow_page = slow;
+        self.oam_ext_page = ext;
+        self.oam_limit = limit;
+        self.oam_addr = oam_addr;
+        self.sprite_16 = flags & 1 != 0;
+        self.mask_render = flags & 2 != 0;
+        self.render_window = flags & 4 != 0;
+        self.split_active = flags & 8 != 0;
+        self.bg_ext_latch = bg_ext_latch;
+        self.split_attr = split_attr;
+        self.split_col = split_col;
+        self.spr_fetch = spr_fetch;
+        self.spr_count = spr_count;
+        self.spr_list = spr_list;
+        self.routine = routine;
+        self.routine_pos = routine_pos;
+        self.routine_next = routine_next;
     }
 }
 
@@ -843,12 +1370,16 @@ impl Mapper for Rainbow {
     }
 
     fn caps(&self) -> MapperCaps {
-        MapperCaps::CYCLE_IRQ
+        MapperCaps {
+            audio: cfg!(feature = "mapper-audio"),
+            ..MapperCaps::CYCLE_IRQ
+        }
     }
 
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
         match addr {
             0x4100..=0x41FF => self.peek_register(addr).is_none(),
+            0x4200..=0x47FF => self.routine_at(addr).is_none(),
             0x4800..=0x5FFF => false,
             0x6000..=0xFFFF => self.peek_prg(addr).is_none(),
             _ => true,
@@ -874,6 +1405,20 @@ impl Mapper for Rainbow {
                 self.step_auto_addr();
                 v
             }
+            0x4200..=0x47FF => match self.routine_at(addr) {
+                Some((kind, pos)) => {
+                    let (byte, last) = self.routine_byte(kind, pos);
+                    if last {
+                        self.routine = 0;
+                    } else {
+                        self.routine = kind;
+                        self.routine_pos = pos + 1;
+                        self.routine_next = addr.wrapping_add(1);
+                    }
+                    byte
+                }
+                None => 0,
+            },
             _ => self.cpu_peek(addr),
         }
     }
@@ -881,6 +1426,9 @@ impl Mapper for Rainbow {
     fn cpu_peek(&mut self, addr: u16) -> u8 {
         match addr {
             0x4100..=0x41FF => self.peek_register(addr).unwrap_or(0),
+            0x4200..=0x47FF => self
+                .routine_at(addr)
+                .map_or(0, |(kind, pos)| self.routine_byte(kind, pos).0),
             0x4800..=0x5FFF => self.fpga[self.fpga_window(addr)],
             0x6000..=0xFFFF => self.peek_prg(addr).unwrap_or(0),
             _ => 0,
@@ -889,7 +1437,7 @@ impl Mapper for Rainbow {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         match addr {
-            0x4100..=0x41FF => self.write_register(addr, value),
+            0x4100..=0x4243 => self.write_register(addr, value),
             0x4800..=0x5FFF => {
                 let i = self.fpga_window(addr);
                 self.fpga[i] = value;
@@ -920,10 +1468,12 @@ impl Mapper for Rainbow {
         self.apu_window_peek(addr)
     }
 
-    fn apu_window_peek(&self, _addr: u16) -> Option<u8> {
-        // The IPCM sample (`$41A9` bit 2) is tier 2; until then the board
-        // drives nothing at `$4011`.
-        None
+    fn apu_window_peek(&self, addr: u16) -> Option<u8> {
+        // "When IPCM is enabled through bit 2 of $41A9, reading $4011
+        // returns the sum of Rainbow's three internal audio channels …
+        // shifted left by one bit, producing an even value between 0 and
+        // 122." Per-channel volumes apply; `$41AA` does not.
+        (addr == 0x4011 && self.audio_out & 0x04 != 0).then(|| self.audio_sum() << 1)
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
@@ -932,8 +1482,8 @@ impl Mapper for Rainbow {
 
     fn ppu_peek(&self, addr: u16) -> u8 {
         match addr & 0x3FFF {
-            0x0000..=0x1FFF => self.chr_byte(addr),
-            a => self.nt_byte(0x2000 | (a & 0x0FFF)).unwrap_or(0),
+            0x0000..=0x1FFF => self.bg_pattern(addr),
+            a => self.nt_view(0x2000 | (a & 0x0FFF)),
         }
     }
 
@@ -959,6 +1509,7 @@ impl Mapper for Rainbow {
                 self.chr_ram[i] = value;
             }
             Src::Fpga(o) => self.fpga[(o + low) & 0x0FFF] = value,
+            Src::None if self.chr_ctrl >> 6 == 3 => self.ciram[a & (CIRAM_SIZE - 1)] = value,
             Src::Rom(_) | Src::None => {}
         }
     }
@@ -971,7 +1522,7 @@ impl Mapper for Rainbow {
     }
 
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
-        self.nt_byte(addr)
+        Some(self.nt_view(addr))
     }
 
     fn nametable_write(&mut self, addr: u16, value: u8) -> bool {
@@ -979,7 +1530,10 @@ impl Mapper for Rainbow {
         let (chip, bank) = self.nt_target(addr);
         let block = usize::from(bank) * 0x400 + local;
         match chip {
-            0 => false,
+            0 => {
+                self.ciram[usize::from(bank & 1) * 0x400 + local] = value;
+                true
+            }
             1 => {
                 if !self.chr_ram.is_empty() {
                     let i = wrap(block, self.chr_ram.len());
@@ -1024,6 +1578,172 @@ impl Mapper for Rainbow {
         self.det_last_addr = addr;
     }
 
+    fn chr_reads_are_pure(&self) -> bool {
+        // A sprite pattern read advances the Sprite Extended Mode fetch
+        // count (`spr_fetch`), which is part of the save state.
+        false
+    }
+
+    fn ppu_read_sprite(&mut self, addr: u16) -> u8 {
+        if self.spr_fetch == 0 {
+            self.evaluate_sprites();
+        }
+        let slot = self.spr_fetch / 2;
+        self.spr_fetch = self.spr_fetch.saturating_add(1);
+        if self.chr_ctrl & 0x20 != 0 && self.rendering() && slot < self.spr_count {
+            let i = usize::from(self.spr_list[usize::from(slot)]);
+            // "CHR bank size is fixed in this mode (4K or 8K depending on
+            // sprite size)": 8x8 takes `$4240` bits 0-2 (1M steps), 8x16
+            // bits 0-1 (2M steps).
+            return if self.sprite_16 {
+                let bank = usize::from(self.spr_lo[i]) | (usize::from(self.spr_hi & 0x03) << 8);
+                self.chr_banked(bank, 0x2000, addr & 0x1FFF)
+            } else {
+                let bank = usize::from(self.spr_lo[i]) | (usize::from(self.spr_hi & 0x07) << 8);
+                self.chr_banked(bank, 0x1000, addr & 0x0FFF)
+            };
+        }
+        self.chr_byte(addr)
+    }
+
+    fn peek_ex_attribute(&mut self, v: u16) -> Option<ExAttribute> {
+        let ctrl = self.nt_ctrl[usize::from((v >> 10) & 0x03)];
+        let ext = self.ext_byte(ctrl, usize::from(v & 0x03FF));
+        // "10: Background Extended Mode": the tile's pattern fetches use the
+        // per-tile 4K bank; "01: Attribute Extended Mode": its palette.
+        self.bg_ext_latch = if ctrl & 0x02 != 0 {
+            self.bg_ext_bank(ext)
+        } else {
+            NO_BG_EXT
+        };
+        (ctrl & 0x01 != 0).then_some(ExAttribute {
+            palette: ext >> 6,
+            chr_bank: if self.bg_ext_latch == NO_BG_EXT {
+                0
+            } else {
+                self.bg_ext_latch
+            },
+        })
+    }
+
+    fn bg_split_state(&mut self, scanline_y: u16, _coarse_x: u16) -> Option<BgSplitState> {
+        // "34 background tiles are fetched per scanline", counted from the
+        // line's start: fetches 0-31 are screen columns 2-33 of this line,
+        // 32-33 columns 0-1 of the next ("according to the absolute screen
+        // position of the tile", so the coarse scroll the PPU passes is not
+        // used). Columns wrap at 32.
+        let k = self.split_col;
+        self.split_col = self.split_col.saturating_add(1);
+        self.split_active = false;
+        self.split_attr = 0;
+        if self.chr_ctrl & 0x10 == 0 || k >= 34 {
+            return None;
+        }
+        let (col, y) = if k < 32 {
+            ((k + 2) & 0x1F, scanline_y)
+        } else if self.in_frame {
+            (k - 32, u16::from(self.scanline) + 1)
+        } else {
+            // The pre-render line prefetches line 0's first two tiles.
+            (k - 32, 0)
+        };
+        let within = |v: u16, start: u16, stop: u16| {
+            if start <= stop {
+                (start..=stop).contains(&v)
+            } else {
+                v >= start || v <= stop
+            }
+        };
+        if y >= 240
+            || !within(
+                u16::from(col),
+                u16::from(self.win[0]),
+                u16::from(self.win[1]),
+            )
+            || !within(y, u16::from(self.win[2]), u16::from(self.win[3]))
+        {
+            return None;
+        }
+        // "$4174 … The source column wraps modulo 32"; "$4175 … The source
+        // position wraps modulo 240".
+        let src_col = u16::from((col + self.win[4]) & 0x1F);
+        let src_row = (y + u16::from(self.win[5])) % 240;
+        let ctrl = self.nt_ctrl[4];
+        let ext = self.ext_byte(ctrl, usize::from((src_row / 8) * 32 + src_col));
+        self.split_active = true;
+        if ctrl & 0x01 != 0 {
+            self.split_attr = (ext >> 6) + 1;
+        }
+        self.bg_ext_latch = if ctrl & 0x02 != 0 {
+            self.bg_ext_bank(ext)
+        } else {
+            NO_BG_EXT
+        };
+        Some(BgSplitState {
+            nt_addr: 0x2000 | ((src_row / 8) << 5) | src_col,
+            at_addr: 0x23C0 | ((src_row / 32) << 3) | (src_col >> 2),
+            fine_y: (src_row & 0x07).to_le_bytes()[0],
+            chr_bank: 0,
+        })
+    }
+
+    fn notify_scanline_start(&mut self) {
+        self.render_window = true;
+        self.split_col = 0;
+        self.spr_fetch = 0;
+    }
+
+    fn notify_vblank(&mut self) {
+        self.render_window = false;
+        self.split_active = false;
+        self.split_attr = 0;
+        self.bg_ext_latch = NO_BG_EXT;
+    }
+
+    fn notify_ppu_register_write(&mut self, addr: u16, value: u8) {
+        // "The mapper tracks OAM updates by observing CPU writes to $2003
+        // and $2004." The PPU decodes three address bits, so mirrors count.
+        match addr & 0x2007 {
+            0x2000 => self.sprite_16 = value & 0x20 != 0,
+            0x2001 => self.mask_render = value & 0x18 != 0,
+            0x2003 => self.oam_addr = value,
+            0x2004 => {
+                self.shadow_oam[usize::from(self.oam_addr)] = value;
+                self.oam_addr = self.oam_addr.wrapping_add(1);
+            }
+            _ => {}
+        }
+    }
+
+    fn snoops_oam_dma(&self) -> bool {
+        true
+    }
+
+    fn notify_oam_dma(&mut self, page: &[u8; 256]) {
+        // "On original NES/Famicom hardware, this also supports OAM DMA
+        // through $4014": the DMA's 256 writes land from OAMADDR on.
+        for (i, &b) in (0..=u8::MAX).zip(page.iter()) {
+            self.shadow_oam[usize::from(self.oam_addr.wrapping_add(i))] = b;
+        }
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    fn mix_audio(&mut self) -> i32 {
+        // "Channels registers work exactly like VRC6 audio expansion": the
+        // VRC6 level (`VRC6_MIX_SCALE`), scaled by the `$41AA` master volume,
+        // on the cartridge audio path when EXP6 or EXP9 is enabled (`$41A9`
+        // bits 0-1; both off after reset, so a game hears nothing until it
+        // turns one on).
+        if self.audio_out & 0x03 != 0 {
+            (i32::from(self.audio_sum()) - 30)
+                * i32::from(VRC6_MIX_SCALE)
+                * i32::from(self.master_vol)
+                / 15
+        } else {
+            0
+        }
+    }
+
     fn notify_cpu_cycle(&mut self) {
         // In-Frame: cleared after three M2 cycles with no PPU read, as the
         // MMC5's (the scanline IRQ "is very close to MMC5's").
@@ -1042,6 +1762,12 @@ impl Mapper for Rainbow {
         // increments once per detected falling edge of M2 and wraps after 255."
         if self.scan_pending {
             self.scan_jitter = self.scan_jitter.wrapping_add(1);
+        }
+        #[cfg(feature = "mapper-audio")]
+        {
+            self.pulse1.clock();
+            self.pulse2.clock();
+            self.saw.clock();
         }
         // "This bit is toggled on every falling edge of M2."
         self.parity = !self.parity;
@@ -1078,7 +1804,8 @@ impl Mapper for Rainbow {
     fn debug_info(&self) -> MapperDebugInfo {
         let hex = |v: u32| format!("{v:#06x}");
         let mut prg_banks = Vec::new();
-        prg_banks.push((String::from("$4100 mode"), hex(u32::from(self.prg_mode))));
+        let hex8 = |v: u8| format!("{v:#04x}");
+        prg_banks.push((String::from("$4100 mode"), hex8(self.prg_mode)));
         for i in 0..8 {
             prg_banks.push((
                 format!("${:04X}/${:04X}", 0x4108 + i, 0x4118 + i),
@@ -1091,12 +1818,9 @@ impl Mapper for Rainbow {
                 hex((u32::from(self.wram_hi[i]) << 8) | u32::from(self.wram_lo[i])),
             ));
         }
-        prg_banks.push((
-            String::from("$4115 FPGA-RAM"),
-            hex(u32::from(self.fpga_bank)),
-        ));
+        prg_banks.push((String::from("$4115 FPGA-RAM"), hex8(self.fpga_bank)));
         let mut chr_banks = Vec::new();
-        chr_banks.push((String::from("$4120 ctrl"), hex(u32::from(self.chr_ctrl))));
+        chr_banks.push((String::from("$4120 ctrl"), hex8(self.chr_ctrl)));
         for i in 0..16 {
             chr_banks.push((
                 format!("${:04X}/${:04X}", 0x4130 + i, 0x4140 + i),
@@ -1144,6 +1868,7 @@ impl Mapper for Rainbow {
                 ),
             ],
             irq_kind: "PPU scanline + CPU cycle (Rainbow)",
+            expansion_audio: Some("Rainbow (VRC6-like + IPCM)"),
             ..MapperDebugInfo::default()
         }
     }
@@ -1198,9 +1923,14 @@ impl Mapper for Rainbow {
         }
         out.extend_from_slice(&bits.to_le_bytes());
         debug_assert_eq!(out.len(), FIXED_STATE_LEN);
+        self.push_t23(&mut out);
+        debug_assert_eq!(out.len(), FIXED_STATE_LEN + T23_STATE_LEN);
         out.extend_from_slice(&self.prg_ram);
         out.extend_from_slice(&self.chr_ram);
         out.extend_from_slice(&self.fpga);
+        out.extend_from_slice(&self.ciram);
+        out.extend_from_slice(&self.shadow_oam);
+        out.extend_from_slice(&self.spr_lo);
         out
     }
 
@@ -1250,6 +1980,7 @@ impl Mapper for Rainbow {
         let wifi_tx_page = r.u8();
         let bits = r.u16();
         debug_assert_eq!(r.pos, FIXED_STATE_LEN);
+        let t23 = Self::decode_t23(&mut r)?;
 
         // Refuse anything a write could not have produced, before changing
         // a single field.
@@ -1270,6 +2001,10 @@ impl Mapper for Rainbow {
             // detector has seen its two matches.
             || (bits & 0b100 != 0 && reads_since_detect == 0)
             || (bits & 0b1000 != 0 && det_match_count != 2)
+            // The detector remembers a PPU address or nothing, and a match
+            // is only ever counted on a nametable address.
+            || (det_last_addr > 0x3FFF && det_last_addr != DET_NO_ADDR)
+            || (det_match_count != 0 && !(0x2000..=0x2FFF).contains(&det_last_addr))
             || (bits & 0b10 == 0 && scan_jitter != 0)
             || det_idle_cycles > 3
             || auto_addr > 0x1FFF
@@ -1313,6 +2048,7 @@ impl Mapper for Rainbow {
         self.wifi_cfg = wifi_cfg;
         self.wifi_rx_page = wifi_rx_page;
         self.wifi_tx_page = wifi_tx_page;
+        self.apply_t23(t23);
         let bit = |i: u16| bits >> i & 1 != 0;
         self.scan_enabled = bit(0);
         self.scan_pending = bit(1);
@@ -1324,7 +2060,8 @@ impl Mapper for Rainbow {
         self.cpu_a = bit(7);
         self.cpu_i = bit(8);
         self.cpu_pending = bit(9);
-        let mut pos = FIXED_STATE_LEN;
+        // The tier 2-3 block was checked with the rest above.
+        let mut pos = FIXED_STATE_LEN + T23_STATE_LEN;
         let n = self.prg_ram.len();
         self.prg_ram.copy_from_slice(&data[pos..pos + n]);
         pos += n;
@@ -1332,6 +2069,12 @@ impl Mapper for Rainbow {
         self.chr_ram.copy_from_slice(&data[pos..pos + n]);
         pos += n;
         self.fpga.copy_from_slice(&data[pos..pos + FPGA_RAM_SIZE]);
+        pos += FPGA_RAM_SIZE;
+        self.ciram.copy_from_slice(&data[pos..pos + CIRAM_SIZE]);
+        pos += CIRAM_SIZE;
+        self.shadow_oam.copy_from_slice(&data[pos..pos + 256]);
+        pos += 256;
+        self.spr_lo.copy_from_slice(&data[pos..pos + 64]);
         self.rebuild_prg();
         self.rebuild_chr();
         Ok(())
@@ -1348,6 +2091,27 @@ const FIXED_STATE_LEN: usize = 1 // version
     + 1 + 2 + 2 // vectors
     + 3 // Wi-Fi
     + 2; // flags
+
+/// The tier 2-3 save-state block, decoded and checked.
+struct T23 {
+    pulses: [Vrc6Pulse; 2],
+    saw: Vrc6Saw,
+    regs: [u8; 5],
+    win: [u8; 6],
+    oam: [u8; 6],
+    bg_ext_latch: u16,
+    counters: [u8; 4],
+    spr_list: [u8; 8],
+    routine: u8,
+    routine_pos: u16,
+    routine_next: u16,
+}
+
+/// Bytes of the tier 2-3 block ([`Rainbow::push_t23`]).
+const T23_STATE_LEN: usize = 2 * 7 + 8 // pulses, saw
+    + 5 + 6 + 6 // audio / fill, window, sprite + OAM
+    + 2 + 4 + 8 // ext latch, split / sprite counters, sprite list
+    + 1 + 2 + 2; // OAM routine
 
 /// A cursor over a length-checked save-state blob.
 struct Reader<'a> {
