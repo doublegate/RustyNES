@@ -269,8 +269,8 @@ fn non_ciram_nametables_work_through_the_ppu() {
 }
 
 /// Tiers 2 and 3 on the console: the 6502 runs the auto-generated OAM slow
-/// update (`JSR $4280`, 64 sprites from the `$4F00` shadow page) and reads
-/// the result back through `$2003` / `$2004`; then, with pulse 1 at full
+/// update (`JSR $4280`, 64 sprites from the `$4F00` shadow page), then the
+/// ext update (`JSR $4282`), and reads the slow update's result back through `$2003` / `$2004`; then, with pulse 1 at full
 /// volume ("ignore duty") and IPCM on (`$41A9` bit 2), it reads the IPCM
 /// sample at `$4011`: 15, doubled.
 #[test]
@@ -285,18 +285,32 @@ fn the_oam_routine_and_ipcm_work_on_the_console() {
         0xA9, 0x3F, 0x8D, 0x43, 0x42,             // 64 sprites
         0xA9, 0x00, 0x8D, 0x03, 0x20,             // OAMADDR 0
         0x20, 0x80, 0x42,                         // JSR $4280
+        // The `RTS`'s second-cycle read ended the slow update, so `$4282`
+        // is the ext update's entry again, not the slow update's third byte.
+        0x20, 0x82, 0x42,                         // JSR $4282
+        0xA9, 0x77, 0x85, 0x12,                   // $12 = $77: it returned
+        // Had `$4282` been the slow update's third byte, its `STA $2004`
+        // would have stored A (the last shadow byte) to OAM[0].
+        0xA9, 0x00, 0x8D, 0x03, 0x20,
+        0xAD, 0x04, 0x20, 0x85, 0x13,             // $13 = OAM[0]
         0xA9, 0x05, 0x8D, 0x03, 0x20,
         0xAD, 0x04, 0x20, 0x85, 0x10,             // $10 = OAM[5]
         0xA9, 0x8F, 0x8D, 0xA0, 0x41,             // pulse 1: volume 15
         0xA9, 0x80, 0x8D, 0xA2, 0x41,             // enable
         0xA9, 0x04, 0x8D, 0xA9, 0x41,             // IPCM on
         0xAD, 0x11, 0x40, 0x85, 0x11,             // $11 = $4011
-        0x4C, 0x45, 0x80,                         // JMP *
+        0x4C, 0x56, 0x80,                         // JMP *
     ];
     let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
     for _ in 0..4 {
         nes.run_frame();
     }
+    assert_eq!(nes.peek(0x0012), 0x77, "JSR $4282 returned");
+    assert_eq!(
+        nes.peek(0x0013),
+        0x5A,
+        "and ran the ext update, not the slow one"
+    );
     assert_eq!(nes.peek(0x0010), 0x05 ^ 0x5A, "OAM byte 5 came from $4F05");
     assert_eq!(nes.peek(0x0011), 30, "the IPCM sample");
 }
