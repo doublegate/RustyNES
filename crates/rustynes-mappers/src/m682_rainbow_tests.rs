@@ -1898,3 +1898,28 @@ fn an_interrupt_inside_a_routine_resumes_it() {
     assert_eq!(m.cpu_read(at + 1), 0x31);
     assert_eq!(m.routine, 1);
 }
+
+#[test]
+fn an_abandoned_ext_update_does_not_shut_the_slow_entry() {
+    let mut m = board();
+    m.cpu_write(0x4243, 0);
+    assert_eq!(m.cpu_read(0x4282), 0xA9);
+    assert_eq!(m.routine, 2);
+    // Never returned; later the game calls the slow update.
+    assert!(!m.cpu_read_unmapped(0x4280));
+    assert_eq!(m.cpu_read(0x4280), 0xA9);
+    assert_eq!(m.routine, 1);
+}
+
+#[test]
+fn a_window_tile_fetches_its_patterns_from_its_extended_bank() {
+    let mut m = Rainbow::new(prg(8), chr(0x4000), 0, 0, 0).unwrap();
+    m.cpu_write(0x4120, 0x10);
+    m.cpu_write(0x4171, 31);
+    m.cpu_write(0x4173, 239);
+    m.cpu_write(0x412F, 0x02 | (1 << 2)); // window BG extended, data in 2nd 1K
+    m.cpu_write(0x5000 + 0x400 + 2, 0x07); // source tile (0, 2): 4K bank 7
+    rendering(&mut m);
+    assert!(m.bg_split_state(0, 0).is_some());
+    assert_eq!(chr_page(&mut m, 0x0000), 7 * 8);
+}

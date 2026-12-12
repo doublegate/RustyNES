@@ -365,8 +365,8 @@ pub struct Rainbow {
     spr_fetch: u8,
     spr_count: u8,
     spr_list: [u8; 8],
-    /// The auto-generated OAM routine being served: 0 none, 1 slow, 2 ext;
-    /// the byte index into it, and the address its next byte is read from.
+    /// The auto-generated OAM routine under way: 0 none, 1 slow, 2 ext. Its
+    /// bytes are served by offset from its entry point (`routine_at`).
     routine: u8,
 
     /// Resolved `$8000-$FFFF` in 4 KiB slots.
@@ -692,7 +692,8 @@ impl Rainbow {
         }
     }
 
-    /// A pattern byte from a 4 KiB bank of the `$4120` chip, ignoring the
+    /// A pattern byte from a `size`-byte bank (4 KiB, or 8 KiB for 8x16
+    /// sprites) of the `$4120` chip, ignoring the
     /// CHR banking registers (Background and Sprite Extended Modes): CHR-ROM
     /// and CHR-RAM by `bank`, FPGA-RAM and CIRAM at their fixed mapping.
     fn chr_banked(&self, bank: usize, size: usize, addr: u16) -> u8 {
@@ -808,8 +809,14 @@ impl Rainbow {
     fn routine_at(&self, addr: u16) -> Option<(u8, u16)> {
         if self.routine != 0 {
             let pos = addr.wrapping_sub(Self::routine_base(self.routine));
-            return (pos < self.routine_len(self.routine)).then_some((self.routine, pos));
+            if pos < self.routine_len(self.routine) {
+                return Some((self.routine, pos));
+            }
         }
+        // Outside a routine under way, an entry point starts one: so a
+        // routine abandoned without its `RTS` (a handler that never returns)
+        // does not latch the other entry point shut. (Inside the slow
+        // update's range, `$4282` stays its third byte.)
         match addr {
             0x4280 => Some((1, 0)),
             0x4282 => Some((2, 0)),
@@ -829,7 +836,7 @@ impl Rainbow {
         stores * 5 + 1
     }
 
-    /// Byte `pos` of routine `kind`, and whether it is the last (`RTS`).
+    /// Byte `pos` of routine `kind` (the last is its `RTS`).
     ///
     /// The document gives the entry points, the data layout and the cost
     /// ("1548 cycles including the initial jsr and the final rts" for 64
@@ -838,7 +845,7 @@ impl Rainbow {
     /// exactly that: 256 x 6 + 12 = 1548 and 64 x 6 + 12 = 396. The slow
     /// update stores each shadow byte to `$2004`; the ext update stores
     /// every fourth byte to `$4200 + i`.
-    fn routine_byte(&self, kind: u8, pos: u16) -> (u8, bool) {
+    fn routine_byte(&self, kind: u8, pos: u16) -> u8 {
         let sprites = u16::from(self.oam_limit & 0x3F) + 1;
         let (n, page) = if kind == 1 {
             (sprites * 4, self.oam_slow_page)
@@ -846,12 +853,12 @@ impl Rainbow {
             (sprites, self.oam_ext_page)
         };
         if pos >= n * 5 {
-            return (0x60, true);
+            return 0x60;
         }
         let i = pos / 5;
         let src = if kind == 1 { i } else { i * 4 };
         let data = self.fpga[0x1800 + usize::from(page & 0x07) * 0x100 + usize::from(src)];
-        let byte = match (pos % 5, kind) {
+        match (pos % 5, kind) {
             (0, _) => 0xA9,
             (1, _) => data,
             (2, _) => 0x8D,
@@ -860,8 +867,7 @@ impl Rainbow {
             // `$4200 + i`, `i` < 64.
             (3, _) => i.to_le_bytes()[0],
             _ => 0x42,
-        };
-        (byte, false)
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1446,7 +1452,7 @@ impl Mapper for Rainbow {
                     // it ends at the `RTS`'s second-cycle read of the byte
                     // after it (`notify_floating_read`).
                     self.routine = kind;
-                    self.routine_byte(kind, pos).0
+                    self.routine_byte(kind, pos)
                 }
                 None => 0,
             },
@@ -1459,7 +1465,7 @@ impl Mapper for Rainbow {
             0x4100..=0x41FF => self.peek_register(addr).unwrap_or(0),
             0x4200..=0x47FF => self
                 .routine_at(addr)
-                .map_or(0, |(kind, pos)| self.routine_byte(kind, pos).0),
+                .map_or(0, |(kind, pos)| self.routine_byte(kind, pos)),
             0x4800..=0x5FFF => self.fpga[self.fpga_window(addr)],
             0x6000..=0xFFFF => self.peek_prg(addr).unwrap_or(0),
             _ => 0,

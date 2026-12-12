@@ -412,7 +412,9 @@ pub trait Mapper: Send {
     /// through $4014", `rainbow-net` `NES/mapper-doc.md`). The page is
     /// handed over whole when the DMA is armed rather than byte by byte
     /// from inside the DMA engine; the CPU is halted for the whole
-    /// transfer, so nothing it runs can tell the difference. Called only on
+    /// transfer, so nothing it runs can tell the difference (a board reading
+    /// its copy while the PPU renders during the DMA would see it complete
+    /// early, which no documented board does). Called only on
     /// boards that declare [`Self::snoops_oam_dma`]. Default: nothing.
     fn notify_oam_dma(&mut self, _page: &[u8; 256]) {}
 

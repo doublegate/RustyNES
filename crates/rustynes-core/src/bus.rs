@@ -6283,8 +6283,9 @@ mod oam_dma_snoop_tests {
             bus.cpu_write(0x0300 + u16::from(i), i ^ 0x5A);
         }
         // From a non-zero OAMADDR, and with the DMA clocked to completion
-        // (the frame runs it), so a second notification from the DMA
-        // engine itself would show as a difference.
+        // (the frame runs it), so the transfer itself is exercised. (A
+        // second, identical notification would leave the same state; this
+        // checks what the board ends up holding, not how often it heard.)
         bus.cpu_write(0x2003, 0x10);
         bus.cpu_write(0x4014, 0x03);
         by_dma.run_frame();
