@@ -139,6 +139,15 @@ cycle-accurate core later replaced.
   repository. Run on #710 it reports the unanswered 08:00 round that merge
   skipped. `docs/agents/ci-and-release.md` makes running it the merge rule.
   Developer tooling only; no emulator change.
+- **`pr-merge-ready.sh` has an offline selftest, in CI, and three follow-ups
+  from #721's final review round.** `scripts/ci/pr-merge-ready-selftest.sh`
+  serves fixtures through a `gh` stub on PATH and checks the ready verdict and
+  every FAIL line the script can print (40 cases, about a second, no network);
+  CI's lint job runs it beside the reviewer selftest. The script now pins
+  `LC_ALL=C`, because its verdicts compare timestamps as strings; asks for
+  `per_page=100` on its comment and review lists; and takes
+  `--required-check NAME` (repeatable) to replace the default `CI success` for
+  a repository given with `-R`. Developer tooling only; no emulator change.
 
 ### Fixed
 
