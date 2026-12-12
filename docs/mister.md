@@ -260,6 +260,9 @@ column `sync`, flag bit 4 of every `obs.bin` record, and therefore the
 instruction's opcode fetch and on the discarded fetch that opens an interrupt
 sequence (Visual6502 wiki, "6502 Timing States"); the 2A03 brings no SYNC pin
 out, so it is the CPU core's T1 state recovered from the instruction boundary.
+A DMA that steals the bus on an opcode fetch does not move SYNC onto its
+halt or transfer cycles: SYNC marks the CPU's own completed opcode read
+(`sync_bit_is_observation_only.rs` pins this with a looping DMC sample).
 It is opt-in because this repository's testbench consumes the default
 artifacts: `tb/checkpoint.h`'s decoder rejects flag bit 4 and the CSV readers
 expect 23 columns. Without `--sync` every artifact is byte-identical to the

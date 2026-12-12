@@ -1104,8 +1104,12 @@ impl Nes {
 
     /// v3.7.4 DB-3 — copy the trace records that started at or after CPU cycle
     /// `cycle`, oldest first: what the guest profiler has not yet attributed.
-    /// The ring is in cycle order, so this is a binary search plus a copy of
-    /// the tail.
+    /// This is a binary search plus a copy of the tail, so it relies on the
+    /// ring being in cycle order, which holds within one timeline. A reset,
+    /// power cycle or state load can move the cycle counter backwards; the
+    /// profiler clears the ring when it starts and restarts when
+    /// [`Self::timeline_generation`] changes, so it never searches a ring that
+    /// spans two timelines.
     #[cfg(feature = "guest-profiler")]
     #[must_use]
     pub fn trace_since(&self, cycle: u64) -> alloc::vec::Vec<TraceRec> {

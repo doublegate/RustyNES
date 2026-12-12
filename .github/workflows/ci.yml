@@ -552,6 +552,7 @@ jobs:
         run: |
           cargo clippy -p rustynes-core --all-targets --features guest-profiler -- -D warnings
           cargo clippy -p rustynes-mcp -p rustynes-dap --all-targets --features rustynes-mcp/guest-profiler,rustynes-dap/guest-profiler -- -D warnings
+          cargo clippy -p rustynes-frontend --all-targets --features guest-profiler -- -D warnings
       # The HARNESS's trace-gated binaries, which the four steps above do not
       # reach: they lint `rustynes-core` with each feature, and
       # `cpu_boot_trace_diff` / `irq_trace_diff` live behind the same feature
