@@ -534,8 +534,8 @@ cycle-accurate core later replaced.
   TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
   `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
   and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
-  `cycle_count`) are attributed on uncertainty. No existing comment was
-  changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
+  `cycle_count`) are attributed on uncertainty. No existing in-body
+  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
   other files that cite reference-emulator source without a matching header,
   for the maintainer's decision; none of them was changed. This is a record
   of what was found and attributed, not a clearance, and it needs outside
