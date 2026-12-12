@@ -62,7 +62,7 @@ LGPL-2.1-or-later ones may be incorporated into a GPL-3.0-or-later work.
 | --- | --- | --- | --- |
 | `crates/rustynes-cpu/src/cpu.rs` | Mesen2 | `SyaSxaAxa` unstable-store opcodes, `Core/NES/NesCpu.h` | GPL-3.0-or-later |
 | `crates/rustynes-ppu/src/ppu.rs` | Mesen2 | `ProcessSpriteEvaluation` (`NesPpu.cpp:1015-1141`), `ReadSpriteRam`, the OAM-data-bus / sprite-evaluation read paths; the optional OAM-decay model (`ReadSpriteRam` / `WriteSpriteRam`, `OamDecayCycleCount`), written at v2.1.4 and recorded here only at v2.9.4 | GPL-3.0-or-later |
-| `crates/rustynes-core/src/bus.rs` | TriCNES | the `Fetch` address-bus-window block (`oam_dma_read_reg_active`, a direct port); the DMA flags the unified DMA engine models (`dmc_halt`, `uni_oam_*`) | MIT |
+| `crates/rustynes-core/src/bus.rs` | TriCNES; Mesen2 | the `Fetch` address-bus-window block (`oam_dma_read_reg_active`, a direct port); the DMA flags the unified DMA engine models (`dmc_halt`, `uni_oam_*`); from Mesen2, the deferred controller-strobe commit (`controller_write_pending` / `controller_write_value`), mirroring `NesControlManager::WriteRam` (`Core/NES/NesControlManager.cpp` lines 252-273, `_writeAddr` / `_writeValue` / `_writePending`) with the get/put parity rule quoted from `NesCpu.cpp`, and the bus half of the Vs. DualSystem port (`vs_is_sub`, `vs_external_irq`, `vs_4016_bit1`, bit 7 of `vs_overlay_4016`) after `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`; attributed on uncertainty, the cycle-start DMC tick (`cpu_clock_apu_dmc`, `ProcessCpuClock` / `StartCpuCycle`) and the `cycle_count` hook the `SyaSxaAxa` port reads (Mesen2 part recorded v3.7.4, T-PROV-BUS-MESEN2; the in-source citations are kept as written) | MIT / GPL-3.0-or-later |
 | `crates/rustynes-ppu/src/raw_signal.rs` | Bisqwit; Mesen2 | The raw composite-signal model, which `docs/ppu-2c02.md` has called "the canonical Bisqwit `nes_ntsc` / Mesen2 'raw palette' generator" since v2.1.9 (recorded v2.9.8 at the maintainer's direction; found while the v2.9.8 emphasis model was written, which does not use it) | Bisqwit (see §6); GPL-3.0-or-later (Mesen2) |
 | `crates/rustynes-ppu/src/palette_gen.rs` | Bisqwit; ares | Bisqwit NES palette method; ares `fc/ppu/color.cpp` integration | Bisqwit (see §6); ares ISC (until 2026-11-15 this said BSD-2/Apache-2.0, a misreading of ares's LICENSE, whose BSD-2 and Apache-2.0 sections cover bundled third-party components) |
 | `crates/rustynes-apu/src/apu.rs` | TriCNES; Mesen2 | the DMC-DMA state model (`Emulator.cs` fields, cited by name and line in the field docs); `_needHalt` / `_needDummyRead` (`NesCpu`) (recorded v2.9.9, NC-17) | MIT / GPL-3.0-or-later |
@@ -513,3 +513,61 @@ mislabeling, rests with the project. This document is the correction of record.
 A full forensic reconstruction of **how and why** this happened — the timeline, the
 models involved, the root causes, and what is and is not recoverable from the logs —
 is in [`provenance-failure-postmortem.md`](provenance-failure-postmortem.md).
+
+---
+
+## 9. Open attribution questions (v3.7.4 audit)
+
+The v3.7.4 audit (T-PROV-BUS-MESEN2, maintainer's approval 2026-12-12) found
+that `crates/rustynes-core/src/bus.rs` cited Mesen2 source (a file, its line
+numbers and internal identifiers) while its `// Provenance:` header named only
+TriCNES. Those regions are now attributed in §1, in `NOTICE` and in the
+header. The audit then scanned the rest of the tree, read-only, for the same
+pattern: a reference-emulator **source** citation (a source-file path, line
+numbers, an internal `Class::Member` or `_member` identifier, or a "mirrors"
+or "port" claim) in a file whose `// Provenance:` header does not name that
+emulator. No reference-emulator source was opened to classify any of them;
+each entry records only what our own comment says.
+
+**None of these files was changed.** Each is a question for the maintainer:
+attribute it under §1, or record it in §3 as consulted for documented
+behaviour, as was done for UNROM 512 and mappers 185, 132 and the Waixing
+boards. Nothing here is a finding that code was copied, and nothing here
+clears a file.
+
+| File | Emulator | What our comment says |
+| --- | --- | --- |
+| `crates/rustynes-apu/src/length.rs` | TetaNES; Mesen2 | the deferred length-counter reload "mirrors the `TetaNES` `LengthCounter` (`new_halt` / `reload` / `previous_counter`) and Mesen2's `ApuLengthCounter` (`_newHaltValue` + reload-request) mechanisms verbatim"; no header |
+| `crates/rustynes-apu/src/apu.rs` | TetaNES | header names TriCNES and Mesen2; one comment (about line 1330) cites TetaNES `LengthCounter::reload` |
+| `crates/rustynes-cpu/src/bus.rs` | Mesen2 | the `Bus` trait docs cite `NesCpu.h` `SyaSxaAxa` (lines 716-745) and its `_state.CycleCount - cyc > 1` test, and describe the two-half hooks as mirroring Mesen's `StartCpuCycle` / `EndCpuCycle`, `ProcessCpuClock` and `NesPpu::Run`; no header (the `SyaSxaAxa` opcode group itself is attributed in `cpu.rs`) |
+| `crates/rustynes-hdpack/src/hdpack.rs` | Mesen2 | `calculate_hash` is described as Mesen's `HdTileKey::CalculateHash` (`HdData.h:56-68`) mirrored "bit-for-bit"; other comments name `HdPackBaseMemoryCondition::PpuMemoryMarker`, `HdScreenInfo::WatchedAddressValues` and `HdTileKey::GetHashCode`. The HD-pack format is Mesen's, so a compatible hash is required by the format; whether the function was written from the format's documentation or from source is not recorded |
+| `crates/rustynes-core/src/nes.rs` | Mesen2 | the extra-scanline overclock cites Mesen2 `UpdateTimings`; the OAM-decay switch says "à la Mesen2's `EnableOamDecay`" (the decay model itself is attributed in `ppu.rs`) |
+| `crates/rustynes-apu/src/snapshot.rs` | Mesen2 | a field comment cites `IRQSource::FrameCounter`, `_irqSource` and `_irqFlag`; the module doc says some fields serialize Mesen2-derived models, but the file has no `// Provenance:` header |
+| `crates/rustynes-ppu/src/snapshot.rs` | Mesen2 | lists the private fields `NesPpu<T>::Serialize` writes (`Core/NES/NesPpu.cpp`) as "independent confirmation" of the serialized sprite-evaluation state |
+| `crates/rustynes-core/src/zwinder.rs` | BizHawk | "Clean-room port of the `BizHawk` Zwinder concept" naming `ZwinderBuffer.cs` and `ZwinderStateManager.cs`; BizHawk's licence was not checked in this audit |
+| `crates/rustynes-core/src/vs_db.rs` | MAME; FCEUX | the DIP-default bytes and per-game PPU assignments are taken from MAME `src/mame/nintendo/vsnes.cpp` (`INPUT_PORTS_START`, `ROM_START`) and cross-checked against FCEUX `src/vsuni.cpp`; MAME's licence was not checked in this audit |
+| `crates/rustynes-core/src/irq_trace.rs`, `crates/rustynes-core/src/bus_snapshot.rs` | TriCNES | trace and snapshot fields named after TriCNES identifiers (`APU_PutCycle`, `DoOAMDMA`, `OAMDMA_Halt`, `OAMDMA_Aligned`, `DMAAddress`); they record or serialize state whose model `bus.rs` and `apu.rs` already attribute |
+| `crates/rustynes-frontend/src/resampler.rs` | Mesen2; ares | the Hermite kernel is "the same shape" as Mesen2's `HermiteResampler` and ares's `nall::DSP::Resampler::Cubic`, and the rate control cites Mesen2 `SoundResampler.cpp` and ares `ruby/audio/audio.cpp`; reads as a comparison against a textbook kernel, listed for a decision |
+| `crates/rustynes-frontend/src/debugger/header_editor.rs` | FCEUX | "inspiration: FCEUX `iNesHeaderEditor.cpp`" |
+| `crates/rustynes-cpu/tests/opcodes.rs` | Mesen2 | a test cites `Core/NES/NesCpu.cpp::NesCpu::Reset(softReset=false)` assigning `SP = $FD` |
+| `crates/rustynes-test-harness/tests/audio_expansion.rs` | Mesen2 | expansion-audio target levels cite `NesSoundMixer::GetOutputVolume` and `Mmc5Audio.h` |
+| `crates/rustynes-test-harness/tests/pal_apu_tests.rs` | Mesen2 | cites `_newHaltValue` |
+| `crates/rustynes-test-harness/src/bin/trace_dma_4015.rs` | Mesen2 | cites `_needHalt` + `_needDummyRead` (attributed in `apu.rs`) |
+| `crates/rustynes-test-harness/src/bin/trace_controller_strobing.rs`, `scripts/mesen2_controller_trace.lua` | Mesen2 | the M2-phase rule "per Mesen2 `NesApu.cpp`: cycle & 0x01"; the Lua script is oracle tooling that runs inside Mesen2 |
+| `scripts/coverage/coverage.py` | Mesen2; puNES | the UNIF board list is "sourced from the Mesen2 UNIF board table and puNES `src/core/unif.c`" (`unif.rs`, which has a header, carries the same tables) |
+| `docs/audit/session-24-phase3-controller-strobing-2026-05-23.md` | Mesen2 | §3.5 "Mesen2 source cross-reference" reproduces part of `NesControlManager::WriteRam` in a code block. This is the record behind the `bus.rs` derivation above; it reproduces GPL source in the documentation tree |
+
+**Not listed, by judgement.** Citations of public file formats and scripting
+APIs (FCEUX `.fm2`, BizHawk `.bk2`, Mesen `.mmo`, the HD-pack `hires.txt`
+keys, Mesen2's Lua events), feature-class analogies in the debugger and
+settings UI ("a Mesen2-`CallstackManager`-class engine", "mirrors `GeraNES`'
+Improvements window"), and output comparisons ("matches Mesen2"). Also not
+listed are cases already decided: `crates/rustynes-frontend/src/eq.rs` (the
+maintainer's in-file note of 2026-11-08) and the §3 mapper cases.
+
+**Coverage.** The scan covered `.rs`, `.py`, `.lua`, `.sh`, `.wgsl`, `.kt` and
+`.swift` files under `crates/`, `scripts/`, `android/` and `ios/`, and matched
+lines that name an emulator and also carry a source signal on the same line. A
+citation split across lines, or one that names no emulator, is missed, and the
+`docs/` tree was not scanned beyond the one audit record above. The list is a
+starting point for human review, not a complete inventory.
