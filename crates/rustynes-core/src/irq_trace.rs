@@ -286,6 +286,14 @@ pub struct CycleRecord {
 #[derive(Debug)]
 pub struct IrqTrace {
     records: Vec<CycleRecord>,
+    /// v3.7.4 DB-2 — the 6502's SYNC output per record, in step with
+    /// `records`: `true` when that cycle is an opcode fetch (an instruction's
+    /// first cycle, or the discarded fetch that opens a hardware-interrupt
+    /// sequence). Kept beside [`CycleRecord`] rather than in it, so that
+    /// public struct is unchanged. Only produced with `cpu-instr-cycle-trace`
+    /// on (all `false` otherwise). The 2A03 brings no SYNC pin out, so this is
+    /// the 6502 core's T1 state recovered from the instruction boundary.
+    syncs: Vec<bool>,
     /// Service-cycle (vector-fetch) events captured by the CPU's
     /// `service_interrupt` path via `Bus::notify_irq_service`.  Added
     /// Phase 1.2 of Track C1 attempt 14 to close the schema asymmetry
@@ -320,6 +328,7 @@ impl IrqTrace {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             records: Vec::with_capacity(capacity),
+            syncs: Vec::with_capacity(capacity),
             // Service events are vastly rarer than per-cycle records
             // (interrupts service ≪ once per ~1k cycles on the target
             // ROMs).  Start with a small capacity that grows as needed.
@@ -359,11 +368,26 @@ impl IrqTrace {
 
     /// Push a new record.  Silently drops if the buffer is at capacity.
     pub fn push(&mut self, rec: CycleRecord) {
+        self.push_with_sync(rec, false);
+    }
+
+    /// [`Self::push`] with the record's SYNC bit (v3.7.4 DB-2); the bit is
+    /// dropped with the record when the trace is full.
+    pub fn push_with_sync(&mut self, rec: CycleRecord, sync: bool) {
         if self.records.len() < self.capacity {
             self.records.push(rec);
+            self.syncs.push(sync);
         } else {
             self.overflow = self.overflow.saturating_add(1);
         }
+    }
+
+    /// v3.7.4 DB-2 — the SYNC bit of each record, in step with
+    /// [`Self::records`].
+    #[must_use]
+    #[allow(clippy::missing_const_for_fn)]
+    pub fn syncs(&self) -> &[bool] {
+        &self.syncs
     }
 
     /// Borrow the service events captured so far.
@@ -435,13 +459,37 @@ impl IrqTrace {
         self.to_csv_filtered(|_, _| true)
     }
 
+    /// v3.7.4 DB-2 — [`Self::to_csv`] with a 24th column, `sync`, appended
+    /// (the 6502 opcode-fetch bit, [`Self::syncs`]). The first 23
+    /// columns of every line are byte-identical to [`Self::to_csv`]'s, so a
+    /// reader of the 23-column golden that splits on commas and ignores
+    /// trailing fields reads it unchanged; the default stays 23 columns
+    /// because the `MiSTer` sibling's testbench consumes that schema.
+    ///
+    /// The column is only meaningful with `cpu-instr-cycle-trace` on as well
+    /// (its hooks set the owed fetch); built with `irq-timing-trace` alone it
+    /// is all zeros. `rustynes-cosim` enables both.
+    #[must_use]
+    pub fn to_csv_with_sync(&self) -> String {
+        self.render_csv(|_, _| true, true)
+    }
+
     /// Render only the records matching `keep(record, prev_record)`.
     /// Useful for trimming a multi-megabyte raw trace to just the
     /// IRQ-relevant cycles (e.g. records where any IRQ line is asserted
     /// or an A12 transition occurred).  The first record's `prev` is
     /// `None`.
     #[must_use]
-    pub fn to_csv_filtered<F>(&self, mut keep: F) -> String
+    pub fn to_csv_filtered<F>(&self, keep: F) -> String
+    where
+        F: FnMut(&CycleRecord, Option<&CycleRecord>) -> bool,
+    {
+        self.render_csv(keep, false)
+    }
+
+    /// The one CSV writer: the 23-column schema, plus the `sync` column when
+    /// `with_sync` (v3.7.4 DB-2).
+    fn render_csv<F>(&self, mut keep: F, with_sync: bool) -> String
     where
         F: FnMut(&CycleRecord, Option<&CycleRecord>) -> bool,
     {
@@ -455,10 +503,11 @@ impl IrqTrace {
              dmc_dma_pending_pre,dmc_dma_pending_post,dmc_dma_short_post,\
              dmc_abort_pending_post,dmc_abort_delay_post,\
              dmc_dma_cooldown_post,dmc_dma_delay_post,apu_phase_post,\
-             in_dmc_dma,dma_cycles_owed,bus_access,bus_addr,bus_data\n",
+             in_dmc_dma,dma_cycles_owed,bus_access,bus_addr,bus_data",
         );
+        out.push_str(if with_sync { ",sync\n" } else { "\n" });
         let mut prev: Option<&CycleRecord> = None;
-        for r in &self.records {
+        for (i, r) in self.records.iter().enumerate() {
             if !keep(r, prev) {
                 prev = Some(r);
                 continue;
@@ -485,7 +534,7 @@ impl IrqTrace {
                 let _ = write!(&mut out, "{}:{}", ev.sub_dot, u8::from(ev.level));
             }
             // Session-21 DMC + bus-access columns.
-            let _ = writeln!(
+            let _ = write!(
                 &mut out,
                 ",{},{},{},{},{},{},{},{},{},{},{},{:#06X},{:#04X}",
                 u8::from(r.dmc_dma_pending_pre),
@@ -502,6 +551,11 @@ impl IrqTrace {
                 r.bus_addr,
                 r.bus_data,
             );
+            if with_sync {
+                let sync = self.syncs.get(i).copied().unwrap_or(false);
+                let _ = write!(&mut out, ",{}", u8::from(sync));
+            }
+            out.push('\n');
             prev = Some(r);
         }
         out

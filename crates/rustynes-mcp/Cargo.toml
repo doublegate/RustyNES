@@ -21,6 +21,12 @@ description = "MCP server over the RustyNES headless core: observe, step, fork, 
 name = "rustynes-mcp"
 path = "src/main.rs"
 
+[features]
+# v3.7.4 DB-3 — the `profile` tool over the core's guest 6502 profiler
+# (`rustynes-core/guest-profiler`). OFF by default: without it the tool is not
+# declared and the server is the v3.7.3 server.
+guest-profiler = ["rustynes-core/guest-profiler"]
+
 [dependencies]
 # `debug-hooks` for exec breakpoints. `rustynes-script` already enables it on
 # the core, so workspace feature unification is unchanged by this line.

@@ -1070,6 +1070,12 @@ impl Cpu {
             // bus access + held-address update; the cpu_interrupts_v2 5/5
             // strict gate + AccuracyCoin 139/139 hold (verified at the
             // beta.2 gate).
+            //
+            // v3.7.4 DB-2: the first of the two is the discarded opcode
+            // fetch, a SYNC cycle. Observation only; compiled out of default
+            // builds.
+            #[cfg(feature = "cpu-instr-cycle-trace")]
+            bus.trace_interrupt_fetch();
             let _ = self.read1(bus, self.pc);
             let _ = self.read1(bus, self.pc);
         }
