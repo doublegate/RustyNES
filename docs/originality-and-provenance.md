@@ -521,8 +521,8 @@ is in [`provenance-failure-postmortem.md`](provenance-failure-postmortem.md).
 The v3.7.4 audit (T-PROV-BUS-MESEN2, maintainer's approval 2026-12-12) found
 that `crates/rustynes-core/src/bus.rs` cited Mesen2 source (a file, its line
 numbers and internal identifiers) while its `// Provenance:` header named only
-TriCNES. Those regions are now attributed in §1, in `NOTICE` and in the
-header. The audit then scanned the rest of the tree, read-only, for the same
+TriCNES. Those regions are now attributed in §1, in `NOTICE`, in
+`REUSE.toml` and in the header. The audit then scanned the rest of the tree, read-only, for the same
 pattern: a reference-emulator **source** citation (a source-file path, line
 numbers, an internal `Class::Member` or `_member` identifier, or a "mirrors"
 or "port" claim) in a file whose `// Provenance:` header does not name that
