@@ -68,6 +68,9 @@ const fn exempt(mapper: u16, sub: u8) -> Option<&'static str> {
         // TQROM: pattern tables are CHR-ROM unless a bank's bit 6 selects the
         // board's CHR-RAM, and every bank selects ROM at power-on.
         (119, _) => Some("TQROM: every bank on CHR-ROM at power-on"),
+        // v3.7.4: the reset table sets `$4120` = `$00`, "CHR-ROM as pattern
+        // table"; a CHR-RAM image is reached only after `$4120` selects it.
+        (682, _) => Some("Rainbow: $4120 powers on selecting CHR-ROM"),
         _ => None,
     }
 }

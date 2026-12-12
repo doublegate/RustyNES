@@ -281,6 +281,23 @@ switchable registers may name the fixed tail).
 
 **Lineage of the 216 and 222 specifications (maintainer decision, 2026-12-09).** Both mapper paragraphs above called Unko's records a black-box measurement when this decision was taken (they have since been reworded to its framing). Read precisely, `docs/mapper-audit.md` describes Unko's own implementation of each board, checked by rendering six local images in Unko, not a measurement of hardware; and Unko's documentation states that its boards were "added against the RustyNES and Mesen2 references" and cites Mesen2 register decodes for other boards. For mapper 222 the NESdev page names a reference emulator's implementation as the only source of information. So the lineage of these two specifications may include reference-emulator source, which RustyNES cannot rule out from Unko's prose alone. The maintainer accepted both mappers with that lineage disclosed here, in `NOTICE` and at each module, rather than rejecting them or filing them under §1: no code was copied into RustyNES, the behaviour is recorded as facts about the boards, and RustyNES is GPL-3.0-or-later, so even a transitive GPL lineage would remain licence-compatible. An outside reviewer who finds a closer derivation should raise it, and the response would be attribution under §1, never removal of this note.
 
+**Mapper 682 (Broke Studio's Rainbow), written from its maker's mapper document (v3.7.4).**
+The local NESdev page for this board is a stub that points at Broke Studio's
+`rainbow-net` repository, `NES/mapper-doc.md`. Decision MD-5 of the v3.7.4
+plan allows that one file and nothing else in the repository; the maintainer's
+2026-12-11 amendment adds the repository's top-level licence file and README as
+metadata. The document was read at commit `b624abb9fba9` (2026-12-03); the
+repository has no top-level licence file and its README states none, so the
+document's own licence is unknown. It is a register reference (bit diagrams,
+reset values, behavioural prose), not code. No other file of that repository
+(firmware, FPGA design, emulator forks), no reference-emulator source and no HDL
+was opened. `crates/rustynes-mappers/src/m682_rainbow.rs` is independent Rust in
+the crate's board idioms; it quotes short phrases of the document as citations
+and says at the site which choices the document leaves open. Where the document
+says the scanline IRQ is "very close to MMC5's", the model reuses this crate's
+own MMC5 line detector (written from the NESdev MMC5 page). Recorded here in §3 rather than §1 because no code is derived; the
+unknown licence of the document is a fact for human review, not a clearance.
+
 **Status, not a verdict.** The paragraphs above record what was examined and what
 was found; they are deliberately not a clearance. This project's provenance rules
 (`docs/ai-emulator-provenance-guardrails.md`) forbid self-certifying license

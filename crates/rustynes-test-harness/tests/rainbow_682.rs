@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! v3.7.4 (MP-8): a local-only boot check of *Super Tilt Bro.* on the
+//! Rainbow board (mapper 682, `m682_rainbow.rs`).
+//!
+//! The game is sgadrat's homebrew, published as source under the WTFPL
+//! (`github.com/sgadrat/super-tilt-bro`, licence read from the repository's
+//! metadata) and as built ROMs on `sgadrat.itch.io/super-tilt-bro`. The
+//! Rainbow build ships inside that page's `super-tilt-bro-linux64.tar.gz` as
+//! `rom/super_tilt_bro_(E).nes` (1 MiB PRG-ROM, 32 KiB CHR-RAM, NES 2.0
+//! mapper 682, PAL, SHA-256 `d07f2d19…c094b`). The bare
+//! `Super_Tilt_Bro_(E).nes` download on the same page is the UNROM build
+//! (mapper 2) and is not this board. The licence would allow committing the
+//! ROM, but the maintainer has not been asked to carry a 1 MiB binary, so it
+//! stays local: stage it at [`ROM_PATH`], under the gitignored
+//! `tests/roms/external/` and one directory deeper than the coverage sweep
+//! looks (`external_coverage.rs` reads files directly inside each
+//! subdirectory only), so the sweep does not pick it up. Absent, the test
+//! skips with a notice.
+//!
+//! **What it checks.** The game boots offline, with the Wi-Fi chip stubbed,
+//! to its title screen ("PRESS ANY BUTTON", drawn by about frame 100 of this
+//! PAL game), and Start then opens the "GAME MODE" menu (Local, Online,
+//! Social, Credits, Story; drawn by about frame 430). Both pictures were
+//! inspected by eye when the probe was written (v3.7.4); the test pins the
+//! exact frame hashes at [`TITLE_FRAME`] and [`MENU_FRAME`], so any change to
+//! the board model that moves the boot shows up here. The clouds are sprites
+//! that drift, so the picture is pinned at one frame rather than held still.
+//! A boot check is not accuracy evidence: nothing here compares against
+//! hardware.
+
+use rustynes_core::{Buttons, Nes};
+
+const ROM_PATH: &str = "tests/roms/external/rainbow-682/local/super_tilt_bro_(E).nes";
+
+/// A frame showing the title screen ("PRESS ANY BUTTON"), and its hash.
+const TITLE_FRAME: u64 = 300;
+const TITLE_HASH: u64 = 0xcc3c_2fd0_89f6_e634;
+/// Start is held for four frames from here.
+const PRESS_FRAME: u64 = 400;
+/// A frame showing the menu Start leads to, and its hash.
+const MENU_FRAME: u64 = 700;
+const MENU_HASH: u64 = 0x397b_a07b_42f7_4575;
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+fn load() -> Option<Vec<u8>> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(ROM_PATH);
+    match std::fs::read(&path) {
+        Ok(r) => Some(r),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            panic!("cannot read the staged ROM {}: {e}", path.display())
+        }
+        Err(e) if std::fs::symlink_metadata(&path).is_ok() => {
+            panic!("the staged ROM {} cannot be read: {e}", path.display())
+        }
+        Err(e) => {
+            eprintln!(
+                "SKIP rainbow_boot: cannot read {}: {e}. Stage the Rainbow build of \
+                 Super Tilt Bro. there to run this check.",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+#[test]
+fn super_tilt_bro_boots_offline_to_its_menu() {
+    let Some(rom) = load() else { return };
+    let mut nes = Nes::from_rom(&rom).expect("the ROM parses as mapper 682");
+    let dump = std::env::var("RAINBOW_BOOT_DUMP").ok();
+    let mut title_hash = 0;
+    let mut menu_hash = 0;
+    for frame in 1..=MENU_FRAME {
+        // Hold Start for a few frames once the title is up.
+        if (PRESS_FRAME..PRESS_FRAME + 4).contains(&frame) {
+            nes.set_buttons(0, Buttons::START);
+        } else {
+            nes.set_buttons(0, Buttons::empty());
+        }
+        let h = fnv1a(nes.run_frame());
+        if let Some(dir) = &dump {
+            if frame % 10 == 0 {
+                let path = format!("{dir}/f{frame:05}.rgba");
+                std::fs::write(&path, nes.framebuffer())
+                    .unwrap_or_else(|e| panic!("cannot write {path}: {e}"));
+            }
+            println!("frame {frame} hash {h:#018x}");
+        }
+        if frame == TITLE_FRAME {
+            title_hash = h;
+        }
+        if frame == MENU_FRAME {
+            menu_hash = h;
+        }
+    }
+    assert_eq!(
+        title_hash, TITLE_HASH,
+        "frame {TITLE_FRAME}: not the recorded title screen"
+    );
+    assert_eq!(
+        menu_hash, MENU_HASH,
+        "frame {MENU_FRAME}: not the recorded menu"
+    );
+}
+
+/// A synthetic NES 2.0 mapper-682 image: 32 KiB PRG-ROM holding `code` at
+/// `$8000` (the power-on 32K bank 0), reset vector `$8000`, 8 KiB CHR-RAM.
+fn synthetic(code: &[u8]) -> Vec<u8> {
+    let mut rom = vec![
+        b'N', b'E', b'S', 0x1A, 2, 0, 0xA0, 0xA8, 0x02, 0, 0, 0x07, 0, 0, 0, 0,
+    ];
+    let mut prg = vec![0xEAu8; 0x8000];
+    prg[..code.len()].copy_from_slice(code);
+    prg[0x7FFC] = 0x00;
+    prg[0x7FFD] = 0x80;
+    rom.extend_from_slice(&prg);
+    rom
+}
+
+/// The bus routes a CPU `$4011` read to the board (`Mapper::apu_window_read`,
+/// v3.7.4): with `$415A` bit 2 (`I`) set, the read acknowledges the CPU-cycle
+/// IRQ ("reading $4011 also acknowledges the CPU cycle IRQ"). Without the bus
+/// hook the read is the stock open-bus arm and the IRQ stays active.
+#[test]
+fn a_cpu_4011_read_reaches_the_board_and_acknowledges() {
+    #[rustfmt::skip]
+    let code = [
+        0x78,                   // SEI
+        0xA9, 0x00, 0x8D, 0x58, 0x41, // latch $000A
+        0xA9, 0x0A, 0x8D, 0x59, 0x41,
+        0xA9, 0x05, 0x8D, 0x5A, 0x41, // E = 1, A = 0, I = 1
+        0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+        0xAD, 0x61, 0x41, 0x85, 0x10, // $10 = $4161 (pending)
+        0xAD, 0x11, 0x40,             // LDA $4011
+        0x85, 0x17,                   // $17 = what the read returned
+        0xAD, 0x61, 0x41, 0x85, 0x11, // $11 = $4161 (acknowledged)
+        0xA9, 0x5A, 0x85, 0x12,       // $12 = $5A: done
+        0x4C, 0x29, 0x80,             // JMP *
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    // The first `run_frame` returns at the power-on frame boundary,
+    // before the program has run.
+    for _ in 0..3 {
+        nes.run_frame();
+    }
+    assert_eq!(nes.peek(0x0012), 0x5A, "the program ran to its end");
+    assert_eq!(
+        nes.peek(0x0010),
+        0x40,
+        "the CPU-cycle IRQ was active before the read"
+    );
+    assert_eq!(nes.peek(0x0011), 0x00, "the $4011 read acknowledged it");
+    // With IPCM off the board drives nothing: the read returns open bus,
+    // the high byte of the operand address.
+    assert_eq!(nes.peek(0x0017), 0x40, "$4011 floats");
+}
+
+/// The scanline IRQ, driven by the real 2C02's fetches through
+/// `Mapper::notify_ppu_read`, and vector redirection taken by the real 6502.
+///
+/// The program turns the APU frame IRQ off, waits two vblanks, redirects IRQ to `irq` and NMI to `nmi`
+/// (`$416B-$416F`), arms the scanline IRQ on line 20 at offset 1, turns
+/// rendering and the NMI on, and spins. `irq` stores `$4150` (the current
+/// line), `$4161` (the IRQ status) and `$4151` (In-Frame / `HBlank`, which
+/// acknowledges) to `$10-$12` and counts in `$13`; `nmi` counts in `$16`.
+/// The ROM's own vectors point at handlers that would write `$EE` to `$14`
+/// / `$15`, so a vector that was not redirected shows.
+#[test]
+fn the_scanline_irq_and_vector_redirection_work_on_the_console() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A,             // SEI CLD LDX #$FF TXS
+        0xA9, 0x40, 0x8D, 0x17, 0x40,             // no APU frame IRQ
+        0x2C, 0x02, 0x20, 0x10, 0xFB,             // vblank
+        0x2C, 0x02, 0x20, 0x10, 0xFB,             // vblank
+        0xA9, 0x80, 0x8D, 0x6E, 0x41,             // IRQ -> $8048
+        0xA9, 0x48, 0x8D, 0x6F, 0x41,
+        0xA9, 0x80, 0x8D, 0x6C, 0x41,             // NMI -> $805C
+        0xA9, 0x5C, 0x8D, 0x6D, 0x41,
+        0xA9, 0x03, 0x8D, 0x6B, 0x41,             // redirect both
+        0xA9, 0x14, 0x8D, 0x50, 0x41,             // latch: line 20
+        0xA9, 0x01, 0x8D, 0x53, 0x41,             // offset 1
+        0x8D, 0x51, 0x41,                         // enable
+        0xA9, 0x18, 0x8D, 0x01, 0x20,             // rendering on
+        0xA9, 0x80, 0x8D, 0x00, 0x20,             // NMI on
+        0x58,                                     // CLI
+        0x4C, 0x45, 0x80,                         // $8045: JMP *
+        // $8048 irq
+        0x48, 0xAD, 0x50, 0x41, 0x85, 0x10, 0xAD, 0x61, 0x41, 0x85, 0x11,
+        0xAD, 0x51, 0x41, 0x85, 0x12, 0xE6, 0x13, 0x68, 0x40,
+        0xE6, 0x16, 0x40,                         // $805C nmi
+        0xA9, 0xEE, 0x85, 0x14, 0x40,             // $805F irq_rom
+        0xA9, 0xEE, 0x85, 0x15, 0x40,             // $8064 nmi_rom
+    ];
+    let mut rom = synthetic(&code);
+    // NMI and IRQ vectors in ROM: the handlers that must never run.
+    let prg = 16;
+    rom[prg + 0x7FFA..prg + 0x7FFC].copy_from_slice(&[0x64, 0x80]);
+    rom[prg + 0x7FFE..prg + 0x8000].copy_from_slice(&[0x5F, 0x80]);
+    let mut nes = Nes::from_rom(&rom).expect("synthetic 682 parses");
+    for _ in 0..12 {
+        nes.run_frame();
+    }
+    let irqs = nes.peek(0x0013);
+    let nmis = nes.peek(0x0016);
+    assert!(
+        (5..=12).contains(&irqs),
+        "one scanline IRQ a frame, got {irqs}"
+    );
+    assert!(nmis >= 5, "one NMI a frame, got {nmis}");
+    assert_eq!(nes.peek(0x0010), 20, "$4150 read in the handler: line 20");
+    assert_eq!(nes.peek(0x0011), 0x80, "$4161: the scanline IRQ is active");
+    assert_eq!(nes.peek(0x0012) & 0x40, 0x40, "$4151: In-Frame");
+    assert_eq!(nes.peek(0x0014), 0x00, "the ROM IRQ vector was not taken");
+    assert_eq!(nes.peek(0x0015), 0x00, "the ROM NMI vector was not taken");
+}
+
+/// Non-CIRAM nametables through the PPU's own `$2006` / `$2007` path: `$2000`
+/// on FPGA-RAM 1K block 1 (`$412A` = `$80`, `$4126` = 1) and `$2400` on
+/// CHR-RAM 1K block 2 (`$412B` = `$40`, `$4127` = 2). The program writes one
+/// byte through each, then reads the first back through the CPU's FPGA-RAM
+/// window (`$5405`) and through `$2007`, and the second through the pattern
+/// table (`$0810`, with `$4120` selecting CHR-RAM), so the nametable hooks are exercised through
+/// the bus adapter, not only on the board.
+#[test]
+fn non_ciram_nametables_work_through_the_ppu() {
+    #[rustfmt::skip]
+    let code = [
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
+        0xA9, 0x80, 0x8D, 0x2A, 0x41, 0xA9, 0x01, 0x8D, 0x26, 0x41,
+        0xA9, 0x40, 0x8D, 0x2B, 0x41, 0xA9, 0x02, 0x8D, 0x27, 0x41,
+        0xA9, 0x40, 0x8D, 0x20, 0x41,
+        0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x05, 0x8D, 0x06, 0x20,
+        0xA9, 0x5C, 0x8D, 0x07, 0x20,             // $2005 <- $5C
+        0xA9, 0x24, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20,
+        0xA9, 0xA7, 0x8D, 0x07, 0x20,             // $2410 <- $A7
+        0xAD, 0x05, 0x54, 0x85, 0x10,             // $10 = FPGA-RAM $405
+        0xA9, 0x08, 0x8D, 0x06, 0x20, 0xA9, 0x10, 0x8D, 0x06, 0x20,
+        0xAD, 0x07, 0x20, 0xAD, 0x07, 0x20, 0x85, 0x11, // $11 = CHR $0810
+        0xA9, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x05, 0x8D, 0x06, 0x20,
+        0xAD, 0x07, 0x20, 0xAD, 0x07, 0x20, 0x85, 0x12, // $12 = PPU $2005
+        0x4C, 0x6F, 0x80,                         // JMP *
+    ];
+    let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    assert_eq!(nes.peek(0x0010), 0x5C, "$2005 went to FPGA-RAM block 1");
+    assert_eq!(nes.peek(0x0011), 0xA7, "$2410 went to CHR-RAM block 2");
+    assert_eq!(
+        nes.peek(0x0012),
+        0x5C,
+        "and the PPU reads $2005 back from it"
+    );
+}

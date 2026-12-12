@@ -295,9 +295,14 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 39 -> 40: 595, NES-4MROM-512 (`NES_2.0_Mapper_595`). The default 256
     // KiB CHR-RAM image suits it (the chip holds up to 512 KiB; CHR-ROM is
     // refused), and its fixed last 16 KiB at `$C000` carries the vectors.
+    //
+    // 40 -> 41 in v3.7.4 (wave 5): 682, Broke Studio's Rainbow
+    // (`rainbow-net` `NES/mapper-doc.md`). Its reset table maps the first
+    // 32 KiB at `$8000`, where the sentinel's vectors are, and a CHR-RAM
+    // image is one of its documented configurations, so it needs no arm.
     assert_eq!(
         ids.len(),
-        40,
+        41,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

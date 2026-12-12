@@ -359,9 +359,16 @@ pub struct SystemBus {
     /// was never merged; the VRC2's `$6000-$6FFF` latch drives D0 only.
     /// Constant per board, fixed at construction; NOT part of the save-state.
     prg_partial_mask: bool,
+    /// v3.7.4 — [`Mapper::drives_apu_window_reads`], cached beside
+    /// [`Self::mapper_caps`] with the same refresh points. When `false`
+    /// (every board but the Rainbow, mapper 682) a CPU read of the undriven
+    /// part of `$4000-$401F` stays the open-bus arm it always was, with no
+    /// mapper call. Constant per board; NOT part of the save-state.
+    apu_window_reads: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
-    /// [`PpuBusAdapter`]. When `false` (every board but the MMC5) the PPU's
+    /// [`PpuBusAdapter`]. When `false` (every board but the MMC5 and, since
+    /// v3.7.4, the Rainbow, mapper 682) the PPU's
     /// per-read `notify_ppu_read` stops at one branch in the adapter instead
     /// of a virtual call. Constant per mapper type; NOT part of the
     /// save-state.
@@ -984,6 +991,7 @@ impl SystemBus {
         let mapper_caps = mapper.caps();
         let prg_may_unmap = mapper.may_unmap_prg_rom();
         let prg_partial_mask = mapper.may_drive_partial_prg();
+        let apu_window_reads = mapper.drives_apu_window_reads();
         let ppu_read_snoop = mapper.snoops_ppu_reads();
         let mut bus = Self {
             ram: fresh_ram(),
@@ -994,6 +1002,7 @@ impl SystemBus {
             mapper_caps,
             prg_may_unmap,
             prg_partial_mask,
+            apu_window_reads,
             ppu_read_snoop,
             // Set by `with_sample_rate` (iNES path); stays `None` for FDS.
             rom_bytes: None,
@@ -1337,6 +1346,7 @@ impl SystemBus {
                 self.mapper_caps = self.mapper.caps();
                 self.prg_may_unmap = self.mapper.may_unmap_prg_rom();
                 self.prg_partial_mask = self.mapper.may_drive_partial_prg();
+                self.apu_window_reads = self.mapper.drives_apu_window_reads();
                 self.ppu_read_snoop = self.mapper.snoops_ppu_reads();
                 // v3.1.0: a fresh board starts on its header's MMC3 revision;
                 // the override is configuration and carries over.
@@ -1860,6 +1870,9 @@ impl SystemBus {
             }
             0x4016 => 0x40 | self.peek_port(0) | (u8::from(self.famicom_mic) << 2),
             0x4017 => 0x40 | self.peek_port(1),
+            0x4000..=0x4014 | 0x4018..=0x401F if self.apu_window_reads => {
+                self.mapper.apu_window_peek(addr).unwrap_or(self.open_bus)
+            }
             0x4000..=0x4014 | 0x4018..=0x401F => self.open_bus,
             0x4020..=0xFFFF => {
                 // Mirror the production read path so the debugger hex viewer
@@ -4048,6 +4061,12 @@ impl SystemBus {
         let v = match addr {
             0x0000..=0x1FFF => self.ram[(addr & 0x07FF) as usize],
             0x2000..=0x3FFF => self.ppu_register_read(addr),
+            // v3.7.4: a board on the edge connector may drive the undriven
+            // `$4000-$401F` reads (the Rainbow's `$4011` IPCM sample,
+            // `Mapper::drives_apu_window_reads`); `None` floats as before.
+            0x4000..=0x4014 | 0x4018..=0x401F if self.apu_window_reads => {
+                self.mapper.apu_window_read(addr).unwrap_or(self.open_bus)
+            }
             0x4000..=0x4014 | 0x4018..=0x401F => self.open_bus,
             0x4015 => unreachable!("handled above"),
             // Controllers drive D0 (and D1 on Famicom expansion port,

@@ -43,7 +43,7 @@ RustyNES is a cycle-accurate Nintendo Entertainment System emulator written in p
 
 **Current release: v3.7.3 "Hallmark"** (2026-12-10). **No hardware has run any MiSTer bitstream** (ADR 0043). What each release added, and the full release-line chain back to v3.0.0, are in `docs/agents/release-line.md`; suite counts, the mapper matrix and per-release detail live in `docs/STATUS.md`, `CHANGELOG.md` and the GitHub releases.
 
-Platform builds (Android sideload, iOS TestFlight, the libretro core), the 221-family mapper breadth and release automation: `docs/agents/release-line.md`.
+Platform builds (Android sideload, iOS TestFlight, the libretro core), the 222-family mapper breadth and release automation: `docs/agents/release-line.md`.
 
 **Format epochs.** The `.rns` / `.rnm` / netplay format breaks (v2.0.0, v2.9.8, v3.0.0) are recorded in `docs/agents/release-line.md`. The rule that applies to every change:
 
