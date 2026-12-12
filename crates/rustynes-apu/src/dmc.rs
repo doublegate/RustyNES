@@ -299,6 +299,25 @@ impl Dmc {
         self.sample_buffer.is_some()
     }
 
+    /// Diagnostic: the output unit's 8-bit shift register. Bit 0 is the next
+    /// delta the output unit applies to the DAC (`1` = +2, `0` = -2); the
+    /// register shifts right once per output clock (nesdev *APU DMC*, "Output
+    /// unit"). Read-only; the debugger panel and the MCP / DAP register views
+    /// show it (v3.7.4 DB-1).
+    #[must_use]
+    pub const fn shift_register(&self) -> u8 {
+        self.shift_register
+    }
+
+    /// Diagnostic: the sample buffer, `Some(byte)` while a fetched byte waits
+    /// to be moved into the shift register, `None` when it is empty (the
+    /// condition that, with bytes remaining, makes the memory reader request a
+    /// DMA). Read-only (v3.7.4 DB-1).
+    #[must_use]
+    pub const fn sample_buffer(&self) -> Option<u8> {
+        self.sample_buffer
+    }
+
     /// v2.0 abort-context reload-arm phase fix (`mc-r1-dmc-abort-timer-phase`).
     /// When the output unit is silent (the byte-timer boundary's `clock_output`
     /// took an empty buffer this cycle) but a LOAD DMA has just filled the

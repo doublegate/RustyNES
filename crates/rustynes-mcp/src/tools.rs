@@ -20,7 +20,25 @@ use serde::Deserialize;
 use crate::input::PadsArg;
 
 /// Every declared tool, in catalogue order.
-pub const TOOL_NAMES: [&str; 25] = [
+#[cfg(not(feature = "guest-profiler"))]
+pub const TOOL_NAMES: [&str; 25] = BASE_TOOL_NAMES;
+
+/// Every declared tool, in catalogue order: the base set plus `profile`
+/// (v3.7.4 DB-3, the `guest-profiler` feature).
+#[cfg(feature = "guest-profiler")]
+pub const TOOL_NAMES: [&str; 26] = {
+    let mut names = [""; 26];
+    let mut i = 0;
+    while i < BASE_TOOL_NAMES.len() {
+        names[i] = BASE_TOOL_NAMES[i];
+        i += 1;
+    }
+    names[25] = "profile";
+    names
+};
+
+/// The tools every build declares.
+const BASE_TOOL_NAMES: [&str; 25] = [
     "info",
     "pause",
     "resume",
@@ -167,6 +185,34 @@ pub struct ObserveArgs {
     pub layers: Option<Vec<Layer>>,
 }
 
+/// `profile` (v3.7.4 DB-3, `guest-profiler` feature): the guest 6502
+/// profiler on the main machine.
+#[cfg(feature = "guest-profiler")]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileArgs {
+    /// `start` (begin, or restart from zero), `stop`, or `report` (default).
+    #[serde(default)]
+    pub action: ProfileAction,
+    /// Entries to return, highest exclusive cycles first (default 32, at
+    /// most 512).
+    pub top: Option<u32>,
+}
+
+/// What `profile` does.
+#[cfg(feature = "guest-profiler")]
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileAction {
+    /// Start profiling from the current cycle (a running profile restarts).
+    Start,
+    /// Stop profiling and drop the counts.
+    Stop,
+    /// Return the counts so far.
+    #[default]
+    Report,
+}
+
 /// Reset kind.
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -289,7 +335,8 @@ fn tool<T: JsonSchema>(name: &'static str, description: &'static str, read_only:
 // One entry per tool; splitting the table would only scatter it.
 #[allow(clippy::too_many_lines)]
 pub fn catalogue() -> Vec<Tool> {
-    vec![
+    #[allow(unused_mut)]
+    let mut tools = vec![
         tool::<NoArgs>(
             "info",
             "ROM identity, region, mapper, frame counter, run state, held input, forks, journal and limits.",
@@ -339,7 +386,8 @@ pub fn catalogue() -> Vec<Tool> {
         ),
         tool::<NoArgs>(
             "cpu_state",
-            "CPU registers, cycle and frame counters.",
+            "CPU registers, cycle and frame counters, and the APU DMC's internals \
+             (shift register, bits remaining, sample buffer, current address, bytes remaining, DMA pending).",
             true,
         ),
         tool::<NoArgs>("screenshot", "The current frame as a 256x240 PNG.", true),
@@ -400,5 +448,14 @@ pub fn catalogue() -> Vec<Tool> {
             "Replay a movie on a fresh machine from its recorded inputs and compare state byte for byte.",
             true,
         ),
-    ]
+    ];
+    #[cfg(feature = "guest-profiler")]
+    tools.push(tool::<ProfileArgs>(
+        "profile",
+        "Guest 6502 profiler on the main machine: inclusive and exclusive CPU cycles per JSR target \
+         and interrupt handler (NMI, IRQ, BRK), with per-frame totals that equal the frame's CPU \
+         cycles. action: start, stop, or report.",
+        false,
+    ));
+    tools
 }

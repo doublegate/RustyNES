@@ -1957,7 +1957,7 @@ inspection API on `rustynes_core::Nes` once per visible frame.
 
 - **CPU**: registers, current instruction, disassembly window (scrollable), step-instruction button, a **Breakpoints** section — exec/PC breakpoints (armed toggle, hex add, per-row remove, clear); when the program counter reaches one, emulation pauses and the CPU panel opens on the stopped PC — and (v1.4.0 Workstream D) an **Event breakpoints** section that breaks on hardware events (see below). Loaded symbol labels (D1) annotate the disassembly (a `label:` line above the matching address) and the breakpoint rows.
 - **PPU**: nametable viewer (4 tables side-by-side, scroll-cursor overlaid), pattern table viewer (both tables, with palette selector), OAM viewer (sprite list + visual), palette RAM viewer. **v1.5.0 "Lens" Workstream A3** adds a **Scanline trace** tab (the per-scanline scroll/render register-write trace — $2000/$2001/$2005/$2006 — derived from the `debug-hooks` event log, surfacing mid-frame raster splits) and a native **Export CHR to PNG…** button (the combined 256×128 pattern dump) on the Patterns tab.
-- **APU**: per-channel scope (waveform), volume meters, register dump.
+- **APU**: per-channel scope (waveform), volume meters, register dump. **v3.7.4** adds two read-only sections: **DMC internals** (DB-1: the output unit's shift register in binary with bits remaining and silent / playing, the sample buffer or `empty`, the DAC, the memory reader's current address and bytes remaining, and whether a DMA request is pending, with IRQ enable and loop; from `Nes::apu_snapshot().dmc_state`, a `DmcDebugView`) and **Controller ports ($4016 / $4017)** (DB-5: per port the strobe latch, the 4021 shift register in binary with `(shift owed)` when a read has left a clock edge pending, the bit the next read returns, and the held buttons; from `Nes::controller_snapshot`, a `ControllerDebugView`). The ports sit in the same 2A03 register block, which is why they share the window. Both views read `const` getters only (`Controller::peek` does not shift), and `apu_panel`'s tests pin the rows against hand-derived states of planted programs: a 17-byte sample played to its end, the shifter tracking `$FF >> (8 - bits_remaining)` on an all-ones sample, three reads after a strobe, and strobe held high.
 - **Memory**: hex viewer of CPU bus + PPU bus, with go-to-address (disabled in RetroAchievements hardcore mode; since v3.4.0 hardcore closes every chip inspector and the Cheats, `TAStudio`, `BasicBot`, latency, atlas, divergence and provenance windows — see "Hardcore mode").
 - **Mapper**: identity (mapper id + submapper + name + accuracy tier), ROM/RAM
   sizes with bank counts + battery/NVRAM, the IRQ mechanism (PPU A12 / scanline /
@@ -2294,6 +2294,26 @@ they ride the current PPU-dot scheduler.
   until the verb is satisfied (`CallstackTracker::take_satisfied`), then pauses
   and opens the CPU panel — exactly like a breakpoint hit. The tracker is dropped
   on reset / power-cycle (`DebuggerOverlay::reset_debug_telemetry`).
+  Its opcode-length and control-flow table moved to `rustynes_core::callflow`
+  in v3.7.4 (DB-3), shared with the guest profiler; its behaviour is
+  unchanged. Two limits of the PC-only model, recorded rather than fixed there
+  (the profiler below avoids both by reading `S`): an IRQ or NMI that lands
+  just before a `JSR`, branch or `RTS` is read as that instruction, and a
+  `BRK` consumes an interrupt-log record without pushing a frame, so the next
+  hardware interrupt takes the `BRK`'s label and the `BRK` handler's `RTI`
+  pops the caller's frame.
+
+- **Guest profiler (v3.7.4 DB-3, `guest-profiler` feature, default off).** A
+  **Profiler** section under the CPU panel's call stack: Start / Restart /
+  Stop, the last frame's cycles, attributed cycles and instructions, and the
+  top 16 entries (kind, address, symbol, calls, exclusive and inclusive CPU
+  cycles). The tracker owns a `rustynes_core::profiler::GuestProfiler`, fed
+  by the same per-frame pump as the call stack; a running profile keeps that
+  pump alive (`wants_emu_pump`), keeps the core's instruction trace ring on
+  (it is the profiler's input, so the Trace panel shows records while a
+  profile runs), and restarts from zero on a timeline jump (reset, state load,
+  rewind). The profiler reads the ring after each frame and adds nothing to
+  the run loop. Part of `full`.
 
 - **Memory access counter + uninitialized-read detection (C2)** —
   `debugger::access_counter::MemoryAccessCounter` is a Mesen2-`MemoryAccessCounter`-class

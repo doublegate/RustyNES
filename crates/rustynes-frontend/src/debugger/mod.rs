@@ -1907,6 +1907,20 @@ impl DebuggerOverlay {
             || self.callstack.wants_exec_log(panel_open)
             || self.callstack.wants_interrupt_log(panel_open)
             || self.callstack.step_pending()
+            || self.profiling()
+    }
+
+    /// v3.7.4 DB-3: a running profile (or a pressed profiler button) keeps
+    /// the per-frame pump alive.
+    #[cfg(feature = "guest-profiler")]
+    fn profiling(&self) -> bool {
+        self.callstack.profiling() || self.callstack.profiler_button_pending()
+    }
+
+    #[cfg(not(feature = "guest-profiler"))]
+    #[allow(clippy::unused_self)]
+    const fn profiling(&self) -> bool {
+        false
     }
 
     /// v1.6.0 "Studio" Workstream C — drive the per-frame observational debug
@@ -1932,6 +1946,9 @@ impl DebuggerOverlay {
         // access counter (C2) BEFORE `watch_ui.pump` re-arms the logs for the
         // next frame. Purely observational (they only read `nes`).
         self.callstack.replay_frame(nes);
+        // v3.7.4 DB-3: the guest profiler rides the same per-frame pump.
+        #[cfg(feature = "guest-profiler")]
+        self.callstack.profile_frame(nes);
         self.access_counter.replay_frame(nes);
         // A satisfied step request pauses emulation (handled by `App`); the
         // pause edge is taken there via `take_step_satisfied`.

@@ -581,6 +581,29 @@ impl Oracle {
     /// take the interval from outside validate it first: the C ABI returns
     /// `-6` and `nes_golden_export` rejects `0` on the command line.
     pub fn take_irq_artifacts(&mut self, interval: u64) -> Option<IrqArtifacts> {
+        self.take_irq_artifacts_projected(interval, false)
+    }
+
+    /// [`Self::take_irq_artifacts`] with the 6502 SYNC bit (v3.7.4 DB-2)
+    /// carried in all three artifacts: a 24th CSV column, flag bit 4 of each
+    /// observable record, and therefore the checkpoint hashes. Opt-in
+    /// (`nes_golden_export --sync`) because the `MiSTer` sibling's testbench
+    /// reads the default 23-column CSV and rejects flag bit 4; the default
+    /// artifacts are unchanged byte for byte.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::take_irq_artifacts`].
+    pub fn take_irq_artifacts_with_sync(&mut self, interval: u64) -> Option<IrqArtifacts> {
+        self.take_irq_artifacts_projected(interval, true)
+    }
+
+    fn take_irq_artifacts_projected(&mut self, interval: u64, sync: bool) -> Option<IrqArtifacts> {
+        let project = if sync {
+            checkpoint::Observable::from_cycle_record_with_sync
+        } else {
+            checkpoint::Observable::from_cycle_record
+        };
         let trace = self.nes.bus_mut().take_irq_trace()?;
         let dropped = trace.overflow();
         let checkpoints = if dropped > 0 {
@@ -591,17 +614,18 @@ impl Oracle {
         } else {
             let mut h = checkpoint::Hasher::new(interval);
             for r in trace.records() {
-                h.push(&checkpoint::Observable::from_cycle_record(r));
+                h.push(&project(r));
             }
             Ok(h.finish())
         };
-        let observables: Vec<checkpoint::Observable> = trace
-            .records()
-            .iter()
-            .map(checkpoint::Observable::from_cycle_record)
-            .collect();
+        let observables: Vec<checkpoint::Observable> =
+            trace.records().iter().map(project).collect();
         Some(IrqArtifacts {
-            csv: trace.to_csv(),
+            csv: if sync {
+                trace.to_csv_with_sync()
+            } else {
+                trace.to_csv()
+            },
             checkpoints,
             observables,
         })

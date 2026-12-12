@@ -90,6 +90,72 @@ pub struct ApuDebugView {
     pub frame_irq: bool,
     /// DMC IRQ pending.
     pub dmc_irq: bool,
+    /// v3.7.4 DB-1 — the DMC's internal units, which the channel output alone
+    /// does not show.
+    pub dmc_state: DmcDebugView,
+}
+
+/// v3.7.4 DB-1 — the DMC channel's internals: the output unit, the sample
+/// buffer, the memory reader and the DMA request (nesdev *APU DMC*).
+///
+/// Every field is read through a `const` getter; taking the view changes no
+/// state, so the determinism contract holds with any debugger surface open.
+// Five bools: silence, DMA pending, IRQ enable and loop are four distinct
+// hardware flags and the view exists to name them, so a bitfield would hide
+// exactly what it is for.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DmcDebugView {
+    /// The output unit's shift register; bit 0 is the next delta applied to
+    /// the DAC.
+    pub shift_register: u8,
+    /// Bits left in the output cycle (`0..=8`); at 0 the output unit reloads
+    /// from the sample buffer.
+    pub bits_remaining: u8,
+    /// The output unit's silence flag (the buffer was empty when the current
+    /// output cycle began, so the DAC is held).
+    pub silence: bool,
+    /// The sample buffer, `None` when empty.
+    pub sample_buffer: Option<u8>,
+    /// The memory reader's current address (the next byte a DMA fetches).
+    pub current_addr: u16,
+    /// The memory reader's bytes-remaining counter (`$4015` bit 4 reads
+    /// `bytes_remaining > 0`).
+    pub bytes_remaining: u16,
+    /// A DMC DMA request is raised and waiting for the bus to halt the CPU.
+    pub dma_pending: bool,
+    /// The 7-bit output level (`$4011`, then the output unit's +2 / -2 steps).
+    pub dac: u8,
+    /// `$4010` bit 7, IRQ enable.
+    pub irq_enable: bool,
+    /// `$4010` bit 6, loop.
+    pub loop_flag: bool,
+}
+
+/// v3.7.4 DB-5 — the serial interface of one standard controller (nesdev
+/// *Standard controller*, *Controller reading*).
+///
+/// The 4021 shift register loads the eight buttons while the strobe (`$4016`
+/// bit 0, OUT0) is high and shifts one bit out per read once it is low; after
+/// eight reads it reads 1s. `RustyNES` advances the register on the clock edge
+/// that ENDS a read, so a read leaves a shift owed, which `pending_shift`
+/// shows and the next read applies first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ControllerDebugView {
+    /// The buttons the frontend holds, in report order (bit 0 = A, 1 = B,
+    /// 2 = Select, 3 = Start, 4 = Up, 5 = Down, 6 = Left, 7 = Right).
+    pub buttons: u8,
+    /// The strobe latch, the last bit 0 written to `$4016`. While high, every
+    /// read returns the A button and the register keeps reloading.
+    pub strobe: bool,
+    /// The shift register; bit 0 is the bit the next read returns once any
+    /// owed shift is applied.
+    pub shift_register: u8,
+    /// A shift is owed to the end of the previous read run.
+    pub pending_shift: bool,
+    /// The bit the next read of this port returns (bit 0 only; the open-bus
+    /// upper bits are the bus's, not the controller's).
+    pub next_bit: u8,
 }
 
 /// Snapshot of mapper state — alias for [`rustynes_mappers::MapperDebugInfo`].

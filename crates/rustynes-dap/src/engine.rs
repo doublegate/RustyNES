@@ -134,6 +134,11 @@ pub struct Engine {
     temp: Option<(u16, u8)>,
     frames: Vec<Shadow>,
     seen: Option<(u16, u64)>,
+    /// v3.7.4 DB-3: the guest profiler, while a client has it running. Fed
+    /// after every `run_frame`, including the partial ones a hook or a
+    /// breakpoint returns, so its per-frame totals cover whole frames.
+    #[cfg(feature = "guest-profiler")]
+    profiler: Option<rustynes_core::profiler::GuestProfiler>,
 }
 
 impl Engine {
@@ -153,6 +158,8 @@ impl Engine {
             temp: None,
             frames: Vec::new(),
             seen: None,
+            #[cfg(feature = "guest-profiler")]
+            profiler: None,
         };
         e.place_hooks();
         e.sync();
@@ -163,6 +170,31 @@ impl Engine {
     #[must_use]
     pub const fn nes(&self) -> &Nes {
         &self.nes
+    }
+
+    /// v3.7.4 DB-3: start (or restart from zero) the guest profiler at the
+    /// current cycle.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_start(&mut self) {
+        self.profiler = Some(rustynes_core::profiler::GuestProfiler::start(&mut self.nes));
+    }
+
+    /// v3.7.4 DB-3: stop the guest profiler and drop its counts. The trace
+    /// ring it read goes off with it.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_stop(&mut self) {
+        self.profiler = None;
+        self.nes.set_trace_enabled(false);
+    }
+
+    /// v3.7.4 DB-3: the running profile, brought up to the current cycle
+    /// first (an instruction step since the last frame is attributed, as
+    /// untraced). `None` when no profile is running.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_report(&mut self) -> Option<&rustynes_core::profiler::GuestProfiler> {
+        let p = self.profiler.as_mut()?;
+        p.absorb(&mut self.nes);
+        self.profiler.as_ref()
     }
 
     /// The debug information, if any.
@@ -507,6 +539,10 @@ impl Engine {
                 return Stop::Breakpoint;
             }
             self.nes.run_frame();
+            #[cfg(feature = "guest-profiler")]
+            if let Some(p) = self.profiler.as_mut() {
+                p.absorb(&mut self.nes);
+            }
             let hit = self.nes.take_break_hit().is_some();
             if !hit && poll() {
                 return Stop::Pause;

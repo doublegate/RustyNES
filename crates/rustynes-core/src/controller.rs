@@ -167,6 +167,19 @@ impl Controller {
             self.shift & 1
         }
     }
+
+    /// v3.7.4 DB-5 — the serial state for the debugger's controller view.
+    /// Copies four fields and calls [`Self::peek`], so it changes nothing.
+    #[must_use]
+    pub const fn debug_view(&self) -> crate::debug::ControllerDebugView {
+        crate::debug::ControllerDebugView {
+            buttons: self.buttons.bits(),
+            strobe: self.strobe,
+            shift_register: self.shift,
+            pending_shift: self.pending_shift,
+            next_bit: self.peek(),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! v3.7.4 DB-3 — the guest 6502 profiler (`rustynes_core::profiler`).
+//!
+//! The programs are hand-assembled NROM images built here (no ROM file, no
+//! licence), so every expected cycle count below is derived from the 6502's
+//! documented instruction timings (nesdev *6502 cycle times*), not read back
+//! from the emulator: `JSR` 6, `RTS` 6, `RTI` 6, `NOP` 2, `JMP abs` 3,
+//! `INC zp` 5, and the 7-cycle interrupt sequence.
+#![cfg(feature = "guest-profiler")]
+
+use rustynes_core::Nes;
+use rustynes_core::profiler::{EntryKind, GuestProfiler};
+
+/// An NROM-128 image: `program` at `$C000`, `nmi` at `$C100`, `irq` at
+/// `$C180`, RESET at `$C000`. The rest of PRG is zero.
+fn nrom(program: &[u8], nmi: &[u8], irq: &[u8]) -> Vec<u8> {
+    let mut prg = vec![0u8; 16 * 1024];
+    prg[..program.len()].copy_from_slice(program);
+    prg[0x100..0x100 + nmi.len()].copy_from_slice(nmi);
+    prg[0x180..0x180 + irq.len()].copy_from_slice(irq);
+    prg[0x3FFA..0x3FFC].copy_from_slice(&[0x00, 0xC1]);
+    prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+    prg[0x3FFE..0x4000].copy_from_slice(&[0x80, 0xC1]);
+    let mut rom = b"NES\x1A".to_vec();
+    rom.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    rom.extend_from_slice(&prg);
+    rom
+}
+
+/// `SEI / CLD / LDX #$FF / TXS`, then wait for two vblanks (the PPU ignores
+/// `$2000` until it has warmed up): 15 bytes, ending at `$C00F`.
+const PROLOGUE: &[u8] = &[
+    0x78, 0xD8, 0xA2, 0xFF, 0x9A, // sei; cld; ldx #$FF; txs
+    0x2C, 0x02, 0x20, 0x10, 0xFB, // bit $2002; bpl -5
+    0x2C, 0x02, 0x20, 0x10, 0xFB, // bit $2002; bpl -5
+];
+
+/// Nested calls, no interrupts:
+///
+/// ```text
+/// C00F loop: JSR $C030      ; root pays 6
+/// C012       JMP $C00F      ; root pays 3
+/// C030 sub:  JSR $C040      ; sub pays 6
+/// C033       NOP            ; 2
+/// C034       RTS            ; 6   -> sub exclusive 14 per call
+/// C040 sub2: NOP / NOP / RTS ; 2 + 2 + 6 -> 10 per call
+/// ```
+fn nested_rom() -> Vec<u8> {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0x20, 0x30, 0xC0, 0x4C, 0x0F, 0xC0]);
+    p.resize(0x30, 0);
+    p.extend_from_slice(&[0x20, 0x40, 0xC0, 0xEA, 0x60]);
+    p.resize(0x40, 0);
+    p.extend_from_slice(&[0xEA, 0xEA, 0x60]);
+    nrom(&p, &[0x40], &[0x40])
+}
+
+/// Run `frames` frames, absorbing after each, and check the per-frame gate:
+/// every period's attributed cycles equal its CPU cycles, which equal the
+/// machine's own cycle delta.
+fn run(nes: &mut Nes, p: &mut GuestProfiler, frames: usize) {
+    for _ in 0..frames {
+        let before = nes.cpu().cycles;
+        nes.run_frame();
+        let t = p.absorb(nes);
+        assert_eq!(t.cycles, nes.cpu().cycles - before, "period = frame");
+        assert_eq!(p.last_frame().cycles, t.cycles, "one period, one frame");
+        assert_eq!(t.attributed, t.cycles, "every cycle attributed: {t:?}");
+        assert_eq!(t.untraced, 0, "the ring covered the frame: {t:?}");
+    }
+}
+
+/// `x` is `per_call * calls`, short by at most one call still in progress.
+fn per_call(x: u64, calls: u64, per: u64, what: &str) {
+    assert!(
+        x <= per * calls && x + per >= per * calls,
+        "{what}: {x} cycles over {calls} calls is not {per} per call"
+    );
+}
+
+#[test]
+fn nested_calls_split_into_hand_derived_exclusive_and_inclusive_cycles() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    nes.run_frame();
+    let mut p = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut p, 30);
+
+    let sub = p.entry_for(EntryKind::Subroutine, 0xC030).expect("sub");
+    let sub2 = p.entry_for(EntryKind::Subroutine, 0xC040).expect("sub2");
+    let root = p.entry_for(EntryKind::Root, 0).expect("root");
+    assert!(sub.calls > 1_000, "{sub:?}");
+    assert!(sub2.calls == sub.calls || sub2.calls + 1 == sub.calls);
+    per_call(sub2.exclusive, sub2.calls, 10, "sub2 exclusive");
+    assert_eq!(sub2.inclusive, sub2.exclusive, "sub2 calls nothing");
+    per_call(sub.exclusive, sub.calls, 14, "sub exclusive");
+    per_call(sub.inclusive, sub.calls, 24, "sub inclusive");
+    // The root owns everything inclusively, and the exclusive times
+    // partition the run.
+    let total = p.totals();
+    assert_eq!(root.inclusive, total.cycles);
+    assert_eq!(
+        p.report().iter().map(|e| e.exclusive).sum::<u64>(),
+        total.cycles
+    );
+    // Root pays JSR + JMP (9) per iteration, plus the prologue's tail before
+    // the first call.
+    assert!(root.exclusive >= 9 * (sub.calls - 1), "{root:?}");
+    assert!(p.open_frames().len() <= 3, "{:?}", p.open_frames());
+}
+
+/// NMI on, and the NMI lands on whatever the main loop is doing -- often just
+/// before a `JSR` or `RTS`, which a PC-only tracker reads as that instruction.
+///
+/// ```text
+/// C00F LDA #$80 / STA $2000 ; NMI on
+/// C014 loop: JSR $C030 / JMP $C014
+/// C030 sub:  NOP / RTS
+/// C100 nmi:  INC $00 / RTI  ; 7 + 5 + 6 = 18 per NMI
+/// ```
+#[test]
+fn nmi_handlers_are_counted_even_when_they_land_on_a_call() {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0xA9, 0x80, 0x8D, 0x00, 0x20]);
+    p.extend_from_slice(&[0x20, 0x30, 0xC0, 0x4C, 0x14, 0xC0]);
+    p.resize(0x30, 0);
+    p.extend_from_slice(&[0xEA, 0x60]);
+    let mut nes = Nes::from_rom(&nrom(&p, &[0xE6, 0x00, 0x40], &[0x40])).expect("rom");
+    nes.run_frame();
+    let mut prof = GuestProfiler::start(&mut nes);
+    let counter_before = nes.cpu_bus_peek(0x0000);
+    run(&mut nes, &mut prof, 120);
+    let handled = u64::from(nes.cpu_bus_peek(0x0000).wrapping_sub(counter_before));
+
+    let nmi = prof.entry_for(EntryKind::Nmi, 0xC100).expect("nmi");
+    // `INC $00` is the handler's first instruction, so an entered NMI has
+    // either counted already or is one instruction short of it.
+    assert!(
+        nmi.calls == handled || nmi.calls == handled + 1,
+        "{} NMIs profiled, {handled} counted by the program",
+        nmi.calls
+    );
+    assert!(nmi.calls >= 100, "{nmi:?}");
+    per_call(nmi.exclusive, nmi.calls, 18, "NMI exclusive");
+    assert_eq!(nmi.inclusive, nmi.exclusive);
+    let sub = prof.entry_for(EntryKind::Subroutine, 0xC030).expect("sub");
+    per_call(sub.exclusive, sub.calls, 8, "sub exclusive (NOP + RTS)");
+    // Nothing leaks: the stack never grows past root + sub + NMI.
+    assert!(prof.open_frames().len() <= 3, "{:?}", prof.open_frames());
+    // A handler that interrupted `sub` is part of `sub`'s inclusive time,
+    // never its exclusive time.
+    assert!(sub.inclusive >= sub.exclusive);
+}
+
+/// `BRK` enters the IRQ vector as a `BRK` entry, and its 7 cycles are the
+/// handler's.
+///
+/// ```text
+/// C00F loop: BRK / (pad) / JMP $C00F    ; BRK resumes at $C011
+/// C180 irq:  INC $01 / RTI              ; 7 + 5 + 6 = 18 per BRK
+/// ```
+#[test]
+fn brk_is_profiled_as_its_own_handler_kind() {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0x00, 0xEA, 0x4C, 0x0F, 0xC0]);
+    let mut nes = Nes::from_rom(&nrom(&p, &[0x40], &[0xE6, 0x01, 0x40])).expect("rom");
+    nes.run_frame();
+    let mut prof = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut prof, 10);
+    let brk = prof.entry_for(EntryKind::Brk, 0xC180).expect("brk");
+    assert!(brk.calls > 1_000, "{brk:?}");
+    per_call(brk.exclusive, brk.calls, 18, "BRK handler");
+    assert!(
+        prof.entry_for(EntryKind::Irq, 0xC180).is_none(),
+        "BRK read as IRQ"
+    );
+}
+
+/// A handler that never returns but resets the stack (`LDX #$FF / TXS`, then
+/// `JMP` back to the loop) closes every frame it abandoned.
+#[test]
+fn a_stack_reset_closes_abandoned_frames() {
+    let mut p = PROLOGUE.to_vec();
+    p.extend_from_slice(&[0xA9, 0x80, 0x8D, 0x00, 0x20]);
+    // C014 loop: JSR $C030 / JMP $C014 ; C030 sub: JSR $C030 (unbounded recursion
+    // until the NMI resets the stack)
+    p.extend_from_slice(&[0x20, 0x30, 0xC0, 0x4C, 0x14, 0xC0]);
+    p.resize(0x30, 0);
+    p.extend_from_slice(&[0x20, 0x30, 0xC0]);
+    // nmi: LDX #$FF / TXS / JMP $C014
+    let nmi = [0xA2, 0xFF, 0x9A, 0x4C, 0x14, 0xC0];
+    let mut nes = Nes::from_rom(&nrom(&p, &nmi, &[0x40])).expect("rom");
+    nes.run_frame();
+    let mut prof = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut prof, 20);
+    // The recursion is bounded by one frame of runtime, and every NMI closes
+    // all of it, so the open stack is never the whole recursion of every
+    // frame added together.
+    assert!(
+        prof.open_frames().len() < 3_000,
+        "{} open frames",
+        prof.open_frames().len()
+    );
+    let sub = prof.entry_for(EntryKind::Subroutine, 0xC030).expect("sub");
+    // Recursion: the inclusive time is charged once per cycle, not once per
+    // nesting level, so it cannot exceed the run.
+    assert!(sub.inclusive <= prof.totals().cycles);
+}
+
+/// The gate on a real program: nestest, whose NMI, DMA and call mix are not
+/// hand-shaped. Every frame's attributed cycles equal its CPU cycles.
+#[test]
+fn per_frame_totals_equal_the_frames_cpu_cycles_on_nestest() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/roms/nestest/nestest.nes");
+    let rom = std::fs::read(&path).expect("nestest");
+    let mut nes = Nes::from_rom(&rom).expect("rom");
+    nes.run_frame();
+    let mut p = GuestProfiler::start(&mut nes);
+    run(&mut nes, &mut p, 60);
+    let t = p.totals();
+    assert!(t.cycles > 59 * 29_000, "{t:?}");
+    assert_eq!(t.attributed, t.cycles);
+    assert_eq!(
+        p.report().iter().map(|e| e.exclusive).sum::<u64>(),
+        t.cycles
+    );
+}
+
+/// A debugger's breakpoints stop `run_frame` part-way; the periods between
+/// stops add up to the whole frame.
+#[test]
+fn breakpoint_split_frames_still_total_the_frames_cpu_cycles() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    // Past power-on and the prologue's two vblank waits, into the loop.
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    nes.set_breakpoints_enabled(true);
+    nes.add_breakpoint(0xC040);
+    let mut p = GuestProfiler::start(&mut nes);
+    for _ in 0..5 {
+        let frame = nes.frame();
+        let start = nes.cpu().cycles;
+        let mut stops = 0;
+        while nes.frame() == frame {
+            nes.run_frame();
+            if nes.take_break_hit().is_some() {
+                stops += 1;
+            }
+            let _ = p.absorb(&mut nes);
+        }
+        let f = p.last_frame();
+        assert!(
+            stops > 100,
+            "the breakpoint split the frame ({stops} stops)"
+        );
+        assert_eq!(f.cycles, nes.cpu().cycles - start, "{f:?}");
+        assert_eq!(f.attributed, f.cycles, "{f:?}");
+    }
+}
+
+/// Cycles the ring did not record (here, `step_instruction`, which does not
+/// trace) are still attributed, and reported as untraced.
+#[test]
+fn untraced_cycles_are_attributed_and_reported() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    nes.run_frame();
+    let mut p = GuestProfiler::start(&mut nes);
+    let before = nes.cpu().cycles;
+    for _ in 0..50 {
+        nes.step_instruction();
+    }
+    let t = p.absorb(&mut nes);
+    assert_eq!(t.cycles, nes.cpu().cycles - before);
+    assert_eq!(t.untraced, t.cycles);
+    assert_eq!(t.attributed, t.cycles);
+}
+
+/// Taking a report changes nothing in the machine.
+#[test]
+fn profiling_is_observation_only() {
+    let rom = nested_rom();
+    let mut plain = Nes::from_rom(&rom).expect("rom");
+    let mut profiled = Nes::from_rom(&rom).expect("rom");
+    plain.run_frame();
+    profiled.run_frame();
+    let mut p = GuestProfiler::start(&mut profiled);
+    for _ in 0..10 {
+        plain.run_frame();
+        profiled.run_frame();
+        let _ = p.absorb(&mut profiled);
+        let _ = p.report();
+    }
+    assert_eq!(plain.snapshot(), profiled.snapshot());
+    assert_eq!(plain.framebuffer(), profiled.framebuffer());
+}

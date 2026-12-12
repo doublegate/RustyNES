@@ -49,7 +49,7 @@ lists of button names, case-insensitive: `A`, `B`, `Select`, `Start`, `Up`,
 | `breakpoint_list` | — | |
 | `read_memory` | `space` (`cpu`/`ppu`/`oam`), `addr`, `len` (1-4096) | Side-effect-free read: a `$2002` read does not clear vblank |
 | `write_ram` | `addr`, `bytes` | Write console work RAM, `$0000-$07FF` only |
-| `cpu_state` | — | Registers, cycles, frame |
+| `cpu_state` | — | Registers, cycles, frame, and `dmc`: the APU DMC's shift register, bits remaining, silence, sample buffer (`null` when empty), current address, bytes remaining, DMA pending, DAC, IRQ enable and loop (v3.7.4) |
 | `screenshot` | — | The frame as a 256x240 PNG |
 | `nametable` | `index` (0-3) | 30x32 tile indices in hex, the attribute table, the PPU scroll registers |
 | `oam` | — | The visible sprites (position, tile, palette, priority, flips); off-screen ones counted |
@@ -63,6 +63,14 @@ lists of button names, case-insensitive: `A`, `B`, `Select`, `Start`, `Up`,
 | `fork_delete` | `fork` | Discard a fork |
 | `movie_export` | `source`, `name?` | The movie as base64 `.rnm` (+ SHA-256); with `name`, also `<out-dir>/<name>.rnm` |
 | `movie_verify` | `source` | Replay the movie on a fresh machine and compare state byte for byte |
+| `profile` | `action?` (`start`/`stop`/`report`, default `report`), `top?` (1-512, default 32) | **Only with the `guest-profiler` feature** (v3.7.4, off by default). The guest 6502 profiler on the main machine: per `JSR` target and per NMI / IRQ / `BRK` handler, calls and inclusive and exclusive CPU cycles, highest exclusive first; `last_frame` and `totals` (cycles, attributed, instructions, untraced). Fed after every main-machine frame; a reset or `fork_adopt` restarts it |
+
+`profile` reads the core's instruction trace ring after each frame and adds
+nothing to the run loop; without the feature the tool is not declared, so the
+server's catalogue is the 25 tools above. Each frame's `attributed` equals its
+`cycles`, which equal the machine's own cycle delta (`tests/profile.rs`). How
+calls, interrupts and returns are recognised is in `rustynes_core::profiler`'s
+module docs. Build with `cargo build -p rustynes-mcp --features guest-profiler`.
 
 Results are a JSON object (sent as the first text block and as
 `structuredContent`), then any text layers, then any image. A refused or

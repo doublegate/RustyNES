@@ -245,4 +245,13 @@ pub trait Bus {
     /// (the R1c-1 odd-cycle source). Default no-op.
     #[cfg(feature = "cpu-instr-cycle-trace")]
     fn trace_instr(&mut self, _pc: u16, _cpu_cycle: u64) {}
+
+    /// Diagnostic-only hook fired once per hardware-interrupt sequence from
+    /// `Cpu::service_interrupt`, just before the sequence's first cycle: the
+    /// opcode fetch whose byte the 6502 discards (v3.7.4 DB-2, the SYNC
+    /// column). Not fired for `BRK`, whose opcode fetch already went through
+    /// [`Self::trace_instr`]. Default no-op, and compiled only with
+    /// `cpu-instr-cycle-trace`, so default builds carry no call.
+    #[cfg(feature = "cpu-instr-cycle-trace")]
+    fn trace_interrupt_fetch(&mut self) {}
 }

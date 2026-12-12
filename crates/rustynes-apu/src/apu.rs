@@ -939,6 +939,34 @@ impl Apu {
         self.dmc.buffer_full()
     }
 
+    /// Diagnostic: the DMC output unit's shift register (v3.7.4 DB-1). See
+    /// [`Dmc::shift_register`].
+    #[must_use]
+    pub const fn dmc_shift_register(&self) -> u8 {
+        self.dmc.shift_register()
+    }
+
+    /// Diagnostic: the DMC sample buffer, `None` when empty (v3.7.4 DB-1).
+    /// See [`Dmc::sample_buffer`].
+    #[must_use]
+    pub const fn dmc_sample_buffer(&self) -> Option<u8> {
+        self.dmc.sample_buffer()
+    }
+
+    /// Diagnostic: the DMC memory reader's current address, the next byte a
+    /// DMA fetches (v3.7.4 DB-1). Wraps `$FFFF` to `$8000`.
+    #[must_use]
+    pub const fn dmc_current_addr(&self) -> u16 {
+        self.dmc.current_addr
+    }
+
+    /// Diagnostic: the DMC memory reader's bytes-remaining counter (v3.7.4
+    /// DB-1); `$4015` bit 4 reads `bytes_remaining > 0`.
+    #[must_use]
+    pub const fn dmc_bytes_remaining(&self) -> u16 {
+        self.dmc.bytes_remaining
+    }
+
     /// Read-only accessor for the APU's two-cycle phase counter
     /// (false = put, true = get; toggled every CPU tick by
     /// `tick_with_external`).  See [`Self::dmc_abort_delay`].

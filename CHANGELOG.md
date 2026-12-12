@@ -27,6 +27,47 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **DMC internals in the debugger (v3.7.4 DB-1).** The APU panel gains a
+  **DMC internals** section: the output unit's shift register and bits
+  remaining (silent or playing), the sample buffer, the DAC, the memory
+  reader's current address and bytes remaining, and whether a DMA request is
+  pending. The same state is in `rustynes-mcp`'s `cpu_state` (a `dmc` object)
+  and under `rustynes-dap`'s Registers scope (an expandable `DMC` entry).
+  New read-only API: `rustynes_core::DmcDebugView` in
+  `Nes::apu_snapshot().dmc_state`, and `Apu::dmc_shift_register` /
+  `dmc_sample_buffer` / `dmc_current_addr` / `dmc_bytes_remaining`. Panel
+  tests pin the rows against planted programs (a 17-byte sample played out,
+  the shifter tracking `$FF >> (8 - bits_remaining)`), with mutants caught.
+- **Controller ports in the debugger (v3.7.4 DB-5).** The APU panel gains a
+  **Controller ports ($4016 / $4017)** section: per port the strobe latch, the
+  shift register, a shift owed by the last read, the bit the next read returns,
+  and the held buttons. New read-only API: `Nes::controller_snapshot(port)`
+  returning a `ControllerDebugView`.
+- **The 6502 SYNC bit in the co-simulation trace (v3.7.4 DB-2), opt-in.**
+  `nes_golden_export --sync` adds a 24th `sync` column to `irq.csv`, sets flag
+  bit 4 of each `obs.bin` record on an opcode fetch (an instruction's first
+  cycle, or the discarded fetch that opens an interrupt sequence), and so
+  includes it in the `ckpt.bin` hashes. Off by default because the MiSTer
+  testbench reads the 23-column CSV and rejects flag bit 4: without `--sync`
+  all seven nestest artifacts are byte-identical to the previous exporter's,
+  and with it the 5,062,680 records equal the default stream once bit 4 is
+  masked. `CycleRecord::sync` and `Observable::sync` carry it; the core sets
+  it only with `irq-timing-trace` and `cpu-instr-cycle-trace`, so default
+  builds compile none of it.
+- **A guest 6502 profiler (v3.7.4 DB-3), behind the new default-off
+  `guest-profiler` feature.** Inclusive and exclusive CPU cycles and call
+  counts per `JSR` target and per NMI, IRQ and `BRK` handler, with per-frame
+  totals that equal the frame's CPU cycles. `rustynes_core::profiler` reads
+  the `debug-hooks` instruction trace ring after each frame and adds nothing
+  to the run loop; it recognises calls by `JSR` plus the stack pointer, so an
+  interrupt landing just before a `JSR` or `RTS` and a stack reset in a
+  handler are both read correctly. Exposed as a **Profiler** section in the
+  CPU panel (frontend `guest-profiler`, part of `full`), the `profile` tool in
+  `rustynes-mcp` and a custom `profile` request in `rustynes-dap` (each behind
+  its own `guest-profiler` feature). The 6502 opcode-length table the
+  frontend call stack used moved to `rustynes_core::callflow` so both share
+  it.
+
 - **Twelve Famicom Disk System titles in the coverage corpus (boot only).**
   Each new `fds/` disk has a committed `external_coverage` snapshot and a
   `screenshots/external/fds/` capture (19 PNGs there now, 568 under

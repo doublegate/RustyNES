@@ -253,6 +253,24 @@ message list every flag):
 | `<stem>.ram.bin` | 2 KiB CPU work RAM after the run | `accuracy_coin_catalog::decode_results` |
 | `<stem>.manifest.txt` | provenance | humans, and the drift guard below |
 
+**`--sync` (v3.7.4, DB-2, off by default).** Adds the 6502 SYNC
+(opcode-fetch) bit to the three `--irq-trace` artifacts: a 24th `irq.csv`
+column `sync`, flag bit 4 of every `obs.bin` record, and therefore the
+`ckpt.bin` hashes; the manifest gains `sync = true`. SYNC is high on an
+instruction's opcode fetch and on the discarded fetch that opens an interrupt
+sequence (Visual6502 wiki, "6502 Timing States"); the 2A03 brings no SYNC pin
+out, so it is the CPU core's T1 state recovered from the instruction boundary.
+It is opt-in because this repository's testbench consumes the default
+artifacts: `tb/checkpoint.h`'s decoder rejects flag bit 4 and the CSV readers
+expect 23 columns. Without `--sync` every artifact is byte-identical to the
+exporter before it: the nestest recipe (170 frames, `--irq-trace 5316814`)
+exported by v3.7.4 and by `origin/main` at `5416b44d` gave the same SHA-256
+for all seven files, and with `--sync` all 5,062,680 `obs.bin` records equal
+the default stream once bit 4 is masked (1,688,287 SYNC cycles, all CPU reads,
+167 of them interrupt fetches each followed 7 cycles later by the handler's).
+Adopting it in the testbench needs the decoder to accept bit 4 and the RTL to
+drive SYNC; until then the sibling's hashes do not include it.
+
 The framebuffer is exported **pre-palette** on purpose: a palette difference must
 not be able to masquerade as a rendering difference. A trace that is armed and
 fills its capacity is refused rather than written short (see *A

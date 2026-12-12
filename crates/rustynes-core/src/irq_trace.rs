@@ -274,6 +274,14 @@ pub struct CycleRecord {
     pub dmc_silence_post: bool,
     /// DMC sample-buffer-occupied flag at end-of-cycle.
     pub dmc_buffer_full_post: bool,
+    /// v3.7.4 DB-2 — the 6502's SYNC output: this cycle is an opcode fetch
+    /// (an instruction's first cycle, or the discarded fetch that opens a
+    /// hardware-interrupt sequence). Observation only, and only produced with
+    /// `cpu-instr-cycle-trace` on (it is `false` otherwise). The 2A03 brings
+    /// no SYNC pin out, so this is the 6502 core's internal T1 state, recovered
+    /// from the instruction boundary. Not in [`IrqTrace::to_csv`]'s 23
+    /// columns; [`IrqTrace::to_csv_with_sync`] appends it.
+    pub sync: bool,
 }
 
 /// Per-CPU-cycle IRQ trace.
@@ -435,13 +443,33 @@ impl IrqTrace {
         self.to_csv_filtered(|_, _| true)
     }
 
+    /// v3.7.4 DB-2 — [`Self::to_csv`] with a 24th column, `sync`, appended
+    /// (the 6502 opcode-fetch bit, [`CycleRecord::sync`]). The first 23
+    /// columns of every line are byte-identical to [`Self::to_csv`]'s, so a
+    /// reader of the 23-column golden that splits on commas and ignores
+    /// trailing fields reads it unchanged; the default stays 23 columns
+    /// because the `MiSTer` sibling's testbench consumes that schema.
+    #[must_use]
+    pub fn to_csv_with_sync(&self) -> String {
+        self.render_csv(|_, _| true, true)
+    }
+
     /// Render only the records matching `keep(record, prev_record)`.
     /// Useful for trimming a multi-megabyte raw trace to just the
     /// IRQ-relevant cycles (e.g. records where any IRQ line is asserted
     /// or an A12 transition occurred).  The first record's `prev` is
     /// `None`.
     #[must_use]
-    pub fn to_csv_filtered<F>(&self, mut keep: F) -> String
+    pub fn to_csv_filtered<F>(&self, keep: F) -> String
+    where
+        F: FnMut(&CycleRecord, Option<&CycleRecord>) -> bool,
+    {
+        self.render_csv(keep, false)
+    }
+
+    /// The one CSV writer: the 23-column schema, plus the `sync` column when
+    /// `with_sync` (v3.7.4 DB-2).
+    fn render_csv<F>(&self, mut keep: F, with_sync: bool) -> String
     where
         F: FnMut(&CycleRecord, Option<&CycleRecord>) -> bool,
     {
@@ -455,8 +483,9 @@ impl IrqTrace {
              dmc_dma_pending_pre,dmc_dma_pending_post,dmc_dma_short_post,\
              dmc_abort_pending_post,dmc_abort_delay_post,\
              dmc_dma_cooldown_post,dmc_dma_delay_post,apu_phase_post,\
-             in_dmc_dma,dma_cycles_owed,bus_access,bus_addr,bus_data\n",
+             in_dmc_dma,dma_cycles_owed,bus_access,bus_addr,bus_data",
         );
+        out.push_str(if with_sync { ",sync\n" } else { "\n" });
         let mut prev: Option<&CycleRecord> = None;
         for r in &self.records {
             if !keep(r, prev) {
@@ -485,7 +514,7 @@ impl IrqTrace {
                 let _ = write!(&mut out, "{}:{}", ev.sub_dot, u8::from(ev.level));
             }
             // Session-21 DMC + bus-access columns.
-            let _ = writeln!(
+            let _ = write!(
                 &mut out,
                 ",{},{},{},{},{},{},{},{},{},{},{},{:#06X},{:#04X}",
                 u8::from(r.dmc_dma_pending_pre),
@@ -502,6 +531,10 @@ impl IrqTrace {
                 r.bus_addr,
                 r.bus_data,
             );
+            if with_sync {
+                let _ = write!(&mut out, ",{}", u8::from(r.sync));
+            }
+            out.push('\n');
             prev = Some(r);
         }
         out
@@ -624,6 +657,7 @@ mod tests {
             dmc_bits_remaining_post: 0,
             dmc_silence_post: false,
             dmc_buffer_full_post: false,
+            sync: false,
         }
     }
 

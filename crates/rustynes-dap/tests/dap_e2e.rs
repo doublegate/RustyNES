@@ -260,6 +260,45 @@ fn session(fx: Fixture) {
     assert_eq!(number(&g["result"]), 8, "{}: the global", fx.name);
     let regs = c.ok("variables", json!({"variablesReference": 2}));
     assert_eq!(regs["variables"][5]["name"], "PC");
+    // v3.7.4 DB-1: the DMC internals hang off Registers as an expandable
+    // child. The fixture plays no sample, so the reader is idle.
+    assert_eq!(regs["variables"][6]["name"], "DMC", "{}", fx.name);
+    let dmc_ref = regs["variables"][6]["variablesReference"].clone();
+    assert_ne!(dmc_ref, json!(0), "{}: DMC is expandable", fx.name);
+    let dmc = c.ok("variables", json!({"variablesReference": dmc_ref}));
+    let names: Vec<&str> = dmc["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "shift_register",
+            "bits_remaining",
+            "silence",
+            "sample_buffer",
+            "current_addr",
+            "bytes_remaining",
+            "dma_pending",
+            "dac",
+            "irq_enable",
+            "loop",
+        ],
+        "{}",
+        fx.name
+    );
+    assert_eq!(dmc["variables"][5]["value"], "0", "{}", fx.name);
+    assert_eq!(dmc["variables"][6]["value"], "false", "{}", fx.name);
+    assert!(
+        dmc["variables"][4]["value"]
+            .as_str()
+            .is_some_and(|a| a.len() == 5 && a.starts_with('$')),
+        "{}: current_addr {}",
+        fx.name,
+        dmc["variables"][4]["value"]
+    );
 
     // Pause while running, and refuse a stopped-only request meanwhile.
     c.ok(
@@ -396,4 +435,48 @@ fn launch_refuses_a_fifo_without_blocking() {
     c.stdin.flush().expect("flush");
     assert!(c.child.wait().expect("exit").success());
     let _ = std::fs::remove_file(&fifo);
+}
+
+/// v3.7.4 DB-3 (`guest-profiler`): the custom `profile` request over the
+/// wire. Started at the first stop, it reports `add3` and exact totals at
+/// the next one; `stop` drops it.
+#[cfg(feature = "guest-profiler")]
+#[test]
+fn the_profile_request_reports_over_the_wire() {
+    let fx = CC65;
+    let mut c = Client::start();
+    c.ok("initialize", json!({"adapterID": "rustynes"}));
+    c.ok(
+        "launch",
+        json!({
+            "program": fx.rom_path(),
+            "debugInfo": fx.debug_path(),
+            "sourceRoot": common::source().parent().expect("dir"),
+        }),
+    );
+    c.event("initialized");
+    let src = common::source().canonicalize().expect("source path");
+    c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": src}, "breakpoints": [{"line": common::line("add3-body")}]}),
+    );
+    c.ok("configurationDone", json!({}));
+    assert_eq!(c.stopped(), "breakpoint");
+    assert_eq!(c.ok("profile", json!({}))["running"], false);
+    c.ok("profile", json!({"action": "start"}));
+    c.ok("continue", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), "breakpoint");
+    let r = c.ok("profile", json!({"action": "report", "top": 8}));
+    assert_eq!(r["running"], true, "{r}");
+    assert_eq!(r["totals"]["attributed"], r["totals"]["cycles"], "{r}");
+    assert!(
+        r["entries"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|x| x["kind"] == "JSR" && x["calls"] == 1)),
+        "add3 entered once since the start: {r}"
+    );
+    let bad = c.call("profile", json!({"action": "explode"}));
+    assert_eq!(bad["success"], false);
+    assert_eq!(c.ok("profile", json!({"action": "stop"}))["running"], false);
+    c.ok("disconnect", json!({}));
 }

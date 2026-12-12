@@ -37,6 +37,9 @@
 use std::collections::VecDeque;
 
 use rustynes_core::Nes;
+// v3.7.4 DB-3: the opcode table and control-flow facts moved to the core so
+// the guest profiler shares them; this tracker's behaviour is unchanged.
+use rustynes_core::callflow::{OP_JSR, OP_RTI, OP_RTS, fallthrough, is_control_flow};
 
 use crate::symbols::SymbolMap;
 
@@ -135,6 +138,19 @@ impl StepRequest {
 /// existing `pump_watchpoints` observational hook.
 #[derive(Default)]
 pub struct CallstackTracker {
+    /// v3.7.4 DB-3: the guest profiler, while the user has it running. It
+    /// shares this tracker's opcode model (`rustynes_core::callflow`) and its
+    /// per-frame pump; see [`rustynes_core::profiler`].
+    #[cfg(feature = "guest-profiler")]
+    profiler: Option<rustynes_core::profiler::GuestProfiler>,
+    /// A profiler button the panel pressed (it holds only `&self`), applied by
+    /// the next pump, which has the machine.
+    #[cfg(feature = "guest-profiler")]
+    profiler_request: std::cell::Cell<Option<ProfilerAction>>,
+    /// The timeline jumped (reset, state load, rewind); a running profile
+    /// restarts at the next pump.
+    #[cfg(feature = "guest-profiler")]
+    profiler_stale: bool,
     /// Current call stack, innermost frame last.
     stack: VecDeque<StackFrame>,
     /// A pending step request, plus the stack depth captured when it was made
@@ -144,14 +160,6 @@ pub struct CallstackTracker {
     /// pause emulation and surface a status line.
     satisfied: bool,
 }
-
-/// 6502 opcodes the tracker recognises by their fixed encoding.
-const OP_BRK: u8 = 0x00;
-const OP_JSR: u8 = 0x20;
-const OP_RTI: u8 = 0x40;
-const OP_RTS: u8 = 0x60;
-const OP_JMP_ABS: u8 = 0x4C;
-const OP_JMP_IND: u8 = 0x6C;
 
 impl CallstackTracker {
     /// The current call stack, outermost first. (No `#[must_use]`: an
@@ -172,6 +180,66 @@ impl CallstackTracker {
         self.stack.clear();
         self.pending = None;
         self.satisfied = false;
+        #[cfg(feature = "guest-profiler")]
+        {
+            self.profiler_stale = true;
+        }
+    }
+
+    /// v3.7.4 DB-3: whether the guest profiler is running (the app keeps the
+    /// per-frame pump alive while it is).
+    #[cfg(feature = "guest-profiler")]
+    #[must_use]
+    pub const fn profiling(&self) -> bool {
+        self.profiler.is_some()
+    }
+
+    /// v3.7.4 DB-3: a profiler button waits for the next pump.
+    #[cfg(feature = "guest-profiler")]
+    #[must_use]
+    pub fn profiler_button_pending(&self) -> bool {
+        let pending = self.profiler_request.take();
+        self.profiler_request.set(pending);
+        pending.is_some()
+    }
+
+    /// v3.7.4 DB-3: the running profile, if any.
+    #[cfg(feature = "guest-profiler")]
+    #[must_use]
+    pub const fn profiler(&self) -> Option<&rustynes_core::profiler::GuestProfiler> {
+        self.profiler.as_ref()
+    }
+
+    /// v3.7.4 DB-3: once per emulated frame, from the debugger pump. Applies
+    /// a pending button, restarts a profile the timeline outran, and
+    /// attributes the frame. Reads `nes` only, apart from keeping the trace
+    /// ring on while profiling (the ring is debug state, not emulation).
+    #[cfg(feature = "guest-profiler")]
+    pub fn profile_frame(&mut self, nes: &mut Nes) {
+        use rustynes_core::profiler::GuestProfiler;
+        match self.profiler_request.take() {
+            Some(ProfilerAction::Start) => {
+                self.profiler = Some(GuestProfiler::start(nes));
+                self.profiler_stale = false;
+                return;
+            }
+            Some(ProfilerAction::Stop) => {
+                self.profiler = None;
+                return;
+            }
+            None => {}
+        }
+        let stale = std::mem::take(&mut self.profiler_stale);
+        if let Some(p) = self.profiler.as_mut() {
+            if stale {
+                p.reset(nes);
+            } else {
+                if !nes.trace_enabled() {
+                    nes.set_trace_enabled(true);
+                }
+                p.absorb(nes);
+            }
+        }
     }
 
     /// Queue a step request. The app keeps running frames until [`Self::take_satisfied`]
@@ -324,61 +392,50 @@ impl CallstackTracker {
     }
 }
 
-/// The PC that would follow `pc` if the instruction there fell through linearly
-/// (used to detect interrupt entry). Uses the opcode's encoded length,
-/// defaulting to 1 for the implied / accumulator forms.
-fn fallthrough(pc: u16, opcode: u8) -> u16 {
-    pc.wrapping_add(u16::from(opcode_len(opcode)))
+/// v3.7.4 DB-3: a profiler button.
+#[cfg(feature = "guest-profiler")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfilerAction {
+    /// Start, or restart from zero.
+    Start,
+    /// Stop and drop the counts.
+    Stop,
 }
 
-/// The encoded byte length of a 6502 instruction by opcode. Covers the official
-/// plus common unofficial encodings; an unknown opcode defaults to 1 (the safe
-/// minimum for the fall-through interrupt heuristic).
-fn opcode_len(opcode: u8) -> u8 {
-    match opcode {
-        // 3-byte: absolute / absolute-indexed / indirect + JSR/JMP-abs.
-        0x0C | 0x0D | 0x0E | 0x0F | 0x19 | 0x1B | 0x1C | 0x1D | 0x1E | 0x1F | 0x20 | 0x2C
-        | 0x2D | 0x2E | 0x2F | 0x39 | 0x3B | 0x3C | 0x3D | 0x3E | 0x3F | 0x4C | 0x4D | 0x4E
-        | 0x4F | 0x59 | 0x5B | 0x5C | 0x5D | 0x5E | 0x5F | 0x6C | 0x6D | 0x6E | 0x6F | 0x79
-        | 0x7B | 0x7C | 0x7D | 0x7E | 0x7F | 0x8C | 0x8D | 0x8E | 0x8F | 0x99 | 0x9B | 0x9C
-        | 0x9D | 0x9E | 0x9F | 0xAC | 0xAD | 0xAE | 0xAF | 0xB9 | 0xBB | 0xBC | 0xBD | 0xBE
-        | 0xBF | 0xCC | 0xCD | 0xCE | 0xCF | 0xD9 | 0xDB | 0xDC | 0xDD | 0xDE | 0xDF | 0xEC
-        | 0xED | 0xEE | 0xEF | 0xF9 | 0xFB | 0xFC | 0xFD | 0xFE | 0xFF => 3,
-        // 2-byte: immediate / zero-page / zp-indexed / (ind,X)/(ind),Y / relative.
-        0x01 | 0x03 | 0x04 | 0x05 | 0x06 | 0x07 | 0x09 | 0x0B | 0x10 | 0x11 | 0x13 | 0x14
-        | 0x15 | 0x16 | 0x17 | 0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x29 | 0x2B | 0x30
-        | 0x31 | 0x33 | 0x34 | 0x35 | 0x36 | 0x37 | 0x41 | 0x43 | 0x44 | 0x45 | 0x46 | 0x47
-        | 0x49 | 0x4B | 0x50 | 0x51 | 0x53 | 0x54 | 0x55 | 0x56 | 0x57 | 0x61 | 0x63 | 0x64
-        | 0x65 | 0x66 | 0x67 | 0x69 | 0x6B | 0x70 | 0x71 | 0x73 | 0x74 | 0x75 | 0x76 | 0x77
-        | 0x80 | 0x81 | 0x82 | 0x83 | 0x84 | 0x85 | 0x86 | 0x87 | 0x89 | 0x90 | 0x91 | 0x93
-        | 0x94 | 0x95 | 0x96 | 0x97 | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5 | 0xA6 | 0xA7
-        | 0xA9 | 0xAB | 0xB0 | 0xB1 | 0xB3 | 0xB4 | 0xB5 | 0xB6 | 0xB7 | 0xC0 | 0xC1 | 0xC2
-        | 0xC3 | 0xC4 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCB | 0xD0 | 0xD1 | 0xD3 | 0xD4 | 0xD5
-        | 0xD6 | 0xD7 | 0xE0 | 0xE1 | 0xE2 | 0xE3 | 0xE4 | 0xE5 | 0xE6 | 0xE7 | 0xE9 | 0xEB
-        | 0xF0 | 0xF1 | 0xF3 | 0xF4 | 0xF5 | 0xF6 | 0xF7 => 2,
-        // Everything else (implied / accumulator / the KIL/JAM opcodes) is 1.
-        _ => 1,
+/// v3.7.4 DB-3: the profiler table's rows, highest exclusive cycles first.
+/// Pure, for the tests.
+#[cfg(feature = "guest-profiler")]
+fn profiler_rows(
+    p: &rustynes_core::profiler::GuestProfiler,
+    symbols: &SymbolMap,
+    top: usize,
+) -> Vec<String> {
+    let f = p.last_frame();
+    let mut rows = vec![format!(
+        "last frame: {} cycles, {} attributed, {} instructions{}",
+        f.cycles,
+        f.attributed,
+        f.instructions,
+        if f.untraced > 0 {
+            format!(", {} untraced", f.untraced)
+        } else {
+            String::new()
+        }
+    )];
+    for e in p.report().into_iter().take(top) {
+        let name = symbols
+            .label(e.target)
+            .map_or_else(String::new, |l| format!(" {l}"));
+        rows.push(format!(
+            "{:<4} ${:04X}{name:<12} calls {:>6}  excl {:>9}  incl {:>9}",
+            e.kind.label(),
+            e.target,
+            e.calls,
+            e.exclusive,
+            e.inclusive
+        ));
     }
-}
-
-/// `true` if `opcode` is a control-flow instruction whose target need not be
-/// the linear fall-through (so a non-sequential PC after it is NOT an
-/// interrupt). Covers `JMP` (abs + indirect), `JSR`, `RTS`, `RTI`, `BRK`, and
-/// the relative branches.
-fn is_control_flow(opcode: u8) -> bool {
-    matches!(
-        opcode,
-        OP_BRK | OP_JSR | OP_RTI | OP_RTS | OP_JMP_ABS | OP_JMP_IND
-    ) || is_branch(opcode)
-}
-
-/// `true` for the eight relative-branch opcodes (`BPL`/`BMI`/`BVC`/`BVS`/`BCC`/
-/// `BCS`/`BNE`/`BEQ`), whose taken target is not the linear fall-through.
-const fn is_branch(opcode: u8) -> bool {
-    matches!(
-        opcode,
-        0x10 | 0x30 | 0x50 | 0x70 | 0x90 | 0xB0 | 0xD0 | 0xF0
-    )
+    rows
 }
 
 /// Render the Call Stack collapsing section inside the CPU panel. Self-contained
@@ -430,12 +487,39 @@ pub fn show_callstack_section(
                 }
             }
         });
+    #[cfg(feature = "guest-profiler")]
+    egui::CollapsingHeader::new("Profiler")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let running = tracker.profiling();
+                if ui
+                    .button(if running { "Restart" } else { "Start" })
+                    .clicked()
+                {
+                    tracker.profiler_request.set(Some(ProfilerAction::Start));
+                }
+                if running && ui.button("Stop").clicked() {
+                    tracker.profiler_request.set(Some(ProfilerAction::Stop));
+                }
+            });
+            ui.weak(
+                "Cycles per JSR target and interrupt handler, read from the \
+                 trace ring after each frame; output-only.",
+            );
+            if let Some(p) = tracker.profiler() {
+                for row in profiler_rows(p, symbols, 16) {
+                    ui.monospace(row);
+                }
+            }
+        });
     requested
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustynes_core::callflow::{OP_JMP_ABS, opcode_len};
 
     #[test]
     fn opcode_lengths_match_known_encodings() {
@@ -552,5 +636,69 @@ mod tests {
         t.evaluate_pending(0x60);
         assert!(!t.step_pending());
         assert!(t.satisfied);
+    }
+
+    /// v3.7.4 DB-3: the panel's profiler rows against a real run. The nested
+    /// program is `loop: JSR sub / JMP loop`, `sub: NOP / RTS` (8 cycles a
+    /// call, by the 6502's documented timings), so the subroutine row's
+    /// exclusive count is 8 cycles a call, short by at most one call.
+    #[cfg(feature = "guest-profiler")]
+    #[test]
+    fn profiler_rows_from_a_running_profile() {
+        let mut prg = vec![0u8; 16 * 1024];
+        let program = [
+            0x78, 0xD8, 0xA2, 0xFF, 0x9A, // sei; cld; ldx #$FF; txs
+            0x20, 0x20, 0xC0, 0x4C, 0x05, 0xC0, // C005: jsr $C020; jmp $C005
+        ];
+        prg[..program.len()].copy_from_slice(&program);
+        prg[0x20..0x22].copy_from_slice(&[0xEA, 0x60]); // C020: nop; rts
+        prg[0x3FF0] = 0x40;
+        prg[0x3FFA..0x3FFC].copy_from_slice(&[0xF0, 0xFF]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        prg[0x3FFE..0x4000].copy_from_slice(&[0xF0, 0xFF]);
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rom.extend_from_slice(&prg);
+        let mut nes = Nes::from_rom(&rom).expect("rom");
+        nes.run_frame();
+
+        let mut t = CallstackTracker::default();
+        t.profiler_request.set(Some(ProfilerAction::Start));
+        assert!(t.profiler_button_pending());
+        t.profile_frame(&mut nes);
+        assert!(t.profiling());
+        for _ in 0..3 {
+            nes.run_frame();
+            t.profile_frame(&mut nes);
+        }
+        let p = t.profiler().expect("running");
+        let rows = profiler_rows(p, &SymbolMap::default(), 16);
+        let f = p.last_frame();
+        assert_eq!(f.attributed, f.cycles);
+        assert_eq!(
+            rows[0],
+            format!(
+                "last frame: {} cycles, {} attributed, {} instructions",
+                f.cycles, f.attributed, f.instructions
+            )
+        );
+        let sub = p
+            .entry_for(rustynes_core::profiler::EntryKind::Subroutine, 0xC020)
+            .expect("sub");
+        assert!(sub.exclusive <= 8 * sub.calls && sub.exclusive + 8 >= 8 * sub.calls);
+        assert!(
+            rows.iter()
+                .any(|r| r.starts_with("JSR  $C020")
+                    && r.contains(&format!("calls {:>6}", sub.calls))),
+            "{rows:?}"
+        );
+
+        // A timeline jump restarts the profile from zero at the next pump.
+        t.clear();
+        t.profile_frame(&mut nes);
+        assert_eq!(t.profiler().expect("running").totals().cycles, 0);
+        t.profiler_request.set(Some(ProfilerAction::Stop));
+        t.profile_frame(&mut nes);
+        assert!(!t.profiling());
     }
 }
