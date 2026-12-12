@@ -627,11 +627,14 @@ mod tests {
         let m = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
         let blob = m.save_state();
         let mut m2 = new_m136(synth_prg_8k(4), synth_chr_8k(8), Mirroring::Vertical).unwrap();
-        let mut v1 = blob.clone();
-        v1[0] = 1;
+        // A real v1 layout: version 1, six chip bytes, then the same tail.
+        let mut v1 = vec![1u8, 0, 0, 0, 0, 0, 0];
+        v1.extend_from_slice(&blob[1 + TxcChip::SAVE_LEN..]);
         assert!(m2.load_state(&v1).is_err(), "v1 refused");
+        let before = m2.save_state();
         let mut wide = blob;
         wide[1] = 0x40; // Register is six bits
         assert!(m2.load_state(&wide).is_err(), "a 7-bit Register refused");
+        assert_eq!(m2.save_state(), before, "a refused load changes nothing");
     }
 }

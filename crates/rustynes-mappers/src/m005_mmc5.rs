@@ -4981,9 +4981,13 @@ mod tests {
         let mut dst = mmc5a();
         dst.load_state(&blob).unwrap();
         assert_eq!(dst.save_state(), blob);
-        for _ in 0..0x1233 {
+        // Saved at $1233 after one M2 rise: $1233 more to the IRQ, not one
+        // fewer.
+        for _ in 0..0x1232 {
             dst.notify_cpu_cycle();
         }
+        assert!(!dst.irq_pending(), "one rise short");
+        dst.notify_cpu_cycle();
         assert!(dst.irq_pending(), "it resumed where it was saved");
 
         let mut v8 = blob[..blob.len() - V9_TAIL_LEN].to_vec();

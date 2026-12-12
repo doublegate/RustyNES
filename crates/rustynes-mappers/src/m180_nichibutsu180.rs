@@ -291,4 +291,17 @@ mod tests {
         m.cpu_write(0xC001, 9);
         assert_eq!(m.cpu_read(0xC000), 1);
     }
+
+    /// An oversize bank (`>= 8`) survives a save-state round trip unmasked.
+    #[test]
+    fn m180_oversize_bank_round_trips() {
+        let mut m =
+            Nichibutsu180::new(synth_prg_16k(32), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xC001, 0x13);
+        let blob = m.save_state();
+        let mut n =
+            Nichibutsu180::new(synth_prg_16k(32), Box::new([]), Mirroring::Vertical).unwrap();
+        n.load_state(&blob).unwrap();
+        assert_eq!(n.cpu_read(0xC000), 0x13);
+    }
 }

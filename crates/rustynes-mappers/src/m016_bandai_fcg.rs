@@ -2910,5 +2910,9 @@ mod tests {
             m.sram().is_empty(),
             "no EEPROM declared, so no battery save"
         );
+        assert!(
+            m.cpu_read_unmapped(0x6000),
+            "and no EEPROM answering on $6000-$7FFF (open bus)"
+        );
     }
 }
