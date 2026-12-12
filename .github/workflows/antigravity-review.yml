@@ -171,7 +171,7 @@ jobs:
           # 1815 s), plus a margin for process start-up; this is what moved
           # timeout-minutes to 80. The runner is self-hosted, so the longer wait
           # bills nothing; the wait is a queue, not a fail-open.
-          AGY_LOCK_WAIT: "1860"            # wait for another review's lock (default 600)
+          AGY_LOCK_WAIT: "1860"            # wait for another review's lock (the script default too)
           # AGY_DIFF_MODE: auto            # auto|inline|file — how the diff reaches agy. `auto`
           #                                # (default) inlines a small diff and hands a large one to
           #                                # agy as a file, so PR size never truncates the review.
