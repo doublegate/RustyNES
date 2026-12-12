@@ -50,6 +50,15 @@ cycle-accurate core later replaced.
   it as `ExpansionDevice::HoriTrack` instead of `Unassigned(0x50)`, and the
   header editor names it. It still only describes the device:
   nothing selects an input device from the header.
+- **NES 2.0 expansion device `$06`, Four Score plus Hori 4-player adapter.**
+  The wiki's "NES 2.0" page now assigns byte-15 code `$06` to an NES Four
+  Score on `$4016`/`$4017` bit 0 plus a Hori 4-player adapter on bit 1, for
+  eight players. The header parser decodes it as
+  `ExpansionDevice::FourScoreAndHoriAdapter` instead of `Unassigned(0x06)`,
+  so every code from `$00` to `$50` now has a name, and the header editor
+  shows it. The device is recognised, not emulated: the Four Score overlay is
+  four players on bit 0, and nothing selects an input device from the header.
+  A caller matching `Unassigned(0x06)` explicitly now gets the named variant.
 - **Four more mapper families, 217 to 221, all BestEffort** (v3.7.4 wave 2A,
   synthesis MP-7), each written from its page in the local NESdev mirror with
   unit tests from the page text and a reverting mutant the tests catch:
@@ -160,6 +169,18 @@ cycle-accurate core later replaced.
   arrives and waits on the close event, checking its code and reason; every
   close wait in the suite now waits on the event (`waitForClose`, a 15 s
   bound) instead of a 2 s poll. Test-only; the relay is unchanged.
+- **The libretro core carries its licence and third-party notices
+  (`T-LIBRETRO-NOTICES`, a v3.7.3 known issue).** The libretro buildbot
+  archives only the core library, so the core shipped without the GPL text and
+  the MIT and ISC notices its derived code requires. It now embeds the
+  repository-root `LICENSE` and `NOTICE`, byte for byte, as the exported
+  NUL-terminated symbols `rustynes_license_text` and `rustynes_notice_text`
+  (about 56 KB), writes one line to the frontend's log at start-up saying where
+  they are, and the `.info` `notes` (shown under Core Information) links both
+  files. Unit tests compare the embedded texts with the files, a C-ABI test
+  checks the start-up line, and `libretro_info_audit` checks the `notes` links.
+  The matching changes to libretro's own `.info` copy and documentation page
+  are prepared for the maintainer, not submitted. No emulator change.
 - **The final Antigravity rounds of #695-#714 and twelve older PRs
   (#597-#671), answered** (v3.7.4 audit). agy edits one comment per PR in
   place, and on 29 merged PRs its last round was newer than the last reply,

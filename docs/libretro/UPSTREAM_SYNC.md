@@ -91,6 +91,19 @@ Treat a change to any of these as requiring an upstream sync:
 | `description` | yes | no | partly (v2.9.0) — rejects the retired scheduler's wording; the rest by hand |
 | mapper count | yes | no | no |
 | `firmware*`, `database` | yes | yes (Databases / BIOS) | no |
+| `notes`: where the licence and the notices are (v3.7.4) | yes | yes (Author/License) | yes — links `LICENSE` and `NOTICE`, the same URLs the core logs (`notices.rs`) |
+
+**The licence and third-party notices travel inside the core (v3.7.4,
+`T-LIBRETRO-NOTICES`).** The buildbot archives only the core library, so
+`crates/rustynes-libretro/src/notices.rs` embeds the repository-root `LICENSE`
+and `NOTICE`, byte for byte, as the exported NUL-terminated symbols
+`rustynes_license_text` and `rustynes_notice_text`, and the core names them and
+their published URLs in the frontend's log once at start-up. Every core archive
+the buildbot builds from this tree therefore carries both texts; no
+`libretro-super`, `docs` or ci-templates change is needed for that. Mirroring the
+`notes` sentence into `libretro-super` and a licence paragraph into the docs
+page are outward-facing, so they are prepared for the maintainer and not
+submitted by an agent.
 
 The audited rows fail the test suite the moment they drift. The unaudited rows
 are the ones to check by hand at release time — capability flags especially, since
