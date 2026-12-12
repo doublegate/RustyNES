@@ -462,6 +462,36 @@ fn a_return_inside_an_untraced_gap_closes_the_frame_first() {
     assert_eq!(totals.attributed, totals.cycles);
 }
 
+/// Run-ahead: a hidden frame runs and is rolled back with a quiet restore,
+/// which does not change the timeline generation. Its trace records must not
+/// be attributed, and the frames after it must still total exactly.
+#[test]
+fn a_rolled_back_speculative_frame_is_not_attributed() {
+    let mut nes = Nes::from_rom(&nested_rom()).expect("rom");
+    for _ in 0..4 {
+        nes.run_frame();
+    }
+    let mut p = GuestProfiler::start(&mut nes);
+    for _ in 0..5 {
+        let before = nes.cpu().cycles;
+        nes.run_frame();
+        // The run-ahead shape: save, run a hidden frame, roll back quietly,
+        // and only then let the profiler see the machine.
+        let snap = nes.snapshot();
+        nes.run_frame();
+        nes.restore_quiet(&snap).expect("restore");
+        let t = p.absorb(&mut nes);
+        assert_eq!(t.cycles, nes.cpu().cycles - before, "{t:?}");
+        assert_eq!(t.attributed, t.cycles, "speculative cycles charged: {t:?}");
+    }
+    let t = p.totals();
+    assert_eq!(t.attributed, t.cycles);
+    assert_eq!(
+        p.report().iter().map(|e| e.exclusive).sum::<u64>(),
+        t.cycles
+    );
+}
+
 /// Taking a report changes nothing in the machine.
 #[test]
 fn profiling_is_observation_only() {

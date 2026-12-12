@@ -76,6 +76,11 @@
 //!   target. A cartridge whose `$FFFA` and `$FFFE` vectors share one handler
 //!   therefore has its IRQ and `BRK` entries labelled NMI; an IRQ taken just
 //!   before a `BRK` opcode is labelled `BRK`.
+//! - Records a rolled-back speculative run left in the ring (run-ahead's
+//!   hidden frame, undone by a quiet restore that does not change the
+//!   timeline generation) start at or after the current cycle; they are
+//!   discarded, never attributed, and the ring is cleared so its cycle order
+//!   holds.
 //! - A reset, power cycle or state load ([`crate::Nes::timeline_generation`]
 //!   changes) restarts the profile from zero at the next [`GuestProfiler::absorb`],
 //!   and [`GuestProfiler::start`] clears the shared trace ring so records from
@@ -257,7 +262,17 @@ impl GuestProfiler {
                 ..PeriodTotals::default()
             };
         }
-        let recs = nes.trace_since(start);
+        let mut recs = nes.trace_since(start);
+        // Records at or past the current cycle belong to a future the host
+        // discarded without a timeline-generation change: run-ahead runs a
+        // hidden frame and rolls back with a quiet restore. They are not this
+        // timeline's, so they are dropped, and the ring is cleared below
+        // because they would otherwise sit above the next real records and
+        // break the cycle order `trace_since` searches.
+        let speculative = recs.iter().position(|r| r.cycle >= now);
+        if let Some(cut) = speculative {
+            recs.truncate(cut);
+        }
         let nmi_handler =
             u16::from(nes.cpu_bus_peek(0xFFFA)) | (u16::from(nes.cpu_bus_peek(0xFFFB)) << 8);
         let mut period = PeriodTotals {
@@ -312,6 +327,9 @@ impl GuestProfiler {
             period.attributed += d;
         }
         self.close_above(cpu_s);
+        if speculative.is_some() {
+            nes.clear_trace();
+        }
         period.cycles = now.saturating_sub(start);
         self.cursor = now.max(start);
         self.last = period;

@@ -3178,9 +3178,17 @@ impl Nes {
     /// owed clock edge and the bit the next read returns. `None` for any other
     /// port. Read-only: [`crate::Controller::peek`] does not shift, so taking
     /// the view leaves the next real read unchanged.
+    ///
+    /// Also `None` while the Four Score adapter is on or a non-standard
+    /// device occupies the port: reads then follow the adapter's 24-read
+    /// sequence or the device's protocol, so the standard pad's register is
+    /// not what the next read returns.
     #[must_use]
     pub fn controller_snapshot(&self, port: usize) -> Option<crate::debug::ControllerDebugView> {
         let c = self.bus.controllers.get(port)?;
+        if self.bus.four_score() || self.bus.expansion_device(port).is_some() {
+            return None;
+        }
         Some(c.debug_view())
     }
 

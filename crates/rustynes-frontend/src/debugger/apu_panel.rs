@@ -140,6 +140,11 @@ pub fn show(
                     for (port, view) in ports.iter().enumerate() {
                         if let Some(view) = view {
                             ui.monospace(controller_rows(port, *view));
+                        } else {
+                            ui.weak(format!(
+                                "${:04X}  Four Score or another device: see Input Display",
+                                0x4016 + port
+                            ));
                         }
                     }
                 });
@@ -361,6 +366,11 @@ mod tests {
             "$4017  strobe 0  shift 00000000  next bit 0  held 00000000"
         );
         assert!(nes.controller_snapshot(2).is_none());
+        // With the Four Score on, reads follow the adapter's sequence, not
+        // the pad's register, so the view declines rather than mislead.
+        nes.set_four_score(true);
+        assert!(nes.controller_snapshot(0).is_none());
+        assert!(nes.controller_snapshot(1).is_none());
     }
 
     #[test]
