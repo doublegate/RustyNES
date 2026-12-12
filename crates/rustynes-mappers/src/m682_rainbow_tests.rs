@@ -2004,8 +2004,11 @@ fn an_interrupt_handler_reading_past_the_routine_does_not_end_it() {
     let _ = m.cpu_read(0xFFFE);
     m.notify_floating_read(after, 0);
     assert_eq!(m.routine, 1, "the vector fetch disarmed the end");
-    // The real RTS: its opcode, then the read after it.
+    // The real RTS: its opcode, a DMC sample fetch that lands between its
+    // two cycles (it reaches the board but disarms nothing), then the read
+    // after it.
     assert_eq!(m.cpu_read(after - 1), 0x60);
+    let _ = m.cpu_read(0xC000);
     m.notify_floating_read(after, 0);
     assert_eq!(m.routine, 0);
 }

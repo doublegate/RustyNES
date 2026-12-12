@@ -1449,9 +1449,14 @@ impl Mapper for Rainbow {
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
-        // Any read the board sees after the `RTS` opcode (an interrupt's
-        // vector fetch, a handler's own reads) disarms the routine's end.
-        self.rts_fetched = false;
+        // An interrupt's vector fetch after the `RTS` opcode disarms the
+        // routine's end (the handler's later read past the routine is not
+        // the `RTS`'s). A DMC sample fetch reaches the board too, but it
+        // can fall between the `RTS`'s two cycles without ending anything,
+        // so only the vector reads disarm.
+        if addr >= 0xFFFA {
+            self.rts_fetched = false;
+        }
         match addr {
             0x4151 => {
                 let v = self.status_4151();
