@@ -104,9 +104,9 @@ agy_body_archive() {
 # round's text is still never counted -- or a migrated comment would lose its disclosure.
 agy_body_dropped_count() {
   awk -v sec="$AGY_ARCHIVE_SECTION" -v s="$AGY_ARCHIVE_START" -v r="$AGY_ROUND_MARK" '
+    done { next }
     $0 == sec { between = 1; next }
     $0 == s   { between = 0; pre = 1; next }
-    done { next }
     pre && $0 == r { done = 1; next }
     (between || pre) && match($0, /^<sub>[0-9]+ earlier round\(s\) dropped/) {
       n = substr($0, 6); sub(/[^0-9].*$/, "", n); print n + 0; found = 1; done = 1; next

@@ -163,10 +163,11 @@ agy_record_denied() {
     mkdir -p -- "$(dirname -- "$dst")" || exit 1
     {
       if [ -f "$dst" ]; then cat "$dst"; fi
-      # Control bytes are stripped: a denied target is attacker-chosen, and raw escape sequences
-      # would act on the terminal of whoever later reads this log.
+      # Printable ASCII only (an allowlist): a denied target is attacker-chosen, and raw escape
+      # sequences would act on the terminal of whoever later reads this log. A target made only of
+      # stripped bytes leaves a blank line, which is not recorded (`NF`).
       LC_ALL=C tr -cd '\012\040-\176' < "$src" | sort -u | cut -c1-253 \
-        | AGY_DENIED_PREFIX="${stamp} ${tag} " awk '{ print ENVIRON["AGY_DENIED_PREFIX"] $0 }'   # not -v: it would expand backslashes
+        | AGY_DENIED_PREFIX="${stamp} ${tag} " awk 'NF { print ENVIRON["AGY_DENIED_PREFIX"] $0 }'   # not -v: it would expand backslashes
     } > "$dst.new" || { rm -f -- "$dst.new"; exit 1; }
     # On any failure the scratch files are removed and the failure reported, never left behind.
     if tail -n 500 "$dst.new" > "$dst.tmp" && mv -f "$dst.tmp" "$dst"; then
@@ -477,7 +478,7 @@ STYLE_GUIDE="${STYLE_GUIDE:-.github/agy-review.md}"  # repo-relative; loaded if 
 LOG="${RUNNER_TEMP:-/tmp}/agy-review-${GITHUB_RUN_ID:-$$}.log"
 AGY_LOCK="${AGY_LOCK:-$HOME/.gemini/antigravity-cli/.agy-review.lock}"
 AGY_LOCK_WAIT="${AGY_LOCK_WAIT:-1860}"      # seconds to wait for the agy lock before proceeding
-normalize_numeric_env AGY_LOCK_WAIT 600   # flock -w rejects a non-numeric value and aborts
+normalize_numeric_env AGY_LOCK_WAIT 1860  # flock -w rejects a non-numeric value; same fallback as the default
 AGY_RETRIES="${AGY_RETRIES:-3}"            # attempts to get a usable agy response
 AGY_RETRY_DELAY="${AGY_RETRY_DELAY:-15}"   # base backoff seconds between retries (grows per attempt)
 # Both reach (( )) arithmetic: `08` would abort on an octal parse and `0` retries would skip every

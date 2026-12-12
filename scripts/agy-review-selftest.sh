@@ -226,6 +226,8 @@ check "the prior dropped-round count is read back" "3" \
 big_tail="$(head -c 200000 /dev/zero | tr '\0' 'x' | fold -w 100)"
 check "the dropped-count reader drains a large piped body (no SIGPIPE under pipefail)" "3 0" \
   "$(set -o pipefail; n="$(printf '%s\n%s\n' "$dropped_body" "$big_tail" | agy_body_dropped_count)"; echo "$n $?")"
+check "the dropped-count reader drains a large piped body with no note too" "0 0" \
+  "$(set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\nR\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_dropped_count)"; echo "$n $?")"
 check "a body without a dropped note reads as 0" "0" \
   "$(printf '%s\n' "$round_trip_body" | agy_body_dropped_count)"
 check "a dropped note quoted inside a ROUND is not counted" "0" \
@@ -327,7 +329,7 @@ trap selftest_exit EXIT
 # below (agy review, RustyNES #671): the proxy is reaped before its directories go.
 _st_body="$(sed -n '/^selftest_exit() {$/,/^}$/p' "$0")"
 _st_wait="$(grep -n 'wait "\$px_pid"' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"
-_st_rm="$(grep -n 'rm -rf "\$TMPD"' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"
+_st_rm="$(grep -n 'rm -rf' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"   # the FIRST removal of any kind
 
 check "the suite's own trap reaps the proxy before removing its directories" "yes" \
   "$([ -n "$_st_wait" ] && [ -n "$_st_rm" ] && [ "$_st_wait" -lt "$_st_rm" ] && echo yes || echo no)"
@@ -438,7 +440,7 @@ check "every byte-cap path (prompt, output, filed diff) calls the shared scrub" 
 # REGRESSION (agy review, RustyNES #662): the MAX_DIFF_BYTES cut can slice a UTF-8 sequence, and
 # the copy filed for agy was the one byte-capped file left unscrubbed.
 check "the filed diff copy is scrubbed right after it is made" "1" \
-  "$(grep -A4 '^  cp "\$diff_file" "\$agy_diff_file"$' "$SCRIPT_DIR/agy-review.sh" | grep -c '^  agy_scrub_utf8 "\$agy_diff_file"$')"
+  "$(grep -A12 '^  cp "\$diff_file" "\$agy_diff_file"$' "$SCRIPT_DIR/agy-review.sh" | sed '/^  {$/q' | grep -c '^  agy_scrub_utf8 "\$agy_diff_file"$')"
 # --- script(1) fallback capture: its framing records are not agy output -----------
 # REGRESSION (Codex review, GH-ListRollup PR #4): util-linux `script -qfec` still writes
 # "Script started on" / "Script done on" records into the typescript, so an empty or failed agy
@@ -767,6 +769,18 @@ _base_s="$(duration_to_seconds "$(sed -n 's/^AGY_PRINT_TIMEOUT="${AGY_PRINT_TIME
 check "the script's default AGY_LOCK_WAIT exceeds one base-budget attempt" "yes" \
   "$([ "$(sh_default AGY_LOCK_WAIT)" -gt "${_base_s:-999999}" ] && echo yes || echo no)"
 check "the script's default AGY_LOCK_WAIT matches the workflow's" "$(wf_val AGY_LOCK_WAIT)" "$(sh_default AGY_LOCK_WAIT)"
+# REGRESSION (agy review, RustyNES #733): the default became 1860 but the non-numeric fallback
+# stayed 600, so `AGY_LOCK_WAIT=30m` silently restored the premature timeout. Run the script's own
+# two lines on a non-numeric value, and require every normalized setting's fallback to equal its
+# default so the two can never drift apart again.
+_lw_lines="$(grep -E '^AGY_LOCK_WAIT="\$\{AGY_LOCK_WAIT:-|^normalize_numeric_env AGY_LOCK_WAIT ' "$SCRIPT_DIR/agy-review.sh" || true)"
+check "a non-numeric AGY_LOCK_WAIT falls back to the 1860 s default" "1860" \
+  "$(AGY_LOCK_WAIT=30m; eval "$_lw_lines" 2>/dev/null; printf '%s' "$AGY_LOCK_WAIT")"
+_nn_drift="$(awk '
+  match($0, /^[A-Z_]+="\$\{[A-Z_]+:-[0-9]+\}"/) { split(substr($0, 1, RLENGTH), a, "\""); n = a[1]; sub(/=$/, "", n)
+    v = a[2]; sub(/^.*:-/, "", v); sub(/\}$/, "", v); d[n] = v }
+  $1 == "normalize_numeric_env" && ($2 in d) && d[$2] != $3 { print $2 }' "$SCRIPT_DIR/agy-review.sh" || true)"
+check "every normalized setting falls back to its own default" "" "$_nn_drift"
 # The pin must count: the same workflow with a 50-minute pin has to be reported as exceeding.
 real_wf="$wf"
 # Drop any pin the real workflow already carries first, so the synthetic file has exactly one
@@ -831,6 +845,8 @@ check "the jail binds agy, the helper, the prompt and the sandbox at fixed /run 
   "$(grep -cE -- '--ro-bind "\$\(readlink -f "\$AGY_BIN"\)" "\$agy_run_bin"|--ro-bind "\$here/_agy_print.sh" "\$agy_run_print"|--ro-bind "\$prompt_file" "\$agy_run_prompt"|--bind "\$agy_sandbox" "\$AGY_JAIL_SANDBOX" --chdir "\$AGY_JAIL_SANDBOX"' "$SCRIPT")"
 check "no jail bind reuses a host path as its destination" "0" \
   "$(grep -cE -- '--ro-bind "\$prompt_file" "\$prompt_file"|--bind "\$agy_sandbox" "\$agy_sandbox"|"\$here/_agy_print.sh" "\$here/_agy_print.sh"' "$SCRIPT")"
+check "the script(1) fallback hands _agy_print.sh the in-jail agy path" "1" \
+  "$(grep -c 'AGY_BIN="\$agy_run_bin" script -qfec' "$SCRIPT")"
 check "the jailed run paths are the fixed /run ones" "1" \
   "$(grep -c '^  agy_run_bin=/run/agy-bin agy_run_print=/run/agy-print.sh agy_run_prompt=/run/agy-prompt$' "$SCRIPT")"
 check "the prompt and --add-dir name the sandbox as agy sees it" "2" \
@@ -1173,6 +1189,11 @@ printf 'tab\there\303\251.example:443\n' > "$dsrc"
 agy_record_denied "$dsrc" "$ddst2" "o/r#t" || true
 check "denied-host log keeps printable ASCII only (no TAB, no high bytes)" "o/r#t tabhere.example:443" \
   "$(tail -n 1 "$ddst2" | cut -d' ' -f2-)"
+# A target made only of stripped bytes is not recorded as a blank entry (agy, RustyNES #733).
+_dl_before="$(wc -l < "$ddst2")"
+printf '\303\251\033\n' > "$dsrc"
+agy_record_denied "$dsrc" "$ddst2" "o/r#e" || true
+check "a target of only stripped bytes adds no blank record" "$_dl_before" "$(wc -l < "$ddst2")"
 printf 'a|b&c\\d.example:443\n' > "$dsrc"
 agy_record_denied "$dsrc" "$ddst2" 'o/r|&\x' || true   # a failure is reported by the checks below
 check "denied-host log prefixes a tag with sed metacharacters intact" "yes" \
