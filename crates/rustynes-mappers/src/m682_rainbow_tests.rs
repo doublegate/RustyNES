@@ -1923,3 +1923,24 @@ fn a_window_tile_fetches_its_patterns_from_its_extended_bank() {
     assert!(m.bg_split_state(0, 0).is_some());
     assert_eq!(chr_page(&mut m, 0x0000), 7 * 8);
 }
+
+#[test]
+fn a_forced_blank_inside_a_line_keeps_its_window() {
+    // Fill mode shows whether the board takes PPU fetches as rendering.
+    let mut m = board();
+    m.cpu_write(0x412A, 0x20);
+    m.cpu_write(0x4124, 0x55);
+    assert!(m.nametable_write(0x2005, 0x11));
+    rendering(&mut m);
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x55));
+    // Rendering off for a few M2 cycles, then back on, on the same line.
+    m.notify_ppu_register_write(0x2001, 0x00);
+    idle(&mut m, 4);
+    m.notify_ppu_register_write(0x2001, 0x18);
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x55), "the window survives");
+    // With rendering on, the PPU fetches again; then an idle run (line
+    // 240) closes the window.
+    m.notify_ppu_read(0x2005);
+    idle(&mut m, 4);
+    assert_eq!(m.nametable_fetch(0x2005), Some(0x11), "the PPU stopped");
+}

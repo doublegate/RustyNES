@@ -1846,8 +1846,13 @@ impl Mapper for Rainbow {
                 self.leave_frame();
                 // With rendering on, an idle run means the PPU stopped
                 // fetching (line 240 or vblank): its accesses from here on
-                // are not rendering fetches.
-                self.render_window = false;
+                // are not rendering fetches. With rendering forced off it
+                // means only that, and the line's window resumes if the game
+                // turns rendering back on before the line ends (vblank
+                // still closes it, in `notify_vblank`).
+                if self.mask_render {
+                    self.render_window = false;
+                }
             }
         }
         self.det_read_this_cycle = false;
