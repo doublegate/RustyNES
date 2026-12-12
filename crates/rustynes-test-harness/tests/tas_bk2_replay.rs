@@ -197,7 +197,9 @@ fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
     // The whole file (what BizHawk recorded for every movie here) or the
     // image after the 16-byte iNES header.
     let whole = sha1_hex(&rom);
-    let body = sha1_hex(rom.get(16..).unwrap_or(&[]));
+    // `None` for a file too short to hold a header, so `SHA1("")` is never a
+    // candidate.
+    let body = rom.get(16..).map(sha1_hex);
     // A movie with a recorded outcome was replayed on its own dump, so a
     // staged ROM that does not match (or a movie that names none) is a
     // misconfigured fixture and fails. Only a movie never replayed skips.
@@ -209,7 +211,7 @@ fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
         eprintln!("[tas] {id}: the movie names no ROM (no SHA1 header); skipped");
         return None;
     };
-    if theirs != whole && theirs != body {
+    if theirs != whole && body.as_deref() != Some(theirs.as_str()) {
         assert!(
             !strict_identity,
             "{id}: the staged dump (SHA-1 {whole}) is not the movie's ROM ({theirs})"

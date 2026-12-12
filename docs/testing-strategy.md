@@ -280,8 +280,9 @@ the game's end on a real NES. The gate imports each movie through
 
 - **The ROM must be the movie's.** The `.bk2` `SHA1` header (for every movie
   here, the SHA-1 of the whole iNES file; the headerless image is also
-  accepted) is checked first, and a movie made on another dump is skipped with
-  a note. Missing local files skip too.
+  accepted) is checked first. A movie never replayed (`NotYetReplayed`) is
+  skipped on another dump with a note; one with a recorded outcome fails there,
+  since its fixture is misconfigured. Missing local files skip.
 - **Outcomes.** `Reaches` asserts a predicate on the end state. `KnownDesync`
   pins the FNV-1a of the final framebuffer, so any change that alters the
   replay fails and the movie is re-examined; a desync that starts syncing is

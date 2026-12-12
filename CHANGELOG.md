@@ -31,8 +31,9 @@ cycle-accurate core later replaced.
   `tas_bk2_replay.rs` (under `commercial-roms`) imports TASVideos movies that
   carry the console-verified badge through `bk2_interop::import_bk2`, replays
   them from the canonical power-on start, and checks each against its recorded
-  outcome. It first checks the local ROM against the movie's `SHA1` and skips a
-  movie made on another dump. Of five movies, 7280M (*Super Mario Bros. 2*) is
+  outcome. It first checks the local ROM against the movie's `SHA1`: a movie
+  never replayed is skipped on another dump, and one with a recorded outcome
+  fails there (a misconfigured fixture). Of five movies, 7280M (*Super Mario Bros. 2*) is
   skipped (no local dump matches), and *Adventures of Lolo 2*, *Alfred
   Chicken*, *10-Yard Fight* and *Adventure Island* all desync. Each desync is
   recorded in `docs/accuracy-ledger.md` with its end-of-run framebuffer hash,
