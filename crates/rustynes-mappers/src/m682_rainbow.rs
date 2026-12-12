@@ -161,8 +161,9 @@
 //!   (8x8) or 8K (8x16) bank.
 //! - **Auto-generated OAM procedures** (`$4241-$4243`, `$4280` / `$4282`): a
 //!   CPU read at an entry point starts a generated `LDA #imm` / `STA abs`
-//!   stream ending in `RTS`, served byte by byte to the following
-//!   sequential reads; the document's cycle counts (1548 and 396 for 64
+//!   stream ending in `RTS`, served by offset from the entry point (so an
+//!   interrupt or a DMC DMA inside it re-reads the same bytes) until the
+//!   `RTS` reads the byte after it; the document's cycle counts (1548 and 396 for 64
 //!   sprites) are exactly what that sequence costs.
 //! - **CIRAM pattern tables** (`$4120` = `11xxxxxx`): the board holds the
 //!   console's 2 KiB CIRAM itself, so the nametables and the pattern tables
@@ -367,8 +368,6 @@ pub struct Rainbow {
     /// The auto-generated OAM routine being served: 0 none, 1 slow, 2 ext;
     /// the byte index into it, and the address its next byte is read from.
     routine: u8,
-    routine_pos: u16,
-    routine_next: u16,
 
     /// Resolved `$8000-$FFFF` in 4 KiB slots.
     prg_slots: [Src; 8],
@@ -522,8 +521,6 @@ impl Rainbow {
             spr_count: 0,
             spr_list: [0; 8],
             routine: 0,
-            routine_pos: 0,
-            routine_next: 0,
         };
         m.apply_reset_table();
         Ok(m)
@@ -801,18 +798,35 @@ impl Rainbow {
     }
 
     /// The routine and byte index a CPU read at `addr` gets from the
-    /// auto-generated OAM procedures, if any: the next byte of a routine
-    /// under way, or the first byte of one at its entry point.
-    const fn routine_at(&self, addr: u16) -> Option<(u8, u16)> {
-        if self.routine != 0 && addr == self.routine_next {
-            Some((self.routine, self.routine_pos))
-        } else if addr == 0x4280 {
-            Some((1, 0))
-        } else if addr == 0x4282 {
-            Some((2, 0))
-        } else {
-            None
+    /// auto-generated OAM procedures, if any.
+    ///
+    /// While a routine is under way its bytes are served by their offset
+    /// from its entry point, so a read is idempotent: an interrupt's dummy
+    /// opcode fetch, or a DMC DMA repeating the halted read, returns the same
+    /// byte again and `RTI` resumes where it left off. Otherwise a read at an
+    /// entry point (`$4280` slow, `$4282` ext) is the routine's first byte.
+    fn routine_at(&self, addr: u16) -> Option<(u8, u16)> {
+        if self.routine != 0 {
+            let pos = addr.wrapping_sub(Self::routine_base(self.routine));
+            return (pos < self.routine_len(self.routine)).then_some((self.routine, pos));
         }
+        match addr {
+            0x4280 => Some((1, 0)),
+            0x4282 => Some((2, 0)),
+            _ => None,
+        }
+    }
+
+    /// The entry point of routine `kind`.
+    const fn routine_base(kind: u8) -> u16 {
+        if kind == 1 { 0x4280 } else { 0x4282 }
+    }
+
+    /// Bytes in routine `kind`, its `RTS` included.
+    fn routine_len(&self, kind: u8) -> u16 {
+        let sprites = u16::from(self.oam_limit & 0x3F) + 1;
+        let stores = if kind == 1 { sprites * 4 } else { sprites };
+        stores * 5 + 1
     }
 
     /// Byte `pos` of routine `kind`, and whether it is the last (`RTS`).
@@ -1226,8 +1240,6 @@ impl Rainbow {
         ]);
         out.extend_from_slice(&self.spr_list);
         out.push(self.routine);
-        out.extend_from_slice(&self.routine_pos.to_le_bytes());
-        out.extend_from_slice(&self.routine_next.to_le_bytes());
     }
 
     /// Decode and check the block [`Self::push_t23`] wrote into a scratch
@@ -1262,8 +1274,6 @@ impl Rainbow {
         let [split_attr, split_col, spr_fetch, spr_count] = r.arr::<4>();
         let spr_list: [u8; 8] = r.arr();
         let routine = r.u8();
-        let routine_pos = r.u16();
-        let routine_next = r.u16();
         let bad = pulses
             .iter()
             .any(|p| p.period > 0x0FFF || p.timer > 0x0FFF || p.step > 0x0F)
@@ -1291,17 +1301,10 @@ impl Rainbow {
             || spr_list.iter().any(|&i| i > 63)
             || routine > 2
             || enables.iter().any(|&e| e > 1)
-            // No routine: no position. A routine under way has served at
-            // least its first byte, from `$4280` / `$4282` on, and at most
-            // the slow update's 64 x 4 x 5 bytes.
-            || (routine == 0 && (routine_pos != 0 || routine_next != 0))
-            // A routine under way has served `routine_pos` bytes from its
-            // entry point (`$4280` slow, `$4282` ext), at most 64 x 4 x 5
-            // (slow) or 64 x 5 (ext).
-            || (routine == 1 && (routine_pos == 0 || routine_pos > 1280))
-            || (routine == 2 && (routine_pos == 0 || routine_pos > 320))
-            || (routine != 0
-                && routine_next != (0x4280 + 2 * (u16::from(routine) - 1)).wrapping_add(routine_pos));
+            // A disabled channel's duty step (and the saw's accumulator) is
+            // held at 0 by the `$41A2` / `$41A5` / `$41A8` write.
+            || pulses.iter().any(|p| !p.enabled && p.step != 0)
+            || (!saw.enabled && (saw.step != 0 || saw.acc != 0));
         if bad {
             return Err(MapperError::Invalid(
                 "mapper 682 audio or extended-mode state holds a value no write produces".into(),
@@ -1318,8 +1321,6 @@ impl Rainbow {
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
-            routine_pos,
-            routine_next,
         })
     }
 
@@ -1335,8 +1336,6 @@ impl Rainbow {
             counters: [split_attr, split_col, spr_fetch, spr_count],
             spr_list,
             routine,
-            routine_pos,
-            routine_next,
         } = t;
         [self.pulse1, self.pulse2] = pulses;
         self.saw = saw;
@@ -1363,8 +1362,6 @@ impl Rainbow {
         self.spr_count = spr_count;
         self.spr_list = spr_list;
         self.routine = routine;
-        self.routine_pos = routine_pos;
-        self.routine_next = routine_next;
     }
 }
 
@@ -1414,6 +1411,16 @@ impl Mapper for Rainbow {
         }
     }
 
+    fn notify_floating_read(&mut self, addr: u16, _value: u8) {
+        // `RTS` reads the byte after its opcode on its second cycle: that
+        // read, one past the routine, is how the board knows it returned.
+        if self.routine != 0
+            && addr == Self::routine_base(self.routine).wrapping_add(self.routine_len(self.routine))
+        {
+            self.routine = 0;
+        }
+    }
+
     fn may_unmap_prg_rom(&self) -> bool {
         // PRG-RAM selected at `$8000` on a board without PRG-RAM floats.
         true
@@ -1435,17 +1442,11 @@ impl Mapper for Rainbow {
             }
             0x4200..=0x47FF => match self.routine_at(addr) {
                 Some((kind, pos)) => {
-                    let (byte, last) = self.routine_byte(kind, pos);
-                    if last {
-                        self.routine = 0;
-                        self.routine_pos = 0;
-                        self.routine_next = 0;
-                    } else {
-                        self.routine = kind;
-                        self.routine_pos = pos + 1;
-                        self.routine_next = addr.wrapping_add(1);
-                    }
-                    byte
+                    // The first read at an entry point starts the routine;
+                    // it ends at the `RTS`'s second-cycle read of the byte
+                    // after it (`notify_floating_read`).
+                    self.routine = kind;
+                    self.routine_byte(kind, pos).0
                 }
                 None => 0,
             },
@@ -1776,6 +1777,7 @@ impl Mapper for Rainbow {
 
     fn notify_vblank(&mut self) {
         self.render_window = false;
+        self.split_first_nt = NO_SPLIT_NT;
         self.split_active = false;
         self.split_attr = 0;
         self.bg_ext_latch = NO_BG_EXT;
@@ -1891,8 +1893,6 @@ impl Mapper for Rainbow {
         self.spr_fetch = 0;
         self.spr_count = 0;
         self.routine = 0;
-        self.routine_pos = 0;
-        self.routine_next = 0;
         self.apply_reset_table();
     }
 
@@ -2207,15 +2207,13 @@ struct T23 {
     counters: [u8; 4],
     spr_list: [u8; 8],
     routine: u8,
-    routine_pos: u16,
-    routine_next: u16,
 }
 
 /// Bytes of the tier 2-3 block ([`Rainbow::push_t23`]).
 const T23_STATE_LEN: usize = 2 * 7 + 8 // pulses, saw
     + 5 + 6 + 6 // audio / fill, window, sprite + OAM
     + 2 + 2 + 4 + 8 // ext latch, first window fetch, counters, sprite list
-    + 1 + 2 + 2; // OAM routine
+    + 1; // OAM routine
 
 /// A cursor over a length-checked save-state blob.
 struct Reader<'a> {

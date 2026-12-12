@@ -1564,8 +1564,10 @@ the scanline IRQ); "rendering" means the PPU's fetch window (line start to vblan
 with `$2001` bit 3 or 4 set; the board's CIRAM powers on zeroed; the sprite
 evaluation takes the first eight in OAM order from the board's own copy; the
 OAM routine bytes are the `LDA #imm` / `STA abs` sequence the document's cycle
-counts imply, and a routine continues through sequential reads (so the slow
-update passes over `$4282` without starting the ext update). The `$4011`
+counts imply, served by offset from the entry point while the routine is
+under way (so the slow update passes over `$4282`, and an interrupt or a DMC
+DMA inside it re-reads the same bytes), ending at the `RTS`'s read of the byte
+after it. The `$4011`
 IPCM read and the `$4014` page hand-over are bus hooks that only 682 sets.
 
 **Choices the document leaves open**, each pinned by a unit test: registers

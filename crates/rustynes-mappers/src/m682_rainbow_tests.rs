@@ -1543,7 +1543,10 @@ fn oam_routines_cost_what_the_document_says() {
             match m.cpu_read(a) {
                 0xA9 => cycles += 2,
                 0x8D => cycles += 4,
-                0x60 => return cycles,
+                0x60 => {
+                    m.notify_floating_read(a + 1, 0);
+                    return cycles;
+                }
                 _ => {}
             }
             a += 1;
@@ -1760,11 +1763,10 @@ fn load_state_refuses_bad_booleans_and_routine_positions() {
     let mut bad = blob.clone();
     bad[FIXED_STATE_LEN + 3] = 2;
     assert!(n.load_state(&bad).is_err(), "an enable of 2");
-    // The routine fields are the block's last five bytes.
-    let r = FIXED_STATE_LEN + T23_STATE_LEN - 5;
+    // The routine kind is the block's last byte: 0, 1 or 2.
     let mut bad = blob;
-    bad[r + 1] = 7; // a position with no routine
-    assert!(n.load_state(&bad).is_err(), "a position with no routine");
+    bad[FIXED_STATE_LEN + T23_STATE_LEN - 1] = 3;
+    assert!(n.load_state(&bad).is_err(), "no routine 3");
 }
 
 #[test]
@@ -1775,7 +1777,10 @@ fn a_state_saved_after_a_routine_finishes_loads() {
     while m.cpu_read(a) != 0x60 {
         a += 1;
     }
-    assert_eq!((m.routine, m.routine_pos, m.routine_next), (0, 0, 0));
+    // The `RTS`'s second cycle reads the byte after it, which floats.
+    assert!(m.cpu_read_unmapped(a + 1));
+    m.notify_floating_read(a + 1, 0);
+    assert_eq!(m.routine, 0);
     let blob = m.save_state();
     let mut n = board();
     n.load_state(&blob)
@@ -1867,4 +1872,29 @@ fn the_fetch_window_closes_when_the_ppu_stops_fetching() {
         !m.rendering(),
         "line 240: idle, so no longer rendering fetches"
     );
+}
+
+#[test]
+fn an_interrupt_inside_a_routine_resumes_it() {
+    // An interrupt at an instruction boundary inside the routine re-reads
+    // the opcode there (twice), pushes, runs elsewhere, and `RTI` returns
+    // to the same address: every one of those reads must see the same byte.
+    let mut m = board();
+    m.cpu_write(0x4243, 0);
+    for i in 0..4u16 {
+        m.cpu_write(0x4F00 + i, 0x30 + i as u8);
+    }
+    for a in 0x4280..0x4285u16 {
+        let _ = m.cpu_read(a);
+    }
+    let at = 0x4285; // the second LDA
+    assert_eq!(m.cpu_read(at), 0xA9);
+    assert_eq!(m.cpu_read(at), 0xA9, "the interrupt's dummy fetch");
+    let _ = m.cpu_read(0xFFFE); // the vector, outside the routine
+    let _ = m.cpu_read(0x0100);
+    assert_eq!(m.cpu_read(at), 0xA9, "RTI resumes the routine");
+    assert_eq!(m.cpu_read(at + 1), 0x31);
+    // A DMC DMA repeating a halted read sees the same byte too.
+    assert_eq!(m.cpu_read(at + 1), 0x31);
+    assert_eq!(m.routine, 1);
 }

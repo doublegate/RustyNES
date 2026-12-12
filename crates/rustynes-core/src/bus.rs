@@ -6282,13 +6282,18 @@ mod oam_dma_snoop_tests {
         for i in 0..=u8::MAX {
             bus.cpu_write(0x0300 + u16::from(i), i ^ 0x5A);
         }
-        bus.cpu_write(0x2003, 0x00);
+        // From a non-zero OAMADDR, and with the DMA clocked to completion
+        // (the frame runs it), so a second notification from the DMA
+        // engine itself would show as a difference.
+        bus.cpu_write(0x2003, 0x10);
         bus.cpu_write(0x4014, 0x03);
+        by_dma.run_frame();
         let other = by_writes.bus_mut();
-        other.cpu_write(0x2003, 0x00);
+        other.cpu_write(0x2003, 0x10);
         for i in 0..=u8::MAX {
             other.cpu_write(0x2004, i ^ 0x5A);
         }
+        by_writes.run_frame();
         assert_eq!(
             by_dma.bus_mut().mapper.save_state(),
             by_writes.bus_mut().mapper.save_state(),
