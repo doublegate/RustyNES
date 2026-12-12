@@ -127,7 +127,21 @@ impl Mapper for Nichibutsu180 {
             // Bus conflict: AND with the byte currently visible at addr.
             let prg_byte = self.cpu_read_at_for_conflict(addr);
             let effective = value & prg_byte;
-            self.prg_bank = effective & 0x07;
+            // `INES_Mapper_180`: the register is `xxxx xPPP` on the board
+            // Crazy Climber shipped on, and the infobox gives the mapper's
+            // PRG capacity as "128K/4096K": past 128 KiB it follows the
+            // oversize convention (`Oversize`, and `UxROM`'s "To make use of
+            // all 8-bits for a 4 MB PRG ROM, an NES 2.0 header must be
+            // used"). Wave 5 (v3.7.4, AO-15) keeps the three bits for an
+            // image of 128 KiB or less, where the board has nothing wider,
+            // so every such image banks exactly as before, and widens to
+            // the full byte only past 128 KiB, which used to wrap at bank 7.
+            let mask = if self.prg_rom.len() > 8 * PRG_BANK_16K {
+                0xFF
+            } else {
+                0x07
+            };
+            self.prg_bank = effective & mask;
         }
     }
 
@@ -251,5 +265,43 @@ mod tests {
             Nichibutsu180::new(synth_prg_16k(8), Box::new([]), Mirroring::Vertical).unwrap();
         m.cpu_write(0xC000, 3);
         assert_eq!(m.cpu_read(0xC000), 0);
+    }
+
+    /// Wave 5 (v3.7.4, AO-15): an oversize image (here 512 KiB, 32 banks)
+    /// reaches every bank through the full byte; before, the three-bit mask
+    /// wrapped bank 9 to bank 1.
+    #[test]
+    fn m180_oversize_image_banks_past_128k() {
+        let mut m =
+            Nichibutsu180::new(synth_prg_16k(32), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xC001, 9); // PRG byte $FF: no conflict masking
+        assert_eq!(m.cpu_read(0xC000), 9);
+        m.cpu_write(0xC001, 0x1F);
+        assert_eq!(m.cpu_read(0xC000), 0x1F);
+    }
+
+    /// An image of 128 KiB or less keeps the board's three bits. With a
+    /// power-of-two bank count the wrap hides the mask, so a 96 KiB image
+    /// (six banks) shows it: a write of 9 is bank `9 & 7 = 1`, as it always
+    /// was, where the full byte would give `9 % 6 = 3`.
+    #[test]
+    fn m180_small_image_keeps_three_bank_bits() {
+        let mut m =
+            Nichibutsu180::new(synth_prg_16k(6), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xC001, 9);
+        assert_eq!(m.cpu_read(0xC000), 1);
+    }
+
+    /// An oversize bank (`>= 8`) survives a save-state round trip unmasked.
+    #[test]
+    fn m180_oversize_bank_round_trips() {
+        let mut m =
+            Nichibutsu180::new(synth_prg_16k(32), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xC001, 0x13);
+        let blob = m.save_state();
+        let mut n =
+            Nichibutsu180::new(synth_prg_16k(32), Box::new([]), Mirroring::Vertical).unwrap();
+        n.load_state(&blob).unwrap();
+        assert_eq!(n.cpu_read(0xC000), 0x13);
     }
 }
