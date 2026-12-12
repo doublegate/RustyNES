@@ -463,6 +463,14 @@ jobs:
       # core.fileMode=false trees (#667).
       - name: Antigravity reviewer selftest
         run: bash scripts/agy-review-selftest.sh
+      # v3.7.4: the merge rule's own offline selftest. `pr-merge-ready.sh`
+      # (#721) decides whether a PR may merge, and nothing ran it except a
+      # merge. The selftest puts a fixture-serving `gh` stub on PATH and
+      # checks every FAIL line the script can print, the ready verdict, the
+      # LC_ALL pin, `per_page` on the REST lists and `--required-check`.
+      # ~1 s; no network, no token. `bash` for the same fileMode reason.
+      - name: pr-merge-ready selftest
+        run: bash scripts/ci/pr-merge-ready-selftest.sh
       # The nesdev wiki mirror's `--pages` refresh (v3.7.4, #704) has a
       # stdlib-only, network-free unittest suite (`fetch` is replaced), which
       # nothing ran until the v3.7.4 audit of #704's final Antigravity round.
