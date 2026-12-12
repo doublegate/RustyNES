@@ -69,7 +69,7 @@ install required.
 | **Rollback netplay** | GGPO-style, up to four players over UDP or browser WebRTC, with room codes, TURN traversal, spectators who can join mid-match through the hosted relay, and an opt-in report of where a desync began; peers must match on ROM, emulation options and emulation epoch, so a session cannot silently diverge, and a mismatch is refused with its reason |
 | **RetroAchievements** | Achievements, leaderboards, rich presence and hardcore mode through the `rcheevos` library |
 | **TAStudio** | A piano-roll TAS editor with a greenzone, branches and markers, plus `.fm2` / `.bk2` / `.fcm` / `.fmv` / `.vmv` import |
-| **Debugger** | Conditional breakpoints, watchpoints, a hex editor, RAM search, a callstack, `.dbg` source maps, editable palette, nametable, CHR and OAM, and live PRG/CHR-ROM edits recorded as a BPS patch |
+| **Debugger** | Conditional breakpoints, watchpoints, a hex editor, RAM search, a callstack, DMC and controller-port views, an opt-in guest 6502 profiler, `.dbg` source maps, editable palette, nametable, CHR and OAM, and live PRG/CHR-ROM edits recorded as a BPS patch |
 | **Video and audio** | NTSC composite filtering, a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, and an NSF / NSFe player |
 | **Save states, rewind, run-ahead** | All on the deterministic snapshot path. A movie records the options it was made with (console model, chip revisions, power-on state and more) and the emulation epoch, so a replay is bit-identical whatever the player's settings, and a movie from a version that emulates differently is refused rather than replayed wrong |
 | **Lua scripting** | A sandboxed Lua 5.4 engine with memory access, callbacks, an HUD and a TAStudio API |
@@ -256,7 +256,11 @@ the frontend's unit tests cannot obtain the real config path at all
   loopback GDB stub ([`docs/dap-debugger.md`](docs/dap-debugger.md)).
 - **Debugger:** breakpoints on expressions and conditions, R/W/X watchpoints, a
   trace logger, an event viewer, a hex editor, RAM search, a callstack, and
-  `ca65` / `cc65` source maps. The inspectors become editors on request,
+  `ca65` / `cc65` source maps. The APU panel shows the DMC's internals and the
+  controller ports' strobe and shift registers, and an opt-in guest 6502
+  profiler (the `guest-profiler` feature, part of `full`) gives inclusive and
+  exclusive cycles per subroutine and interrupt handler, in the panel and over
+  MCP and DAP. The inspectors become editors on request,
   including PRG-ROM and CHR-ROM while the game runs.
 - **ROM hacking:** live ROM edits are recorded as a BPS patch, with RAM pins
   in a sidecar file, and `rustynes patch-regress` replays a movie on the

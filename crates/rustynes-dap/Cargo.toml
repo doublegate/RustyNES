@@ -21,6 +21,12 @@ description = "Debug Adapter Protocol server and GDB stub over the RustyNES head
 name = "rustynes-dap"
 path = "src/main.rs"
 
+[features]
+# v3.7.4 DB-3 — the custom `profile` request over the core's guest 6502
+# profiler (`rustynes-core/guest-profiler`). OFF by default: without it the
+# request is answered "not supported", as any unknown request is.
+guest-profiler = ["rustynes-core/guest-profiler"]
+
 [dependencies]
 # `debug-hooks` for exec breakpoints. `rustynes-script` and `rustynes-mcp`
 # already enable it on the core, so workspace feature unification is

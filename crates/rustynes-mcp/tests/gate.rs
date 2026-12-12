@@ -268,11 +268,11 @@ fn every_declared_tool_dispatches_and_nothing_else_does() {
         .collect();
     assert_eq!(
         names,
-        rustynes_mcp::tools::TOOL_NAMES,
+        rustynes_mcp::tools::tool_names(),
         "catalogue and name list agree"
     );
     let h = host();
-    for name in rustynes_mcp::tools::TOOL_NAMES {
+    for name in rustynes_mcp::tools::tool_names() {
         // Empty arguments: most tools refuse them as invalid, which is fine;
         // what must not happen is "unknown tool".
         let r = call(&h, name, Value::Null);
