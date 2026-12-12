@@ -475,6 +475,22 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **The Antigravity reviewer is re-synced with the template (`12d5d77`),
+  which now carries the agy items #662 and #671 left open.** The #719 audit
+  declined them here as template-owned; they were applied in the template and
+  come back through `install-into-repo.sh`'s file set, with RustyNES's one
+  delta (no first-install bootstrap steps) kept. The filed large-diff copy is
+  UTF-8 scrubbed after the byte cap. The bwrap jail binds agy, its helper,
+  the prompt and the sandbox at fixed `/run` paths instead of their host
+  paths, so the runner's `~/actions-runner/...` tree no longer appears inside
+  the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
+  workflow's 1860 s. `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
+  a small diff too. The dropped-round reader drains its input (no SIGPIPE
+  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
+  dies, and the denied-target log keeps printable ASCII only. The selftest
+  grows from 436 to 451 checks; each new check was confirmed by a reverting
+  mutant.
+
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
   maintainer's 2026-12-10 rulings: MesenCE *binaries* may be run as a

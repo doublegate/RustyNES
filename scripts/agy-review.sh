@@ -165,7 +165,7 @@ agy_record_denied() {
       if [ -f "$dst" ]; then cat "$dst"; fi
       # Control bytes are stripped: a denied target is attacker-chosen, and raw escape sequences
       # would act on the terminal of whoever later reads this log.
-      LC_ALL=C tr -d '\000-\010\013-\037\177' < "$src" | sort -u | cut -c1-253 \
+      LC_ALL=C tr -cd '\012\040-\176' < "$src" | sort -u | cut -c1-253 \
         | AGY_DENIED_PREFIX="${stamp} ${tag} " awk '{ print ENVIRON["AGY_DENIED_PREFIX"] $0 }'   # not -v: it would expand backslashes
     } > "$dst.new" || { rm -f -- "$dst.new"; exit 1; }
     # On any failure the scratch files are removed and the failure reported, never left behind.
@@ -476,7 +476,7 @@ STYLE_GUIDE="${STYLE_GUIDE:-.github/agy-review.md}"  # repo-relative; loaded if 
 # suffix keeps it unique per run.
 LOG="${RUNNER_TEMP:-/tmp}/agy-review-${GITHUB_RUN_ID:-$$}.log"
 AGY_LOCK="${AGY_LOCK:-$HOME/.gemini/antigravity-cli/.agy-review.lock}"
-AGY_LOCK_WAIT="${AGY_LOCK_WAIT:-600}"      # seconds to wait for the agy lock before proceeding
+AGY_LOCK_WAIT="${AGY_LOCK_WAIT:-1860}"      # seconds to wait for the agy lock before proceeding
 normalize_numeric_env AGY_LOCK_WAIT 600   # flock -w rejects a non-numeric value and aborts
 AGY_RETRIES="${AGY_RETRIES:-3}"            # attempts to get a usable agy response
 AGY_RETRY_DELAY="${AGY_RETRY_DELAY:-15}"   # base backoff seconds between retries (grows per attempt)
@@ -1471,6 +1471,14 @@ case "$agy_sandbox/" in
     exit 1 ;;
 esac
 
+# The path agy SEES for the sandbox. Under the bwrap jail it is bound at a fixed path under /run
+# rather than at its host path: a host path under $HOME (the documented ~/actions-runner layout)
+# made bwrap create the runner's directory tree inside the empty jail HOME as mount points
+# (agy review, RustyNES #671). Every path the prompt or the flags name must be this view.
+AGY_JAIL_SANDBOX=/run/agy-sandbox
+agy_view_sandbox="$agy_sandbox"
+[ "$AGY_ISOLATION" = bwrap ] && agy_view_sandbox="$AGY_JAIL_SANDBOX"
+
 use_file=0
 case "$AGY_DIFF_MODE" in
   file)   use_file=1 ;;
@@ -1486,9 +1494,13 @@ if [ "$use_file" = "1" ]; then
   # workspace root), so a relative path comes back "does not exist on the filesystem".
   agy_diff_file="$agy_sandbox/agy-review-diff.patch"
   cp "$diff_file" "$agy_diff_file"
+  # The MAX_DIFF_BYTES cut above can slice a multi-byte UTF-8 sequence, and the filed copy is
+  # read by agy directly; the prompt and the output were scrubbed but this file was not (agy
+  # review, RustyNES #662).
+  agy_scrub_utf8 "$agy_diff_file"
   {
     printf '\n--- UNIFIED DIFF (in a file) ---\n'
-    printf 'The unified diff for this PR is in the file at the absolute path `%s`\n' "$agy_diff_file"
+    printf 'The unified diff for this PR is in the file at the absolute path `%s`\n' "$agy_view_sandbox/agy-review-diff.patch"
     printf '(it is too large to inline). Read that file IN FULL with your file-reading tool first, then\n'
     printf 'produce the review above from its actual contents. Do not review from the PR title alone.\n'
   } >> "$prompt_file"
@@ -1614,11 +1626,20 @@ scale_timeout_for_diff() {
   # arithmetic gives a 1.99 MiB diff exactly one MiB of extra budget, which is the wrong side to
   # round on for the case this exists to fix.
   local extra=$(( bytes * AGY_TIMEOUT_SECONDS_PER_MIB / BYTES_PER_MIB ))
-  [ "$extra" -gt 0 ] || return 0        # rounds to nothing: keep the base budget untouched
 
   local base_s
   if ! base_s="$(duration_to_seconds "$AGY_PRINT_TIMEOUT")"; then
     log "AGY_PRINT_TIMEOUT ('$AGY_PRINT_TIMEOUT') is not a recognized duration; leaving it alone"
+    return 0
+  fi
+
+  # The ceiling applies to the base too: returning early when `extra` rounds to 0 skipped it, so a
+  # MAX below the 600 s default was ignored for every diff under ~1 KiB (agy review, RustyNES #671).
+  if [ "$extra" -le 0 ]; then
+    if [ "$base_s" -gt "$AGY_PRINT_TIMEOUT_MAX_SECONDS" ]; then
+      AGY_PRINT_TIMEOUT="${AGY_PRINT_TIMEOUT_MAX_SECONDS}s"
+      log "base --print-timeout capped to ${AGY_PRINT_TIMEOUT} (AGY_PRINT_TIMEOUT_MAX_SECONDS)"
+    fi
     return 0
   fi
 
@@ -1639,7 +1660,7 @@ flags=( --print-timeout "$AGY_PRINT_TIMEOUT" --sandbox --dangerously-skip-permis
 # tool to its own workspace root (NOT the shell CWD) — so add the sandbox directory that holds it.
 # Never the checkout (see `agy_sandbox`). Proven necessary on the live runner: without this (and the
 # absolute path above) the large-diff handoff file reads back as "does not exist".
-[ "${use_file:-0}" = "1" ] && flags+=( --add-dir "$agy_sandbox" )
+[ "${use_file:-0}" = "1" ] && flags+=( --add-dir "$agy_view_sandbox" )
 
 # agy gets an ALLOWLISTED environment (`env -i` plus the variables below), never the job's.
 # agy runs under --dangerously-skip-permissions and ingests an untrusted diff (prompt-injection
@@ -2036,7 +2057,7 @@ flock -w "$AGY_LOCK_WAIT" 9 || {
 
 # One resolution of the script directory, shared by the jail bind and the script(1) fallback, so a
 # symlinked checkout path cannot make them name different files.
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd -P)"
 [ "$AGY_ISOLATION" = none ] && log "WARNING: AGY_ISOLATION=none: agy runs unjailed, with the host's files, keyring and network; AGY_EGRESS has no effect"
 # --- the bubblewrap jail (AGY_ISOLATION=bwrap) --------------------------------------------------
 # Verified 2026-11-22: inside this jail agy authenticates and reviews, sees only an empty HOME, has
@@ -2044,7 +2065,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # only its own keyring item (another item's GetSecret, the bulk Service.GetSecrets and every other
 # session service are AccessDenied by the proxy).
 agy_jail=()
+# What the agy command line names: the host paths when unjailed, fixed /run paths inside the jail
+# (see AGY_JAIL_SANDBOX). Binding at a fixed destination also lets a symlinked AGY_BIN whose
+# target lies outside /usr work: the destination no longer has to exist under the read-only /usr.
+agy_run_bin="$AGY_BIN" agy_run_print="$here/_agy_print.sh" agy_run_prompt="$prompt_file"
 if [ "$AGY_ISOLATION" = bwrap ]; then
+  agy_run_bin=/run/agy-bin agy_run_print=/run/agy-print.sh agy_run_prompt=/run/agy-prompt
   _need=( bwrap xdg-dbus-proxy gdbus )
   [ "$AGY_EGRESS" = filtered ] && _need+=( socat python3 openssl )
   for _t in "${_need[@]}"; do
@@ -2155,7 +2181,7 @@ if [ "$AGY_ISOLATION" = bwrap ]; then
                   "NO_PROXY=" "no_proxy=" "SSL_CERT_FILE=/run/agy-ca-bundle.pem" )
     # Inside the jail: bridge loopback 3128 to the proxy socket and wait for it. If the bridge never
     # comes up, say so with the `agy-jail:` prefix (agy_jail_failed) instead of launching agy anyway.
-    _inner=( /usr/bin/bash -c 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/agy-egress.sock 2>/dev/null & up=0; for _ in $(seq 1 100); do if (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then up=1; break; fi; sleep 0.1; done; [ "$up" = 1 ] || { echo "agy-jail: the egress bridge did not start" >&2; exit 1; }; exec "$@"' agy-jail )
+    _inner=( /usr/bin/bash -c 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/agy-egress.sock </dev/null >/dev/null 2>&1 & sp=$!; up=0; for _ in $(seq 1 100); do if (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then up=1; break; fi; kill -0 "$sp" 2>/dev/null || break; sleep 0.1; done; [ "$up" = 1 ] || { echo "agy-jail: the egress bridge did not start" >&2; exit 1; }; exec "$@"' agy-jail )
   fi
   # Mirror the host's real top-level layout: merged-/usr distributions differ (Arch links /lib64
   # to usr/lib, Debian and Ubuntu to usr/lib64), and the ELF interpreter must resolve the same way.
@@ -2172,10 +2198,10 @@ if [ "$AGY_ISOLATION" = bwrap ]; then
     --tmpfs /home --bind "$agy_jail_home" "$HOME"
     # Only the resolved agy file itself is bound: agy ships as one self-contained executable. A
     # launcher that needs sibling files would need its directory bound instead.
-    --ro-bind "$(readlink -f "$AGY_BIN")" "$AGY_BIN"
-    --ro-bind "$here/_agy_print.sh" "$here/_agy_print.sh"
-    --ro-bind "$prompt_file" "$prompt_file"
-    --bind "$agy_sandbox" "$agy_sandbox" --chdir "$agy_sandbox"
+    --ro-bind "$(readlink -f "$AGY_BIN")" "$agy_run_bin"
+    --ro-bind "$here/_agy_print.sh" "$agy_run_print"
+    --ro-bind "$prompt_file" "$agy_run_prompt"
+    --bind "$agy_sandbox" "$AGY_JAIL_SANDBOX" --chdir "$AGY_JAIL_SANDBOX"
     --dir "/run/user/$_uid" --ro-bind "$agy_jail_rt/bus" "/run/user/$_uid/bus"
     "${_egress_binds[@]}" "${_inner[@]}" )
   # Inside the jail, D-Bus is the filtered proxy (later env assignments override earlier ones).
@@ -2203,7 +2229,7 @@ for (( attempt=1; attempt<=AGY_RETRIES; attempt++ )); do
     # `env -i ...` starts unbuffer itself inside the allowlisted environment (verified to work in
     # the runner's environment). Putting it the other way round made every NAME=VALUE an argv
     # entry of the long-lived unbuffer process, world-readable in /proc/<pid>/cmdline.
-    ( cd "$agy_sandbox" && "${agy_env[@]}" unbuffer "${agy_jail[@]}" "$AGY_BIN" "${flags[@]}" --print "$(cat "$prompt_file")" ) > "$out_file" 2>>"$LOG" || true
+    ( cd "$agy_sandbox" && "${agy_env[@]}" unbuffer "${agy_jail[@]}" "$agy_run_bin" "${flags[@]}" --print "$(cat "$prompt_file")" ) > "$out_file" 2>>"$LOG" || true
   else
     log "unbuffer not found; falling back to script(1) [attempt ${attempt}/${AGY_RETRIES}]"
     raw="$(mktemp)"
@@ -2214,8 +2240,8 @@ for (( attempt=1; attempt<=AGY_RETRIES; attempt++ )); do
     # by `sh -c` (command injection); `%q` quotes each token exactly.
     # script(1) is a plain binary, so it (and the _agy_print.sh it runs) can start inside the
     # allowlisted environment; agy inherits it from there.
-    cmd="$(printf '%q ' "${agy_jail[@]}" "$here/_agy_print.sh" "$prompt_file" "${flags[@]}")"
-    ( cd "$agy_sandbox" && "${agy_env[@]}" AGY_BIN="$AGY_BIN" script -qfec "$cmd" "$raw" ) >/dev/null 2>>"$LOG" || true
+    cmd="$(printf '%q ' "${agy_jail[@]}" "$agy_run_print" "$agy_run_prompt" "${flags[@]}")"
+    ( cd "$agy_sandbox" && "${agy_env[@]}" AGY_BIN="$agy_run_bin" script -qfec "$cmd" "$raw" ) >/dev/null 2>>"$LOG" || true
     # Strip script(1)'s own start/done records so they cannot pass as agy output (see
     # agy_strip_script_records).
     col -b < "$raw" | agy_strip_script_records > "$out_file"
