@@ -32,10 +32,14 @@ export interface TestClient extends Closable {
 export function closeSignal(ws: WebSocket): Closable {
   let closed = false;
   const whenClosed = new Promise<Closed>((resolve) => {
-    ws.addEventListener("close", (e) => {
-      closed = true;
-      resolve({ code: e.code, reason: e.reason });
-    });
+    ws.addEventListener(
+      "close",
+      (e) => {
+        closed = true;
+        resolve({ code: e.code, reason: e.reason });
+      },
+      { once: true },
+    );
   });
   return { closed: () => closed, whenClosed };
 }

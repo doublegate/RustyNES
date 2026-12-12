@@ -291,19 +291,27 @@ describe("relay", () => {
       const match = freshMatch();
       const pub = await connect(match, `role=publish&key=${KEY}`);
       pub.ws.send(sync());
+      // One budget for the whole wait: sending and the final close wait share
+      // CLOSE_BOUND_MS, so a missing close fails with waitForClose's message
+      // well inside the test's own timeout.
       const deadline = Date.now() + CLOSE_BOUND_MS;
       let frame = 0;
       sending: while (!pub.closed() && Date.now() < deadline) {
         for (let i = 0; i < 100; i++) {
+          const batch = inputs(frame++, 1);
           try {
-            pub.ws.send(inputs(frame++, 1));
-          } catch {
-            break sending; // the relay closed the socket under the burst
+            pub.ws.send(batch);
+          } catch (e) {
+            if (pub.closed() || pub.ws.readyState !== WebSocket.OPEN) break sending; // closed under the burst
+            throw e;
           }
         }
-        await sleep(1); // let the close event, if any, be delivered
+        // 100 batches per ~20 ms is ~150x the bucket's 30/s refill, without
+        // flooding a slow runner's queue; a close ends the wait at once.
+        await Promise.race([pub.whenClosed, sleep(20)]);
       }
-      expect(await waitForClose(pub, "the publisher is closed on the rate")).toEqual({
+      const left = Math.max(1, deadline - Date.now()) + 1_000;
+      expect(await waitForClose(pub, "the publisher is closed on the rate", left)).toEqual({
         code: 1008,
         reason: "publishing too fast",
       });
