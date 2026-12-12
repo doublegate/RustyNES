@@ -1055,13 +1055,21 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // chip selection, an MMC5-like scanline IRQ and a CPU-cycle IRQ, with
         // the Wi-Fi chip stubbed (`m682_rainbow.rs`). The header's CHR-RAM and
         // CHR-ROM may both be present. BestEffort.
+        // Its PRG-NVRAM is the save; CHR-NVRAM has no save path here, so a
+        // header declaring it is refused rather than silently not saved.
+        682 if h.chr_nvram_size != 0 => {
+            return Err(RomError::InvalidConfig(alloc::format!(
+                "mapper 682: {} bytes of CHR-NVRAM are declared, and battery-backed CHR-RAM is not supported",
+                h.chr_nvram_size
+            )));
+        }
         682 => Box::new(
             Rainbow::new(
                 prg_rom,
                 chr_rom,
-                h.prg_ram_window() as usize,
-                h.chr_ram_size.saturating_add(h.chr_nvram_size) as usize,
-                h.has_battery,
+                h.prg_ram_size as usize,
+                h.prg_nvram_size as usize,
+                h.chr_ram_size as usize,
             )
             .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),

@@ -30,7 +30,7 @@ fn chr(pages_512: usize) -> Box<[u8]> {
 }
 
 fn board() -> Rainbow {
-    Rainbow::new(prg(256), chr(1024), 0x8000, 0x8000, true).expect("board")
+    Rainbow::new(prg(256), chr(1024), 0x6000, 0x2000, 0x8000).expect("board")
 }
 
 /// The 4 KiB page a read at `addr` came from.
@@ -144,7 +144,7 @@ fn prg_mode_3_is_four_8k_banks() {
 #[test]
 fn prg_mode_4_is_eight_4k_banks_and_1xx_decodes_as_mode_4() {
     for mode in [0x04u8, 0x05, 0x06, 0x07] {
-        let mut m = Rainbow::new(prg(2048), chr(16), 0, 0, false).unwrap();
+        let mut m = Rainbow::new(prg(2048), chr(16), 0, 0, 0).unwrap();
         m.cpu_write(0x4100, mode);
         for r in 0..8u16 {
             set_prg(&mut m, r, 0x100 + r * 3);
@@ -163,7 +163,7 @@ fn prg_mode_4_is_eight_4k_banks_and_1xx_decodes_as_mode_4() {
 #[test]
 fn prg_bank_upper_bits_reach_past_256_banks() {
     // 4 KiB mode on an 8 MiB image: the 11-bit bank $7FF is the last page.
-    let mut m = Rainbow::new(prg(2048), chr(16), 0, 0, false).unwrap();
+    let mut m = Rainbow::new(prg(2048), chr(16), 0, 0, 0).unwrap();
     m.cpu_write(0x4100, 0x04);
     set_prg(&mut m, 0, 0x7FF);
     assert_eq!(page(&mut m, 0x8000), 0x7FF);
@@ -186,7 +186,7 @@ fn prg_chip_selector_maps_prg_ram_into_8000() {
 
 #[test]
 fn prg_ram_at_8000_floats_without_prg_ram() {
-    let mut m = Rainbow::new(prg(8), chr(16), 0, 0, false).unwrap();
+    let mut m = Rainbow::new(prg(8), chr(16), 0, 0, 0).unwrap();
     m.cpu_write(0x4108, 0x80);
     assert!(m.cpu_read_unmapped(0x8000));
     m.cpu_write(0x4108, 0x00);
@@ -304,7 +304,7 @@ fn chr_modes_1_to_3_bank_4k_2k_1k() {
 
 #[test]
 fn chr_mode_4_is_sixteen_512_byte_banks_with_upper_bits() {
-    let mut m = Rainbow::new(prg(8), chr(0x4000), 0, 0, false).unwrap();
+    let mut m = Rainbow::new(prg(8), chr(0x4000), 0, 0, 0).unwrap();
     m.cpu_write(0x4120, 0x04);
     for r in 0..16 {
         set_chr(&mut m, r, 0x100 * (r % 4) + r);
@@ -902,13 +902,13 @@ fn load_state_refuses_bad_blobs_atomically() {
 
 #[test]
 fn constructor_bounds() {
-    assert!(Rainbow::new(Box::default(), chr(1), 0, 0, false).is_err());
-    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, false).unwrap();
+    assert!(Rainbow::new(Box::default(), chr(1), 0, 0, 0).is_err());
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, 0).unwrap();
     assert!(m.chr_ram.is_empty(), "no CHR declared: none invented");
     m.cpu_write(0x4120, 0x40);
     m.ppu_write(0x0010, 0x77);
     assert_eq!(m.ppu_read(0x0010), 0x00, "CHR-RAM is an absent chip");
-    let m = Rainbow::new(prg(8), chr(16), 0, 0x8000, false).unwrap();
+    let m = Rainbow::new(prg(8), chr(16), 0, 0, 0x8000).unwrap();
     assert_eq!((m.chr_rom.len(), m.chr_ram.len()), (0x2000, 0x8000), "both");
 }
 
@@ -917,7 +917,7 @@ fn a_chr_ram_only_image_starts_on_the_absent_chr_rom() {
     // "$4120 $00 Set CHR mode 0 (8K banks), CHR-ROM as pattern table": with
     // no CHR-ROM the pattern tables read `$00` and take no write until
     // `$4120` selects CHR-RAM.
-    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0x8000, false).unwrap();
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, 0x8000).unwrap();
     m.ppu_write(0x0123, 0x77);
     assert_eq!(m.ppu_read(0x0123), 0x00);
     assert_eq!(m.chr_ram[0x0123], 0x00);
@@ -931,7 +931,7 @@ fn small_chips_mirror_through_a_larger_window() {
     // 2 KiB of PRG-RAM in the 8 KiB `$6000` window, and 6 KiB (not a
     // power of two): every byte of the window reaches the chip.
     for size in [0x0800usize, 0x1800] {
-        let mut m = Rainbow::new(prg(8), chr(16), size, 0, false).unwrap();
+        let mut m = Rainbow::new(prg(8), chr(16), size, 0, 0).unwrap();
         m.cpu_write(0x7FFF, 0x5A);
         assert_eq!(m.prg_ram[0x1FFF % size], 0x5A, "{size}");
         assert!(!m.cpu_read_unmapped(0x7FFF));
@@ -939,7 +939,7 @@ fn small_chips_mirror_through_a_larger_window() {
     }
     // 768 bytes of CHR-RAM (not a multiple of a 512-byte slot) under an
     // 8 KiB bank: `$03FF` is byte $3FF mod $300 = $FF.
-    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0x300, false).unwrap();
+    let mut m = Rainbow::new(prg(8), Box::default(), 0, 0, 0x300).unwrap();
     m.cpu_write(0x4120, 0x40);
     m.ppu_write(0x03FF, 0x66);
     assert_eq!(m.chr_ram[0xFF], 0x66);
@@ -949,7 +949,7 @@ fn small_chips_mirror_through_a_larger_window() {
 
 #[test]
 fn chr_phys_names_only_real_chr_rom() {
-    let m = Rainbow::new(prg(8), Box::default(), 0, 0x8000, false).unwrap();
+    let m = Rainbow::new(prg(8), Box::default(), 0, 0, 0x8000).unwrap();
     assert_eq!(m.chr_phys(0x0010), None, "no CHR-ROM on this image");
     let mut m = board();
     set_chr(&mut m, 0, 3);
@@ -989,9 +989,9 @@ fn idle_cycles_forget_the_detector_history_out_of_frame_too() {
 
 #[test]
 fn ram_sizes_past_the_board_are_refused() {
-    assert!(Rainbow::new(prg(8), chr(16), 256 * 1024, 0, false).is_ok());
-    assert!(Rainbow::new(prg(8), chr(16), 512 * 1024, 0, false).is_err());
-    assert!(Rainbow::new(prg(8), chr(16), 0, 512 * 1024, false).is_err());
+    assert!(Rainbow::new(prg(8), chr(16), 256 * 1024, 0, 0).is_ok());
+    assert!(Rainbow::new(prg(8), chr(16), 512 * 1024, 0, 0).is_err());
+    assert!(Rainbow::new(prg(8), chr(16), 0, 0, 512 * 1024).is_err());
 }
 
 #[test]
@@ -1049,7 +1049,7 @@ fn reset_clears_the_detector_idle_count() {
 #[test]
 fn chr_mode_bits_1xx_all_decode_as_512_byte_banks() {
     for mode in [0x04u8, 0x05, 0x06, 0x07] {
-        let mut m = Rainbow::new(prg(8), chr(0x100), 0, 0, false).unwrap();
+        let mut m = Rainbow::new(prg(8), chr(0x100), 0, 0, 0).unwrap();
         m.cpu_write(0x4120, mode);
         set_chr(&mut m, 15, 0x33);
         assert_eq!(chr_page(&mut m, 0x1E00), 0x33, "mode {mode:#x}");
@@ -1063,4 +1063,35 @@ fn leaving_the_frame_forgets_the_line() {
     assert_eq!(m.scanline, 3);
     idle(&mut m, 4);
     assert_eq!((m.in_frame, m.scanline), (false, 0));
+}
+
+#[test]
+fn only_the_prg_nvram_is_the_save() {
+    // 8 KiB volatile + 8 KiB non-volatile: the save is the first 8 KiB,
+    // PRG-RAM bank 0, which the power-on `$6000` window shows.
+    let mut m = Rainbow::new(prg(8), chr(16), 0x2000, 0x2000, 0).unwrap();
+    assert_eq!((m.sram().len(), m.save_data().len()), (0x4000, 0x2000));
+    m.cpu_write(0x6000, 0x5A);
+    assert_eq!(m.save_data()[0], 0x5A);
+    m.cpu_write(0x4116, 0x01); // bank 1: the volatile part
+    m.cpu_write(0x6000, 0xA5);
+    assert_eq!(m.save_data()[0], 0x5A, "volatile writes are not saved");
+    let m = Rainbow::new(prg(8), chr(16), 0x2000, 0, 0).unwrap();
+    assert!(m.save_data().is_empty(), "no NVRAM, no save");
+}
+
+#[test]
+fn chr_nvram_is_refused_and_prg_nvram_becomes_the_save() {
+    let image = |byte10: u8, byte11: u8| {
+        let mut rom = vec![
+            b'N', b'E', b'S', 0x1A, 2, 0, 0xA2, 0xA8, 0x02, 0, byte10, byte11, 0, 0, 0, 0,
+        ];
+        rom.resize(16 + 0x8000, 0);
+        rom
+    };
+    // Byte 11 = $90: 32 KiB of CHR-NVRAM, which has no save path.
+    assert!(crate::parse(&image(0x00, 0x90)).is_err());
+    // Byte 10 = $77: 8 KiB volatile + 8 KiB non-volatile PRG-RAM.
+    let (_cart, m) = crate::parse(&image(0x77, 0x07)).expect("parses");
+    assert_eq!((m.sram().len(), m.save_data().len()), (0x4000, 0x2000));
 }

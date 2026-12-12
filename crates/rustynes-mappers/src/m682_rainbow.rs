@@ -109,6 +109,13 @@
 //! - **An absent chip** (PRG-RAM selected on a board without any) leaves the
 //!   CPU bus floating; an absent CHR chip reads `$00`.
 //! - **Readable registers** drive all eight data bits, unused bits as 0.
+//! - **Saves.** The header's PRG-NVRAM is the save; the PRG-RAM chip holds
+//!   it first (bank 0) and the volatile PRG-RAM after it. A header declaring
+//!   CHR-NVRAM is refused at load (`lib.rs`): it would have no save path.
+//! - **The sprite-fetch window.** The scanline compare counts PPU reads, and
+//!   this PPU issues a sprite slot's two pattern reads together with its
+//!   second garbage nametable read (dot 260 + 8k), so an offset landing in
+//!   dots 258-320 can assert up to four dots early (`docs/accuracy-ledger.md`).
 //! - **Flash.** The board's PRG-ROM and CHR-ROM are "self-flashable", but the
 //!   document puts "manufacturer bootrom and maintenance modes … outside its
 //!   scope" and gives no command protocol, so writes to ROM are ignored and a
@@ -156,6 +163,9 @@ enum Src {
 }
 
 /// Mapper 682 (Rainbow).
+// The flags are independent bits of independent registers and detector
+// state (`$4151` enable, pending, In-Frame, the CPU IRQ's E / A / I, ...); a
+// bitflags type would hide the one-to-one mapping to the document.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Rainbow {
     prg_rom: Box<[u8]>,
@@ -163,7 +173,9 @@ pub struct Rainbow {
     prg_ram: Box<[u8]>,
     chr_ram: Box<[u8]>,
     fpga: Box<[u8]>,
-    battery: bool,
+    /// Bytes of `prg_ram`, from its start, that are non-volatile (the
+    /// header's PRG-NVRAM): the battery save.
+    save_len: usize,
 
     // --- PRG ---
     /// `$4100`: `A....OOO`.
@@ -253,8 +265,11 @@ const fn wrap(x: usize, len: usize) -> usize {
 impl Rainbow {
     /// Build the board.
     ///
-    /// `prg_ram_size` is the header's whole PRG-RAM window (volatile plus
-    /// non-volatile), `chr_ram_size` its CHR-RAM. The board carries CHR-ROM,
+    /// `prg_ram_size` and `prg_nvram_size` are the header's volatile and
+    /// non-volatile PRG-RAM; the board's PRG-RAM chip holds both, the
+    /// non-volatile part first, so PRG-RAM bank 0 at `$6000` is the battery
+    /// RAM, and only that part is the save (`Mapper::save_data`).
+    /// `chr_ram_size` is the header's (volatile) CHR-RAM. The board carries CHR-ROM,
     /// CHR-RAM or both ("Pattern tables can be mapped to
     /// CHR-ROM/CHR-RAM/FPGA-RAM/CIRAM"). The sizes are the header's: an
     /// iNES 1.0 image without CHR-ROM already reports a nominal 8 KiB of
@@ -269,8 +284,8 @@ impl Rainbow {
         prg_rom: Box<[u8]>,
         chr_rom: Box<[u8]>,
         prg_ram_size: usize,
+        prg_nvram_size: usize,
         chr_ram_size: usize,
-        battery: bool,
     ) -> Result<Self, MapperError> {
         const MAX_ROM: usize = 8 * 1024 * 1024;
         const MAX_RAM: usize = 256 * 1024;
@@ -287,6 +302,7 @@ impl Rainbow {
             )));
         }
         // "32 KiB, 128 KiB or 256 KiB of PRG-RAM" and of CHR-RAM.
+        let prg_ram_size = prg_ram_size.saturating_add(prg_nvram_size);
         if prg_ram_size > MAX_RAM || chr_ram_size > MAX_RAM {
             return Err(MapperError::Invalid(format!(
                 "mapper 682 PRG-RAM {prg_ram_size} / CHR-RAM {chr_ram_size} bytes: the board has at most 256 KiB of each"
@@ -298,7 +314,7 @@ impl Rainbow {
             prg_ram: vec![0u8; prg_ram_size].into_boxed_slice(),
             chr_ram: vec![0u8; chr_ram_size].into_boxed_slice(),
             fpga: vec![0u8; FPGA_RAM_SIZE].into_boxed_slice(),
-            battery,
+            save_len: prg_nvram_size,
             prg_mode: 0,
             prg_hi: [0; 8],
             prg_lo: [0; 8],
@@ -811,15 +827,19 @@ impl Mapper for Rainbow {
     }
 
     fn sram(&self) -> &[u8] {
-        if self.battery { &self.prg_ram } else { &[] }
+        &self.prg_ram
     }
 
     fn sram_mut(&mut self) -> &mut [u8] {
-        if self.battery {
-            &mut self.prg_ram
-        } else {
-            &mut []
-        }
+        &mut self.prg_ram
+    }
+
+    fn save_data(&self) -> &[u8] {
+        &self.prg_ram[..self.save_len]
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        &mut self.prg_ram[..self.save_len]
     }
 
     fn caps(&self) -> MapperCaps {
