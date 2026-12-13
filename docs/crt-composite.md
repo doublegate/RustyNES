@@ -86,6 +86,24 @@ line, sync included, by an eighth of a pixel). Regenerate the plot and table
 with `python3 scripts/video/board_stage_response.py`. Details:
 [`frontend.md`](frontend.md) and `rustynes_ppu::BoardStage`.
 
+### Left-edge subcarrier phase (v3.7.4, `T-SIGNAL-DECODE-LEFT-EDGE`)
+
+The signal-decode pass reconstructs each composite sample at an absolute
+sub-sample position (8 per pixel) and splits it into a column `col =
+floor(pos / 8)` and a sub-sample index `sub`. The subcarrier phase is taken
+from `col * 8 + sub`, so `sub` must be the non-negative remainder
+`floor(pos) - col * 8` (0 to 7). On the leftmost pixels the demodulation
+window (half-width 8 to 24 sub-samples, by sharpness) reaches negative
+positions, where WGSL's `%` keeps the dividend's sign: the main window loop's
+former `floor(pos) % 8` gave `sub = -1` at `pos = -1` and a phase eight
+sub-samples off, so the first pixels of a flat colour decoded with a
+different hue from the rest of the line. Both the board stage's taps (#738)
+and the main loop now use the non-negative form. The pass is an opt-in
+display shader outside the core framebuffer: no golden, snapshot or
+`EMULATION_EPOCH` is affected. Test:
+`shader_pass::tests::signal_decode_main_loop_left_edge_matches_mid_line`
+(CPU mirror; edge equals mid-line at every sharpness).
+
 ## The shader ladder (v2.1.2 "Prism")
 
 Presentation filters run as GPU post-passes. Two selection surfaces coexist:

@@ -1238,7 +1238,9 @@ mod tests {
 
     /// CPU mirror of `fs_main`'s per-pixel decode up to the hue rotation:
     /// returns `(Y, I, Q)`. `edge_fix` selects the reviewed `composite_at_abs`
-    /// arithmetic (`sub = floor - col * 8`) over the earlier `floor % 8`;
+    /// arithmetic (`sub = floor - col * 8`) over the earlier `floor % 8` in
+    /// the board-stage helper; the main window loop always uses the
+    /// non-negative form, as the shader does since T-SIGNAL-DECODE-LEFT-EDGE;
     /// `dc_sep` selects the reviewed window-matrix compensation (DC and
     /// chroma separated before the burst lock) over the naive rotation.
     // It mirrors the WGSL operation for operation (f32 casts, no fused
@@ -1284,7 +1286,9 @@ mod tests {
         for s in -half..=half {
             let abs_sub = centre + s as f32;
             let col = (abs_sub / 8.0).floor() as i32;
-            let sub = (abs_sub.floor() as i32) % 8;
+            // As the shader's main loop: non-negative, so the phase stays
+            // continuous left of position 0 (T-SIGNAL-DECODE-LEFT-EDGE).
+            let sub = (abs_sub.floor() as i32) - col * 8;
             let comp = if board_on {
                 let mut filtered = c.taps[0] * at_abs(abs_sub);
                 for (k, t) in c.taps.iter().enumerate().skip(1) {
@@ -1372,6 +1376,8 @@ mod tests {
         for line in [
             "let abs_i = i32(floor(abs_sub));",
             "let sub = abs_i - col * 8;",
+            // The main window loop's index (T-SIGNAL-DECODE-LEFT-EDGE).
+            "let sub = i32(floor(abs_sub)) - col * 8;",
             // `composite_at_packed` wraps the phase non-negatively, which the
             // mirror's `rem_euclid(12)` assumes for negative columns.
             "let phase = pmod(col * 8 + sub + line_phase, 12);",
@@ -1431,29 +1437,37 @@ mod tests {
             }
         }
         // With the stage off, at centre 8 and half-width 8 nothing reaches a
-        // negative position, so the edge already matched there (wider
-        // windows do not: the ignored test below).
+        // negative position, so the edge matched there even before the main
+        // loop's fix (wider windows: the test below).
         let edge = mirror_decode(&c, &row, 1.0, half, lp, false, true, true);
         let mid = mirror_decode(&c, &row, 100.0, half, lp, false, true, true);
         assert!((edge.1 - mid.1).abs() + (edge.2 - mid.2).abs() < 1e-4);
     }
 
-    /// Pre-existing, found in the VC-1 review and deliberately NOT fixed in
-    /// #738: the pass's main window loop uses the same `floor(abs_sub) % 8`,
-    /// and at the default and softer sharpness (half-width up to 24) the
-    /// window itself reaches negative positions on the leftmost pixels, so
-    /// they decode with a phase eight sub-samples off. Fixing it changes the
-    /// stage-off output of an opt-in pass, which this PR must keep identical;
-    /// ticketed as `T-SIGNAL-DECODE-LEFT-EDGE`. Red until then.
+    /// `T-SIGNAL-DECODE-LEFT-EDGE` (found in the VC-1 review, pinned red in
+    /// #738, fixed in v3.7.4): the pass's main window loop used
+    /// `floor(abs_sub) % 8`, and at the default and softer sharpness
+    /// (half-width up to 24) the window itself reaches negative positions on
+    /// the leftmost pixels, so they decoded with a phase eight sub-samples
+    /// off. With the non-negative index a flat colour field decodes the same
+    /// at the edge as mid-line (99 pixels = 66 subcarrier cycles apart) with
+    /// the stage off, at every sharpness, including centres whose window
+    /// crosses position 0.
     #[test]
-    #[ignore = "T-SIGNAL-DECODE-LEFT-EDGE: main-loop truncating remainder, kept byte-identical in #738"]
     fn signal_decode_main_loop_left_edge_matches_mid_line() {
         let c = decode_consts();
         let row = vec![0x16; 256];
-        let edge = mirror_decode(&c, &row, 1.0, 24, 4, false, true, true);
-        let mid = mirror_decode(&c, &row, 100.0, 24, 4, false, true, true);
-        let d = (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
-        assert!(d < 1e-4, "edge {edge:?} vs mid {mid:?}");
+        for half in [8, 16, 24] {
+            for fcol in [0.5f32, 1.0, 1.5, 2.5] {
+                let edge = mirror_decode(&c, &row, fcol, half, 4, false, true, true);
+                let mid = mirror_decode(&c, &row, fcol + 99.0, half, 4, false, true, true);
+                let d = (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+                assert!(
+                    d < 1e-4,
+                    "half {half} fcol {fcol}: edge {edge:?} vs mid {mid:?}"
+                );
+            }
+        }
     }
 
     /// v3.7.4 VC-1 (review): the window's DC leakage is not chroma. A flat

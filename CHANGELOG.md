@@ -341,6 +341,17 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The signal-decode pass's leftmost pixels keep their subcarrier phase
+  (v3.7.4, `T-SIGNAL-DECODE-LEFT-EDGE`).** The raw NTSC signal-decode shader's
+  main demodulation loop took the sub-sample index as `floor(pos) % 8`, and
+  WGSL's `%` keeps the dividend's sign, so where the window reaches left of
+  position 0 (the first pixels of a line at the default or softer sharpness)
+  the reconstructed phase was eight sub-samples off and a flat colour decoded
+  with a different hue at the edge. The loop now uses the non-negative
+  `floor(pos) - col * 8`, as the board stage's taps already did (#738); the
+  red test pinned in #738 is un-ignored and covers every sharpness.
+  Presentation only, in an opt-in pass: no golden, snapshot or
+  `EMULATION_EPOCH` change. Maintainer-approved 2026-12-13.
 - **The Family BASIC keyboard follows the wiki's `$4016` protocol (v3.7.4,
   found by IN-3).**
   - Bit 0 resets the row counter, bit 1 selects the column half, and a
