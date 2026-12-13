@@ -96,6 +96,22 @@ mod tastudio;
 #[cfg(all(feature = "mlua-backend", not(feature = "script-wasm")))]
 mod lua_pattern;
 
+// v3.7.4 DB-4 — Lua debugging for a DAP host (native only, off by default).
+#[cfg(all(
+    feature = "lua-debug",
+    feature = "mlua-backend",
+    not(feature = "script-wasm")
+))]
+pub mod lua_debug;
+#[cfg(all(
+    feature = "lua-debug",
+    feature = "mlua-backend",
+    not(feature = "script-wasm")
+))]
+pub use lua_debug::{
+    LuaDebugger, LuaFrame, LuaResume, LuaStop, LuaStopHandler, LuaStopReason, LuaVar,
+};
+
 // v1.8.6 — `Send`-ify the mlua backend so the mobile UniFFI bridge
 // (`rustynes-mobile`, an `Arc`-shared object that requires `Send + Sync`) can
 // hold a `ScriptEngine`. mlua's `Lua` becomes `Send` with its `send` feature
@@ -230,6 +246,41 @@ impl ScriptEngine {
         Ok(Self {
             inner: Backend::new()?,
         })
+    }
+
+    /// v3.7.4 `DB-4` — build an engine a debugger can inspect, and the
+    /// [`LuaDebugger`] handle that sets its breakpoints and stop handler.
+    /// The sandbox is the one [`Self::new`] builds; see [`lua_debug`] for
+    /// what differs (the hook widens to line events only while something is
+    /// armed).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ScriptError`] if the sandbox prelude fails to install.
+    #[cfg(all(
+        feature = "lua-debug",
+        feature = "mlua-backend",
+        not(feature = "script-wasm")
+    ))]
+    pub fn new_debuggable() -> Result<(Self, LuaDebugger), ScriptError> {
+        let (inner, dbg) = Backend::new_debuggable()?;
+        Ok((Self { inner }, dbg))
+    }
+
+    /// v3.7.4 `DB-4` — [`Self::load`] under a chunk name the caller chooses
+    /// (Lua's convention: `@` and a path for a file), so breakpoints can name
+    /// the chunk. On a debuggable engine the chunk is the one that stops.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load`].
+    #[cfg(all(
+        feature = "lua-debug",
+        feature = "mlua-backend",
+        not(feature = "script-wasm")
+    ))]
+    pub fn load_chunk(&mut self, src: &str, chunk_name: &str) -> Result<(), ScriptError> {
+        self.inner.load_chunk(src, chunk_name)
     }
 
     /// Load (and execute the top level of) a Lua script. Top-level code

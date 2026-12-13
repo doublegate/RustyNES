@@ -694,6 +694,43 @@ write-gated.
   (honouring 8:7 pixel-aspect correction + overscan crop), so HUD coordinates
   line up with game pixels.
 
+## Debugging a script (v3.7.4, `DB-4`)
+
+A script can be debugged in an editor through the `rustynes-dap` adapter: a
+`launch` request that names a `script` runs it beside the program, and the
+client debugs it as a second thread with line breakpoints, `next` / `stepIn` /
+`stepOut`, the stack, and each frame's locals and upvalues
+([dap-debugger.md](dap-debugger.md#lua-scripts-thread-2)). The script runs in
+the sandbox described above, unchanged: `debug`, `require` and `load` stay
+unreachable from it.
+
+The engine underneath is `ScriptEngine::new_debuggable` (the `lua-debug`
+feature, native only). The feature is off by default. `rustynes-dap` turns it
+on (through its default `lua` feature), and any other native host may opt in
+to it directly, without building `rustynes-dap`:
+
+- **One hook.** The debuggable engine widens the budget hook to line events
+  at every entry (a constant mask, so every coroutine inherits it; Lua copies
+  masks at coroutine creation). With nothing armed a line event returns after
+  one atomic check (`LuaDebugger::line_events` stays 0); a debugged script
+  runs about three times slower per line unarmed, eight times armed
+  ([dap-debugger.md](dap-debugger.md#lua-scripts-thread-2)). Only count
+  events charge the budget, and a stop runs no VM instruction, so waiting at
+  one never does. The frontend's engine (`ScriptEngine::new`) keeps the
+  count hook alone.
+- **Locals and upvalues** come from `debug.getlocal` / `debug.getupvalue`,
+  taken host-side before the sandbox removes the `debug` global
+  ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).
+- **Inspection runs no script code**: raw table reads, no `tostring`, and
+  `evaluate` takes names and dotted paths only.
+- **Chunks.** Only a chunk loaded with `ScriptEngine::load_chunk` stops, and
+  its name must start with `@` (Lua's convention for a file), so it can
+  never collide with the sandbox's own `=` chunks (its `pcall` wrappers, the
+  prelude), which are stepped through.
+
+The frontend's Lua console builds its engine with `ScriptEngine::new` and has
+no debugger; the experimental wasm backend has none either.
+
 ## Example script library
 
 Well-commented example scripts live in `examples/scripts/`. Load one from

@@ -27,6 +27,31 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Lua scripts as a second DAP thread: breakpoints, stepping, variables.**
+  v3.7.4 wave 5, plan row DB-4, `T-LUA-DAP-THREAD` (#736). A `rustynes-dap`
+  `launch` request may name a `script`; it runs beside the program as the
+  frontend's Lua console runs one (top level once, `onFrame` callbacks after
+  every frame), and the client debugs it as thread `Lua` next to `6502`: line
+  breakpoints, `next` / `stepIn` / `stepOut`, `pause`, the Lua stack, each
+  frame's locals and upvalues (tables expand, read raw), `evaluate` of a name
+  or dotted path, and the script's `print` as output. A Lua stop is served
+  inside the script's hook; meanwhile the 6502 thread shows its registers, and
+  its breakpoint requests are answered when the script resumes. In the
+  debugger's engine only, the budget hook also takes line events (a constant
+  mask, so every coroutine of the script is reachable); a debugged script runs
+  about three times slower per line with no breakpoint, eight times with one.
+  The frontend's engine and every session without a `script` are unchanged.
+  The core now keeps a frame's exec / access / interrupt logs across a
+  breakpoint split and logs single-stepped PCs, so the script's `onExec` /
+  `onRead` / `onWrite` / `onNmi` / `onIrq` callbacks see whole frames under
+  the debugger (observation only: no frame, sample or cycle moves), and the
+  lag log's "controller polled" flag is likewise kept across a split and
+  reset when a run or a step starts a frame. `rustynes-script`
+  gains the off-by-default `lua-debug` feature (`ScriptEngine::new_debuggable`,
+  `load_chunk`, the `lua_debug` module), enabled by `rustynes-dap`'s new
+  default `lua` feature (another native host may opt in); the frontend's engine, the wasm backend and every
+  default build are unchanged. ADR 0052; `docs/dap-debugger.md`,
+  `docs/scripting.md`, `docs/frontend.md`.
 - **Board composite output stage (`VC-1`, `T-COMPOSITE-BOARD-STAGE`).** A new
   `board_stage` knob on the raw NTSC signal-decode shader pass (default off)
   runs the composite signal through the console's video output network before

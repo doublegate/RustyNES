@@ -37,6 +37,7 @@ no port, no listener) and sends a `launch` request with these arguments:
 | `debugInfo` | the cc65 `.dbg` or the llvm-mos ELF; default: `<program>.elf`, then `<program stem>.dbg`, if present |
 | `sourceRoot` | directory that relative source names resolve against; default: the debug file's directory |
 | `stopOnEntry` | stop at the reset vector before running (default `false`) |
+| `script` | a Lua script to run beside the program and debug as thread 2 (v3.7.4; see [Lua scripts](#lua-scripts-thread-2)) |
 
 Editors that take an adapter command directly (Neovim's `nvim-dap`, Emacs
 `dape`, Helix, Zed) point it at the binary. VS Code needs a debugger
@@ -98,6 +99,88 @@ caller frames show their own locals. Stopped on a function's opening brace,
 before its frame hook has run, its frame-relative variables say "frame base
 not yet set".
 
+## Lua scripts (thread 2)
+
+v3.7.4 (`DB-4`, `T-LUA-DAP-THREAD`). A `launch` that names a `script` runs
+that Lua script against the program, as the frontend's Lua console runs one
+(see [scripting.md](scripting.md)): its top level once, then its `onFrame`
+callbacks after every emulated frame. The client sees two threads, `6502`
+(id 1) and `Lua` (id 2), and debugs the script in its own source:
+
+```json
+{ "type": "rustynes", "request": "launch", "name": "Debug game + script",
+  "program": "${workspaceFolder}/game.nes", "script": "${workspaceFolder}/watch.lua" }
+```
+
+| | |
+| --- | --- |
+| Breakpoints | `setBreakpoints` on the script's path: line breakpoints, answered in request order. A line in the script is reported verified as given; a line with no code never stops (breakpoints are not moved, since a script's functions are not all loaded when its breakpoints arrive). Line 0, a non-number or a line past the script's end is answered unverified |
+| Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); a step that leaves the callback (`stepOut` from its outermost frame, `next` past its last line) ends at the script's next line, in its next entry; `pause` with `threadId: 2` stops the script at its next line without stopping the machine first |
+| Stack | every Lua frame, innermost first (`startFrame` / `levels` page it); frames in the script carry its source and line, the sandbox's own Lua and host functions are shown as `subtle` frames with no source |
+| Variables | Locals and Upvalues per frame (`_ENV` left out); tables expand, array part first, at most 256 entries |
+| Evaluate | a name (the innermost local, then an upvalue, then a global in the frame's own `_ENV`) or a dotted path such as `player.pos.x`, in a Lua frame (no `frameId`: the innermost); the 6502's frame is refused |
+| Output | the script's `print` / `emu.log` arrive as `output` events (category `stdout`), and what it printed before a stop arrives before that `stopped` event; a script error arrives as `stderr`, followed by a `thread` event (`exited`, thread 2), after which the thread is gone from `threads` and the program runs on |
+
+**How a stop works.** A Lua stop is served inside the script, on the Lua
+hook's own stack, because that is the only place the script's frame exists:
+the adapter answers the client's requests from there and returns to the
+script when the client resumes. Meanwhile the machine sits between two
+frames and the stop is `allThreadsStopped`. The 6502 thread then shows one
+frame, the registers as the script's callback began. `readMemory` is refused
+until the script resumes, and 6502 breakpoint requests (`setBreakpoints` on a
+C source, function and instruction breakpoints) are queued and answered when
+it does, in order. Stepping the `Lua` thread while the machine is stopped at
+a 6502 breakpoint arms a step and runs the machine until the script's next
+line (reported with reason `step`). A `disconnect` at a Lua stop ends the session there: requests queued at
+that stop are dropped, and nothing is sent after `terminated`. Output goes
+through a bounded queue (1,024 messages): a client that stops reading holds
+the adapter back rather than letting script output pile up in memory.
+
+**What a debug session costs, and what it leaves alone.** The Lua sandbox
+already has a VM hook: the per-frame instruction budget, a count hook every
+10,000 instructions. The debuggable engine (only `rustynes-dap` builds one,
+and only for a `launch` that names a script) widens that same hook to line
+events at every script entry; nothing else gets a line hook. The line events
+are requested even while nothing is armed, because Lua copies a hook mask
+into each coroutine when it is created, and mlua applies a global hook's mask
+to the running thread only: a mask that changed with the arming would leave
+every coroutine created before a breakpoint deaf to it. (A per-thread hook is
+no way round it: mlua removes a hook a new coroutine copies from a thread
+hook, which also drops the instruction budget there; v3.7.4's first attempt
+did that and a test that spins in such a coroutine hung.) While nothing is
+armed a line event returns after one atomic load (`LuaDebugger::line_events`
+stays 0); only count events charge the budget. With the busy `onFrame`
+callback of `measure_hook_cost` (a 20,000-iteration loop, 300 frames, release
+build, three rounds, machine load 8-21):
+
+| engine | per frame |
+| --- | --- |
+| ordinary (`ScriptEngine::new`, the frontend's) | 419.5-470.7 µs |
+| debuggable, a handler installed, nothing armed | 1.23-1.49 ms, 0 line events served |
+| debuggable, armed by a breakpoint on a line that never runs | 3.50-4.05 ms, 6,000,604 line events served |
+
+So a script debugged over DAP runs about three times slower per Lua line with
+no breakpoint set, and about eight times slower with one, as interpreters
+usually do under a line debugger. Outside such a session nothing changes: the
+frontend builds its engine with `ScriptEngine::new` (the budget's count hook
+alone, as before), and a DAP session without a `script` runs no Lua at all.
+
+**What a client cannot do.** As on the 6502 side, nothing a client sends
+writes: there is no `setVariable`, and `evaluate` resolves names and raw table
+fields only, so no request runs script code. Inspection reads tables with raw
+`next` and renders values without `tostring`, so a script's `__index`,
+`__pairs` or `__tostring` never runs while it is stopped. The script's own
+`emu.write` runs as it does in the frontend: it is the program being
+debugged. Locals and upvalues come from Lua's `debug` library, which the
+ordinary sandbox never loads; the debuggable engine keeps three of its
+functions host-side and removes the library from the script's globals before
+any script code runs ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).
+
+The `lua` feature (on by default in `rustynes-dap`) carries this. A build with
+`--no-default-features` refuses a `launch` that names a script. Native only:
+the experimental wasm backend (`script-wasm`, piccolo) has no debugger and is
+unchanged.
+
 ## GDB stub
 
 ```bash
@@ -125,8 +208,11 @@ not been tried with a GDB or LLDB build that has MOS support.
 - The GDB stub binds loopback only and serves one client.
 - Nothing either protocol offers writes emulated memory or registers.
 - Files are read only where the launching user names them (`program`,
-  `debugInfo`, or the command line), size-bounded: 16 MiB for a ROM, 64 MiB
-  for debug information, 1 MiB for a DAP message, 4 KiB for a GDB packet.
+  `debugInfo`, `script`, or the command line), size-bounded: 16 MiB for a
+  ROM, 64 MiB for debug information, 1 MiB for a Lua script, 1 MiB for a DAP
+  message, 4 KiB for a GDB packet.
+- A Lua script runs in the same sandbox as in the frontend (no `io`, `os`,
+  `require`, `load` or `debug`; the instruction budget; the 64 MiB heap).
 
 ## Gate
 
@@ -143,6 +229,21 @@ not been tried with a GDB or LLDB build that has MOS support.
   and step out, a breakpoint that moves forward, and the **no-perturbation**
   check (a debugged machine equals the bare core byte for byte at the same
   stop).
+- `tests/lua_e2e.rs` (v3.7.4, `DB-4`): a Lua script beside the cc65 fixture:
+  a line breakpoint stops thread 2 with the stack (`tick` called from the
+  `onFrame` callback), the local `n` and the upvalue `frames`, `evaluate`, and
+  the 6502 thread's one frame and registers; `continue` runs a frame and stops
+  again with the next value; the script's `print` arrives as output; `next`
+  steps over the call (`got == 40`), `stepIn` enters `tick` and `stepOut`
+  leaves it; `pause` of thread 2 stops the script, a 6502 instruction
+  breakpoint sent at that stop is answered after the `continue`,
+  `readMemory` is refused there, and `disconnect` at a Lua stop exits
+  cleanly; without a script there is one thread.
+- `rustynes-script`'s `lua_debug` unit tests: breakpoints, locals, upvalues,
+  raw table expansion, dotted `evaluate`, step over / in / out, pause, abort,
+  no metamethod run by inspection, locals inside a coroutine, no `debug`
+  global in the sandbox, a stop not charged to the budget, and no line event
+  at all while nothing is armed.
 - `tests/gdb_e2e.rs`: the stub over TCP: target description, `Z0`, `c` stops
   at the line's address, `v` read through `rs0` plus its `fbreg` offset,
   `s`, write refusals, interrupt, and the non-loopback refusal.
@@ -186,6 +287,123 @@ written as a test that failed before its fix:
 | a header line over 1,024 bytes read on as a second header | framing unit test with a smuggled `Content-Length` |
 | `program` opened without the regular-file check | a FIFO as `program` is refused (the mutant blocks until the client's 60 s timeout) |
 
+v3.7.4 (`DB-4`), the Lua thread. Each mutant was applied and the named
+suite run (`rustynes-script`'s `lua_debug` tests or `tests/lua_e2e.rs`). The
+first sweep left three NOT CAUGHT: two were test gaps, closed by the tests in
+the last column, and one (a fallback addressing path that never ran) was
+removed instead.
+
+| mutant | first sweep | caught by |
+| --- | --- | --- |
+| the unarmed hook serves line events (v3.7.4 round 3: the mask is constant; the guard is the armed check) | caught | no line event served while nothing is armed |
+| step over stops one level deeper (`<=` to `<`) | caught | `step_over_stays_in_the_caller` |
+| step out stops at the same depth (`<` to `<=`) | caught | step in / step out |
+| stops in any chunk, the sandbox's own Lua included | NOT CAUGHT | `step_in_passes_through_the_sandboxs_own_lua` (a `pcall` wrapper on the step) |
+| a dotted `evaluate` reads through `__index` | caught | `inspection_runs_no_metamethod` |
+| `getlocal` one level off | NOT CAUGHT (the fallback path) | the fallback was removed; the remaining path is caught by eight tests |
+| `_ENV` listed as an upvalue | NOT CAUGHT | `env_is_not_listed_as_an_upvalue` |
+| the Lua stop reads its own deferred requests back | caught | the 6502 breakpoint request at a Lua stop (it spun) |
+| `pause` of thread 2 pauses the machine | caught | `pause_stops_the_script...` |
+| no per-frame hook after `run_frame` | caught | every `lua_e2e` stop |
+| a 6502 breakpoint request at a Lua stop refused, not queued | caught | `pause_stops_the_script...` |
+
+The review of #736 found defects; each was fixed with a test that fails
+without the fix (a mutant reverting it), except where noted:
+
+| mutant | caught by |
+| --- | --- |
+| the server goes on after a `disconnect` at a top-level Lua stop | nothing after `terminated` |
+| output printed before a stop not handed over first | the output precedes `stopped` (first sweep: NOT CAUGHT; the test now prints before the breakpoint in the same entry) |
+| a client `frameId` subtracted unchecked | `i64::MIN` refused |
+| the `emu.run` driver's hook mask not refreshed | a breakpoint set later stops in the driver |
+| the debug hook charges line events to the budget | a kept coroutine created while armed (first sweep: NOT CAUGHT, because the driver refresh hid it; the test now uses a plain coroutine) |
+| a pending step not converted when the entry returns | a step out of the outermost frame finishes in the next entry |
+| a global read from the VM table, not the frame's `_ENV` | `local _ENV = {...}` |
+| no table-handle reuse | a cyclic table returns its own handle |
+| no `thread` exited event | a failed script exits its thread |
+
+The second review round (and the maintainer's review) added these; the core
+ones are `rustynes-core`'s `tests/frame_logs_across_breaks.rs`:
+
+| mutant | caught by |
+| --- | --- |
+| every `run_frame` clears the per-frame logs (a breakpoint split loses the frame's first part) | a frame split by a breakpoint, or run by single steps, logs what one `run_frame` logs |
+| a single step logs no PC | the same |
+| a step that completes a frame does not end its logs | the same (the next frame starts a fresh log) |
+| a `getlocal` error taken for the end of the list | a lookup error is reported, not resolved to a global |
+| line events served while nothing is armed | no line event served while nothing is armed |
+| installing the handler does not recompute the armed flag | a handler installed after the breakpoints arms them (first sweep: NOT CAUGHT) |
+
+The third round (Antigravity at 2026-12-13, on 2dc3e93c):
+
+| mutant | caught by |
+| --- | --- |
+| requests deferred at a mid-session Lua stop drained one per frame | every deferred request answered before the next stop (first sweep: NOT CAUGHT, because the fixture's function hooks poll mid-frame; the test now runs without debug information) |
+| a `run_frame` that ran nothing (the latch a step left) closes the open frame | a run after a step completed the frame keeps the next frame's stepped PCs |
+| a reset keeps a split frame's logs open | a reset abandons a split frame (first sweep: NOT CAUGHT, because the breakpoint sat where frames began; it now sits two instructions in) |
+
+The fourth round (Antigravity at 2026-12-13 05:36 UTC, on fa228753):
+
+| mutant | caught by |
+| --- | --- |
+| a refused restore closes the split frame | a refused restore leaves the frame open, and a quiet one abandons it |
+| a quiet restore (a rewind) keeps the split frame open | the same |
+| a missing level offset resolves a name past its local | without the offset, a shadowed name is an error |
+
+The fifth round (CodeRabbit on fa228753 and e6a090f8; Antigravity at
+06:45 UTC, which found nothing blocking):
+
+| mutant | caught by |
+| --- | --- |
+| a step on a jammed CPU logs a PC | steps on a jammed CPU log nothing |
+| a new frame clears only the logs that are recording | a log switched on at a breakpoint holds no earlier frame |
+| the old handler is restored over one installed during the stop | a handler that replaces itself stays replaced |
+| any chunk name accepted for debugging | a debugged chunk's name must start with `@` |
+| a non-numeric `frameId` taken as frame 0 | the paging / evaluate e2e test |
+| a breakpoint past the script's last line verified | the same |
+| step over probes one level too deep | step over stays in the caller |
+
+Not caught, and kept: draining the requests a top-level Lua stop deferred
+before the first frame runs (the same drain now runs before every resume). The core's power-on `run_frame` returns before
+any instruction, so the server's first poll already lands before the program
+runs; the drain makes that independent of the core. The end-to-end test
+(`a_6502_breakpoint_set_at_a_top_level_lua_stop_holds_from_the_first_instruction`)
+pins the behaviour either way.
+
+The sixth round (CodeRabbit at 2026-12-13 14:48 UTC, on 484a2f6f):
+
+| mutant | caught by |
+| --- | --- |
+| every `run_frame` clears the "controller polled" flag (a breakpoint split forgets a poll before the stop) | input polled before a breakpoint counts for the whole frame |
+| a step that starts a frame keeps the previous frame's poll | a stepped frame starts unpolled |
+| the power-on `run_frame` (which runs nothing) leaves its frame open, so a host `$4016` read before the next call marks that next frame polled | `nes::tests::lag_flag_tracks_controller_reads_per_frame` (caught by CI on b3a34310, where the clear first moved) |
+| a panicking `output` leaves the session waiting (no wake on unwind) | a panicking writer ends the session and keeps its panic |
+| a save state loaded by a frame callback keeps the shadow call stack and arrival cache | a save state loaded by the frame hook drops the shadow stack |
+| the replaced stop handler dropped under the handler lock | a replaced handler is dropped outside the handler lock |
+| the engine keeps its stop handler when dropped | a handler holding the debugger does not keep it alive |
+| the `emu.frameadvance` prelude loaded under mlua's default `@file:line` name | the prelude has an internal chunk name |
+
+The same round made the core tests compare the ordered `(write, addr, value)`
+access records, not only their count, and bounded every end-to-end test's
+wait for the adapter to exit (killed and reaped after 60 s).
+
+The first attempt at refreshing coroutine hook masks set a per-thread hook on
+each tracked coroutine. mlua removes a per-thread hook that a new coroutine
+copies, so a coroutine created inside one ran with no instruction budget, and
+the test that spins in one (`a_coroutine_inside_the_driver_still_hits_the_budget`)
+hung instead of failing. The constant mask replaced that approach. The tests
+that run coroutines or budget loops now run under a 60-second deadline
+(`within`), so a hang fails the test instead of spinning.
+
+Not caught, and kept as a second line: clearing the requests a Lua stop
+deferred when it ends the session. The server already ends without reading
+them (the `aborted` checks after `configurationDone` and after every run).
+
+Not caught, and recorded rather than tested: dropping the explicit thread
+argument of `getlocal` / `getinfo`. mlua already runs a call made from a
+coroutine's hook on that coroutine, so the coroutine test passes either way;
+the argument is kept as a guard.
+
 Not mutation-run: `stepIn` running to the callee's prologue only when the
 `JSR` actually arrived there (an interrupt taken on that step needs a
 stimulus the fixtures do not have), and the stems writer's directory sync.
@@ -207,3 +425,26 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   function); disassembly (`disassemble`); data breakpoints and watchpoints;
   conditional and hit-count breakpoints.
 - FDS and NSF images (`launch` takes iNES / NES 2.0 only).
+- Lua (v3.7.4), from the #736 review, filed as `T-LUA-DAP-FOLLOWUPS`:
+  a pending step does not survive the `emu.run` driver's yield (it becomes
+  a step in at the next entry); a step out of one `onFrame` callback can
+  pass over the frame's later callbacks; `next` on a tail call can stop in
+  the callee; a step does not track which coroutine it began in; a Lua
+  `pause` that arrives during a 6502 line step ends that step; `continue`
+  at a Lua stop resumes a 6502 step that was in progress; a 6502 step that
+  ends in the same run as a Lua stop can report its `stopped` before the
+  requests deferred at that stop are answered; the Lua thread stays listed
+  when a script registers no entry at all; clients that number lines
+  from 0 (`linesStartAt1: false`) are not converted for; a stop handler
+  whose destructor, run by the engine's teardown, installs another handler
+  holding a `LuaDebugger` clone re-forms the reference cycle the teardown
+  breaks; and an `onFrame` callback that moves PC or S with `emu:setState`
+  (no save-state load, so no timeline change) leaves the shadow call stack
+  in place for the next stack trace.
+- Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
+  variable; moving a breakpoint off a line with no code; following a
+  coroutine switch as a call when stepping (depth is measured on the running
+  coroutine's stack); the 6502 thread's source view and memory while the Lua
+  thread is stopped; the script's overlay draws and control commands, which
+  have no window here and are discarded. No editor but the scripted client
+  has driven the Lua thread.

@@ -264,6 +264,16 @@ pub struct Nes {
     /// Whether the per-frame exec-PC log is recording. Default `false`.
     #[cfg(feature = "debug-hooks")]
     exec_logging: bool,
+    /// v3.7.4 `DB-4` — the current frame was begun but not finished: a
+    /// `run_frame` returned at a breakpoint, or `step_instruction` ran inside
+    /// it. The next `run_frame` or step then continues that frame's exec /
+    /// access / interrupt logs instead of clearing them, so a consumer that
+    /// reads them when the frame completes (the Lua event callbacks) sees the
+    /// whole frame however a debugger split it. Output-only: no emulated state
+    /// depends on it, and the logs are recorded only while their logging is
+    /// on. Not serialized (a debugger's split, not machine state).
+    #[cfg(feature = "debug-hooks")]
+    logs_mid_frame: bool,
     /// v2.4.0 item B — a monotonic marker that changes whenever this `Nes`
     /// jumps to a different point on its timeline.
     ///
@@ -484,6 +494,8 @@ impl Nes {
             exec_log: Vec::new(),
             #[cfg(feature = "debug-hooks")]
             exec_logging: false,
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
@@ -528,6 +540,8 @@ impl Nes {
             exec_log: Vec::new(),
             #[cfg(feature = "debug-hooks")]
             exec_logging: false,
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
@@ -603,6 +617,8 @@ impl Nes {
             exec_log: Vec::new(),
             #[cfg(feature = "debug-hooks")]
             exec_logging: false,
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
@@ -673,6 +689,8 @@ impl Nes {
             exec_log: Vec::new(),
             #[cfg(feature = "debug-hooks")]
             exec_logging: false,
+            #[cfg(feature = "debug-hooks")]
+            logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
             tape_rewound_this_frame: false,
@@ -757,6 +775,12 @@ impl Nes {
         // reconstructed call stack and the access counters describe a run that no
         // longer exists.
         self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
+        // had split: the next run or step starts a fresh log.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         self.bus.reset();
         self.cpu.reset(&mut self.bus);
     }
@@ -783,6 +807,12 @@ impl Nes {
     pub fn power_cycle(&mut self) {
         // v2.4.0 item B — see `reset`; a cold boot is the larger discontinuity.
         self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
+        // had split: the next run or step starts a fresh log.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         self.bus.power_cycle();
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
@@ -831,34 +861,27 @@ impl Nes {
         if self.bus.event_logging() {
             self.bus.clear_events();
         }
-        // T-110-E2 — the Lua onRead/onWrite access log is per-frame too.
+        // T-110-E2 — the Lua onRead/onWrite access log is per-frame too, and
+        // T-110-E1 — so is the onNmi/onIrq interrupt-service log, as is the
+        // onExec PC log below (cleared so a replay only ever sees this frame,
+        // never a stale carry-over). v3.7.4 DB-4: cleared only when this call
+        // STARTS a frame; one continuing a frame a breakpoint or a step split
+        // keeps what that frame has logged so far.
         #[cfg(feature = "debug-hooks")]
-        if self.bus.access_logging() {
-            self.bus.clear_accesses();
-        }
-        // T-110-E1 — the Lua onNmi/onIrq interrupt-service log is per-frame too
-        // (cleared here so a replay only ever sees this frame's services, never
-        // a stale carry-over — mirrors the exec_log clear below).
+        let frame_at_start = self.frame();
         #[cfg(feature = "debug-hooks")]
-        if self.bus.interrupt_logging() {
-            self.bus.clear_interrupts();
-        }
-        // v1.6.0 Workstream A3 — reset the `TAStudio` lag-log "controller polled"
-        // flag so was_input_polled_this_frame() reflects only this frame (a
-        // frame that ends still-`false` is a lag frame). Output-only.
+        let began_frame = !self.logs_mid_frame;
         #[cfg(feature = "debug-hooks")]
-        self.bus.clear_controller_polled();
+        self.begin_frame_logs();
+        // v1.6.0 Workstream A3 — the `TAStudio` lag-log "controller polled"
+        // flag is reset by `begin_frame_logs` above, when this call STARTS a
+        // frame (v3.7.4 DB-4): a frame a breakpoint split keeps a poll made
+        // before the stop, so it is not reported as a lag frame.
         // v1.4.0 Workstream D (D2) — start each frame with no event-breakpoint
         // hit so the frontend's "first hit of the frame" pause is per-frame.
         #[cfg(feature = "debug-hooks")]
         if self.bus.event_breakpoints() != 0 {
             self.bus.clear_event_break_hit();
-        }
-        // T-110-E2 — the Lua onExec exec-PC log is per-frame (cleared here so a
-        // replay only ever sees this frame's PCs, never a stale carry-over).
-        #[cfg(feature = "debug-hooks")]
-        if self.exec_logging {
-            self.exec_log.clear();
         }
         while !self.bus.take_frame_complete() {
             if self.cpu.is_jammed() {
@@ -883,6 +906,8 @@ impl Nes {
                         // state mutated; the frame simply isn't completed.
                         self.break_hit = Some(self.cpu.pc);
                         self.skip_breakpoint_at = Some(self.cpu.pc);
+                        // The frame stays open (`begin_frame_logs` marked it):
+                        // its logs continue on the next call.
                         return self.bus.framebuffer();
                     }
                 } else {
@@ -938,6 +963,23 @@ impl Nes {
             self.cpu_boot_trace_record();
             self.cpu.step(&mut self.bus);
         }
+        // The frame ended (completed, or a JAM / the cycle budget): the next
+        // call starts a new one and clears the logs. A call that ran nothing
+        // because a single step had already completed the frame (and left the
+        // frame-complete latch set) ended nothing: any steps logged since
+        // belong to the frame still open. A call that BEGAN a frame and ran
+        // nothing (the power-on call, which returns on the latch before any
+        // instruction) opened nothing either: the next call begins the frame
+        // afresh, so nothing done between the two (a host read of `$4016`
+        // that marks the lag flag) is charged to the frame that follows.
+        #[cfg(feature = "debug-hooks")]
+        if self.frame() != frame_at_start
+            || self.cpu.is_jammed()
+            || self.bus.cycle().wrapping_sub(start) > max_cycles
+            || (began_frame && self.bus.cycle() == start)
+        {
+            self.logs_mid_frame = false;
+        }
         // Sample any attached Zapper's light detection from the completed
         // frame. This is a no-op (and the run loop above is byte-identical)
         // when no Zapper is attached, so the determinism contract holds.
@@ -975,8 +1017,45 @@ impl Nes {
         self.rewind_capture_enabled
     }
 
+    /// v3.7.4 `DB-4` — clear the per-frame logs if this run or step starts a
+    /// frame, and mark the frame begun. See `logs_mid_frame`.
+    #[cfg(feature = "debug-hooks")]
+    fn begin_frame_logs(&mut self) {
+        // A new frame clears all three logs, whatever is recording: a log
+        // switched on at a breakpoint must not carry an earlier frame's
+        // records into the next completed one. (Each is empty unless it was
+        // on, so the clear is free when nothing logs.)
+        if !self.logs_mid_frame {
+            self.bus.clear_accesses();
+            self.bus.clear_interrupts();
+            self.exec_log.clear();
+            // The lag log's "controller polled" flag is per-frame too: reset
+            // when a frame starts, whether a run or a step starts it, and
+            // kept across a breakpoint or a step that splits the frame.
+            self.bus.clear_controller_polled();
+        }
+        self.logs_mid_frame = true;
+    }
+
     /// Step exactly one CPU instruction. For debuggers / step-through tools.
+    ///
+    /// v3.7.4 `DB-4`: with the exec log on, the stepped instruction's PC is
+    /// logged, as `run_frame` logs each instruction it runs, and the step
+    /// continues (or starts) the current frame's logs; a step that completes
+    /// the frame ends them, so the next run or step starts the next frame's.
     pub fn step_instruction(&mut self) -> u8 {
+        #[cfg(feature = "debug-hooks")]
+        let frame_before = self.frame();
+        // A jammed CPU executes nothing (`Cpu::step` returns 0), so nothing
+        // is logged either: repeated steps add no fictitious instructions.
+        // The instruction that first enters the JAM was logged by its step.
+        #[cfg(feature = "debug-hooks")]
+        if !self.cpu.is_jammed() {
+            self.begin_frame_logs();
+            if self.exec_logging {
+                self.exec_log.push(self.cpu.pc);
+            }
+        }
         #[cfg(feature = "cpu-boot-trace")]
         self.cpu_boot_trace_record();
         // v2.3.2 "Lucid" — mirror `run_frame`'s write-attribution context push,
@@ -991,7 +1070,12 @@ impl Nes {
         self.bus
             .apu
             .set_attrib_context(self.cpu.pc, self.cpu.cycles);
-        self.cpu.step(&mut self.bus)
+        let cycles = self.cpu.step(&mut self.bus);
+        #[cfg(feature = "debug-hooks")]
+        if self.frame() != frame_before {
+            self.logs_mid_frame = false;
+        }
+        cycles
     }
 
     /// v1.1.0 beta.2 (Workstream C) — add an exec/PC breakpoint at `addr`.
@@ -1393,7 +1477,7 @@ impl Nes {
     }
 
     /// `true` if the running program read a controller port (`$4016`/`$4017`)
-    /// during the most recent [`Self::run_frame`] — the inverse of a `TAStudio`
+    /// during the current (or just-completed) frame — the inverse of a `TAStudio`
     /// "lag frame" (v1.6.0 Workstream A3). The greenzone / piano-roll lag log
     /// queries this each frame. Output-only; `debug-hooks`-gated, so the
     /// shipped build is byte-identical and the determinism contract holds.
@@ -2925,6 +3009,14 @@ impl Nes {
         }
         self.restore_backup = backup;
         applied?;
+        // v3.7.4 DB-4 — a restore that succeeded (loud or quiet: a rewind is
+        // quiet) leaves any frame a debugger had split, so the next run or
+        // step starts a fresh log. A refused one leaves the machine, and its
+        // open frame, as they were.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         // Loading invalidates the rewind ring (the new state is unrelated
         // to what was buffered before).
         if clear_rewind && let Some(r) = &mut self.rewind {

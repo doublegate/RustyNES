@@ -243,7 +243,7 @@ fn llvm_mos_breakpoint_step_and_frame_relative_read() {
     let regs = g.call("g");
     assert!(regs.len() >= 14, "a, x, y, p, s and a 16-bit pc: {regs}");
     g.send_raw("k");
-    let status = g.child.wait().expect("exit");
+    let status = common::wait_for_exit(&mut g.child);
     assert!(status.success());
 }
 
@@ -275,7 +275,7 @@ fn cc65_breakpoint_and_global_read() {
         "after add3(5) was stored"
     );
     assert_eq!(g.call("D"), "OK");
-    assert!(g.child.wait().expect("exit").success());
+    assert!(common::wait_for_exit(&mut g.child).success());
 }
 
 #[test]

@@ -20,6 +20,9 @@
 //!   hooks, without perturbing the machine.
 //! - [`dap`] is the Debug Adapter Protocol server on stdio.
 //! - [`gdb`] is the GDB remote stub on a loopback socket, read-only.
+//! - `lua` (the `lua` feature, on by default; v3.7.4 `DB-4`) runs a Lua script
+//!   beside the program and exposes it as a second DAP thread: line
+//!   breakpoints, stepping, the stack, locals and upvalues.
 //!
 //! # A debugging session observes; it never writes
 //!
@@ -33,3 +36,5 @@ pub mod dap;
 pub mod debuginfo;
 pub mod engine;
 pub mod gdb;
+#[cfg(feature = "lua")]
+mod lua;

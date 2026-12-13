@@ -9,6 +9,32 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::process::{Child, ExitStatus};
+use std::time::{Duration, Instant};
+
+/// How long a test waits for the adapter to exit once it has been told to.
+pub const EXIT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Wait for the adapter to exit, for at most [`EXIT_TIMEOUT`]. An adapter
+/// that does not exit is killed and reaped, and the test fails, instead of
+/// the test runner hanging on an unbounded `wait`.
+pub fn wait_for_exit(child: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + EXIT_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "the adapter did not exit within {} s (killed)",
+                EXIT_TIMEOUT.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 
 /// The fixture directory.
 #[must_use]

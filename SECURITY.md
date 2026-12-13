@@ -246,7 +246,7 @@ RustyNES has not yet undergone a formal security audit. Community security revie
 ### Current Security Posture
 
 - **Language**: Rust provides memory safety by default; the chip stack is `#![no_std]` + `alloc`.
-- **Unsafe Code**: Minimized to FFI boundaries (rcheevos in `rustynes-cheevos`) and one native priority hook, each guarded by a `// SAFETY:` comment.
+- **Unsafe Code**: Minimized to FFI boundaries (rcheevos in `rustynes-cheevos`) one native priority hook, and one block in `rustynes-script` behind the opt-in `lua-debug` feature that loads Lua's `debug` library for the DAP debugger (ADR 0052; the library is removed from the script-visible globals before any script runs), each guarded by a `// SAFETY:` comment.
 - **Fuzzing**: cargo-fuzz harnesses exist for cartridge / CPU / mapper-write parsing.
 - **Dependency Scanning**: Planned for CI integration.
 - **Security Testing**: Ad-hoc, not formalized.

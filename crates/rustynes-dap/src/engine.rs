@@ -121,6 +121,13 @@ pub struct Value {
     pub addr: Option<u16>,
 }
 
+/// A host callback run after every completed emulated frame.
+///
+/// v3.7.4 `DB-4`: the debugged Lua script's per-frame entry. It gets the
+/// machine, as the frontend's script runner does between frames. `Send`,
+/// because the DAP session runs on its own thread.
+pub type FrameHook = Box<dyn FnMut(&mut Nes) + Send>;
+
 /// The engine.
 pub struct Engine {
     nes: Nes,
@@ -134,6 +141,9 @@ pub struct Engine {
     temp: Option<(u16, u8)>,
     frames: Vec<Shadow>,
     seen: Option<(u16, u64)>,
+    /// The per-frame host callback, if any, and the frame it last ran after.
+    frame_hook: Option<FrameHook>,
+    hooked_frame: u64,
     /// v3.7.4 DB-3: the guest profiler, while a client has it running. Fed
     /// after every `run_frame`, including the partial ones a hook or a
     /// breakpoint returns, so its per-frame totals cover whole frames.
@@ -158,6 +168,8 @@ impl Engine {
             temp: None,
             frames: Vec::new(),
             seen: None,
+            frame_hook: None,
+            hooked_frame: 0,
             #[cfg(feature = "guest-profiler")]
             profiler: None,
         };
@@ -170,6 +182,39 @@ impl Engine {
     #[must_use]
     pub const fn nes(&self) -> &Nes {
         &self.nes
+    }
+
+    /// Install (or remove) the per-frame host callback. It runs once each
+    /// time the machine completes a frame from now on, whichever run or step
+    /// completed it; a session without one runs exactly as before.
+    pub fn set_frame_hook(&mut self, hook: Option<FrameHook>) {
+        self.hooked_frame = self.nes.frame();
+        self.frame_hook = hook;
+    }
+
+    /// Run the per-frame callback if a frame completed since it last ran.
+    fn after_run(&mut self) {
+        if let Some(hook) = self.frame_hook.as_mut() {
+            let f = self.nes.frame();
+            if f != self.hooked_frame {
+                let generation = self.nes.timeline_generation();
+                hook(&mut self.nes);
+                // Sampled after the callback: a script that loaded a save
+                // state moved the frame counter, and the next completed frame
+                // is counted from where the machine now is.
+                self.hooked_frame = self.nes.frame();
+                // A callback that loaded a save state put the machine on
+                // another timeline: the shadow call stack and the arrival
+                // cache describe calls made on the one it left, so neither
+                // may build the next stack trace. Frames are recorded again
+                // from the next arrival. A callback that only read the
+                // machine leaves both as they were.
+                if self.nes.timeline_generation() != generation {
+                    self.frames.clear();
+                    self.seen = None;
+                }
+            }
+        }
     }
 
     /// v3.7.4 DB-3: start (or restart from zero) the guest profiler at the
@@ -195,6 +240,14 @@ impl Engine {
         let p = self.profiler.as_mut()?;
         p.absorb(&mut self.nes);
         self.profiler.as_ref()
+    }
+
+    /// The machine, mutably: for the Lua script host only (`lua`
+    /// feature), which arms the event logs a script's callbacks replay. No
+    /// client request reaches it.
+    #[cfg(feature = "lua")]
+    pub const fn nes_mut(&mut self) -> &mut Nes {
+        &mut self.nes
     }
 
     /// The debug information, if any.
@@ -489,6 +542,7 @@ impl Engine {
         {
             p.absorb(&mut self.nes);
         }
+        self.after_run();
         self.arrive();
     }
 
@@ -554,6 +608,7 @@ impl Engine {
                 p.absorb(&mut self.nes);
             }
             let hit = self.nes.take_break_hit().is_some();
+            self.after_run();
             if !hit && poll() {
                 return Stop::Pause;
             }
@@ -824,8 +879,61 @@ fn render(bytes: &[u8], enc: Encoding) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{Engine, Shadow, render};
     use crate::debuginfo::Encoding;
+    use rustynes_core::Nes;
+
+    /// An NROM image that loops on `JMP $C000`.
+    fn rom() -> Vec<u8> {
+        let mut bytes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0];
+        bytes.resize(16, 0);
+        let mut prg = vec![0xEAu8; 16 * 1024];
+        prg[..3].copy_from_slice(&[0x4C, 0x00, 0xC0]);
+        let len = prg.len();
+        prg[len - 4] = 0x00;
+        prg[len - 3] = 0xC0;
+        bytes.extend_from_slice(&prg);
+        bytes.resize(16 + 16 * 1024 + 8 * 1024, 0);
+        bytes
+    }
+
+    /// An engine one frame in, holding a shadow frame (entered at `S = $FF`,
+    /// so `prune` never drops it) and an arrival, with a frame hook that
+    /// loads a save state when `load` is set.
+    fn engine_with_history(load: bool) -> Engine {
+        let mut e = Engine::new(Nes::from_rom(&rom()).expect("rom"), None);
+        e.nes.run_frame();
+        let snap = e.nes.snapshot();
+        e.frames.push(Shadow {
+            func: 0,
+            entry_s: 0xFF,
+            base: None,
+        });
+        e.seen = Some((0xC000, 1));
+        let mut snap = Some(snap);
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if load && let Some(s) = snap.take() {
+                nes.restore(&s).expect("restore");
+            }
+        })));
+        e.nes.run_frame();
+        e.after_run();
+        e
+    }
+
+    #[test]
+    fn a_save_state_loaded_by_the_frame_hook_drops_the_shadow_stack() {
+        let e = engine_with_history(true);
+        assert!(e.frames.is_empty(), "no frame from the abandoned timeline");
+        assert_eq!(e.seen, None, "no arrival from the abandoned timeline");
+    }
+
+    #[test]
+    fn a_frame_hook_that_loads_nothing_keeps_the_shadow_stack() {
+        let e = engine_with_history(false);
+        assert_eq!(e.frames.len(), 1);
+        assert_eq!(e.seen, Some((0xC000, 1)));
+    }
 
     #[test]
     fn renders_each_encoding() {

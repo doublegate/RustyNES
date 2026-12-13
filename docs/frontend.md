@@ -3409,6 +3409,12 @@ limit**: SEC-02 does not cover it, because piccolo's arena offers no way to
 refuse an allocation (re-audit NF-09; the detail is in
 [scripting.md](scripting.md) and `piccolo_backend.rs`).
 
+The console has no debugger, and nothing in it changed in v3.7.4: it builds
+its engine with `ScriptEngine::new`. Breakpoints, stepping and variables for
+a Lua script are the `rustynes-dap` adapter's, which runs the script beside
+the ROM as a second DAP thread (`DB-4`; [dap-debugger.md](dap-debugger.md#lua-scripts-thread-2),
+[scripting.md](scripting.md)).
+
 ## In-app Documentation (v1.5.0 "Lens" Workstream I10, native; overhauled in v1.7.0 beta.5 #53)
 
 **Help -> Documentation** opens a searchable egui manual
