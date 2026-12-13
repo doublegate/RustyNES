@@ -806,7 +806,9 @@ mod tests {
     /// value is kept and this test pins the documented one, red, until the
     /// maintainer decides which source holds (it may be that the manual's
     /// table names the PPU the switch setting expects rather than the PPU
-    /// shipped).
+    /// shipped, or, since switches 6-8 tell the program which PPU to remap
+    /// its palette for, that the DIP encoding of those switches is what is
+    /// wrong).
     #[test]
     #[ignore = "held back: the TKO Boxing manual documents RP2C04-0004; changing the row moves Vs. output (T-PROV-VSDB-PENDING)"]
     fn tko_boxing_documented_ppu_is_2c04_0004() {
@@ -824,9 +826,12 @@ mod tests {
         assert_eq!(e.vs_ppu_type, VsPpuType::Rp2C04_0004);
     }
 
-    /// The values the v3.7.4 re-derivation found stated in an operator
-    /// manual's factory or suggested settings, pinned so a later edit cannot
-    /// move a sourced value silently (the sources are in each row's comment).
+    /// The six rows whose DIP default an operator manual's factory or
+    /// suggested settings state, pinned so a later edit cannot move a sourced
+    /// value silently. The same assertions also pin each row's PPU type,
+    /// which is sourced to the wiki's lists and John's Arcade, not to the
+    /// manuals, and its single-system flag, which the manuals state (the
+    /// sources are in each row's comment).
     #[test]
     fn manual_sourced_dip_defaults_hold() {
         // (row, first four bytes of its image key, DIP default, PPU). Every
@@ -882,10 +887,11 @@ mod tests {
         }
     }
 
-    /// The other manual-sourced facts that do not move with the held-back
-    /// TKO Boxing PPU: the `dual_system` flags the Duck Hunt, Tennis and TKO
-    /// Boxing manuals state, and TKO Boxing's switches 6-8, which its manual
-    /// requires OFF.
+    /// The other sourced facts that do not move with the held-back TKO Boxing
+    /// PPU: the `dual_system` flags the Duck Hunt, Tennis and TKO Boxing
+    /// manuals state, TKO Boxing's switches 6-8, which its manual requires
+    /// OFF, and the Duck Hunt and Tennis 2C03 the wiki's "Vs. System" page
+    /// states.
     #[test]
     fn manual_sourced_flags_and_tko_switches_hold() {
         let row = |prefix: [u8; 4]| {
@@ -894,8 +900,13 @@ mod tests {
             assert!(rows.next().is_none(), "image-key prefix is ambiguous");
             row.entry
         };
-        assert!(!row([0x16, 0x0d, 0x43, 0xde]).dual_system, "Duck Hunt");
-        assert!(row([0x52, 0x93, 0x4e, 0x98]).dual_system, "Tennis");
+        let duck_hunt = row([0x16, 0x0d, 0x43, 0xde]);
+        let tennis = row([0x52, 0x93, 0x4e, 0x98]);
+        assert!(!duck_hunt.dual_system, "Duck Hunt");
+        assert!(tennis.dual_system, "Tennis");
+        // The two 2C03 assignments the wiki's "Vs. System" page states.
+        assert_eq!(duck_hunt.vs_ppu_type, VsPpuType::Rp2C03, "Duck Hunt PPU");
+        assert_eq!(tennis.vs_ppu_type, VsPpuType::Rp2C03, "Tennis PPU");
         let tko = row([0xb8, 0x15, 0x8a, 0x64]);
         assert!(!tko.dual_system, "TKO Boxing");
         assert_eq!(tko.vs_dip & 0xE0, 0x00, "TKO Boxing: switches 6-8 OFF");
