@@ -529,11 +529,15 @@ or "port" claim) in a file whose `// Provenance:` header does not name that
 emulator. No reference-emulator source was opened to classify any of them;
 each entry records only what our own comment says.
 
-**None of these files was changed.** Each is a question for the maintainer:
-attribute it under §1, or record it in §3 as consulted for documented
-behaviour, as was done for UNROM 512 and mappers 185, 132 and the Waixing
-boards. Nothing here is a finding that code was copied, and nothing here
-clears a file.
+**None of these files was changed.** Each row except the last is a question
+for the maintainer: attribute it under §1, or record it in §3 as consulted for
+documented behaviour, as was done for UNROM 512 and mappers 185, 132 and the
+Waixing boards. For those rows, nothing here is a finding that code was
+copied. The last row is different: the audit record there reproduces part of
+Mesen2's `WriteRam` verbatim in a code block, so it is a known inclusion of
+GPL-3.0-or-later source in the documentation tree, not a question of
+consultation, and it is the first item of `T-PROV-OPEN-QUESTIONS`. Nothing in
+this section clears a file.
 
 | File | Emulator | What our comment says |
 | --- | --- | --- |
@@ -553,7 +557,7 @@ clears a file.
 | `crates/rustynes-test-harness/tests/audio_expansion.rs` | Mesen2 | expansion-audio target levels cite `NesSoundMixer::GetOutputVolume` and `Mmc5Audio.h` |
 | `crates/rustynes-test-harness/tests/pal_apu_tests.rs` | Mesen2 | cites `_newHaltValue` |
 | `crates/rustynes-test-harness/src/bin/trace_dma_4015.rs` | Mesen2 | cites `_needHalt` + `_needDummyRead` (attributed in `apu.rs`) |
-| `crates/rustynes-test-harness/src/bin/trace_controller_strobing.rs`, `scripts/mesen2_controller_trace.lua` | Mesen2 | the M2-phase rule "per Mesen2 `NesApu.cpp`: cycle & 0x01"; the Lua script is oracle tooling that runs inside Mesen2 |
+| `crates/rustynes-test-harness/src/bin/trace_controller_strobing.rs`, `scripts/mesen2_controller_trace.lua` | Mesen2 | the M2-phase rule "per Mesen2 `NesApu.cpp`: cycle & 0x01"; both files carry the citation (the Lua script, line 28, and the Rust bin, line 99); the Lua script is oracle tooling that runs inside Mesen2, and the rule is a one-line parity statement |
 | `scripts/coverage/coverage.py` | Mesen2; puNES | the UNIF board list is "sourced from the Mesen2 UNIF board table and puNES `src/core/unif.c`" (`unif.rs`, which has a header, carries the same tables) |
 | `docs/audit/session-24-phase3-controller-strobing-2026-05-23.md` | Mesen2 | §3.5 "Mesen2 source cross-reference" reproduces part of `NesControlManager::WriteRam` in a code block. This is the record behind the `bus.rs` derivation above; it reproduces GPL source in the documentation tree |
 
