@@ -434,8 +434,13 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   at a Lua stop resumes a 6502 step that was in progress; a 6502 step that
   ends in the same run as a Lua stop can report its `stopped` before the
   requests deferred at that stop are answered; the Lua thread stays listed
-  when a script registers no entry at all; and clients that number lines
-  from 0 (`linesStartAt1: false`) are not converted for.
+  when a script registers no entry at all; clients that number lines
+  from 0 (`linesStartAt1: false`) are not converted for; a stop handler
+  whose destructor, run by the engine's teardown, installs another handler
+  holding a `LuaDebugger` clone re-forms the reference cycle the teardown
+  breaks; and an `onFrame` callback that moves PC or S with `emu:setState`
+  (no save-state load, so no timeline change) leaves the shadow call stack
+  in place for the next stack trace.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running
