@@ -80,7 +80,13 @@ A handful of games can't produce a meaningful frame and are kept at their best
   and at f7000 on the commit before the DRAM-refresh watchdog (#711) too, so
   the watchdog did not cause it. The mapper 120 cartridge
   conversion of the same game reaches play (`mapper-120-m120/`). The snapshot
-  pins the stalled boot until the cause is found.
+  pins the stalled boot until the cause is found. v3.7.4 narrowed it: with no
+  input the title reaches "PRESS START" by f900, as MesenCE's does; the stall
+  follows a Start press, after which the game rewrites its file-amount block
+  and retries for ever (MesenCE shows "PLACE SIDE B"). One write defect found
+  on the way, the `$4025.D4` CRC transfer, is fixed; the stall remains
+  (`docs/accuracy-ledger.md`, "Wave 5 research gates";
+  `T-FDS-TOBIDASE-FILECOUNT`).
 
 ## Regenerating
 

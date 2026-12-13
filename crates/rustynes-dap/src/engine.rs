@@ -142,6 +142,11 @@ pub struct Engine {
     /// The per-frame host callback, if any, and the frame it last ran after.
     frame_hook: Option<FrameHook>,
     hooked_frame: u64,
+    /// v3.7.4 DB-3: the guest profiler, while a client has it running. Fed
+    /// after every `run_frame`, including the partial ones a hook or a
+    /// breakpoint returns, so its per-frame totals cover whole frames.
+    #[cfg(feature = "guest-profiler")]
+    profiler: Option<rustynes_core::profiler::GuestProfiler>,
 }
 
 impl Engine {
@@ -163,6 +168,8 @@ impl Engine {
             seen: None,
             frame_hook: None,
             hooked_frame: 0,
+            #[cfg(feature = "guest-profiler")]
+            profiler: None,
         };
         e.place_hooks();
         e.sync();
@@ -192,6 +199,31 @@ impl Engine {
                 hook(&mut self.nes);
             }
         }
+    }
+
+    /// v3.7.4 DB-3: start (or restart from zero) the guest profiler at the
+    /// current cycle.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_start(&mut self) {
+        self.profiler = Some(rustynes_core::profiler::GuestProfiler::start(&mut self.nes));
+    }
+
+    /// v3.7.4 DB-3: stop the guest profiler and drop its counts. The trace
+    /// ring it read goes off with it.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_stop(&mut self) {
+        self.profiler = None;
+        self.nes.set_trace_enabled(false);
+    }
+
+    /// v3.7.4 DB-3: the running profile, brought up to the current cycle
+    /// first (an instruction step since the last frame is attributed, as
+    /// untraced). `None` when no profile is running.
+    #[cfg(feature = "guest-profiler")]
+    pub fn profiler_report(&mut self) -> Option<&rustynes_core::profiler::GuestProfiler> {
+        let p = self.profiler.as_mut()?;
+        p.absorb(&mut self.nes);
+        self.profiler.as_ref()
     }
 
     /// The debug information, if any.
@@ -475,7 +507,17 @@ impl Engine {
 
     fn exec_one(&mut self) {
         self.arrive();
+        #[cfg(feature = "guest-profiler")]
+        let frame = self.nes.frame();
         self.nes.step_instruction();
+        // v3.7.4 DB-3: close the profiler's frame at the instruction that
+        // completes it, so its totals never include part of the next one.
+        #[cfg(feature = "guest-profiler")]
+        if self.nes.frame() != frame
+            && let Some(p) = self.profiler.as_mut()
+        {
+            p.absorb(&mut self.nes);
+        }
         self.after_run();
         self.arrive();
     }
@@ -537,6 +579,10 @@ impl Engine {
                 return Stop::Breakpoint;
             }
             self.nes.run_frame();
+            #[cfg(feature = "guest-profiler")]
+            if let Some(p) = self.profiler.as_mut() {
+                p.absorb(&mut self.nes);
+            }
             let hit = self.nes.take_break_hit().is_some();
             self.after_run();
             if !hit && poll() {
