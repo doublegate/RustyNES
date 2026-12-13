@@ -588,6 +588,33 @@ cycle-accurate core later replaced.
   human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
   unchanged.
 
+- **The remaining reference-emulator citations are classified and attributed
+  (T-PROV-OPEN-QUESTIONS, #PRNUM, documentation and comments only).** Every
+  row of §9 of `docs/originality-and-provenance.md` was classified as derived,
+  comparison or uncertain from RustyNES's own code, comments, history and
+  docs; no reference-emulator source was opened. Newly attributed, each with a
+  `// Provenance:` header, a §1 row, a `NOTICE` entry and `REUSE.toml`
+  holders: `length.rs` (TetaNES and Mesen2) and its call site in `apu.rs`;
+  the CPU `Bus` trait's `cycle_count` hook (Mesen2), with its two-half hooks
+  on uncertainty; the HD-pack tile-key hash (Mesen2), with the loader on
+  uncertainty; the PPU save-state's sprite-evaluation field set, the
+  extra-scanline overclock in `ppu.rs`, the Zwinder state manager (BizHawk)
+  and the header editor (FCEUX), all on uncertainty; the expansion-audio test
+  targets (Mesen2); and the UNIF board table in `coverage.py` (Mesen2,
+  puNES). Two existing headers were incomplete and are extended:
+  `frame_counter.rs` (its `irq_line_active` split cites `ApuFrameCounter.h`
+  by line) and `unif.rs` (its module doc names puNES). `NOTICE` gains TetaNES
+  (MIT OR Apache-2.0, taken under MIT) and BizHawk (MIT) entries with their
+  notices. Comparisons (`resampler.rs`, `irq_trace.rs`, `opcodes.rs`, the
+  controller-strobing trace tools) are recorded and not attributed. Still
+  open in §9: `vs_db.rs`, whose MAME source file's licence could not be
+  established from MAME's top-level `COPYING` (GPL version 2 for the whole,
+  per-file licences in headers that were not read), and the session-24 audit
+  record, which exists only in git history and an ignored local copy. No
+  existing citation comment was removed or reworded. This records what was
+  found and attributed; it is not a clearance and needs outside human review.
+  No frame, sample or bus cycle moves; `EMULATION_EPOCH` is unchanged.
+
 - **The Antigravity reviewer is re-synced with the template (`3bd839a`),
   which now carries the agy items #662 and #671 left open.** The #719 audit
   declined them here as template-owned; they were applied in the template and

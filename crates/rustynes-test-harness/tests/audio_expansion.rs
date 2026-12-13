@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the expansion-audio target levels are derived from Mesen2 (GPL-3.0-or-later), `NesSoundMixer::GetOutputVolume` (the per-chip weights and the 5B `_volumeLut`) and `Mmc5Audio.h`, as the module doc and the per-chip comments below say; the same weights are attributed in the mapper files that implement them. The Nestopia, puNES, FCEUX and TetaNES cross-checks named there are comparisons. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! Expansion-audio characterization corpus (`tests/roms/audio-tests/`).
 //!
 //! Wires the 19 bbbradsmith `nes-audio-tests` ROMs (the only in-tree

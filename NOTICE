@@ -53,16 +53,31 @@ file-by-file table (source file, function, and line references).
   Mesen2 implements it; the UNIF board tables; the debug-symbol importer
   (DbgImporter), and through it the DAP debugger's cc65 debug-file reader
   (classified derived 2026-11-03); and the PGO training harness (PGOHelper).
+  Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS): the APU length counter's deferred
+  halt / reload (ApuLengthCounter _newHaltValue, with TetaNES below); the
+  frame counter's separate IRQ-line source (IRQSource::FrameCounter,
+  ApuFrameCounter::WriteRam); the CPU bus trait's cycle-count hook for the
+  SyaSxaAxa DMA test (NesCpu.h); the HD-pack tile-key hash and CHR-ROM key
+  (HdTileKey::CalculateHash / GetHashCode, HdData.h); the expansion-audio
+  test targets (NesSoundMixer::GetOutputVolume, Mmc5Audio.h); the UNIF
+  board-name table in the coverage tool; and, attributed on uncertainty, the
+  CPU bus trait's two-half hooks (StartCpuCycle / EndCpuCycle /
+  ProcessCpuClock), the HD-pack loader's reading of hires.txt
+  (HdPackLoader.cpp), the PPU extra-scanline overclock (UpdateTimings) and
+  the PPU save-state's sprite-evaluation field set (NesPpu::Serialize).
 
 * puNES -- Copyright FHorse -- GPL-2.0-or-later
   https://github.com/FHorse/puNES
   Derived: the JV001 security chip / mapper 147 (ported bit-for-bit from JV001.c
   / mapper_147.c), the per-CRC FDS drive-timing table (fds.c), and the mapper 244
-  scramble tables (mapper_244, shared with Mesen2).
+  scramble tables (mapper_244, shared with Mesen2); recorded v3.7.4, the UNIF
+  board-name table (src/core/unif.c) in the mapper crate and the coverage tool.
 
 * FCEUX -- Copyright the FCEUX team -- GPL-2.0-or-later
   https://github.com/TASEmulators/fceux
-  Derived: UNIF board handling (unif.cpp) and several mapper banking transforms.
+  Derived: UNIF board handling (unif.cpp) and several mapper banking transforms;
+  attributed on uncertainty (v3.7.4), the iNES / NES 2.0 header editor, which
+  credits iNesHeaderEditor.cpp as its inspiration.
 
 * Nestopia UE -- Copyright Martin Freij et al. -- GPL-2.0-or-later
   Derived: Sunsoft FME-7 / 5B audio detail (cross-referenced with Mesen2).
@@ -182,6 +197,25 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   v3.0.1 and now lives outside the repository. See
   docs/originality-and-provenance.md sec. 4 and ADR 0030.
 
+* TetaNES -- Rust NES emulator. The APU length counter's deferred halt /
+  reload mechanism (crates/rustynes-apu/src/length.rs and its call site in
+  apu.rs) follows TetaNES's LengthCounter (new_halt / reload /
+  previous_counter), together with Mesen2's (recorded v3.7.4,
+  T-PROV-OPEN-QUESTIONS). TetaNES is dual-licensed MIT OR Apache-2.0 (its
+  top-level LICENSE-MIT and LICENSE-APACHE); RustyNES takes it under MIT.
+  https://github.com/lukexor/tetanes
+      Copyright (c) 2021 Luke Petherbridge -- MIT
+
+* BizHawk -- the design of the compressed, density-tiered state manager in
+  crates/rustynes-core/src/zwinder.rs (keyframes and XOR deltas, density
+  tiers, reserved anchors, a byte budget) is attributed on uncertainty to
+  BizHawk's Zwinder (ZwinderBuffer.cs, ZwinderStateManager.cs), which its
+  module doc calls a clean-room port of the concept (recorded v3.7.4,
+  T-PROV-OPEN-QUESTIONS). BizHawk's top-level LICENSE gives the BizHawk
+  team's own C# work under MIT.
+  https://github.com/TASEmulators/BizHawk
+      Copyright (c) BizHawk team -- MIT
+
 * rcheevos v12.5.0 -- RetroAchievements client runtime, vendored at
   crates/rustynes-cheevos/vendor/rcheevos/ (compiled only under the optional
   `retroachievements` feature).
@@ -249,8 +283,8 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
     ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-The MIT License text (for emu2413, TriCNES, rcheevos, rust-libretro-sys,
-libretro.h, Lua):
+The MIT License text (for emu2413, TriCNES, TetaNES, BizHawk, rcheevos,
+rust-libretro-sys, libretro.h, Lua):
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
