@@ -2561,9 +2561,10 @@ impl Mapper for Fds {
             // write mode by `store_byte`). Writing $4024 acknowledges disk IRQs.
             0x4024 => {
                 self.write_data = value;
-                // Data only when programmed outside the CRC transfer; see
-                // `write_latch_pending`.
-                self.write_latch_pending = (self.control & 0x10) == 0;
+                // Data only when programmed outside the CRC transfer, and only
+                // while the disk registers are enabled ($4023.D0: "0: reset &
+                // disable writes"); see `write_latch_pending`.
+                self.write_latch_pending = self.disk_io_enabled && (self.control & 0x10) == 0;
                 self.ack_disk_irq();
             }
             // $4025 FDS control.
@@ -4847,6 +4848,17 @@ mod tests {
                 fds.wire[last_pos], 0xAF,
                 "{place}: the byte latched before D4 is written as data"
             );
+            if place == "payload" {
+                // Over a block, the raw side follows the wire: the data byte
+                // lands, the acknowledgements do not.
+                let raw = blk.raw_start + (last_pos - blk.wire_payload_start);
+                assert_eq!(fds.disk.side(0)[raw], 0xAF, "the raw side takes the byte");
+                assert_eq!(
+                    &fds.disk.side(0)[raw + 1..raw + 3],
+                    &before[..],
+                    "the raw side keeps its bytes under the acknowledgements"
+                );
+            }
             assert_eq!(
                 &fds.wire[last_pos + 1..last_pos + 3],
                 &before[..],
@@ -4905,6 +4917,36 @@ mod tests {
         );
         fds.cpu_write(0x4023, 0x00);
         assert!(!fds.write_latch_pending, "$4023.D0 = 0 abandons it");
+        // With the disk registers disabled, a $4024 write is no pending data.
+        fds.cpu_write(0x4024, 0xAF);
+        assert!(
+            !fds.write_latch_pending,
+            "a disabled $4024 write is no data"
+        );
+    }
+
+    #[test]
+    fn crc_transfer_byte_landing_on_the_image_crc_is_stored() {
+        // The `fdswrite544` K = 100 case: the byte handed over before D4 lands
+        // on the image block's CRC lo. It used to keep the re-synthesized CRC
+        // there (read back as $55); it is data, so it is written.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        let blk = fds.wire_map[0];
+        let crc_pos = blk.wire_payload_start + blk.len;
+        seek_head(&mut fds, crc_pos - 2);
+        write_bytes(&mut fds, &[0x11, 0x22]);
+        assert_eq!(fds.head, crc_pos);
+        fds.cpu_write(0x4024, 0xAF);
+        fds.cpu_write(0x4025, 0b0111_0000);
+        fds.update_transfer_state();
+        for _ in 0..DISK_BYTE_CYCLES {
+            fds.notify_cpu_cycle();
+        }
+        assert_eq!(
+            fds.wire[crc_pos], 0xAF,
+            "the byte is written over the CRC lo"
+        );
     }
 
     #[test]
