@@ -121,10 +121,12 @@ pub struct Value {
     pub addr: Option<u16>,
 }
 
-/// A host callback run after every completed emulated frame (v3.7.4 `DB-4`:
-/// the debugged Lua script's per-frame entry). It gets the machine, as the
-/// frontend's script runner does between frames.
-pub type FrameHook = Box<dyn FnMut(&mut Nes)>;
+/// A host callback run after every completed emulated frame.
+///
+/// v3.7.4 `DB-4`: the debugged Lua script's per-frame entry. It gets the
+/// machine, as the frontend's script runner does between frames. `Send`,
+/// because the DAP session runs on its own thread.
+pub type FrameHook = Box<dyn FnMut(&mut Nes) + Send>;
 
 /// The engine.
 pub struct Engine {

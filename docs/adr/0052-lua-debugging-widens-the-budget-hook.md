@@ -1,4 +1,4 @@
-# 52. Lua debugging widens the budget hook, and only the debugger's engine loads `debug`
+# 52. Lua debugging widens the budget hook in the debugger's engine, which alone loads `debug`
 
 ## Status
 
@@ -26,12 +26,18 @@ Three facts about the Lua side shape the design:
 
 ## Decision
 
-1. **Widen the budget hook; never add a second one.** At each script entry
-   the backend asks the debugger whether anything is armed (a breakpoint, a
-   pending step, a requested pause, and a handler to serve the stop). If so,
-   the hook also asks for line events, and a line event goes to the
-   debugger; count events keep their budget meaning. If not, the entry
-   installs exactly the budget hook it always did.
+1. **Widen the budget hook; never add a second one.** In the debuggable
+   engine only, every script entry installs the budget's count trigger plus
+   line events, with one callback: a count event charges the budget, a line
+   event goes to the debugger if anything is armed (a breakpoint, a pending
+   step, a requested pause, and a handler to serve the stop), read from one
+   atomic flag kept current by every change to the debugger's state. The
+   mask is constant on purpose. Lua copies a hook mask into a coroutine when
+   it is created, and mlua applies a global hook's mask to the running thread
+   only, so a mask that followed the arming left coroutines created before a
+   breakpoint deaf to it; a per-thread hook does not work either (mlua drops
+   a thread hook a new coroutine copies, and the budget with it). The
+   ordinary engine keeps the count hook alone.
 2. **Only an engine built for a debugger loads `debug`.**
    `ScriptEngine::new_debuggable` (the `lua-debug` feature, which only
    `rustynes-dap` enables) builds its state with `Lua::unsafe_new_with`,
@@ -58,10 +64,11 @@ Three facts about the Lua side shape the design:
 
 ## Consequences
 
-- With nothing armed, Lua delivers no line event at all (a test counts
-  them), and a busy callback costs what it costs on the ordinary engine,
-  within noise (`docs/dap-debugger.md` records the measurement). An armed
-  breakpoint costs about eight times as much per Lua line while it is set.
+- A script debugged over DAP runs about three times slower per Lua line with
+  nothing armed (one hook call and an atomic load per line; no event is
+  served) and about eight times slower with a breakpoint set
+  (`docs/dap-debugger.md` records the measurement). The frontend and every
+  other host are unaffected.
 - `rustynes-script` now contains one `unsafe` block, behind a feature that is
   off unless `rustynes-dap` is in the build. Workspace builds unify the
   feature, so a workspace build of the frontend compiles the debuggable
@@ -75,12 +82,9 @@ Three facts about the Lua side shape the design:
   is unchanged; the `lua-debug` code is compiled out under it.
 - A step does not follow a coroutine switch as a call: its depth is measured
   on the running coroutine's stack.
-- Lua keeps a hook mask per coroutine, copied at creation, and
-  `set_global_hook` sets the running thread's. So the debuggable engine's
-  callback charges the budget for count events only (a coroutine created
-  while armed keeps line events), and it re-applies its triggers to the
-  `emu.run` driver at every entry. Any other coroutine a script keeps across
-  frames takes the mask it was created with.
+- Every coroutine of a debugged script, the `emu.run` driver included, has
+  the same mask, so breakpoints and steps reach code in any of them, and
+  only count events charge the budget there too.
 - A step pending when a script entry returns becomes a step in: the frame it
   measured depth against is gone, and a step out of a callback's outermost
   frame would otherwise never finish.

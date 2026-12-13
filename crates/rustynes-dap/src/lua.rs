@@ -8,8 +8,9 @@
 //! next to thread 1, `6502`, and debugs it in the script's own source: line
 //! breakpoints, `next` / `stepIn` / `stepOut`, the call stack, each frame's
 //! locals and upvalues (tables expand), and `evaluate` of a name or a dotted
-//! path. The mechanism (the budget hook widened to line events only while a
-//! breakpoint, step or pause is armed) is `rustynes_script::lua_debug`.
+//! path. The mechanism (the budget hook widened to line events in the
+//! debuggable engine, served while a breakpoint, step or pause is armed) is
+//! `rustynes_script::lua_debug`.
 //!
 //! # A Lua stop is served from inside the script
 //!
@@ -138,8 +139,7 @@ impl LuaSide {
     /// Whether a `setBreakpoints` source path names this script.
     #[must_use]
     pub fn is_script(&self, path: &str) -> bool {
-        let p = Path::new(path);
-        p == self.path || p.canonicalize().is_ok_and(|c| c == self.path)
+        names_script(&self.path, Path::new(path))
     }
 
     /// Replace the script's line breakpoints.
@@ -150,6 +150,11 @@ impl LuaSide {
     /// Stop the script at its next line.
     pub fn pause(&self) {
         self.debugger.request_pause();
+    }
+
+    /// Step the script: it stops at its next line with reason `step`.
+    pub fn step(&self) {
+        self.debugger.request_step();
     }
 
     /// Whether the script is still running: `false` once it failed (its
@@ -175,10 +180,15 @@ impl LuaSide {
         };
         *lock(&self.regs) = Regs::of(engine.nes());
         let loaded = script.load_chunk(&self.source, &self.chunk);
-        forward_log(&script, out);
+        // Nothing is sent once a client ended the session at a stop: its
+        // `terminated` has gone out (a script that caught the abort could
+        // still have printed).
+        if !self.debugger.aborted() {
+            forward_log(&script, out);
+        }
         if let Err(e) = loaded {
             if !self.debugger.aborted() {
-                emit(
+                let _ = emit(
                     out,
                     "stderr",
                     &format!("rustynes-dap: the Lua script failed: {e}"),
@@ -203,13 +213,15 @@ impl LuaSide {
             };
             *lock(&regs) = Regs::of(nes);
             let r = s.on_frame(nes);
-            forward_log(s, &out);
+            if !debugger.aborted() {
+                forward_log(s, &out);
+            }
             // The overlay, control and client queues have no consumer here;
             // drain them so they stay bounded.
             drop((s.drain_draws(), s.drain_controls(), s.drain_clients()));
             if let Err(e) = r {
                 if !debugger.aborted() {
-                    emit(
+                    let _ = emit(
                         &out,
                         "stderr",
                         &format!("rustynes-dap: the Lua script failed and was stopped: {e}"),
@@ -230,6 +242,11 @@ impl LuaSide {
     }
 }
 
+/// Whether a client's source path names the script (canonical `script`).
+fn names_script(script: &Path, p: &Path) -> bool {
+    p == script || p.canonicalize().is_ok_and(|c| c == script)
+}
+
 /// Turn on the logs the script's registered event callbacks replay (and
 /// off those none needs). Nothing else in the adapter uses these logs.
 fn arm_logs(nes: &mut Nes, s: &ScriptEngine) {
@@ -243,13 +260,17 @@ fn exited(out: &Out) {
     let _ = out.send(json!({"type": "event", "event": "thread", "body": {"reason": "exited", "threadId": LUA_THREAD}}));
 }
 
-fn emit(out: &Out, category: &str, text: &str) {
-    let _ = out.send(json!({"type": "event", "event": "output", "body": {"category": category, "output": format!("{text}\n")}}));
+/// Send an `output` event; `false` once the output channel is gone.
+fn emit(out: &Out, category: &str, text: &str) -> bool {
+    out.send(json!({"type": "event", "event": "output", "body": {"category": category, "output": format!("{text}\n")}}))
+        .is_ok()
 }
 
 fn forward_log(s: &ScriptEngine, out: &Out) {
     for line in s.drain_log() {
-        emit(out, "stdout", &line);
+        if !emit(out, "stdout", &line) {
+            break;
+        }
     }
 }
 
@@ -291,7 +312,7 @@ impl LuaServe {
         let thread = arg(args, "threadId")
             .and_then(Value::as_i64)
             .unwrap_or(LUA_THREAD);
-        if thread != LUA_THREAD {
+        if thread == THREAD {
             let pc = lock(&self.regs).pc;
             return json!({"stackFrames": [{
                 "id": HOST_FRAME,
@@ -300,6 +321,9 @@ impl LuaServe {
                 "instructionPointerReference": format!("0x{pc:04X}"),
                 "presentationHint": "subtle",
             }], "totalFrames": 1});
+        }
+        if thread != LUA_THREAD {
+            return json!({"stackFrames": [], "totalFrames": 0});
         }
         let start = arg(args, "startFrame")
             .and_then(Value::as_u64)
@@ -370,10 +394,11 @@ impl LuaServe {
 
     /// The `setBreakpoints` answer for this script, with ids from the
     /// shared counter.
-    fn breakpoints_body(&self, lines: &[u32], source: &Value) -> Value {
+    fn breakpoints_body(&self, lines: &[Option<u32>], source: &Value) -> Value {
         let n = i64::try_from(lines.len()).unwrap_or(0);
         let first = self.bp_ids.fetch_add(n, Ordering::Relaxed);
-        lua_breakpoints(lines, source, first)
+        // A stop is served only while the script runs: it is alive here.
+        lua_breakpoints(lines, source, first, true)
     }
 
     // One arm per DAP command, as in the server.
@@ -465,10 +490,10 @@ impl LuaServe {
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     let p = Path::new(path);
-                    if p == self.path || p.canonicalize().is_ok_and(|c| c == self.path) {
+                    if names_script(&self.path, p) {
                         let source = arg(args, "source").cloned().unwrap_or_else(|| json!({}));
                         let lines = requested_lines(args);
-                        stop.set_breakpoints(&self.chunk, &lines);
+                        stop.set_breakpoints(&self.chunk, &valid_lines(&lines));
                         let body = self.breakpoints_body(&lines, &source);
                         self.respond(&req, Ok(body))?;
                     } else {
@@ -547,24 +572,31 @@ impl LuaStopHandler for LuaServe {
 /// The lines a `setBreakpoints` request names (`breakpoints[].line`, or the
 /// deprecated `lines`).
 #[must_use]
-pub fn requested_lines(args: Option<&Map<String, Value>>) -> Vec<u32> {
+pub fn requested_lines(args: Option<&Map<String, Value>>) -> Vec<Option<u32>> {
+    // One entry per requested breakpoint, in order: the DAP response is
+    // positional, so a line that is not a valid number stays as `None` and is
+    // answered unverified rather than dropped.
+    let to_line = |v: Option<&Value>| {
+        v.and_then(Value::as_u64)
+            .and_then(|l| u32::try_from(l).ok())
+            .filter(|&l| l > 0)
+    };
     arg(args, "breakpoints")
         .and_then(Value::as_array)
         .map_or_else(
             || {
                 arg(args, "lines")
                     .and_then(Value::as_array)
-                    .map_or_default(|ls| ls.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+                    .map_or_default(|ls| ls.iter().map(|l| to_line(Some(l))).collect())
             },
-            |bps| {
-                bps.iter()
-                    .filter_map(|b| b.get("line").and_then(Value::as_u64))
-                    .collect()
-            },
+            |bps| bps.iter().map(|b| to_line(b.get("line"))).collect(),
         )
-        .into_iter()
-        .filter_map(|l| u32::try_from(l).ok())
-        .collect()
+}
+
+/// The valid lines among [`requested_lines`]' entries.
+#[must_use]
+pub fn valid_lines(lines: &[Option<u32>]) -> Vec<u32> {
+    lines.iter().flatten().copied().collect()
 }
 
 /// The `setBreakpoints` body for a Lua source.
@@ -575,15 +607,17 @@ pub fn requested_lines(args: Option<&Map<String, Value>>) -> Vec<u32> {
 /// function prototype loaded, and a script's are not when its breakpoints
 /// are set.
 #[must_use]
-pub fn lua_breakpoints(lines: &[u32], source: &Value, first_id: i64) -> Value {
+pub fn lua_breakpoints(lines: &[Option<u32>], source: &Value, first_id: i64, alive: bool) -> Value {
     let bps: Vec<Value> = lines
         .iter()
         .zip(first_id + 1..)
-        .map(|(&l, id)| {
-            if l == 0 {
-                json!({"id": id, "verified": false, "line": l, "source": source, "message": "Lua lines start at 1"})
-            } else {
-                json!({"id": id, "verified": true, "line": l, "source": source})
+        .map(|(l, id)| match l {
+            _ if !alive => {
+                json!({"id": id, "verified": false, "line": l, "source": source, "message": "the Lua thread has exited"})
+            }
+            Some(l) => json!({"id": id, "verified": true, "line": l, "source": source}),
+            None => {
+                json!({"id": id, "verified": false, "source": source, "message": "not a Lua line (lines start at 1)"})
             }
         })
         .collect();

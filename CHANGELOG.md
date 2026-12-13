@@ -36,10 +36,15 @@ cycle-accurate core later replaced.
   frame's locals and upvalues (tables expand, read raw), `evaluate` of a name
   or dotted path, and the script's `print` as output. A Lua stop is served
   inside the script's hook; meanwhile the 6502 thread shows its registers, and
-  its breakpoint requests are answered when the script resumes. The budget
-  hook is widened to line events only while a breakpoint, step or pause is
-  armed, so with nothing armed a script runs exactly as before (no line
-  events; a busy callback costs the same within noise). `rustynes-script`
+  its breakpoint requests are answered when the script resumes. In the
+  debugger's engine only, the budget hook also takes line events (a constant
+  mask, so every coroutine of the script is reachable); a debugged script runs
+  about three times slower per line with no breakpoint, eight times with one.
+  The frontend's engine and every session without a `script` are unchanged.
+  The core now keeps a frame's exec / access / interrupt logs across a
+  breakpoint split and logs single-stepped PCs, so the script's `onExec` /
+  `onRead` / `onWrite` / `onNmi` / `onIrq` callbacks see whole frames under
+  the debugger (observation only: no frame, sample or cycle moves). `rustynes-script`
   gains the off-by-default `lua-debug` feature (`ScriptEngine::new_debuggable`,
   `load_chunk`, the `lua_debug` module), enabled only by `rustynes-dap`'s new
   default `lua` feature; the frontend's engine, the wasm backend and every

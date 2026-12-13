@@ -115,8 +115,7 @@ fn main() -> ExitCode {
             program: args.rom.clone(),
             debug_info: args.debug,
         };
-        // `Stdout`, not a lock: the writer thread owns the output.
-        let mut out = std::io::stdout();
+        let mut out = std::io::stdout().lock();
         dap::serve(std::io::stdin(), &mut out, defaults).map_err(|e| e.to_string())
     };
     match result {

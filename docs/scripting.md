@@ -707,12 +707,15 @@ unreachable from it.
 The engine underneath is `ScriptEngine::new_debuggable` (the `lua-debug`
 feature, native only, off unless `rustynes-dap` is built):
 
-- **One hook.** The debugger widens the budget hook to line events only while
-  a breakpoint, step or pause is armed; with nothing armed, each entry
-  installs the budget's count trigger alone (`LuaDebugger::line_events` stays
-  0). A stop runs no VM instruction, so waiting at one never charges the
-  budget, and only count events are charged (a coroutine created while armed
-  keeps its line mask).
+- **One hook.** The debuggable engine widens the budget hook to line events
+  at every entry (a constant mask, so every coroutine inherits it; Lua copies
+  masks at coroutine creation). With nothing armed a line event returns after
+  one atomic check (`LuaDebugger::line_events` stays 0); a debugged script
+  runs about three times slower per line unarmed, eight times armed
+  ([dap-debugger.md](dap-debugger.md#lua-scripts-thread-2)). Only count
+  events charge the budget, and a stop runs no VM instruction, so waiting at
+  one never does. The frontend's engine (`ScriptEngine::new`) keeps the
+  count hook alone.
 - **Locals and upvalues** come from `debug.getlocal` / `debug.getupvalue`,
   taken host-side before the sandbox removes the `debug` global
   ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).

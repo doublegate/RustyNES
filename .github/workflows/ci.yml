@@ -637,6 +637,9 @@ jobs:
       # unification.
       - name: clippy (rustynes-dap — lua compiled OUT)
         run: cargo clippy -p rustynes-dap --no-default-features --all-targets -- -D warnings
+      # ... and its one behaviour: a `launch` naming a script is refused.
+      - name: test (rustynes-dap — lua compiled OUT refuses a script)
+        run: bash scripts/ci/isolated-home.sh cargo test -p rustynes-dap --no-default-features --test no_lua
 
       # v2.3.7 — the `commercial-roms` harness binaries had NEVER been linted.
       # `--all-targets` only builds targets whose `required-features` are

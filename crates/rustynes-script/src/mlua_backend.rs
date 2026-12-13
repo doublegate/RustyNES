@@ -1401,10 +1401,10 @@ impl MluaBackend {
         Ok(())
     }
 
-    /// Install the per-entry VM hook: the instruction-budget count hook,
-    /// widened with line events only while a `lua-debug` debugger has
-    /// something armed (`crate::lua_debug`). With no debugger, or nothing
-    /// armed, the install is exactly the budget hook.
+    /// Install the per-entry VM hook: the instruction-budget count hook; in a
+    /// debuggable engine (`lua-debug`) widened with line events
+    /// ([`Self::install_debug_hook`]). With no debugger the install is
+    /// exactly the budget hook it always was.
     fn install_hook(&self) -> mlua::Result<()> {
         let count = self.instr_count.clone();
         let budget = self.budget.clone();
@@ -1437,18 +1437,21 @@ impl MluaBackend {
     }
 
     /// v3.7.4 `DB-4` — the hook of a debuggable engine: the budget's count
-    /// trigger, plus line events only while the debugger has something armed.
+    /// trigger plus line events, at every entry.
     ///
-    /// Lua keeps a hook mask per coroutine, copied when the coroutine is
-    /// created, and `set_global_hook` sets the running thread's. Two things
-    /// follow. A coroutine created while armed keeps asking for line events
-    /// after the debugger disarms, so the callback below charges the budget
-    /// for count events only and ignores a line event it did not ask for. And
-    /// a coroutine created while unarmed would never deliver one, so the
-    /// `emu.run` driver (the one long-lived coroutine the host itself resumes)
-    /// gets the same triggers re-applied here at every entry. Other coroutines
-    /// a script keeps across frames take the mask they were created with
-    /// (`docs/dap-debugger.md`, "Not done").
+    /// Line events are requested even while nothing is armed. Lua keeps a
+    /// hook mask per coroutine, copied when the coroutine is created, and
+    /// mlua applies a global hook's mask to the running thread only: a mask
+    /// that changed with the arming would leave every coroutine created
+    /// before a breakpoint deaf to it, and a per-thread hook does not reach
+    /// the coroutines that thread creates (mlua removes a copied thread hook,
+    /// which also drops the instruction budget there). A constant mask is
+    /// copied correctly everywhere. While nothing is armed a line event
+    /// returns after one check of the debugger's state (`State::armed`), so
+    /// the cost of a debug session with no Lua breakpoint is that check per
+    /// line (`docs/dap-debugger.md` has the measurement); an engine built by
+    /// [`VmBackend::new`] never gets here. Count events alone charge the
+    /// budget.
     #[cfg(feature = "lua-debug")]
     fn install_debug_hook(
         &self,
@@ -1457,37 +1460,24 @@ impl MluaBackend {
         budget: &SharedCounter,
         tripped: &SharedFlag,
     ) -> mlua::Result<()> {
-        let armed = state.armed();
-        let triggers = if armed {
+        let (state, count, budget, tripped) = (
+            state.clone(),
+            count.clone(),
+            budget.clone(),
+            tripped.clone(),
+        );
+        self.lua.set_global_hook(
             HookTriggers::new()
                 .every_nth_instruction(10_000)
-                .every_line()
-        } else {
-            HookTriggers::new().every_nth_instruction(10_000)
-        };
-        let make = || {
-            let (state, count, budget, tripped) = (
-                state.clone(),
-                count.clone(),
-                budget.clone(),
-                tripped.clone(),
-            );
-            move |lua: &Lua, debug: &mlua::debug::Debug| match debug.event() {
+                .every_line(),
+            move |lua, debug| match debug.event() {
                 mlua::debug::DebugEvent::Count => budget_tick(&count, &budget, &tripped),
-                mlua::debug::DebugEvent::Line if armed => {
+                mlua::debug::DebugEvent::Line if state.armed() => {
                     crate::lua_debug::on_line(&state, lua, debug)
                 }
                 _ => Ok(VmState::Continue),
-            }
-        };
-        let driver: Option<mlua::Thread> = match self.driver.borrow().as_ref() {
-            Some(key) => Some(self.lua.registry_value(key)?),
-            None => None,
-        };
-        if let Some(thread) = driver {
-            thread.set_hook(triggers, make())?;
-        }
-        self.lua.set_global_hook(triggers, make())
+            },
+        )
     }
 
     /// Remove the budget hook and clear its trip flag. The flag must not

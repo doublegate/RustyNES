@@ -136,27 +136,34 @@ that stop are dropped, and nothing is sent after `terminated`. Output goes
 through a bounded queue (1,024 messages): a client that stops reading holds
 the adapter back rather than letting script output pile up in memory.
 
-**Nothing changes until something is armed.** The Lua sandbox already has a
-VM hook: the per-frame instruction budget, a count hook every 10,000
-instructions. The debugger widens that hook to line events only while a Lua
-breakpoint, a step or a pause is armed; otherwise each script entry installs
-the budget's count trigger alone, and Lua delivers no line event. (Lua keeps
-a hook mask per coroutine, copied at creation: the debuggable engine's
-callback therefore charges the budget for count events only, and it refreshes
-the `emu.run` driver coroutine's mask at every entry so a breakpoint set
-later still stops in it.) With
-the busy `onFrame` callback of `measure_hook_cost` (a 20,000-iteration loop,
-300 frames, release build, three rounds):
+**What a debug session costs, and what it leaves alone.** The Lua sandbox
+already has a VM hook: the per-frame instruction budget, a count hook every
+10,000 instructions. The debuggable engine (only `rustynes-dap` builds one,
+and only for a `launch` that names a script) widens that same hook to line
+events at every script entry; nothing else gets a line hook. The line events
+are requested even while nothing is armed, because Lua copies a hook mask
+into each coroutine when it is created, and mlua applies a global hook's mask
+to the running thread only: a mask that changed with the arming would leave
+every coroutine created before a breakpoint deaf to it. (A per-thread hook is
+no way round it: mlua removes a hook a new coroutine copies from a thread
+hook, which also drops the instruction budget there; v3.7.4's first attempt
+did that and a test that spins in such a coroutine hung.) While nothing is
+armed a line event returns after one atomic load (`LuaDebugger::line_events`
+stays 0); only count events charge the budget. With the busy `onFrame`
+callback of `measure_hook_cost` (a 20,000-iteration loop, 300 frames, release
+build, three rounds, machine load 8-21):
 
 | engine | per frame |
 | --- | --- |
-| ordinary (`ScriptEngine::new`, the frontend's) | 391.8-408.7 µs |
-| debuggable, a handler installed, nothing armed | 396.9-408.4 µs, 0 line events |
-| debuggable, armed by a breakpoint on a line that never runs | 3.12-3.30 ms, 6,000,604 line events |
+| ordinary (`ScriptEngine::new`, the frontend's) | 419.5-470.7 µs |
+| debuggable, a handler installed, nothing armed | 1.23-1.49 ms, 0 line events served |
+| debuggable, armed by a breakpoint on a line that never runs | 3.50-4.05 ms, 6,000,604 line events served |
 
-The unarmed case is the ordinary engine's cost within run-to-run noise; an
-armed breakpoint costs about eight times as much while it is set. The
-frontend builds its engine with `ScriptEngine::new` and is unchanged.
+So a script debugged over DAP runs about three times slower per Lua line with
+no breakpoint set, and about eight times slower with one, as interpreters
+usually do under a line debugger. Outside such a session nothing changes: the
+frontend builds its engine with `ScriptEngine::new` (the budget's count hook
+alone, as before), and a DAP session without a `script` runs no Lua at all.
 
 **What a client cannot do.** As on the 6502 side, nothing a client sends
 writes: there is no `setVariable`, and `evaluate` resolves names and raw table
@@ -288,7 +295,7 @@ removed instead.
 
 | mutant | first sweep | caught by |
 | --- | --- | --- |
-| the unarmed hook still asks for line events | caught | no line event while nothing is armed |
+| the unarmed hook serves line events (v3.7.4 round 3: the mask is constant; the guard is the armed check) | caught | no line event served while nothing is armed |
 | step over stops one level deeper (`<=` to `<`) | caught | `step_over_stays_in_the_caller` |
 | step out stops at the same depth (`<` to `<=`) | caught | step in / step out |
 | stops in any chunk, the sandbox's own Lua included | NOT CAUGHT | `step_in_passes_through_the_sandboxs_own_lua` (a `pcall` wrapper on the step) |
@@ -314,6 +321,33 @@ without the fix (a mutant reverting it), except where noted:
 | a global read from the VM table, not the frame's `_ENV` | `local _ENV = {...}` |
 | no table-handle reuse | a cyclic table returns its own handle |
 | no `thread` exited event | a failed script exits its thread |
+
+The second review round (and the maintainer's review) added these; the core
+ones are `rustynes-core`'s `tests/frame_logs_across_breaks.rs`:
+
+| mutant | caught by |
+| --- | --- |
+| every `run_frame` clears the per-frame logs (a breakpoint split loses the frame's first part) | a frame split by a breakpoint, or run by single steps, logs what one `run_frame` logs |
+| a single step logs no PC | the same |
+| a step that completes a frame does not end its logs | the same (the next frame starts a fresh log) |
+| a `getlocal` error taken for the end of the list | a lookup error is reported, not resolved to a global |
+| line events served while nothing is armed | no line event served while nothing is armed |
+| installing the handler does not recompute the armed flag | a handler installed after the breakpoints arms them (first sweep: NOT CAUGHT) |
+
+Not caught, and kept: draining the requests a top-level Lua stop deferred
+before the first frame runs. The core's power-on `run_frame` returns before
+any instruction, so the server's first poll already lands before the program
+runs; the drain makes that independent of the core. The end-to-end test
+(`a_6502_breakpoint_set_at_a_top_level_lua_stop_holds_from_the_first_instruction`)
+pins the behaviour either way.
+
+The first attempt at refreshing coroutine hook masks set a per-thread hook on
+each tracked coroutine. mlua removes a per-thread hook that a new coroutine
+copies, so a coroutine created inside one ran with no instruction budget, and
+the test that spins in one (`a_coroutine_inside_the_driver_still_hits_the_budget`)
+hung instead of failing. The constant mask replaced that approach. The tests
+that run coroutines or budget loops now run under a 60-second deadline
+(`within`), so a hang fails the test instead of spinning.
 
 Not caught, and kept as a second line: clearing the requests a Lua stop
 deferred when it ends the session. The server already ends without reading
@@ -345,16 +379,6 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   function); disassembly (`disassemble`); data breakpoints and watchpoints;
   conditional and hit-count breakpoints.
 - FDS and NSF images (`launch` takes iNES / NES 2.0 only).
-- Lua (v3.7.4): the event callbacks (`onExec`, `onRead`, `onWrite`, `onNmi`,
-  `onIrq`) see only the last part of a frame when the debugger splits it.
-  With debug information loaded, the engine's function-entry and frame
-  hooks make `run_frame` return mid-frame, and the core clears those logs
-  at each `run_frame`; a frame completed by an instruction step has no exec
-  log for the stepped instructions at all. Fixing it needs the core to keep
-  the logs across partial runs (`T-LUA-DAP-EVENT-LOGS`). A coroutine a
-  script keeps across frames, other than the `emu.run` driver, keeps the hook
-  mask it was created with: a breakpoint inside it stops only if something
-  was armed when it was created.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running

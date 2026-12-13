@@ -507,3 +507,75 @@ fn output_printed_before_a_stop_arrives_before_the_stopped_event() {
     assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
     c.finish();
 }
+
+/// The reset vector of the fixture ROM (the 6502's first instruction).
+fn reset_vector() -> u16 {
+    let rom = std::fs::read(CC65.rom_path()).expect("rom");
+    let prg = usize::from(rom[4]) * 16 * 1024;
+    let at = 16 + prg - 4;
+    u16::from_le_bytes([rom[at], rom[at + 1]])
+}
+
+#[test]
+fn a_6502_breakpoint_set_at_a_top_level_lua_stop_holds_from_the_first_instruction() {
+    // Without `stopOnEntry` the machine starts at the reset vector right
+    // after `configurationDone`; a breakpoint there, sent while the script's
+    // top level is stopped, must already be armed when it starts.
+    let mut c = Client::launch_script("reset.lua", SCRIPT, &[1], false);
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    let pc = reset_vector();
+    let bp = c.send(
+        "setInstructionBreakpoints",
+        &json!({"breakpoints": [{"instructionReference": format!("0x{pc:04X}")}]}),
+    );
+    c.ok("continue", json!({"threadId": 2}));
+    let r = c.response(bp);
+    assert_eq!(r["body"]["breakpoints"][0]["verified"], true, "{r}");
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    let regs_pc = c.ok("evaluate", json!({"expression": "PC"}));
+    assert_eq!(regs_pc["result"], format!("${pc:04X}"));
+    c.finish();
+}
+
+#[test]
+fn stepping_the_lua_thread_from_a_6502_stop_reports_a_step() {
+    let mut c = Client::launch_script("stepfrom6502.lua", SCRIPT, &[], true);
+    assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+    c.ok("next", json!({"threadId": 2}));
+    assert_eq!(c.stopped(), ("step".to_owned(), 2));
+    c.finish();
+}
+
+#[test]
+fn a_script_argument_that_is_not_a_path_is_refused() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn rustynes-dap");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut call = |seq: i64, command: &str, arguments: Value| {
+        write_message(
+            &mut stdin,
+            &json!({"seq": seq, "type": "request", "command": command, "arguments": arguments}),
+        )
+        .expect("write");
+        loop {
+            let m = read_message(&mut out).expect("read").expect("message");
+            if m["type"] == "response" && m["request_seq"] == seq {
+                return m;
+            }
+        }
+    };
+    call(1, "initialize", json!({}));
+    let r = call(
+        2,
+        "launch",
+        json!({"program": CC65.rom_path(), "script": ["a.lua"]}),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    call(3, "disconnect", json!({}));
+    assert!(child.wait().expect("exit").success());
+}

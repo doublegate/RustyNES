@@ -197,6 +197,12 @@ impl Inbox {
         self.deferred.clear();
     }
 
+    /// Take every request set aside, in order.
+    #[cfg(feature = "lua")]
+    pub(crate) fn take_deferred(&mut self) -> Vec<Incoming> {
+        self.deferred.drain(..).collect()
+    }
+
     /// Set a request aside for the server.
     #[cfg(feature = "lua")]
     pub(crate) fn defer(&mut self, m: Incoming) {
@@ -232,16 +238,20 @@ enum Mode {
 /// Serve one debug session on `input` / `output` until the client
 /// disconnects or the input ends.
 ///
-/// Messages go out through one channel to a writer thread, which numbers
-/// them (`seq`) in the order they were sent: the server and a Lua stop
-/// handler both send (see `lua` module).
+/// The calling thread writes: every message goes through one bounded channel
+/// to it, numbered (`seq`) in the order it was sent, while the session itself
+/// (the server, the engine and a Lua script) runs on a scoped thread. Both the
+/// server and a Lua stop handler send (see the `lua` module), and a Lua stop
+/// blocks the session thread, so the writing cannot happen there. Keeping
+/// the writer on the caller's thread leaves `output` free of a `Send` bound.
 ///
 /// # Errors
 ///
-/// An I/O error writing to `output`.
-pub fn serve<R: Read + Send + 'static, W: Write + Send>(
+/// An I/O error writing to `output` (reported first), else one from the
+/// session.
+pub fn serve<R: Read + Send + 'static>(
     input: R,
-    output: &mut W,
+    output: &mut impl Write,
     defaults: Defaults,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
@@ -279,49 +289,56 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
         })?;
     let (otx, orx) = mpsc::sync_channel::<Value>(OUT_QUEUE);
     std::thread::scope(|scope| {
-        let writer = scope.spawn(move || -> io::Result<()> {
-            let mut seq: i64 = 0;
-            // `Null` is the server's end-of-session marker, so the writer
-            // ends even if a sender clone outlives the server.
-            for mut msg in orx {
-                if msg.is_null() {
-                    break;
-                }
-                seq += 1;
-                msg["seq"] = json!(seq);
-                if let Err(e) = write_message(output, &msg) {
-                    let _ = wake.send(Incoming::Eof);
-                    return Err(e);
-                }
+        let session = std::thread::Builder::new()
+            .name("dap-session".into())
+            .spawn_scoped(scope, move || -> io::Result<()> {
+                let mut s = Server {
+                    out: otx.clone(),
+                    inbox: Arc::new(Mutex::new(Inbox {
+                        rx,
+                        deferred: VecDeque::new(),
+                    })),
+                    engine: None,
+                    mode: Mode::Stopped,
+                    at_stop: false,
+                    stop_on_entry: false,
+                    defaults,
+                    bp_ids: Arc::new(AtomicI64::new(0)),
+                    stack: Vec::new(),
+                    #[cfg(feature = "lua")]
+                    lua: None,
+                };
+                let result = s.run();
+                // The engine (and the script it holds) goes before the
+                // marker, so nothing it still sends is cut off. `Null` ends
+                // the writer even if a sender clone outlived the server.
+                drop(s);
+                let _ = otx.send(Value::Null);
+                result
+            })?;
+        let mut seq: i64 = 0;
+        let mut written = Ok(());
+        for mut msg in &orx {
+            if msg.is_null() {
+                break;
             }
-            Ok(())
-        });
-        let mut s = Server {
-            out: otx.clone(),
-            inbox: Arc::new(Mutex::new(Inbox {
-                rx,
-                deferred: VecDeque::new(),
-            })),
-            engine: None,
-            mode: Mode::Stopped,
-            at_stop: false,
-            stop_on_entry: false,
-            defaults,
-            bp_ids: Arc::new(AtomicI64::new(0)),
-            stack: Vec::new(),
-            #[cfg(feature = "lua")]
-            lua: None,
-        };
-        let result = s.run();
-        // The engine (and the script it holds) goes before the marker, so
-        // nothing it still sends is cut off.
-        drop(s);
-        let _ = otx.send(Value::Null);
-        drop(otx);
-        let written = writer
+            seq += 1;
+            msg["seq"] = json!(seq);
+            if let Err(e) = write_message(output, &msg) {
+                // Wake the session (the server's or a Lua stop's read) so it
+                // ends instead of waiting on a client it cannot answer.
+                let _ = wake.send(Incoming::Eof);
+                written = Err(e);
+                break;
+            }
+        }
+        // Dropped before the join: a session blocked on a full queue sees the
+        // channel close and ends.
+        drop(orx);
+        let result = session
             .join()
-            .unwrap_or_else(|_| Err(io::Error::other("the DAP writer thread panicked")));
-        result.and(written)
+            .unwrap_or_else(|_| Err(io::Error::other("the DAP session thread panicked")));
+        written.and(result)
     })
 }
 
@@ -686,6 +703,24 @@ impl Server {
                         return Ok(Flow::Quit);
                     }
                 }
+                // Requests a top-level Lua stop set aside (6502 breakpoint
+                // changes) are handled now, before the first frame runs, so
+                // that frame already has them.
+                #[cfg(feature = "lua")]
+                {
+                    let deferred = lock(&self.inbox).take_deferred();
+                    for m in deferred {
+                        match m {
+                            Incoming::Message(r) => {
+                                if matches!(self.request(&r)?, Flow::Quit) {
+                                    return Ok(Flow::Quit);
+                                }
+                            }
+                            Incoming::Eof => return Ok(Flow::Quit),
+                            Incoming::Bad(_) => {}
+                        }
+                    }
+                }
                 if self.engine.is_some() {
                     if self.stop_on_entry {
                         self.stopped(Stop::Entry)?;
@@ -763,7 +798,7 @@ impl Server {
                 if self.lua.as_ref().is_some_and(crate::lua::LuaSide::alive) {
                     self.respond(req, Ok(json!({})))?;
                     if let Some(lua) = &self.lua {
-                        lua.pause();
+                        lua.step();
                     }
                     self.mode = Mode::Continue;
                 } else {
@@ -866,9 +901,11 @@ impl Server {
             }
             None => None,
         };
-        let script = arg(args, "script")
-            .and_then(Value::as_str)
-            .map(PathBuf::from);
+        let script = match arg(args, "script") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(p)) => Some(PathBuf::from(p)),
+            Some(_) => return Err("`script` must be a path (a string)".into()),
+        };
         #[cfg(feature = "lua")]
         {
             self.lua = match &script {
@@ -907,11 +944,16 @@ impl Server {
         let path = source.get("path").and_then(Value::as_str).unwrap_or("");
         let lua = self.lua.as_ref().filter(|l| l.is_script(path))?;
         let lines = crate::lua::requested_lines(args);
-        lua.set_breakpoints(&lines);
+        lua.set_breakpoints(&crate::lua::valid_lines(&lines));
         let first = self
             .bp_ids
             .fetch_add(i64::try_from(lines.len()).unwrap_or(0), Ordering::Relaxed);
-        Some(crate::lua::lua_breakpoints(&lines, &source, first))
+        Some(crate::lua::lua_breakpoints(
+            &lines,
+            &source,
+            first,
+            lua.alive(),
+        ))
     }
 
     fn set_breakpoints(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {

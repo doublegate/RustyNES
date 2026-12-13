@@ -47,9 +47,8 @@ script-sqlite = ["dep:rusqlite"]
 # upvalues) for a host that asks for it: `ScriptEngine::new_debuggable`,
 # `load_chunk` and the `lua_debug` module. OFF by default; only `rustynes-dap`
 # enables it. Native (mlua) only: it is compiled out under `script-wasm`. The
-# ordinary `ScriptEngine::new` is unchanged with it on, and an engine with no
-# breakpoint, step or pause armed installs exactly the budget hook it always
-# did.
+# ordinary `ScriptEngine::new` is unchanged with it on (the budget's count
+# hook alone); only a debuggable engine's hook also takes line events.
 lua-debug = ["mlua-backend"]
 
 [dependencies]

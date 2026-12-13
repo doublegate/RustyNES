@@ -11,20 +11,20 @@
 //! changes: [`crate::ScriptEngine::new`] builds exactly the engine it always
 //! built, and no host but `rustynes-dap` asks for a debuggable one.
 //!
-//! # The hook is the budget hook, widened only while something is armed
+//! # The hook is the budget hook, widened in this engine only
 //!
 //! Lua 5.4 has one hook per state. The sandbox already owns it: every entry
 //! point (`load`, `on_frame`, the host-fired events) installs a count hook
 //! every 10,000 VM instructions that enforces the per-frame instruction
 //! budget, and removes it on the way out. The debugger does not add a second
-//! hook; it widens that one. At each install the backend asks
-//! `State::armed`: when a breakpoint is set, a step is pending or a pause
-//! was requested, the hook also asks for line events, and a line event runs
-//! `on_line`; otherwise the install is byte-for-byte the budget hook it
-//! always was, so a script with no breakpoints runs at its usual speed even
-//! with a debugger attached. The count events keep their budget meaning
-//! either way, and waiting at a stop runs no VM instruction, so a stop never
-//! charges the budget.
+//! hook; in a debuggable engine every install also asks for line events, and
+//! a line event runs `on_line` only while something is armed
+//! (`State::armed`, one atomic load, kept current by `CtlGuard`). The mask is
+//! constant because Lua copies it into each coroutine when the coroutine is
+//! created: a mask that followed the arming would leave earlier coroutines
+//! deaf to a later breakpoint. Count events keep their budget meaning, and
+//! waiting at a stop runs no VM instruction, so a stop never charges the
+//! budget. An engine built by `ScriptEngine::new` is untouched.
 //!
 //! # A stop blocks inside the hook
 //!
@@ -57,7 +57,7 @@
 //! script is stopped. What a client sees is the frame as it is.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mlua::debug::Debug;
@@ -181,6 +181,42 @@ pub(crate) struct State {
     /// The engine's `print` / `emu.log` queue, so a stop can hand the host
     /// what the script printed before it stopped ([`LuaStop::drain_log`]).
     log: crate::Shared<Vec<String>>,
+    /// Whether a handler is installed.
+    has_handler: AtomicBool,
+    /// [`State::armed`], recomputed whenever the control state changes (see
+    /// [`CtlGuard`]): the hook reads it on every line, so the unarmed case
+    /// costs one atomic load, not a lock.
+    armed_now: AtomicBool,
+}
+
+/// Exclusive access to the control state; recomputes `armed_now` when
+/// dropped, so no change can leave it stale.
+struct CtlGuard<'a> {
+    g: MutexGuard<'a, Ctl>,
+    state: &'a State,
+}
+
+impl std::ops::Deref for CtlGuard<'_> {
+    type Target = Ctl;
+    fn deref(&self) -> &Ctl {
+        &self.g
+    }
+}
+
+impl std::ops::DerefMut for CtlGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Ctl {
+        &mut self.g
+    }
+}
+
+impl Drop for CtlGuard<'_> {
+    fn drop(&mut self) {
+        let c = &*self.g;
+        let armed = c.aborted
+            || ((c.pause || c.step != Step::None || c.breakpoints.values().any(|s| !s.is_empty()))
+                && self.state.has_handler.load(Ordering::Relaxed));
+        self.state.armed_now.store(armed, Ordering::Relaxed);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -201,22 +237,27 @@ impl State {
             fns,
             line_events: AtomicU64::new(0),
             log,
+            has_handler: AtomicBool::new(false),
+            armed_now: AtomicBool::new(false),
         }
     }
 
-    /// Whether the hook needs line events: a breakpoint is set, a step is
+    /// Whether line events are served: a breakpoint is set, a step is
     /// pending, or a pause was requested (and a handler is there to serve the
-    /// stop). When this is `false` the backend installs the plain budget
-    /// hook. After an abort it stays `true`, so every later line fails with
+    /// stop). When this is `false` a line event returns at once. After an
+    /// abort it stays `true`, so every later line fails with
     /// [`ABORTED`]: a script `pcall` can catch one such error, but not the
     /// next line's, and the abort reaches the host.
     pub(crate) fn armed(&self) -> bool {
-        let ctl = lock(&self.ctl);
-        ctl.aborted
-            || ((ctl.pause
-                || ctl.step != Step::None
-                || ctl.breakpoints.values().any(|s| !s.is_empty()))
-                && lock(&self.handler).is_some())
+        self.armed_now.load(Ordering::Relaxed)
+    }
+
+    /// The control state, for a change (see [`CtlGuard`]).
+    fn ctl(&self) -> CtlGuard<'_> {
+        CtlGuard {
+            g: lock(&self.ctl),
+            state: self,
+        }
     }
 
     /// A script entry returned to the host. A pending step over or out
@@ -225,14 +266,14 @@ impl State {
     /// entry. Left as it was, a step out of a callback's outermost frame
     /// could never complete and kept the line hook armed for good.
     pub(crate) fn end_entry(&self) {
-        let mut ctl = lock(&self.ctl);
+        let mut ctl = self.ctl();
         if matches!(ctl.step, Step::Over(_) | Step::Out(_)) {
             ctl.step = Step::In;
         }
     }
 
     pub(crate) fn register_chunk(&self, name: &str) {
-        lock(&self.ctl).chunks.insert(name.to_owned());
+        self.ctl().chunks.insert(name.to_owned());
     }
 }
 
@@ -245,30 +286,37 @@ impl LuaDebugger {
     /// [`crate::ScriptEngine::load_chunk`]). Lines are 1-based. Takes effect
     /// at the next script entry (the hook is installed per entry).
     pub fn set_breakpoints(&self, chunk: &str, lines: &[u32]) {
-        replace_breakpoints(&mut lock(&self.0.ctl), chunk, lines);
+        replace_breakpoints(&mut self.0.ctl(), chunk, lines);
     }
 
     /// Install the handler that serves stops.
     pub fn set_handler(&self, handler: Box<dyn LuaStopHandler>) {
         *lock(&self.0.handler) = Some(handler);
+        self.0.has_handler.store(true, Ordering::Relaxed);
+        drop(self.0.ctl());
     }
 
     /// Stop at the next line of a debugged chunk.
     pub fn request_pause(&self) {
-        lock(&self.0.ctl).pause = true;
+        self.0.ctl().pause = true;
     }
 
-    /// Whether the next script entry installs the line hook (a breakpoint, a
-    /// step or a pause is armed). `false` means the entry runs with the
-    /// budget hook alone.
+    /// Stop at the next line of a debugged chunk, reported as a step (a
+    /// client stepping the Lua thread while the script is not running).
+    pub fn request_step(&self) {
+        self.0.ctl().step = Step::In;
+    }
+
+    /// Whether line events are served (a breakpoint, a step or a pause is
+    /// armed). `false` means each line event returns after one atomic load.
     #[must_use]
     pub fn armed(&self) -> bool {
         self.0.armed()
     }
 
-    /// How many line events the hook has delivered so far. Zero for a
-    /// session that never armed anything: the unarmed hook is the budget
-    /// hook alone and asks Lua for no line events at all.
+    /// How many line events the debugger has served so far. Zero for a
+    /// session that never armed anything: an unarmed line event returns
+    /// before it is counted.
     #[must_use]
     pub fn line_events(&self) -> u64 {
         self.0.line_events.load(Ordering::Relaxed)
@@ -277,7 +325,7 @@ impl LuaDebugger {
     /// Whether a handler ended the session with [`LuaResume::Abort`].
     #[must_use]
     pub fn aborted(&self) -> bool {
-        lock(&self.0.ctl).aborted
+        self.0.ctl().aborted
     }
 }
 
@@ -315,7 +363,7 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         .map_or_default(std::borrow::Cow::into_owned);
     let line = debug.current_line().and_then(|l| u32::try_from(l).ok());
     let reason = {
-        let mut ctl = lock(&state.ctl);
+        let mut ctl = state.ctl();
         if ctl.aborted {
             return Err(mlua::Error::RuntimeError(ABORTED.into()));
         }
@@ -355,7 +403,7 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         return Ok(VmState::Continue);
     };
     let resume = {
-        let chunks = lock(&state.ctl).chunks.clone();
+        let chunks = state.ctl().chunks.clone();
         let mut stop = LuaStop::new(lua, state, reason, &chunks);
         handler.on_stop(&mut stop)
     };
@@ -366,14 +414,14 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         LuaResume::StepOver => Step::Over(depth(lua)),
         LuaResume::StepOut => Step::Out(depth(lua)),
         LuaResume::Abort => {
-            let mut ctl = lock(&state.ctl);
+            let mut ctl = state.ctl();
             ctl.aborted = true;
             ctl.step = Step::None;
             drop(ctl);
             return Err(mlua::Error::RuntimeError(ABORTED.into()));
         }
     };
-    lock(&state.ctl).step = step;
+    state.ctl().step = step;
     Ok(VmState::Continue)
 }
 
@@ -387,7 +435,7 @@ struct FrameInfo {
 pub struct LuaStop<'a> {
     lua: &'a Lua,
     fns: &'a DebugFns,
-    ctl: &'a Mutex<Ctl>,
+    state: &'a State,
     log: &'a crate::Shared<Vec<String>>,
     reason: LuaStopReason,
     frames: Vec<FrameInfo>,
@@ -446,7 +494,7 @@ impl<'a> LuaStop<'a> {
         let mut stop = Self {
             lua,
             fns,
-            ctl: &state.ctl,
+            state,
             log: &state.log,
             reason,
             frames,
@@ -493,7 +541,7 @@ impl<'a> LuaStop<'a> {
     /// Replace one chunk's line breakpoints while stopped (a client may edit
     /// them at a stop); they apply from the next line event.
     pub fn set_breakpoints(&self, chunk: &str, lines: &[u32]) {
-        replace_breakpoints(&mut lock(self.ctl), chunk, lines);
+        replace_breakpoints(&mut self.state.ctl(), chunk, lines);
     }
 
     /// What the script printed (`print`, `emu.log`) since its host last
@@ -530,11 +578,11 @@ impl<'a> LuaStop<'a> {
         if !self.frames[frame].is_lua {
             return Ok(Vec::new());
         }
+        let Some(k) = self.offset else {
+            return Err("locals are unavailable at this stop".into());
+        };
         let mut out = Vec::new();
         for n in 1..=MAX_VARS {
-            let Some(k) = self.offset else {
-                return Err("locals are unavailable at this stop".into());
-            };
             let r: mlua::Result<(Option<String>, Value)> =
                 self.fns.getlocal.call((self.thread.clone(), k + frame, n));
             let (name, value) = r.map_err(|e| e.to_string())?;
@@ -661,7 +709,11 @@ impl<'a> LuaStop<'a> {
                 for n in 1..=MAX_VARS {
                     let r: mlua::Result<(Option<String>, Value)> =
                         self.fns.getlocal.call((self.thread.clone(), k + frame, n));
-                    let Ok((Some(n2), v)) = r else { break };
+                    // An error is reported, not taken for the end of the
+                    // list (that could resolve a shadowed outer binding).
+                    let (Some(n2), v) = r.map_err(|e| e.to_string())? else {
+                        break;
+                    };
                     if n2 == name {
                         found = Some(v);
                     } else if n2 == "_ENV" {
@@ -676,7 +728,9 @@ impl<'a> LuaStop<'a> {
             for n in 1..=MAX_VARS {
                 let r: mlua::Result<(Option<String>, Value)> =
                     self.fns.getupvalue.call((func.clone(), n));
-                let Ok((Some(n2), v)) = r else { break };
+                let (Some(n2), v) = r.map_err(|e| e.to_string())? else {
+                    break;
+                };
                 if n2 == name {
                     return Ok(v);
                 }
@@ -829,6 +883,25 @@ mod tests {
         }
     }
 
+    /// Run a test body with a deadline: a hook or loop that never yields
+    /// fails the test after 60 s instead of spinning for good.
+    fn within(f: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            f();
+            let _ = tx.send(());
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("the test did not finish within 60 s (a hung hook or loop)")
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the test body panicked (its message is above)")
+            }
+        }
+    }
+
     const CHUNK: &str = "@demo.lua";
 
     /// Lines are numbered from 1; each `--Lx` comment is that line's number.
@@ -977,8 +1050,7 @@ local done = true                     --L9
         assert!(!dbg.armed());
         engine.load_chunk(SCRIPT, CHUNK).expect("load");
         assert!(lock(&seen).is_empty());
-        // The unarmed hook is the budget hook alone: Lua delivered no line
-        // event at all.
+        // Unarmed, a line event returns before it is served or counted.
         assert_eq!(dbg.line_events(), 0);
         // Armed by a breakpoint on a line that never runs: line events flow,
         // nothing stops.
@@ -993,6 +1065,22 @@ local done = true                     --L9
         assert!(dbg.armed());
         dbg.set_breakpoints("@other.lua", &[]);
         assert!(!dbg.armed());
+    }
+
+    #[test]
+    fn a_handler_installed_after_the_breakpoints_arms_them() {
+        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        dbg.set_breakpoints(CHUNK, &[7]);
+        assert!(!dbg.armed());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        dbg.set_handler(Box::new(Recorder {
+            seen: seen.clone(),
+            resumes: VecDeque::new(),
+            evals: Vec::new(),
+        }));
+        assert!(dbg.armed(), "installing the handler arms the breakpoints");
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        assert_eq!(lines(&seen), [Some(7)]);
     }
 
     #[test]
@@ -1051,52 +1139,56 @@ local probe = hits                                                          --L6
 
     #[test]
     fn locals_are_read_inside_a_coroutine() {
-        let script = "\
+        within(|| {
+            let script = "\
 local co = coroutine.wrap(function(n)  --L1
   local inner = n * 2                 --L2
   coroutine.yield(inner)              --L3
 end)                                  --L4
 local got = co(21)                    --L5
 ";
-        let (mut engine, dbg, seen) = session(&[], &["inner", "n"]);
-        dbg.set_breakpoints(CHUNK, &[3]);
-        engine.load_chunk(script, CHUNK).expect("load");
-        let seen = lock(&seen).clone();
-        assert_eq!(seen.len(), 1);
-        assert!(
-            seen[0]
-                .locals
-                .contains(&("inner".to_owned(), "42".to_owned())),
-            "{:?}",
-            seen[0].locals
-        );
-        assert_eq!(seen[0].eval, [Ok("42".to_owned()), Ok("21".to_owned())]);
+            let (mut engine, dbg, seen) = session(&[], &["inner", "n"]);
+            dbg.set_breakpoints(CHUNK, &[3]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            let seen = lock(&seen).clone();
+            assert_eq!(seen.len(), 1);
+            assert!(
+                seen[0]
+                    .locals
+                    .contains(&("inner".to_owned(), "42".to_owned())),
+                "{:?}",
+                seen[0].locals
+            );
+            assert_eq!(seen[0].eval, [Ok("42".to_owned()), Ok("21".to_owned())]);
+        });
     }
 
     #[test]
     fn step_in_passes_through_the_sandboxs_own_lua() {
-        // `pcall` is the sandbox's Lua wrapper (`=budget-guards`), not the
-        // script's: stepping in on line 2 must land in `f` (line 1's body),
-        // never inside the wrapper.
-        let script = "\
+        within(|| {
+            // `pcall` is the sandbox's Lua wrapper (`=budget-guards`), not the
+            // script's: stepping in on line 2 must land in `f` (line 1's body),
+            // never inside the wrapper.
+            let script = "\
 local function f(x) return x + 1 end   --L1
 local ok, v = pcall(f, 41)             --L2
 local after = v                        --L3
 ";
-        let (mut engine, dbg, seen) = session(&[LuaResume::StepIn, LuaResume::StepIn], &[]);
-        dbg.set_breakpoints(CHUNK, &[2]);
-        engine.load_chunk(script, CHUNK).expect("load");
-        let seen = lock(&seen).clone();
-        assert!(seen.len() >= 2, "{seen:?}");
-        for s in &seen {
-            assert_eq!(
-                s.frames[0].source, CHUNK,
-                "a stop outside the script: {s:?}"
-            );
-            assert!(s.frames[0].debugged);
-        }
-        // (Lua cannot name a function called from the host's `pcall`.)
-        assert_eq!(seen[1].line, Some(1));
+            let (mut engine, dbg, seen) = session(&[LuaResume::StepIn, LuaResume::StepIn], &[]);
+            dbg.set_breakpoints(CHUNK, &[2]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            let seen = lock(&seen).clone();
+            assert!(seen.len() >= 2, "{seen:?}");
+            for s in &seen {
+                assert_eq!(
+                    s.frames[0].source, CHUNK,
+                    "a stop outside the script: {s:?}"
+                );
+                assert!(s.frames[0].debugged);
+            }
+            // (Lua cannot name a function called from the host's `pcall`.)
+            assert_eq!(seen[1].line, Some(1));
+        });
     }
 
     #[test]
@@ -1143,9 +1235,10 @@ local r = g()                 --L5
 
     #[test]
     fn a_breakpoint_in_the_emu_run_driver_stops() {
-        // The driver coroutine is created while nothing is armed; a
-        // breakpoint set later must still stop inside it.
-        let script = "\
+        within(|| {
+            // The driver coroutine is created while nothing is armed; a
+            // breakpoint set later must still stop inside it.
+            let script = "\
 emu.run(function()            --L1
   local tick = 0              --L2
   while true do               --L3
@@ -1154,26 +1247,28 @@ emu.run(function()            --L1
   end                         --L6
 end)                          --L7
 ";
-        let (mut engine, dbg, seen) = session(&[], &["tick"]);
-        engine.load_chunk(script, CHUNK).expect("load");
-        let mut nes = synth_nes();
-        engine.on_frame(&mut nes).expect("unarmed frame");
-        assert!(lock(&seen).is_empty());
-        dbg.set_breakpoints(CHUNK, &[5]);
-        engine.on_frame(&mut nes).expect("armed frame");
-        let seen = lock(&seen).clone();
-        assert_eq!(seen.len(), 1, "{seen:?}");
-        assert_eq!(seen[0].line, Some(5));
-        // The first frame ran unarmed (tick 1); this is the second.
-        assert_eq!(seen[0].eval, [Ok("2".to_owned())]);
+            let (mut engine, dbg, seen) = session(&[], &["tick"]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            let mut nes = synth_nes();
+            engine.on_frame(&mut nes).expect("unarmed frame");
+            assert!(lock(&seen).is_empty());
+            dbg.set_breakpoints(CHUNK, &[5]);
+            engine.on_frame(&mut nes).expect("armed frame");
+            let seen = lock(&seen).clone();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0].line, Some(5));
+            // The first frame ran unarmed (tick 1); this is the second.
+            assert_eq!(seen[0].eval, [Ok("2".to_owned())]);
+        });
     }
 
     #[test]
     fn a_coroutine_created_while_armed_is_not_charged_for_lines_later() {
-        // Created while armed, the driver keeps a line mask unless the hook
-        // is refreshed; a disarmed entry must not charge line events to the
-        // budget (each would count as 10,000 instructions).
-        let script = "\
+        within(|| {
+            // Created while armed, the driver keeps a line mask unless the hook
+            // is refreshed; a disarmed entry must not charge line events to the
+            // budget (each would count as 10,000 instructions).
+            let script = "\
 emu.run(function()
   while true do
     local a = 1
@@ -1183,23 +1278,25 @@ emu.run(function()
   end
 end)
 ";
-        let (mut engine, dbg, _seen) = session(&[], &[]);
-        dbg.set_breakpoints(CHUNK, &[100]);
-        engine.load_chunk(script, CHUNK).expect("load (armed)");
-        dbg.set_breakpoints(CHUNK, &[]);
-        engine.set_instruction_budget(25_000);
-        let mut nes = synth_nes();
-        for _ in 0..5 {
-            engine.on_frame(&mut nes).expect("within budget");
-        }
+            let (mut engine, dbg, _seen) = session(&[], &[]);
+            dbg.set_breakpoints(CHUNK, &[100]);
+            engine.load_chunk(script, CHUNK).expect("load (armed)");
+            dbg.set_breakpoints(CHUNK, &[]);
+            engine.set_instruction_budget(25_000);
+            let mut nes = synth_nes();
+            for _ in 0..5 {
+                engine.on_frame(&mut nes).expect("within budget");
+            }
+        });
     }
 
     #[test]
     fn a_kept_coroutine_created_while_armed_is_not_charged_for_lines() {
-        // Not the driver (whose mask is refreshed): a plain coroutine made
-        // while armed keeps its line mask. Disarmed later, its line events
-        // must not be charged to the budget (each would cost 10,000).
-        let script = "\
+        within(|| {
+            // Not the driver (whose mask is refreshed): a plain coroutine made
+            // while armed keeps its line mask. Disarmed later, its line events
+            // must not be charged to the budget (each would cost 10,000).
+            let script = "\
 co = coroutine.wrap(function()
   while true do
     local a = 1
@@ -1210,15 +1307,112 @@ co = coroutine.wrap(function()
 end)
 emu.onFrame(function() co() end)
 ";
-        let (mut engine, dbg, _seen) = session(&[], &[]);
-        dbg.set_breakpoints(CHUNK, &[100]);
-        engine.load_chunk(script, CHUNK).expect("load (armed)");
-        dbg.set_breakpoints(CHUNK, &[]);
-        engine.set_instruction_budget(25_000);
-        let mut nes = synth_nes();
-        for _ in 0..5 {
-            engine.on_frame(&mut nes).expect("within budget");
+            let (mut engine, dbg, _seen) = session(&[], &[]);
+            dbg.set_breakpoints(CHUNK, &[100]);
+            engine.load_chunk(script, CHUNK).expect("load (armed)");
+            dbg.set_breakpoints(CHUNK, &[]);
+            engine.set_instruction_budget(25_000);
+            let mut nes = synth_nes();
+            for _ in 0..5 {
+                engine.on_frame(&mut nes).expect("within budget");
+            }
+        });
+    }
+
+    #[test]
+    fn a_coroutine_inside_the_driver_still_hits_the_budget() {
+        within(|| {
+            // The driver carries its own (refreshed) hook; a coroutine it creates
+            // copies that hook, so a runaway loop there is still capped.
+            let script = "\
+emu.run(function()
+  while true do
+    coroutine.wrap(function() while true do end end)()
+    emu.frameadvance()
+  end
+end)
+";
+            let (mut engine, _dbg, _seen) = session(&[], &[]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            engine.set_instruction_budget(100_000);
+            let mut nes = synth_nes();
+            let e = engine.on_frame(&mut nes).expect_err("budget");
+            assert!(
+                e.to_string().contains(crate::mlua_backend::BUDGET_EXCEEDED),
+                "{e}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_breakpoint_in_a_kept_coroutine_created_unarmed_stops() {
+        within(|| {
+            // A coroutine (not the driver) created while nothing was armed and
+            // resumed every frame: a breakpoint set later must stop inside it.
+            let script = "\
+co = coroutine.wrap(function()       --L1
+  local n = 0                        --L2
+  while true do                      --L3
+    n = n + 1                        --L4
+    coroutine.yield(n)               --L5
+  end                                --L6
+end)                                 --L7
+emu.onFrame(function() co() end)     --L8
+";
+            let (mut engine, dbg, seen) = session(&[], &["n"]);
+            engine.load_chunk(script, CHUNK).expect("load (unarmed)");
+            let mut nes = synth_nes();
+            engine.on_frame(&mut nes).expect("unarmed frame");
+            assert!(lock(&seen).is_empty());
+            dbg.set_breakpoints(CHUNK, &[5]);
+            engine.on_frame(&mut nes).expect("armed frame");
+            let seen = lock(&seen).clone();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0].line, Some(5));
+            assert_eq!(seen[0].eval, [Ok("2".to_owned())]);
+        });
+    }
+
+    #[test]
+    fn coroutine_wrap_keeps_its_semantics_in_the_debuggable_engine() {
+        within(|| {
+            let (mut engine, _dbg, _seen) = session(&[], &[]);
+            engine
+            .load_chunk(
+                "local g = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) return b * 2 end)\n\
+                 assert(g(1) == 2)\n\
+                 assert(g(5) == 10)\n\
+                 local ok, e = pcall(coroutine.wrap(function() error({code = 7}) end))\n\
+                 assert(not ok and e.code == 7)\n",
+                CHUNK,
+            )
+            .expect("wrap semantics");
+        });
+    }
+
+    #[test]
+    fn a_lookup_error_is_reported_not_taken_for_a_missing_local() {
+        // With `getlocal` addressed past the stack it raises; the lookup must
+        // report that, not fall through to the global of the same name.
+        struct Broken(Arc<Mutex<Vec<Result<String, String>>>>);
+        impl LuaStopHandler for Broken {
+            fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume {
+                stop.offset = Some(10_000);
+                let r = stop.evaluate(0, "x").map(|v| v.value);
+                lock(&self.0).push(r);
+                LuaResume::Continue
+            }
         }
+        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let got = Arc::new(Mutex::new(Vec::new()));
+        dbg.set_handler(Box::new(Broken(got.clone())));
+        dbg.set_breakpoints(CHUNK, &[2]);
+        engine
+            .load_chunk("x = 'global'\nlocal y = 1\n", CHUNK)
+            .expect("load");
+        let got = lock(&got).clone();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].is_err(), "fell through to the global: {:?}", got[0]);
     }
 
     #[test]
@@ -1305,22 +1499,24 @@ local probe = answer           --L2
 
     #[test]
     fn a_stop_does_not_charge_the_budget() {
-        // A tiny budget that the script fits; a stop in the middle, served by
-        // a handler that sleeps, must not trip it (waiting runs no VM code).
-        struct Slow;
-        impl LuaStopHandler for Slow {
-            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                LuaResume::Continue
+        within(|| {
+            // A tiny budget that the script fits; a stop in the middle, served by
+            // a handler that sleeps, must not trip it (waiting runs no VM code).
+            struct Slow;
+            impl LuaStopHandler for Slow {
+                fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    LuaResume::Continue
+                }
             }
-        }
-        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
-        engine.set_instruction_budget(20_000);
-        dbg.set_handler(Box::new(Slow));
-        dbg.set_breakpoints(CHUNK, &[2]);
-        engine
-            .load_chunk("local a = 1\nlocal b = a + 1\nlocal c = b\n", CHUNK)
-            .expect("within budget");
+            let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+            engine.set_instruction_budget(20_000);
+            dbg.set_handler(Box::new(Slow));
+            dbg.set_breakpoints(CHUNK, &[2]);
+            engine
+                .load_chunk("local a = 1\nlocal b = a + 1\nlocal c = b\n", CHUNK)
+                .expect("within budget");
+        });
     }
 
     fn synth_nes() -> rustynes_core::Nes {
