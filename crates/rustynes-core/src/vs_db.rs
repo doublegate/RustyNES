@@ -60,10 +60,12 @@
 //! `docs/originality-and-provenance.md` §9. The tags:
 //!
 //! - **\[WIKI-VS\]**: the `NESdev` wiki "Vs. System" page
-//!   (`nesdev_wiki/Vs__System.xhtml`), section "Palette": the 2C03 "is used
+//!   (<https://www.nesdev.org/wiki/Vs._System>, vendored as
+//!   `nesdev_wiki/Vs__System.xhtml`), section "Palette": the 2C03 "is used
 //!   in Duck Hunt and Tennis".
 //! - **\[WIKI-PAL\]**: the `NESdev` wiki "PPU palettes" page
-//!   (`nesdev_wiki/PPU_palettes.xhtml`), sections "2C03 and 2C05" and
+//!   (<https://www.nesdev.org/wiki/PPU_palettes>, vendored as
+//!   `nesdev_wiki/PPU_palettes.xhtml`), sections "2C03 and 2C05" and
 //!   "RP2C04-0001" to "RP2C04-0004", which list the games each PPU serves.
 //!   The page introduces each 2C04 list as what "MAME's source claims", so
 //!   it is a public statement of those assignments, not evidence independent
@@ -74,7 +76,8 @@
 //!   monitors. It does not say where its assignments come from, and it links
 //!   MAME, so it too is not shown to be independent of MAME.
 //! - **\[OM-..\]**: the manufacturers' operator manuals, scanned in the
-//!   Internet Archive's arcade-manual collection (read 2026-12-13); a DIP
+//!   Internet Archive's arcade-manual collection, except \[OM-TE\], which is
+//!   from playchoice.riemen.net (all read 2026-12-13); a DIP
 //!   default is taken only where the manual marks a factory or suggested
 //!   setting. Nintendo: \[OM-SMB\] `vssupermariobros`, \[OM-GR\] `vsgradius`,
 //!   \[OM-EB\] `vsexcitebike`, \[OM-CV\] `vscastlevania`, \[OM-GF\] `vsgolf`,
@@ -207,7 +210,8 @@ const fn entry_dual(
 /// Since v3.7.4 each comment first names the public source for the row's DIP
 /// default, PPU type and `dual_system` flag (the tags are defined in the
 /// module's "Public sources" section), or marks the value pending, and then
-/// keeps the earlier MAME record verbatim.
+/// keeps the earlier MAME record verbatim. Where a kept record says another
+/// row is "above" or "below", it means the pre-v3.7.4 row order.
 /// Each row's first array is its identity key, the second its image key.
 static DB: &[Record] = &[
     // ---- RP2C03 / RC2C03 ----
@@ -625,7 +629,7 @@ static DB: &[Record] = &[
         0x00,
         VsPpuType::Rp2C04_0004,
     ),
-    // Vs. Super Mario Bros..
+    // Vs. Super Mario Bros.
     //   DIP: [OM-SMB] suggested factory settings: switch 5 ON
     //   PPU: [WIKI-PAL] RP2C04-0004 list; [JA]
     //   DualSystem: single: [OM-SMB] installs on one side only, with a jumper IC in place of
@@ -791,7 +795,8 @@ mod tests {
         assert!(!e.dual_system);
     }
 
-    /// HELD BACK (v3.7.4, T-PROV-VSDB-MAME). Data East's installation and
+    /// HELD BACK (v3.7.4, found by T-PROV-VSDB-MAME, tracked as
+    /// T-PROV-VSDB-PENDING). Data East's installation and
     /// service manual for Vs. TKO Boxing (Internet Archive `vstkoboxing`,
     /// Table 1, "P.P.U. SELECTION") gives `RP2C04 0004` for DIP switches 6-8
     /// OFF, the setting the row's DIP default selects. The row carries the
@@ -803,7 +808,7 @@ mod tests {
     /// table names the PPU the switch setting expects rather than the PPU
     /// shipped).
     #[test]
-    #[ignore = "held back: the TKO Boxing manual documents RP2C04-0004; changing the row moves Vs. output (T-PROV-VSDB-MAME)"]
+    #[ignore = "held back: the TKO Boxing manual documents RP2C04-0004; changing the row moves Vs. output (T-PROV-VSDB-PENDING)"]
     fn tko_boxing_documented_ppu_is_2c04_0004() {
         let image = [
             0xb8, 0x15, 0x8a, 0x64, 0xa1, 0xc8, 0xb6, 0x7b, 0x53, 0x0a, 0x01, 0x06, 0x78, 0x77,
@@ -875,6 +880,25 @@ mod tests {
             assert_eq!(row.entry.vs_ppu_type, ppu, "{name}: PPU");
             assert!(!row.entry.dual_system, "{name}: single-system");
         }
+    }
+
+    /// The other manual-sourced facts that do not move with the held-back
+    /// TKO Boxing PPU: the `dual_system` flags the Duck Hunt, Tennis and TKO
+    /// Boxing manuals state, and TKO Boxing's switches 6-8, which its manual
+    /// requires OFF.
+    #[test]
+    fn manual_sourced_flags_and_tko_switches_hold() {
+        let row = |prefix: [u8; 4]| {
+            let mut rows = DB.iter().filter(move |r| r.image[..4] == prefix);
+            let row = rows.next().expect("row present");
+            assert!(rows.next().is_none(), "image-key prefix is ambiguous");
+            row.entry
+        };
+        assert!(!row([0x16, 0x0d, 0x43, 0xde]).dual_system, "Duck Hunt");
+        assert!(row([0x52, 0x93, 0x4e, 0x98]).dual_system, "Tennis");
+        let tko = row([0xb8, 0x15, 0x8a, 0x64]);
+        assert!(!tko.dual_system, "TKO Boxing");
+        assert_eq!(tko.vs_dip & 0xE0, 0x00, "TKO Boxing: switches 6-8 OFF");
     }
 
     #[test]

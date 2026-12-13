@@ -624,7 +624,7 @@ cycle-accurate core later replaced.
   type and a DualSystem flag) was checked against public, non-code sources,
   with no emulator source opened: the NESdev wiki, John's Arcade's Vs. PPU
   list, and the operator manuals Nintendo and Data East shipped (scans in the
-  Internet Archive). Each row now names its source, the table is regrouped by
+  Internet Archive, and the Vs. Tennis manual from playchoice.riemen.net). Each row now names its source, the table is regrouped by
   PPU under the wiki's names, and the old MAME comments are kept verbatim.
   37 values are sourced and 19 have no public source (kept as they were,
   listed in `docs/originality-and-provenance.md` §9). One differs: Data
