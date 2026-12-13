@@ -1,0 +1,1148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Source-level debugging of a loaded Lua script (v3.7.4 `DB-4`).
+//!
+//! Behind the `lua-debug` feature, native (mlua) backend only. The host that
+//! wants to debug a script builds its engine with
+//! [`crate::ScriptEngine::new_debuggable`], which returns the engine and a
+//! [`LuaDebugger`] handle; it loads the script with
+//! [`crate::ScriptEngine::load_chunk`] under a chunk name it chose (the DAP
+//! adapter uses `@` plus the script's path), sets line breakpoints on that
+//! chunk name, and registers a [`LuaStopHandler`]. Nothing else in the crate
+//! changes: [`crate::ScriptEngine::new`] builds exactly the engine it always
+//! built, and no host but `rustynes-dap` asks for a debuggable one.
+//!
+//! # The hook is the budget hook, widened only while something is armed
+//!
+//! Lua 5.4 has one hook per state. The sandbox already owns it: every entry
+//! point (`load`, `on_frame`, the host-fired events) installs a count hook
+//! every 10,000 VM instructions that enforces the per-frame instruction
+//! budget, and removes it on the way out. The debugger does not add a second
+//! hook; it widens that one. At each install the backend asks
+//! `State::armed`: when a breakpoint is set, a step is pending or a pause
+//! was requested, the hook also asks for line events, and a line event runs
+//! `on_line`; otherwise the install is byte-for-byte the budget hook it
+//! always was, so a script with no breakpoints runs at its usual speed even
+//! with a debugger attached. The count events keep their budget meaning
+//! either way, and waiting at a stop runs no VM instruction, so a stop never
+//! charges the budget.
+//!
+//! # A stop blocks inside the hook
+//!
+//! A stop is served on the hook's own stack: `on_line` hands a [`LuaStop`]
+//! to the handler, and the handler answers the client's requests (stack,
+//! scopes, variables, evaluate) through it until the client resumes. The Lua
+//! state is single-threaded and the script's frame is live only while the
+//! hook runs, so this is the one place its locals can be read. Lua disables
+//! hooks while a hook runs, so the inspection calls below cannot re-enter
+//! the debugger.
+//!
+//! # Locals and upvalues come from Lua's own `debug` library
+//!
+//! mlua's safe API exposes a frame's source, line and function, but not its
+//! locals or upvalues; those are `debug.getlocal` and `debug.getupvalue`,
+//! and mlua refuses to load the `debug` library into a safe state. So the
+//! debuggable engine is the one place this crate builds its state with
+//! `Lua::unsafe_new_with` (see [`crate::ScriptEngine::new_debuggable`] for
+//! the safety argument): it keeps `getlocal`, `getupvalue` and `getinfo`
+//! as host-held function handles and then removes `debug` from the globals,
+//! exactly as the ordinary sandbox does, before any script code runs. The
+//! script cannot reach the library; only this module calls those three, and
+//! only to read.
+//!
+//! # Inspection never runs script code
+//!
+//! Values are rendered without metamethods: a table is walked with raw
+//! `next` (no `__pairs`, no `__index`), and nothing calls `tostring`, so a
+//! `__tostring` or `__index` written by the script never runs while the
+//! script is stopped. What a client sees is the frame as it is.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use mlua::debug::Debug;
+use mlua::{Function, Lua, Table, Thread, Value, VmState};
+
+/// The most frames a stack trace walks.
+pub const MAX_FRAMES: usize = 64;
+/// The most locals or upvalues read from one frame.
+pub const MAX_VARS: usize = 200;
+/// The most entries one table expansion lists.
+pub const MAX_CHILDREN: usize = 256;
+/// The most characters of a string value shown.
+pub const MAX_STRING_CHARS: usize = 200;
+/// The deepest level probed when matching `debug.getlocal`'s level numbering
+/// to the hook's (see [`LuaStop::level_offset`]).
+const MAX_LEVEL_PROBE: usize = 8;
+
+/// Why a script stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LuaStopReason {
+    /// A line breakpoint.
+    Breakpoint,
+    /// A step finished.
+    Step,
+    /// The client asked the Lua thread to pause; it stopped at the next line
+    /// of a debugged chunk.
+    Pause,
+}
+
+/// How the handler resumes a stopped script.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LuaResume {
+    /// Run until the next breakpoint.
+    Continue,
+    /// Stop at the next line of a debugged chunk, entering calls.
+    StepIn,
+    /// Stop at the next line in this function or a caller.
+    StepOver,
+    /// Stop at the next line in a caller.
+    StepOut,
+    /// End the session: the current script call fails with
+    /// [`ABORTED`] and every later stop is suppressed.
+    Abort,
+}
+
+/// The error message a script call fails with after [`LuaResume::Abort`].
+pub const ABORTED: &str = "the Lua debugger ended the session";
+
+/// One frame of a Lua stack trace (innermost first).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LuaFrame {
+    /// The function's name, as Lua reports it, or a placeholder.
+    pub name: String,
+    /// The chunk name of the function's source (`@path`, `=name`, ...).
+    pub source: String,
+    /// The current line, for a Lua function.
+    pub line: Option<u32>,
+    /// Whether the frame is in a chunk loaded with
+    /// [`crate::ScriptEngine::load_chunk`] (the script being debugged), as
+    /// opposed to the sandbox's own Lua or a host function.
+    pub debugged: bool,
+}
+
+/// One variable, rendered.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LuaVar {
+    /// The name (a local's or upvalue's name, or a table key).
+    pub name: String,
+    /// The value as text.
+    pub value: String,
+    /// Lua's type name (`number`, `table`, ...).
+    pub type_name: &'static str,
+    /// A handle for [`LuaStop::children`] when the value is a table.
+    pub children: Option<usize>,
+}
+
+/// Serves one stop. Implemented by the host (the DAP adapter).
+pub trait LuaStopHandler: Send {
+    /// The script is stopped; answer the client through `stop` until it
+    /// resumes.
+    fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume;
+}
+
+/// A pending step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    None,
+    In,
+    /// Stop when the stack is no deeper than this.
+    Over(usize),
+    /// Stop when the stack is shallower than this.
+    Out(usize),
+}
+
+struct Ctl {
+    breakpoints: HashMap<String, BTreeSet<u32>>,
+    chunks: BTreeSet<String>,
+    step: Step,
+    pause: bool,
+    aborted: bool,
+}
+
+/// The `debug` library functions the debugger keeps (never script-visible).
+pub(crate) struct DebugFns {
+    pub(crate) getlocal: Function,
+    pub(crate) getupvalue: Function,
+    pub(crate) getinfo: Function,
+}
+
+/// The debugger state the hook and the [`LuaDebugger`] handle share.
+pub(crate) struct State {
+    ctl: Mutex<Ctl>,
+    handler: Mutex<Option<Box<dyn LuaStopHandler>>>,
+    fns: DebugFns,
+    /// Line events the hook has delivered (only an armed hook asks for
+    /// them, so this stays 0 while nothing is armed).
+    line_events: AtomicU64,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    pub(crate) fn new(fns: DebugFns) -> Self {
+        Self {
+            ctl: Mutex::new(Ctl {
+                breakpoints: HashMap::new(),
+                chunks: BTreeSet::new(),
+                step: Step::None,
+                pause: false,
+                aborted: false,
+            }),
+            handler: Mutex::new(None),
+            fns,
+            line_events: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether the hook needs line events: a breakpoint is set, a step is
+    /// pending, or a pause was requested (and a handler is there to serve the
+    /// stop). When this is `false` the backend installs the plain budget
+    /// hook.
+    pub(crate) fn armed(&self) -> bool {
+        let ctl = lock(&self.ctl);
+        !ctl.aborted
+            && (ctl.pause
+                || ctl.step != Step::None
+                || ctl.breakpoints.values().any(|s| !s.is_empty()))
+            && lock(&self.handler).is_some()
+    }
+
+    pub(crate) fn register_chunk(&self, name: &str) {
+        lock(&self.ctl).chunks.insert(name.to_owned());
+    }
+}
+
+/// The host's handle on a debuggable engine's debugger.
+#[derive(Clone)]
+pub struct LuaDebugger(pub(crate) Arc<State>);
+
+impl LuaDebugger {
+    /// Replace the line breakpoints of one chunk (its name as given to
+    /// [`crate::ScriptEngine::load_chunk`]). Lines are 1-based. Takes effect
+    /// at the next script entry (the hook is installed per entry).
+    pub fn set_breakpoints(&self, chunk: &str, lines: &[u32]) {
+        let mut ctl = lock(&self.0.ctl);
+        if lines.is_empty() {
+            ctl.breakpoints.remove(chunk);
+        } else {
+            ctl.breakpoints
+                .insert(chunk.to_owned(), lines.iter().copied().collect());
+        }
+    }
+
+    /// Install the handler that serves stops.
+    pub fn set_handler(&self, handler: Box<dyn LuaStopHandler>) {
+        *lock(&self.0.handler) = Some(handler);
+    }
+
+    /// Stop at the next line of a debugged chunk.
+    pub fn request_pause(&self) {
+        lock(&self.0.ctl).pause = true;
+    }
+
+    /// Whether the next script entry installs the line hook (a breakpoint, a
+    /// step or a pause is armed). `false` means the entry runs with the
+    /// budget hook alone.
+    #[must_use]
+    pub fn armed(&self) -> bool {
+        self.0.armed()
+    }
+
+    /// How many line events the hook has delivered so far. Zero for a
+    /// session that never armed anything: the unarmed hook is the budget
+    /// hook alone and asks Lua for no line events at all.
+    #[must_use]
+    pub fn line_events(&self) -> u64 {
+        self.0.line_events.load(Ordering::Relaxed)
+    }
+
+    /// Whether a handler ended the session with [`LuaResume::Abort`].
+    #[must_use]
+    pub fn aborted(&self) -> bool {
+        lock(&self.0.ctl).aborted
+    }
+}
+
+/// The depth of the current stack (every level, Lua and host).
+fn depth(lua: &Lua) -> usize {
+    let mut n = 0;
+    while n < 10_000 && lua.inspect_stack(n, |_| ()).is_some() {
+        n += 1;
+    }
+    n
+}
+
+/// The line hook: decide whether to stop here, and serve the stop.
+///
+/// # Errors
+///
+/// [`ABORTED`] after the handler ends the session, which fails the script
+/// call that was running.
+pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Result<VmState> {
+    state.line_events.fetch_add(1, Ordering::Relaxed);
+    let source = debug
+        .source()
+        .source
+        .map_or_default(std::borrow::Cow::into_owned);
+    let line = debug
+        .current_line()
+        .and_then(|l| u32::try_from(l).ok())
+        .unwrap_or(0);
+    let reason = {
+        let mut ctl = lock(&state.ctl);
+        if ctl.aborted {
+            return Err(mlua::Error::RuntimeError(ABORTED.into()));
+        }
+        // Only the debugged chunks stop: the sandbox's own Lua (its `pcall`
+        // wrappers, the prelude) is stepped through, never shown as a stop.
+        if !ctl.chunks.contains(&source) {
+            return Ok(VmState::Continue);
+        }
+        let step_done = match ctl.step {
+            Step::None => false,
+            Step::In => true,
+            Step::Over(d) => depth(lua) <= d,
+            Step::Out(d) => depth(lua) < d,
+        };
+        if ctl.pause {
+            ctl.pause = false;
+            Some(LuaStopReason::Pause)
+        } else if step_done {
+            Some(LuaStopReason::Step)
+        } else if ctl
+            .breakpoints
+            .get(&source)
+            .is_some_and(|s| s.contains(&line))
+        {
+            Some(LuaStopReason::Breakpoint)
+        } else {
+            None
+        }
+    };
+    let Some(reason) = reason else {
+        return Ok(VmState::Continue);
+    };
+    // Take the handler out while it runs, so a handler that touches the
+    // debugger handle (a breakpoint change during the stop) cannot deadlock.
+    let Some(mut handler) = lock(&state.handler).take() else {
+        return Ok(VmState::Continue);
+    };
+    let resume = {
+        let chunks = lock(&state.ctl).chunks.clone();
+        let mut stop = LuaStop::new(lua, state, reason, &chunks);
+        handler.on_stop(&mut stop)
+    };
+    *lock(&state.handler) = Some(handler);
+    let d = depth(lua);
+    let step = match resume {
+        LuaResume::Continue => Step::None,
+        LuaResume::StepIn => Step::In,
+        LuaResume::StepOver => Step::Over(d),
+        LuaResume::StepOut => Step::Out(d),
+        LuaResume::Abort => {
+            let mut ctl = lock(&state.ctl);
+            ctl.aborted = true;
+            ctl.step = Step::None;
+            drop(ctl);
+            return Err(mlua::Error::RuntimeError(ABORTED.into()));
+        }
+    };
+    lock(&state.ctl).step = step;
+    Ok(VmState::Continue)
+}
+
+struct FrameInfo {
+    view: LuaFrame,
+    func: Function,
+    is_lua: bool,
+}
+
+/// A stopped script, valid while the handler runs.
+pub struct LuaStop<'a> {
+    lua: &'a Lua,
+    fns: &'a DebugFns,
+    ctl: &'a Mutex<Ctl>,
+    reason: LuaStopReason,
+    frames: Vec<FrameInfo>,
+    handles: Vec<Table>,
+    thread: Thread,
+    /// The level `debug.getinfo(thread, level)` gives the stopped frame
+    /// (see [`LuaStop::level_offset`]); `None`: locals are unavailable.
+    offset: Option<usize>,
+}
+
+impl<'a> LuaStop<'a> {
+    fn new(
+        lua: &'a Lua,
+        state: &'a State,
+        reason: LuaStopReason,
+        chunks: &BTreeSet<String>,
+    ) -> Self {
+        let fns = &state.fns;
+        let mut frames = Vec::new();
+        for level in 0..MAX_FRAMES {
+            let Some(f) = lua.inspect_stack(level, |d| {
+                let src = d.source();
+                let source = src.source.as_deref().map_or_default(str::to_owned);
+                let is_lua = src.what != "C";
+                let name = d.names().name.map_or_else(
+                    || {
+                        if src.what == "main" {
+                            "(main chunk)".to_owned()
+                        } else if is_lua {
+                            "(anonymous function)".to_owned()
+                        } else {
+                            "(host function)".to_owned()
+                        }
+                    },
+                    std::borrow::Cow::into_owned,
+                );
+                let line = d.current_line().and_then(|l| u32::try_from(l).ok());
+                FrameInfo {
+                    view: LuaFrame {
+                        debugged: chunks.contains(&source),
+                        name,
+                        source,
+                        line,
+                    },
+                    func: d.function(),
+                    is_lua,
+                }
+            }) else {
+                break;
+            };
+            frames.push(f);
+        }
+        let mut stop = Self {
+            lua,
+            fns,
+            ctl: &state.ctl,
+            reason,
+            frames,
+            handles: Vec::new(),
+            thread: lua.current_thread(),
+            offset: None,
+        };
+        stop.offset = stop.level_offset();
+        stop
+    }
+
+    /// Match `debug.getinfo`'s level numbering to the hook's: the level at
+    /// which `getinfo` reports the stopped function is the offset every
+    /// `getlocal` call adds. It is found, not assumed, because it depends on
+    /// how the host's call into `getinfo` sits on the Lua stack. Every call
+    /// also names the running thread. That is belt and braces: mlua already
+    /// runs a call made from a coroutine's hook on that coroutine, and a
+    /// variant without the argument passes the coroutine test too. A frame
+    /// is identified by its
+    /// function's address, so recursion cannot confuse it (the innermost
+    /// match is the stopped frame).
+    fn level_offset(&self) -> Option<usize> {
+        let top = self.frames.first()?;
+        let want = top.func.to_pointer();
+        let matches = |info: mlua::Result<Option<Table>>| {
+            info.ok()
+                .flatten()
+                .and_then(|t| t.raw_get::<Option<Function>>("func").ok().flatten())
+                .is_some_and(|f| f.to_pointer() == want)
+        };
+        for k in 0..MAX_LEVEL_PROBE {
+            let info = self
+                .fns
+                .getinfo
+                .call::<Option<Table>>((self.thread.clone(), k, "f"));
+            if matches(info) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    /// Replace one chunk's line breakpoints while stopped (a client may edit
+    /// them at a stop); they apply from the next line event.
+    pub fn set_breakpoints(&self, chunk: &str, lines: &[u32]) {
+        let mut ctl = lock(self.ctl);
+        if lines.is_empty() {
+            ctl.breakpoints.remove(chunk);
+        } else {
+            ctl.breakpoints
+                .insert(chunk.to_owned(), lines.iter().copied().collect());
+        }
+    }
+
+    /// Why the script stopped.
+    #[must_use]
+    pub const fn reason(&self) -> LuaStopReason {
+        self.reason
+    }
+
+    /// The stack, innermost first.
+    #[must_use]
+    pub fn frames(&self) -> Vec<LuaFrame> {
+        self.frames.iter().map(|f| f.view.clone()).collect()
+    }
+
+    /// The locals of frame `frame` (an index into [`Self::frames`]), in
+    /// declaration order. Lua's internal temporaries (names starting `(`)
+    /// are left out.
+    ///
+    /// # Errors
+    ///
+    /// No such frame, or the locals cannot be addressed at this stop.
+    pub fn locals(&mut self, frame: usize) -> Result<Vec<LuaVar>, String> {
+        if frame >= self.frames.len() {
+            return Err(format!("no Lua frame {frame}"));
+        }
+        if !self.frames[frame].is_lua {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for n in 1..=MAX_VARS {
+            let Some(k) = self.offset else {
+                return Err("locals are unavailable at this stop".into());
+            };
+            let r: mlua::Result<(Option<String>, Value)> =
+                self.fns.getlocal.call((self.thread.clone(), k + frame, n));
+            let (name, value) = r.map_err(|e| e.to_string())?;
+            let Some(name) = name else { break };
+            if name.starts_with('(') {
+                continue;
+            }
+            out.push(self.render(name, &value));
+        }
+        Ok(out)
+    }
+
+    /// The upvalues of frame `frame`'s function (`_ENV`, the globals, is
+    /// left out).
+    ///
+    /// # Errors
+    ///
+    /// No such frame.
+    pub fn upvalues(&mut self, frame: usize) -> Result<Vec<LuaVar>, String> {
+        let Some(f) = self.frames.get(frame) else {
+            return Err(format!("no Lua frame {frame}"));
+        };
+        // A host function's upvalues are mlua's own (the boxed Rust
+        // callback); they are not the script's and are never shown.
+        if !f.is_lua {
+            return Ok(Vec::new());
+        }
+        let func = f.func.clone();
+        let mut out = Vec::new();
+        for n in 1..=MAX_VARS {
+            let (name, value): (Option<String>, Value) = self
+                .fns
+                .getupvalue
+                .call((func.clone(), n))
+                .map_err(|e| e.to_string())?;
+            let Some(name) = name else { break };
+            if name == "_ENV" {
+                continue;
+            }
+            out.push(self.render(name, &value));
+        }
+        Ok(out)
+    }
+
+    /// The entries of a table a [`LuaVar::children`] handle names, read raw
+    /// (no metamethod runs), at most [`MAX_CHILDREN`], array part first.
+    ///
+    /// # Errors
+    ///
+    /// The handle is not one this stop issued.
+    pub fn children(&mut self, handle: usize) -> Result<Vec<LuaVar>, String> {
+        let t = self
+            .handles
+            .get(handle)
+            .cloned()
+            .ok_or_else(|| format!("no Lua table handle {handle}"))?;
+        let mut entries: Vec<(Value, Value)> = Vec::new();
+        for pair in t.pairs::<Value, Value>() {
+            let (k, v) = pair.map_err(|e| e.to_string())?;
+            entries.push((k, v));
+            if entries.len() >= MAX_CHILDREN {
+                break;
+            }
+        }
+        entries.sort_by_key(|(k, _)| key_order(k));
+        Ok(entries
+            .into_iter()
+            .map(|(k, v)| {
+                let name = match &k {
+                    Value::String(s) => s.to_string_lossy(),
+                    Value::Integer(i) => format!("[{i}]"),
+                    other => format!("[{}]", plain(other)),
+                };
+                self.render(name, &v)
+            })
+            .collect())
+    }
+
+    /// Evaluate a name or a dotted path (`player.pos.x`) in frame `frame`:
+    /// the innermost local of that name, then an upvalue, then a global;
+    /// each `.field` is a raw table read. Nothing else is evaluated: an
+    /// expression could run script code.
+    ///
+    /// # Errors
+    ///
+    /// Not a name, or a name or field that does not resolve.
+    pub fn evaluate(&mut self, frame: usize, expr: &str) -> Result<LuaVar, String> {
+        let mut parts = expr.trim().split('.');
+        let head = parts.next().unwrap_or("");
+        let is_name = |s: &str| {
+            !s.is_empty()
+                && !s.starts_with(|c: char| c.is_ascii_digit())
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if !is_name(head) {
+            return Err(format!("`{expr}` is not a Lua name or a dotted path"));
+        }
+        let mut value = self.lookup(frame, head)?;
+        for field in parts {
+            if !is_name(field) {
+                return Err(format!("`{field}` is not a field name"));
+            }
+            let Value::Table(t) = &value else {
+                return Err(format!("not a table before `.{field}`"));
+            };
+            value = t.raw_get(field).map_err(|e| e.to_string())?;
+        }
+        Ok(self.render(expr.trim().to_owned(), &value))
+    }
+
+    fn lookup(&self, frame: usize, name: &str) -> Result<Value, String> {
+        // The innermost binding wins: Lua's later local of a name shadows an
+        // earlier one, and `getlocal` lists them in declaration order.
+        let mut found = None;
+        if self.frames.get(frame).is_some_and(|f| f.is_lua) {
+            for n in 1..=MAX_VARS {
+                let Some(k) = self.offset else { break };
+                let r: mlua::Result<(Option<String>, Value)> =
+                    self.fns.getlocal.call((self.thread.clone(), k + frame, n));
+                let Ok((Some(n2), v)) = r else { break };
+                if n2 == name {
+                    found = Some(v);
+                }
+            }
+            if found.is_some() {
+                return Ok(found.unwrap_or(Value::Nil));
+            }
+            let func = self.frames[frame].func.clone();
+            for n in 1..=MAX_VARS {
+                let r: mlua::Result<(Option<String>, Value)> =
+                    self.fns.getupvalue.call((func.clone(), n));
+                let Ok((Some(n2), v)) = r else { break };
+                if n2 == name {
+                    return Ok(v);
+                }
+            }
+        }
+        let g: Value = self
+            .lua
+            .globals()
+            .raw_get(name)
+            .map_err(|e| e.to_string())?;
+        if g.is_nil() {
+            Err(format!(
+                "`{name}` is not a local, an upvalue or a global here"
+            ))
+        } else {
+            Ok(g)
+        }
+    }
+
+    fn render(&mut self, name: String, value: &Value) -> LuaVar {
+        let type_name = value.type_name();
+        let children = if let Value::Table(t) = value {
+            self.handles.push(t.clone());
+            Some(self.handles.len() - 1)
+        } else {
+            None
+        };
+        let text = match value {
+            Value::Table(t) => {
+                let n = t.raw_len();
+                if n > 0 {
+                    format!("table [{n}]")
+                } else {
+                    "table".to_owned()
+                }
+            }
+            other => plain(other),
+        };
+        LuaVar {
+            name,
+            value: text,
+            type_name,
+            children,
+        }
+    }
+}
+
+/// A scalar rendered without metamethods.
+fn plain(v: &Value) -> String {
+    match v {
+        Value::Nil => "nil".into(),
+        Value::Boolean(b) => b.to_string(),
+        Value::Integer(i) => i.to_string(),
+        Value::Number(n) => {
+            if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
+                format!("{n:.1}")
+            } else {
+                n.to_string()
+            }
+        }
+        Value::String(s) => {
+            let s = s.to_string_lossy();
+            let mut short: String = s.chars().take(MAX_STRING_CHARS).collect();
+            if s.chars().count() > MAX_STRING_CHARS {
+                short.push_str("...");
+            }
+            format!("{short:?}")
+        }
+        other => other.type_name().to_owned(),
+    }
+}
+
+/// Sort key: integer keys in numeric order, then everything else by text.
+fn key_order(k: &Value) -> (u8, i64, String) {
+    match k {
+        Value::Integer(i) => (0, *i, String::new()),
+        Value::String(s) => (1, 0, s.to_string_lossy()),
+        other => (2, 0, plain(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+    use crate::ScriptEngine;
+
+    /// What one stop showed.
+    #[derive(Clone, Debug)]
+    struct Seen {
+        reason: LuaStopReason,
+        line: Option<u32>,
+        frames: Vec<LuaFrame>,
+        locals: Vec<(String, String)>,
+        upvalues: Vec<(String, String)>,
+        /// The children of the first table-valued local, if any.
+        children: Vec<(String, String)>,
+        eval: Vec<Result<String, String>>,
+    }
+
+    /// Records each stop and resumes as scripted (then `Continue`).
+    struct Recorder {
+        seen: Arc<Mutex<Vec<Seen>>>,
+        resumes: VecDeque<LuaResume>,
+        evals: Vec<&'static str>,
+    }
+
+    impl LuaStopHandler for Recorder {
+        fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume {
+            let frames = stop.frames();
+            let locals = stop.locals(0).expect("locals");
+            let upvalues = stop.upvalues(0).expect("upvalues");
+            let children = locals
+                .iter()
+                .find_map(|v| v.children)
+                .map_or_default(|h| stop.children(h).expect("children"));
+            let eval = self
+                .evals
+                .iter()
+                .map(|e| stop.evaluate(0, e).map(|v| v.value))
+                .collect();
+            let pairs = |v: Vec<LuaVar>| v.into_iter().map(|v| (v.name, v.value)).collect();
+            lock(&self.seen).push(Seen {
+                reason: stop.reason(),
+                line: frames.first().and_then(|f| f.line),
+                frames,
+                locals: pairs(locals),
+                upvalues: pairs(upvalues),
+                children: pairs(children),
+                eval,
+            });
+            self.resumes.pop_front().unwrap_or(LuaResume::Continue)
+        }
+    }
+
+    const CHUNK: &str = "@demo.lua";
+
+    /// Lines are numbered from 1; each `--Lx` comment is that line's number.
+    const SCRIPT: &str = "\
+local scale = 3                       --L1
+local function add(a, b)              --L2
+  local sum = a + b                   --L3
+  return sum * scale                  --L4
+end                                   --L5
+local t = { 10, 20, name = 'pt' }     --L6
+local r = add(t[1], t[2])             --L7
+total = r                             --L8
+local done = true                     --L9
+";
+
+    fn session(
+        resumes: &[LuaResume],
+        evals: &[&'static str],
+    ) -> (ScriptEngine, LuaDebugger, Arc<Mutex<Vec<Seen>>>) {
+        let (engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        dbg.set_handler(Box::new(Recorder {
+            seen: seen.clone(),
+            resumes: resumes.iter().copied().collect(),
+            evals: evals.to_vec(),
+        }));
+        (engine, dbg, seen)
+    }
+
+    fn lines(seen: &Arc<Mutex<Vec<Seen>>>) -> Vec<Option<u32>> {
+        lock(seen).iter().map(|s| s.line).collect()
+    }
+
+    #[test]
+    fn a_breakpoint_stops_with_locals_upvalues_and_tables() {
+        let (mut engine, dbg, seen) = session(&[], &["sum", "a", "scale", "nope"]);
+        dbg.set_breakpoints(CHUNK, &[4]);
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        let s = &seen[0];
+        assert_eq!(s.reason, LuaStopReason::Breakpoint);
+        assert_eq!(s.line, Some(4));
+        // The innermost frame is `add`, called from the main chunk.
+        assert_eq!(s.frames[0].name, "add");
+        assert!(s.frames[0].debugged);
+        assert_eq!(s.frames[0].source, CHUNK);
+        assert!(
+            s.frames
+                .iter()
+                .any(|f| f.name == "(main chunk)" && f.line == Some(7))
+        );
+        assert_eq!(
+            s.locals,
+            [
+                ("a".into(), "10".into()),
+                ("b".into(), "20".into()),
+                ("sum".into(), "30".into())
+            ]
+        );
+        assert_eq!(s.upvalues, [("scale".to_owned(), "3".to_owned())]);
+        assert_eq!(
+            s.eval,
+            [
+                Ok("30".to_owned()),
+                Ok("10".to_owned()),
+                Ok("3".to_owned()),
+                Err("`nope` is not a local, an upvalue or a global here".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_local_expands_raw_and_a_dotted_path_evaluates() {
+        let (mut engine, dbg, seen) = session(&[], &["t.name", "t"]);
+        dbg.set_breakpoints(CHUNK, &[7]);
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1);
+        let s = &seen[0];
+        assert_eq!(s.line, Some(7));
+        assert_eq!(
+            s.children,
+            [
+                ("[1]".to_owned(), "10".to_owned()),
+                ("[2]".to_owned(), "20".to_owned()),
+                ("name".to_owned(), "\"pt\"".to_owned())
+            ]
+        );
+        assert_eq!(
+            s.eval,
+            [Ok("\"pt\"".to_owned()), Ok("table [2]".to_owned())]
+        );
+    }
+
+    #[test]
+    fn step_over_stays_in_the_caller() {
+        let (mut engine, dbg, seen) = session(&[LuaResume::StepOver, LuaResume::StepOver], &[]);
+        dbg.set_breakpoints(CHUNK, &[7]);
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        assert_eq!(lines(&seen), [Some(7), Some(8), Some(9)]);
+        let seen = lock(&seen).clone();
+        assert_eq!(seen[1].reason, LuaStopReason::Step);
+        // At line 8 `r` holds `add`'s result.
+        assert!(
+            seen[1].locals.contains(&("r".to_owned(), "90".to_owned())),
+            "{:?}",
+            seen[1].locals
+        );
+    }
+
+    #[test]
+    fn step_in_enters_the_callee_and_step_out_returns() {
+        let (mut engine, dbg, seen) = session(&[LuaResume::StepIn, LuaResume::StepOut], &[]);
+        dbg.set_breakpoints(CHUNK, &[7]);
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        let got: Vec<_> = seen
+            .iter()
+            .map(|s| (s.line, s.frames[0].name.clone()))
+            .collect();
+        // In: line 3 of `add`. Out: back in the main chunk, still on line 7
+        // (the assignment of `add`'s result finishes there).
+        assert_eq!(got[0], (Some(7), "(main chunk)".to_owned()));
+        assert_eq!(got[1], (Some(3), "add".to_owned()));
+        assert_eq!(got[2].1, "(main chunk)");
+        assert!(matches!(got[2].0, Some(7 | 8)), "{got:?}");
+    }
+
+    #[test]
+    fn a_pause_request_stops_at_the_next_line() {
+        let (mut engine, dbg, seen) = session(&[], &[]);
+        dbg.request_pause();
+        assert!(dbg.armed());
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].reason, LuaStopReason::Pause);
+        assert_eq!(seen[0].line, Some(1));
+        assert!(!dbg.armed(), "the pause is spent");
+    }
+
+    #[test]
+    fn nothing_is_armed_without_a_breakpoint_step_or_pause() {
+        let (mut engine, dbg, seen) = session(&[], &[]);
+        assert!(!dbg.armed());
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        assert!(lock(&seen).is_empty());
+        // The unarmed hook is the budget hook alone: Lua delivered no line
+        // event at all.
+        assert_eq!(dbg.line_events(), 0);
+        // Armed by a breakpoint on a line that never runs: line events flow,
+        // nothing stops.
+        dbg.set_breakpoints(CHUNK, &[100]);
+        engine.load_chunk(SCRIPT, CHUNK).expect("load");
+        assert!(dbg.line_events() > 0);
+        assert!(lock(&seen).is_empty());
+        dbg.set_breakpoints(CHUNK, &[]);
+        // A breakpoint in another chunk name arms the hook but never stops
+        // in this one; clearing it disarms.
+        dbg.set_breakpoints("@other.lua", &[1]);
+        assert!(dbg.armed());
+        dbg.set_breakpoints("@other.lua", &[]);
+        assert!(!dbg.armed());
+    }
+
+    #[test]
+    fn a_handler_is_required_to_arm() {
+        let (_engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        dbg.set_breakpoints(CHUNK, &[1]);
+        assert!(!dbg.armed(), "no handler: the plain budget hook");
+    }
+
+    #[test]
+    fn abort_fails_the_running_call_and_disarms() {
+        let (mut engine, dbg, seen) = session(&[LuaResume::Abort], &[]);
+        dbg.set_breakpoints(CHUNK, &[3]);
+        let e = engine.load_chunk(SCRIPT, CHUNK).expect_err("aborted");
+        assert!(e.to_string().contains(ABORTED), "{e}");
+        assert!(dbg.aborted());
+        assert!(!dbg.armed());
+        assert_eq!(lock(&seen).len(), 1);
+    }
+
+    #[test]
+    fn inspection_runs_no_metamethod() {
+        let script = "\
+local hits = 0                                                   --L1
+local mt = { __index = function() hits = hits + 1 return 1 end,  --L2
+             __tostring = function() hits = hits + 1 return 'x' end } --L3
+local p = setmetatable({ x = 5 }, mt)                            --L4
+local probe = hits                                               --L5
+";
+        let (mut engine, dbg, seen) = session(&[], &["p.x", "p.missing", "hits"]);
+        dbg.set_breakpoints(CHUNK, &[5]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1);
+        // A raw read: the present field, and `nil` (not `__index`'s 1) for the
+        // missing one; `hits` is still 0.
+        assert_eq!(
+            seen[0].eval,
+            [Ok("5".to_owned()), Ok("nil".to_owned()), Ok("0".to_owned())]
+        );
+        // The first table local is `mt`: its fields list as plain values.
+        assert_eq!(
+            seen[0].children,
+            [
+                ("__index".to_owned(), "function".to_owned()),
+                ("__tostring".to_owned(), "function".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn locals_are_read_inside_a_coroutine() {
+        let script = "\
+local co = coroutine.wrap(function(n)  --L1
+  local inner = n * 2                 --L2
+  coroutine.yield(inner)              --L3
+end)                                  --L4
+local got = co(21)                    --L5
+";
+        let (mut engine, dbg, seen) = session(&[], &["inner", "n"]);
+        dbg.set_breakpoints(CHUNK, &[3]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0]
+                .locals
+                .contains(&("inner".to_owned(), "42".to_owned())),
+            "{:?}",
+            seen[0].locals
+        );
+        assert_eq!(seen[0].eval, [Ok("42".to_owned()), Ok("21".to_owned())]);
+    }
+
+    #[test]
+    fn step_in_passes_through_the_sandboxs_own_lua() {
+        // `pcall` is the sandbox's Lua wrapper (`=budget-guards`), not the
+        // script's: stepping in on line 2 must land in `f` (line 1's body),
+        // never inside the wrapper.
+        let script = "\
+local function f(x) return x + 1 end   --L1
+local ok, v = pcall(f, 41)             --L2
+local after = v                        --L3
+";
+        let (mut engine, dbg, seen) = session(&[LuaResume::StepIn, LuaResume::StepIn], &[]);
+        dbg.set_breakpoints(CHUNK, &[2]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert!(seen.len() >= 2, "{seen:?}");
+        for s in &seen {
+            assert_eq!(
+                s.frames[0].source, CHUNK,
+                "a stop outside the script: {s:?}"
+            );
+            assert!(s.frames[0].debugged);
+        }
+        // (Lua cannot name a function called from the host's `pcall`.)
+        assert_eq!(seen[1].line, Some(1));
+    }
+
+    #[test]
+    fn env_is_not_listed_as_an_upvalue() {
+        // `g` reads a global, so its only upvalue is `_ENV`; it is left out.
+        let script = "\
+total = 7                     --L1
+local function g()            --L2
+  return total                --L3
+end                           --L4
+local r = g()                 --L5
+";
+        let (mut engine, dbg, seen) = session(&[], &["total"]);
+        dbg.set_breakpoints(CHUNK, &[3]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let seen = lock(&seen).clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].upvalues, Vec::<(String, String)>::new());
+        // The global still evaluates.
+        assert_eq!(seen[0].eval, [Ok("7".to_owned())]);
+    }
+
+    #[test]
+    fn the_sandbox_has_no_debug_library() {
+        let (mut engine, _dbg) = ScriptEngine::new_debuggable().expect("engine");
+        engine
+            .load_chunk(
+                "assert(debug == nil and require == nil and package == nil)",
+                CHUNK,
+            )
+            .expect("no debug global");
+    }
+
+    #[test]
+    fn a_stop_does_not_charge_the_budget() {
+        // A tiny budget that the script fits; a stop in the middle, served by
+        // a handler that sleeps, must not trip it (waiting runs no VM code).
+        struct Slow;
+        impl LuaStopHandler for Slow {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                LuaResume::Continue
+            }
+        }
+        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        engine.set_instruction_budget(20_000);
+        dbg.set_handler(Box::new(Slow));
+        dbg.set_breakpoints(CHUNK, &[2]);
+        engine
+            .load_chunk("local a = 1\nlocal b = a + 1\nlocal c = b\n", CHUNK)
+            .expect("within budget");
+    }
+
+    fn synth_nes() -> rustynes_core::Nes {
+        let mut bytes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0];
+        bytes.resize(16, 0);
+        let mut prg = vec![0u8; 16 * 1024];
+        prg[0] = 0x4C; // JMP $C000
+        prg[2] = 0xC0;
+        let len = prg.len();
+        prg[len - 3] = 0xC0; // reset vector $C000
+        bytes.extend_from_slice(&prg);
+        bytes.resize(16 + 16 * 1024 + 8 * 1024, 0);
+        rustynes_core::Nes::from_rom(&bytes).expect("rom")
+    }
+
+    /// The per-frame cost of a busy `onFrame` callback on: an ordinary
+    /// engine; a debuggable one with a handler and nothing armed (the
+    /// default state of a DAP session with no Lua breakpoint); and one armed
+    /// by a breakpoint on a line that never runs (every line pays the line
+    /// hook). `cargo test -p rustynes-script --release --features lua-debug
+    /// -- --ignored --nocapture measure_hook_cost`; the figures are recorded
+    /// in `docs/dap-debugger.md`.
+    #[test]
+    #[ignore = "a timing measurement, run by hand"]
+    fn measure_hook_cost() {
+        const BUSY: &str = "\
+emu.onFrame(function()
+  local acc = 0
+  for i = 1, 20000 do acc = acc + (i % 7) end
+end)
+";
+        const FRAMES: u32 = 300;
+        let time = |mut engine: ScriptEngine, dbg: Option<&LuaDebugger>| {
+            let mut nes = synth_nes();
+            engine.load_chunk(BUSY, CHUNK).expect("load");
+            let start = std::time::Instant::now();
+            for _ in 0..FRAMES {
+                engine.on_frame(&mut nes).expect("frame");
+            }
+            let per = start.elapsed() / FRAMES;
+            (per, dbg.map_or(0, LuaDebugger::line_events))
+        };
+        let mut rows = Vec::new();
+        for round in 0..3 {
+            let plain = time(ScriptEngine::new().expect("engine"), None);
+            let (e, d, _) = session(&[], &[]);
+            let unarmed = time(e, Some(&d));
+            let (e, d, _) = session(&[], &[]);
+            d.set_breakpoints(CHUNK, &[999]);
+            let armed = time(e, Some(&d));
+            rows.push((round, plain, unarmed, armed));
+        }
+        for (round, plain, unarmed, armed) in rows {
+            println!(
+                "round {round}: plain {:?}/frame; debuggable unarmed {:?}/frame ({} line events); armed {:?}/frame ({} line events)",
+                plain.0, unarmed.0, unarmed.1, armed.0, armed.1
+            );
+            assert_eq!(unarmed.1, 0);
+        }
+    }
+}

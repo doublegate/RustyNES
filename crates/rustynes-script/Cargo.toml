@@ -43,6 +43,14 @@ script-ipc = []
 # (vs the in-memory map). OFF by default; pulls a vendored (bundled) SQLite C, so
 # the default / shipped build stays dependency-free + byte-identical.
 script-sqlite = ["dep:rusqlite"]
+# v3.7.4 DB-4 — Lua debugging (line breakpoints, stepping, locals and
+# upvalues) for a host that asks for it: `ScriptEngine::new_debuggable`,
+# `load_chunk` and the `lua_debug` module. OFF by default; only `rustynes-dap`
+# enables it. Native (mlua) only: it is compiled out under `script-wasm`. The
+# ordinary `ScriptEngine::new` is unchanged with it on, and an engine with no
+# breakpoint, step or pause armed installs exactly the budget hook it always
+# did.
+lua-debug = ["mlua-backend"]
 
 [dependencies]
 # `debug-hooks` exposes the trace + bus-access logs the onExec / onRead /

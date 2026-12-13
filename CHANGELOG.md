@@ -27,6 +27,24 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Lua scripts as a second DAP thread: breakpoints, stepping, variables.**
+  v3.7.4 wave 5, plan row DB-4, `T-LUA-DAP-THREAD` (#DB4PR). A `rustynes-dap`
+  `launch` request may name a `script`; it runs beside the program as the
+  frontend's Lua console runs one (top level once, `onFrame` callbacks after
+  every frame), and the client debugs it as thread `Lua` next to `6502`: line
+  breakpoints, `next` / `stepIn` / `stepOut`, `pause`, the Lua stack, each
+  frame's locals and upvalues (tables expand, read raw), `evaluate` of a name
+  or dotted path, and the script's `print` as output. A Lua stop is served
+  inside the script's hook; meanwhile the 6502 thread shows its registers, and
+  its breakpoint requests are answered when the script resumes. The budget
+  hook is widened to line events only while a breakpoint, step or pause is
+  armed, so with nothing armed a script runs exactly as before (no line
+  events; a busy callback costs the same within noise). `rustynes-script`
+  gains the off-by-default `lua-debug` feature (`ScriptEngine::new_debuggable`,
+  `load_chunk`, the `lua_debug` module), enabled only by `rustynes-dap`'s new
+  default `lua` feature; the frontend's engine, the wasm backend and every
+  default build are unchanged. ADR 0052; `docs/dap-debugger.md`,
+  `docs/scripting.md`, `docs/frontend.md`.
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
   IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the

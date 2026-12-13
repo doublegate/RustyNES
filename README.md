@@ -252,7 +252,9 @@ the frontend's unit tests cannot obtain the real config path at all
 - **A source-level debugger for homebrew**, `rustynes-dap`: debug cc65 and
   llvm-mos C programs from an editor over the Debug Adapter Protocol
   (breakpoints, line stepping, call stack, locals), or through a read-only
-  loopback GDB stub ([`docs/dap-debugger.md`](docs/dap-debugger.md)).
+  loopback GDB stub ([`docs/dap-debugger.md`](docs/dap-debugger.md)). A Lua
+  script launched beside the program is debugged as a second thread, with
+  line breakpoints, stepping, its stack, locals and upvalues (v3.7.4).
 - **Debugger:** breakpoints on expressions and conditions, R/W/X watchpoints, a
   trace logger, an event viewer, a hex editor, RAM search, a callstack, and
   `ca65` / `cc65` source maps. The inspectors become editors on request,

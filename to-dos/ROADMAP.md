@@ -1655,7 +1655,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-TRACE-SYNC-BIT` | An observation-only SYNC bit in the trace and co-sim columns | DB-2 | v3.7.4 wave 5 |
 | `T-GUEST-PROFILER` | Inclusive and exclusive cycles per JSR target and interrupt handler, over DAP and MCP, behind a feature | DB-3 | v3.7.4 wave 5 |
 | `T-DBG-CONTROLLER-SHIFT` | A controller strobe and shift-register view | DB-5 | v3.7.4 wave 5 |
-| `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 |
+| `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 (**done**, #DB4PR) |
 | `T-COMPOSITE-BOARD-STAGE` | The board-level composite output stage as an optional filter, from published schematics | VC-1 | v3.7.4 wave 5 |
 | `T-PALETTE-DECODER-MATRICES` | Palette presets from datasheet decoder matrices | VC-2 | v3.7.4 wave 5 |
 | `T-HORI-TRACK-DEVICE` | The Hori Track device, BestEffort | IN-2 | v3.7.4 wave 5 |

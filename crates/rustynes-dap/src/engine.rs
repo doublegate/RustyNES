@@ -121,6 +121,11 @@ pub struct Value {
     pub addr: Option<u16>,
 }
 
+/// A host callback run after every completed emulated frame (v3.7.4 `DB-4`:
+/// the debugged Lua script's per-frame entry). It gets the machine, as the
+/// frontend's script runner does between frames.
+pub type FrameHook = Box<dyn FnMut(&mut Nes)>;
+
 /// The engine.
 pub struct Engine {
     nes: Nes,
@@ -134,6 +139,9 @@ pub struct Engine {
     temp: Option<(u16, u8)>,
     frames: Vec<Shadow>,
     seen: Option<(u16, u64)>,
+    /// The per-frame host callback, if any, and the frame it last ran after.
+    frame_hook: Option<FrameHook>,
+    hooked_frame: u64,
 }
 
 impl Engine {
@@ -153,6 +161,8 @@ impl Engine {
             temp: None,
             frames: Vec::new(),
             seen: None,
+            frame_hook: None,
+            hooked_frame: 0,
         };
         e.place_hooks();
         e.sync();
@@ -163,6 +173,25 @@ impl Engine {
     #[must_use]
     pub const fn nes(&self) -> &Nes {
         &self.nes
+    }
+
+    /// Install (or remove) the per-frame host callback. It runs once each
+    /// time the machine completes a frame from now on, whichever run or step
+    /// completed it; a session without one runs exactly as before.
+    pub fn set_frame_hook(&mut self, hook: Option<FrameHook>) {
+        self.hooked_frame = self.nes.frame();
+        self.frame_hook = hook;
+    }
+
+    /// Run the per-frame callback if a frame completed since it last ran.
+    fn after_run(&mut self) {
+        if let Some(hook) = self.frame_hook.as_mut() {
+            let f = self.nes.frame();
+            if f != self.hooked_frame {
+                self.hooked_frame = f;
+                hook(&mut self.nes);
+            }
+        }
     }
 
     /// The debug information, if any.
@@ -447,6 +476,7 @@ impl Engine {
     fn exec_one(&mut self) {
         self.arrive();
         self.nes.step_instruction();
+        self.after_run();
         self.arrive();
     }
 
@@ -508,6 +538,7 @@ impl Engine {
             }
             self.nes.run_frame();
             let hit = self.nes.take_break_hit().is_some();
+            self.after_run();
             if !hit && poll() {
                 return Stop::Pause;
             }

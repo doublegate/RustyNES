@@ -213,6 +213,23 @@ fn fns_for_frame(lua: &Lua, frame: &Shared<Vec<RegistryKey>>) -> mlua::Result<Ve
         .collect()
 }
 
+/// One budget-hook tick (every 10,000 VM instructions): charge the counter
+/// and trip the per-frame budget once it is spent.
+fn budget_tick(
+    count: &SharedCounter,
+    budget: &SharedCounter,
+    tripped: &SharedFlag,
+) -> mlua::Result<VmState> {
+    let n = count.get() + 10_000;
+    count.set(n);
+    if n > budget.get() {
+        tripped.set(true);
+        Err(mlua::Error::RuntimeError(BUDGET_EXCEEDED.into()))
+    } else {
+        Ok(VmState::Continue)
+    }
+}
+
 /// A sandboxed Lua scripting engine bound to one emulator session.
 pub struct MluaBackend {
     lua: Lua,
@@ -364,6 +381,10 @@ pub struct MluaBackend {
     /// requests (HTTP / WS / MMF-read), so a result is matched to its request.
     #[cfg(feature = "script-ipc")]
     comm_next_id: SharedCounter,
+    /// v3.7.4 `DB-4` — the Lua debugger's shared state, present only on an
+    /// engine built by [`MluaBackend::new_debuggable`] (`lua-debug`).
+    #[cfg(feature = "lua-debug")]
+    debugger: Option<std::sync::Arc<crate::lua_debug::State>>,
 }
 
 impl MluaBackend {
@@ -1376,9 +1397,34 @@ impl MluaBackend {
     fn arm_hook(&self) -> Result<(), ScriptError> {
         self.instr_count.set(0);
         self.budget_tripped.set(false);
+        self.install_hook()?;
+        Ok(())
+    }
+
+    /// Install the per-entry VM hook: the instruction-budget count hook,
+    /// widened with line events only while a `lua-debug` debugger has
+    /// something armed (`crate::lua_debug`). With no debugger, or nothing
+    /// armed, the install is exactly the budget hook.
+    fn install_hook(&self) -> mlua::Result<()> {
         let count = self.instr_count.clone();
         let budget = self.budget.clone();
         let tripped = self.budget_tripped.clone();
+        #[cfg(feature = "lua-debug")]
+        if let Some(state) = self.debugger.as_ref().filter(|d| d.armed()) {
+            let state = state.clone();
+            let mut triggers = HookTriggers::new()
+                .every_nth_instruction(10_000)
+                .every_line();
+            // `every_line` alone would do; the count stays the budget's.
+            triggers.every_nth_instruction = Some(10_000);
+            return self.lua.set_global_hook(triggers, move |lua, debug| {
+                if debug.event() == mlua::debug::DebugEvent::Line {
+                    crate::lua_debug::on_line(&state, lua, debug)
+                } else {
+                    budget_tick(&count, &budget, &tripped)
+                }
+            });
+        }
         // v2.7.3: a GLOBAL hook, not `set_hook`. `set_hook` binds the callback
         // to the main thread only; when Lua copies the hook into a coroutine,
         // mlua finds no callback for that thread and REMOVES the hook there. So
@@ -1390,18 +1436,8 @@ impl MluaBackend {
         // as an error rather than silently leaving scripts uncapped.
         self.lua.set_global_hook(
             HookTriggers::new().every_nth_instruction(10_000),
-            move |_lua, _debug| {
-                let n = count.get() + 10_000;
-                count.set(n);
-                if n > budget.get() {
-                    tripped.set(true);
-                    Err(mlua::Error::RuntimeError(BUDGET_EXCEEDED.into()))
-                } else {
-                    Ok(VmState::Continue)
-                }
-            },
-        )?;
-        Ok(())
+            move |_lua, _debug| budget_tick(&count, &budget, &tripped),
+        )
     }
 
     /// Remove the budget hook and clear its trip flag. The flag must not
@@ -1430,13 +1466,17 @@ impl MluaBackend {
     }
 }
 
-impl VmBackend for MluaBackend {
-    fn new() -> Result<Self, ScriptError> {
-        // Only the pure, side-effect-free standard libraries.
-        let lua = Lua::new_with(
-            StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::COROUTINE,
-            mlua::LuaOptions::default(),
-        )?;
+/// The standard libraries the sandbox loads: only the pure, side-effect-free
+/// ones.
+fn sandbox_libs() -> StdLib {
+    StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::COROUTINE
+}
+
+impl MluaBackend {
+    /// Build the sandbox on a fresh state (heap ceiling, globals removed,
+    /// prelude, guards). Shared by [`VmBackend::new`] and, under
+    /// `lua-debug`, [`Self::new_debuggable`].
+    fn with_lua(lua: Lua) -> Result<Self, ScriptError> {
         // v2.7.3 (frontend audit SEC-02) — a heap ceiling. Without one a single
         // `string.rep` could take every byte the host has. An allocation past
         // the limit fails with a Lua memory error instead.
@@ -1510,6 +1550,8 @@ impl VmBackend for MluaBackend {
             comm_in: Shared::new(std::collections::VecDeque::new()),
             #[cfg(feature = "script-ipc")]
             comm_next_id: SharedCounter::new(1),
+            #[cfg(feature = "lua-debug")]
+            debugger: None,
         };
         engine.install_prelude()?;
         engine.install_platform_tables()?;
@@ -1530,6 +1572,76 @@ impl VmBackend for MluaBackend {
         engine.install_budget_guards()?;
         engine.install_gc_guard()?;
         Ok(engine)
+    }
+
+    /// v3.7.4 `DB-4` — an engine a debugger can inspect: the same sandbox as
+    /// [`VmBackend::new`], plus the [`crate::lua_debug`] state.
+    ///
+    /// # Errors
+    ///
+    /// The sandbox prelude fails to install.
+    #[cfg(feature = "lua-debug")]
+    pub(crate) fn new_debuggable() -> Result<(Self, crate::lua_debug::LuaDebugger), ScriptError> {
+        // mlua refuses to load the `debug` library into a state built with its
+        // safe constructor, and a frame's locals and upvalues are only
+        // reachable through `debug.getlocal` / `debug.getupvalue`.
+        //
+        // SAFETY: `unsafe_new_with` is unsafe because the `debug` library can
+        // break memory safety in Lua code that calls it (`debug.setuservalue`,
+        // `debug.upvaluejoin`, `debug.setmetatable` on host userdata). No
+        // script can call it: the three functions the debugger needs are
+        // taken out below as host-held handles, and `with_lua` removes the
+        // `debug` global before any script code runs, as the ordinary sandbox
+        // does; `require` and `package` are never loaded, so the library is
+        // not reachable by name either. The host calls only `getlocal`,
+        // `getupvalue` and `getinfo`, which read and never write. Every other
+        // library flag is the ordinary sandbox's.
+        #[allow(unsafe_code)]
+        let lua = unsafe {
+            Lua::unsafe_new_with(sandbox_libs() | StdLib::DEBUG, mlua::LuaOptions::default())
+        };
+        let dbg: Table = lua.globals().get("debug")?;
+        let fns = crate::lua_debug::DebugFns {
+            getlocal: dbg.get("getlocal")?,
+            getupvalue: dbg.get("getupvalue")?,
+            getinfo: dbg.get("getinfo")?,
+        };
+        drop(dbg);
+        let mut engine = Self::with_lua(lua)?;
+        let state = std::sync::Arc::new(crate::lua_debug::State::new(fns));
+        engine.debugger = Some(state.clone());
+        Ok((engine, crate::lua_debug::LuaDebugger(state)))
+    }
+
+    /// v3.7.4 `DB-4` — load a script under a chosen chunk name and mark that
+    /// chunk as debugged (breakpoints and steps stop only in debugged
+    /// chunks). The default [`VmBackend::load`] is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As [`VmBackend::load`].
+    #[cfg(feature = "lua-debug")]
+    pub(crate) fn load_chunk(&self, src: &str, name: &str) -> Result<(), ScriptError> {
+        if let Some(d) = &self.debugger {
+            d.register_chunk(name);
+        }
+        self.arm_hook()?;
+        let r = self
+            .lua
+            .load(src)
+            .set_name(name)
+            .exec()
+            .map_err(ScriptError::from);
+        self.disarm_hook();
+        r
+    }
+}
+
+impl VmBackend for MluaBackend {
+    fn new() -> Result<Self, ScriptError> {
+        // Only the pure, side-effect-free standard libraries.
+        let lua = Lua::new_with(sandbox_libs(), mlua::LuaOptions::default())?;
+        Self::with_lua(lua)
     }
 
     fn set_instruction_budget(&self, budget: u64) {
@@ -1703,25 +1815,10 @@ impl VmBackend for MluaBackend {
 
         self.instr_count.set(0);
         self.budget_tripped.set(false);
-        let count = self.instr_count.clone();
-        let budget = self.budget.clone();
-        let tripped = self.budget_tripped.clone();
         // mlua 0.11: `set_hook` is fallible. Surface a failed install as an
         // error rather than silently running the frame's callbacks without the
         // runaway-script budget guard (see arm_hook).
-        lua.set_global_hook(
-            HookTriggers::new().every_nth_instruction(10_000),
-            move |_lua, _debug| {
-                let n = count.get() + 10_000;
-                count.set(n);
-                if n > budget.get() {
-                    tripped.set(true);
-                    Err(mlua::Error::RuntimeError(BUDGET_EXCEEDED.into()))
-                } else {
-                    Ok(VmState::Continue)
-                }
-            },
-        )?;
+        self.install_hook()?;
 
         let result = lua.scope(|scope| {
             let emu: Table = lua.globals().get("emu")?;

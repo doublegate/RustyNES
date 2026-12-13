@@ -623,6 +623,13 @@ jobs:
       # exactly what a compile-only gate protects.
       - name: clippy (mappers — mapper-audio compiled OUT)
         run: cargo clippy -p rustynes-mappers --no-default-features --all-targets -- -D warnings
+      # v3.7.4 DB-4: `rustynes-dap` with its default `lua` feature compiled OUT
+      # (the adapter without `rustynes-script`; a `launch` naming a script is
+      # refused). The workspace line above builds it with `lua` on, which also
+      # lints `rustynes-script`'s `lua-debug` code and tests through feature
+      # unification.
+      - name: clippy (rustynes-dap — lua compiled OUT)
+        run: cargo clippy -p rustynes-dap --no-default-features --all-targets -- -D warnings
 
       # v2.3.7 — the `commercial-roms` harness binaries had NEVER been linted.
       # `--all-targets` only builds targets whose `required-features` are

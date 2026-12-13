@@ -694,6 +694,34 @@ write-gated.
   (honouring 8:7 pixel-aspect correction + overscan crop), so HUD coordinates
   line up with game pixels.
 
+## Debugging a script (v3.7.4, `DB-4`)
+
+A script can be debugged in an editor through the `rustynes-dap` adapter: a
+`launch` request that names a `script` runs it beside the program, and the
+client debugs it as a second thread with line breakpoints, `next` / `stepIn` /
+`stepOut`, the stack, and each frame's locals and upvalues
+([dap-debugger.md](dap-debugger.md#lua-scripts-thread-2)). The script runs in
+the sandbox described above, unchanged: `debug`, `require` and `load` stay
+unreachable from it.
+
+The engine underneath is `ScriptEngine::new_debuggable` (the `lua-debug`
+feature, native only, off unless `rustynes-dap` is built):
+
+- **One hook.** The debugger widens the budget hook to line events only while
+  a breakpoint, step or pause is armed; with nothing armed, each entry
+  installs exactly the budget hook (`LuaDebugger::line_events` stays 0). A stop
+  runs no VM instruction, so waiting at one never charges the budget.
+- **Locals and upvalues** come from `debug.getlocal` / `debug.getupvalue`,
+  taken host-side before the sandbox removes the `debug` global
+  ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).
+- **Inspection runs no script code**: raw table reads, no `tostring`, and
+  `evaluate` takes names and dotted paths only.
+- **Chunks.** Only the chunk loaded with `ScriptEngine::load_chunk` stops; the
+  sandbox's own Lua (its `pcall` wrappers, the prelude) is stepped through.
+
+The frontend's Lua console builds its engine with `ScriptEngine::new` and has
+no debugger; the experimental wasm backend has none either.
+
 ## Example script library
 
 Well-commented example scripts live in `examples/scripts/`. Load one from

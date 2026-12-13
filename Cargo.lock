@@ -4687,6 +4687,7 @@ dependencies = [
  "gimli",
  "object 0.41.1",
  "rustynes-core",
+ "rustynes-script",
  "serde_json",
 ]
 

@@ -21,12 +21,22 @@ description = "Debug Adapter Protocol server and GDB stub over the RustyNES head
 name = "rustynes-dap"
 path = "src/main.rs"
 
+[features]
+# v3.7.4 DB-4 — a Lua script (the `launch` request's `script`) debugged as a
+# second DAP thread. On by default here: the adapter is a native developer
+# tool, and nothing about it changes unless a client names a script. Pulls in
+# `rustynes-script` with its `lua-debug` feature (mlua, native only); the
+# frontend and every other consumer of `rustynes-script` are unaffected.
+default = ["lua"]
+lua = ["dep:rustynes-script", "rustynes-script/lua-debug"]
+
 [dependencies]
 # `debug-hooks` for exec breakpoints. `rustynes-script` and `rustynes-mcp`
 # already enable it on the core, so workspace feature unification is
 # unchanged by this line.
 rustynes-core = { workspace = true, features = ["debug-hooks"] }
 serde_json = { workspace = true }
+rustynes-script = { workspace = true, optional = true }
 # `readMemory` returns its bytes base64-encoded (the DAP specification).
 base64 = "0.23"
 # The DWARF line-program and DIE readers (gimli-rs, MIT OR Apache-2.0) and the

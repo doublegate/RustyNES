@@ -11,10 +11,10 @@
 //! | request | what it does here |
 //! | --- | --- |
 //! | `initialize` | capabilities (configuration done, function / instruction breakpoints, read memory, hover evaluation, instruction stepping) |
-//! | `launch` | `program` (an iNES / NES 2.0 image), `debugInfo` (a cc65 `.dbg` or an llvm-mos ELF; default: `<program>.elf`, then `<stem>.dbg`), `sourceRoot`, `stopOnEntry`; then the `initialized` event |
+//! | `launch` | `program` (an iNES / NES 2.0 image), `debugInfo` (a cc65 `.dbg` or an llvm-mos ELF; default: `<program>.elf`, then `<stem>.dbg`), `sourceRoot`, `stopOnEntry`, `script` (a Lua script, the `lua` feature; `lua` module); then the `initialized` event |
 //! | `setBreakpoints` / `setFunctionBreakpoints` / `setInstructionBreakpoints` | arm the core's exec breakpoints at a line's statement starts / a function's entry / an address |
 //! | `configurationDone` | start running (or stop at entry) |
-//! | `threads`, `stackTrace`, `scopes`, `variables` | one thread (the 6502); the shadow call stack; Locals, Globals, Registers |
+//! | `threads`, `stackTrace`, `scopes`, `variables` | the 6502 (thread 1) and, with a script, Lua (thread 2); the shadow call stack; Locals, Globals, Registers (Lua: Locals, Upvalues) |
 //! | `continue`, `next`, `stepIn`, `stepOut`, `pause` | run, line steps (instruction steps with `granularity: "instruction"`), pause |
 //! | `evaluate` | a variable name, a register name, or `$XXXX` / `0xXXXX` (one byte) |
 //! | `readMemory` | side-effect-free CPU-bus bytes, base64 |
@@ -31,9 +31,11 @@
 //! a debugging session a pure observer of the program, on the determinism
 //! contract (ADR 0049).
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use rustynes_core::Nes;
@@ -46,12 +48,12 @@ use crate::engine::{Engine, FrameView, StepKind, Stop};
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// The largest ROM accepted.
 pub const MAX_ROM_BYTES: u64 = 16 * 1024 * 1024;
-/// The one thread id.
-const THREAD: i64 = 1;
+/// The 6502 thread's id (the Lua thread is `lua::LUA_THREAD`).
+pub(crate) const THREAD: i64 = 1;
 /// `variablesReference` of the Globals scope.
 const REF_GLOBALS: i64 = 1;
 /// `variablesReference` of the Registers scope.
-const REF_REGISTERS: i64 = 2;
+pub(crate) const REF_REGISTERS: i64 = 2;
 /// `variablesReference` of frame `n`'s Locals is `REF_LOCALS + n`.
 const REF_LOCALS: i64 = 1000;
 
@@ -137,10 +139,65 @@ pub struct Defaults {
     pub debug_info: Option<PathBuf>,
 }
 
-enum Incoming {
+/// One thing read from the client.
+pub(crate) enum Incoming {
     Message(Value),
     Bad(String),
     Eof,
+}
+
+/// The client's requests: the reader thread's channel, plus requests set
+/// aside to be handled later (a Lua stop defers what needs the engine, which
+/// is busy under it, and queues the end of the session when a client ends it
+/// there). Shared between the server and the Lua stop handler, which never
+/// read at the same time: the handler runs on the server's thread, inside an
+/// engine call.
+pub(crate) struct Inbox {
+    rx: Receiver<Incoming>,
+    deferred: VecDeque<Incoming>,
+}
+
+impl Inbox {
+    /// The next request, blocking.
+    pub(crate) fn recv(&mut self) -> Incoming {
+        self.deferred
+            .pop_front()
+            .unwrap_or_else(|| self.rx.recv().unwrap_or(Incoming::Eof))
+    }
+
+    /// The next request, if one is waiting.
+    fn try_recv(&mut self) -> Option<Incoming> {
+        if let Some(m) = self.deferred.pop_front() {
+            return Some(m);
+        }
+        match self.rx.try_recv() {
+            Ok(m) => Some(m),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Incoming::Eof),
+        }
+    }
+
+    /// The next request from the client, blocking, leaving the set-aside
+    /// ones for the server (a Lua stop reads with this: what it defers must
+    /// not come straight back to it).
+    #[cfg(feature = "lua")]
+    pub(crate) fn recv_fresh(&self) -> Incoming {
+        self.rx.recv().unwrap_or(Incoming::Eof)
+    }
+
+    /// Set a request aside for the server.
+    #[cfg(feature = "lua")]
+    pub(crate) fn defer(&mut self, m: Incoming) {
+        self.deferred.push_back(m);
+    }
+}
+
+/// The shared [`Inbox`].
+pub(crate) type SharedInbox = Arc<Mutex<Inbox>>;
+
+/// Lock, ignoring poisoning (a panicked holder left plain data).
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the machine is doing between requests.
@@ -155,12 +212,16 @@ enum Mode {
 /// Serve one debug session on `input` / `output` until the client
 /// disconnects or the input ends.
 ///
+/// Messages go out through one channel to a writer thread, which numbers
+/// them (`seq`) in the order they were sent: the server and a Lua stop
+/// handler both send (see `lua` module).
+///
 /// # Errors
 ///
 /// An I/O error writing to `output`.
-pub fn serve<R: Read + Send + 'static>(
+pub fn serve<R: Read + Send + 'static, W: Write + Send>(
     input: R,
-    output: &mut impl Write,
+    output: &mut W,
     defaults: Defaults,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
@@ -193,23 +254,117 @@ pub fn serve<R: Read + Send + 'static>(
                 }
             }
         })?;
-    let mut s = Server {
-        out: output,
-        seq: 0,
-        engine: None,
-        mode: Mode::Stopped,
-        at_stop: false,
-        stop_on_entry: false,
-        defaults,
-        bp_id: 0,
-        stack: Vec::new(),
-    };
-    s.run(&rx)
+    let (otx, orx) = mpsc::channel::<Value>();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || -> io::Result<()> {
+            let mut seq: i64 = 0;
+            // `Null` is the server's end-of-session marker, so the writer
+            // ends even if a sender clone outlives the server.
+            for mut msg in orx {
+                if msg.is_null() {
+                    break;
+                }
+                seq += 1;
+                msg["seq"] = json!(seq);
+                write_message(output, &msg)?;
+            }
+            Ok(())
+        });
+        let mut s = Server {
+            out: otx.clone(),
+            inbox: Arc::new(Mutex::new(Inbox {
+                rx,
+                deferred: VecDeque::new(),
+            })),
+            engine: None,
+            mode: Mode::Stopped,
+            at_stop: false,
+            stop_on_entry: false,
+            defaults,
+            bp_id: 0,
+            stack: Vec::new(),
+            #[cfg(feature = "lua")]
+            lua: None,
+        };
+        let result = s.run();
+        // The engine (and the script it holds) goes before the marker, so
+        // nothing it still sends is cut off.
+        drop(s);
+        let _ = otx.send(Value::Null);
+        drop(otx);
+        let written = writer
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("the DAP writer thread panicked")));
+        result.and(written)
+    })
 }
 
-struct Server<'w, W: Write> {
-    out: &'w mut W,
-    seq: i64,
+/// Whether a request names the Lua thread (v3.7.4 `DB-4`).
+#[cfg(feature = "lua")]
+fn is_lua_thread(req: &Value) -> bool {
+    req.get("arguments")
+        .and_then(|a| a.get("threadId"))
+        .and_then(Value::as_i64)
+        == Some(crate::lua::LUA_THREAD)
+}
+
+/// Without the `lua` feature there is no Lua thread.
+#[cfg(not(feature = "lua"))]
+const fn is_lua_thread(_req: &Value) -> bool {
+    false
+}
+
+/// The `response` message for `req`.
+pub(crate) fn response(req: &Value, result: Result<Value, String>) -> Value {
+    let mut msg = json!({
+        "type": "response",
+        "request_seq": req.get("seq").cloned().unwrap_or_else(|| json!(0)),
+        "command": req.get("command").cloned().unwrap_or_else(|| json!("")),
+    });
+    match result {
+        Ok(body) => {
+            msg["success"] = json!(true);
+            msg["body"] = body;
+        }
+        Err(message) => {
+            msg["success"] = json!(false);
+            msg["message"] = json!(message);
+        }
+    }
+    msg
+}
+
+/// The Registers scope's variables.
+// `a` / `x` / `y` / `s` / `p` are the 6502's register names.
+#[allow(clippy::many_single_char_names)]
+pub(crate) fn registers(a: u8, x: u8, y: u8, p: u8, s: u8, pc: u16) -> Vec<Value> {
+    let flags: String = "NV-BDIZC"
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            if p & (0x80 >> i) != 0 {
+                c
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    [
+        ("A", format!("${a:02X}")),
+        ("X", format!("${x:02X}")),
+        ("Y", format!("${y:02X}")),
+        ("P", format!("${p:02X} {flags}")),
+        ("S", format!("${s:02X}")),
+        ("PC", format!("${pc:04X}")),
+    ]
+    .into_iter()
+    .map(|(name, value)| json!({"name": name, "value": value, "variablesReference": 0}))
+    .collect()
+}
+
+struct Server {
+    out: Sender<Value>,
+    inbox: SharedInbox,
     engine: Option<Engine>,
     mode: Mode,
     /// Whether the machine sits where it last STOPPED, so the next continue
@@ -222,6 +377,9 @@ struct Server<'w, W: Write> {
     bp_id: i64,
     /// The stack as of the last stop (frame ids index it).
     stack: Vec<FrameView>,
+    /// The launched Lua script, if any (v3.7.4 `DB-4`).
+    #[cfg(feature = "lua")]
+    lua: Option<crate::lua::LuaSide>,
 }
 
 /// The outcome of handling one request.
@@ -230,11 +388,11 @@ enum Flow {
     Quit,
 }
 
-fn arg<'a>(args: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value> {
+pub(crate) fn arg<'a>(args: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a Value> {
     args.and_then(|a| a.get(key))
 }
 
-fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     // A client names these paths; a FIFO would block `open` until a writer
     // appears and a device streams to the bound (Antigravity on #631).
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -269,62 +427,41 @@ fn parse_addr(s: &str) -> Option<u16> {
     u16::from_str_radix(hex, 16).ok()
 }
 
-impl<W: Write> Server<'_, W> {
-    fn send(&mut self, mut msg: Value) -> io::Result<()> {
-        self.seq += 1;
-        msg["seq"] = json!(self.seq);
-        write_message(self.out, &msg)
+impl Server {
+    fn send(&self, msg: Value) -> io::Result<()> {
+        self.out
+            .send(msg)
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the DAP output closed"))
     }
 
     // `body` is moved into the message; clippy cannot see through `json!`.
     #[allow(clippy::needless_pass_by_value)]
-    fn event(&mut self, event: &str, body: Value) -> io::Result<()> {
+    fn event(&self, event: &str, body: Value) -> io::Result<()> {
         self.send(json!({"type": "event", "event": event, "body": body}))
     }
 
-    fn respond(&mut self, req: &Value, result: Result<Value, String>) -> io::Result<()> {
-        let mut msg = json!({
-            "type": "response",
-            "request_seq": req.get("seq").cloned().unwrap_or_else(|| json!(0)),
-            "command": req.get("command").cloned().unwrap_or_else(|| json!("")),
-        });
-        match result {
-            Ok(body) => {
-                msg["success"] = json!(true);
-                msg["body"] = body;
-            }
-            Err(message) => {
-                msg["success"] = json!(false);
-                msg["message"] = json!(message);
-            }
-        }
-        self.send(msg)
+    fn respond(&self, req: &Value, result: Result<Value, String>) -> io::Result<()> {
+        self.send(response(req, result))
     }
 
-    fn output(&mut self, text: &str) -> io::Result<()> {
+    fn output(&self, text: &str) -> io::Result<()> {
         self.event(
             "output",
             json!({"category": "console", "output": format!("{text}\n")}),
         )
     }
 
-    fn run(&mut self, rx: &Receiver<Incoming>) -> io::Result<()> {
+    fn run(&mut self) -> io::Result<()> {
         loop {
             let incoming = if self.mode == Mode::Stopped || self.engine.is_none() {
-                match rx.recv() {
-                    Ok(m) => m,
-                    Err(_) => return Ok(()),
-                }
+                lock(&self.inbox).recv()
             } else {
                 // Running: execute until a stop or until a request arrives.
                 let mut pending: Option<Incoming> = None;
+                let inbox = self.inbox.clone();
                 let mut poll = || {
                     if pending.is_none() {
-                        match rx.try_recv() {
-                            Ok(m) => pending = Some(m),
-                            Err(TryRecvError::Empty) => {}
-                            Err(TryRecvError::Disconnected) => pending = Some(Incoming::Eof),
-                        }
+                        pending = lock(&inbox).try_recv();
                     }
                     pending.is_some()
                 };
@@ -339,8 +476,11 @@ impl<W: Write> Server<'_, W> {
                 };
                 if stop == Stop::Pause && pending.is_some() {
                     let m = pending.take().unwrap_or_else(|| unreachable!());
+                    // A `pause` of the Lua thread is not a machine pause: it is
+                    // handled below and the machine keeps running.
                     if let Incoming::Message(req) = &m
                         && req.get("command").and_then(Value::as_str) == Some("pause")
+                        && !is_lua_thread(req)
                     {
                         self.respond(req, Ok(json!({})))?;
                         self.stopped(Stop::Pause)?;
@@ -465,6 +605,11 @@ impl<W: Write> Server<'_, W> {
                 self.respond(req, Err("attach is not supported: use launch".into()))?;
             }
             "setBreakpoints" => {
+                #[cfg(feature = "lua")]
+                if let Some(r) = self.set_lua_breakpoints(args) {
+                    self.respond(req, Ok(r))?;
+                    return Ok(Flow::Go);
+                }
                 let r = self.set_breakpoints(args);
                 self.respond(req, r)?;
             }
@@ -481,6 +626,12 @@ impl<W: Write> Server<'_, W> {
             }
             "configurationDone" => {
                 self.respond(req, Ok(json!({})))?;
+                // The script's top level runs now, after the client set its
+                // breakpoints; a stop there is served before this returns.
+                #[cfg(feature = "lua")]
+                if let (Some(lua), Some(engine)) = (self.lua.as_mut(), self.engine.as_mut()) {
+                    lua.start(engine, &self.out);
+                }
                 if self.engine.is_some() {
                     if self.stop_on_entry {
                         self.stopped(Stop::Entry)?;
@@ -490,13 +641,26 @@ impl<W: Write> Server<'_, W> {
                 }
             }
             "threads" => {
-                self.respond(
-                    req,
-                    Ok(json!({"threads": [{"id": THREAD, "name": "6502"}]})),
-                )?;
+                #[allow(unused_mut)]
+                let mut threads = vec![json!({"id": THREAD, "name": "6502"})];
+                #[cfg(feature = "lua")]
+                if self.lua.is_some() {
+                    threads.push(json!({"id": crate::lua::LUA_THREAD, "name": "Lua"}));
+                }
+                self.respond(req, Ok(json!({"threads": threads})))?;
             }
             "stackTrace" => {
-                let r = Ok(self.stack_trace(args));
+                // The Lua thread has frames only while it is stopped, and that
+                // stop is served inside the script (`lua` module).
+                let r = if arg(args, "threadId")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(THREAD)
+                    == THREAD
+                {
+                    Ok(self.stack_trace(args))
+                } else {
+                    Ok(json!({"stackFrames": [], "totalFrames": 0}))
+                };
                 self.respond(req, r)?;
             }
             "scopes" => {
@@ -528,6 +692,21 @@ impl<W: Write> Server<'_, W> {
                 self.respond(req, Ok(json!({"allThreadsContinued": true})))?;
                 self.mode = Mode::Continue;
             }
+            #[cfg(feature = "lua")]
+            "next" | "stepIn" | "stepOut"
+                if self.lua.is_some()
+                    && arg(args, "threadId").and_then(Value::as_i64)
+                        == Some(crate::lua::LUA_THREAD) =>
+            {
+                // A step of the Lua thread while the machine is stopped and the
+                // script is not: stop at the script's next line, wherever the
+                // machine is when it runs.
+                self.respond(req, Ok(json!({})))?;
+                if let Some(lua) = &self.lua {
+                    lua.pause();
+                }
+                self.mode = Mode::Continue;
+            }
             "next" | "stepIn" | "stepOut" => {
                 let instruction =
                     arg(args, "granularity").and_then(Value::as_str) == Some("instruction");
@@ -538,6 +717,18 @@ impl<W: Write> Server<'_, W> {
                     ("next", false) => Mode::Line(StepKind::Over),
                     _ => Mode::Line(StepKind::In),
                 };
+            }
+            #[cfg(feature = "lua")]
+            "pause"
+                if self.lua.is_some()
+                    && arg(args, "threadId").and_then(Value::as_i64)
+                        == Some(crate::lua::LUA_THREAD) =>
+            {
+                // Pause the script, not the machine: it stops at its next line.
+                self.respond(req, Ok(json!({})))?;
+                if let Some(lua) = &self.lua {
+                    lua.pause();
+                }
             }
             "pause" => {
                 self.respond(req, Ok(json!({})))?;
@@ -608,6 +799,26 @@ impl<W: Write> Server<'_, W> {
             }
             None => None,
         };
+        let script = arg(args, "script")
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
+        #[cfg(feature = "lua")]
+        {
+            self.lua = match &script {
+                Some(path) => Some(crate::lua::LuaSide::launch(
+                    path,
+                    self.inbox.clone(),
+                    self.out.clone(),
+                )?),
+                None => None,
+            };
+        }
+        #[cfg(not(feature = "lua"))]
+        if script.is_some() {
+            return Err(
+                "this rustynes-dap was built without Lua support (the `lua` feature)".into(),
+            );
+        }
         self.stop_on_entry = arg(args, "stopOnEntry")
             .and_then(Value::as_bool)
             .unwrap_or(false);
@@ -619,6 +830,20 @@ impl<W: Write> Server<'_, W> {
     const fn next_bp_id(&mut self) -> i64 {
         self.bp_id += 1;
         self.bp_id
+    }
+
+    /// `setBreakpoints` on the launched script's source: its line
+    /// breakpoints. `None` when the source is not the script.
+    #[cfg(feature = "lua")]
+    fn set_lua_breakpoints(&mut self, args: Option<&Map<String, Value>>) -> Option<Value> {
+        let source = arg(args, "source").cloned().unwrap_or_else(|| json!({}));
+        let path = source.get("path").and_then(Value::as_str).unwrap_or("");
+        let lua = self.lua.as_ref().filter(|l| l.is_script(path))?;
+        let lines = crate::lua::requested_lines(args);
+        lua.set_breakpoints(&lines);
+        let first = self.bp_id;
+        self.bp_id += i64::try_from(lines.len()).unwrap_or(0);
+        Some(crate::lua::lua_breakpoints(&lines, &source, first))
     }
 
     fn set_breakpoints(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {
@@ -757,8 +982,6 @@ impl<W: Write> Server<'_, W> {
         json!({"stackFrames": frames, "totalFrames": self.stack.len()})
     }
 
-    // `a` / `x` / `y` / `s` / `p` are the 6502's register names.
-    #[allow(clippy::many_single_char_names)]
     fn variables(&mut self, args: Option<&Map<String, Value>>) -> Result<Value, String> {
         let r = arg(args, "variablesReference")
             .and_then(Value::as_i64)
@@ -783,29 +1006,7 @@ impl<W: Write> Server<'_, W> {
             }
             REF_REGISTERS => {
                 let cpu = engine.nes().cpu();
-                let (a, x, y, s, pc) = (cpu.a, cpu.x, cpu.y, cpu.s, cpu.pc);
-                let p = cpu.p.bits();
-                let flags: String = "NV-BDIZC"
-                    .chars()
-                    .enumerate()
-                    .map(|(i, c)| {
-                        if p & (0x80 >> i) != 0 {
-                            c
-                        } else {
-                            c.to_ascii_lowercase()
-                        }
-                    })
-                    .collect();
-                for (name, value) in [
-                    ("A", format!("${a:02X}")),
-                    ("X", format!("${x:02X}")),
-                    ("Y", format!("${y:02X}")),
-                    ("P", format!("${p:02X} {flags}")),
-                    ("S", format!("${s:02X}")),
-                    ("PC", format!("${pc:04X}")),
-                ] {
-                    out.push(json!({"name": name, "value": value, "variablesReference": 0}));
-                }
+                out = registers(cpu.a, cpu.x, cpu.y, cpu.p.bits(), cpu.s, cpu.pc);
             }
             r if r >= REF_LOCALS => {
                 let i = usize::try_from(r - REF_LOCALS).map_err(|_| "bad reference")?;
