@@ -44,8 +44,15 @@
 //! 2. **Demodulation.** `Y` is the mean of the 12 samples. `U` and `V` are the
 //!    quadrature products against a subcarrier reference locked so that the
 //!    burst (wave 8) decodes to pure `-U`, times 2 (the wiki's demodulator
-//!    correction), times the ACC factor `(40/140) / (CBH - CBL)` that scales
-//!    the measured burst to SMPTE 170M's 40 IRE.
+//!    correction), times an ACC factor that scales the burst's *fundamental*
+//!    to SMPTE 170M's 20 IRE amplitude (40 IRE peak-to-peak of a sinusoid).
+//!    A decoder's ACC sees the burst through its chroma band-pass (the
+//!    CXA1870S takes a band-limited chroma input and normalises its burst,
+//!    datasheet p. 29), so it measures the 3.58 MHz fundamental of the 2C02's
+//!    square-wave burst, which is `1 / (6 sin 15 deg)` (about 0.644) of the
+//!    square wave's swing, not half of it. Scaling the raw swing to 40 IRE
+//!    instead (the wiki's optional shortcut) over-saturates by
+//!    `1 / (3 sin 15 deg)`, about 1.288x.
 //! 3. **Decoder matrix.** Each colour-difference output `k - Y`
 //!    (`k` = R, G, B) is `2.032062 * g_k * (U cos(a_k) + V sin(a_k))` for the
 //!    chip's axis angle `a_k` and gain `g_k` relative to B-Y (`a_B = 0`,
@@ -231,7 +238,11 @@ pub fn demodulate(samples: &[f64; 12]) -> (f64, f64, f64) {
         v += s * libm::cos(wt);
         wt_deg += 30.0;
     }
-    let acc = (40.0 * VOLTS_PER_IRE) / (BURST_HIGH_V - BURST_LOW_V);
+    // ACC: the burst's demodulated fundamental becomes 20 IRE. A 6-of-12
+    // sampled square wave of swing `D` demodulates (with the factor 2 below)
+    // to `D / (6 sin 15 deg)`.
+    let burst_fundamental = (BURST_HIGH_V - BURST_LOW_V) / (6.0 * libm::sin(15f64.to_radians()));
+    let acc = (20.0 * VOLTS_PER_IRE) / burst_fundamental;
     let k = 2.0 / 12.0 * acc;
     (y, u * k, v * k)
 }
@@ -313,8 +324,8 @@ mod tests {
 
     #[test]
     fn burst_decodes_to_minus_u() {
-        // Wave 8 between the burst levels: pure -U of 40 IRE peak-to-peak,
-        // i.e. 20 IRE amplitude after the ACC scaling.
+        // Wave 8 between the burst levels: pure -U, and after the ACC its
+        // fundamental is SMPTE 170M's 20 IRE amplitude.
         let mut s = [BURST_LOW_V; 12];
         for v in &mut s[5..=10] {
             *v = BURST_HIGH_V;
@@ -322,13 +333,13 @@ mod tests {
         let (_, u, v) = demodulate(&s);
         assert!(close(v, 0.0, 1e-12), "V {v}");
         assert!(u < 0.0, "U {u}");
-        // The fundamental of a 6-of-12 sampled square wave is 1/(6 sin 15 deg)
-        // of its swing, so the 40 IRE burst decodes to about 25.8 IRE of -U.
         let ire = -u / VOLTS_PER_IRE;
-        assert!(
-            close(ire, 40.0 / (6.0 * libm::sin(15f64.to_radians())), 1e-9),
-            "{ire}"
-        );
+        assert!(close(ire, 20.0, 1e-9), "{ire}");
+        // Normalising the raw swing instead would over-saturate by
+        // 1 / (3 sin 15 deg): the mid-row blue $12 would clip its blue drive.
+        // With the burst fundamental at 20 IRE it stays inside the range.
+        let pal = generate_decoder_palette(DecoderPreset::Fcc);
+        assert_eq!(pal[0x12], [81, 51, 239], "$12 under the textbook decoder");
     }
 
     #[test]

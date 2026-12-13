@@ -40,12 +40,18 @@ cycle-accurate core later replaced.
   response: `docs/images/board-composite-response.svg`
   (`scripts/video/board_stage_response.py`). The shader-stack uniform grew
   from 16 to 20 floats. Presentation only; with the knob off the output is the
-  previous output. NES_MiSTer PR #468 was never read.
+  previous output; with it on, a flat grey or colour decodes as before
+  (the window's DC leakage is kept out of the burst lock) and the left edge
+  keeps its subcarrier phase. NES_MiSTer PR #468 was never read.
 - **Decoder-matrix palette presets (`VC-2`, `T-PALETTE-DECODER-MATRICES`).**
   The palette selector offers the textbook NTSC matrix and the Sony CXA1870S's
   Japan and USA demodulation axes (datasheet E95431-TE, items 60-67), decoded
   by the new `rustynes_ppu::generate_decoder_palette` from the NESdev wiki's
-  "NTSC video" levels and decoding recipe. Stored as `graphics.palette_preset`,
+  "NTSC video" levels and decoding recipe, with the ACC normalising the
+  burst's fundamental (not its square-wave swing) to 20 IRE. A `.pal` load
+  replaces a selected preset, clearing a `.pal` re-applies the selection, and
+  the browser now restores the built-in palette when the selector returns to
+  it. Stored as `graphics.palette_preset`,
   which is never written while unset; the default palette is unchanged. The
   Blackstripe `.pal` files are not bundled.
 - **A console-verified TAS replay gate (TI-2, `T-TAS-CONSOLE-VERIFIED`).**

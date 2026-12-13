@@ -38,7 +38,13 @@ values). The method, all of it from the wiki's "NTSC video" page:
    draws.
 2. `Y` is the mean; `U` and `V` are quadrature products against a reference
    that puts the burst (phase 8) on `-U`, times 2, times the ACC factor that
-   scales the measured burst to 40 IRE.
+   scales the burst's 3.58 MHz fundamental to SMPTE 170M's 20 IRE amplitude.
+   A decoder's ACC sees the burst through its chroma band-pass (the CXA1870S
+   takes a band-limited chroma input, datasheet p. 29), so it measures the
+   fundamental of the 2C02's square-wave burst, `1 / (6 sin 15 deg)` (about
+   0.644) of the swing. Scaling the raw swing to 40 IRE instead (the wiki's
+   optional shortcut) over-saturates every colour by `1 / (3 sin 15 deg)`,
+   about 1.288x.
 3. Each `k - Y` is `2.032062 * g_k * (U cos a_k + V sin a_k)`; the B-Y gain is
    the textbook one, as a calibrated colour control would set it.
 4. Black is blanking plus the setup (US) or blanking itself (Japan); white is

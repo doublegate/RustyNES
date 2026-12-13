@@ -1661,6 +1661,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 |
 | `T-COMPOSITE-BOARD-STAGE` | The board-level composite output stage as an optional filter, from published schematics. **DONE v3.7.4** (#738): `BoardStage` FIR behind the signal-decode `board_stage` knob, default off | VC-1 | v3.7.4 wave 5 |
 | `T-PALETTE-DECODER-MATRICES` | Palette presets from datasheet decoder matrices. **DONE v3.7.4** (#738): textbook and Sony CXA1870S Japan / USA presets in the palette selector | VC-2 | v3.7.4 wave 5 |
+| `T-SIGNAL-DECODE-LEFT-EDGE` | The signal-decode pass's main window loop uses a truncating `% 8`, so the leftmost pixels decode with a wrong subcarrier phase (found in the #738 review; red `#[ignore]` test pinned). Fixing it changes the pass's output, so it needs a maintainer decision | VC-1 follow-up | v3.7.4 or later |
 | `T-HORI-TRACK-DEVICE` | The Hori Track device, BestEffort | IN-2 | v3.7.4 wave 5 |
 | `T-FAMICOM-DATA-RECORDER` | The Famicom Data Recorder, WAV or TAP, with movie and snapshot support | IN-3 | v3.7.4 wave 5 |
 | `T-FAMICOM-NETWORK-CONTROLLER` | The Famicom Network Controller (NES 2.0 `$3B`) | IN-4 | v3.7.4 wave 5 |

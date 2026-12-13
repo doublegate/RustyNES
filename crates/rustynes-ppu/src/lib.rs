@@ -56,7 +56,8 @@ pub use palette::{
 };
 pub use palette_decoder::{
     DecoderAxes, DecoderPreset, composite_samples as decoder_composite_samples,
-    decode_entry as decoder_decode_entry, generate_decoder_palette,
+    decode_entry as decoder_decode_entry, demodulate as decoder_demodulate,
+    generate_decoder_palette,
 };
 pub use palette_gen::{NtscPaletteParams, generate_base_palette};
 pub use ppu::MASK_WRITE_DELAY;

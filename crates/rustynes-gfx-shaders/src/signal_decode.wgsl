@@ -142,12 +142,17 @@ fn composite_at_packed(packed: i32, col: i32, sub: i32, line_phase: i32) -> f32 
     return (wave - BLACK) / (WHITE - BLACK);
 }
 
-// One composite sample at absolute sub-sample position `abs_sub` (the same
-// column / sub-sample arithmetic as the main loop), for the board-stage FIR's
-// earlier taps.
+// One composite sample at absolute sub-sample position `abs_sub`, for the
+// board-stage FIR's earlier taps. Those reach up to 7 sub-samples left of the
+// window, so near the left edge `abs_sub` is negative: `sub` is the floored
+// position minus `col * 8` (always 0..7), so `col * 8 + sub` is exactly the
+// floored position and the subcarrier phase stays continuous across the edge.
+// (WGSL's `%` keeps the dividend's sign; `floor(abs_sub) % 8` would give
+// `sub = -1` at `abs_sub = -1` and a phase eight sub-samples off.)
 fn composite_at_abs(abs_sub: f32, row: i32, line_phase: i32, dim: vec2<u32>) -> f32 {
+    let abs_i = i32(floor(abs_sub));
     let col = i32(floor(abs_sub / 8.0));
-    let sub = i32(floor(abs_sub)) % 8;
+    let sub = abs_i - col * 8;
     let cx = clamp(col, 0, i32(dim.x) - 1);
     let cy = clamp(row, 0, i32(dim.y) - 1);
     let packed = i32(textureLoad(idx_tex, vec2<i32>(cx, cy), 0).r);
@@ -213,6 +218,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var i_acc = 0.0;
     var q_acc = 0.0;
     var w_sum = 0.0;
+    // v3.7.4 VC-1: the window's own DC response in I and Q (what a constant
+    // signal leaks into the chroma pair), accumulated only with the stage on.
+    var li_acc = 0.0;
+    var lq_acc = 0.0;
     var last_col: i32 = -999999;
     var packed: i32 = 0;
     for (var s = -half; s <= half; s = s + 1) {
@@ -242,6 +251,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         i_acc = i_acc + comp * cs * w * 2.0;
         q_acc = q_acc + comp * sn * w * 2.0;
         w_sum = w_sum + w;
+        if (board_on) {
+            li_acc = li_acc + cs * w * 2.0;
+            lq_acc = lq_acc + sn * w * 2.0;
+        }
         // Advance the oscillator by one tap (dph) for the next iteration.
         let ncs = cs * cd - sn * sd;
         let nsn = sn * cd + cs * sd;
@@ -255,11 +268,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // v3.7.4 VC-1: the decoder locks to the equally filtered burst (see
     // BOARD_COMP_*), so a flat colour decodes as it did without the stage.
+    // The finite window also leaks the signal's DC into (I, Q). That leakage
+    // is not chroma and did not pass the burst-locked path, so it is taken
+    // out before the compensation and put back after it; a flat grey then
+    // decodes exactly as it does with the stage off.
     if (board_on) {
-        let ib = i * BOARD_COMP_RE - q * BOARD_COMP_IM;
-        let qb = i * BOARD_COMP_IM + q * BOARD_COMP_RE;
-        i = ib;
-        q = qb;
+        let li = y * li_acc * inv * sat;
+        let lq = y * lq_acc * inv * sat;
+        let ic = i - li;
+        let qc = q - lq;
+        i = ic * BOARD_COMP_RE - qc * BOARD_COMP_IM + li;
+        q = ic * BOARD_COMP_IM + qc * BOARD_COMP_RE + lq;
     }
 
     // v3.1.0 (`T-COMPOSITE-ARTIFACTS`, ACC-02): differential phase distortion,

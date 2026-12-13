@@ -82,6 +82,11 @@ pub const COMPOSITE_SAMPLE_HZ: f64 = 12.0 * NTSC_SUBCARRIER_HZ;
 pub const BOARD_FIR_TAPS: usize = 8;
 
 /// Component values of a board-level composite output stage.
+///
+/// Every field must be finite and strictly positive: the methods divide by
+/// the resistances and the time constant, so a zero or negative value yields
+/// `inf` or `NaN` rather than an error. [`Self::NES_FRONT_LOADER`] is the only
+/// value the frontend uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoardStage {
     /// Series resistor between the buffer and the jack, ohms.

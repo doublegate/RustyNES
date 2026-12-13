@@ -55,7 +55,7 @@ def main():
     left, right, top = 70, 20, 40
     mag_h, gap, ph_h = 220, 50, 110
     pw = w - left - right
-    db_min, db_max = -4.0, 0.5
+    db_min, db_max = -4.5, 0.5
     ph_min, ph_max = -60.0, 0.0
 
     def x(f):

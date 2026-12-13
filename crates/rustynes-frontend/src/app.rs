@@ -7711,14 +7711,12 @@ impl App {
     /// [`configure_console`] since v2.9.8). Called at startup and on a Settings
     /// change. Presentation-only; built-in/unselected is byte-identical.
     fn apply_active_palette(&self) {
+        // v3.7.4 VC-2 (review): `None` is applied on every target. The browser
+        // used to return early here (it reads no `.pal`, so `None` only ever
+        // meant "nothing selected"), which left a decoder preset or named
+        // palette installed after the selector went back to Built-in.
+        // Applying `None` restores the built-in palette there too.
         let pal = palette_for_config(&self.config);
-        // The browser reads no `.pal` file, and with neither a generated nor a
-        // named palette selected it has always left the running console's
-        // palette as it was (the fallback was a no-op there). Kept as it was.
-        #[cfg(target_arch = "wasm32")]
-        if pal.is_none() {
-            return;
-        }
         // v2.9.9 (NF-22) — both consoles of a cabinet, as at load.
         self.emu
             .lock()
@@ -7745,13 +7743,26 @@ impl App {
             );
             return;
         };
+        self.install_pal_file(&path, pal);
+    }
+
+    /// Apply a valid, already-parsed `.pal` to the core and select it. Split
+    /// from [`Self::pick_palette_dialog`] so the selection rule is testable
+    /// without a file dialog.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn install_pal_file(&mut self, path: &std::path::Path, pal: [[u8; 3]; 64]) {
         {
             let mut guard = self.emu.lock();
             if let Some(nes) = guard.nes.as_mut() {
                 nes.set_custom_palette(Some(pal));
             }
         }
-        self.config.graphics.palette_file = Some(path.clone());
+        self.config.graphics.palette_file = Some(path.to_path_buf());
+        // v3.7.4 VC-2 (review): a loaded `.pal` replaces a decoder preset,
+        // which `palette_for_config` would otherwise re-apply over it on the
+        // next ROM load. (A cancelled or invalid pick returns before this,
+        // leaving the selection alone.)
+        self.config.graphics.palette_preset = None;
         if let Err(e) = self.save_config() {
             eprintln!("rustynes: could not persist palette path: {e}");
         } else {
@@ -7762,13 +7773,12 @@ impl App {
     /// v1.1.0 beta.1 — clear the custom palette back to the built-in one + persist.
     #[cfg(not(target_arch = "wasm32"))]
     fn clear_palette(&mut self) {
-        {
-            let mut guard = self.emu.lock();
-            if let Some(nes) = guard.nes.as_mut() {
-                nes.set_custom_palette(None);
-            }
-        }
         self.config.graphics.palette_file = None;
+        // v3.7.4 VC-2 (review): apply what is still selected (a decoder preset,
+        // a named palette, the generated palette) rather than forcing the
+        // built-in, so the picture matches the selector; with nothing selected
+        // this is `None`, the built-in, as before.
+        self.apply_active_palette();
         self.save_config_or_warn();
     }
 
@@ -13345,6 +13355,49 @@ mod tests {
     /// asset lives outside this crate's directory, and this crate is not
     /// `publish = false`, so an `include_str!` reaching out of the package
     /// would break `cargo package`'s verification build.
+    /// v3.7.4 VC-2 (review) — the legacy `.pal` paths and a decoder preset:
+    /// loading a `.pal` drops the preset (so a reload keeps the file), and
+    /// clearing the `.pal` re-applies what is still selected instead of
+    /// forcing the built-in.
+    #[test]
+    fn legacy_pal_load_and_clear_respect_the_preset() {
+        use rustynes_core::rustynes_ppu::{DecoderPreset, generate_decoder_palette};
+        let mut app = test_app(None);
+        app.load_rom_at(&nestest_path(), 0);
+        let live = |app: &super::App| {
+            app.emu
+                .lock()
+                .nes
+                .as_ref()
+                .expect("a ROM is loaded")
+                .custom_palette()
+        };
+        let jp = generate_decoder_palette(DecoderPreset::Cxa1870sJapan);
+
+        // A preset is selected and a `.pal` is loaded over it.
+        app.config.graphics.palette_preset = Some("cxa1870s-japan".to_string());
+        let file = [[7u8, 8, 9]; 64];
+        app.install_pal_file(std::path::Path::new("/nonexistent/x.pal"), file);
+        assert_eq!(live(&app), Some(file));
+        assert_eq!(app.config.graphics.palette_preset, None, "the file wins");
+
+        // A preset selected while the file is still set, then "Clear .pal":
+        // the picture follows the selector.
+        app.config.graphics.palette_preset = Some("cxa1870s-japan".to_string());
+        app.clear_palette();
+        assert_eq!(app.config.graphics.palette_file, None);
+        assert_eq!(
+            live(&app),
+            Some(jp),
+            "the preset is applied, not the built-in"
+        );
+
+        // Nothing selected: clearing gives the built-in, as before.
+        app.config.graphics.palette_preset = None;
+        app.clear_palette();
+        assert_eq!(live(&app), None);
+    }
+
     /// v3.7.4 VC-2 — palette resolution: the default stays the built-in (no
     /// override, byte-identical), a decoder preset yields its decoded base, the
     /// generated NTSC palette still takes precedence, and an unknown preset id
