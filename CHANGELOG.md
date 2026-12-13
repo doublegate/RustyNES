@@ -558,6 +558,24 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
+  documentation and comments only).** The file's deferred controller-strobe
+  commit says it "mirrors Mesen2's `NesControlManager::WriteRam`
+  (`Core/NES/NesControlManager.cpp` lines 252-273)" and quotes `NesCpu.cpp`'s
+  get/put parity rule, and its Vs. DualSystem bus half cites
+  `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`, yet its
+  `// Provenance:` header, its §1 row and its `NOTICE` entry named only
+  TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
+  `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
+  and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
+  `cycle_count`) are attributed on uncertainty. No existing in-body
+  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
+  other files that cite reference-emulator source without a matching header,
+  for the maintainer's decision; none of them was changed. This is a record
+  of what was found and attributed, not a clearance, and it needs outside
+  human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
+  unchanged.
+
 - **The Antigravity reviewer is re-synced with the template (`3bd839a`),
   which now carries the agy items #662 and #671 left open.** The #719 audit
   declined them here as template-owned; they were applied in the template and
