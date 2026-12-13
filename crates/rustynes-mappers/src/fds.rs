@@ -2249,6 +2249,11 @@ impl Fds {
                 self.rebuild_wire();
             }
         }
+        // A byte handed to `$4024` for the old medium is not data for the new
+        // one (or for none): an eject or swap abandons it.
+        if !matches!(side, Some(i) if i >= self.disk.side_count()) {
+            self.write_latch_pending = false;
+        }
         // Recompute whether a transfer can run given the new inserted state.
         self.update_transfer_state();
     }
@@ -2537,6 +2542,9 @@ impl Mapper for Fds {
                     self.wd_irq_flag = false;
                     self.wd_refresh = 0;
                     self.wd_timer = WATCHDOG_TIMER_RESET;
+                    // The disk registers are reset: a `$4024` byte handed over
+                    // before this is not carried into a later CRC transfer.
+                    self.write_latch_pending = false;
                 }
                 // A `$4023` write can only clear IRQ sources, so it may lower
                 // the line but never raise it: with the line already dropped
@@ -4826,9 +4834,10 @@ mod tests {
             for _ in 0..DISK_BYTE_CYCLES {
                 fds.notify_cpu_cycle();
             }
-            // Two CRC byte times, each acknowledged with a $4024 write.
+            // Two CRC byte times, each acknowledged with a $4024 write. The
+            // acknowledgement is non-zero so a stored one shows over a gap.
             for _ in 0..2 {
-                fds.cpu_write(0x4024, 0x00);
+                fds.cpu_write(0x4024, 0x55);
                 for _ in 0..DISK_BYTE_CYCLES {
                     fds.notify_cpu_cycle();
                 }
@@ -4863,9 +4872,39 @@ mod tests {
         fds.cpu_write(0x4025, 0b0111_0000);
         fds.cpu_write(0x4024, 0x00);
         assert!(!fds.write_latch_pending, "a D4-set $4024 write is no data");
-        let mut fresh = make_device(1);
+        // Restore the cleared latch over an instance that has one pending, so
+        // the load must overwrite it rather than find it already clear.
+        assert!(fresh.write_latch_pending);
         fresh.load_state(&fds.save_state()).expect("the blob loads");
         assert!(!fresh.write_latch_pending, "the cleared latch round-trips");
+    }
+
+    #[test]
+    fn eject_swap_and_disk_io_reset_abandon_the_pending_write_latch() {
+        // A byte handed to $4024 and never transferred must not reach a later
+        // CRC transfer after the medium changes or the disk registers reset.
+        let arm = |fds: &mut Fds| {
+            fds.cpu_write(0x4025, 0b0110_0000);
+            fds.cpu_write(0x4024, 0xAF);
+            assert!(fds.write_latch_pending);
+        };
+        let mut fds = make_device(2);
+        enable_disk_io(&mut fds);
+        arm(&mut fds);
+        fds.set_disk_side(None);
+        assert!(!fds.write_latch_pending, "an eject abandons it");
+        fds.set_disk_side(Some(0));
+        arm(&mut fds);
+        fds.set_disk_side(Some(1));
+        assert!(!fds.write_latch_pending, "a side swap abandons it");
+        arm(&mut fds);
+        fds.set_disk_side(Some(9));
+        assert!(
+            fds.write_latch_pending,
+            "an ignored out-of-range side does not"
+        );
+        fds.cpu_write(0x4023, 0x00);
+        assert!(!fds.write_latch_pending, "$4023.D0 = 0 abandons it");
     }
 
     #[test]

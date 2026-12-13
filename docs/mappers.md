@@ -313,7 +313,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   last byte handed over just before the CRC transfer): it is stored wherever
   the head is. A `$4024` write made while D4 is already set only acknowledges
   the flag, and that transfer stores nothing, over a block payload as well as
-  over a gap (`write_latch_pending`, saved as disk-flags bit 3). Before, a
+  over a gap (`write_latch_pending`, saved as disk-flags bit 3; an eject, a
+  side swap or `$4023.D0 = 0` abandons a pending byte). Before, a
   payload position of the synthesized wire always took the latch and a gap
   never did, so one write sequence read back `$00`, the byte, or the image
   block's re-synthesized CRC (`$55` / `$5B` in `fdswrite544`) depending only on
