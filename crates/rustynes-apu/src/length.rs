@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the deferred halt / reload mechanism (`new_halt`, `reload_val`, `previous_count` and `reload`, which applies a pending length load only if a same-cycle half-frame clock left the count unchanged and then promotes the latched halt) is derived from TetaNES (MIT OR Apache-2.0; RustyNES takes it under MIT), `LengthCounter` (`new_halt` / `reload` / `previous_counter`), and from Mesen2 (GPL-3.0-or-later), `ApuLengthCounter` (`_newHaltValue` and its reload request), as the module doc below says ("mirrors ... verbatim"; added v2.1.5, #275). The 32-entry `LENGTH_TABLE` is from the NESdev wiki. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! Length-counter sub-unit (shared by pulse, triangle, noise).
 //!
 //! Per `docs/apu-2a03.md` §State and the NESdev wiki "APU Length Counter"

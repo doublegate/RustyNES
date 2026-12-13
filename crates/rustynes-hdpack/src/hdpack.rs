@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the tile-key functions (`calculate_hash`, `chr_ram_key`, `chr_rom_key` and the key choice in `tile_keys`) are derived from Mesen2 (GPL-3.0-or-later), `HdTileKey::CalculateHash`, `HdTileKey::GetHashCode` and the `HdTileKey` layout in `HdData.h`, which their doc comments cite by line and say are mirrored bit-for-bit. Attributed on uncertainty: the `hires.txt` loader's reading of the format, which ADR 0018 records was confirmed against Mesen2's `HdPackLoader.cpp` and `HdData.h`, and the condition and watched-memory model the comments match to `HdPackBaseMemoryCondition::PpuMemoryMarker` and `HdScreenInfo::WatchedAddressValues`. The HD-pack format is Mesen's, so a compatible hash is required to load real packs; that does not settle how the code was written. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! v1.2.0 beta.2 (Workstream C3) — HD-pack / mod loader.
 //! v1.3.0 (Workstream E1) — `<condition>` memory-gating + `<background>` regions.
 //!

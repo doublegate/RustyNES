@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: the lazy `$4015` frame-IRQ clear (`irq_flag_clear_cycle`, the read that schedules a clear one or two cycles later) is derived from Mesen2 (GPL-3.0-or-later), `ApuFrameCounter::GetIrqFlag` / `_irqFlagClearClock`, and the PAL step table is Mesen2's `stepCyclesPal` (also published on the NESdev wiki). See docs/originality-and-provenance.md (Section 1) and NOTICE. Classified v2.9.9 (core re-audit NC-17, maintainer's decision 2026-10-04): the in-source citations below record the derivation and are kept as written.
+// Provenance: the lazy `$4015` frame-IRQ clear (`irq_flag_clear_cycle`, the read that schedules a clear one or two cycles later) is derived from Mesen2 (GPL-3.0-or-later), `ApuFrameCounter::GetIrqFlag` / `_irqFlagClearClock`, and the PAL step table is Mesen2's `stepCyclesPal` (also published on the NESdev wiki). See docs/originality-and-provenance.md (Section 1) and NOTICE. Classified v2.9.9 (core re-audit NC-17, maintainer's decision 2026-10-04): the in-source citations below record the derivation and are kept as written. Also derived from Mesen2, recorded v3.7.4 (T-PROV-OPEN-QUESTIONS): the separate CPU IRQ-line driver (`irq_line_active`), after `IRQSource::FrameCounter` and `SetIrqSource` beside `_irqFlag` (`ApuFrameCounter.h` lines 104-107), and the `$4017` inhibit write that clears the flag, the line and the pending lazy clear (`ApuFrameCounter::WriteRam`, lines 207-211), as the comments below cite.
 
 //! APU frame counter (sequencer).
 //!
