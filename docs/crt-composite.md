@@ -15,6 +15,71 @@ from a model of the 2C02's composite-video output:
 standard 2C02 composite emphasis applied. This is a core function (deterministic,
 no GPU), so the same colors appear headless and on screen.
 
+## Decoder-matrix palette presets (v3.7.4, `VC-2`)
+
+A television does not decode with the textbook NTSC matrix: its chroma chip
+demodulates R-Y and G-Y on axes, and with gains, its designer chose. The
+palette selector offers presets that decode the 2C02's signal under a named
+chip's published axes (`rustynes_ppu::generate_decoder_palette`, in
+`crates/rustynes-ppu/src/palette_decoder.rs`):
+
+| Preset id | Source | R-Y axis, gain | G-Y axis, gain | Black level |
+| --- | --- | --- | --- | --- |
+| `fcc` | NESdev "NTSC video" YUV matrix (SMPTE 170M) | 90 deg, 0.561 | 235.8 deg, 0.345 | 7.5 IRE setup |
+| `cxa1870s-japan` | Sony CXA1870S datasheet E95431-TE, items 60-63, `AXIS` = 0 | 96 deg, 0.8 | 240 deg, 0.3 | blanking (no setup) |
+| `cxa1870s-usa` | Same datasheet, items 64-67, `AXIS` = 1 | 112 deg, 0.8 | 252 deg, 0.3 | 7.5 IRE setup |
+
+Angles are from the B-Y axis and gains relative to B-Y (typical datasheet
+values). The method, all of it from the wiki's "NTSC video" page:
+
+1. Each colour is 12 samples of the terminated level table ("Brightness
+   Levels"): `$x0` the row's high level, `$xD` its low, `$xE`/`$xF` the `$1D`
+   level, `$x1`-`$xC` alternating on the phases the "Color Phases" diagram
+   draws.
+2. `Y` is the mean; `U` and `V` are quadrature products against a reference
+   that puts the burst (phase 8) on `-U`, times 2, times the ACC factor that
+   scales the measured burst to 40 IRE.
+3. Each `k - Y` is `2.032062 * g_k * (U cos a_k + V sin a_k)`; the B-Y gain is
+   the textbook one, as a calibrated colour control would set it.
+4. Black is blanking plus the setup (US) or blanking itself (Japan); white is
+   100 IRE. Channels are clipped and quantised. No white-point or phosphor
+   conversion is applied, since the datasheet gives neither.
+
+Unit tests check the matrices against the datasheet angles and ratios, the
+`fcc` preset against the textbook matrix, the burst against `-U`, neutral
+greys, and the wiki's named hues. The Blackstripe palettes discussed on the
+NESdev forum have no licence and are not bundled; the default palette is
+unchanged.
+
+## Board composite output stage (v3.7.4, `VC-1`)
+
+The signal-decode pass's `board_stage` knob (default off) models the console's
+video output network between PPU pin 21 and the jack, from the schematic on
+the NESdev wiki's "PPU pinout" page: a 2SA937 emitter follower, a 110 ohm series
+resistor and a 560 pF shunt, into a 75 ohm TV. That is a single-pole low-pass,
+`tau = C (R_s || R_L)` = 25.4 ns with a nominal 5 ohm buffer output resistance,
+a -3 dB corner of 6.26 MHz and 1.23 dB of loss at the 3.58 MHz subcarrier. The
+220 uF coupling capacitor's ~4 Hz high-pass is omitted (the TV clamps every
+line). It runs as an 8-tap FIR at the 42.95 MHz composite rate, and the
+decoder is locked to the equally filtered burst, so flat colours are unchanged
+and edges soften.
+
+![Board stage frequency response](images/board-composite-response.svg)
+
+| f (MHz) | analog (dB) | FIR (dB) |
+| --- | --- | --- |
+| 1.5 | -0.24 | -0.22 |
+| 3.0 | -0.90 | -0.82 |
+| 3.58 | -1.23 | -1.12 |
+| 4.2 | -1.61 | -1.48 |
+| 6.0 | -2.83 | -2.56 |
+
+The FIR's phase is shallower than the analog curve because the exact
+step-invariant form's one-sample pure delay is dropped (it shifts the whole
+line, sync included, by an eighth of a pixel). Regenerate the plot and table
+with `python3 scripts/video/board_stage_response.py`. Details:
+[`frontend.md`](frontend.md) and `rustynes_ppu::BoardStage`.
+
 ## The shader ladder (v2.1.2 "Prism")
 
 Presentation filters run as GPU post-passes. Two selection surfaces coexist:

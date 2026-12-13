@@ -643,6 +643,17 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
         let params = config.graphics.ntsc_palette.to_params();
         return Some(rustynes_core::rustynes_ppu::generate_base_palette(&params));
     }
+    // v3.7.4 VC-2: a decoder-matrix preset, chosen in the palette selector.
+    if let Some(preset) = config
+        .graphics
+        .palette_preset
+        .as_deref()
+        .and_then(rustynes_core::rustynes_ppu::DecoderPreset::from_id)
+    {
+        return Some(rustynes_core::rustynes_ppu::generate_decoder_palette(
+            preset,
+        ));
+    }
     if let Some(base) = config
         .graphics
         .active_palette
@@ -13334,6 +13345,31 @@ mod tests {
     /// asset lives outside this crate's directory, and this crate is not
     /// `publish = false`, so an `include_str!` reaching out of the package
     /// would break `cargo package`'s verification build.
+    /// v3.7.4 VC-2 — palette resolution: the default stays the built-in (no
+    /// override, byte-identical), a decoder preset yields its decoded base, the
+    /// generated NTSC palette still takes precedence, and an unknown preset id
+    /// falls through as if unset.
+    #[test]
+    fn palette_for_config_resolves_decoder_presets() {
+        use rustynes_core::rustynes_ppu::{DecoderPreset, generate_decoder_palette};
+        let mut config = crate::config::Config::default();
+        assert_eq!(super::palette_for_config(&config), None);
+        config.graphics.palette_preset = Some("cxa1870s-japan".to_string());
+        assert_eq!(
+            super::palette_for_config(&config),
+            Some(generate_decoder_palette(DecoderPreset::Cxa1870sJapan))
+        );
+        config.graphics.ntsc_palette_enabled = true;
+        let generated = super::palette_for_config(&config);
+        assert_ne!(
+            generated,
+            Some(generate_decoder_palette(DecoderPreset::Cxa1870sJapan))
+        );
+        config.graphics.ntsc_palette_enabled = false;
+        config.graphics.palette_preset = Some("not-a-preset".to_string());
+        assert_eq!(super::palette_for_config(&config), None);
+    }
+
     #[test]
     fn the_desktop_entry_names_the_app_id() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

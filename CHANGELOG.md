@@ -27,6 +27,27 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Board composite output stage (`VC-1`, `T-COMPOSITE-BOARD-STAGE`).** A new
+  `board_stage` knob on the raw NTSC signal-decode shader pass (default off)
+  runs the composite signal through the console's video output network before
+  demodulation: the 2SA937 emitter follower, 110 ohm series resistor and
+  560 pF shunt into a 75 ohm TV, from the schematic on the NESdev wiki's "PPU
+  pinout" page. It is a single-pole RC (-3 dB at 6.26 MHz, 1.23 dB down at the
+  subcarrier) run as an 8-tap FIR at the 42.95 MHz composite rate, with the
+  decoder locked to the equally filtered colour burst so flat colours are
+  unchanged and edges soften. Modelled and tested in `rustynes_ppu::BoardStage`;
+  a frontend test holds the shader's baked taps equal to the model. Frequency
+  response: `docs/images/board-composite-response.svg`
+  (`scripts/video/board_stage_response.py`). The shader-stack uniform grew
+  from 16 to 20 floats. Presentation only; with the knob off the output is the
+  previous output. NES_MiSTer PR #468 was never read.
+- **Decoder-matrix palette presets (`VC-2`, `T-PALETTE-DECODER-MATRICES`).**
+  The palette selector offers the textbook NTSC matrix and the Sony CXA1870S's
+  Japan and USA demodulation axes (datasheet E95431-TE, items 60-67), decoded
+  by the new `rustynes_ppu::generate_decoder_palette` from the NESdev wiki's
+  "NTSC video" levels and decoding recipe. Stored as `graphics.palette_preset`,
+  which is never written while unset; the default palette is unchanged. The
+  Blackstripe `.pal` files are not bundled.
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
   IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the

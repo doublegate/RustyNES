@@ -704,7 +704,8 @@ pub fn video_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
         let palette_changed = config.graphics.palette_file != def.palette_file;
         // v1.5.0 D1 — re-apply the base palette if a named custom palette was
         // active (reset clears it back to the built-in).
-        let active_palette_changed = config.graphics.active_palette != def.active_palette;
+        let active_palette_changed = config.graphics.active_palette != def.active_palette
+            || config.graphics.palette_preset != def.palette_preset;
         // v1.2.0 C1 — re-push the Bisqwit NTSC knobs if any moved off default.
         // Exact equality is intentional: the goal is "differs from the default at
         // all", and the defaults are exact literals.
@@ -811,25 +812,33 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
     use crate::config::CustomPalette;
 
     // --- Active-palette selector ----------------------------------------
+    // v3.7.4 VC-2: the decoder-matrix presets sit between the built-in and the
+    // user's named palettes; choosing one clears the named selection and the
+    // reverse.
     ui.horizontal(|ui| {
+        use rustynes_core::rustynes_ppu::DecoderPreset;
         ui.label(crate::t!(SetPalette));
-        let selected_text = config
-            .graphics
-            .active_palette
-            .clone()
-            .unwrap_or_else(|| crate::t!(SetBuiltIn).to_string());
+        let current = PaletteChoice::of(config);
+        let selected_text = match &current {
+            PaletteChoice::BuiltIn => crate::t!(SetBuiltIn).to_string(),
+            PaletteChoice::Preset(p) => p.label().to_string(),
+            PaletteChoice::Named(n) => n.clone(),
+        };
         let names: Vec<String> = config.graphics.palettes.palettes.keys().cloned().collect();
-        let mut new_active = config.graphics.active_palette.clone();
+        let mut choice = current.clone();
         egui::ComboBox::from_id_salt("palette-active")
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut new_active, None, crate::t!(SetBuiltIn));
+                ui.selectable_value(&mut choice, PaletteChoice::BuiltIn, crate::t!(SetBuiltIn));
+                for preset in DecoderPreset::ALL {
+                    ui.selectable_value(&mut choice, PaletteChoice::Preset(preset), preset.label());
+                }
                 for name in &names {
-                    ui.selectable_value(&mut new_active, Some(name.clone()), name);
+                    ui.selectable_value(&mut choice, PaletteChoice::Named(name.clone()), name);
                 }
             });
-        if new_active != config.graphics.active_palette {
-            config.graphics.active_palette = new_active;
+        if choice != current {
+            choice.store(config);
             state.apply.palette_select = true;
             // Re-seed the editor from the newly selected palette next frame so
             // its swatches do not show the previously selected palette's colours.
@@ -1002,7 +1011,8 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                             name.clone(),
                             CustomPalette::from_base(state.palette_editor.working),
                         );
-                        config.graphics.active_palette = Some(name);
+                        // Saving selects the new entry (and clears a VC-2 preset).
+                        PaletteChoice::Named(name).store(config);
                         state.apply.palette_select = true;
                         save_config(config);
                     }
@@ -1032,7 +1042,7 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
                     .palettes
                     .palettes
                     .insert(name.clone(), CustomPalette::from_base(base));
-                config.graphics.active_palette = Some(name);
+                PaletteChoice::Named(name).store(config);
                 state.palette_editor.working = base;
                 state.apply.palette_select = true;
                 save_config(config);
@@ -1055,7 +1065,58 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
 /// named palette, else the built-in NES palette. (The legacy `.pal` file is
 /// applied separately by the app on ROM load; the named bank takes precedence
 /// when an entry is selected.)
+/// v3.7.4 VC-2 — the palette selector's three kinds of entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PaletteChoice {
+    BuiltIn,
+    Preset(rustynes_core::rustynes_ppu::DecoderPreset),
+    Named(String),
+}
+
+impl PaletteChoice {
+    /// The current selection. A preset id wins over a named palette, the same
+    /// order `palette_for_config` resolves them in (`store` never sets both).
+    fn of(config: &Config) -> Self {
+        if let Some(preset) = config
+            .graphics
+            .palette_preset
+            .as_deref()
+            .and_then(rustynes_core::rustynes_ppu::DecoderPreset::from_id)
+        {
+            return Self::Preset(preset);
+        }
+        config
+            .graphics
+            .active_palette
+            .clone()
+            .map_or(Self::BuiltIn, Self::Named)
+    }
+
+    /// Write the selection back: the preset and the named palette exclude
+    /// each other.
+    fn store(&self, config: &mut Config) {
+        let g = &mut config.graphics;
+        match self {
+            Self::BuiltIn => {
+                g.palette_preset = None;
+                g.active_palette = None;
+            }
+            Self::Preset(p) => {
+                g.palette_preset = Some(p.id().to_string());
+                g.active_palette = None;
+            }
+            Self::Named(n) => {
+                g.palette_preset = None;
+                g.active_palette = Some(n.clone());
+            }
+        }
+    }
+}
+
 fn resolve_active_base_palette(config: &Config) -> [[u8; 3]; 64] {
+    if let PaletteChoice::Preset(p) = PaletteChoice::of(config) {
+        return rustynes_core::rustynes_ppu::generate_decoder_palette(p);
+    }
     config
         .graphics
         .active_palette
@@ -2144,6 +2205,44 @@ fn enhancements_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.4 VC-2 — the selector's preset and named palette exclude each
+    /// other, and the editor seed follows the preset.
+    #[test]
+    fn palette_choice_presets_and_named_palettes_exclude_each_other() {
+        use rustynes_core::rustynes_ppu::{DecoderPreset, NES_PALETTE, generate_decoder_palette};
+        let mut cfg = Config::default();
+        assert_eq!(PaletteChoice::of(&cfg), PaletteChoice::BuiltIn);
+        assert_eq!(resolve_active_base_palette(&cfg), NES_PALETTE);
+
+        cfg.graphics.active_palette = Some("mine".to_string());
+        PaletteChoice::Preset(DecoderPreset::Cxa1870sUsa).store(&mut cfg);
+        assert_eq!(cfg.graphics.active_palette, None);
+        assert_eq!(cfg.graphics.palette_preset.as_deref(), Some("cxa1870s-usa"));
+        assert_eq!(
+            PaletteChoice::of(&cfg),
+            PaletteChoice::Preset(DecoderPreset::Cxa1870sUsa)
+        );
+        assert_eq!(
+            resolve_active_base_palette(&cfg),
+            generate_decoder_palette(DecoderPreset::Cxa1870sUsa)
+        );
+
+        PaletteChoice::Named("mine".to_string()).store(&mut cfg);
+        assert_eq!(cfg.graphics.palette_preset, None);
+        assert_eq!(
+            PaletteChoice::of(&cfg),
+            PaletteChoice::Named("mine".to_string())
+        );
+
+        PaletteChoice::BuiltIn.store(&mut cfg);
+        assert_eq!(cfg.graphics.palette_preset, None);
+        assert_eq!(cfg.graphics.active_palette, None);
+
+        // An unknown id (a future preset, a typo) reads as unset.
+        cfg.graphics.palette_preset = Some("blackstripe".to_string());
+        assert_eq!(PaletteChoice::of(&cfg), PaletteChoice::BuiltIn);
+    }
 
     #[test]
     fn take_apply_drains_and_resets() {

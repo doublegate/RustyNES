@@ -23,12 +23,14 @@
 //     the phases overlapping their primary.
 //   * a windowed quadrature demod recovers Y/I/Q, then a standard YIQ->RGB.
 //
-// Uniform layout (16 f32 / 64 bytes):
+// Uniform layout (20 f32 / 80 bytes):
 //   rect, crop as in CRT_WGSL.
 //   params: (x = video phase / line offset, y = saturation, z = sharpness 0..1,
 //            w = source rows, default 240)
 //   knobs : (x = brightness, y = contrast, z = hue radians,
 //            w = differential phase, radians per palette row; v3.1.0, 0 = off)
+//   board : (x = board composite output stage, v3.7.4 VC-1: 0 = off, 1 = on;
+//            y..w reserved)
 //
 // Presentation only — reads the index framebuffer, never the core state.
 
@@ -37,6 +39,7 @@ struct Uniforms {
     crop: vec4<f32>,
     params: vec4<f32>,
     knobs: vec4<f32>,
+    board: vec4<f32>,
 };
 
 @group(0) @binding(0) var idx_tex: texture_2d<u32>;
@@ -52,6 +55,23 @@ const BLACK: f32 = 0.518;
 const WHITE: f32 = 1.962;
 const ATTEN: f32 = 0.746;
 const TAU: f32 = 6.28318530717959;
+
+// v3.7.4 VC-1: the board-level composite output stage (the console's 2SA937
+// emitter follower, 110 ohm series resistor and 560 pF shunt into a 75 ohm TV,
+// from the schematic on the NESdev wiki's "PPU pinout" page). A causal FIR at
+// the 12-phase composite rate, unit DC gain. These are the values
+// `rustynes_ppu::BoardStage::NES_FRONT_LOADER.fir_taps()` computes; a frontend
+// test parses this text and holds the two equal.
+var<private> BOARD_TAPS: array<f32, 8> = array<f32, 8>(
+    0.60019579, 0.24019783, 0.09612696, 0.03846993,
+    0.01539563, 0.00616132, 0.00246575, 0.00098679,
+);
+// `BoardStage::burst_compensation()`: H(f_sc) / |H(f_sc)|^2. The burst passes
+// through the same stage, so a TV locked to it (with ACC) undoes the stage's
+// phase lag and loss at the subcarrier; multiplying the demodulated (I, Q) by
+// this factor models that lock.
+const BOARD_COMP_RE: f32 = 1.08812549;
+const BOARD_COMP_IM: f32 = -0.33390067;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -122,6 +142,18 @@ fn composite_at_packed(packed: i32, col: i32, sub: i32, line_phase: i32) -> f32 
     return (wave - BLACK) / (WHITE - BLACK);
 }
 
+// One composite sample at absolute sub-sample position `abs_sub` (the same
+// column / sub-sample arithmetic as the main loop), for the board-stage FIR's
+// earlier taps.
+fn composite_at_abs(abs_sub: f32, row: i32, line_phase: i32, dim: vec2<u32>) -> f32 {
+    let col = i32(floor(abs_sub / 8.0));
+    let sub = i32(floor(abs_sub)) % 8;
+    let cx = clamp(col, 0, i32(dim.x) - 1);
+    let cy = clamp(row, 0, i32(dim.y) - 1);
+    let packed = i32(textureLoad(idx_tex, vec2<i32>(cx, cy), 0).r);
+    return composite_at_packed(packed, col, sub, line_phase);
+}
+
 fn yiq2rgb(y: f32, i: f32, q: f32) -> vec3<f32> {
     let r = y + 0.9563 * i + 0.6210 * q;
     let g = y - 0.2721 * i - 0.6474 * q;
@@ -143,6 +175,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let brightness = u.knobs.x;
     let contrast = u.knobs.y;
     let hue = u.knobs.z;
+    let board_on = u.board.x >= 0.5;
 
     let row = i32(floor(suv.y * rows));
     // Per-line phase offset gives the 3-phase dot crawl (params.x is the frame
@@ -192,7 +225,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             packed = i32(textureLoad(idx_tex, vec2<i32>(cx, cy), 0).r);
             last_col = col;
         }
-        let comp = composite_at_packed(packed, col, sub, line_phase);
+        var comp = composite_at_packed(packed, col, sub, line_phase);
+        // v3.7.4 VC-1: run the signal through the board stage first. Off (the
+        // default) leaves `comp` exactly as before.
+        if (board_on) {
+            var filtered = comp * BOARD_TAPS[0];
+            for (var k = 1; k < 8; k = k + 1) {
+                filtered = filtered
+                    + BOARD_TAPS[k] * composite_at_abs(abs_sub - f32(k), row, line_phase, dim);
+            }
+            comp = filtered;
+        }
         // Triangular low-pass window.
         let w = 1.0 - abs(f32(s)) / (f32(half) + 1.0);
         y_acc = y_acc + comp * w;
@@ -209,6 +252,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var y = y_acc * inv;
     var i = i_acc * inv * sat;
     var q = q_acc * inv * sat;
+
+    // v3.7.4 VC-1: the decoder locks to the equally filtered burst (see
+    // BOARD_COMP_*), so a flat colour decodes as it did without the stage.
+    if (board_on) {
+        let ib = i * BOARD_COMP_RE - q * BOARD_COMP_IM;
+        let qb = i * BOARD_COMP_IM + q * BOARD_COMP_RE;
+        i = ib;
+        q = qb;
+    }
 
     // v3.1.0 (`T-COMPOSITE-ARTIFACTS`, ACC-02): differential phase distortion,
     // opt-in. NESdev "NTSC video": the PPU's output impedance depends on the

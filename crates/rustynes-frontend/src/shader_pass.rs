@@ -140,6 +140,11 @@ fn name_label_fallback(name: &str) -> String {
     name.replace('_', " ")
 }
 
+/// Floats in every shader-stack pass's uniform buffer: rect, crop, params and
+/// knobs (one `vec4` each), plus the signal-decode pass's `board` vec4
+/// (v3.7.4 `VC-1`). A shader that declares a shorter struct binds the prefix.
+const UNIFORM_FLOATS: usize = 20;
+
 /// A built-in shader pass kind. The id strings are the stable config keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinPass {
@@ -662,8 +667,10 @@ impl ShaderStack {
 
         for (i, pass) in self.passes.iter().enumerate() {
             let transform = if pass.is_final { lb } else { IDENTITY };
-            // Build the 16-float uniform: rect(4) + crop(4) + params(4) + knobs(4).
-            let mut u = [0.0f32; 16];
+            // Build the 20-float uniform: rect(4) + crop(4) + params(4) + knobs(4)
+            // + board(4). Only the signal-decode pass declares the fifth vec4
+            // (v3.7.4 VC-1); every other shader binds the 16-float prefix.
+            let mut u = [0.0f32; UNIFORM_FLOATS];
             u[..8].copy_from_slice(&transform);
             match pass.kind {
                 BuiltinPass::Crt => {
@@ -729,6 +736,10 @@ impl ShaderStack {
                     u[14] = pv(4, 0.0); // knobs.z  = hue
                     // v3.1.0: knobs.w = differential phase, degrees -> radians.
                     u[15] = pv(5, 0.0).to_radians();
+                    // v3.7.4 VC-1: board.x = the board composite output stage
+                    // (0 = off). A stack saved before VC-1 carries six values,
+                    // so the seventh defaults to off and decodes as before.
+                    u[16] = pv(6, 0.0);
                 }
                 BuiltinPass::Ntsc => {}
             }
@@ -778,7 +789,7 @@ fn compile_pass(
 ) -> CompiledPass {
     // The fragment WGSL for this pass. CRT / NTSC reuse their existing bodies;
     // composite-rt reuses the Bisqwit generator. The uniform buffer is always
-    // 16 floats (rect+crop+params+knobs); each shader declares only the prefix
+    // 20 floats (rect+crop+params+knobs+board); each shader declares only the prefix
     // it needs, and a larger backing buffer is valid for a smaller binding.
     let src: std::borrow::Cow<'static, str> = match kind {
         BuiltinPass::Crt => crate::crt::SHADER_SRC.into(),
@@ -893,10 +904,10 @@ fn compile_pass(
         cache: None,
     });
 
-    // 16-float uniform backing buffer (rect+crop+params+knobs).
+    // 20-float uniform backing buffer (rect+crop+params+knobs+board).
     let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("shader-stack-uniforms"),
-        contents: bytemuck::cast_slice(&[0.0f32; 16]),
+        contents: bytemuck::cast_slice(&[0.0f32; UNIFORM_FLOATS]),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
 
@@ -1023,7 +1034,7 @@ mod tests {
             ("crt-royale", 7usize),
             ("crt-guest", 7),
             ("megatron", 7),
-            ("signal-decode", 6),
+            ("signal-decode", 7),
         ] {
             let p = BuiltinPass::from_id(id).unwrap_or_else(|| panic!("{id} must resolve"));
             assert_eq!(p.id(), id);
@@ -1033,12 +1044,68 @@ mod tests {
         // differential phase, and it defaults to OFF, so a saved stack decodes
         // exactly as it did.
         let params = BuiltinPass::SignalDecode.params();
-        let dp = params.last().expect("six params");
+        let dp = &params[5];
         assert_eq!(dp.name, "diff_phase");
         assert!(
             dp.default.abs() < f32::EPSILON,
             "differential phase is off by default"
         );
+        // v3.7.4 (`VC-1`): the seventh is the board composite output stage,
+        // also off by default.
+        let bs = params.last().expect("seven params");
+        assert_eq!(bs.name, "board_stage");
+        assert!(
+            bs.default.abs() < f32::EPSILON,
+            "board stage is off by default"
+        );
+    }
+
+    /// Parse `name: array<f32, N> = array<f32, N>( ... );` or
+    /// `const name: f32 = v;` floats out of WGSL text.
+    fn wgsl_floats(src: &str, name: &str) -> Vec<f32> {
+        let start = src
+            .find(&format!("{name}:"))
+            .unwrap_or_else(|| panic!("{name} not in WGSL"));
+        let rest = &src[start..];
+        let end = rest.find(';').expect("terminated");
+        let body = &rest[..end];
+        let body = body.rsplit_once('=').expect("initialiser").1;
+        let body = body.rsplit_once('(').map_or(body, |(_, b)| b);
+        body.split([',', ')'])
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| {
+                t.parse::<f32>()
+                    .unwrap_or_else(|e| panic!("{name}: {t}: {e}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn signal_decode_board_stage_matches_the_rust_model() {
+        // v3.7.4 VC-1: the shader bakes the FIR and the burst-lock factor as
+        // constants; they must be what `rustynes_ppu::BoardStage` computes from
+        // the schematic's component values.
+        let src = rustynes_gfx_shaders::SIGNAL_DECODE_WGSL;
+        let stage = rustynes_core::rustynes_ppu::BoardStage::NES_FRONT_LOADER;
+        let taps = wgsl_floats(src, "BOARD_TAPS");
+        let want = stage.fir_taps();
+        assert_eq!(taps.len(), want.len());
+        for (k, (got, want)) in taps.iter().zip(want).enumerate() {
+            assert!(
+                (got - want).abs() < 1e-6,
+                "tap {k}: WGSL {got} vs model {want}"
+            );
+        }
+        let (cr, ci) = stage.burst_compensation();
+        let re = wgsl_floats(src, "BOARD_COMP_RE");
+        let im = wgsl_floats(src, "BOARD_COMP_IM");
+        assert!((re[0] - cr).abs() < 1e-5, "re {} vs {cr}", re[0]);
+        assert!((im[0] - ci).abs() < 1e-5, "im {} vs {ci}", im[0]);
+        // The stage is gated on the fifth uniform vec4, which the render arm
+        // fills from the seventh pragma parameter.
+        assert!(src.contains("board: vec4<f32>"));
+        assert!(src.contains("let board_on = u.board.x >= 0.5;"));
     }
 
     #[test]
