@@ -200,7 +200,6 @@ path = [
   "crates/rustynes-mappers/src/ntdec.rs",
   "crates/rustynes-mappers/src/sachen_discrete.rs",
   "crates/rustynes-ppu/src/raw_signal.rs",
-  "crates/rustynes-ppu/src/snapshot.rs",
   "crates/rustynes-test-harness/src/bin/pgo_trainer.rs",
   "crates/rustynes-test-harness/tests/audio_expansion.rs",
 ]
@@ -256,6 +255,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "BizHawk team"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Design attributed on uncertainty to BizHawk's Zwinder (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-ppu/src/snapshot.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the sprite-evaluation snapshot field set was compared with NesPpu<T>::Serialize, and whether it was settled before that consultation is not recorded; see the file's Provenance header."
 
 [[annotations]]
 path = "crates/rustynes-frontend/src/debugger/header_editor.rs"

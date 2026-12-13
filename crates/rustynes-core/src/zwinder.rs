@@ -33,6 +33,13 @@
 //!   uncompressed greenzone's policy — but operating on the *compressed* sizes,
 //!   so the same RAM holds far more history.
 //!
+//! The "clean-room" label above is this file's own description. The v1.7.0
+//! research report that proposed the engine was mined from `BizHawk` source,
+//! and whether any of this code followed `BizHawk`'s is not recorded, so the
+//! design is attributed to `BizHawk` (MIT) on uncertainty: see this file's
+//! provenance header comment, `docs/originality-and-provenance.md` section 1
+//! and `NOTICE` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS).
+//!
 //! # Determinism contract (the D2 gate)
 //!
 //! Compression is **lossless**: `restore(compress(store(s))) == s` byte-for-byte.

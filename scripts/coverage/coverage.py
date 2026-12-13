@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Provenance: the UNIF board-name -> iNES mapper table (`UNIF_BOARD_MAP`) is
-# derived from Mesen2's UNIF board table (GPL-3.0-or-later) and puNES's
-# `src/core/unif.c` (GPL-2.0-or-later), as its comment below says; the same
-# table is carried, and attributed, in crates/rustynes-mappers/src/unif.rs.
+# derived from Mesen2's UNIF board table (GPL-3.0-or-later; the comment below
+# names no file, and crates/rustynes-mappers/src/unif.rs names `UnifLoader.cpp`
+# for its own table) and puNES's `src/core/unif.c` (GPL-2.0-or-later), as its
+# comment below says. unif.rs carries an overlapping, separately attributed
+# board table; the two share entries but are not identical.
 # Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12).
 # See docs/originality-and-provenance.md (Section 1) and NOTICE.
 """RustyNES mapper/ROM/screenshot coverage tool — the one master CLI.
