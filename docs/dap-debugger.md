@@ -115,11 +115,11 @@ callbacks after every emulated frame. The client sees two threads, `6502`
 | | |
 | --- | --- |
 | Breakpoints | `setBreakpoints` on the script's path: line breakpoints. They are reported verified as given; a line with no code never stops (they are not moved, since a script's functions are not all loaded when its breakpoints arrive) |
-| Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); `pause` with `threadId: 2` stops the script at its next line without stopping the machine first |
-| Stack | every Lua frame, innermost first; frames in the script carry its source and line, the sandbox's own Lua and host functions are shown as `subtle` frames with no source |
+| Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); a step that leaves the callback (`stepOut` from its outermost frame, `next` past its last line) ends at the script's next line, in its next entry; `pause` with `threadId: 2` stops the script at its next line without stopping the machine first |
+| Stack | every Lua frame, innermost first (`startFrame` / `levels` page it); frames in the script carry its source and line, the sandbox's own Lua and host functions are shown as `subtle` frames with no source |
 | Variables | Locals and Upvalues per frame (`_ENV` left out); tables expand, array part first, at most 256 entries |
-| Evaluate | a name (the innermost local, then an upvalue, then a global) or a dotted path such as `player.pos.x` |
-| Output | the script's `print` / `emu.log` arrive as `output` events (category `stdout`); a script error as `stderr`, after which the script is stopped and the program runs on |
+| Evaluate | a name (the innermost local, then an upvalue, then a global in the frame's own `_ENV`) or a dotted path such as `player.pos.x`, in a Lua frame (no `frameId`: the innermost); the 6502's frame is refused |
+| Output | the script's `print` / `emu.log` arrive as `output` events (category `stdout`), and what it printed before a stop arrives before that `stopped` event; a script error arrives as `stderr`, followed by a `thread` event (`exited`, thread 2), after which the thread is gone from `threads` and the program runs on |
 
 **How a stop works.** A Lua stop is served inside the script, on the Lua
 hook's own stack, because that is the only place the script's frame exists:
@@ -131,13 +131,20 @@ until the script resumes, and 6502 breakpoint requests (`setBreakpoints` on a
 C source, function and instruction breakpoints) are queued and answered when
 it does, in order. Stepping the `Lua` thread while the machine is stopped at
 a 6502 breakpoint arms a pause and runs the machine until the script's next
-line.
+line. A `disconnect` at a Lua stop ends the session there: requests queued at
+that stop are dropped, and nothing is sent after `terminated`. Output goes
+through a bounded queue (1,024 messages): a client that stops reading holds
+the adapter back rather than letting script output pile up in memory.
 
 **Nothing changes until something is armed.** The Lua sandbox already has a
 VM hook: the per-frame instruction budget, a count hook every 10,000
 instructions. The debugger widens that hook to line events only while a Lua
 breakpoint, a step or a pause is armed; otherwise each script entry installs
-exactly the budget hook it always did, and Lua delivers no line event. With
+the budget's count trigger alone, and Lua delivers no line event. (Lua keeps
+a hook mask per coroutine, copied at creation: the debuggable engine's
+callback therefore charges the budget for count events only, and it refreshes
+the `emu.run` driver coroutine's mask at every entry so a breakpoint set
+later still stops in it.) With
 the busy `onFrame` callback of `measure_hook_cost` (a 20,000-iteration loop,
 300 frames, release build, three rounds):
 
@@ -293,6 +300,25 @@ removed instead.
 | no per-frame hook after `run_frame` | caught | every `lua_e2e` stop |
 | a 6502 breakpoint request at a Lua stop refused, not queued | caught | `pause_stops_the_script...` |
 
+The review of #736 found defects; each was fixed with a test that fails
+without the fix (a mutant reverting it), except where noted:
+
+| mutant | caught by |
+| --- | --- |
+| the server goes on after a `disconnect` at a top-level Lua stop | nothing after `terminated` |
+| output printed before a stop not handed over first | the output precedes `stopped` (first sweep: NOT CAUGHT; the test now prints before the breakpoint in the same entry) |
+| a client `frameId` subtracted unchecked | `i64::MIN` refused |
+| the `emu.run` driver's hook mask not refreshed | a breakpoint set later stops in the driver |
+| the debug hook charges line events to the budget | a kept coroutine created while armed (first sweep: NOT CAUGHT, because the driver refresh hid it; the test now uses a plain coroutine) |
+| a pending step not converted when the entry returns | a step out of the outermost frame finishes in the next entry |
+| a global read from the VM table, not the frame's `_ENV` | `local _ENV = {...}` |
+| no table-handle reuse | a cyclic table returns its own handle |
+| no `thread` exited event | a failed script exits its thread |
+
+Not caught, and kept as a second line: clearing the requests a Lua stop
+deferred when it ends the session. The server already ends without reading
+them (the `aborted` checks after `configurationDone` and after every run).
+
 Not caught, and recorded rather than tested: dropping the explicit thread
 argument of `getlocal` / `getinfo`. mlua already runs a call made from a
 coroutine's hook on that coroutine, so the coroutine test passes either way;
@@ -319,6 +345,16 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   function); disassembly (`disassemble`); data breakpoints and watchpoints;
   conditional and hit-count breakpoints.
 - FDS and NSF images (`launch` takes iNES / NES 2.0 only).
+- Lua (v3.7.4): the event callbacks (`onExec`, `onRead`, `onWrite`, `onNmi`,
+  `onIrq`) see only the last part of a frame when the debugger splits it.
+  With debug information loaded, the engine's function-entry and frame
+  hooks make `run_frame` return mid-frame, and the core clears those logs
+  at each `run_frame`; a frame completed by an instruction step has no exec
+  log for the stepped instructions at all. Fixing it needs the core to keep
+  the logs across partial runs (`T-LUA-DAP-EVENT-LOGS`). A coroutine a
+  script keeps across frames, other than the `emu.run` driver, keeps the hook
+  mask it was created with: a breakpoint inside it stops only if something
+  was armed when it was created.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running

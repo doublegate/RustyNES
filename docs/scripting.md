@@ -709,8 +709,10 @@ feature, native only, off unless `rustynes-dap` is built):
 
 - **One hook.** The debugger widens the budget hook to line events only while
   a breakpoint, step or pause is armed; with nothing armed, each entry
-  installs exactly the budget hook (`LuaDebugger::line_events` stays 0). A stop
-  runs no VM instruction, so waiting at one never charges the budget.
+  installs the budget's count trigger alone (`LuaDebugger::line_events` stays
+  0). A stop runs no VM instruction, so waiting at one never charges the
+  budget, and only count events are charged (a coroutine created while armed
+  keeps its line mask).
 - **Locals and upvalues** come from `debug.getlocal` / `debug.getupvalue`,
   taken host-side before the sandbox removes the `debug` global
   ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).

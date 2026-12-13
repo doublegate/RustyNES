@@ -1657,6 +1657,7 @@ into v3.7.4 as `T-FDS-REFRESH-WATCHDOG`.
 | `T-DBG-CONTROLLER-SHIFT` | A controller strobe and shift-register view | DB-5 | v3.7.4 wave 5 (**done**, #730) |
 | `T-MISTER-SYNC-COLUMN` | Adopt the oracle's opt-in SYNC column in the sibling: `tb/checkpoint.h` accepts flag bit 4, the RTL drives SYNC gated off during DMA halt and transfer cycles, and the goldens are exported with `--sync` | DB-2 follow-up (#730) | at the maintainer's choice |
 | `T-LUA-DAP-THREAD` | Lua debugging as a DAP thread (native only) | DB-4 | v3.7.4 wave 5 (**done**, #736) |
+| `T-LUA-DAP-EVENT-LOGS` | Keep the core's exec / access / interrupt logs across partial `run_frame` calls and instruction steps, so a debugged Lua script's `onExec` / `onRead` / `onWrite` / `onNmi` / `onIrq` callbacks see whole frames under `rustynes-dap` (#736 review) | DB-4 follow-up | v3.8.0 |
 | `T-COMPOSITE-BOARD-STAGE` | The board-level composite output stage as an optional filter, from published schematics | VC-1 | v3.7.4 wave 5 |
 | `T-PALETTE-DECODER-MATRICES` | Palette presets from datasheet decoder matrices | VC-2 | v3.7.4 wave 5 |
 | `T-HORI-TRACK-DEVICE` | The Hori Track device, BestEffort | IN-2 | v3.7.4 wave 5 |

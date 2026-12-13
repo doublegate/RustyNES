@@ -35,7 +35,8 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
@@ -189,12 +190,27 @@ impl Inbox {
         self.rx.recv().unwrap_or(Incoming::Eof)
     }
 
+    /// Drop every request set aside (the session is ending from a Lua stop:
+    /// nothing may be answered after `terminated`).
+    #[cfg(feature = "lua")]
+    pub(crate) fn clear_deferred(&mut self) {
+        self.deferred.clear();
+    }
+
     /// Set a request aside for the server.
     #[cfg(feature = "lua")]
     pub(crate) fn defer(&mut self, m: Incoming) {
         self.deferred.push_back(m);
     }
 }
+
+/// The outbound message channel. Bounded: when a client stops reading,
+/// senders wait (as the synchronous writes before v3.7.4 did) rather than
+/// queueing script output without limit.
+pub(crate) type Out = SyncSender<Value>;
+
+/// Messages the writer may hold before a sender waits.
+const OUT_QUEUE: usize = 1024;
 
 /// The shared [`Inbox`].
 pub(crate) type SharedInbox = Arc<Mutex<Inbox>>;
@@ -229,6 +245,9 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
     defaults: Defaults,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
+    // The writer wakes the server (and a Lua stop) with this if the output
+    // fails, so neither waits on a client it can no longer answer.
+    let wake = tx.clone();
     std::thread::Builder::new()
         .name("dap-reader".into())
         .spawn(move || {
@@ -258,7 +277,7 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
                 }
             }
         })?;
-    let (otx, orx) = mpsc::channel::<Value>();
+    let (otx, orx) = mpsc::sync_channel::<Value>(OUT_QUEUE);
     std::thread::scope(|scope| {
         let writer = scope.spawn(move || -> io::Result<()> {
             let mut seq: i64 = 0;
@@ -270,7 +289,10 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
                 }
                 seq += 1;
                 msg["seq"] = json!(seq);
-                write_message(output, &msg)?;
+                if let Err(e) = write_message(output, &msg) {
+                    let _ = wake.send(Incoming::Eof);
+                    return Err(e);
+                }
             }
             Ok(())
         });
@@ -285,7 +307,7 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
             at_stop: false,
             stop_on_entry: false,
             defaults,
-            bp_id: 0,
+            bp_ids: Arc::new(AtomicI64::new(0)),
             stack: Vec::new(),
             #[cfg(feature = "lua")]
             lua: None,
@@ -301,6 +323,21 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send>(
             .unwrap_or_else(|_| Err(io::Error::other("the DAP writer thread panicked")));
         result.and(written)
     })
+}
+
+impl Server {
+    /// Whether a client ended the session from a Lua stop.
+    #[cfg(feature = "lua")]
+    fn lua_aborted(&self) -> bool {
+        self.lua.as_ref().is_some_and(crate::lua::LuaSide::aborted)
+    }
+
+    /// Without the `lua` feature no Lua stop can end the session.
+    #[cfg(not(feature = "lua"))]
+    #[allow(clippy::unused_self)] // the same call shape as the `lua` build
+    const fn lua_aborted(&self) -> bool {
+        false
+    }
 }
 
 /// Whether a request names the Lua thread (v3.7.4 `DB-4`).
@@ -367,7 +404,7 @@ pub(crate) fn registers(a: u8, x: u8, y: u8, p: u8, s: u8, pc: u16) -> Vec<Value
 }
 
 struct Server {
-    out: Sender<Value>,
+    out: Out,
     inbox: SharedInbox,
     engine: Option<Engine>,
     mode: Mode,
@@ -378,7 +415,9 @@ struct Server {
     at_stop: bool,
     stop_on_entry: bool,
     defaults: Defaults,
-    bp_id: i64,
+    /// Breakpoint ids, shared with a Lua stop (which answers the script's
+    /// `setBreakpoints` itself), so ids never collide.
+    bp_ids: Arc<AtomicI64>,
     /// The stack as of the last stop (frame ids index it).
     stack: Vec<FrameView>,
     /// The launched Lua script, if any (v3.7.4 `DB-4`).
@@ -478,6 +517,11 @@ impl Server {
                     Mode::Instruction => engine.step_instruction(),
                     Mode::Stopped => unreachable!(),
                 };
+                // A client that ended the session from a Lua stop inside
+                // this run has had its `terminated`: nothing more is sent.
+                if self.lua_aborted() {
+                    return Ok(());
+                }
                 if stop == Stop::Pause && pending.is_some() {
                     let m = pending.take().unwrap_or_else(|| unreachable!());
                     // A `pause` of the Lua thread is not a machine pause: it is
@@ -638,6 +682,9 @@ impl Server {
                 #[cfg(feature = "lua")]
                 if let (Some(lua), Some(engine)) = (self.lua.as_mut(), self.engine.as_mut()) {
                     lua.start(engine, &self.out);
+                    if lua.aborted() {
+                        return Ok(Flow::Quit);
+                    }
                 }
                 if self.engine.is_some() {
                     if self.stop_on_entry {
@@ -651,7 +698,7 @@ impl Server {
                 #[allow(unused_mut)]
                 let mut threads = vec![json!({"id": THREAD, "name": "6502"})];
                 #[cfg(feature = "lua")]
-                if self.lua.is_some() {
+                if self.lua.as_ref().is_some_and(crate::lua::LuaSide::alive) {
                     threads.push(json!({"id": crate::lua::LUA_THREAD, "name": "Lua"}));
                 }
                 self.respond(req, Ok(json!({"threads": threads})))?;
@@ -713,11 +760,15 @@ impl Server {
                 // A step of the Lua thread while the machine is stopped and the
                 // script is not: stop at the script's next line, wherever the
                 // machine is when it runs.
-                self.respond(req, Ok(json!({})))?;
-                if let Some(lua) = &self.lua {
-                    lua.pause();
+                if self.lua.as_ref().is_some_and(crate::lua::LuaSide::alive) {
+                    self.respond(req, Ok(json!({})))?;
+                    if let Some(lua) = &self.lua {
+                        lua.pause();
+                    }
+                    self.mode = Mode::Continue;
+                } else {
+                    self.respond(req, Err("the Lua thread has exited".into()))?;
                 }
-                self.mode = Mode::Continue;
             }
             "next" | "stepIn" | "stepOut" => {
                 let instruction =
@@ -737,9 +788,13 @@ impl Server {
                         == Some(crate::lua::LUA_THREAD) =>
             {
                 // Pause the script, not the machine: it stops at its next line.
-                self.respond(req, Ok(json!({})))?;
-                if let Some(lua) = &self.lua {
-                    lua.pause();
+                if self.lua.as_ref().is_some_and(crate::lua::LuaSide::alive) {
+                    self.respond(req, Ok(json!({})))?;
+                    if let Some(lua) = &self.lua {
+                        lua.pause();
+                    }
+                } else {
+                    self.respond(req, Err("the Lua thread has exited".into()))?;
                 }
             }
             "pause" => {
@@ -821,6 +876,7 @@ impl Server {
                     path,
                     self.inbox.clone(),
                     self.out.clone(),
+                    self.bp_ids.clone(),
                 )?),
                 None => None,
             };
@@ -839,22 +895,22 @@ impl Server {
         Ok(())
     }
 
-    const fn next_bp_id(&mut self) -> i64 {
-        self.bp_id += 1;
-        self.bp_id
+    fn next_bp_id(&self) -> i64 {
+        self.bp_ids.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// `setBreakpoints` on the launched script's source: its line
     /// breakpoints. `None` when the source is not the script.
     #[cfg(feature = "lua")]
-    fn set_lua_breakpoints(&mut self, args: Option<&Map<String, Value>>) -> Option<Value> {
+    fn set_lua_breakpoints(&self, args: Option<&Map<String, Value>>) -> Option<Value> {
         let source = arg(args, "source").cloned().unwrap_or_else(|| json!({}));
         let path = source.get("path").and_then(Value::as_str).unwrap_or("");
         let lua = self.lua.as_ref().filter(|l| l.is_script(path))?;
         let lines = crate::lua::requested_lines(args);
         lua.set_breakpoints(&lines);
-        let first = self.bp_id;
-        self.bp_id += i64::try_from(lines.len()).unwrap_or(0);
+        let first = self
+            .bp_ids
+            .fetch_add(i64::try_from(lines.len()).unwrap_or(0), Ordering::Relaxed);
         Some(crate::lua::lua_breakpoints(&lines, &source, first))
     }
 

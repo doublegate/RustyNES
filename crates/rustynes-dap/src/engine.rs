@@ -195,8 +195,11 @@ impl Engine {
         if let Some(hook) = self.frame_hook.as_mut() {
             let f = self.nes.frame();
             if f != self.hooked_frame {
-                self.hooked_frame = f;
                 hook(&mut self.nes);
+                // Sampled after the callback: a script that loaded a save
+                // state moved the frame counter, and the next completed frame
+                // is counted from where the machine now is.
+                self.hooked_frame = self.nes.frame();
             }
         }
     }
@@ -224,6 +227,14 @@ impl Engine {
         let p = self.profiler.as_mut()?;
         p.absorb(&mut self.nes);
         self.profiler.as_ref()
+    }
+
+    /// The machine, mutably: for the Lua script host only (`lua`
+    /// feature), which arms the event logs a script's callbacks replay. No
+    /// client request reaches it.
+    #[cfg(feature = "lua")]
+    pub const fn nes_mut(&mut self) -> &mut Nes {
+        &mut self.nes
     }
 
     /// The debug information, if any.

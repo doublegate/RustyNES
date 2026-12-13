@@ -50,10 +50,15 @@ impl Client {
     /// `name` in the test's own target directory) and with `lines` as the
     /// script's breakpoints, and finish configuration.
     fn launch(name: &str, lines: &[u32]) -> Self {
+        Self::launch_script(name, SCRIPT, lines, false)
+    }
+
+    /// [`Self::launch`] with a script text and `stopOnEntry`.
+    fn launch_script(name: &str, text: &str, lines: &[u32], stop_on_entry: bool) -> Self {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lua_e2e");
         std::fs::create_dir_all(&dir).expect("script dir");
         let script = dir.join(name);
-        std::fs::write(&script, SCRIPT).expect("write script");
+        std::fs::write(&script, text).expect("write script");
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -82,7 +87,7 @@ impl Client {
         c.ok("initialize", json!({"adapterID": "rustynes"}));
         c.ok(
             "launch",
-            json!({"program": CC65.rom_path(), "debugInfo": CC65.debug_path(), "script": c.script}),
+            json!({"program": CC65.rom_path(), "debugInfo": CC65.debug_path(), "script": c.script, "stopOnEntry": stop_on_entry}),
         );
         c.event("initialized");
         let bps: Vec<Value> = lines.iter().map(|l| json!({"line": l})).collect();
@@ -127,6 +132,7 @@ impl Client {
         }
     }
 
+    // Callers pass `json!` literals; taking them by value reads better.
     #[allow(clippy::needless_pass_by_value)]
     fn ok(&mut self, command: &str, arguments: Value) -> Value {
         let seq = self.send(command, &arguments);
@@ -319,11 +325,26 @@ fn pause_stops_the_script_and_6502_requests_wait_for_it() {
         &json!({"breakpoints": [{"instructionReference": "0x8000"}]}),
     );
     let cont = c.send("continue", &json!({"threadId": 2}));
-    let r = c.response(cont);
-    assert_eq!(r["success"], true, "{r}");
-    let r = c.response(bp);
-    assert_eq!(r["success"], true, "{r}");
-    assert_eq!(r["body"]["breakpoints"][0]["verified"], true);
+    // Read the raw stream: the order the two responses ARRIVE in is the
+    // guarantee (a buffered lookup would hide a breakpoint answered first).
+    let mut order = Vec::new();
+    while order.len() < 2 {
+        let m = c.next();
+        if m["type"] == "response" && (m["request_seq"] == bp || m["request_seq"] == cont) {
+            assert_eq!(m["success"], true, "{m}");
+            if m["request_seq"] == bp {
+                assert_eq!(m["body"]["breakpoints"][0]["verified"], true);
+            }
+            order.push(m["request_seq"].as_i64().expect("seq"));
+        } else {
+            c.events.push(m);
+        }
+    }
+    assert_eq!(
+        order,
+        [cont, bp],
+        "the queued request is answered after the continue"
+    );
 
     // A request that needs the machine is refused, not hung, at a Lua stop.
     c.ok("pause", json!({"threadId": 2}));
@@ -370,4 +391,119 @@ fn without_a_script_there_is_one_thread() {
     call(4, "disconnect", json!({}));
     stdin.flush().ok();
     assert!(child.wait().expect("exit").success());
+}
+
+#[test]
+fn disconnect_at_a_top_level_stop_sends_nothing_after_terminated() {
+    // A breakpoint on the script's first line stops during
+    // `configurationDone`; with `stopOnEntry` the server would otherwise go on
+    // to report an entry stop. A 6502 request queued at the stop is dropped.
+    let mut c = Client::launch_script("toplevel.lua", SCRIPT, &[1], true);
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    let _queued = c.send(
+        "setInstructionBreakpoints",
+        &json!({"breakpoints": [{"instructionReference": "0x8000"}]}),
+    );
+    let d = c.send("disconnect", &json!({}));
+    let r = c.response(d);
+    assert_eq!(r["success"], true, "{r}");
+    c.event("terminated");
+    let status = c.child.wait().expect("exit");
+    assert!(status.success(), "{status}");
+    // Everything the adapter wrote has arrived (it exited); nothing may
+    // follow `terminated`.
+    let mut after = Vec::new();
+    while let Ok(m) = c.rx.try_recv() {
+        after.push(m);
+    }
+    assert!(after.is_empty(), "sent after terminated: {after:?}");
+}
+
+#[test]
+fn a_failed_script_exits_its_thread() {
+    let mut c = Client::launch_script(
+        "fails.lua",
+        "emu.onFrame(function() error('boom') end)\n",
+        &[],
+        false,
+    );
+    let e = c.event("thread");
+    assert_eq!(e["body"], json!({"reason": "exited", "threadId": 2}));
+    let threads = c.ok("threads", json!({}));
+    assert_eq!(threads["threads"], json!([{"id": 1, "name": "6502"}]));
+    let seq = c.send("pause", &json!({"threadId": 2}));
+    let r = c.response(seq);
+    assert_eq!(r["success"], false, "{r}");
+    c.finish();
+}
+
+#[test]
+fn a_stop_pages_its_stack_evaluates_only_lua_frames_and_prints_first() {
+    let mut c = Client::launch("paging.lua", &[3]);
+    // Frame 1's `print` runs after the stop; on the next frame's stop the
+    // output arrives BEFORE the stopped event.
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    c.ok("continue", json!({"threadId": 2}));
+    loop {
+        let m = c.next();
+        if m["type"] == "event" && m["event"] == "output" && m["body"]["category"] == "stdout" {
+            assert_eq!(m["body"]["output"], "got 40\n");
+            break;
+        }
+        assert!(
+            !(m["type"] == "event" && m["event"] == "stopped"),
+            "stopped before the script's output: {m}"
+        );
+    }
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    let all = c.lua_frames();
+    assert!(all.len() >= 2, "{all:?}");
+    let page = c.ok(
+        "stackTrace",
+        json!({"threadId": 2, "startFrame": 1, "levels": 1}),
+    );
+    assert_eq!(page["stackFrames"].as_array().expect("frames").len(), 1);
+    assert_eq!(page["stackFrames"][0]["id"], all[1]["id"]);
+    assert_eq!(page["totalFrames"], all.len());
+    // The 6502's frame under a Lua stop is not a Lua frame.
+    let host = c.ok("stackTrace", json!({"threadId": 1}));
+    let seq = c.send(
+        "evaluate",
+        &json!({"expression": "n", "frameId": host["stackFrames"][0]["id"]}),
+    );
+    let r = c.response(seq);
+    assert_eq!(r["success"], false, "{r}");
+    // An absurd frame id is refused, not wrapped.
+    let seq = c.send("evaluate", &json!({"expression": "n", "frameId": i64::MIN}));
+    let r = c.response(seq);
+    assert_eq!(r["success"], false, "{r}");
+    let e = c.ok("evaluate", json!({"expression": "n"}));
+    assert_eq!(
+        e,
+        json!({"result": "21", "type": "integer", "variablesReference": 0})
+    );
+    c.finish();
+}
+
+#[test]
+fn output_printed_before_a_stop_arrives_before_the_stopped_event() {
+    let mut c = Client::launch_script(
+        "printfirst.lua",
+        "print('before the stop')\nlocal x = 1\n",
+        &[2],
+        false,
+    );
+    loop {
+        let m = c.next();
+        if m["type"] == "event" && m["event"] == "output" && m["body"]["category"] == "stdout" {
+            assert_eq!(m["body"]["output"], "before the stop\n");
+            break;
+        }
+        assert!(
+            !(m["type"] == "event" && m["event"] == "stopped"),
+            "stopped before the script's output: {m}"
+        );
+    }
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    c.finish();
 }

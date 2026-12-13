@@ -40,7 +40,9 @@ Three facts about the Lua side shape the design:
    removes the `debug` global before any script code runs. `require` and
    `package` are never loaded, so the library is not reachable by name. This
    is the one `unsafe` call in `rustynes-script`, with its safety argument at
-   the call site. `ScriptEngine::new`, which the frontend uses, is
+   the call site, and the `debug` global is removed right there as well.
+   `AGENTS.md`'s convention lists the crates that carry `unsafe`; this
+   feature-gated exception is the maintainer's to record there. `ScriptEngine::new`, which the frontend uses, is
    unchanged.
 3. **Serve the stop inside the hook.** The line hook hands a `LuaStop` to a
    host handler, which answers the client's requests from there and returns
@@ -73,3 +75,12 @@ Three facts about the Lua side shape the design:
   is unchanged; the `lua-debug` code is compiled out under it.
 - A step does not follow a coroutine switch as a call: its depth is measured
   on the running coroutine's stack.
+- Lua keeps a hook mask per coroutine, copied at creation, and
+  `set_global_hook` sets the running thread's. So the debuggable engine's
+  callback charges the budget for count events only (a coroutine created
+  while armed keeps line events), and it re-applies its triggers to the
+  `emu.run` driver at every entry. Any other coroutine a script keeps across
+  frames takes the mask it was created with.
+- A step pending when a script entry returns becomes a step in: the frame it
+  measured depth against is gone, and a step out of a callback's outermost
+  frame would otherwise never finish.

@@ -1410,20 +1410,8 @@ impl MluaBackend {
         let budget = self.budget.clone();
         let tripped = self.budget_tripped.clone();
         #[cfg(feature = "lua-debug")]
-        if let Some(state) = self.debugger.as_ref().filter(|d| d.armed()) {
-            let state = state.clone();
-            let mut triggers = HookTriggers::new()
-                .every_nth_instruction(10_000)
-                .every_line();
-            // `every_line` alone would do; the count stays the budget's.
-            triggers.every_nth_instruction = Some(10_000);
-            return self.lua.set_global_hook(triggers, move |lua, debug| {
-                if debug.event() == mlua::debug::DebugEvent::Line {
-                    crate::lua_debug::on_line(&state, lua, debug)
-                } else {
-                    budget_tick(&count, &budget, &tripped)
-                }
-            });
+        if let Some(state) = self.debugger.as_ref() {
+            return self.install_debug_hook(state, &count, &budget, &tripped);
         }
         // v2.7.3: a GLOBAL hook, not `set_hook`. `set_hook` binds the callback
         // to the main thread only; when Lua copies the hook into a coroutine,
@@ -1436,8 +1424,70 @@ impl MluaBackend {
         // as an error rather than silently leaving scripts uncapped.
         self.lua.set_global_hook(
             HookTriggers::new().every_nth_instruction(10_000),
-            move |_lua, _debug| budget_tick(&count, &budget, &tripped),
+            move |_lua, debug| {
+                // Only count events are installed; any other event is not the
+                // budget's to charge.
+                if debug.event() == mlua::debug::DebugEvent::Count {
+                    budget_tick(&count, &budget, &tripped)
+                } else {
+                    Ok(VmState::Continue)
+                }
+            },
         )
+    }
+
+    /// v3.7.4 `DB-4` — the hook of a debuggable engine: the budget's count
+    /// trigger, plus line events only while the debugger has something armed.
+    ///
+    /// Lua keeps a hook mask per coroutine, copied when the coroutine is
+    /// created, and `set_global_hook` sets the running thread's. Two things
+    /// follow. A coroutine created while armed keeps asking for line events
+    /// after the debugger disarms, so the callback below charges the budget
+    /// for count events only and ignores a line event it did not ask for. And
+    /// a coroutine created while unarmed would never deliver one, so the
+    /// `emu.run` driver (the one long-lived coroutine the host itself resumes)
+    /// gets the same triggers re-applied here at every entry. Other coroutines
+    /// a script keeps across frames take the mask they were created with
+    /// (`docs/dap-debugger.md`, "Not done").
+    #[cfg(feature = "lua-debug")]
+    fn install_debug_hook(
+        &self,
+        state: &std::sync::Arc<crate::lua_debug::State>,
+        count: &SharedCounter,
+        budget: &SharedCounter,
+        tripped: &SharedFlag,
+    ) -> mlua::Result<()> {
+        let armed = state.armed();
+        let triggers = if armed {
+            HookTriggers::new()
+                .every_nth_instruction(10_000)
+                .every_line()
+        } else {
+            HookTriggers::new().every_nth_instruction(10_000)
+        };
+        let make = || {
+            let (state, count, budget, tripped) = (
+                state.clone(),
+                count.clone(),
+                budget.clone(),
+                tripped.clone(),
+            );
+            move |lua: &Lua, debug: &mlua::debug::Debug| match debug.event() {
+                mlua::debug::DebugEvent::Count => budget_tick(&count, &budget, &tripped),
+                mlua::debug::DebugEvent::Line if armed => {
+                    crate::lua_debug::on_line(&state, lua, debug)
+                }
+                _ => Ok(VmState::Continue),
+            }
+        };
+        let driver: Option<mlua::Thread> = match self.driver.borrow().as_ref() {
+            Some(key) => Some(self.lua.registry_value(key)?),
+            None => None,
+        };
+        if let Some(thread) = driver {
+            thread.set_hook(triggers, make())?;
+        }
+        self.lua.set_global_hook(triggers, make())
     }
 
     /// Remove the budget hook and clear its trip flag. The flag must not
@@ -1452,6 +1502,10 @@ impl MluaBackend {
     fn disarm_hook(&self) {
         self.lua.remove_hook();
         self.budget_tripped.set(false);
+        #[cfg(feature = "lua-debug")]
+        if let Some(d) = &self.debugger {
+            d.end_entry();
+        }
     }
 
     /// Run a host-fired callback dispatch under the instruction budget. Before
@@ -1607,8 +1661,11 @@ impl MluaBackend {
             getinfo: dbg.get("getinfo")?,
         };
         drop(dbg);
+        // Removed here, at the unsafe call, so the invariant above does not
+        // depend on `with_lua` (which removes it again, as for every engine).
+        lua.globals().raw_remove("debug")?;
         let mut engine = Self::with_lua(lua)?;
-        let state = std::sync::Arc::new(crate::lua_debug::State::new(fns));
+        let state = std::sync::Arc::new(crate::lua_debug::State::new(fns, engine.log.clone()));
         engine.debugger = Some(state.clone());
         Ok((engine, crate::lua_debug::LuaDebugger(state)))
     }
@@ -2337,6 +2394,10 @@ impl VmBackend for MluaBackend {
 
         lua.remove_hook();
         self.budget_tripped.set(false);
+        #[cfg(feature = "lua-debug")]
+        if let Some(d) = &self.debugger {
+            d.end_entry();
+        }
         result.map_err(ScriptError::from)
     }
 
