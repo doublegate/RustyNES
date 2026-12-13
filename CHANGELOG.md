@@ -590,9 +590,9 @@ cycle-accurate core later replaced.
 
 - **The remaining reference-emulator citations are classified and attributed
   (T-PROV-OPEN-QUESTIONS, #737, documentation and comments only).** Every
-  row of §9 of `docs/originality-and-provenance.md` was classified as derived,
-  comparison or uncertain from RustyNES's own code, comments, history and
-  docs; no reference-emulator source was opened. Newly attributed, each with a
+  row of §9 of `docs/originality-and-provenance.md` was reviewed, and all
+  but two were classified as derived, comparison or uncertain and resolved,
+  from RustyNES's own code, comments, history and docs; no reference-emulator source was opened. Newly attributed, each with a
   `// Provenance:` header, a §1 row, a `NOTICE` entry and `REUSE.toml`
   holders: `length.rs` (TetaNES and Mesen2) and its call site in `apu.rs`;
   the CPU `Bus` trait's `cycle_count` hook (Mesen2), with its two-half hooks
@@ -600,8 +600,8 @@ cycle-accurate core later replaced.
   uncertainty; the PPU save-state's sprite-evaluation field set, the
   extra-scanline overclock in `ppu.rs`, the Zwinder state manager (BizHawk)
   and the header editor (FCEUX), all on uncertainty; the expansion-audio test
-  targets (Mesen2); and the UNIF board table in `coverage.py` (Mesen2,
-  puNES). Two existing headers were incomplete and are extended:
+  targets (Mesen2); and the UNIF board table in `coverage.py` and
+  `scripts/coverage/UNIF_BOARD_MAP.md` (Mesen2, puNES). Two existing headers were incomplete and are extended:
   `frame_counter.rs` (its `irq_line_active` split cites `ApuFrameCounter.h`
   by line) and `unif.rs` (its module doc names puNES). `NOTICE` gains TetaNES
   (MIT OR Apache-2.0, taken under MIT) and BizHawk (MIT) entries with their
@@ -610,7 +610,7 @@ cycle-accurate core later replaced.
   open in §9: `vs_db.rs`, whose MAME source file's licence could not be
   established from MAME's top-level `COPYING` (GPL version 2 for the whole,
   per-file licences in headers that were not read), and the session-24 audit
-  record, which exists only in git history and an ignored local copy. No
+  record, which exists only in git history and an untracked local copy outside git. No
   existing citation comment was removed or reworded. This records what was
   found and attributed; it is not a clearance and needs outside human review.
   No frame, sample or bus cycle moves; `EMULATION_EPOCH` is unchanged.
