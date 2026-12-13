@@ -231,6 +231,8 @@ SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and mod
 # TetaNES (lukexor/tetanes) ships LICENSE-MIT and LICENSE-APACHE at its top
 # level (read 2026-12-12, MD-5 top-level metadata); RustyNES takes the
 # derived length-counter mechanism under MIT. Holder from LICENSE-MIT.
+# The maintainer confirmed MIT as the elected licence on 2026-12-13
+# (v3.7.4, T-PROV-TETANES-MIT).
 [[annotations]]
 path = "crates/rustynes-apu/src/apu.rs"
 precedence = "aggregate"
@@ -276,6 +278,17 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+# Attributed on uncertainty at the maintainer's direction (2026-12-13, v3.7.4,
+# T-PROV-RESAMPLER). ares's licence is ISC, confirmed again from its top-level
+# LICENSE (read 2026-12-13 through the GitHub API, MD-5 top-level metadata);
+# holder strings as for palette_gen.rs below and the Mesen2 entries above.
+[[annotations]]
+path = "crates/rustynes-frontend/src/resampler.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2004-2025 ares team, Near et al (ares)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND ISC"
+SPDX-FileComment = "Attributed on uncertainty to Mesen2's SoundResampler.cpp / HermiteResampler (GPL-3.0-or-later) and ares's ruby/audio/audio.cpp / nall::DSP::Resampler::Cubic (ISC), as the file's Provenance header states; the ISC notice is reproduced in NOTICE."
 
 [[annotations]]
 path = "crates/rustynes-ppu/src/palette_gen.rs"
