@@ -44,10 +44,12 @@ cycle-accurate core later replaced.
   The core now keeps a frame's exec / access / interrupt logs across a
   breakpoint split and logs single-stepped PCs, so the script's `onExec` /
   `onRead` / `onWrite` / `onNmi` / `onIrq` callbacks see whole frames under
-  the debugger (observation only: no frame, sample or cycle moves). `rustynes-script`
+  the debugger (observation only: no frame, sample or cycle moves), and the
+  lag log's "controller polled" flag is likewise kept across a split and
+  reset when a run or a step starts a frame. `rustynes-script`
   gains the off-by-default `lua-debug` feature (`ScriptEngine::new_debuggable`,
-  `load_chunk`, the `lua_debug` module), enabled only by `rustynes-dap`'s new
-  default `lua` feature; the frontend's engine, the wasm backend and every
+  `load_chunk`, the `lua_debug` module), enabled by `rustynes-dap`'s new
+  default `lua` feature (another native host may opt in); the frontend's engine, the wasm backend and every
   default build are unchanged. ADR 0052; `docs/dap-debugger.md`,
   `docs/scripting.md`, `docs/frontend.md`.
 - **Board composite output stage (`VC-1`, `T-COMPOSITE-BOARD-STAGE`).** A new

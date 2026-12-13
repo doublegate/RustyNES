@@ -280,6 +280,33 @@ impl State {
     pub(crate) fn register_chunk(&self, name: &str) {
         self.ctl().chunks.insert(name.to_owned());
     }
+
+    /// Put `handler` in the handler slot (or empty it), returning what was
+    /// there. The old handler comes back to the caller rather than being
+    /// dropped under the slot's lock: its destructor may hold a
+    /// [`LuaDebugger`] clone and call [`LuaDebugger::set_handler`], which
+    /// takes the same lock.
+    fn swap_handler(
+        &self,
+        handler: Option<Box<dyn LuaStopHandler>>,
+    ) -> Option<Box<dyn LuaStopHandler>> {
+        let installed = handler.is_some();
+        let old = std::mem::replace(&mut *lock(&self.handler), handler);
+        self.has_handler.store(installed, Ordering::Release);
+        // Recompute `armed_now` for the new handler state.
+        drop(self.ctl());
+        old
+    }
+
+    /// The engine is going away: drop the handler. A handler that holds a
+    /// [`LuaDebugger`] clone (to change breakpoints, or to replace itself,
+    /// from inside a stop) would otherwise keep this state, and the `debug`
+    /// functions it holds, alive in a reference cycle after the engine and
+    /// every host handle are gone. Never called during a stop: a stop runs
+    /// inside a script call on the engine, which cannot be dropped then.
+    pub(crate) fn teardown(&self) {
+        drop(self.swap_handler(None));
+    }
 }
 
 /// The host's handle on a debuggable engine's debugger.
@@ -295,11 +322,16 @@ impl LuaDebugger {
         replace_breakpoints(&mut self.0.ctl(), chunk, lines);
     }
 
-    /// Install the handler that serves stops.
+    /// Install the handler that serves stops. A handler installed from
+    /// inside its own `on_stop` replaces itself (the stop does not put the
+    /// old one back). The engine drops its handler when it is dropped, so a
+    /// handler may hold a clone of this handle without keeping the debugger
+    /// alive.
     pub fn set_handler(&self, handler: Box<dyn LuaStopHandler>) {
-        *lock(&self.0.handler) = Some(handler);
-        self.0.has_handler.store(true, Ordering::Release);
-        drop(self.0.ctl());
+        // The previous handler is dropped here, after the slot's lock is
+        // released and the armed state is published: its destructor may
+        // call back into this handle.
+        drop(self.0.swap_handler(Some(handler)));
     }
 
     /// Stop at the next line of a debugged chunk.
@@ -1243,6 +1275,67 @@ local done = true                     --L9
             .load_chunk("local a = 1\nlocal b = 2\n", CHUNK)
             .expect("load");
         assert_eq!(*lock(&got), ["first", "second"]);
+    }
+
+    /// A handler that holds a debugger handle and, when dropped, installs
+    /// another handler through it.
+    struct Reinstalls(LuaDebugger);
+
+    impl LuaStopHandler for Reinstalls {
+        fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+            LuaResume::Continue
+        }
+    }
+
+    impl Drop for Reinstalls {
+        fn drop(&mut self) {
+            struct Quiet;
+            impl LuaStopHandler for Quiet {
+                fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                    LuaResume::Continue
+                }
+            }
+            self.0.set_handler(Box::new(Quiet));
+        }
+    }
+
+    #[test]
+    fn a_replaced_handler_is_dropped_outside_the_handler_lock() {
+        // Dropping the old handler under the slot's lock deadlocked here:
+        // its destructor calls `set_handler`, which takes that lock.
+        within(|| {
+            let (_engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+            dbg.set_handler(Box::new(Reinstalls(dbg.clone())));
+            dbg.set_handler(Box::new(Recorder {
+                seen: Arc::new(Mutex::new(Vec::new())),
+                resumes: VecDeque::new(),
+                evals: Vec::new(),
+            }));
+            dbg.set_breakpoints(CHUNK, &[1]);
+            assert!(dbg.armed(), "a handler is installed");
+        });
+    }
+
+    #[test]
+    fn a_handler_holding_the_debugger_does_not_keep_it_alive() {
+        // Held only to form the cycle the engine's teardown breaks.
+        struct Holds {
+            _held: LuaDebugger,
+        }
+        impl LuaStopHandler for Holds {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                LuaResume::Continue
+            }
+        }
+        let (engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let weak = Arc::downgrade(&dbg.0);
+        dbg.set_handler(Box::new(Holds { _held: dbg.clone() }));
+        drop(engine);
+        drop(dbg);
+        assert!(
+            weak.upgrade().is_none(),
+            "the debugger state outlived its engine and every host handle"
+        );
     }
 
     #[test]

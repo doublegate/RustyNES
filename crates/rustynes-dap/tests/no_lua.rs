@@ -78,5 +78,5 @@ fn a_launch_naming_a_script_is_refused_without_lua() {
     let r = call(3, "launch", json!({"program": CC65.rom_path()}));
     assert_eq!(r["success"], true, "{r}");
     call(4, "disconnect", json!({}));
-    assert!(child.0.wait().expect("exit").success());
+    assert!(common::wait_for_exit(&mut child.0).success());
 }

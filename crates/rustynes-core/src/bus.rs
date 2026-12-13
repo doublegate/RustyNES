@@ -448,8 +448,8 @@ pub struct SystemBus {
     four_score_sig: [u8; 2],
     /// Output-only `TAStudio` lag-log flag (v1.6.0 Workstream A3): set `true`
     /// whenever the running program reads a controller port (`$4016`/`$4017`)
-    /// during the current frame; cleared at the top of each
-    /// [`crate::Nes::run_frame`]. A frame still `false` at frame end is a "lag
+    /// during the current frame; cleared when a run or a step starts a frame
+    /// (`Nes::begin_frame_logs`), and kept across a breakpoint that splits one. A frame still `false` at frame end is a "lag
     /// frame" (the game polled no input that frame). `debug-hooks`-gated and
     /// never read back into emulation, so the shipped build stays byte-identical
     /// and the determinism contract is unaffected.
@@ -2587,8 +2587,8 @@ impl SystemBus {
         self.events.clear();
     }
 
-    /// Clear the per-frame `TAStudio` lag-log "controller polled" flag (called at
-    /// the top of each [`crate::Nes::run_frame`]). `debug-hooks`-gated;
+    /// Clear the per-frame `TAStudio` lag-log "controller polled" flag (called
+    /// when a run or a step starts a frame). `debug-hooks`-gated;
     /// output-only, so the shipped build is byte-identical.
     #[cfg(feature = "debug-hooks")]
     pub(crate) const fn clear_controller_polled(&mut self) {

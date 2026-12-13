@@ -222,7 +222,7 @@ impl Client {
 
     fn finish(mut self) {
         self.ok("disconnect", json!({}));
-        let status = self.child.wait().expect("exit");
+        let status = common::wait_for_exit(&mut self.child);
         assert!(status.success(), "the adapter exited with {status}");
     }
 }
@@ -411,7 +411,7 @@ fn disconnect_at_a_top_level_stop_sends_nothing_after_terminated() {
     let r = c.response(d);
     assert_eq!(r["success"], true, "{r}");
     c.event("terminated");
-    let status = c.child.wait().expect("exit");
+    let status = common::wait_for_exit(&mut c.child);
     assert!(status.success(), "{status}");
     // The adapter exited; read until the reader thread reaches the end of
     // its output (the channel disconnects), so a late message cannot slip

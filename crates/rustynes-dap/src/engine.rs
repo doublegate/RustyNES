@@ -197,11 +197,22 @@ impl Engine {
         if let Some(hook) = self.frame_hook.as_mut() {
             let f = self.nes.frame();
             if f != self.hooked_frame {
+                let generation = self.nes.timeline_generation();
                 hook(&mut self.nes);
                 // Sampled after the callback: a script that loaded a save
                 // state moved the frame counter, and the next completed frame
                 // is counted from where the machine now is.
                 self.hooked_frame = self.nes.frame();
+                // A callback that loaded a save state put the machine on
+                // another timeline: the shadow call stack and the arrival
+                // cache describe calls made on the one it left, so neither
+                // may build the next stack trace. Frames are recorded again
+                // from the next arrival. A callback that only read the
+                // machine leaves both as they were.
+                if self.nes.timeline_generation() != generation {
+                    self.frames.clear();
+                    self.seen = None;
+                }
             }
         }
     }
@@ -868,8 +879,61 @@ fn render(bytes: &[u8], enc: Encoding) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{Engine, Shadow, render};
     use crate::debuginfo::Encoding;
+    use rustynes_core::Nes;
+
+    /// An NROM image that loops on `JMP $C000`.
+    fn rom() -> Vec<u8> {
+        let mut bytes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0];
+        bytes.resize(16, 0);
+        let mut prg = vec![0xEAu8; 16 * 1024];
+        prg[..3].copy_from_slice(&[0x4C, 0x00, 0xC0]);
+        let len = prg.len();
+        prg[len - 4] = 0x00;
+        prg[len - 3] = 0xC0;
+        bytes.extend_from_slice(&prg);
+        bytes.resize(16 + 16 * 1024 + 8 * 1024, 0);
+        bytes
+    }
+
+    /// An engine one frame in, holding a shadow frame (entered at `S = $FF`,
+    /// so `prune` never drops it) and an arrival, with a frame hook that
+    /// loads a save state when `load` is set.
+    fn engine_with_history(load: bool) -> Engine {
+        let mut e = Engine::new(Nes::from_rom(&rom()).expect("rom"), None);
+        e.nes.run_frame();
+        let snap = e.nes.snapshot();
+        e.frames.push(Shadow {
+            func: 0,
+            entry_s: 0xFF,
+            base: None,
+        });
+        e.seen = Some((0xC000, 1));
+        let mut snap = Some(snap);
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if load && let Some(s) = snap.take() {
+                nes.restore(&s).expect("restore");
+            }
+        })));
+        e.nes.run_frame();
+        e.after_run();
+        e
+    }
+
+    #[test]
+    fn a_save_state_loaded_by_the_frame_hook_drops_the_shadow_stack() {
+        let e = engine_with_history(true);
+        assert!(e.frames.is_empty(), "no frame from the abandoned timeline");
+        assert_eq!(e.seen, None, "no arrival from the abandoned timeline");
+    }
+
+    #[test]
+    fn a_frame_hook_that_loads_nothing_keeps_the_shadow_stack() {
+        let e = engine_with_history(false);
+        assert_eq!(e.frames.len(), 1);
+        assert_eq!(e.seen, Some((0xC000, 1)));
+    }
 
     #[test]
     fn renders_each_encoding() {

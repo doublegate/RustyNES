@@ -45,8 +45,8 @@ script-ipc = []
 script-sqlite = ["dep:rusqlite"]
 # v3.7.4 DB-4 — Lua debugging (line breakpoints, stepping, locals and
 # upvalues) for a host that asks for it: `ScriptEngine::new_debuggable`,
-# `load_chunk` and the `lua_debug` module. OFF by default; only `rustynes-dap`
-# enables it. Native (mlua) only: it is compiled out under `script-wasm`. The
+# `load_chunk` and the `lua_debug` module. OFF by default; `rustynes-dap`
+# enables it, and any other native host may opt in. Native (mlua) only: it is compiled out under `script-wasm`. The
 # ordinary `ScriptEngine::new` is unchanged with it on (the budget's count
 # hook alone); only a debuggable engine's hook also takes line events.
 lua-debug = ["mlua-backend"]

@@ -871,11 +871,10 @@ impl Nes {
         let frame_at_start = self.frame();
         #[cfg(feature = "debug-hooks")]
         self.begin_frame_logs();
-        // v1.6.0 Workstream A3 — reset the `TAStudio` lag-log "controller polled"
-        // flag so was_input_polled_this_frame() reflects only this frame (a
-        // frame that ends still-`false` is a lag frame). Output-only.
-        #[cfg(feature = "debug-hooks")]
-        self.bus.clear_controller_polled();
+        // v1.6.0 Workstream A3 — the `TAStudio` lag-log "controller polled"
+        // flag is reset by `begin_frame_logs` above, when this call STARTS a
+        // frame (v3.7.4 DB-4): a frame a breakpoint split keeps a poll made
+        // before the stop, so it is not reported as a lag frame.
         // v1.4.0 Workstream D (D2) — start each frame with no event-breakpoint
         // hit so the frontend's "first hit of the frame" pause is per-frame.
         #[cfg(feature = "debug-hooks")]
@@ -1023,6 +1022,10 @@ impl Nes {
             self.bus.clear_accesses();
             self.bus.clear_interrupts();
             self.exec_log.clear();
+            // The lag log's "controller polled" flag is per-frame too: reset
+            // when a frame starts, whether a run or a step starts it, and
+            // kept across a breakpoint or a step that splits the frame.
+            self.bus.clear_controller_polled();
         }
         self.logs_mid_frame = true;
     }
@@ -1467,7 +1470,7 @@ impl Nes {
     }
 
     /// `true` if the running program read a controller port (`$4016`/`$4017`)
-    /// during the most recent [`Self::run_frame`] — the inverse of a `TAStudio`
+    /// during the current (or just-completed) frame — the inverse of a `TAStudio`
     /// "lag frame" (v1.6.0 Workstream A3). The greenzone / piano-roll lag log
     /// queries this each frame. Output-only; `debug-hooks`-gated, so the
     /// shipped build is byte-identical and the determinism contract holds.

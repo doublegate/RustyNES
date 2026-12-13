@@ -370,6 +370,22 @@ runs; the drain makes that independent of the core. The end-to-end test
 (`a_6502_breakpoint_set_at_a_top_level_lua_stop_holds_from_the_first_instruction`)
 pins the behaviour either way.
 
+The sixth round (CodeRabbit at 2026-12-13 14:48 UTC, on 484a2f6f):
+
+| mutant | caught by |
+| --- | --- |
+| every `run_frame` clears the "controller polled" flag (a breakpoint split forgets a poll before the stop) | input polled before a breakpoint counts for the whole frame |
+| a step that starts a frame keeps the previous frame's poll | a stepped frame starts unpolled |
+| a panicking `output` leaves the session waiting (no wake on unwind) | a panicking writer ends the session and keeps its panic |
+| a save state loaded by a frame callback keeps the shadow call stack and arrival cache | a save state loaded by the frame hook drops the shadow stack |
+| the replaced stop handler dropped under the handler lock | a replaced handler is dropped outside the handler lock |
+| the engine keeps its stop handler when dropped | a handler holding the debugger does not keep it alive |
+| the `emu.frameadvance` prelude loaded under mlua's default `@file:line` name | the prelude has an internal chunk name |
+
+The same round made the core tests compare the ordered `(write, addr, value)`
+access records, not only their count, and bounded every end-to-end test's
+wait for the adapter to exit (killed and reaped after 60 s).
+
 The first attempt at refreshing coroutine hook masks set a per-thread hook on
 each tracked coroutine. mlua removes a per-thread hook that a new coroutine
 copies, so a coroutine created inside one ran with no instruction budget, and

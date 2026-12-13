@@ -705,7 +705,9 @@ the sandbox described above, unchanged: `debug`, `require` and `load` stay
 unreachable from it.
 
 The engine underneath is `ScriptEngine::new_debuggable` (the `lua-debug`
-feature, native only, off unless `rustynes-dap` is built):
+feature, native only). The feature is off by default. `rustynes-dap` turns it
+on (through its default `lua` feature), and any other native host may opt in
+to it directly, without building `rustynes-dap`:
 
 - **One hook.** The debuggable engine widens the budget hook to line events
   at every entry (a constant mask, so every coroutine inherits it; Lua copies

@@ -484,6 +484,11 @@ impl MluaBackend {
         let frameadvance: Function = self
             .lua
             .load("return function(...) return coroutine.yield(...) end")
+            // An explicit `=` name, like the sandbox's other internal chunks.
+            // mlua's default is `@<this file>:<line>`, which a debugged
+            // script loaded under that same name would share, letting a
+            // step stop inside this function (v3.7.4 DB-4).
+            .set_name("=frameadvance")
             .eval()?;
         emu.set("frameadvance", frameadvance)?;
 
@@ -1693,6 +1698,18 @@ impl MluaBackend {
     }
 }
 
+/// v3.7.4 `DB-4` — a debuggable engine drops its stop handler with it (see
+/// `State::teardown`), so a handler holding a `LuaDebugger` clone cannot keep
+/// the debugger state alive in a cycle.
+#[cfg(feature = "lua-debug")]
+impl Drop for MluaBackend {
+    fn drop(&mut self) {
+        if let Some(d) = &self.debugger {
+            d.teardown();
+        }
+    }
+}
+
 impl VmBackend for MluaBackend {
     fn new() -> Result<Self, ScriptError> {
         // Only the pure, side-effect-free standard libraries.
@@ -2539,5 +2556,20 @@ fn value_to_string(v: &mlua::Value) -> String {
         // Tables / functions / userdata: render `tostring`-style ("table",
         // "function", ...) rather than a noisy `{:?}` debug dump (L4).
         other => other.type_name().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frameadvance_prelude_has_an_internal_chunk_name() {
+        // v3.7.4 DB-4: an `=` name, never mlua's default `@<file>:<line>`,
+        // which a debugged chunk could share (and a step then stop inside).
+        let b = MluaBackend::new().expect("engine");
+        let emu: Table = b.lua.globals().get("emu").expect("emu");
+        let f: Function = emu.get("frameadvance").expect("frameadvance");
+        assert_eq!(f.info().source.as_deref(), Some("=frameadvance"));
     }
 }

@@ -322,7 +322,7 @@ fn session(fx: Fixture) {
     c.ok("disconnect", json!({}));
     c.event("terminated");
     drop(c.stdin);
-    let status = c.child.wait().expect("adapter exits");
+    let status = common::wait_for_exit(&mut c.child);
     assert!(status.success(), "{}: exit {status}", fx.name);
 }
 
@@ -361,7 +361,7 @@ fn launch_refuses_what_it_cannot_load() {
     assert_eq!(r["success"], false, "nothing launched");
     c.ok("disconnect", json!({}));
     c.stdin.flush().expect("flush");
-    assert!(c.child.wait().expect("exit").success());
+    assert!(common::wait_for_exit(&mut c.child).success());
 }
 
 /// The reset vector, read from the fixture's last PRG bank.
@@ -404,7 +404,7 @@ fn a_breakpoint_on_the_reset_vector_stops_the_first_run() {
         c.ok("disconnect", json!({}));
         c.event("terminated");
         drop(c.stdin);
-        assert!(c.child.wait().expect("exit").success(), "{}", fx.name);
+        assert!(common::wait_for_exit(&mut c.child).success(), "{}", fx.name);
     }
 }
 
@@ -433,7 +433,7 @@ fn launch_refuses_a_fifo_without_blocking() {
     );
     c.ok("disconnect", json!({}));
     c.stdin.flush().expect("flush");
-    assert!(c.child.wait().expect("exit").success());
+    assert!(common::wait_for_exit(&mut c.child).success());
     let _ = std::fs::remove_file(&fifo);
 }
 

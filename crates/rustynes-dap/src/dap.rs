@@ -316,6 +316,11 @@ pub fn serve<R: Read + Send + 'static>(
                 let _ = otx.send(Value::Null);
                 result
             })?;
+        // A panicking `output` unwinds out of this closure, and the scope
+        // then joins the session before re-raising the panic. Wake the
+        // session on the way out (as a failed write does below) so the join
+        // cannot wait for good on a client that will never be answered.
+        let _wake_on_unwind = WakeOnUnwind(&wake);
         let mut seq: i64 = 0;
         let mut written = Ok(());
         for mut msg in &orx {
@@ -340,6 +345,20 @@ pub fn serve<R: Read + Send + 'static>(
             .unwrap_or_else(|_| Err(io::Error::other("the DAP session thread panicked")));
         written.and(result)
     })
+}
+
+/// Sends [`Incoming::Eof`] when dropped during a panic, so the session
+/// thread a panicking writer leaves behind ends and the scope's join returns
+/// (and re-raises the panic). An ordinary exit sends nothing: the writer's
+/// own error path, or the session's end, already covers it.
+struct WakeOnUnwind<'a>(&'a mpsc::Sender<Incoming>);
+
+impl Drop for WakeOnUnwind<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.send(Incoming::Eof);
+        }
+    }
 }
 
 impl Server {
@@ -1344,6 +1363,43 @@ mod tests {
         let e = read_message(&mut io::Cursor::new("Content-Length: 2\r\n\r\nno"))
             .expect_err("not json");
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// An `output` whose every write panics.
+    struct PanickingWriter;
+
+    impl Write for PanickingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            panic!("the test writer panics");
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_panicking_writer_ends_the_session_and_keeps_its_panic() {
+        // The input stays open (the test holds its write end), so only the
+        // writer's wake can end the session. Before the guard, the scope's
+        // join waited on the session for good and this timed out.
+        let (input, mut client) = io::pipe().expect("pipe");
+        write_message(
+            &mut client,
+            &json!({"seq": 1, "type": "request", "command": "initialize", "arguments": {}}),
+        )
+        .expect("request");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                serve(input, &mut PanickingWriter, Defaults::default())
+            }));
+            let _ = tx.send(r.is_err());
+        });
+        let panicked = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("serve returned (the session was woken)");
+        assert!(panicked, "the writer's panic reaches the caller");
+        drop(client);
     }
 
     #[test]
