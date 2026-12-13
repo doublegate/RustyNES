@@ -1338,6 +1338,16 @@ pub struct Fds {
     sound_io_enabled: bool,
     /// $4024 — last written disk write byte (write path is Stage 2).
     write_data: u8,
+    /// `write_data` was programmed while `$4025.D4` (CRC transfer) was clear
+    /// and has not been transferred yet. The wiki's `$4024` is "the next 8-bit
+    /// quantity to load into the shift register (next time the byte transfer
+    /// flag raises)", so such a byte goes out as data on its transfer even if
+    /// the program raises D4 first (a block's last byte, written just before
+    /// the CRC transfer). A `$4024` write made while D4 is already set only
+    /// acknowledges the flag: those transfers carry the controller's CRC. The
+    /// rule is the same at every head position. Saved in the disk-flags byte
+    /// (bit 3).
+    write_latch_pending: bool,
     /// $4025 control register (raw last write, for debug + bit decode).
     control: u8,
     /// $4026 external connector output latch.
@@ -1444,6 +1454,7 @@ impl Fds {
             disk_io_enabled: false,
             sound_io_enabled: false,
             write_data: 0,
+            write_latch_pending: false,
             control: 0,
             ext_output: 0,
             motor_on: false,
@@ -1536,6 +1547,9 @@ impl Fds {
     /// the read register, raise the byte-transfer flag (and IRQ if enabled), and
     /// move the head forward.
     fn deliver_byte(&mut self) {
+        // A read byte time also passes the `$4024` load point, so a latch
+        // programmed before it is no longer pending data for a later write.
+        self.write_latch_pending = false;
         if self.inserted_side.is_some() {
             // When re-syncing to a block, the controller bit-shifts past the
             // gap ($00 run) and its terminating $80 start mark in hardware
@@ -1644,18 +1658,24 @@ impl Fds {
                     // the block's CRC and the next block's lead-in (Tobidase
                     // Daisakusen's file-amount rewrite looped on it).
                     //
-                    // A payload position is still written when D4 is set. The
-                    // model keeps each block's geometry from the image (the
-                    // BIOS rewrites a block in place, same length), so with D4
-                    // set the head is normally past the payload already; a
-                    // payload byte landing then is a program raising D4 early,
-                    // and storing it keeps the raw side and the resynthesized
-                    // CRC consistent with what the wire shows.
+                    // v3.7.4 (ledger 3.141 of the MiSTer sibling): the rule no
+                    // longer depends on WHERE the head is. A byte programmed
+                    // into `$4024` while D4 was clear is data even when D4
+                    // rises before it loads ("the next 8-bit quantity to load
+                    // into the shift register"), so it is stored at a gap
+                    // position too; a D4-set transfer of a latch written after
+                    // D4 rose (an acknowledgement) stores nothing, inside a
+                    // payload too. Previously a payload position always took
+                    // the latch and a gap position never did, so the same
+                    // write sequence gave $00, the byte, or the image's CRC
+                    // depending on its alignment with the synthesized wire.
                     let crc_transfer = (self.control & 0x10) != 0;
-                    if raw_off.is_some() || !crc_transfer {
+                    let stores_data = !crc_transfer || self.write_latch_pending;
+                    if stores_data {
                         self.wire[self.head] = self.write_data;
                     }
-                    if let Some(off) = raw_off
+                    if stores_data
+                        && let Some(off) = raw_off
                         && off < self.disk.side(idx).len()
                     {
                         self.disk.side_mut(idx)[off] = self.write_data;
@@ -1675,6 +1695,9 @@ impl Fds {
         } else {
             self.end_of_head = true;
         }
+        // This byte time consumed the latch: a later D4-set transfer carries
+        // the CRC unless the program hands over new data first.
+        self.write_latch_pending = false;
         self.byte_transfer_flag = true;
         if self.irq_on_transfer {
             self.irq_pending = true;
@@ -2301,6 +2324,11 @@ impl Fds {
         self.disk_dirty = (disk_flags & 0x01) != 0;
         self.write_protected = (disk_flags & 0x02) != 0;
         self.spun_up = (disk_flags & 0x04) != 0;
+        // Bit 3 (v3.7.4): a `$4024` byte programmed before `$4025.D4` rose and
+        // not yet transferred. Older blobs leave it clear, which restores as
+        // "no data pending": identical to them unless saved inside the one
+        // byte time between a block's last `$4024` write and its transfer.
+        self.write_latch_pending = (disk_flags & 0x08) != 0;
         // v4 continuous head-seek tail.
         self.analog_head_seek = data[off] != 0;
         off += 1;
@@ -2525,6 +2553,9 @@ impl Mapper for Fds {
             // write mode by `store_byte`). Writing $4024 acknowledges disk IRQs.
             0x4024 => {
                 self.write_data = value;
+                // Data only when programmed outside the CRC transfer; see
+                // `write_latch_pending`.
+                self.write_latch_pending = (self.control & 0x10) == 0;
                 self.ack_disk_irq();
             }
             // $4025 FDS control.
@@ -2778,6 +2809,7 @@ impl Mapper for Fds {
         disk_flags |= u8::from(self.disk_dirty);
         disk_flags |= u8::from(self.write_protected) << 1;
         disk_flags |= u8::from(self.spun_up) << 2;
+        disk_flags |= u8::from(self.write_latch_pending) << 3;
         out.push(disk_flags);
         // v4 tail (Capstone): continuous head-seek model state. Strictly
         // additive after the v3 disk tail — v1/v2/v3 blobs restore with the
@@ -4754,6 +4786,86 @@ mod tests {
         );
         fds.medium_write_verify()
             .expect("the CRC and the following gap survive the end-of-block CRC transfer");
+    }
+
+    #[test]
+    fn crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands() {
+        // nesdev_wiki/Family_Computer_Disk_System, $4024: "The data that this
+        // register is programmed with will be the next 8-bit quantity to load
+        // into the shift register (next time the byte transfer flag raises)".
+        // A program that hands a block's last byte to $4024 and then raises
+        // $4025.D4 ("transfer CRC value") before that byte loads has still
+        // programmed it as the next quantity, so it goes out as data; the
+        // transfers after it, with D4 still set, carry the controller's CRC,
+        // never the latch (the $4024 writes that acknowledge them are not data).
+        //
+        // The drive has no notion of where the image's blocks sit, so the
+        // outcome must be the same whether the head is over a block payload of
+        // the synthesized wire or over one of its gaps. Until this rule, a
+        // D4-set transfer stored the latch only at a payload position: the
+        // MiSTer sibling's `fdswrite544` (ledger 3.141) read the last byte back
+        // as $00 in a gap, as stored inside a payload, and as the image
+        // block's re-synthesized CRC lo / hi ($55 / $5B) one and two bytes past
+        // it.
+        let blk = make_device(1).wire_map[0];
+        let payload_pos = blk.wire_payload_start + 4;
+        let gap_pos = blk.wire_payload_start + blk.len + 2 + 20;
+        for (place, start) in [("payload", payload_pos), ("gap", gap_pos)] {
+            let mut fds = make_device(1);
+            enable_disk_io(&mut fds);
+            seek_head(&mut fds, start);
+            // The block body, written with D4 clear (stored everywhere).
+            write_bytes(&mut fds, &[0x80, 0x11, 0x22]);
+            let last_pos = fds.head;
+            assert_eq!(last_pos, start + 3, "{place}: the body was transferred");
+            let before: Vec<u8> = fds.wire[last_pos + 1..last_pos + 3].to_vec();
+            // The last byte, then D4 before it loads (the sibling's order).
+            fds.cpu_write(0x4024, 0xAF);
+            fds.cpu_write(0x4025, 0b0111_0000);
+            fds.update_transfer_state();
+            for _ in 0..DISK_BYTE_CYCLES {
+                fds.notify_cpu_cycle();
+            }
+            // Two CRC byte times, each acknowledged with a $4024 write.
+            for _ in 0..2 {
+                fds.cpu_write(0x4024, 0x00);
+                for _ in 0..DISK_BYTE_CYCLES {
+                    fds.notify_cpu_cycle();
+                }
+            }
+            assert_eq!(fds.head, last_pos + 3, "{place}: three byte times ran");
+            assert_eq!(
+                fds.wire[last_pos], 0xAF,
+                "{place}: the byte latched before D4 is written as data"
+            );
+            assert_eq!(
+                &fds.wire[last_pos + 1..last_pos + 3],
+                &before[..],
+                "{place}: the D4-set transfers after it do not store the latch"
+            );
+        }
+    }
+
+    #[test]
+    fn save_state_carries_the_pending_write_latch() {
+        // A state saved between a block's last $4024 write and its transfer
+        // must restore that byte as pending data (disk-flags bit 3), or the
+        // restored run drops it where the uninterrupted run stores it.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        fds.cpu_write(0x4025, 0b0110_0000);
+        fds.cpu_write(0x4024, 0xAF);
+        assert!(fds.write_latch_pending, "a D4-clear $4024 write is pending");
+        let blob = fds.save_state();
+        let mut fresh = make_device(1);
+        fresh.load_state(&blob).expect("the blob loads");
+        assert!(fresh.write_latch_pending, "the pending latch round-trips");
+        fds.cpu_write(0x4025, 0b0111_0000);
+        fds.cpu_write(0x4024, 0x00);
+        assert!(!fds.write_latch_pending, "a D4-set $4024 write is no data");
+        let mut fresh = make_device(1);
+        fresh.load_state(&fds.save_state()).expect("the blob loads");
+        assert!(!fresh.write_latch_pending, "the cleared latch round-trips");
     }
 
     #[test]

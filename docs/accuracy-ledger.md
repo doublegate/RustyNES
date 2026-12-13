@@ -475,6 +475,32 @@ retries the write for ever. Two causes were looked for:
   more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
   game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
   declared puNES-derived region, was not read.
+- **DEFECT-FIXED (v3.7.4, after #734): the D4 rule depended on WHERE the
+  write landed.** The MiSTer sibling's ledger 3.141 found that #734 dropped a
+  D4-set byte at a gap position of the synthesized wire but stored it inside an
+  image block payload. Its `fdswrite544` stimulus writes a block's last byte to
+  `$4024`, then sets D4 before that byte loads; with `K` extra gap transfers
+  before the block, the byte read back `$00` (K = 0, 102), as written (`$AF`,
+  K = 97-99), or `$55` / `$5B` (K = 100, 101). Traced here: at K = 100 and 101
+  the byte's transfer falls on the image file-data block's CRC lo and CRC hi,
+  which D4 left as `resynth_block_crc` had recomputed them over the payload the
+  stimulus had just overwritten. CRC-16/KERMIT over `$80` + that payload gives
+  `$DF55` (lo `$55`) at K = 100 and `$5BE0` (hi `$5B`) at K = 101. The image was
+  not corrupted; the readback showed the CRC because the byte was dropped.
+  The wiki's `$4024` is "the next 8-bit quantity to load into the shift
+  register (next time the byte transfer flag raises)", and nothing in it ties
+  the CRC transfer to a position on the medium. Now a byte programmed while D4
+  is clear is stored on its transfer even if D4 rose first, at any position,
+  and a transfer whose latch was written while D4 was set stores nothing, at
+  any position (`write_latch_pending`, disk-flags bit 3 of the save state).
+  Pinned by `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`
+  (red before, on both its payload and gap cases) and
+  `save_state_carries_the_pending_write_latch`. Mutants caught: dropping the
+  pending rule, restoring the payload exception, not saving the bit, and
+  marking every `$4024` write pending. Still not modelled: the CRC value the
+  controller shifts out on a write that does not line up with the image
+  (`T-MISTER-FDS-RAW-STREAM`). The declared puNES-derived region of `fds.rs`
+  was not read.
 
 ### EEPROM battery round trip (Datach / 24C02)
 

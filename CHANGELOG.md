@@ -361,6 +361,16 @@ cycle-accurate core later replaced.
   which rewrites its file-amount block after Start; that game is still stuck
   on "PLEASE WAIT" for a second reason (`T-FDS-TOBIDASE-FILECOUNT`). No
   snapshot or golden writes to a disk, so no default output moves.
+- **FDS: the CRC-transfer write no longer depends on where the head is.** After
+  the fix above, a block's last byte handed to `$4024` just before `$4025.D4`
+  was set was stored inside a block of the disk image but dropped in a gap
+  between blocks, so the same write read back as the byte, `$00`, or the
+  image's CRC depending only on alignment (the MiSTer sibling's ledger 3.141).
+  Following the wiki's `$4024` ("the next 8-bit quantity to load into the
+  shift register"), a byte written while D4 is clear is now written as data at
+  any position, and a `$4024` write made while D4 is set (an acknowledgement)
+  stores nothing at any position. The pending byte is saved in a spare bit of
+  the FDS save state, so older states still load. No default output moves.
 - **Wave 5 audits (AO-10 to AO-15, v3.7.4): three mapper defects fixed, two
   deferred, the rest recorded.** Every verdict is in `docs/accuracy-ledger.md`
   ("Wave 5 audits"). Fixed, each with no default golden moved:

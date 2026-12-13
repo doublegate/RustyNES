@@ -306,6 +306,22 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   the payload (and the gap after it) as it is. Before, the stale latch was
   stored there and a game re-reading its own write found a broken block.
   Pinned by `crc_transfer_bit_writes_the_crc_not_the_data_latch`.
+  **The rule does not depend on the head position (v3.7.4, sibling ledger
+  3.141).** `$4024` is "the next 8-bit quantity to load into the shift register
+  (next time the byte transfer flag raises)", so a byte written there while D4
+  was clear is data even when the program raises D4 before it loads (a block's
+  last byte handed over just before the CRC transfer): it is stored wherever
+  the head is. A `$4024` write made while D4 is already set only acknowledges
+  the flag, and that transfer stores nothing, over a block payload as well as
+  over a gap (`write_latch_pending`, saved as disk-flags bit 3). Before, a
+  payload position of the synthesized wire always took the latch and a gap
+  never did, so one write sequence read back `$00`, the byte, or the image
+  block's re-synthesized CRC (`$55` / `$5B` in `fdswrite544`) depending only on
+  how it lined up with the wire. Pinned by
+  `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`. What the
+  controller's own CRC bytes are on a write that does not line up with the
+  image is not modelled: the wire keeps what it held there
+  (`T-MISTER-FDS-RAW-STREAM`).
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC
