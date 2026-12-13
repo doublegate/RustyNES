@@ -376,6 +376,7 @@ The sixth round (CodeRabbit at 2026-12-13 14:48 UTC, on 484a2f6f):
 | --- | --- |
 | every `run_frame` clears the "controller polled" flag (a breakpoint split forgets a poll before the stop) | input polled before a breakpoint counts for the whole frame |
 | a step that starts a frame keeps the previous frame's poll | a stepped frame starts unpolled |
+| the power-on `run_frame` (which runs nothing) leaves its frame open, so a host `$4016` read before the next call marks that next frame polled | `nes::tests::lag_flag_tracks_controller_reads_per_frame` (caught by CI on b3a34310, where the clear first moved) |
 | a panicking `output` leaves the session waiting (no wake on unwind) | a panicking writer ends the session and keeps its panic |
 | a save state loaded by a frame callback keeps the shadow call stack and arrival cache | a save state loaded by the frame hook drops the shadow stack |
 | the replaced stop handler dropped under the handler lock | a replaced handler is dropped outside the handler lock |

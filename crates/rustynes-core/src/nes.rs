@@ -870,6 +870,8 @@ impl Nes {
         #[cfg(feature = "debug-hooks")]
         let frame_at_start = self.frame();
         #[cfg(feature = "debug-hooks")]
+        let began_frame = !self.logs_mid_frame;
+        #[cfg(feature = "debug-hooks")]
         self.begin_frame_logs();
         // v1.6.0 Workstream A3 — the `TAStudio` lag-log "controller polled"
         // flag is reset by `begin_frame_logs` above, when this call STARTS a
@@ -965,11 +967,16 @@ impl Nes {
         // call starts a new one and clears the logs. A call that ran nothing
         // because a single step had already completed the frame (and left the
         // frame-complete latch set) ended nothing: any steps logged since
-        // belong to the frame still open.
+        // belong to the frame still open. A call that BEGAN a frame and ran
+        // nothing (the power-on call, which returns on the latch before any
+        // instruction) opened nothing either: the next call begins the frame
+        // afresh, so nothing done between the two (a host read of `$4016`
+        // that marks the lag flag) is charged to the frame that follows.
         #[cfg(feature = "debug-hooks")]
         if self.frame() != frame_at_start
             || self.cpu.is_jammed()
             || self.bus.cycle().wrapping_sub(start) > max_cycles
+            || (began_frame && self.bus.cycle() == start)
         {
             self.logs_mid_frame = false;
         }
