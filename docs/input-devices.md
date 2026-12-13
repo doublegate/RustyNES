@@ -116,7 +116,10 @@ A power cycle keeps the tape's place but clears the recorder's copy of the
 (`ExtraInput::tape_rewind`, event `0x09`) are in the `.rnm` input stream. An
 older build refuses a movie that has them, under its existing rule for unknown
 event kinds. The tape's contents are a medium the host loads, like an FDS image,
-and are not in the movie: a replay needs the same tape. The replay attestation
+and are not in the movie: a replay needs the same tape. A power-on movie
+starts with the tape rewound and stopped (`power_on_for_movie`), on the
+recording side and the replay side alike, so the tape's starting place
+cannot differ between them. The replay attestation
 adds the transport only on frames that have a recorder, so every movie recorded
 without one attests exactly as before.
 

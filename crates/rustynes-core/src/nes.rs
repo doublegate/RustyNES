@@ -2336,6 +2336,16 @@ impl Nes {
         }
     }
 
+    /// v3.7.4 (review on #739) — stop and rewind the tape for the start of a
+    /// power-on movie, without staging a rewind event: a movie records the
+    /// transport, not the tape's starting place, so recording and replay both
+    /// begin at the start of a stopped tape.
+    pub(crate) fn rewind_tape_for_movie(&mut self) {
+        if let Some((r, cycle)) = self.bus.data_recorder_mut() {
+            r.rewind(cycle);
+        }
+    }
+
     /// v3.7.4 (IN-3) — whether [`Self::tape_rewind`] was called since the
     /// current frame started (what a movie recorder captures).
     #[must_use]
