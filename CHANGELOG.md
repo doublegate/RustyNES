@@ -28,7 +28,7 @@ cycle-accurate core later replaced.
 ### Added
 
 - **Lua scripts as a second DAP thread: breakpoints, stepping, variables.**
-  v3.7.4 wave 5, plan row DB-4, `T-LUA-DAP-THREAD` (#DB4PR). A `rustynes-dap`
+  v3.7.4 wave 5, plan row DB-4, `T-LUA-DAP-THREAD` (#736). A `rustynes-dap`
   `launch` request may name a `script`; it runs beside the program as the
   frontend's Lua console runs one (top level once, `onFrame` callbacks after
   every frame), and the client debugs it as thread `Lua` next to `6502`: line
