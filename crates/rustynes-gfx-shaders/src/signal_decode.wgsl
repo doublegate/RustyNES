@@ -238,7 +238,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // v3.7.4 VC-1: run the signal through the board stage first. Off (the
         // default) leaves `comp` exactly as before.
         if (board_on) {
-            var filtered = comp * BOARD_TAPS[0];
+            // Tap 0 is re-read through `composite_at_abs` rather than reusing
+            // `comp`: the main loop's `floor % 8` is wrong at negative
+            // positions (T-SIGNAL-DECODE-LEFT-EDGE, kept for the off path),
+            // and every tap of the FIR must share one continuous phase.
+            var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);
             for (var k = 1; k < 8; k = k + 1) {
                 filtered = filtered
                     + BOARD_TAPS[k] * composite_at_abs(abs_sub - f32(k), row, line_phase, dim);

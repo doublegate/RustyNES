@@ -1079,7 +1079,13 @@ mod tests {
             .unwrap_or_else(|| panic!("{name} not declared in WGSL"));
         let rest = &src[start..];
         let end = rest.find(';').expect("terminated");
-        let body = &rest[..end];
+        // Drop `//` comments line by line before reading the numbers.
+        let body: String = rest[..end]
+            .lines()
+            .map(|l| l.split_once("//").map_or(l, |(code, _)| code))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = body.as_str();
         let body = body.rsplit_once('=').expect("initialiser").1;
         let body = body.rsplit_once('(').map_or(body, |(_, b)| b);
         body.split([',', ')'])
@@ -1117,6 +1123,36 @@ mod tests {
         // fills from the seventh pragma parameter.
         assert!(src.contains("board: vec4<f32>"));
         assert!(src.contains("let board_on = u.board.x >= 0.5;"));
+    }
+
+    /// v3.7.4 VC-1 (review): the plot script recomputes the stage from its
+    /// own copy of the component values; it must use the model's.
+    #[test]
+    fn board_stage_plot_script_uses_the_model_values() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/video/board_stage_response.py");
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let rhs = |lhs: &str| -> Vec<f64> {
+            let line = script
+                .lines()
+                .find(|l| l.starts_with(lhs))
+                .unwrap_or_else(|| panic!("no `{lhs}` line"));
+            line.split_once('=')
+                .expect("assignment")
+                .1
+                .split(',')
+                .map(|t| t.trim().parse::<f64>().expect("number"))
+                .collect()
+        };
+        let b = rustynes_core::rustynes_ppu::BoardStage::NES_FRONT_LOADER;
+        assert_eq!(
+            rhs("R_SERIES, R_SOURCE, C_SHUNT, R_LOAD ="),
+            vec![b.r_series, b.r_source, b.c_shunt, b.r_load]
+        );
+        #[allow(clippy::cast_precision_loss)]
+        let taps = rustynes_core::rustynes_ppu::BOARD_FIR_TAPS as f64;
+        assert_eq!(rhs("TAPS ="), vec![taps]);
     }
 
     /// v3.7.4 VC-1 (review): the uniform ABI. Every stack pass's uniform
@@ -1243,14 +1279,15 @@ mod tests {
             let abs_sub = centre + s as f32;
             let col = (abs_sub / 8.0).floor() as i32;
             let sub = (abs_sub.floor() as i32) % 8;
-            let mut comp = mirror_composite(c, texel(col), col, sub, line_phase);
-            if board_on {
-                let mut filtered = comp * c.taps[0];
+            let comp = if board_on {
+                let mut filtered = c.taps[0] * at_abs(abs_sub);
                 for (k, t) in c.taps.iter().enumerate().skip(1) {
                     filtered += t * at_abs(abs_sub - k as f32);
                 }
-                comp = filtered;
-            }
+                filtered
+            } else {
+                mirror_composite(c, texel(col), col, sub, line_phase)
+            };
             let w = 1.0 - (s as f32).abs() / (half as f32 + 1.0);
             y_acc += comp * w;
             i_acc += comp * cs * w * 2.0;
@@ -1290,6 +1327,7 @@ mod tests {
         for line in [
             "let abs_i = i32(floor(abs_sub));",
             "let sub = abs_i - col * 8;",
+            "var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);",
             "li_acc = li_acc + cs * w * 2.0;",
             "let li = y * li_acc * inv * sat;",
             "i = ic * BOARD_COMP_RE - qc * BOARD_COMP_IM + li;",
@@ -1302,8 +1340,8 @@ mod tests {
         }
     }
 
-    /// v3.7.4 VC-1 (review): with the left edge visible the FIR's history
-    /// taps reach negative positions. A flat colour field then decodes the
+    /// v3.7.4 VC-1 (review, two rounds): with the left edge visible the FIR
+    /// reads negative positions. A flat colour field then decodes the
     /// same at the edge as mid-line (same subcarrier alignment, 99 pixels =
     /// 66 cycles apart) with the stage on; the earlier `floor % 8` broke
     /// that by an eight-sub-sample phase jump.
@@ -1311,10 +1349,24 @@ mod tests {
     fn board_stage_decodes_the_left_edge_like_mid_line() {
         let c = decode_consts();
         let row = vec![0x16; 256];
-        // Sharpness 1 (half-width 8) at the first pixel's left boundary
-        // (centre 8): the window is 0..16, so the main loop stays at or right
-        // of position 0 and only the FIR's taps go negative (down to -7).
-        let (half, lp) = (8, 4);
+        // Every sharpness (half-width 8, 16, 24) at the first few pixels,
+        // including centres whose window itself crosses position 0: with the
+        // stage on, all eight FIR taps (tap 0 included) read through the
+        // continuous-phase helper, so the edge matches mid-line everywhere.
+        let lp = 4;
+        for half in [8, 16, 24] {
+            for fcol in [0.5f32, 1.0, 1.5, 2.5] {
+                let edge = mirror_decode(&c, &row, fcol, half, lp, true, true, true);
+                let mid = mirror_decode(&c, &row, fcol + 99.0, half, lp, true, true, true);
+                let d = (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+                assert!(
+                    d < 1e-4,
+                    "half {half} fcol {fcol}: edge {edge:?} vs mid {mid:?}"
+                );
+            }
+        }
+        // The pre-review `floor % 8` in the helper fails the same check.
+        let half = 8;
         for (edge_fix, expect_equal) in [(true, true), (false, false)] {
             let edge = mirror_decode(&c, &row, 1.0, half, lp, true, edge_fix, true);
             let mid = mirror_decode(&c, &row, 100.0, half, lp, true, edge_fix, true);
@@ -1328,8 +1380,9 @@ mod tests {
                 );
             }
         }
-        // With the stage off nothing reaches a negative position here, and
-        // the edge already matched.
+        // With the stage off, at centre 8 and half-width 8 nothing reaches a
+        // negative position, so the edge already matched there (wider
+        // windows do not: the ignored test below).
         let edge = mirror_decode(&c, &row, 1.0, half, lp, false, true, true);
         let mid = mirror_decode(&c, &row, 100.0, half, lp, false, true, true);
         assert!((edge.1 - mid.1).abs() + (edge.2 - mid.2).abs() < 1e-4);

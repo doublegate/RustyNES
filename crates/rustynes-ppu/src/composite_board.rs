@@ -114,6 +114,12 @@ impl BoardStage {
     /// `R_s = r_series + r_source`.
     #[must_use]
     pub fn tau_seconds(&self) -> f64 {
+        debug_assert!(
+            [self.r_series, self.r_source, self.c_shunt, self.r_load]
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0),
+            "BoardStage fields must be finite and positive: {self:?}"
+        );
         let rs = self.r_series + self.r_source;
         self.c_shunt * (rs * self.r_load) / (rs + self.r_load)
     }

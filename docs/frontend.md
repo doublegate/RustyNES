@@ -943,9 +943,10 @@ the palette". Greys carry no chroma and are unaffected. The other composite
 artifact the page describes, colour error between neighbouring pixels (8
 clocks per pixel against a 12-clock colour cycle), is what this pass already
 reproduces by decoding the true signal, so v3.1.0 adds only the distortion.
-Presentation only: no emulated byte changes, so no epoch rise. The mobile and
-web hosts write the knob as 0 and do not expose it; the CPU Bisqwit filter
-does not model it.
+Presentation only: no emulated byte changes, so no epoch rise. The knob is in
+Settings, Shaders on the desktop and the default `wasm-winit` web host; the
+`wasm-canvas` embed has no shader stack and the mobile hosts do not run this
+pass. The CPU Bisqwit filter does not model it.
 
 **Board composite output stage (v3.7.4, `VC-1`).** The signal-decode pass's
 seventh knob, `board_stage` (default **0 = off**), runs the reconstructed

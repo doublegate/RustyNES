@@ -196,7 +196,9 @@ impl DecoderPreset {
     }
 }
 
-/// The 12 terminated-voltage samples of palette entry `index` (0..64).
+/// The 12 terminated-voltage samples of palette entry `index` (0..64). Only
+/// the low six bits are used, so `index` wraps modulo 64 like a palette RAM
+/// value; the emphasis bits are not modelled here.
 #[must_use]
 pub fn composite_samples(index: usize) -> [f64; 12] {
     let row = (index >> 4) & 3;

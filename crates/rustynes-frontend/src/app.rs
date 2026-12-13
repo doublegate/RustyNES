@@ -7751,12 +7751,10 @@ impl App {
     /// without a file dialog.
     #[cfg(not(target_arch = "wasm32"))]
     fn install_pal_file(&mut self, path: &std::path::Path, pal: [[u8; 3]; 64]) {
-        {
-            let mut guard = self.emu.lock();
-            if let Some(nes) = guard.nes.as_mut() {
-                nes.set_custom_palette(Some(pal));
-            }
-        }
+        // Both consoles of a Vs. cabinet, as `apply_active_palette` does.
+        self.emu
+            .lock()
+            .for_each_console(|nes| nes.set_custom_palette(Some(pal)));
         self.config.graphics.palette_file = Some(path.to_path_buf());
         // v3.7.4 VC-2 (review): a loaded `.pal` replaces a decoder preset,
         // which `palette_for_config` would otherwise re-apply over it on the
