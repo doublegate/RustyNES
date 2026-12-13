@@ -234,7 +234,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     for (var s = -half; s <= half; s = s + 1) {
         let abs_sub = centre + f32(s);
         let col = i32(floor(abs_sub / 8.0));
-        let sub = i32(floor(abs_sub)) % 8;
+        // Non-negative sub-sample index, as in `composite_at_abs`: `sub` is
+        // the floored position minus `col * 8` (always 0..7), so
+        // `col * 8 + sub` is the floored position and the subcarrier phase
+        // stays continuous where the window reaches left of position 0. The
+        // earlier `floor(abs_sub) % 8` kept the dividend's sign there and put
+        // the leftmost pixels' phase eight sub-samples off
+        // (T-SIGNAL-DECODE-LEFT-EDGE).
+        let sub = i32(floor(abs_sub)) - col * 8;
         if (col != last_col) {
             let cx = clamp(col, 0, i32(dim.x) - 1);
             let cy = clamp(row, 0, i32(dim.y) - 1);
@@ -245,10 +252,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // v3.7.4 VC-1: run the signal through the board stage first. Off (the
         // default) leaves `comp` exactly as before.
         if (board_on) {
-            // Tap 0 is re-read through `composite_at_abs` rather than reusing
-            // `comp`: the main loop's `floor % 8` is wrong at negative
-            // positions (T-SIGNAL-DECODE-LEFT-EDGE, kept for the off path),
-            // and every tap of the FIR must share one continuous phase.
+            // Every tap of the FIR, tap 0 included, reads through
+            // `composite_at_abs` so they share one continuous phase. Since
+            // T-SIGNAL-DECODE-LEFT-EDGE the main loop's `sub` uses the same
+            // arithmetic, so tap 0 equals `comp`; it stays a helper call to
+            // keep the FIR a single uniform expression.
             var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);
             for (var k = 1; k < 8; k = k + 1) {
                 filtered = filtered

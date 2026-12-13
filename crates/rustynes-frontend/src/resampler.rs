@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later), `SoundResampler.cpp` and its `HermiteResampler`, and to ares (ISC), `ruby/audio/audio.cpp` and `nall::DSP::Resampler::Cubic`: the resampler stage's design (a 4-point Catmull-Rom Hermite kernel whose rate the dynamic rate-control servo nudges around a centre ratio), which the module doc below says has "the same shape" as those files and cites them by name. The kernel is a published formula and the control law is Near's published DRC article; no comment, commit or research report records whether either file was read while this code was written, so the attribution is made on uncertainty, at the maintainer's direction (2026-12-13, v3.7.4, T-PROV-RESAMPLER; it had been classified a comparison in #737). The in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
+
 //! v2.8.0 Phase 1 — 4-tap Hermite (Catmull-Rom) audio resampler with a
 //! dynamic rate-control ratio.
 //!

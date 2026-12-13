@@ -475,6 +475,32 @@ retries the write for ever. Two causes were looked for:
   more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
   game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
   declared puNES-derived region, was not read.
+- **DEFECT-FIXED (v3.7.4, after #734): the D4 rule depended on WHERE the
+  write landed.** The MiSTer sibling's ledger 3.141 found that #734 dropped a
+  D4-set byte at a gap position of the synthesized wire but stored it inside an
+  image block payload. Its `fdswrite544` stimulus writes a block's last byte to
+  `$4024`, then sets D4 before that byte loads; with `K` extra gap transfers
+  before the block, the byte read back `$00` (K = 0, 102), as written (`$AF`,
+  K = 97-99), or `$55` / `$5B` (K = 100, 101). Traced here: at K = 100 and 101
+  the byte's transfer falls on the image file-data block's CRC lo and CRC hi,
+  which D4 left as `resynth_block_crc` had recomputed them over the payload the
+  stimulus had just overwritten. CRC-16/KERMIT over `$80` + that payload gives
+  `$DF55` (lo `$55`) at K = 100 and `$5BE0` (hi `$5B`) at K = 101. The image was
+  not corrupted; the readback showed the CRC because the byte was dropped.
+  The wiki's `$4024` is "the next 8-bit quantity to load into the shift
+  register (next time the byte transfer flag raises)", and nothing in it ties
+  the CRC transfer to a position on the medium. Now a byte programmed while D4
+  is clear is stored on its transfer even if D4 rose first, at any position,
+  and a transfer whose latch was written while D4 was set stores nothing, at
+  any position (`write_latch_pending`, disk-flags bit 3 of the save state).
+  Pinned by `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`
+  (red before, on both its payload and gap cases) and
+  `save_state_carries_the_pending_write_latch`. Mutants caught: dropping the
+  pending rule, restoring the payload exception, not saving the bit, and
+  marking every `$4024` write pending. Still not modelled: the CRC value the
+  controller shifts out on a write that does not line up with the image
+  (`T-MISTER-FDS-RAW-STREAM`). The declared puNES-derived region of `fds.rs`
+  was not read.
 
 ### EEPROM battery round trip (Datach / 24C02)
 
@@ -491,17 +517,23 @@ load; flip one saved byte) fail it.
 
 ### Signal-decode pass, left edge (found in the VC-1 review, #738)
 
-**DEFECT-DEFERRED (presentation only).** The raw NTSC signal-decode shader's
-main window loop computes the sub-sample index as `floor(abs_sub) % 8`; WGSL's
-`%` keeps the dividend's sign, so on the leftmost pixels, where the window at
-the default or softer sharpness reaches negative positions, the reconstructed
-subcarrier phase is eight sub-samples off. A CPU mirror of the pass shows a
+**FIXED in v3.7.4 (presentation only; maintainer-approved 2026-12-13).**
+The raw NTSC signal-decode shader's main window loop computed the sub-sample
+index as `floor(abs_sub) % 8`; WGSL's `%` keeps the dividend's sign, so on the
+leftmost pixels, where the window reaches negative positions (pixel 0 at every
+sharpness, since its centre is 4 sub-samples in and the narrowest half-width
+is 8; the next pixels at the default and softer settings), the reconstructed
+subcarrier phase was eight sub-samples off. A CPU mirror of the pass shows a
 flat `$16` field decoding with a different hue at the edge than mid-line. The
 VC-1 board stage's own history taps were fixed in #738 (`sub = floor - col * 8`);
 the main loop was left as it was because the stage-off output had to stay
-identical. Pinned red: `shader_pass::tests::signal_decode_main_loop_left_edge_matches_mid_line`
-(`#[ignore]`), ticket `T-SIGNAL-DECODE-LEFT-EDGE`. No core, golden or epoch
-effect: the pass is an opt-in display shader.
+identical, and it was pinned red:
+`shader_pass::tests::signal_decode_main_loop_left_edge_matches_mid_line`
+(`#[ignore]`), ticket `T-SIGNAL-DECODE-LEFT-EDGE`. Fix: the main loop now uses
+the same non-negative `sub = floor - col * 8` (shader and CPU mirror), and the
+test is un-ignored and widened to every sharpness. Reverting the mirror's main
+loop to `% 8` fails it. No core, golden or epoch effect: the pass is an opt-in
+display shader.
 
 ### Wave 5 input devices (IN-2 to IN-5)
 
@@ -513,6 +545,16 @@ Spec: `docs/input-devices.md`. Verdicts use the Wave 5 audit legend above.
 | Data Recorder readback line | **CONFIRMED-CORRECT** (`$4016` D1) | Both wiki article pages put it on `$4016` D1; a talk-page comment says `$4017.1`. Family BASIC (Japan) (Rev 2): `SAVE` (`WRITING`, `OK`), `NEW`, rewind, Play, `LOAD` (`LOADING`, `OK`); `LIST` prints the program and `$6000-$77FF` equals the saved bytes (`family_basic_saves_to_tape_and_loads_back`, local dump). The mutant that reads 0 is caught by the playback snapshot tests. |
 | Hori Track ID bits and post-report reads | **NO-BASIS** (`BestEffort`) | The page says "1 or 2 depending on version" and does not say what follows the 24th bit. The model reports ID 1 and 1s after the report. No supported game was run. |
 | `powerpadgesture` (IN-5) | **CONFIRMED-CORRECT** | `powerpadgesture-0.01.zip` (zlib, Damian Yerrick, from the forum thread the wiki's Power Pad page links), run locally and not committed. The README's example on port 2 (9 down, 10 down, 9 up, 6 down, 10 up, 7 down) draws sensors 6 and 7 held with the centroid disk between them, and the ticker reads those six events in order. |
+
+### Vs. System database re-derivation (T-PROV-VSDB-MAME)
+
+`crates/rustynes-core/src/vs_db.rs` was re-derived from public documentation
+(sourcing table: `docs/originality-and-provenance.md` §9). Every value stayed
+byte-identical; one documented value disagrees with the table and is held back.
+
+| Item | Verdict | Evidence |
+| --- | --- | --- |
+| Vs. TKO Boxing PPU type | **HELD BACK** (output-moving; `tko_boxing_documented_ppu_is_2c04_0004`, `#[ignore]`) | Data East's installation and service manual (Internet Archive `vstkoboxing`), Table 1 "P.P.U. SELECTION", gives `RP2C04 0004` for DIP switches 6-8 OFF, which the row's DIP default selects. The row has RP2C04-0003, as John's Arcade's Vs. PPU list also gives. The NES 2.0 page says the header's PPU field is the PPU "when those DIP switches are all set to zero", which is this setting. Switches 6-8 tell the program which PPU is installed so it can remap its palette, so the disagreement could also mean the DIP encoding of switches 6-8 is wrong rather than the PPU; that is part of the question. Changing either moves Vs. output (`EMULATION_EPOCH`, MiSTer goldens); the maintainer decides (`T-PROV-VSDB-PENDING`). |
 
 ## Ignored-test dispositions
 
@@ -533,7 +575,7 @@ step) closed with T-MMC3-BG-A12 for v3.0.0.
 | Vs. DualSystem GVS boots | 5 | `vs_dualsystem` boot ×4 + 1 combined-dump diagnostic | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
 | Live-network probes | 2 | `stun_probe`, `turn_probe` | Hit live public STUN / TURN servers; `#[ignore]`'d so CI/offline runs stay hermetic — run manually with `--ignored` |
 | HD-pack local | 1 | `hdpack` | Needs a copyrighted local HD pack via `RUSTYNES_HDPACK_LOCAL` |
-| Wave 5 deferred defects (v3.7.4) | 3 | `rgb_2c03_palette_read_returns_the_read_buffer` (`ppu.rs`), `submapper_5_without_declared_nvram_has_no_eeprom` (`m016_bandai_fcg.rs`), `signal_decode_main_loop_left_edge_matches_mid_line` (frontend `shader_pass.rs`) | **Open gaps**, red on purpose: AO-11 and AO-15 in "Wave 5 audits" above (accuracy), and the signal-decode left edge above (presentation only, `T-SIGNAL-DECODE-LEFT-EDGE`). Each waits for the maintainer because its fix changes an existing path's output or save layout |
+| Wave 5 deferred defects (v3.7.4) | 3 → **2** | `rgb_2c03_palette_read_returns_the_read_buffer` (`ppu.rs`), `submapper_5_without_declared_nvram_has_no_eeprom` (`m016_bandai_fcg.rs`) | **Open gaps**, red on purpose: AO-11 and AO-15 in "Wave 5 audits" above (accuracy). Each waits for the maintainer because its fix changes an existing path's output or save layout. The third, `signal_decode_main_loop_left_edge_matches_mid_line` (frontend `shader_pass.rs`, `T-SIGNAL-DECODE-LEFT-EDGE`, presentation only), is fixed and un-ignored in v3.7.4 |
 
 The 13 in the five rows above the wave 5 row are documented in `docs/testing-strategy.md`; the
 MMC3 R1/R2 pins (4 until v2.9.9, 3 since) are dispositioned in ADR 0002, whose
