@@ -617,8 +617,8 @@ cycle-accurate core later replaced.
 - **The Vs. System database is re-derived from public documentation, the
   audio resampler is attributed, and two provenance decisions are recorded
   (T-PROV-VSDB-MAME, T-PROV-RESAMPLER, T-PROV-TETANES-MIT,
-  T-PROV-SESSION24-HISTORY; maintainer's decisions of 2026-12-13; no output
-  change).** `crates/rustynes-core/src/vs_db.rs` took its DIP defaults and
+  T-PROV-SESSION24-HISTORY, #741; maintainer's decisions of 2026-12-13; no
+  output change).** `crates/rustynes-core/src/vs_db.rs` took its DIP defaults and
   PPU assignments from MAME's `vsnes.cpp`, whose per-file licence is not
   established. Every one of its 57 values (19 rows, each a DIP default, a PPU
   type and a DualSystem flag) was checked against public, non-code sources,

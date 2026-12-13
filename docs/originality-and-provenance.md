@@ -580,7 +580,7 @@ expert review.
 | `crates/rustynes-test-harness/src/bin/trace_controller_strobing.rs`, `scripts/mesen2_controller_trace.lua` | Mesen2 | **Comparison.** Oracle tooling that labels trace rows by cycle parity to line them up with Mesen2's output; the parity rule itself is attributed in `bus.rs` | not attributed |
 | `scripts/coverage/coverage.py` | Mesen2; puNES | **Derived.** The UNIF board table is "sourced from the Mesen2 UNIF board table and puNES `src/core/unif.c`"; `scripts/coverage/UNIF_BOARD_MAP.md` says the same. The audit also found that `unif.rs`'s module doc names puNES as a source of its overlapping board table (the two share entries but differ in scope: `unif.rs` has `11160`, for one, which `UNIF_BOARD_MAP` lacks) while its header named only Mesen2 and FCEUX | `coverage.py` comment header, §1, `NOTICE`, `REUSE.toml`; `unif.rs` header, §1 row, `REUSE.toml` and `NOTICE` (puNES entry) extended with puNES |
 
-### Resolved in the v3.7.4 follow-ups (T-PROV-VSDB-MAME, T-PROV-SESSION24-HISTORY, T-PROV-RESAMPLER, T-PROV-TETANES-MIT)
+### Resolved in the v3.7.4 follow-ups (#741: T-PROV-VSDB-MAME, T-PROV-SESSION24-HISTORY, T-PROV-RESAMPLER, T-PROV-TETANES-MIT)
 
 The maintainer decided the two rows #737 left open, and two related points, on
 2026-12-13. These rows are no longer open; what remains of `vs_db.rs` is
