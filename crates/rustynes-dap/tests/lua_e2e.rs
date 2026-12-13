@@ -55,6 +55,19 @@ impl Client {
 
     /// [`Self::launch`] with a script text and `stopOnEntry`.
     fn launch_script(name: &str, text: &str, lines: &[u32], stop_on_entry: bool) -> Self {
+        Self::launch_with(name, text, lines, stop_on_entry, true)
+    }
+
+    /// The launch, optionally without debug information: the ROM is copied
+    /// beside the script, where no `.dbg` / `.elf` is found, so no function
+    /// hooks split the frames.
+    fn launch_with(
+        name: &str,
+        text: &str,
+        lines: &[u32],
+        stop_on_entry: bool,
+        debug_info: bool,
+    ) -> Self {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lua_e2e");
         std::fs::create_dir_all(&dir).expect("script dir");
         let script = dir.join(name);
@@ -87,7 +100,13 @@ impl Client {
         c.ok("initialize", json!({"adapterID": "rustynes"}));
         c.ok(
             "launch",
-            json!({"program": CC65.rom_path(), "debugInfo": CC65.debug_path(), "script": c.script, "stopOnEntry": stop_on_entry}),
+            if debug_info {
+                json!({"program": CC65.rom_path(), "debugInfo": CC65.debug_path(), "script": c.script, "stopOnEntry": stop_on_entry})
+            } else {
+                let rom = dir.join(format!("{name}.nes"));
+                std::fs::copy(CC65.rom_path(), &rom).expect("copy rom");
+                json!({"program": rom, "script": c.script, "stopOnEntry": stop_on_entry})
+            },
         );
         c.event("initialized");
         let bps: Vec<Value> = lines.iter().map(|l| json!({"line": l})).collect();
@@ -578,4 +597,32 @@ fn a_script_argument_that_is_not_a_path_is_refused() {
     assert_eq!(r["success"], false, "{r}");
     call(3, "disconnect", json!({}));
     assert!(child.wait().expect("exit").success());
+}
+
+#[test]
+fn every_request_deferred_at_a_lua_stop_is_answered_before_the_next_stop() {
+    // A breakpoint every frame: two 6502 requests sent at one stop must both
+    // be answered (and armed) before the next frame's stop.
+    // Without debug information no function hook returns mid-frame, so the
+    // only poll before the next stop is the one right after this one.
+    let mut c = Client::launch_with("twodeferred.lua", SCRIPT, &[3], false, false);
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    let a = c.send(
+        "setInstructionBreakpoints",
+        &json!({"breakpoints": [{"instructionReference": "0xFFF0"}]}),
+    );
+    let b = c.send("setFunctionBreakpoints", &json!({"breakpoints": []}));
+    c.ok("continue", json!({"threadId": 2}));
+    let mut answered = Vec::new();
+    loop {
+        let m = c.next();
+        if m["type"] == "response" && (m["request_seq"] == a || m["request_seq"] == b) {
+            assert_eq!(m["success"], true, "{m}");
+            answered.push(m["request_seq"].as_i64().expect("seq"));
+        } else if m["type"] == "event" && m["event"] == "stopped" {
+            assert_eq!(answered, [a, b], "both answered before the next stop");
+            break;
+        }
+    }
+    c.finish();
 }

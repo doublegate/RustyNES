@@ -513,6 +513,11 @@ impl Server {
 
     fn run(&mut self) -> io::Result<()> {
         loop {
+            // Requests a Lua stop set aside all go before the machine runs on.
+            #[cfg(feature = "lua")]
+            if self.drain_deferred()? {
+                return Ok(());
+            }
             let incoming = if self.mode == Mode::Stopped || self.engine.is_none() {
                 lock(&self.inbox).recv()
             } else {
@@ -567,21 +572,42 @@ impl Server {
                     }
                 }
             };
-            match incoming {
-                Incoming::Eof => return Ok(()),
-                Incoming::Bad(e) => {
-                    eprintln!("rustynes-dap: ignoring a malformed message: {e}");
-                }
-                Incoming::Message(req) => {
-                    if req.get("type").and_then(Value::as_str) != Some("request") {
-                        continue;
-                    }
-                    if matches!(self.request(&req)?, Flow::Quit) {
-                        return Ok(());
-                    }
-                }
+            if matches!(self.handle(incoming)?, Flow::Quit) {
+                return Ok(());
             }
         }
+    }
+
+    /// Handle one thing read from the client.
+    fn handle(&mut self, incoming: Incoming) -> io::Result<Flow> {
+        match incoming {
+            Incoming::Eof => Ok(Flow::Quit),
+            Incoming::Bad(e) => {
+                eprintln!("rustynes-dap: ignoring a malformed message: {e}");
+                Ok(Flow::Go)
+            }
+            Incoming::Message(req) => {
+                if req.get("type").and_then(Value::as_str) != Some("request") {
+                    return Ok(Flow::Go);
+                }
+                self.request(&req)
+            }
+        }
+    }
+
+    /// Handle every request a Lua stop set aside, in order, before the
+    /// machine runs again: requests that changed 6502 breakpoints take effect
+    /// before the next instruction, and each is answered before any later
+    /// stop. `true` when one of them ends the session.
+    #[cfg(feature = "lua")]
+    fn drain_deferred(&mut self) -> io::Result<bool> {
+        let deferred = lock(&self.inbox).take_deferred();
+        for m in deferred {
+            if matches!(self.handle(m)?, Flow::Quit) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn stopped(&mut self, stop: Stop) -> io::Result<()> {
@@ -707,19 +733,8 @@ impl Server {
                 // changes) are handled now, before the first frame runs, so
                 // that frame already has them.
                 #[cfg(feature = "lua")]
-                {
-                    let deferred = lock(&self.inbox).take_deferred();
-                    for m in deferred {
-                        match m {
-                            Incoming::Message(r) => {
-                                if matches!(self.request(&r)?, Flow::Quit) {
-                                    return Ok(Flow::Quit);
-                                }
-                            }
-                            Incoming::Eof => return Ok(Flow::Quit),
-                            Incoming::Bad(_) => {}
-                        }
-                    }
+                if self.drain_deferred()? {
+                    return Ok(Flow::Quit);
                 }
                 if self.engine.is_some() {
                     if self.stop_on_entry {

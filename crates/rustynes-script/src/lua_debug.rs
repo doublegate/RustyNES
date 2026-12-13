@@ -67,6 +67,11 @@ use mlua::{Function, Lua, Table, Thread, Value, VmState};
 pub const MAX_FRAMES: usize = 64;
 /// The most locals or upvalues read from one frame.
 pub const MAX_VARS: usize = 200;
+/// The most `getlocal` / `getupvalue` slots scanned: Lua 5.4's register
+/// file (255) bounds the slots, temporaries included, so every named local or
+/// upvalue is reached even when temporaries take slots; [`MAX_VARS`] caps
+/// what is shown.
+const MAX_SLOTS: usize = 255;
 /// The most entries one table expansion lists.
 pub const MAX_CHILDREN: usize = 256;
 /// The most distinct tables one stop hands out handles for (a client walking
@@ -214,8 +219,8 @@ impl Drop for CtlGuard<'_> {
         let c = &*self.g;
         let armed = c.aborted
             || ((c.pause || c.step != Step::None || c.breakpoints.values().any(|s| !s.is_empty()))
-                && self.state.has_handler.load(Ordering::Relaxed));
-        self.state.armed_now.store(armed, Ordering::Relaxed);
+                && self.state.has_handler.load(Ordering::Acquire));
+        self.state.armed_now.store(armed, Ordering::Release);
     }
 }
 
@@ -249,7 +254,7 @@ impl State {
     /// [`ABORTED`]: a script `pcall` can catch one such error, but not the
     /// next line's, and the abort reaches the host.
     pub(crate) fn armed(&self) -> bool {
-        self.armed_now.load(Ordering::Relaxed)
+        self.armed_now.load(Ordering::Acquire)
     }
 
     /// The control state, for a change (see [`CtlGuard`]).
@@ -292,7 +297,7 @@ impl LuaDebugger {
     /// Install the handler that serves stops.
     pub fn set_handler(&self, handler: Box<dyn LuaStopHandler>) {
         *lock(&self.0.handler) = Some(handler);
-        self.0.has_handler.store(true, Ordering::Relaxed);
+        self.0.has_handler.store(true, Ordering::Release);
         drop(self.0.ctl());
     }
 
@@ -582,7 +587,7 @@ impl<'a> LuaStop<'a> {
             return Err("locals are unavailable at this stop".into());
         };
         let mut out = Vec::new();
-        for n in 1..=MAX_VARS {
+        for n in 1..=MAX_SLOTS {
             let r: mlua::Result<(Option<String>, Value)> =
                 self.fns.getlocal.call((self.thread.clone(), k + frame, n));
             let (name, value) = r.map_err(|e| e.to_string())?;
@@ -591,6 +596,9 @@ impl<'a> LuaStop<'a> {
                 continue;
             }
             out.push(self.render(name, &value));
+            if out.len() >= MAX_VARS {
+                break;
+            }
         }
         Ok(out)
     }
@@ -612,7 +620,7 @@ impl<'a> LuaStop<'a> {
         }
         let func = f.func.clone();
         let mut out = Vec::new();
-        for n in 1..=MAX_VARS {
+        for n in 1..=MAX_SLOTS {
             let (name, value): (Option<String>, Value) = self
                 .fns
                 .getupvalue
@@ -623,6 +631,9 @@ impl<'a> LuaStop<'a> {
                 continue;
             }
             out.push(self.render(name, &value));
+            if out.len() >= MAX_VARS {
+                break;
+            }
         }
         Ok(out)
     }
@@ -706,7 +717,7 @@ impl<'a> LuaStop<'a> {
             // an earlier one, and `getlocal` lists them in declaration order.
             let mut found = None;
             if let Some(k) = self.offset {
-                for n in 1..=MAX_VARS {
+                for n in 1..=MAX_SLOTS {
                     let r: mlua::Result<(Option<String>, Value)> =
                         self.fns.getlocal.call((self.thread.clone(), k + frame, n));
                     // An error is reported, not taken for the end of the
@@ -725,7 +736,7 @@ impl<'a> LuaStop<'a> {
                 return Ok(v);
             }
             let func = f.func.clone();
-            for n in 1..=MAX_VARS {
+            for n in 1..=MAX_SLOTS {
                 let r: mlua::Result<(Option<String>, Value)> =
                     self.fns.getupvalue.call((func.clone(), n));
                 let (Some(n2), v) = r.map_err(|e| e.to_string())? else {
@@ -808,9 +819,13 @@ fn plain(v: &Value) -> String {
             }
         }
         Value::String(s) => {
-            let s = s.to_string_lossy();
-            let mut short: String = s.chars().take(MAX_STRING_CHARS).collect();
-            if s.chars().count() > MAX_STRING_CHARS {
+            // Only a bounded prefix is converted: a script string can be as
+            // large as the heap limit, and a stop shows 200 characters.
+            let bytes = s.as_bytes();
+            let cut = &bytes[..bytes.len().min(MAX_STRING_CHARS * 4)];
+            let text = String::from_utf8_lossy(cut);
+            let mut short: String = text.chars().take(MAX_STRING_CHARS).collect();
+            if text.chars().nth(MAX_STRING_CHARS).is_some() || cut.len() < bytes.len() {
                 short.push_str("...");
             }
             format!("{short:?}")
@@ -1081,6 +1096,19 @@ local done = true                     --L9
         assert!(dbg.armed(), "installing the handler arms the breakpoints");
         engine.load_chunk(SCRIPT, CHUNK).expect("load");
         assert_eq!(lines(&seen), [Some(7)]);
+    }
+
+    #[test]
+    fn a_long_string_is_cut_without_converting_it_all() {
+        let lua = Lua::new();
+        let long = lua.create_string("x".repeat(1_000_000)).expect("string");
+        let text = plain(&Value::String(long));
+        assert_eq!(
+            text,
+            format!("{:?}", format!("{}...", "x".repeat(MAX_STRING_CHARS)))
+        );
+        let short = lua.create_string("ab").expect("string");
+        assert_eq!(plain(&Value::String(short)), "\"ab\"");
     }
 
     #[test]

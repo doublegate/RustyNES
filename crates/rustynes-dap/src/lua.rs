@@ -198,6 +198,12 @@ impl LuaSide {
             self.alive.store(false, Ordering::Relaxed);
             return;
         }
+        // A client that ended the session at a top-level stop (and a script
+        // that swallowed the abort): nothing more is set up.
+        if self.debugger.aborted() {
+            self.alive.store(false, Ordering::Relaxed);
+            return;
+        }
         // Arm the logs the top level's callbacks replay before the first
         // frame runs, so `onExec` / `onRead` / `onWrite` / `onNmi` / `onIrq`
         // see frame 1 too.
@@ -232,6 +238,11 @@ impl LuaSide {
                 nes.set_exec_logging(false);
                 nes.set_access_logging(false);
                 nes.set_interrupt_logging(false);
+                script = None;
+            } else if debugger.aborted() {
+                // The client ended the session at a stop the script then
+                // swallowed: it runs no more.
+                alive.store(false, Ordering::Relaxed);
                 script = None;
             } else {
                 // Re-armed after the callbacks, which may have registered
@@ -613,7 +624,11 @@ pub fn lua_breakpoints(lines: &[Option<u32>], source: &Value, first_id: i64, ali
         .zip(first_id + 1..)
         .map(|(l, id)| match l {
             _ if !alive => {
-                json!({"id": id, "verified": false, "line": l, "source": source, "message": "the Lua thread has exited"})
+                let mut b = json!({"id": id, "verified": false, "source": source, "message": "the Lua thread has exited"});
+                if let Some(l) = l {
+                    b["line"] = json!(l);
+                }
+                b
             }
             Some(l) => json!({"id": id, "verified": true, "line": l, "source": source}),
             None => {

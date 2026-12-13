@@ -775,6 +775,12 @@ impl Nes {
         // reconstructed call stack and the access counters describe a run that no
         // longer exists.
         self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
+        // had split: the next run or step starts a fresh log.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         self.bus.reset();
         self.cpu.reset(&mut self.bus);
     }
@@ -801,6 +807,12 @@ impl Nes {
     pub fn power_cycle(&mut self) {
         // v2.4.0 item B — see `reset`; a cold boot is the larger discontinuity.
         self.timeline_generation = self.timeline_generation.wrapping_add(1);
+        // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
+        // had split: the next run or step starts a fresh log.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         self.bus.power_cycle();
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
@@ -856,6 +868,8 @@ impl Nes {
         // STARTS a frame; one continuing a frame a breakpoint or a step split
         // keeps what that frame has logged so far.
         #[cfg(feature = "debug-hooks")]
+        let frame_at_start = self.frame();
+        #[cfg(feature = "debug-hooks")]
         self.begin_frame_logs();
         // v1.6.0 Workstream A3 — reset the `TAStudio` lag-log "controller polled"
         // flag so was_input_polled_this_frame() reflects only this frame (a
@@ -891,7 +905,8 @@ impl Nes {
                         // state mutated; the frame simply isn't completed.
                         self.break_hit = Some(self.cpu.pc);
                         self.skip_breakpoint_at = Some(self.cpu.pc);
-                        self.logs_mid_frame = true;
+                        // The frame stays open (`begin_frame_logs` marked it):
+                        // its logs continue on the next call.
                         return self.bus.framebuffer();
                     }
                 } else {
@@ -948,8 +963,14 @@ impl Nes {
             self.cpu.step(&mut self.bus);
         }
         // The frame ended (completed, or a JAM / the cycle budget): the next
-        // call starts a new one and clears the logs.
+        // call starts a new one and clears the logs. A call that ran nothing
+        // because a single step had already completed the frame (and left the
+        // frame-complete latch set) ended nothing: any steps logged since
+        // belong to the frame still open.
         #[cfg(feature = "debug-hooks")]
+        if self.frame() != frame_at_start
+            || self.cpu.is_jammed()
+            || self.bus.cycle().wrapping_sub(start) > max_cycles
         {
             self.logs_mid_frame = false;
         }
@@ -2920,6 +2941,12 @@ impl Nes {
         // unconditional keeps this counter's rule simple.
         if clear_rewind {
             self.timeline_generation = self.timeline_generation.wrapping_add(1);
+            // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
+            // had split: the next run or step starts a fresh log.
+            #[cfg(feature = "debug-hooks")]
+            {
+                self.logs_mid_frame = false;
+            }
         }
         // v2.7.4 (frontend audit MOB-08) — a load is all-or-nothing. The stages
         // in `apply_snapshot` mutate as they go (the bus sections first, then

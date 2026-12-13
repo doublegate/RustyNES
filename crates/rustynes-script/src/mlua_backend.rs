@@ -1677,6 +1677,7 @@ impl MluaBackend {
             .lua
             .load(src)
             .set_name(name)
+            .set_mode(mlua::chunk::ChunkMode::Text)
             .exec()
             .map_err(ScriptError::from);
         self.disarm_hook();

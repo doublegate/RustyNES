@@ -79,3 +79,50 @@ fn a_frame_run_by_single_steps_logs_every_instruction() {
     nes.step_instruction();
     assert_eq!(nes.exec_log().len(), 1);
 }
+
+#[test]
+fn a_run_after_a_step_completed_the_frame_keeps_the_next_frames_steps() {
+    // Step to the frame boundary, step once into the next frame, then let
+    // `run_frame` finish that frame. The first call after the boundary runs
+    // nothing (the step left the frame-complete latch set); it must not
+    // close the open frame, so the stepped PC stays in the frame's log.
+    // `a` runs frames X, X + 1 and X + 2 whole; `b` runs X, steps through
+    // X + 1, and steps into X + 2 before `run_frame` finishes it.
+    let mut a = machine();
+    a.run_frame();
+    a.run_frame();
+    a.run_frame();
+    let next = a.exec_log().to_vec();
+    let mut b = machine();
+    b.run_frame();
+    let start = b.frame();
+    while b.frame() == start {
+        b.step_instruction();
+    }
+    b.step_instruction();
+    let open = b.frame();
+    let mut calls = 0;
+    while b.frame() == open {
+        b.run_frame();
+        calls += 1;
+        assert!(calls < 5, "the frame never completed");
+    }
+    assert_eq!(b.exec_log(), next.as_slice());
+}
+
+#[test]
+fn a_reset_abandons_a_split_frame() {
+    let mut nes = machine();
+    // `$C006`: at least one instruction is logged before the stop, wherever
+    // in the loop the frame began.
+    nes.add_breakpoint(0xC006);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC006));
+    assert_ne!(nes.exec_log(), &[] as &[u16]);
+    nes.clear_breakpoints();
+    nes.reset();
+    nes.run_frame();
+    // The log starts at the program's start again, not with the PCs the
+    // abandoned frame logged before the breakpoint.
+    assert_eq!(&nes.exec_log()[..2], &[0xC000, 0xC003]);
+}

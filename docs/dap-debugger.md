@@ -130,8 +130,8 @@ frame, the registers as the script's callback began. `readMemory` is refused
 until the script resumes, and 6502 breakpoint requests (`setBreakpoints` on a
 C source, function and instruction breakpoints) are queued and answered when
 it does, in order. Stepping the `Lua` thread while the machine is stopped at
-a 6502 breakpoint arms a pause and runs the machine until the script's next
-line. A `disconnect` at a Lua stop ends the session there: requests queued at
+a 6502 breakpoint arms a step and runs the machine until the script's next
+line (reported with reason `step`). A `disconnect` at a Lua stop ends the session there: requests queued at
 that stop are dropped, and nothing is sent after `terminated`. Output goes
 through a bounded queue (1,024 messages): a client that stops reading holds
 the adapter back rather than letting script output pile up in memory.
@@ -334,8 +334,16 @@ ones are `rustynes-core`'s `tests/frame_logs_across_breaks.rs`:
 | line events served while nothing is armed | no line event served while nothing is armed |
 | installing the handler does not recompute the armed flag | a handler installed after the breakpoints arms them (first sweep: NOT CAUGHT) |
 
+The third round (Antigravity at 2026-12-13, on 2dc3e93c):
+
+| mutant | caught by |
+| --- | --- |
+| requests deferred at a mid-session Lua stop drained one per frame | every deferred request answered before the next stop (first sweep: NOT CAUGHT, because the fixture's function hooks poll mid-frame; the test now runs without debug information) |
+| a `run_frame` that ran nothing (the latch a step left) closes the open frame | a run after a step completed the frame keeps the next frame's stepped PCs |
+| a reset keeps a split frame's logs open | a reset abandons a split frame (first sweep: NOT CAUGHT, because the breakpoint sat where frames began; it now sits two instructions in) |
+
 Not caught, and kept: draining the requests a top-level Lua stop deferred
-before the first frame runs. The core's power-on `run_frame` returns before
+before the first frame runs (the same drain now runs before every resume). The core's power-on `run_frame` returns before
 any instruction, so the server's first poll already lands before the program
 runs; the drain makes that independent of the core. The end-to-end test
 (`a_6502_breakpoint_set_at_a_top_level_lua_stop_holds_from_the_first_instruction`)
