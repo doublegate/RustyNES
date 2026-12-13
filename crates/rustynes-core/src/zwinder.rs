@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence BizHawk's top-level LICENSE gives the BizHawk team's own C# work): the state manager's design, which the module doc calls a "clean-room port of the BizHawk Zwinder concept" (`ZwinderBuffer.cs`, `ZwinderStateManager.cs`): frame-keyed keyframes and XOR deltas, current / recent / ancient density tiers, reserved anchors and a byte budget. The v1.7.0 research report that proposed it (`to-dos/plans/research/v1.7.0-research-bizhawk-fceux.md`, item F1) was mined from BizHawk source. The compression here is LZ4 where that report gives BizHawk's as zlib, and whether any of the code followed BizHawk's is not recorded. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! Zwinder-class compressed, density-tiered state manager
 //! (v1.7.0 "Forge" Workstream D2).
 //!
@@ -28,6 +32,13 @@
 //! - A **byte budget** with density-tiered eviction, identical in spirit to the
 //!   uncompressed greenzone's policy — but operating on the *compressed* sizes,
 //!   so the same RAM holds far more history.
+//!
+//! The "clean-room" label above is this file's own description. The v1.7.0
+//! research report that proposed the engine was mined from `BizHawk` source,
+//! and whether any of this code followed `BizHawk`'s is not recorded, so the
+//! design is attributed to `BizHawk` (MIT) on uncertainty: see this file's
+//! provenance header comment, `docs/originality-and-provenance.md` section 1
+//! and `NOTICE` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS).
 //!
 //! # Determinism contract (the D2 gate)
 //!

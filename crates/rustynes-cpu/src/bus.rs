@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the `cycle_count` hook's contract, which the unstable-store group in `cpu.rs` reads to detect a DMA during the dummy read (`bus.cycle_count() - before > 1`), mirrors Mesen2 (GPL-3.0-or-later), `Core/NES/NesCpu.h` `SyaSxaAxa` (lines 716-745, `_state.CycleCount - cyc > 1`), as its doc comment below says. Attributed on uncertainty: the two-half scheduler hooks `run_ppu_to` and `cpu_clock`, whose docs describe them as mirroring Mesen2's `StartCpuCycle` / `EndCpuCycle`, `ProcessCpuClock` and `NesPpu::Run` (the `TetaNES` `clock_to` and `emu.eventType` mentions are comparisons). Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! CPU `Bus` trait.
 //!
 //! Per `docs/cpu-6502.md` §Interfaces. The trait is the whole surface the

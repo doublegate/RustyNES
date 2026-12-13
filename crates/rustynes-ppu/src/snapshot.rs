@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the v8 sprite-evaluation field set (the evaluation pointers and phase serialized beside `secondary_oam`) and the choice to invalidate the scanline-classification cache on restore rather than serialize it. The schema docs below compare them with the private fields `NesPpu<T>::Serialize` writes (`Core/NES/NesPpu.cpp`) and with its `if(!s.IsSaving())` post-load block, so Mesen2 source was consulted; they call it independent confirmation, and the run-ahead failure that motivated the fields is recorded, but whether the list was settled before the consultation is not. The serialized state belongs to the sprite-evaluation model attributed in `ppu.rs`. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the complete, audited derivation record.
 //! Save-state encoding / decoding for the [`Ppu`].
 //!
 //! Hand-rolled little-endian binary so the crate stays free of `serde` and

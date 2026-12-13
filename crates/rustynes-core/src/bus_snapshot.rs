@@ -2,6 +2,12 @@
 //! tagged section) — owns CPU RAM, controllers, the unified DMA engine's
 //! bookkeeping, the two data-bus latches, and the cumulative cycle counter.
 //!
+//! Some fields below serialize state of models derived from `TriCNES` and
+//! Mesen2: the unified DMA engine's `uni_oam_*` flags and the deferred
+//! controller-strobe commit (`controller_write_pending` /
+//! `controller_write_value`). Those derivations are recorded in the
+//! `// Provenance:` header of `bus.rs` (noted v3.7.4, T-PROV-OPEN-QUESTIONS).
+//!
 //! The chip sub-states (CPU / PPU / APU / mapper) are emitted as their own
 //! tagged sections by [`crate::bus::SystemBus::snapshot`].
 //!
