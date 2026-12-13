@@ -94,6 +94,8 @@ pub struct LuaSide {
     engine: Option<ScriptEngine>,
     regs: Arc<Mutex<Regs>>,
     alive: Arc<AtomicBool>,
+    /// The script's line count: a breakpoint past it can never stop.
+    line_count: u32,
 }
 
 impl LuaSide {
@@ -117,7 +119,9 @@ impl LuaSide {
             ScriptEngine::new_debuggable().map_err(|e| format!("Lua sandbox: {e}"))?;
         let chunk = format!("@{}", path.display());
         let regs = Arc::new(Mutex::new(Regs::default()));
+        let line_count = u32::try_from(source.lines().count()).unwrap_or(u32::MAX);
         debugger.set_handler(Box::new(LuaServe {
+            line_count,
             inbox,
             out,
             regs: regs.clone(),
@@ -133,7 +137,14 @@ impl LuaSide {
             engine: Some(engine),
             regs,
             alive: Arc::new(AtomicBool::new(true)),
+            line_count,
         })
+    }
+
+    /// The script's line count.
+    #[must_use]
+    pub const fn line_count(&self) -> u32 {
+        self.line_count
     }
 
     /// Whether a `setBreakpoints` source path names this script.
@@ -294,6 +305,8 @@ struct LuaServe {
     path: PathBuf,
     /// The breakpoint id counter the server also draws from.
     bp_ids: Arc<AtomicI64>,
+    /// The script's line count (see [`within_script`]).
+    line_count: u32,
 }
 
 /// The output channel is gone (the writer failed): the stop cannot be
@@ -485,11 +498,14 @@ impl LuaServe {
                     // No frame named: the innermost Lua frame. A frame named
                     // must be one of the Lua thread's (the 6502's one frame
                     // here has no variables to evaluate).
-                    let frame = arg(args, "frameId").and_then(Value::as_i64).map_or(Ok(0), |id| {
-                        lua_frame(id).ok_or_else(|| {
-                            format!("frame {id} is not a Lua frame; evaluate in the Lua thread")
-                        })
-                    });
+                    // Absent: the innermost frame. Present: it must name a Lua
+                    // frame (a non-number or another thread's id is refused).
+                    let frame = match arg(args, "frameId") {
+                        None | Some(Value::Null) => Ok(0),
+                        Some(v) => v.as_i64().and_then(lua_frame).ok_or_else(|| {
+                            format!("frame {v} is not a Lua frame; evaluate in the Lua thread")
+                        }),
+                    };
                     let r = frame.and_then(|f| stop.evaluate(f, expr)).map(|v| {
                         json!({
                             "result": v.value,
@@ -507,7 +523,7 @@ impl LuaServe {
                     let p = Path::new(path);
                     if names_script(&self.path, p) {
                         let source = arg(args, "source").cloned().unwrap_or_else(|| json!({}));
-                        let lines = requested_lines(args);
+                        let lines = within_script(requested_lines(args), self.line_count);
                         stop.set_breakpoints(&self.chunk, &valid_lines(&lines));
                         let body = self.breakpoints_body(&lines, &source);
                         self.respond(&req, Ok(body))?;
@@ -608,6 +624,16 @@ pub fn requested_lines(args: Option<&Map<String, Value>>) -> Vec<Option<u32>> {
         )
 }
 
+/// Lines past the script's end become `None` (answered unverified): no
+/// line event can carry them.
+#[must_use]
+pub fn within_script(lines: Vec<Option<u32>>, line_count: u32) -> Vec<Option<u32>> {
+    lines
+        .into_iter()
+        .map(|l| l.filter(|&l| l <= line_count))
+        .collect()
+}
+
 /// The valid lines among [`requested_lines`]' entries.
 #[must_use]
 pub fn valid_lines(lines: &[Option<u32>]) -> Vec<u32> {
@@ -636,7 +662,7 @@ pub fn lua_breakpoints(lines: &[Option<u32>], source: &Value, first_id: i64, ali
             }
             Some(l) => json!({"id": id, "verified": true, "line": l, "source": source}),
             None => {
-                json!({"id": id, "verified": false, "source": source, "message": "not a Lua line (lines start at 1)"})
+                json!({"id": id, "verified": false, "source": source, "message": "not a line of the script (lines run from 1 to its last)"})
             }
         })
         .collect();

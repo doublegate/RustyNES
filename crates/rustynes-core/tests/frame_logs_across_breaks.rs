@@ -162,3 +162,52 @@ fn a_restore_abandons_a_split_frame_and_a_refused_one_does_not() {
         "no PCs from the abandoned frame"
     );
 }
+
+#[test]
+fn a_log_switched_on_at_a_breakpoint_holds_no_earlier_frame() {
+    let mut nes = machine();
+    nes.run_frame(); // logged
+    let full = nes.exec_log().len();
+    nes.set_exec_logging(false);
+    nes.run_frame(); // not logged, and (before the fix) not cleared
+    nes.add_breakpoint(0xC006);
+    nes.run_frame(); // stops mid-frame with logging off
+    assert_eq!(nes.take_break_hit(), Some(0xC006));
+    nes.set_exec_logging(true);
+    nes.clear_breakpoints();
+    nes.run_frame();
+    // Only the rest of this frame: never the first frame's records too.
+    assert!(
+        nes.exec_log().len() < full,
+        "{} vs {full}",
+        nes.exec_log().len()
+    );
+}
+
+#[test]
+fn steps_on_a_jammed_cpu_log_nothing() {
+    // `NOP; KIL`: the KIL jams the CPU.
+    let mut bytes = vec![b'N', b'E', b'S', 0x1A, 1, 1, 0, 0];
+    bytes.resize(16, 0);
+    let mut prg = vec![0xEAu8; 16 * 1024];
+    prg[0] = 0xEA;
+    prg[1] = 0x02;
+    let len = prg.len();
+    prg[len - 4] = 0x00;
+    prg[len - 3] = 0xC0;
+    bytes.extend_from_slice(&prg);
+    bytes.resize(16 + 16 * 1024 + 8 * 1024, 0);
+    let mut nes = Nes::from_rom(&bytes).expect("rom");
+    nes.set_exec_logging(true);
+    let mut steps = 0;
+    while !nes.cpu().is_jammed() {
+        nes.step_instruction();
+        steps += 1;
+        assert!(steps < 100, "never jammed");
+    }
+    let logged = nes.exec_log().len();
+    for _ in 0..5 {
+        nes.step_instruction();
+    }
+    assert_eq!(nes.exec_log().len(), logged, "no fictitious instructions");
+}

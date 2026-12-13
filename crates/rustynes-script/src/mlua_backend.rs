@@ -1669,6 +1669,14 @@ impl MluaBackend {
     /// As [`VmBackend::load`].
     #[cfg(feature = "lua-debug")]
     pub(crate) fn load_chunk(&self, src: &str, name: &str) -> Result<(), ScriptError> {
+        // Debugged chunks are named `@...` (Lua's file convention). The
+        // sandbox's own Lua uses `=` names, and registering one of those
+        // would let a step stop inside the sandbox's wrappers.
+        if !name.starts_with('@') {
+            return Err(ScriptError::from(mlua::Error::RuntimeError(format!(
+                "a debugged chunk's name must start with '@' (got {name:?})"
+            ))));
+        }
         if let Some(d) = &self.debugger {
             d.register_chunk(name);
         }

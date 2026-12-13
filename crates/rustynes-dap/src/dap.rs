@@ -958,7 +958,7 @@ impl Server {
         let source = arg(args, "source").cloned().unwrap_or_else(|| json!({}));
         let path = source.get("path").and_then(Value::as_str).unwrap_or("");
         let lua = self.lua.as_ref().filter(|l| l.is_script(path))?;
-        let lines = crate::lua::requested_lines(args);
+        let lines = crate::lua::within_script(crate::lua::requested_lines(args), lua.line_count());
         lua.set_breakpoints(&crate::lua::valid_lines(&lines));
         let first = self
             .bp_ids

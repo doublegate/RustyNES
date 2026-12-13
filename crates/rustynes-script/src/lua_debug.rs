@@ -348,11 +348,34 @@ fn replace_breakpoints(ctl: &mut Ctl, chunk: &str, lines: &[u32]) {
 
 /// The depth of the current stack (every level, Lua and host).
 fn depth(lua: &Lua) -> usize {
-    let mut n = 0;
-    while n < 10_000 && lua.inspect_stack(n, |_| ()).is_some() {
-        n += 1;
+    // `inspect_stack(n)` walks n links, so probing every level is quadratic
+    // in the depth. Find the first missing level by doubling, then a binary
+    // search: O(d log d) walks, once per step taken.
+    let has = |n: usize| lua.inspect_stack(n, |_| ()).is_some();
+    if !has(0) {
+        return 0;
     }
-    n
+    let (mut lo, mut hi) = (0usize, 1usize);
+    while hi < 1 << 20 && has(hi) {
+        lo = hi;
+        hi *= 2;
+    }
+    // `lo` exists, `hi` does not (or is the cap).
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if has(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo + 1
+}
+
+/// Whether the stack is no deeper than `d`: level `d` is absent. One probe
+/// (O(d) link walks) per line during a step, not a full depth count.
+fn depth_at_most(lua: &Lua, d: usize) -> bool {
+    lua.inspect_stack(d, |_| ()).is_none()
 }
 
 /// The line hook: decide whether to stop here, and serve the stop.
@@ -367,7 +390,10 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         .source()
         .source
         .map_or_default(std::borrow::Cow::into_owned);
-    let line = debug.current_line().and_then(|l| u32::try_from(l).ok());
+    let line = debug
+        .current_line()
+        .and_then(|l| u32::try_from(l).ok())
+        .filter(|&l| l > 0);
     let reason = {
         let mut ctl = state.ctl();
         if ctl.aborted {
@@ -381,8 +407,8 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         let step_done = match ctl.step {
             Step::None => false,
             Step::In => true,
-            Step::Over(d) => depth(lua) <= d,
-            Step::Out(d) => depth(lua) < d,
+            Step::Over(d) => depth_at_most(lua, d),
+            Step::Out(d) => d == 0 || depth_at_most(lua, d - 1),
         };
         if ctl.pause {
             ctl.pause = false;
@@ -413,7 +439,14 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         let mut stop = LuaStop::new(lua, state, reason, &chunks);
         handler.on_stop(&mut stop)
     };
-    *lock(&state.handler) = Some(handler);
+    // Put the handler back unless it replaced itself during the stop (a
+    // `set_handler` from inside `on_stop` installs the new one).
+    {
+        let mut slot = lock(&state.handler);
+        if slot.is_none() {
+            *slot = Some(handler);
+        }
+    }
     let step = match resume {
         LuaResume::Continue => Step::None,
         LuaResume::StepIn => Step::In,
@@ -481,7 +514,10 @@ impl<'a> LuaStop<'a> {
                     },
                     std::borrow::Cow::into_owned,
                 );
-                let line = d.current_line().and_then(|l| u32::try_from(l).ok());
+                let line = d
+                    .current_line()
+                    .and_then(|l| u32::try_from(l).ok())
+                    .filter(|&l| l > 0);
                 FrameInfo {
                     view: LuaFrame {
                         debugged: chunks.contains(&source),
@@ -1180,6 +1216,42 @@ local done = true                     --L9
         t.raw_set("k".repeat(1_000_000), 1).expect("set");
         let key = Value::String(lua.create_string("k".repeat(1_000_000)).expect("key"));
         assert!(key_order(&key).2.len() <= MAX_STRING_CHARS);
+    }
+
+    #[test]
+    fn a_handler_that_replaces_itself_at_a_stop_stays_replaced() {
+        struct First(LuaDebugger, Arc<Mutex<Vec<&'static str>>>);
+        struct Second(Arc<Mutex<Vec<&'static str>>>);
+        impl LuaStopHandler for First {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                lock(&self.1).push("first");
+                self.0.set_handler(Box::new(Second(self.1.clone())));
+                LuaResume::Continue
+            }
+        }
+        impl LuaStopHandler for Second {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                lock(&self.0).push("second");
+                LuaResume::Continue
+            }
+        }
+        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let got = Arc::new(Mutex::new(Vec::new()));
+        dbg.set_handler(Box::new(First(dbg.clone(), got.clone())));
+        dbg.set_breakpoints(CHUNK, &[1, 2]);
+        engine
+            .load_chunk("local a = 1\nlocal b = 2\n", CHUNK)
+            .expect("load");
+        assert_eq!(*lock(&got), ["first", "second"]);
+    }
+
+    #[test]
+    fn a_debugged_chunk_name_must_be_a_file_name() {
+        let (mut engine, _dbg, _seen) = session(&[], &[]);
+        let e = engine
+            .load_chunk("local a = 1", "=budget-guards")
+            .expect_err("refused");
+        assert!(e.to_string().contains("'@'"), "{e}");
     }
 
     #[test]

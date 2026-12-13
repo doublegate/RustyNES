@@ -721,8 +721,10 @@ feature, native only, off unless `rustynes-dap` is built):
   ([ADR 0052](adr/0052-lua-debugging-widens-the-budget-hook.md)).
 - **Inspection runs no script code**: raw table reads, no `tostring`, and
   `evaluate` takes names and dotted paths only.
-- **Chunks.** Only the chunk loaded with `ScriptEngine::load_chunk` stops; the
-  sandbox's own Lua (its `pcall` wrappers, the prelude) is stepped through.
+- **Chunks.** Only a chunk loaded with `ScriptEngine::load_chunk` stops, and
+  its name must start with `@` (Lua's convention for a file), so it can
+  never collide with the sandbox's own `=` chunks (its `pcall` wrappers, the
+  prelude), which are stepped through.
 
 The frontend's Lua console builds its engine with `ScriptEngine::new` and has
 no debugger; the experimental wasm backend has none either.

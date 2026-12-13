@@ -1015,16 +1015,14 @@ impl Nes {
     /// frame, and mark the frame begun. See `logs_mid_frame`.
     #[cfg(feature = "debug-hooks")]
     fn begin_frame_logs(&mut self) {
+        // A new frame clears all three logs, whatever is recording: a log
+        // switched on at a breakpoint must not carry an earlier frame's
+        // records into the next completed one. (Each is empty unless it was
+        // on, so the clear is free when nothing logs.)
         if !self.logs_mid_frame {
-            if self.bus.access_logging() {
-                self.bus.clear_accesses();
-            }
-            if self.bus.interrupt_logging() {
-                self.bus.clear_interrupts();
-            }
-            if self.exec_logging {
-                self.exec_log.clear();
-            }
+            self.bus.clear_accesses();
+            self.bus.clear_interrupts();
+            self.exec_log.clear();
         }
         self.logs_mid_frame = true;
     }
@@ -1038,8 +1036,11 @@ impl Nes {
     pub fn step_instruction(&mut self) -> u8 {
         #[cfg(feature = "debug-hooks")]
         let frame_before = self.frame();
+        // A jammed CPU executes nothing (`Cpu::step` returns 0), so nothing
+        // is logged either: repeated steps add no fictitious instructions.
+        // The instruction that first enters the JAM was logged by its step.
         #[cfg(feature = "debug-hooks")]
-        {
+        if !self.cpu.is_jammed() {
             self.begin_frame_logs();
             if self.exec_logging {
                 self.exec_log.push(self.cpu.pc);

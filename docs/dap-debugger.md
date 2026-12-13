@@ -114,7 +114,7 @@ callbacks after every emulated frame. The client sees two threads, `6502`
 
 | | |
 | --- | --- |
-| Breakpoints | `setBreakpoints` on the script's path: line breakpoints. They are reported verified as given; a line with no code never stops (they are not moved, since a script's functions are not all loaded when its breakpoints arrive) |
+| Breakpoints | `setBreakpoints` on the script's path: line breakpoints, answered in request order. A line in the script is reported verified as given; a line with no code never stops (breakpoints are not moved, since a script's functions are not all loaded when its breakpoints arrive). Line 0, a non-number or a line past the script's end is answered unverified |
 | Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); a step that leaves the callback (`stepOut` from its outermost frame, `next` past its last line) ends at the script's next line, in its next entry; `pause` with `threadId: 2` stops the script at its next line without stopping the machine first |
 | Stack | every Lua frame, innermost first (`startFrame` / `levels` page it); frames in the script carry its source and line, the sandbox's own Lua and host functions are shown as `subtle` frames with no source |
 | Variables | Locals and Upvalues per frame (`_ENV` left out); tables expand, array part first, at most 256 entries |
@@ -350,6 +350,19 @@ The fourth round (Antigravity at 2026-12-13 05:36 UTC, on fa228753):
 | a quiet restore (a rewind) keeps the split frame open | the same |
 | a missing level offset resolves a name past its local | without the offset, a shadowed name is an error |
 
+The fifth round (CodeRabbit on fa228753 and e6a090f8; Antigravity at
+06:45 UTC, which found nothing blocking):
+
+| mutant | caught by |
+| --- | --- |
+| a step on a jammed CPU logs a PC | steps on a jammed CPU log nothing |
+| a new frame clears only the logs that are recording | a log switched on at a breakpoint holds no earlier frame |
+| the old handler is restored over one installed during the stop | a handler that replaces itself stays replaced |
+| any chunk name accepted for debugging | a debugged chunk's name must start with `@` |
+| a non-numeric `frameId` taken as frame 0 | the paging / evaluate e2e test |
+| a breakpoint past the script's last line verified | the same |
+| step over probes one level too deep | step over stays in the caller |
+
 Not caught, and kept: draining the requests a top-level Lua stop deferred
 before the first frame runs (the same drain now runs before every resume). The core's power-on `run_frame` returns before
 any instruction, so the server's first poll already lands before the program
@@ -395,6 +408,17 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   function); disassembly (`disassemble`); data breakpoints and watchpoints;
   conditional and hit-count breakpoints.
 - FDS and NSF images (`launch` takes iNES / NES 2.0 only).
+- Lua (v3.7.4), from the #736 review, filed as `T-LUA-DAP-FOLLOWUPS`:
+  a pending step does not survive the `emu.run` driver's yield (it becomes
+  a step in at the next entry); a step out of one `onFrame` callback can
+  pass over the frame's later callbacks; `next` on a tail call can stop in
+  the callee; a step does not track which coroutine it began in; a Lua
+  `pause` that arrives during a 6502 line step ends that step; `continue`
+  at a Lua stop resumes a 6502 step that was in progress; a 6502 step that
+  ends in the same run as a Lua stop can report its `stopped` before the
+  requests deferred at that stop are answered; the Lua thread stays listed
+  when a script registers no entry at all; and clients that number lines
+  from 0 (`linesStartAt1: false`) are not converted for.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running

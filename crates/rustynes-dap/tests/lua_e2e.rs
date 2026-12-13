@@ -413,11 +413,22 @@ fn disconnect_at_a_top_level_stop_sends_nothing_after_terminated() {
     c.event("terminated");
     let status = c.child.wait().expect("exit");
     assert!(status.success(), "{status}");
-    // Everything the adapter wrote has arrived (it exited); nothing may
-    // follow `terminated`.
+    // The adapter exited; read until the reader thread reaches the end of
+    // its output (the channel disconnects), so a late message cannot slip
+    // past the check. Nothing may follow `terminated`.
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let mut after = Vec::new();
-    while let Ok(m) = c.rx.try_recv() {
-        after.push(m);
+    loop {
+        match c.rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(m) => after.push(m),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the reader never ended"
+                );
+            }
+        }
     }
     assert!(after.is_empty(), "sent after terminated: {after:?}");
 }
@@ -484,6 +495,18 @@ fn a_stop_pages_its_stack_evaluates_only_lua_frames_and_prints_first() {
     let seq = c.send("evaluate", &json!({"expression": "n", "frameId": i64::MIN}));
     let r = c.response(seq);
     assert_eq!(r["success"], false, "{r}");
+    // A `frameId` that is not a number is refused, not taken as frame 0.
+    let seq = c.send("evaluate", &json!({"expression": "n", "frameId": "bad"}));
+    let r = c.response(seq);
+    assert_eq!(r["success"], false, "{r}");
+    // A breakpoint past the script's last line is answered unverified, in
+    // its own slot.
+    let body = c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": c.script}, "breakpoints": [{"line": 3}, {"line": 100}]}),
+    );
+    assert_eq!(body["breakpoints"][0]["verified"], true, "{body}");
+    assert_eq!(body["breakpoints"][1]["verified"], false, "{body}");
     let e = c.ok("evaluate", json!({"expression": "n"}));
     assert_eq!(
         e,
