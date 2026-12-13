@@ -351,7 +351,7 @@ cycle-accurate core later replaced.
   `floor(pos) - col * 8`, as the board stage's taps already did (#738); the
   red test pinned in #738 is un-ignored and covers every sharpness.
   Presentation only, in an opt-in pass: no golden, snapshot or
-  `EMULATION_EPOCH` change. Maintainer-approved 2026-12-13.
+  `EMULATION_EPOCH` change. Maintainer-approved 2026-12-13 (#740).
 - **The Family BASIC keyboard follows the wiki's `$4016` protocol (v3.7.4,
   found by IN-3).**
   - Bit 0 resets the row counter, bit 1 selects the column half, and a
