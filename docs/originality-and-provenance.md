@@ -589,7 +589,8 @@ expert review.
 APIs (FCEUX `.fm2`, BizHawk `.bk2`, Mesen `.mmo`, the HD-pack `hires.txt`
 keys, Mesen2's Lua events), feature-class analogies in the debugger and
 settings UI ("a Mesen2-`CallstackManager`-class engine", "mirrors `GeraNES`'
-Improvements window"), and output comparisons ("matches Mesen2"). Also not
+Improvements window"), and output comparisons ("matches Mesen2"). The `hires.txt` exclusion covers mentions of the format's keys only; since
+v3.7.4 the loader in `hdpack.rs` is attributed on uncertainty (above). Also not
 listed are cases already decided: `crates/rustynes-frontend/src/eq.rs` (the
 maintainer's in-file note of 2026-11-08) and the §3 mapper cases.
 
