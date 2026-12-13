@@ -628,6 +628,11 @@ impl AttestationBuilder {
         // fixed-size canonical record (`None` folds in as all zeros).
         self.hash
             .write(&movie_extra::attestation_bytes(input.extra.as_ref()));
+        // v3.7.4 — the Data Recorder, folded in only on a frame that has one
+        // (`attestation_tape_bytes`), so earlier movies attest unchanged.
+        if let Some(tape) = movie_extra::attestation_tape_bytes(input.extra.as_ref()) {
+            self.hash.write(&tape);
+        }
         self.hash.write(framebuffer);
         self.frame_count = self.frame_count.saturating_add(1);
         if self

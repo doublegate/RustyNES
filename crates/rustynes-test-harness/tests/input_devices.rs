@@ -212,6 +212,8 @@ enum DeviceKind {
     SuborKeyboard,
     KonamiHyperShot,
     BandaiHyperShot,
+    HoriTrack,
+    NetworkController,
 }
 
 trait DeviceKindExt {
@@ -230,6 +232,8 @@ impl DeviceKindExt for Nes {
             Some(InputDevice::SuborKeyboard(_)) => Some(DeviceKind::SuborKeyboard),
             Some(InputDevice::KonamiHyperShot(_)) => Some(DeviceKind::KonamiHyperShot),
             Some(InputDevice::BandaiHyperShot(_)) => Some(DeviceKind::BandaiHyperShot),
+            Some(InputDevice::HoriTrack(_)) => Some(DeviceKind::HoriTrack),
+            Some(InputDevice::NetworkController(_)) => Some(DeviceKind::NetworkController),
             None => None,
         }
     }
@@ -248,6 +252,9 @@ fn input_device_state_types_constructible() {
     let _ = InputDevice::SuborKeyboard(rustynes_core::FamilyKeyboardState::new());
     let _ = InputDevice::KonamiHyperShot(rustynes_core::KonamiHyperShotState::new());
     let _ = InputDevice::BandaiHyperShot(rustynes_core::BandaiHyperShotState::new());
+    // v3.7.4 IN-2 / IN-4.
+    let _ = InputDevice::HoriTrack(rustynes_core::HoriTrackState::new());
+    let _ = InputDevice::NetworkController(rustynes_core::NetworkControllerState::new());
 }
 
 /// v2.3.6 regression — a Zapper shot in *Duck Hunt* must be able to score.

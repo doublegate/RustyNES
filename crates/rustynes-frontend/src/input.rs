@@ -744,6 +744,10 @@ pub struct InputState {
     /// [`BANDAI_HYPER_SHOT_KEYS`]. Only consumed when a Bandai Hyper Shot is the
     /// configured expansion device.
     bandai_hyper_shot: u8,
+    /// v3.7.4 (IN-4) — the Network Controller's extra keys held (bit `i` =
+    /// report bit `8 + i`), driven by [`NETWORK_CONTROLLER_KEYS`]. Only
+    /// consumed when the Network Controller is the configured device.
+    network_keys: u16,
     /// v2.2.0 "Capstone" — Famicom built-in microphone (read on `$4016` bit 2),
     /// held while [`MICROPHONE_KEY`] is down. Tracked unconditionally; the core
     /// only surfaces it when driven, so `false` (default) keeps `$4016`
@@ -840,6 +844,31 @@ pub const BANDAI_HYPER_SHOT_KEYS: [KeyCode; 8] = [
     KeyCode::Digit6,
     KeyCode::Digit7,
     KeyCode::Digit8,
+];
+
+/// v3.7.4 (IN-4) — default keys for the Famicom Network Controller's keypad.
+///
+/// The 16 extra report bits, as `(key, bit)` with `bit` counted from the
+/// first extra bit (report bit 8): the numeric keypad's `0`-`9`, then `*` (Multiply),
+/// `#` (Divide), `.` (Decimal), `C` (Subtract), and End-of-Communication
+/// (Enter). Bit 14 is the report's always-0 bit and has no key. Fixed for
+/// now; only consumed when the Network Controller is the active device.
+pub const NETWORK_CONTROLLER_KEYS: [(KeyCode, u8); 15] = [
+    (KeyCode::Numpad0, 0),
+    (KeyCode::Numpad1, 1),
+    (KeyCode::Numpad2, 2),
+    (KeyCode::Numpad3, 3),
+    (KeyCode::Numpad4, 4),
+    (KeyCode::Numpad5, 5),
+    (KeyCode::Numpad6, 6),
+    (KeyCode::Numpad7, 7),
+    (KeyCode::Numpad8, 8),
+    (KeyCode::Numpad9, 9),
+    (KeyCode::NumpadMultiply, 10),
+    (KeyCode::NumpadDivide, 11),
+    (KeyCode::NumpadDecimal, 12),
+    (KeyCode::NumpadSubtract, 13),
+    (KeyCode::NumpadEnter, 15),
 ];
 
 /// Default hold-to-talk key for the Famicom built-in microphone (v2.2.0).
@@ -965,6 +994,7 @@ impl InputState {
             power_pad: 0,
             konami_hyper_shot: 0,
             bandai_hyper_shot: 0,
+            network_keys: 0,
             microphone: false,
             allow_opposing_directions: false,
         }
@@ -1001,6 +1031,7 @@ impl InputState {
         self.power_pad = 0;
         self.konami_hyper_shot = 0;
         self.bandai_hyper_shot = 0;
+        self.network_keys = 0;
         self.microphone = false;
         self.bindings = KeyBindings::from_config(cfg);
         self.gamepad_maps = gamepad_maps_from_config(cfg);
@@ -1088,6 +1119,13 @@ impl InputState {
     #[must_use]
     pub const fn bandai_hyper_shot(&self) -> u8 {
         self.bandai_hyper_shot
+    }
+
+    /// v3.7.4 (IN-4) — the Network Controller's extra keys held (bit `i` =
+    /// report bit `8 + i`).
+    #[must_use]
+    pub const fn network_keys(&self) -> u16 {
+        self.network_keys
     }
 
     /// v2.2.0 "Capstone" — whether the Famicom microphone hold-to-talk key
@@ -1307,6 +1345,16 @@ impl InputState {
                 self.bandai_hyper_shot |= bit;
             } else {
                 self.bandai_hyper_shot &= !bit;
+            }
+        }
+        // v3.7.4 (IN-4) — the Network Controller's keypad, tracked the same
+        // way.
+        if let Some(&(_, b)) = NETWORK_CONTROLLER_KEYS.iter().find(|(k, _)| *k == code) {
+            let bit = 1u16 << b;
+            if pressed {
+                self.network_keys |= bit;
+            } else {
+                self.network_keys &= !bit;
             }
         }
 

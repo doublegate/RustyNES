@@ -38,6 +38,7 @@ pub mod callflow;
 mod controller;
 #[cfg(feature = "cpu-boot-trace")]
 pub mod cpu_boot_trace;
+pub mod data_recorder;
 pub mod debug;
 pub mod game_corrections;
 pub mod genie;
@@ -110,8 +111,8 @@ pub use hardware_options::{
 };
 pub use host_warning::HostWarning;
 pub use input_device::{
-    BandaiHyperShotState, FamilyKeyboardState, InputDevice, KonamiHyperShotState, PowerPadState,
-    SnesMouseState, VausState, ZapperState,
+    BandaiHyperShotState, FamilyKeyboardState, HoriTrackState, InputDevice, KonamiHyperShotState,
+    NetworkControllerState, PowerPadState, SnesMouseState, VausState, ZapperState,
 };
 pub use legacy_movie::{
     LegacyMeta, LegacyMovieError, import_fcm, import_fmv, import_mc2, import_vmv,

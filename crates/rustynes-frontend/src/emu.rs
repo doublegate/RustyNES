@@ -559,6 +559,10 @@ pub struct FrameInputs {
     /// device is a Bandai Hyper Shot. 0 by default = byte-identical latch.
     #[cfg(not(target_arch = "wasm32"))]
     pub bandai_hyper_shot: u8,
+    /// v3.7.4 (IN-4) — the Network Controller's extra keys (bit `i` = report
+    /// bit `8 + i`). Consumed only when the device is a Network Controller.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub network_keys: u16,
 }
 
 /// v1.1.0 beta.1 (T-110-B2) — apply turbo/autofire to one port's buttons.
@@ -1595,6 +1599,29 @@ impl EmuCore {
                     }
                     ExpansionDevice::BandaiHyperShot => {
                         nes.set_bandai_hyper_shot(1, inputs.bandai_hyper_shot);
+                    }
+                    // v3.7.4 (IN-2): the trackball's axes from the mouse
+                    // motion (4 host pixels a step, the signed 4-bit range),
+                    // rotation switch at R (axis 1 points left, axis 2 down),
+                    // its embedded pad from the P1 bindings and the buttons.
+                    ExpansionDevice::HoriTrack => {
+                        let (dx, dy) = inputs.mouse_delta;
+                        #[allow(clippy::cast_possible_truncation)] // clamped
+                        let axis = |v: i16| (v / 4).clamp(-8, 7) as i8;
+                        let mut pad = inputs.buttons[0].bits();
+                        if inputs.mouse_pressed {
+                            pad |= Buttons::A.bits();
+                        }
+                        if inputs.mouse_right {
+                            pad |= Buttons::B.bits();
+                        }
+                        nes.set_hori_track(1, pad, axis(-dx), axis(dy), false, false);
+                    }
+                    // v3.7.4 (IN-4): port 1 ($4016), beside the P1 pad.
+                    ExpansionDevice::NetworkController => {
+                        let report = u32::from(inputs.buttons[0].bits())
+                            | (u32::from(inputs.network_keys) << 8);
+                        nes.set_network_controller(0, report);
                     }
                 }
             }
@@ -3338,6 +3365,7 @@ mod tests {
             family_keyboard: [0; 9],
             konami_hyper_shot: 0,
             bandai_hyper_shot: 0,
+            network_keys: 0,
         }
     }
 

@@ -489,6 +489,17 @@ through the `Mapper` trait. A synthetic test was used because a local dump
 would need scripted play to reach a save. The two test-side mutants (skip the
 load; flip one saved byte) fail it.
 
+### Wave 5 input devices (IN-2 to IN-5)
+
+Spec: `docs/input-devices.md`. Verdicts use the Wave 5 audit legend above.
+
+| Item | Verdict | Evidence |
+| --- | --- | --- |
+| Family BASIC keyboard `$4016` protocol | **DEFECT-FIXED** | The model took bit 0 as the column and bit 1 as a rising-edge row clock. The wiki's "Family BASIC Keyboard" page gives `xxxx xKCR`: R resets the row, a falling C advances it, a disabled matrix reads 0, and the keyless tenth row reads 1s and wraps. Under the old model Family BASIC's intro never saw a key in its place; under the new one the round trip below runs. Unit tests `family_basic_scan_sees_every_key_where_the_matrix_puts_it` and `family_keyboard_keyless_tenth_row_reads_high_then_wraps`. Mutants: C-rise rows and disabled-reads-1s are each caught. Opt-in device, so nothing recorded moved. |
+| Data Recorder readback line | **CONFIRMED-CORRECT** (`$4016` D1) | Both wiki article pages put it on `$4016` D1; a talk-page comment says `$4017.1`. Family BASIC (Japan) (Rev 2): `SAVE` (`WRITING`, `OK`), `NEW`, rewind, Play, `LOAD` (`LOADING`, `OK`); `LIST` prints the program and `$6000-$77FF` equals the saved bytes (`family_basic_saves_to_tape_and_loads_back`, local dump). The mutant that reads 0 is caught by the playback snapshot tests. |
+| Hori Track ID bits and post-report reads | **NO-BASIS** (`BestEffort`) | The page says "1 or 2 depending on version" and does not say what follows the 24th bit. The model reports ID 1 and 1s after the report. No supported game was run. |
+| `powerpadgesture` (IN-5) | **CONFIRMED-CORRECT** | `powerpadgesture-0.01.zip` (zlib, Damian Yerrick, from the forum thread the wiki's Power Pad page links), run locally and not committed. The README's example on port 2 (9 down, 10 down, 9 up, 6 down, 10 up, 7 down) draws sensors 6 and 7 held with the centroid disk between them, and the ticker reads those six events in order. |
+
 ## Ignored-test dispositions
 
 Every `#[ignore]`'d test in the workspace at v2.1.0, with its disposition (20

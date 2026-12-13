@@ -164,6 +164,17 @@ pub enum MenuAction {
     /// v3.2.0 — swipe this barcode (the digits as typed) through the Datach
     /// reader (mapper 157). Validated again at the core boundary.
     ScanBarcode(String),
+    /// v3.7.4 (IN-3) — attach (`true`) or detach the Famicom Data Recorder.
+    TapeAttach(bool),
+    /// v3.7.4 (IN-3) — set the Data Recorder's transport (Play / Record /
+    /// Stop).
+    TapeMode(rustynes_core::data_recorder::TapeMode),
+    /// v3.7.4 (IN-3) — stop and rewind the tape.
+    TapeRewind,
+    /// v3.7.4 (IN-3) — load a WAV onto the tape (native file dialog).
+    TapeLoadWav,
+    /// v3.7.4 (IN-3) — save the tape as a WAV (native file dialog).
+    TapeSaveWav,
     /// v1.0.0 — capture a screenshot of the current framebuffer (native).
     Screenshot,
     /// v1.0.0 — copy the current framebuffer to the system clipboard (native;
@@ -440,6 +451,9 @@ pub struct ShellFrame<'a> {
     /// v3.2.0 — whether the cartridge has a barcode reader (the Datach,
     /// mapper 157). Shows the Emulation menu's "Scan Barcode..." item.
     pub barcode_reader: bool,
+    /// v3.7.4 (IN-3) — the Data Recorder's transport, `None` with no recorder
+    /// attached. Drives the Emulation menu's "Data Recorder" submenu.
+    pub tape: Option<rustynes_core::data_recorder::TapeMode>,
     /// v1.0.0 — the human-readable mapper name (empty when unavailable).
     pub mapper_label: &'a str,
     /// v1.0.0 — the region label (`"NTSC"` / `"PAL"` / `"Dendy"`).
@@ -1125,6 +1139,53 @@ impl UiShell {
                             self.show_barcode = true;
                             ui.close();
                         }
+                    }
+                    // v3.7.4 (IN-3) — the Famicom Data Recorder. The
+                    // transport is in a movie's input stream and allowed
+                    // while one records; loading a tape is not (the app's
+                    // `session_policy` check says why).
+                    if rom {
+                        ui.separator();
+                        ui.menu_button(ic(glyph::FLOPPY_DISK, "Data Recorder"), |ui| {
+                            use rustynes_core::data_recorder::TapeMode;
+                            let attached = frame.tape.is_some();
+                            let mut checked = attached;
+                            if ui.checkbox(&mut checked, "Attached").changed() {
+                                out.action = Some(MenuAction::TapeAttach(!attached));
+                                ui.close();
+                            }
+                            ui.add_enabled_ui(disk_interactive, |ui| {
+                                for (mode, text) in [
+                                    (TapeMode::Playing, "Play"),
+                                    (TapeMode::Recording, "Record"),
+                                    (TapeMode::Stopped, "Stop"),
+                                ] {
+                                    if ui.radio(frame.tape == Some(mode), text).clicked() {
+                                        out.action = Some(MenuAction::TapeMode(mode));
+                                        ui.close();
+                                    }
+                                }
+                                if ui
+                                    .add_enabled(attached, egui::Button::new("Rewind"))
+                                    .clicked()
+                                {
+                                    out.action = Some(MenuAction::TapeRewind);
+                                    ui.close();
+                                }
+                            });
+                            ui.separator();
+                            if ui.button("Load Tape (WAV)...").clicked() {
+                                out.action = Some(MenuAction::TapeLoadWav);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(attached, egui::Button::new("Save Tape (WAV)..."))
+                                .clicked()
+                            {
+                                out.action = Some(MenuAction::TapeSaveWav);
+                                ui.close();
+                            }
+                        });
                     }
                 });
 
@@ -2900,6 +2961,7 @@ mod tests {
             bundle_slot: None,
             vs_system: false,
             barcode_reader: false,
+            tape: None,
             mapper_label: "NROM (0)",
             region_label: "NTSC",
             run_ahead: 1,
