@@ -223,8 +223,9 @@ flamegraph.svg
 /.cache/
 # Engine-development audit history, kept locally, not in the public repo.
 /docs/audit/
-# The local NESdev wiki mirror (~208 MB, reference only).
-/nesdev_wiki/
+# The local NESdev wiki mirror (~208 MB, reference only). No trailing slash, so
+# it also matches a worktree's symlink to the main tree's mirror.
+/nesdev_wiki
 # Third-party Alliance Memory SDRAM datasheets, marked "Confidential": kept on
 # disk only, never redistributed (ref-docs/2026-11-15-sdram-datasheet-sources.md).
 /ref-docs/Datasheets/*.pdf

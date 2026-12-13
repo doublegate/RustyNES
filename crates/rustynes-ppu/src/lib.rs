@@ -31,11 +31,13 @@
 extern crate alloc;
 
 mod bus;
+mod composite_board;
 mod emphasis;
 mod emphasis_delta_table;
 #[cfg(feature = "ppu-fetch-trace")]
 pub mod fetch_trace;
 mod palette;
+mod palette_decoder;
 mod palette_gen;
 mod ppu;
 #[cfg(feature = "debug-hooks")]
@@ -47,9 +49,15 @@ mod snapshot;
 pub mod state_trace;
 
 pub use bus::{BgSplitState, ExAttribute, PpuBus};
+pub use composite_board::{BOARD_FIR_TAPS, BoardStage, COMPOSITE_SAMPLE_HZ, NTSC_SUBCARRIER_HZ};
 pub use palette::{
     NES_PALETTE, PpuPalette, build_rgba_lut, build_rgba_lut_from_base, nes_color_to_rgba,
     palette_color_to_rgba,
+};
+pub use palette_decoder::{
+    DecoderAxes, DecoderPreset, composite_samples as decoder_composite_samples,
+    decode_entry as decoder_decode_entry, demodulate as decoder_demodulate,
+    generate_decoder_palette,
 };
 pub use palette_gen::{NtscPaletteParams, generate_base_palette};
 pub use ppu::MASK_WRITE_DELAY;

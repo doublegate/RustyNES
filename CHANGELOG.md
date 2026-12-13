@@ -50,6 +50,33 @@ cycle-accurate core later replaced.
   default `lua` feature; the frontend's engine, the wasm backend and every
   default build are unchanged. ADR 0052; `docs/dap-debugger.md`,
   `docs/scripting.md`, `docs/frontend.md`.
+- **Board composite output stage (`VC-1`, `T-COMPOSITE-BOARD-STAGE`).** A new
+  `board_stage` knob on the raw NTSC signal-decode shader pass (default off)
+  runs the composite signal through the console's video output network before
+  demodulation: the 2SA937 emitter follower, 110 ohm series resistor and
+  560 pF shunt into a 75 ohm TV, from the schematic on the NESdev wiki's "PPU
+  pinout" page. It is a single-pole RC (-3 dB at 6.26 MHz, 1.23 dB down at the
+  subcarrier) run as an 8-tap FIR at the 42.95 MHz composite rate, with the
+  decoder locked to the equally filtered colour burst so flat colours are
+  unchanged and edges soften. Modelled and tested in `rustynes_ppu::BoardStage`;
+  a frontend test holds the shader's baked taps equal to the model. Frequency
+  response: `docs/images/board-composite-response.svg`
+  (`scripts/video/board_stage_response.py`). The shader-stack uniform grew
+  from 16 to 20 floats. Presentation only; with the knob off the output is the
+  previous output. With it on, a flat grey decodes as before and a flat colour
+  within the square wave's harmonics (the window's DC/chroma mixing is solved
+  out before the burst lock), and the left edge keeps its subcarrier phase. NES_MiSTer PR #468 was never read.
+- **Decoder-matrix palette presets (`VC-2`, `T-PALETTE-DECODER-MATRICES`).**
+  The palette selector offers the textbook NTSC matrix and the Sony CXA1870S's
+  Japan and USA demodulation axes (datasheet E95431-TE, items 60-67), decoded
+  by the new `rustynes_ppu::generate_decoder_palette` from the NESdev wiki's
+  "NTSC video" levels and decoding recipe, with the ACC normalising the
+  burst's fundamental (not its square-wave swing) to 20 IRE. A `.pal` load
+  replaces a selected preset, clearing a `.pal` re-applies the selection, and
+  the browser now restores the built-in palette when the selector returns to
+  it. Stored as `graphics.palette_preset`,
+  which is never written while unset; the default palette is unchanged. The
+  Blackstripe `.pal` files are not bundled.
 - **Three Famicom input devices (v3.7.4 IN-2, IN-3, IN-4).** Spec:
   `docs/input-devices.md`. All are opt-in; with none attached `$4016` and
   `$4017` read exactly as before, and no golden, snapshot or fingerprint

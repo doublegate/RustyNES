@@ -489,6 +489,20 @@ through the `Mapper` trait. A synthetic test was used because a local dump
 would need scripted play to reach a save. The two test-side mutants (skip the
 load; flip one saved byte) fail it.
 
+### Signal-decode pass, left edge (found in the VC-1 review, #738)
+
+**DEFECT-DEFERRED (presentation only).** The raw NTSC signal-decode shader's
+main window loop computes the sub-sample index as `floor(abs_sub) % 8`; WGSL's
+`%` keeps the dividend's sign, so on the leftmost pixels, where the window at
+the default or softer sharpness reaches negative positions, the reconstructed
+subcarrier phase is eight sub-samples off. A CPU mirror of the pass shows a
+flat `$16` field decoding with a different hue at the edge than mid-line. The
+VC-1 board stage's own history taps were fixed in #738 (`sub = floor - col * 8`);
+the main loop was left as it was because the stage-off output had to stay
+identical. Pinned red: `shader_pass::tests::signal_decode_main_loop_left_edge_matches_mid_line`
+(`#[ignore]`), ticket `T-SIGNAL-DECODE-LEFT-EDGE`. No core, golden or epoch
+effect: the pass is an opt-in display shader.
+
 ### Wave 5 input devices (IN-2 to IN-5)
 
 Spec: `docs/input-devices.md`. Verdicts use the Wave 5 audit legend above.
@@ -506,7 +520,7 @@ Every `#[ignore]`'d test in the workspace at v2.1.0, with its disposition (20
 then; the seven permanent historical pins were deleted at v2.9.8, see below).
 **None is an
 open accuracy gap** — each is either a superseded historical pin, a by-design
-revision/fixture/network limitation — except the two v3.7.4 wave 5 pins in the
+revision/fixture/network limitation — except the three v3.7.4 wave 5 pins in the
 last row, which are open gaps on purpose. The MMC3 `4-scanline_timing` residual
 (sub-test 9 from v2.9.9's T-ORACLE-001 fix, sub-test 12 after the dot-324
 step) closed with T-MMC3-BG-A12 for v3.0.0.
@@ -519,7 +533,7 @@ step) closed with T-MMC3-BG-A12 for v3.0.0.
 | Vs. DualSystem GVS boots | 5 | `vs_dualsystem` boot ×4 + 1 combined-dump diagnostic | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
 | Live-network probes | 2 | `stun_probe`, `turn_probe` | Hit live public STUN / TURN servers; `#[ignore]`'d so CI/offline runs stay hermetic — run manually with `--ignored` |
 | HD-pack local | 1 | `hdpack` | Needs a copyrighted local HD pack via `RUSTYNES_HDPACK_LOCAL` |
-| Wave 5 deferred defects (v3.7.4) | 2 | `rgb_2c03_palette_read_returns_the_read_buffer` (`ppu.rs`), `submapper_5_without_declared_nvram_has_no_eeprom` (`m016_bandai_fcg.rs`) | **Open accuracy gaps**, red on purpose: AO-11 and AO-15 in "Wave 5 audits" above. Each waits for the maintainer because its fix changes an existing path's output or save layout |
+| Wave 5 deferred defects (v3.7.4) | 3 | `rgb_2c03_palette_read_returns_the_read_buffer` (`ppu.rs`), `submapper_5_without_declared_nvram_has_no_eeprom` (`m016_bandai_fcg.rs`), `signal_decode_main_loop_left_edge_matches_mid_line` (frontend `shader_pass.rs`) | **Open gaps**, red on purpose: AO-11 and AO-15 in "Wave 5 audits" above (accuracy), and the signal-decode left edge above (presentation only, `T-SIGNAL-DECODE-LEFT-EDGE`). Each waits for the maintainer because its fix changes an existing path's output or save layout |
 
 The 13 in the five rows above the wave 5 row are documented in `docs/testing-strategy.md`; the
 MMC3 R1/R2 pins (4 until v2.9.9, 3 since) are dispositioned in ADR 0002, whose

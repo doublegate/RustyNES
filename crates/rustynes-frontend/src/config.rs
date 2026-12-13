@@ -1214,6 +1214,17 @@ pub struct GraphicsConfig {
     /// [`Self::palette_file`]). `#[serde(default)]` = `None`, byte-identical.
     #[serde(default)]
     pub active_palette: Option<String>,
+    /// v3.7.4 `VC-2` — a decoder-matrix palette preset
+    /// (`rustynes_ppu::DecoderPreset::id`, for example `"cxa1870s-japan"`): the
+    /// 64-colour base decoded under a TV chip's published demodulation axes.
+    /// Chosen in the same selector as [`Self::active_palette`] and mutually
+    /// exclusive with it; [`Self::ntsc_palette_enabled`] still takes precedence.
+    /// `None` (the default) is never written (TOML has no null, so the
+    /// serializer omits a `None` field, as for [`Self::active_palette`]), and a
+    /// config without it loads and round-trips byte-identically. An unknown id
+    /// falls back as if unset.
+    #[serde(default)]
+    pub palette_preset: Option<String>,
     /// v2.1.2 "Fathom" F1.4 — when `true`, the PPU base palette is *generated*
     /// from the composite waveform model (`rustynes_ppu::generate_base_palette`,
     /// tuned by [`Self::ntsc_palette`]) instead of the hand-authored built-in.
@@ -1449,6 +1460,7 @@ impl Default for GraphicsConfig {
             overscan: Overscan::default(),
             palettes: PaletteBank::default(),
             active_palette: None,
+            palette_preset: None,
             ntsc_palette_enabled: false,
             ntsc_palette: NtscPaletteConfig::default(),
             dual_screen_layout: default_dual_screen_layout(),
@@ -3249,6 +3261,28 @@ fn random_hex16() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.4 VC-2 — the decoder-preset field is absent from a default save (so
+    /// an untouched config round-trips byte-identically) and survives a round
+    /// trip when set.
+    #[test]
+    fn palette_preset_is_unwritten_by_default_and_round_trips() {
+        let def = Config::default();
+        assert_eq!(def.graphics.palette_preset, None);
+        let text = toml::to_string(&def).expect("serialise");
+        assert!(
+            !text.contains("palette_preset"),
+            "default config writes the key"
+        );
+        let mut cfg = Config::default();
+        cfg.graphics.palette_preset = Some("cxa1870s-japan".to_string());
+        let text = toml::to_string(&cfg).expect("serialise");
+        let back: Config = toml::from_str(&text).expect("parse");
+        assert_eq!(
+            back.graphics.palette_preset.as_deref(),
+            Some("cxa1870s-japan")
+        );
+    }
 
     /// v3.7.0 — the spectate relay keeps a match id for its first key, so the
     /// publish key must survive across sessions: minted once, then reused.

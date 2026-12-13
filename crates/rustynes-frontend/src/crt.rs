@@ -113,6 +113,10 @@ pub const SIGNAL_DECODE_STACK_PARAMS: &str = concat!(
     // distortion, degrees of hue rotation per palette row. 0 = off; NESdev
     // estimates 2.5 for a 2C02E and 5 for a 2C02G.
     "// #pragma parameter diff_phase \"Differential phase (deg/row; 2.5 = 2C02E, 5 = 2C02G)\" 0.0 0.0 10.0 0.5\n",
+    // v3.7.4 (`VC-1`): the console's board-level composite output stage (the
+    // emitter follower and RC network from the published schematic), a FIR on
+    // the composite signal before demodulation. 0 = off (the default).
+    "// #pragma parameter board_stage \"Board composite output stage (0 = off, 1 = on)\" 0.0 0.0 1.0 1.0\n",
 );
 
 /// CRT / scanline post-process filter.
