@@ -1149,12 +1149,12 @@ impl UiShell {
                         ui.menu_button(ic(glyph::FLOPPY_DISK, "Data Recorder"), |ui| {
                             use rustynes_core::data_recorder::TapeMode;
                             let attached = frame.tape.is_some();
-                            let mut checked = attached;
-                            if ui.checkbox(&mut checked, "Attached").changed() {
-                                out.action = Some(MenuAction::TapeAttach(!attached));
-                                ui.close();
-                            }
                             ui.add_enabled_ui(disk_interactive, |ui| {
+                                let mut checked = attached;
+                                if ui.checkbox(&mut checked, "Attached").changed() {
+                                    out.action = Some(MenuAction::TapeAttach(!attached));
+                                    ui.close();
+                                }
                                 for (mode, text) in [
                                     (TapeMode::Playing, "Play"),
                                     (TapeMode::Recording, "Record"),
@@ -1173,17 +1173,27 @@ impl UiShell {
                                     ui.close();
                                 }
                             });
-                            ui.separator();
-                            if ui.button("Load Tape (WAV)...").clicked() {
-                                out.action = Some(MenuAction::TapeLoadWav);
-                                ui.close();
-                            }
-                            if ui
-                                .add_enabled(attached, egui::Button::new("Save Tape (WAV)..."))
-                                .clicked()
+                            // The WAV items need a native file dialog.
+                            #[cfg(not(target_arch = "wasm32"))]
                             {
-                                out.action = Some(MenuAction::TapeSaveWav);
-                                ui.close();
+                                ui.separator();
+                                if ui
+                                    .add_enabled(
+                                        disk_interactive,
+                                        egui::Button::new("Load Tape (WAV)..."),
+                                    )
+                                    .clicked()
+                                {
+                                    out.action = Some(MenuAction::TapeLoadWav);
+                                    ui.close();
+                                }
+                                if ui
+                                    .add_enabled(attached, egui::Button::new("Save Tape (WAV)..."))
+                                    .clicked()
+                                {
+                                    out.action = Some(MenuAction::TapeSaveWav);
+                                    ui.close();
+                                }
                             }
                         });
                     }

@@ -1958,7 +1958,11 @@ determinism impact.
   - Load Tape (WAV), which changes the medium. It is refused while a movie
     records or plays and during netplay (`TimelineAction::TapeLoad`).
   - Save Tape (WAV), which writes the tape, including a recording in
-    progress.
+    progress, through `write_atomic`.
+
+  The two WAV items need a native file dialog and are not shown on the web
+  build. Switching to or from the Network Controller also unplugs the device
+  left on the other port, on the per-frame path as on a config change.
 
   Pair the recorder with the Family BASIC keyboard as the port-2 device.
 

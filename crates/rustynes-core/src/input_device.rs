@@ -885,7 +885,7 @@ pub struct FamilyKeyboardState {
     /// nibble, 1 = high nibble. Its high-to-low change advances the row.
     pub(crate) column: bool,
     /// Whether the matrix is enabled (bit 2 of the last `$4016` write). When
-    /// disabled, `$4017` reads return all-`1` (no keys).
+    /// disabled, `$4017` reads return `0` on all four key lines.
     pub(crate) enabled: bool,
     /// The reset line, R (bit 0 of the last `$4016` write). Held only for the
     /// save state; the reset acts on each write that sets it.

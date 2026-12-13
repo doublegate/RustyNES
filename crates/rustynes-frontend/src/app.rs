@@ -720,6 +720,11 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
     }
 }
 
+/// v3.7.4 (IN-3) — the largest WAV a tape load reads: a one-hour 16-bit
+/// stereo WAV at 48 kHz is about 690 MB.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_TAPE_WAV_BYTES: u64 = 768 << 20;
+
 /// `true` when `bytes` is an NSF music file — classic `NESM\x1A` or the
 /// extended chunked `NSFE` container (both play through `Nes::from_nsf`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -3121,6 +3126,13 @@ impl App {
         else {
             return;
         };
+        // Refuse a file larger than any one-hour tape before reading it.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_TAPE_WAV_BYTES) {
+            self.ui.set_status(StatusMessage::error(
+                "Tape load failed: the file is larger than a one-hour tape".to_string(),
+            ));
+            return;
+        }
         let message = match std::fs::read(&path) {
             Err(e) => StatusMessage::error(format!("Tape load failed: {e}")),
             Ok(bytes) => {

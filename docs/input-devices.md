@@ -88,10 +88,13 @@ answer, so the model is deterministic.
 
 The recorder is not an `InputDevice`, because it hangs off the keyboard,
 which occupies the `$4017` side. The bus holds it beside the devices and adds
-its bit to `$4016` reads, as it does for the Famicom microphone.
+its bit to every `$4016` read, including a read that collides with a DMC DMA
+fetch, as it does for the Famicom microphone. That collision path also clocks
+the two D1 devices above.
 
 **Files.** A tape loads from and saves to WAV: 8- or 16-bit PCM, mono or
-stereo, any rate. On load the first channel is thresholded at zero and
+stereo, at 4 kHz or more (so a tiny file cannot claim an hour of tape). On
+load the first channel is thresholded at zero and
 resampled by nearest sample. On save the tape is written as 8-bit mono at
 44,100 Hz. A capture of a real cassette may need filtering first. TAP is not
 supported: the wiki defines no Famicom TAP format. The tape is capped at one
@@ -101,6 +104,13 @@ hour.
 is attached, so every other state is byte-identical to earlier releases. It
 holds the transport, the clock and the tape. An older build skips the unknown
 section. Restoring a state that has no `TAPE` section detaches the recorder.
+The decoder refuses a clock that is not a plausible CPU clock (0.5 to 10 MHz,
+with a bounded denominator) and nonzero padding after the last sample, so a
+hostile state can neither overflow the position arithmetic nor make one write
+fill the tape.
+
+A power cycle keeps the tape's place but clears the recorder's copy of the
+`$4016` output latch, which powers up at 0.
 
 **Movies.** The transport (`ExtraInput::tape`, event `0x08`) and a rewind
 (`ExtraInput::tape_rewind`, event `0x09`) are in the `.rnm` input stream. An

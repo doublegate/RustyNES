@@ -1296,7 +1296,7 @@ impl SystemBus {
         // The tape is a medium the host attached, not console state: it stays
         // across a power cycle, its position carried over the counter reset.
         if let Some(r) = &mut self.data_recorder {
-            r.rebase(self.cycle, 0);
+            r.power_cycle(self.cycle, 0);
         }
         self.cycle = 0;
         self.dma_pending = None;
@@ -2381,6 +2381,17 @@ impl SystemBus {
             &mut self.expansion_device[port]
         {
             n.set(buttons);
+        }
+    }
+
+    /// v3.7.4 (IN-2 / IN-4) — on the DMC-conflict path, read (and clock) a
+    /// device that shares `port` with the pad, as `read_port` does; 0 for no
+    /// device or a device that takes the port over, so that path is unchanged
+    /// for every older device.
+    const fn shared_device_read(&mut self, port: usize) -> u8 {
+        match &mut self.expansion_device[port] {
+            Some(d) if d.shares_port() => d.read(),
+            _ => 0,
         }
     }
 
@@ -3947,13 +3958,19 @@ impl SystemBus {
                 // = 0, so the returned byte is byte-identical to prior releases.
                 let mic = u8::from(self.famicom_mic) << 2;
                 let cont = self.port_continues_run(0);
-                let v = (sample & 0xE0) | self.controllers[0].read(cont) | mic | self.tape_bit();
+                let shared = self.shared_device_read(0);
+                let v = (sample & 0xE0)
+                    | self.controllers[0].read(cont)
+                    | mic
+                    | self.tape_bit()
+                    | shared;
                 self.open_bus = v;
                 v
             }
             0x4017 => {
                 let cont = self.port_continues_run(1);
-                let v = (sample & 0xE0) | self.controllers[1].read(cont);
+                let shared = self.shared_device_read(1);
+                let v = (sample & 0xE0) | self.controllers[1].read(cont) | shared;
                 self.open_bus = v;
                 v
             }
@@ -5710,6 +5727,44 @@ mod four_score_tests {
     /// internal-bus update, so bit 5 still came from the `$00` read before
     /// the DMC fetch -- unlike the `$4000-$401F` undecoded arm, which always
     /// updated it.
+    /// v3.7.4 (review on #739) — a DMC DMA fetch that conflicts with a
+    /// `$4016` read clocks a device that shares the port (the Network
+    /// Controller) and returns its D1 bit, as the normal read path does, and
+    /// carries the Data Recorder's bit too.
+    #[test]
+    fn a_dmc_conflict_on_4016_reads_the_shared_device_and_the_tape() {
+        let mut rom = Vec::with_capacity(16 + 0x4000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(1);
+        rom.push(1);
+        rom.extend_from_slice(&[0u8; 10]);
+        rom.extend_from_slice(&[0u8; 0x4000]);
+        rom.extend_from_slice(&[0u8; 0x2000]);
+        let mut bus = SystemBus::new(&rom).expect("synthetic NROM parses");
+        let mut n = crate::input_device::NetworkControllerState::new();
+        n.set(0b01); // first report bit set, second clear
+        bus.set_expansion_device(
+            0,
+            Some(crate::input_device::InputDevice::NetworkController(n)),
+        );
+        bus.commit_controller_strobe(1);
+        bus.commit_controller_strobe(0);
+        // $C016 conflicts with $4016 while the 6502 is parked at $4000.
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0b10, "first bit");
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0, "clocked on");
+
+        // The tape bit reaches the same path.
+        let samples = [true; 2000];
+        bus.set_data_recorder_attached(true);
+        let cycle = bus.cycle;
+        let (r, _) = bus.data_recorder_mut().expect("attached");
+        r.load_samples(&samples, cycle).unwrap();
+        r.set_mode(crate::data_recorder::TapeMode::Playing, cycle);
+        bus.set_expansion_device(0, None);
+        bus.commit_controller_strobe(0b100);
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0b10, "tape bit");
+    }
+
     #[test]
     fn an_unmapped_cartridge_read_latches_the_floating_value_onto_the_internal_bus() {
         let mut rom = Vec::with_capacity(16 + 0x4000 + 0x2000);

@@ -59,6 +59,25 @@ pub const TAPE_SAMPLE_RATE: u32 = 44_100;
 /// but stores nothing more; a WAV longer than it is refused.
 pub const TAPE_MAX_SAMPLES: u64 = 60 * 60 * TAPE_SAMPLE_RATE as u64;
 
+/// The largest CPU-clock denominator a tape accepts.
+///
+/// The real clocks use 11,
+/// 30 and 32; the bound keeps [`DataRecorder::position_at`]'s `u128`
+/// product (a `u64` cycle times the rate times this) far from overflow for
+/// any state, including a hostile one.
+pub const TAPE_CLOCK_DEN_MAX: u64 = 1 << 16;
+
+/// Whether `num / den` Hz is a plausible 2A03 CPU clock (0.5 to 10 MHz) with
+/// a bounded denominator. A state with any other clock could make one
+/// `$4016` write fill a whole hour of tape, so it is refused.
+const fn clock_ok(num: u64, den: u64) -> bool {
+    den != 0 && den <= TAPE_CLOCK_DEN_MAX && num / den >= 500_000 && num / den <= 10_000_000
+}
+
+/// The slowest WAV sample rate [`decode_wav`] accepts, so a tiny file cannot
+/// claim an hour of tape (the tape rate is at most 11x the file's).
+pub const WAV_MIN_RATE: u32 = 4_000;
+
 /// Body version of the `TAPE` save-state section.
 pub const TAPE_SECTION_VERSION: u8 = 1;
 
@@ -113,7 +132,9 @@ impl fmt::Display for TapeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotWav => "not a WAV file",
-            Self::Unsupported => "unsupported WAV: only 8- or 16-bit PCM, mono or stereo",
+            Self::Unsupported => {
+                "unsupported WAV: only 8- or 16-bit PCM, mono or stereo, at 4 kHz or more"
+            }
             Self::TooLong => "the recording is longer than the one-hour tape",
         })
     }
@@ -150,8 +171,8 @@ impl DataRecorder {
     #[must_use]
     pub fn new(clock_num: u64, clock_den: u64) -> Self {
         assert!(
-            clock_num != 0 && clock_den != 0,
-            "tape clock must be nonzero"
+            clock_ok(clock_num, clock_den),
+            "tape clock must be a plausible CPU clock with a bounded denominator"
         );
         Self {
             bits: Vec::new(),
@@ -167,10 +188,17 @@ impl DataRecorder {
     }
 
     /// Whole samples elapsed by CPU cycle `cycle`.
+    ///
+    /// `clock_den` is bounded by [`TAPE_CLOCK_DEN_MAX`] (checked in `new` and
+    /// `decode`), so the product is under 2^96; the checked multiply is a
+    /// second guard, saturating rather than wrapping.
     fn samples_at(&self, cycle: u64) -> u64 {
-        let v = u128::from(cycle) * u128::from(TAPE_SAMPLE_RATE) * u128::from(self.clock_den)
-            / u128::from(self.clock_num);
-        u64::try_from(v).unwrap_or(u64::MAX)
+        u128::from(cycle)
+            .checked_mul(u128::from(TAPE_SAMPLE_RATE))
+            .and_then(|v| v.checked_mul(u128::from(self.clock_den)))
+            .map_or(u64::MAX, |v| {
+                u64::try_from(v / u128::from(self.clock_num)).unwrap_or(u64::MAX)
+            })
     }
 
     /// The tape position at `cycle` (it moves only while playing or
@@ -288,6 +316,16 @@ impl DataRecorder {
         self.anchor = new_cycle;
     }
 
+    /// A power cycle at `old_cycle`, after which the bus counter restarts at
+    /// `new_cycle`: the tape keeps its place ([`Self::rebase`]), and the
+    /// console's `$4016` output latch, which powers up at 0, drops both the
+    /// recorded level and the readback enable.
+    pub fn power_cycle(&mut self, old_cycle: u64, new_cycle: u64) {
+        self.rebase(old_cycle, new_cycle);
+        self.out_level = false;
+        self.enabled = false;
+    }
+
     /// Replace the tape with `samples` (one bool per sample at
     /// [`TAPE_SAMPLE_RATE`]), stopped at the start.
     ///
@@ -383,8 +421,8 @@ impl DataRecorder {
         let anchor = r.u64()?;
         let clock_num = r.u64()?;
         let clock_den = r.u64()?;
-        if clock_num == 0 || clock_den == 0 {
-            return Err(invalid("zero tape clock"));
+        if !clock_ok(clock_num, clock_den) {
+            return Err(invalid("tape clock out of range"));
         }
         let len = r.u64()?;
         if len > TAPE_MAX_SAMPLES {
@@ -394,6 +432,14 @@ impl DataRecorder {
         #[allow(clippy::cast_possible_truncation)]
         let byte_len = len.div_ceil(8) as usize;
         let bits = r.take(byte_len)?.to_vec();
+        // Bits past `len` in the last byte are padding `encode` writes as 0;
+        // anything else is not a state this build wrote.
+        if let Some(&last) = bits.last()
+            && !len.is_multiple_of(8)
+            && last >> (len % 8) != 0
+        {
+            return Err(invalid("nonzero padding after the last tape sample"));
+        }
         if r.remaining() != 0 {
             return Err(invalid("trailing bytes after the tape"));
         }
@@ -480,7 +526,11 @@ pub fn decode_wav(wav: &[u8]) -> Result<Vec<bool>, TapeError> {
     }
     let (format, channels, rate, bits) = fmt.ok_or(TapeError::NotWav)?;
     let data = data.ok_or(TapeError::NotWav)?;
-    if format != 1 || !(1..=2).contains(&channels) || !(bits == 8 || bits == 16) || rate == 0 {
+    if format != 1
+        || !(1..=2).contains(&channels)
+        || !(bits == 8 || bits == 16)
+        || rate < WAV_MIN_RATE
+    {
         return Err(TapeError::Unsupported);
     }
     let width = usize::from(bits / 8) * usize::from(channels);
@@ -663,6 +713,63 @@ mod tests {
             want
         });
         assert_eq!(back.samples(5000), r.samples(5000));
+    }
+
+    #[test]
+    fn a_hostile_clock_or_padding_is_refused_and_huge_values_do_not_overflow() {
+        // Body layout: mode, enabled, out_level, position, anchor, num, den,
+        // len, bits.
+        let mut w = BinWriter::new();
+        w.u8(1);
+        w.bool(true);
+        w.bool(false);
+        w.u64(0);
+        w.u64(u64::MAX);
+        w.u64(1);
+        w.u64(u64::MAX); // denominator far past the bound
+        w.u64(0);
+        assert!(DataRecorder::decode(&w.into_vec()).is_err());
+        // A 1 Hz "CPU" would make one write fill the whole tape.
+        let mut slow = recorder();
+        slow.clock_num = 1;
+        slow.clock_den = 1;
+        assert!(DataRecorder::decode(&slow.encode()).is_err());
+        // The largest accepted denominator with a maximal anchor and cycle
+        // saturates instead of overflowing.
+        let mut r = DataRecorder::new(10_000_000 * TAPE_CLOCK_DEN_MAX, TAPE_CLOCK_DEN_MAX);
+        r.set_mode(TapeMode::Playing, u64::MAX);
+        let _ = r.position_at(u64::MAX);
+        let _ = r.read_4016(u64::MAX);
+        // Nonzero padding past `len` is not a state `encode` writes.
+        let mut one = recorder();
+        one.load_samples(&[true], 0).unwrap();
+        let mut body = one.encode();
+        *body.last_mut().unwrap() |= 0b10;
+        assert!(DataRecorder::decode(&body).is_err());
+    }
+
+    #[test]
+    fn a_power_cycle_keeps_the_place_and_clears_the_4016_latch() {
+        let mut r = recorder();
+        r.load_samples(&[true; 10_000], 0).unwrap();
+        r.set_mode(TapeMode::Playing, 0);
+        r.write_4016(0x05, 0);
+        let before = r.position_at(100 * CPS);
+        r.power_cycle(100 * CPS, 0);
+        assert_eq!(r.position_at(0), before);
+        assert_eq!(
+            r.read_4016(10),
+            0,
+            "readback disabled until $4016 is written"
+        );
+    }
+
+    #[test]
+    fn a_slow_wav_is_refused() {
+        let mut wav = encode_wav(&[true; 4]);
+        // fmt rate field at byte 24.
+        wav[24..28].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(decode_wav(&wav), Err(TapeError::Unsupported));
     }
 
     #[test]
