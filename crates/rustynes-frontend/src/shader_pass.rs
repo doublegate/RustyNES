@@ -1394,6 +1394,13 @@ mod tests {
                 "signal_decode.wgsl no longer has `{line}`"
             );
         }
+        // And the truncating remainder is gone from the code
+        // (T-SIGNAL-DECODE-LEFT-EDGE); comments name it only as
+        // `floor(abs_sub) % 8`, without the cast.
+        assert!(
+            !src.contains("i32(floor(abs_sub)) % 8"),
+            "signal_decode.wgsl has the truncating `% 8` index again"
+        );
     }
 
     /// v3.7.4 VC-1 (review, two rounds): with the left edge visible the FIR
@@ -1446,26 +1453,32 @@ mod tests {
 
     /// `T-SIGNAL-DECODE-LEFT-EDGE` (found in the VC-1 review, pinned red in
     /// #738, fixed in v3.7.4): the pass's main window loop used
-    /// `floor(abs_sub) % 8`, and at the default and softer sharpness
-    /// (half-width up to 24) the window itself reaches negative positions on
-    /// the leftmost pixels, so they decoded with a phase eight sub-samples
+    /// `floor(abs_sub) % 8`, and the window reaches negative positions on the
+    /// leftmost pixels (pixel 0, centre 4 sub-samples, at every sharpness,
+    /// since the narrowest half-width is 8; the next pixels at the default
+    /// and softer settings), so they decoded with a phase eight sub-samples
     /// off. With the non-negative index a flat colour field decodes the same
     /// at the edge as mid-line (99 pixels = 66 subcarrier cycles apart) with
-    /// the stage off, at every sharpness, including centres whose window
-    /// crosses position 0.
+    /// the stage off, at every sharpness and line phase, including centres
+    /// whose window crosses position 0 and centres off the sub-sample grid
+    /// (`fcol` 0.2, as non-integer viewport scaling gives), where `floor`
+    /// and a truncating cast differ.
     #[test]
     fn signal_decode_main_loop_left_edge_matches_mid_line() {
         let c = decode_consts();
         let row = vec![0x16; 256];
         for half in [8, 16, 24] {
-            for fcol in [0.5f32, 1.0, 1.5, 2.5] {
-                let edge = mirror_decode(&c, &row, fcol, half, 4, false, true, true);
-                let mid = mirror_decode(&c, &row, fcol + 99.0, half, 4, false, true, true);
-                let d = (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
-                assert!(
-                    d < 1e-4,
-                    "half {half} fcol {fcol}: edge {edge:?} vs mid {mid:?}"
-                );
+            for fcol in [0.2f32, 0.5, 1.0, 1.5, 2.5] {
+                for lp in [0, 4, 8] {
+                    let edge = mirror_decode(&c, &row, fcol, half, lp, false, true, true);
+                    let mid = mirror_decode(&c, &row, fcol + 99.0, half, lp, false, true, true);
+                    let d =
+                        (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+                    assert!(
+                        d < 1e-4,
+                        "half {half} fcol {fcol} lp {lp}: edge {edge:?} vs mid {mid:?}"
+                    );
+                }
             }
         }
     }

@@ -345,8 +345,8 @@ cycle-accurate core later replaced.
   (v3.7.4, `T-SIGNAL-DECODE-LEFT-EDGE`).** The raw NTSC signal-decode shader's
   main demodulation loop took the sub-sample index as `floor(pos) % 8`, and
   WGSL's `%` keeps the dividend's sign, so where the window reaches left of
-  position 0 (the first pixels of a line at the default or softer sharpness)
-  the reconstructed phase was eight sub-samples off and a flat colour decoded
+  position 0 (pixel 0 at every sharpness, and the next pixels at the default
+  and softer settings) the reconstructed phase was eight sub-samples off and a flat colour decoded
   with a different hue at the edge. The loop now uses the non-negative
   `floor(pos) - col * 8`, as the board stage's taps already did (#738); the
   red test pinned in #738 is un-ignored and covers every sharpness.

@@ -975,8 +975,8 @@ sub-sample index is the floored position minus `col * 8`, which keeps the
 subcarrier phase continuous. The main demodulation window uses the same index
 (v3.7.4, `T-SIGNAL-DECODE-LEFT-EDGE`; it had a truncating `% 8`, so with the
 stage off the leftmost pixels decoded eight sub-samples off in phase), so
-the edge decodes like mid-line with the stage on or off. A short demodulation window is not a whole number
-of subcarrier cycles, so it mixes DC and chroma into all of Y, I and Q. With
+the edge decodes like mid-line with the stage on or off. A short demodulation
+window is not a whole number of subcarrier cycles, so it mixes DC and chroma into all of Y, I and Q. With
 the stage on, the pass accumulates the window's 3x3 response to DC and to the
 subcarrier's cosine and sine, solves for a flat field's components, applies
 the burst lock to the chroma pair only, and re-applies the window. A flat grey

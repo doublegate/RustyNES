@@ -491,11 +491,13 @@ load; flip one saved byte) fail it.
 
 ### Signal-decode pass, left edge (found in the VC-1 review, #738)
 
-**FIXED in v3.7.4 (presentation only; maintainer-approved 2026-12-13).** The raw NTSC signal-decode shader's
-main window loop computes the sub-sample index as `floor(abs_sub) % 8`; WGSL's
-`%` keeps the dividend's sign, so on the leftmost pixels, where the window at
-the default or softer sharpness reaches negative positions, the reconstructed
-subcarrier phase is eight sub-samples off. A CPU mirror of the pass shows a
+**FIXED in v3.7.4 (presentation only; maintainer-approved 2026-12-13).**
+The raw NTSC signal-decode shader's main window loop computed the sub-sample
+index as `floor(abs_sub) % 8`; WGSL's `%` keeps the dividend's sign, so on the
+leftmost pixels, where the window reaches negative positions (pixel 0 at every
+sharpness, since its centre is 4 sub-samples in and the narrowest half-width
+is 8; the next pixels at the default and softer settings), the reconstructed
+subcarrier phase was eight sub-samples off. A CPU mirror of the pass shows a
 flat `$16` field decoding with a different hue at the edge than mid-line. The
 VC-1 board stage's own history taps were fixed in #738 (`sub = floor - col * 8`);
 the main loop was left as it was because the stage-off output had to stay
