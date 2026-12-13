@@ -228,9 +228,9 @@ SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and mod
 [[annotations]]
 path = "crates/rustynes-core/src/bus.rs"
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2025 Chris Siebert (TriCNES)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
-SPDX-FileComment = "Contains models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]
 path = "crates/rustynes-ppu/src/palette_gen.rs"

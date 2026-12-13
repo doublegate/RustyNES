@@ -476,7 +476,7 @@ AccuracyCoin stays 144/144 and nestest 0-diff with the change.
 
 ## Expansion-chip audio
 
-Six on-cart expansion sound chips are synthesized and summed into the external-audio mix via the `Mapper::mix_audio(&mut self) -> i32` hook (default 0; `i16` until v2.2.3). Each synth core lives in the owning mapper crate, **not** the 2A03 APU crate, because they are cartridge hardware:
+Six on-cart expansion sound chips are synthesized (the table below; the Rainbow's VRC6-derived channels have their own section after it) and summed into the external-audio mix via the `Mapper::mix_audio(&mut self) -> i32` hook (default 0; `i16` until v2.2.3). Each synth core lives in the owning mapper crate, **not** the 2A03 APU crate, because they are cartridge hardware:
 
 | Chip       | Mapper(s)        | Synth core                                            | Clock cadence                  |
 |------------|------------------|-------------------------------------------------------|--------------------------------|
@@ -487,7 +487,7 @@ Six on-cart expansion sound chips are synthesized and summed into the external-a
 | Namco 163  | 19 / 210         | `Namco163Audio` (1-8 time-multiplexed wavetable channels) | round-robin channel update every 15 CPU cycles    |
 | Sunsoft 5B | 69 (FME-7)       | `Sunsoft5BAudio` (3 tone + noise + envelope)          | every CPU cycle                |
 
-All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
+All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The one exception is the Rainbow (mapper 682), below: its channels clock in every build because the IPCM sample is CPU-visible at `$4011`, and the feature gates only its expansion mix. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
 
 ### MMC5 audio frame clock (v3.7.4)
 
@@ -508,6 +508,21 @@ From `nesdev_wiki/MMC5_audio.xhtml` ("PCM description" and its IRQ pseudocode), 
 - **IRQ.** `$5010` bit 7 written is the enable; the cartridge /IRQ line is low while trip AND enable (`Mmc5::irq_pending` ORs it with the scanline IRQ). A `$5010` read returns bit 7 = trip AND enable and clears the trip; bit 0 reads 0 (the letterless MMC5; the MMC5A's `$01` is AO-12, not modelled), the other bits 0 as elsewhere in `$5000-$5FFF`. `$5204` does not acknowledge it. A debugger peek of `$5010` has no side effect.
 - **Not modelled:** reset detection (the wiki's `irqTrip=0` "On Reset Detection"; no MMC5 register models it), and the power-on DAC level (the wiki observed `$EF` or `$FF`; the core starts at 0). In the NSF player the trip never reaches a CPU: the NSF mapper's IRQ line is its play timer's, and an NSF has no `$5010` read port or read-mode feed.
 - Save state: the trip is in the v8 tail (a v7 state loads with it clear). Pinned by the `pcm_*` unit tests in `m005_mmc5.rs`, `mmc5_pcm_is_eight_bit_and_a_zero_write_keeps_the_dac` (NSF) and `mmc5_pcm_zero_write_interrupts_the_cpu_and_5010_acknowledges` (whole console). Read mode is also probed against HeeminTV's `mmc5_pcmread_test` by `crates/rustynes-test-harness/tests/mmc5_pcmread.rs`. The copy used is the archive the maintainer supplied, not the MesenCE pull-request attachment that the provenance rules (MD-4) keep closed. The ROM states no licence, so it is local-only, staged gitignored under `tests/roms/external/mmc5-pcmread/`, and the test prints a SKIP notice and passes without it (as in CI); a staged ROM that cannot be read fails. With it, every DAC change must follow the sample (repeated values collapsed), the trip must rise at each `$00` the stream reaches, and playback must restart after the program rewinds at a `$00`.
+
+### Rainbow audio and IPCM (mapper 682, v3.7.4)
+
+The Rainbow board's two pulses and saw "work exactly like VRC6 audio
+expansion minus the frequency scaling register" (`rainbow-net`
+`NES/mapper-doc.md`), so `m682_rainbow.rs` drives this crate's VRC6 channels
+at the VRC6 level (`VRC6_MIX_SCALE`), scaled by the `$41AA` master volume, and
+mixes them only while `$41A9` enables EXP6 or EXP9 (both off after reset).
+`$41A9` bit 2 (IPCM) instead makes a CPU `$4011` read return the channels' sum
+shifted left one bit (`$00-$7A`); the game writes it to the DMC DAC itself, so
+the 2A03 path is unchanged. That read reaches the board through
+`Mapper::drives_apu_window_reads`, which only 682 sets: `$4011` stays open bus
+for every other board. The channels clock whether or not `mapper-audio` is on, so the
+`$4011` value does not depend on a build feature; the feature gates only the
+EXP6 / EXP9 mix.
 
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 

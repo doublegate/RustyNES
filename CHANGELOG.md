@@ -48,8 +48,83 @@ cycle-accurate core later replaced.
   "NTSC video" levels and decoding recipe. Stored as `graphics.palette_preset`,
   which is never written while unset; the default palette is unchanged. The
   Blackstripe `.pal` files are not bundled.
+- **A console-verified TAS replay gate (TI-2, `T-TAS-CONSOLE-VERIFIED`).**
+  `tas_bk2_replay.rs` (under `commercial-roms`) imports TASVideos movies that
+  carry the console-verified badge through `bk2_interop::import_bk2`, replays
+  them from the canonical power-on start, and checks each against its recorded
+  outcome. It first checks the local ROM against the movie's `SHA1`: a movie
+  never replayed is skipped on another dump, and one with a recorded outcome
+  fails there (a misconfigured fixture). Of five movies, 7280M (*Super Mario Bros. 2*) is
+  skipped (no local dump matches), and *Adventures of Lolo 2*, *Alfred
+  Chicken*, *10-Yard Fight* and *Adventure Island* all desync. Each desync is
+  recorded in `docs/accuracy-ledger.md` with its end-of-run framebuffer hash,
+  so a change that alters a replay fails the gate; nothing was tuned for a
+  movie. Follow-up `T-TAS-DESYNC-TRIAGE`. Movies and ROMs stay local in
+  `tests/roms/external/tas/`.
+- **An EEPROM battery round-trip gate for the 24C02 boards
+  (`T-EEPROM-BATTERY-GATE`).** `eeprom_battery_round_trip.rs` plays the game's
+  side of the I2C bus from `INES_Mapper_157`, writes a pattern, reads it back,
+  saves, loads the save into a fresh board and reads it again, for mapper 16
+  submapper 5 and the Datach (157) main unit. No battery gate covered an
+  EEPROM board before.
+- **Research verdicts recorded (RS-2, RS-4, AM-5).** MesenCE 2.2.0's PAL and FDS
+  changelog entries each have a verdict, and a black-box run of the MesenCE
+  binary matches RustyNES on `pal_apu_tests` (10/10) and `fdsirqtests` (21/21,
+  two disks). `fdsmon` has no licence and is not used. The metalgamesolid
+  AccuracyCoin ranking was read: the sibling has no hardware score to place in
+  it (ADR 0043).
+
+- **DMC internals in the debugger (v3.7.4 DB-1, `T-DBG-DMC-INTERNALS`, #730).** The APU panel gains a
+  **DMC internals** section: the output unit's shift register and bits
+  remaining (silent or playing), the sample buffer, the DAC, the memory
+  reader's current address and bytes remaining, and whether a DMA request is
+  pending. The same state is in `rustynes-mcp`'s `cpu_state` (a `dmc` object)
+  and under `rustynes-dap`'s Registers scope (an expandable `DMC` entry).
+  New read-only API: `Nes::dmc_snapshot()` returning a `DmcDebugView`
+  (`#[non_exhaustive]`; `ApuDebugView` is unchanged), and `Apu::dmc_shift_register` /
+  `dmc_sample_buffer` / `dmc_current_addr` / `dmc_bytes_remaining`. Panel
+  tests pin the rows against planted programs (a 17-byte sample played out,
+  the shifter tracking `$FF >> (8 - bits_remaining)`), with mutants caught.
+- **Controller ports in the debugger (v3.7.4 DB-5, `T-DBG-CONTROLLER-SHIFT`, #730).** The APU panel gains a
+  **Controller ports ($4016 / $4017)** section: per port the strobe latch, the
+  shift register, a shift owed by the last read, the bit the next read returns,
+  and the held buttons. New read-only API: `Nes::controller_snapshot(port)`
+  returning a `ControllerDebugView`.
+- **The 6502 SYNC bit in the co-simulation trace (v3.7.4 DB-2, `T-TRACE-SYNC-BIT`, #730), opt-in.**
+  `nes_golden_export --sync` adds a 24th `sync` column to `irq.csv`, sets flag
+  bit 4 of each `obs.bin` record on an opcode fetch (an instruction's first
+  cycle, or the discarded fetch that opens an interrupt sequence), and so
+  includes it in the `ckpt.bin` hashes. Off by default because the MiSTer
+  testbench reads the 23-column CSV and rejects flag bit 4: without `--sync`
+  all seven nestest artifacts are byte-identical to the previous exporter's,
+  and with it the 5,062,680 records equal the default stream once bit 4 is
+  masked. The bits ride beside the records (`IrqTrace::syncs`,
+  `SyncIrqArtifacts::syncs`, `Observable::encode_with_sync` /
+  `decode_with_sync`), so `CycleRecord`, `Observable` and `IrqArtifacts` keep
+  their fields; the core sets them only with `irq-timing-trace` and
+  `cpu-instr-cycle-trace`, so default builds compile none of it.
+- **A guest 6502 profiler (v3.7.4 DB-3, `T-GUEST-PROFILER`, #730), behind the new default-off
+  `guest-profiler` feature.** Inclusive and exclusive CPU cycles and call
+  counts per `JSR` target and per NMI, IRQ and `BRK` handler, with per-frame
+  totals that equal the frame's CPU cycles. `rustynes_core::profiler` reads
+  the `debug-hooks` instruction trace ring after each frame and adds nothing
+  to the run loop; it recognises calls by `JSR` plus the stack pointer, so an
+  interrupt landing just before a `JSR` or `RTS` and a stack reset in a
+  handler are both read correctly. Exposed as a **Profiler** section in the
+  CPU panel (frontend `guest-profiler`, part of `full`), the `profile` tool in
+  `rustynes-mcp` and a custom `profile` request in `rustynes-dap` (each behind
+  its own `guest-profiler` feature). The 6502 opcode-length table the
+  frontend call stack used moved to `rustynes_core::callflow` so both share
+  it. Rewinds are handled: a restore drops the abandoned future's trace
+  records from the ring (so run-ahead's rolled-back frame is never
+  attributed), and a profile restarts on a reset, a state load or a cycle
+  counter that went backwards. The standard controller view is withheld
+  under the Four Score or a non-standard device, whose reads follow another
+  protocol. `cargo deny`'s yanked-crate failure is cleared by moving
+  `owned_ttf_parser` to 0.25.3 (with `ab_glyph` 0.2.33).
+
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
-  IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
+  IRQs).** v3.7.4 wave 5, `T-RAINBOW-682`, plan row MP-8, decision MD-1 (#731). Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
   `$6000` window over PRG-ROM, PRG-RAM or FPGA-RAM, 8 KiB FPGA-RAM at `$4800`
   and `$5000`, five CHR modes over CHR-ROM, CHR-RAM or FPGA-RAM, per-nametable
@@ -65,7 +140,19 @@ cycle-accurate core later replaced.
   is not committed). A CPU `$4011` read now reaches a board that asks for it
   (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
-  BestEffort). Audio and the extended video modes follow in a second change.
+  BestEffort). Audio and the extended video modes are in the entry below.
+- **Mapper 682, Rainbow, tiers 2 and 3: audio and the extended video modes.**
+  `T-RAINBOW-682`, plan row MP-8 (#732).
+  The two pulses and the saw are the VRC6 channels at `$41A0-$41A8`, mixed
+  while `$41A9` enables EXP6 or EXP9 and scaled by `$41AA`; with IPCM on, a
+  `$4011` read returns their sum doubled. Fill mode, Attribute and Background
+  Extended Modes, Window Split (with its own scroll, nametable and modes),
+  Sprite Extended Mode (from the board's own OAM copy, fed by `$2003` /
+  `$2004` and, through the new `Mapper::notify_oam_dma`, by OAM DMA), the
+  auto-generated `$4280` / `$4282` OAM routines (1548 and 396 cycles for 64
+  sprites, as documented) and CIRAM as pattern tables. *Super Tilt Bro.*'s
+  title and menu frames are unchanged. The `$4014` hand-over is read only by
+  682, so no other board's output moves.
 
 - **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
   selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =
@@ -216,6 +303,14 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **FDS: the `$4025.D4` CRC transfer bit on a disk write.** The wiki's
+  "CRC Transfer Control (1: transfer CRC value)" was not modelled: at the end of
+  a block write the stale `$4024` latch was stored over the block's CRC and the
+  gap after it, so a game that re-reads what it wrote found a broken block.
+  The controller's own CRC now stays there. Found on *Tobidase Daisakusen*,
+  which rewrites its file-amount block after Start; that game is still stuck
+  on "PLEASE WAIT" for a second reason (`T-FDS-TOBIDASE-FILECOUNT`). No
+  snapshot or golden writes to a disk, so no default output moves.
 - **Wave 5 audits (AO-10 to AO-15, v3.7.4): three mapper defects fixed, two
   deferred, the rest recorded.** Every verdict is in `docs/accuracy-ledger.md`
   ("Wave 5 audits"). Fixed, each with no default golden moved:
@@ -495,6 +590,41 @@ cycle-accurate core later replaced.
   states from v3.7.3 still load (mapper section version 2 reads version 1).
 
 ### Changed
+
+- **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
+  documentation and comments only).** The file's deferred controller-strobe
+  commit says it "mirrors Mesen2's `NesControlManager::WriteRam`
+  (`Core/NES/NesControlManager.cpp` lines 252-273)" and quotes `NesCpu.cpp`'s
+  get/put parity rule, and its Vs. DualSystem bus half cites
+  `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`, yet its
+  `// Provenance:` header, its §1 row and its `NOTICE` entry named only
+  TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
+  `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
+  and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
+  `cycle_count`) are attributed on uncertainty. No existing in-body
+  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
+  other files that cite reference-emulator source without a matching header,
+  for the maintainer's decision; none of them was changed. This is a record
+  of what was found and attributed, not a clearance, and it needs outside
+  human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
+  unchanged.
+
+- **The Antigravity reviewer is re-synced with the template (`3bd839a`),
+  which now carries the agy items #662 and #671 left open.** The #719 audit
+  declined them here as template-owned; they were applied in the template and
+  come back through `install-into-repo.sh`'s file set, with RustyNES's one
+  delta (no first-install bootstrap steps) kept. The filed large-diff copy is
+  UTF-8 scrubbed after the byte cap. The bwrap jail binds agy, its helper,
+  the prompt and the sandbox at fixed `/run` paths instead of their host
+  paths, so the runner's `~/actions-runner/...` tree no longer appears inside
+  the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
+  workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
+  a small diff too. The dropped-round reader drains its input (no SIGPIPE
+  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
+  dies, and the denied-target log keeps printable ASCII only and records no
+  blank targets. The selftest grows from 436 to 456 checks; each new check was confirmed by a reverting
+  mutant.
 
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the

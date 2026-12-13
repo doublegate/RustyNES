@@ -270,6 +270,38 @@ coverage checklist rather than the current repository contents. Gap status
   but should be represented as explicit unsupported-platform tests or fixture
   metadata when support begins.
 
+### Console-verified TAS replay gate (v3.7.4, TI-2)
+
+`tests/tas_bk2_replay.rs`, under `commercial-roms`. A TASVideos movie with the
+console-verified badge is an external oracle for the whole machine: it reached
+the game's end on a real NES. The gate imports each movie through
+`bk2_interop::import_bk2`, replays it from the canonical power-on start, runs
+300 idle frames, and checks the recorded outcome.
+
+- **The ROM must be the movie's.** The `.bk2` `SHA1` header (for every movie
+  here, the SHA-1 of the whole iNES file; the headerless image is also
+  accepted) is checked first. A movie never replayed (`NotYetReplayed`) is
+  skipped on another dump with a note; one with a recorded outcome fails there,
+  since its fixture is misconfigured. Missing local files skip.
+- **Outcomes.** `Reaches` asserts a predicate on the end state. `KnownDesync`
+  pins the FNV-1a of the final framebuffer, so any change that alters the
+  replay fails and the movie is re-examined; a desync that starts syncing is
+  promoted, never the reverse. Nothing is tuned for a movie.
+- **Files.** `tests/roms/external/tas/<id>M.bk2` (as TASVideos serves it, a ZIP
+  holding the `.bk2`) and `rom/<id>M.nes` (one level down, so the `external_coverage`
+  walk does not take them for corpus ROMs), all gitignored. The long *Adventure
+  Island* run is `#[ignore]`d; `-- --ignored` runs it. Current outcomes and
+  hashes: `docs/accuracy-ledger.md`, "Wave 5 research gates".
+
+### EEPROM battery round trip (v3.7.4)
+
+`crates/rustynes-mappers/tests/eeprom_battery_round_trip.rs`, default build.
+The Bandai 24C02 boards have no CPU-visible save window, so the generic battery
+tests never reached them. This test drives the I2C bus through `$800D` /
+`$6000` as `INES_Mapper_157` documents, writes a pattern, reads it back, takes
+`save_data()`, loads it into a fresh board and reads it again, for mapper 16
+submapper 5 and mapper 157's main-unit 24C02.
+
 ### TASVideos / extended emulator-test pass (v1.5.0 Workstream C1)
 
 An audit against the Nesdev "Emulator tests" + "Tricky-to-emulate games"

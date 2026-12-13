@@ -70,8 +70,10 @@ disposition under the v2.1.0 "Fathom" accuracy-remediation line
 | MMC5 audio frame clock, v3.7.4 (synthesis AO-1, D2) | `MMC5_audio`: no frame sequencer, "envelope and length counter are fixed to a 240Hz update rate", M2/7424, length "twice as fast as the APU length counter". Was: envelope on the 2A03 quarter frame and length on the half frame, so lengths lasted twice as long and followed `$4017`. Now a free-running M2/7424 divider clocks both counters of both pulses, in the cartridge and the NSF paths alike. **7424 from die images, not bench-measured** (the wiki says so; a 0.45% error is possible). Phase 0 at power-on is a decision (MD-9), not a measurement; a console RESET leaves the divider running. | Unit tests in `m005_mmc5.rs` and `nsf_expansion.rs`; `mmc5_audio_clock.rs` (all four `$4017` modes give the same expiry). No hardware bench measurement of the rate or phase. | **Remediated (v3.7.4).** |
 | MMC5 PCM channel, v3.7.4 (synthesis AO-2, D3) | `MMC5_audio` lines on `$5010`, `$5011` and the IRQ pseudocode. Was: `$5011` masked to 7 bits and a `$00` stored (silencing the DAC), no `$5010` read and no PCM IRQ, and read mode silenced the channel with no `$8000-$BFFF` feed. Now: 8-bit DAC; a `$00` input keeps the DAC and trips the IRQ, any other clears the trip; read mode feeds the DAC from `$8000-$BFFF` reads; `$5010` reads trip AND enable and acknowledges; the IRQ shares the cartridge line. Reset detection and the power-on DAC level (`$EF`/`$FF` observed) stay unmodelled. | `pcm_*` unit tests in `m005_mmc5.rs`, the NSF test, and the whole-console IRQ test in `mmc5_audio_clock.rs`. `mmc5_pcmread_test` (HeeminTV), run locally since v3.7.4 by `mmc5_pcmread.rs` from a copy the maintainer supplied, not the MesenCE pull-request attachment MD-4 keeps closed (gitignored under `tests/roms/external/mmc5-pcmread/`, no licence stated; the test skips without it): the 355,265 DAC changes up to the sample's first `$00` (PRG offset 383,315) equal its bytes with runs of a repeated value collapsed (a repeated input is not a change), the trip rises there, every later change and trip follows the stream to the program's rewind at a `$00`, and playback restarts from the first byte. Reverting read mode to silence fails it. | **Remediated (v3.7.4).** |
 | Rainbow (mapper 682) scanline-IRQ pending flag: `$4151` or `$4161`? (v3.7.4 wave 5, MP-8) | `rainbow-net` `NES/mapper-doc.md` disagrees with itself. **Reading A:** "Scanline IRQ is very close to MMC5's", whose `$5204` bit 7 is the pending flag, so `$4151` bit 7 = pending (a version-0 game's view). **Reading B:** the `$4151` read diagram is `HF.. ....` (bit 7 HBlank, bit 6 In-Frame), and the version table says version 1 "updated register `$4151` to remove the IRQ pending flag (now read from `$4161`)", whose bit 7 is set only when the scanline IRQ is "both enabled and pending". Both say a `$4151` read acknowledges. | No test ROM; *Super Tilt Bro.* boots to its menu under B (a boot check only) | **Chose B, A recorded here.** The board reports version 1 at `$4160` (`$21`), and B is version 1's register layout field by field. Unit test `status_4151_is_hblank_and_in_frame_without_pending`. If a version-0 game appears, A would be a submapper or a version option, not a change to the default |
-| Rainbow (mapper 682) unspecified behaviour (v3.7.4 wave 5) | Model choices where the document is silent: registers outside its reset table power on at `$00` except the `$6000` window (PRG-RAM bank 0); an absent chip floats the bus (CHR reads `$00`); readable registers drive all eight bits; the scanline compare counts PPU reads (one per two dots) after the MMC5-style detection; HBlank from the 128th read; ROM writes (flash) ignored, since the document gives no flash protocol | none (vendor document only) | **BestEffort** (MD-1); each choice pinned by a unit test in `m682_rainbow_tests.rs` |
+| Rainbow (mapper 682) unspecified behaviour (v3.7.4 wave 5) | Model choices where the document is silent: registers outside its reset table power on at `$00` except the `$6000` window (PRG-RAM bank 0); an absent chip floats the bus (CHR reads `$00`); readable registers drive all eight bits; the scanline compare counts PPU reads (one per two dots) after the MMC5-style detection, so HBlank (from the 128th read) stays set through dots 1-3 of the next line and offsets above 169 never compare on line 239; a header declaring CHR-NVRAM is refused; ROM writes (flash) ignored, since the document gives no flash protocol | none (vendor document only) | **BestEffort** (MD-1); each choice pinned by a unit test in `m682_rainbow_tests.rs` |
 | Rainbow (mapper 682) scanline-IRQ offset in the sprite-fetch window (v3.7.4 wave 5) | "increasing the offset by 1 delays the IRQ by two PPU dots"; the model counts PPU reads, one per two dots while rendering. This PPU issues each sprite slot's two pattern reads together with its second garbage nametable read at dot 260 + 8k (hardware: 260, 262, 264), so within dots 258-320 the count can run up to two reads (four dots) ahead, and an offset landing there (about 130-160, including the default 135) can assert up to four dots early | none (vendor document only) | **Known approximation (BestEffort).** Exact timing needs the PPU to report its dot with each read, a change to the shared PPU hook that this board alone does not justify; the bound is stated here |
+| Rainbow (mapper 682) tiers 2-3: extended modes and OAM routines (v3.7.4 wave 5) | The document describes the extended modes in prose, without fetch-level timing. Model choices: a window column is the fetch's index in the line plus 2 (fetches 32-33 are the next line's columns 0-1; the right-edge column 32 goes with column 31, and 33 is never substituted); fill mode suppresses both extended modes; the board's OAMADDR copy restarts at 0 on each rendered line, as the PPU's does through dots 257-320; the audio channel registers (`$41A0-$41A8`) keep their state across a console reset, since the reset table lists only `$41A9` (all outputs off) and `$41AA`; an interrupt or DMC DMA inside an OAM routine re-reads the same bytes (served by offset from the entry point) and the routine ends at the `RTS`'s read of the byte after it; a routine abandoned without its `RTS` leaves its range claimed, so an abandoned ext update leaves `$4280` callable but an abandoned slow update keeps `$4282` as its own third byte until an `RTS` or a reset; "rendering" is the PPU's fetch window with `$2001` bit 3 or 4 set; the board holds CIRAM itself (zeroed at power-on) so nametables and CIRAM pattern tables share it; Sprite Extended Mode evaluates the first eight sprites in OAM order from the board's own OAM copy, which an OAM DMA updates when `$4014` is written (the whole page, read side-effect free); the OAM routines are the `LDA #imm` / `STA abs` stream the documented cycle counts imply | none (vendor document only); *Super Tilt Bro.* boot frames unchanged | **BestEffort** (MD-1); each choice pinned by a unit test in `m682_rainbow_tests.rs` |
+| Rainbow (mapper 682) tiers 2-3: known limits of the snooped PPU state (v3.7.4 wave 5, #732 review) | The board follows the PPU through what it can observe. Its model has these known limits. (1) A window column is counted from the line's tile fetches, so forced blank over the first fetches of a line moves the window's columns for the rest of that line. (2) The board snoops `$2000` / `$2001` / `$2003` / `$2004` writes as the CPU makes them, including writes the PPU itself rejects: during the power-on and reset write mask, and `$2004` writes during rendering. Its sprite size and OAM copy can then differ from the PPU's until the game rewrites them. (3) An OAM DMA copies the whole page at the `$4014` write, through the side-effect-free peek. A DMA whose puts the PPU drops (PAL forced refresh, lines 265-310), or one that reads a page with read side effects, leaves the board's copy different from PPU OAM. (4) Rendering turned off late on line 239 and back on during line 240 leaves the board taking line 240's PPU reads as rendering fetches until vblank. (5) Rendering turned on after pre-render dot 339 makes the window prefetch line 0's row for line 1's first two columns. (6) A debugger peek of CHR or a nametable while rendering shows the background fetch the PPU would make at that moment, including the tile latches; in Sprite Extended Mode the PPU's sprite fetches use per-sprite banks, so a peek can differ from them. (7) With the `hd-pack` feature, a background tile fetched through a Background Extended Mode bank, or a sprite through a Sprite Extended Mode bank, reports the ordinary CHR slot's physical index to the HD pack (`Rainbow::chr_phys`), so a pack's replacement tiles follow the ordinary banking. Default builds do not compile that path. Items (1)-(5) each need a game to drive the PPU outside documented use; item (6) needs only a debugger. None affects *Super Tilt Bro.* | none (no test ROM drives these cases); *Super Tilt Bro.* boot frames unchanged | **Known approximation**, BestEffort (MD-1); not modelled |
 
 ## Oracles / regression nets
 
@@ -363,6 +365,129 @@ for AO-14 the 2026-11 edits were read as old/new wikitext from the live wiki
 | AO-15 BNROM bus conflicts | **DEFECT-FIXED** | `INES_Mapper_034`: "The original BNROM board is always subject to AND-type bus conflicts". None were modelled. Now on for NES 2.0 submapper 2 ("the BNROM circuit board"); submapper 0 and iNES 1.0 images, which may be the conflict-free clones oversize homebrew uses, keep the old register. The local *Deadly Towers* dump is submapper 2 and its coverage snapshot did not move. `m34_bnrom_bus_conflict_ands_with_the_prg_byte`, `parse_enables_bus_conflicts_on_submapper_2_only`; both mutants caught |
 | AO-15 H / late-G back-to-back DMC DMA joypad clock | **NO-BASIS** | `DMA` "Bugs": "On RP2A03H and late RP2A03G CPUs, when playback is stopped implicitly on the same APU cycle that a reload DMA would schedule ..., an unexpected reload DMA occurs from the same address"; the extra joypad clock is that DMA's reads landing on `$4016` / `$4017`. `Cpu2A03Revision` gates a different mechanism (the DMC/OAM double-halt parked re-read, ADR 0033), and no in-tree ROM exercises the implicit-stop case, so there is nothing to measure a change against |
 | Mapper 136 follow-up (wave 2A) | **DEFECT-FIXED** | `INES_Mapper_136`: Register latched by the `$4100` write (Mode 0 copies Input with bits 0-3 inverted by Invert; Mode 1 increments bits 0-3, keeping 4-5), read back with bits 4-5 inverted by Invert and no side effect; Output := Register on a `$8000` write; CHR = Output & 7, PRG A15 = Output bit 4. The old model was mapper 132's shape (a 3-bit adder, D5-D3 live from `$4102`, a `$4100` replay on read, PRG fixed). Rewritten from the page; the *Metal Fighter* coverage snapshot did not move. Six new unit tests, all red on the old model; each mutant caught. `Sachen3011` save state v2 (a v1 state is refused) |
+
+## Wave 5 research gates (v3.7.4)
+
+The plan's TI-2, RS-2, RS-4 and AM-5 rows, the stuck *Tobidase Daisakusen*
+disk from #717, and the digest's missing EEPROM battery gate. Verdicts use the
+wave 5 audit vocabulary above, plus **DESYNC** (a console-verified movie that
+our replay does not follow, recorded and not tuned for) and **MATCH** (a
+black-box comparison with MesenCE that agrees screen for screen).
+
+### TI-2: console-verified TAS movies (`tas_bk2_replay.rs`, `commercial-roms`)
+
+Each movie is a TASVideos publication with the console-verified badge,
+imported with `bk2_interop::import_bk2` and replayed from its canonical
+power-on start, then 300 idle frames. The ROM must match the movie's `SHA1`
+header; for every movie here that is the SHA-1 of the whole iNES file. The
+movies and ROMs stay local (`tests/roms/external/tas/` and its `rom/`, gitignored): TASVideos
+licenses site content CC BY 2.0, but its movie pages ask not to be hot-linked.
+Each desync's end-of-run framebuffer hash is pinned, so a change that alters a
+replay fails the gate and the movie is looked at again.
+
+| Movie | Recorded on | Verdict | Evidence |
+|---|---|---|---|
+| 7280M *Super Mario Bros. 2* (U), "game end glitch" | BizHawk 2.11.1 SubNESHawk | **NOT RUN** | Its `SHA1` (D3F8CFD7...) matches no local dump, whole or headerless: GoodNES PRG0 and PRG1 and No-Intro Rev 1 all differ. Skipped with a note. Replayed on the PRG0 image anyway (not evidence), Toad clears the first area of 1-1 and never takes the door the run needs |
+| 3421M *Adventures of Lolo 2* (U) "Pro levels" | BizHawk 1.13.0 NesHawk | **DESYNC** | Ends on the title screen instead of the ending; end hash `0xafba60770a824ca3` |
+| 5767M *Alfred Chicken* (U) | BizHawk 2.9.1 NesHawk | **DESYNC** | Ends on the title screen (Press start, last score 70); `0x7f70aea68ad60a62` |
+| 3650M *10-Yard Fight* (J) | BizHawk 2.2.1 QuickNES | **DESYNC** | The movie taps Start on frames 3, 7, 9 and 11. Our replay starts the game on the first tap and the next three toggle pause, so it sits paused at the first kickoff (High School, 60:00, 0-0) for all 33,723 frames. The same end at every input offset tried (-1 to +30 frames), so it is not a one-frame alignment difference between the importer and BizHawk. `0x15514eff854e39e4` |
+| 3667M *Adventure Island* (U) | BizHawk 1.12.1 QuickNES | **DESYNC** | Ends on the title screen (PUSH START); `0x403e5fb36eef5c36`. `#[ignore]`d for its run time (128,945 frames, about 15 minutes in release) |
+
+None of the four replayable movies syncs. The importer was checked as far as
+the movies allow: the controller columns map (the player moves as the log
+says), no movie presses the console's Power or Reset after frame 0, and the
+power-on RAM fill (zeroed, `$FF`) does not change either short movie's end.
+The 10-Yard Fight start is the clearest lead: the game takes Start taps two
+frames apart as pause toggles in our replay and not in QuickNES's. Whether
+the difference is ours (controller polling or power-on timing) or the
+recording core's is not settled here; follow-up `T-TAS-DESYNC-TRIAGE`.
+
+### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
+
+The changelog text only (`nesdev-org/MesenAutoUpdate`
+`Mesen2.2.0_Changelog.txt`); no MesenCE source, pull request or diff was
+opened. The binary is the user's installed AppImage
+(`~/AppImages/mesen.appimage`, SHA-256 `2365e956...`, its `settings.json`
+reports version 2.2.1), run headless with `--testrunner` and a Lua script that
+prints the nametable as text after a fixed frame count, under a scratch `HOME`
+holding a copy of the settings and the BIOS (`disksys.rom`, SHA-256
+`fdc1a76e...`). Our side is the same nametable readout.
+
+| Changelog entry | Verdict | Evidence |
+|---|---|---|
+| "PPU: Reimplemented PAL forced OAM refresh to match hardware behavior" | **Covered by AO-6** | Modelled from `PPU_OAM` in wave 3 (`T-PAL-OAM-REFRESH`); nothing in the entry text adds a check |
+| "PPU: Limited OAM corruption to NTSC and Dendy PPUs (except $2003 write corruption on Dendy)" | **NO-BASIS** | `PPU_registers` documents the OAMADDR-write corruption for the 2C02G only and says nothing of the PAL or Dendy PPUs, so the wiki cannot check the region split or the Dendy exception. RustyNES models the corruption only as an opt-in per die revision (`models_oamaddr_corruption`, off by default; a declared TriCNES-derived region, not read); nothing changed |
+| "FDS: Significantly improved accuracy to match new research" | **NO-BASIS** (entry), **MATCH** (output) | The entry names no behaviour to check. Black box: `fdsirqtests.fds` and `fdsirqtestsV7_patched.fds` (V7 2017-09-22) at frame 2,400 show all 21 rows `O` on both MesenCE and RustyNES, line for line |
+| "FDS: Updated most of the debug labels and descriptions"; "FDS: Improved performance 25-30% when using automatic disk switching" | **NO-BASIS** | Debugger text and performance; no emulated behaviour |
+| PAL APU (no changelog entry; the plan's black-box target) | **MATCH** | `pal_apu_tests`, all ten ROMs, NES 2.0-stamped PAL as `pal_apu_tests.rs` does: MesenCE prints PASSED on all ten, as RustyNES's suite does (10/10). Control: the unstamped `04.clock_jitter` FAILS (#2) on MesenCE, so its PAL run was a real PAL run |
+
+### RS-4: `fdsmon`
+
+**Not used: no licence.** `TakuikaNinja/fdsmon` ("A port of Woz Monitor for
+the Famicom Disk System") has no licence file and GitHub reports none; its
+README says it is based on `TakuikaNinja/nesmon` (also unlicensed) and
+originally on the Woz Monitor code and documentation from sbprojects.net.
+Without a grant it cannot be committed, and a local-only smoke ROM would add
+nothing the committed FDS corpus does not already cover. Only the repository
+metadata and README were read.
+
+### AM-5: the metalgamesolid AccuracyCoin ranking
+
+"NES Accuracy FINAL RANKING! 22 Systems Tested with AccuracyCoin!"
+(metalgamesolid.com, 17 October 2025; the live site fails TLS, read from the
+Internet Archive capture of 2025-11-11). It ran the 129-test AccuracyCoin of
+that date, scored out of 128. S tier, 128/128: an unmodified NES with an
+Everdrive and five DE10-Nano-class MiSTer boards. A tier (114-127): Analogue
+Pocket (agg23 core and a Terminator2K2 edit), Mesen standalone, a LavaRGB
+Famicom, Sipeed Tang Console 138K and Tang 20K. B: Mesen's RetroArch core. C:
+Nestopia (both), Analogue NT Noir, QuickNES, the Pocket "Spiritualized" core,
+FCEUMM, FCEUX. D: Jnes, BizHawk (crashed). **Comparison:** our sibling core runs
+the newer 147-test AccuracyCoin (`a4807f1`) in co-simulation against this
+oracle, which passes 147/147, but **no hardware has run any bitstream**
+(ADR 0043), so it has no score comparable to the ranking's board results. The
+ranking also predates 18 of the tests we run. Nothing to change.
+
+### *Tobidase Daisakusen* (FDS) stuck on "PLEASE WAIT" (#717)
+
+**Partly diagnosed; one defect fixed; the stall remains.** With no input, the
+disk reaches its title and "PRESS START" by frame 900, as MesenCE's does
+(black box). The stall follows a Start press: MesenCE then shows the game's
+"PLACE SIDE B" screen, while ours stays on "PLEASE WAIT". `fds_trace`-style
+tracing shows why it waits: after Start the game rewrites side A's
+file-amount block (the image says 9 files; it writes 8), re-reads it, and
+retries the write for ever. Two causes were looked for:
+
+- **DEFECT-FIXED: `$4025.D4`, the CRC transfer bit, was not modelled on
+  writes.** `Family_Computer_Disk_System` documents D4 as "CRC Transfer
+  Control (1: transfer CRC value)". At the end of a block write the BIOS sets
+  it and the controller shifts out its CRC; RustyNES stored the stale `$4024`
+  latch at the CRC positions and in the gap after them, which broke the
+  block's CRC and the next block's lead-in (the re-read found a stray `$29`
+  where the gap was). Fixed in `Fds::store_byte`, pinned by
+  `crc_transfer_bit_writes_the_crc_not_the_data_latch` (red before).
+  No default output moves: no snapshot or golden writes to a disk.
+- **Still open:** with the fix, the re-read gets the new count (8) and a clean
+  gap after the block, but the two CRC bytes read back as `$00 $00`, and the
+  first byte delivered from the next block is `$02` where a file-header block
+  (`$03`) should start. The game then rewrites again. So the rewritten medium
+  is still not what a real drive leaves; how the controller frames a
+  rewritten block (its CRC on the wire, the gap it writes after it) needs
+  more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
+  game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
+  declared puNES-derived region, was not read.
+
+### EEPROM battery round trip (Datach / 24C02)
+
+**Added: `eeprom_battery_round_trip.rs`** (synthetic, default build). The game's
+side of the I²C bus, written from `INES_Mapper_157` (`$800D` SCL bit 5, SDA bit
+6, direction bit 7; `$6000` bit 4 data out; device address `1010 000b`),
+writes a pattern, reads it back, takes `save_data()`, loads it into a fresh
+board and reads it back again, for mapper 16 submapper 5 (LZ93D50 + 24C02) and
+mapper 157 (the Datach main unit's 24C02). The EEPROM model itself sits in a
+declared Mesen2-derived region of `m016_bandai_fcg.rs` and was driven only
+through the `Mapper` trait. A synthetic test was used because a local dump
+would need scripted play to reach a save. The two test-side mutants (skip the
+load; flip one saved byte) fail it.
 
 ## Ignored-test dispositions
 

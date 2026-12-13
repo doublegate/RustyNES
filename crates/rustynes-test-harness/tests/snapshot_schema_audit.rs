@@ -535,6 +535,12 @@ const CHIPS: &[Chip] = &[
                  prg_may_unmap at the same two points",
             ),
             (
+                "oam_dma_snoop",
+                "board identity: Mapper::snoops_oam_dma, a per-type constant \
+                 (true only for the Rainbow, mapper 682, since v3.7.4), cached beside \
+                 prg_may_unmap at the same two points",
+            ),
+            (
                 "rom_bytes",
                 "board identity: the ROM image itself; a save state never carries it",
             ),
@@ -715,6 +721,10 @@ const CHIPS: &[Chip] = &[
             (
                 "trace_last_pc",
                 "output-only: cycle-trace scratch for the debug-hooks trace record",
+            ),
+            (
+                "trace_sync_pending",
+                "output-only: the irq-timing-trace SYNC column's owed-fetch flag (v3.7.4 DB-2); never read by emulation",
             ),
             (
                 "trace_r1_scanline_start",

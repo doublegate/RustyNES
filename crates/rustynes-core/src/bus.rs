@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: this bus is RustyNES's own, but it incorporates models ported from TriCNES (MIT): the OAM-DMA register-window read (`oam_dma_read_reg_active`) is a direct port of TriCNES's `Fetch` address-bus-window block, and the unified DMA engine's state (`dmc_halt`, `uni_oam_active` / `_halt` / `_aligned` / `_addr`) is modelled on TriCNES's DMA flags. See docs/originality-and-provenance.md (Section 1)
+// Provenance: this bus is RustyNES's own, but it incorporates models ported from TriCNES (MIT): the OAM-DMA register-window read (`oam_dma_read_reg_active`) is a direct port of TriCNES's `Fetch` address-bus-window block, and the unified DMA engine's state (`dmc_halt`, `uni_oam_active` / `_halt` / `_aligned` / `_addr`) is modelled on TriCNES's DMA flags. It also contains code derived from Mesen2 (GPL-3.0-or-later), recorded v3.7.4 (T-PROV-BUS-MESEN2, maintainer's approval 2026-12-12): the deferred controller-strobe commit (`controller_write_pending` / `controller_write_value` and the `$4016` write arm that sets them), which mirrors `NesControlManager::WriteRam` (`_writeAddr` / `_writeValue` / `_writePending`) and quotes the get/put cycle-parity rule from `NesCpu.cpp`; and the bus half of the Vs. DualSystem port (`vs_is_sub`, `vs_external_irq`, the `vs_4016_bit1` / `vs_4016_bit1_dirty` latch and bit 7 of `vs_overlay_4016`), written after `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`. Two narrower sites cite Mesen2 internals without a record of whether its source was read, and are attributed as derived on that uncertainty: the cycle-start DMC tick (`cpu_clock_apu_dmc`, after `ProcessCpuClock` / `StartCpuCycle`) and the `cycle_count` hook that the `SyaSxaAxa` port in `rustynes-cpu` reads. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 //! The system bus behind the `Nes` facade.
 //!
@@ -365,6 +365,11 @@ pub struct SystemBus {
     /// part of `$4000-$401F` stays the open-bus arm it always was, with no
     /// mapper call. Constant per board; NOT part of the save-state.
     apu_window_reads: bool,
+    /// v3.7.4 — [`Mapper::snoops_oam_dma`], cached the same way. When
+    /// `false` (every board but the Rainbow) a `$4014` write never reads
+    /// the page for the mapper. Constant per board; NOT part of the
+    /// save-state.
+    oam_dma_snoop: bool,
     /// v3.5.0 — [`Mapper::snoops_ppu_reads`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points and handed to every
     /// [`PpuBusAdapter`]. When `false` (every board but the MMC5 and, since
@@ -834,6 +839,15 @@ pub struct SystemBus {
     /// DMA-insertion cycles. `0` unless `cpu-instr-cycle-trace` is on.
     #[cfg(feature = "irq-timing-trace")]
     pub(crate) trace_last_pc: u16,
+    /// v3.7.4 DB-2 — an opcode fetch is owed: set when the CPU starts an
+    /// instruction (`trace_instr`) or a hardware-interrupt sequence
+    /// (`trace_interrupt_fetch`), and consumed by the next cycle whose bus
+    /// access is the CPU's own read, which `trace_end_cycle` then stamps
+    /// the record's SYNC bit (`IrqTrace::syncs`). A DMA's halt and transfer cycles before that read
+    /// are DMA accesses, so they never consume it. Observation only: nothing
+    /// in the emulation reads it.
+    #[cfg(feature = "irq-timing-trace")]
+    pub(crate) trace_sync_pending: bool,
     /// R1-path PPU position captured at cycle-start (`cpu_clock`) for the
     /// `trace_end_cycle` diagnostic push.
     #[cfg(feature = "irq-timing-trace")]
@@ -992,6 +1006,7 @@ impl SystemBus {
         let prg_may_unmap = mapper.may_unmap_prg_rom();
         let prg_partial_mask = mapper.may_drive_partial_prg();
         let apu_window_reads = mapper.drives_apu_window_reads();
+        let oam_dma_snoop = mapper.snoops_oam_dma();
         let ppu_read_snoop = mapper.snoops_ppu_reads();
         let mut bus = Self {
             ram: fresh_ram(),
@@ -1003,6 +1018,7 @@ impl SystemBus {
             prg_may_unmap,
             prg_partial_mask,
             apu_window_reads,
+            oam_dma_snoop,
             ppu_read_snoop,
             // Set by `with_sample_rate` (iNES path); stays `None` for FDS.
             rom_bytes: None,
@@ -1096,6 +1112,8 @@ impl SystemBus {
             trace_bus_data: 0,
             #[cfg(feature = "irq-timing-trace")]
             trace_last_pc: 0,
+            #[cfg(feature = "irq-timing-trace")]
+            trace_sync_pending: false,
             #[cfg(feature = "irq-timing-trace")]
             trace_r1_scanline_start: 0,
             #[cfg(feature = "irq-timing-trace")]
@@ -1347,6 +1365,7 @@ impl SystemBus {
                 self.prg_may_unmap = self.mapper.may_unmap_prg_rom();
                 self.prg_partial_mask = self.mapper.may_drive_partial_prg();
                 self.apu_window_reads = self.mapper.drives_apu_window_reads();
+                self.oam_dma_snoop = self.mapper.snoops_oam_dma();
                 self.ppu_read_snoop = self.mapper.snoops_ppu_reads();
                 // v3.1.0: a fresh board starts on its header's MMC3 revision;
                 // the override is configuration and carries over.
@@ -4500,6 +4519,17 @@ impl Bus for SystemBus {
                 #[cfg(feature = "debug-hooks")]
                 self.apu
                     .record_bus_handled_register_write(REG_OAM_DMA, value);
+                // v3.7.4: a board that keeps its own copy of OAM (the
+                // Rainbow's Sprite Extended Mode) is handed the page the DMA
+                // will copy (`Mapper::notify_oam_dma`).
+                if self.oam_dma_snoop {
+                    let base = u16::from(value) << 8;
+                    let mut page = [0u8; 256];
+                    for (low, b) in (0..=0xFFu16).zip(page.iter_mut()) {
+                        *b = self.debug_peek_cpu(base | low);
+                    }
+                    self.mapper.notify_oam_dma(&page);
+                }
                 self.dma_pending = Some(value);
             }
             0x4000..=0x4013 | 0x4015 | 0x4017 => self.apu.write_register(addr, value),
@@ -5030,6 +5060,20 @@ impl Bus for SystemBus {
         #[cfg(feature = "irq-timing-trace")]
         {
             self.trace_last_pc = pc;
+            self.trace_sync_pending = true;
+        }
+    }
+
+    /// v3.7.4 DB-2: a hardware-interrupt sequence begins with an opcode fetch
+    /// whose byte is discarded (the 6502 forces `BRK` into the instruction
+    /// register), and SYNC is high on that cycle as on any opcode fetch
+    /// (Visual6502 wiki, "6502 Timing States" and "Interrupt Recognition
+    /// Stages"). Arms the same owed-fetch flag `trace_instr` does.
+    #[cfg(feature = "cpu-instr-cycle-trace")]
+    fn trace_interrupt_fetch(&mut self) {
+        #[cfg(feature = "irq-timing-trace")]
+        {
+            self.trace_sync_pending = true;
         }
     }
 
@@ -5043,9 +5087,17 @@ impl Bus for SystemBus {
     #[cfg(feature = "irq-timing-trace")]
     fn trace_end_cycle(&mut self) {
         if self.irq_trace.is_none() {
+            // v3.7.4 DB-2: no owed fetch outlives a cycle while the trace is
+            // disarmed, so arming it mid-instruction cannot stamp a stale SYNC.
+            self.trace_sync_pending = false;
             return;
         }
         let bus_access = core::mem::replace(&mut self.trace_bus_access, BusAccess::Idle);
+        // v3.7.4 DB-2: the owed opcode fetch lands on the first CPU read.
+        let sync = self.trace_sync_pending && matches!(bus_access, BusAccess::Read);
+        if sync {
+            self.trace_sync_pending = false;
+        }
         let bus_addr = core::mem::take(&mut self.trace_bus_addr);
         let bus_data = core::mem::take(&mut self.trace_bus_data);
         let mapper_irq = self.mapper.irq_pending();
@@ -5088,7 +5140,7 @@ impl Bus for SystemBus {
             dmc_buffer_full_post: self.apu.dmc_buffer_full(),
         };
         if let Some(t) = self.irq_trace.as_mut() {
-            t.push(rec);
+            t.push_with_sync(rec, sync);
         }
     }
 }
@@ -6235,5 +6287,51 @@ mod transactional_restore_tests {
         }
         a.restore(&blob).expect("own snapshot loads");
         assert!(a.drain_audio().is_empty(), "a load clears the queue");
+    }
+}
+
+#[cfg(test)]
+mod oam_dma_snoop_tests {
+    use super::*;
+
+    /// v3.7.4: a `$4014` write hands the Rainbow (mapper 682) the page the
+    /// OAM DMA copies (`Mapper::notify_oam_dma`), so its Sprite Extended
+    /// Mode's copy of OAM follows a DMA as the cartridge edge would see it.
+    /// Checked against the other path the board snoops: 256 `$2004` writes
+    /// of the same bytes leave the board in exactly the same state.
+    #[test]
+    fn a_4014_write_hands_the_page_to_a_board_that_snoops() {
+        let mut rom = alloc::vec![
+            b'N', b'E', b'S', 0x1A, 2, 0, 0xA0, 0xA8, 0x02, 0, 0, 0x07, 0, 0, 0, 0,
+        ];
+        let mut prg = alloc::vec![0xEAu8; 0x8000];
+        prg[0x7FFC] = 0x00;
+        prg[0x7FFD] = 0x80;
+        rom.extend_from_slice(&prg);
+        let mut by_dma = crate::Nes::from_rom(&rom).expect("synthetic 682");
+        let mut by_writes = crate::Nes::from_rom(&rom).expect("synthetic 682");
+        let bus = by_dma.bus_mut();
+        assert!(bus.oam_dma_snoop);
+        for i in 0..=u8::MAX {
+            bus.cpu_write(0x0300 + u16::from(i), i ^ 0x5A);
+        }
+        // From a non-zero OAMADDR, and with the DMA clocked to completion
+        // (the frame runs it), so the transfer itself is exercised. (A
+        // second, identical notification would leave the same state; this
+        // checks what the board ends up holding, not how often it heard.)
+        bus.cpu_write(0x2003, 0x10);
+        bus.cpu_write(0x4014, 0x03);
+        by_dma.run_frame();
+        let other = by_writes.bus_mut();
+        other.cpu_write(0x2003, 0x10);
+        for i in 0..=u8::MAX {
+            other.cpu_write(0x2004, i ^ 0x5A);
+        }
+        by_writes.run_frame();
+        assert_eq!(
+            by_dma.bus_mut().mapper.save_state(),
+            by_writes.bus_mut().mapper.save_state(),
+            "the board saw the same OAM either way"
+        );
     }
 }
