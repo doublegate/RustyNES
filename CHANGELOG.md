@@ -628,7 +628,12 @@ cycle-accurate core later replaced.
   Each row now names its source, the table is regrouped by PPU under the
   wiki's names, and the old MAME comments are kept verbatim.
   37 values are sourced and 19 have no public source (kept as they were,
-  listed in `docs/originality-and-provenance.md` §9). One differs: Data
+  listed in `docs/originality-and-provenance.md` §9). The pass does not make
+  the table independent of MAME: 16 of the 18 sourced PPU types and 4 of the
+  DualSystem flags come only from the wiki's lists, which the wiki presents
+  as what MAME's source claims, or from John's Arcade, which does not say
+  where its data comes from; the DIP defaults sourced here come from the
+  manufacturers' manuals. One differs: Data
   East's TKO Boxing manual gives the RP2C04-0004 PPU where the row has
   RP2C04-0003. Changing it would move Vs. output, so the value is kept and
   an ignored test pins the documented one for the maintainer to decide
