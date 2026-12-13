@@ -1150,6 +1150,8 @@ mod tests {
             rhs("R_SERIES, R_SOURCE, C_SHUNT, R_LOAD ="),
             vec![b.r_series, b.r_source, b.c_shunt, b.r_load]
         );
+        // `BOARD_FIR_TAPS` is 8, exactly representable in an f64; the script
+        // writes it as a Python number, so the comparison is in f64.
         #[allow(clippy::cast_precision_loss)]
         let taps = rustynes_core::rustynes_ppu::BOARD_FIR_TAPS as f64;
         assert_eq!(rhs("TAPS ="), vec![taps]);
@@ -1237,17 +1239,19 @@ mod tests {
     /// CPU mirror of `fs_main`'s per-pixel decode up to the hue rotation:
     /// returns `(Y, I, Q)`. `edge_fix` selects the reviewed `composite_at_abs`
     /// arithmetic (`sub = floor - col * 8`) over the earlier `floor % 8`;
-    /// `dc_sep` selects the reviewed DC-leakage separation.
+    /// `dc_sep` selects the reviewed window-matrix compensation (DC and
+    /// chroma separated before the burst lock) over the naive rotation.
     // It mirrors the WGSL operation for operation (f32 casts, no fused
-    // multiply-add, the shader's own TAU literal), so the lints that would
-    // "improve" that arithmetic are allowed here on purpose.
+    // multiply-add, the shader's own TAU literal and variable names), so the
+    // lints that would "improve" that arithmetic are allowed here on purpose.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::suboptimal_flops,
         clippy::approx_constant,
         clippy::too_many_arguments,
-        clippy::fn_params_excessive_bools
+        clippy::fn_params_excessive_bools,
+        clippy::many_single_char_names
     )]
     fn mirror_decode(
         c: &DecodeConsts,
@@ -1274,7 +1278,9 @@ mod tests {
         let start_ph = TAU * ((centre - half as f32) / 12.0);
         let (mut cs, mut sn) = (start_ph.cos(), start_ph.sin());
         let (mut y_acc, mut i_acc, mut q_acc, mut w_sum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        let (mut li_acc, mut lq_acc) = (0.0f32, 0.0f32);
+        // Window matrix accumulators, as the shader's dc_i .. s_s.
+        let (mut dc_i, mut dc_q, mut c_y, mut s_y) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let (mut c_c, mut c_s, mut s_s) = (0.0f32, 0.0f32, 0.0f32);
         for s in -half..=half {
             let abs_sub = centre + s as f32;
             let col = (abs_sub / 8.0).floor() as i32;
@@ -1294,8 +1300,13 @@ mod tests {
             q_acc += comp * sn * w * 2.0;
             w_sum += w;
             if board_on {
-                li_acc += cs * w * 2.0;
-                lq_acc += sn * w * 2.0;
+                dc_i += cs * w * 2.0;
+                dc_q += sn * w * 2.0;
+                c_y += cs * w;
+                s_y += sn * w;
+                c_c += cs * cs * w * 2.0;
+                c_s += cs * sn * w * 2.0;
+                s_s += sn * sn * w * 2.0;
             }
             let ncs = cs * cd - sn * sd;
             let nsn = sn * cd + cs * sd;
@@ -1303,19 +1314,53 @@ mod tests {
             sn = nsn;
         }
         let inv = 1.0 / w_sum.max(1e-4);
-        let y = y_acc * inv;
+        let mut y = y_acc * inv;
         let mut i = i_acc * inv;
         let mut q = q_acc * inv;
         if board_on {
             let (cr, ci) = c.comp;
-            let (li, lq) = if dc_sep {
-                (y * li_acc * inv, y * lq_acc * inv)
+            if dc_sep {
+                let m = [
+                    [1.0, c_y * inv, s_y * inv],
+                    [dc_i * inv, c_c * inv, c_s * inv],
+                    [dc_q * inv, c_s * inv, s_s * inv],
+                ];
+                let a = [
+                    [
+                        m[1][1] * m[2][2] - m[1][2] * m[2][1],
+                        m[0][2] * m[2][1] - m[0][1] * m[2][2],
+                        m[0][1] * m[1][2] - m[0][2] * m[1][1],
+                    ],
+                    [
+                        m[1][2] * m[2][0] - m[1][0] * m[2][2],
+                        m[0][0] * m[2][2] - m[0][2] * m[2][0],
+                        m[0][2] * m[1][0] - m[0][0] * m[1][2],
+                    ],
+                    [
+                        m[1][0] * m[2][1] - m[1][1] * m[2][0],
+                        m[0][1] * m[2][0] - m[0][0] * m[2][1],
+                        m[0][0] * m[1][1] - m[0][1] * m[1][0],
+                    ],
+                ];
+                let det = m[0][0] * a[0][0] + m[0][1] * a[1][0] + m[0][2] * a[2][0];
+                if det.abs() > 1e-6 {
+                    let v = [y, i, q];
+                    let x: Vec<f32> = a
+                        .iter()
+                        .map(|r| (r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) / det)
+                        .collect();
+                    let c1 = x[1] * cr - x[2] * ci;
+                    let c2 = x[1] * ci + x[2] * cr;
+                    y = m[0][0] * x[0] + m[0][1] * c1 + m[0][2] * c2;
+                    i = m[1][0] * x[0] + m[1][1] * c1 + m[1][2] * c2;
+                    q = m[2][0] * x[0] + m[2][1] * c1 + m[2][2] * c2;
+                }
             } else {
-                (0.0, 0.0)
-            };
-            let (ic, qc) = (i - li, q - lq);
-            i = ic * cr - qc * ci + li;
-            q = ic * ci + qc * cr + lq;
+                // The naive lock: rotate the whole pair, leakage included.
+                let (ic, qc) = (i, q);
+                i = ic * cr - qc * ci;
+                q = ic * ci + qc * cr;
+            }
         }
         (y, i, q)
     }
@@ -1328,10 +1373,12 @@ mod tests {
             "let abs_i = i32(floor(abs_sub));",
             "let sub = abs_i - col * 8;",
             "var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);",
-            "li_acc = li_acc + cs * w * 2.0;",
-            "let li = y * li_acc * inv * sat;",
-            "i = ic * BOARD_COMP_RE - qc * BOARD_COMP_IM + li;",
-            "q = ic * BOARD_COMP_IM + qc * BOARD_COMP_RE + lq;",
+            "c_c = c_c + cs * cs * w * 2.0;",
+            "c_s = c_s + cs * sn * w * 2.0;",
+            "let m01 = c_y * inv;",
+            "let det = m00 * a00 + m01 * a10 + m02 * a20;",
+            "let c1 = x1 * BOARD_COMP_RE - x2 * BOARD_COMP_IM;",
+            "i = (m10 * x0 + m11 * c1 + m12 * c2) * sat;",
         ] {
             assert!(
                 src.contains(line),
@@ -1407,9 +1454,9 @@ mod tests {
     }
 
     /// v3.7.4 VC-1 (review): the window's DC leakage is not chroma. A flat
-    /// grey decodes identically with the stage on and off once the leakage is
-    /// taken out before the burst-lock factor; without that it moved (the
-    /// review measured about 17 codes of blue at sharpness 1).
+    /// grey decodes identically with the stage on and off once DC and chroma
+    /// are separated before the burst-lock factor; with the naive rotation it
+    /// moved (the review measured about 17 codes of blue at sharpness 1).
     #[test]
     fn board_stage_leaves_flat_grey_unchanged() {
         let c = decode_consts();
@@ -1430,23 +1477,53 @@ mod tests {
         );
     }
 
-    /// v3.7.4 VC-1: a flat colour keeps its hue and saturation with the
-    /// stage on (the burst-lock factor undoes the stage at the subcarrier).
+    /// v3.7.4 VC-1 (review, two rounds): a flat colour keeps its hue,
+    /// saturation and luma with the stage on, at every sharpness and every
+    /// line phase. The window-matrix compensation removes what a short window
+    /// mixes between DC and chroma; what remains is the square wave's
+    /// harmonics, which the stage attenuates differently from the
+    /// fundamental. Measured worst cases over all 48 chroma entries and 12
+    /// line phases: half-width 8 hue 0.008 rad, saturation 3.3 %, luma 0.0013;
+    /// half-width 24 hue 0.001 rad, saturation 0.05 %. (The DC-only
+    /// separation of the first review round left 0.05 rad and 10 % at
+    /// half-width 8.)
     #[test]
     fn board_stage_keeps_flat_colour() {
         let c = decode_consts();
-        for index in [0x12, 0x16, 0x1A, 0x27] {
-            let row = vec![index; 256];
-            let off = mirror_decode(&c, &row, 128.5, 24, 0, false, true, true);
-            let on = mirror_decode(&c, &row, 128.5, 24, 0, true, true, true);
-            let (mo, mn) = (off.1.hypot(off.2), on.1.hypot(on.2));
-            let (ho, hn) = (off.2.atan2(off.1), on.2.atan2(on.1));
-            assert!(
-                (mo - mn).abs() / mo < 0.02,
-                "${index:02X} saturation {mo} vs {mn}"
-            );
-            assert!((ho - hn).abs() < 0.03, "${index:02X} hue {ho} vs {hn}");
-            assert!((off.0 - on.0).abs() < 1e-3, "${index:02X} luma");
+        let wrap = |d: f32| {
+            let d = d.abs();
+            if d > std::f32::consts::PI {
+                std::f32::consts::TAU - d
+            } else {
+                d
+            }
+        };
+        for (half, hue_tol, sat_tol, luma_tol) in [
+            (8, 0.01, 0.04, 0.002),
+            (16, 0.004, 0.004, 0.002),
+            (24, 0.002, 0.002, 0.001),
+        ] {
+            for index in (0..64).filter(|i| (1..=12).contains(&(i & 15))) {
+                let row = vec![index; 256];
+                for lp in 0..12 {
+                    let off = mirror_decode(&c, &row, 128.5, half, lp, false, true, true);
+                    let on = mirror_decode(&c, &row, 128.5, half, lp, true, true, true);
+                    let (mo, mn) = (off.1.hypot(off.2), on.1.hypot(on.2));
+                    let dh = wrap(off.2.atan2(off.1) - on.2.atan2(on.1));
+                    let at = format!("${index:02X} half {half} lp {lp}");
+                    assert!(
+                        (mo - mn).abs() / mo < sat_tol,
+                        "{at}: saturation {mo} vs {mn}"
+                    );
+                    assert!(dh < hue_tol, "{at}: hue off by {dh}");
+                    assert!(
+                        (off.0 - on.0).abs() < luma_tol,
+                        "{at}: luma {} vs {}",
+                        off.0,
+                        on.0
+                    );
+                }
+            }
         }
     }
 

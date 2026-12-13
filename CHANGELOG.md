@@ -40,9 +40,9 @@ cycle-accurate core later replaced.
   response: `docs/images/board-composite-response.svg`
   (`scripts/video/board_stage_response.py`). The shader-stack uniform grew
   from 16 to 20 floats. Presentation only; with the knob off the output is the
-  previous output; with it on, a flat grey or colour decodes as before
-  (the window's DC leakage is kept out of the burst lock) and the left edge
-  keeps its subcarrier phase. NES_MiSTer PR #468 was never read.
+  previous output. With it on, a flat grey decodes as before and a flat colour
+  within the square wave's harmonics (the window's DC/chroma mixing is solved
+  out before the burst lock), and the left edge keeps its subcarrier phase. NES_MiSTer PR #468 was never read.
 - **Decoder-matrix palette presets (`VC-2`, `T-PALETTE-DECODER-MATRICES`).**
   The palette selector offers the textbook NTSC matrix and the Sony CXA1870S's
   Japan and USA demodulation axes (datasheet E95431-TE, items 60-67), decoded

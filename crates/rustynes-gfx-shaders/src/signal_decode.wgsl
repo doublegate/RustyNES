@@ -218,10 +218,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var i_acc = 0.0;
     var q_acc = 0.0;
     var w_sum = 0.0;
-    // v3.7.4 VC-1: the window's own DC response in I and Q (what a constant
-    // signal leaks into the chroma pair), accumulated only with the stage on.
-    var li_acc = 0.0;
-    var lq_acc = 0.0;
+    // v3.7.4 VC-1: the window's response to the three components of a flat
+    // field (DC, and the subcarrier's cosine and sine), accumulated only with
+    // the stage on. Row by row it is the decoder's (Y, I, Q) for each basis
+    // signal; see the compensation after the loop.
+    var dc_i = 0.0;
+    var dc_q = 0.0;
+    var c_y = 0.0;
+    var s_y = 0.0;
+    var c_c = 0.0;
+    var c_s = 0.0;
+    var s_s = 0.0;
     var last_col: i32 = -999999;
     var packed: i32 = 0;
     for (var s = -half; s <= half; s = s + 1) {
@@ -256,8 +263,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         q_acc = q_acc + comp * sn * w * 2.0;
         w_sum = w_sum + w;
         if (board_on) {
-            li_acc = li_acc + cs * w * 2.0;
-            lq_acc = lq_acc + sn * w * 2.0;
+            dc_i = dc_i + cs * w * 2.0;
+            dc_q = dc_q + sn * w * 2.0;
+            c_y = c_y + cs * w;
+            s_y = s_y + sn * w;
+            c_c = c_c + cs * cs * w * 2.0;
+            c_s = c_s + cs * sn * w * 2.0;
+            s_s = s_s + sn * sn * w * 2.0;
         }
         // Advance the oscillator by one tap (dph) for the next iteration.
         let ncs = cs * cd - sn * sd;
@@ -271,18 +283,47 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var q = q_acc * inv * sat;
 
     // v3.7.4 VC-1: the decoder locks to the equally filtered burst (see
-    // BOARD_COMP_*), so a flat colour decodes as it did without the stage.
-    // The finite window also leaks the signal's DC into (I, Q). That leakage
-    // is not chroma and did not pass the burst-locked path, so it is taken
-    // out before the compensation and put back after it; a flat grey then
-    // decodes exactly as it does with the stage off.
+    // BOARD_COMP_*). The stage passes DC unchanged and multiplies the
+    // subcarrier phasor by conj(H); the finite window then mixes DC and
+    // chroma into all of (Y, I, Q) (a short window is not a whole number of
+    // cycles). So the measured (Y, I, Q) is M * (dc, a1, a2) for the window
+    // matrix M accumulated above: solve for the flat-field components, apply
+    // the burst lock to the chroma pair only, and re-apply M. A flat grey
+    // then decodes exactly as with the stage off, and a flat colour up to the
+    // square wave's harmonics.
     if (board_on) {
-        let li = y * li_acc * inv * sat;
-        let lq = y * lq_acc * inv * sat;
-        let ic = i - li;
-        let qc = q - lq;
-        i = ic * BOARD_COMP_RE - qc * BOARD_COMP_IM + li;
-        q = ic * BOARD_COMP_IM + qc * BOARD_COMP_RE + lq;
+        let m00 = 1.0;
+        let m01 = c_y * inv;
+        let m02 = s_y * inv;
+        let m10 = dc_i * inv;
+        let m11 = c_c * inv;
+        let m12 = c_s * inv;
+        let m20 = dc_q * inv;
+        let m21 = c_s * inv;
+        let m22 = s_s * inv;
+        let a00 = m11 * m22 - m12 * m21;
+        let a01 = m02 * m21 - m01 * m22;
+        let a02 = m01 * m12 - m02 * m11;
+        let a10 = m12 * m20 - m10 * m22;
+        let a11 = m00 * m22 - m02 * m20;
+        let a12 = m02 * m10 - m00 * m12;
+        let a20 = m10 * m21 - m11 * m20;
+        let a21 = m01 * m20 - m00 * m21;
+        let a22 = m00 * m11 - m01 * m10;
+        let det = m00 * a00 + m01 * a10 + m02 * a20;
+        if (abs(det) > 1e-6) {
+            let vy = y;
+            let vi = i_acc * inv;
+            let vq = q_acc * inv;
+            let x0 = (a00 * vy + a01 * vi + a02 * vq) / det;
+            let x1 = (a10 * vy + a11 * vi + a12 * vq) / det;
+            let x2 = (a20 * vy + a21 * vi + a22 * vq) / det;
+            let c1 = x1 * BOARD_COMP_RE - x2 * BOARD_COMP_IM;
+            let c2 = x1 * BOARD_COMP_IM + x2 * BOARD_COMP_RE;
+            y = m00 * x0 + m01 * c1 + m02 * c2;
+            i = (m10 * x0 + m11 * c1 + m12 * c2) * sat;
+            q = (m20 * x0 + m21 * c1 + m22 * c2) * sat;
+        }
     }
 
     // v3.1.0 (`T-COMPOSITE-ARTIFACTS`, ACC-02): differential phase distortion,

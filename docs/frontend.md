@@ -970,12 +970,19 @@ the 16-float prefix. `shader_pass::pass_wgsl` is the only place a stack
 pass's shader is chosen, and a test lays out every pass's uniform with naga
 and checks it fits the shared buffer. The FIR's history taps reach up to
 seven sub-samples left of the window, so near the left edge they sample
-negative positions; the sub-sample index there is the floored position minus
-`col * 8`, which keeps the subcarrier phase continuous. The window's own DC
-leakage into I and Q is taken out before the burst-lock factor and put back
-after it, so a flat grey decodes identically with the stage on and off. CPU
-mirrors of the pass in the frontend tests check both, and that a flat colour
-keeps its hue and saturation. Presentation only: no emulated byte changes, no
+negative positions. All eight taps read the signal through a helper whose
+sub-sample index is the floored position minus `col * 8`, which keeps the
+subcarrier phase continuous. A short demodulation window is not a whole number
+of subcarrier cycles, so it mixes DC and chroma into all of Y, I and Q. With
+the stage on, the pass accumulates the window's 3x3 response to DC and to the
+subcarrier's cosine and sine, solves for a flat field's components, applies
+the burst lock to the chroma pair only, and re-applies the window. A flat grey
+then decodes identically with the stage on and off. A flat colour differs only
+by the square wave's harmonics, which the stage treats differently from the
+fundamental: at the sharpest setting (half-width 8) by at most 0.008 rad of
+hue, 3.3 % of saturation and 0.0013 of luma, and at half-width 24 by 0.001 rad
+and 0.05 %. CPU mirrors of the pass in the frontend tests check all of this
+over every chroma entry and line phase. Presentation only: no emulated byte changes, no
 epoch rise, and with the knob at 0 the pass's arithmetic is the previous one.
 The knob is in Settings, Shaders on the desktop and on the default
 `wasm-winit` web host, which share the settings UI; the lightweight
