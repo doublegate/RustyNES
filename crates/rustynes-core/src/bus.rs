@@ -520,6 +520,10 @@ pub struct SystemBus {
     /// open-bus / 0), so the standard controller path is unaffected until a
     /// frontend explicitly drives the mic via [`Self::set_microphone`].
     famicom_mic: bool,
+    /// v3.7.4 (IN-3) — the Famicom Data Recorder on the Family BASIC
+    /// keyboard's tape jacks. `None` (the default) leaves `$4016`
+    /// byte-identical; see `crate::data_recorder`.
+    data_recorder: Option<Box<crate::data_recorder::DataRecorder>>,
     /// v1.1.0 beta.1 (T-110-B4) — optional per-game nametable mirroring
     /// override. `None` (default) defers to the mapper's `nametable_address`
     /// (byte-identical). When `Some`, the standard `$2000-$3EFF` nametable
@@ -1049,6 +1053,7 @@ impl SystemBus {
             // model made a Duck Hunt hit impossible.
             zapper_temporal_light: true,
             famicom_mic: false,
+            data_recorder: None,
             nt_mirroring_override: None,
             #[cfg(feature = "debug-hooks")]
             events: alloc::vec::Vec::new(),
@@ -1288,6 +1293,11 @@ impl SystemBus {
         // The microphone is a transient live signal; a power-cycle releases it
         // (the frontend re-drives it each frame while a key is held).
         self.famicom_mic = false;
+        // The tape is a medium the host attached, not console state: it stays
+        // across a power cycle, its position carried over the counter reset.
+        if let Some(r) = &mut self.data_recorder {
+            r.power_cycle(self.cycle, 0);
+        }
         self.cycle = 0;
         self.dma_pending = None;
         self.dma_halt_addr = 0;
@@ -1887,7 +1897,9 @@ impl SystemBus {
                 }
                 v
             }
-            0x4016 => 0x40 | self.peek_port(0) | (u8::from(self.famicom_mic) << 2),
+            0x4016 => {
+                0x40 | self.peek_port(0) | (u8::from(self.famicom_mic) << 2) | self.tape_bit()
+            }
             0x4017 => 0x40 | self.peek_port(1),
             0x4000..=0x4014 | 0x4018..=0x401F if self.apu_window_reads => {
                 self.mapper.apu_window_peek(addr).unwrap_or(self.open_bus)
@@ -2331,6 +2343,97 @@ impl SystemBus {
         {
             b.set(sensors);
         }
+    }
+
+    /// v3.7.4 (IN-2) — update an attached Hori Track on `port`. No-op if the
+    /// attached device is not a Hori Track.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `port` is not in `0..=1`.
+    #[allow(clippy::fn_params_excessive_bools)]
+    pub const fn set_hori_track(
+        &mut self,
+        port: usize,
+        buttons: u8,
+        axis1: i8,
+        axis2: i8,
+        speed_lo: bool,
+        rotation_l: bool,
+    ) {
+        assert!(port < 2, "hori track port must be 0..=1");
+        if let Some(crate::input_device::InputDevice::HoriTrack(h)) =
+            &mut self.expansion_device[port]
+        {
+            h.set(buttons, axis1, axis2, speed_lo, rotation_l);
+        }
+    }
+
+    /// v3.7.4 (IN-4) — update an attached Famicom Network Controller on
+    /// `port`. No-op if the attached device is not a Network Controller.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `port` is not in `0..=1`.
+    pub const fn set_network_controller(&mut self, port: usize, buttons: u32) {
+        assert!(port < 2, "network controller port must be 0..=1");
+        if let Some(crate::input_device::InputDevice::NetworkController(n)) =
+            &mut self.expansion_device[port]
+        {
+            n.set(buttons);
+        }
+    }
+
+    /// v3.7.4 (IN-2 / IN-4) — on the DMC-conflict path, read (and clock) a
+    /// device that shares `port` with the pad, as `read_port` does; 0 for no
+    /// device or a device that takes the port over, so that path is unchanged
+    /// for every older device.
+    const fn shared_device_read(&mut self, port: usize) -> u8 {
+        match &mut self.expansion_device[port] {
+            Some(d) if d.shares_port() => d.read(),
+            _ => 0,
+        }
+    }
+
+    /// v3.7.4 (IN-3) — the `$4016` D1 bit from the Data Recorder (0 with none
+    /// attached).
+    fn tape_bit(&self) -> u8 {
+        self.data_recorder
+            .as_ref()
+            .map_or(0, |r| r.read_4016(self.cycle))
+    }
+
+    /// v3.7.4 (IN-3) — attach a Data Recorder with a blank tape (`true`), or
+    /// detach it and its tape (`false`). Attaching when one is attached keeps
+    /// it.
+    pub fn set_data_recorder_attached(&mut self, attached: bool) {
+        if !attached {
+            self.data_recorder = None;
+        } else if self.data_recorder.is_none() {
+            // The CPU clock as an exact rational of the master clock:
+            // NTSC 236.25 MHz / 11 / 12, PAL 26.6017125 MHz / 16, Dendy / 15.
+            let (num, den) = match self.cart.region {
+                rustynes_mappers::Region::Pal => (53_203_425, 32),
+                rustynes_mappers::Region::Dendy => (53_203_425, 30),
+                _ => (19_687_500, 11),
+            };
+            let mut r = crate::data_recorder::DataRecorder::new(num, den);
+            r.rebase(0, self.cycle);
+            self.data_recorder = Some(Box::new(r));
+        }
+    }
+
+    /// v3.7.4 (IN-3) — the attached Data Recorder, if any.
+    #[must_use]
+    pub fn data_recorder(&self) -> Option<&crate::data_recorder::DataRecorder> {
+        self.data_recorder.as_deref()
+    }
+
+    /// v3.7.4 (IN-3) — the attached Data Recorder, mutably, with the current
+    /// CPU cycle its transport calls take.
+    pub fn data_recorder_mut(&mut self) -> Option<(&mut crate::data_recorder::DataRecorder, u64)> {
+        let cycle = self.cycle;
+        self.data_recorder.as_deref_mut().map(|r| (r, cycle))
     }
 
     /// v1.1.0 beta.1 (T-110-B4) — set (`Some`) or clear (`None`) the per-game
@@ -3002,9 +3105,14 @@ impl SystemBus {
 
     /// Commit a controller-strobe write to all controllers, resetting the
     /// Four Score read sequence + reloading its signature when enabled.
-    const fn commit_controller_strobe(&mut self, value: u8) {
+    fn commit_controller_strobe(&mut self, value: u8) {
         self.controllers[0].write_strobe(value);
         self.controllers[1].write_strobe(value);
+        // v3.7.4 (IN-3): the Data Recorder samples bit 0 (the tape level) and
+        // bit 2 (readback enable) at the same commit point.
+        if let Some(r) = &mut self.data_recorder {
+            r.write_4016(value, self.cycle);
+        }
         // Forward the strobe to any attached overlay device (only the Vaus
         // latches on it; the Zapper ignores it). Done unconditionally — the
         // standard controllers above are still strobed, so detaching a device
@@ -3076,9 +3184,25 @@ impl SystemBus {
                 Err(_) => z.read_before_visible(),
             };
         }
-        if let Some(d) = &mut self.expansion_device[port] {
-            return d.read();
-        }
+        // v3.7.4 (IN-2 / IN-4): a device that answers on D1 beside the pad
+        // (Hori Track, Network Controller) is read, then the standard D0 path
+        // below runs as if no device were attached and the two are ORed.
+        let shared_bits = if let Some(d) = &mut self.expansion_device[port] {
+            if !d.shares_port() {
+                return d.read();
+            }
+            d.read()
+        } else {
+            0
+        };
+        shared_bits | self.read_standard_port(port)
+    }
+
+    /// The standard D0 read of `port`: the pad, or the Four Score chain.
+    /// Split out of [`Self::read_port`] (v3.7.4) so a device that shares the
+    /// port can be combined with it (bitwise OR); the body is the pre-v3.7.4
+    /// tail unchanged.
+    const fn read_standard_port(&mut self, port: usize) -> u8 {
         let cont = self.port_continues_run(port);
         if !self.four_score || self.controllers[port].strobe {
             return self.controllers[port].read(cont);
@@ -3126,9 +3250,19 @@ impl SystemBus {
                 |sl| z.read_at_scanline(self.ppu.framebuffer(), sl),
             );
         }
-        if let Some(d) = &self.expansion_device[port] {
-            return d.peek();
-        }
+        let shared_bits = if let Some(d) = &self.expansion_device[port] {
+            if !d.shares_port() {
+                return d.peek();
+            }
+            d.peek()
+        } else {
+            0
+        };
+        shared_bits | self.peek_standard_port(port)
+    }
+
+    /// Side-effect-free companion to [`Self::read_standard_port`].
+    const fn peek_standard_port(&self, port: usize) -> u8 {
         if !self.four_score || self.controllers[port].strobe {
             return self.controllers[port].peek();
         }
@@ -3357,6 +3491,18 @@ impl SystemBus {
         // MAP section (mapper-resident state).
         let map_body = self.mapper.save_state();
         save_state::write_section(out, save_state::tag::MAP, 1, &map_body);
+
+        // v3.7.4 (IN-3): the Data Recorder, only when one is attached, so a
+        // state without one is byte-identical to earlier releases. An older
+        // build skips the unknown tag.
+        if let Some(r) = &self.data_recorder {
+            save_state::write_section(
+                out,
+                save_state::tag::TAPE,
+                crate::data_recorder::TAPE_SECTION_VERSION,
+                &r.encode(),
+            );
+        }
     }
 
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
@@ -3412,6 +3558,7 @@ impl SystemBus {
         let mut saw_ppu = false;
         let mut saw_apu = false;
         let mut saw_map = false;
+        let mut tape = None;
         for s in save_state::SectionIter::new(&data[body_off..]) {
             let s = s?;
             match s.tag {
@@ -3470,6 +3617,16 @@ impl SystemBus {
                 save_state::tag::CPU => {
                     // Skipped — restored by the surrounding `Nes` facade.
                 }
+                save_state::tag::TAPE => {
+                    if s.version != crate::data_recorder::TAPE_SECTION_VERSION {
+                        return Err(SnapshotError::VersionMismatch {
+                            tag: save_state::tag_string(s.tag),
+                            file_version: s.version,
+                            chip_supports: crate::data_recorder::TAPE_SECTION_VERSION,
+                        });
+                    }
+                    tape = Some(crate::data_recorder::DataRecorder::decode(s.body)?);
+                }
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
                     // so cross-version files load when they include
@@ -3492,6 +3649,10 @@ impl SystemBus {
         if !saw_map {
             return Err(SnapshotError::MissingSection("MAP ".into()));
         }
+        // v3.7.4 (IN-3): the recorder is restored as the state had it; a
+        // state saved with none detaches one, as an empty port unplugs a
+        // device.
+        self.data_recorder = tape;
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
         // IRQ revision, which is configuration rather than console state, so
         // re-apply the configured override (`None` = the header's). Without
@@ -3797,13 +3958,19 @@ impl SystemBus {
                 // = 0, so the returned byte is byte-identical to prior releases.
                 let mic = u8::from(self.famicom_mic) << 2;
                 let cont = self.port_continues_run(0);
-                let v = (sample & 0xE0) | self.controllers[0].read(cont) | mic;
+                let shared = self.shared_device_read(0);
+                let v = (sample & 0xE0)
+                    | self.controllers[0].read(cont)
+                    | mic
+                    | self.tape_bit()
+                    | shared;
                 self.open_bus = v;
                 v
             }
             0x4017 => {
                 let cont = self.port_continues_run(1);
-                let v = (sample & 0xE0) | self.controllers[1].read(cont);
+                let shared = self.shared_device_read(1);
+                let v = (sample & 0xE0) | self.controllers[1].read(cont) | shared;
                 self.open_bus = v;
                 v
             }
@@ -4096,7 +4263,7 @@ impl SystemBus {
             // Open Bus` Test 6.
             0x4016 => {
                 let mic = u8::from(self.famicom_mic) << 2;
-                let base = (self.open_bus & 0xE0) | self.read_port(0) | mic;
+                let base = (self.open_bus & 0xE0) | self.read_port(0) | mic | self.tape_bit();
                 self.vs_overlay_4016(base)
             }
             0x4017 => {
@@ -5560,6 +5727,44 @@ mod four_score_tests {
     /// internal-bus update, so bit 5 still came from the `$00` read before
     /// the DMC fetch -- unlike the `$4000-$401F` undecoded arm, which always
     /// updated it.
+    /// v3.7.4 (review on #739) — a DMC DMA fetch that conflicts with a
+    /// `$4016` read clocks a device that shares the port (the Network
+    /// Controller) and returns its D1 bit, as the normal read path does, and
+    /// carries the Data Recorder's bit too.
+    #[test]
+    fn a_dmc_conflict_on_4016_reads_the_shared_device_and_the_tape() {
+        let mut rom = Vec::with_capacity(16 + 0x4000 + 0x2000);
+        rom.extend_from_slice(b"NES\x1A");
+        rom.push(1);
+        rom.push(1);
+        rom.extend_from_slice(&[0u8; 10]);
+        rom.extend_from_slice(&[0u8; 0x4000]);
+        rom.extend_from_slice(&[0u8; 0x2000]);
+        let mut bus = SystemBus::new(&rom).expect("synthetic NROM parses");
+        let mut n = crate::input_device::NetworkControllerState::new();
+        n.set(0b01); // first report bit set, second clear
+        bus.set_expansion_device(
+            0,
+            Some(crate::input_device::InputDevice::NetworkController(n)),
+        );
+        bus.commit_controller_strobe(1);
+        bus.commit_controller_strobe(0);
+        // $C016 conflicts with $4016 while the 6502 is parked at $4000.
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0b10, "first bit");
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0, "clocked on");
+
+        // The tape bit reaches the same path.
+        let samples = [true; 2000];
+        bus.set_data_recorder_attached(true);
+        let cycle = bus.cycle;
+        let (r, _) = bus.data_recorder_mut().expect("attached");
+        r.load_samples(&samples, cycle).unwrap();
+        r.set_mode(crate::data_recorder::TapeMode::Playing, cycle);
+        bus.set_expansion_device(0, None);
+        bus.commit_controller_strobe(0b100);
+        assert_eq!(bus.dmc_dma_read(0xC016, 0x4000) & 0b10, 0b10, "tape bit");
+    }
+
     #[test]
     fn an_unmapped_cartridge_read_latches_the_floating_value_onto_the_internal_bus() {
         let mut rom = Vec::with_capacity(16 + 0x4000 + 0x2000);

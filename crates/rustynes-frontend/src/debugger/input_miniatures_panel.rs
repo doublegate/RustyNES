@@ -99,6 +99,18 @@ pub enum ExpansionMini {
         /// The 8-sensor mask (bits `0..8`).
         mask: u8,
     },
+    /// v3.7.4 — Hori Track trackball.
+    HoriTrack {
+        /// Latest host X motion (clamped to `-127..=127`).
+        dx: i16,
+        /// Latest host Y motion (clamped to `-127..=127`).
+        dy: i16,
+    },
+    /// v3.7.4 — Famicom Network Controller keypad.
+    NetworkController {
+        /// The extra keys held (bit `i` = report bit `8 + i`).
+        keys: u16,
+    },
 }
 
 /// The per-frame input-miniatures snapshot the app pushes to the debugger.
@@ -407,6 +419,21 @@ fn draw_expansion(ui: &mut egui::Ui, exp: ExpansionMini) {
         ExpansionMini::BandaiHyperShot { mask } => {
             label(ui, "Bandai Hyper Shot");
             draw_mat(ui, 4, 2, u32::from(mask));
+        }
+        ExpansionMini::HoriTrack { dx, dy } => {
+            label(ui, "Hori Track");
+            let (p, o) = card(ui, 120.0, 32.0);
+            p.text(
+                o + Vec2::new(60.0, 16.0),
+                egui::Align2::CENTER_CENTER,
+                format!("dx {dx:>4}  dy {dy:>4}"),
+                egui::FontId::monospace(9.0),
+                LABEL,
+            );
+        }
+        ExpansionMini::NetworkController { keys } => {
+            label(ui, "Network Controller");
+            draw_mat(ui, 4, 4, u32::from(keys));
         }
     }
 }

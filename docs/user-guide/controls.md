@@ -158,6 +158,13 @@ Any field left out keeps its default. A key may serve several slots (two mat
 buttons on one key press together). The two Hyper Shot devices keep their
 fixed keys.
 
+The Famicom Network Controller (v3.7.4) also uses fixed keys, on the numeric
+keypad. `Numpad0`-`Numpad9` are its digit keys, `NumpadMultiply` is `*`,
+`NumpadDivide` is `#`, `NumpadDecimal` is `.`, `NumpadSubtract` is `C`, and
+`NumpadEnter` is End of Communication. Its standard buttons follow the P1
+bindings. The Hori Track (v3.7.4) takes its two axes from mouse motion, and its
+pad from the P1 bindings plus the mouse buttons (A and B).
+
 ## Key names
 
 Key names follow the `winit::keyboard::KeyCode` enum:

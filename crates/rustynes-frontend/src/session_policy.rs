@@ -87,6 +87,12 @@ pub enum TimelineAction {
     InsertCoin,
     /// Restoring a save state (slot, manager, browser grid, or a script).
     LoadState,
+    /// v3.7.4 — the Data Recorder's transport: attach or detach it, Play,
+    /// Record, Stop or Rewind. A movie records it (`ExtraInput::tape`).
+    TapeTransport,
+    /// v3.7.4 — loading a WAV onto the tape. The tape's contents are a medium
+    /// a movie does not carry, so it is refused while one owns the timeline.
+    TapeLoad,
 }
 
 impl TimelineAction {
@@ -100,6 +106,8 @@ impl TimelineAction {
             Self::BarcodeScan => "Barcode scan",
             Self::InsertCoin => "Coin insert",
             Self::LoadState => "Load state",
+            Self::TapeTransport => "Tape control",
+            Self::TapeLoad => "Tape load",
         }
     }
 }
@@ -168,7 +176,10 @@ pub const fn refusal(action: TimelineAction, owners: SessionOwners) -> Option<Re
 pub const fn recorded(action: TimelineAction) -> bool {
     matches!(
         action,
-        TimelineAction::DiskSwap | TimelineAction::BarcodeScan | TimelineAction::InsertCoin
+        TimelineAction::DiskSwap
+            | TimelineAction::BarcodeScan
+            | TimelineAction::InsertCoin
+            | TimelineAction::TapeTransport
     )
 }
 
@@ -176,13 +187,15 @@ pub const fn recorded(action: TimelineAction) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [TimelineAction; 6] = [
+    const ALL: [TimelineAction; 8] = [
         TimelineAction::Reset,
         TimelineAction::PowerCycle,
         TimelineAction::DiskSwap,
         TimelineAction::BarcodeScan,
         TimelineAction::InsertCoin,
         TimelineAction::LoadState,
+        TimelineAction::TapeTransport,
+        TimelineAction::TapeLoad,
     ];
 
     #[test]
@@ -230,6 +243,10 @@ mod tests {
         assert!(!recorded(TimelineAction::Reset));
         assert!(!recorded(TimelineAction::PowerCycle));
         assert!(!recorded(TimelineAction::LoadState));
+        // v3.7.4: the tape transport is in the movie, the tape's contents
+        // are not.
+        assert!(recorded(TimelineAction::TapeTransport));
+        assert!(!recorded(TimelineAction::TapeLoad));
     }
 
     #[test]

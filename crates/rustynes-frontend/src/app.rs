@@ -684,6 +684,15 @@ fn palette_for_config(config: &crate::config::Config) -> Option<[[u8; 3]; 64]> {
 #[cfg(not(target_arch = "wasm32"))]
 fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes) {
     use crate::config::ExpansionDevice;
+    // v3.7.4: the Network Controller is the one device on port 1 ($4016);
+    // every other choice leaves that port to the standard pad, and the
+    // Network Controller leaves port 2 to it. Clearing an empty port is a
+    // no-op, so the earlier devices attach exactly as before.
+    if device == ExpansionDevice::NetworkController {
+        nes.set_expansion_device(1, None);
+    } else {
+        nes.set_expansion_device(0, None);
+    }
     match device {
         ExpansionDevice::None => nes.set_expansion_device(1, None),
         ExpansionDevice::Zapper => {
@@ -713,8 +722,19 @@ fn attach_expansion_device(device: crate::config::ExpansionDevice, nes: &mut Nes
         ExpansionDevice::BandaiHyperShot => {
             nes.set_bandai_hyper_shot(1, 0);
         }
+        ExpansionDevice::HoriTrack => {
+            nes.set_hori_track(1, 0, 0, 0, false, false);
+        }
+        ExpansionDevice::NetworkController => {
+            nes.set_network_controller(0, 0);
+        }
     }
 }
+
+/// v3.7.4 (IN-3) — the largest WAV a tape load reads: a one-hour 16-bit
+/// stereo WAV at 48 kHz is about 690 MB.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_TAPE_WAV_BYTES: u64 = 768 << 20;
 
 /// `true` when `bytes` is an NSF music file — classic `NESM\x1A` or the
 /// extended chunked `NSFE` container (both play through `Nes::from_nsf`).
@@ -3098,6 +3118,72 @@ impl App {
         self.ui.set_status(message);
     }
 
+    /// v3.7.4 (IN-3) — run one Data Recorder transport call on the loaded
+    /// console. Callers have already asked `session_policy`.
+    fn tape_control(&self, f: impl FnOnce(&mut Nes)) {
+        let mut guard = self.emu.lock();
+        if let Some(nes) = guard.nes.as_mut() {
+            f(nes);
+        }
+    }
+
+    /// v3.7.4 (IN-3) — pick a WAV and put it on the tape (attaching the
+    /// recorder). A file the loader cannot read is reported, never half-loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tape_load_wav(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("WAV tape", &["wav"])
+            .pick_file()
+        else {
+            return;
+        };
+        // Refuse a file larger than any one-hour tape before reading it.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_TAPE_WAV_BYTES) {
+            self.ui.set_status(StatusMessage::error(
+                "Tape load failed: the file is larger than a one-hour tape".to_string(),
+            ));
+            return;
+        }
+        let message = match std::fs::read(&path) {
+            Err(e) => StatusMessage::error(format!("Tape load failed: {e}")),
+            Ok(bytes) => {
+                let mut guard = self.emu.lock();
+                match guard.nes.as_mut().map(|nes| nes.tape_load_wav(&bytes)) {
+                    None => return,
+                    Some(Ok(())) => StatusMessage::info(format!(
+                        "Tape loaded: {}",
+                        path.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    )),
+                    Some(Err(e)) => StatusMessage::error(format!("Tape load failed: {e}")),
+                }
+            }
+        };
+        self.ui.set_status(message);
+    }
+
+    /// v3.7.4 (IN-3) — save the tape (with any recording in progress) as a
+    /// WAV.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tape_save_wav(&mut self) {
+        let wav = self.emu.lock().nes.as_ref().and_then(Nes::tape_to_wav);
+        let Some(wav) = wav else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("WAV tape", &["wav"])
+            .set_file_name("tape.wav")
+            .save_file()
+        else {
+            return;
+        };
+        let message = match crate::atomic_write::write_atomic(&path, &wav) {
+            Ok(()) => StatusMessage::info("Tape saved".to_string()),
+            Err(e) => StatusMessage::error(format!("Tape save failed: {e}")),
+        };
+        self.ui.set_status(message);
+    }
+
     /// v1.8.9 — insert a specific FDS disk side (`Some(i)`) or eject (`None`) — the
     /// Multi-Disk submenu's direct counterpart to [`Self::cycle_disk_side`] (a
     /// multi-disk game prompts "insert side N"). An out-of-range side is ignored.
@@ -5034,8 +5120,16 @@ impl App {
             rustynes_core::Region::Dendy => ("Dendy", 50),
             rustynes_core::Region::Ntsc => ("NTSC", 60),
         };
+        let port1 = if matches!(
+            self.config.input.expansion_device,
+            ExpansionDevice::NetworkController
+        ) {
+            "Network Controller"
+        } else {
+            "Standard pad"
+        };
         let port2 = match self.config.input.expansion_device {
-            ExpansionDevice::None => "Standard pad",
+            ExpansionDevice::None | ExpansionDevice::NetworkController => "Standard pad",
             ExpansionDevice::Zapper => "Zapper",
             ExpansionDevice::Vaus => "Arkanoid Vaus",
             ExpansionDevice::PowerPad => "Power Pad",
@@ -5045,11 +5139,12 @@ impl App {
             ExpansionDevice::SuborKeyboard => "Subor keyboard",
             ExpansionDevice::KonamiHyperShot => "Konami Hyper Shot",
             ExpansionDevice::BandaiHyperShot => "Bandai Hyper Shot",
+            ExpansionDevice::HoriTrack => "Hori Track",
         };
         crate::movie_ui::ReplayInfo {
             region: region_label,
             region_hz,
-            port1: "Standard pad",
+            port1,
             port2,
             four_score: self.config.input.four_score,
         }
@@ -5259,6 +5354,10 @@ impl App {
                 ExpansionDevice::BandaiHyperShot => ExpansionMini::BandaiHyperShot {
                     mask: self.input.bandai_hyper_shot(),
                 },
+                ExpansionDevice::HoriTrack => ExpansionMini::HoriTrack { dx: mdx, dy: mdy },
+                ExpansionDevice::NetworkController => ExpansionMini::NetworkController {
+                    keys: self.input.network_keys(),
+                },
             }
         };
         MiniaturesSnapshot {
@@ -5270,6 +5369,8 @@ impl App {
 
     /// Build the per-pace input snapshot for the emulation core from the
     /// winit-thread-resident input state (keyboard maps, gilrs, mouse).
+    // One flat field-by-field struct literal; its length is the input count.
+    #[allow(clippy::too_many_lines)]
     fn frame_inputs(&self) -> crate::emu::FrameInputs {
         let hardcore_blocked = self.ra_hardcore_blocks();
         // v1.2.0 Workstream F1/F2 — fold the on-screen touch overlay into the
@@ -5424,6 +5525,8 @@ impl App {
             konami_hyper_shot: self.input.konami_hyper_shot(),
             #[cfg(not(target_arch = "wasm32"))]
             bandai_hyper_shot: self.input.bandai_hyper_shot(),
+            #[cfg(not(target_arch = "wasm32"))]
+            network_keys: self.input.network_keys(),
         }
     }
 
@@ -6169,6 +6272,34 @@ impl App {
                 if !self.refuse_timeline_action(TimelineAction::BarcodeScan) {
                     self.scan_barcode(&code);
                 }
+            }
+            // v3.7.4 (IN-3) — the Data Recorder. The transport is recorded in
+            // a movie (`ExtraInput::tape`), so a recording allows it; a tape
+            // load changes the medium, which no movie carries.
+            MenuAction::TapeAttach(on) => {
+                if !self.refuse_timeline_action(TimelineAction::TapeTransport) {
+                    self.tape_control(|nes| nes.set_data_recorder_attached(on));
+                }
+            }
+            MenuAction::TapeMode(mode) => {
+                if !self.refuse_timeline_action(TimelineAction::TapeTransport) {
+                    self.tape_control(|nes| nes.set_tape_mode(mode));
+                }
+            }
+            MenuAction::TapeRewind => {
+                if !self.refuse_timeline_action(TimelineAction::TapeTransport) {
+                    self.tape_control(Nes::tape_rewind);
+                }
+            }
+            MenuAction::TapeLoadWav => {
+                if !self.refuse_timeline_action(TimelineAction::TapeLoad) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.tape_load_wav();
+                }
+            }
+            MenuAction::TapeSaveWav => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.tape_save_wav();
             }
             MenuAction::Screenshot => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -11779,6 +11910,8 @@ impl ApplicationHandler<AppEvent> for App {
                     )
                 };
                 let netplay_active = self.netplay_is_active();
+                // v3.7.4 (IN-3) — the Data Recorder's transport for the menu.
+                let tape = self.emu.lock().nes.as_ref().and_then(Nes::tape_mode);
                 let run_ahead = self.config.input.run_ahead;
                 // Keep the shell's save-slot mirror in sync with the app's.
                 self.ui.active_slot = self.active_save_slot;
@@ -11796,6 +11929,7 @@ impl ApplicationHandler<AppEvent> for App {
                     bundle_slot,
                     vs_system,
                     barcode_reader,
+                    tape,
                     mapper_label: &mapper_label,
                     region_label: &region_label,
                     run_ahead,
@@ -14814,6 +14948,16 @@ mod tests {
                 "MenuAction::ScanBarcode(code) =>",
                 "TimelineAction::BarcodeScan",
             ),
+            (
+                "MenuAction::TapeAttach(on) =>",
+                "TimelineAction::TapeTransport",
+            ),
+            (
+                "MenuAction::TapeMode(mode) =>",
+                "TimelineAction::TapeTransport",
+            ),
+            ("MenuAction::TapeRewind =>", "TimelineAction::TapeTransport"),
+            ("MenuAction::TapeLoadWav =>", "TimelineAction::TapeLoad"),
             ("MenuAction::LoadState =>", "TimelineAction::LoadState"),
             (
                 "MenuAction::LoadStateSlot(slot) =>",

@@ -77,6 +77,9 @@ pub mod tag {
     pub const MAP: [u8; 4] = *b"MAP ";
     /// Bus / scheduler state (RAM, DMA, NMI edge latches, cycle counter).
     pub const BUS: [u8; 4] = *b"BUS ";
+    /// v3.7.4 — the Famicom Data Recorder (tape and transport). Written only
+    /// while a recorder is attached; see `crate::data_recorder`.
+    pub const TAPE: [u8; 4] = *b"TAPE";
     /// Optional UI thumbnail (128x120 RGBA8 nearest-neighbor of the current
     /// framebuffer). NOT part of the deterministic save-state contract --
     /// frontends use it for slot pickers. See ADR 0003.
@@ -281,6 +284,11 @@ impl BinWriter {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
 
+    /// Append an i8 (v3.7.4, the Hori Track's axes).
+    pub fn i8(&mut self, v: i8) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+
     /// Append an i16 little-endian.
     pub fn i16(&mut self, v: i16) {
         self.buf.extend_from_slice(&v.to_le_bytes());
@@ -390,6 +398,18 @@ impl<'a> BinReader<'a> {
         a.copy_from_slice(&self.src[self.pos..self.pos + 8]);
         self.pos += 8;
         Ok(u64::from_le_bytes(a))
+    }
+
+    /// Read an i8 (v3.7.4).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SnapshotError::Eof`] on EOF.
+    pub fn i8(&mut self) -> Result<i8, SnapshotError> {
+        self.need(1)?;
+        let v = i8::from_le_bytes([self.src[self.pos]]);
+        self.pos += 1;
+        Ok(v)
     }
 
     /// Read an i16 little-endian.

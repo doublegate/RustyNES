@@ -648,6 +648,8 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                     ExpansionDevice::SuborKeyboard => crate::t!(RebindSuborKeyboard),
                     ExpansionDevice::KonamiHyperShot => "Konami Hyper Shot",
                     ExpansionDevice::BandaiHyperShot => "Bandai Hyper Shot",
+                    ExpansionDevice::HoriTrack => "Hori Track",
+                    ExpansionDevice::NetworkController => "Network Controller (port 1)",
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
@@ -691,6 +693,12 @@ pub fn body(ui: &mut egui::Ui, state: &mut InputPanelState, config: &mut Config)
                         &mut dev,
                         ExpansionDevice::BandaiHyperShot,
                         "Bandai Hyper Shot",
+                    );
+                    ui.selectable_value(&mut dev, ExpansionDevice::HoriTrack, "Hori Track");
+                    ui.selectable_value(
+                        &mut dev,
+                        ExpansionDevice::NetworkController,
+                        "Network Controller (port 1)",
                     );
                 });
             if dev != config.input.expansion_device {

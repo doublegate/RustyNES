@@ -54,6 +54,38 @@ cycle-accurate core later replaced.
   it. Stored as `graphics.palette_preset`,
   which is never written while unset; the default palette is unchanged. The
   Blackstripe `.pal` files are not bundled.
+- **Three Famicom input devices (v3.7.4 IN-2, IN-3, IN-4).** Spec:
+  `docs/input-devices.md`. All are opt-in; with none attached `$4016` and
+  `$4017` read exactly as before, and no golden, snapshot or fingerprint
+  moved.
+  - **Hori Track** (NES 2.0 expansion device `$50`): `BestEffort`, from the
+    wiki's report layout. The 24-bit report is on `$4017` D1, beside the P2
+    pad: the embedded pad, then the two signed 4-bit axes XOR `$F`, then the
+    switches and ID bits. `Nes::set_hori_track`. The frontend device
+    selector offers it, driven by the mouse and the P1 bindings.
+  - **Famicom Network Controller** (`$3B`): the 24-bit report on `$4016` D1,
+    beside the P1 pad: the pad, then `0`-`9`, `*`, `#`, `.`, `C`, an always-0
+    bit, and End. `Nes::set_network_controller`; numeric keypad in the
+    frontend. These two are the first devices that share their port with the
+    standard pad instead of taking it over (`InputDevice::shares_port`).
+  - **Famicom Data Recorder:** a 1-bit tape stream, written through `$4016`
+    bit 0 (bit 2 enables the readback) and read back on `$4016` D1. The tape
+    is sampled at 44.1 kHz on the CPU cycle counter, with no per-cycle work,
+    and loads from and saves to WAV. Save states carry it in a `TAPE` section
+    written only while a recorder is attached. Movies carry the transport
+    (`ExtraInput::tape`, `tape_rewind`; events `0x08`, `0x09`); a frame with
+    no recorder attests as before. The frontend adds **Emulation → Data
+    Recorder**.
+  - **Gates:** a Family BASIC `SAVE`, `NEW`, `LOAD` round trip through the
+    emulated keyboard and tape restores the program
+    (`tests/data_recorder.rs`, `commercial-roms`, local dump only). Snapshot
+    round trips while recording and while playing, and a 6502 read test for
+    both D1 devices. Nine mutants, each caught.
+- **`powerpadgesture` run locally (v3.7.4 IN-5).** Damian Yerrick's Power Pad
+  gesture test (zlib, kept local) shows the README's example sequence
+  exactly: sensors 6 and 7 held, and the ticker reading 9 down, 10 down, 9 up,
+  6 down, 10 up, 7 down. Recorded in `docs/accuracy-ledger.md`.
+
 - **A console-verified TAS replay gate (TI-2, `T-TAS-CONSOLE-VERIFIED`).**
   `tas_bk2_replay.rs` (under `commercial-roms`) imports TASVideos movies that
   carry the console-verified badge through `bk2_interop::import_bk2`, replays
@@ -308,6 +340,18 @@ cycle-accurate core later replaced.
   a repository given with `-R`. Developer tooling only; no emulator change.
 
 ### Fixed
+
+- **The Family BASIC keyboard follows the wiki's `$4016` protocol (v3.7.4,
+  found by IN-3).**
+  - Bit 0 resets the row counter, bit 1 selects the column half, and a
+    high-to-low change of bit 1 advances the row.
+  - A disabled matrix reads 0, and a keyless tenth row reads all 1s and wraps.
+  - The old model (bit 0 as the column, a rising-edge clock on bit 1) could not
+    be driven by Family BASIC's own `$05` / `$04` / `$06` scan, so its intro
+    conversation never received a key.
+  - The Subor keyboard shares the state.
+  - Opt-in device: no golden or snapshot moved. A movie recorded with the
+    keyboard replays differently, as `EMULATION_EPOCH` 11 already covers.
 
 - **FDS: the `$4025.D4` CRC transfer bit on a disk write.** The wiki's
   "CRC Transfer Control (1: transfer CRC value)" was not modelled: at the end of
