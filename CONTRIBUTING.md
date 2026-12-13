@@ -135,7 +135,7 @@ forbids, so a flaky test is a bug to fix, not to retry.
 - **Format:** `cargo fmt` (rustfmt defaults).
 - **Lint:** pass `cargo clippy --workspace --all-targets -- -D warnings` with no warnings.
 - **Edition:** Rust 2024. **Toolchain:** 1.100.1 (pinned in `rust-toolchain.toml`). **MSRV:** 1.100 for every crate. The libretro buildbot uses the same toolchain (`RUSTUP_TOOLCHAIN` in `.gitlab-ci.yml`), and CI fails if the two ever differ, so move both in one change.
-- The chip stack (`rustynes-{cpu,ppu,apu,mappers,core}`) is `#![no_std]` + `extern crate alloc;`. `unsafe` is only permitted at FFI boundaries (`rustynes-cheevos`) and the one native priority hook in `rustynes-frontend`, and **must** carry a `// SAFETY:` comment explaining the invariant.
+- The chip stack (`rustynes-{cpu,ppu,apu,mappers,core}`) is `#![no_std]` + `extern crate alloc;`. `unsafe` is only permitted at FFI boundaries (`rustynes-cheevos`) the one native priority hook in `rustynes-frontend`, and the one `lua-debug`-gated block in `rustynes-script` that loads Lua's `debug` library for the DAP debugger (ADR 0052), and **must** carry a `// SAFETY:` comment explaining the invariant.
 - No emojis in code, comments, or commits (project policy).
 
 ### Scripts
