@@ -3154,7 +3154,7 @@ impl App {
         else {
             return;
         };
-        let message = match std::fs::write(&path, wav) {
+        let message = match crate::atomic_write::write_atomic(&path, &wav) {
             Ok(()) => StatusMessage::info("Tape saved".to_string()),
             Err(e) => StatusMessage::error(format!("Tape save failed: {e}")),
         };
