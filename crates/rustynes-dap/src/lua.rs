@@ -324,6 +324,10 @@ impl LuaServe {
             .and_then(Value::as_i64)
             .unwrap_or(LUA_THREAD);
         if thread == THREAD {
+            // One frame: a page that starts past it is empty.
+            if arg(args, "startFrame").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                return json!({"stackFrames": [], "totalFrames": 1});
+            }
             let pc = lock(&self.regs).pc;
             return json!({"stackFrames": [{
                 "id": HOST_FRAME,

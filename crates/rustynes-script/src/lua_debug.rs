@@ -289,7 +289,8 @@ pub struct LuaDebugger(pub(crate) Arc<State>);
 impl LuaDebugger {
     /// Replace the line breakpoints of one chunk (its name as given to
     /// [`crate::ScriptEngine::load_chunk`]). Lines are 1-based. Takes effect
-    /// at the next script entry (the hook is installed per entry).
+    /// at the next line event (the hook's mask is constant; the armed state
+    /// is read per line).
     pub fn set_breakpoints(&self, chunk: &str, lines: &[u32]) {
         replace_breakpoints(&mut self.0.ctl(), chunk, lines);
     }
@@ -330,7 +331,7 @@ impl LuaDebugger {
     /// Whether a handler ended the session with [`LuaResume::Abort`].
     #[must_use]
     pub fn aborted(&self) -> bool {
-        self.0.ctl().aborted
+        lock(&self.0.ctl).aborted
     }
 }
 
@@ -408,7 +409,7 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         return Ok(VmState::Continue);
     };
     let resume = {
-        let chunks = state.ctl().chunks.clone();
+        let chunks = lock(&state.ctl).chunks.clone();
         let mut stop = LuaStop::new(lua, state, reason, &chunks);
         handler.on_stop(&mut stop)
     };
@@ -663,7 +664,13 @@ impl<'a> LuaStop<'a> {
             .into_iter()
             .map(|(k, v)| {
                 let name = match &k {
-                    Value::String(s) => s.to_string_lossy(),
+                    Value::String(s) => {
+                        let (mut short, more) = bounded_text(s);
+                        if more {
+                            short.push_str("...");
+                        }
+                        short
+                    }
                     Value::Integer(i) => format!("[{i}]"),
                     other => format!("[{}]", plain(other)),
                 };
@@ -716,7 +723,13 @@ impl<'a> LuaStop<'a> {
             // The innermost binding wins: Lua's later local of a name shadows
             // an earlier one, and `getlocal` lists them in declaration order.
             let mut found = None;
-            if let Some(k) = self.offset {
+            // Without the level offset the locals cannot be read; resolving
+            // the name as an upvalue or global instead could show a binding
+            // a local shadows.
+            let Some(k) = self.offset else {
+                return Err("locals are unavailable at this stop".into());
+            };
+            {
                 for n in 1..=MAX_SLOTS {
                     let r: mlua::Result<(Option<String>, Value)> =
                         self.fns.getlocal.call((self.thread.clone(), k + frame, n));
@@ -805,6 +818,26 @@ impl<'a> LuaStop<'a> {
     }
 }
 
+/// A Lua string as at most [`MAX_STRING_CHARS`] characters, converting only
+/// a bounded prefix (a script string can be as large as the heap limit), cut
+/// at a character boundary; `true` when something was cut.
+fn bounded_text(s: &mlua::LuaString) -> (String, bool) {
+    let bytes = s.as_bytes();
+    let mut cut = &bytes[..bytes.len().min(MAX_STRING_CHARS * 4)];
+    // Do not split a UTF-8 sequence at the cut (that would show a stray
+    // replacement character); invalid bytes elsewhere still show as one.
+    if cut.len() < bytes.len()
+        && let Err(e) = std::str::from_utf8(cut)
+        && e.error_len().is_none()
+    {
+        cut = &cut[..e.valid_up_to()];
+    }
+    let text = String::from_utf8_lossy(cut);
+    let short: String = text.chars().take(MAX_STRING_CHARS).collect();
+    let more = text.chars().nth(MAX_STRING_CHARS).is_some() || cut.len() < bytes.len();
+    (short, more)
+}
+
 /// A scalar rendered without metamethods.
 fn plain(v: &Value) -> String {
     match v {
@@ -819,13 +852,8 @@ fn plain(v: &Value) -> String {
             }
         }
         Value::String(s) => {
-            // Only a bounded prefix is converted: a script string can be as
-            // large as the heap limit, and a stop shows 200 characters.
-            let bytes = s.as_bytes();
-            let cut = &bytes[..bytes.len().min(MAX_STRING_CHARS * 4)];
-            let text = String::from_utf8_lossy(cut);
-            let mut short: String = text.chars().take(MAX_STRING_CHARS).collect();
-            if text.chars().nth(MAX_STRING_CHARS).is_some() || cut.len() < bytes.len() {
+            let (mut short, more) = bounded_text(s);
+            if more {
                 short.push_str("...");
             }
             format!("{short:?}")
@@ -838,7 +866,7 @@ fn plain(v: &Value) -> String {
 fn key_order(k: &Value) -> (u8, i64, String) {
     match k {
         Value::Integer(i) => (0, *i, String::new()),
-        Value::String(s) => (1, 0, s.to_string_lossy()),
+        Value::String(s) => (1, 0, bounded_text(s).0),
         other => (2, 0, plain(other)),
     }
 }
@@ -1109,6 +1137,49 @@ local done = true                     --L9
         );
         let short = lua.create_string("ab").expect("string");
         assert_eq!(plain(&Value::String(short)), "\"ab\"");
+    }
+
+    #[test]
+    fn without_the_level_offset_a_name_is_not_resolved_past_its_local() {
+        struct NoOffset(Arc<Mutex<Vec<Result<String, String>>>>);
+        impl LuaStopHandler for NoOffset {
+            fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume {
+                stop.offset = None;
+                let r = stop.evaluate(0, "x").map(|v| v.value);
+                lock(&self.0).push(r);
+                LuaResume::Continue
+            }
+        }
+        let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let got = Arc::new(Mutex::new(Vec::new()));
+        dbg.set_handler(Box::new(NoOffset(got.clone())));
+        dbg.set_breakpoints(CHUNK, &[3]);
+        engine
+            .load_chunk("x = 'global'\nlocal x = 'local'\nlocal y = 1\n", CHUNK)
+            .expect("load");
+        let got = lock(&got).clone();
+        assert_eq!(got.len(), 1);
+        assert!(
+            got[0].is_err(),
+            "resolved past the shadowing local: {:?}",
+            got[0]
+        );
+    }
+
+    #[test]
+    fn long_keys_and_multibyte_strings_are_cut_cleanly() {
+        let lua = Lua::new();
+        // 300 four-byte characters: the cut must not split one.
+        let emoji = lua.create_string("\u{1F600}".repeat(300)).expect("string");
+        let (short, more) = bounded_text(&emoji);
+        assert!(more);
+        assert_eq!(short.chars().count(), MAX_STRING_CHARS);
+        assert!(!short.contains('\u{FFFD}'), "a split character");
+        // A table key a megabyte long lists bounded.
+        let t = lua.create_table().expect("table");
+        t.raw_set("k".repeat(1_000_000), 1).expect("set");
+        let key = Value::String(lua.create_string("k".repeat(1_000_000)).expect("key"));
+        assert!(key_order(&key).2.len() <= MAX_STRING_CHARS);
     }
 
     #[test]

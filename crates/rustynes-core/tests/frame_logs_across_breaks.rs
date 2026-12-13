@@ -126,3 +126,39 @@ fn a_reset_abandons_a_split_frame() {
     // abandoned frame logged before the breakpoint.
     assert_eq!(&nes.exec_log()[..2], &[0xC000, 0xC003]);
 }
+
+#[test]
+fn a_restore_abandons_a_split_frame_and_a_refused_one_does_not() {
+    // A snapshot taken at a frame boundary, then a frame split at `$C006`.
+    let mut nes = machine();
+    let snap = nes.snapshot();
+    nes.add_breakpoint(0xC006);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC006));
+    let before_break = nes.exec_log().to_vec();
+    assert_ne!(before_break, Vec::<u16>::new());
+
+    // A refused restore (garbage) changes nothing: the frame stays open and
+    // finishing it keeps the PCs logged before the breakpoint.
+    assert!(nes.restore(&[0u8; 16]).is_err());
+    nes.clear_breakpoints();
+    let mut whole = machine();
+    whole.run_frame();
+    nes.run_frame();
+    assert_eq!(nes.exec_log(), whole.exec_log(), "the split frame, whole");
+
+    // A quiet restore (the rewind / run-ahead path) mid-frame starts the
+    // next frame's log fresh.
+    let mut nes = machine();
+    nes.add_breakpoint(0xC006);
+    nes.run_frame();
+    assert_eq!(nes.take_break_hit(), Some(0xC006));
+    nes.clear_breakpoints();
+    nes.restore_quiet(&snap).expect("restore");
+    nes.run_frame();
+    assert_eq!(
+        nes.exec_log(),
+        whole.exec_log(),
+        "no PCs from the abandoned frame"
+    );
+}

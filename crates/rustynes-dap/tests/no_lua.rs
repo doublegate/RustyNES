@@ -7,22 +7,45 @@
 mod common;
 
 use std::io::BufReader;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use common::CC65;
 use rustynes_dap::dap::{read_message, write_message};
 use serde_json::{Value, json};
 
+/// The adapter, killed when the test ends however it ends.
+struct Adapter(Child);
+
+impl Drop for Adapter {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
 #[test]
 fn a_launch_naming_a_script_is_refused_without_lua() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn rustynes-dap");
-    let mut stdin = child.stdin.take().expect("stdin");
-    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut child = Adapter(
+        Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn rustynes-dap"),
+    );
+    let mut stdin = child.0.stdin.take().expect("stdin");
+    let stdout = child.0.stdout.take().expect("stdout");
+    // Read on a thread, wait with a timeout: a hung adapter fails the test.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut r = BufReader::new(stdout);
+        while let Ok(Some(m)) = read_message(&mut r) {
+            if tx.send(m).is_err() {
+                return;
+            }
+        }
+    });
     let mut call = |seq: i64, command: &str, arguments: Value| {
         write_message(
             &mut stdin,
@@ -30,7 +53,9 @@ fn a_launch_naming_a_script_is_refused_without_lua() {
         )
         .expect("write");
         loop {
-            let m = read_message(&mut out).expect("read").expect("message");
+            let m: Value = rx
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the adapter answered within 60 s");
             if m["type"] == "response" && m["request_seq"] == seq {
                 return m;
             }
@@ -53,5 +78,5 @@ fn a_launch_naming_a_script_is_refused_without_lua() {
     let r = call(3, "launch", json!({"program": CC65.rom_path()}));
     assert_eq!(r["success"], true, "{r}");
     call(4, "disconnect", json!({}));
-    assert!(child.wait().expect("exit").success());
+    assert!(child.0.wait().expect("exit").success());
 }

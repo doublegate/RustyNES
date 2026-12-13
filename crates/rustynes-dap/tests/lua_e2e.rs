@@ -10,7 +10,7 @@
 
 mod common;
 
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -72,31 +72,7 @@ impl Client {
         std::fs::create_dir_all(&dir).expect("script dir");
         let script = dir.join(name);
         std::fs::write(&script, text).expect("write script");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("spawn rustynes-dap");
-        let stdin = child.stdin.take().expect("stdin");
-        let stdout = child.stdout.take().expect("stdout");
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut r = BufReader::new(stdout);
-            while let Ok(Some(m)) = read_message(&mut r) {
-                if tx.send(m).is_err() {
-                    return;
-                }
-            }
-        });
-        let mut c = Self {
-            child,
-            stdin,
-            rx,
-            seq: 0,
-            events: Vec::new(),
-            script,
-        };
+        let mut c = Self::start(script);
         c.ok("initialize", json!({"adapterID": "rustynes"}));
         c.ok(
             "launch",
@@ -119,6 +95,37 @@ impl Client {
         }
         c.ok("configurationDone", json!({}));
         c
+    }
+
+    /// Spawn the adapter: a reader thread feeds a channel every wait reads
+    /// with a timeout, and `Drop` kills the child, so a hung adapter fails
+    /// the test instead of stalling it.
+    fn start(script: PathBuf) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn rustynes-dap");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(stdout);
+            while let Ok(Some(m)) = read_message(&mut r) {
+                if tx.send(m).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            rx,
+            seq: 0,
+            events: Vec::new(),
+            script,
+        }
     }
 
     fn send(&mut self, command: &str, arguments: &Value) -> i64 {
@@ -381,35 +388,12 @@ fn pause_stops_the_script_and_6502_requests_wait_for_it() {
 
 #[test]
 fn without_a_script_there_is_one_thread() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn rustynes-dap");
-    let mut stdin = child.stdin.take().expect("stdin");
-    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
-    let mut call = |seq: i64, command: &str, arguments: Value| {
-        write_message(
-            &mut stdin,
-            &json!({"seq": seq, "type": "request", "command": command, "arguments": arguments}),
-        )
-        .expect("write");
-        loop {
-            let m = read_message(&mut out).expect("read").expect("message");
-            if m["type"] == "response" && m["request_seq"] == seq {
-                return m;
-            }
-        }
-    };
-    call(1, "initialize", json!({}));
-    let r = call(2, "launch", json!({"program": CC65.rom_path()}));
-    assert_eq!(r["success"], true, "{r}");
-    let r = call(3, "threads", json!({}));
-    assert_eq!(r["body"]["threads"], json!([{"id": 1, "name": "6502"}]));
-    call(4, "disconnect", json!({}));
-    stdin.flush().ok();
-    assert!(child.wait().expect("exit").success());
+    let mut c = Client::start(PathBuf::new());
+    c.ok("initialize", json!({}));
+    c.ok("launch", json!({"program": CC65.rom_path()}));
+    let r = c.ok("threads", json!({}));
+    assert_eq!(r["threads"], json!([{"id": 1, "name": "6502"}]));
+    c.finish();
 }
 
 #[test]
@@ -484,6 +468,10 @@ fn a_stop_pages_its_stack_evaluates_only_lua_frames_and_prints_first() {
     assert_eq!(page["stackFrames"].as_array().expect("frames").len(), 1);
     assert_eq!(page["stackFrames"][0]["id"], all[1]["id"]);
     assert_eq!(page["totalFrames"], all.len());
+    // The 6502's one frame pages too: a page past it is empty.
+    let past = c.ok("stackTrace", json!({"threadId": 1, "startFrame": 1}));
+    assert_eq!(past["stackFrames"], json!([]));
+    assert_eq!(past["totalFrames"], 1);
     // The 6502's frame under a Lua stop is not a Lua frame.
     let host = c.ok("stackTrace", json!({"threadId": 1}));
     let seq = c.send(
@@ -567,36 +555,15 @@ fn stepping_the_lua_thread_from_a_6502_stop_reports_a_step() {
 
 #[test]
 fn a_script_argument_that_is_not_a_path_is_refused() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustynes-dap"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn rustynes-dap");
-    let mut stdin = child.stdin.take().expect("stdin");
-    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
-    let mut call = |seq: i64, command: &str, arguments: Value| {
-        write_message(
-            &mut stdin,
-            &json!({"seq": seq, "type": "request", "command": command, "arguments": arguments}),
-        )
-        .expect("write");
-        loop {
-            let m = read_message(&mut out).expect("read").expect("message");
-            if m["type"] == "response" && m["request_seq"] == seq {
-                return m;
-            }
-        }
-    };
-    call(1, "initialize", json!({}));
-    let r = call(
-        2,
+    let mut c = Client::start(PathBuf::new());
+    c.ok("initialize", json!({}));
+    let seq = c.send(
         "launch",
-        json!({"program": CC65.rom_path(), "script": ["a.lua"]}),
+        &json!({"program": CC65.rom_path(), "script": ["a.lua"]}),
     );
+    let r = c.response(seq);
     assert_eq!(r["success"], false, "{r}");
-    call(3, "disconnect", json!({}));
-    assert!(child.wait().expect("exit").success());
+    c.finish();
 }
 
 #[test]

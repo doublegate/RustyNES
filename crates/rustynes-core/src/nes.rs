@@ -2941,12 +2941,6 @@ impl Nes {
         // unconditional keeps this counter's rule simple.
         if clear_rewind {
             self.timeline_generation = self.timeline_generation.wrapping_add(1);
-            // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
-            // had split: the next run or step starts a fresh log.
-            #[cfg(feature = "debug-hooks")]
-            {
-                self.logs_mid_frame = false;
-            }
         }
         // v2.7.4 (frontend audit MOB-08) — a load is all-or-nothing. The stages
         // in `apply_snapshot` mutate as they go (the bus sections first, then
@@ -3004,6 +2998,14 @@ impl Nes {
         }
         self.restore_backup = backup;
         applied?;
+        // v3.7.4 DB-4 — a restore that succeeded (loud or quiet: a rewind is
+        // quiet) leaves any frame a debugger had split, so the next run or
+        // step starts a fresh log. A refused one leaves the machine, and its
+        // open frame, as they were.
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.logs_mid_frame = false;
+        }
         // Loading invalidates the rewind ring (the new state is unrelated
         // to what was buffered before).
         if clear_rewind && let Some(r) = &mut self.rewind {

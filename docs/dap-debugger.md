@@ -342,6 +342,14 @@ The third round (Antigravity at 2026-12-13, on 2dc3e93c):
 | a `run_frame` that ran nothing (the latch a step left) closes the open frame | a run after a step completed the frame keeps the next frame's stepped PCs |
 | a reset keeps a split frame's logs open | a reset abandons a split frame (first sweep: NOT CAUGHT, because the breakpoint sat where frames began; it now sits two instructions in) |
 
+The fourth round (Antigravity at 2026-12-13 05:36 UTC, on fa228753):
+
+| mutant | caught by |
+| --- | --- |
+| a refused restore closes the split frame | a refused restore leaves the frame open, and a quiet one abandons it |
+| a quiet restore (a rewind) keeps the split frame open | the same |
+| a missing level offset resolves a name past its local | without the offset, a shadowed name is an error |
+
 Not caught, and kept: draining the requests a top-level Lua stop deferred
 before the first frame runs (the same drain now runs before every resume). The core's power-on `run_frame` returns before
 any instruction, so the server's first poll already lands before the program
