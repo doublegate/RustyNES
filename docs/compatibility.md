@@ -294,7 +294,10 @@ This section supersedes the early "Out-of-scope" list above where they disagree
   `Core/NES/Mappers/FDS/` is a structural-only (GPL-3.0) reference.
 - **Input devices — standard pad + Four Score + Zapper + Vaus + Power Pad + SNES
   mouse + Family BASIC keyboard + Family Trainer + Subor keyboard + Konami /
-  Bandai Hyper Shot.** The **Four Score** 4-player adapter is
+  Bandai Hyper Shot + Hori Track + Famicom Network Controller + Famicom Data
+  Recorder.** (v3.7.4 added the last three and corrected the Family BASIC
+  keyboard scan to the wiki's `xxxx xKCR` protocol; their spec is
+  [`input-devices.md`](input-devices.md).) The **Four Score** 4-player adapter is
   supported. Also supported: the **Arkanoid Vaus paddle** (`Nes::set_paddle`,
   game-ROM-verified against `vaus-test`; selectable on either port), the
   **Zapper** light gun (`Nes::set_zapper`, framebuffer-luma light-detect,

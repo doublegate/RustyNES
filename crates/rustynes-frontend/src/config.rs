@@ -680,6 +680,15 @@ pub enum ExpansionDevice {
     /// an 8-sensor expansion controller (keys per
     /// `input::BANDAI_HYPER_SHOT_KEYS`).
     BandaiHyperShot,
+    /// v3.7.4 (IN-2) — Hori Track trackball on `$4017` D1, beside the P2
+    /// pad. Mouse motion drives the two axes, the P1 bindings and the mouse
+    /// buttons its embedded pad.
+    HoriTrack,
+    /// v3.7.4 (IN-4) — Famicom Network Controller on `$4016` D1 (port 1, the
+    /// one device here that is not on port 2). The P1 bindings drive its
+    /// standard buttons, the numeric keypad its 16 extra keys (keys per
+    /// `input::NETWORK_CONTROLLER_KEYS`).
+    NetworkController,
 }
 
 impl Default for InputConfig {

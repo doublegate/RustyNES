@@ -260,6 +260,26 @@ fn encode_expansion_device(w: &mut BinWriter, device: Option<&InputDevice>) {
             w.u8(b.sensors_raw());
             w.bool(b.select_raw());
         }
+        // v3.7.4 (IN-2 / IN-4): tags 10 and 11. An older build refuses
+        // them as an unknown tag, as it would any later device.
+        Some(InputDevice::HoriTrack(h)) => {
+            w.u8(10);
+            w.u8(h.buttons_raw());
+            w.i8(h.axis1_raw());
+            w.i8(h.axis2_raw());
+            w.bool(h.speed_lo_raw());
+            w.bool(h.rotation_l_raw());
+            w.u32(h.shift_raw());
+            w.u8(h.count_raw());
+            w.bool(h.strobe_raw());
+        }
+        Some(InputDevice::NetworkController(n)) => {
+            w.u8(11);
+            w.u32(n.buttons_raw());
+            w.u32(n.shift_raw());
+            w.u8(n.count_raw());
+            w.bool(n.strobe_raw());
+        }
     }
 }
 
@@ -363,6 +383,32 @@ fn decode_expansion_device(r: &mut BinReader<'_>) -> Result<Option<InputDevice>,
             let select = r.bool()?;
             Some(InputDevice::BandaiHyperShot(
                 crate::input_device::BandaiHyperShotState::from_parts(sensors, select),
+            ))
+        }
+        10 => {
+            let buttons = r.u8()?;
+            let axis1 = r.i8()?;
+            let axis2 = r.i8()?;
+            let speed_lo = r.bool()?;
+            let rotation_l = r.bool()?;
+            let shift = r.u32()?;
+            let count = r.u8()?;
+            let strobe = r.bool()?;
+            Some(InputDevice::HoriTrack(
+                crate::input_device::HoriTrackState::from_parts(
+                    buttons, axis1, axis2, speed_lo, rotation_l, shift, count, strobe,
+                ),
+            ))
+        }
+        11 => {
+            let buttons = r.u32()?;
+            let shift = r.u32()?;
+            let count = r.u8()?;
+            let strobe = r.bool()?;
+            Some(InputDevice::NetworkController(
+                crate::input_device::NetworkControllerState::from_parts(
+                    buttons, shift, count, strobe,
+                ),
             ))
         }
         other => {
@@ -625,6 +671,12 @@ mod tests {
             )),
             InputDevice::KonamiHyperShot(KonamiHyperShotState::from_parts(0, false, false)),
             InputDevice::BandaiHyperShot(BandaiHyperShotState::from_parts(0, false)),
+            InputDevice::HoriTrack(crate::input_device::HoriTrackState::from_parts(
+                0, 0, 0, false, false, 0, 0, false,
+            )),
+            InputDevice::NetworkController(
+                crate::input_device::NetworkControllerState::from_parts(0, 0, 0, false),
+            ),
         ];
         for d in &all {
             match d {
@@ -636,7 +688,9 @@ mod tests {
                 | InputDevice::FamilyTrainer(_)
                 | InputDevice::SuborKeyboard(_)
                 | InputDevice::KonamiHyperShot(_)
-                | InputDevice::BandaiHyperShot(_) => {}
+                | InputDevice::BandaiHyperShot(_)
+                | InputDevice::HoriTrack(_)
+                | InputDevice::NetworkController(_) => {}
             }
         }
         all

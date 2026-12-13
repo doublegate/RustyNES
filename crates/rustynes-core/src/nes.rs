@@ -327,6 +327,10 @@ pub struct Nes {
     /// frame, it is not serialized (a restore neither carries nor clears it),
     /// and the determinism contract is unaffected.
     barcode_this_frame: Option<rustynes_mappers::Barcode>,
+    /// v3.7.4 (IN-3) — "the tape was rewound just now", staged for a movie
+    /// recorder exactly as [`Self::barcode_this_frame`] is (set by
+    /// [`Self::tape_rewind`], cleared as the next frame starts).
+    tape_rewound_this_frame: bool,
 }
 
 impl Nes {
@@ -494,6 +498,7 @@ impl Nes {
             logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
+            tape_rewound_this_frame: false,
         })
     }
 
@@ -539,6 +544,7 @@ impl Nes {
             logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
+            tape_rewound_this_frame: false,
         })
     }
 
@@ -615,6 +621,7 @@ impl Nes {
             logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
+            tape_rewound_this_frame: false,
         })
     }
 
@@ -686,6 +693,7 @@ impl Nes {
             logs_mid_frame: false,
             timeline_generation: 0,
             barcode_this_frame: None,
+            tape_rewound_this_frame: false,
         })
     }
 
@@ -828,6 +836,7 @@ impl Nes {
         // v3.5.0 — a barcode swiped before this frame has now been seen by any
         // movie recorder that was going to see it (see the field).
         self.barcode_this_frame = None;
+        self.tape_rewound_this_frame = false;
         let start = self.bus.cycle();
         // v2.3.7 "Overtone" — anchor this frame's mix trace. The trace is
         // per-frame (the index IS the cycle offset from here); the REGISTER
@@ -2278,6 +2287,146 @@ impl Nes {
             );
         }
         self.bus.set_bandai_hyper_shot(port, sensors);
+    }
+
+    /// v3.7.4 (IN-2) — attach a **Hori Track** trackball on `port` (it
+    /// belongs on 1, `$4017`) and set its host-driven fields: the embedded
+    /// pad in [`crate::Buttons`] bit order, the two axes (clamped to the
+    /// signed 4-bit range -8..=7), and the speed (Lo) and rotation (L)
+    /// switches. Opt-in: the no-device path stays byte-identical.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `port` is not in `0..=1`.
+    #[allow(clippy::fn_params_excessive_bools)]
+    pub fn set_hori_track(
+        &mut self,
+        port: usize,
+        buttons: u8,
+        axis1: i8,
+        axis2: i8,
+        speed_lo: bool,
+        rotation_l: bool,
+    ) {
+        if !matches!(
+            self.bus.expansion_device(port),
+            Some(InputDevice::HoriTrack(_))
+        ) {
+            self.bus.set_expansion_device(
+                port,
+                Some(InputDevice::HoriTrack(
+                    crate::input_device::HoriTrackState::new(),
+                )),
+            );
+        }
+        self.bus
+            .set_hori_track(port, buttons, axis1, axis2, speed_lo, rotation_l);
+    }
+
+    /// v3.7.4 (IN-4) — attach a **Famicom Network Controller** on `port` (it
+    /// belongs on 0, `$4016`) and set its held mask, in read order (see
+    /// [`crate::NetworkControllerState`]). Opt-in: the no-device path stays
+    /// byte-identical.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `port` is not in `0..=1`.
+    pub fn set_network_controller(&mut self, port: usize, buttons: u32) {
+        if !matches!(
+            self.bus.expansion_device(port),
+            Some(InputDevice::NetworkController(_))
+        ) {
+            self.bus.set_expansion_device(
+                port,
+                Some(InputDevice::NetworkController(
+                    crate::input_device::NetworkControllerState::new(),
+                )),
+            );
+        }
+        self.bus.set_network_controller(port, buttons);
+    }
+
+    /// v3.7.4 (IN-3) — attach the **Famicom Data Recorder** with a blank tape
+    /// (`true`) or detach it and its tape (`false`). It answers on `$4016`
+    /// (bit 0 out, bit 2 enable, D1 in) beside whatever is on the ports, so
+    /// it goes with the Family BASIC keyboard on port 1. Opt-in: with none
+    /// attached `$4016` is byte-identical. See `crate::data_recorder`.
+    pub fn set_data_recorder_attached(&mut self, attached: bool) {
+        self.bus.set_data_recorder_attached(attached);
+    }
+
+    /// v3.7.4 (IN-3) — the attached Data Recorder, if any.
+    #[must_use]
+    pub fn data_recorder(&self) -> Option<&crate::data_recorder::DataRecorder> {
+        self.bus.data_recorder()
+    }
+
+    /// v3.7.4 (IN-3) — the Data Recorder's transport mode, `None` with no
+    /// recorder attached.
+    #[must_use]
+    pub fn tape_mode(&self) -> Option<crate::data_recorder::TapeMode> {
+        self.bus
+            .data_recorder()
+            .map(crate::data_recorder::DataRecorder::mode)
+    }
+
+    /// v3.7.4 (IN-3) — set the transport mode (Play, Record, Stop), attaching
+    /// a recorder with a blank tape if none is attached.
+    pub fn set_tape_mode(&mut self, mode: crate::data_recorder::TapeMode) {
+        self.bus.set_data_recorder_attached(true);
+        if let Some((r, cycle)) = self.bus.data_recorder_mut() {
+            r.set_mode(mode, cycle);
+        }
+    }
+
+    /// v3.7.4 (IN-3) — stop and rewind the tape to its start. No-op with no
+    /// recorder attached.
+    pub fn tape_rewind(&mut self) {
+        if let Some((r, cycle)) = self.bus.data_recorder_mut() {
+            r.rewind(cycle);
+            self.tape_rewound_this_frame = true;
+        }
+    }
+
+    /// v3.7.4 (review on #739) — stop and rewind the tape for the start of a
+    /// power-on movie, without staging a rewind event: a movie records the
+    /// transport, not the tape's starting place, so recording and replay both
+    /// begin at the start of a stopped tape.
+    pub(crate) fn rewind_tape_for_movie(&mut self) {
+        if let Some((r, cycle)) = self.bus.data_recorder_mut() {
+            r.rewind(cycle);
+        }
+    }
+
+    /// v3.7.4 (IN-3) — whether [`Self::tape_rewind`] was called since the
+    /// current frame started (what a movie recorder captures).
+    #[must_use]
+    pub const fn tape_rewound_this_frame(&self) -> bool {
+        self.tape_rewound_this_frame
+    }
+
+    /// v3.7.4 (IN-3) — put a WAV recording on the tape (attaching a recorder
+    /// if none is attached), stopped at its start.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::data_recorder::TapeError`] for a file the loader cannot read;
+    /// the tape is then unchanged.
+    pub fn tape_load_wav(&mut self, wav: &[u8]) -> Result<(), crate::data_recorder::TapeError> {
+        let samples = crate::data_recorder::decode_wav(wav)?;
+        self.bus.set_data_recorder_attached(true);
+        match self.bus.data_recorder_mut() {
+            Some((r, cycle)) => r.load_samples(&samples, cycle),
+            None => Ok(()),
+        }
+    }
+
+    /// v3.7.4 (IN-3) — the tape as a WAV file (including a recording in
+    /// progress), `None` with no recorder attached.
+    #[must_use]
+    pub fn tape_to_wav(&self) -> Option<alloc::vec::Vec<u8>> {
+        let cycle = self.bus.cycle();
+        self.bus.data_recorder().map(|r| r.to_wav(cycle))
     }
 
     /// v1.1.0 beta.1 (T-110-B4) — set (`Some`) or clear (`None`) a per-game
