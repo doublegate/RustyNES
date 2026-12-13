@@ -1314,7 +1314,9 @@ impl Rainbow {
             || routine > 2
             || (rts_fetched && routine == 0)
             // The saw's accumulator is cleared with its step at 0.
-            || (saw.step == 0 && saw.acc != 0)
+            // The accumulator gains the rate (at most 63) on each odd step
+            // from 0, so before it can wrap (steps 0-7) it is bounded.
+            || (saw.step < 8 && u16::from(saw.acc) > 63 * u16::from(saw.step.div_ceil(2)))
             || enables.iter().any(|&e| e > 1)
             // A disabled channel's duty step (and the saw's accumulator) is
             // held at 0 by the `$41A2` / `$41A5` / `$41A8` write.

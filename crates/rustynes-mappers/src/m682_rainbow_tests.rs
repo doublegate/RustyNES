@@ -2043,3 +2043,28 @@ fn a_running_saw_round_trips_through_save_state_at_every_step() {
             .unwrap_or_else(|e| panic!("cycle {cycle}: {e:?}"));
     }
 }
+
+#[test]
+fn load_state_bounds_the_early_saw_accumulator() {
+    let mut m = board();
+    m.cpu_write(0x41A8, 0x80);
+    let blob = m.save_state();
+    // Two pulses (7 bytes each), then the saw: rate, period (2), enabled,
+    // timer (2), step, acc.
+    let step_at = FIXED_STATE_LEN + 14 + 6;
+    let acc_at = step_at + 1;
+    let with = |step: u8, acc: u8| {
+        let mut b = blob.clone();
+        b[step_at] = step;
+        b[acc_at] = acc;
+        b
+    };
+    assert!(
+        m.load_state(&with(1, 63)).is_ok(),
+        "step 1 after one add of 63"
+    );
+    assert!(m.load_state(&with(1, 64)).is_err(), "more than one add");
+    assert!(m.load_state(&with(3, 126)).is_ok());
+    assert!(m.load_state(&with(3, 127)).is_err());
+    assert!(m.load_state(&with(9, 0xF8)).is_ok(), "may have wrapped");
+}

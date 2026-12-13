@@ -437,7 +437,7 @@ fn the_oam_routine_survives_interrupts() {
 /// `JSR $4282` 1,024 times, so the fetches land at drifting points of both
 /// routines, their `RTS`s included. A DMA that stranded the slow update
 /// would make the next `JSR $4282` its third byte (`STA $2004`), storing A
-/// to OAM[0]; every pass checks OAM[0] and counts failures in `$14`.
+/// to OAM[0]; every pass checks OAM[0] and sets the sticky flag `$14`.
 #[test]
 fn the_oam_routines_survive_dmc_dma() {
     #[rustfmt::skip]
@@ -458,10 +458,10 @@ fn the_oam_routines_survive_dmc_dma() {
         0x20, 0x82, 0x42,                         // JSR $4282
         0xA9, 0x00, 0x8D, 0x03, 0x20,
         0xAD, 0x04, 0x20, 0xC9, 0x5A,             // OAM[0] == $5A?
-        0xF0, 0x02, 0xE6, 0x14,                   // else count it
-        0xC6, 0x15, 0xD0, 0xE3, 0xC6, 0x16, 0xD0, 0xDF,
+        0xF0, 0x04, 0xA9, 0x01, 0x85, 0x14,       // else flag it (sticky)
+        0xC6, 0x15, 0xD0, 0xE1, 0xC6, 0x16, 0xD0, 0xDD,
         0xA9, 0x77, 0x85, 0x12,                   // done
-        0x4C, 0x69, 0x80,                         // JMP *
+        0x4C, 0x6B, 0x80,                         // JMP *
     ];
     let mut nes = Nes::from_rom(&synthetic(&code)).expect("synthetic 682 parses");
     for _ in 0..90 {
