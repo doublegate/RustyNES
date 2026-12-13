@@ -555,7 +555,7 @@ top-level licence file (readable metadata under MD-5) or from this document.
 Nothing here clears a file: the classifications are offered for human and
 expert review.
 
-### Resolved in v3.7.4 (#PRNUM)
+### Resolved in v3.7.4 (#737)
 
 | File | Emulator | Classification and evidence | Now recorded |
 | --- | --- | --- | --- |

@@ -589,7 +589,7 @@ cycle-accurate core later replaced.
   unchanged.
 
 - **The remaining reference-emulator citations are classified and attributed
-  (T-PROV-OPEN-QUESTIONS, #PRNUM, documentation and comments only).** Every
+  (T-PROV-OPEN-QUESTIONS, #737, documentation and comments only).** Every
   row of §9 of `docs/originality-and-provenance.md` was classified as derived,
   comparison or uncertain from RustyNES's own code, comments, history and
   docs; no reference-emulator source was opened. Newly attributed, each with a
