@@ -2238,6 +2238,9 @@ impl Fds {
                 self.insert_not_ready = INSERT_NOT_READY_CYCLES;
                 // A freshly inserted disk must spin up on the next motor-on.
                 self.spun_up = false;
+                // A byte handed to `$4024` for the old medium is not data for
+                // the new one: an insert or swap abandons it.
+                self.write_latch_pending = false;
                 self.rebuild_wire();
             }
             Some(_) => { /* out of range: ignore */ }
@@ -2246,13 +2249,10 @@ impl Fds {
                 self.insert_not_ready = 0;
                 self.end_of_head = false;
                 self.spun_up = false;
+                // An eject abandons a pending `$4024` byte too.
+                self.write_latch_pending = false;
                 self.rebuild_wire();
             }
-        }
-        // A byte handed to `$4024` for the old medium is not data for the new
-        // one (or for none): an eject or swap abandons it.
-        if !matches!(side, Some(i) if i >= self.disk.side_count()) {
-            self.write_latch_pending = false;
         }
         // Recompute whether a transfer can run given the new inserted state.
         self.update_transfer_state();
@@ -2820,9 +2820,10 @@ impl Mapper for Fds {
         disk_flags |= u8::from(self.spun_up) << 2;
         disk_flags |= u8::from(self.write_latch_pending) << 3;
         out.push(disk_flags);
-        // v4 tail (Capstone): continuous head-seek model state. Strictly
-        // additive after the v3 disk tail — v1/v2/v3 blobs restore with the
-        // model disabled and `pre_rewind_head` = 0 (the byte-identical default).
+        // v4 tail (Capstone): continuous head-seek model state, after the v3
+        // disk tail. Only v4 and v5 blobs load (v1-v3 are refused since
+        // v2.9.8, ADR 0042), so every accepted blob carries the disk-flags
+        // byte above and restores each of its bits, bit 3 included.
         out.push(u8::from(self.analog_head_seek));
         out.extend_from_slice(&(self.pre_rewind_head as u32).to_le_bytes());
         // --- v5 watchdog tail ---
@@ -4828,6 +4829,7 @@ mod tests {
             let last_pos = fds.head;
             assert_eq!(last_pos, start + 3, "{place}: the body was transferred");
             let before: Vec<u8> = fds.wire[last_pos + 1..last_pos + 3].to_vec();
+            assert_ne!(before, [0x55, 0x55], "{place}: the ack value must show");
             // The last byte, then D4 before it loads (the sibling's order).
             fds.cpu_write(0x4024, 0xAF);
             fds.cpu_write(0x4025, 0b0111_0000);
@@ -4923,6 +4925,38 @@ mod tests {
             !fds.write_latch_pending,
             "a disabled $4024 write is no data"
         );
+    }
+
+    #[test]
+    fn a_read_byte_time_consumes_the_pending_write_latch() {
+        // A read byte time passes the $4024 load point, so a byte handed over
+        // before it is no data for a later D4-set write transfer.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        fds.cpu_write(0x4025, 0b0110_0000);
+        fds.cpu_write(0x4024, 0xAF);
+        assert!(fds.write_latch_pending);
+        fds.deliver_byte();
+        assert!(!fds.write_latch_pending, "the read byte time consumed it");
+    }
+
+    #[test]
+    fn a_refused_legacy_blob_leaves_the_pending_write_latch_untouched() {
+        // load_state accepts only v4 and v5 (ADR 0042): a v3 blob is refused
+        // before anything is written, so there is no legacy restore path that
+        // could skip the disk-flags byte, and a refused load keeps the live
+        // state as it was.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        fds.cpu_write(0x4025, 0b0110_0000);
+        fds.cpu_write(0x4024, 0xAF);
+        let mut blob = fds.save_state();
+        blob[0] = 3;
+        assert!(matches!(
+            fds.load_state(&blob),
+            Err(MapperError::UnsupportedVersion(3))
+        ));
+        assert!(fds.write_latch_pending, "the refused load wrote nothing");
     }
 
     #[test]
