@@ -628,6 +628,11 @@ impl AttestationBuilder {
         // fixed-size canonical record (`None` folds in as all zeros).
         self.hash
             .write(&movie_extra::attestation_bytes(input.extra.as_ref()));
+        // v3.7.4 — the Data Recorder, folded in only on a frame that has one
+        // (`attestation_tape_bytes`), so earlier movies attest unchanged.
+        if let Some(tape) = movie_extra::attestation_tape_bytes(input.extra.as_ref()) {
+            self.hash.write(&tape);
+        }
         self.hash.write(framebuffer);
         self.frame_count = self.frame_count.saturating_add(1);
         if self
@@ -1435,6 +1440,10 @@ pub fn power_on_for_movie(nes: &mut Nes) {
     // Not `sram_mut().fill(0)`: on a flash board (v2.9.6) the save is the PRG
     // image, and a never-saved flash is the ROM as loaded, not zeros.
     nes.clear_save_data();
+    // v3.7.4 (review on #739): the Data Recorder's tape starts rewound and
+    // stopped. A movie carries the transport but not the tape's place, so a
+    // tape left mid-way would replay from a different sample.
+    nes.rewind_tape_for_movie();
     // Codes captured from this same machine always decode again.
     let reapplied = options.apply_live(nes);
     debug_assert!(reapplied.is_ok(), "captured options re-apply");
@@ -2159,6 +2168,27 @@ mod tests {
         assert_eq!(nes.sram()[0], 0x5A, "a plain power cycle keeps battery RAM");
         power_on_for_movie(&mut nes);
         assert_eq!(nes.sram(), fresh.sram());
+    }
+
+    /// v3.7.4 (review on #739) — a power-on movie starts with the tape
+    /// rewound and stopped, and without a staged rewind event.
+    #[test]
+    fn power_on_for_movie_rewinds_and_stops_the_tape() {
+        let mut nes = Nes::from_rom(&synth_nrom_battery()).unwrap();
+        let wav = crate::data_recorder::encode_wav(&alloc::vec![true; 50_000]);
+        nes.tape_load_wav(&wav).unwrap();
+        nes.set_tape_mode(crate::data_recorder::TapeMode::Playing);
+        for _ in 0..3 {
+            nes.run_frame();
+        }
+        let cycle = nes.bus().cycle();
+        assert!(nes.data_recorder().unwrap().position_at(cycle) > 0);
+        power_on_for_movie(&mut nes);
+        let r = nes.data_recorder().unwrap();
+        assert_eq!(r.mode(), crate::data_recorder::TapeMode::Stopped);
+        assert_eq!(r.position_at(nes.bus().cycle()), 0);
+        assert_eq!(r.len(), 50_000, "the tape itself is kept");
+        assert!(!nes.tape_rewound_this_frame(), "no rewind event staged");
     }
 
     #[test]

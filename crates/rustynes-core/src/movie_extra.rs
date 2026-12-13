@@ -21,6 +21,8 @@
 //! | `set_vs_service` | [`ExtraInput::vs_service`] |
 //! | `set_disk_side` | [`ExtraInput::disk_side`] |
 //! | `scan_barcode` | [`ExtraInput::barcode`] |
+//! | `set_data_recorder_attached`, `set_tape_mode` (v3.7.4) | [`ExtraInput::tape`] |
+//! | `tape_rewind` (v3.7.4) | [`ExtraInput::tape_rewind`] |
 //!
 //! Not inputs, and so not here: the Vs. DIP switches, the Four Score and the
 //! Vs. PPU type are configuration, recorded once in the movie's
@@ -55,6 +57,7 @@
 
 use alloc::vec::Vec;
 
+use crate::data_recorder::TapeMode;
 use crate::input_device::InputDevice;
 use crate::nes::Nes;
 use crate::save_state::{BinReader, BinWriter};
@@ -120,6 +123,22 @@ pub enum DeviceInput {
     KonamiHyperShot(u8),
     /// Bandai Hyper Shot: the 8-sensor mask ([`Nes::set_bandai_hyper_shot`]).
     BandaiHyperShot(u8),
+    /// v3.7.4 — Hori Track ([`Nes::set_hori_track`]).
+    HoriTrack {
+        /// Embedded pad, [`crate::Buttons`] bit order.
+        buttons: u8,
+        /// Axis 1, -8..=7.
+        axis1: i8,
+        /// Axis 2, -8..=7.
+        axis2: i8,
+        /// Speed switch at Lo.
+        speed_lo: bool,
+        /// Rotation mode switch at L.
+        rotation_l: bool,
+    },
+    /// v3.7.4 — Famicom Network Controller: the 24-bit held mask in read
+    /// order ([`Nes::set_network_controller`]).
+    NetworkController(u32),
 }
 
 /// The largest [`DeviceInput`] payload, in bytes (a keyboard's 9 rows).
@@ -153,6 +172,14 @@ impl DeviceInput {
             Some(InputDevice::SuborKeyboard(k)) => Self::SuborKeyboard(k.keys),
             Some(InputDevice::KonamiHyperShot(h)) => Self::KonamiHyperShot(h.buttons),
             Some(InputDevice::BandaiHyperShot(b)) => Self::BandaiHyperShot(b.sensors),
+            Some(InputDevice::HoriTrack(h)) => Self::HoriTrack {
+                buttons: h.buttons,
+                axis1: h.axis1,
+                axis2: h.axis2,
+                speed_lo: h.speed_lo,
+                rotation_l: h.rotation_l,
+            },
+            Some(InputDevice::NetworkController(n)) => Self::NetworkController(n.buttons),
         }
     }
 
@@ -188,6 +215,14 @@ impl DeviceInput {
             Self::SuborKeyboard(k) => nes.set_subor_keyboard(port, k),
             Self::KonamiHyperShot(b) => nes.set_konami_hyper_shot(port, b),
             Self::BandaiHyperShot(b) => nes.set_bandai_hyper_shot(port, b),
+            Self::HoriTrack {
+                buttons,
+                axis1,
+                axis2,
+                speed_lo,
+                rotation_l,
+            } => nes.set_hori_track(port, buttons, axis1, axis2, speed_lo, rotation_l),
+            Self::NetworkController(b) => nes.set_network_controller(port, b),
         }
     }
 
@@ -204,6 +239,8 @@ impl DeviceInput {
             Self::SuborKeyboard(_) => 7,
             Self::KonamiHyperShot(_) => 8,
             Self::BandaiHyperShot(_) => 9,
+            Self::HoriTrack { .. } => 10,
+            Self::NetworkController(_) => 11,
         }
     }
 
@@ -253,6 +290,25 @@ impl DeviceInput {
             Self::BandaiHyperShot(b) => {
                 out[0] = b;
                 1
+            }
+            // The axes are clamped as the device clamps them on `set`.
+            Self::HoriTrack {
+                buttons,
+                axis1,
+                axis2,
+                speed_lo,
+                rotation_l,
+            } => {
+                out[0] = buttons;
+                out[1] = axis1.clamp(-8, 7).to_le_bytes()[0];
+                out[2] = axis2.clamp(-8, 7).to_le_bytes()[0];
+                out[3] = u8::from(speed_lo) | (u8::from(rotation_l) << 1);
+                4
+            }
+            Self::NetworkController(b) => {
+                let b = b & crate::input_device::NETWORK_CONTROLLER_MASK;
+                out[..3].copy_from_slice(&b.to_le_bytes()[..3]);
+                3
             }
         }
     }
@@ -327,6 +383,34 @@ impl DeviceInput {
                 Self::KonamiHyperShot(b)
             }
             9 => Self::BandaiHyperShot(r.u8().map_err(|_| EOF)?),
+            10 => {
+                let buttons = r.u8().map_err(|_| EOF)?;
+                let axis1 = r.i8().map_err(|_| EOF)?;
+                let axis2 = r.i8().map_err(|_| EOF)?;
+                if !(-8..=7).contains(&axis1) || !(-8..=7).contains(&axis2) {
+                    return Err("a Hori Track axis is outside -8..=7");
+                }
+                let switches = r.u8().map_err(|_| EOF)?;
+                if switches > 0b11 {
+                    return Err("a Hori Track switch byte has bits beyond speed and rotation");
+                }
+                Self::HoriTrack {
+                    buttons,
+                    axis1,
+                    axis2,
+                    speed_lo: switches & 1 != 0,
+                    rotation_l: switches & 2 != 0,
+                }
+            }
+            11 => {
+                let mut b = [0u8; 4];
+                r.read_into(&mut b[..3]).map_err(|_| EOF)?;
+                let mask = u32::from_le_bytes(b);
+                if mask & !crate::input_device::NETWORK_CONTROLLER_MASK != 0 {
+                    return Err("a Network Controller mask sets its always-0 bit 22");
+                }
+                Self::NetworkController(mask)
+            }
             _ => return Err("an expansion device tag this build does not know"),
         };
         Ok(dev)
@@ -360,6 +444,14 @@ pub struct ExtraInput {
     /// A Datach barcode swiped just before this frame (an event: set on the
     /// one frame the scan was made before, `None` on every other).
     pub barcode: Option<Barcode>,
+    /// v3.7.4 (IN-3) — the Data Recorder's transport, or `None` with no
+    /// recorder attached. The tape's CONTENTS are a medium the host loads,
+    /// like an FDS image, and are not in the movie: a replay needs the same
+    /// tape (a blank one for a movie that only records to it).
+    pub tape: Option<TapeMode>,
+    /// v3.7.4 (IN-3) — the tape was rewound just before this frame (an
+    /// event, like [`Self::barcode`]).
+    pub tape_rewind: bool,
 }
 
 impl ExtraInput {
@@ -384,6 +476,8 @@ impl ExtraInput {
                 .and_then(|s| u8::try_from(s).ok())
                 .filter(|&s| s != DISK_EJECTED),
             barcode: nes.barcode_this_frame(),
+            tape: nes.tape_mode(),
+            tape_rewind: nes.tape_rewound_this_frame(),
         }
     }
 
@@ -419,6 +513,16 @@ impl ExtraInput {
         if let Some(code) = &self.barcode {
             let _ = nes.scan_barcode_code(code);
         }
+        // The rewind happened before the level was read, so it goes first.
+        if self.tape_rewind {
+            nes.tape_rewind();
+        }
+        if nes.tape_mode() != self.tape {
+            match self.tape {
+                None => nes.set_data_recorder_attached(false),
+                Some(mode) => nes.set_tape_mode(mode),
+            }
+        }
     }
 
     /// This frame's inputs with the barcode event removed: what the next
@@ -426,6 +530,7 @@ impl ExtraInput {
     #[must_use]
     pub const fn held(mut self) -> Self {
         self.barcode = None;
+        self.tape_rewind = false;
         self
     }
 }
@@ -465,6 +570,14 @@ const EV_VS_SERVICE: u8 = 0x05;
 const EV_DISK: u8 = 0x06;
 /// `digit count: u8` (8 or 13), then that many digits 0..=9.
 const EV_BARCODE: u8 = 0x07;
+/// v3.7.4 — `mode: u8` (a [`TapeMode`] byte), `0xFF` = no recorder. An
+/// older build refuses the kind ("an input event kind this build does not
+/// know"), the house rule for an input it cannot replay.
+const EV_TAPE: u8 = 0x08;
+/// v3.7.4 — the tape was rewound (no payload).
+const EV_TAPE_REWIND: u8 = 0x09;
+/// The [`EV_TAPE`] byte for "no recorder attached".
+const TAPE_ABSENT: u8 = 0xFF;
 
 /// Smallest event on disk: frame (4) + kind (1), for the allocation bound.
 const MIN_EVENT_LEN: usize = 5;
@@ -539,6 +652,13 @@ pub fn encode_events<'a>(frames: impl Iterator<Item = Option<&'a ExtraInput>>) -
                     let digits = code.digits();
                     body.u8(digit_count(digits));
                     body.bytes(digits);
+                }
+                if c.tape != base.tape {
+                    ev(EV_TAPE, &mut body);
+                    body.u8(c.tape.map_or(TAPE_ABSENT, TapeMode::to_byte));
+                }
+                if c.tape_rewind {
+                    ev(EV_TAPE_REWIND, &mut body);
                 }
             }
         }
@@ -655,6 +775,17 @@ fn read_event(
             Event::Disk((side != DISK_EJECTED).then_some(side))
         }
         EV_BARCODE => Event::Barcode(read_barcode(r)?),
+        EV_TAPE => {
+            let b = r.u8().map_err(|_| EOF)?;
+            if b == TAPE_ABSENT {
+                Event::Tape(None)
+            } else {
+                Event::Tape(Some(
+                    TapeMode::from_byte(b).ok_or("a tape event names an unknown transport mode")?,
+                ))
+            }
+        }
+        EV_TAPE_REWIND => Event::TapeRewind,
         _ => return Err("an input event kind this build does not know"),
     };
     Ok((frame, kind, ev))
@@ -692,6 +823,11 @@ fn apply_event(state: &mut ExtraInput, ev: Event) -> bool {
             state.barcode = Some(code);
             true
         }
+        Event::Tape(v) => replace(&mut state.tape, v),
+        Event::TapeRewind => {
+            state.tape_rewind = true;
+            true
+        }
         // The caller handles presence before calling this.
         Event::Presence(_) => false,
     }
@@ -721,6 +857,8 @@ enum Event {
     Service(bool),
     Disk(Option<u8>),
     Barcode(Barcode),
+    Tape(Option<TapeMode>),
+    TapeRewind,
 }
 
 /// Bytes [`attestation_bytes`] produces per frame.
@@ -757,6 +895,24 @@ pub fn attestation_bytes(extra: Option<&ExtraInput>) -> [u8; ATTESTATION_EXTRA_L
         out[at + 1..at + 1 + d.len()].copy_from_slice(d);
     }
     out
+}
+
+/// v3.7.4 — the Data Recorder's part of a frame's attestation record, or
+/// `None` when the frame has no recorder and no rewind.
+///
+/// Kept out of [`attestation_bytes`] so that every movie recorded without a
+/// recorder (all of them before v3.7.4) hashes exactly as it did: the record
+/// grows only on the frames that carry the new input.
+#[must_use]
+pub fn attestation_tape_bytes(extra: Option<&ExtraInput>) -> Option<[u8; 2]> {
+    let e = extra?;
+    if e.tape.is_none() && !e.tape_rewind {
+        return None;
+    }
+    Some([
+        e.tape.map_or(TAPE_ABSENT, TapeMode::to_byte),
+        u8::from(e.tape_rewind),
+    ])
 }
 
 #[cfg(test)]
@@ -809,6 +965,71 @@ mod tests {
         assert_eq!(back, frames);
         // And it is canonical: re-encoding gives the same bytes.
         assert_eq!(encode_events(back.iter().map(Option::as_ref)), block);
+    }
+
+    /// v3.7.4 — a stream exercising the new device tags and the tape
+    /// transport events.
+    fn v374_stream() -> Vec<Option<ExtraInput>> {
+        let mut a = ExtraInput::default();
+        a.devices[0] = DeviceInput::NetworkController(0b1 | (1 << 18) | (1 << 23));
+        a.devices[1] = DeviceInput::HoriTrack {
+            buttons: 0x81,
+            axis1: -8,
+            axis2: 7,
+            speed_lo: true,
+            rotation_l: false,
+        };
+        a.tape = Some(TapeMode::Recording);
+        let mut b = a;
+        b.tape = Some(TapeMode::Stopped);
+        b.tape_rewind = true;
+        let mut c = b.held();
+        c.tape = Some(TapeMode::Playing);
+        let mut d = c;
+        d.tape = None;
+        vec![None, Some(a), Some(b), Some(c), Some(d)]
+    }
+
+    #[test]
+    fn v374_devices_and_tape_events_round_trip_exactly() {
+        let frames = v374_stream();
+        let block = encode_events(frames.iter().map(Option::as_ref));
+        let back = decode_events(&block, frames.len()).expect("decodes");
+        assert_eq!(back, frames);
+        assert_eq!(encode_events(back.iter().map(Option::as_ref)), block);
+        assert!(back[2].unwrap().tape_rewind);
+        assert!(!back[3].unwrap().tape_rewind, "a rewind is one frame long");
+    }
+
+    #[test]
+    fn tape_and_device_payloads_are_validated() {
+        let on = (0, EV_EXTRA_ON, &[][..]);
+        // Unknown transport mode.
+        assert!(decode_events(&raw(&[on, (0, EV_TAPE, &[3])]), 1).is_err());
+        // Network Controller with the always-0 bit 22 set.
+        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[0, 11, 0, 0, 0x40])]), 1).is_err());
+        // Hori Track axis out of range.
+        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 8, 0, 0])]), 1).is_err());
+        // Hori Track switch byte with a stray bit.
+        assert!(decode_events(&raw(&[on, (0, EV_DEVICE, &[1, 10, 0, 0, 0, 4])]), 1).is_err());
+        // And the valid forms decode.
+        assert!(
+            decode_events(&raw(&[on, (0, EV_TAPE, &[TAPE_ABSENT])]), 1).is_err(),
+            "absent repeats the neutral value"
+        );
+        assert!(decode_events(&raw(&[on, (0, EV_TAPE, &[1])]), 1).is_ok());
+    }
+
+    #[test]
+    fn frames_without_a_recorder_attest_as_before() {
+        assert_eq!(attestation_tape_bytes(None), None);
+        assert_eq!(attestation_tape_bytes(Some(&ExtraInput::default())), None);
+        let frames = v374_stream();
+        assert_eq!(
+            attestation_tape_bytes(frames[1].as_ref()),
+            Some([TapeMode::Recording.to_byte(), 0])
+        );
+        assert_eq!(attestation_tape_bytes(frames[2].as_ref()), Some([0, 1]));
     }
 
     #[test]

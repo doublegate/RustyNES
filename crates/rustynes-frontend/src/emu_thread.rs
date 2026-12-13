@@ -127,6 +127,8 @@ pub struct SharedInput {
     konami_hyper_shot: AtomicU8,
     /// v1.3.0 Workstream F1 — Bandai Hyper Shot sensor mask.
     bandai_hyper_shot: AtomicU8,
+    /// v3.7.4 (IN-4) — Network Controller extra keys.
+    network_keys: AtomicU16,
 }
 
 impl SharedInput {
@@ -160,6 +162,8 @@ impl SharedInput {
                 ExpansionDevice::SuborKeyboard => 7,
                 ExpansionDevice::KonamiHyperShot => 8,
                 ExpansionDevice::BandaiHyperShot => 9,
+                ExpansionDevice::HoriTrack => 10,
+                ExpansionDevice::NetworkController => 11,
             },
             Ordering::Relaxed,
         );
@@ -192,6 +196,8 @@ impl SharedInput {
             .store(inputs.konami_hyper_shot, Ordering::Relaxed);
         self.bandai_hyper_shot
             .store(inputs.bandai_hyper_shot, Ordering::Relaxed);
+        self.network_keys
+            .store(inputs.network_keys, Ordering::Relaxed);
     }
 
     /// Reconstruct the [`FrameInputs`] the emu thread feeds to the produce
@@ -220,6 +226,8 @@ impl SharedInput {
                 7 => ExpansionDevice::SuborKeyboard,
                 8 => ExpansionDevice::KonamiHyperShot,
                 9 => ExpansionDevice::BandaiHyperShot,
+                10 => ExpansionDevice::HoriTrack,
+                11 => ExpansionDevice::NetworkController,
                 _ => ExpansionDevice::None,
             },
             #[allow(clippy::cast_possible_truncation)]
@@ -245,6 +253,7 @@ impl SharedInput {
             },
             konami_hyper_shot: self.konami_hyper_shot.load(Ordering::Relaxed),
             bandai_hyper_shot: self.bandai_hyper_shot.load(Ordering::Relaxed),
+            network_keys: self.network_keys.load(Ordering::Relaxed),
         }
     }
 }
@@ -1277,6 +1286,7 @@ mod tests {
             family_keyboard: [0x01, 0x80, 0x00, 0xFF, 0x10, 0x00, 0x00, 0x00, 0x55],
             konami_hyper_shot: 0b1011,
             bandai_hyper_shot: 0b1100_0011,
+            network_keys: 0b1000_0000_0000_0101,
         };
         si.publish(&inputs);
         let got = si.load();
@@ -1301,6 +1311,7 @@ mod tests {
         );
         assert_eq!(got.konami_hyper_shot, 0b1011);
         assert_eq!(got.bandai_hyper_shot, 0b1100_0011);
+        assert_eq!(got.network_keys, 0b1000_0000_0000_0101);
     }
 
     #[test]
@@ -1325,6 +1336,7 @@ mod tests {
             family_keyboard: [0; 9],
             konami_hyper_shot: 0,
             bandai_hyper_shot: 0,
+            network_keys: 0,
         };
         si.publish(&inputs);
         assert_eq!(si.load().mouse_nes, (u16::MAX, u16::MAX));

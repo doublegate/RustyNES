@@ -845,23 +845,30 @@ impl SnesMouseState {
 /// positions reported as `1` / not-pressed).
 pub const FAMILY_KEYBOARD_KEYS: usize = 72;
 
-/// Number of selectable rows in the Family BASIC keyboard matrix.
+/// Number of key rows in the Family BASIC keyboard matrix.
 const FAMILY_KEYBOARD_ROWS: usize = 9;
+
+/// The keyless tenth row the row counter reaches after the last key row
+/// (v3.7.4: the wiki's "keyless 10th row"; incrementing past it wraps to 0).
+const FAMILY_KEYBOARD_KEYLESS_ROW: u8 = 9;
 
 /// The Famicom **Family BASIC keyboard** overlay state.
 ///
 /// Per the `NESdev` "Family BASIC Keyboard" page, the keyboard is a `9 x 8`
-/// switch matrix (with the data-recorder lines unused here) read through the
-/// expansion port but software-visible on `$4017`. The protocol:
+/// switch matrix scanned by a CD4017 decade counter and read through the
+/// expansion port on `$4017`. The protocol (v3.7.4: rewritten to the page's
+/// `xxxx xKCR` layout; until then bit 0 was taken for the column and bit 1 for
+/// a rising-edge clock, which Family BASIC's own scan could not drive):
 ///
-/// - **`$4016` write** — bit 0 (the "column" select; 0 selects the low 4 keys
-///   of the current row, 1 selects the high 4) and bit 1 (a clock; a 0->1
-///   transition advances to the next row). Bit 2 enables the keyboard matrix;
-///   when bit 2 is 0 the matrix is disabled and `$4017` reads `1`s. Writing
-///   bit 1 = 0 while bit 2 = 1 **resets** the row counter to 0.
-/// - **`$4017` read** — bits 4..1 carry the four key switches of the currently
-///   selected (row, column-half), **active-low** (0 = pressed). There are 9
-///   rows x 2 halves = 18 selectable groups of 4 keys = 72 key positions.
+/// - **`$4016` write** — bit 0 (R) resets the counter to the first row; bit 1
+///   (C) selects the column half (0 = low four keys, 1 = high four), and a
+///   high-to-low change of C advances to the next row; bit 2 (K) enables the
+///   matrix. After the nine key rows the counter reaches a keyless tenth row,
+///   and advancing from it wraps to the first.
+/// - **`$4017` read** — bits 4..1 carry the four key switches of the selected
+///   (row, column half), **active-low** (0 = held). With the matrix disabled
+///   every switch reads 0; the keyless row reads all 1s (nothing held). *Lode
+///   Runner* detects the keyboard on exactly those two facts.
 ///
 /// We model the live pressed state as a 72-bit key bitmap (`[u8; 9]`, one byte
 /// per row: low nibble = column-half 0, high nibble = column-half 1) and the
@@ -872,15 +879,16 @@ pub struct FamilyKeyboardState {
     /// Per-row key bitmap. `keys[row]` bits 0..=3 = column-half 0 keys, bits
     /// 4..=7 = column-half 1 keys. A set bit = that key is held.
     pub(crate) keys: [u8; FAMILY_KEYBOARD_ROWS],
-    /// Current matrix row (0..=8); wraps/saturates at the last row.
+    /// Current matrix row: 0..=8 are the key rows, 9 the keyless row.
     pub(crate) row: u8,
-    /// Column-half select (bit 0 of the last `$4016` write): 0 = low nibble,
-    /// 1 = high nibble.
+    /// Column-half select, C (bit 1 of the last `$4016` write): 0 = low
+    /// nibble, 1 = high nibble. Its high-to-low change advances the row.
     pub(crate) column: bool,
     /// Whether the matrix is enabled (bit 2 of the last `$4016` write). When
-    /// disabled, `$4017` reads return all-`1` (no keys).
+    /// disabled, `$4017` reads return `0` on all four key lines.
     pub(crate) enabled: bool,
-    /// Last clock level (bit 1 of `$4016`); a 0->1 edge advances the row.
+    /// The reset line, R (bit 0 of the last `$4016` write). Held only for the
+    /// save state; the reset acts on each write that sets it.
     pub(crate) clock: bool,
 }
 
@@ -927,37 +935,40 @@ impl FamilyKeyboardState {
         }
     }
 
-    /// Handle a `$4016` write: latch column select (bit 0), advance the row on a
-    /// clock (bit 1) rising edge, set the matrix-enable (bit 2). A clock low
-    /// while enabled resets the row counter to 0.
+    /// Handle a `$4016` write: R (bit 0) resets the row counter, a
+    /// high-to-low change of C (bit 1) advances it (the keyless row wraps to
+    /// the first), C selects the column half, and K (bit 2) enables the
+    /// matrix. Family BASIC's scan is `$05`, then `$04` / `$06` per row.
     pub const fn write_strobe(&mut self, value: u8) {
-        let column = value & 0x01 != 0;
-        let clock = value & 0x02 != 0;
+        let reset = value & 0x01 != 0;
+        let column = value & 0x02 != 0;
         let enabled = value & 0x04 != 0;
-        if enabled {
-            if clock && !self.clock {
-                // Rising clock edge: advance to the next row (saturate at last).
-                if (self.row as usize) < FAMILY_KEYBOARD_ROWS - 1 {
-                    self.row += 1;
-                }
-            } else if !clock {
-                // Clock low (while enabled): reset to the first row.
-                self.row = 0;
-            }
+        if reset {
+            self.row = 0;
+        } else if self.column && !column {
+            self.row = if self.row >= FAMILY_KEYBOARD_KEYLESS_ROW {
+                0
+            } else {
+                self.row + 1
+            };
         }
         self.column = column;
         self.enabled = enabled;
-        self.clock = clock;
+        self.clock = reset;
     }
 
     /// Read the device byte for a `$4017` access. The four selected key switches
-    /// are returned on bits 4..1, **active-low** (0 = pressed). When the matrix
-    /// is disabled, all four bits read `1` (no keys). The caller ORs in the
-    /// open-bus upper bits.
+    /// are returned on bits 4..1, **active-low** (0 = pressed). With the matrix
+    /// disabled all four read `0`; the keyless row reads all `1`. The caller
+    /// ORs in the open-bus upper bits.
     #[must_use]
     pub const fn read(&self) -> u8 {
         if !self.enabled {
-            // Disabled matrix: key switches all read high (not pressed).
+            // Disabled matrix: every line sits at 5 V, read back as 0.
+            return 0;
+        }
+        if self.row as usize >= FAMILY_KEYBOARD_ROWS {
+            // The keyless tenth row: nothing held.
             return 0b0001_1110;
         }
         let row = self.row as usize;
@@ -988,15 +999,11 @@ impl FamilyKeyboardState {
         enabled: bool,
         clock: bool,
     ) -> Self {
-        // Clamp the restored row to the matrix bound: a corrupt/malicious
-        // save-state must not be able to drive `read()`'s `self.keys[row]`
-        // out of bounds. The live `write_strobe` path already saturates the
-        // row at `FAMILY_KEYBOARD_ROWS - 1`; mirror that on restore.
-        let row = if (row as usize) >= FAMILY_KEYBOARD_ROWS {
-            #[allow(clippy::cast_possible_truncation)] // ROWS is small (9)
-            {
-                (FAMILY_KEYBOARD_ROWS - 1) as u8
-            }
+        // Clamp the restored row to the counter's range (the key rows plus
+        // the keyless row): a corrupt/malicious save-state must not drive a
+        // row the live `write_strobe` path cannot reach.
+        let row = if row > FAMILY_KEYBOARD_KEYLESS_ROW {
+            FAMILY_KEYBOARD_KEYLESS_ROW
         } else {
             row
         };
@@ -1235,6 +1242,370 @@ impl BandaiHyperShotState {
     }
 }
 
+/// A 24-bit serial report clocked out one bit per read, the shape the Hori
+/// Track and the Famicom Network Controller share (v3.7.4, IN-2 / IN-4).
+///
+/// Written from the `NESdev` "Hori Track" and "Famicom Network Controller"
+/// pages alone. Both devices behave like a standard controller stretched to
+/// 24 bits: while the strobe (`$4016` bit 0) is high the report is reloaded
+/// continuously and every read returns its first bit; the falling edge
+/// latches it; each read then returns the next bit, and reads after the 24th
+/// return 1 (the Network Controller page says so; for the Hori Track it is
+/// the same assumption, recorded as `BestEffort` in `docs/input-devices.md`).
+///
+/// `report` holds the bits in READ order: bit 0 is the first bit read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Serial24 {
+    /// The latched report still to be shifted out (bit 0 next).
+    shift: u32,
+    /// Reads served since the latch, saturating at 24.
+    count: u8,
+    /// Last strobe level (`$4016` bit 0).
+    strobe: bool,
+}
+
+/// Number of report bits in a [`Serial24`] report.
+const SERIAL24_BITS: u8 = 24;
+
+impl Serial24 {
+    /// Handle a `$4016` write against the current `report`.
+    const fn write_strobe(&mut self, value: u8, report: u32) {
+        let strobe = value & 0x01 != 0;
+        if strobe || self.strobe {
+            // High, or the falling edge: (re)load the report.
+            self.shift = report;
+            self.count = 0;
+        }
+        self.strobe = strobe;
+    }
+
+    /// The bit the next read returns, without shifting.
+    const fn peek(self, report: u32) -> u8 {
+        if self.strobe {
+            (report & 1) as u8
+        } else if self.count >= SERIAL24_BITS {
+            1
+        } else {
+            (self.shift & 1) as u8
+        }
+    }
+
+    /// Return the next bit and shift (no shift while the strobe is high).
+    const fn read(&mut self, report: u32) -> u8 {
+        let bit = self.peek(report);
+        if !self.strobe && self.count < SERIAL24_BITS {
+            self.shift >>= 1;
+            self.count += 1;
+        }
+        bit
+    }
+}
+
+/// Lowest value a Hori Track axis can report (signed 4-bit).
+pub const HORI_TRACK_AXIS_MIN: i8 = -8;
+/// Highest value a Hori Track axis can report (signed 4-bit).
+pub const HORI_TRACK_AXIS_MAX: i8 = 7;
+/// The Hori Track's two ID bits (report byte 3, bits 5-4).
+///
+/// The wiki says only "1 or 2 depending on version"; 1 is a `BestEffort` pick,
+/// recorded in `docs/input-devices.md`.
+pub const HORI_TRACK_ID: u8 = 1;
+
+/// The **Hori Track** trackball (v3.7.4, IN-2; NES 2.0 expansion device
+/// `$50`).
+///
+/// `BestEffort`, from the `NESdev` "Hori Track" page and the "Input devices"
+/// expansion-port table (strobe on OUT0, report on `$4017` D1). The report is
+/// three bytes:
+///
+/// ```text
+/// byte 1: the embedded standard controller, A first (LSB first)
+/// byte 2, MSB first: 7654 3210
+///                    |||| ++++- axis 2, signed 4 bit, XOR $F
+///                    ++++------ axis 1, signed 4 bit, XOR $F
+/// byte 3, MSB first: 7654 3210
+///                    |||| ++++- unknown (reported as 0)
+///                    ||++------ ID bits (HORI_TRACK_ID)
+///                    |+-------- speed switch (0: Hi, 1: Lo)
+///                    +--------- rotation mode switch (0: R, 1: L)
+/// ```
+///
+/// The speed switch scales the axis values inside the device, so the host
+/// supplies the axes as the console should see them; the switch is only
+/// reported. The device shares `$4017` with the standard player-2 pad (its
+/// bit is D1, the pad's is D0), see [`InputDevice::shares_port`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HoriTrackState {
+    /// Embedded pad, in [`crate::Buttons`] bit order (bit 0 = A ... bit 7 =
+    /// Right), 1 = pressed.
+    pub(crate) buttons: u8,
+    /// Axis 1, `HORI_TRACK_AXIS_MIN..=HORI_TRACK_AXIS_MAX`.
+    pub(crate) axis1: i8,
+    /// Axis 2, same range.
+    pub(crate) axis2: i8,
+    /// Speed switch at Lo.
+    pub(crate) speed_lo: bool,
+    /// Rotation mode switch at L.
+    pub(crate) rotation_l: bool,
+    serial: Serial24,
+}
+
+impl HoriTrackState {
+    /// A centred trackball, no buttons, both switches at their 0 position.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            buttons: 0,
+            axis1: 0,
+            axis2: 0,
+            speed_lo: false,
+            rotation_l: false,
+            serial: Serial24 {
+                shift: 0,
+                count: 0,
+                strobe: false,
+            },
+        }
+    }
+
+    /// Set the host-driven fields. The axes are clamped to the signed 4-bit
+    /// range the report can carry.
+    pub const fn set(
+        &mut self,
+        buttons: u8,
+        axis1: i8,
+        axis2: i8,
+        speed_lo: bool,
+        rotation_l: bool,
+    ) {
+        self.buttons = buttons;
+        self.axis1 = clamp_axis(axis1);
+        self.axis2 = clamp_axis(axis2);
+        self.speed_lo = speed_lo;
+        self.rotation_l = rotation_l;
+    }
+
+    /// The 24-bit report in read order (bit 0 = first bit read).
+    #[must_use]
+    pub const fn report(&self) -> u32 {
+        #[allow(clippy::cast_sign_loss)] // two's-complement nibble, by design
+        let a1 = ((self.axis1 as u8) & 0x0F) ^ 0x0F;
+        #[allow(clippy::cast_sign_loss)]
+        let a2 = ((self.axis2 as u8) & 0x0F) ^ 0x0F;
+        let byte2 = (a1 << 4) | a2;
+        let byte3 = ((self.rotation_l as u8) << 7)
+            | ((self.speed_lo as u8) << 6)
+            | ((HORI_TRACK_ID & 0b11) << 4);
+        // Bytes 2 and 3 go out MSB first, so they enter the read-order word
+        // bit-reversed.
+        (self.buttons as u32)
+            | ((byte2.reverse_bits() as u32) << 8)
+            | ((byte3.reverse_bits() as u32) << 16)
+    }
+
+    /// Handle a `$4016` write (bit 0 = strobe).
+    pub const fn write_strobe(&mut self, value: u8) {
+        let report = self.report();
+        self.serial.write_strobe(value, report);
+    }
+
+    /// Read the device byte for a `$4017` access: the next report bit on D1.
+    pub const fn read(&mut self) -> u8 {
+        let report = self.report();
+        self.serial.read(report) << 1
+    }
+
+    /// Side-effect-free sample (debugger peek).
+    #[must_use]
+    pub const fn peek(&self) -> u8 {
+        self.serial.peek(self.report()) << 1
+    }
+
+    /// Reconstruct from save-state parts (the axes are clamped, the read
+    /// count saturates at 24, so a corrupt state cannot drive an impossible
+    /// report).
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+    #[must_use]
+    pub const fn from_parts(
+        buttons: u8,
+        axis1: i8,
+        axis2: i8,
+        speed_lo: bool,
+        rotation_l: bool,
+        shift: u32,
+        count: u8,
+        strobe: bool,
+    ) -> Self {
+        Self {
+            buttons,
+            axis1: clamp_axis(axis1),
+            axis2: clamp_axis(axis2),
+            speed_lo,
+            rotation_l,
+            serial: Serial24 {
+                shift,
+                count: if count > SERIAL24_BITS {
+                    SERIAL24_BITS
+                } else {
+                    count
+                },
+                strobe,
+            },
+        }
+    }
+
+    /// Raw pad byte (save-state).
+    #[must_use]
+    pub const fn buttons_raw(&self) -> u8 {
+        self.buttons
+    }
+    /// Raw axis 1 (save-state).
+    #[must_use]
+    pub const fn axis1_raw(&self) -> i8 {
+        self.axis1
+    }
+    /// Raw axis 2 (save-state).
+    #[must_use]
+    pub const fn axis2_raw(&self) -> i8 {
+        self.axis2
+    }
+    /// Raw speed switch (save-state).
+    #[must_use]
+    pub const fn speed_lo_raw(&self) -> bool {
+        self.speed_lo
+    }
+    /// Raw rotation switch (save-state).
+    #[must_use]
+    pub const fn rotation_l_raw(&self) -> bool {
+        self.rotation_l
+    }
+    /// Raw shift register (save-state).
+    #[must_use]
+    pub const fn shift_raw(&self) -> u32 {
+        self.serial.shift
+    }
+    /// Raw read count (save-state).
+    #[must_use]
+    pub const fn count_raw(&self) -> u8 {
+        self.serial.count
+    }
+    /// Raw strobe level (save-state).
+    #[must_use]
+    pub const fn strobe_raw(&self) -> bool {
+        self.serial.strobe
+    }
+}
+
+/// Clamp a host axis value to the Hori Track's signed 4-bit range.
+const fn clamp_axis(v: i8) -> i8 {
+    if v < HORI_TRACK_AXIS_MIN {
+        HORI_TRACK_AXIS_MIN
+    } else if v > HORI_TRACK_AXIS_MAX {
+        HORI_TRACK_AXIS_MAX
+    } else {
+        v
+    }
+}
+
+/// Mask of the Network Controller report bits a host can set: all 24 but
+/// bit 22, which the wiki lists as "always 0".
+pub const NETWORK_CONTROLLER_MASK: u32 = 0x00BF_FFFF;
+
+/// The **Famicom Network Controller** (HVC-051) state (v3.7.4, IN-4; NES 2.0
+/// expansion device `$3B`).
+///
+/// From the `NESdev` "Famicom Network Controller" page: a standard controller
+/// plus a number pad, read through `$4016` D1 like a Famicom expansion-port
+/// pad. The first eight reads are the standard controller; the next sixteen
+/// are, in order: `0`-`9`, `*`, `#`, `.`, `C`, an always-0 bit, and the
+/// End-of-Communication key; reads after the 24th return 1.
+///
+/// The host mask is in read order: bits 0-7 = [`crate::Buttons`] (A first),
+/// bit 8 = key `0` ... bit 17 = key `9`, bit 18 = `*`, 19 = `#`, 20 = `.`,
+/// 21 = `C`, bit 22 forced 0, bit 23 = End. The device shares `$4016` with the
+/// player-1 pad (its bit is D1), see [`InputDevice::shares_port`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkControllerState {
+    /// Held buttons and keys, read order, masked by
+    /// [`NETWORK_CONTROLLER_MASK`].
+    pub(crate) buttons: u32,
+    serial: Serial24,
+}
+
+impl NetworkControllerState {
+    /// No button or key held.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            buttons: 0,
+            serial: Serial24 {
+                shift: 0,
+                count: 0,
+                strobe: false,
+            },
+        }
+    }
+
+    /// Set the held mask (read order; bit 22 and bits above 23 are dropped).
+    pub const fn set(&mut self, buttons: u32) {
+        self.buttons = buttons & NETWORK_CONTROLLER_MASK;
+    }
+
+    /// Handle a `$4016` write (bit 0 = strobe).
+    pub const fn write_strobe(&mut self, value: u8) {
+        self.serial.write_strobe(value, self.buttons);
+    }
+
+    /// Read the device byte for a `$4016` access: the next report bit on D1.
+    pub const fn read(&mut self) -> u8 {
+        self.serial.read(self.buttons) << 1
+    }
+
+    /// Side-effect-free sample (debugger peek).
+    #[must_use]
+    pub const fn peek(&self) -> u8 {
+        self.serial.peek(self.buttons) << 1
+    }
+
+    /// Reconstruct from save-state parts.
+    #[must_use]
+    pub const fn from_parts(buttons: u32, shift: u32, count: u8, strobe: bool) -> Self {
+        Self {
+            buttons: buttons & NETWORK_CONTROLLER_MASK,
+            serial: Serial24 {
+                shift,
+                count: if count > SERIAL24_BITS {
+                    SERIAL24_BITS
+                } else {
+                    count
+                },
+                strobe,
+            },
+        }
+    }
+
+    /// Raw held mask (save-state).
+    #[must_use]
+    pub const fn buttons_raw(&self) -> u32 {
+        self.buttons
+    }
+    /// Raw shift register (save-state).
+    #[must_use]
+    pub const fn shift_raw(&self) -> u32 {
+        self.serial.shift
+    }
+    /// Raw read count (save-state).
+    #[must_use]
+    pub const fn count_raw(&self) -> u8 {
+        self.serial.count
+    }
+    /// Raw strobe level (save-state).
+    #[must_use]
+    pub const fn strobe_raw(&self) -> bool {
+        self.serial.strobe
+    }
+}
+
 /// An optional non-standard device overlaid on a controller port. When set,
 /// the bus's `$4016`/`$4017` read path returns this device's byte instead of
 /// the standard controller / Four Score serial byte.
@@ -1266,6 +1637,12 @@ pub enum InputDevice {
     /// **Bandai Hyper Shot** / Exciting Boxing punching bag (v1.3.0 Workstream
     /// F1): an 8-sensor expansion controller multiplexed into two groups.
     BandaiHyperShot(BandaiHyperShotState),
+    /// **Hori Track** trackball (v3.7.4, IN-2): a 24-bit report on `$4017`
+    /// D1, sharing the port with the player-2 pad.
+    HoriTrack(HoriTrackState),
+    /// **Famicom Network Controller** (v3.7.4, IN-4): a 24-bit report on
+    /// `$4016` D1, sharing the port with the player-1 pad.
+    NetworkController(NetworkControllerState),
 }
 
 impl InputDevice {
@@ -1279,6 +1656,8 @@ impl InputDevice {
             Self::FamilyKeyboard(k) | Self::SuborKeyboard(k) => k.write_strobe(value),
             Self::KonamiHyperShot(h) => h.write_strobe(value),
             Self::BandaiHyperShot(b) => b.write_strobe(value),
+            Self::HoriTrack(h) => h.write_strobe(value),
+            Self::NetworkController(n) => n.write_strobe(value),
             Self::Zapper(_) => {}
         }
     }
@@ -1294,6 +1673,8 @@ impl InputDevice {
             Self::FamilyKeyboard(k) | Self::SuborKeyboard(k) => k.read(),
             Self::KonamiHyperShot(h) => h.read(),
             Self::BandaiHyperShot(b) => b.read(),
+            Self::HoriTrack(h) => h.read(),
+            Self::NetworkController(n) => n.read(),
         }
     }
 
@@ -1308,7 +1689,20 @@ impl InputDevice {
             Self::FamilyKeyboard(k) | Self::SuborKeyboard(k) => k.peek(),
             Self::KonamiHyperShot(h) => h.peek(),
             Self::BandaiHyperShot(b) => b.peek(),
+            Self::HoriTrack(h) => h.peek(),
+            Self::NetworkController(n) => n.peek(),
         }
+    }
+
+    /// Whether the device answers on a data line beside the standard pad's
+    /// D0 instead of taking the port over (v3.7.4).
+    ///
+    /// The Hori Track and the Network Controller drive D1 only, so the bus
+    /// ORs their bit into the standard controller (or Four Score) read of the
+    /// same port. Every older device takes the port over, unchanged.
+    #[must_use]
+    pub const fn shares_port(&self) -> bool {
+        matches!(self, Self::HoriTrack(_) | Self::NetworkController(_))
     }
 }
 
@@ -1618,14 +2012,70 @@ mod tests {
     }
 
     #[test]
-    fn family_keyboard_disabled_reads_all_high() {
-        let k = FamilyKeyboardState::new();
-        // Not enabled (bit 2 unset): key switches all read high (bits 4..1 set).
-        assert_eq!(
-            k.read(),
-            0b0001_1110,
-            "disabled matrix -> no keys (bits 4..1=1)"
-        );
+    fn family_keyboard_disabled_reads_all_low() {
+        let mut k = FamilyKeyboardState::new();
+        // Not enabled (bit 2 unset): every line at 5 V reads back as 0
+        // (v3.7.4; it read all 1s before, which Lode Runner's detection
+        // rejects).
+        assert_eq!(k.read(), 0, "disabled matrix reads 0");
+        k.set_key(0, true);
+        k.write_strobe(0b0000_0001);
+        assert_eq!(k.read(), 0, "disabled, even with a key held");
+    }
+
+    /// Family BASIC's scan, per the wiki: `$05`, then `$04` (column 0) and
+    /// `$06` (column 1) for each row. Returns the 18 nibbles read.
+    fn family_basic_scan(k: &mut FamilyKeyboardState) -> Vec<u8> {
+        let mut out = Vec::new();
+        k.write_strobe(0x05);
+        for _ in 0..9 {
+            k.write_strobe(0x04);
+            out.push((k.read() >> 1) & 0x0F);
+            k.write_strobe(0x06);
+            out.push((k.read() >> 1) & 0x0F);
+        }
+        out
+    }
+
+    #[test]
+    fn family_basic_scan_sees_every_key_where_the_matrix_puts_it() {
+        for index in 0..FAMILY_KEYBOARD_KEYS {
+            let mut k = FamilyKeyboardState::new();
+            k.set_key(index, true);
+            let scan = family_basic_scan(&mut k);
+            for (i, nibble) in scan.iter().enumerate() {
+                // Group i = row i/2, column half i%2, i.e. key bits
+                // (i%2)*4..+4 of row i/2.
+                let held = (index / 8 == i / 2) && ((index % 8) / 4 == i % 2);
+                let want = if held {
+                    0x0F & !(1 << (index % 4))
+                } else {
+                    0x0F
+                };
+                assert_eq!(*nibble, want, "key {index}, group {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn family_keyboard_keyless_tenth_row_reads_high_then_wraps() {
+        // Lode Runner's detection: the tenth row reads $1E, disabled reads 0.
+        let mut k = FamilyKeyboardState::new();
+        k.set_key(0, true);
+        k.write_strobe(0x05);
+        for _ in 0..9 {
+            k.write_strobe(0x06);
+            k.write_strobe(0x04); // C high -> low: next row
+        }
+        assert_eq!(k.row_raw(), 9);
+        assert_eq!(k.read(), 0b0001_1110, "keyless row: nothing held");
+        k.write_strobe(0x00);
+        assert_eq!(k.read(), 0, "disabled");
+        // Advancing from the keyless row wraps to row 0, where the key is.
+        k.write_strobe(0x06);
+        k.write_strobe(0x04);
+        assert_eq!(k.row_raw(), 0);
+        assert_eq!(k.read() & 0b10, 0, "row 0 key 0 held");
     }
 
     #[test]
@@ -1633,8 +2083,8 @@ mod tests {
         let mut k = FamilyKeyboardState::new();
         // Press key at row 0, column-half 0, switch 0 (linear index 0).
         k.set_key(0, true);
-        // Enable matrix (bit2), select column-half 0 (bit0=0), clock low resets row to 0.
-        k.write_strobe(0b0000_0100);
+        // Enable (bit 2) and reset to row 0 (bit 0), column half 0 (bit 1 = 0).
+        k.write_strobe(0b0000_0101);
         let r = k.read();
         // The pressed switch (bit 0 of the nibble) appears active-low on bit 1.
         assert_eq!(r & (1 << 1), 0, "pressed key reads 0 (active-low) on bit 1");
@@ -1649,29 +2099,32 @@ mod tests {
         let mut k = FamilyKeyboardState::new();
         // Key at row 0, column-half 1, switch 0 = linear index 4 (row*8 + 4).
         k.set_key(4, true);
-        // Enable + select column-half 1 (bit0=1), clock low (resets row to 0).
-        k.write_strobe(0b0000_0101);
+        // Enable, reset to row 0, select column half 1 (bit 1).
+        k.write_strobe(0b0000_0111);
         let r = k.read();
         assert_eq!(
             r & (1 << 1),
             0,
             "column-half-1 key reads active-low on bit 1"
         );
-        // Selecting column-half 0 instead shows nothing pressed there.
-        k.write_strobe(0b0000_0100);
+        // Selecting column-half 0 instead (with reset held, so the C fall
+        // does not advance the row) shows nothing pressed there.
+        k.write_strobe(0b0000_0101);
         assert_eq!(k.read() & (1 << 1), 1 << 1, "column-half 0 has no key here");
     }
 
     #[test]
-    fn family_keyboard_clock_edge_advances_row() {
+    fn family_keyboard_column_fall_advances_row() {
         let mut k = FamilyKeyboardState::new();
         // Press a key on row 1, column-half 0, switch 0 = linear index 8.
         k.set_key(8, true);
-        // Enable + clock low -> row 0.
-        k.write_strobe(0b0000_0100);
+        // Enable + reset -> row 0.
+        k.write_strobe(0b0000_0101);
         assert_eq!(k.read() & (1 << 1), 1 << 1, "row 0 has no key");
-        // Rising clock edge (bit1 0->1) advances to row 1.
+        // A rising C does not advance; its fall does.
         k.write_strobe(0b0000_0110);
+        assert_eq!(k.row_raw(), 0, "C rising keeps the row");
+        k.write_strobe(0b0000_0100);
         assert_eq!(
             k.read() & (1 << 1),
             0,
@@ -1703,8 +2156,8 @@ mod tests {
         let keys = [0u8; FAMILY_KEYBOARD_ROWS];
         let restored = FamilyKeyboardState::from_parts(keys, 250, false, true, false);
         assert!(
-            (restored.row_raw() as usize) < FAMILY_KEYBOARD_ROWS,
-            "out-of-range row saturated to the matrix bound"
+            restored.row_raw() == FAMILY_KEYBOARD_KEYLESS_ROW,
+            "out-of-range row saturated to the counter's last (keyless) row"
         );
         // Must not panic: enabled matrix indexes keys[row] in read().
         let _ = restored.read();
@@ -1750,8 +2203,8 @@ mod tests {
         sub.set_key(8, true);
         let mut famd = InputDevice::FamilyKeyboard(fam);
         let mut subd = InputDevice::SuborKeyboard(sub);
-        // Enable + clock low (row 0), then rising edge -> row 1.
-        for v in [0b0000_0100u8, 0b0000_0110] {
+        // Reset to row 0, then a C fall -> row 1.
+        for v in [0b0000_0101u8, 0b0000_0110, 0b0000_0100] {
             famd.write_strobe(v);
             subd.write_strobe(v);
         }
@@ -2001,5 +2454,86 @@ mod tests {
         );
         // ...and it still carries the trigger bit like every other read.
         assert_eq!(z.read_before_visible() & 0b0001_0000, 0b0001_0000);
+    }
+
+    use alloc::vec::Vec;
+
+    /// Strobe, then read `n` bits from a device's D1.
+    fn read_bits(dev: &mut InputDevice, n: usize) -> Vec<u8> {
+        dev.write_strobe(1);
+        dev.write_strobe(0);
+        (0..n).map(|_| (dev.read() >> 1) & 1).collect()
+    }
+
+    fn byte_msb_first(bits: &[u8]) -> u8 {
+        bits.iter().fold(0, |acc, &b| (acc << 1) | b)
+    }
+
+    #[test]
+    fn hori_track_report_follows_the_wiki_layout() {
+        let mut h = HoriTrackState::new();
+        // A + Right held; axis 1 = -3, axis 2 = +5; speed Lo, rotation R.
+        h.set(0b1000_0001, -3, 5, true, false);
+        let mut dev = InputDevice::HoriTrack(h);
+        let bits = read_bits(&mut dev, 26);
+        // Byte 1: the standard controller, A first.
+        assert_eq!(&bits[..8], &[1, 0, 0, 0, 0, 0, 0, 1]);
+        // Byte 2, MSB first: axis 1 then axis 2, each XOR $F.
+        let b2 = byte_msb_first(&bits[8..16]);
+        assert_eq!(b2 >> 4, (0xFD & 0x0F) ^ 0x0F, "axis 1 = -3");
+        assert_eq!(b2 & 0x0F, 5 ^ 0x0F, "axis 2 = +5");
+        // Byte 3, MSB first: rotation, speed, ID, unknown.
+        let b3 = byte_msb_first(&bits[16..24]);
+        assert_eq!(b3, (1 << 6) | (HORI_TRACK_ID << 4));
+        // After the 24th read: 1s.
+        assert_eq!(&bits[24..], &[1, 1]);
+    }
+
+    #[test]
+    fn hori_track_axes_clamp_to_four_bits() {
+        let mut h = HoriTrackState::new();
+        h.set(0, -100, 100, false, true);
+        assert_eq!((h.axis1, h.axis2), (-8, 7));
+        let mut dev = InputDevice::HoriTrack(h);
+        let bits = read_bits(&mut dev, 24);
+        let b2 = byte_msb_first(&bits[8..16]);
+        assert_eq!(b2, (0x8 ^ 0xF) << 4 | (0x7 ^ 0xF));
+        assert_eq!(byte_msb_first(&bits[16..24]) >> 7, 1, "rotation L");
+    }
+
+    #[test]
+    fn network_controller_report_follows_the_wiki_order() {
+        let mut n = NetworkControllerState::new();
+        // B, key 0, key 9, '#', End, and the always-0 bit 22.
+        n.set(0b10 | (1 << 8) | (1 << 17) | (1 << 19) | (1 << 22) | (1 << 23));
+        let mut dev = InputDevice::NetworkController(n);
+        let bits = read_bits(&mut dev, 26);
+        let want: Vec<u8> = (0..24)
+            .map(|i| u8::from(matches!(i, 1 | 8 | 17 | 19 | 23)))
+            .collect();
+        assert_eq!(&bits[..24], &want[..], "bit 22 always reads 0");
+        assert_eq!(&bits[24..], &[1, 1], "reads past 24 are 1");
+    }
+
+    #[test]
+    fn serial_devices_reload_while_the_strobe_is_high() {
+        let mut n = NetworkControllerState::new();
+        n.set(0b1);
+        let mut dev = InputDevice::NetworkController(n);
+        dev.write_strobe(1);
+        // Strobe held: every read returns the first bit, nothing shifts.
+        assert_eq!(dev.read(), 0b10);
+        assert_eq!(dev.read(), 0b10);
+        dev.write_strobe(0);
+        assert_eq!(dev.read(), 0b10);
+        assert_eq!(dev.read(), 0, "shifted to the second bit");
+    }
+
+    #[test]
+    fn only_the_d1_devices_share_their_port() {
+        assert!(InputDevice::HoriTrack(HoriTrackState::new()).shares_port());
+        assert!(InputDevice::NetworkController(NetworkControllerState::new()).shares_port());
+        assert!(!InputDevice::Zapper(ZapperState::default()).shares_port());
+        assert!(!InputDevice::KonamiHyperShot(KonamiHyperShotState::new()).shares_port());
     }
 }

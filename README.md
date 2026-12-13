@@ -229,7 +229,9 @@ the frontend's unit tests cannot obtain the real config path at all
 - **Speed and pacing:** 25-300% speed, fast-forward, frame advance, rewind,
   run-ahead, and display-synced, VRR or wall-clock pacing.
 - **Input:** USB gamepads with hot-plug and remapping, turbo, the Four Score,
-  Zapper, Arkanoid paddle, Power Pad, keyboards and mouse.
+  Zapper, Arkanoid paddle, Power Pad, keyboards and mouse, and since v3.7.4
+  the Hori Track, the Famicom Network Controller and the Famicom Data Recorder
+  (tape to and from WAV).
 - **Cheats:** a Game Genie encoder with a ~10,800-code database, and raw RAM
   cheats.
 

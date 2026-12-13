@@ -559,6 +559,49 @@ pub struct FrameInputs {
     /// device is a Bandai Hyper Shot. 0 by default = byte-identical latch.
     #[cfg(not(target_arch = "wasm32"))]
     pub bandai_hyper_shot: u8,
+    /// v3.7.4 (IN-4) — the Network Controller's extra keys (bit `i` = report
+    /// bit `8 + i`). Consumed only when the device is a Network Controller.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub network_keys: u16,
+}
+
+/// v3.7.4 (review on #739) — the Network Controller is the one device on
+/// port 1. Leaving it, a stale one is unplugged from port 1; choosing it,
+/// whatever is on port 2 is unplugged. Every other device is set on port 2
+/// by the caller, so with no Network Controller anywhere this is a no-op.
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_network_controller_port(nes: &mut Nes, expansion: ExpansionDevice) {
+    let to_network = matches!(expansion, ExpansionDevice::NetworkController);
+    if !to_network
+        && matches!(
+            nes.expansion_device(0),
+            Some(rustynes_core::InputDevice::NetworkController(_))
+        )
+    {
+        nes.set_expansion_device(0, None);
+    }
+    if to_network && nes.expansion_device(1).is_some() {
+        nes.set_expansion_device(1, None);
+    }
+}
+
+/// v3.7.4 (IN-2) — drive an attached Hori Track from the host: the axes from
+/// the mouse motion (4 host pixels a step, the signed 4-bit range), rotation
+/// switch at R (axis 1 points left, axis 2 down), its embedded pad from the
+/// P1 bindings and the mouse buttons (A, B).
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_hori_track(nes: &mut Nes, inputs: &FrameInputs) {
+    let (dx, dy) = inputs.mouse_delta;
+    #[allow(clippy::cast_possible_truncation)] // clamped
+    let axis = |v: i16| (v / 4).clamp(-8, 7) as i8;
+    let mut pad = inputs.buttons[0].bits();
+    if inputs.mouse_pressed {
+        pad |= Buttons::A.bits();
+    }
+    if inputs.mouse_right {
+        pad |= Buttons::B.bits();
+    }
+    nes.set_hori_track(1, pad, axis(dx.saturating_neg()), axis(dy), false, false);
 }
 
 /// v1.1.0 beta.1 (T-110-B2) — apply turbo/autofire to one port's buttons.
@@ -1550,6 +1593,7 @@ impl EmuCore {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let (nx, ny) = inputs.mouse_nes;
+                settle_network_controller_port(nes, inputs.expansion);
                 match inputs.expansion {
                     ExpansionDevice::None => {}
                     ExpansionDevice::Zapper => {
@@ -1595,6 +1639,13 @@ impl EmuCore {
                     }
                     ExpansionDevice::BandaiHyperShot => {
                         nes.set_bandai_hyper_shot(1, inputs.bandai_hyper_shot);
+                    }
+                    ExpansionDevice::HoriTrack => drive_hori_track(nes, inputs),
+                    // v3.7.4 (IN-4): port 1 ($4016), beside the P1 pad.
+                    ExpansionDevice::NetworkController => {
+                        let report = u32::from(inputs.buttons[0].bits())
+                            | (u32::from(inputs.network_keys) << 8);
+                        nes.set_network_controller(0, report);
                     }
                 }
             }
@@ -3035,6 +3086,28 @@ fn apply_player_options(nes: &mut Nes, cpu: u8, sprites_unlimited: bool, correct
 mod tests {
     use super::*;
 
+    /// v3.7.4 (review on #739) — switching to the Network Controller
+    /// unplugs port 2's device; switching away unplugs it from port 1; and
+    /// with no Network Controller involved nothing is touched.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_network_controller_port_is_settled_both_ways() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        nes.set_zapper(1, 0, 0, false);
+        settle_network_controller_port(&mut nes, ExpansionDevice::Zapper);
+        assert!(
+            nes.expansion_device(1).is_some(),
+            "no Network Controller: untouched"
+        );
+        settle_network_controller_port(&mut nes, ExpansionDevice::NetworkController);
+        assert!(nes.expansion_device(1).is_none(), "port 2 freed");
+        nes.set_network_controller(0, 0);
+        settle_network_controller_port(&mut nes, ExpansionDevice::NetworkController);
+        assert!(nes.expansion_device(0).is_some(), "kept while chosen");
+        settle_network_controller_port(&mut nes, ExpansionDevice::HoriTrack);
+        assert!(nes.expansion_device(0).is_none(), "port 1 freed on leaving");
+    }
+
     /// v3.2.0: `try_lock` is `None` only while another thread holds the core;
     /// a poisoned lock is recovered as `lock` recovers it. Treating poison as
     /// "held" made the netplay tick skip every frame forever after one panic.
@@ -3338,6 +3411,7 @@ mod tests {
             family_keyboard: [0; 9],
             konami_hyper_shot: 0,
             bandai_hyper_shot: 0,
+            network_keys: 0,
         }
     }
 

@@ -1929,13 +1929,42 @@ build reaches native QoL parity for two persistence features:
 connected input device — a stylized NES controller per active player (D-pad,
 Select/Start, B/A; P1+P2, and P3/P4 with Four Score) **plus** whatever expansion
 peripheral occupies port 2 (Zapper, Arkanoid Vaus, SNES mouse, Power Pad /
-Family Trainer mat, Family BASIC / Subor keyboard, Konami / Bandai Hyper Shot) —
+Family Trainer mat, Family BASIC / Subor keyboard, Konami / Bandai Hyper Shot,
+and since v3.7.4 the Hori Track and the Network Controller keypad) —
 with each held button / axis lit. Open from **Tools → Input Display**. v1.7.0
 beta.5 (#51) consolidated the former standalone "Input Display" + "Input
 Miniatures" panels into this one superset panel. Useful for TAS authoring and
 streaming; it reads the same host-side input snapshot the emulator is fed
 (`DebuggerOverlay::set_input_display`), so it is frontend-only with no core or
 determinism impact.
+
+**v3.7.4 devices (IN-2 / IN-3 / IN-4).** Spec: [`input-devices.md`](input-devices.md).
+
+- **Hori Track.** Chosen in the device selector as "Hori Track" (port 2,
+  `$4017` D1). Mouse motion drives the two axes (4 host pixels a step, clamped
+  to -8..=7), with the rotation switch at R: axis 1 points left, axis 2 down.
+  The P1 bindings drive its embedded pad, and the left and right mouse buttons
+  add A and B.
+- **Network Controller.** Chosen as "Network Controller (port 1)". It is the
+  one selectable device on port 1 (`$4016` D1), and it leaves port 2 to the
+  standard pad. The P1 bindings drive its standard buttons. The numeric keypad
+  drives its keys: `0`-`9`, `*` (Multiply), `#` (Divide), `.` (Decimal), `C`
+  (Subtract), and End (Enter) (`input::NETWORK_CONTROLLER_KEYS`).
+- **Data Recorder.** **Emulation → Data Recorder** (shown with a ROM loaded)
+  has these items:
+  - Attached, Play, Record, Stop and Rewind. A movie records these, so they
+    are allowed while one records (`TimelineAction::TapeTransport`) and
+    refused during playback or netplay.
+  - Load Tape (WAV), which changes the medium. It is refused while a movie
+    records or plays and during netplay (`TimelineAction::TapeLoad`).
+  - Save Tape (WAV), which writes the tape, including a recording in
+    progress, through `write_atomic`.
+
+  The two WAV items need a native file dialog and are not shown on the web
+  build. Switching to or from the Network Controller also unplugs the device
+  left on the other port, on the per-frame path as on a config change.
+
+  Pair the recorder with the Family BASIC keyboard as the port-2 device.
 
 **Input gating.** Emulator key/mouse input is suppressed when egui consumed
 the event, when a settings text field is focused (`wants_egui_input`), or when
@@ -3163,6 +3192,9 @@ compared.
 | `insert_coin` / `clear_coin` / `set_vs_service` | yes: Vs. inputs | the per-frame input stream (`ExtraInput::vs_coin` / `vs_service`, format 7) |
 | `set_disk_side` | yes: FDS drive state | the per-frame input stream (`ExtraInput::disk_side`, format 7) |
 | `scan_barcode` (Datach, mapper 157) | yes: the reader's bit stream | the per-frame input stream (`ExtraInput::barcode`, format 7: the frame the scan preceded) |
+| `set_hori_track`, `set_network_controller` (v3.7.4) | yes: `$4017` / `$4016` D1 | the per-frame input stream (`ExtraInput::devices`, device tags 10 and 11) |
+| `set_data_recorder_attached`, `set_tape_mode`, `tape_rewind` (v3.7.4) | yes: `$4016` D1 | the per-frame input stream (`ExtraInput::tape`, event `0x08`; `ExtraInput::tape_rewind`, event `0x09`) |
+| `tape_load_wav` (v3.7.4) | yes: the tape the game reads | not recorded: the tape is a medium the host loads; refused while a movie records or plays or netplay runs (`TimelineAction::TapeLoad`) |
 | `set_disk_write_protected` | yes: `$4032` bit 2 and dropped writes | not recorded: a property of the medium the host sets at load, never during play |
 | Reset / Power Cycle (`reset`, `power_cycle`) | yes | not recorded; refused while a movie records or plays (`session_policy`) |
 | Raw RAM cheats (frontend) | yes: post-frame pokes | suspended while a movie records or plays |
