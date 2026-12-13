@@ -662,6 +662,39 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **The Vs. System database is re-derived from public documentation, the
+  audio resampler is attributed, and two provenance decisions are recorded
+  (T-PROV-VSDB-MAME, T-PROV-RESAMPLER, T-PROV-TETANES-MIT,
+  T-PROV-SESSION24-HISTORY, #741; maintainer's decisions of 2026-12-13; no
+  output change).** `crates/rustynes-core/src/vs_db.rs` took its DIP defaults and
+  PPU assignments from MAME's `vsnes.cpp`, whose per-file licence is not
+  established. Every one of its 57 values (19 rows, each a DIP default, a PPU
+  type and a DualSystem flag) was checked against public, non-code sources,
+  with no emulator source opened: the NESdev wiki, John's Arcade's Vs. PPU
+  list, and the operator manuals Nintendo and Data East shipped (scans in the
+  Internet Archive, and the Vs. Tennis manual from playchoice.riemen.net).
+  Each row now names its source, the table is regrouped by PPU under the
+  wiki's names, and the old MAME comments are kept verbatim.
+  37 values are sourced and 19 have no public source (kept as they were,
+  listed in `docs/originality-and-provenance.md` §9). The pass does not make
+  the table independent of MAME: 16 of the 18 sourced PPU types and 4 of the
+  DualSystem flags come only from the wiki's lists, which the wiki presents
+  as what MAME's source claims, or from John's Arcade, which does not say
+  where its data comes from; the DIP defaults sourced here come from the
+  manufacturers' manuals. One differs: Data
+  East's TKO Boxing manual gives the RP2C04-0004 PPU where the row has
+  RP2C04-0003. Changing it would move Vs. output, so the value is kept and
+  an ignored test pins the documented one for the maintainer to decide
+  (`T-PROV-VSDB-PENDING`). Every table value is byte-identical to before.
+  `crates/rustynes-frontend/src/resampler.rs`, whose module doc gives its
+  Hermite kernel and rate control "the same shape" as Mesen2's
+  `SoundResampler.cpp` and ares's `ruby/audio/audio.cpp`, is now attributed
+  to both on uncertainty (header, `docs/originality-and-provenance.md` §1,
+  `NOTICE`, `REUSE.toml` `GPL-3.0-or-later AND ISC`). The maintainer's
+  election of MIT from TetaNES's MIT-or-Apache-2.0 licence is recorded with
+  its date, and §9 records that commit `4e1844f7`, a file ignored since
+  `7aecf60e`, holds a verbatim Mesen2 (GPL-3.0-or-later) excerpt in git
+  history that is deliberately not rewritten.
 - **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
   documentation and comments only).** The file's deferred controller-strobe
   commit says it "mirrors Mesen2's `NesControlManager::WriteRam`

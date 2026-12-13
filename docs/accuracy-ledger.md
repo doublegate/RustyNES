@@ -546,6 +546,16 @@ Spec: `docs/input-devices.md`. Verdicts use the Wave 5 audit legend above.
 | Hori Track ID bits and post-report reads | **NO-BASIS** (`BestEffort`) | The page says "1 or 2 depending on version" and does not say what follows the 24th bit. The model reports ID 1 and 1s after the report. No supported game was run. |
 | `powerpadgesture` (IN-5) | **CONFIRMED-CORRECT** | `powerpadgesture-0.01.zip` (zlib, Damian Yerrick, from the forum thread the wiki's Power Pad page links), run locally and not committed. The README's example on port 2 (9 down, 10 down, 9 up, 6 down, 10 up, 7 down) draws sensors 6 and 7 held with the centroid disk between them, and the ticker reads those six events in order. |
 
+### Vs. System database re-derivation (T-PROV-VSDB-MAME)
+
+`crates/rustynes-core/src/vs_db.rs` was re-derived from public documentation
+(sourcing table: `docs/originality-and-provenance.md` §9). Every value stayed
+byte-identical; one documented value disagrees with the table and is held back.
+
+| Item | Verdict | Evidence |
+| --- | --- | --- |
+| Vs. TKO Boxing PPU type | **HELD BACK** (output-moving; `tko_boxing_documented_ppu_is_2c04_0004`, `#[ignore]`) | Data East's installation and service manual (Internet Archive `vstkoboxing`), Table 1 "P.P.U. SELECTION", gives `RP2C04 0004` for DIP switches 6-8 OFF, which the row's DIP default selects. The row has RP2C04-0003, as John's Arcade's Vs. PPU list also gives. The NES 2.0 page says the header's PPU field is the PPU "when those DIP switches are all set to zero", which is this setting. Switches 6-8 tell the program which PPU is installed so it can remap its palette, so the disagreement could also mean the DIP encoding of switches 6-8 is wrong rather than the PPU; that is part of the question. Changing either moves Vs. output (`EMULATION_EPOCH`, MiSTer goldens); the maintainer decides (`T-PROV-VSDB-PENDING`). |
+
 ## Ignored-test dispositions
 
 Every `#[ignore]`'d test in the workspace at v2.1.0, with its disposition (20
