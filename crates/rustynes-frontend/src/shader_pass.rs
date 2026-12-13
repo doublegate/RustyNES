@@ -140,6 +140,11 @@ fn name_label_fallback(name: &str) -> String {
     name.replace('_', " ")
 }
 
+/// Floats in every shader-stack pass's uniform buffer: rect, crop, params and
+/// knobs (one `vec4` each), plus the signal-decode pass's `board` vec4
+/// (v3.7.4 `VC-1`). A shader that declares a shorter struct binds the prefix.
+const UNIFORM_FLOATS: usize = 20;
+
 /// A built-in shader pass kind. The id strings are the stable config keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltinPass {
@@ -662,8 +667,10 @@ impl ShaderStack {
 
         for (i, pass) in self.passes.iter().enumerate() {
             let transform = if pass.is_final { lb } else { IDENTITY };
-            // Build the 16-float uniform: rect(4) + crop(4) + params(4) + knobs(4).
-            let mut u = [0.0f32; 16];
+            // Build the 20-float uniform: rect(4) + crop(4) + params(4) + knobs(4)
+            // + board(4). Only the signal-decode pass declares the fifth vec4
+            // (v3.7.4 VC-1); every other shader binds the 16-float prefix.
+            let mut u = [0.0f32; UNIFORM_FLOATS];
             u[..8].copy_from_slice(&transform);
             match pass.kind {
                 BuiltinPass::Crt => {
@@ -729,6 +736,10 @@ impl ShaderStack {
                     u[14] = pv(4, 0.0); // knobs.z  = hue
                     // v3.1.0: knobs.w = differential phase, degrees -> radians.
                     u[15] = pv(5, 0.0).to_radians();
+                    // v3.7.4 VC-1: board.x = the board composite output stage
+                    // (0 = off). A stack saved before VC-1 carries six values,
+                    // so the seventh defaults to off and decodes as before.
+                    u[16] = pv(6, 0.0);
                 }
                 BuiltinPass::Ntsc => {}
             }
@@ -762,6 +773,26 @@ impl ShaderStack {
     }
 }
 
+/// The fragment WGSL a built-in pass compiles. CRT / NTSC reuse their
+/// existing bodies; composite-rt reuses the Bisqwit generator. This is the
+/// only place a stack pass's shader source is chosen, so every host that runs
+/// the stack (native, the `wasm-winit` web host, through this same module)
+/// binds the same [`UNIFORM_FLOATS`] buffer to it.
+fn pass_wgsl(kind: BuiltinPass) -> std::borrow::Cow<'static, str> {
+    match kind {
+        BuiltinPass::Crt => crate::crt::SHADER_SRC.into(),
+        BuiltinPass::Ntsc => crate::ntsc::SHADER_SRC.into(),
+        BuiltinPass::CompositeRt => crate::ntsc_bisqwit::shader_src().into(),
+        BuiltinPass::Lmp88959 => crate::ntsc_lmp88959::SHADER_SRC.into(),
+        BuiltinPass::Hqx => crate::upscale::hqx_shader_src().into(),
+        BuiltinPass::Xbrz => crate::upscale::xbrz_shader_src().into(),
+        BuiltinPass::CrtRoyale => rustynes_gfx_shaders::CRT_ROYALE_WGSL.into(),
+        BuiltinPass::CrtGuest => rustynes_gfx_shaders::CRT_GUEST_WGSL.into(),
+        BuiltinPass::Megatron => rustynes_gfx_shaders::MEGATRON_WGSL.into(),
+        BuiltinPass::SignalDecode => rustynes_gfx_shaders::SIGNAL_DECODE_WGSL.into(),
+    }
+}
+
 /// Compile one stack pass. RGBA passes (CRT / NTSC) sample a float texture with
 /// a filtering sampler; the index pass (composite-rt) samples the `R16Uint`
 /// texture with no sampler (textureLoad), mirroring `NtscBisqwitFilter`.
@@ -776,22 +807,11 @@ fn compile_pass(
     param_values: &[f32],
     is_final: bool,
 ) -> CompiledPass {
-    // The fragment WGSL for this pass. CRT / NTSC reuse their existing bodies;
-    // composite-rt reuses the Bisqwit generator. The uniform buffer is always
-    // 16 floats (rect+crop+params+knobs); each shader declares only the prefix
-    // it needs, and a larger backing buffer is valid for a smaller binding.
-    let src: std::borrow::Cow<'static, str> = match kind {
-        BuiltinPass::Crt => crate::crt::SHADER_SRC.into(),
-        BuiltinPass::Ntsc => crate::ntsc::SHADER_SRC.into(),
-        BuiltinPass::CompositeRt => crate::ntsc_bisqwit::shader_src().into(),
-        BuiltinPass::Lmp88959 => crate::ntsc_lmp88959::SHADER_SRC.into(),
-        BuiltinPass::Hqx => crate::upscale::hqx_shader_src().into(),
-        BuiltinPass::Xbrz => crate::upscale::xbrz_shader_src().into(),
-        BuiltinPass::CrtRoyale => rustynes_gfx_shaders::CRT_ROYALE_WGSL.into(),
-        BuiltinPass::CrtGuest => rustynes_gfx_shaders::CRT_GUEST_WGSL.into(),
-        BuiltinPass::Megatron => rustynes_gfx_shaders::MEGATRON_WGSL.into(),
-        BuiltinPass::SignalDecode => rustynes_gfx_shaders::SIGNAL_DECODE_WGSL.into(),
-    };
+    // The uniform buffer is always UNIFORM_FLOATS (rect+crop+params+knobs+
+    // board); each shader declares only the prefix it needs, and a larger
+    // backing buffer is valid for a smaller binding (`pass_wgsl`'s test
+    // checks every pass against the size).
+    let src = pass_wgsl(kind);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("shader-stack-shader"),
         source: wgpu::ShaderSource::Wgsl(src),
@@ -893,10 +913,10 @@ fn compile_pass(
         cache: None,
     });
 
-    // 16-float uniform backing buffer (rect+crop+params+knobs).
+    // 20-float uniform backing buffer (rect+crop+params+knobs+board).
     let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("shader-stack-uniforms"),
-        contents: bytemuck::cast_slice(&[0.0f32; 16]),
+        contents: bytemuck::cast_slice(&[0.0f32; UNIFORM_FLOATS]),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
 
@@ -1023,7 +1043,7 @@ mod tests {
             ("crt-royale", 7usize),
             ("crt-guest", 7),
             ("megatron", 7),
-            ("signal-decode", 6),
+            ("signal-decode", 7),
         ] {
             let p = BuiltinPass::from_id(id).unwrap_or_else(|| panic!("{id} must resolve"));
             assert_eq!(p.id(), id);
@@ -1033,12 +1053,481 @@ mod tests {
         // differential phase, and it defaults to OFF, so a saved stack decodes
         // exactly as it did.
         let params = BuiltinPass::SignalDecode.params();
-        let dp = params.last().expect("six params");
+        let dp = &params[5];
         assert_eq!(dp.name, "diff_phase");
         assert!(
             dp.default.abs() < f32::EPSILON,
             "differential phase is off by default"
         );
+        // v3.7.4 (`VC-1`): the seventh is the board composite output stage,
+        // also off by default.
+        let bs = params.last().expect("seven params");
+        assert_eq!(bs.name, "board_stage");
+        assert!(
+            bs.default.abs() < f32::EPSILON,
+            "board stage is off by default"
+        );
+    }
+
+    /// Parse `name: array<f32, N> = array<f32, N>( ... );` or
+    /// `const name: f32 = v;` floats out of WGSL text.
+    fn wgsl_floats(src: &str, name: &str) -> Vec<f32> {
+        // Only a declaration, never a mention in a comment.
+        let start = [format!("const {name}:"), format!("var<private> {name}:")]
+            .iter()
+            .find_map(|decl| src.find(decl.as_str()))
+            .unwrap_or_else(|| panic!("{name} not declared in WGSL"));
+        let rest = &src[start..];
+        let end = rest.find(';').expect("terminated");
+        // Drop `//` comments line by line before reading the numbers.
+        let body: String = rest[..end]
+            .lines()
+            .map(|l| l.split_once("//").map_or(l, |(code, _)| code))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = body.as_str();
+        let body = body.rsplit_once('=').expect("initialiser").1;
+        let body = body.rsplit_once('(').map_or(body, |(_, b)| b);
+        body.split([',', ')'])
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| {
+                t.parse::<f32>()
+                    .unwrap_or_else(|e| panic!("{name}: {t}: {e}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn signal_decode_board_stage_matches_the_rust_model() {
+        // v3.7.4 VC-1: the shader bakes the FIR and the burst-lock factor as
+        // constants; they must be what `rustynes_ppu::BoardStage` computes from
+        // the schematic's component values.
+        let src = rustynes_gfx_shaders::SIGNAL_DECODE_WGSL;
+        let stage = rustynes_core::rustynes_ppu::BoardStage::NES_FRONT_LOADER;
+        let taps = wgsl_floats(src, "BOARD_TAPS");
+        let want = stage.fir_taps();
+        assert_eq!(taps.len(), want.len());
+        for (k, (got, want)) in taps.iter().zip(want).enumerate() {
+            assert!(
+                (got - want).abs() < 1e-6,
+                "tap {k}: WGSL {got} vs model {want}"
+            );
+        }
+        let (cr, ci) = stage.burst_compensation();
+        let re = wgsl_floats(src, "BOARD_COMP_RE");
+        let im = wgsl_floats(src, "BOARD_COMP_IM");
+        assert!((re[0] - cr).abs() < 1e-5, "re {} vs {cr}", re[0]);
+        assert!((im[0] - ci).abs() < 1e-5, "im {} vs {ci}", im[0]);
+        // The stage is gated on the fifth uniform vec4, which the render arm
+        // fills from the seventh pragma parameter.
+        assert!(src.contains("board: vec4<f32>"));
+        assert!(src.contains("let board_on = u.board.x >= 0.5;"));
+    }
+
+    /// v3.7.4 VC-1 (review): the plot script recomputes the stage from its
+    /// own copy of the component values; it must use the model's.
+    #[test]
+    fn board_stage_plot_script_uses_the_model_values() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/video/board_stage_response.py");
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let rhs = |lhs: &str| -> Vec<f64> {
+            let line = script
+                .lines()
+                .find(|l| l.starts_with(lhs))
+                .unwrap_or_else(|| panic!("no `{lhs}` line"));
+            line.split_once('=')
+                .expect("assignment")
+                .1
+                .split(',')
+                .map(|t| t.trim().parse::<f64>().expect("number"))
+                .collect()
+        };
+        let b = rustynes_core::rustynes_ppu::BoardStage::NES_FRONT_LOADER;
+        assert_eq!(
+            rhs("R_SERIES, R_SOURCE, C_SHUNT, R_LOAD ="),
+            vec![b.r_series, b.r_source, b.c_shunt, b.r_load]
+        );
+        // `BOARD_FIR_TAPS` is 8, exactly representable in an f64; the script
+        // writes it as a Python number, so the comparison is in f64.
+        #[allow(clippy::cast_precision_loss)]
+        let taps = rustynes_core::rustynes_ppu::BOARD_FIR_TAPS as f64;
+        assert_eq!(rhs("TAPS ="), vec![taps]);
+    }
+
+    /// v3.7.4 VC-1 (review): the uniform ABI. Every stack pass's uniform
+    /// struct, as naga lays it out, must fit the [`super::UNIFORM_FLOATS`]
+    /// buffer every pass is given, and the signal-decode pass's is exactly
+    /// that size (its `board` vec4 is the last slot). `pass_wgsl` is the only
+    /// source selection, so this covers every host that runs the stack.
+    #[test]
+    fn every_stack_pass_uniform_fits_the_shared_buffer() {
+        let buffer = u32::try_from(super::UNIFORM_FLOATS * 4).expect("small");
+        for &kind in BuiltinPass::all() {
+            let src = super::pass_wgsl(kind);
+            let module = naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("{kind:?} WGSL must parse: {e:?}"));
+            let mut layouter = naga::proc::Layouter::default();
+            layouter.update(module.to_ctx()).expect("layout");
+            let sizes: Vec<u32> = module
+                .global_variables
+                .iter()
+                .filter(|(_, g)| g.space == naga::AddressSpace::Uniform)
+                .map(|(_, g)| layouter[g.ty].size)
+                .collect();
+            assert!(!sizes.is_empty(), "{kind:?} declares a uniform");
+            for size in &sizes {
+                assert!(
+                    *size <= buffer,
+                    "{kind:?}: uniform {size} B > buffer {buffer} B"
+                );
+            }
+            if kind == BuiltinPass::SignalDecode {
+                assert_eq!(sizes, vec![buffer], "signal-decode uses the whole buffer");
+            }
+        }
+    }
+
+    /// The WGSL constants the CPU mirror below needs, read from the shader.
+    struct DecodeConsts {
+        levels: Vec<f32>,
+        black: f32,
+        white: f32,
+        atten: f32,
+        taps: Vec<f32>,
+        comp: (f32, f32),
+    }
+
+    fn decode_consts() -> DecodeConsts {
+        let src = rustynes_gfx_shaders::SIGNAL_DECODE_WGSL;
+        DecodeConsts {
+            levels: wgsl_floats(src, "LEVELS"),
+            black: wgsl_floats(src, "BLACK")[0],
+            white: wgsl_floats(src, "WHITE")[0],
+            atten: wgsl_floats(src, "ATTEN")[0],
+            taps: wgsl_floats(src, "BOARD_TAPS"),
+            comp: (
+                wgsl_floats(src, "BOARD_COMP_RE")[0],
+                wgsl_floats(src, "BOARD_COMP_IM")[0],
+            ),
+        }
+    }
+
+    /// CPU mirror of `composite_at_packed` in `signal_decode.wgsl`.
+    fn mirror_composite(c: &DecodeConsts, packed: i32, col: i32, sub: i32, lp: i32) -> f32 {
+        let in_phase = |color: i32, phase: i32| (color + phase) % 12 < 6;
+        let index = packed & 0x3F;
+        let emphasis = (packed >> 6) & 0x7;
+        let color = index & 0x0F;
+        let level = if color < 0x0E { (index >> 4) & 0x3 } else { 1 };
+        let phase = (col * 8 + sub + lp).rem_euclid(12);
+        let is_high = in_phase(color, phase) || color == 0;
+        let lo_i = if color == 0 { level + 4 } else { level };
+        let hi_i = if color < 0x0D { level + 4 } else { level };
+        let mut wave = c.levels[usize::try_from(if is_high { hi_i } else { lo_i }).unwrap()];
+        let emph = ((emphasis & 1) != 0 && in_phase(0, phase))
+            || ((emphasis & 2) != 0 && in_phase(4, phase))
+            || ((emphasis & 4) != 0 && in_phase(8, phase));
+        if emph {
+            wave *= c.atten;
+        }
+        (wave - c.black) / (c.white - c.black)
+    }
+
+    /// CPU mirror of `fs_main`'s per-pixel decode up to the hue rotation:
+    /// returns `(Y, I, Q)`. `edge_fix` selects the reviewed `composite_at_abs`
+    /// arithmetic (`sub = floor - col * 8`) over the earlier `floor % 8`;
+    /// `dc_sep` selects the reviewed window-matrix compensation (DC and
+    /// chroma separated before the burst lock) over the naive rotation.
+    // It mirrors the WGSL operation for operation (f32 casts, no fused
+    // multiply-add, the shader's own TAU literal and variable names), so the
+    // lints that would "improve" that arithmetic are allowed here on purpose.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::suboptimal_flops,
+        clippy::approx_constant,
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        clippy::many_single_char_names
+    )]
+    fn mirror_decode(
+        c: &DecodeConsts,
+        row: &[i32],
+        fcol: f32,
+        half: i32,
+        line_phase: i32,
+        board_on: bool,
+        edge_fix: bool,
+        dc_sep: bool,
+    ) -> (f32, f32, f32) {
+        const TAU: f32 = 6.283_185_3;
+        let last = i32::try_from(row.len()).unwrap() - 1;
+        let texel = |col: i32| row[usize::try_from(col.clamp(0, last)).unwrap()];
+        let at_abs = |abs_sub: f32| {
+            let abs_i = abs_sub.floor() as i32;
+            let col = (abs_sub / 8.0).floor() as i32;
+            let sub = if edge_fix { abs_i - col * 8 } else { abs_i % 8 };
+            mirror_composite(c, texel(col), col, sub, line_phase)
+        };
+        let centre = fcol * 8.0;
+        let dph = TAU / 12.0;
+        let (cd, sd) = (dph.cos(), dph.sin());
+        let start_ph = TAU * ((centre - half as f32) / 12.0);
+        let (mut cs, mut sn) = (start_ph.cos(), start_ph.sin());
+        let (mut y_acc, mut i_acc, mut q_acc, mut w_sum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        // Window matrix accumulators, as the shader's dc_i .. s_s.
+        let (mut dc_i, mut dc_q, mut c_y, mut s_y) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let (mut c_c, mut c_s, mut s_s) = (0.0f32, 0.0f32, 0.0f32);
+        for s in -half..=half {
+            let abs_sub = centre + s as f32;
+            let col = (abs_sub / 8.0).floor() as i32;
+            let sub = (abs_sub.floor() as i32) % 8;
+            let comp = if board_on {
+                let mut filtered = c.taps[0] * at_abs(abs_sub);
+                for (k, t) in c.taps.iter().enumerate().skip(1) {
+                    filtered += t * at_abs(abs_sub - k as f32);
+                }
+                filtered
+            } else {
+                mirror_composite(c, texel(col), col, sub, line_phase)
+            };
+            let w = 1.0 - (s as f32).abs() / (half as f32 + 1.0);
+            y_acc += comp * w;
+            i_acc += comp * cs * w * 2.0;
+            q_acc += comp * sn * w * 2.0;
+            w_sum += w;
+            if board_on {
+                dc_i += cs * w * 2.0;
+                dc_q += sn * w * 2.0;
+                c_y += cs * w;
+                s_y += sn * w;
+                c_c += cs * cs * w * 2.0;
+                c_s += cs * sn * w * 2.0;
+                s_s += sn * sn * w * 2.0;
+            }
+            let ncs = cs * cd - sn * sd;
+            let nsn = sn * cd + cs * sd;
+            cs = ncs;
+            sn = nsn;
+        }
+        let inv = 1.0 / w_sum.max(1e-4);
+        let mut y = y_acc * inv;
+        let mut i = i_acc * inv;
+        let mut q = q_acc * inv;
+        if board_on {
+            let (cr, ci) = c.comp;
+            if dc_sep {
+                let m = [
+                    [1.0, c_y * inv, s_y * inv],
+                    [dc_i * inv, c_c * inv, c_s * inv],
+                    [dc_q * inv, c_s * inv, s_s * inv],
+                ];
+                let a = [
+                    [
+                        m[1][1] * m[2][2] - m[1][2] * m[2][1],
+                        m[0][2] * m[2][1] - m[0][1] * m[2][2],
+                        m[0][1] * m[1][2] - m[0][2] * m[1][1],
+                    ],
+                    [
+                        m[1][2] * m[2][0] - m[1][0] * m[2][2],
+                        m[0][0] * m[2][2] - m[0][2] * m[2][0],
+                        m[0][2] * m[1][0] - m[0][0] * m[1][2],
+                    ],
+                    [
+                        m[1][0] * m[2][1] - m[1][1] * m[2][0],
+                        m[0][1] * m[2][0] - m[0][0] * m[2][1],
+                        m[0][0] * m[1][1] - m[0][1] * m[1][0],
+                    ],
+                ];
+                let det = m[0][0] * a[0][0] + m[0][1] * a[1][0] + m[0][2] * a[2][0];
+                if det.abs() > 1e-6 {
+                    let v = [y, i, q];
+                    let x: Vec<f32> = a
+                        .iter()
+                        .map(|r| (r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) / det)
+                        .collect();
+                    let c1 = x[1] * cr - x[2] * ci;
+                    let c2 = x[1] * ci + x[2] * cr;
+                    y = m[0][0] * x[0] + m[0][1] * c1 + m[0][2] * c2;
+                    i = m[1][0] * x[0] + m[1][1] * c1 + m[1][2] * c2;
+                    q = m[2][0] * x[0] + m[2][1] * c1 + m[2][2] * c2;
+                }
+            } else {
+                // The naive lock: rotate the whole pair, leakage included.
+                let (ic, qc) = (i, q);
+                i = ic * cr - qc * ci;
+                q = ic * ci + qc * cr;
+            }
+        }
+        (y, i, q)
+    }
+
+    /// The mirror must track the shader text it mirrors.
+    #[test]
+    fn signal_decode_mirror_matches_the_shader_text() {
+        let src = rustynes_gfx_shaders::SIGNAL_DECODE_WGSL;
+        for line in [
+            "let abs_i = i32(floor(abs_sub));",
+            "let sub = abs_i - col * 8;",
+            // `composite_at_packed` wraps the phase non-negatively, which the
+            // mirror's `rem_euclid(12)` assumes for negative columns.
+            "let phase = pmod(col * 8 + sub + line_phase, 12);",
+            "var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);",
+            "c_c = c_c + cs * cs * w * 2.0;",
+            "c_s = c_s + cs * sn * w * 2.0;",
+            "let m01 = c_y * inv;",
+            "let det = m00 * a00 + m01 * a10 + m02 * a20;",
+            "let c1 = x1 * BOARD_COMP_RE - x2 * BOARD_COMP_IM;",
+            "i = (m10 * x0 + m11 * c1 + m12 * c2) * sat;",
+        ] {
+            assert!(
+                src.contains(line),
+                "signal_decode.wgsl no longer has `{line}`"
+            );
+        }
+    }
+
+    /// v3.7.4 VC-1 (review, two rounds): with the left edge visible the FIR
+    /// reads negative positions. A flat colour field then decodes the
+    /// same at the edge as mid-line (same subcarrier alignment, 99 pixels =
+    /// 66 cycles apart) with the stage on; the earlier `floor % 8` broke
+    /// that by an eight-sub-sample phase jump.
+    #[test]
+    fn board_stage_decodes_the_left_edge_like_mid_line() {
+        let c = decode_consts();
+        let row = vec![0x16; 256];
+        // Every sharpness (half-width 8, 16, 24) at the first few pixels,
+        // including centres whose window itself crosses position 0: with the
+        // stage on, all eight FIR taps (tap 0 included) read through the
+        // continuous-phase helper, so the edge matches mid-line everywhere.
+        let lp = 4;
+        for half in [8, 16, 24] {
+            for fcol in [0.5f32, 1.0, 1.5, 2.5] {
+                let edge = mirror_decode(&c, &row, fcol, half, lp, true, true, true);
+                let mid = mirror_decode(&c, &row, fcol + 99.0, half, lp, true, true, true);
+                let d = (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+                assert!(
+                    d < 1e-4,
+                    "half {half} fcol {fcol}: edge {edge:?} vs mid {mid:?}"
+                );
+            }
+        }
+        // The pre-review `floor % 8` in the helper fails the same check.
+        let half = 8;
+        for (edge_fix, expect_equal) in [(true, true), (false, false)] {
+            let edge = mirror_decode(&c, &row, 1.0, half, lp, true, edge_fix, true);
+            let mid = mirror_decode(&c, &row, 100.0, half, lp, true, edge_fix, true);
+            let d = (edge.0 - mid.0).abs() + (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+            if expect_equal {
+                assert!(d < 1e-4, "fixed: edge {edge:?} vs mid {mid:?}");
+            } else {
+                assert!(
+                    d > 1e-2,
+                    "the old arithmetic really was wrong: {edge:?} {mid:?}"
+                );
+            }
+        }
+        // With the stage off, at centre 8 and half-width 8 nothing reaches a
+        // negative position, so the edge already matched there (wider
+        // windows do not: the ignored test below).
+        let edge = mirror_decode(&c, &row, 1.0, half, lp, false, true, true);
+        let mid = mirror_decode(&c, &row, 100.0, half, lp, false, true, true);
+        assert!((edge.1 - mid.1).abs() + (edge.2 - mid.2).abs() < 1e-4);
+    }
+
+    /// Pre-existing, found in the VC-1 review and deliberately NOT fixed in
+    /// #738: the pass's main window loop uses the same `floor(abs_sub) % 8`,
+    /// and at the default and softer sharpness (half-width up to 24) the
+    /// window itself reaches negative positions on the leftmost pixels, so
+    /// they decode with a phase eight sub-samples off. Fixing it changes the
+    /// stage-off output of an opt-in pass, which this PR must keep identical;
+    /// ticketed as `T-SIGNAL-DECODE-LEFT-EDGE`. Red until then.
+    #[test]
+    #[ignore = "T-SIGNAL-DECODE-LEFT-EDGE: main-loop truncating remainder, kept byte-identical in #738"]
+    fn signal_decode_main_loop_left_edge_matches_mid_line() {
+        let c = decode_consts();
+        let row = vec![0x16; 256];
+        let edge = mirror_decode(&c, &row, 1.0, 24, 4, false, true, true);
+        let mid = mirror_decode(&c, &row, 100.0, 24, 4, false, true, true);
+        let d = (edge.1 - mid.1).abs() + (edge.2 - mid.2).abs();
+        assert!(d < 1e-4, "edge {edge:?} vs mid {mid:?}");
+    }
+
+    /// v3.7.4 VC-1 (review): the window's DC leakage is not chroma. A flat
+    /// grey decodes identically with the stage on and off once DC and chroma
+    /// are separated before the burst-lock factor; with the naive rotation it
+    /// moved (the review measured about 17 codes of blue at sharpness 1).
+    #[test]
+    fn board_stage_leaves_flat_grey_unchanged() {
+        let c = decode_consts();
+        let row = vec![0x10; 256];
+        for half in [8, 16, 24] {
+            for lp in [0, 4, 8] {
+                let off = mirror_decode(&c, &row, 128.5, half, lp, false, true, true);
+                let on = mirror_decode(&c, &row, 128.5, half, lp, true, true, true);
+                let d = (off.0 - on.0).abs() + (off.1 - on.1).abs() + (off.2 - on.2).abs();
+                assert!(d < 1e-4, "half {half} lp {lp}: off {off:?} on {on:?}");
+            }
+        }
+        let off = mirror_decode(&c, &row, 128.5, 8, 0, false, true, true);
+        let leaky = mirror_decode(&c, &row, 128.5, 8, 0, true, true, false);
+        assert!(
+            (off.1 - leaky.1).abs() + (off.2 - leaky.2).abs() > 1e-3,
+            "the leakage is real at sharpness 1: {off:?} {leaky:?}"
+        );
+    }
+
+    /// v3.7.4 VC-1 (review, two rounds): a flat colour keeps its hue,
+    /// saturation and luma with the stage on, at every sharpness and every
+    /// line phase. The window-matrix compensation removes what a short window
+    /// mixes between DC and chroma; what remains is the square wave's
+    /// harmonics, which the stage attenuates differently from the
+    /// fundamental. Measured worst cases over all 48 chroma entries and 12
+    /// line phases: half-width 8 hue 0.008 rad, saturation 3.3 %, luma 0.0013;
+    /// half-width 24 hue 0.001 rad, saturation 0.05 %. (The DC-only
+    /// separation of the first review round left 0.05 rad and 10 % at
+    /// half-width 8.)
+    #[test]
+    fn board_stage_keeps_flat_colour() {
+        let c = decode_consts();
+        let wrap = |d: f32| {
+            let d = d.abs();
+            if d > std::f32::consts::PI {
+                std::f32::consts::TAU - d
+            } else {
+                d
+            }
+        };
+        for (half, hue_tol, sat_tol, luma_tol) in [
+            (8, 0.01, 0.04, 0.002),
+            (16, 0.004, 0.004, 0.002),
+            (24, 0.002, 0.002, 0.001),
+        ] {
+            for index in (0..64).filter(|i| (1..=12).contains(&(i & 15))) {
+                let row = vec![index; 256];
+                for lp in 0..12 {
+                    let off = mirror_decode(&c, &row, 128.5, half, lp, false, true, true);
+                    let on = mirror_decode(&c, &row, 128.5, half, lp, true, true, true);
+                    let (mo, mn) = (off.1.hypot(off.2), on.1.hypot(on.2));
+                    let dh = wrap(off.2.atan2(off.1) - on.2.atan2(on.1));
+                    let at = format!("${index:02X} half {half} lp {lp}");
+                    assert!(
+                        (mo - mn).abs() / mo < sat_tol,
+                        "{at}: saturation {mo} vs {mn}"
+                    );
+                    assert!(dh < hue_tol, "{at}: hue off by {dh}");
+                    assert!(
+                        (off.0 - on.0).abs() < luma_tol,
+                        "{at}: luma {} vs {}",
+                        off.0,
+                        on.0
+                    );
+                }
+            }
+        }
     }
 
     #[test]

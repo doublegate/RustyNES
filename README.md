@@ -70,7 +70,7 @@ install required.
 | **RetroAchievements** | Achievements, leaderboards, rich presence and hardcore mode through the `rcheevos` library |
 | **TAStudio** | A piano-roll TAS editor with a greenzone, branches and markers, plus `.fm2` / `.bk2` / `.fcm` / `.fmv` / `.vmv` import |
 | **Debugger** | Conditional breakpoints, watchpoints, a hex editor, RAM search, a callstack, DMC and controller-port views, an opt-in guest 6502 profiler, `.dbg` source maps, editable palette, nametable, CHR and OAM, and live PRG/CHR-ROM edits recorded as a BPS patch |
-| **Video and audio** | NTSC composite filtering, a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, and an NSF / NSFe player |
+| **Video and audio** | NTSC composite filtering (with an optional board-level output stage), a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, TV decoder-matrix palette presets, and an NSF / NSFe player |
 | **Save states, rewind, run-ahead** | All on the deterministic snapshot path. A movie records the options it was made with (console model, chip revisions, power-on state and more) and the emulation epoch, so a replay is bit-identical whatever the player's settings, and a movie from a version that emulates differently is refused rather than replayed wrong |
 | **Lua scripting** | A sandboxed Lua 5.4 engine with memory access, callbacks, an HUD and a TAStudio API |
 | **Everywhere** | Linux, macOS and Windows binaries, a WebAssembly build, Android and iOS apps, and a libretro core for RetroArch |
@@ -280,8 +280,11 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - An NES-NTSC composite / S-video filter, a CRT and scanline shader stack, hqNx
   and xBRZ upscalers, and a constrained RetroArch `.slangp` importer.
-- Custom `.pal` palettes, a generated NTSC palette, and a choice of analog filter
+- Custom `.pal` palettes, a generated NTSC palette, palette presets decoded under
+  published TV decoder matrices (Sony CXA1870S), and a choice of analog filter
   models.
+- An optional model of the console's board-level composite output stage
+  (amplifier and RC network) in the raw-signal decode pass.
 - An NSF / NSFe player through the real APU and expansion synths.
 - A 5- or 20-band graphic equalizer on the output (a flat setting leaves the
   audio bit-identical).

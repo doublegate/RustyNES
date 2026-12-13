@@ -828,6 +828,25 @@ or the default presentation, so the default framebuffer golden vectors and Accur
 stay byte-identical (141/141). It is consumed only when the frontend explicitly selects
 the signal-decode presentation shader.
 
+### Board stage and decoder presets (`composite_board`, `palette_decoder`; v3.7.4)
+
+Two further presentation-only modules sit beside the signal model. Both are
+independent code written from the NESdev wiki ("PPU pinout", "NTSC video") and a
+datasheet, and both carry no `// Provenance:` header; they deliberately live in their
+own files rather than inside the derived `raw_signal.rs` / `palette_gen.rs` regions.
+
+- `composite_board::BoardStage` (`VC-1`) models the console's video output network
+  (emitter follower, 110 ohm, 560 pF, 75 ohm load) as an 8-tap FIR at the 12-phase
+  composite rate, with the burst-lock factor a decoder applies. The signal-decode
+  shader bakes its taps behind the `board_stage` knob.
+- `palette_decoder::generate_decoder_palette` (`VC-2`) decodes the 64 base colours
+  under a named TV chip's demodulation axes (the textbook matrix and the Sony
+  CXA1870S's two `AXIS` settings).
+
+Both use `libm` transcendentals and run on the host only, never in the core's per-dot
+path; neither changes the default palette or any golden. Method and figures:
+[`crt-composite.md`](crt-composite.md).
+
 ### HD-pack tile-source export (`hd-pack` feature; v1.2.0 C3)
 
 Behind the default-OFF `hd-pack` cargo feature, the emit path writes a third parallel
