@@ -1061,10 +1061,6 @@ fn palette_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &m
         });
 }
 
-/// v1.5.0 "Lens" Workstream D1 — resolve the active base palette: the selected
-/// named palette, else the built-in NES palette. (The legacy `.pal` file is
-/// applied separately by the app on ROM load; the named bank takes precedence
-/// when an entry is selected.)
 /// v3.7.4 VC-2 — the palette selector's three kinds of entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PaletteChoice {
@@ -1113,6 +1109,11 @@ impl PaletteChoice {
     }
 }
 
+/// v1.5.0 "Lens" Workstream D1 — resolve the active base palette: the selected
+/// decoder preset (v3.7.4 VC-2), else the named palette, else the built-in NES
+/// palette. (The legacy `.pal` file is
+/// applied separately by the app on ROM load; the named bank takes precedence
+/// when an entry is selected.)
 fn resolve_active_base_palette(config: &Config) -> [[u8; 3]; 64] {
     if let PaletteChoice::Preset(p) = PaletteChoice::of(config) {
         return rustynes_core::rustynes_ppu::generate_decoder_palette(p);

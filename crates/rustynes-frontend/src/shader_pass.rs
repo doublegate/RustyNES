@@ -1372,6 +1372,9 @@ mod tests {
         for line in [
             "let abs_i = i32(floor(abs_sub));",
             "let sub = abs_i - col * 8;",
+            // `composite_at_packed` wraps the phase non-negatively, which the
+            // mirror's `rem_euclid(12)` assumes for negative columns.
+            "let phase = pmod(col * 8 + sub + line_phase, 12);",
             "var filtered = BOARD_TAPS[0] * composite_at_abs(abs_sub, row, line_phase, dim);",
             "c_c = c_c + cs * cs * w * 2.0;",
             "c_s = c_s + cs * sn * w * 2.0;",

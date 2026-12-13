@@ -83,9 +83,10 @@ pub const BOARD_FIR_TAPS: usize = 8;
 
 /// Component values of a board-level composite output stage.
 ///
-/// Every field must be finite and strictly positive: the methods divide by
-/// the resistances and the time constant, so a zero or negative value yields
-/// `inf` or `NaN` rather than an error. [`Self::NES_FRONT_LOADER`] is the only
+/// Every field must be finite and non-negative, with `c_shunt`, `r_load` and
+/// `r_series + r_source` strictly positive (an ideal zero-impedance buffer,
+/// `r_source = 0`, is fine): the methods divide by those, so a value outside
+/// that range yields `inf` or `NaN` rather than an error. [`Self::NES_FRONT_LOADER`] is the only
 /// value the frontend uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoardStage {
@@ -117,8 +118,12 @@ impl BoardStage {
         debug_assert!(
             [self.r_series, self.r_source, self.c_shunt, self.r_load]
                 .iter()
-                .all(|v| v.is_finite() && *v > 0.0),
-            "BoardStage fields must be finite and positive: {self:?}"
+                .all(|v| v.is_finite() && *v >= 0.0)
+                && self.r_series + self.r_source > 0.0
+                && self.c_shunt > 0.0
+                && self.r_load > 0.0,
+            "BoardStage fields must be finite, the capacitor, the load and the \
+             total source resistance positive: {self:?}"
         );
         let rs = self.r_series + self.r_source;
         self.c_shunt * (rs * self.r_load) / (rs + self.r_load)
