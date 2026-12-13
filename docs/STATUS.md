@@ -2049,7 +2049,8 @@ pages) → **222 families at v3.7.4** (the current count, unreleased: 552, the
 Taito X1-017 with its PRG bank bits in wired order; 183, *Shui Guan Pipe*'s
 VRC4e clone with a `$6000` PRG-ROM window; 487, AVE NINA-08; and 595,
 NES-4MROM-512; all four from their NESdev pages; and 682, Broke Studio's
-Rainbow, from `rainbow-net`'s `NES/mapper-doc.md`; all five BestEffort), tiered for
+Rainbow, from `rainbow-net`'s `NES/mapper-doc.md`, with its banking, both IRQs, expansion audio and
+extended video modes, Wi-Fi stubbed; all five BestEffort), tiered for
 accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
 | Tier | Families | Accuracy-gated? | Evidence |

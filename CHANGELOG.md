@@ -121,7 +121,7 @@ cycle-accurate core later replaced.
   `owned_ttf_parser` to 0.25.3 (with `ab_glyph` 0.2.33).
 
 - **Mapper 682, Broke Studio's Rainbow (BestEffort, tier 1: banking and both
-  IRQs).** v3.7.4 wave 5, plan row MP-8, decision MD-1. Written from
+  IRQs).** v3.7.4 wave 5, `T-RAINBOW-682`, plan row MP-8, decision MD-1 (#731). Written from
   `rainbow-net`'s `NES/mapper-doc.md` alone (MD-5): five PRG-ROM modes, the
   `$6000` window over PRG-ROM, PRG-RAM or FPGA-RAM, 8 KiB FPGA-RAM at `$4800`
   and `$5000`, five CHR modes over CHR-ROM, CHR-RAM or FPGA-RAM, per-nametable
@@ -137,7 +137,19 @@ cycle-accurate core later replaced.
   is not committed). A CPU `$4011` read now reaches a board that asks for it
   (`Mapper::drives_apu_window_reads`); every other board keeps the open-bus
   arm, so no frame, sample or bus cycle moves. 222 mapper families (41
-  BestEffort). Audio and the extended video modes follow in a second change.
+  BestEffort). Audio and the extended video modes are in the entry below.
+- **Mapper 682, Rainbow, tiers 2 and 3: audio and the extended video modes.**
+  `T-RAINBOW-682`, plan row MP-8 (#732).
+  The two pulses and the saw are the VRC6 channels at `$41A0-$41A8`, mixed
+  while `$41A9` enables EXP6 or EXP9 and scaled by `$41AA`; with IPCM on, a
+  `$4011` read returns their sum doubled. Fill mode, Attribute and Background
+  Extended Modes, Window Split (with its own scroll, nametable and modes),
+  Sprite Extended Mode (from the board's own OAM copy, fed by `$2003` /
+  `$2004` and, through the new `Mapper::notify_oam_dma`, by OAM DMA), the
+  auto-generated `$4280` / `$4282` OAM routines (1548 and 396 cycles for 64
+  sprites, as documented) and CIRAM as pattern tables. *Super Tilt Bro.*'s
+  title and menu frames are unchanged. The `$4014` hand-over is read only by
+  682, so no other board's output moves.
 
 - **An optional MMC5A revision** (v3.7.4 wave 5, AO-12). `Nes::set_mmc5_revision`
   selects `Mmc5Revision::Mmc5A`: `$5010` reads bit 0 as 1 (`MMC5_audio`, "1 =
@@ -575,6 +587,24 @@ cycle-accurate core later replaced.
   states from v3.7.3 still load (mapper section version 2 reads version 1).
 
 ### Changed
+
+- **`bus.rs`'s Mesen2-derived regions are attributed (T-PROV-BUS-MESEN2,
+  documentation and comments only).** The file's deferred controller-strobe
+  commit says it "mirrors Mesen2's `NesControlManager::WriteRam`
+  (`Core/NES/NesControlManager.cpp` lines 252-273)" and quotes `NesCpu.cpp`'s
+  get/put parity rule, and its Vs. DualSystem bus half cites
+  `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`, yet its
+  `// Provenance:` header, its §1 row and its `NOTICE` entry named only
+  TriCNES. The header, the §1 row in `docs/originality-and-provenance.md`,
+  `NOTICE` and the `REUSE.toml` holder list now name Mesen2 (GPL-3.0-or-later)
+  and each region by its symbols; two narrower citations (`cpu_clock_apu_dmc`,
+  `cycle_count`) are attributed on uncertainty. No existing in-body
+  citation comment was changed. A new §9, "Open attribution questions (v3.7.4 audit)", lists the
+  other files that cite reference-emulator source without a matching header,
+  for the maintainer's decision; none of them was changed. This is a record
+  of what was found and attributed, not a clearance, and it needs outside
+  human review. No frame, sample or bus cycle moves; `EMULATION_EPOCH` is
+  unchanged.
 
 - **The Antigravity reviewer is re-synced with the template (`3bd839a`),
   which now carries the agy items #662 and #671 left open.** The #719 audit
