@@ -168,7 +168,7 @@ SPDX-FileComment = "Adapted from the Contributor Covenant 2.0 (https://www.contr
 #    `GPL-3.0-or-later`. Code derived from an upstream under any other
 #    licence keeps that licence's terms next to the GPL, so the expression is
 #    `GPL-3.0-or-later AND <upstream>`: ISC (ares), MIT (TriCNES, emu2413,
-#    Lua) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
+#    Lua, TetaNES, BizHawk) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
 #    the GPL has never been exercised by any recorded act, so it is not
 #    assumed). The upstream licence is also named, in parentheses, in the
 #    SPDX-FileComment; the test
@@ -181,9 +181,11 @@ path = [
   "crates/rustynes-apu/src/frame_counter.rs",
   "crates/rustynes-core/src/input_device.rs",
   "crates/rustynes-core/src/vs_dualsystem.rs",
+  "crates/rustynes-cpu/src/bus.rs",
   "crates/rustynes-cpu/src/cpu.rs",
   "crates/rustynes-dap/src/debuginfo/cc65.rs",
   "crates/rustynes-frontend/src/debugger/source_map.rs",
+  "crates/rustynes-hdpack/src/hdpack.rs",
   "crates/rustynes-mappers/src/kaiser.rs",
   "crates/rustynes-mappers/src/m016_bandai_fcg.rs",
   "crates/rustynes-mappers/src/m019_namco163.rs",
@@ -199,6 +201,7 @@ path = [
   "crates/rustynes-mappers/src/sachen_discrete.rs",
   "crates/rustynes-ppu/src/raw_signal.rs",
   "crates/rustynes-test-harness/src/bin/pgo_trainer.rs",
+  "crates/rustynes-test-harness/tests/audio_expansion.rs",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
@@ -219,11 +222,53 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 SPDX-FileComment = "Bisqwit composite-NTSC filter; coefficient tables ported verbatim from Bisqwit's C via Mesen2's BisqwitNtscFilter (GPL-3.0-or-later), as the Provenance headers state (lib.rs carries the generated BISQWIT_WGSL copy). See NOTICE and docs/originality-and-provenance.md section 1."
 
 [[annotations]]
-path = ["crates/rustynes-apu/src/apu.rs", "crates/rustynes-ppu/src/ppu.rs"]
+path = "crates/rustynes-ppu/src/ppu.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+# TetaNES (lukexor/tetanes) ships LICENSE-MIT and LICENSE-APACHE at its top
+# level (read 2026-12-12, MD-5 top-level metadata); RustyNES takes the
+# derived length-counter mechanism under MIT. Holder from LICENSE-MIT.
+[[annotations]]
+path = "crates/rustynes-apu/src/apu.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)", "2021 Luke Petherbridge (TetaNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later), models ported from TriCNES (MIT) and the length-counter reload ordering after TetaNES (MIT OR Apache-2.0, taken under MIT), as the file's Provenance header states; the MIT notices are reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-apu/src/length.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2021 Luke Petherbridge (TetaNES)", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "The deferred halt / reload mechanism is derived from TetaNES (MIT OR Apache-2.0, taken under MIT) and Mesen2 (GPL-3.0-or-later), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+# BizHawk's top-level LICENSE (read 2026-12-12, MD-5 top-level metadata)
+# gives the BizHawk team's own C# work, which includes the Zwinder classes in
+# BizHawk.Client.Common, under MIT, and warns that the embedded cores are
+# licensed heterogeneously; none of those cores is cited here.
+[[annotations]]
+path = "crates/rustynes-core/src/zwinder.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "BizHawk team"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "Design attributed on uncertainty to BizHawk's Zwinder (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-ppu/src/snapshot.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the sprite-evaluation snapshot field set was compared with NesPpu<T>::Serialize, and whether it was settled before that consultation is not recorded; see the file's Provenance header."
+
+[[annotations]]
+path = "crates/rustynes-frontend/src/debugger/header_editor.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "The FCEUX team"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Attributed on uncertainty to FCEUX's iNesHeaderEditor.cpp (GPL-2.0-or-later), as the file's Provenance header states."
 
 [[annotations]]
 path = "crates/rustynes-core/src/bus.rs"
@@ -289,11 +334,27 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 SPDX-FileComment = "Contains tables treated as derived from Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), as the file's Provenance header states."
 
 [[annotations]]
-path = ["crates/rustynes-mappers/src/m268_bmc_coolboy.rs", "crates/rustynes-mappers/src/unif.rs"]
+path = "crates/rustynes-mappers/src/m268_bmc_coolboy.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "The FCEUX team"]
 SPDX-License-Identifier = "GPL-3.0-or-later"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and FCEUX (GPL-2.0-or-later), as the file's Provenance header states."
+
+[[annotations]]
+path = "crates/rustynes-mappers/src/unif.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "The FCEUX team", "FHorse (puNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Contains UNIF board tables derived from Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and puNES (GPL-2.0-or-later), as the file's Provenance header states."
+
+# Not Rust, so provenance_record_audit.rs does not walk them; listed so the
+# REUSE record keeps the upstream holders of the UNIF board table they carry.
+[[annotations]]
+path = ["scripts/coverage/coverage.py", "scripts/coverage/UNIF_BOARD_MAP.md"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "The UNIF board-name table is derived from Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later); see coverage.py's Provenance comment and docs/originality-and-provenance.md section 1."
 
 [[annotations]]
 path = "crates/rustynes-gfx-shaders/src/crt_stack.rs"

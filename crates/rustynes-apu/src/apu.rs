@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: the DMC-DMA state model (the get/put flip-flop, the delayed-`$4015` DMC status machinery, the implicit-abort and re-enable timing fields) is derived from TriCNES (MIT), as the field docs cite by name and `Emulator.cs` line, and the `_needHalt` / `_needDummyRead` latches from Mesen2 (GPL-3.0-or-later), `NesCpu`. See docs/originality-and-provenance.md (Section 1) and NOTICE. Classified v2.9.9 (core re-audit NC-17, maintainer's decision 2026-10-04): the in-source citations below record the derivation and are kept as written.
+// Provenance: the DMC-DMA state model (the get/put flip-flop, the delayed-`$4015` DMC status machinery, the implicit-abort and re-enable timing fields) is derived from TriCNES (MIT), as the field docs cite by name and `Emulator.cs` line, and the `_needHalt` / `_needDummyRead` latches from Mesen2 (GPL-3.0-or-later), `NesCpu`. See docs/originality-and-provenance.md (Section 1) and NOTICE. Classified v2.9.9 (core re-audit NC-17, maintainer's decision 2026-10-04): the in-source citations below record the derivation and are kept as written. It also contains the length-counter reload ordering (the per-cycle `reload()` calls after the half-frame clock and before the mixer sample), derived with `length.rs` from TetaNES (MIT OR Apache-2.0; RustyNES takes it under MIT), `LengthCounter::reload`, and Mesen2's `_newHaltValue` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS).
 
 //! Top-level 2A03 APU.
 //!

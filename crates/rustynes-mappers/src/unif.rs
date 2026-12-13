@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: the UNIF board-name tables are derived from Mesen2 (`UnifLoader.cpp`, GPL-3.0-or-later) and FCEUX (`unif.cpp`, GPL-2.0-or-later). See docs/originality-and-provenance.md (Section 1)
+// Provenance: the UNIF board-name tables are derived from Mesen2 (`UnifLoader.cpp`, GPL-3.0-or-later) and FCEUX (`unif.cpp`, GPL-2.0-or-later). The board-name table is also sourced from puNES (`src/core/unif.c`, GPL-2.0-or-later), as the module doc below says (recorded v3.7.4, T-PROV-OPEN-QUESTIONS). See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 //! UNIF (`.unf` / `.unif`) cartridge-container parser (v1.6.0 Workstream E2).
 //!
