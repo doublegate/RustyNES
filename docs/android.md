@@ -2,7 +2,10 @@
 
 > **Current distribution (checked 2026-10-06, v3.0.0).** The store-launch
 > targets below (v2.1.0, later v2.2.0 and v2.3.0) were retired and **no store
-> launch has happened**. Android ships as **GitHub-sideload** APKs. A free store
+> launch has happened**. Android ships as a **sideload** build. **No APK is
+> attached to the GitHub releases** (checked 2026-12-14, v3.7.4): build one from
+> `android/` as described below; CI uploads only unsigned AABs, as workflow
+> artifacts. A free store
 > listing (Google Play, F-Droid) waits until after the v3.x hardware-verification
 > release, which includes the first device run
 > ([line plan](../to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md), ADR 0043). The
@@ -207,8 +210,7 @@ The Gradle module wires `cargo ndk` (→ `app/src/main/jniLibs/<abi>/`) and
 Gradle invocation rebuilds the native libraries and bindings as needed:
 
 ```bash
-cd android
-gradle wrapper --gradle-version 8.11.1   # first time, materialises ./gradlew
+cd android                               # ./gradlew is committed (pins Gradle 9.9.4)
 ./gradlew :app:installDebug              # alias -> installFossDebug (the default foss flavor)
 ./gradlew :app:assembleFossDebug         # foss (F-Droid/sideload) debug APK — no Google SDKs
 ./gradlew :app:assemblePlayDebug         # play (Google Play) debug APK
