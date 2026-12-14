@@ -38,10 +38,13 @@ cycle-accurate core later replaced.
     --gradle-version 8.11.1` step that would downgrade the committed wrapper.
   - VERSION-PLAN: the patch-release paragraph adds mapper 558's v3.7.3
     state and battery-file refusal, and states which Cargo convention the
-    exception waives (additive API in a MINOR, for version-range dependents,
-    of which unpublished crates have none); the v3.7.3 row gives the final
+    exception waives (additive API in a MINOR, which protects `~3.7`
+    pins, a kind of dependent unpublished crates have none of); the v3.7.3 row gives the final
     ladders (357 / 0 / 4 and 429 / 0 / 12) and qualifies when config backups
     are narrowed.
+  - iOS: the release-line notes said the app ships to TestFlight; no build is
+    published until the signing secrets are provisioned, so they now say to
+    build from source, as README already did.
   - The v3.7.4 plan, STATUS and `docs/performance.md` cite #750 beside the
     release branch's commits and say that only Markdown changed after the
     measured commits, through the `a2b6cf65` merge.
