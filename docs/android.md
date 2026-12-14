@@ -2,9 +2,9 @@
 
 > **Current distribution (checked 2026-12-14, v3.7.4).** The store-launch
 > targets below (v2.1.0, later v2.2.0 and v2.3.0) were retired and **no store
-> launch has happened**. Android is a **build-it-yourself sideload**: no prebuilt release APK is distributed. **No APK is
-> attached to the GitHub Releases**: build one from `android/` as described
-> below. CI uploads only debug-signed AABs (it has no upload key, so the
+> launch has happened**. Android is a **build-it-yourself sideload**: no
+> prebuilt release APK is distributed, and **no APK is attached to GitHub
+> Releases**, so build one from `android/` as described below. CI uploads only debug-signed AABs (it has no upload key, so the
 > release build falls back to the debug signing config), as workflow
 > artifacts. A free store
 > listing (Google Play, F-Droid) waits until after the v3.x hardware-verification
@@ -277,8 +277,7 @@ Signing **upload key** only; Play manages the app signing key. A sideload
 is the app's signing key, and users' upgrades depend on it staying the same. The same
 credentials can come from the environment instead: `RUSTYNES_UPLOAD_STORE_FILE`,
 `RUSTYNES_UPLOAD_STORE_PASSWORD`, `RUSTYNES_UPLOAD_KEY_ALIAS` and
-`RUSTYNES_UPLOAD_KEY_PASSWORD`. When
-neither is present, the release build falls back to the **debug** signing config
+`RUSTYNES_UPLOAD_KEY_PASSWORD`. When neither is present, the release build falls back to the **debug** signing config
 (`android/app/build.gradle.kts`). A local `assembleFossRelease` then produces
 a debug-signed APK that installs on a device; CI's bundle job produces
 debug-signed AABs, which a device cannot install directly (an AAB needs
