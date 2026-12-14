@@ -1795,7 +1795,7 @@ The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:
 the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
 
 - **Setup.** `scripts/perf/ab_check.sh --base v3.7.3` (reference
-  `f2843b7481be`) on a detached worktree at the release branch's `8b63ed24`
+  `f2843b7481be`) on a detached worktree at the release branch's `8b63ed24` (#750)
   (later commits on the branch change documentation only), `TMPDIR` on disk,
   `CARGO_BUILD_JOBS=6`, the script's own `taskset -c 2-5` pin (the host has
   20 CPUs). Run 1 12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2

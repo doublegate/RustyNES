@@ -297,7 +297,7 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - **Android:** a Jetpack Compose app with touch and hardware controllers,
   the shared shader stack, save states, netplay, RetroAchievements and Lua.
-  A sideload build: no APK is attached to the GitHub releases, so build one
+  A sideload build: no APK is attached to the GitHub Releases, so build one
   from `android/` as [`docs/android.md`](docs/android.md) describes.
 - **iOS / iPadOS:** a SwiftUI app on Metal with GameController support, iCloud
   save sync and ReplayKit, box art, a home-screen widget that reopens the last

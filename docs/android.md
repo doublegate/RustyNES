@@ -1,10 +1,11 @@
 # RustyNES on Android
 
-> **Current distribution (checked 2026-10-06, v3.0.0).** The store-launch
+> **Current distribution (checked 2026-12-14, v3.7.4).** The store-launch
 > targets below (v2.1.0, later v2.2.0 and v2.3.0) were retired and **no store
 > launch has happened**. Android ships as a **sideload** build. **No APK is
-> attached to the GitHub releases** (checked 2026-12-14, v3.7.4): build one from
-> `android/` as described below; CI uploads only unsigned AABs, as workflow
+> attached to the GitHub Releases**: build one from `android/` as described
+> below. CI uploads only debug-signed AABs (it has no upload key, so the
+> release build falls back to the debug signing config), as workflow
 > artifacts. A free store
 > listing (Google Play, F-Droid) waits until after the v3.x hardware-verification
 > release, which includes the first device run
@@ -210,11 +211,11 @@ The Gradle module wires `cargo ndk` (→ `app/src/main/jniLibs/<abi>/`) and
 Gradle invocation rebuilds the native libraries and bindings as needed:
 
 ```bash
-cd android                               # ./gradlew is committed (pins Gradle 9.9.4)
+cd android                               # ./gradlew is committed (version: gradle/wrapper/gradle-wrapper.properties)
 ./gradlew :app:installDebug              # alias -> installFossDebug (the default foss flavor)
 ./gradlew :app:assembleFossDebug         # foss (F-Droid/sideload) debug APK — no Google SDKs
 ./gradlew :app:assemblePlayDebug         # play (Google Play) debug APK
-./gradlew :app:bundleFossRelease         # foss release AAB (unsigned unless keystore.properties)
+./gradlew :app:bundleFossRelease         # foss release AAB (debug-signed unless an upload key is supplied)
 ./gradlew :app:bundlePlayRelease         # play release AAB
 ```
 
@@ -270,8 +271,12 @@ R8 (`proguard-rules.pro` keeps the JNA + generated-binding classes).
 
 Release signing reads a **gitignored** `android/keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — this is the Play App
-Signing **upload key** only; Play manages the app signing key. When the file is
-absent, the release build stays unsigned so CI `bundleRelease` still links.
+Signing **upload key** only; Play manages the app signing key. The same
+credentials can come from the `RUSTYNES_UPLOAD_*` environment variables. When
+neither is present, the release build falls back to the **debug** signing config
+(`android/app/build.gradle.kts`), so CI's bundle job and a local
+`assembleFossRelease` produce an installable, debug-signed artifact that Play
+would reject.
 
 Emulators are allowed on Google Play (RetroArch / Dolphin / PPSSPP ship there)
 **given no bundled ROMs and no ROM downloader** — RustyNES is compliant by design.
