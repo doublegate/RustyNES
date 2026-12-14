@@ -450,8 +450,11 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   most 200 locals or upvalues, with no marker that more were left out; a
   custom stop handler that panics into a host that catches the unwind leaves
   the debugger believing a handler is installed (the adapter does not catch
-  it); and while anything is armed, each line event allocates its chunk
-  name, and each `scopes` request copies the whole Lua stack.
+  it); `set_handler` records that a handler is installed after releasing the
+  handler's lock, so two concurrent `set_handler` or `teardown` calls can
+  leave that flag out of order with the handler; and while anything is
+  armed, each line event allocates its chunk name, and each `scopes` request
+  clones the stopped frame list to bounds-check a frame id.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running

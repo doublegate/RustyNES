@@ -551,11 +551,16 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
 
 - [x] **AM-1** the MMC5's M2/7424 audio frame clock and PCM read mode with
       its IRQ (sibling #85; `T-MISTER-MMC5-AUDIO-DIVIDER`).
-- [x] **AM-2** the MMC3 `$C001` OR quirk (Sharp mask only), the VRC4 `$9000`
-      decode and the wave 1 mapper rows (sibling #86; `T-MISTER-MMC3-C001-OR`).
-- [x] **AM-3** the 21 ms open-bus decay, the 2C07's forced OAM refresh and
-      the page-crossing branch's NMI poll (sibling #87;
-      `T-MISTER-OPEN-BUS-DECAY`).
+- [x] **AM-2** the MMC3 `$C001` OR quirk (Sharp mask only) and the VRC2
+      `$6000-$6FFF` latch (sibling #86; `T-MISTER-MMC3-C001-OR`). Checked and
+      unchanged there: the VRC4 `$9000` decode (so since v3.4.0) and the
+      Bandai `$800D` SDA release (since v3.5.0); mapper 185's submapper-0
+      rule is not ported.
+- [x] **AM-3** the 21 ms open-bus decay and the 2C07's forced OAM refresh
+      (sibling #87; `T-MISTER-OPEN-BUS-DECAY`). The page-crossing branch's
+      NMI poll needed no RTL change: the core already took it, the oracle
+      followed (#715), and `mapper5nmivbl547` is now an ordinary gate
+      (`T-MISTER-NMI-VBL-EDGE` closed).
 - [x] **AM-4** the FDS DRAM-refresh watchdog, and the **KI-1** mitigation: a
       mount ends a battery transfer under way before it is served (sibling
       #84; `T-MISTER-FDS-WATCHDOG`, `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s
@@ -569,7 +574,7 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
       artifacts, ladders 363 / 0 / 4 on the die and 440 / 0 / 11 off it, seed
       11 at BUILD_DATE 261213 staged for the cut. The oracle's FDS
       CRC-transfer change needed no port (sibling ledger 3.141).
-- [ ] **`cart.sv`'s mapper 180 comment** quotes `UxROM`'s "an NES 2.0 header
+- [ ] **`T-MISTER-M180-NES2-COMMENT`**: `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
       must be used" sentence, but `m180_bank` checks only the bank count, so
       an iNES 1.0 image past 128 KiB also gets the whole byte (Antigravity on
       sibling #89). The caveat is in the sibling's `docs/rung7-mappers.md`
