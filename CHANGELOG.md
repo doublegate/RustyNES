@@ -25,6 +25,8 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.4] - 2026-12-14 - "Mosaic" (the 2026-12 synthesis in five waves: the Tengen RAMBO-1 at 65 of 65, MMC5 audio on its own frame clock, a 21 ms open-bus decay, five mapper families for 222 in all, three Famicom input devices, Lua scripts in the debugger, and emulation epoch 11)
+
 ### Added
 
 - **Mapper 558's Yànchéng save: a 93C66 serial EEPROM behind the Microwire
@@ -851,11 +853,20 @@ cycle-accurate core later replaced.
   pins each refusal and the add, backup and report paths (seventeen tests, no
   network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
+- **Performance against v3.7.3, measured at the cut.** `scripts/perf/ab_check.sh
+  --base v3.7.3`, run twice with its order-bias control: the general-path
+  `flowing_palette` frame (rendering off) is about 2-3% slower (+3.09% and
+  +2.17%, p = 0.00 in both runs; run 1's control drifted +0.56% there, so
+  its figure is about +2.5% net); `nestest` and `flowing_palette_fast` are
+  flat and `nestest_fast` about 1.2-1.5% faster. Accepted as the cost of the
+  release's accuracy work; consistent with wave 3D's instruction counts for
+  the PAL OAM refresh hook, but not attributed by bisection
+  (`docs/performance.md`, "v3.7.4 release cut").
 
 ### The MiSTer core (`RustyNES_MiSTer`)
 
-Unreleased, like everything above; the sibling's `CHANGELOG.md`
-`[Unreleased]` has the detail. **No hardware has run any MiSTer bitstream**
+Released with v3.7.4; the sibling's `CHANGELOG.md` `[3.7.4]` has the
+detail. **No hardware has run any MiSTer bitstream**
 (ADR 0043).
 
 - **The v3.7.4 wave 3 changes, ported to the RTL (wave 4).** The MMC5's
@@ -887,7 +898,7 @@ Unreleased, like everything above; the sibling's `CHANGELOG.md`
   stems, 1,414 artifacts; ladders **363 / 0 / 4** on the die and
   **440 / 0 / 11** off it (v3.7.3: 357 / 0 / 4 and 429 / 0 / 12; both
   columns in [`docs/STATUS.md`](docs/STATUS.md), "MiSTer core").
-- **Bitstreams staged for the cut, not released:** seed 11 at BUILD_DATE
+- **New bitstreams, attached to the v3.7.4 release:** seed 11 at BUILD_DATE
   261213, the one of seeds 1-12 with the best worst-case margin of the two
   that close both builds; off-die +0.106 / +0.117 ns at 33,536 ALMs (80%),
   on-die +0.119 / +0.113 ns at 30,126 ALMs (72%), each byte-identical across
