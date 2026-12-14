@@ -187,6 +187,12 @@ impl Eeprom93c66 {
         &mut self.data
     }
 
+    /// The CS and SK levels the chip last saw, so a board can check them
+    /// against the latch that drives them.
+    pub(crate) const fn pins(&self) -> (bool, bool) {
+        (self.cs, self.sk)
+    }
+
     /// Whether the Erase/Write Enable latch is set (for the debugger).
     pub(crate) const fn write_enabled(&self) -> bool {
         self.write_enabled
@@ -387,7 +393,24 @@ impl Eeprom93c66 {
             _ => return false,
         };
         let read_bit = data[9];
+        let cs = data[0] & 1 != 0;
+        let status_armed = flags & 4 != 0;
+        // The pin/phase invariants the line handling keeps (agy on #744):
+        // CS low means Idle with DO floating; DO floats while an instruction
+        // is shifted in or done; READ always drives DO; an idle chip with CS
+        // high drives only the Ready 1; a status stays armed only in Done
+        // (CS high) or Idle with CS low, until the next CS rise shows it.
+        let pins_consistent = match phase {
+            Phase::Idle => match (cs, data_out) {
+                (false, None) | (true, None | Some(true)) => !(cs && status_armed),
+                _ => false,
+            },
+            Phase::Command | Phase::Data => cs && data_out.is_none() && !status_armed,
+            Phase::Done => cs && data_out.is_none(),
+            Phase::Reading => cs && data_out.is_some() && !status_armed,
+        };
         let valid = data[0] & !0b11 == 0
+            && pins_consistent
             && flags & !0b111 == 0
             && address <= 0x1FF
             && read_bit < 8
@@ -633,6 +656,92 @@ mod tests {
         let mut blob = Vec::new();
         p.chip.save_state(&mut blob);
         assert!(Pins::new().chip.load_state(&blob), "WRAL completed");
+    }
+
+    /// Every phase the chip reaches round-trips: mid-command, mid-data,
+    /// done before CS falls, the Ready display, and idle with CS low.
+    #[test]
+    fn every_reachable_phase_round_trips() {
+        let mut stops: Vec<Pins> = Vec::new();
+        let mut p = Pins::new();
+        p.ewen();
+        p.command(0b01, 0x0F0);
+        p.bits(0b101, 3);
+        stops.push(Pins {
+            chip: p.chip.clone(),
+        }); // Data
+        p.bits(0b10101, 5);
+        stops.push(Pins {
+            chip: p.chip.clone(),
+        }); // Done, CS high, armed
+        p.deselect();
+        stops.push(Pins {
+            chip: p.chip.clone(),
+        }); // Idle, CS low, armed
+        p.select();
+        stops.push(Pins {
+            chip: p.chip.clone(),
+        }); // Idle, Ready shown
+        p.bit(true);
+        p.bits(0b10, 2);
+        stops.push(Pins {
+            chip: p.chip.clone(),
+        }); // Command
+        for (i, s) in stops.iter().enumerate() {
+            let mut blob = Vec::new();
+            s.chip.save_state(&mut blob);
+            let mut q = Eeprom93c66::new();
+            assert!(q.load_state(&blob), "stop {i} must restore");
+        }
+    }
+
+    /// States no sequence of line changes produces are refused (agy on
+    /// #744): a non-idle phase or a driven DO with CS low; a driven DO while
+    /// an instruction is shifted in; READ with DO floating; a driven 0 while
+    /// idle; an armed status outside Done or a deselected Idle.
+    #[test]
+    fn unreachable_pin_and_phase_combinations_are_refused() {
+        let mut p = Pins::new();
+        p.select();
+        let mut base = Vec::new();
+        p.chip.save_state(&mut base); // CS high, Idle, DO floating
+        let set = |cs: u8, phase: u8, flags: u8, out: u8| {
+            let mut b = base.clone();
+            b[0] = cs;
+            b[1] = phase;
+            b[7] = flags;
+            b[8] = out;
+            Eeprom93c66::new().load_state(&b)
+        };
+        assert!(set(1, 0, 0, 0), "the baseline is reachable");
+        assert!(!set(0, 4, 0, 0), "CS low but Done");
+        assert!(!set(0, 0, 0, 2), "CS low but DO driven");
+        assert!(!set(1, 4, 0, 1), "DO driven in Done");
+        assert!(!set(1, 3, 0, 0), "READ with DO floating");
+        assert!(!set(1, 0, 0, 1), "a driven 0 while idle");
+        assert!(!set(1, 0, 4, 0), "armed while selected and idle");
+        assert!(set(1, 0, 0, 2), "the Ready display is reachable");
+        assert!(set(0, 0, 4, 0), "armed after CS fell is reachable");
+        assert!(set(1, 4, 4, 0), "armed in Done is reachable");
+    }
+
+    /// 5.2: the part powers up in EWDS; ERASE, ERAL and WRAL sent then are
+    /// ignored and arm no Ready status.
+    #[test]
+    fn erase_eral_and_wral_are_ignored_while_write_disabled() {
+        let mut p = Pins::new();
+        p.chip.data_mut()[0x011] = 0x00;
+        p.command(0b11, 0x011);
+        p.deselect();
+        p.command(0b00, 0b10 << 7);
+        p.deselect();
+        p.command(0b00, 0b01 << 7);
+        p.bits(0x5A, 8);
+        p.deselect();
+        assert_eq!(p.chip.data()[0x011], 0x00);
+        assert!(p.chip.data()[0x012..].iter().all(|&b| b == 0xFF));
+        p.select();
+        assert_eq!(p.chip.data_out, None, "no programming, no status");
     }
 
     #[test]

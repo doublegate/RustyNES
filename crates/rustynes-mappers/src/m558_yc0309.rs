@@ -406,7 +406,13 @@ impl Mapper for Yc0309 {
 
     /// "$5500 ... .... .A.." -- only bit 2 is the EEPROM's; the rest float.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
-        if Self::is_dat_read(addr) { 0x04 } else { 0xFF }
+        // Only the Yànchéng board has a DO to drive; the Wàixīng board's
+        // $5500 is unmapped altogether (agy on #744).
+        if self.eeprom.is_some() && Self::is_dat_read(addr) {
+            0x04
+        } else {
+            0xFF
+        }
     }
 
     fn caps(&self) -> MapperCaps {
@@ -554,6 +560,11 @@ impl Mapper for Yc0309 {
     /// Layout v1: version, `$5000`, `$5100`, `$5200`, `$5300`, PRG-RAM,
     /// nametables, CHR-RAM; the Yànchéng board appends the 93C66's state. A
     /// blob from the other variant has the other length and is refused.
+    ///
+    /// The version stays 1 because the WRAM board's layout is unchanged. A
+    /// state that a v3.7.3 build wrote for a 512-byte PRG-NVRAM image (a WRAM
+    /// board then) is refused as `WrongLength`, not `UnsupportedVersion`:
+    /// the board it describes no longer exists for that header (agy on #744).
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.state_len());
         out.push(SAVE_STATE_VERSION);
@@ -594,6 +605,15 @@ impl Mapper for Yc0309 {
             if !probe.load_state(&data[board_len..]) {
                 return Err(MapperError::Invalid(
                     "mapper 558: the 93C66 state is not one the chip can reach".into(),
+                ));
+            }
+            // The chip's CS and SK are the $5200 latch's bits 2 and 1; a
+            // blob where they disagree was not written by this board (agy
+            // on #744).
+            let latch = data[3];
+            if probe.pins() != (latch & 0x04 != 0, latch & 0x02 != 0) {
+                return Err(MapperError::Invalid(
+                    "mapper 558: the 93C66's CS/CLK differ from the $5200 latch".into(),
                 ));
             }
             self.eeprom = Some(probe);
@@ -1161,6 +1181,30 @@ mod tests {
         clock_in(&mut m, &byte_bits(0x42));
         m.cpu_write(0x5200, 0x00);
         assert_eq!(m.save_data()[0x010], 0x42, "EWEN survived the reset");
+    }
+
+    /// agy on #744: the latch and the chip's pins must agree in a restored
+    /// state, and the Wàixīng board reports no partially driven `$5500`.
+    #[test]
+    fn a_latch_that_disagrees_with_the_chip_pins_is_refused() {
+        let mut m = eeprom_board();
+        m.cpu_write(0x5200, 0x04); // CS high, CLK low
+        let blob = m.save_state();
+        let mut bad = blob.clone();
+        bad[3] = 0x00; // the latch says CS low; the chip saw it high
+        let before = m.save_state();
+        assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
+        assert_eq!(m.save_state(), before, "a refused load changes nothing");
+        let mut bad_clk = blob.clone();
+        bad_clk[3] = 0x06; // CLK high in the latch only
+        assert!(matches!(
+            m.load_state(&bad_clk),
+            Err(MapperError::Invalid(_))
+        ));
+        m.load_state(&blob).unwrap();
+
+        let w = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        assert_eq!(w.cpu_read_driven_mask(0x5500), 0xFF);
     }
 
     #[test]

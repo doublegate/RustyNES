@@ -1322,9 +1322,13 @@ reads as `1`; a programming instruction sent write-disabled is ignored whole
 and arms no status. The variant rule reads the page's "The NES 2.0 Header's
 PRG-NVRAM field distinguishes between the two board variants" through the
 two sizes it gives (512 bytes against 8 KiB), because the page does not give
-the field values. Tests: 11 in `eeprom_93c66.rs`, 4 more in
+the field values. Tests: 14 in `eeprom_93c66.rs`, 5 more in
 `m558_yc0309.rs`, and 4 Microwire round-trip tests in
-`tests/yc0309_93c66_eeprom.rs`; 14 mutants, each caught.
+`tests/yc0309_93c66_eeprom.rs`; 17 mutants, each caught. A save state
+restores only a chip state the line handling can reach, with CS and CLK
+matching the `$5200` latch. The board's save-state layout keeps version 1
+and appends the chip, so a state a v3.7.3 build wrote for a 512-byte
+PRG-NVRAM image (then a WRAM board) is refused as the wrong length.
 
 ### v3.7.2 batch: Waixing FS309 (mapper 199) — documented subset
 
