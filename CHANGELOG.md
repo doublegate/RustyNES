@@ -38,7 +38,8 @@ cycle-accurate core later replaced.
     --gradle-version 8.11.1` step that would downgrade the committed wrapper.
   - VERSION-PLAN: the patch-release paragraph adds mapper 558's v3.7.3
     state and battery-file refusal, and states the exception as a
-    deliberate, additive-only departure from SemVer 2.0.0 items 6 and 7 that
+    deliberate departure from SemVer 2.0.0 items 6 and 7, for additive
+    Rust API only, that
     rests on the crates not being published to crates.io; the v3.7.3 row
     gives the final ladders (357 / 0 / 4 and 429 / 0 / 12) and qualifies when
     config backups are narrowed.

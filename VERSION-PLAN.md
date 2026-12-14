@@ -26,7 +26,8 @@ which puts new backward-compatible functionality in a MINOR (item 7) and
 keeps a PATCH to bug fixes (item 6). The departure is deliberate and
 limited: the workspace crates are not published to crates.io, so no
 registry dependent picks up a patch release through a version range, and
-it covers additive change only. An incompatible break of the public Rust
+it covers additive change to the public Rust API only (the format
+refusals above follow D2). An incompatible break of the public Rust
 API stays a MAJOR, as below; the release line's own format-break releases
 were v2.0.0 and v3.0.0, majors, and v2.9.8, which carried v3.0.0's planned breaks
 ahead of it under a v2.9.x number by maintainer decision
