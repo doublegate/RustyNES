@@ -467,8 +467,9 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.4** (in progress on `main`): the 2026-12 digest synthesis, everything
-  in it but EPSM ([plan](to-dos/plans/v3.7.4-plan.md)).
+- **v3.7.4** (in progress on `main`): the 2026-12 digest synthesis, all but
+  EPSM and the Lumacode capture work; a few audit findings are deferred with
+  red tests ([plan](to-dos/plans/v3.7.4-plan.md)).
 - **v3.7.5:** EPSM, through a pure-Rust YM2608 FM reimplementation and nothing
   else.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.

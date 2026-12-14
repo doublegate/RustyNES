@@ -842,7 +842,8 @@ Unreleased, like everything above; the sibling's `CHANGELOG.md`
   `T-MISTER-NMI-VBL-EDGE`.
 - **KI-1, a save transfer across a cartridge load, mitigated in simulation**
   (sibling #84): from the next cartridge's mount no further block of a battery
-  transfer is requested, and the new file loads from block 0. That cuts a
+  transfer is requested, a request the HPS has not taken is withdrawn, a
+  block already in flight finishes, and the new file loads from block 0. That cuts a
   battery write-back under way as well as a load, and a cut write-back is
   not retried; whether it can leave the outgoing game's `.sav` partly old
   and partly new is not established. Confirming the ordering with
