@@ -515,6 +515,32 @@ through the `Mapper` trait. A synthetic test was used because a local dump
 would need scripted play to reach a save. The two test-side mutants (skip the
 load; flip one saved byte) fail it.
 
+### Mapper 558's 93C66 (Microwire) and the KI-3 audit (`T-BESTEFFORT-217-BOARDS`)
+
+**ADDED in v3.7.4 (no existing output moves).** `NES_2_0_Mapper_558` names
+the Yànchéng board's save as "a 93C66 512-byte serial EEPROM, its "ORG" pin
+tied to GND" and gives its `$5200` / `$5500` ports; v3.7.2 left the chip
+unmodelled because the page does not give the command protocol. That comes
+from Microchip's public AT93C56B/AT93C66B datasheet (Table 5-1 and sections
+5.1-5.7), and the chip is new code in `eeprom_93c66.rs` (no Provenance
+header; nothing was ported). It is built only for a 512-byte PRG-NVRAM field,
+which no v3.7.3 image used to change, so every existing image keeps its
+v3.7.3 behaviour; `EMULATION_EPOCH` already rose to 11 in this release.
+Evidence: `tests/yc0309_93c66_eeprom.rs` drives the game's side of the
+Microwire bus through the `Mapper` trait only (EWEN, WRITE, Ready, READ,
+`save_data()` into a fresh board, READ again; write-disabled at power-up;
+CLK and DAT trading places with the D0/D1 swap on), and was red on the
+v3.7.3 code in 3 of its 4 tests (the fourth pins the unchanged WRAM board).
+24 mutants of the chip, the board wiring and the loader are each caught.
+Choices the datasheet's text leaves to its timing figures (rising-edge
+sampling, zero-time programming, an undriven DO reading `1`) are listed in
+the module and `docs/mappers.md`. No Yànchéng dump was available, so no game
+has saved through it.
+
+The same audit compared 196, 199 and 222 with their refreshed pages and
+changed nothing: 196 and 199 match, and 222's page has no specification to
+compare with.
+
 ### Signal-decode pass, left edge (found in the VC-1 review, #738)
 
 **FIXED in v3.7.4 (presentation only; maintainer-approved 2026-12-13).**

@@ -115,6 +115,22 @@
 //!    the CHR bank and the nametable mapping across a reset rather than the
 //!    fields, so a later refactor cannot change the contract quietly.
 //!
+//! # The v3.7.4 audit (`T-BESTEFFORT-217-BOARDS`)
+//!
+//! Every statement on the refreshed 196 page (`nesdev_wiki/INES_Mapper_196.xhtml`)
+//! was compared with this module: the `A0`-to-`A1`/`A2` rewiring, the four
+//! submappers, the submapper-0 heuristic and its mode latch, and the 189
+//! page's generalized register. No discrepancy was found; each is pinned by a
+//! test above, and mutating the heuristic's "and CPU A0=0" clause turns
+//! `heuristic_disagreement_sets_are_exact` red. The page cannot say which
+//! variant any one iNES 1.0 dump is, and it calls its own submapper-0 rule a
+//! heuristic, so the family stays `BestEffort` for that reason. The six local
+//! dumps (all iNES 1.0, so all on the heuristic) were booted headless for
+//! 3 000 frames with Start pulses: *Master Fighter II* reaches a fight,
+//! *Super Mario Bros Jurassk Park* and *Super Mario Bros. 17* reach play,
+//! *Street Fighter VI* its player select, *Mali Boss* and *Super Mario Bros.
+//! 11* their title screens.
+//!
 //! Save state v1 carries the three wrapper fields ahead of the embedded MMC3's
 //! blob; only v1 is read (ADR 0042). The loader validates the wrapper the way
 //! the write path does, and refuses with `MapperError::Invalid` -- before

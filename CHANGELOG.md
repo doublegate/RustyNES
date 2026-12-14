@@ -27,6 +27,38 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Mapper 558's Yànchéng save: a 93C66 serial EEPROM behind the Microwire
+  ports.** v3.7.4 plan row KI-3, `T-BESTEFFORT-217-BOARDS`. An NES 2.0 image
+  whose PRG-NVRAM field is 512 bytes (the 93C66's size; the page says that
+  field "distinguishes between the two board variants") now builds the
+  Yànchéng YC-03-09 board with the chip: `$5200` drives DAT, CLK and CS after
+  the D0/D1 swap, and a `$5500-$55FF` read returns DO on bit 2, not inverted,
+  with the other bits left to open bus. The chip (`eeprom_93c66.rs`) is
+  written from the NESdev page plus Microchip's public AT93C56B/AT93C66B
+  datasheet: start bit, opcode and nine address bits; READ with its dummy 0
+  and sequential reads; WRITE, ERASE, ERAL, WRAL, EWEN and EWDS; write-disabled
+  at power-up; the Ready status after a programming instruction. The save is
+  the chip's 512 bytes, persisted whatever the header's battery bit says (an
+  EEPROM needs no battery) and erased to `$FF` when cleared; a console RESET
+  drops CS but keeps the array and the write-enable latch. The programming
+  time is collapsed to zero and an undriven DO reads `1`, both recorded as
+  choices. Any other PRG-NVRAM value builds the Wàixīng WRAM board exactly as
+  before, so no existing image changes. No Yànchéng dump was available to
+  boot; the board stays BestEffort. Tests: 15 chip tests, 5 board tests and a
+  4-test Microwire round trip (`tests/yc0309_93c66_eeprom.rs`); 24 mutants
+  caught.
+- **The other three of v3.7.2's unverified BestEffort boards are audited
+  against their refreshed NESdev pages, with no code change** (KI-3,
+  `T-BESTEFFORT-217-BOARDS`). 196 (MRCM) and 199 (Waixing FS309) match every
+  statement on their pages; 196 stays BestEffort because an iNES 1.0 dump's
+  variant cannot be named and the page's submapper-0 rule is a heuristic, 199
+  because the page gives no FS309 register beyond the MMC3's. 222's page
+  defers to FCEUX's source, which the firewall closes, so the *Super Bros. 8*
+  split stays open. Local dumps booted headless for 3 000 frames: all six on
+  196 (two reach play, one a fight) and both on 222; none exist for 199 or
+  558. The reasons are recorded in each module, `docs/mappers.md` and the
+  STATUS matrix note.
+
 - **Lua scripts as a second DAP thread: breakpoints, stepping, variables.**
   v3.7.4 wave 5, plan row DB-4, `T-LUA-DAP-THREAD` (#736). A `rustynes-dap`
   `launch` request may name a `script`; it runs beside the program as the

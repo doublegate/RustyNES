@@ -47,6 +47,7 @@ mod a12_filter;
 mod bmc_simple;
 mod cartridge;
 mod datach_barcode;
+mod eeprom_93c66;
 mod fds;
 mod ffe_super_magic_card;
 mod header;
@@ -1910,12 +1911,19 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         // 558: Yànchéng YC-03-09 / Wàixīng-compatible board, 32 KiB PRG at
         // $8000-$FFFF, 8 KiB unbanked CHR-RAM and 8 KiB PRG-RAM at $6000
-        // (`m558_yc0309.rs`). Written from NESdev `NES_2.0_Mapper_558`; the
-        // 93C66 EEPROM protocol is not modelled, so the Yànchéng save is not
-        // implemented (see the module docs).
+        // (`m558_yc0309.rs`). Written from NESdev `NES_2.0_Mapper_558`. v3.7.4
+        // (`T-BESTEFFORT-217-BOARDS`): "The NES 2.0 Header's PRG-NVRAM field
+        // distinguishes between the two board variants", so 512 bytes of
+        // PRG-NVRAM, the 93C66's size, builds the Yànchéng board with its
+        // EEPROM (`eeprom_93c66.rs`, from the page plus the part's datasheet);
+        // anything else builds the Wàixīng WRAM board as before.
         558 => Box::new(
-            Yc0309::new(prg_rom, &chr_rom, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            if Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
+                Yc0309::new_eeprom(prg_rom, &chr_rom, h.mirroring)
+            } else {
+                Yc0309::new(prg_rom, &chr_rom, h.mirroring)
+            }
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v3.7.2: 222, CTC-31 (*Dragon Ninja*), written from behavioural
         // prose in the Unko project's docs/mapper-audit.md (describing Unko's
@@ -1971,6 +1979,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // v3.7.4: mapper 595 (NES-4MROM-512) flashes the same chip through the
     // same window as UNROM 512, and has no unflashable wiring.
     if matches!(h.mapper_id, 30 | 111 | 595) && !mapper.save_data().is_empty() {
+        cart.has_battery = true;
+    }
+    // v3.7.4: mapper 558's Yànchéng board saves to a 93C66 serial EEPROM,
+    // which keeps its data with no battery, so its save is persisted whatever
+    // byte 6's battery bit says (`T-BESTEFFORT-217-BOARDS`).
+    if h.mapper_id == 558 && Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
         cart.has_battery = true;
     }
 
