@@ -1799,7 +1799,10 @@ the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
   (later commits on the branch change documentation only), `TMPDIR` on disk,
   `CARGO_BUILD_JOBS=6`, the script's own `taskset` pin to cores 2-5. Run 1
   12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2 12:55:43-13:01:32
-  UTC (3.95 to 2.86). Logs: the release scratch's `ab-run1.log` and
+  UTC (3.95 to 2.86). That is quieter than wave 3D's six runs (load 6 to
+  26) but not idle: run 1's control drifted on two workloads (+0.56% and
+  +2.15%, p = 0.00), which is why its `flowing_palette_fast` row is void
+  and its `flowing_palette` figure is read net of the control. Logs: the release scratch's `ab-run1.log` and
   `ab-run2.log` (not committed).
 - **Results**, criterion's `change: [lo mid hi]` and p, candidate against
   v3.7.3, then the order-bias control (the reference re-benched against
@@ -1818,8 +1821,8 @@ the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
   (below) put the AO-6 refresh hook's ~1.7%. That attribution is
   **consistent, not measured**: no bisection was run, so the regression is
   not assigned to a commit. The other workloads are flat or slightly faster.
-  It is far inside CI's 10% bench gate and is **accepted for v3.7.4 as the
-  cost of the PAL OAM refresh accuracy work, not a release blocker**. The
+  It is far inside CI's 10% bench gate and is **accepted for v3.7.4 as a
+  cost of this release's accuracy work, not a release blocker**. The
   signs are mixed across workloads, so by the script's own rule nothing here
   is an adoptable gain either.
 
