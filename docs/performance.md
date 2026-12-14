@@ -1797,13 +1797,17 @@ the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
 - **Setup.** `scripts/perf/ab_check.sh --base v3.7.3` (reference
   `f2843b7481be`) on a detached worktree at the release branch's `8b63ed24`
   (later commits on the branch change documentation only), `TMPDIR` on disk,
-  `CARGO_BUILD_JOBS=6`, the script's own `taskset` pin to cores 2-5. Run 1
-  12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2 12:55:43-13:01:32
-  UTC (3.95 to 2.86). That is quieter than wave 3D's six runs (load 6 to
-  26) but not idle: run 1's control drifted on two workloads (+0.56% and
-  +2.15%, p = 0.00), which is why its `flowing_palette_fast` row is void
-  and its `flowing_palette` figure is read net of the control. Logs: the release scratch's `ab-run1.log` and
-  `ab-run2.log` (not committed).
+  `CARGO_BUILD_JOBS=6`, the script's own `taskset -c 2-5` pin (the host has
+  20 CPUs). Run 1 12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2
+  12:55:43-13:01:32 UTC (3.95 to 2.86). The host was not idle, and this
+  entry does not call it quiet: the script's quiet-host precondition is read
+  through its own order-bias control, as the script says to. Run 2's control
+  reported no change on all four workloads. Run 1's control drifted on
+  `flowing_palette_fast` (+2.15%, p = 0.00), so run 1 is void for that
+  workload and its result there rests on run 2 alone (flat); it shifted
+  +0.56% (p = 0.00) on `flowing_palette`, so run 1's figure there is read
+  net of the control (about +2.5%). Logs: the release scratch's
+  `ab-run1.log` and `ab-run2.log` (not committed).
 - **Results**, criterion's `change: [lo mid hi]` and p, candidate against
   v3.7.3, then the order-bias control (the reference re-benched against
   itself, last):
