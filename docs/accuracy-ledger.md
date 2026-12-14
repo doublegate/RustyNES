@@ -531,7 +531,7 @@ Microwire bus through the `Mapper` trait only (EWEN, WRITE, Ready, READ,
 `save_data()` into a fresh board, READ again; write-disabled at power-up;
 CLK and DAT trading places with the D0/D1 swap on), and was red on the
 v3.7.3 code in 3 of its 4 tests (the fourth pins the unchanged WRAM board).
-13 mutants of the chip, the board wiring and the loader are each caught.
+14 mutants of the chip, the board wiring and the loader are each caught.
 Choices the datasheet's text leaves to its timing figures (rising-edge
 sampling, zero-time programming, an undriven DO reading `1`) are listed in
 the module and `docs/mappers.md`. No Yànchéng dump was available, so no game

@@ -44,8 +44,8 @@ cycle-accurate core later replaced.
   time is collapsed to zero and an undriven DO reads `1`, both recorded as
   choices. Any other PRG-NVRAM value builds the Wàixīng WRAM board exactly as
   before, so no existing image changes. No Yànchéng dump was available to
-  boot; the board stays BestEffort. Tests: 10 chip tests, 4 board tests and a
-  4-test Microwire round trip (`tests/yc0309_93c66_eeprom.rs`); 13 mutants
+  boot; the board stays BestEffort. Tests: 11 chip tests, 4 board tests and a
+  4-test Microwire round trip (`tests/yc0309_93c66_eeprom.rs`); 14 mutants
   caught.
 - **The other three of v3.7.2's unverified BestEffort boards are audited
   against their refreshed NESdev pages, with no code change** (KI-3,

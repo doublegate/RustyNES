@@ -262,6 +262,11 @@ impl Eeprom93c66 {
                     } else {
                         self.program(self.address, value);
                     }
+                    // The data is consumed: `Done` holds no partial bits, so
+                    // a save state taken before CS falls restores (Codex on
+                    // #744).
+                    self.shift = 0;
+                    self.count = 0;
                     self.phase = Phase::Done;
                 }
             }
@@ -599,6 +604,35 @@ mod tests {
         let mut p = Pins::new();
         p.chip.set_lines(true, true, true);
         assert_eq!(p.chip.phase, Phase::Idle, "no start bit was taken");
+    }
+
+    /// A state saved after WRITE's (or WRAL's) last data bit but before CS
+    /// falls is reachable, so it must restore (Codex on #744), whether the
+    /// write was programmed or ignored as write-disabled.
+    #[test]
+    fn state_after_the_last_data_bit_before_cs_falls_round_trips() {
+        for enabled in [false, true] {
+            let mut p = Pins::new();
+            if enabled {
+                p.ewen();
+            }
+            p.command(0b01, 0x055);
+            p.bits(0xA5, 8);
+            let mut blob = Vec::new();
+            p.chip.save_state(&mut blob);
+            let mut q = Pins::new();
+            assert!(q.chip.load_state(&blob), "enabled={enabled}");
+            let mut again = Vec::new();
+            q.chip.save_state(&mut again);
+            assert_eq!(again, blob);
+        }
+        let mut p = Pins::new();
+        p.ewen();
+        p.command(0b00, 0b01 << 7); // WRAL
+        p.bits(0x3C, 8);
+        let mut blob = Vec::new();
+        p.chip.save_state(&mut blob);
+        assert!(Pins::new().chip.load_state(&blob), "WRAL completed");
     }
 
     #[test]
