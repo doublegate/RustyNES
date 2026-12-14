@@ -580,8 +580,8 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       5 integration** (sibling #89): pin `18c240cb`, 305 stems / 1,414
       artifacts, ladders 363 / 0 / 4 on the die and 440 / 0 / 11 off it, seed
       11 at BUILD_DATE 261213, uploaded to the v3.7.4 release by hand after
-      the merge. The oracle's FDS
-      CRC-transfer change needed no port (sibling ledger 3.141).
+      the merge. The oracle's FDS CRC-transfer change needed no port
+      (sibling ledger 3.141).
 - [ ] **`T-MISTER-M180-NES2-COMMENT`**: `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
       must be used" sentence, but `m180_bank` checks only the bank count, so
       an iNES 1.0 image past 128 KiB also gets the whole byte (Antigravity on
