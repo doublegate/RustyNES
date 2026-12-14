@@ -27,22 +27,24 @@ cycle-accurate core later replaced.
 
 ### Changed
 
-- **Documentation corrected after v3.7.4 (#750).**
+- **Documentation corrected after the v3.7.4 release (release PR #750).**
   - Android: README, the release-line notes and `docs/android.md` said Android
     ships through the GitHub Releases. No release attaches an APK, and CI
     uploads only debug-signed AABs as workflow artifacts (it has no upload key,
     so the release build falls back to the debug signing config). They now say
-    to build the sideload APK from `android/`, and `docs/android.md` states the
-    signing fallback. It also drops a `gradle wrapper --gradle-version 8.11.1`
-    step that would downgrade the committed wrapper.
+    to build the sideload APK from `android/`; `docs/android.md` lists the
+    `assembleFossRelease` task for it, states the signing fallback and names
+    the four `RUSTYNES_UPLOAD_*` variables. It also drops a `gradle wrapper
+    --gradle-version 8.11.1` step that would downgrade the committed wrapper.
   - VERSION-PLAN: the patch-release paragraph adds mapper 558's v3.7.3
-    state and battery-file refusal and states that the additive-change waiver
-    rests on the crates not being published to crates.io;
-    the v3.7.3 row gives the final ladders (357 / 0 / 4 and 429 / 0 / 12) and
-    qualifies when config backups are narrowed.
-  - The v3.7.4 plan and STATUS cite #750 beside the release branch's commits
-    and say that only Markdown changed after the measured commits,
-    through the `a2b6cf65` merge.
+    state and battery-file refusal, and states which Cargo convention the
+    exception waives (additive API in a MINOR, for version-range dependents,
+    of which unpublished crates have none); the v3.7.3 row gives the final
+    ladders (357 / 0 / 4 and 429 / 0 / 12) and qualifies when config backups
+    are narrowed.
+  - The v3.7.4 plan, STATUS and `docs/performance.md` cite #750 beside the
+    release branch's commits and say that only Markdown changed after the
+    measured commits, through the `a2b6cf65` merge.
 - **Dependencies: the post-v3.7.4 sweep moves every crate, Action, Android and
   hosted-service package that has a compatible newer release, in one change
   (supersedes Dependabot #745, #747, #748 and #749; #746 stays blocked

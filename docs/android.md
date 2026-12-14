@@ -2,7 +2,7 @@
 
 > **Current distribution (checked 2026-12-14, v3.7.4).** The store-launch
 > targets below (v2.1.0, later v2.2.0 and v2.3.0) were retired and **no store
-> launch has happened**. Android ships as a **sideload** build. **No APK is
+> launch has happened**. Android is a **build-it-yourself sideload**: no prebuilt artifact is distributed. **No APK is
 > attached to the GitHub Releases**: build one from `android/` as described
 > below. CI uploads only debug-signed AABs (it has no upload key, so the
 > release build falls back to the debug signing config), as workflow
@@ -215,8 +215,9 @@ cd android                               # ./gradlew is committed (version: grad
 ./gradlew :app:installDebug              # alias -> installFossDebug (the default foss flavor)
 ./gradlew :app:assembleFossDebug         # foss (F-Droid/sideload) debug APK — no Google SDKs
 ./gradlew :app:assemblePlayDebug         # play (Google Play) debug APK
+./gradlew :app:assembleFossRelease       # foss release APK, the sideload build (debug-signed unless an upload key is supplied)
 ./gradlew :app:bundleFossRelease         # foss release AAB (debug-signed unless an upload key is supplied)
-./gradlew :app:bundlePlayRelease         # play release AAB
+./gradlew :app:bundlePlayRelease         # play release AAB (debug-signed unless an upload key is supplied)
 ```
 
 **Prebuilt Rust (`-PrustynesPrebuiltLibs=<dir>`, v3.7.1).** With this property
@@ -272,7 +273,9 @@ R8 (`proguard-rules.pro` keeps the JNA + generated-binding classes).
 Release signing reads a **gitignored** `android/keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — this is the Play App
 Signing **upload key** only; Play manages the app signing key. The same
-credentials can come from the `RUSTYNES_UPLOAD_*` environment variables. When
+credentials can come from the environment instead: `RUSTYNES_UPLOAD_STORE_FILE`,
+`RUSTYNES_UPLOAD_STORE_PASSWORD`, `RUSTYNES_UPLOAD_KEY_ALIAS` and
+`RUSTYNES_UPLOAD_KEY_PASSWORD`. When
 neither is present, the release build falls back to the **debug** signing config
 (`android/app/build.gradle.kts`), so CI's bundle job and a local
 `assembleFossRelease` produce an installable, debug-signed artifact that Play
