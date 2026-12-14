@@ -56,6 +56,15 @@
 //! (bitwise-AND with the last bank, not modulo), so a 1 MiB image uses seven
 //! bank bits.
 //!
+//! The v3.7.4 audit (`T-BESTEFFORT-217-BOARDS`) re-read the refreshed page
+//! (`nesdev_wiki/INES_Mapper_199.xhtml`) against this module: TNROM
+//! compatibility, the 32 KiB battery RAM with 12 KiB at `$5000-$7FFF`, the
+//! unbanked 8 KiB CHR-RAM, PRG beyond 512 KiB, and the `$5FF3` note. No
+//! discrepancy was found. The page still gives no FS309 register beyond the
+//! MMC3's, so "199's FS309 bank registers" cannot be settled from it, and the
+//! board stays `BestEffort` for that reason, with the two choices above. No dump
+//! of any of the page's three games is available locally to boot.
+//!
 //! # Board shape
 //!
 //! | Memory | Size | CPU/PPU window |

@@ -180,6 +180,20 @@
 //! whole-page `$F000-$FFFF` alias for the reload register is a choice nothing
 //! in the six images has yet been shown to confirm.
 //!
+//! # Why it stays `BestEffort` (v3.7.4 audit, `T-BESTEFFORT-217-BOARDS`)
+//!
+//! The v3.7.4 audit re-read the mapper 222 page in the refreshed local wiki
+//! mirror (`nesdev_wiki/INES_Mapper_222.xhtml`). It still documents no
+//! register, no IRQ behaviour and no PCB analysis; its whole technical content
+//! is that the board "appears to use a VRC2 and a bunch of 7400-series logic
+//! to form some kind of interrupt controller", and it says "No better
+//! information than FCEUX's source is currently available". Its one other
+//! pointer is a forum thread, not a specification. So the wiki cannot settle
+//! the *Super Bros. 8* split or the `$F000-$FFFF` alias, and nothing in this
+//! module was changed by the audit. The two local dumps were booted headless
+//! for 3 000 frames with Start pulses: *Dragon Ninja* reaches its fighter
+//! select, *Super Bros. 8* its world map.
+//!
 //! See `tier.rs` (`MapperTier::BestEffort`), `docs/adr/0011-mapper-tiering.md`
 //! and `docs/mappers.md`.
 

@@ -99,30 +99,53 @@
 //!
 //! Reset is $00 everywhere, so A15=A16=1 and the rest 0: bank #3.
 //!
+//! # The two save variants (v3.7.4, `T-BESTEFFORT-217-BOARDS`)
+//!
+//! "The NES 2.0 Header's PRG-NVRAM field distinguishes between the two board
+//! variants." The page gives the two sizes and not the field values, so the
+//! loader reads them the only way the sizes allow: a PRG-NVRAM field of
+//! exactly **512 bytes**, the 93C66's capacity, builds the Yànchéng board
+//! ([`Yc0309::new_eeprom`]); every other value, 8 KiB included, builds the
+//! Wàixīng board ([`Yc0309::new`]), the behaviour every v3.7.2-v3.7.3 image
+//! had, so no existing image changes.
+//!
+//! * **Wàixīng (WRAM).** The 8 KiB at $6000-$7FFF is the save: `sram()` and
+//!   `save_data()` are that RAM. $5500 has no chip behind it and floats: the
+//!   trait's default [Mapper::cpu_read_unmapped] reports the whole
+//!   $4020-$5FFF window as undriven (pinned by `the_5500_read_is_open_bus`).
+//! * **Yànchéng (93C66).** The save is the EEPROM's 512 bytes
+//!   (`save_data()`, erased to $FF when cleared, ERASE's state); the 8 KiB at
+//!   $6000 is still there as `sram()`, the page's "up to 8 KiB unbanked
+//!   PRG-RAM", but is volatile. The $5200 latch, **after** the D0/D1 swap,
+//!   drives the chip: bit 0 is DAT (the EEPROM's DI), bit 1 CLK, bit 2 CS.
+//!   That is the page's legend read through the swap: "CLK ($5300.0=0)/DAT
+//!   ($5300.0=1)" on CPU D0 means the swap moves CPU D0 to latch bit 1 when
+//!   it is on, so the latch itself always holds DAT in bit 0 and CLK in bit 1.
+//!   A $5500-$55FF read drives **bit 2 only** with the EEPROM's DO ("Unlike
+//!   INES Mapper 164, the EEPROM input is not inverted"); the other seven
+//!   bits float ([Mapper::cpu_read_driven_mask]). The chip itself, and the
+//!   choices its datasheet leaves open, are in `eeprom_93c66.rs`. A console
+//!   RESET clears $5200 (so CS falls and any instruction is abandoned) but
+//!   not the chip: the EEPROM keeps its data and its write-enable latch, which
+//!   only "VCC power ... removed" clears. The loader reports the cartridge as
+//!   battery-backed whatever byte 6 says, because an EEPROM needs no battery
+//!   to keep its save (the rule already applied to the self-flashing boards).
+//!
 //! # Not modelled
 //!
-//! * **The 93C66 serial EEPROM protocol.** The page documents the Microwire
-//!   *ports* ($5200 drives CS/CLK/DAT, $5500 reads DAT) but not the 93C66
-//!   command/response protocol (start bit, opcode, address, data, erase/write
-//!   cycles, ready/busy), so the Yànchéng variant's save cannot be implemented
-//!   from this page. The $5200 latch is stored (post-swap) so a save-state is
-//!   complete, the $5500 read is left to open bus, and **no save support is
-//!   claimed**. Open bus needs no override here: the trait's default
-//!   [Mapper::cpu_read_unmapped] already reports the whole $4020-$5FFF
-//!   expansion window as undriven, $5500 included, so the CPU bus keeps its
-//!   own latch for that read (pinned by `the_5500_read_is_open_bus`). The Wàixīng variant's 8 KiB WRAM *is* provided at $6000-$7FFF
-//!   and is exposed through `sram()`; the header's PRG-NVRAM field is not used
-//!   to tell the variants apart, because doing so needs the EEPROM protocol to
-//!   be worth anything. This is the explicit follow-up the campaign scoped out.
 //! * **93C66 word size.** The page fixes ORG to GND (8-bit words); no other
 //!   width is selectable, so there is nothing to model.
+//! * **The 93C66's programming time.** A write completes at once, so its
+//!   Ready/Busy check always reads ready (`eeprom_93c66.rs`, choice 3).
 //!
 //! # Tier
 //!
 //! **BestEffort** (`tier.rs`): page-only evidence, a chosen power-on value (the
-//! page's own statement makes bank #3 a fact, but no dump is staged), and the
-//! EEPROM gap above. Register-decode and save-state unit tests only; not
-//! accuracy-gated.
+//! page's own statement makes bank #3 a fact, but no dump is staged), the
+//! diagram conflict above, and an EEPROM written from the page plus the part's
+//! datasheet with no Yànchéng dump to boot against. Unit tests and a
+//! Microwire round-trip integration test (`tests/yc0309_93c66_eeprom.rs`);
+//! not accuracy-gated.
 //!
 //! See `docs/mappers.md` §Mapper coverage matrix and
 //! `docs/adr/0011-mapper-tiering.md`.
@@ -134,6 +157,7 @@
 #![allow(clippy::doc_markdown)]
 
 use crate::cartridge::Mirroring;
+use crate::eeprom_93c66::Eeprom93c66;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
 use alloc::{boxed::Box, format, vec, vec::Vec};
 
@@ -165,15 +189,18 @@ pub struct Yc0309 {
     chr_ram: Box<[u8]>,
     /// Two physical nametables; the header's hard-wired mirroring maps them.
     vram: Box<[u8]>,
-    /// 8 KiB PRG-RAM at CPU $6000-$7FFF (the Wàixīng save window; the
-    /// Yànchéng EEPROM is not modelled).
+    /// 8 KiB PRG-RAM at CPU $6000-$7FFF (the Wàixīng save; volatile on the
+    /// Yànchéng board, whose save is [`Self::eeprom`]).
     prg_ram: Box<[u8]>,
+    /// The Yànchéng board's 93C66, `None` on the Wàixīng board. Fixed when
+    /// the board is built (the header's PRG-NVRAM field picks it).
+    eeprom: Option<Eeprom93c66>,
     /// $5000 latched, **post-swap**: PRG A18..A15 in bits 3..0.
     low: u8,
     /// $5100 latched, **post-swap**: PRG A20..A19 in bits 1..0.
     high: u8,
-    /// $5200 latched, **post-swap**: the 93C66 Microwire control latch. Stored
-    /// for a complete save-state; the EEPROM protocol is not modelled.
+    /// $5200 latched, **post-swap**: the 93C66 Microwire lines, bit 0 DAT,
+    /// bit 1 CLK, bit 2 CS. They drive [`Self::eeprom`] when one is fitted.
     microwire: u8,
     /// $5300, stored verbatim (the mode register is exempt from its own swap).
     mode: u8,
@@ -236,12 +263,63 @@ impl Yc0309 {
             chr_ram: vec![0u8; CHR_BANK_8K].into_boxed_slice(),
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             prg_ram: vec![0u8; PRG_RAM_8K].into_boxed_slice(),
+            eeprom: None,
             low: 0,
             high: 0,
             microwire: 0,
             mode: 0,
             mirroring,
         })
+    }
+
+    /// Construct the Yànchéng YC-03-09 board, whose save is a 93C66 serial
+    /// EEPROM behind the $5200 / $5500 Microwire ports. The loader builds it
+    /// for a PRG-NVRAM field of 512 bytes (module docs, "The two save
+    /// variants"); the chip powers up erased and write-disabled.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_eeprom(
+        prg_rom: Box<[u8]>,
+        chr_rom: &[u8],
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        let mut board = Self::new(prg_rom, chr_rom, mirroring)?;
+        board.eeprom = Some(Eeprom93c66::new());
+        Ok(board)
+    }
+
+    /// Whether this is the Yànchéng board, with the 93C66 fitted.
+    #[must_use]
+    pub const fn has_eeprom(&self) -> bool {
+        self.eeprom.is_some()
+    }
+
+    /// Present the post-swap $5200 latch to the EEPROM, if fitted.
+    fn drive_eeprom(&mut self) {
+        let lines = self.microwire;
+        if let Some(chip) = self.eeprom.as_mut() {
+            chip.set_lines(lines & 0x04 != 0, lines & 0x02 != 0, lines & 0x01 != 0);
+        }
+    }
+
+    /// The save-state length: the v1 board layout, plus the chip's state on
+    /// the Yànchéng board.
+    fn state_len(&self) -> usize {
+        5 + self.prg_ram.len()
+            + self.vram.len()
+            + self.chr_ram.len()
+            + if self.eeprom.is_some() {
+                Eeprom93c66::state_len()
+            } else {
+                0
+            }
+    }
+
+    /// Whether `addr` is the $5500 DAT read page (mask $FF00).
+    const fn is_dat_read(addr: u16) -> bool {
+        addr & 0xFF00 == 0x5500
     }
 
     /// Apply the mode register's D0/D1 swap to a value being latched into
@@ -290,12 +368,57 @@ impl Mapper for Yc0309 {
         &mut self.prg_ram
     }
 
+    /// The Yànchéng board's save is the EEPROM; the Wàixīng board's is the
+    /// WRAM (the trait default).
+    fn save_data(&self) -> &[u8] {
+        match &self.eeprom {
+            Some(chip) => chip.data(),
+            None => &self.prg_ram,
+        }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        match &mut self.eeprom {
+            Some(chip) => chip.data_mut(),
+            None => &mut self.prg_ram,
+        }
+    }
+
+    /// A never-saved 93C66 is erased: every bit `1`, the state ERASE leaves.
+    /// The WRAM board keeps the default, zeroed RAM.
+    fn clear_save_data(&mut self) {
+        match &mut self.eeprom {
+            Some(chip) => chip.data_mut().fill(0xFF),
+            None => self.prg_ram.fill(0),
+        }
+    }
+
+    /// The default ($4020-$5FFF undriven, $6000-$7FFF driven by the WRAM),
+    /// except the $5500 DAT page on the Yànchéng board, which the EEPROM's
+    /// DO drives.
+    fn cpu_read_unmapped(&self, addr: u16) -> bool {
+        match addr {
+            0x5500..=0x55FF => self.eeprom.is_none(),
+            0x4020..=0x5FFF => true,
+            _ => false,
+        }
+    }
+
+    /// "$5500 ... .... .A.." -- only bit 2 is the EEPROM's; the rest float.
+    fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
+        if Self::is_dat_read(addr) { 0x04 } else { 0xFF }
+    }
+
     fn caps(&self) -> MapperCaps {
         MapperCaps::NONE
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
+            0x5500..=0x55FF => self
+                .eeprom
+                .as_ref()
+                .map_or(0, |chip| u8::from(chip.data_out()) << 2),
             0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize],
             0x8000..=0xFFFF => {
                 let count = (self.prg_rom.len() / PRG_BANK_32K).max(1);
@@ -319,7 +442,10 @@ impl Mapper for Yc0309 {
             match addr & 0xFF00 {
                 0x5000 => self.low = self.latch(value),
                 0x5100 | 0x5500 => self.high = self.latch(value),
-                0x5200 => self.microwire = self.latch(value),
+                0x5200 => {
+                    self.microwire = self.latch(value);
+                    self.drive_eeprom();
+                }
                 // Not subject to its own bit-0 swap.
                 0x5300 => self.mode = value,
                 _ => {}
@@ -363,12 +489,16 @@ impl Mapper for Yc0309 {
     /// mode register's bit 2 returns to 0, which holds PRG A15/A16 high and
     /// selects 32 KiB PRG-ROM bank #3, the bank the board boots in. Only the
     /// registers are cleared; CHR-RAM, PRG-RAM and the nametables are memory,
-    /// not registers, and survive as they do on the console.
+    /// not registers, and survive as they do on the console. Clearing $5200
+    /// drops the EEPROM's CS, which abandons any instruction under way; the
+    /// chip's array and write-enable latch are not registers of the ASIC and
+    /// survive too (only removing power clears the latch).
     fn reset(&mut self) {
         self.low = 0;
         self.high = 0;
         self.microwire = 0;
         self.mode = 0;
+        self.drive_eeprom();
     }
 
     fn current_mirroring(&self) -> Mirroring {
@@ -402,12 +532,30 @@ impl Mapper for Yc0309 {
             .push(("$5300 mode".into(), format!("{:#04x}", self.mode)));
         info.extra
             .push(("$5200 microwire".into(), format!("{:#04x}", self.microwire)));
+        info.extra.push((
+            "save".into(),
+            self.eeprom.as_ref().map_or_else(
+                || "8 KiB WRAM".into(),
+                |chip| {
+                    format!(
+                        "93C66 EEPROM (512 B), {}",
+                        if chip.write_enabled() {
+                            "write-enabled"
+                        } else {
+                            "write-disabled"
+                        }
+                    )
+                },
+            ),
+        ));
         info
     }
 
+    /// Layout v1: version, `$5000`, `$5100`, `$5200`, `$5300`, PRG-RAM,
+    /// nametables, CHR-RAM; the Yànchéng board appends the 93C66's state. A
+    /// blob from the other variant has the other length and is refused.
     fn save_state(&self) -> Vec<u8> {
-        let mut out =
-            Vec::with_capacity(5 + self.prg_ram.len() + self.vram.len() + self.chr_ram.len());
+        let mut out = Vec::with_capacity(self.state_len());
         out.push(SAVE_STATE_VERSION);
         out.push(self.low);
         out.push(self.high);
@@ -416,11 +564,14 @@ impl Mapper for Yc0309 {
         out.extend_from_slice(&self.prg_ram);
         out.extend_from_slice(&self.vram);
         out.extend_from_slice(&self.chr_ram);
+        if let Some(chip) = &self.eeprom {
+            chip.save_state(&mut out);
+        }
         out
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
-        let expected = 5 + self.prg_ram.len() + self.vram.len() + self.chr_ram.len();
+        let expected = self.state_len();
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -429,6 +580,23 @@ impl Mapper for Yc0309 {
         }
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
+        }
+        let board_len = expected
+            - if self.eeprom.is_some() {
+                Eeprom93c66::state_len()
+            } else {
+                0
+            };
+        // Validate the chip's part before assigning anything, so a refused
+        // blob leaves the board untouched.
+        if let Some(chip) = &self.eeprom {
+            let mut probe = chip.clone();
+            if !probe.load_state(&data[board_len..]) {
+                return Err(MapperError::Invalid(
+                    "mapper 558: the 93C66 state is not one the chip can reach".into(),
+                ));
+            }
+            self.eeprom = Some(probe);
         }
         self.low = data[1];
         self.high = data[2];
@@ -776,11 +944,10 @@ mod tests {
         assert_eq!(m.microwire, 0x05, "$5200 literal with the swap off");
     }
 
-    /// The `$5500` DAT input is not modelled, and the board relies on the
-    /// trait's default `cpu_read_unmapped` (true for all of `$4020-$5FFF`)
-    /// rather than an override. This makes that reliance explicit: the read
-    /// floats to the CPU bus's open-bus latch, like the rest of the window
-    /// that has no readable register.
+    /// On the Wàixīng board no EEPROM is fitted, so `$5500` has nothing to
+    /// drive it: the read floats to the CPU bus's open-bus latch, like the rest
+    /// of the window that has no readable register. (The Yànchéng board's
+    /// `$5500` is `the_yancheng_5500_read_drives_bit_2_only`.)
     #[test]
     fn the_5500_read_is_open_bus() {
         let m = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
@@ -930,5 +1097,126 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    // --- v3.7.4: the Yànchéng board's 93C66 (`T-BESTEFFORT-217-BOARDS`) ---
+
+    /// `$5200` with the swap off (`$5300 = $07`): bit 0 DAT, bit 1 CLK,
+    /// bit 2 CS.
+    fn clock_in(m: &mut Yc0309, bits: &[bool]) {
+        for &b in bits {
+            m.cpu_write(0x5200, 0x04 | u8::from(b));
+            m.cpu_write(0x5200, 0x06 | u8::from(b));
+        }
+    }
+
+    /// Start bit, opcode, nine address bits.
+    fn command(m: &mut Yc0309, opcode: u8, address: u16) {
+        m.cpu_write(0x5200, 0x04);
+        let mut bits = vec![true, opcode & 2 != 0, opcode & 1 != 0];
+        bits.extend((0..9).rev().map(|i| address >> i & 1 != 0));
+        clock_in(m, &bits);
+    }
+
+    fn byte_bits(value: u8) -> Vec<bool> {
+        (0..8).rev().map(|i| value >> i & 1 != 0).collect()
+    }
+
+    fn eeprom_board() -> Yc0309 {
+        let mut m = Yc0309::new_eeprom(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x5300, 0x07);
+        m
+    }
+
+    /// "$5500 (read) `.... .A..`: 93C66 EEPROM DAT input", "not inverted":
+    /// bit 2 is DO and nothing else is driven.
+    #[test]
+    fn the_yancheng_5500_read_drives_bit_2_only() {
+        let mut m = eeprom_board();
+        assert!(!m.cpu_read_unmapped(0x5500));
+        assert!(!m.cpu_read_unmapped(0x55FF));
+        assert!(m.cpu_read_unmapped(0x5400), "only the $55xx page is DAT");
+        assert_eq!(m.cpu_read_driven_mask(0x5500), 0x04);
+        m.eeprom.as_mut().unwrap().data_mut()[0x003] = 0x80;
+        command(&mut m, 0b10, 0x003);
+        assert_eq!(m.cpu_read(0x5500), 0x00, "READ's dummy 0 on bit 2");
+        clock_in(&mut m, &[false]);
+        assert_eq!(m.cpu_read(0x5520), 0x04, "D7 = 1 on bit 2, not inverted");
+    }
+
+    /// The page's "All registers are initialized to $00 on reset" clears
+    /// `$5200`, so CS falls and a half-sent WRITE is abandoned; the chip's
+    /// write-enable latch is not an ASIC register and survives.
+    #[test]
+    fn reset_drops_cs_but_keeps_the_eeprom_and_its_write_enable() {
+        let mut m = eeprom_board();
+        command(&mut m, 0b00, 0b11 << 7); // EWEN
+        m.cpu_write(0x5200, 0x00);
+        command(&mut m, 0b01, 0x010);
+        clock_in(&mut m, &byte_bits(0x42)[..4]);
+        m.reset();
+        assert_eq!(m.save_data()[0x010], 0xFF, "the half-sent WRITE is gone");
+        m.cpu_write(0x5300, 0x07);
+        command(&mut m, 0b01, 0x010);
+        clock_in(&mut m, &byte_bits(0x42));
+        m.cpu_write(0x5200, 0x00);
+        assert_eq!(m.save_data()[0x010], 0x42, "EWEN survived the reset");
+    }
+
+    #[test]
+    fn the_eeprom_board_saves_its_array_and_clears_to_erased() {
+        let mut m = eeprom_board();
+        assert!(m.has_eeprom());
+        assert_eq!(m.save_data().len(), 512);
+        assert_eq!(m.sram().len(), PRG_RAM_8K, "the $6000 RAM is still sram()");
+        m.save_data_mut()[7] = 0x00;
+        m.clear_save_data();
+        assert!(m.save_data().iter().all(|&b| b == 0xFF));
+        let mut w = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        w.cpu_write(0x6000, 0x55);
+        w.clear_save_data();
+        assert_eq!(w.save_data()[0], 0, "the WRAM board still clears to 0");
+    }
+
+    #[test]
+    fn eeprom_state_round_trips_and_the_variants_refuse_each_other() {
+        let mut m = eeprom_board();
+        command(&mut m, 0b00, 0b11 << 7);
+        m.cpu_write(0x5200, 0x00);
+        command(&mut m, 0b01, 0x1F0);
+        clock_in(&mut m, &byte_bits(0x3C));
+        m.cpu_write(0x5200, 0x00);
+        command(&mut m, 0b10, 0x1F0);
+        clock_in(&mut m, &[false, false, false]);
+        let blob = m.save_state();
+
+        let mut n = eeprom_board();
+        n.load_state(&blob).unwrap();
+        assert_eq!(n.save_state(), blob);
+        assert_eq!(n.save_data()[0x1F0], 0x3C);
+        // Three of 0x3C's bits are out (0, 0, 1); the next is 1.
+        clock_in(&mut n, &[false]);
+        assert_eq!(n.cpu_read(0x5500), 0x04);
+
+        let mut w = Yc0309::new(synth_prg_32k(4), &[], Mirroring::Vertical).unwrap();
+        let w_before = w.save_state();
+        assert!(matches!(
+            w.load_state(&blob),
+            Err(MapperError::WrongLength { .. })
+        ));
+        assert_eq!(w.save_state(), w_before);
+        assert!(matches!(
+            n.load_state(&w_before),
+            Err(MapperError::WrongLength { .. })
+        ));
+
+        // A chip state no line sequence reaches is refused before anything
+        // is assigned.
+        let mut bad = blob.clone();
+        let phase_at = blob.len() - Eeprom93c66::state_len() + 1;
+        bad[phase_at] = 9;
+        let before = n.save_state();
+        assert!(matches!(n.load_state(&bad), Err(MapperError::Invalid(_))));
+        assert_eq!(n.save_state(), before);
     }
 }
