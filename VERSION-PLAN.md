@@ -21,11 +21,10 @@ latch is refused, and a mapper 558 image whose PRG-NVRAM field is 512
 bytes, which now builds the board with its 93C66 EEPROM, refuses its
 v3.7.3 save state (wrong length) and its v3.7.3 battery file (that file
 held the board's 8 KiB WRAM, and the save is now the 512-byte EEPROM).
-Cargo's convention puts additive API in a MINOR so that a dependent
-pinned with `~3.7` or `~3.7.3`, which accepts patch releases only, never
-receives it; a `^3.7` dependent accepts 3.8.0 as readily as 3.7.4, so the
-convention protects only the tilde pins. Those are version-range
-dependents. The workspace crates are not published to
+SemVer 2.0.0 (item 7) puts additive API in a MINOR, so that a dependent
+on a patch-only range (`~3.7`, `3.7.*` or `>=3.7, <3.8`) never receives
+it; a `^3.7` dependent accepts 3.8.0 as readily as 3.7.4, so the rule
+protects only the patch-only ranges. The workspace crates are not published to
 crates.io, and Cargo resolves no SemVer range for a `git` or `path`
 dependency. So, for the public Rust API, the patch-release exception
 waives only that additive-change rule; the format refusals above are

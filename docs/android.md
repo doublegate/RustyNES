@@ -215,9 +215,9 @@ cd android                               # ./gradlew is committed (version: grad
 ./gradlew :app:installDebug              # alias -> installFossDebug (the default foss flavor)
 ./gradlew :app:assembleFossDebug         # foss (F-Droid/sideload) debug APK — no Google SDKs
 ./gradlew :app:assemblePlayDebug         # play (Google Play) debug APK
-./gradlew :app:assembleFossRelease       # foss release APK, the sideload build (debug-signed unless an upload key is supplied)
-./gradlew :app:bundleFossRelease         # foss release AAB (debug-signed unless an upload key is supplied)
-./gradlew :app:bundlePlayRelease         # play release AAB (debug-signed unless an upload key is supplied)
+./gradlew :app:assembleFossRelease       # foss release APK, the sideload build (debug-signed unless signing credentials are supplied)
+./gradlew :app:bundleFossRelease         # foss release AAB (debug-signed unless signing credentials are supplied)
+./gradlew :app:bundlePlayRelease         # play release AAB (debug-signed unless signing credentials are supplied)
 ```
 
 **Prebuilt Rust (`-PrustynesPrebuiltLibs=<dir>`, v3.7.1).** With this property
@@ -277,7 +277,9 @@ Signing **upload key** only; Play manages the app signing key. A sideload
 is the app's signing key, and users' upgrades depend on it staying the same. The same
 credentials can come from the environment instead: `RUSTYNES_UPLOAD_STORE_FILE`,
 `RUSTYNES_UPLOAD_STORE_PASSWORD`, `RUSTYNES_UPLOAD_KEY_ALIAS` and
-`RUSTYNES_UPLOAD_KEY_PASSWORD`. When neither is present, the release build falls back to the **debug** signing config
+`RUSTYNES_UPLOAD_KEY_PASSWORD`. `keystore.properties` wins when both exist;
+the variables are read only when `RUSTYNES_UPLOAD_STORE_FILE` is set. When
+neither is present, the release build falls back to the **debug** signing config
 (`android/app/build.gradle.kts`). A local `assembleFossRelease` then produces
 a debug-signed APK that installs on a device; CI's bundle job produces
 debug-signed AABs, which a device cannot install directly (an AAB needs
