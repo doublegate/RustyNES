@@ -167,8 +167,10 @@ pub fn blit_simd(indices: &[u16], lut: &RgbaLut, out: &mut [u8]) {
             lut32[(idx[base + 6] & 0x1FF) as usize],
             lut32[(idx[base + 7] & 0x1FF) as usize],
         ];
-        // One 256-bit store of the eight packed RGBA pixels.
-        let v = u32x8::new(lanes);
+        // One 256-bit store of the eight packed RGBA pixels. (`from_array` is
+        // wide 1.8's name for the 1.7 `new`, which 1.8 deprecates and forwards
+        // to it, so the lanes and their order are unchanged.)
+        let v = u32x8::from_array(lanes);
         let off = base * 4;
         out[off..off + 32].copy_from_slice(bytemuck::cast_slice(&v.to_array()));
     }

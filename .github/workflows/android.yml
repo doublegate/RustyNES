@@ -288,7 +288,7 @@ jobs:
             || { echo "::error::NDK $NDK_VERSION did not install at $ndk"; exit 1; }
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           cache-provider: basic
       # The `:baselineprofile` compile rides along: no other task depends on
@@ -380,7 +380,7 @@ jobs:
             || { echo "::error::NDK $NDK_VERSION did not install at $ndk"; exit 1; }
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           # v6 extracted the default ("enhanced") Gradle User Home cache into the
           # closed-source `gradle-actions-caching` library (separate Terms of Use).
