@@ -183,7 +183,8 @@ winit = "0.30"
 # MOVES WITH THE egui TIER BELOW: `egui-wgpu` 0.38 still requires wgpu ^30, and a
 # graph holding two wgpu majors fails every device/queue handoff, so wgpu, naga
 # and egui are one atomic bump. wgpu 31 (2026-12-04) waits for an egui-wgpu that
-# accepts it (checked at v3.7.2: egui-wgpu 0.38.0 declares `wgpu ^30.0`).
+# accepts it (checked at v3.7.2: egui-wgpu 0.38.0 declares `wgpu ^30.0`;
+# re-checked 2026-12-14: 0.38.0 is still the newest and egui's `main` is on 30).
 wgpu = { version = "30", features = ["webgl"] }
 cpal = "0.18"
 # ---------------------------------------------------------------------------

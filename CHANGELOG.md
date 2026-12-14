@@ -25,6 +25,30 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies: the post-v3.7.4 sweep moves every crate, Action, Android and
+  hosted-service package that has a compatible newer release, in one change
+  (supersedes Dependabot #745, #747, #748 and #749; #746 stays blocked
+  upstream).** rusqlite 0.43 -> 0.44 (bundled SQLite 3.55.0), `wide` 1.7 ->
+  1.8 (its `u32x8::new` is deprecated for `from_array`, which `new` now
+  forwards to, so the SIMD blitter's one call site is renamed and its
+  byte-identity test against the scalar path still passes), the `rmcp` floor
+  3.9.0 -> 3.13.0 (already locked there), and a `cargo update` of 13 lock
+  entries (cc 1.14.0, rustls 0.23.49, tokio 1.54.2, indexmap 2.15.0 and
+  others). CI takes taiki-e/install-action 2.91.1, gradle/actions setup-gradle
+  6.5.0 and dtolnay/rust-toolchain at its current `v1` commit; Android takes
+  Gradle 9.9.4 and org.json 20261213 for the JVM tests; the hosted services
+  take wrangler 4.173.1, `@cloudflare/vitest-plugin` 1.11.3 and
+  `@cloudflare/workers-types` 5.20261211.1; the ruff hook moves to 0.17.7.
+  **wgpu and naga 31 do not move**: egui-wgpu 0.38.0, the newest release, still
+  requires `wgpu ^30.0` (as does egui's own `main`), and a graph holding both
+  majors fails every egui render-pass handoff (`expected
+  egui_wgpu::wgpu::RenderPass<'static>, found wgpu::RenderPass<'_>`), so the
+  egui/wgpu tier stays on 30.0.2 until egui ships a release on 31. Rust stays
+  on 1.100.1, still the newest stable. Nothing emulated changes: no golden,
+  snapshot or frame moved, and the emulation epoch stays 11.
+
 ## [3.7.4] - 2026-12-14 - "Mosaic" (the 2026-12 synthesis in five waves: the Tengen RAMBO-1 at 65 of 65, MMC5 audio on its own frame clock, a 21 ms open-bus decay, five mapper families for 222 in all, three Famicom input devices, Lua scripts in the debugger, and emulation epoch 11)
 
 ### Added
