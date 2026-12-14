@@ -243,7 +243,9 @@ not been tried with a GDB or LLDB build that has MOS support.
   raw table expansion, dotted `evaluate`, step over / in / out, pause, abort,
   no metamethod run by inspection, locals inside a coroutine, no `debug`
   global in the sandbox, a stop not charged to the budget, and no line event
-  at all while nothing is armed.
+  served while nothing is armed (the hook still asks for line events, because
+  its mask is constant; an unarmed one returns before it is served or
+  counted).
 - `tests/gdb_e2e.rs`: the stub over TCP: target description, `Z0`, `c` stops
   at the line's address, `v` read through `rs0` plus its `fbreg` offset,
   `s`, write refusals, interrupt, and the non-loopback refusal.
@@ -441,6 +443,15 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   breaks; and an `onFrame` callback that moves PC or S with `emu:setState`
   (no save-state load, so no timeline change) leaves the shadow call stack
   in place for the next stack trace.
+- Lua (v3.7.4), from Antigravity's non-blocking items on #736, also under
+  `T-LUA-DAP-FOLLOWUPS`: a script with lone-CR line endings is counted as
+  one line, so its later breakpoints are refused (Lua's lexer counts a lone
+  CR as a line break); a table shows at most 256 children, and a frame at
+  most 200 locals or upvalues, with no marker that more were left out; a
+  custom stop handler that panics into a host that catches the unwind leaves
+  the debugger believing a handler is installed (the adapter does not catch
+  it); and while anything is armed, each line event allocates its chunk
+  name, and each `scopes` request copies the whole Lua stack.
 - Lua (v3.7.4): conditional, hit-count and log-point breakpoints; writing a
   variable; moving a breakpoint off a line with no code; following a
   coroutine switch as a call when stepping (depth is measured on the running

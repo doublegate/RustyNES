@@ -710,7 +710,9 @@ cycle-accurate core later replaced.
   East's TKO Boxing manual gives the RP2C04-0004 PPU where the row has
   RP2C04-0003. Changing it would move Vs. output, so the value is kept and
   an ignored test pins the documented one for the maintainer to decide
-  (`T-PROV-VSDB-PENDING`). Every table value is byte-identical to before.
+  (`T-PROV-VSDB-PENDING`); the maintainer kept RP2C04-0003 for v3.7.4
+  (2026-12-13), and `tko_boxing_documented_ppu_is_2c04_0004` stays an
+  ignored red test. Every table value is byte-identical to before.
   `crates/rustynes-frontend/src/resampler.rs`, whose module doc gives its
   Hermite kernel and rate control "the same shape" as Mesen2's
   `SoundResampler.cpp` and ares's `ruby/audio/audio.cpp`, is now attributed
@@ -816,6 +818,37 @@ cycle-accurate core later replaced.
   pins each refusal and the add, backup and report paths (seventeen tests, no
   network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
+
+### The MiSTer core (`RustyNES_MiSTer`)
+
+Unreleased, like everything above; the sibling's `CHANGELOG.md`
+`[Unreleased]` has the detail. **No hardware has run any MiSTer bitstream**
+(ADR 0043).
+
+- **The v3.7.4 wave 3 changes, ported to the RTL (wave 4).** The MMC5's
+  M2/7424 audio frame clock and PCM read mode with its IRQ (AM-1, sibling
+  #85); the MMC3 `$C001` OR quirk on the Sharp mask, the VRC4 `$9000` decode
+  and the wave 1 mapper rows (AM-2, #86); the 21 ms open-bus decay, the
+  2C07's forced OAM refresh and the page-crossing branch's NMI poll (AM-3,
+  #87), which closes `T-MISTER-NMI-VBL-EDGE`; and the FDS DRAM-refresh
+  watchdog (AM-4, #84). Each is gated against the oracle's goldens, with
+  mutants caught.
+- **KI-1, a save transfer across a cartridge load, mitigated in simulation**
+  (#84): from the next cartridge's mount no further block of a battery
+  transfer is requested, and the new file loads from block 0. Confirming it
+  with `Main_MiSTer` needs a board, so it stays a known issue.
+- **Mapper 180 past 128 KiB** (#89): the oracle's AO-15 rule (#729), with two
+  new stems gating both sides of the split. The oracle's FDS CRC-transfer
+  write needed no RTL change once #742 made it position-independent.
+- **Verification at the oracle pin `18c240cb`:** `VERIFY=1` reproduces 305
+  stems, 1,414 artifacts; ladders **363 / 0 / 4** on the die and
+  **440 / 0 / 11** off it (v3.7.3: 357 / 0 / 4 and 429 / 0 / 12).
+- **Bitstreams staged for the cut, not released:** seed 11 at BUILD_DATE
+  261213, the one of seeds 1-12 with the best worst-case margin of the two
+  that close both builds; off-die +0.106 / +0.117 ns at 33,536 ALMs (80%),
+  on-die +0.119 / +0.113 ns at 30,126 ALMs (72%), each byte-identical across
+  two clean compiles. A save state from the v3.7.3 core is refused by either
+  build (the save-state chain grew on both).
 
 ## [3.7.3] - 2026-12-10 - "Hallmark" (AccuracyCoin re-synced to upstream a4807f1 and still passed 147 of 147, owner-only config backups on Unix whenever the settings change, and the MiSTer core's end-of-head FDS finding refuted)
 
