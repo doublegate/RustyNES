@@ -561,11 +561,16 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
       NMI poll needed no RTL change: the core already took it, the oracle
       followed (#715), and `mapper5nmivbl547` is now an ordinary gate
       (`T-MISTER-NMI-VBL-EDGE` closed).
-- [x] **AM-4** the FDS DRAM-refresh watchdog, and the **KI-1** mitigation: a
-      mount ends a battery transfer under way before it is served (sibling
-      #84; `T-MISTER-FDS-WATCHDOG`, `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s
-      simulation half). Confirming the KI-1 ordering with `Main_MiSTer` on a
-      board stays hardware-blocked.
+- [x] **AM-4** the FDS DRAM-refresh watchdog, and the **KI-1** mitigation
+      (sibling #84; `T-MISTER-FDS-WATCHDOG`,
+      `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s simulation half): from the next
+      cartridge's mount, `save_ctl` requests no further block of a battery
+      transfer, withdraws a request the HPS has not taken, lets a block in
+      flight finish, and then loads the new file from block 0. That cuts a
+      write-back as well as a load, where the plan's KI-1 row proposed letting
+      a write-back finish; the difference is open for the maintainer (the
+      plan's KI-1 row). Confirming the ordering with `Main_MiSTer` on a board
+      stays hardware-blocked.
 - [x] **Wave 4 integration** (sibling #88): pin `80d0862e`, 303 stems /
       1,404 artifacts, ladders 361 / 0 / 4 and 438 / 0 / 11, seed 4 staged;
       that pair was later superseded.

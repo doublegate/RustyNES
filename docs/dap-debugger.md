@@ -447,7 +447,8 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   `T-LUA-DAP-FOLLOWUPS`: a script with lone-CR line endings is counted as
   one line, so its later breakpoints are refused (Lua's lexer counts a lone
   CR as a line break); a table shows at most 256 children, and a frame at
-  most 200 locals or upvalues, with no marker that more were left out; a
+  most 200 locals and 200 upvalues (each capped on its own), with no marker
+  that more were left out; a
   custom stop handler that panics into a host that catches the unwind is
   dropped by the unwind, but the debugger still believes a handler is
   installed (the adapter does not catch it); installing or removing a handler

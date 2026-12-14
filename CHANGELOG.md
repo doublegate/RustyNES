@@ -829,25 +829,25 @@ Unreleased, like everything above; the sibling's `CHANGELOG.md`
 - **The v3.7.4 wave 3 changes, ported to the RTL (wave 4).** The MMC5's
   M2/7424 audio frame clock and PCM read mode with its IRQ (AM-1, sibling
   #85); the MMC3 `$C001` OR quirk on the Sharp mask and the VRC2
-  `$6000-$6FFF` latch (AM-2, #86); the 21 ms open-bus decay and the 2C07's
-  forced OAM refresh (AM-3, #87); and the FDS DRAM-refresh watchdog (AM-4,
-  #84). Each is gated against the oracle's goldens, with mutants caught.
-  Checked in #86 and unchanged: the VRC4 `$9000` decode by chip register
+  `$6000-$6FFF` latch (AM-2, sibling #86); the 21 ms open-bus decay and the
+  2C07's forced OAM refresh (AM-3, sibling #87); and the FDS DRAM-refresh
+  watchdog (AM-4, sibling #84). Each is gated against the oracle's goldens,
+  with mutants caught. Checked in sibling #86 and unchanged: the VRC4 `$9000` decode by chip register
   (the core has decoded it so since v3.4.0) and the Bandai `$800D` SDA
   release (since v3.5.0); mapper 185's re-derived submapper-0 rule is not
   ported.
 - **The page-crossing branch's NMI poll needed no RTL change.** The core
   already took the NMI at the second poll; once the oracle did too (#715),
-  `mapper5nmivbl547` became an ordinary gate (#87), which closes
+  `mapper5nmivbl547` became an ordinary gate (sibling #87), which closes
   `T-MISTER-NMI-VBL-EDGE`.
 - **KI-1, a save transfer across a cartridge load, mitigated in simulation**
-  (#84): from the next cartridge's mount no further block of a battery
+  (sibling #84): from the next cartridge's mount no further block of a battery
   transfer is requested, and the new file loads from block 0. That cuts a
   battery write-back under way as well as a load, and a cut write-back is
   not retried; whether it can leave the outgoing game's `.sav` partly old
   and partly new is not established. Confirming the ordering with
   `Main_MiSTer` needs a board, so it stays a known issue.
-- **Mapper 180 past 128 KiB** (#89): the oracle's AO-15 rule (#729), with two
+- **Mapper 180 past 128 KiB** (sibling #89): the oracle's AO-15 rule (#729), with two
   new stems gating both sides of the split. The oracle's FDS CRC-transfer
   write needed no RTL change once #742 made it position-independent.
 - **Verification at the oracle pin `18c240cb`:** `VERIFY=1` reproduces 305
