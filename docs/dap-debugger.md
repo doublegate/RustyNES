@@ -448,10 +448,11 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   one line, so its later breakpoints are refused (Lua's lexer counts a lone
   CR as a line break); a table shows at most 256 children, and a frame at
   most 200 locals or upvalues, with no marker that more were left out; a
-  custom stop handler that panics into a host that catches the unwind leaves
-  the debugger believing a handler is installed (the adapter does not catch
-  it); `set_handler` records that a handler is installed after releasing the
-  handler's lock, so two concurrent `set_handler` or `teardown` calls can
+  custom stop handler that panics into a host that catches the unwind is
+  dropped by the unwind, but the debugger still believes a handler is
+  installed (the adapter does not catch it); installing or removing a handler
+  (`set_handler`, `teardown`) records whether one is installed after
+  releasing the handler's lock, so two concurrent calls can
   leave that flag out of order with the handler; and while anything is
   armed, each line event allocates its chunk name, and each `scopes` request
   clones the stopped frame list to bounds-check a frame id.
