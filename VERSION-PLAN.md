@@ -26,9 +26,10 @@ consumer: one pinned with `~3.7.3`, who expects fixes only, and one that
 starts using the new API while still declaring `^3.7`, which then breaks
 against an older 3.7.x in a lockfile or under `--minimal-versions`. Both
 are version-range dependents. The workspace crates are not published to
-crates.io; a `git` or `path` dependent pins a commit or a tree, not a
-range. So the patch-release exception waives only that additive-change
-rule. An incompatible break of the public Rust API stays a MAJOR, as below; the release line's own format-break releases were v2.0.0
+crates.io, and Cargo resolves no SemVer range for a `git` or `path`
+dependency. So, for the public Rust API, the patch-release exception
+waives only that additive-change rule; the format refusals above are
+governed by D2, not by Cargo. An incompatible break of the public Rust API stays a MAJOR, as below; the release line's own format-break releases were v2.0.0
 and v3.0.0, majors, and v2.9.8, which carried v3.0.0's planned breaks
 ahead of it under a v2.9.x number by maintainer decision
 (`docs/agents/release-line.md`). Each release records its choice in its
