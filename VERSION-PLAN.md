@@ -21,14 +21,12 @@ latch is refused, and a mapper 558 image whose PRG-NVRAM field is 512
 bytes, which now builds the board with its 93C66 EEPROM, refuses its
 v3.7.3 save state (wrong length) and its v3.7.3 battery file (that file
 held the board's 8 KiB WRAM, and the save is now the 512-byte EEPROM).
-SemVer 2.0.0 (item 7) puts additive API in a MINOR, so that a dependent
-on a patch-only range (`~3.7`, `3.7.*` or `>=3.7, <3.8`) never receives
-it; a `^3.7` dependent accepts 3.8.0 as readily as 3.7.4, so the rule
-protects only the patch-only ranges. The workspace crates are not published to
-crates.io, and Cargo resolves no SemVer range for a `git` or `path`
-dependency. So, for the public Rust API, the patch-release exception
-waives only that additive-change rule; the format refusals above are
-governed by D2, not by Cargo. An incompatible break of the public Rust
+Shipping features and additive API in a PATCH departs from SemVer 2.0.0,
+which puts new backward-compatible functionality in a MINOR (item 7) and
+keeps a PATCH to bug fixes (item 6). The departure is deliberate and
+limited: the workspace crates are not published to crates.io, so no
+registry dependent picks up a patch release through a version range, and
+it covers additive change only. An incompatible break of the public Rust
 API stays a MAJOR, as below; the release line's own format-break releases
 were v2.0.0 and v3.0.0, majors, and v2.9.8, which carried v3.0.0's planned breaks
 ahead of it under a v2.9.x number by maintainer decision
