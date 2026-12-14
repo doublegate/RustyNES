@@ -856,7 +856,8 @@ cycle-accurate core later replaced.
 - **Performance against v3.7.3, measured at the cut.** `scripts/perf/ab_check.sh
   --base v3.7.3`, run twice with its order-bias control: the general-path
   `flowing_palette` frame (rendering off) is about 2-3% slower (+3.09% and
-  +2.17%, p = 0.00 in both runs); `nestest` and `flowing_palette_fast` are
+  +2.17%, p = 0.00 in both runs; run 1's control drifted +0.56% there, so
+  its figure is about +2.5% net); `nestest` and `flowing_palette_fast` are
   flat and `nestest_fast` about 1.2-1.5% faster. Accepted as the cost of the
   release's accuracy work; consistent with wave 3D's instruction counts for
   the PAL OAM refresh hook, but not attributed by bisection

@@ -300,7 +300,9 @@ the frontend's unit tests cannot obtain the real config path at all
   Distributed through GitHub Releases. See [`docs/android.md`](docs/android.md).
 - **iOS / iPadOS:** a SwiftUI app on Metal with GameController support, iCloud
   save sync and ReplayKit, box art, a home-screen widget that reopens the last
-  game, and play on an external display. Distributed through TestFlight. See
+  game, and play on an external display. Its channel is TestFlight, but no
+  build is published until the maintainer provisions the signing secrets; it
+  builds from source. See
   [`docs/ios.md`](docs/ios.md).
 - **On both:** the desktop's 20-band equalizer and its Game Genie code
   database, and a switch for the per-game picture corrections.
@@ -372,7 +374,7 @@ documentation is thin, and a CI gate keeps them out of every accuracy claim.
 | macOS (Intel), Linux ARM64 | Build from source |
 | WebAssembly | [Hosted](https://doublegate.github.io/RustyNES/) and buildable |
 | Android (arm64) | GitHub Releases (sideload) |
-| iOS / iPadOS | TestFlight |
+| iOS / iPadOS | Build from source (TestFlight once signing is provisioned) |
 | RetroArch | `rustynes_libretro` core, published by the libretro buildbot |
 
 A GPU with a `wgpu` backend is required: Vulkan, Metal, DX12, or WebGPU / WebGL2 in
