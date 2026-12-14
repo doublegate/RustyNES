@@ -1918,7 +1918,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // EEPROM (`eeprom_93c66.rs`, from the page plus the part's datasheet);
         // anything else builds the Wàixīng WRAM board as before.
         558 => Box::new(
-            if h.prg_nvram_size == 512 {
+            if Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
                 Yc0309::new_eeprom(prg_rom, &chr_rom, h.mirroring)
             } else {
                 Yc0309::new(prg_rom, &chr_rom, h.mirroring)
@@ -1984,7 +1984,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // v3.7.4: mapper 558's Yànchéng board saves to a 93C66 serial EEPROM,
     // which keeps its data with no battery, so its save is persisted whatever
     // byte 6's battery bit says (`T-BESTEFFORT-217-BOARDS`).
-    if h.mapper_id == 558 && h.prg_nvram_size == 512 {
+    if h.mapper_id == 558 && Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
         cart.has_battery = true;
     }
 

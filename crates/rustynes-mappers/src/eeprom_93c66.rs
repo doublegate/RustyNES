@@ -134,7 +134,8 @@ impl Phase {
 pub(crate) struct Eeprom93c66 {
     /// The 512-byte array; this is the board's non-volatile save.
     data: Box<[u8]>,
-    /// The last levels of the three input lines.
+    /// The last levels of CS and SK (DI matters only at an SK edge, so it is
+    /// not kept).
     cs: bool,
     sk: bool,
     /// Instruction progress.
@@ -269,8 +270,7 @@ impl Eeprom93c66 {
                         self.program(self.address, value);
                     }
                     // The data is consumed: `Done` holds no partial bits, so
-                    // a save state taken before CS falls restores (Codex on
-                    // #744).
+                    // a save state taken before CS falls restores.
                     self.shift = 0;
                     self.count = 0;
                     self.phase = Phase::Done;
@@ -372,16 +372,25 @@ impl Eeprom93c66 {
         STATE_HEADER_LEN + EEPROM_93C66_LEN
     }
 
-    /// Restore from [`Self::save_state`]'s bytes. Returns `false`, and
-    /// changes nothing, for a blob of the wrong length or with a field no
-    /// sequence of line changes produces.
-    pub(crate) fn load_state(&mut self, data: &[u8]) -> bool {
+    /// Test helper: restore in place from [`Self::save_state`]'s bytes;
+    /// `false`, changing nothing, where [`Self::from_state`] refuses. The
+    /// board restores through `from_state` directly.
+    #[cfg(test)]
+    fn load_state(&mut self, data: &[u8]) -> bool {
+        Self::from_state(data).is_some_and(|chip| {
+            *self = chip;
+            true
+        })
+    }
+
+    /// Build a chip from [`Self::save_state`]'s bytes, or `None` for a blob
+    /// of the wrong length or with a field no sequence of line changes
+    /// produces. Every field is validated before the array is allocated.
+    pub(crate) fn from_state(data: &[u8]) -> Option<Self> {
         if data.len() != Self::state_len() {
-            return false;
+            return None;
         }
-        let Some(phase) = Phase::from_code(data[1]) else {
-            return false;
-        };
+        let phase = Phase::from_code(data[1])?;
         let shift = u16::from_le_bytes([data[2], data[3]]);
         let count = data[4];
         let address = u16::from_le_bytes([data[5], data[6]]);
@@ -390,25 +399,35 @@ impl Eeprom93c66 {
             0 => None,
             1 => Some(false),
             2 => Some(true),
-            _ => return false,
+            _ => return None,
         };
         let read_bit = data[9];
         let cs = data[0] & 1 != 0;
+        let write_enabled = flags & 2 != 0;
         let status_armed = flags & 4 != 0;
-        // The pin/phase invariants the line handling keeps (agy on #744):
-        // CS low means Idle with DO floating; DO floats while an instruction
-        // is shifted in or done; READ always drives DO; an idle chip with CS
-        // high drives only the Ready 1; a status stays armed only in Done
-        // (CS high) or Idle with CS low, until the next CS rise shows it.
-        let pins_consistent = match phase {
-            Phase::Idle => match (cs, data_out) {
-                (false, None) | (true, None | Some(true)) => !(cs && status_armed),
-                _ => false,
-            },
-            Phase::Command | Phase::Data => cs && data_out.is_none() && !status_armed,
-            Phase::Done => cs && data_out.is_none(),
-            Phase::Reading => cs && data_out.is_some() && !status_armed,
-        };
+        // The pin/phase invariants the line handling keeps. CS low means
+        // Idle with DO floating; DO floats while an instruction is shifted
+        // in or done; READ always drives DO; an idle chip with CS high drives
+        // only the Ready 1; a status stays armed only in Done (CS high) or
+        // Idle with CS low, until the next CS rise shows it.
+        //
+        // And both the armed status and the Ready 1 imply the part is still
+        // write-enabled: a status is armed only by an enabled programming
+        // cycle; the CS rise that ends the armed window comes before any
+        // EWDS can be shifted in, and the start bit of that EWDS floats the
+        // Ready 1 before EWDS decodes.
+        let status_needs_ewen =
+            !(status_armed || data_out == Some(true) && phase == Phase::Idle) || write_enabled;
+        let pins_consistent = status_needs_ewen
+            && match phase {
+                Phase::Idle => match (cs, data_out) {
+                    (false, None) | (true, None | Some(true)) => !(cs && status_armed),
+                    _ => false,
+                },
+                Phase::Command | Phase::Data => cs && data_out.is_none() && !status_armed,
+                Phase::Done => cs && data_out.is_none(),
+                Phase::Reading => cs && data_out.is_some() && !status_armed,
+            };
         let valid = data[0] & !0b11 == 0
             && pins_consistent
             && flags & !0b111 == 0
@@ -421,21 +440,22 @@ impl Eeprom93c66 {
                 _ => count == 0 && shift == 0,
             };
         if !valid {
-            return false;
+            return None;
         }
-        self.cs = data[0] & 1 != 0;
-        self.sk = data[0] & 2 != 0;
-        self.phase = phase;
-        self.shift = shift;
-        self.count = count;
-        self.address = address;
-        self.write_all = flags & 1 != 0;
-        self.write_enabled = flags & 2 != 0;
-        self.status_armed = flags & 4 != 0;
-        self.data_out = data_out;
-        self.read_bit = read_bit;
-        self.data.copy_from_slice(&data[STATE_HEADER_LEN..]);
-        true
+        Some(Self {
+            data: data[STATE_HEADER_LEN..].into(),
+            cs,
+            sk: data[0] & 2 != 0,
+            phase,
+            shift,
+            count,
+            address,
+            write_all: flags & 1 != 0,
+            write_enabled,
+            data_out,
+            read_bit,
+            status_armed,
+        })
     }
 }
 
@@ -630,7 +650,7 @@ mod tests {
     }
 
     /// A state saved after WRITE's (or WRAL's) last data bit but before CS
-    /// falls is reachable, so it must restore (Codex on #744), whether the
+    /// falls is reachable, so it must restore, whether the
     /// write was programmed or ignored as write-disabled.
     #[test]
     fn state_after_the_last_data_bit_before_cs_falls_round_trips() {
@@ -695,10 +715,11 @@ mod tests {
         }
     }
 
-    /// States no sequence of line changes produces are refused (agy on
-    /// #744): a non-idle phase or a driven DO with CS low; a driven DO while
-    /// an instruction is shifted in; READ with DO floating; a driven 0 while
-    /// idle; an armed status outside Done or a deselected Idle.
+    /// States no sequence of line changes produces are refused: a non-idle
+    /// phase or a driven DO with CS low; a driven DO while an instruction is
+    /// shifted in; READ with DO floating; a driven 0 while idle; an armed
+    /// status outside Done or a deselected Idle; an armed status or the
+    /// Ready 1 while write-disabled (`flags` bit 1 is EWEN, bit 2 armed).
     #[test]
     fn unreachable_pin_and_phase_combinations_are_refused() {
         let mut p = Pins::new();
@@ -719,10 +740,63 @@ mod tests {
         assert!(!set(1, 4, 0, 1), "DO driven in Done");
         assert!(!set(1, 3, 0, 0), "READ with DO floating");
         assert!(!set(1, 0, 0, 1), "a driven 0 while idle");
-        assert!(!set(1, 0, 4, 0), "armed while selected and idle");
-        assert!(set(1, 0, 0, 2), "the Ready display is reachable");
-        assert!(set(0, 0, 4, 0), "armed after CS fell is reachable");
-        assert!(set(1, 4, 4, 0), "armed in Done is reachable");
+        assert!(!set(1, 0, 6, 0), "armed while selected and idle");
+        assert!(set(1, 0, 2, 2), "the Ready display is reachable");
+        assert!(set(0, 0, 6, 0), "armed after CS fell is reachable");
+        assert!(set(1, 4, 6, 0), "armed in Done is reachable");
+        // Only an enabled programming cycle arms the status, and EWDS cannot
+        // be shifted in before the CS rise that consumes it; its start bit
+        // floats the Ready 1 before EWDS decodes.
+        assert!(!set(0, 0, 4, 0), "armed after CS fell, write-disabled");
+        assert!(!set(1, 4, 4, 0), "armed in Done, write-disabled");
+        assert!(!set(1, 0, 0, 2), "the Ready 1 while write-disabled");
+    }
+
+    /// The remaining validator branches: partial bits outside Command/Data,
+    /// bits above `count` inside them, reserved bits in the pin byte, and
+    /// Command/Data with CS low, a driven DO or an armed status.
+    #[test]
+    fn partial_bits_and_reserved_bits_are_refused() {
+        let mut p = Pins::new();
+        p.ewen();
+        p.command(0b01, 0x040);
+        p.bits(0b101, 3);
+        let mut data_base = Vec::new();
+        p.chip.save_state(&mut data_base); // Data, count 3, shift 0b101
+        let mut p = Pins::new();
+        p.select();
+        p.bit(true);
+        p.bits(0b10, 2);
+        let mut cmd_base = Vec::new();
+        p.chip.save_state(&mut cmd_base); // Command, count 2, shift 0b10
+        let mut idle_base = Vec::new();
+        Pins::new().chip.save_state(&mut idle_base);
+
+        let try_with = |base: &[u8], index: usize, value: u8| {
+            let mut b = base.to_vec();
+            b[index] = value;
+            Eeprom93c66::from_state(&b).is_some()
+        };
+        assert!(Eeprom93c66::from_state(&data_base).is_some());
+        assert!(Eeprom93c66::from_state(&cmd_base).is_some());
+        // Partial bits outside Command/Data.
+        assert!(!try_with(&idle_base, 4, 1), "count in Idle");
+        assert!(!try_with(&idle_base, 2, 1), "shift in Idle");
+        // Bits above `count` inside Command/Data.
+        assert!(!try_with(&data_base, 2, 0b1101), "Data shift past count");
+        assert!(!try_with(&cmd_base, 2, 0b110), "Command shift past count");
+        assert!(!try_with(&data_base, 4, 8), "Data count of 8");
+        // Reserved bits of the pin byte.
+        assert!(!try_with(&data_base, 0, 0b101), "reserved pin bit");
+        // Command/Data with CS low, a driven DO or an armed status.
+        for (name, base) in [("Data", &data_base), ("Command", &cmd_base)] {
+            assert!(!try_with(base, 0, 0), "{name} with CS low");
+            assert!(!try_with(base, 8, 2), "{name} with DO driven");
+            assert!(
+                !try_with(base, 7, base[7] | 4),
+                "{name} with a status armed"
+            );
+        }
     }
 
     /// 5.2: the part powers up in EWDS; ERASE, ERAL and WRAL sent then are

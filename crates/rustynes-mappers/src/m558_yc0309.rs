@@ -157,7 +157,7 @@
 #![allow(clippy::doc_markdown)]
 
 use crate::cartridge::Mirroring;
-use crate::eeprom_93c66::Eeprom93c66;
+use crate::eeprom_93c66::{EEPROM_93C66_LEN, Eeprom93c66};
 use crate::mapper::{Mapper, MapperCaps, MapperError};
 use alloc::{boxed::Box, format, vec, vec::Vec};
 
@@ -290,6 +290,14 @@ impl Yc0309 {
         Ok(board)
     }
 
+    /// Whether a header's PRG-NVRAM size names the Yànchéng board: exactly
+    /// the 93C66's capacity. The one predicate both the loader's constructor
+    /// choice and its battery flag use, so the two cannot diverge.
+    #[must_use]
+    pub(crate) const fn nvram_selects_eeprom(prg_nvram_size: u32) -> bool {
+        prg_nvram_size as usize == EEPROM_93C66_LEN
+    }
+
     /// Whether this is the Yànchéng board, with the 93C66 fitted.
     #[must_use]
     pub const fn has_eeprom(&self) -> bool {
@@ -398,7 +406,7 @@ impl Mapper for Yc0309 {
     /// DO drives.
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
         match addr {
-            0x5500..=0x55FF => self.eeprom.is_none(),
+            _ if Self::is_dat_read(addr) => self.eeprom.is_none(),
             0x4020..=0x5FFF => true,
             _ => false,
         }
@@ -407,7 +415,7 @@ impl Mapper for Yc0309 {
     /// "$5500 ... .... .A.." -- only bit 2 is the EEPROM's; the rest float.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
         // Only the Yànchéng board has a DO to drive; the Wàixīng board's
-        // $5500 is unmapped altogether (agy on #744).
+        // $5500 is unmapped altogether.
         if self.eeprom.is_some() && Self::is_dat_read(addr) {
             0x04
         } else {
@@ -421,7 +429,7 @@ impl Mapper for Yc0309 {
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
-            0x5500..=0x55FF => self
+            _ if Self::is_dat_read(addr) => self
                 .eeprom
                 .as_ref()
                 .map_or(0, |chip| u8::from(chip.data_out()) << 2),
@@ -564,7 +572,7 @@ impl Mapper for Yc0309 {
     /// The version stays 1 because the WRAM board's layout is unchanged. A
     /// state that a v3.7.3 build wrote for a 512-byte PRG-NVRAM image (a WRAM
     /// board then) is refused as `WrongLength`, not `UnsupportedVersion`:
-    /// the board it describes no longer exists for that header (agy on #744).
+    /// the board it describes no longer exists for that header.
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.state_len());
         out.push(SAVE_STATE_VERSION);
@@ -600,16 +608,14 @@ impl Mapper for Yc0309 {
             };
         // Validate the chip's part before assigning anything, so a refused
         // blob leaves the board untouched.
-        if let Some(chip) = &self.eeprom {
-            let mut probe = chip.clone();
-            if !probe.load_state(&data[board_len..]) {
+        if self.eeprom.is_some() {
+            let Some(probe) = Eeprom93c66::from_state(&data[board_len..]) else {
                 return Err(MapperError::Invalid(
                     "mapper 558: the 93C66 state is not one the chip can reach".into(),
                 ));
-            }
+            };
             // The chip's CS and SK are the $5200 latch's bits 2 and 1; a
-            // blob where they disagree was not written by this board (agy
-            // on #744).
+            // blob where they disagree was not written by this board.
             let latch = data[3];
             if probe.pins() != (latch & 0x04 != 0, latch & 0x02 != 0) {
                 return Err(MapperError::Invalid(
@@ -1183,8 +1189,8 @@ mod tests {
         assert_eq!(m.save_data()[0x010], 0x42, "EWEN survived the reset");
     }
 
-    /// agy on #744: the latch and the chip's pins must agree in a restored
-    /// state, and the Wàixīng board reports no partially driven `$5500`.
+    /// The latch and the chip's pins must agree in a restored state, and the
+    /// Wàixīng board reports no partially driven `$5500`.
     #[test]
     fn a_latch_that_disagrees_with_the_chip_pins_is_refused() {
         let mut m = eeprom_board();
