@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.3-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.4-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-222-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -347,7 +347,7 @@ to player 1 automatically.
 | blargg MMC3 (`mmc3_test_2`) | 5/6 strict, `4-scanline_timing` included (all 13 sub-tests); `6-MMC3_alt` tests the NEC revision, which the Sharp default is not, by design |
 | `region_timing` | 4/4, including PAL's 3.2:1 ratio |
 | Holy Mapperel | every committed variant reports detail code `0000` |
-| Tengen RAMBO-1 (Chris Teague's hardware suite) | 65/65, on `main` for v3.7.4 |
+| Tengen RAMBO-1 (Chris Teague's hardware suite) | 65/65, since v3.7.4 |
 | Commercial-ROM oracle | SHA-256-pinned dumps you supply, checked for byte-identical frames and audio |
 
 [`docs/STATUS.md`](docs/STATUS.md) is the single source of truth for the
@@ -440,15 +440,13 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.3 "Hallmark"** (2026-12-10). What it
+RustyNES's current release is **v3.7.4 "Mosaic"** (2026-12-14). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-`main` carries the unreleased v3.7.4 work
-([plan](to-dos/plans/v3.7.4-plan.md); `CHANGELOG.md` `[Unreleased]`). It raises
-the emulation epoch from 10 to 11, so a v3.7.3 movie or netplay peer is refused
-by a build from `main`.
+v3.7.4 ([plan](to-dos/plans/v3.7.4-plan.md)) raises the emulation epoch from
+10 to 11, so a v3.7.3 movie or netplay peer is refused by a v3.7.4 build.
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
 epoch they were made under
@@ -467,9 +465,6 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.4** (in progress on `main`): the 2026-12 digest synthesis, all but
-  EPSM and the Lumacode capture work; a few audit findings are deferred with
-  red tests ([plan](to-dos/plans/v3.7.4-plan.md)).
 - **v3.7.5:** EPSM, through a pure-Rust YM2608 FM reimplementation and nothing
   else.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.

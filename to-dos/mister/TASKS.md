@@ -543,11 +543,11 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
-## v3.7.4 — waves 4 and 5 (unreleased on `main`)
+## v3.7.4 "Mosaic" — waves 4 and 5 (released 2026-12-14)
 
 The plan is the oracle's `to-dos/plans/v3.7.4-plan.md` (waves 4 and 5, and
 the "Wave 4 integration record" and "Wave 5 integration record" there); the
-sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
+sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
 
 - [x] **AM-1** the MMC5's M2/7424 audio frame clock and PCM read mode with
       its IRQ (sibling #85; `T-MISTER-MMC5-AUDIO-DIVIDER`).
@@ -569,16 +569,18 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
       transfer, withdraws a request the HPS has not taken, lets a block in
       flight finish, and then loads the new file from block 0. That cuts a
       write-back as well as a load, where the plan's KI-1 row proposed letting
-      a write-back finish; the difference is open for the maintainer (the
-      plan's KI-1 row). Confirming the ordering with `Main_MiSTer` on a board
-      stays hardware-blocked.
+      a write-back finish. **Maintainer decision (2026-12-14):** v3.7.4
+      ships this cancel-both behaviour as a known issue, and the fix comes
+      with the next sibling RTL change (below). Confirming the ordering with
+      `Main_MiSTer` on a board stays hardware-blocked.
 - [x] **Wave 4 integration** (sibling #88): pin `80d0862e`, 303 stems /
       1,404 artifacts, ladders 361 / 0 / 4 and 438 / 0 / 11, seed 4 staged;
       that pair was later superseded.
 - [x] **Mapper 180 past 128 KiB** (the oracle's AO-15, #729) and the **wave
       5 integration** (sibling #89): pin `18c240cb`, 305 stems / 1,414
       artifacts, ladders 363 / 0 / 4 on the die and 440 / 0 / 11 off it, seed
-      11 at BUILD_DATE 261213 staged for the cut. The oracle's FDS
+      11 at BUILD_DATE 261213, uploaded to the v3.7.4 release by hand after
+      the merge. The oracle's FDS
       CRC-transfer change needed no port (sibling ledger 3.141).
 - [ ] **`T-MISTER-M180-NES2-COMMENT`**: `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
       must be used" sentence, but `m180_bank` checks only the bank count, so
@@ -587,6 +589,11 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
       and ledger 3.142 and in its CHANGELOG's Known issues; the comment is
       amended at the next `rtl/` edit, not before, so the staged seed-11 pair
       stays built from exactly the RTL in the tree (`5a55660`).
+- [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: let a battery write-back already
+      under way finish at a cartridge swap and cancel only a load, as the
+      plan's KI-1 row proposed (v3.7.4 ships cancel-both as known issue
+      KI-1). A `save_ctl` / `save-gate` claim red first, a mutant, both
+      ladders and new bitstreams; with the next `rtl/` change.
 - [ ] **`T-MISTER-REGION-P22`**: `region_mutations.json` P22 (a region
       change does not reset the console) is NOT CAUGHT, on the v3.7.3 tree as
       well.
