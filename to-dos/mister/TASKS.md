@@ -587,7 +587,7 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       an iNES 1.0 image past 128 KiB also gets the whole byte (Antigravity on
       sibling #89). The caveat is in the sibling's `docs/rung7-mappers.md`
       and ledger 3.142 and in its CHANGELOG's Known issues; the comment is
-      amended at the next `rtl/` edit, not before, so the staged seed-11 pair
+      amended at the next `rtl/` edit, not before, so the v3.7.4 seed-11 pair
       stays built from exactly the RTL in the tree (`5a55660`).
 - [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: let a battery write-back already
       under way finish at a cartridge swap and cancel only a load, as the

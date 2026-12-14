@@ -1,7 +1,7 @@
 # RustyNES Overview
 
 **Document Version:** 2.1.0
-**Last Updated:** 2026-12-10
+**Last Updated:** 2026-12-14
 **Applies to:** RustyNES v3.7.4
 
 ---

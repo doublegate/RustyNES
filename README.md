@@ -446,7 +446,8 @@ v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
 v3.7.4 ([plan](to-dos/plans/v3.7.4-plan.md)) raises the emulation epoch from
-10 to 11, so a v3.7.3 movie or netplay peer is refused by a v3.7.4 build.
+10 to 11 and the `.rnm` movie format from 8 to 9. A v3.7.4 build refuses a
+v3.7.3 movie as an older format, and a v3.7.3 netplay peer by its epoch.
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
 epoch they were made under
