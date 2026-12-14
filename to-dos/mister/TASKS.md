@@ -561,8 +561,9 @@ sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
       NMI poll needed no RTL change: the core already took it, the oracle
       followed (#715), and `mapper5nmivbl547` is now an ordinary gate
       (`T-MISTER-NMI-VBL-EDGE` closed).
-- [x] **AM-4** the FDS DRAM-refresh watchdog, and the **KI-1** mitigation
-      (sibling #84; `T-MISTER-FDS-WATCHDOG`,
+- [x] **AM-4** the FDS DRAM-refresh watchdog (sibling #84;
+      `T-MISTER-FDS-WATCHDOG`).
+- [~] **KI-1** mitigation (sibling #84,
       `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s simulation half): from the next
       cartridge's mount, `save_ctl` requests no further block of a battery
       transfer, withdraws a request the HPS has not taken, lets a block in
