@@ -181,6 +181,12 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done
         incompatible by ~17x**, with no independent oracle to adjudicate: risk 6
         arriving as a measurement. The constant stays the oracle's, labelled
         fitted, in a `localparam`
+        **Superseded in v3.7.4 (AM-3, sibling #87):** both cores moved the
+        decay to the maintainer's MD-3 default, about 21.46 ms (38,400 CPU
+        cycles, the cold 2C02G `ppudecay` reading), so the fitted 558.7 ms
+        and its circular "at least 523 ms" rationale are retired; the
+        oracle exposes the value as a hardware option (#715). The 32 stems
+        the shorter decay moved were re-exported at the wave 4 pin.
   - [x] A purpose-built decay stimulus, to close the three mutations that are
         inert **on this ROM** (which timer gates which bits, and where the
         deadline sits inside a 1.27 s gap). Named as a step, not a silence — and
@@ -536,3 +542,66 @@ something as blocked, check the blocker applies to the WHOLE item.**
       does not build is BUILD-FAILED, every gate first PASS unmutated).
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
+
+## v3.7.4 — waves 4 and 5 (unreleased on `main`)
+
+The plan is the oracle's `to-dos/plans/v3.7.4-plan.md` (waves 4 and 5, and
+the "Wave 4 integration record" and "Wave 5 integration record" there); the
+sibling's `CHANGELOG.md` `[Unreleased]` has the detail.
+
+- [x] **AM-1** the MMC5's M2/7424 audio frame clock and PCM read mode with
+      its IRQ (sibling #85; `T-MISTER-MMC5-AUDIO-DIVIDER`).
+- [x] **AM-2** the MMC3 `$C001` OR quirk (Sharp mask only) and the VRC2
+      `$6000-$6FFF` latch (sibling #86; `T-MISTER-MMC3-C001-OR`). Checked and
+      unchanged there: the VRC4 `$9000` decode (so since v3.4.0) and the
+      Bandai `$800D` SDA release (since v3.5.0); mapper 185's submapper-0
+      rule is not ported.
+- [x] **AM-3** the 21 ms open-bus decay and the 2C07's forced OAM refresh
+      (sibling #87; `T-MISTER-OPEN-BUS-DECAY`). The page-crossing branch's
+      NMI poll needed no RTL change: the core already took it, the oracle
+      followed (#715), and `mapper5nmivbl547` is now an ordinary gate
+      (`T-MISTER-NMI-VBL-EDGE` closed).
+- [x] **AM-4** the FDS DRAM-refresh watchdog (sibling #84;
+      `T-MISTER-FDS-WATCHDOG`).
+- [~] **KI-1** mitigation (sibling #84,
+      `T-MISTER-SAVE-XFER-ACROSS-LOAD`'s simulation half): from the next
+      cartridge's mount, `save_ctl` requests no further block of a battery
+      transfer, withdraws a request the HPS has not taken, lets a block in
+      flight finish, and then loads the new file from block 0. That cuts a
+      write-back as well as a load, where the plan's KI-1 row proposed letting
+      a write-back finish; the difference is open for the maintainer (the
+      plan's KI-1 row). Confirming the ordering with `Main_MiSTer` on a board
+      stays hardware-blocked.
+- [x] **Wave 4 integration** (sibling #88): pin `80d0862e`, 303 stems /
+      1,404 artifacts, ladders 361 / 0 / 4 and 438 / 0 / 11, seed 4 staged;
+      that pair was later superseded.
+- [x] **Mapper 180 past 128 KiB** (the oracle's AO-15, #729) and the **wave
+      5 integration** (sibling #89): pin `18c240cb`, 305 stems / 1,414
+      artifacts, ladders 363 / 0 / 4 on the die and 440 / 0 / 11 off it, seed
+      11 at BUILD_DATE 261213 staged for the cut. The oracle's FDS
+      CRC-transfer change needed no port (sibling ledger 3.141).
+- [ ] **`T-MISTER-M180-NES2-COMMENT`**: `cart.sv`'s mapper 180 comment quotes `UxROM`'s "an NES 2.0 header
+      must be used" sentence, but `m180_bank` checks only the bank count, so
+      an iNES 1.0 image past 128 KiB also gets the whole byte (Antigravity on
+      sibling #89). The caveat is in the sibling's `docs/rung7-mappers.md`
+      and ledger 3.142 and in its CHANGELOG's Known issues; the comment is
+      amended at the next `rtl/` edit, not before, so the staged seed-11 pair
+      stays built from exactly the RTL in the tree (`5a55660`).
+- [ ] **`T-MISTER-REGION-P22`**: `region_mutations.json` P22 (a region
+      change does not reset the console) is NOT CAUGHT, on the v3.7.3 tree as
+      well.
+- [ ] **`T-MISTER-SS-MUTANT-FINDS`**: `ss_mutations.json` R1 (mutant 0), R5
+      (mutant 1) and R10 are PATCH-ERROR, their `find` strings stale since
+      v3.7.2 (the v3.5.0 "13 rows, all CAUGHT" above no longer re-measures).
+- [ ] **`T-MISTER-APU-MUTANT-MISSES`**: the six `apu_mutations.json` rows
+      retired as stimulus-blind by sibling #88; each returns with a stimulus
+      that reaches its distinguishing case.
+- [ ] **`T-MISTER-FITTER-PRESSURE`**: two of twelve seeds close both builds at
+      261213, and two off-die misses are on the console clock (`emu|pll`).
+      Antigravity's idea on sibling #89, for the next RTL change: latch a 1-bit
+      `m180_oversize` flag at load instead of comparing `prg_16k_banks > 8`
+      combinationally ahead of the slot mux. Not measured; sibling #89 found
+      `cart:u_cart` +21 ALMs and `nes_top:u_nes` +471 between the two fits,
+      so the cause is not established.
+- [ ] **`T-MISTER-SYNC-COLUMN`**: adopt the oracle's opt-in SYNC column (#730)
+      at the maintainer's choice.

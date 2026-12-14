@@ -1878,6 +1878,7 @@ without panicking (no `$6000` status protocol).
 | `dmc_dma_during_read4` | 5 | 5 | — | — | `dma_2007_read`, `dma_2007_write`, `dma_4016_read`, `double_2007_read`, `read_write_2007`. |
 | `mmc3_test_2` | 6 | 5 | 1 | — | `1-clocking`, `2-details`, `3-A12_clocking`, `4-scanline_timing`, `5-MMC3` strict. `4-scanline_timing` passes all 13 sub-tests since T-MMC3-BG-A12 (v3.0.0): the background fetches report A12 at the MMC3 page's dot 324, and a visible line's dot 0 drives the background CHR address except where the odd-frame skip replaced scanline 0's (NESdev PPU rendering, "Cycle 0"). Before it, it failed at sub-test 9 from v2.9.9 (T-ORACLE-001) and at sub-test 3 from 2026-05-14 to v2.9.8 (ADR 0002). The v1 suite (`mmc3_test/`) moved the same way: `4-scanline_timing` now passes, `5-MMC3` passes strict, `6-MMC6` fails only at its alternate-revision assertion. `6-MMC3_alt` `#[ignore]` by design (NEC rev B; project defaults to Sharp rev A). |
 | `mmc3_irq_tests` | 6 | — | — | 6 | Visual-only protocol (no `$6000` status byte). Smoke-tested only. |
+| `rambo1` | 6 | 6 | — | — | **v3.7.4 (#710, on `main`, unreleased).** Chris Teague's Tengen RAMBO-1 hardware suite (`tests/roms/rambo1/`, MIT, which passes on a real 337006): `G1` to `G6`, each a strict pass on its status byte (`$0300` = `$00`, with the `DE B0 61` signature at `$0301-$0303`; this suite's protocol, not `$6000`), with the 65 sub-tests decoded from each ROM's verdict lines, every one PASS (`crates/rustynes-test-harness/tests/rambo1.rs`; `rambo1_suite_decodes_65_tests` pins the inventory). 33 of 65 before #710. The research's `hdl/` tree was never opened. |
 | `mmc5` (smoke) | 3 | — | — | 3 | `mapper_mmc5test_v1.nes`, `mapper_mmc5test_v2.nes`, `mapper_mmc5exram.nes` from `christopherpow/nes-test-roms/mmc5test/`. Visual-only; smoke-tested. Deep features (split-screen ExGrafix, audio extension) tested via in-tree mapper unit tests. |
 | `holy_mapperel` | 19 | — | — | 19 | Damian Yerrick / tepples cartridge-PCB-assembly test (zlib license). 17 release ROMs across mappers 0/1/2/3/4/7/9/10/34/66/69, plus two 512 KiB MMC1 images (SUROM `M1_P512K_CR8K_S8K`, SXROM `M1_P512K_CR8K_S32K`) built from the v0.02 source tag in v2.7.2, whose build reproduces all 17 release ROMs byte-for-byte. Each screen is pinned by one combined framebuffer snapshot, with settled and non-blank guards, and each was read as `PASS 0000` by eye when it was pinned; there is no status-byte assertion, so none of the 19 is a strict pass by this table's definition (the column said 17 until v2.7.2, against this row's own "smoke-tested only"). Track B1. |
 | `vrc24test` | — | — | — | — | **Skipped (Track B1)**: link rot. AWJ's original forum attachment (id=10017 on forums.nesdev.org/viewtopic.php?p=203716) is auth-walled; the deletion is documented at archive.nes.science. No GitHub mirror found. |
@@ -1940,25 +1941,26 @@ ROM dumps under `tests/roms/external/`, not committed):
   the May-2026 recovery in 5 iterations
   (`0b1d4b66..HEAD` → `63d8dea` first-bad → `834be9e` fix).
 
-### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.3
+### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.3 and `main`
 
 The FPGA core is verified against this emulator in simulation; **no hardware has
-run any of its bitstreams** (ADR 0043). Figures for the v3.7.3 release, measured
-on the sibling's v3.7.3 tree: the FDS work at `4ba4dcb` and `b8aa412`, and
-`ddd70fa` at the cut. Its README and `CHANGELOG.md` are the authority for
-MiSTer numbers. No RTL logic changed in this release (the RTL
-diff is comment-only), so the v3.7.2 bitstreams carry over:
+run any of its bitstreams** (ADR 0043). The v3.7.3 column is the released core
+(the sibling's v3.7.3 tree: the FDS work at `4ba4dcb` and `b8aa412`, and the
+release PR #83); no RTL logic changed in it, so the v3.7.2 bitstreams carried
+over. The `main` column is the unreleased v3.7.4 work (waves 4 and 5,
+sibling PRs #84 to #89, `main` at `13d7f52`); nothing in it is released. The sibling's
+README and `CHANGELOG.md` are the authority for MiSTer numbers.
 
-| Measure | v3.7.3 |
-|---|---|
-| Co-simulation ladder, on-die (`RustyNES_Lite`) | **356 passed / 0 failed / 4 expected failures** |
-| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | **428 / 0 / 12** (13,450 s) |
-| Ladder run | one pooled run each (`LADDER_JOBS=6`) against goldens exported from the v3.7.3 oracle tree (AccuracyCoin `a4807f1`, #701); identical to v3.7.2 |
-| AccuracyCoin on the core | battery status bytes identical to the oracle on all 147 scored entries; the retargeted `$2004 Stress Test` sub-test (`$048C`) passes on both builds |
-| FDS (plan rows 9-10) | claim 28 refutes the end-of-head `P_SEEK` finding; whole off-die `fds` scenario, claims 1-28, PASS; `fds-mutants` 3 of 3 caught |
-| Oracle pin (`tb/ORACLE_COMMIT`) | `41630c23` (v3.7.2) committed; moves to the v3.7.3 merge commit with a `VERIFY=1` re-export after the merge |
-| Golden reproduction at the pin (`VERIFY=1`) | **298 stems, 1,378 artifacts** at `41630c23` (v3.7.2); re-run at the new pin |
-| Bitstreams | v3.7.2's, unchanged: seed 1 at BUILD_DATE 261210; off-die setup +0.160 / hold +0.078 ns, md5 `a57bf5bb…`; lite +0.198 / +0.051 ns, md5 `8d2cd4b1…`; attached again under v3.7.3 names |
+| Measure | v3.7.3 (released) | `main` (v3.7.4, unreleased) |
+|---|---|---|
+| Co-simulation ladder, on-die (`RustyNES_Lite`) | **357 passed / 0 failed / 4 expected failures** (356 before rung 5's `ppu-misc-2004-stress` gate joined at the cut) | **363 / 0 / 4** |
+| Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | **429 / 0 / 12** (428 before that gate) | **440 / 0 / 11** |
+| Ladder run | pooled (`LADDER_JOBS=6`) against goldens exported from the v3.7.3 oracle (AccuracyCoin `a4807f1`, #701) | pooled (`LADDER_JOBS=4`) against goldens re-exported at the pin; the two new mapper 180 stems' review stimuli re-run on their own afterwards |
+| AccuracyCoin on the core | battery status bytes identical to the oracle on all 147 scored entries; the retargeted `$2004 Stress Test` sub-test (`$048C`) passes on both builds | the AccuracyCoin battery and sub-test stems are inside both ladders above, which pass against goldens exported at `18c240cb` |
+| What changed | FDS: claim 28 refutes the end-of-head `P_SEEK` finding; claims 1-28 PASS; `fds-mutants` 3 of 3 caught | AM-1 to AM-4 and KI-1 (sibling #84 to #87), mapper 180 past 128 KiB (#89); the mutation tables and their open gaps are in `to-dos/plans/v3.7.4-plan.md` |
+| Oracle pin (`tb/ORACLE_COMMIT`) | `f2843b74` (the oracle's v3.7.3 release commit); the move from `41630c23` changed 47 artifacts in 34 stems, all AccuracyCoin's | `18c240cb` (oracle `main` with every v3.7.4 wave 5 PR merged), reached in two moves: `f2843b74` to the wave 4 pin `80d0862e` changed 71 artifacts in 36 stems (32 of them the 21 ms decay) and added 5 stems; `80d0862e` to `18c240cb` changed 3 artifacts in one stem (`mapper180nichibutsu202`, #729) and added 2 |
+| Golden reproduction at the pin (`VERIFY=1`) | **298 stems, 1,378 artifacts** at `f2843b74` | **305 stems, 1,414 artifacts** at `18c240cb` |
+| Bitstreams | v3.7.2's, unchanged: seed 1 at BUILD_DATE 261210; off-die setup +0.160 / hold +0.078 ns, md5 `a57bf5bb…`; lite +0.198 / +0.051 ns, md5 `8d2cd4b1…`; attached again under v3.7.3 names | **staged, not released:** seed 11 at BUILD_DATE 261213 (seeds 1-12 swept; 6 and 11 close both builds); off-die +0.106 / +0.117 ns, 33,536 ALMs (80%), md5 `54c80d09…`; lite +0.119 / +0.113 ns, 30,126 ALMs (72%), md5 `70539cc3…`; each byte-identical across two clean compiles |
 
 Update this table at each sibling release from the sibling's README, not from
 memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.
