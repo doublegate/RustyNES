@@ -40,7 +40,11 @@ cycle-accurate core later replaced.
   6.5.0 and dtolnay/rust-toolchain at its current `v1` commit; Android takes
   Gradle 9.9.4 and org.json 20261213 for the JVM tests; the hosted services
   take wrangler 4.173.1, `@cloudflare/vitest-plugin` 1.11.3 and
-  `@cloudflare/workers-types` 5.20261211.1; the ruff hook moves to 0.17.7.
+  `@cloudflare/workers-types` 5.20261211.1, and because wrangler, miniflare,
+  `@cloudflare/workers-utils` and undici 8.13.1 now require Node 22.19 or
+  later, the hosted package's `engines.node` floor rises from `^22.12.0` to
+  `^22.19.0 || >=24` (Node 22.12 to 22.18 is no longer supported); the ruff
+  hook moves to 0.17.7.
   **wgpu and naga 31 do not move**: egui-wgpu 0.38.0, the newest release, still
   requires `wgpu ^30.0` (as does egui's own `main`), and a graph holding both
   majors fails every egui render-pass handoff (`expected
