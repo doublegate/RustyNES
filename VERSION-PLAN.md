@@ -4,6 +4,27 @@
 
 RustyNES follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+**The patch-release exception (maintainer decision, 2026-12-14).** In
+practice the version number tracks the release line and the plan that
+defines each release (`to-dos/plans/`), not strictly the size of the API
+diff. A PATCH release may add features, mapper families, input devices and
+additive public API (v3.7.4 added `Mapper::notify_oam_dma`, a default no-op
+trait method, and `Nes::set_mmc5_revision`), and it may raise
+`EMULATION_EPOCH` (v3.6.2 raised it to 10, v3.7.4 to 11). Format breaks
+follow decision D2 below: allowed in any release, provided the CHANGELOG and
+the release notes' Upgrading section say what is refused and why. v3.7.4's
+are of that kind: a v3.7.3 movie is refused as an older `.rnm` format and a
+v3.7.3 netplay peer by the epoch (ADR 0045), the mapper 136 and 185
+state sections refuse their v3.7.3 versions rather than load them into a
+different model, and a VRC2 state from a board that now has the 1-bit
+latch is refused. An incompatible break of the public Rust API stays a
+MAJOR, as below; the release line's own format-break releases were v2.0.0
+and v3.0.0, majors, and v2.9.8, which carried v3.0.0's planned breaks
+ahead of it under a v2.9.x number by maintainer decision
+(`docs/agents/release-line.md`). Each release records its choice in its
+plan's "Version number" item (v3.7.4: `to-dos/plans/v3.7.4-plan.md`,
+"Settled at the cut: v3.7.4 kept").
+
 ## What v1.0.0 means
 
 v1.0.0 is the **production cut that integrates the cycle-accurate emulation engine** (the `rustynes-*` crates) with the desktop UX shell and the documentation synthesis. It is "1.0" because the emulator clears the reference accuracy bar and ships the full platform feature set — it is **not** gated on any "300 mappers / 100% of the TASVideos catalog / Lua scripting" bar. The criteria that were actually met:
