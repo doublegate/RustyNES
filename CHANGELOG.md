@@ -482,7 +482,8 @@ cycle-accurate core later replaced.
   - **Docs:** corrected counts (AccuracyCoin's 30, not 31, unrecorded
     sub-test builds; the digest analyses' summary tallies), a ticket for the
     mapper 136 follow-ups (`T-M136-TXC-FOLLOWUPS`), the KI-1 plan row
-    (a battery write-back finishes, only a load is cancelled), and a rule in
+    (a battery write-back finishes, only a load is cancelled; the sibling's
+    mitigation later cut both, see "The MiSTer core" below), and a rule in
     `docs/agents/review-bots.md`: re-read agy's comment at its latest
     `agy-reviewed-at` before every merge.
 
@@ -851,7 +852,8 @@ Unreleased, like everything above; the sibling's `CHANGELOG.md`
   write needed no RTL change once #742 made it position-independent.
 - **Verification at the oracle pin `18c240cb`:** `VERIFY=1` reproduces 305
   stems, 1,414 artifacts; ladders **363 / 0 / 4** on the die and
-  **440 / 0 / 11** off it (v3.7.3: 357 / 0 / 4 and 429 / 0 / 12).
+  **440 / 0 / 11** off it (v3.7.3: 357 / 0 / 4 and 429 / 0 / 12; both
+  columns in [`docs/STATUS.md`](docs/STATUS.md), "MiSTer core").
 - **Bitstreams staged for the cut, not released:** seed 11 at BUILD_DATE
   261213, the one of seeds 1-12 with the best worst-case margin of the two
   that close both builds; off-die +0.106 / +0.117 ns at 33,536 ALMs (80%),
