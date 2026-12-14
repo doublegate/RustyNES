@@ -853,6 +853,14 @@ cycle-accurate core later replaced.
   pins each refusal and the add, backup and report paths (seventeen tests, no
   network). The gitignored mirror (dated 2026-05-23) was refreshed with it for
   the 24 pages the synthesis needs.
+- **Performance against v3.7.3, measured at the cut.** `scripts/perf/ab_check.sh
+  --base v3.7.3`, run twice with its order-bias control: the general-path
+  `flowing_palette` frame (rendering off) is about 2-3% slower (+3.09% and
+  +2.17%, p = 0.00 in both runs); `nestest` and `flowing_palette_fast` are
+  flat and `nestest_fast` about 1.2-1.5% faster. Accepted as the cost of the
+  release's accuracy work; consistent with wave 3D's instruction counts for
+  the PAL OAM refresh hook, but not attributed by bisection
+  (`docs/performance.md`, "v3.7.4 release cut").
 
 ### The MiSTer core (`RustyNES_MiSTer`)
 

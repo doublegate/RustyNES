@@ -1789,6 +1789,40 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
+
+The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:
+the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
+
+- **Setup.** `scripts/perf/ab_check.sh --base v3.7.3` (reference
+  `f2843b7481be`) on a detached worktree at the release branch's `8b63ed24`
+  (later commits on the branch change documentation only), `TMPDIR` on disk,
+  `CARGO_BUILD_JOBS=6`, the script's own `taskset` pin to cores 2-5. Run 1
+  12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2 12:55:43-13:01:32
+  UTC (3.95 to 2.86). Logs: the release scratch's `ab-run1.log` and
+  `ab-run2.log` (not committed).
+- **Results**, criterion's `change: [lo mid hi]` and p, candidate against
+  v3.7.3, then the order-bias control (the reference re-benched against
+  itself, last):
+
+| workload | run 1 candidate | run 1 control | run 2 candidate | run 2 control | reading |
+| --- | --- | --- | --- | --- | --- |
+| `nes_run_frame_nestest` | [-0.27% +0.41% +1.31%] p = 0.34 | [-0.53% -0.01% +0.49%] p = 0.97 | [-1.71% -0.06% +1.42%] p = 0.94 | [-2.69% -1.21% +0.08%] p = 0.09 | flat |
+| `nes_run_frame_flowing_palette` | [+2.71% +3.09% +3.45%] p = 0.00 | [+0.22% +0.56% +0.88%] p = 0.00 | [+0.72% +2.17% +3.48%] p = 0.00 | [-1.20% +0.09% +1.31%] p = 0.89 | **regression, reproduced**: about +2.5% net of run 1's control, +2.2% in run 2 |
+| `nes_run_frame_nestest_fast` | [-1.66% -1.24% -0.77%] p = 0.00 | [-0.83% -0.33% +0.33%] p = 0.26 | [-2.86% -1.47% +0.07%] p = 0.04 | [-1.28% -0.13% +1.04%] p = 0.84 | small gain, about -1.2% to -1.5% |
+| `nes_run_frame_flowing_palette_fast` | [+1.52% +1.97% +2.50%] p = 0.00 | [+1.58% +2.15% +2.88%] p = 0.00 | [-0.71% +0.58% +1.79%] p = 0.38 | [-0.85% +0.64% +2.23%] p = 0.44 | run 1 void (its control drifted as far); run 2 flat |
+
+- **Reading (coordinator, 2026-12-14).** One reproduced regression of about
+  2-3% on the general-path `flowing_palette` frame (rendering off, every dot
+  on the general path), the workload where wave 3D's instruction counts
+  (below) put the AO-6 refresh hook's ~1.7%. That attribution is
+  **consistent, not measured**: no bisection was run, so the regression is
+  not assigned to a commit. The other workloads are flat or slightly faster.
+  It is far inside CI's 10% bench gate and is **accepted for v3.7.4 as the
+  cost of the PAL OAM refresh accuracy work, not a release blocker**. The
+  signs are mixed across workloads, so by the script's own rule nothing here
+  is an adoptable gain either.
+
 ### v3.7.4 wave 3D — the PAL OAM refresh hook, the C4 NMI poll and the open-bus option (instruction counts; `ab_check.sh` deferred to the cut)
 
 Wave 3D (#715) touched `Ppu::tick` (the AO-6 2C07 forced-refresh step) and
@@ -1840,7 +1874,9 @@ measurable regression.
 **Decision (coordinator, 2026-12-11):** merged on this evidence. The
 `ab_check.sh` A/B is **deferred to the v3.7.4 release cut on a quiet host**,
 where it covers the whole release (`to-dos/plans/v3.7.4-plan.md`, "Gates on
-the cut tree").
+the cut tree"). **Run at the cut (2026-12-14):** twice against v3.7.3; see "v3.7.4
+release cut" above, which found one reproduced ~2-3% regression on the
+general-path `flowing_palette` frame, accepted.
 
 ### v2.9.8 — pacing coverage: 60 Hz, Fifo, and run-ahead (the configurations v2.9.3 left unmeasured)
 
