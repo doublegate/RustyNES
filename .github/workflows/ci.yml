@@ -224,7 +224,22 @@ jobs:
             # per-game database rewrites the iNES header on load, so it changes
             # what the emulator IS before a single cycle runs. That is how the
             # v2.3.4 Sachen defect reached users.
+            #
+            # The root `Cargo.toml` and `Cargo.lock` are in the list (post-v3.7.4)
+            # because a dependency bump changes code the emulator links without
+            # touching any crate directory: `libm` (the PPU's only math dep),
+            # `bitflags`, the release profile's LTO settings, a `cargo update` of
+            # anything the chip stack pulls in. Before, a deps-only PR (#752)
+            # skipped the battery here and could have turned `main` red only
+            # after its merge. A crate's OWN `Cargo.toml` is already covered by
+            # its `crates/<name>/**` pattern.
+            # `rust-toolchain.toml` is deliberately NOT listed (maintainer scope
+            # decision): a toolchain bump is rare and is caught by `main`'s
+            # full run. `.cargo/config.toml` is not either: it sets only wasm
+            # rustflags and build aliases, which this native battery never uses.
             accuracy:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - 'crates/rustynes-cpu/**'
               - 'crates/rustynes-ppu/**'
               - 'crates/rustynes-apu/**'

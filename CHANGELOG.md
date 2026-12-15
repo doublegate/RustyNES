@@ -74,6 +74,15 @@ cycle-accurate core later replaced.
   egui/wgpu tier stays on 30.0.2 until egui ships a release on 31. Rust stays
   on 1.100.1, still the newest stable. Nothing emulated changes: no golden,
   snapshot or frame moved, and the emulation epoch stays 11.
+- **CI: a dependency-only pull request now runs the test-ROM battery.** The
+  `accuracy` path filter in `ci.yml` listed only the chip crates,
+  `rustynes-core`, `rustynes-gamedb`, `rustynes-test-harness` and `tests/`,
+  so a change to the root `Cargo.toml` or `Cargo.lock` alone (the deps sweep
+  above, and every Dependabot cargo PR) skipped AccuracyCoin, nestest and the
+  rest of `test-roms`, and a dependency that moved emulator output would have
+  turned `main` red only after the merge. Both files are now in the filter.
+  `rust-toolchain.toml` is not, so a toolchain bump still relies on the
+  `main` run.
 
 ### Security
 
