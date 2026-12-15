@@ -81,8 +81,12 @@ cycle-accurate core later replaced.
   above, and every Dependabot cargo PR) skipped AccuracyCoin, nestest and the
   rest of `test-roms`, and a dependency that moved emulator output would have
   turned `main` red only after the merge. Both files are now in the filter.
-  `rust-toolchain.toml` is not, so a toolchain bump still relies on the
-  `main` run.
+- **CI: a toolchain bump now runs the test-ROM battery too.** The change
+  above left `rust-toolchain.toml` out, so a pull request moving the pinned
+  Rust compiler, which recompiles every crate, still skipped `test-roms`, and
+  its first battery run would have been on `main` after the merge. The file
+  is now in the `accuracy` filter. `.cargo/config.toml` stays out: it holds
+  only wasm flags and build aliases, which the native battery never uses.
 
 ### Security
 
