@@ -74,19 +74,16 @@ cycle-accurate core later replaced.
   egui/wgpu tier stays on 30.0.2 until egui ships a release on 31. Rust stays
   on 1.100.1, still the newest stable. Nothing emulated changes: no golden,
   snapshot or frame moved, and the emulation epoch stays 11.
-- **CI: a dependency-only pull request now runs the test-ROM battery.** The
-  `accuracy` path filter in `ci.yml` listed only the chip crates,
-  `rustynes-core`, `rustynes-gamedb`, `rustynes-test-harness` and `tests/`,
-  so a change to the root `Cargo.toml` or `Cargo.lock` alone (the deps sweep
-  above, and every Dependabot cargo PR) skipped AccuracyCoin, nestest and the
-  rest of `test-roms`, and a dependency that moved emulator output would have
-  turned `main` red only after the merge. Both files are now in the filter.
-- **CI: a toolchain bump now runs the test-ROM battery too.** The change
-  above left `rust-toolchain.toml` out, so a pull request moving the pinned
-  Rust compiler, which recompiles every crate, still skipped `test-roms`, and
-  its first battery run would have been on `main` after the merge. The file
-  is now in the `accuracy` filter. `.cargo/config.toml` stays out: it holds
-  only wasm flags and build aliases, which the native battery never uses.
+- **CI: dependency-only and toolchain-only pull requests now run the
+  test-ROM battery.** The `accuracy` path filter in `ci.yml` listed only the
+  chip crates, `rustynes-core`, `rustynes-gamedb`, `rustynes-test-harness`
+  and `tests/`, so a change to the root `Cargo.toml`, `Cargo.lock` or
+  `rust-toolchain.toml` alone (the deps sweep above, every Dependabot cargo
+  PR, and every Rust compiler bump) skipped AccuracyCoin, nestest and the
+  rest of `test-roms`. A dependency or compiler change that moved emulator
+  output would have turned `main` red only after the merge. All three files
+  are now in the filter. `.cargo/config.toml` stays out: nothing in it
+  changes what the native battery compiles.
 
 ### Security
 

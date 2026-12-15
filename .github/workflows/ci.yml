@@ -234,16 +234,18 @@ jobs:
             # after its merge. A crate's OWN `Cargo.toml` is already covered by
             # its `crates/<name>/**` pattern.
             # `rust-toolchain.toml` is listed too (post-v3.7.4, maintainer
-            # decision, reversing #755's exclusion): its `channel` is the ONE
-            # compiler every job uses, so a bump recompiles every crate with
-            # no crate directory touched, and new lints force code edits in
-            # the chip stack (1.100's `needless_range_loop` hit `opll.rs`;
-            # docs/agents/ci-and-release.md). A toolchain bump is rare, so
-            # running the battery on it costs little; leaving
-            # it out meant the first test-ROM run on a new compiler was
-            # `main`'s, after the merge.
-            # `.cargo/config.toml` is still NOT listed: it sets only wasm
-            # rustflags and build aliases, which this native battery never uses.
+            # decision, reversing #755's exclusion). Its `channel` is the ONE
+            # compiler every job uses, so a bump recompiles and re-optimises
+            # every crate the battery links without touching any crate
+            # directory, and nothing else here would match it. Toolchain bumps
+            # are rare, so the cost is small; leaving the file out meant the
+            # first test-ROM run on a new compiler was `main`'s, after merge.
+            # `.cargo/config.toml` is still NOT listed. It holds wasm32
+            # rustflags, cargo aliases, an MSRV `[resolver]` preference (it
+            # acts only when the lock is re-resolved, and that change lands in
+            # `Cargo.lock`, listed above), `[net]`/`[http]` download retries,
+            # and `[env]` bindgen args for the two MinGW libretro triples.
+            # None of these changes what this native Linux battery compiles.
             accuracy:
               - 'Cargo.toml'
               - 'Cargo.lock'
