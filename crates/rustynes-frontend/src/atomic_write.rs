@@ -580,6 +580,22 @@ pub fn write_atomic_owner_only(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// and write, nothing else.
 const OWNER_ONLY_MODE: u32 = 0o600;
 
+/// `mode & cap`, except that a result without owner read becomes `cap`.
+///
+/// The replacement is a file this process creates and owns, so the old
+/// file's OWNER bits only describe someone else when the old file belonged to
+/// another user. Such a file can be readable to us through its group or other
+/// bits alone (`0o044`), the save reads it successfully, and a plain
+/// `0o044 & 0o600 == 0o000` would then install our own replacement unreadable
+/// to everyone, us included, so the next load fails. A file WE own without
+/// owner read never gets here: reading it fails first and the save returns
+/// that error before any write.
+#[cfg(unix)]
+const fn capped_mode(mode: u32, cap: u32) -> u32 {
+    let capped = mode & cap;
+    if capped & 0o400 == 0 { cap } else { capped }
+}
+
 /// `write_atomic`, with the inherited-mode cap (`None` for `write_atomic`,
 /// owner-only for `write_atomic_owner_only`), the scratch-name source and the
 /// parent sync injected.
@@ -635,7 +651,7 @@ where
         fs::metadata(&target)
             .ok()
             .map(|m| m.permissions().mode())
-            .map(|mode| mode_cap.map_or(mode, |cap| mode & cap))
+            .map(|mode| mode_cap.map_or(mode, |cap| capped_mode(mode, cap)))
     };
     // `mode_cap` only shapes `existing_mode`, which exists only on Unix.
     #[cfg(not(unix))]
@@ -1050,6 +1066,20 @@ mod tests {
             fs::metadata(&fresh).unwrap().permissions().mode() & 0o7777,
             0o600
         );
+    }
+
+    /// A cap that would leave no owner read (an old file another user owned,
+    /// readable to us only through group or other bits) gives the full cap
+    /// instead of a replacement nobody can read.
+    #[cfg(unix)]
+    #[test]
+    fn a_capped_mode_never_locks_the_owner_out() {
+        assert_eq!(capped_mode(0o644, OWNER_ONLY_MODE), 0o600);
+        assert_eq!(capped_mode(0o444, OWNER_ONLY_MODE), 0o400);
+        assert_eq!(capped_mode(0o2755, OWNER_ONLY_MODE), 0o600);
+        assert_eq!(capped_mode(0o044, OWNER_ONLY_MODE), 0o600);
+        assert_eq!(capped_mode(0o244, OWNER_ONLY_MODE), 0o600);
+        assert_eq!(capped_mode(0o000, OWNER_ONLY_MODE), 0o600);
     }
 
     /// An occupied scratch name must not cost the save.
