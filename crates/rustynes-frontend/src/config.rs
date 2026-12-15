@@ -2801,6 +2801,13 @@ fn default_path_for_message() -> String {
 ///   (`rotate_config_backups`) BEFORE the replace; if that fails, the save
 ///   fails and the live file is untouched.
 /// - **No file yet:** a plain replace.
+///
+/// Every path narrows the existing backup slots to owner-only access
+/// ([`tighten_all_backup_slots`], added after v3.7.4). Before, only the changed-content
+/// path did (inside `rotate_config_backups`), so a `.bak` left at 0644 by an
+/// older build or a manual restore kept the `RetroAchievements` token readable
+/// by other users for as long as the saves did not change the file, and
+/// indefinitely beside a deleted `config.toml`.
 fn save_bytes_keeping_backups(
     path: &Path,
     bytes: &[u8],
@@ -2818,13 +2825,33 @@ fn save_bytes_keeping_backups_with(
     resync: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), ConfigError> {
     match fs::read(path) {
-        Ok(old) if old == bytes => return Ok(resync(path)?),
+        Ok(old) if old == bytes => {
+            // Nothing rotates, so nothing else would reach the slots.
+            tighten_all_backup_slots(path);
+            return Ok(resync(path)?);
+        }
+        // The rotation narrows every slot itself, on both of its paths.
         Ok(old) => rotate_config_backups(path, &old)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // A deleted `config.toml` can leave its backups behind; the
+            // fresh file is written without a rotation, so narrow them here.
+            tighten_all_backup_slots(path);
+        }
         Err(e) => return Err(e.into()),
     }
     replace(path, bytes)?;
     Ok(())
+}
+
+/// Narrow every backup slot of `path` to owner-only access
+/// ([`tighten_backup_slot`] on each of [`config_backup_paths`]), for the save
+/// paths that do not rotate: an unchanged save and a save with no live file.
+/// Never fails the save (a slot that cannot be narrowed is a warning), and a
+/// no-op off Unix.
+fn tighten_all_backup_slots(path: &Path) {
+    for slot in &config_backup_paths(path) {
+        tighten_backup_slot(slot);
+    }
 }
 
 /// The durability barrier for a save that found the bytes already in place:
@@ -5290,6 +5317,82 @@ start = "Start"
             "nothing rotated"
         );
         for backup in &backups {
+            assert_eq!(
+                full_mode(backup),
+                CONFIG_BACKUP_MODE,
+                "{}",
+                backup.display()
+            );
+        }
+    }
+
+    /// An UNCHANGED save (the live bytes already equal the new ones) never
+    /// reaches `rotate_config_backups`, so before this it left every slot at
+    /// whatever mode it had: a `.bak` at 0644 kept the `RetroAchievements`
+    /// token readable by other users for as long as the settings did not
+    /// change. The save itself must still write nothing and rotate nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_unchanged_save_tightens_every_backup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&path, b"same", 0o600);
+        write_at(&backups[0], b"A", 0o644);
+        write_at(&backups[1], b"B", 0o644);
+        write_at(&backups[2], b"C", 0o640);
+        let mut resynced = false;
+        save_bytes_keeping_backups_with(
+            &path,
+            b"same",
+            |_, _| panic!("an unchanged save must not replace the file"),
+            |_| {
+                resynced = true;
+                Ok(())
+            },
+        )
+        .expect("unchanged save");
+        assert!(resynced, "the durability barrier still runs");
+        for (backup, bytes) in backups.iter().zip([&b"A"[..], b"B", b"C"]) {
+            assert_eq!(
+                std::fs::read(backup).expect("slot"),
+                bytes,
+                "nothing rotated"
+            );
+            assert_eq!(
+                full_mode(backup),
+                CONFIG_BACKUP_MODE,
+                "{}",
+                backup.display()
+            );
+        }
+    }
+
+    /// A save with NO live file (the user deleted `config.toml`, keeping its
+    /// backups) is a plain replace with no rotation, so before this the
+    /// orphaned backups kept their 0644 mode indefinitely.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_with_no_live_file_tightens_the_orphaned_backups() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let backups = config_backup_paths(&path);
+        write_at(&backups[0], b"A", 0o644);
+        write_at(&backups[2], b"C", 0o644);
+        let mut replaced = false;
+        save_bytes_keeping_backups_with(
+            &path,
+            b"fresh",
+            |_, _| {
+                replaced = true;
+                Ok(())
+            },
+            |_| panic!("a save with no live file has nothing to resync"),
+        )
+        .expect("fresh save");
+        assert!(replaced, "the fresh file is still written");
+        assert!(!backups[1].exists(), "no rotation filled the gap");
+        for backup in [&backups[0], &backups[2]] {
             assert_eq!(
                 full_mode(backup),
                 CONFIG_BACKUP_MODE,

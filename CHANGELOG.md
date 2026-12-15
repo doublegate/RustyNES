@@ -75,6 +75,22 @@ cycle-accurate core later replaced.
   on 1.100.1, still the newest stable. Nothing emulated changes: no golden,
   snapshot or frame moved, and the emulation epoch stays 11.
 
+### Security
+
+- **Every save now narrows the config backups, not only one that changes the
+  settings.** v3.7.3 narrowed every `config.toml.bak*` slot to owner-only
+  access on Unix, but only from inside the rotation, which runs only when an
+  existing `config.toml`'s bytes change. A save whose bytes equal the live
+  file's and a save that creates a missing `config.toml` both skipped it, so a backup an older build or a manual
+  restore left at 0644 kept the RetroAchievements token readable by other
+  local users until the settings next changed, and indefinitely beside a
+  deleted `config.toml`. Both paths now run the same per-slot narrowing
+  (`tighten_all_backup_slots`): a symlink in a slot is still never followed,
+  a stricter mode is kept, and a slot that cannot be narrowed is a warning
+  that does not fail the save. The unchanged save still writes and rotates
+  nothing. Two new tests cover the paths, and removing either call fails its
+  test.
+
 ## [3.7.4] - 2026-12-14 - "Mosaic" (the 2026-12 synthesis in five waves: the Tengen RAMBO-1 at 65 of 65, MMC5 audio on its own frame clock, a 21 ms open-bus decay, five mapper families for 222 in all, three Famicom input devices, Lua scripts in the debugger, and emulation epoch 11)
 
 ### Added

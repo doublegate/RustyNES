@@ -2790,6 +2790,16 @@ What a failure leaves depends on where it happens:
   and the save reports that as an error; `config.toml.bak` holds the previous
   contents.
 
+On Unix, every save narrows every existing backup slot to owner-only access
+(`0600`; a stricter mode is kept): one that changes the settings, one whose
+bytes equal the live file's (which writes and rotates nothing), and one that
+creates a missing `config.toml` beside backups a deleted file left behind. A
+symlink or other non-regular file in a slot is skipped, and a slot that cannot
+be narrowed keeps its mode with a warning naming the path; neither fails the
+save. Before this, only a save that changed the settings narrowed the slots,
+so a backup an older build left at `0644` stayed readable by other local users
+(and with it the `RetroAchievements` token) until the settings next changed.
+
 To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
 The settings window is the same tabbed UI the menu's View → Settings opens —
