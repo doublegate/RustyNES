@@ -95,13 +95,15 @@ cycle-accurate core later replaced.
   replaces, so a `config.toml` left at 0644 (an older build under a 022
   umask, or a restore with a plain `cp`) was reinstalled at 0644 on every
   save and kept the RetroAchievements token readable by other local users.
-  On Unix every save that finds the file in place, whether it changes it or
-  not, now narrows it first, through the same `O_NOFOLLOW` open and `fchmod`
-  the backups use: a stricter mode (0400) is kept, a symlinked config is
-  narrowed at its real file and the link left alone, and a failure is a
-  warning that does not fail the save. Raised in review on #754. Four new
-  tests cover a changing save, an unchanged save, a symlinked config and a
-  0400 file; removing either call fails at least one of them.
+  On Unix a save that changes it now writes through a new owner-only variant
+  of the atomic writer (`write_atomic_owner_only`), which caps the inherited
+  mode at 0600 when it creates the replacement, so the result does not depend
+  on changing the old file's mode (which fails on a file another user owns).
+  A save whose bytes are already in place writes nothing, so it narrows the
+  live file instead, through the same `O_NOFOLLOW` open and `fchmod` the
+  backups use, with a warning if it cannot. A stricter mode (0400) is kept,
+  and a symlinked config is handled at its real file with the link left
+  alone. Raised in review on #754.
 
 ## [3.7.4] - 2026-12-14 - "Mosaic" (the 2026-12 synthesis in five waves: the Tengen RAMBO-1 at 65 of 65, MMC5 audio on its own frame clock, a 21 ms open-bus decay, five mapper families for 222 in all, three Famicom input devices, Lua scripts in the debugger, and emulation epoch 11)
 

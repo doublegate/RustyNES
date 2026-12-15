@@ -543,10 +543,45 @@ where
 /// is private, which `rustdoc::private-intra-doc-links` rejects under `-D warnings`. Same
 /// rule this repo already applies to feature-gated dependency names.)
 pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, contents, scratch_name, sync_parent_dir)
+    write_atomic_with(path, contents, None, scratch_name, sync_parent_dir)
 }
 
-/// `write_atomic`, with the scratch-name source and the parent sync injected.
+/// `write_atomic`, with the inherited mode capped at owner-only on Unix.
+///
+/// The mode carried across from the file being replaced is `existing & 0o600`, so a
+/// replaced file at `0o644` is reinstalled at `0o600` and a `0o400` one stays
+/// `0o400` (bits are only ever cleared). A new file is `0o600`, as for
+/// `write_atomic`. Off Unix it is `write_atomic`.
+///
+/// For a file that holds a secret (`config.toml`, with the `RetroAchievements`
+/// token). Capping here, at the scratch file's creation, is what makes the
+/// guarantee hold whatever the old file's state: narrowing the OLD file first
+/// and then letting `write_atomic` copy its mode fails exactly when that
+/// narrowing fails (a file another user owns, restored with `sudo cp`, cannot
+/// be `fchmod`ed by us) and races anything that loosens the old file between
+/// the two steps. The replacement is a new file this process creates and
+/// owns, so its mode is always ours to set.
+///
+/// # Errors
+///
+/// As `write_atomic`.
+pub fn write_atomic_owner_only(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_with(
+        path,
+        contents,
+        Some(OWNER_ONLY_MODE),
+        scratch_name,
+        sync_parent_dir,
+    )
+}
+
+/// The cap `write_atomic_owner_only` applies to an inherited mode: owner read
+/// and write, nothing else.
+const OWNER_ONLY_MODE: u32 = 0o600;
+
+/// `write_atomic`, with the inherited-mode cap (`None` for `write_atomic`,
+/// owner-only for `write_atomic_owner_only`), the scratch-name source and the
+/// parent sync injected.
 ///
 /// The seam exists for one specific test. The exhaustion branch -- where every
 /// candidate name is occupied and nothing of ours is ever created -- is where the
@@ -573,6 +608,7 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 fn write_atomic_with<N, S>(
     path: &Path,
     contents: &[u8],
+    mode_cap: Option<u32>,
     mut scratch: N,
     sync_parent: S,
 ) -> io::Result<()>
@@ -595,8 +631,14 @@ where
     #[cfg(unix)]
     let existing_mode = {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::metadata(&target).ok().map(|m| m.permissions().mode())
+        fs::metadata(&target)
+            .ok()
+            .map(|m| m.permissions().mode())
+            .map(|mode| mode_cap.map_or(mode, |cap| mode & cap))
     };
+    // `mode_cap` only shapes `existing_mode`, which exists only on Unix.
+    #[cfg(not(unix))]
+    let _ = mode_cap;
 
     let mut tmp: Option<PathBuf> = None;
 
@@ -922,6 +964,46 @@ mod tests {
         assert_eq!(mode, 0o600, "a new file landed at {mode:o}");
     }
 
+    /// `write_atomic_owner_only` caps an inherited mode at `0o600`: a replaced
+    /// `0o644` file comes back `0o600`, with no help from the caller narrowing
+    /// the old file first (which fails on a file another user owns).
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_only_writer_caps_a_wider_inherited_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir();
+        let p = dir.join("secret.toml");
+        fs::write(&p, b"old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_atomic_owner_only(&p, b"new").expect("write");
+        assert_eq!(fs::read(&p).unwrap(), b"new");
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600, "replacement landed at {mode:o}");
+    }
+
+    /// The cap only clears bits: a stricter `0o400` file stays `0o400`, and a
+    /// new file is `0o600`, as with `write_atomic`.
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_only_writer_never_widens() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir();
+        let p = dir.join("secret.toml");
+        fs::write(&p, b"old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o400)).expect("chmod");
+        write_atomic_owner_only(&p, b"new").expect("write");
+        assert_eq!(
+            fs::metadata(&p).unwrap().permissions().mode() & 0o7777,
+            0o400
+        );
+        let fresh = dir.join("fresh.toml");
+        write_atomic_owner_only(&fresh, b"x").expect("create");
+        assert_eq!(
+            fs::metadata(&fresh).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+
     /// A mode the UMASK would mask must still land exactly.
     ///
     /// This exists because the test above does NOT actually pin property 5.
@@ -1167,7 +1249,7 @@ mod tests {
         let p = d.join("f.txt");
         fs::write(&p, b"old").expect("seed");
 
-        let e = write_atomic_with(&p, b"new", scratch_name, |_| {
+        let e = write_atomic_with(&p, b"new", None, scratch_name, |_| {
             Err(io::Error::from_raw_os_error(5)) // EIO
         })
         .expect_err("a failing parent sync must not report success");
@@ -1261,7 +1343,7 @@ mod tests {
         fs::write(&occupied, OTHERS).expect("plant");
 
         let taken = occupied.clone();
-        let e = write_atomic_with(&p, b"payload", |_| taken.clone(), sync_parent_dir)
+        let e = write_atomic_with(&p, b"payload", None, |_| taken.clone(), sync_parent_dir)
             .expect_err("every candidate name was occupied; this must fail");
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
 
