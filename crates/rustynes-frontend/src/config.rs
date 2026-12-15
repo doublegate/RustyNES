@@ -2807,7 +2807,9 @@ fn default_path_for_message() -> String {
 /// path did (inside `rotate_config_backups`), so a `.bak` left at 0644 by an
 /// older build or a manual restore kept the `RetroAchievements` token readable
 /// by other users for as long as the saves did not change the file, and
-/// indefinitely beside a deleted `config.toml`.
+/// indefinitely beside a deleted `config.toml`. The live file itself is
+/// narrowed the same way before any save that finds it in place
+/// ([`tighten_live_config`]).
 fn save_bytes_keeping_backups(
     path: &Path,
     bytes: &[u8],
@@ -2827,11 +2829,18 @@ fn save_bytes_keeping_backups_with(
     match fs::read(path) {
         Ok(old) if old == bytes => {
             // Nothing rotates, so nothing else would reach the slots.
+            tighten_live_config(path);
             tighten_all_backup_slots(path);
             return Ok(resync(path)?);
         }
-        // The rotation narrows every slot itself, on both of its paths.
-        Ok(old) => rotate_config_backups(path, &old)?,
+        // The rotation narrows every slot itself, on both of its paths. The
+        // live file is narrowed FIRST: `write_atomic` gives the replacement
+        // the mode the file it replaces had, so narrowing before the replace
+        // means the new file is never installed readable by other users.
+        Ok(old) => {
+            tighten_live_config(path);
+            rotate_config_backups(path, &old)?;
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // A deleted `config.toml` can leave its backups behind; the
             // fresh file is written without a rotation, so narrow them here.
@@ -2853,6 +2862,42 @@ fn tighten_all_backup_slots(path: &Path) {
         tighten_backup_slot(slot);
     }
 }
+
+/// Narrow the live `config.toml` to owner-only access before a save that
+/// finds it in place, changed or not (added after v3.7.4).
+///
+/// `write_atomic` deliberately keeps a replaced file's mode, which is right
+/// for a battery save or a state but not for the file holding the
+/// `RetroAchievements` token: a `config.toml` an older build created under a
+/// 022 umask, or one restored from a backup with a plain `cp`, stayed 0644
+/// through every later save. The file is resolved through a symlink exactly
+/// as `write_atomic` resolves it (`resolve_write_target`), so the file
+/// narrowed is the file the save writes; a dotfiles-managed `config.toml` is
+/// narrowed at its real location and the link itself is left alone. The
+/// narrowing then goes through the backups' race-free path: one `O_NOFOLLOW`
+/// open, an `fstat` file-type check, and `fchmod` through that descriptor
+/// ([`open_backup_slot`], [`narrow_backup_mode`]), so a stricter mode (0400)
+/// is kept and nothing is ever widened.
+///
+/// A save with no live file needs nothing: `write_atomic` creates a new file
+/// at 0600. A failure (a mount without POSIX modes, a file owned by another
+/// user) is a warning naming the path and the error, never the contents, and
+/// does not fail the save. A no-op off Unix.
+#[cfg(unix)]
+fn tighten_live_config(path: &Path) {
+    let real = crate::atomic_write::resolve_write_target(path);
+    let tightened = open_backup_slot(&real)
+        .and_then(|file| file.map_or(Ok(()), |file| narrow_backup_mode(&file)));
+    if let Err(e) = tightened {
+        eprintln!(
+            "rustynes: could not restrict the config file {} to owner-only access: {e}",
+            real.display()
+        );
+    }
+}
+
+#[cfg(not(unix))]
+const fn tighten_live_config(_path: &Path) {}
 
 /// The durability barrier for a save that found the bytes already in place:
 /// fsync the file (resolved through a symlink, as `write_atomic` resolves it)
@@ -5400,6 +5445,70 @@ start = "Start"
                 backup.display()
             );
         }
+    }
+
+    /// A live `config.toml` left at 0644 (an older build under a 022 umask, a
+    /// restore with a plain `cp`) is narrowed by a save that CHANGES it.
+    /// `write_atomic` gives the replacement the replaced file's mode, so
+    /// before this the new file was installed 0644 again on every save.
+    #[cfg(unix)]
+    #[test]
+    fn a_changing_save_narrows_a_loosened_live_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        write_at(&path, &std::fs::read(&path).expect("live"), 0o644);
+        marked(1).save_to(&path).expect("changed save");
+        assert_eq!(full_mode(&path), CONFIG_BACKUP_MODE, "config.toml");
+        assert_eq!(pacing_in(&path), "marker-1", "the new settings");
+    }
+
+    /// The same for a save whose bytes are already in place, which writes
+    /// and rotates nothing: the live file is still narrowed.
+    #[cfg(unix)]
+    #[test]
+    fn an_unchanged_save_narrows_a_loosened_live_config() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        write_at(&path, &std::fs::read(&path).expect("live"), 0o644);
+        marked(0).save_to(&path).expect("unchanged save");
+        assert_eq!(full_mode(&path), CONFIG_BACKUP_MODE, "config.toml");
+        assert!(
+            !config_backup_paths(&path)[0].exists(),
+            "an unchanged save still makes no backup"
+        );
+    }
+
+    /// A symlinked `config.toml` (a dotfiles checkout) is narrowed at its
+    /// real location, the file the save writes through to, and the link
+    /// stays a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_live_config_is_narrowed_at_its_target() {
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let target = elsewhere.path().join("config.toml");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&target).expect("seed the target");
+        write_at(&target, &std::fs::read(&target).expect("target"), 0o644);
+        std::os::unix::fs::symlink(&target, &path).expect("symlink");
+        marked(1).save_to(&path).expect("changed save");
+        assert!(path.is_symlink(), "the link stays a link");
+        assert_eq!(full_mode(&target), CONFIG_BACKUP_MODE, "the real file");
+        assert_eq!(pacing_in(&target), "marker-1", "written through");
+    }
+
+    /// Narrowing never widens: a read-only 0400 `config.toml` stays 0400.
+    #[cfg(unix)]
+    #[test]
+    fn a_stricter_live_config_is_not_widened() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        marked(0).save_to(&path).expect("first save");
+        write_at(&path, &std::fs::read(&path).expect("live"), 0o400);
+        marked(0).save_to(&path).expect("unchanged save");
+        assert_eq!(full_mode(&path), 0o400, "config.toml");
     }
 
     /// v3.7.3 — tightening only NARROWS: a backup already stricter than

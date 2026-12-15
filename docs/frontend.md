@@ -2800,6 +2800,15 @@ save. Before this, only a save that changed the settings narrowed the slots,
 so a backup an older build left at `0644` stayed readable by other local users
 (and with it the `RetroAchievements` token) until the settings next changed.
 
+The live `config.toml` is narrowed the same way before every save that finds
+it in place, changed or not. The shared atomic writer gives a replacement the
+mode of the file it replaces, which suits battery saves and states, so before
+this a `config.toml` left at `0644` was reinstalled at `0644` on every save.
+Narrowing first means the replacement is never installed readable by others.
+A symlinked `config.toml` is narrowed at the real file the save writes
+through to, and the link is left alone. A new `config.toml` is created at
+`0600`, so a save with no live file needs nothing.
+
 To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
 The settings window is the same tabbed UI the menu's View → Settings opens —
