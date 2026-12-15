@@ -26,8 +26,8 @@ returned a 3-byte HTML body instead of a PDF on 2026-12-15.
 
 Sizes are the servers' `Content-Length` on 2026-12-15. All four were downloaded
 on 2026-12-15 (maintainer approval) at exactly those sizes, into
-`ref-docs/Datasheets/` (confirmed ignored: `git check-ignore` matches
-`.gitignore:231`):
+`ref-docs/Datasheets/` (confirmed ignored: `git check-ignore` matches the
+`/ref-docs/Datasheets/*.pdf` pattern):
 
 | Local file | Pages | SHA-256 |
 | --- | --- | --- |
