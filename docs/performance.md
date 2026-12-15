@@ -1796,7 +1796,10 @@ the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
 
 - **Setup.** `scripts/perf/ab_check.sh --base v3.7.3` (reference
   `f2843b7481be`) on a detached worktree at the release branch's `8b63ed24`
-  (later commits on the branch change documentation only), `TMPDIR` on disk,
+  (#750; not on `main` after the squash merge, so fetch it with
+  `git fetch origin pull/750/head`; every later commit, through the squash
+  merge `a2b6cf65` that is the v3.7.4 tag, changed Markdown only), `TMPDIR`
+  on disk,
   `CARGO_BUILD_JOBS=6`, the script's own `taskset -c 2-5` pin (the host has
   20 CPUs). Run 1 12:50:02-12:55:43 UTC (load average 2.15 to 3.95), run 2
   12:55:43-13:01:32 UTC (3.95 to 2.86). The host was not idle, and this

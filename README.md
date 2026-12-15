@@ -297,7 +297,8 @@ the frontend's unit tests cannot obtain the real config path at all
 
 - **Android:** a Jetpack Compose app with touch and hardware controllers,
   the shared shader stack, save states, netplay, RetroAchievements and Lua.
-  Distributed through GitHub Releases. See [`docs/android.md`](docs/android.md).
+  A sideload build: no APK is attached to the GitHub Releases, so build one
+  from `android/` as [`docs/android.md`](docs/android.md) describes.
 - **iOS / iPadOS:** a SwiftUI app on Metal with GameController support, iCloud
   save sync and ReplayKit, box art, a home-screen widget that reopens the last
   game, and play on an external display. Its channel is TestFlight, but no
@@ -373,7 +374,7 @@ documentation is thin, and a CI gate keeps them out of every accuracy claim.
 | Linux `x86_64`, Windows `x86_64`, macOS (Apple silicon) | Release binaries |
 | macOS (Intel), Linux ARM64 | Build from source |
 | WebAssembly | [Hosted](https://doublegate.github.io/RustyNES/) and buildable |
-| Android (arm64) | GitHub Releases (sideload) |
+| Android (arm64) | Build from source (sideload APK) |
 | iOS / iPadOS | Build from source (TestFlight once signing is provisioned) |
 | RetroArch | `rustynes_libretro` core, published by the libretro buildbot |
 
