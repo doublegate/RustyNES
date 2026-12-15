@@ -2812,6 +2812,10 @@ already in place writes nothing, so it narrows the live file instead, the way
 it narrows the backups. A symlinked `config.toml` is handled at the real file
 the save writes through to, and the link is left alone. A new `config.toml`
 is created at `0600`.
+The unchanged save can only change the mode of a file this user owns: a
+`config.toml` another user owns (restored with `sudo cp`) stays as it is,
+with a warning on stderr, until the next save that changes a setting
+replaces it.
 
 To roll back, copy a `.bak*` over `config.toml` while RustyNES is closed.
 
