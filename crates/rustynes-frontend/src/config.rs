@@ -2880,8 +2880,9 @@ fn tighten_all_backup_slots(path: &Path) {
 /// file is resolved through a symlink exactly as `write_atomic` resolves it
 /// (`resolve_write_target`), so the file narrowed is the file the save
 /// writes; a dotfiles-managed `config.toml` is narrowed at its real location
-/// and the link itself is left alone. The
-/// narrowing then goes through the backups' race-free path: one `O_NOFOLLOW`
+/// and the link itself is left alone.
+///
+/// The narrowing goes through the backups' race-free path: one `O_NOFOLLOW`
 /// open, an `fstat` file-type check, and `fchmod` through that descriptor
 /// ([`open_backup_slot`], [`narrow_backup_mode`]), so a stricter mode (0400)
 /// is kept and nothing is ever widened.
@@ -5520,7 +5521,8 @@ start = "Start"
         // the file: the cap clears bits only, so 0400 stays 0400.
         marked(1).save_to(&path).expect("changed save");
         assert_eq!(full_mode(&path), 0o400, "config.toml after a change");
-        assert_eq!(pacing_in(&path), "marker-1", "the new settings"); // 0444 proves the bits are really cleared (a 0400 file would pass
+        assert_eq!(pacing_in(&path), "marker-1", "the new settings");
+        // 0444 proves the bits are really cleared (a 0400 file would pass
         // even if nothing ran): group and other read go, owner write is NOT
         // added, on an unchanged save and then on a changing one.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).expect("chmod");

@@ -548,10 +548,13 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// `write_atomic`, with the inherited mode capped at owner-only on Unix.
 ///
-/// The mode carried across from the file being replaced is `existing & 0o600`, so a
-/// replaced file at `0o644` is reinstalled at `0o600` and a `0o400` one stays
-/// `0o400` (bits are only ever cleared). A new file is `0o600`, as for
-/// `write_atomic`. Off Unix it is `write_atomic`.
+/// The mode carried across from the file being replaced is `existing & 0o600`:
+/// a replaced file at `0o644` is reinstalled at `0o600`, and a `0o400` or
+/// `0o444` one at `0o400`. One exception: if that leaves no owner read
+/// (`0o044`, `0o000`), the replacement gets `0o600` instead, because it is a
+/// file this process creates and owns and must be able to read back (see
+/// `capped_mode`). A new file is `0o600`, as for `write_atomic`. Off Unix it
+/// is `write_atomic`.
 ///
 /// For a file that holds a secret (`config.toml`, with the `RetroAchievements`
 /// token). Capping here, on the scratch file (its creation mode and the exact
@@ -587,9 +590,9 @@ const OWNER_ONLY_MODE: u32 = 0o600;
 /// another user. Such a file can be readable to us through its group or other
 /// bits alone (`0o044`), the save reads it successfully, and a plain
 /// `0o044 & 0o600 == 0o000` would then install our own replacement unreadable
-/// to everyone, us included, so the next load fails. A file WE own without
-/// owner read never gets here: reading it fails first and the save returns
-/// that error before any write.
+/// to everyone, us included. The floor applies whoever owned the old file:
+/// for a file the caller itself owned without owner read, `0o600` restores
+/// the access the caller needs to the new contents it just wrote.
 #[cfg(unix)]
 const fn capped_mode(mode: u32, cap: u32) -> u32 {
     let capped = mode & cap;
