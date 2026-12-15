@@ -2876,8 +2876,8 @@ fn tighten_all_backup_slots(path: &Path) {
 /// through every later save. A save that CHANGES the file is covered by
 /// `Config::save_to` writing through `write_atomic_owner_only`, which caps the
 /// replacement's mode itself and so does not depend on this narrowing
-/// succeeding; this function covers the save that replaces nothing. The file is resolved through a symlink exactly
-/// as `write_atomic` resolves it (`resolve_write_target`), so the file
+/// succeeding; this function covers the save that replaces nothing. The
+/// file is resolved through a symlink exactly as `write_atomic` resolves it (`resolve_write_target`), so the file
 /// narrowed is the file the save writes; a dotfiles-managed `config.toml` is
 /// narrowed at its real location and the link itself is left alone. The
 /// narrowing then goes through the backups' race-free path: one `O_NOFOLLOW`

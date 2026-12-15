@@ -554,7 +554,8 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// `write_atomic`. Off Unix it is `write_atomic`.
 ///
 /// For a file that holds a secret (`config.toml`, with the `RetroAchievements`
-/// token). Capping here, at the scratch file's creation, is what makes the
+/// token). Capping here, on the scratch file (its creation mode and the exact
+/// mode set after it, since `open(2)` applies the umask), is what makes the
 /// guarantee hold whatever the old file's state: narrowing the OLD file first
 /// and then letting `write_atomic` copy its mode fails exactly when that
 /// narrowing fails (a file another user owns, restored with `sudo cp`, cannot
@@ -964,46 +965,6 @@ mod tests {
         assert_eq!(mode, 0o600, "a new file landed at {mode:o}");
     }
 
-    /// `write_atomic_owner_only` caps an inherited mode at `0o600`: a replaced
-    /// `0o644` file comes back `0o600`, with no help from the caller narrowing
-    /// the old file first (which fails on a file another user owns).
-    #[cfg(unix)]
-    #[test]
-    fn the_owner_only_writer_caps_a_wider_inherited_mode() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempdir();
-        let p = dir.join("secret.toml");
-        fs::write(&p, b"old").unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).expect("chmod");
-        write_atomic_owner_only(&p, b"new").expect("write");
-        assert_eq!(fs::read(&p).unwrap(), b"new");
-        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, 0o600, "replacement landed at {mode:o}");
-    }
-
-    /// The cap only clears bits: a stricter `0o400` file stays `0o400`, and a
-    /// new file is `0o600`, as with `write_atomic`.
-    #[cfg(unix)]
-    #[test]
-    fn the_owner_only_writer_never_widens() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempdir();
-        let p = dir.join("secret.toml");
-        fs::write(&p, b"old").unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o400)).expect("chmod");
-        write_atomic_owner_only(&p, b"new").expect("write");
-        assert_eq!(
-            fs::metadata(&p).unwrap().permissions().mode() & 0o7777,
-            0o400
-        );
-        let fresh = dir.join("fresh.toml");
-        write_atomic_owner_only(&fresh, b"x").expect("create");
-        assert_eq!(
-            fs::metadata(&fresh).unwrap().permissions().mode() & 0o7777,
-            0o600
-        );
-    }
-
     /// A mode the UMASK would mask must still land exactly.
     ///
     /// This exists because the test above does NOT actually pin property 5.
@@ -1048,6 +1009,46 @@ mod tests {
             "mode landed at {mode:o}, not the 0666 the existing file carried: the \
              exact set after creation is missing, and creation alone was masked to \
              {created:o}"
+        );
+    }
+
+    /// `write_atomic_owner_only` caps an inherited mode at `0o600`: a replaced
+    /// `0o644` file comes back `0o600`, with no help from the caller narrowing
+    /// the old file first (which fails on a file another user owns).
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_only_writer_caps_a_wider_inherited_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir();
+        let p = dir.join("secret.toml");
+        fs::write(&p, b"old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).expect("chmod");
+        write_atomic_owner_only(&p, b"new").expect("write");
+        assert_eq!(fs::read(&p).unwrap(), b"new");
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600, "replacement landed at {mode:o}");
+    }
+
+    /// The cap only clears bits: a stricter `0o400` file stays `0o400`, and a
+    /// new file is `0o600`, as with `write_atomic`.
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_only_writer_never_widens() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir();
+        let p = dir.join("secret.toml");
+        fs::write(&p, b"old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o400)).expect("chmod");
+        write_atomic_owner_only(&p, b"new").expect("write");
+        assert_eq!(
+            fs::metadata(&p).unwrap().permissions().mode() & 0o7777,
+            0o400
+        );
+        let fresh = dir.join("fresh.toml");
+        write_atomic_owner_only(&fresh, b"x").expect("create");
+        assert_eq!(
+            fs::metadata(&fresh).unwrap().permissions().mode() & 0o7777,
+            0o600
         );
     }
 
