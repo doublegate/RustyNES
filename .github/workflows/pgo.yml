@@ -118,7 +118,9 @@ jobs:
     # speedup gate compares aligned against aligned, and every release proves
     # the aligned PGO binary byte-identical. cargo-pgo 0.3.0 keeps per-triple
     # rustflags (checked: the value reached rustc next to -Cprofile-generate),
-    # where a RUSTFLAGS variable would replace them. The best-effort BOLT job
+    # where a RUSTFLAGS variable would replace them; the same held next to
+    # -Cprofile-use, the build that ships. check-release-align.sh (ci.yml
+    # `lint`) keeps this value equal to release.yml's. The best-effort BOLT job
     # below does not set it: BOLT re-lays out the binary after linking anyway.
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"

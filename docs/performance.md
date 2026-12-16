@@ -1789,22 +1789,25 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
-### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the x86-64 release binaries (decision: ADOPTED, release workflow only)
+### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the Linux x86-64 release binary (decision: ADOPTED, release workflow only)
 
-The two x86-64 release binaries (`x86_64-unknown-linux-gnu` and
-`x86_64-pc-windows-msvc`) are built with
+The Linux x86-64 release binary (`x86_64-unknown-linux-gnu`) is built with
 `-C llvm-args=-align-all-functions=6` and
 `-C llvm-args=-align-all-nofallthru-blocks=5`: every function starts on a
 64-byte boundary and every block reached only by a jump on a 32-byte one. The
 flags live in the `Build release binary` step of `release.yml`, as
-`CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, and job-wide in `pgo.yml`, so a promoted
-PGO binary is aligned too. They are deliberately **not** in
-`.cargo/config.toml`: local, CI-test, libretro, wasm and mobile builds keep the
-default code generation (why: "At `target-cpu=native`" below).
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, and job-wide in `pgo.yml`,
+so a promoted PGO binary is aligned too;
+`.github/scripts/check-release-align.sh`, run by CI's `lint` job, fails if
+the two copies differ, if either workflow sets a `RUSTFLAGS` that would
+override them, or if the pinned rustc rejects them. They are deliberately
+**not** in `.cargo/config.toml`: local, CI-test, libretro, wasm and mobile
+builds keep the default code generation (why: "At `target-cpu=native`"
+below), and so does the Windows asset (why: "What is not known").
 
 **All of this was measured on one CPU,** an Intel Core i9-10850K (Comet Lake,
-a Skylake derivative), under Linux. AMD and newer Intel cores, and the
-Windows binary, are unmeasured; see "What is not known".
+a Skylake derivative), under Linux. AMD and newer Intel cores are
+unmeasured; see "What is not known".
 
 **The cause: code placement against the JCC erratum.** The question came
 from two regressions with no matching change in work. At the shipped `x86-64`
@@ -1852,7 +1855,9 @@ With both sides aligned, the v3.7.4-against-v3.7.3 comparison reads −0.24% /
 
 **The targeted mitigation is worse.** LLVM's
 `-x86-branches-within-32B-boundaries` pads only the branches the erratum
-affects (`.text` +3.2% against alignment's +25.6%). Same method, two runs, against plain `main`:
+affects (`.text` +3.2% against alignment's +25.6%, both on the `full_frame`
+bench binary; the shipped binary's `.text` grows 17.4% aligned, below). Same
+method, two runs, against plain `main`:
 
 | target | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
 | --- | --- | --- | --- | --- |
@@ -1903,6 +1908,15 @@ The padding sits between functions and before blocks reached only by a jump,
 so none of it executes; it costs file size and instruction-cache footprint,
 which the timings include.
 
+**Checked in the output.** In the aligned `full_frame` binary 5,158 of 5,165
+function starts (99.9%) sit on a 64-byte boundary, against 1,179 (22.8%)
+plain. cargo-pgo 0.3.0 keeps the per-triple flags next to both
+`-Cprofile-generate` and `-Cprofile-use` (a marker value set only in the
+environment variable reached rustc in both). Whether PGO plus alignment beats
+PGO alone is not measured; `pgo.yml` compares aligned PGO against aligned
+plain, and no PGO build has been promoted since v3.7.4 (1.00%, below the 3%
+bar).
+
 **Output.** Alignment changes code addresses only. The test-ROM battery and
 every golden passed byte-identical with the options on (4,626 passed, 0 failed,
 19 ignored), and `pgo.yml`'s determinism oracle re-proves it for the aligned
@@ -1914,16 +1928,18 @@ re-build).
 Intel cores are free of it was not confirmed here, and AMD cores are a
 different design. Where the erratum is absent the gain may be smaller, nil,
 or slightly negative, and no published measurement of these two options on
-such cores was found. The Windows binary gets the same code generation but a
-different linker, and was not timed. Re-measure on any other machine before
+such cores was found. The Windows asset links with link.exe, which was never
+measured; because the linker alone flipped the `native` result above, it is
+built plain until someone measures it. Re-measure on any other machine before
 extending the flags or citing the 3-5% for it.
 
 **The guard.** Both options are LLVM internals passed through the stable
 `-C llvm-args`; rustc promises nothing about them. A toolchain bump can remove
 them (rustc then rejects the flag and the release build fails, which is loud)
 or change their effect (silent), so every bump re-measures them
-(`docs/agents/build-and-frontend.md`) and the two env entries go if the gain
-is gone. A stable `-C min-function-alignment` was proposed upstream
+(`docs/agents/build-and-frontend.md`) and both env entries go (one in
+`release.yml`, one in `pgo.yml`) if the gain is gone. A rejected option fails
+CI's `lint` job on the bump's own PR, through `check-release-align.sh`. A stable `-C min-function-alignment` was proposed upstream
 (rust-lang/rust#142824); rustc 1.100.1 still rejects it as an unknown codegen
 option. When it lands it replaces `-align-all-functions`; the block alignment
 has no stable equivalent.
@@ -1938,7 +1954,7 @@ entry, including a user's `-C link-arg=-fuse-ld=mold`, so an A/B set up through
 `RUSTFLAGS` silently changes the linker as well as the flags under test.
 (3) cargo-pgo 0.3.0 keeps per-triple rustflags: a marker value set only in
 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` reached rustc next to
-`-Cprofile-generate`.
+`-Cprofile-generate`, and again next to `-Cprofile-use`.
 
 ### v3.7.5 D5 — the EPSM's per-cycle hook, and what code placement does to `flowing_palette`
 

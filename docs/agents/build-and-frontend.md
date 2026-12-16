@@ -20,20 +20,24 @@ Toolchain is **Rust 1.100.1** pinned in `rust-toolchain.toml` (1.86 until v1.3.0
 **Every toolchain bump re-checks the x86-64 release code alignment (v3.7.5).**
 The release workflow passes two LLVM internal options through `-C llvm-args`
 (`-align-all-functions=6`, `-align-all-nofallthru-blocks=5`) as
-`CARGO_TARGET_<TRIPLE>_RUSTFLAGS`: in `release.yml`'s `Build release binary`
-step for the Linux and Windows x86-64 assets, and job-wide in `pgo.yml`. The
-two values must stay identical. They are deliberately not in
-`.cargo/config.toml`, so local and CI builds do not get them. rustc makes no
-promise about LLVM's internal options, so a new toolchain can reject them (the
-release build fails loudly, which is the easy case) or change what they do
-(silent). On a bump, build `full_frame` at `-C target-cpu=x86-64` with the
-default linker (set the flags through `RUSTFLAGS`, which also replaces a user
-config's linker), with and without the two options, and compare with criterion
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in exactly two places:
+`release.yml`'s `Build release binary` step (the Linux asset only; Windows
+stays plain) and job-wide in `pgo.yml`. They are deliberately not in
+`.cargo/config.toml`, so local and CI builds do not get them. CI's `lint` job
+runs `.github/scripts/check-release-align.sh`, which fails if the two values
+differ, if either workflow sets `RUSTFLAGS` (it would override them), or if
+the pinned rustc rejects them, so a bump whose LLVM dropped an option fails on
+its own PR. A changed *effect* is silent, so on a bump also measure: build
+`full_frame` with the default linker twice, once with
+`RUSTFLAGS="-C target-cpu=x86-64"` and once with that plus the two options.
+Both sides need the `RUSTFLAGS`, because it also replaces a user config's
+`target-cpu` and linker and must do so identically. Compare with criterion
 baselines on a quiet host, as in `docs/performance.md`, "v3.7.5 release code
 alignment". If alignment is no longer a gain on `nes_run_frame_*`, delete both
-env entries rather than carrying a loss. Also check whether rustc now accepts
-the stable `-C min-function-alignment=64` (rust-lang/rust#142824; 1.100.1
-rejects it) and switch the function half to it when it does.
+entries (and the checker step) rather than carrying a loss. Also check whether
+rustc now accepts the stable `-C min-function-alignment=64`
+(rust-lang/rust#142824; 1.100.1 rejects it) and switch the function half to it
+when it does.
 
 ## Frontend aliases, keys and WebAssembly
 
