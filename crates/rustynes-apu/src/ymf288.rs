@@ -132,6 +132,9 @@ pub struct Ymf288 {
     timer_a_remaining: u32,
     timer_b_remaining: u32,
     flags: u8,
+    /// Master cycles run since power-on, for the debugger and the clocking
+    /// tests.
+    elapsed: u64,
 }
 
 impl Default for Ymf288 {
@@ -172,7 +175,14 @@ impl Ymf288 {
             timer_a_remaining: 0,
             timer_b_remaining: 0,
             flags: 0,
+            elapsed: 0,
         }
+    }
+
+    /// Master cycles run since power-on.
+    #[must_use]
+    pub fn elapsed_cycles(&self) -> u64 {
+        self.elapsed
     }
 
     /// The master clock this chip was built with, in Hz.
@@ -324,6 +334,7 @@ impl Ymf288 {
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
     pub fn run(&mut self, master_cycles: u32) {
+        self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
         if control & 0x01 != 0 {

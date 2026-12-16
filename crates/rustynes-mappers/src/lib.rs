@@ -556,6 +556,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // From the header byte-13 high nibble; independent of the mapper-99/151
         // console-type forcing above (a non-dual Vs. cart stays false).
         vs_dual_system: h.is_vs_dual_system(),
+        // `is_nes2` is redundant today (the parser sets an extended console
+        // type only for NES 2.0 headers, so a mutation dropping it is
+        // equivalent); it is kept so an iNES 1.0 byte 7 can never attach the
+        // chip whatever the parser does later.
+        epsm: h.is_nes2
+            && h.console_type == ConsoleType::Extended
+            && h.extended_console_type == Some(ExtendedConsoleType::Epsm),
         // The whole window, volatile + NVRAM, as the field held before the
         // header split them (v2.9.8).
         prg_ram_size: h.prg_ram_window(),

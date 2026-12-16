@@ -27,6 +27,18 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The EPSM is attached to the bus (v3.7.5, in progress; still silent).** A
+  ROM whose NES 2.0 header names the EPSM now gets a YMF288 on the
+  expansion port: writes through `$401C-$401F` and through the universal
+  `$4016` OUT1 protocol reach it, with the hardware's PUT-cycle delay (the
+  EPSM latches the next cycle's data bus), and it is clocked at exactly
+  8 MHz against the master clock. No other ROM is affected. New test ROMs
+  check the OUT1 timing at a known CPU/APU parity, and a probe ROM shows
+  RustyNES leaves the same parity as MesenCE after both of the wiki's sync
+  methods (the wiki's text for the DMC one differs from both emulators;
+  `T-EPSM-DMC-SYNC-PARITY`). The chip is not in
+  save states yet: the snapshot schema audit records five known gaps (the
+  chip and its `$4016` protocol state) that D7 closes in this release.
 - **The EPSM chip's register interface and timers (v3.7.5, in progress).**
   `rustynes_apu::ymf288` models the YMF288's two register banks, the
   frequency latches, the busy windows, timers A and B with their flags,

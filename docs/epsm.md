@@ -461,8 +461,33 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   banks and address latches, the frequency latches, the busy windows by
   mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
   and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
-  (D1, D2), the bus wiring (D5), mixing (D6) and save states (D7). The G1
-  tests beside the module pin the numbers in this spec.
+  (D1, D2), mixing (D6) and save states (D7). The G1 tests beside the module
+  pin the numbers in this spec.
+- **Bus wiring (D5).** `Cartridge::epsm` is set for a valid NES 2.0 header
+  with console type 3 and extended console type `$4`, and the bus then owns
+  a chip (`Nes::epsm()` exposes it). `$401C-$401F` writes reach it; reads
+  stay open bus. A `$4016` store that changes OUT1 is an edge: on a GET
+  cycle it latches the stored value, on a PUT cycle (the DMA engines'
+  `put_cycle()` label) it latches the data value of the CPU's next bus
+  access, read or write, so `DEC`/`INC $4016` latch their second write. If
+  DMC DMA steals that next cycle, the latch takes the CPU's next access
+  rather than the DMA's bus value (a known simplification). The chip is
+  advanced by one stock CPU cycle's master clocks at a time through an exact
+  integer ratio (352/945 chip cycles per master clock on NTSC, 640000/2128137
+  on PAL and Dendy), so it neither drifts nor speeds up when the CPU is
+  overclocked. The chip's state is not in save states yet (D7), so a save
+  state of an EPSM ROM does not restore it.
+- **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
+  The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and
+  RustyNES agrees. Its DMC DMA sync is said to leave a PUT cycle, but the
+  probe ROM `tests/roms/epsm/epsm_sync_probe.nes` (the wiki's controller-
+  strobe method, no EPSM involved) shows a GET cycle in both MesenCE 2.2.1,
+  run as a black box, and RustyNES, which give identical results on all four
+  cases. So RustyNES's DMA timing matches the reference and the EPSM latch
+  rule is not inverted; the G2 DMC-synced test adds three cycles to land on
+  PUT. Whether real hardware follows the wiki's wording instead, in which
+  case both emulators would mis-time a DMC-synced EPSM program, needs a
+  hardware run.
 
 - **Accuracy level.** The register interface, timers, pitch formulas and
   tables, and the SSG are specified by documentation and can be exact. The FM

@@ -337,13 +337,13 @@ commercial software.
 - `AccuracyCoin/sub-tests/` (33 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
-The authoritative running total is 349 committed `.nes` files under
+The authoritative running total is 352 committed `.nes` files under
 `tests/roms/` (per `git ls-files`; excluding the gitignored `tests/roms/external/`
 and any untracked clone contents); no commercial
 ROM is among them. (This line said 338 while `git ls-files` counted 339; the
 v3.6.0 recount is 339 plus the two `dap/` fixtures below. It then said 341
 while `git ls-files` counted 347: v3.7.4's six `rambo1/` ROMs were never
-added to it. v3.7.5 adds the two `epsm/` ROMs.)
+added to it. v3.7.5 adds the five `epsm/` ROMs.)
 
 ## `dap/`: the source-level debugger fixtures (RustyNES, v3.6.0)
 
@@ -376,6 +376,9 @@ CC0-1.0 too:
 | `epsm/epsm_direct.nes` | writes a fixed table of YMF288 registers through `$401C-$401F` |
 | `epsm/epsm_universal.nes` | writes the same table through the universal `$4016` protocol, every store a long write |
 | `epsm/epsm_writes.txt` | that table, one `bank register value` line per write |
+| `epsm/epsm_parity.nes`, `epsm/epsm_parity_dmc.nes` | short `$4016` stores at a known CPU/APU parity after the wiki's OAM and DMC DMA syncs, plus a `DEC $4016` |
+| `epsm/epsm_parity_writes.txt` | the writes the parity ROMs must deliver |
+| `epsm/epsm_sync_probe.nes` | which CPU/APU parity each DMA sync leaves, by the controller-strobe method (no EPSM writes) |
 
 ## Notes
 
