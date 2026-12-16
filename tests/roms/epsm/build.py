@@ -23,14 +23,14 @@ Writes, into ``--out`` (default: this directory):
   each sync leaves with the wiki's controller-strobe method (results at
   ``$0300-$0303``; see ``SYNC_PROBE_EXPECTED``);
 * ``epsm_writes.txt``: the expected chip writes, one ``bank register value``
-  line each (``A`` or ``B``, then two hex bytes), for the G2 tests (they land
-  with the D5 bus wiring) to read, so the table lives in exactly one place.
+  line each (``A`` or ``B``, then two hex bytes), which the G2 tests
+  (``crates/rustynes-core/tests/epsm_register_path.rs``) read, so the table
+  lives in exactly one place.
 
 Both ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the EPSM
 (byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 = ``$04``:
 extended console type EPSM), and they end in an idle loop with rendering off.
-They show nothing; the G2 tests (with D5) are to read the chip's registers
-after a few frames.
+They show nothing; the G2 tests read the chip's registers after a few frames.
 
 Tool discovery: ``ca65``/``ld65`` from ``$CC65_HOME/bin`` or ``PATH``. A
 missing tool is an error, never a skip. The build runs in a temporary

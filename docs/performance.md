@@ -1854,8 +1854,31 @@ aligned was faster on every workload, `nestest` −3.77% and −3.32%,
 (An earlier aligned-versus-plain pair compared `native` against `x86-64`
 without meaning to, and is superseded by this one.) The flags are LLVM
 internal options passed through `-C llvm-args`, with no stability promise
-across toolchains; adopting them is a separate PR that also measures binary
-size and re-checks on every toolchain bump.
+across toolchains. #762 adopts them for the two x86-64 release assets only (the
+release workflow, not `.cargo/config.toml`), with binary size and a re-check on
+every toolchain bump; its section, "v3.7.5 release code alignment", explains
+the mechanism.
+
+**Re-measured at the release configuration, with counters (2026-12-16).** The
+shipped design against `main`, both built at `-C target-cpu=x86-64` with the
+default linker, criterion with a saved baseline and a re-run of it as the
+control, pinned to CPUs 2-5, two runs per flag set (controls within ±1.2%):
+
+| flags | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| plain | +1.47%, +1.24% | +0.27% (n.s.), +0.62% | +1.30%, −0.28% (n.s.) | +0.45%, +0.50% |
+| aligned | +1.65%, +0.88% | +0.72%, +0.89% | +0.03% (n.s.), +0.46% | −0.09% (n.s.), +0.82% |
+
+Front-end counters on the same binaries (`perf stat`, user mode, three reps)
+show no placement change: the micro-op-cache share of `flowing_palette` is
+66.87-66.97% on `main` and 66.92-66.95% with the hook (aligned 72.93-73.02%
+and 72.04-72.13%), while IPC drops 0.0% to 1.0%. So at the configuration
+users get, the hook costs up to 1.7%, mostly 0.5% to 1.5%, with four of the
+sixteen readings flat (one load and branch on the hottest per-cycle path costs
+more time than its 0.17% instruction share), and
+the +2.7% to +6.0% swings in the first table, measured at `native` through a
+config that also links with mold, did not recur. Those swings stay
+unexplained; reproducing them needs that exact native+mold build.
 
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
