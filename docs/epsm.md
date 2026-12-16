@@ -1,0 +1,471 @@
+# EPSM (Expansion Port Sound Module): the YMF288 specification
+
+**Status: DRAFT for v3.7.5, written before any code (2026-12-15).** This is the
+spec the v3.7.5 EPSM work is built and tested against
+([`to-dos/plans/v3.7.5-plan.md`](../to-dos/plans/v3.7.5-plan.md), ticket
+`T-EPSM-YM2608-RUST`). Every behaviour below is taken from public documentation
+and cited. Where the documentation is silent, the entry says **NOT STATED** and
+the gap is listed under [Open questions](#open-questions); nothing is filled in
+from memory of how another emulator does it.
+
+## Sources
+
+| Key | Source | Notes |
+| --- | --- | --- |
+| [EPSM] | nesdev wiki, *Expansion Port Sound Module*, `oldid=24689` (2026-11-18) | the board, both access methods, the standby warning |
+| [EPSM-A] | nesdev wiki, *EPSM audio*, `oldid=24697` (2026-11-20) | register reference; the page marks itself work-in-progress |
+| [288] | Yamaha, YMF288 (OPN3-L) data sheet, Japanese, printed pages 2-111 to 2-134 | authoritative for the chip on the board |
+| [AM] | Yamaha, YM2608 (OPNA) application manual, Japanese | authoritative where [288] calls a unit "YM2608B compatible" and lists no change |
+| [DS] | Yamaha, YM2608 data sheet, Japanese | |
+| [EN] | English translation of [AM] (2008 OCR plus machine translation) | reading aid only; the Japanese wins any disagreement |
+| [5B] | nesdev wiki, *Sunsoft 5B audio* | SSG internal operation, as [EPSM-A] directs |
+| [YM2610-AM] | Yamaha YM2610 application manual, English transcription with commentary, ajworld.net `neogeodev/ym2610am_en.html` and `ym2610am2.html` (read 2026-12-15) | ADPCM-A register model, its 18.5 kHz rate, and a second statement of the timer formulas; applies to the YMF288 only by inference from the matching registers |
+
+The Yamaha documents are copyrighted and kept on disk only; where to get them,
+and their SHA-256s, are in
+[`ref-docs/2026-12-15-ym2608-ymf288-documentation-sources.md`](../ref-docs/2026-12-15-ym2608-ymf288-documentation-sources.md).
+Citations below name the printed page where one survives. **What is not used:**
+no emulator source of any kind (the provenance boundary is in the plan's
+"Documentation boundary" section).
+
+## The board
+
+- The EPSM plugs into the NES-001's expansion port. It carries a Yamaha
+  **YMF288** (OPN3-L), a low-power CMOS variant of the YM2608 (OPNA), and mixes
+  the chip's audio with the 2A03 audio the expansion port provides [EPSM].
+- The YMF288 keeps the YM2608B's FM, rhythm and SSG units and removes the
+  ADPCM (ADPCM-B) unit, the I/O ports, the SSG's analog DAC, the prescaler and
+  CSM mode [288] p.2-111, 2-123 to 2-125.
+- The master clock is **8 MHz** on the EPSM [EPSM-A]. Yamaha's figures are
+  stated at a nominal **7.9872 MHz** [288] p.2-113, p.2-120, and the YM2608
+  manual's at 8 MHz [AM]. Every Yamaha number below names the clock it was
+  printed at; RustyNES computes at 8 MHz from the formulas.
+- The internal dividers are fixed: **SSG 1/8, FM 1/6, rhythm 1/12** of the
+  master clock [288] p.2-125.
+- **Standby hazard.** EPSM revisions from 2026 and earlier tie the YMF288's
+  `/STBY` pin to 5 V; writing NEW=1 and STBY=1 to `$20` makes the pin draw
+  current from the supply [EPSM]. RustyNES emulates standby as documented but
+  the debugger flags any write that enables it.
+
+## Header and attachment
+
+- An EPSM ROM has an NES 2.0 header with **console type `3` (extended)** in
+  byte 7 bits 0-1 and **extended console type `$4`** in byte 13's low nibble
+  ([`cartridge-format.md`](cartridge-format.md)). The parser already decodes it
+  as `ExtendedConsoleType::Epsm`; the chip is attached when, and only when,
+  that pair is present.
+- The EPSM is **console-side hardware**, not cartridge hardware. Every other
+  expansion audio chip lives in its mapper and mixes through
+  `Mapper::mix_audio` ([`expansion-audio.md`](expansion-audio.md)); the
+  YMF288 instead lives in `rustynes-apu` as a `no_std` module, owned by the
+  bus in `rustynes-core`, so it works with any mapper.
+- NSF has no EPSM flag (`$07B` bit 7 is reserved), so NSF EPSM is out of
+  scope.
+
+## CPU access
+
+The board offers two methods [EPSM]. Both reach the same four chip-bus
+combinations of A1 and A0.
+
+### Fully decoded addresses (mapper-specific access, as emulators expose it)
+
+| Address | Chip bus | Meaning |
+| --- | --- | --- |
+| `$401C` | A1=0, A0=0 | bank A register select |
+| `$401D` | A1=0, A0=1 | bank A data write |
+| `$401E` | A1=1, A0=0 | bank B register select |
+| `$401F` | A1=1, A0=1 | bank B data write |
+
+Source: [EPSM] "Tool support", [EPSM-A] "Register Select" / "Data Write".
+Banks A and B have independent address latches [EPSM-A]; the Yamaha documents do not say whether the chip holds one address register or two (open question 18), so RustyNES follows [EPSM-A]. On hardware these
+reach the chip only through the cartridge's EXP pins (`/CE1`, `/CE2`, `+CE3`,
+A0, A1); a real cartridge chooses its own addresses [EPSM]. These addresses
+are **write-only** in RustyNES: see open question 6.
+
+### Universal access through `$4016` OUT1
+
+Two edges of OUT1 (bit 1 of a `$4016` write) carry ten bits [EPSM]:
+
+| Edge | Bits latched | Effect |
+| --- | --- | --- |
+| OUT1 0 to 1 | D7-D4 as chip D7-D4; **D3 as A0, D2 as A1** (the address bits are reversed) | latched |
+| OUT1 1 to 0 | D7-D4 as chip D3-D0 | latched, and the write to the chip is performed |
+
+**The OUT-pin timing caveat** [EPSM]. The 2A03 updates OUT0-OUT2 only on APU
+clocks, while the CPU drives the written value for a single cycle. The EPSM
+sees the OUT1 change either on the `$4016` write cycle itself or on the next
+cycle. A write on a PUT cycle is the delayed case: OUT1 changes on the
+following cycle, whose bus value is the next opcode fetch, and that is what
+the EPSM latches. A write on a GET cycle is latched as written. RustyNES
+latches **the data bus on the cycle OUT1 changes**, so the delayed case
+reproduces the hardware's wrong latch. Software works around it with long
+writes (an opcode equal to the written value follows the store) or with
+writes synchronised to the APU parity [EPSM]; both must work in RustyNES
+unchanged.
+
+The emulator side hooks the existing OUT-pin commit in `bus.rs`. That region
+carries a Mesen2 provenance header; the hook is written from [EPSM], and the
+provenance comments stay as they are.
+
+### Write timing (BUSY)
+
+| Mode | After an address write | After a data write | Source |
+| --- | --- | --- | --- |
+| YMF288 mode | 15 cycles (1.9 us) | 15 cycles; `$10` (rhythm key) 180 cycles (22 us); `$28` (FM key) 192 cycles (24 us) | [288] p.2-123, p.2-125 |
+| YM2608B-compatible mode | none | 192 cycles (24 us) | [288] p.2-123 |
+
+The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
+software as "4 M2 cycles" per access, 41 after `$10` and 43 after `$28`. What
+a write inside a busy window does on hardware (dropped or accepted) is **NOT
+STATED** (open question 5); RustyNES accepts it and the debugger flags it.
+
+## Register map
+
+The chip bus decodes as follows [288] p.2-116:
+
+| `/RD` `/WR` A1 A0 | Operation |
+| --- | --- |
+| H L 0 0 / 0 1 | bank A address / data write: `$00-$0D` SSG, `$10-$1D` rhythm, `$20-$2C` control, `$30-$B6` FM1-FM3 |
+| H L 1 0 / 1 1 | bank B address / data write: `$10` flag control, `$30-$B6` FM4-FM6 |
+| L H 0 0 | read status 0 |
+| L H 0 1 | read register data; address `$FF` reads status 2 (device ID) |
+| L H 1 0 | read status 1 |
+
+Removed on the YMF288: the ADPCM registers (bank B `$00-$0F`), the I/O port
+registers `$0E`/`$0F`, the prescaler `$2D-$2F`, `$10` (bank B) bits D4-D2 and
+`$29` bits D4-D2 [288] p.2-123 to 2-125.
+
+### Control registers (bank A)
+
+| Reg | Bits | Meaning | Source |
+| --- | --- | --- | --- |
+| `$20` | `.... ..NS` | N = NEW (1 = YMF288 mode, with `/COM` low), S = STBY | [288] p.2-118, p.2-122; [EPSM-A] |
+| `$21` | | LSI test | [288] |
+| `$22` | `.... EFFF` | LFO enable, LFO frequency | [AM]; [EPSM-A] |
+| `$24`/`$25` | `PPPP PPPP` / `.... ..PP` | timer A reload, P9-P2 then P1-P0 | [AM] |
+| `$26` | `PPPP PPPP` | timer B reload | [AM] |
+| `$27` | `.MRR EELL` | D6 CH3 mode (D7 unused on the YMF288: no CSM); D5/D4 reset B/A; D3/D2 enable B/A; D1/D0 load B/A | [288] p.2-119, p.2-124; [AM] |
+| `$28` | `4321 .CCC` | key on/off per slot; channel 0-2 = FM1-FM3, 4-6 = FM4-FM6 | [AM]; [EPSM-A] |
+| `$29` | `S... ..BA` | SCH (0 = 3 channels, 1 = 6); IRQ enable for timers B and A | [AM]; [288] |
+| `$2A-$2C` | | LSI test | [288] |
+
+**Mode.** YMF288 mode needs the `/COM` pin low and NEW=1; otherwise the chip
+is YM2608B-compatible [288] p.2-122. How the EPSM board wires `/COM` is **NOT
+STATED** (open question 7). Reads differ by mode: in compatible mode only the
+SSG registers read back; in YMF288 mode every register reads back except
+listed write-only bits [288] p.2-122. Status 2 reads `$01` in compatible mode
+and `$02` in YMF288 mode [288] p.2-123.
+
+**SCH at reset.** `$29` D7 is 0 after initial clear [AM], so FM4-FM6 cannot be
+keyed until software sets it.
+
+### Status registers
+
+| Register | Bits | Source |
+| --- | --- | --- |
+| status 0 (A1=0) | D7 BUSY, D1 timer B flag, D0 timer A flag | [AM]; [288] |
+| status 1 (A1=1) | the same; D5-D2 read 0 on the YMF288 | [288] p.2-125 |
+| status 2 (`$FF`) | device ID | [288] p.2-123 |
+
+## FM unit
+
+Six 4-operator channels from one operator cell time-shared over 24 slots
+[288] p.2-115; [AM]. Bank A holds FM1-FM3, bank B FM4-FM6.
+
+### Per-slot registers
+
+| Reg | Bits | Field | Source |
+| --- | --- | --- | --- |
+| `$30-$3E` | `.DDD MMMM` | detune, multiplier | [AM] |
+| `$40-$4E` | `.TTT TTTT` | total level | [AM] |
+| `$50-$5E` | `KK.A AAAA` | key scale, attack rate | [AM] |
+| `$60-$6E` | `A..D DDDD` | AM on, decay rate | [AM] |
+| `$70-$7E` | `...S SSSS` | sustain rate | [AM] |
+| `$80-$8E` | `SSSS RRRR` | sustain level, release rate | [AM] |
+| `$90-$9E` | `.... EAaH` | SSG-type envelope | [AM] |
+
+The low nibble selects the slot: slot 1 = `x0`, slot 2 = `x8`, slot 3 = `x4`,
+slot 4 = `xC`, plus 0-2 for the channel within the bank [288] p.2-119;
+[EPSM-A].
+
+### Per-channel registers
+
+| Reg | Bits | Field | Source |
+| --- | --- | --- | --- |
+| `$A0-$A2` | `FFFF FFFF` | F-number low 8 bits | [AM] |
+| `$A4-$A6` | `..BB BFFF` | block, F-number high 3 bits | [AM] |
+| `$A8-$AA`, `$AC-$AE` | as above | CH3-mode per-slot frequencies (bank A only) | [AM]; [EPSM-A] |
+| `$B0-$B2` | `..FF FAAA` | slot-1 feedback, algorithm | [AM] |
+| `$B4-$B6` | `LRAA .PPP` | L/R enable, AMS, PMS | [AM] |
+
+**Frequency latches.** Write `$A4-$A6` first, then `$A0-$A2`; the high byte is
+held until the low byte is written, and the manual says this order must
+always be followed [AM]; [EPSM-A]. The same holds for the CH3-mode pairs,
+`$AC-$AE` before `$A8-$AA`, in bank A only.
+
+**CH3 mode** (`$27` D6 = 1) gives FM3's four slots separate frequencies:
+slot 1 `$A9`/`$AD`, slot 2 `$AA`/`$AE`, slot 3 `$A8`/`$AC`, slot 4 uses FM3's
+own `$A2`/`$A6` [AM]; [EPSM-A]. On the YMF288 the mode is the single bit
+`$27` D6, with D7 shaded unused [288] p.2-119 and p.2-124. The YM2608 manual's
+two-bit table (table 2-10) is not used: it prints "1 0" on two rows, a
+misprint in the original page, and gives 01 as CSM, which the YMF288 removed
+(settled question 8).
+
+### Pitch
+
+- **F-number = (144 x f_note x 2^20 / f_M) / 2^(B-1)** [AM]; [EPSM-A]. The
+  manual's worked example, A4 = 440 Hz at 8 MHz and block 4, gives 1038.1,
+  which fixes the exponent the OCR garbles. G1 pins the manual's octave-4
+  table (C#4 = 654.0 up to C5 = 1234.5, at 8 MHz) [AM] table 2-4.
+- **Multiplier** 0 = x1/2, 1-15 = x1 to x15 [AM].
+- **Detune** codes 0-3 give FD 0 to 3 and codes 4-7 give FD 0 to -3 (D6 is the
+  sign) [AM]. The manual tabulates detune in Hz by block and key code; the
+  table's clock is **NOT STATED** (open question 9).
+- **Key code** = block (3 bits) then N4, N3, where N4 = F11 and
+  N3 = F11 & (F10 | F9 | F8) | !F11 & F10 & F9 & F8 [AM].
+
+### Envelope
+
+- Four rates and a sustain level: AR, DR (to SL), SR (after SL), RR (after
+  key-off). **Attack is exponential; the other phases are linear** [AM].
+- AR, DR and SR have 32 steps; RR has 16. A rate of 0 is infinite (AR=0 never
+  starts) [AM].
+- **Effective rate = 2R + Rks**, 0 when R = 0, clamped at 63; for RR,
+  R = 2 x RR + 1 [AM].
+- **Key scale** adds Rks = key code >> (3 - KS) to the rate: KS=3 gives the
+  key code 0-31, KS=2 gives 0-15 (two notes per step), KS=1 gives 0-7 (one per
+  block) and KS=0 gives 0-3 (one per two blocks) [AM] table 2-8, read from the
+  rendered page (settled question 10).
+- **SL** has 16 steps of 3 dB; all ones is 93 dB [AM].
+- **TL** has 128 steps of 0.75 dB; `$00` is 0 dB. The manual calls the range
+  96 dB although 127 x 0.75 = 95.25 dB [AM]; RustyNES follows the step size.
+- **SSG-type envelope** (`$9x` D3 = 1), with AR set to `$1F`, the shape while
+  keyed on set by DR, SR and SL, and RR acting normally after key-off [AM]
+  section 2-5-2. The eight shapes, read from the rendered figure (settled
+  question 11), drawn from key-on:
+
+  | Code | Shape |
+  | --- | --- |
+  | `1000` | falling ramp, repeated |
+  | `1001` | one fall, then holds at the bottom |
+  | `1010` | fall then rise, repeated (triangle) |
+  | `1011` | one fall, then jumps to the top and holds |
+  | `1100` | rising ramp, repeated |
+  | `1101` | one rise, then holds at the top |
+  | `1110` | rise then fall, repeated (triangle) |
+  | `1111` | one rise, then drops to the bottom and holds |
+
+  The figure gives shapes, not levels or timing; codes with D3 = 0 select the
+  normal envelope.
+- Rate-to-time tables, the envelope counter's step pattern and the attack
+  curve are **NOT STATED** (open question 12).
+
+### Feedback and algorithms
+
+- Feedback applies to slot 1 only; FB 0-7 = off, pi/16, pi/8, pi/4, pi/2, pi,
+  2pi, 4pi [AM]; [EPSM-A].
+- Eight algorithms; slot 4 is always a carrier [AM]. From [AM] figure 2-3,
+  read from the rendered page, which [EPSM-A]'s diagram matches (settled
+  question 13); S1 alone has feedback:
+
+  | Alg | Connection | Carriers |
+  | --- | --- | --- |
+  | 0 | S1 → S2 → S3 → S4 | S4 |
+  | 1 | (S1 + S2) → S3 → S4 | S4 |
+  | 2 | (S1 + (S2 → S3)) → S4 | S4 |
+  | 3 | ((S1 → S2) + S3) → S4 | S4 |
+  | 4 | S1 → S2, S3 → S4 | S2, S4 |
+  | 5 | S1 → each of S2, S3, S4 | S2, S3, S4 |
+  | 6 | S1 → S2; S3, S4 alone | S2, S3, S4 |
+  | 7 | S1, S2, S3, S4 alone | all four |
+
+- Key on/off through `$28`; FM4-FM6 need SCH = 1 [AM].
+- Sine, log and exponent tables, the operator output width, the phase
+  accumulator width, channel summing and whether key-on resets phase are
+  **NOT STATED** (open question 12).
+
+### LFO
+
+| Field | Values | Source |
+| --- | --- | --- |
+| `$22` FREQ 0-7 | 3.98, 5.56, 6.02, 6.37, 6.88, 9.63, 48.1, 72.2 Hz | [AM]; [EPSM-A] |
+| AMS 0-3 | 0, 1.4, 5.9, 11.8 dB | [AM]; [EN] (the Japanese OCR misreads 5.9) |
+| PMS 0-7 | 0, 3.4, 6.7, 10, 14, 20, 40, 80 cents | [AM]; [EPSM-A] |
+
+The waveform is a sine and AM is enabled per slot by `$6x` D7 [AM]. The clock
+of the frequency table is not printed beside it; the manual's nominal clock is
+8 MHz (open question 9).
+
+## Timers
+
+- **Timer A** = 72 x (1024 - NA) / f_M, NA 10 bits; 9 us steps at 8 MHz
+  [AM]; [YM2610-AM]; [EPSM-A].
+- **Timer B** = 1152 x (256 - NB) / f_M, NB 8 bits; 144 us steps at 8 MHz
+  [AM]; [YM2610-AM]; [EPSM-A].
+- `$27`: LOAD 1 starts the counter and 0 stops it; ENABLE 1 sets the status
+  flag on overflow; RESET 1 clears the flag and reads back 0 [AM].
+- `$29` D1/D0 let the flags drive `/IRQ` (open drain) [AM]; [288].
+- Whether a counter reloads on overflow, and what a write to `$24-$26` does to
+  a running timer, are **NOT STATED** (open question 14).
+- **The periods themselves are questioned** (open question 17). The 72 and
+  1152 match the 3-channel YM2203, whose FM sample period is f_M / 72; on the
+  6-channel chips one FM sample is f_M / 144, and a reviewer argued the timers
+  tick per sample, which would double both periods. Both Yamaha manuals print
+  72 and 1152 with worked figures, so RustyNES follows them until a
+  measurement says otherwise. On the EPSM the timers make no sound, so the
+  choice moves no audio.
+- **Whether `/IRQ` reaches the NES is NOT STATED** for the EPSM board (open
+  question 1). Until a source says so, the timers set status flags and raise
+  no CPU interrupt.
+
+## SSG unit
+
+Three square-wave tones, one noise generator and one envelope generator,
+register-compatible with the YM2149 / AY-3-8910 family [DS]; [AM].
+
+| Reg | Field | Source |
+| --- | --- | --- |
+| `$00-$05` | tone periods A-C, 12 bits (fine, coarse) | [AM]; [EPSM-A] |
+| `$06` | noise period, 5 bits | [AM] |
+| `$07` | `--CB Acba`: noise disable C-A, tone disable C-A (0 = on) | [AM]; [EPSM-A] |
+| `$08-$0A` | `---E VVVV`: envelope select, level | [AM] |
+| `$0B`/`$0C` | envelope period, 16 bits | [AM] |
+| `$0D` | `---- CAaH`: continue, attack, alternate, hold | [AM] |
+
+- **Tone** f = f_M / (64 x Tp) for 8 <= Tp <= 4095, where
+  Tp = coarse x 256 + fine. This is read from the rendered figure on [288]
+  p.2-124, the text extraction being illegible. At 8 MHz that is
+  125 kHz / Tp, the same pitch [EPSM-A] describes as "effectively 4 MHz"
+  against the 5B's M2.
+- **Tp 0-7 is a YMF288 change:** the tone frequency is 0 Hz and a DC level
+  equal to the channel's level is output. If tone and noise are both disabled
+  in `$07` when the level is set, the output is twice what it is with them
+  enabled [288] p.2-124.
+- **Noise** f = f_M / (64 x NP) [AM]. The noise generator's shift register is
+  **NOT STATED**; RustyNES uses [5B]'s description, which [EPSM-A] names as
+  the reference for internal operation.
+- **Envelope** f = f_M / (1024 x EP); eight shapes, as [5B] describes them
+  [AM].
+- **Levels** are 5-bit logarithmic: a fixed level selects 16 steps through
+  the upper 4 bits, and the envelope steps through 31 levels (0 and 1 are the
+  same) [AM]. The dB per step is **NOT STATED** by Yamaha; RustyNES uses
+  [5B]'s level curve.
+
+## Rhythm unit
+
+Six fixed ADPCM voices played from a built-in ROM: bass drum, snare drum, top
+cymbal, hi-hat, tom and rim shot [288] p.2-111, p.2-115; [AM].
+
+| Reg | Bits | Meaning | Source |
+| --- | --- | --- | --- |
+| `$10` | `D.RT HCSB` | D = dump (1 mutes the selected voices); key bits RIM, TOM, HH, TOP, SD, BD | [AM]; [288] p.2-120 |
+| `$11` | `..TT TTTT` | rhythm total level: 64 steps of 0.75 dB, all ones = 0 dB | [AM] |
+| `$12` | | LSI test | [AM] |
+| `$18-$1D` | `LR.I IIII` | per-voice L and R enable, level: 32 steps of 0.75 dB, all ones = 0 dB, all zeros = -23.25 dB | [AM] |
+
+Register to voice: `$18` bass drum, `$19` snare, `$1A` top cymbal, `$1B`
+hi-hat, `$1C` tom, `$1D` rim shot [AM]. A key-on with D=0 starts the selected
+voices, which decay on their own; D=1 stops them; either takes effect at the
+new event [AM]. The total level's minimum is printed as -47.5 dB while
+64 x 0.75 dB gives -47.25 dB [AM]; RustyNES follows the step size.
+
+**The samples are user-supplied** (decision D-1): RustyNES never commits,
+bundles or downloads them. The user provides `ym2608_adpcm_rom.bin` (8 KiB),
+recognised by hash. Without it the rhythm unit is silent and a notice says
+so; a file of the right name but the wrong size or hash gets its own notice.
+
+**What the documents do not give.** None of the four Yamaha documents states
+the rhythm ROM's size or layout, each voice's start and end address, its
+sample rate, or **the rhythm ADPCM decoding algorithm** (step table, index
+table, nibble order, clamps, initial state). The manual's only ADPCM
+algorithm belongs to the removed ADPCM-B unit, and nothing connects it to the
+rhythm ROM. How the total and per-voice levels combine, and the rhythm
+output's width and level against FM and SSG, are also **NOT STATED**. These
+are open questions 2, 3 and 15.
+
+**v3.7.5 ships the rhythm unit silent (decision D-3, 2026-12-15).** The
+registers above are decoded, stored, shown in the debugger and saved in save
+states, and key-on and dump are tracked, but the unit produces no sound. The
+only descriptions of the decoding algorithm that could be found are derived
+from emulator source, which the provenance rules exclude, so the decoder
+waits for a die study or a hardware capture (ticket `T-EPSM-RHYTHM-DECODER`).
+The YM2610 application manual, whose ADPCM-A unit has exactly this register
+model, gives a fixed 18.5 kHz rate at 8 MHz [YM2610-AM] but no decoder
+either.
+
+## Output and mixing
+
+- The YMF288 outputs FM, SSG and rhythm as one digital stream: 16-bit two's
+  complement, MSB first, fS = **55.5 kHz at 7.9872 MHz** (f_M / 144, so
+  55.56 kHz at 8 MHz), bit clock 48 fS [288] p.2-111, p.2-120.
+- **SSG mix level:** one SSG channel at level 15 equals 0.25 x one FM slot at
+  TL = 0, at peak [288] p.2-123 to 2-124 (figure 4). SSG is **not panned**:
+  FM and rhythm are sent to L and R by their enables, SSG to both [288]
+  p.2-115.
+- The FM channel sum's scaling, the accumulator width and clipping are
+  **NOT STATED** (open question 12).
+- **Into the NES mix.** The board mixes the chip's output with the 2A03's
+  expansion-port audio; the analog level is **NOT STATED** (open question 4).
+  RustyNES reduces the chip's L and R to the mono APU path as their mean, so
+  a channel enabled on one side only enters at half the level of one enabled
+  on both, then scales it to a BestEffort level against the 2A03, pinned in
+  `expansion_audio_levels_are_pinned`.
+
+## Reset state
+
+Documented: `$29` SCH = 0 and the IRQ enables = 1 after initial clear [AM];
+`$12` = 0 [AM]. Every other register's reset value is **NOT STATED**
+(open question 16); RustyNES clears them to 0 and keys every channel off.
+
+## Emulation notes
+
+- **Accuracy level.** The register interface, timers, pitch formulas and
+  tables, and the SSG are specified by documentation and can be exact. The FM
+  operator's internal arithmetic (tables, widths, envelope stepping) is not
+  documented, so FM output is **BestEffort**, measured against MesenCE by the
+  G3 comparison. The rhythm unit is silent in v3.7.5 (D-3).
+- **Clock.** The chip runs at 8 MHz against the NES CPU's 1.789773 MHz
+  (NTSC). Samples are produced at f_M / 144 and resampled into the APU's
+  output path; the scheme is recorded here with the implementation.
+- **Save states.** A new section holds the chip state, the rhythm play
+  positions and the `$4016` two-edge latch state. The rhythm ROM is not
+  saved; restoring mid-drum without it restores the positions and plays
+  silence.
+- **Determinism.** The chip has no free-running state outside the master
+  clock, so the determinism contract holds unchanged.
+
+## Open questions
+
+Questions 1-6 are the plan's; 7 onward were found while writing this spec.
+
+1. Is the YMF288's `/IRQ` wired to the NES on the EPSM board?
+2. Are the YMF288 rhythm samples identical to the YM2608's? [288] says
+   "YM2608B compatible" only.
+3. The rhythm ROM: each voice's address range and sample rate, the full SHA-1
+   of a known-good image, and **the ADPCM decoding algorithm**. Gates D3.
+4. The board's analog mix level against the 2A03.
+5. What a write inside a busy window does on hardware.
+6. Does the board decode any CPU read of the chip (status, register data)?
+7. How the board wires `/COM`, and therefore whether NEW=1 can enter YMF288
+   mode.
+8. *Settled:* `$27` on the YMF288 is the single mode bit D6 ([288] p.2-119).
+9. The clock at which the LFO frequency and detune tables are printed.
+10. *Settled:* key scaling, Rks = key code >> (3 - KS) ([AM] table 2-8).
+11. *Settled:* the eight SSG-type envelope shapes ([AM] section 2-5-2).
+12. The FM operator's internals: sine, log and exponent tables, widths, the
+    envelope counter, channel summing and clipping, phase reset on key-on.
+13. *Settled:* the algorithm graphs ([AM] figure 2-3).
+14. Timer auto-reload and writes to a running timer.
+15. How rhythm total and per-voice levels combine, and the rhythm output's
+    width and level.
+16. Reset values of the remaining registers.
+17. Timer periods: the manuals' `72 x (1024 - NA)` and `1152 x (256 - NB)`
+    master clocks, or twice that (one tick per FM sample of f_M / 144)?
+18. One address register for both banks, or one per bank, as [EPSM-A]
+    states?
+
+Questions 8, 10, 11 and 13 were settled on 2026-12-15 by reading the
+rendered pages of the Yamaha PDFs, where the text extraction was illegible;
+the numbers are kept so references stay stable. The others need a source
+beyond these documents (a prose die study, allowed by decision D-2, or a
+hardware capture).

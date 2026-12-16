@@ -18,6 +18,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [cpu-6502.md](cpu-6502.md) | 6502 CPU — opcodes, addressing modes, cycle-accurate bus interleaving, interrupts |
 | [ppu-2c02.md](ppu-2c02.md) | 2C02 PPU — rendering pipeline, scrolling (Loopy), sprite evaluation, registers |
 | [apu-2a03.md](apu-2a03.md) | 2A03 APU — 5 channels, frame sequencer, non-linear mixer, DMC DMA |
+| [epsm.md](epsm.md) | EPSM (YMF288) — v3.7.5 DRAFT spec from Yamaha's documents and the nesdev wiki; access methods, registers, FM, SSG, timers, the silent rhythm unit, open questions |
 | [scheduler.md](scheduler.md) | PPU-master-clock lockstep scheduler (dot-resolution timing) |
 | [mappers.md](mappers.md) | Mapper system — 222 families (51 Core / 130 Curated / 41 BestEffort tiers; 181 accuracy-gated), banking, per-mapper IRQ, expansion audio |
 | [cartridge-format.md](cartridge-format.md) | iNES / NES 2.0 / FDS parsing |

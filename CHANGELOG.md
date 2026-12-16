@@ -25,6 +25,17 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **`docs/epsm.md`, the v3.7.5 EPSM (YMF288) specification, drafted before any
+  code.** Written from Yamaha's YM2608 and YMF288 documents and the nesdev
+  wiki, with every behaviour cited and every gap marked NOT STATED; figures
+  the text extraction garbled were read from the rendered pages. The rhythm
+  unit ships silent in v3.7.5 (decision D-3): no clean source documents its
+  decoding algorithm, so the decoder moves to `T-EPSM-RHYTHM-DECODER`. The
+  v3.7.5 plan and ROADMAP record D-3, and G1 now tests each Yamaha table at
+  the clock it was printed at.
+
 ### Changed
 
 - **Documentation corrected after the v3.7.4 release (release PR #750).**
