@@ -4,9 +4,11 @@
 spec the v3.7.5 EPSM work is built and tested against
 ([`to-dos/plans/v3.7.5-plan.md`](../to-dos/plans/v3.7.5-plan.md), ticket
 `T-EPSM-YM2608-RUST`). Every behaviour below is taken from public documentation
-and cited. Where the documentation is silent, the entry says **NOT STATED** and
-the gap is listed under [Open questions](#open-questions); nothing is filled in
-from memory of how another emulator does it.
+and cited. Where the documentation is silent, the entry says **NOT STATED**,
+and either the gap is listed under [Open questions](#open-questions) or the
+entry names the documented source RustyNES follows instead (for the SSG,
+the wiki's Sunsoft 5B page); nothing is filled in from memory of how another
+emulator does it.
 
 ## Sources
 
@@ -43,7 +45,7 @@ no emulator source of any kind (the provenance boundary is in the plan's
 - The internal dividers are fixed: **SSG 1/8, FM 1/6, rhythm 1/12** of the
   master clock [288] p.2-125. These are the prescaler stages that replace the
   YM2608's programmable prescaler; how the SSG's 1/8 composes with its own
-  internal counters is not stated, and the printed tone formula (see
+  internal counters is **NOT STATED**, and the printed tone formula (see
   [SSG unit](#ssg-unit)) is what RustyNES follows.
 - **Standby hazard.** EPSM revisions from 2026 and earlier tie the YMF288's
   `/STBY` pin to 5 V; writing NEW=1 and STBY=1 to `$20` makes the pin draw
@@ -114,7 +116,7 @@ provenance comments stay as they are.
 
 | Mode | After an address write | After a data write | Source |
 | --- | --- | --- | --- |
-| YMF288 mode | 15 cycles (1.9 us) | 15 cycles; `$10` (rhythm key) 180 cycles (22 us); `$28` (FM key) 192 cycles (24 us) | [288] p.2-123, p.2-125 |
+| YMF288 mode | 15 cycles (1.9 us) | 15 cycles; bank A `$10` (rhythm key) 180 cycles (22 us); bank A `$28` (FM key) 192 cycles (24 us) | [288] p.2-123, p.2-125 |
 | YM2608B-compatible mode | none | 192 cycles (24 us) | [288] p.2-123 |
 
 The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
@@ -159,8 +161,11 @@ STATED** (open question 7). Until it is known, RustyNES assumes `/COM` is low,
 so writing NEW=1 enters YMF288 mode (short busy windows, full readback,
 device ID `$02`), as the board's standby warning implies the mode is reachable
 [EPSM]. Reads differ by mode: in compatible mode only the
-SSG registers read back; in YMF288 mode every register reads back except
-listed write-only bits [288] p.2-122. Status 2 reads `$01` in compatible mode
+SSG registers read back (plus status 2 at `$FF`); in YMF288 mode every
+register reads back except listed write-only bits [288] p.2-122. The data
+read decode is A1=0, A0=1 only, so how a bank B register is selected for
+reading is **NOT STATED** (open question 18). None of this is reachable from
+the NES unless the board decodes reads (open question 6). Status 2 reads `$01` in compatible mode
 and `$02` in YMF288 mode [288] p.2-123.
 
 **SCH at reset.** `$29` D7 is 0 after initial clear [AM], so FM4-FM6 cannot be
@@ -233,7 +238,7 @@ misprint in the original page, and gives 01 as CSM, which the YMF288 removed
   table (C#4 = 654.0 up to C5 = 1234.5, at 8 MHz) [AM] table 2-4.
 - **Multiplier** 0 = x1/2, 1-15 = x1 to x15 [AM].
 - **Detune** codes 0-3 give FD 0 to 3 and codes 4-7 give FD 0 to -3 (D6 is the
-  sign) [AM]. The manual tabulates detune in Hz by block and key code; the
+  sign) [AM]. The manual tabulates detune in Hz by key code (block and note); the
   table's clock is **NOT STATED** (open question 9).
 - **Key code** = block (3 bits) then N4, N3, where N4 = F11 and
   N3 = F11 & (F10 | F9 | F8) | !F11 & F10 & F9 & F8 [AM]. The manual numbers
@@ -253,12 +258,14 @@ misprint in the original page, and gives 01 as CSM, which the YMF288 removed
   key code 0-31, KS=2 gives 0-15 (two notes per step), KS=1 gives 0-7 (one per
   block) and KS=0 gives 0-3 (one per two blocks) [AM] table 2-8, read from the
   rendered page (settled question 10).
-- **SL** has 16 steps of 3 dB; all ones is 93 dB [AM].
+- **SL**: values 0-14 are 0 to 42 dB in 3 dB steps, and 15 (`$F`) jumps to
+  93 dB [AM].
 - **TL** has 128 steps of 0.75 dB; `$00` is 0 dB. The manual calls the range
   96 dB although 127 x 0.75 = 95.25 dB [AM]; RustyNES follows the step size.
-- **SSG-type envelope** (`$9x` D3 = 1), with AR set to `$1F`, the shape while
-  keyed on set by DR, SR and SL, and RR acting normally after key-off [AM]
-  section 2-5-2. The eight shapes, read from the rendered figure (settled
+- **SSG-type envelope** (`$9x` D3 = 1). The manual tells software to set AR
+  to `$1F` when using it, and says the shape while keyed on is set by DR, SR
+  and SL, with RR acting normally after key-off [AM] section 2-5-2; it does
+  not say the hardware forces AR, and RustyNES does not. The eight shapes, read from the rendered figure (settled
   question 11), drawn from key-on:
 
   | Code | Shape |
@@ -387,11 +394,11 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 63 steps of 0.75 dB below the maximum give -47.25 dB [AM]; RustyNES follows the step size.
 
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
-bundles or downloads them. When the decoder lands
-(`T-EPSM-RHYTHM-DECODER`), the user will provide `ym2608_adpcm_rom.bin`
-(8 KiB), recognised by hash, with a notice when it is missing and a separate
-one when a file of that name has the wrong size or hash. None of this loading
-is in v3.7.5 (D-3).
+bundles or downloads them. How the user provides them (file name, size and
+the hash that recognises them) is settled with the decoder under
+`T-EPSM-RHYTHM-DECODER` (open question 3), with a notice when the file is
+missing and a separate one when it does not match. None of this loading is in
+v3.7.5 (D-3).
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
@@ -404,7 +411,9 @@ are open questions 2, 3 and 15.
 
 **v3.7.5 ships the rhythm unit silent (decision D-3, 2026-12-15).** The
 registers above are decoded, stored, shown in the debugger and saved in save
-states, and key-on and dump are tracked, but the unit produces no sound. The
+states as raw register values, but the unit produces no sound and keeps no
+per-voice state (`$10` is an event register; which voices are sounding is
+defined with the decoder). The
 only descriptions of the decoding algorithm that could be found are derived
 from emulator source, which the provenance rules exclude, so the decoder
 waits for a die study or a hardware capture (ticket `T-EPSM-RHYTHM-DECODER`).
@@ -446,8 +455,9 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   operator's internal arithmetic (tables, widths, envelope stepping) is not
   documented, so FM output is **BestEffort**, measured against MesenCE by the
   G3 comparison. The rhythm unit is silent in v3.7.5 (D-3).
-- **Clock.** The chip runs at 8 MHz against the NES CPU's 1.789773 MHz
-  (NTSC). Samples are produced at f_M / 144 and resampled into the APU's
+- **Clock.** The board's 8 MHz clock is its own, so the chip runs at 8 MHz
+  against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
+  PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
 - **Save states.** A new section holds the chip state and the `$4016`
   two-edge latch state. For the rhythm unit it holds only its registers
