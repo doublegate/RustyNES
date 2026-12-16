@@ -17,6 +17,19 @@
 
 Toolchain is **Rust 1.100.1** pinned in `rust-toolchain.toml` (1.86 until v1.3.0, 1.96 until v3.0.1, 1.99 until v3.7.1, 1.100.0 in v3.7.1). **The libretro buildbot follows the same pin**: `.gitlab-ci.yml`'s `RUSTUP_TOOLCHAIN` must equal `rust-toolchain.toml`'s `channel`, and CI's `libretro-cross` job fails if they differ, so move both in one change. v3.0.1 first held the buildbot on 1.96.0 (its image passed `-C ar`, a hard error from Rust 1.97), then lifted the hold once a test branch proved the image had dropped the flag (pipeline 119614, all 15 jobs on 1.99.0); every crate now inherits the workspace `rust-version`. A pushed branch gets its own buildbot pipeline, so test a toolchain move there before merging (`docs/agents/libretro.md`). CI runs the tests on the pinned toolchain across Linux/macOS/Windows.
 
+**Every toolchain bump re-checks the x86-64 code alignment (v3.7.5).**
+`.cargo/config.toml` passes two LLVM internal options through `-C llvm-args`
+(`-align-all-functions=6`, `-align-all-nofallthru-blocks=5`) on the x86-64 host
+triples. rustc makes no promise about LLVM's internal options, so a new
+toolchain can reject them (the build fails loudly, which is the easy case) or
+change what they do (silent). On a bump: build once and confirm rustc still
+accepts them, then run `scripts/perf/quiet_ab.sh run align-bump <old-tag>`
+on a quiet host, and also measure the new toolchain with the four alignment
+lines removed against it with them kept (criterion baselines, as in
+`docs/performance.md`, "v3.7.5 release code alignment"). If alignment is no
+longer a gain on `nes_run_frame_*`, delete the four `[target.x86_64-*]`
+blocks rather than carrying a loss.
+
 ## Frontend aliases, keys and WebAssembly
 
 ```bash

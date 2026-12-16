@@ -239,15 +239,14 @@ jobs:
             # `rust-toolchain.toml` is listed because its `channel` is the one
             # compiler every job uses: a bump recompiles every crate the
             # battery links without touching any crate directory.
-            # `.cargo/config.toml` is not: nothing in it changes what this
-            # native Linux battery compiles (it is wasm32, MinGW and download
-            # settings, aliases, and an MSRV resolver preference whose effect
-            # lands in `Cargo.lock`). Add it here if it ever gains native
-            # `[build]`/`[target]` rustflags or `[profile]` settings.
+            # `.cargo/config.toml` is listed since v3.7.5: it now carries
+            # native `[target]` rustflags (the x86-64 code alignment), which
+            # change how every crate in this battery is compiled.
             accuracy:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
+              - '.cargo/config.toml'
               - 'crates/rustynes-cpu/**'
               - 'crates/rustynes-ppu/**'
               - 'crates/rustynes-apu/**'

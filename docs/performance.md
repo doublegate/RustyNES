@@ -1789,6 +1789,97 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets on x86-64 (decision: ADOPTED)
+
+`.cargo/config.toml` now passes `-C llvm-args=-align-all-functions=6` and
+`-C llvm-args=-align-all-nofallthru-blocks=5` on the four x86-64 host triples.
+The question came out of the v3.7.5 EPSM bus wiring (#761), whose per-cycle
+hook costs about two instructions per CPU cycle (+0.17% of instructions over
+3,060 frames, `perf stat -e instructions:u`) yet moved
+`nes_run_frame_flowing_palette` by anything from +0.2% to +6% depending on an
+attribute or a struct layout that changes no work. The same placement effect
+explains the v3.7.4 regression recorded below: at the shipped CPU target
+v3.7.4 was +6.78% / +6.68% slower than v3.7.3 on `flowing_palette` /
+`flowing_palette_fast`, and with both sides aligned the same comparison reads
+−0.24% / +0.41% (flat). No commit caused it, so the v3.7.4 bisect was stopped.
+
+**Alignment alone at the shipped CPU target** (`x86-64`, which the release
+binaries use). `main` (`4b4b9f64`) built with and without the two options,
+criterion baselines pinned to CPUs 2-5, twice, each with a plain-against-plain
+control:
+
+| run | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` | control range |
+| --- | --- | --- | --- | --- | --- |
+| 1 | −3.77% | −4.85% | −3.08% | −4.17% | −0.59% to +0.23% |
+| 2 | −3.32% | −4.82% | −3.02% | −4.17% | −0.59% to +0.23% |
+
+**At `target-cpu=native`, through the config file itself.** The maintainer's
+user-level `~/.cargo/config.toml` sets `target-cpu=native`; cargo merges
+`rustflags` arrays across config files, so the candidate is native plus
+alignment and the reference is native alone (`rustc -v` confirmed both sets of
+flags on the candidate's command line). `scripts/perf/quiet_ab.sh run` against
+`origin/main`, syncthing stopped, 2026-12-16; middle estimates, with the
+order-bias control (the reference re-benched against itself, last) after the
+slash:
+
+| run | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| 1 | −3.53% / −0.55% | −1.23% / +0.07% | −4.01% / −0.56% | −0.99% / −0.30% (n.s.) |
+| 2 | −4.55% / −0.56% | −1.52% / −1.02% | −3.09% / −0.86% | −0.65% / −0.22% (n.s.) |
+
+Every workload is faster in both runs with p = 0.00. `nestest` gains 3% to 5%
+either way; `flowing_palette` gains far less at `native` (about 0.4% to 1.2%
+net of the control) than at `x86-64` (about 4.8%), which fits the v3.7.0
+CPU-target study above: `native` had already recovered about 2% on that
+workload by itself.
+
+**The other suites** (native, as above):
+
+| suite | run 1 | run 2 | reading |
+| --- | --- | --- | --- |
+| `mapper_dispatch_cpu_read` NROM / MMC1 / MMC3 | −0.28% / −0.76% / −0.37% | +0.66% / −0.68% / −0.73% | flat (controls within 0.35%) |
+| `mapper_dispatch_cpu_read` MMC5 / M34 / FME-7 | −4.42% / −3.18% / −4.17% | −4.31% / −3.05% / −3.50% | **faster, reproduced** |
+| `ppu_tick_one_frame` | −1.11% | −1.05% | faster, reproduced (controls −0.21%, −0.31%, n.s.) |
+| `cpu_nop_step_x1000` | −0.05% (n.s.) | +0.05% (n.s.) | flat |
+| `apu_tick_*` silent / active / with external | −1.37% / +0.56% / −0.95% | −0.75% / +0.34% (n.s.) / +0.84% | flat: inside the controls (up to −0.91%) and mixed |
+| netplay `session_steady_state` | −1.12% | −1.34% | faster, reproduced (controls +0.01%, +0.32%) |
+| netplay digests | −0.06% / +0.00% (n.s.) | +0.54% / +0.27% (n.s.) | flat |
+| `snapshot_restore` (18 benches) | −3.7% to +2.8% | −4.2% to +4.3% | **unresolvable**: every bench that moved in run 1 moved the other way or not at all in run 2 (`nes_restore_quiet_flowing_palette` +2.31% then −2.72%, `vs_dual_serialize` −3.67% then +3.17%), and the suite's own control drifted −3.5% to +2.5%; no change reproduced in either direction |
+
+So no suite has a reproduced slowdown. The gains sit where the frame loop and
+the larger mapper dispatch paths are, which is where placement mattered.
+
+**Binary size** (`cargo build --release`, at `native`, each tree built from
+inside itself so that cargo reads its own `.cargo/config.toml`):
+
+| artifact | `main` | aligned | change |
+| --- | --- | --- | --- |
+| `rustynes` (frontend) | 29,153,704 B | 31,934,952 B | +9.5% |
+| `librustynes.so` (libretro core) | 2,976,120 B | 3,373,656 B | +13.4% |
+
+The padding sits between functions and before blocks that are only reached by
+a jump, so none of it is executed; what it costs is file size and a larger
+instruction-cache footprint, which the timings above already include.
+
+**Output.** Alignment changes code addresses only, never semantics: the
+test-ROM battery and every golden pass byte-identical with the options on
+(gates below, in the PR).
+
+**What could go wrong, and the guard.** Both options are LLVM internals
+passed through the stable `-C llvm-args`; rustc promises nothing about them.
+A toolchain bump can remove them (rustc then rejects the flag and every build
+fails, which is loud) or change their effect (silent). So every toolchain bump
+re-measures them (`docs/agents/build-and-frontend.md`), and the four
+`[target.x86_64-*]` blocks are deleted if the gain is gone. aarch64, Android,
+iOS and wasm keep the default code generation: nothing was measured there.
+
+**Measurement trap found on the way.** Cargo discovers `.cargo/config.toml`
+from the *working directory*, not from `--manifest-path`, so a size comparison
+run from one tree with `--manifest-path` pointing at the other builds both
+with the first tree's flags (it produced two identical 31,934,952-byte
+binaries). `ab_check.sh` is not affected: it builds the reference inside a
+throwaway worktree under `mktemp -d`, outside the candidate tree.
+
 ### v3.7.5 D5 — the EPSM's per-cycle hook, and what code placement does to `flowing_palette`
 
 The EPSM bus wiring (`T-EPSM-YM2608-RUST`, #761) adds work that a ROM without

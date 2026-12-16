@@ -61,6 +61,18 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **x86-64 builds align functions to 64 bytes and jump targets to 32 bytes.**
+  `.cargo/config.toml` passes two LLVM options (`-align-all-functions=6`,
+  `-align-all-nofallthru-blocks=5`) on the Linux, macOS and Windows x86-64
+  triples. At the shipped `x86-64` CPU target, `Nes::run_frame` is 3% to 5%
+  faster on all four criterion workloads (two runs), and the frame loop no
+  longer swings by several percent when unrelated code moves: v3.7.4's 6.7%
+  `flowing_palette` loss against v3.7.3 was such a swing, and it is flat with
+  both sides aligned. The binaries grow about 10% (frontend) and 13% (libretro
+  core). Emulated output is unchanged. The options are LLVM internals with no
+  stability promise, so every toolchain bump re-measures them
+  (`docs/performance.md`, "v3.7.5 release code alignment"). CI's test-ROM
+  battery now also runs on `.cargo/config.toml` changes.
 - **Documentation corrected after the v3.7.4 release (release PR #750).**
   - Android: README, the release-line notes and `docs/android.md` said Android
     ships through the GitHub Releases. No release attaches an APK, and CI
