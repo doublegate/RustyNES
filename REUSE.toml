@@ -85,6 +85,7 @@ path = [
   "ref-docs/RustyNES_Provenance-Failure-Postmortem.pdf",
   "tests/roms/dap/build.py",
   "tests/roms/dap/dapdemo.c",
+  "tests/roms/epsm/build.py",
 ]
 SPDX-FileCopyrightText = "2025-2026 DoubleGate"
 SPDX-License-Identifier = "GPL-3.0-or-later"
@@ -580,6 +581,12 @@ path = ["tests/roms/dap/dapdemo_cc65.nes", "tests/roms/dap/dapdemo_cc65.dbg"]
 SPDX-FileCopyrightText = ["2026 DoubleGate", "The cc65 authors"]
 SPDX-License-Identifier = "CC0-1.0 AND Zlib"
 SPDX-FileComment = "Built from dapdemo.c (CC0-1.0) with cc65 034f73a9e1; links the cc65 NES runtime library and CHR font (zlib)."
+
+[[annotations]]
+path = ["tests/roms/epsm/epsm_direct.nes", "tests/roms/epsm/epsm_universal.nes", "tests/roms/epsm/epsm_writes.txt"]
+SPDX-FileCopyrightText = "2026 DoubleGate"
+SPDX-License-Identifier = "CC0-1.0"
+SPDX-FileComment = "Built by tests/roms/epsm/build.py (CC0-1.0) with ca65/ld65 (cc65 034f73a9e); no library or runtime linked."
 
 [[annotations]]
 path = ["tests/roms/dap/dapdemo_llvm_mos.nes", "tests/roms/dap/dapdemo_llvm_mos.elf"]

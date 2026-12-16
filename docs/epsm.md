@@ -332,7 +332,10 @@ of the frequency table is not printed beside it; the manual's nominal clock is
   flag on overflow; RESET 1 clears the flag and reads back 0 [AM].
 - `$29` D1/D0 let the flags drive `/IRQ` (open drain) [AM]; [288].
 - Whether a counter reloads on overflow, and what a write to `$24-$26` does to
-  a running timer, are **NOT STATED** (open question 14).
+  a running timer, are **NOT STATED** (open question 14). Until it is
+  answered RustyNES reloads on overflow and keeps counting, applies a new
+  `$24-$26` value at the next reload, and restarts a counter only on a LOAD
+  0 to 1 edge (rewriting `$27` with LOAD still set does not restart it).
 - **The periods themselves are questioned** (open question 17). The 72 and
   1152 match the 3-channel YM2203, whose FM sample period is f_M / 72; on the
   6-channel chips one FM sample is f_M / 144, and a reviewer argued the timers
@@ -451,6 +454,14 @@ cleared value would silence every FM channel of a program that never writes
 them. That choice is BestEffort and is checked against MesenCE by G3.
 
 ## Emulation notes
+
+- **Where it lives, and what exists.** The chip is
+  `rustynes_apu::ymf288::Ymf288` (no_std). Implemented so far: both register
+  banks and address latches, the frequency latches, the busy windows by
+  mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
+  and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
+  (D1, D2), the bus wiring (D5), mixing (D6) and save states (D7). The G1
+  tests beside the module pin the numbers in this spec.
 
 - **Accuracy level.** The register interface, timers, pitch formulas and
   tables, and the SSG are specified by documentation and can be exact. The FM

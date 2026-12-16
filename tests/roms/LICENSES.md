@@ -337,11 +337,13 @@ commercial software.
 - `AccuracyCoin/sub-tests/` (33 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
-The authoritative running total is 341 committed `.nes` files under
+The authoritative running total is 349 committed `.nes` files under
 `tests/roms/` (per `git ls-files`; excluding the gitignored `tests/roms/external/`
 and any untracked clone contents); no commercial
 ROM is among them. (This line said 338 while `git ls-files` counted 339; the
-v3.6.0 recount is 339 plus the two `dap/` fixtures below.)
+v3.6.0 recount is 339 plus the two `dap/` fixtures below. It then said 341
+while `git ls-files` counted 347: v3.7.4's six `rambo1/` ROMs were never
+added to it. v3.7.5 adds the two `epsm/` ROMs.)
 
 ## `dap/`: the source-level debugger fixtures (RustyNES, v3.6.0)
 
@@ -359,6 +361,20 @@ The `.dbg` file records, as ld65 writes it, the absolute paths cc65's library
 was built from, source file sizes and modification times, and the name of
 cl65's temporary assembler file. The ELF records no build path
 (`-fdebug-prefix-map`).
+
+## `epsm/`: the EPSM register-path ROMs (RustyNES, v3.7.5)
+
+`epsm/build.py` was written for RustyNES (`T-EPSM-YM2608-RUST`, plan
+deliverable D10) and is dedicated to the public domain under **CC0-1.0**. It
+generates two small ca65 programs, assembles them with ca65/ld65 (cc65 commit
+`034f73a9e`) and writes the expected-writes table the tests read; no library
+or runtime is linked, so the outputs are CC0-1.0 too:
+
+| File | Contents |
+| --- | --- |
+| `epsm/epsm_direct.nes` | writes a fixed table of YMF288 registers through `$401C-$401F` |
+| `epsm/epsm_universal.nes` | writes the same table through the universal `$4016` protocol, every store a long write |
+| `epsm/epsm_writes.txt` | that table, one `bank register value` line per write |
 
 ## Notes
 

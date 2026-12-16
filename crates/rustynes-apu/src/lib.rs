@@ -64,6 +64,7 @@ pub mod provenance;
 mod pulse;
 mod snapshot;
 mod triangle;
+pub mod ymf288;
 
 pub use apu::{Apu, CHANNEL_GAIN_UNITY, CHANNEL_MASK_ALL};
 pub use blip::{BlipBuf, CPU_HZ_NTSC, CPU_HZ_PAL};
