@@ -25,48 +25,6 @@
 # handled by the `getrandom` `js`-feature shim in the frontend's wasm32 deps.)
 rustflags = ["--cfg=web_sys_unstable_apis", "--cfg=getrandom_backend=\"wasm_js\""]
 
-# v3.7.5: function and block alignment on the x86-64 hosts the project ships.
-#
-# Measured (docs/performance.md, "v3.7.5 release code alignment"): at the
-# shipped CPU target (`x86-64`) these two LLVM options made `Nes::run_frame`
-# 3% to 5% faster on all four criterion workloads (on a `target-cpu=native`
-# build the gain is smaller: 3% to 5% on nestest, about 1% on
-# `flowing_palette`), and they take the frame loop out of a code-placement
-# lottery in which unrelated edits moved `nes_run_frame_flowing_palette` by
-# +-3% to +-7% (v3.7.4 was 6.7% slower than v3.7.3 there with no slower code;
-# aligned, it is flat). The cost is binary size: about 10% on the frontend and
-# 13% on the libretro core.
-#
-# * `-align-all-functions=6` aligns every function to 64 bytes;
-# * `-align-all-nofallthru-blocks=5` aligns every block that is only reached
-#   by a jump to 32 bytes.
-#
-# Both are LLVM INTERNAL options passed through the stable `-C llvm-args`, so
-# rustc promises nothing about them: a toolchain bump can rename them (the build
-# then fails loudly), or change their effect (it then silently changes the
-# gain). The toolchain-bump procedure in `docs/agents/build-and-frontend.md`
-# re-measures them; drop these lines if a bump makes them a loss.
-#
-# x86-64 only, because that is where they were measured: the aarch64 and
-# Android/iOS targets keep their default code generation until someone measures
-# them. Cargo merges `rustflags` arrays across config files, so a user-level
-# per-triple `rustflags` (the maintainer's sets `target-cpu=native`) stacks
-# with these instead of replacing them; a `RUSTFLAGS` or
-# `CARGO_ENCODED_RUSTFLAGS` environment variable still replaces them (see the
-# `full-*` alias paragraph below), and CI sets neither. They change no emulated
-# output: the test-ROM battery and every golden are byte-identical with them.
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]
-
-[target.x86_64-apple-darwin]
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]
-
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]
-
-[target.x86_64-pc-windows-gnu]
-rustflags = ["-C", "llvm-args=-align-all-functions=6", "-C", "llvm-args=-align-all-nofallthru-blocks=5"]
-
 # MSRV-aware (v1.3.0 bumped 1.86 -> 1.96, v3.0.1 -> 1.99, v3.7.1 -> 1.100) dependency resolution.
 # Every crate inherits the workspace's rust-version = "1.100" (seven libretro-path
 # crates declared "1.96" for one day in v3.0.1); `fallback` makes `cargo update` prefer dependency

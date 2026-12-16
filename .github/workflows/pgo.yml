@@ -111,6 +111,17 @@ jobs:
     # oracle is the heaviest job in the repo; give it generous headroom over the
     # ~30 min release builds.
     timeout-minutes: 90
+    # v3.7.5: the same x86-64 code alignment release.yml's `build` job applies
+    # to the plain Linux asset (see the comment there; keep the two values in
+    # step). Job-wide, so the plain baseline, the instrumented and optimized
+    # builds and the test-roms determinism oracle all compile with it: the
+    # speedup gate compares aligned against aligned, and every release proves
+    # the aligned PGO binary byte-identical. cargo-pgo 0.3.0 keeps per-triple
+    # rustflags (checked: the value reached rustc next to -Cprofile-generate),
+    # where a RUSTFLAGS variable would replace them. The best-effort BOLT job
+    # below does not set it: BOLT re-lays out the binary after linking anyway.
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     outputs:
       promotable: ${{ steps.gate.outputs.promotable }}
       speedup_pct: ${{ steps.gate.outputs.speedup_pct }}

@@ -192,9 +192,30 @@ jobs:
       # pack's `RustyNES.ico` into `rustynes.exe`. Local builds only warn if the
       # resource compiler is missing; a release must not ship without the
       # icon, so this makes that failure a build error.
+      #
+      # v3.7.5: the two x86-64 release binaries align every function to 64
+      # bytes and every jump target to 32 bytes (docs/performance.md, "v3.7.5
+      # release code alignment"). Measured on ONE CPU, an Intel i9-10850K
+      # (Comet Lake), whose JCC-erratum microcode evicts any 32-byte block
+      # holding a jump that crosses or ends on its boundary from the micro-op
+      # cache. Plain builds let the hottest per-dot branch land on such a
+      # boundary, as v3.7.4's did; aligned, `full_frame` ran 3-5% faster at the
+      # x86-64 target this job builds. AMD and newer Intel cores lack the
+      # erratum and may gain less or nothing; the size cost applies to all.
+      # Set per TRIPLE, not via RUSTFLAGS: `--target` is passed, so only the
+      # matching entry applies, the aarch64 build ignores both, and build
+      # scripts and proc macros (host artifacts) are untouched. Deliberately
+      # NOT in `.cargo/config.toml`: at target-cpu=native the same flags made
+      # `flowing_palette` faster with one linker and 2-3% slower with another.
+      # These are LLVM-internal options with no stability promise; every
+      # toolchain bump re-measures them (docs/agents/build-and-frontend.md).
+      # pgo.yml sets the same value so a promoted PGO binary is aligned too;
+      # keep the two in step.
       - name: Build release binary
         env:
           RUSTYNES_REQUIRE_EXE_ICON: "1"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
         run: cargo build --release -p rustynes-frontend --features full --target ${{ matrix.target }}
 
       - name: Strip binary (Unix)
