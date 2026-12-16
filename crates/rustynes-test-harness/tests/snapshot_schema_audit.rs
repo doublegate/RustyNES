@@ -738,37 +738,11 @@ const CHIPS: &[Chip] = &[
                 "trace_r1_frame_start",
                 "output-only: cycle-trace scratch for the debug-hooks trace record",
             ),
-            (
-                "epsm_num",
-                "config: the EPSM clock ratio's numerator, fixed by the cartridge region at load",
-            ),
-            (
-                "epsm_den",
-                "config: the EPSM clock ratio's denominator, fixed by the cartridge region at load",
-            ),
         ],
-        known_gaps: &[
-            (
-                "epsm",
-                "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the YMF288",
-            ),
-            (
-                "epsm_acc",
-                "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the chip clock's fractional cycle",
-            ),
-            (
-                "epsm_out1",
-                "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the OUT1 level the EPSM saw",
-            ),
-            (
-                "epsm_rise",
-                "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the bits the last OUT1 rising edge latched",
-            ),
-            (
-                "epsm_delayed",
-                "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore a pending PUT-cycle OUT1 edge",
-            ),
-        ],
+        known_gaps: &[(
+            "epsm",
+            "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the YMF288 or its $4016 protocol and clock state (all in the boxed EpsmPort)",
+        )],
     },
 ];
 
@@ -1130,18 +1104,12 @@ fn known_gaps_are_exactly_as_recorded() {
         .iter()
         .flat_map(|c| c.known_gaps.iter().map(|(f, _)| (c.label, *f)))
         .collect();
-    // v3.7.5 D5 attached the EPSM to the bus before D7 serializes it: these
-    // five are that admission, closed by D7's snapshot section in the same
-    // release.
+    // v3.7.5 D5 attached the EPSM to the bus before D7 serializes it: this
+    // one (the boxed EpsmPort: the chip and its protocol and clock state) is
+    // that admission, closed by D7's snapshot section in the same release.
     assert_eq!(
         recorded,
-        vec![
-            ("SystemBus", "epsm"),
-            ("SystemBus", "epsm_acc"),
-            ("SystemBus", "epsm_out1"),
-            ("SystemBus", "epsm_rise"),
-            ("SystemBus", "epsm_delayed"),
-        ],
+        vec![("SystemBus", "epsm"),],
         "the set of known save-state gaps changed — update this list, and say so in the \
          CHANGELOG if one was closed",
     );

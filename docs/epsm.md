@@ -468,14 +468,18 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   a chip (`Nes::epsm()` exposes it). `$401C-$401F` writes reach it; reads
   stay open bus. A `$4016` store that changes OUT1 is an edge: on a GET
   cycle it latches the stored value, on a PUT cycle (the DMA engines'
-  `put_cycle()` label) it latches the data value of the CPU's next bus
-  access, read or write, so `DEC`/`INC $4016` latch their second write. If
-  DMC DMA steals that next cycle, the latch takes the CPU's next access
-  rather than the DMA's bus value (a known simplification). The chip is
-  advanced by one stock CPU cycle's master clocks at a time through an exact
-  integer ratio (352/945 chip cycles per master clock on NTSC, 640000/2128137
-  on PAL and Dendy), so it neither drifts nor speeds up when the CPU is
-  overclocked. The chip's state is not in save states yet (D7), so a save
+  `put_cycle()` label) it latches the external data bus of the cycle after
+  the store: the next opcode fetch after a plain store, the second write of
+  `DEC`/`INC $4016` (resolved as that write happens), or the DMA's byte if
+  DMC DMA takes the cycle. The work runs once per CPU cycle from the start
+  of `cpu_clock`, so a ROM without the EPSM pays one predictable branch per
+  cycle and nothing on its bus accesses. The chip is advanced by each CPU
+  cycle's length in master clocks through an exact integer ratio (352/945
+  chip cycles per master clock on NTSC, 640000/2128137 on PAL and Dendy), so
+  it neither drifts nor speeds up when the CPU is overclocked. All EPSM
+  state (the chip, the protocol latches, the clock accumulator) is one boxed
+  `EpsmPort`, so the bus grows by one pointer; the measurements behind this
+  design are in `docs/performance.md` ("v3.7.5 D5"). The chip's state is not in save states yet (D7), so a save
   state of an EPSM ROM does not restore it.
 - **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
   The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and

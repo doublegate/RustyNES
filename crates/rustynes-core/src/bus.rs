@@ -861,49 +861,29 @@ pub struct SystemBus {
     pub(crate) trace_r1_dot_start: u16,
     #[cfg(feature = "irq-timing-trace")]
     pub(crate) trace_r1_frame_start: u64,
-    /// The EPSM's YMF288 (v3.7.5 D5), present only when the cartridge header
-    /// names the EPSM ([`Cartridge::epsm`]). It is console-side hardware on
-    /// the expansion port, so it lives here rather than in a mapper.
-    /// Boxed: the chip's register file is about 600 bytes, and inline it
-    /// grew `Nes` enough to push a large stack frame in `rustynes-mobile`
-    /// over clippy's `large_stack_frames` limit; a ROM without the EPSM
-    /// pays one pointer.
-    epsm: Option<Box<Ymf288>>,
-    /// Fractional YMF288 master cycles owed, in units of `1 / epsm_den`. Each
-    /// stock CPU cycle adds `cpu_div_cached * epsm_num`, and whole cycles are
-    /// run, so the chip's 8 MHz is tracked exactly against the NES master
-    /// clock (no drift, and CPU overclocking does not speed it up).
-    epsm_acc: u64,
-    /// YMF288 cycles per NES master clock, as `epsm_num / epsm_den`: 352/945
-    /// on NTSC (8 MHz over 236.25/11 MHz), 640000/2128137 on PAL and Dendy
-    /// (8 MHz over 26.6017125 MHz).
-    epsm_num: u64,
-    /// See `epsm_num`.
-    epsm_den: u64,
-    /// The OUT1 level the EPSM last saw ($4016 bit 1).
-    epsm_out1: bool,
-    /// The bits the last OUT1 rising edge latched: D7-D4 the data high
-    /// nibble, D3 the chip's A0, D2 its A1 (docs/epsm.md "Universal access").
-    epsm_rise: u8,
-    /// An OUT1 edge from a `$4016` store made on a PUT cycle: OUT1 changes on
-    /// the next cycle, and the EPSM latches the data bus there.
-    epsm_delayed: EpsmDelay,
+    /// The EPSM (v3.7.5 D5): the YMF288 and its expansion-port protocol
+    /// state, present only when the cartridge header names the EPSM
+    /// ([`Cartridge::epsm`]). It is console-side hardware on the expansion
+    /// port, so it lives here rather than in a mapper. Boxed, and every EPSM
+    /// field lives in the box, so `SystemBus` grows by one pointer: with
+    /// seven fields here (and the ~600-byte chip inline before that) the
+    /// struct's layout moved and `nes_run_frame_flowing_palette_fast`
+    /// measured about 2.7% slower on a quiet host, while executing only 0.17%
+    /// more instructions.
+    epsm: Option<Box<EpsmPort>>,
 }
 
-/// The state of a delayed EPSM OUT1 edge (see `SystemBus::epsm_delayed`).
+/// The state of a delayed EPSM OUT1 edge (see `EpsmPort::delayed`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EpsmDelay {
     /// No edge pending.
     None,
-    /// Set by the store's own access; the edge belongs to the next one.
+    /// An edge whose latch waits for the access after the store.
     Armed {
         /// The new OUT1 level.
         rising: bool,
-    },
-    /// The next access latches its data-bus value.
-    Ready {
-        /// The new OUT1 level.
-        rising: bool,
+        /// Cycle starts left until that access has run (2 when armed).
+        countdown: u8,
     },
 }
 
@@ -1057,21 +1037,9 @@ impl SystemBus {
         let apu_window_reads = mapper.drives_apu_window_reads();
         let oam_dma_snoop = mapper.snoops_oam_dma();
         let ppu_read_snoop = mapper.snoops_ppu_reads();
-        let epsm = cart
-            .epsm
-            .then(|| Box::new(Ymf288::new(rustynes_apu::ymf288::EPSM_CLOCK_HZ)));
-        let (epsm_num, epsm_den) = match cart.region {
-            rustynes_mappers::Region::Pal | rustynes_mappers::Region::Dendy => (640_000, 2_128_137),
-            _ => (352, 945),
-        };
+        let epsm = cart.epsm.then(|| Box::new(EpsmPort::new(cart.region)));
         let mut bus = Self {
             epsm,
-            epsm_acc: 0,
-            epsm_num,
-            epsm_den,
-            epsm_out1: false,
-            epsm_rise: 0,
-            epsm_delayed: EpsmDelay::None,
             ram: fresh_ram(),
             ppu: Ppu::new(region),
             apu: Apu::new(apu_region, sample_rate),
@@ -4851,8 +4819,8 @@ impl Bus for SystemBus {
             // a bank A/B register, $401D/$401F write its data; A1 is address
             // bit 1, A0 address bit 0. Reads stay open bus (open question 6).
             0x401C..=0x401F => {
-                if let Some(chip) = self.epsm.as_mut() {
-                    chip.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
+                if let Some(port) = self.epsm.as_deref_mut() {
+                    port.chip.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
                 }
             }
             0x4018..=0x401B => {}
@@ -4961,9 +4929,7 @@ impl Bus for SystemBus {
         // the DMA cycles before it (clearing the latch there) or was not
         // serviceable; the latch spans exactly one write-to-read boundary.
         self.dmc_load_write_delayed = false;
-        let value = self.cpu_read(addr);
-        self.epsm_after_access(value);
-        value
+        self.cpu_read(addr)
     }
 
     fn write(&mut self, addr: u16, value: u8) {
@@ -4979,11 +4945,7 @@ impl Bus for SystemBus {
         {
             self.dmc_load_write_delayed = true;
         }
-        // A delayed EPSM latch due on this cycle takes this write's value
-        // before the write itself can start a new edge (`INC $4016`).
-        self.epsm_resolve_ready(value);
         self.cpu_write(addr, value);
-        self.epsm_after_access(value);
     }
 
     /// R1 master clocks per CPU cycle for the cartridge region (NTSC 12 / PAL
@@ -5083,6 +5045,7 @@ impl Bus for SystemBus {
             self.trace_r1_dot_start = self.ppu.dot();
             self.trace_r1_frame_start = self.ppu.frame();
         }
+        self.epsm_cycle();
         if self.controller_write_pending > 0 {
             self.controller_write_pending -= 1;
             if self.controller_write_pending == 0 {
@@ -5119,7 +5082,6 @@ impl Bus for SystemBus {
         // byte-timer (gated out by `dmc_driven_externally`); the DMC is ticked
         // at end-of-cycle by `cpu_clock_apu_dmc`.
         self.apu_advance_one(apu_cycle);
-        self.epsm_clock_stock_cycle();
         // (W2 $2007 Stress) The deferred $2007 render-buffer reload is now
         // PPU-dot-scheduled and consumed inside `Ppu::tick` — the prior
         // per-CPU-cycle `apply_pending_render_buffer` hook here was quantized
@@ -5399,48 +5361,111 @@ impl SystemBus {
     /// The attached YMF288, if the cartridge names the EPSM.
     #[must_use]
     pub fn epsm(&self) -> Option<&Ymf288> {
-        self.epsm.as_deref()
+        self.epsm.as_deref().map(|port| &port.chip)
     }
 
-    /// A `$4016` store: if it changes OUT1, the EPSM sees an edge. On a GET
-    /// cycle OUT1 changes on the store's own cycle and the EPSM latches the
-    /// stored value; on a PUT cycle it changes one cycle later and the EPSM
-    /// latches whatever that cycle puts on the data bus (the next opcode
-    /// fetch after a plain store, the second write of an `INC $4016`).
-    /// `put_cycle()` is the access-point PUT label the DMA engines use
-    /// (their GET half is `!put_cycle`).
+    /// A `$4016` store, for the EPSM's universal access (see
+    /// [`EpsmPort::out_write`]).
     fn epsm_out_write(&mut self, value: u8) {
-        if self.epsm.is_none() {
-            return;
+        let put = self.apu.put_cycle();
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.out_write(value, put);
+        }
+    }
+
+    /// The EPSM's per-CPU-cycle work, at the start of every CPU cycle
+    /// (`cpu_clock`, before the overclock early return): a ROM without the
+    /// EPSM pays this one inlined `is_some` test and nothing on its bus
+    /// accesses. Measured: hooks in the CPU's read/write path cost
+    /// `nes_run_frame_flowing_palette_fast` about 2.4% even with an inlined
+    /// fast path, and about 6% without it.
+    #[inline]
+    fn epsm_cycle(&mut self) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.cycle(self.open_bus, self.cpu_div_effective);
+        }
+    }
+}
+
+/// The EPSM on the expansion port: the YMF288 and the state of the universal
+/// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
+/// nesdev wiki's Expansion Port Sound Module page (oldid 24689); no emulator
+/// source.
+#[derive(Clone, Debug)]
+struct EpsmPort {
+    chip: Ymf288,
+    /// Fractional YMF288 master cycles owed, in units of `1 / den`. Each CPU
+    /// cycle adds its length in master clocks times `num`, and whole cycles
+    /// are run, so the chip's 8 MHz is tracked exactly against the NES
+    /// master clock (no drift, and CPU overclocking does not speed it up).
+    acc: u64,
+    /// YMF288 cycles per NES master clock, as `num / den`: 352/945 on NTSC
+    /// (8 MHz over 236.25/11 MHz), 640000/2128137 on PAL and Dendy (8 MHz
+    /// over 26.6017125 MHz).
+    num: u64,
+    /// See `num`.
+    den: u64,
+    /// The OUT1 level the EPSM last saw ($4016 bit 1).
+    out1: bool,
+    /// The bits the last OUT1 rising edge latched: D7-D4 the data high
+    /// nibble, D3 the chip's A0, D2 its A1 (docs/epsm.md "Universal access").
+    rise: u8,
+    /// An OUT1 edge from a `$4016` store made on a PUT cycle: OUT1 changes on
+    /// the next cycle, and the EPSM latches the data bus there.
+    delayed: EpsmDelay,
+}
+
+impl EpsmPort {
+    fn new(region: rustynes_mappers::Region) -> Self {
+        let (num, den) = match region {
+            rustynes_mappers::Region::Pal | rustynes_mappers::Region::Dendy => (640_000, 2_128_137),
+            _ => (352, 945),
+        };
+        Self {
+            chip: Ymf288::new(rustynes_apu::ymf288::EPSM_CLOCK_HZ),
+            acc: 0,
+            num,
+            den,
+            out1: false,
+            rise: 0,
+            delayed: EpsmDelay::None,
+        }
+    }
+
+    /// A `$4016` store of `value` (`put`: made on a PUT cycle). If it changes
+    /// OUT1 the EPSM sees an edge: on a GET cycle OUT1 changes on the store's
+    /// own cycle and the stored value is latched; on a PUT cycle it changes
+    /// one cycle later and the EPSM latches the data bus of that cycle (the
+    /// next opcode fetch after a plain store, the second write of an
+    /// `INC $4016`). `put` is the access-point PUT label the DMA engines use
+    /// (their GET half is `!put_cycle`).
+    fn out_write(&mut self, value: u8, put: bool) {
+        // An edge from the previous cycle's PUT-cycle store is due on this
+        // access: resolve it with this write's value before this write can
+        // start a new edge (`DEC`/`INC $4016` write twice in a row).
+        if let EpsmDelay::Armed {
+            rising,
+            countdown: 1,
+        } = self.delayed
+        {
+            self.delayed = EpsmDelay::None;
+            self.edge(rising, value);
         }
         let rising = value & 0x02 != 0;
-        if rising == self.epsm_out1 {
+        if rising == self.out1 {
             return;
         }
-        self.epsm_out1 = rising;
-        if self.apu.put_cycle() {
-            self.epsm_delayed = EpsmDelay::Armed { rising };
+        self.out1 = rising;
+        if put {
+            // Counted down at the start of each following cycle: at 1 the
+            // next access is running; at 0 it has run and the external data
+            // bus holds its value.
+            self.delayed = EpsmDelay::Armed {
+                rising,
+                countdown: 2,
+            };
         } else {
-            self.epsm_edge(rising, value);
-        }
-    }
-
-    /// End of a CPU bus access with data value `bus`: an edge armed by this
-    /// access waits for the next one; an edge due on this access latches
-    /// `bus` now.
-    fn epsm_after_access(&mut self, bus: u8) {
-        match self.epsm_delayed {
-            EpsmDelay::Armed { rising } => self.epsm_delayed = EpsmDelay::Ready { rising },
-            EpsmDelay::Ready { .. } => self.epsm_resolve_ready(bus),
-            EpsmDelay::None => {}
-        }
-    }
-
-    /// Latch a due delayed edge with `bus`, the data value of this cycle.
-    fn epsm_resolve_ready(&mut self, bus: u8) {
-        if let EpsmDelay::Ready { rising } = self.epsm_delayed {
-            self.epsm_delayed = EpsmDelay::None;
-            self.epsm_edge(rising, bus);
+            self.edge(rising, value);
         }
     }
 
@@ -5448,30 +5473,44 @@ impl SystemBus {
     /// data high nibble, D3 the chip's A0 and D2 its A1 (the address bits
     /// are reversed). Falling: D7-D4 become the low nibble and the write is
     /// performed [nesdev wiki, Expansion Port Sound Module].
-    fn epsm_edge(&mut self, rising: bool, bus: u8) {
+    fn edge(&mut self, rising: bool, bus: u8) {
         if rising {
             // Bits 1-0 are not latched. Only bits 7-2 are ever read below, so
             // the mask changes no behaviour (a mutation dropping it is
             // equivalent); it is kept to state what the hardware latches.
-            self.epsm_rise = bus & 0xFC;
-        } else if let Some(chip) = self.epsm.as_mut() {
-            let data = (self.epsm_rise & 0xF0) | (bus >> 4);
-            let a0 = self.epsm_rise & 0x08 != 0;
-            let a1 = self.epsm_rise & 0x04 != 0;
-            chip.write(a1, a0, data);
+            self.rise = bus & 0xFC;
+        } else {
+            let data = (self.rise & 0xF0) | (bus >> 4);
+            let a0 = self.rise & 0x08 != 0;
+            let a1 = self.rise & 0x04 != 0;
+            self.chip.write(a1, a0, data);
         }
     }
 
-    /// Advance the chip by one stock CPU cycle's worth of master clocks.
-    fn epsm_clock_stock_cycle(&mut self) {
-        if let Some(chip) = self.epsm.as_mut() {
-            self.epsm_acc += u64::from(self.cpu_div_cached) * self.epsm_num;
-            let cycles = self.epsm_acc / self.epsm_den;
-            self.epsm_acc %= self.epsm_den;
-            // At most 16 * 640000 / 2128137 < 5 per call: fits in u32.
-            #[allow(clippy::cast_possible_truncation)]
-            chip.run(cycles as u32);
+    /// One CPU cycle's start. `open_bus` is the external data bus (set by
+    /// every CPU read and write and by DMA reads), so it holds the value of
+    /// the access after a PUT-cycle store once the countdown reaches 0;
+    /// `cycle_len` is this CPU cycle's length in master clocks (the stock
+    /// divider, or one overclock phase, whose lengths sum to it).
+    #[inline(never)]
+    fn cycle(&mut self, open_bus: u8, cycle_len: u8) {
+        if let EpsmDelay::Armed { rising, countdown } = self.delayed {
+            if countdown <= 1 {
+                self.delayed = EpsmDelay::None;
+                self.edge(rising, open_bus);
+            } else {
+                self.delayed = EpsmDelay::Armed {
+                    rising,
+                    countdown: countdown - 1,
+                };
+            }
         }
+        self.acc += u64::from(cycle_len) * self.num;
+        let cycles = self.acc / self.den;
+        self.acc %= self.den;
+        // At most 16 * 640000 / 2128137 + 1 < 6 per call: fits in u32.
+        #[allow(clippy::cast_possible_truncation)]
+        self.chip.run(cycles as u32);
     }
 }
 

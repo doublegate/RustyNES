@@ -37,8 +37,9 @@ cycle-accurate core later replaced.
   RustyNES leaves the same parity as MesenCE after both of the wiki's sync
   methods (the wiki's text for the DMC one differs from both emulators;
   `T-EPSM-DMC-SYNC-PARITY`). The chip is not in
-  save states yet: the snapshot schema audit records five known gaps (the
-  chip and its `$4016` protocol state) that D7 closes in this release.
+  save states yet: the snapshot schema audit records one known gap (the
+  boxed EPSM state: the chip and its `$4016` protocol and clock state) that
+  D7 closes in this release.
 - **The EPSM chip's register interface and timers (v3.7.5, in progress).**
   `rustynes_apu::ymf288` models the YMF288's two register banks, the
   frequency latches, the busy windows, timers A and B with their flags,
