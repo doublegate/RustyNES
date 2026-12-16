@@ -144,6 +144,11 @@ impl Ymf288 {
     /// (open question 16): this model clears it to 0, except `$B4-$B6`,
     /// which reset to `$C0` (L and R on) so a program that never writes them
     /// is audible (`docs/epsm.md` "Reset state").
+    ///
+    /// `clock_hz` = 0 is accepted on purpose: the timers and busy windows
+    /// count master cycles and never read it, so the register model works
+    /// unclocked (as the G1 tests of those paths do not need a clock), and
+    /// every frequency observer then reads 0 Hz rather than dividing by it.
     #[must_use]
     pub fn new(clock_hz: u32) -> Self {
         let mut regs = [[0; 256]; 2];
@@ -415,9 +420,10 @@ impl Ymf288 {
 /// The F-number for `note_hz` in `block` at master clock `clock_hz`:
 /// `(144 * f * 2^20 / f_M) / 2^(B-1)` [YM2608 manual section 2-4-1].
 ///
-/// `None` for a block outside the chip's 3-bit range (0-7), a zero clock, or
-/// a `note_hz` that is NaN, infinite or negative, so no input can shift out
-/// of range, divide by zero, or return a meaningless F-number.
+/// `None` for a block outside the chip's 3-bit range (0-7), a zero clock, a
+/// `note_hz` that is NaN, infinite or negative, or a result too large for an
+/// `f64`, so no input can shift out of range, divide by zero, or return a
+/// meaningless F-number.
 #[must_use]
 pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // A note frequency is a finite, non-negative number of Hz; NaN, an
@@ -425,7 +431,11 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     if block > 7 || clock_hz == 0 || !note_hz.is_finite() || note_hz < 0.0 {
         return None;
     }
-    Some(144.0 * note_hz * 1_048_576.0 / f64::from(clock_hz) / f64::from(1_u32 << block) * 2.0)
+    // The constant part first, so a large but finite `note_hz` overflows only
+    // in the final product, which the check below turns into `None`.
+    let scale = 144.0 * 1_048_576.0 * 2.0 / f64::from(clock_hz) / f64::from(1_u32 << block);
+    let fnumber = note_hz * scale;
+    fnumber.is_finite().then_some(fnumber)
 }
 
 #[cfg(test)]
@@ -483,6 +493,12 @@ mod tests {
             assert_eq!(fnumber_for_hz(bad, 4, EPSM_CLOCK_HZ), None, "{bad}");
         }
         assert_eq!(fnumber_for_hz(0.0, 4, EPSM_CLOCK_HZ), Some(0.0));
+        // Finite input whose F-number overflows an f64 (block 0 has the
+        // largest scale, about 37.7 at 8 MHz).
+        assert_eq!(fnumber_for_hz(f64::MAX, 0, EPSM_CLOCK_HZ), None);
+        // Scaling the constant first keeps a merely huge input finite; the
+        // earlier `144 * note_hz * 2^20` order overflowed here.
+        assert!(fnumber_for_hz(1e300, 0, EPSM_CLOCK_HZ).is_some_and(f64::is_finite));
     }
 
     /// The latched F-number gives the channel's pitch, on both banks, and
@@ -632,6 +648,68 @@ mod tests {
         assert_eq!(chip.register(Bank::B, 0x10), 0x02);
         chip.run(1152);
         assert_eq!(chip.status() & STATUS_TIMER_B, 0, "the mask survived D7");
+    }
+
+    /// `run(0)` changes nothing, and one `run` spanning several periods
+    /// leaves the counter at the right phase: the remainder past the last
+    /// overflow carries into the next period (this model's O(1) count).
+    #[test]
+    fn timer_phase_across_long_runs_and_run_zero() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, A, 0x24, 0xFF);
+        reg(&mut chip, A, 0x25, 0x03); // NA = 1023: 72 cycles
+        reg(&mut chip, A, 0x27, 0x05); // LOAD A, ENABLE A
+        chip.run(0);
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0, "run(0) overflowed");
+        chip.run(72 * 2 + 5); // two overflows, 5 cycles into the third period
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0);
+        reg(&mut chip, A, 0x27, 0x15); // RESET A, keep running
+        chip.run(0);
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0);
+        chip.run(72 - 5 - 1);
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0, "overflowed early");
+        chip.run(1);
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0, "phase lost");
+    }
+
+    /// Masking a flag that is already set clears it at once, and unmasking
+    /// does not bring it back: the next overflow does. The manual says only
+    /// that a mask holds its flag at 0, so this pins the model's reading.
+    #[test]
+    fn masking_a_set_flag_clears_it_until_the_next_overflow() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, A, 0x24, 0xFF);
+        reg(&mut chip, A, 0x25, 0x03); // 72 cycles
+        reg(&mut chip, A, 0x27, 0x05);
+        chip.run(72);
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0);
+        reg(&mut chip, B, 0x10, 0x01); // mask A
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0, "mask left the flag set");
+        assert!(!chip.irq());
+        reg(&mut chip, B, 0x10, 0x00); // unmask A
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0, "unmask restored it");
+        chip.run(72);
+        assert_ne!(
+            chip.status() & STATUS_TIMER_A,
+            0,
+            "the next overflow sets it"
+        );
+    }
+
+    /// A noise period NP = 0 and an envelope period EP = 0 are not stated;
+    /// both read as 1, so the observers never divide by zero.
+    #[test]
+    fn ssg_noise_and_envelope_treat_a_zero_period_as_one() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        let clock = f64::from(EPSM_CLOCK_HZ);
+        assert_eq!(chip.ssg_noise_hz(), clock / 64.0); // NP = 0 at reset
+        assert_eq!(chip.ssg_envelope_hz(), clock / 1024.0); // EP = 0 at reset
+        reg(&mut chip, A, 0x06, 0x01);
+        reg(&mut chip, A, 0x0B, 0x01);
+        assert_eq!(chip.ssg_noise_hz(), clock / 64.0);
+        assert_eq!(chip.ssg_envelope_hz(), clock / 1024.0);
+        reg(&mut chip, A, 0x06, 0x02);
+        assert_eq!(chip.ssg_noise_hz(), clock / 128.0);
     }
 
     /// The timer reloads on overflow and keeps counting, and a new period

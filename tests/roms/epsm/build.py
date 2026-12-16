@@ -232,8 +232,9 @@ SAFE = {
     0x39: ABS,
     0x59: ABS,
     0x79: ABS,
-    # (zp,X) reads: X is cleared before every store, so the pointer is the
-    # two zero-page bytes at $80-$81, which the program sets to $0300
+    # (zp,X) reads and one store: X is cleared before every store, so the
+    # pointer is the two zero-page bytes at $80-$81, which the program sets
+    # to $0300.
     # STA ($80,X): X is 0, so it stores through the pointer to $0300; no
     # whitelisted instruction writes $80-$81, so the pointer stays $0300.
     0x81: ZPPTR,
@@ -378,7 +379,8 @@ idle:
     jmp idle
 
 ; Longer than the longest busy window (192 master cycles, 24 us, about 43
-; CPU cycles on NTSC): 12 for jsr/rts plus 2 + 10 * 5 for the loop.
+; CPU cycles on NTSC): 12 for jsr/rts, 2 for ldy, then 9 * 5 for the taken
+; branches and 4 for the last dey and its untaken bne, 63 CPU cycles in all.
 wait:
     ldy #10
 :   dey
