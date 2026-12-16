@@ -17,13 +17,14 @@ Writes, into ``--out`` (default: this directory):
   store's own cycle or on the opcode fetch that follows it (nesdev wiki,
   Expansion Port Sound Module, oldid 24689, "Long writes");
 * ``epsm_writes.txt``: the expected chip writes, one ``bank register value``
-  line each (``A`` or ``B``, then two hex bytes), which the G2 tests read so
-  the table lives in exactly one place.
+  line each (``A`` or ``B``, then two hex bytes), for the G2 tests (they land
+  with the D5 bus wiring) to read, so the table lives in exactly one place.
 
 Both ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the EPSM
 (byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 = ``$04``:
 extended console type EPSM), and they end in an idle loop with rendering off.
-They show nothing; the tests read the chip's registers after a few frames.
+They show nothing; the G2 tests (with D5) are to read the chip's registers
+after a few frames.
 
 Tool discovery: ``ca65``/``ld65`` from ``$CC65_HOME/bin`` or ``PATH``. A
 missing tool is an error, never a skip. The build runs in a temporary
@@ -84,7 +85,8 @@ WRITES = [
 
 # Opcodes that are safe as the instruction after a long-write store in these
 # ROMs, keyed by opcode, with the operand bytes to append. The program keeps
-# nothing in zero page but the pointer at $80-$81 and nothing at $0300-$04FF;
+# nothing in zero page but the pointer at $80-$81 and nothing at $0300-$03FF
+# (the reach of $0300 indexed by X or Y);
 # it reloads A before every store, never
 # relies on X, Y or flags across a store, and runs with IRQs inhibited at the
 # source ($4017 = $40, no mapper IRQ), so the choices below only need to not
@@ -278,6 +280,15 @@ def check_universal_stream():
         for bank, register, value in WRITES:
             for a0, data in ((0, register), (1, value)):
                 rising, falling = universal_bytes(bank, a0, data)
+                # The stored values drive the pins: OUT1 high and OUT0 (the
+                # controller strobe) low on the rising store, both low on the
+                # falling one. A follower's low two bits never matter: OUT1
+                # comes from the store, the follower only supplies D7-D2.
+                if rising & 0x03 != 0x02 or falling & 0x03 != 0x00:
+                    raise SystemExit(
+                        f"bad OUT bits for {bank} ${register:02X}: "
+                        f"rising ${rising:02X}, falling ${falling:02X}"
+                    )
                 if delayed:
                     rising = long_write_follower(rising, 0xFC)[0]
                     falling = long_write_follower(falling, 0xF0)[0]
@@ -349,7 +360,13 @@ reset:
     lda #0
     sta $2000
     sta $2001
-    sta $4016           ; OUT1 low before the first universal write
+    ; OUT1 low before the first universal write. These ROMs assume a power-on
+    ; start, where OUT1 is already low and this store is a no-op for the
+    ; EPSM. After a warm reset that left OUT1 high, the interrupted program's
+    ; half-write is already latched, and this falling edge (like any first
+    ; store that drives OUT1 low) completes it; no follower choice avoids
+    ; that, so the expected-writes table describes a power-on run only.
+    sta $4016
     lda #$00
     sta $80
     lda #$03
@@ -433,14 +450,19 @@ def main():
         help="rebuild into a temporary directory and fail if any committed output differs",
     )
     args = parser.parse_args()
+    if args.check and args.out != HERE:
+        parser.error("--check compares against the committed outputs; it does not take --out")
     if not args.check:
         build(args.out)
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         build(tmp)
+        # A committed output that is missing is as stale as one that differs.
         stale = [
-            p.name for p in sorted(tmp.iterdir()) if (HERE / p.name).read_bytes() != p.read_bytes()
+            p.name
+            for p in sorted(tmp.iterdir())
+            if not (HERE / p.name).is_file() or (HERE / p.name).read_bytes() != p.read_bytes()
         ]
     if stale:
         print("out of date with build.py: " + ", ".join(stale), file=sys.stderr)

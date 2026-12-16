@@ -114,7 +114,8 @@ pub struct Ymf288 {
     /// Index: `bank * 16 + (register - $A4)`: bank A `$A4-$A6` at 0-2 and
     /// `$AC-$AE` at 8-10, bank B `$A4-$A6` at 16-18. The stride is 16, not 8,
     /// so bank A's CH3-mode registers never share a slot with bank B's
-    /// channels (they did, until review on #760).
+    /// channels: a stride of 8 would put bank A `$AC` and bank B `$A4` both
+    /// at slot 8.
     ///
     /// One held byte per register is this model's assumption: the manual
     /// gives only the write order (high byte first, then low), not whether
@@ -356,8 +357,9 @@ impl Ymf288 {
     /// FM channel `channel` (0-5) frequency in Hz, from its latched F-number
     /// and block: `F * f_M / 144 / 2^20 * 2^(B-1)` [YM2608 manual section
     /// 2-4-1].
-    #[must_use]
+    ///
     /// A channel the chip does not have (6 or more) reads as 0 Hz.
+    #[must_use]
     pub fn fm_channel_hz(&self, channel: usize) -> f64 {
         if channel >= 6 {
             return 0.0;
@@ -376,8 +378,9 @@ impl Ymf288 {
     /// SSG tone channel `channel` (0-2) frequency in Hz: `f_M / (64 * Tp)`
     /// for Tp 8-4095, and 0 Hz (a DC level) for Tp 0-7 [YMF288 data sheet
     /// p.2-124].
-    #[must_use]
+    ///
     /// A channel the chip does not have (3 or more) reads as 0 Hz.
+    #[must_use]
     pub fn ssg_tone_hz(&self, channel: usize) -> f64 {
         if channel >= 3 {
             return 0.0;
@@ -412,11 +415,14 @@ impl Ymf288 {
 /// The F-number for `note_hz` in `block` at master clock `clock_hz`:
 /// `(144 * f * 2^20 / f_M) / 2^(B-1)` [YM2608 manual section 2-4-1].
 ///
-/// `None` for a block outside the chip's 3-bit range (0-7) or a zero clock,
-/// so no input can shift out of range or divide by zero.
+/// `None` for a block outside the chip's 3-bit range (0-7), a zero clock, or
+/// a `note_hz` that is NaN, infinite or negative, so no input can shift out
+/// of range, divide by zero, or return a meaningless F-number.
 #[must_use]
 pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
-    if block > 7 || clock_hz == 0 {
+    // A note frequency is a finite, non-negative number of Hz; NaN, an
+    // infinity or a negative value has no F-number.
+    if block > 7 || clock_hz == 0 || !note_hz.is_finite() || note_hz < 0.0 {
         return None;
     }
     Some(144.0 * note_hz * 1_048_576.0 / f64::from(clock_hz) / f64::from(1_u32 << block) * 2.0)
@@ -473,6 +479,10 @@ mod tests {
         assert_eq!(fnumber_for_hz(440.0, 8, EPSM_CLOCK_HZ), None);
         assert_eq!(fnumber_for_hz(440.0, 255, EPSM_CLOCK_HZ), None);
         assert_eq!(fnumber_for_hz(440.0, 4, 0), None);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(fnumber_for_hz(bad, 4, EPSM_CLOCK_HZ), None, "{bad}");
+        }
+        assert_eq!(fnumber_for_hz(0.0, 4, EPSM_CLOCK_HZ), Some(0.0));
     }
 
     /// The latched F-number gives the channel's pitch, on both banks, and
@@ -495,7 +505,8 @@ mod tests {
 
     /// Bank A's CH3-mode frequency registers (`$AC-$AE` / `$A8-$AA`) and
     /// bank B's FM4-FM6 registers (`$A4-$A6` / `$A0-$A2`) latch
-    /// independently (found by review on #760: they once shared slots).
+    /// independently, and the CH3-mode pair is held in its own slots
+    /// (8-10), ready for the operator frequencies D1 will read.
     #[test]
     fn ch3_mode_latches_do_not_touch_bank_b_channels() {
         let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
@@ -510,12 +521,18 @@ mod tests {
             close(chip.fm_channel_hz(3), 440.0, 0.05),
             "CH3 mode moved FM4"
         );
+        // The CH3-mode pair itself is latched in slot 8, FM4's in slot 16.
+        assert_eq!(chip.latched_high[8], 0x3F, "CH3-mode $AC not latched");
+        assert_eq!(chip.latched_high[16], (4 << 3) | 0x04);
         reg(&mut chip, B, 0xA4, 0x00); // pending only: FM4 must not change
         reg(&mut chip, A, 0xA8, 0x01);
         assert!(
             close(chip.fm_channel_hz(3), 440.0, 0.05),
             "bank A $A8 latched FM4"
         );
+        // $A8 re-latched bank A's own pending $AC byte, not bank B's $A4.
+        assert_eq!(chip.latched_high[8], 0x3F);
+        assert_eq!(chip.latched_high[16], (4 << 3) | 0x04);
     }
 
     /// Timer A: `72 * (1024 - NA)` master cycles; at 8 MHz the step is 9 us
@@ -708,6 +725,34 @@ mod tests {
             chip.run(1);
             assert_eq!(chip.status() & STATUS_BUSY, 0);
         }
+        // Bank B's $10 (flag control) and $28 are ordinary data writes: the
+        // 180- and 192-cycle windows belong to bank A's rhythm key and FM key
+        // registers only.
+        for index in [0x10, 0x28] {
+            reg(&mut chip, B, index, 0x00);
+            chip.run(BUSY_DATA_CYCLES - 1);
+            assert_ne!(chip.status() & STATUS_BUSY, 0, "bank B ${index:02X}");
+            chip.run(1);
+            assert_eq!(
+                chip.status() & STATUS_BUSY,
+                0,
+                "bank B ${index:02X} used a bank A window"
+            );
+        }
+        // Clearing NEW returns the compatible timings and device ID. The
+        // write that clears it is timed by the mode it arrived in (YMF288).
+        reg(&mut chip, A, 0x20, 0x00);
+        chip.run(BUSY_DATA_CYCLES);
+        assert!(!chip.is_ymf288_mode());
+        assert_eq!(chip.device_id(), DEVICE_ID_COMPATIBLE);
+        assert_eq!(chip.status() & STATUS_BUSY, 0);
+        chip.write(A, false, 0x30);
+        assert_eq!(chip.status() & STATUS_BUSY, 0, "compat address write");
+        chip.write(A, true, 0x00);
+        chip.run(BUSY_KEY_ON_CYCLES - 1);
+        assert_ne!(chip.status() & STATUS_BUSY, 0, "compat data write");
+        chip.run(1);
+        assert_eq!(chip.status() & STATUS_BUSY, 0);
     }
 
     /// A write inside a busy window never shortens it, and the observers
