@@ -100,8 +100,10 @@ Two edges of OUT1 (bit 1 of a `$4016` write) carry ten bits [EPSM]:
 clocks, while the CPU drives the written value for a single cycle. The EPSM
 sees the OUT1 change either on the `$4016` write cycle itself or on the next
 cycle. A write on a PUT cycle is the delayed case: OUT1 changes on the
-following cycle, whose bus value is the next opcode fetch, and that is what
-the EPSM latches. A write on a GET cycle is latched as written. RustyNES
+following cycle, and the EPSM latches whatever the data bus carries on that
+cycle. After a plain store (`STA`, `STX`, `STY`) that is the next opcode
+fetch; after a read-modify-write instruction on `$4016` (such as `INC`) it is
+the instruction's second write, which follows its first. A write on a GET cycle is latched as written. RustyNES
 latches **the data bus on the cycle OUT1 changes**, so the delayed case
 reproduces the hardware's wrong latch. Software works around it with long
 writes (an opcode equal to the written value follows the store) or with
