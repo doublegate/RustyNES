@@ -509,6 +509,10 @@ Questions 1-6 are the plan's; 7 onward were found while writing this spec.
     master clocks, or twice that (one tick per FM sample of f_M / 144)?
 18. One address register for both banks, or one per bank, as [EPSM-A]
     states?
+19. The frequency high-byte latch (`$A4-$A6`, `$AC-$AE`): one held byte per
+    channel, as RustyNES models it, or one shared per bank, so that `$A4`
+    then `$A1` would give channel 2 the byte written for channel 1? The
+    manual states only the write order.
 
 Questions 8, 10, 11 and 13 were settled on 2026-12-15 by reading the
 rendered pages of the Yamaha PDFs, where the text extraction was illegible;

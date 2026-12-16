@@ -4,6 +4,7 @@
 """Rebuild the v3.7.5 EPSM register-path test ROMs (plan deliverable D10, gate G2).
 
     python3 tests/roms/epsm/build.py [--out DIR]
+    python3 tests/roms/epsm/build.py --check   # committed outputs == a fresh build
 
 Writes, into ``--out`` (default: this directory):
 
@@ -162,7 +163,9 @@ SAFE = {
     0xE4: ZP,
     0xE5: ZP,
     0xE6: ZP,
-    # zero page,X / ,Y: any X or Y stays inside zero page, which holds nothing
+    # zero page,X: X is cleared before every store, so these touch only $90;
+    # zero page,Y appears only as LDX (a read), never as STX zp,Y, which
+    # could reach the pointer at $80-$81
     0x15: ZP,
     0x16: ZP,
     0x35: ZP,
@@ -424,7 +427,25 @@ def build(out_dir):
 def main():
     parser = argparse.ArgumentParser(description="Rebuild the EPSM register-path test ROMs.")
     parser.add_argument("--out", type=Path, default=HERE)
-    build(parser.parse_args().out)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="rebuild into a temporary directory and fail if any committed output differs",
+    )
+    args = parser.parse_args()
+    if not args.check:
+        build(args.out)
+        return 0
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        build(tmp)
+        stale = [
+            p.name for p in sorted(tmp.iterdir()) if (HERE / p.name).read_bytes() != p.read_bytes()
+        ]
+    if stale:
+        print("out of date with build.py: " + ", ".join(stale), file=sys.stderr)
+        return 1
+    print("all outputs match build.py")
     return 0
 
 

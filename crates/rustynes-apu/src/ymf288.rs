@@ -115,6 +115,12 @@ pub struct Ymf288 {
     /// `$AC-$AE` at 8-10, bank B `$A4-$A6` at 16-18. The stride is 16, not 8,
     /// so bank A's CH3-mode registers never share a slot with bank B's
     /// channels (they did, until review on #760).
+    ///
+    /// One held byte per register is this model's assumption: the manual
+    /// gives only the write order (high byte first, then low), not whether
+    /// the chip holds one high byte per channel or one shared by a bank, in
+    /// which case `$A4` then `$A1` would latch `$A4`'s byte into channel 2.
+    /// That is open question 19 in `docs/epsm.md`.
     pending_high: [u8; 32],
     /// Latched (effective) F-number/block high bytes, same indexing.
     latched_high: [u8; 32],
@@ -405,9 +411,15 @@ impl Ymf288 {
 
 /// The F-number for `note_hz` in `block` at master clock `clock_hz`:
 /// `(144 * f * 2^20 / f_M) / 2^(B-1)` [YM2608 manual section 2-4-1].
+///
+/// `None` for a block outside the chip's 3-bit range (0-7) or a zero clock,
+/// so no input can shift out of range or divide by zero.
 #[must_use]
-pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> f64 {
-    144.0 * note_hz * 1_048_576.0 / f64::from(clock_hz) / f64::from(1_u32 << block) * 2.0
+pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
+    if block > 7 || clock_hz == 0 {
+        return None;
+    }
+    Some(144.0 * note_hz * 1_048_576.0 / f64::from(clock_hz) / f64::from(1_u32 << block) * 2.0)
 }
 
 #[cfg(test)]
@@ -455,9 +467,12 @@ mod tests {
         // so the rounding alone moves the F-number by up to +-0.12. The
         // tolerance is that, not a looseness in the formula.
         for (hz, fnum) in table {
-            let got = fnumber_for_hz(hz, 4, EPSM_CLOCK_HZ);
+            let got = fnumber_for_hz(hz, 4, EPSM_CLOCK_HZ).unwrap();
             assert!(close(got, fnum, 0.15), "{hz} Hz: got {got}, table {fnum}");
         }
+        assert_eq!(fnumber_for_hz(440.0, 8, EPSM_CLOCK_HZ), None);
+        assert_eq!(fnumber_for_hz(440.0, 255, EPSM_CLOCK_HZ), None);
+        assert_eq!(fnumber_for_hz(440.0, 4, 0), None);
     }
 
     /// The latched F-number gives the channel's pitch, on both banks, and
@@ -576,6 +591,61 @@ mod tests {
         reg(&mut chip, B, 0x10, 0x01);
         chip.run(72 * 2);
         assert_eq!(chip.status() & STATUS_TIMER_A, 0);
+    }
+
+    /// Timer B's RESET, its `$29` IRQ enable and its bank B `$10` mask; D7
+    /// of bank B `$10` clears the flags and leaves the masks [YM2608 manual
+    /// 2-8-3, `$10`, `$29`].
+    #[test]
+    fn timer_b_reset_irq_enable_and_mask() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, A, 0x26, 0xFF); // 1152 cycles
+        reg(&mut chip, A, 0x27, 0x0A); // ENABLE B, LOAD B
+        chip.run(1152);
+        assert_ne!(chip.status() & STATUS_TIMER_B, 0);
+        assert!(chip.irq());
+        reg(&mut chip, A, 0x29, 0x01); // TB IRQ off, TA on
+        assert!(!chip.irq());
+        reg(&mut chip, A, 0x27, 0x2A); // RESET B
+        assert_eq!(chip.status() & STATUS_TIMER_B, 0);
+        reg(&mut chip, B, 0x10, 0x02); // mask B
+        chip.run(1152 * 2);
+        assert_eq!(chip.status() & STATUS_TIMER_B, 0);
+        reg(&mut chip, B, 0x10, 0x80); // D7: clear flags, keep the mask
+        assert_eq!(chip.register(Bank::B, 0x10), 0x02);
+        chip.run(1152);
+        assert_eq!(chip.status() & STATUS_TIMER_B, 0, "the mask survived D7");
+    }
+
+    /// The timer reloads on overflow and keeps counting, and a new period
+    /// written mid-run takes effect at the next reload (this model's choice
+    /// for open question 14).
+    #[test]
+    fn timer_reloads_and_takes_a_new_period_at_the_next_reload() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, A, 0x24, 0xFF);
+        reg(&mut chip, A, 0x25, 0x03); // NA = 1023: 72 cycles
+        reg(&mut chip, A, 0x27, 0x05);
+        chip.run(72);
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0);
+        reg(&mut chip, A, 0x27, 0x15); // RESET A, keep running
+        chip.run(71);
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0);
+        chip.run(1); // the second period: reloaded at 72
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0);
+        reg(&mut chip, A, 0x27, 0x15);
+        reg(&mut chip, A, 0x24, 0xFE); // NA = 1019: 360 cycles, from the next reload
+        chip.run(72);
+        assert_ne!(
+            chip.status() & STATUS_TIMER_A,
+            0,
+            "the running period stays 72"
+        );
+        reg(&mut chip, A, 0x27, 0x15);
+        chip.run(359);
+        assert_eq!(chip.status() & STATUS_TIMER_A, 0);
+        chip.run(1);
+        assert_ne!(chip.status() & STATUS_TIMER_A, 0, "then 360");
     }
 
     /// Rewriting `$27` with LOAD still set does not restart a running timer;
