@@ -124,7 +124,8 @@ provenance comments stay as they are.
 The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
 software as "4 M2 cycles" per access, 41 after `$10` and 43 after `$28`. What
 a write inside a busy window does on hardware (dropped or accepted) is **NOT
-STATED** (open question 5); RustyNES accepts it and the debugger flags it.
+STATED** (open question 5); RustyNES accepts it, never lets it shorten the
+window already running, and the debugger flags it.
 
 ## Register map
 

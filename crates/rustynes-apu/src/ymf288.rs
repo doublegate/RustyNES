@@ -111,10 +111,13 @@ pub struct Ymf288 {
     busy_remaining: u32,
     /// Frequency high bytes written to `$A4-$A6` / `$AC-$AE` and held until
     /// the matching low byte is written [YM2608 manual section 2-4].
-    /// Index: bank * 8 + (register - `$A4`), covering `$A4-$A6`, `$AC-$AE`.
-    pending_high: [u8; 16],
+    /// Index: `bank * 16 + (register - $A4)`: bank A `$A4-$A6` at 0-2 and
+    /// `$AC-$AE` at 8-10, bank B `$A4-$A6` at 16-18. The stride is 16, not 8,
+    /// so bank A's CH3-mode registers never share a slot with bank B's
+    /// channels (they did, until review on #760).
+    pending_high: [u8; 32],
     /// Latched (effective) F-number/block high bytes, same indexing.
-    latched_high: [u8; 16],
+    latched_high: [u8; 32],
     timer_a_remaining: u32,
     timer_b_remaining: u32,
     flags: u8,
@@ -148,8 +151,8 @@ impl Ymf288 {
             regs,
             address: [0; 2],
             busy_remaining: 0,
-            pending_high: [0; 16],
-            latched_high: [0; 16],
+            pending_high: [0; 32],
+            latched_high: [0; 32],
             timer_a_remaining: 0,
             timer_b_remaining: 0,
             flags: 0,
@@ -173,7 +176,7 @@ impl Ymf288 {
             // Compatible mode raises BUSY only after data writes [YMF288
             // data sheet p.2-123].
             if self.is_ymf288_mode() {
-                self.busy_remaining = BUSY_ADDRESS_CYCLES;
+                self.busy_remaining = self.busy_remaining.max(BUSY_ADDRESS_CYCLES);
             }
         }
     }
@@ -212,11 +215,11 @@ impl Ymf288 {
             // F-number / block high bytes wait for the low byte [YM2608
             // manual section 2-4-1]: $A4-$A6 in both banks, $AC-$AE in A.
             (_, 0xA4..=0xA6) | (0, 0xAC..=0xAE) => {
-                self.pending_high[bank * 8 + usize::from(index - 0xA4)] = data;
+                self.pending_high[bank * 16 + usize::from(index - 0xA4)] = data;
                 self.regs[bank][usize::from(index)] = data;
             }
             (_, 0xA0..=0xA2) | (0, 0xA8..=0xAA) => {
-                let slot = bank * 8 + usize::from(index - 0xA0);
+                let slot = bank * 16 + usize::from(index - 0xA0);
                 self.latched_high[slot] = self.pending_high[slot];
                 self.regs[bank][usize::from(index)] = data;
             }
@@ -225,7 +228,10 @@ impl Ymf288 {
         self.apply_masks();
         // The busy window follows the mode the chip was in when the write
         // arrived [YMF288 data sheet p.2-123].
-        self.busy_remaining = if ymf288_mode_before {
+        // A write inside a busy window never shortens it: what hardware does
+        // with such a write is open question 5, and extending is the
+        // conservative reading of BUSY.
+        let window = if ymf288_mode_before {
             match (bank, index) {
                 (0, 0x10) => BUSY_RHYTHM_KEY_CYCLES,
                 (0, 0x28) => BUSY_KEY_ON_CYCLES,
@@ -234,6 +240,7 @@ impl Ymf288 {
         } else {
             BUSY_KEY_ON_CYCLES
         };
+        self.busy_remaining = self.busy_remaining.max(window);
     }
 
     /// A mask bit of 1 in bank B `$10` holds its flag at 0.
@@ -344,9 +351,13 @@ impl Ymf288 {
     /// and block: `F * f_M / 144 / 2^20 * 2^(B-1)` [YM2608 manual section
     /// 2-4-1].
     #[must_use]
+    /// A channel the chip does not have (6 or more) reads as 0 Hz.
     pub fn fm_channel_hz(&self, channel: usize) -> f64 {
+        if channel >= 6 {
+            return 0.0;
+        }
         let (bank, offset) = (channel / 3, channel % 3);
-        let high = self.latched_high[bank * 8 + offset];
+        let high = self.latched_high[bank * 16 + offset];
         let fnum = (u32::from(high & 0x07) << 8) | u32::from(self.regs[bank][0xA0 + offset]);
         let block = (high >> 3) & 0x07;
         // F * f_M / (144 * 2^20) * 2^(B-1), with 2^(B-1) = 2^B / 2 so block
@@ -360,7 +371,11 @@ impl Ymf288 {
     /// for Tp 8-4095, and 0 Hz (a DC level) for Tp 0-7 [YMF288 data sheet
     /// p.2-124].
     #[must_use]
+    /// A channel the chip does not have (3 or more) reads as 0 Hz.
     pub fn ssg_tone_hz(&self, channel: usize) -> f64 {
+        if channel >= 3 {
+            return 0.0;
+        }
         let fine = u32::from(self.regs[0][channel * 2]);
         let coarse = u32::from(self.regs[0][channel * 2 + 1] & 0x0F);
         let tp = (coarse << 8) | fine;
@@ -461,6 +476,31 @@ mod tests {
         reg(&mut chip, B, 0xA1, 0x0E);
         assert!(close(chip.fm_channel_hz(4), 440.0, 0.05));
         assert_eq!(chip.fm_channel_hz(1), 0.0, "bank B must not touch FM2");
+    }
+
+    /// Bank A's CH3-mode frequency registers (`$AC-$AE` / `$A8-$AA`) and
+    /// bank B's FM4-FM6 registers (`$A4-$A6` / `$A0-$A2`) latch
+    /// independently (found by review on #760: they once shared slots).
+    #[test]
+    fn ch3_mode_latches_do_not_touch_bank_b_channels() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        // FM4 (bank B, channel offset 0) = A4: F-number 1038, block 4.
+        reg(&mut chip, B, 0xA4, (4 << 3) | 0x04);
+        reg(&mut chip, B, 0xA0, 0x0E);
+        assert!(close(chip.fm_channel_hz(3), 440.0, 0.05));
+        // A CH3-mode pair in bank A ($AC then $A8), and the reverse order.
+        reg(&mut chip, A, 0xAC, 0x3F);
+        reg(&mut chip, A, 0xA8, 0xFF);
+        assert!(
+            close(chip.fm_channel_hz(3), 440.0, 0.05),
+            "CH3 mode moved FM4"
+        );
+        reg(&mut chip, B, 0xA4, 0x00); // pending only: FM4 must not change
+        reg(&mut chip, A, 0xA8, 0x01);
+        assert!(
+            close(chip.fm_channel_hz(3), 440.0, 0.05),
+            "bank A $A8 latched FM4"
+        );
     }
 
     /// Timer A: `72 * (1024 - NA)` master cycles; at 8 MHz the step is 9 us
@@ -598,6 +638,21 @@ mod tests {
             chip.run(1);
             assert_eq!(chip.status() & STATUS_BUSY, 0);
         }
+    }
+
+    /// A write inside a busy window never shortens it, and the observers
+    /// return 0 Hz for channels the chip does not have.
+    #[test]
+    fn busy_never_shortens_and_observers_bound_channels() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, A, 0x20, 0x02); // YMF288 mode (192-cycle busy: compat)
+        chip.run(BUSY_KEY_ON_CYCLES);
+        reg(&mut chip, A, 0x28, 0x00); // 192 cycles
+        reg(&mut chip, A, 0x30, 0x00); // 15 cycles: must not shorten it
+        chip.run(BUSY_KEY_ON_CYCLES - 1);
+        assert_ne!(chip.status() & STATUS_BUSY, 0);
+        assert_eq!(chip.fm_channel_hz(6), 0.0);
+        assert_eq!(chip.ssg_tone_hz(3), 0.0);
     }
 
     /// Device ID: `$01` in compatible mode, `$02` in YMF288 mode [YMF288

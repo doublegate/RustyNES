@@ -85,7 +85,6 @@ path = [
   "ref-docs/RustyNES_Provenance-Failure-Postmortem.pdf",
   "tests/roms/dap/build.py",
   "tests/roms/dap/dapdemo.c",
-  "tests/roms/epsm/build.py",
 ]
 SPDX-FileCopyrightText = "2025-2026 DoubleGate"
 SPDX-License-Identifier = "GPL-3.0-or-later"

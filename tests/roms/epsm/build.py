@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: CC0-1.0
 """Rebuild the v3.7.5 EPSM register-path test ROMs (plan deliverable D10, gate G2).
 
@@ -88,7 +89,9 @@ WRITES = [
 # source ($4017 = $40, no mapper IRQ), so the choices below only need to not
 # jump, not touch the stack, not write outside that scratch space and not be
 # an unstable or jamming opcode. Branches take a zero offset, so taken or not
-# they land on the next instruction.
+# they land on the next instruction. Only documented opcodes are used (the
+# ROMs also run in other emulators for G3), and no indexed store whose index
+# is not cleared first: STX zp,Y could reach the (zp,X) pointer at $80.
 ZP = [0x90]  # a scratch zero-page operand, clear of the pointer at $80
 ZPPTR = [0x80]  # the (zp,X) pointer, set to $0300 at reset
 ABS = [0x00, 0x03]  # $0300, a scratch RAM operand
@@ -98,7 +101,6 @@ SAFE = {
     # implied, one byte
     0x18: [],
     0x38: [],
-    0x58: [],
     0x78: [],
     0xB8: [],
     0xD8: [],
@@ -117,32 +119,18 @@ SAFE = {
     0x6A: [],
     0xEA: [],
     0xBA: [],
-    0x1A: [],
-    0x3A: [],
-    0x5A: [],
-    0x7A: [],
-    0xDA: [],
-    0xFA: [],
     # immediate
     0x09: IMM,
     0x29: IMM,
     0x49: IMM,
     0x69: IMM,
-    0x80: IMM,
-    0x82: IMM,
-    0x89: IMM,
     0xA0: IMM,
     0xA2: IMM,
     0xA9: IMM,
     0xC0: IMM,
-    0xC2: IMM,
     0xC9: IMM,
     0xE0: IMM,
-    0xE2: IMM,
     0xE9: IMM,
-    0xEB: IMM,
-    0x0B: IMM,
-    0x2B: IMM,
     # branches with a zero offset
     0x10: REL0,
     0x30: REL0,
@@ -153,16 +141,13 @@ SAFE = {
     0xD0: REL0,
     0xF0: REL0,
     # zero page, read or write the scratch byte
-    0x04: ZP,
     0x05: ZP,
     0x06: ZP,
     0x24: ZP,
     0x25: ZP,
     0x26: ZP,
-    0x44: ZP,
     0x45: ZP,
     0x46: ZP,
-    0x64: ZP,
     0x65: ZP,
     0x66: ZP,
     0x84: ZP,
@@ -178,32 +163,24 @@ SAFE = {
     0xE5: ZP,
     0xE6: ZP,
     # zero page,X / ,Y: any X or Y stays inside zero page, which holds nothing
-    0x14: ZP,
     0x15: ZP,
     0x16: ZP,
-    0x34: ZP,
     0x35: ZP,
     0x36: ZP,
-    0x54: ZP,
     0x55: ZP,
     0x56: ZP,
-    0x74: ZP,
     0x75: ZP,
     0x76: ZP,
     0x94: ZP,
     0x95: ZP,
-    0x96: ZP,
     0xB4: ZP,
     0xB5: ZP,
     0xB6: ZP,
-    0xD4: ZP,
     0xD5: ZP,
     0xD6: ZP,
-    0xF4: ZP,
     0xF5: ZP,
     0xF6: ZP,
     # absolute, the scratch RAM byte
-    0x0C: ABS,
     0x0D: ABS,
     0x0E: ABS,
     0x2C: ABS,
@@ -226,16 +203,12 @@ SAFE = {
     0xED: ABS,
     0xEE: ABS,
     # absolute,X / ,Y: $0300 + at most 255 stays in RAM
-    0x1C: ABS,
     0x1D: ABS,
     0x1E: ABS,
-    0x3C: ABS,
     0x3D: ABS,
     0x3E: ABS,
-    0x5C: ABS,
     0x5D: ABS,
     0x5E: ABS,
-    0x7C: ABS,
     0x7D: ABS,
     0x7E: ABS,
     0x99: ABS,
@@ -245,11 +218,9 @@ SAFE = {
     0xBD: ABS,
     0xBE: ABS,
     0xD9: ABS,
-    0xDC: ABS,
     0xDD: ABS,
     0xDE: ABS,
     0xF9: ABS,
-    0xFC: ABS,
     0xFD: ABS,
     0xFE: ABS,
     0x19: ABS,
@@ -258,6 +229,9 @@ SAFE = {
     0x79: ABS,
     # (zp,X) reads: X is cleared before every store, so the pointer is the
     # two zero-page bytes at $80-$81, which the program sets to $0300
+    # STA ($80,X): X is 0, so it stores through the pointer to $0300; no
+    # whitelisted instruction writes $80-$81, so the pointer stays $0300.
+    0x81: ZPPTR,
     0x01: ZPPTR,
     0x21: ZPPTR,
     0x41: ZPPTR,
