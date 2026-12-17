@@ -299,11 +299,39 @@ fn the_reset_button_leaves_the_epsm_alone() {
     nes.reset();
     let after = nes.epsm().unwrap();
     assert_eq!(registers(after), registers(&before));
-    assert!(after.elapsed_cycles() >= before.elapsed_cycles());
+    let at_reset = after.elapsed_cycles();
+    assert!(at_reset >= before.elapsed_cycles());
+    nes.run_frame();
+    let frame = nes.epsm().unwrap().elapsed_cycles() - at_reset;
+    // A frame is a sixtieth of a second of the 8 MHz clock.
+    assert!((130_000..136_000).contains(&frame), "{frame} cycles");
 }
 
-/// `$401C-$401F` are write-only: reading them returns the open bus, the same
-/// with the chip attached as without it.
+/// The CPU's own reads of `$401C-$401F`: `LDA $401C` leaves the last byte it
+/// fetched, `$40`, on the bus, and that is what it reads.
+#[test]
+fn cpu_reads_of_the_direct_addresses_are_open_bus() {
+    let mut rom = DIRECT.to_vec();
+    let end = 16 + usize::from(rom[4]) * 0x4000;
+    let base = end - 0x4000;
+    let mut program = vec![0x78]; // SEI
+    for n in 0..4_u8 {
+        program.extend([0xAD, 0x1C + n, 0x40, 0x8D, n, 0x03]); // LDA $401C+n, STA $0300+n
+    }
+    let here = 0xC000 + u16::try_from(program.len()).unwrap();
+    let [lo, hi] = here.to_le_bytes();
+    program.extend([0x4C, lo, hi]); // loop here
+    rom[base..base + program.len()].copy_from_slice(&program);
+    rom[end - 4..end - 2].copy_from_slice(&0xC000_u16.to_le_bytes());
+    let mut nes = Nes::from_rom(&rom).unwrap();
+    nes.run_frame();
+    nes.run_frame();
+    let read: Vec<u8> = (0x0300..0x0304).map(|a| nes.cpu_bus_peek(a)).collect();
+    assert_eq!(read, [0x40; 4]);
+}
+
+/// The debugger's view of `$401C-$401F` is the same with the chip attached as
+/// without it.
 #[test]
 fn the_direct_addresses_read_as_open_bus() {
     let mut plain = DIRECT.to_vec();

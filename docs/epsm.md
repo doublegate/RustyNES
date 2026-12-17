@@ -347,8 +347,8 @@ of the frequency table is not printed beside it; the manual's nominal clock is
 Yamaha's documents stop at the registers, formulas and levels above. The rest
 was measured on MAME 0.289's YM2608 [BLACKBOX] with register scripts written
 for this project and the candidates written down before each run; no source was
-read. `scripts/epsm/fm_vectors.py` records the vectors the tests replay (124
-cases, 198,160 samples). These are facts about that emulator.
+read. `scripts/epsm/fm_vectors.py` records the vectors the tests replay (195
+cases, 255,520 samples). These are facts about that emulator.
 
 - **Operator.** Phase is 20 bits and its top ten index the sine. Two
   256-entry tables: `round(-256 log2 sin((2i + 1) pi / 1024))` and
@@ -368,8 +368,9 @@ cases, 198,160 samples). These are facts about that emulator.
   and starts the attack from the present level; on a slot already on it does
   nothing.
 - **SSG-type envelope.** Steps are four times larger and stop at half range.
-  At half range each sample: alternate inverts the output, neither alternate
-  nor hold restarts the phase, and without hold the attack starts again.
+  At half range each sample: alternate inverts the output, when neither alternate
+  nor hold is set the phase restarts, and without hold the attack starts again. With hold the level then stays at
+  silence or, inverted, at full, even if the last step jumped past half range.
 - **LFO.** Tremolo is a triangle that starts at its deepest, also while the LFO
   is off. Vibrato has 32 steps and works on the F-number's top seven bits,
   adding whole, half and quarter shares that are rounded down separately.
@@ -594,7 +595,7 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states.** A new section holds the chip state and the `$4016`
+- **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
   two-edge latch state, the rhythm decoder's included.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.

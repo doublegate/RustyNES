@@ -396,8 +396,14 @@ impl Slot {
             if voice.ssg_alternate() {
                 self.inverted = true;
             }
-            if !attacking && !self.flipped(voice) {
-                self.envelope = MAX_ATTENUATION;
+            // Hold silence, or full level when inverted. A step may have jumped
+            // past the turnover, which inverted would wrap round to silence.
+            if !attacking {
+                self.envelope = if self.flipped(voice) {
+                    SSG_TURNOVER
+                } else {
+                    MAX_ATTENUATION
+                };
             }
             return;
         }
@@ -488,13 +494,22 @@ impl Fm {
 
     /// Make the next output sample.
     pub(super) fn clock(&mut self, registers: Registers<'_>) {
+        // `$22` D3 clear holds the LFO at its start, from this sample on.
+        let control = registers.banks[0][0x22];
+        let lfo_on = control & 8 != 0;
+        if !lfo_on {
+            self.lfo_divider = None;
+            self.lfo_counter = 0;
+        }
         let vibrato_step = self.lfo_counter >> 2;
         let voices: [[Voice; 4]; 6] = core::array::from_fn(|channel| {
             core::array::from_fn(|slot| registers.voice(channel, slot, vibrato_step))
         });
         self.finish_sample(&voices);
         self.output = self.mix(&voices, registers);
-        self.clock_lfo(registers.banks[0][0x22]);
+        if lfo_on {
+            self.clock_lfo(control);
+        }
     }
 
     /// Everything that happens between two samples.
@@ -517,13 +532,8 @@ impl Fm {
         }
     }
 
-    /// `$22`: D3 runs the LFO, D2-D0 set its speed. Off holds it at the start.
+    /// One sample of the running LFO; `$22` D2-D0 set its speed.
     fn clock_lfo(&mut self, control: u8) {
-        if control & 8 == 0 {
-            self.lfo_divider = None;
-            self.lfo_counter = 0;
-            return;
-        }
         #[cfg(test)]
         let periods = self.lfo_period;
         #[cfg(not(test))]

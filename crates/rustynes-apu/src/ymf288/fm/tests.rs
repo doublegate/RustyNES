@@ -126,33 +126,31 @@ fn check(prefixes: &[&str]) {
     assert!(report.is_empty(), "{report}");
 }
 
+// Case-name prefixes, one list per test.
+const OPERATOR: &[&str] = &["sine", "tl-"];
+const DETUNING: &[&str] = &["detune"];
+const ALGORITHMS: &[&str] = &["alg", "feedback"];
+const ATTACK: &[&str] = &["attack"];
+const ENVELOPE: &[&str] = &["envelope", "key-scale"];
+const KEYS: &[&str] = &["re-key", "key-on-held", "slot-keys"];
+const SSG: &[&str] = &["ssg"];
+const LFO: &[&str] = &["am-", "pm-"];
+const CHANNEL_3: &[&str] = &["ch3"];
+const MIXING: &[&str] = &["channel", "mix", "pan", "sch"];
+const BLIND: &[&str] = &["blind"];
+
 #[test]
 fn every_case_belongs_to_a_test() {
     let known = [
-        "sine",
-        "tl-",
-        "detune",
-        "alg",
-        "feedback",
-        "attack",
-        "envelope",
-        "key-scale",
-        "key-on-held",
-        "re-key",
-        "slot-keys",
-        "ssg",
-        "am-",
-        "pm-",
-        "ch3",
-        "channel",
-        "mix",
-        "pan",
-        "sch",
-        "blind",
+        OPERATOR, DETUNING, ALGORITHMS, ATTACK, ENVELOPE, KEYS, SSG, LFO, CHANNEL_3, MIXING, BLIND,
     ];
     for case in cases() {
         assert!(
-            known.iter().any(|p| case.name.starts_with(p)),
+            known
+                .iter()
+                .copied()
+                .flatten()
+                .any(|p| case.name.starts_with(p)),
             "{} is never replayed",
             case.name
         );
@@ -161,58 +159,58 @@ fn every_case_belongs_to_a_test() {
 
 #[test]
 fn operator_pitch_and_level() {
-    check(&["sine", "tl-"]);
+    check(OPERATOR);
 }
 
 #[test]
 fn detune() {
-    check(&["detune"]);
+    check(DETUNING);
 }
 
 #[test]
 fn algorithms_and_feedback() {
-    check(&["alg", "feedback"]);
+    check(ALGORITHMS);
 }
 
 #[test]
 fn envelope_attack() {
-    check(&["attack"]);
+    check(ATTACK);
 }
 
 #[test]
 fn envelope_decay_sustain_release_and_key_scale() {
-    check(&["envelope", "key-scale"]);
+    check(ENVELOPE);
 }
 
 #[test]
 fn key_on_and_off() {
-    check(&["re-key", "key-on-held", "slot-keys"]);
+    check(KEYS);
 }
 
 #[test]
 fn ssg_type_envelope() {
-    check(&["ssg"]);
+    check(SSG);
 }
 
 #[test]
 fn lfo_tremolo_and_vibrato() {
-    check(&["am-", "pm-"]);
+    check(LFO);
 }
 
 #[test]
 fn channel_3_mode() {
-    check(&["ch3"]);
+    check(CHANNEL_3);
 }
 
 #[test]
 fn channels_panning_and_mixing() {
-    check(&["channel", "mix", "pan", "sch"]);
+    check(MIXING);
 }
 
 /// Combinations recorded before any model of them existed.
 #[test]
 fn blind_combinations() {
-    check(&["blind"]);
+    check(BLIND);
 }
 
 /// Running the FM unit never writes the register file.

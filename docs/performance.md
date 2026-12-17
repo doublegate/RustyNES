@@ -2069,14 +2069,14 @@ profile, 200 frames, two runs each, `perf stat` in user mode.
 
 The instruction counts agree to about one part in six million, so a game
 without the EPSM does no extra work. The extra cycles on `flowing_palette` are
-code placement, as in D5 above: the same instructions at other addresses. The
-aligned Linux release build exists for that reason, but it was not measured for
-this commit.
+probably code placement, the measured cause in D5 above: the same instructions
+at other addresses. That was not isolated here, and the aligned Linux release
+build was not measured for this commit.
 
 `ab_check.sh` ran twice and both runs are **void**: the order-bias control
 moved by up to 5% in either direction on a busy desktop.
 
-A game that uses the EPSM pays about 0.85 ms a frame for the FM unit (3.16
+Attaching the EPSM, with the FM unit running, costs about 0.85 ms a frame (3.16
 against 2.32 ms for the same test ROM with and without the EPSM header, means
 of three runs, not a quiet host).
 

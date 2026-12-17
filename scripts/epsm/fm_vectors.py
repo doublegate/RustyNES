@@ -107,7 +107,7 @@ def cases():
         c[f"envelope-{dr}-{d2}-{sl}-{rr}"] = note(dr=dr, d2=d2, sl=sl, rr=rr, length=70, off=40)
     # Every decay rate from 48 to 63: 2R plus 0 to 3 from the block's key code.
     for dr in range(24, 31):
-        for b in (0, 7) if dr not in (24, 30) else (0, 3, 5, 7):
+        for b in {24: (0, 3, 7), 30: (0, 5, 7)}.get(dr, (0, 7)):
             c[f"envelope-rate-{2 * dr + {0: 0, 3: 1, 5: 2, 7: 3}[b]}"] = note(dr=dr, sl=15, f=0x480, b=b, mul=1 if b else 15, length=30)
     # A detune that takes the phase step below zero.
     c["detune-below-zero"] = note(dt=7, f=0x003, b=7)
@@ -121,10 +121,25 @@ def cases():
     for g in range(8, 16):
         c[f"ssg-{g:04b}"] = note(ssg=g, dr=20, d2=20, sl=15, rr=9, length=60, off=48)
         c[f"ssg-{g:04b}-slow"] = note(ssg=g, ar=22, dr=24, d2=16, sl=5, rr=6, length=60, off=48)
+    # Steps that jump over the turnover level instead of landing on it.
+    for g in range(8, 16):
+        for dr in (25, 27, 30):
+            c[f"ssg-{g:04b}-fast-{dr}"] = note(ssg=g, dr=dr, d2=dr, sl=15, rr=9, length=24, off=16)
+    # Whether a step lands on the turnover or jumps it depends on the start time.
+    # This pitch adds 2, so the rates are 50, 54 and 58, whose steps alternate.
+    for g in (0xA, 0xB, 0xD, 0xE, 0xF):
+        for dr in (24, 26, 28):
+            for at in (11, 12, 13):
+                ev = {0: voice(ssg=g, dr=dr, d2=dr, sl=15, rr=9), at: key(1), at + 14: key(0)}
+                c[f"ssg-{g:04b}-jump-{dr}-{at}"] = (ev, 18, "L")
     for ams in (1, 2, 3):
         c[f"am-{ams}"] = note(am=1, ams=ams, lfo=6, length=60)
     for pms in range(1, 8):
         c[f"pm-{pms}"] = note(pms=pms, lfo=7, f=(0x7F0, 0x3FA, 0x555)[pms % 3], b=6, length=40)
+    # The LFO switched off and on again under a sounding note.
+    off_on = {10: [(0, 0x22, 0x0F)] + key(1), 21: [(0, 0x22, 0x07)], 26: [(0, 0x22, 0x0F)]}
+    c["am-lfo-off-on"] = (merge({0: voice(am=1, ams=3)}, off_on), 24, "L")
+    c["pm-lfo-off-on"] = (merge({0: voice(pms=7, f=0x555, b=6)}, off_on), 24, "L")
     ch3 = voice(ch=2, alg=7, tl=(20, 24, 28, 22)) + [(0, 0xAD, 0x22), (0, 0xA9, 0x69), (0, 0xAE, 0x2B), (0, 0xAA, 0x01), (0, 0xAC, 0x21), (0, 0xA8, 0x55), (0, 0xA6, 0x1B), (0, 0xA2, 0xA0)]
     c["ch3-mode"] = ({0: [(0, 0x27, 0x40)] + ch3, KEY: key(1, 2)}, 30, "L")
     c["ch3-normal"] = ({0: [(0, 0x27, 0x00)] + ch3, KEY: key(1, 2)}, 30, "L")
@@ -162,9 +177,12 @@ def vgm(events, blocks):
     struct.pack_into("<I", head, 0x34, 0x100 - 0x34)
     struct.pack_into("<I", head, 0x48, CLOCK)
     body = bytearray()
-    # 6-channel mode, SSG and rhythm quiet, then 100 ms of silence.
+    # 6-channel mode, SSG and rhythm quiet.
     for r, v in ((0x29, 0x80), (0x07, 0x3F), (0x11, 0x00)):
         body += bytes((0x56, r, v))
+    # Half a sample, so that no write falls on a sample boundary, where rounding
+    # in the player would decide which sample sees it first.
+    body += b"\x61" + struct.pack("<H", 5)
     for t in range(blocks):
         for port, r, v in events.get(t, ()):
             body += bytes((0x56 + port, r, v))
@@ -225,8 +243,11 @@ def main():
         print(f"{name}: peak {max(map(abs, picked))}", flush=True)
     if sys.byteorder == "big":
         samples.byteswap()
-    stem.with_suffix(".vec").write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
-    stem.with_suffix(".bin").write_bytes(samples.tobytes())
+    # Both files are written in full before either replaces the old pair.
+    for suffix, data in ((".vec", ("\n".join(text) + "\n").encode()), (".bin", samples.tobytes())):
+        stem.with_suffix(suffix + ".new").write_bytes(data)
+    for suffix in (".vec", ".bin"):
+        stem.with_suffix(suffix + ".new").replace(stem.with_suffix(suffix))
 
 
 if __name__ == "__main__":
