@@ -34,6 +34,12 @@
 //! [`Ymf288::run`]; the floating-point observers are pure functions of the
 //! registers and never feed back into the state.
 
+mod fm;
+
+/// Master cycles per output sample: the FM prescaler's 6 times 24 operator
+/// slots [YMF288 data sheet: f_M / 144].
+pub const SAMPLE_CYCLES: u32 = 144;
+
 /// The EPSM board's master clock (`f_M`), in Hz [EPSM audio wiki page].
 pub const EPSM_CLOCK_HZ: u32 = 8_000_000;
 
@@ -132,6 +138,10 @@ pub struct Ymf288 {
     timer_a_remaining: u32,
     timer_b_remaining: u32,
     flags: u8,
+    /// Master cycles since the last output sample, below [`SAMPLE_CYCLES`].
+    sample_phase: u32,
+    /// The FM unit (D1): operators, envelopes and LFO.
+    fm: fm::Fm,
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
@@ -175,6 +185,8 @@ impl Ymf288 {
             timer_a_remaining: 0,
             timer_b_remaining: 0,
             flags: 0,
+            sample_phase: 0,
+            fm: fm::Fm::new(),
             elapsed: 0,
         }
     }
@@ -253,6 +265,18 @@ impl Ymf288 {
                 let slot = bank * 16 + usize::from(index - 0xA0);
                 self.latched_high[slot] = self.pending_high[slot];
                 self.regs[bank][usize::from(index)] = data;
+            }
+            // $28 keys FM slots on and off; the register itself is not latched
+            // state, but the last write stays readable.
+            (0, 0x28) => {
+                self.regs[0][0x28] = data;
+                self.fm.key(
+                    data,
+                    fm::Registers {
+                        banks: &self.regs,
+                        high: &self.latched_high,
+                    },
+                );
             }
             _ => self.regs[bank][usize::from(index)] = data,
         }
@@ -334,6 +358,7 @@ impl Ymf288 {
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
     pub fn run(&mut self, master_cycles: u32) {
+        self.clock_fm(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
@@ -356,6 +381,18 @@ impl Ymf288 {
         self.apply_masks();
     }
 
+    /// Clock the FM unit once for every 144 master cycles that pass.
+    fn clock_fm(&mut self, master_cycles: u32) {
+        self.sample_phase += master_cycles;
+        while self.sample_phase >= SAMPLE_CYCLES {
+            self.sample_phase -= SAMPLE_CYCLES;
+            self.fm.clock(fm::Registers {
+                banks: &self.regs,
+                high: &self.latched_high,
+            });
+        }
+    }
+
     /// Count `cycles` down from `remaining`, reloading with `period` on each
     /// overflow; returns whether at least one overflow happened. O(1) in
     /// `cycles`, so a long `run` costs the same as a short one.
@@ -367,6 +404,14 @@ impl Ymf288 {
         let after_first = cycles - *remaining;
         *remaining = period - after_first % period;
         true
+    }
+
+    /// The FM unit's latest output sample, left then right, as signed 16-bit
+    /// values. A new one is produced every 144 master cycles (`f_M / 144`,
+    /// 55.56 kHz on the EPSM) [YMF288 data sheet].
+    #[must_use]
+    pub const fn fm_output(&self) -> [i32; 2] {
+        self.fm.output()
     }
 
     /// Timer A's period in master cycles: `72 * (1024 - NA)` [YM2608 manual
