@@ -2056,6 +2056,30 @@ the +2.7% to +6.0% swings in the first table, measured at `native` through a
 config that also links with mold, did not recur. Those swings stay
 unexplained; reproducing them needs that exact native+mold build.
 
+### v3.7.5 D1 — the EPSM's FM unit: no added work for ordinary games
+
+Commit `10376dfc` against `3941493f`, one driver built twice with the release
+profile, 200 frames, two runs each, `perf stat` in user mode.
+
+| Workload | Instructions, `main` | Instructions, D1 | Cycles |
+| --- | --- | --- | --- |
+| `flowing_palette`, fast path | 7,349,149,997 | 7,349,148,854 | +2.7% |
+| `nestest`, fast path | 8,337,527,096 | 8,337,527,881 | -0.1% |
+| `flowing_palette`, exact path | 7,357,085,144 | 7,357,084,832 | +2.2% |
+
+The instruction counts agree to about one part in six million, so a game
+without the EPSM does no extra work. The extra cycles on `flowing_palette` are
+code placement, as in D5 above: the same instructions at other addresses. The
+aligned Linux release build exists for that reason, but it was not measured for
+this commit.
+
+`ab_check.sh` ran twice and both runs are **void**: the order-bias control
+moved by up to 5% in either direction on a busy desktop.
+
+A game that uses the EPSM pays about 0.85 ms a frame for the FM unit (3.16
+against 2.32 ms for the same test ROM with and without the EPSM header, means
+of three runs, not a quiet host).
+
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
 The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:
