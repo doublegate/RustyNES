@@ -6,10 +6,10 @@
 //! This file is the chip's *interface* half: the two register banks and their
 //! address latches, the busy windows, timers A and B with their flags and
 //! `/IRQ` output, and observers that turn register contents into the
-//! frequencies the Yamaha documents state. The FM unit (D1) is in the `fm`
-//! submodule and [`Ymf288::fm_output`] returns its samples. Still to come: the
-//! SSG generators (D2), the rhythm unit (D3) and the mixing (D6), so the
-//! console does not play the chip yet. The G1 tests at the bottom of this file pin every
+//! frequencies the Yamaha documents state. The sound units are in
+//! submodules: FM (D1, [`Ymf288::fm_output`]), SSG (D2,
+//! [`Ymf288::ssg_output`]) and rhythm (D3, [`Ymf288::rhythm_output`]). The
+//! mixing (D6) is still to come, so the console does not play the chip yet. The G1 tests at the bottom of this file pin every
 //! number those later steps must keep.
 //!
 //! # Provenance
@@ -35,7 +35,15 @@
 //! [`Ymf288::run`]; the floating-point observers are pure functions of the
 //! registers and never feed back into the state.
 
+use alloc::vec::Vec;
+
 mod fm;
+mod rhythm;
+mod ssg;
+mod state;
+
+pub use rhythm::{RHYTHM_ROM_SIZE, RhythmRom};
+pub use state::Ymf288StateError;
 
 /// Master cycles per output sample: the FM prescaler's 6 times 24 operator
 /// slots [YMF288 data sheet: f_M / 144].
@@ -143,6 +151,10 @@ pub struct Ymf288 {
     sample_phase: u32,
     /// The FM unit (D1): operators, envelopes and LFO.
     fm: fm::Fm,
+    /// The SSG unit (D2): tones, noise and envelope.
+    ssg: ssg::Ssg,
+    /// The rhythm unit (D3): six ADPCM drums.
+    rhythm: rhythm::Rhythm,
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
@@ -188,6 +200,8 @@ impl Ymf288 {
             flags: 0,
             sample_phase: 0,
             fm: fm::Fm::new(),
+            ssg: ssg::Ssg::new(),
+            rhythm: rhythm::Rhythm::new(),
             elapsed: 0,
         }
     }
@@ -279,6 +293,15 @@ impl Ymf288 {
                     },
                 );
             }
+            // $10 starts or stops drums; like $28 it is an event, kept readable.
+            (0, 0x10) => {
+                self.regs[0][0x10] = data;
+                self.rhythm.key(data);
+            }
+            (0, 0x0D) => {
+                self.regs[0][0x0D] = data;
+                self.ssg.restart_envelope();
+            }
             _ => self.regs[bank][usize::from(index)] = data,
         }
         self.apply_masks();
@@ -359,7 +382,7 @@ impl Ymf288 {
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
     pub fn run(&mut self, master_cycles: u32) {
-        self.clock_fm(master_cycles);
+        self.clock_samples(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
@@ -382,8 +405,8 @@ impl Ymf288 {
         self.apply_masks();
     }
 
-    /// Clock the FM unit once for every 144 master cycles that pass.
-    fn clock_fm(&mut self, master_cycles: u32) {
+    /// Make one output sample for every 144 master cycles that pass.
+    fn clock_samples(&mut self, master_cycles: u32) {
         let (samples, phase) = samples_due(self.sample_phase, master_cycles);
         self.sample_phase = phase;
         for _ in 0..samples {
@@ -391,6 +414,8 @@ impl Ymf288 {
                 banks: &self.regs,
                 high: &self.latched_high,
             });
+            self.ssg.clock(&self.regs[0]);
+            self.rhythm.clock(&self.regs[0]);
         }
     }
 
@@ -413,6 +438,94 @@ impl Ymf288 {
     #[must_use]
     pub const fn fm_output(&self) -> [i32; 2] {
         self.fm.output()
+    }
+
+    /// The SSG unit's latest output sample. The SSG is not panned: the same
+    /// value goes to both sides [YMF288 data sheet p.2-115].
+    #[must_use]
+    pub const fn ssg_output(&self) -> i32 {
+        self.ssg.output()
+    }
+
+    /// Give the rhythm unit its sample ROM, or take it away. RustyNES ships no
+    /// such data; without it the drums are silent (decision D-1).
+    pub fn set_rhythm_rom(&mut self, rom: Option<RhythmRom>) {
+        self.rhythm.set_rom(rom);
+    }
+
+    /// The chip as it is after power-on, with the same clock and the same rhythm
+    /// ROM: the ROM is the user's, not part of the console's state.
+    #[must_use]
+    pub fn power_cycled(&self) -> Self {
+        let mut chip = Self::new(self.clock_hz);
+        chip.set_rhythm_rom(self.rhythm.rom());
+        chip
+    }
+
+    /// The chip's whole state, always the same length. The clock and the user's
+    /// rhythm ROM are not part of it.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<u8> {
+        let mut writer = state::Writer::default();
+        // `visit` serves both directions, so it takes `&mut`; the copy is small
+        // and shares the ROM.
+        let written = self.clone().visit(&mut writer);
+        debug_assert!(written.is_ok(), "a writer refuses nothing: {written:?}");
+        writer.0
+    }
+
+    /// Load a state from [`Self::snapshot`], keeping this chip's clock and ROM.
+    ///
+    /// # Errors
+    ///
+    /// Refuses data of the wrong length or with impossible values, and then
+    /// leaves the chip as it was.
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), Ymf288StateError> {
+        let mut loaded = self.clone();
+        let mut reader = state::Reader(data);
+        loaded.visit(&mut reader)?;
+        if !reader.0.is_empty() {
+            return Err(Ymf288StateError::TooLong);
+        }
+        // As after a write: masked flags cannot be up, and without the ROM no
+        // drum can be sounding.
+        loaded.apply_masks();
+        loaded.rhythm.silence_without_rom();
+        *self = loaded;
+        Ok(())
+    }
+
+    fn visit(&mut self, c: &mut impl state::Codec) -> Result<(), Ymf288StateError> {
+        let [bank_a, bank_b] = &mut self.regs;
+        c.bytes(bank_a)?;
+        c.bytes(bank_b)?;
+        c.bytes(&mut self.address)?;
+        c.u32("busy time", &mut self.busy_remaining, BUSY_KEY_ON_CYCLES)?;
+        c.bytes(&mut self.pending_high)?;
+        c.bytes(&mut self.latched_high)?;
+        c.u32("timer A", &mut self.timer_a_remaining, 72 * 1024)?;
+        c.u32("timer B", &mut self.timer_b_remaining, 1152 * 256)?;
+        let flags = STATUS_TIMER_A | STATUS_TIMER_B;
+        c.u8("timer flags", &mut self.flags, flags)?;
+        c.u32("sample phase", &mut self.sample_phase, SAMPLE_CYCLES - 1)?;
+        // Room to run on: 2^62 cycles are 18,000 years at 8 MHz.
+        c.u64("elapsed cycles", &mut self.elapsed, 1 << 62)?;
+        self.fm.visit(c)?;
+        self.ssg.visit(c)?;
+        self.rhythm.visit(c)
+    }
+
+    /// Whether the rhythm unit has its sample ROM.
+    #[must_use]
+    pub const fn has_rhythm_rom(&self) -> bool {
+        self.rhythm.has_rom()
+    }
+
+    /// The rhythm unit's latest output sample, left then right: the sum of its
+    /// voices, not yet clipped to the chip's 16 bits.
+    #[must_use]
+    pub const fn rhythm_output(&self) -> [i32; 2] {
+        self.rhythm.output()
     }
 
     /// Timer A's period in master cycles: `72 * (1024 - NA)` [YM2608 manual

@@ -389,3 +389,254 @@ fn sync_probe_matches_the_reference_emulator() {
     let got: Vec<u8> = (0..5).map(|i| nes.peek(0x0300 + i)).collect();
     assert_eq!(got, [0x00, 0x0F, 0x00, 0x0F, 0xA5]);
 }
+
+/// A program that starts the chip's timer A, enables CPU interrupts and counts
+/// the ones it gets in `$0300`, acknowledging each through `$27`. A game uses
+/// this to find out whether an EPSM is there.
+fn timer_rom(irq_enable: u8, control: u8, acknowledge: u8, epsm: bool) -> Vec<u8> {
+    let mut rom = DIRECT.to_vec();
+    if !epsm {
+        rom[7] = 0x08;
+        rom[13] = 0x00;
+    }
+    let end = 16 + usize::from(rom[4]) * 0x4000;
+    let mut program = vec![0x78, 0xA2, 0xFF, 0x9A]; // SEI, LDX #$FF, TXS
+    let mut store = |value: u8, addr: u16| {
+        let [lo, hi] = addr.to_le_bytes();
+        program.extend([0xA9, value, 0x8D, lo, hi]); // LDA #value, STA addr
+    };
+    store(0x40, 0x4017); // no frame interrupt
+    store(0x00, 0x0300);
+    for (register, value) in [
+        (0x29, irq_enable),
+        (0x24, 0x80),
+        (0x25, 0),
+        (0x26, 0xF0),
+        (0x27, control),
+    ] {
+        store(register, 0x401C);
+        store(value, 0x401D);
+    }
+    let here = 0xC000 + u16::try_from(program.len()).unwrap() + 1;
+    let [lo, hi] = here.to_le_bytes();
+    program.extend([0x58, 0x4C, lo, hi]); // CLI, then loop here
+    let handler = [
+        0xEE,
+        0x00,
+        0x03, // INC $0300
+        0xA9,
+        0x27,
+        0x8D,
+        0x1C,
+        0x40, // $27:
+        0xA9,
+        acknowledge,
+        0x8D,
+        0x1D,
+        0x40, // clear the flags
+        0x40, // RTI
+    ];
+    // The unused NMI returns at once, through the handler's last byte.
+    let return_only = 0xC200 + u16::try_from(handler.len()).unwrap() - 1;
+    let base = end - 0x4000;
+    rom[base..base + program.len()].copy_from_slice(&program);
+    rom[base + 0x200..base + 0x200 + handler.len()].copy_from_slice(&handler);
+    for (vector, target) in [(6, return_only), (4, 0xC000), (2, 0xC200)] {
+        rom[end - vector..end - vector + 2].copy_from_slice(&target.to_le_bytes());
+    }
+    rom
+}
+
+/// Run [`timer_rom`] for ten frames: interrupts counted, chip cycles elapsed.
+fn timer_irqs(irq_enable: u8, control: u8, acknowledge: u8, epsm: bool) -> (u8, u64) {
+    let rom = timer_rom(irq_enable, control, acknowledge, epsm);
+    let mut nes = Nes::from_rom(&rom).unwrap();
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    let cycles = nes.epsm().map_or(0, Ymf288::elapsed_cycles);
+    (nes.cpu_bus_peek(0x0300), cycles)
+}
+
+/// The chip's `/IRQ` reaches the CPU, once per acknowledged timer overflow.
+#[test]
+fn the_chips_irq_reaches_the_cpu() {
+    const STOP: u8 = 0x30;
+    // `$27`: 0x05 loads timer A and lets it raise its flag, 0x0A timer B.
+    assert_eq!(timer_irqs(0x81, 0x05, STOP, true).0, 1, "timer A");
+    assert_eq!(timer_irqs(0x82, 0x0A, STOP, true).0, 1, "timer B");
+    // Not when `$29` masks the timer, with or without the other one's mask.
+    assert_eq!(timer_irqs(0x80, 0x05, STOP, true).0, 0);
+    assert_eq!(timer_irqs(0x82, 0x05, STOP, true).0, 0);
+    assert_eq!(timer_irqs(0x81, 0x0A, STOP, true).0, 0);
+    // Not without the chip.
+    assert_eq!(timer_irqs(0x81, 0x05, STOP, false).0, 0);
+}
+
+/// Cleared but left running, timer A interrupts again and again: the line drops
+/// at each acknowledgement and comes back with the next overflow.
+#[test]
+fn a_running_timer_keeps_interrupting() {
+    // `$24` = 0x80 is NA = 512, so timer A overflows every 72 x (1024 - 512)
+    // master cycles. The program starts it within the chip's first few.
+    let (count, cycles) = timer_irqs(0x81, 0x05, 0x35, true);
+    let want = cycles / (72 * 512);
+    assert!(want > 20);
+    assert!(
+        want.abs_diff(u64::from(count)) <= 1,
+        "{count} interrupts, want {want}"
+    );
+}
+
+/// The user's rhythm ROM stays through a power cycle and a reset.
+#[test]
+fn the_rhythm_rom_survives_power_and_reset() {
+    let mut nes = Nes::from_rom(DIRECT).unwrap();
+    assert!(!nes.epsm().unwrap().has_rhythm_rom());
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
+    for step in [Nes::reset, Nes::power_cycle] {
+        step(&mut nes);
+        assert!(nes.epsm().unwrap().has_rhythm_rom());
+    }
+    nes.set_epsm_rhythm_rom(None);
+    assert!(!nes.epsm().unwrap().has_rhythm_rom());
+}
+
+/// A busy EPSM program: timer A interrupts about 36 times in ten frames.
+fn running_timer() -> Nes {
+    let mut nes = Nes::from_rom(&timer_rom(0x81, 0x05, 0x35, true)).unwrap();
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    nes
+}
+
+/// Run ten frames; what the program counted, and the whole machine's state.
+fn ten_frames(nes: &mut Nes) -> (u8, Vec<u8>) {
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    (nes.cpu_bus_peek(0x0300), nes.snapshot())
+}
+
+/// The chip is part of the save state: the same frames follow a load as
+/// followed the save, interrupts included.
+#[test]
+fn a_restore_continues_the_chip_exactly() {
+    let mut nes = running_timer();
+    let state = nes.snapshot();
+    let first = ten_frames(&mut nes);
+    for _ in 0..7 {
+        nes.run_frame();
+    }
+    nes.restore(&state).unwrap();
+    assert_eq!(nes.snapshot(), state);
+    assert!(first == ten_frames(&mut nes), "diverged after a restore");
+}
+
+/// Run-ahead saves and loads every frame, with `restore_quiet`. The timer must
+/// not notice; a game that detects the board through it depends on that.
+#[test]
+fn run_ahead_does_not_disturb_the_chips_timers() {
+    let mut plain = running_timer();
+    let mut ahead = running_timer();
+    for _ in 0..10 {
+        plain.run_frame();
+        ahead.run_frame();
+        let state = ahead.snapshot();
+        ahead.run_frame();
+        ahead.restore_quiet(&state).unwrap();
+    }
+    assert_eq!(ahead.cpu_bus_peek(0x0300), plain.cpu_bus_peek(0x0300));
+    assert!(ahead.snapshot() == plain.snapshot());
+}
+
+/// A state that is refused leaves the chip exactly as it was.
+#[test]
+fn a_refused_restore_leaves_the_chip_alone() {
+    let mut nes = running_timer();
+    let whole = nes.snapshot();
+    for cut in [0, 10, whole.len() / 2, whole.len() - 1] {
+        assert!(nes.restore(&whole[..cut]).is_err(), "cut at {cut}");
+        assert!(nes.snapshot() == whole, "cut at {cut}");
+    }
+}
+
+fn find(state: &[u8], tag: &[u8]) -> Option<usize> {
+    state.windows(tag.len()).position(|w| w == tag)
+}
+
+/// Other games' states have no EPSM section. A state of an EPSM game from before
+/// v3.7.5 has none either: it loads, with the chip as after power-on.
+#[test]
+fn the_section_is_optional() {
+    let mut plain = DIRECT.to_vec();
+    plain[7] = 0x08;
+    plain[13] = 0x00;
+    let mut nes = Nes::from_rom(&plain).unwrap();
+    nes.run_frame();
+    assert_eq!(find(&nes.snapshot(), b"EPSM"), None);
+
+    let mut nes = running_timer();
+    let mut old = nes.snapshot();
+    let at = find(&old, b"EPSM").unwrap();
+    // An unknown tag is skipped, which is how the section is left out here.
+    old[at..at + 4].copy_from_slice(b"????");
+    nes.restore(&old).unwrap();
+    let fresh = Nes::from_rom(DIRECT).unwrap();
+    assert_eq!(
+        registers(nes.epsm().unwrap()),
+        registers(fresh.epsm().unwrap())
+    );
+}
+
+/// The port's own fields: values it cannot have, and combinations it cannot be
+/// in, refuse the whole state. The user's ROM stays through a load.
+#[test]
+fn the_ports_fields_are_checked() {
+    let mut nes = running_timer();
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
+    let good = nes.snapshot();
+    // Tag, version and length, then the clock phase (8 bytes), OUT1, the latched
+    // bits, and the delayed edge: waiting, rising, countdown.
+    let port = find(&good, b"EPSM").unwrap() + 4 + 1 + 4;
+    let edge = port + 10;
+    let refused = |nes: &mut Nes, at: usize, bytes: &[u8]| {
+        let mut damaged = good.clone();
+        damaged[at..at + bytes.len()].copy_from_slice(bytes);
+        assert!(
+            nes.restore(&damaged).is_err(),
+            "{bytes:02X?} at +{}",
+            at - port
+        );
+        assert!(nes.snapshot() == good);
+    };
+    refused(&mut nes, port, &[0xFF; 8]);
+    refused(&mut nes, port + 8, &[2]);
+    refused(&mut nes, edge, &[2, 0, 1]);
+    refused(&mut nes, edge, &[1, 2, 1]);
+    refused(&mut nes, edge, &[1, 0, 3]);
+    refused(&mut nes, edge, &[1, 1, 0]);
+    refused(&mut nes, edge, &[0, 1, 0]);
+    refused(&mut nes, edge, &[0, 0, 1]);
+    for edge_state in [[0, 0, 0], [1, 0, 1], [1, 1, 2]] {
+        let mut valid = good.clone();
+        valid[edge..edge + 3].copy_from_slice(&edge_state);
+        nes.restore(&valid).unwrap();
+        assert!(nes.snapshot() == valid, "{edge_state:?}");
+    }
+    assert!(nes.epsm().unwrap().has_rhythm_rom());
+}
+
+/// A chip field the hardware cannot hold refuses the whole state.
+#[test]
+fn a_damaged_section_is_refused() {
+    let mut nes = running_timer();
+    let before = nes.snapshot();
+    let mut damaged = before.clone();
+    let at = find(&damaged, b"EPSM").unwrap();
+    let end = damaged.len().min(at + 1600);
+    damaged[at + 16..end].fill(0xFF);
+    assert!(nes.restore(&damaged).is_err());
+    assert!(nes.snapshot() == before);
+}

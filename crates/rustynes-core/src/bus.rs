@@ -3536,6 +3536,16 @@ impl SystemBus {
                 &r.encode(),
             );
         }
+        // v3.7.5 (D7): likewise only with the board attached, so every other
+        // game's state is unchanged.
+        if let Some(port) = &self.epsm {
+            save_state::write_section(
+                out,
+                save_state::tag::EPSM,
+                EPSM_SECTION_VERSION,
+                &port.encode(),
+            );
+        }
     }
 
     /// Apply a previously snapshotted blob *to the bus and chips*. The CPU
@@ -3592,6 +3602,7 @@ impl SystemBus {
         let mut saw_apu = false;
         let mut saw_map = false;
         let mut tape = None;
+        let mut epsm = None;
         for s in save_state::SectionIter::new(&data[body_off..]) {
             let s = s?;
             match s.tag {
@@ -3660,6 +3671,7 @@ impl SystemBus {
                     }
                     tape = Some(crate::data_recorder::DataRecorder::decode(s.body)?);
                 }
+                save_state::tag::EPSM => epsm = self.decode_epsm(s.version, s.body)?,
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
                     // so cross-version files load when they include
@@ -3686,6 +3698,7 @@ impl SystemBus {
         // state saved with none detaches one, as an empty port unplugs a
         // device.
         self.data_recorder = tape;
+        self.adopt_epsm(epsm);
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
         // IRQ revision, which is configuration rather than console state, so
         // re-apply the configured override (`None` = the header's). Without
@@ -5152,6 +5165,9 @@ impl Bus for SystemBus {
         (self.mapper_caps.irq_source && self.mapper.irq_pending())
             || self.apu.irq_line()
             || self.vs_external_irq
+            // v3.7.5: the EPSM's YMF288 pulls the same open-drain line for its
+            // timers. Games rely on it to tell whether the board is there.
+            || self.epsm.as_deref().is_some_and(|port| port.chip.irq())
             // v2.5.1 (ADR 0038). Level-sensitive and OR'd, exactly like
             // `vs_external_irq` beside it -- which is the precedent: an external
             // IRQ source already joins the wire-OR here, and this is the same
@@ -5364,6 +5380,44 @@ impl Bus for SystemBus {
 // page (oldid 24689); no emulator source. The bus owns the chip because the
 // EPSM sits on the expansion port, outside any cartridge.
 impl SystemBus {
+    /// Read the `EPSM` save-state section; `None` when this machine has no EPSM.
+    fn decode_epsm(&self, version: u8, body: &[u8]) -> Result<Option<EpsmPort>, SnapshotError> {
+        let Some(port) = &self.epsm else {
+            return Ok(None);
+        };
+        let tag = || save_state::tag_string(save_state::tag::EPSM);
+        if version != EPSM_SECTION_VERSION {
+            return Err(SnapshotError::VersionMismatch {
+                tag: tag(),
+                file_version: version,
+                chip_supports: EPSM_SECTION_VERSION,
+            });
+        }
+        port.decode(body)
+            .map(Some)
+            .map_err(|reason| SnapshotError::SectionInvalid { tag: tag(), reason })
+    }
+
+    /// Take over the EPSM a state held. A state from before v3.7.5 has none: the
+    /// chip is then as after power-on, silent until the game sets it up again,
+    /// not whatever this one was playing.
+    fn adopt_epsm(&mut self, loaded: Option<EpsmPort>) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            match loaded {
+                Some(loaded) => *port = loaded,
+                None => port.power_cycle(),
+            }
+        }
+    }
+
+    /// Give the EPSM's rhythm unit the user's sample ROM, or take it away. Does
+    /// nothing without an EPSM.
+    pub fn set_epsm_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.chip.set_rhythm_rom(rom);
+        }
+    }
+
     /// The attached YMF288, if the cartridge names the EPSM.
     #[must_use]
     pub fn epsm(&self) -> Option<&Ymf288> {
@@ -5392,6 +5446,9 @@ impl SystemBus {
         }
     }
 }
+
+/// Version of the `EPSM` save-state section.
+const EPSM_SECTION_VERSION: u8 = 1;
 
 /// The EPSM on the expansion port: the YMF288 and the state of the universal
 /// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
@@ -5472,10 +5529,59 @@ impl EpsmPort {
         }
     }
 
+    /// The `EPSM` save-state section: the port's own state, then the chip's. Always
+    /// the same length. The clock ratio follows from the cartridge's region.
+    fn encode(&self) -> Vec<u8> {
+        let mut out = self.acc.to_le_bytes().to_vec();
+        let (waiting, rising, countdown) = match self.delayed {
+            EpsmDelay::None => (false, false, 0),
+            EpsmDelay::Armed { rising, countdown } => (true, rising, countdown),
+        };
+        out.extend([
+            u8::from(self.out1),
+            self.rise,
+            u8::from(waiting),
+            u8::from(rising),
+            countdown,
+        ]);
+        out.extend(self.chip.snapshot());
+        out
+    }
+
+    /// This port with the state in `data`; the reverse of [`Self::encode`].
+    fn decode(&self, data: &[u8]) -> Result<Self, alloc::string::String> {
+        let (acc, rest) = data
+            .split_first_chunk::<8>()
+            .ok_or("the port's state is too short")?;
+        let (&[out1, rise, waiting, rising, countdown], chip) = rest
+            .split_first_chunk::<5>()
+            .ok_or("the port's state is too short")?;
+        let acc = u64::from_le_bytes(*acc);
+        // A waiting edge has one or two cycles to go; without one both are 0.
+        let edge = matches!((waiting, rising, countdown), (0, 0, 0) | (1, 0 | 1, 1 | 2));
+        if acc >= self.den || out1 > 1 || !edge {
+            return Err("a port field is out of range".into());
+        }
+        let mut port = self.clone();
+        port.acc = acc;
+        port.out1 = out1 != 0;
+        port.rise = rise;
+        port.delayed = if waiting == 0 {
+            EpsmDelay::None
+        } else {
+            EpsmDelay::Armed {
+                rising: rising != 0,
+                countdown,
+            }
+        };
+        port.chip.restore(chip).map_err(|e| format!("{e}"))?;
+        Ok(port)
+    }
+
     /// The console's power cycle: the chip and the protocol state return to
     /// power-on; the clock ratio is the cartridge's region and stays.
     fn power_cycle(&mut self) {
-        self.chip = Ymf288::new(self.chip.clock_hz());
+        self.chip = self.chip.power_cycled();
         self.acc = 0;
         self.out1 = false;
         self.rise = 0;

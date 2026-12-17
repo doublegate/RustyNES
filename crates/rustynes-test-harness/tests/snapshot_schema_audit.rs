@@ -739,10 +739,7 @@ const CHIPS: &[Chip] = &[
                 "output-only: cycle-trace scratch for the debug-hooks trace record",
             ),
         ],
-        known_gaps: &[(
-            "epsm",
-            "v3.7.5 D7 serializes the EPSM; until then a save state of an EPSM ROM does not restore the YMF288 or its $4016 protocol and clock state (all in the boxed EpsmPort)",
-        )],
+        known_gaps: &[],
     },
 ];
 
@@ -1104,12 +1101,11 @@ fn known_gaps_are_exactly_as_recorded() {
         .iter()
         .flat_map(|c| c.known_gaps.iter().map(|(f, _)| (c.label, *f)))
         .collect();
-    // v3.7.5 D5 attached the EPSM to the bus before D7 serializes it: this
-    // one (the boxed EpsmPort: the chip and its protocol and clock state) is
-    // that admission, closed by D7's snapshot section in the same release.
+    // The last one closed was the EPSM's port, listed from its attachment (v3.7.5
+    // D5) until D7 gave it a snapshot section in the same release.
     assert_eq!(
         recorded,
-        vec![("SystemBus", "epsm"),],
+        Vec::<(&str, &str)>::new(),
         "the set of known save-state gaps changed — update this list, and say so in the \
          CHANGELOG if one was closed",
     );

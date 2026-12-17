@@ -27,6 +27,20 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The EPSM is part of save states (v3.7.5, in progress)**, and so of rewind,
+  run-ahead and netplay. Other games' states are unchanged. An older state of an
+  EPSM game loads with the chip silent until the game sets it up again.
+- **The EPSM's timer interrupts reach the CPU (v3.7.5, in progress).** Games use
+  one to find out whether the board is there; without it, at least one falls back
+  to its ordinary soundtrack.
+  `EMULATION_EPOCH` rises to 12 for it: movies and netplay peers from earlier
+  versions are refused. Games without the EPSM are unchanged.
+- **The EPSM's SSG and rhythm units (v3.7.5, in progress; not yet mixed into
+  the sound).** The SSG's three square waves, noise and envelope, written from
+  Yamaha's documents and the nesdev wiki; and the six drums, played from a ROM
+  the user supplies. RustyNES ships no Yamaha data, and without the ROM the
+  drums are silent. The drums' decoder was measured on a black-box emulator
+  apart from its published step table, so they are BestEffort.
 - **The EPSM's FM unit (v3.7.5, in progress; not yet mixed into the sound).**
   Six channels of four operators with the eight algorithms, self-feedback,
   detune, envelopes with the SSG-type shapes, the LFO, and channel 3's special

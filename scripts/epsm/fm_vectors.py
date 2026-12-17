@@ -33,6 +33,7 @@ CLOCK = 144 * 4000
 SPAN = 12  # recording samples per chip sample
 KEY = 10  # the block at which the cases key on
 ROMS = {"ym2608_adpcm_rom.bin": 8192, "ym2413_instruments.bin": 144, "dl-1425.bin": 24576}
+RHYTHM_ROM = "ym2608_adpcm_rom.bin"
 SLOT = (0x0, 0x8, 0x4, 0xC)  # register offsets of S1, S2, S3, S4 [YM2608 manual]
 
 
@@ -192,12 +193,17 @@ def vgm(events, blocks):
     return bytes(data)
 
 
-def record(work, events, blocks):
-    """Play ``events`` and return the two channels of the 48 kHz recording."""
+def record(work, events, blocks, rhythm=bytes(8192)):
+    """Play ``events`` and return the two channels of the 48 kHz recording.
+
+    ``rhythm`` is the 8 KiB of drum data to give the chip; zeros by default.
+    """
+    if len(rhythm) != ROMS[RHYTHM_ROM]:
+        raise SystemExit("the drum data must be 8 KiB")
     for device in ("ym2608", "ym2413", "qsound", "vgmplay"):
         (work / "roms" / device).mkdir(parents=True, exist_ok=True)
         for name, size in ROMS.items():
-            (work / "roms" / device / name).write_bytes(bytes(size))
+            (work / "roms" / device / name).write_bytes(rhythm if name == RHYTHM_ROM else bytes(size))
     (work / "case.vgm").write_bytes(vgm(events, blocks))
     seconds = int(blocks * TICKS / 44100) + 3
     command = ["mame", "vgmplay", "-noreadconfig", "-rompath", str(work / "roms"), "-quik", str(work / "case.vgm")]
@@ -205,13 +211,25 @@ def record(work, events, blocks):
     command += ["-seconds_to_run", str(seconds), "-nothrottle", "-skip_gameinfo", "-homepath", str(work / "home")]
     for d in ("cfg", "nvram", "diff", "state", "snapshot"):
         command += [f"-{d}_directory", str(work / d)]
-    subprocess.run(command, capture_output=True, timeout=180, cwd=work, check=True)
+    run = subprocess.run(command, capture_output=True, timeout=180, cwd=work, check=False)
+    if run.returncode != 0:
+        raise SystemExit(f"mame failed ({run.returncode}): {run.stderr.decode(errors='replace')[-500:]}")
     with wave.open(str(work / "case.wav")) as f:
-        assert (f.getframerate(), f.getnchannels(), f.getsampwidth()) == (48000, 2, 2)
+        if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (48000, 2, 2):
+            raise SystemExit("unexpected recording format")
         a = array.array("h", f.readframes(f.getnframes()))
     if sys.byteorder == "big":
         a.byteswap()
     return a[0::2], a[1::2]
+
+
+def save(stem, text, samples):
+    """Write the pair of fixture files."""
+    # Both files are written in full before either replaces the old pair.
+    for suffix, data in ((".vec", ("\n".join(text) + "\n").encode()), (".bin", samples.tobytes())):
+        stem.with_name(stem.name + suffix + ".new").write_bytes(data)
+    for suffix in (".vec", ".bin"):
+        stem.with_name(stem.name + suffix + ".new").replace(stem.with_name(stem.name + suffix))
 
 
 def main():
@@ -243,11 +261,7 @@ def main():
         print(f"{name}: peak {max(map(abs, picked))}", flush=True)
     if sys.byteorder == "big":
         samples.byteswap()
-    # Both files are written in full before either replaces the old pair.
-    for suffix, data in ((".vec", ("\n".join(text) + "\n").encode()), (".bin", samples.tobytes())):
-        stem.with_suffix(suffix + ".new").write_bytes(data)
-    for suffix in (".vec", ".bin"):
-        stem.with_suffix(suffix + ".new").replace(stem.with_suffix(suffix))
+    save(stem, text, samples)
 
 
 if __name__ == "__main__":

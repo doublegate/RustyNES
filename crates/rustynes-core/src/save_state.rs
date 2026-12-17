@@ -80,6 +80,9 @@ pub mod tag {
     /// v3.7.4 — the Famicom Data Recorder (tape and transport). Written only
     /// while a recorder is attached; see `crate::data_recorder`.
     pub const TAPE: [u8; 4] = *b"TAPE";
+    /// The EPSM: the YMF288 and its port (v3.7.5). Written only when the
+    /// cartridge names the board.
+    pub const EPSM: [u8; 4] = *b"EPSM";
     /// Optional UI thumbnail (128x120 RGBA8 nearest-neighbor of the current
     /// framebuffer). NOT part of the deterministic save-state contract --
     /// frontends use it for slot pickers. See ADR 0003.

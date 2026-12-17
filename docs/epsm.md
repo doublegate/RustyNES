@@ -405,9 +405,11 @@ cases, 255,520 samples). These are facts about that emulator.
   72 and 1152 with worked figures, so RustyNES follows them until a
   measurement says otherwise. On the EPSM the timers make no sound, so the
   choice moves no audio.
-- **Whether `/IRQ` reaches the NES is NOT STATED** for the EPSM board (open
-  question 1). Until a source says so, the timers set status flags and raise
-  no CPU interrupt.
+- **`/IRQ` reaches the NES.** The wiki does not say so, but a published game
+  (Sonic the Hedgehog Vol. 2 v1.7b, whose readme names the hardware) finds the
+  board only if timer A interrupts the CPU, and MesenCE 2.2.1, run as a black
+  box, delivers that interrupt. RustyNES joins the chip's level to the CPU's
+  other interrupt sources (2026-12-17). No schematic was checked.
 
 ## SSG unit
 
@@ -442,6 +444,10 @@ register-compatible with the YM2149 / AY-3-8910 family [DS]; [AM].
   same) [AM]. The dB per step is **NOT STATED** by Yamaha; RustyNES uses
   [5B]'s level curve.
 
+- **To the output rate.** How the SSG reaches the 55.5 kHz output is **NOT
+  STATED**. RustyNES averages it over each sample's 144 master cycles, so that
+  high tones do not fold back as false low ones.
+
 ## Rhythm unit
 
 Six fixed ADPCM voices played from a built-in ROM: bass drum, snare drum, top
@@ -461,11 +467,10 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 63 steps of 0.75 dB below the maximum give -47.25 dB [AM]; RustyNES follows the step size.
 
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
-bundles or downloads them. How the user provides them (file name, size and
-the hash that recognises them) is settled with the decoder under
-`T-EPSM-RHYTHM-DECODER`, with a notice when the file is
-missing and a separate one when it does not match. The loading comes with
-the decoder.
+bundles or downloads them. The chip takes the 8 KiB ROM through
+`Ymf288::set_rhythm_rom`; without it every register works and the drums are
+silent. Finding the file, recognising it by hash and the notices for a missing
+or wrong one belong to the frontend and the libretro core (plan D8 and D9).
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
@@ -486,11 +491,13 @@ maintainer put the drums back into v3.7.5, after the SSG unit:
   [DIALOGIC].
 - **Everything else was measured** on a black-box emulator [BLACKBOX] playing a
   rhythm ROM of our own design, with the candidates written down before the
-  run. Dialogic's other details were among them and were rejected.
+  run. Dialogic's other details were among them and were rejected. The level
+  rule is the exception: it was read off the recordings and then checked at all
+  64 settings from 0 to 63 steps.
 
 | Detail | Value | Source |
 | --- | --- | --- |
-| Step table | 49 entries, 16 to 1552 | [DIALOGIC] |
+| Step table | 49 entries, 16 to 1552: `16 x 1.1^n`, rounded down | [DIALOGIC] |
 | Change per nibble, magnitude `m` | `((2m + 1) * step) >> 3`, bit 3 is the sign | [BLACKBOX] |
 | Index change for `m` = 0-7 | -1, -1, -1, -1, +2, +5, +7, +9, kept in 0-48 | [BLACKBOX] |
 | Accumulator | 12 bits signed, **wraps**; 0, with index 0, at key-on | [BLACKBOX] |
@@ -504,6 +511,29 @@ maintainer put the drums back into v3.7.5, after the SSG unit:
 | Hi-hat | `$1B80` | 384 | 432 |
 | Tom-tom | `$1D00` | 640 | 864 |
 | Rim shot | `$1F80` | 128 | 864 |
+
+| Detail | Value | Source |
+| --- | --- | --- |
+| Level | with `a` steps of attenuation in all, the accumulator times `(15 - a % 8) / 2`, halved every eight steps, rounded down to a multiple of 4 | [BLACKBOX] |
+| Grid | drums step every 3 (or 6) output samples on a grid that the key-on does not move | [BLACKBOX] |
+| Key-on | silent at once, sounding from the next grid step; on a sounding drum it starts over | [BLACKBOX] |
+| Stop, end | the last value holds until the next grid step, then silence | [BLACKBOX] |
+
+**Where the emulator and Yamaha disagree, RustyNES follows Yamaha:** the
+emulator is silent from 63 steps of attenuation down, but the manual prints
+about -47.5 dB for the lowest total level, so the level keeps falling instead.
+From there down results are rounded toward zero, our choice, so that a faint
+drum leaves no offset.
+
+**With the real ROM** (2026-12-17, a local copy that is not in the repository;
+8192 bytes, SHA-256
+`53afd0fa9c62eda3e2be939e23f3adf48a2af8ad37bb1640261726c5d5adeba8`, SHA-1
+`50b6c3e288eaa12ad275d4f323267bb72b0445df`, two copies from different places
+identical, though both may descend from one dump): all six drums match the
+emulator in every one of 36,700 samples each. WAV files of the drums from an
+unrelated sample library, whose origin is not stated, correlate 0.87 to 0.99
+with the decoded ROM at the expected rates. Neither is evidence from a real
+chip.
 
 The layout is printed in the README of the YM2608-Rhythm-Data-Builder tool and
 each address, length and rate was confirmed by measurement. 432 cycles is the
@@ -544,8 +574,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   `rustynes_apu::ymf288::Ymf288` (no_std). Implemented so far: both register
   banks and address latches, the frequency latches, the busy windows by
   mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
-  and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
-  (D1, D2), mixing (D6) and save states (D7). The G1 tests beside the module
+  and frequency observers for FM and SSG. The FM, SSG and rhythm
+  units make samples and the whole state is saved. Not yet: mixing (D6). The G1 tests beside the module
   pin the numbers in this spec.
 - **Bus wiring (D5).** `Cartridge::epsm` is set for a valid NES 2.0 header
   with console type 3 and extended console type `$4`, and the bus then owns
@@ -570,8 +600,7 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   not reach the chip (the expansion port carries no /RESET): registers, the
   OUT1 level and a half-finished write survive, and only an edge still
   waiting for its GET cycle is dropped; whether the 2A03 clears its OUT
-  register on reset is **NOT STATED**. The chip's state is not in save
-  states yet (D7), so a save state of an EPSM ROM does not restore it.
+  register on reset is **NOT STATED**.
 - **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
   The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and
   RustyNES agrees. Its DMC DMA sync is said to leave a PUT cycle, but the
@@ -595,8 +624,14 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
-  two-edge latch state, the rhythm decoder's included.
+- **Save states.** An `EPSM` section (version 1) is written only while the board
+  is attached, so other games' states are unchanged. It holds the whole chip
+  (registers, address and frequency latches, busy time, timers, every FM, SSG
+  and drum voice) and the port (the `$4016` two-edge protocol and the 8 MHz
+  clock's phase), always at the same length. The user's rhythm ROM is not in it.
+  Loading refuses impossible values. A state of an EPSM game from before v3.7.5
+  has no section: it loads, with the chip as after power-on. Run-ahead and
+  netplay load states constantly, so a chip outside the state would break both.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 
@@ -604,7 +639,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
 
 Questions 1-6 are the plan's; 7 onward were found while writing this spec.
 
-1. Is the YMF288's `/IRQ` wired to the NES on the EPSM board?
+1. *Settled by software evidence* (2026-12-17, "Timers"): the YMF288's
+   `/IRQ` is wired to the NES. A schematic would confirm it.
 2. Are the YMF288 rhythm samples identical to the YM2608's? [288] says
    "YM2608B compatible" only.
 3. The rhythm ROM: the layout, rates and decoding algorithm are *settled as
