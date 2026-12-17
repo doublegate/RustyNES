@@ -30,6 +30,7 @@ on this corpus.
 | [`m22/`](./m22/) | NewRisingSun's VRC2 (mapper 22) CHR-banking smoke test. | NewRisingSun (aggregated in `christopherpow/nes-test-roms`) | No licence stated (aggregator) |
 | [`mmc1_a12/`](./mmc1_a12/) | Bregalad's MMC1 + PPU A12 transition test (control case for the MMC3 A12-IRQ axis); this row said tepples until 2026-11-15. | Bregalad (title screen "(C) 2010 BREGALAD"; aggregated) | No licence stated (aggregator) |
 | [`dap/`](./dap/) | The `rustynes-dap` fixtures: `dapdemo.c` built by cc65 and by llvm-mos (`build.py`), with their `.dbg` / ELF debug information. | RustyNES (the C file); the toolchains' runtime libraries | CC0-1.0 (the C file); zlib / Apache-2.0 WITH LLVM-exception (the linked runtimes) |
+| [`epsm/`](./epsm/) | The v3.7.5 EPSM register-path ROMs (`build.py`): one fixed table of YMF288 writes, through `$401C-$401F` and through the universal `$4016` protocol, plus the table itself for the G2 tests. | RustyNES | CC0-1.0 |
 | [`external/`](./external/) | **gitignored.** Reserved for end-user-provided commercial dumps. See [`external/README.md`](./external/README.md). | n/a | n/a |
 
 ## Mapper coverage matrix (committed ROMs)

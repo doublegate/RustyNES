@@ -124,7 +124,8 @@ provenance comments stay as they are.
 The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
 software as "4 M2 cycles" per access, 41 after `$10` and 43 after `$28`. What
 a write inside a busy window does on hardware (dropped or accepted) is **NOT
-STATED** (open question 5); RustyNES accepts it and the debugger flags it.
+STATED** (open question 5); RustyNES accepts it, never lets it shorten the
+window already running, and the debugger flags it.
 
 ## Register map
 
@@ -332,7 +333,10 @@ of the frequency table is not printed beside it; the manual's nominal clock is
   flag on overflow; RESET 1 clears the flag and reads back 0 [AM].
 - `$29` D1/D0 let the flags drive `/IRQ` (open drain) [AM]; [288].
 - Whether a counter reloads on overflow, and what a write to `$24-$26` does to
-  a running timer, are **NOT STATED** (open question 14).
+  a running timer, are **NOT STATED** (open question 14). Until it is
+  answered RustyNES reloads on overflow and keeps counting, applies a new
+  `$24-$26` value at the next reload, and restarts a counter only on a LOAD
+  0 to 1 edge (rewriting `$27` with LOAD still set does not restart it).
 - **The periods themselves are questioned** (open question 17). The 72 and
   1152 match the 3-channel YM2203, whose FM sample period is f_M / 72; on the
   6-channel chips one FM sample is f_M / 144, and a reviewer argued the timers
@@ -452,6 +456,14 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
 
 ## Emulation notes
 
+- **Where it lives, and what exists.** The chip is
+  `rustynes_apu::ymf288::Ymf288` (no_std). Implemented so far: both register
+  banks and address latches, the frequency latches, the busy windows by
+  mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
+  and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
+  (D1, D2), the bus wiring (D5), mixing (D6) and save states (D7). The G1
+  tests beside the module pin the numbers in this spec.
+
 - **Accuracy level.** The register interface, timers, pitch formulas and
   tables, and the SSG are specified by documentation and can be exact. The FM
   operator's internal arithmetic (tables, widths, envelope stepping) is not
@@ -497,6 +509,10 @@ Questions 1-6 are the plan's; 7 onward were found while writing this spec.
     master clocks, or twice that (one tick per FM sample of f_M / 144)?
 18. One address register for both banks, or one per bank, as [EPSM-A]
     states?
+19. The frequency high-byte latch (`$A4-$A6`, `$AC-$AE`): one held byte per
+    channel, as RustyNES models it, or one shared per bank, so that `$A4`
+    then `$A1` would give channel 2 the byte written for channel 1? The
+    manual states only the write order.
 
 Questions 8, 10, 11 and 13 were settled on 2026-12-15 by reading the
 rendered pages of the Yamaha PDFs, where the text extraction was illegible;
