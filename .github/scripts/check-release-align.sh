@@ -7,20 +7,23 @@
 # string could drift apart unnoticed. Checks:
 #
 #   1. release.yml sets CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS exactly
-#      once and pgo.yml at least once (its `pgo` and `bolt` jobs), every copy
-#      a double-quoted one-line string, all of them identical and non-empty.
+#      once and pgo.yml exactly twice (its `pgo` and `bolt` jobs), every copy
+#      a double-quoted one-line string with at least one non-blank character,
+#      all of them identical.
 #   2. Neither file mentions RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or
 #      CARGO_BUILD_RUSTFLAGS outside a comment: as a YAML key, a shell
 #      assignment, or a line written to GITHUB_ENV. Cargo prefers the first
 #      two to every per-triple entry, so either would silently drop the
 #      alignment. Deliberately conservative: it covers every job in both
 #      files, and an unrelated job that needs one must be reasoned about here.
-#   3. Every `cargo install cargo-pgo` in pgo.yml pins --version 0.3.0, the
-#      version verified to keep per-triple rustflags next to both
-#      -Cprofile-generate and -Cprofile-use. A different version must be
-#      re-verified before this pin moves.
+#   3. pgo.yml installs cargo-pgo at least once, and every non-comment line
+#      that installs it, in any argument order, pins 0.3.0 (`--version 0.3.0`
+#      or `cargo-pgo@0.3.0`): the version verified to keep per-triple
+#      rustflags next to both -Cprofile-generate and -Cprofile-use. A
+#      different version must be re-verified before this pin moves.
 #   4. The pinned rustc accepts the flags while compiling a small function
-#      with branches, so LLVM parses them and emits code under them.
+#      with branches for x86_64-unknown-linux-gnu, so LLVM parses them and
+#      emits code under them for the target they ship on.
 #   5. The probe can fail: a misspelled option must be rejected with LLVM's
 #      "Unknown command line argument", so check 4 is not passing vacuously.
 #
@@ -41,14 +44,14 @@ values_in() {
   # rather than a confusing rustc failure later.
   local file="$1" line
   while IFS= read -r line; do
-    if [[ "$line" =~ ^[[:space:]]+${key}:[[:space:]]*\"([^\"]+)\"[[:space:]]*$ ]]; then
+    if [[ "$line" =~ ^[[:space:]]*${key}:[[:space:]]*\"([^\"]*[^\"[:space:]][^\"]*)\"[[:space:]]*$ ]]; then
       printf '%s\n' "${BASH_REMATCH[1]}"
     else
-      echo "FAIL: ${file#"$root"/}: ${key} must be a double-quoted one-line value:" >&2
+      echo "FAIL: ${file#"$root"/}: ${key} must be a double-quoted, non-blank one-line value:" >&2
       echo "  $line" >&2
       return 1
     fi
-  done < <(grep -E "^[[:space:]]+${key}:" "$file" || true)
+  done < <(grep -E "^[[:space:]]*${key}:" "$file" || true)
 }
 
 tmp="$(mktemp -d)"
@@ -62,8 +65,8 @@ if [ "${#rel[@]}" -ne 1 ]; then
   echo "FAIL: expected exactly one ${key} in release.yml, found ${#rel[@]}" >&2
   exit 1
 fi
-if [ "${#pg[@]}" -lt 1 ]; then
-  echo "FAIL: pgo.yml no longer sets ${key}" >&2
+if [ "${#pg[@]}" -ne 2 ]; then
+  echo "FAIL: expected ${key} in both pgo.yml jobs (pgo, bolt), found ${#pg[@]}" >&2
   exit 1
 fi
 flags="${rel[0]}"
@@ -82,13 +85,20 @@ for f in "$release" "$pgo"; do
   if grep -nE '(^|[^A-Z_])(CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|RUSTFLAGS)([^A-Z_]|$)' "$f" |
     grep -vE '^[0-9]+:[[:space:]]*#'; then
     echo "FAIL: ${f#"$root"/} sets or mentions a RUSTFLAGS variable outside a comment;" >&2
-    echo "      cargo prefers it to ${key}" >&2
+    echo "      RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace ${key}," >&2
+    echo "      and CARGO_BUILD_RUSTFLAGS competes with it for any other target" >&2
     exit 1
   fi
 done
 echo "ok: neither workflow sets RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or CARGO_BUILD_RUSTFLAGS"
 
-if grep -nE 'cargo install cargo-pgo' "$pgo" | grep -vE -- '--version 0\.3\.0([^0-9]|$)'; then
+installs="$(grep -nE 'cargo[[:space:]]+(\+[^[:space:]]+[[:space:]]+)?install([[:space:]].*)?[[:space:]]cargo-pgo' "$pgo" |
+  grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+if [ -z "$installs" ]; then
+  echo "FAIL: found no cargo-pgo install line in pgo.yml to check" >&2
+  exit 1
+fi
+if printf '%s\n' "$installs" | grep -vE -- '(--version[[:space:]=]+0\.3\.0|cargo-pgo@0\.3\.0)([^0-9.]|$)'; then
   echo "FAIL: pgo.yml installs a cargo-pgo other than 0.3.0; re-verify that it keeps" >&2
   echo "      per-triple rustflags (docs/performance.md) before moving this pin" >&2
   exit 1
@@ -112,7 +122,7 @@ probe() {
   # Compile the probe with the given flags; its exit status is rustc's.
   local -a extra
   read -r -a extra <<<"$1"
-  rustc --crate-type lib --crate-name align_probe -O \
+  rustc --crate-type lib --crate-name align_probe -O --target x86_64-unknown-linux-gnu \
     -o "$tmp/probe.rlib" "${extra[@]}" "$tmp/probe.rs" 2>"$tmp/err"
 }
 
