@@ -26,6 +26,9 @@
 //! arrive between samples, so a key-on still lets the old note's sample out
 //! and is heard one sample later.
 
+use super::Ymf288StateError;
+use super::state::Codec;
+
 /// Attenuation at which an operator is silent, in envelope units of 0.09375 dB.
 const MAX_ATTENUATION: u16 = 0x3FF;
 /// The SSG-type envelope turns over at this attenuation.
@@ -467,6 +470,40 @@ impl Fm {
 
     pub(super) const fn output(&self) -> [i32; 2] {
         self.output
+    }
+
+    /// Save or load; see the `state` module.
+    pub(super) fn visit(&mut self, c: &mut impl Codec) -> Result<(), Ymf288StateError> {
+        for slot in self.slots.iter_mut().flatten() {
+            c.u32("FM phase", &mut slot.phase, 0xF_FFFF)?;
+            c.u16("FM envelope", &mut slot.envelope, MAX_ATTENUATION)?;
+            let mut stage = slot.stage as u8;
+            c.u8("FM envelope stage", &mut stage, 3)?;
+            slot.stage = match stage {
+                0 => Phase::Attack,
+                1 => Phase::Decay,
+                2 => Phase::Sustain,
+                _ => Phase::Release,
+            };
+            c.flag("FM key", &mut slot.keyed)?;
+            c.flag("FM inversion", &mut slot.inverted)?;
+        }
+        for output in self.feedback.iter_mut().flatten() {
+            // 13 bits and a sign.
+            c.i32("FM feedback", output, 0x1FFF)?;
+        }
+        c.u8("FM envelope divider", &mut self.envelope_divider, 2)?;
+        c.u16("FM envelope counter", &mut self.envelope_counter, 0x3FFF)?;
+        // One byte: 0 while the LFO is off, else the count plus one.
+        let longest = LFO_PERIOD[0];
+        let mut divider = self.lfo_divider.map_or(0, |count| count + 1);
+        c.u8("LFO divider", &mut divider, longest)?;
+        self.lfo_divider = divider.checked_sub(1);
+        c.u8("LFO counter", &mut self.lfo_counter, 0x7F)?;
+        for side in &mut self.output {
+            c.i32("FM output", side, 0x8000)?;
+        }
+        Ok(())
     }
 
     /// `$28`: bits 7-4 key S4-S1 and bits 2-0 name the channel (3 and 7 name

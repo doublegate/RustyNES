@@ -574,8 +574,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   `rustynes_apu::ymf288::Ymf288` (no_std). Implemented so far: both register
   banks and address latches, the frequency latches, the busy windows by
   mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
-  and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
-  (D1, D2), mixing (D6) and save states (D7). The G1 tests beside the module
+  and frequency observers for FM and SSG. The FM, SSG and rhythm
+  units make samples and the whole state is saved. Not yet: mixing (D6). The G1 tests beside the module
   pin the numbers in this spec.
 - **Bus wiring (D5).** `Cartridge::epsm` is set for a valid NES 2.0 header
   with console type 3 and extended console type `$4`, and the bus then owns
@@ -600,8 +600,7 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   not reach the chip (the expansion port carries no /RESET): registers, the
   OUT1 level and a half-finished write survive, and only an edge still
   waiting for its GET cycle is dropped; whether the 2A03 clears its OUT
-  register on reset is **NOT STATED**. The chip's state is not in save
-  states yet (D7), so a save state of an EPSM ROM does not restore it.
+  register on reset is **NOT STATED**.
 - **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
   The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and
   RustyNES agrees. Its DMC DMA sync is said to leave a PUT cycle, but the
@@ -625,10 +624,14 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
-  two-edge latch state, the rhythm decoder's included. Until then loading a state leaves the
-  chip running as it was but stops its timers, so that no interrupt arrives
-  from the abandoned timeline; a game that times its music with them needs D7.
+- **Save states.** An `EPSM` section (version 1) is written only while the board
+  is attached, so other games' states are unchanged. It holds the whole chip
+  (registers, address and frequency latches, busy time, timers, every FM, SSG
+  and drum voice) and the port (the `$4016` two-edge protocol and the 8 MHz
+  clock's phase), always at the same length. The user's rhythm ROM is not in it.
+  Loading refuses impossible values. A state of an EPSM game from before v3.7.5
+  has no section: it loads, with the chip as after power-on. Run-ahead and
+  netplay load states constantly, so a chip outside the state would break both.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 

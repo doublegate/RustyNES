@@ -51,8 +51,9 @@ def cases():
     c["whole-2-end"] = ({0: base, KEY: strike(2)}, 6, "L", 880 * BLOCK + 400)
     c["whole-4-start"] = ({0: base, KEY: strike(4)}, 20, "L", 0)
     c["whole-4-end"] = ({0: base, KEY: strike(4)}, 6, "L", 180 * BLOCK + 360)
-    # The fixed grid: key-ons at each of its phases.
-    for at in (12, 13, 15):
+    # The fixed grid: key-ons at sample phases 0, 4 and 2 of six (and 0, 1 and 2
+    # of three). Blocks are an even number of samples, so odd phases are not here.
+    for at in (12, 13, 14):
         for v in (0, 4):
             c[f"grid-{v}-{at}"] = ({0: base, at: strike(v)}, 15, "L", 0)
     for a in (1, 7, 8, 20, 37, 62):
@@ -76,7 +77,9 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     data = drum_data()
     left, _ = record(work, note()[0], 40, data)
-    first = next(i for i, x in enumerate(left) if abs(x) > 3)
+    first = next((i for i, x in enumerate(left) if abs(x) > 3), None)
+    if first is None:
+        raise SystemExit("the calibration note is silent")
     start = first + 7 - SPAN  # see fm_vectors.main
     text, samples = [], array.array("h")
     for name, (events, blocks, side, skip) in cases().items():

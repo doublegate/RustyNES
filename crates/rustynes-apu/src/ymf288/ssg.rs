@@ -17,6 +17,9 @@
 //! rate is not stated. This model averages each output sample over its 144
 //! master cycles, which keeps high tones from folding back as false low ones.
 
+use super::Ymf288StateError;
+use super::state::{Codec, in_range};
+
 /// Every generator is clocked from the master clock divided by 32: a tone flips
 /// every `Tp` of these, an envelope step lasts `EP` and a noise bit `2 * NP`.
 const TICK_CYCLES: u32 = 32;
@@ -79,6 +82,23 @@ impl Ssg {
 
     pub(super) const fn output(&self) -> i32 {
         self.output
+    }
+
+    /// Save or load; see the `state` module.
+    pub(super) fn visit(&mut self, c: &mut impl Codec) -> Result<(), Ymf288StateError> {
+        for tone in &mut self.tones {
+            c.u16("SSG tone counter", &mut tone.counter, 0x0FFF)?;
+            c.flag("SSG tone level", &mut tone.high)?;
+        }
+        c.u8("SSG noise counter", &mut self.noise_counter, 2 * 0x1F)?;
+        c.u32("SSG noise register", &mut self.noise_shift, 0x1_FFFF)?;
+        // From zero the register would never leave zero.
+        in_range("SSG noise register", self.noise_shift != 0)?;
+        c.u32("SSG envelope counter", &mut self.envelope_counter, 0xFFFF)?;
+        c.u8("SSG envelope step", &mut self.envelope_step, 31)?;
+        c.u8("SSG envelope ramp", &mut self.envelope_ramp, 2)?;
+        c.flag("SSG clock phase", &mut self.half_tick)?;
+        c.i32("SSG output", &mut self.output, 3 * LEVEL[31].unsigned_abs())
     }
 
     /// Writing `$0D`, even with the same value, restarts the envelope.

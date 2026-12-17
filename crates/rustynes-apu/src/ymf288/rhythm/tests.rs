@@ -293,7 +293,10 @@ fn the_quietest_levels_have_no_offset() {
                 "{accumulator} at {attenuation}"
             );
         }
-        assert!(level(2047, attenuation) <= level(2047, attenuation - 1));
+        for accumulator in [2047, 900, -900, -2048] {
+            let quieter = level(accumulator, attenuation).abs();
+            assert!(quieter <= level(accumulator, attenuation - 1).abs());
+        }
     }
     // 63 steps is about -47 dB of 15,352; the quietest is the smallest step.
     assert_eq!(level(2047, 63), 60);

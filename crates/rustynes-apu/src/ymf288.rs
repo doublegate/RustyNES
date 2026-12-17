@@ -35,11 +35,15 @@
 //! [`Ymf288::run`]; the floating-point observers are pure functions of the
 //! registers and never feed back into the state.
 
+use alloc::vec::Vec;
+
 mod fm;
 mod rhythm;
 mod ssg;
+mod state;
 
 pub use rhythm::{RHYTHM_ROM_SIZE, RhythmRom};
+pub use state::Ymf288StateError;
 
 /// Master cycles per output sample: the FM prescaler's 6 times 24 operator
 /// slots [YMF288 data sheet: f_M / 144].
@@ -458,14 +462,55 @@ impl Ymf288 {
         chip
     }
 
-    /// Stop both timers and drop their flags, and `/IRQ` with them, as `$27` =
-    /// `0x30` would; channel 3's mode bit stays. For a host that moves to another
-    /// point in time without restoring the chip.
-    pub const fn stop_timers(&mut self) {
-        self.flags = 0;
-        self.regs[0][0x27] &= !0x0F;
-        self.timer_a_remaining = 0;
-        self.timer_b_remaining = 0;
+    /// The chip's whole state, always the same length. The clock and the user's
+    /// rhythm ROM are not part of it.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<u8> {
+        let mut writer = state::Writer::default();
+        // `visit` serves both directions, so it takes `&mut`; the copy is small
+        // and shares the ROM.
+        let written = self.clone().visit(&mut writer);
+        debug_assert!(
+            written.is_ok(),
+            "a field is out of its own range: {written:?}"
+        );
+        writer.0
+    }
+
+    /// Load a state from [`Self::snapshot`], keeping this chip's clock and ROM.
+    ///
+    /// # Errors
+    ///
+    /// Refuses data of the wrong length or with impossible values, and then
+    /// leaves the chip as it was.
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), Ymf288StateError> {
+        let mut loaded = self.clone();
+        let mut reader = state::Reader(data);
+        loaded.visit(&mut reader)?;
+        if !reader.0.is_empty() {
+            return Err(Ymf288StateError::TooLong);
+        }
+        *self = loaded;
+        Ok(())
+    }
+
+    fn visit(&mut self, c: &mut impl state::Codec) -> Result<(), Ymf288StateError> {
+        let [bank_a, bank_b] = &mut self.regs;
+        c.bytes(bank_a)?;
+        c.bytes(bank_b)?;
+        c.bytes(&mut self.address)?;
+        c.u32("busy time", &mut self.busy_remaining, BUSY_KEY_ON_CYCLES)?;
+        c.bytes(&mut self.pending_high)?;
+        c.bytes(&mut self.latched_high)?;
+        c.u32("timer A", &mut self.timer_a_remaining, 72 * 1024)?;
+        c.u32("timer B", &mut self.timer_b_remaining, 1152 * 256)?;
+        let flags = STATUS_TIMER_A | STATUS_TIMER_B;
+        c.u8("timer flags", &mut self.flags, flags)?;
+        c.u32("sample phase", &mut self.sample_phase, SAMPLE_CYCLES - 1)?;
+        c.u64(&mut self.elapsed)?;
+        self.fm.visit(c)?;
+        self.ssg.visit(c)?;
+        self.rhythm.visit(c)
     }
 
     /// Whether the rhythm unit has its sample ROM.

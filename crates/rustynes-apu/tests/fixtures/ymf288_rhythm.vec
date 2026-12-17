@@ -106,7 +106,7 @@ w 0 A 1B DF
 w 0 A 1C DF
 w 0 A 1D DF
 w 520 A 10 10
-case grid-0-15 600 L 0
+case grid-0-14 600 L 0
 w 0 A 11 3F
 w 0 A 18 DF
 w 0 A 19 DF
@@ -114,8 +114,8 @@ w 0 A 1A DF
 w 0 A 1B DF
 w 0 A 1C DF
 w 0 A 1D DF
-w 600 A 10 01
-case grid-4-15 600 L 0
+w 560 A 10 01
+case grid-4-14 600 L 0
 w 0 A 11 3F
 w 0 A 18 DF
 w 0 A 19 DF
@@ -123,7 +123,7 @@ w 0 A 1A DF
 w 0 A 1B DF
 w 0 A 1C DF
 w 0 A 1D DF
-w 600 A 10 10
+w 560 A 10 10
 case level-1 320 L 0
 w 0 A 11 3F
 w 0 A 18 DE

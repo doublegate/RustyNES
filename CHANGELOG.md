@@ -27,6 +27,9 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The EPSM is part of save states (v3.7.5, in progress)**, and so of rewind,
+  run-ahead and netplay. Other games' states are unchanged. An older state of an
+  EPSM game loads with the chip silent until the game sets it up again.
 - **The EPSM's timer interrupts reach the CPU (v3.7.5, in progress).** Games use
   one to find out whether the board is there; without it, at least one falls back
   to its ordinary soundtrack.

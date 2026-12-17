@@ -22,6 +22,8 @@
 //! RustyNES never contains, bundles or downloads Yamaha's samples (decision
 //! D-1). Without them every register works and the drums are silent.
 
+use super::Ymf288StateError;
+use super::state::Codec;
 use alloc::sync::Arc;
 
 /// Size of the rhythm ROM in bytes.
@@ -128,7 +130,7 @@ impl Voice {
         debug_assert!(attenuation <= 63 + 31, "two level registers' worth");
         let shift = 1 + (attenuation >> 3);
         if attenuation < 63 {
-            product >> shift & !3
+            (product >> shift) & !3
         } else {
             // Below where the recording goes silent. Rounding down would leave
             // every negative sample at -4, however quiet, so round to zero. The
@@ -177,6 +179,26 @@ impl Rhythm {
         self.output
     }
 
+    /// Save or load; see the `state` module. The ROM is the user's, so it is
+    /// neither written nor replaced.
+    pub(super) fn visit(&mut self, c: &mut impl Codec) -> Result<(), Ymf288StateError> {
+        for (voice, drum) in self.voices.iter_mut().zip(&DRUMS) {
+            c.flag("drum playing", &mut voice.playing)?;
+            c.u16("drum position", &mut voice.position, drum.bytes * 2)?;
+            let mut accumulator = i32::from(voice.accumulator);
+            c.i32("drum level", &mut accumulator, 2048)?;
+            voice.accumulator = i16::try_from(accumulator)
+                .map_err(|_| Ymf288StateError::OutOfRange("drum level"))?;
+            c.u8("drum step index", &mut voice.index, 48)?;
+        }
+        c.u8("drum grid", &mut self.grid, GRID - 1)?;
+        for side in &mut self.output {
+            // Six voices at 15 / 2 of 2048.
+            c.i32("drum output", side, 6 * 15_360)?;
+        }
+        Ok(())
+    }
+
     /// `$10`: bits 5-0 select drums, bit 7 stops them instead of starting them.
     /// A start is silent at once and sounds from the next grid step; a stop
     /// holds the last value until then.
@@ -187,7 +209,7 @@ impl Rhythm {
             return;
         }
         for (number, voice) in self.voices.iter_mut().enumerate() {
-            if data >> number & 1 == 0 {
+            if (data >> number) & 1 == 0 {
                 continue;
             }
             if data & 0x80 != 0 {
