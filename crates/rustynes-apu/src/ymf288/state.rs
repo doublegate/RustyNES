@@ -208,10 +208,8 @@ mod tests {
         }
     }
 
-    /// Fields at their very largest are still saved and loaded: the slowest LFO's
-    /// last count, and six full-level channels.
-    #[test]
-    fn the_largest_values_are_within_bounds() {
+    /// Six channels of four operators, all at full level and in step.
+    fn loud() -> Ymf288 {
         let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
         let mut reg = |b: bool, r: u8, v: u8| {
             chip.write(b, false, r);
@@ -232,7 +230,17 @@ mod tests {
         for channel in [0, 1, 2, 4, 5, 6] {
             reg(false, 0x28, 0xF0 | channel);
         }
-        reg(false, 0x22, 0x08);
+        chip
+    }
+
+    /// Fields at their very largest are still saved and loaded: the slowest LFO's
+    /// last count, and six full-level channels.
+    #[test]
+    fn the_largest_values_are_within_bounds() {
+        let mut chip = loud();
+        // The slowest LFO.
+        chip.write(false, false, 0x22);
+        chip.write(false, true, 0x08);
         let mut clipped = false;
         for _ in 0..400 {
             chip.run(SAMPLE_CYCLES);
@@ -242,6 +250,38 @@ mod tests {
             assert_eq!(other.output(), chip.output());
         }
         assert!(clipped, "never loud enough to clip");
+    }
+
+    /// The chip's output is the sum of its three units, clipped once at the end:
+    /// where FM alone would clip, the others still count.
+    #[test]
+    fn the_output_sums_before_it_clips() {
+        let mut chip = loud();
+        chip.set_rhythm_rom(Some(rom()));
+        for (register, data) in [
+            (0x11, 0x3F),
+            (0x1A, 0xDF),
+            (0x10, 0x04),
+            (0x08, 0x0F),
+            (0x07, 0x3F),
+        ] {
+            chip.write(false, false, register);
+            chip.write(false, true, data);
+        }
+        let clip = |v: i32| v.clamp(-0x8000, 0x7FFF);
+        let (mut clipped, mut rescued) = (0, 0);
+        for _ in 0..4000 {
+            chip.run(SAMPLE_CYCLES);
+            let rest = chip.rhythm_output()[0] + chip.ssg_output();
+            let sum = chip.fm.output()[0] + rest;
+            assert_eq!(chip.output()[0], clip(sum));
+            clipped += u32::from(clip(sum) != sum);
+            rescued += u32::from(clip(chip.fm_output()[0] + rest) != clip(sum));
+        }
+        assert!(
+            clipped > 500 && rescued > 100,
+            "{clipped} clipped, {rescued} rescued"
+        );
     }
 
     /// The busy flag runs out at the same moment in a chip loaded while it is up.

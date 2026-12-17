@@ -732,11 +732,6 @@ fn read_blip(r: &mut R<'_>, live: &BlipBuf) -> Result<BlipBuf, ApuSnapshotError>
     b.filter = filter;
     b.held_value = held_value;
     b.set_live_state(head, primed, integrator, &window);
-    // The expansion board's input is not in this section. It stays attached,
-    // silent, until the board's own section fills it in.
-    if live.has_board() {
-        b.attach_board();
-    }
     Ok(b)
 }
 
@@ -837,7 +832,11 @@ impl Apu {
         // keeps the PAL sequencer positions. `read_fc` returns a counter with
         // `pal = false` (NTSC), which is correct for NTSC/Dendy.
         self.frame_counter.pal = matches!(self.region, Region::Pal);
-        self.blip = read_blip(&mut r, &self.blip)?;
+        let mut blip = read_blip(&mut r, &self.blip)?;
+        // The expansion board's input is not in this section: it stays attached,
+        // silent, until the board's own section fills it in.
+        blip.take_board_from(&mut self.blip);
+        self.blip = blip;
 
         self.apu_phase = r.bool()?;
         self.cpu_cycle = r.u64()?;

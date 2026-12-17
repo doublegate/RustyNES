@@ -872,3 +872,25 @@ fn a_state_without_the_section_silences_a_playing_chip() {
     }
     assert!(peak_to_peak(&nes.drain_audio()) < 1e-6);
 }
+
+/// A damaged audio part, or a section of another version, refuses the whole state
+/// and says why.
+#[test]
+fn damaged_audio_and_other_versions_are_refused() {
+    let mut nes = running_timer();
+    let good = nes.snapshot();
+    let at = find(&good, b"EPSM").unwrap();
+    let audio = at + 4 + 1 + 4 + 13;
+    for (offset, bytes, reason) in [
+        (at + 4, &[1_u8][..], "version"),
+        (at + 4, &[3], "version"),
+        (audio, &[0xFF; 4], "audio"),
+        (audio + 4, &[0x7F; 4], "audio"),
+    ] {
+        let mut damaged = good.clone();
+        damaged[offset..offset + bytes.len()].copy_from_slice(bytes);
+        let refused = format!("{}", nes.restore(&damaged).unwrap_err());
+        assert!(refused.contains(reason), "{refused}");
+        assert!(nes.snapshot() == good);
+    }
+}

@@ -160,19 +160,22 @@ impl BoardAudioState {
     /// Bytes in a saved state.
     pub const LEN: usize = 4 * (4 + TAPS);
 
-    /// The state as bytes, always [`Self::LEN`] of them.
+    /// The state as bytes.
     #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        [
+    pub fn to_bytes(&self) -> [u8; Self::LEN] {
+        let mut out = [0; Self::LEN];
+        let values = [
             self.held_value,
             self.integrator,
             self.filter_in,
             self.filter_out,
         ]
-        .iter()
-        .chain(&self.window)
-        .flat_map(|v| v.to_le_bytes())
-        .collect()
+        .into_iter()
+        .chain(self.window);
+        for (bytes, value) in out.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+            *bytes = value.to_le_bytes();
+        }
+        out
     }
 }
 
@@ -486,7 +489,7 @@ impl BlipBuf {
     pub fn attach_board(&mut self) {
         #[allow(clippy::cast_precision_loss)] // host rates are far below 2^24
         let fs = self.sample_rate as f32;
-        // Run-ahead loads a state every frame: keep the ring's allocation.
+        // Keep the ring's allocation.
         let delta_ring = self.board.take().map_or_else(
             || alloc::boxed::Box::new([0.0; RING_SIZE]),
             |mut board| {
@@ -503,8 +506,17 @@ impl BlipBuf {
     }
 
     /// Whether [`Self::attach_board`] was called.
-    pub(crate) const fn has_board(&self) -> bool {
+    const fn has_board(&self) -> bool {
         self.board.is_some()
+    }
+
+    /// Take over the board input of the buffer this one replaces, silent. Moves
+    /// its ring: run-ahead replaces the buffer every frame.
+    pub(crate) fn take_board_from(&mut self, replaced: &mut Self) {
+        self.board = replaced.board.take();
+        if self.has_board() {
+            self.attach_board();
+        }
     }
 
     /// The board's level for the coming input sample. Call it before
@@ -558,7 +570,7 @@ impl BlipBuf {
     }
 
     /// Read [`BoardAudioState::to_bytes`] back for this buffer. `None` for a wrong
-    /// length or a state that breaks [`BoardAudioState::is_possible`].
+    /// length, or for a state no running input can be in.
     #[must_use]
     pub fn board_state_from_bytes(&self, bytes: &[u8]) -> Option<BoardAudioState> {
         let coeff = self.board.as_ref()?.dc_blocker.coeff;

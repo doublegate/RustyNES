@@ -5598,7 +5598,7 @@ impl EpsmPort {
         ]);
         // The bus attaches the audio input together with this port.
         debug_assert!(audio.is_some(), "an EPSM without its audio input");
-        let audio = audio.map_or_else(|| alloc::vec![0; AUDIO_LEN], |state| state.to_bytes());
+        let audio = audio.map_or([0; AUDIO_LEN], |state| state.to_bytes());
         out.extend(audio);
         out.extend(self.chip.snapshot());
         out
