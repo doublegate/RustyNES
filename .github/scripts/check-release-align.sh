@@ -3,21 +3,31 @@
 # "v3.7.5 release code alignment"). The flags live only in release.yml and
 # pgo.yml, and neither workflow runs on a pull request, so without this check
 # a toolchain bump that drops or renames either LLVM-internal option would
-# pass CI and fail only when a release is cut, and the two copies of the
-# flag string could drift apart unnoticed. Checks:
+# pass CI and fail only when a release is cut, and the copies of the flag
+# string could drift apart unnoticed. Checks:
 #
-#   1. release.yml and pgo.yml each set CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS
-#      exactly once, to the same value, and that value is non-empty.
-#   2. Neither file sets a RUSTFLAGS variable: cargo uses RUSTFLAGS in
-#      PREFERENCE to every per-triple entry, so one would silently drop the
-#      alignment.
-#   3. The pinned rustc accepts the flags (LLVM rejects an unknown
-#      -C llvm-args option at start-up with "Unknown command line argument").
-#   4. The probe can fail: a misspelled option must be rejected, so check 3
-#      is not passing vacuously.
+#   1. release.yml sets CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS exactly
+#      once and pgo.yml at least once (its `pgo` and `bolt` jobs), every copy
+#      a double-quoted one-line string, all of them identical and non-empty.
+#   2. Neither file mentions RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or
+#      CARGO_BUILD_RUSTFLAGS outside a comment: as a YAML key, a shell
+#      assignment, or a line written to GITHUB_ENV. Cargo prefers the first
+#      two to every per-triple entry, so either would silently drop the
+#      alignment. Deliberately conservative: it covers every job in both
+#      files, and an unrelated job that needs one must be reasoned about here.
+#   3. Every `cargo install cargo-pgo` in pgo.yml pins --version 0.3.0, the
+#      version verified to keep per-triple rustflags next to both
+#      -Cprofile-generate and -Cprofile-use. A different version must be
+#      re-verified before this pin moves.
+#   4. The pinned rustc accepts the flags while compiling a small function
+#      with branches, so LLVM parses them and emits code under them.
+#   5. The probe can fail: a misspelled option must be rejected with LLVM's
+#      "Unknown command line argument", so check 4 is not passing vacuously.
 #
-# Run with `bash`: the executable bit does not survive core.fileMode=false
-# trees. Needs only the toolchain rust-setup installs; no network.
+# What it cannot see: a variable set by an action or a runner image, or
+# rustflags in a config file the workflows do not commit. Run with `bash`:
+# the executable bit does not survive core.fileMode=false trees. Needs only
+# the toolchain rust-setup installs; no network.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -25,59 +35,102 @@ release="$root/.github/workflows/release.yml"
 pgo="$root/.github/workflows/pgo.yml"
 key='CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS'
 
-value_in() {
-  # The value of `key: "..."` in file $1; fails unless it appears exactly once.
-  local file="$1" lines
-  lines="$(grep -E "^[[:space:]]+${key}:" "$file" || true)"
-  if [ "$(printf '%s\n' "$lines" | grep -c .)" -ne 1 ]; then
-    echo "FAIL: expected exactly one ${key} in ${file#"$root"/}" >&2
-    return 1
-  fi
-  printf '%s\n' "$lines" | sed -E 's/^[^:]+:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/'
+values_in() {
+  # Every value of `key: "..."` in file $1, one per line; fails on a line that
+  # names the key in any other form, so a reformatted value is an error here
+  # rather than a confusing rustc failure later.
+  local file="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^[[:space:]]+${key}:[[:space:]]*\"([^\"]+)\"[[:space:]]*$ ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+    else
+      echo "FAIL: ${file#"$root"/}: ${key} must be a double-quoted one-line value:" >&2
+      echo "  $line" >&2
+      return 1
+    fi
+  done < <(grep -E "^[[:space:]]+${key}:" "$file" || true)
 }
-
-a="$(value_in "$release")"
-b="$(value_in "$pgo")"
-if [ -z "$a" ]; then
-  echo "FAIL: ${key} is empty in release.yml" >&2
-  exit 1
-fi
-if [ "$a" != "$b" ]; then
-  echo "FAIL: release.yml and pgo.yml disagree on ${key}:" >&2
-  echo "  release.yml: $a" >&2
-  echo "  pgo.yml:     $b" >&2
-  exit 1
-fi
-echo "ok: release.yml and pgo.yml set the same flags: $a"
-
-for f in "$release" "$pgo"; do
-  if grep -nE '^[[:space:]]+RUSTFLAGS:' "$f"; then
-    echo "FAIL: ${f#"$root"/} sets RUSTFLAGS, which replaces ${key}" >&2
-    exit 1
-  fi
-done
-echo "ok: neither workflow sets RUSTFLAGS"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# Not a process substitution: values_in's failure must stop the script.
+values_in "$release" >"$tmp/rel"
+values_in "$pgo" >"$tmp/pgo"
+mapfile -t rel <"$tmp/rel"
+mapfile -t pg <"$tmp/pgo"
+if [ "${#rel[@]}" -ne 1 ]; then
+  echo "FAIL: expected exactly one ${key} in release.yml, found ${#rel[@]}" >&2
+  exit 1
+fi
+if [ "${#pg[@]}" -lt 1 ]; then
+  echo "FAIL: pgo.yml no longer sets ${key}" >&2
+  exit 1
+fi
+flags="${rel[0]}"
+for v in "${pg[@]}"; do
+  if [ "$v" != "$flags" ]; then
+    echo "FAIL: release.yml and pgo.yml disagree on ${key}:" >&2
+    echo "  release.yml: $flags" >&2
+    echo "  pgo.yml:     $v" >&2
+    exit 1
+  fi
+done
+echo "ok: release.yml (1) and pgo.yml (${#pg[@]}) set the same flags: $flags"
+
+for f in "$release" "$pgo"; do
+  # Comment lines are skipped; `[^A-Z_]` keeps the per-triple key itself out.
+  if grep -nE '(^|[^A-Z_])(CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|RUSTFLAGS)([^A-Z_]|$)' "$f" |
+    grep -vE '^[0-9]+:[[:space:]]*#'; then
+    echo "FAIL: ${f#"$root"/} sets or mentions a RUSTFLAGS variable outside a comment;" >&2
+    echo "      cargo prefers it to ${key}" >&2
+    exit 1
+  fi
+done
+echo "ok: neither workflow sets RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or CARGO_BUILD_RUSTFLAGS"
+
+if grep -nE 'cargo install cargo-pgo' "$pgo" | grep -vE -- '--version 0\.3\.0([^0-9]|$)'; then
+  echo "FAIL: pgo.yml installs a cargo-pgo other than 0.3.0; re-verify that it keeps" >&2
+  echo "      per-triple rustflags (docs/performance.md) before moving this pin" >&2
+  exit 1
+fi
+echo "ok: pgo.yml pins cargo-pgo 0.3.0"
+
+version="$(rustc --version)"
+cat >"$tmp/probe.rs" <<'EOF'
+// A function with branches and a loop, so code generation and block layout
+// actually run under the flags.
+pub fn probe(xs: &[u32], k: u32) -> u32 {
+    let mut acc = 0u32;
+    for &x in xs {
+        if x > k { acc = acc.wrapping_add(x) } else { acc ^= x.rotate_left(3) }
+    }
+    acc
+}
+EOF
 
 probe() {
-  # Compile an empty library with the given flags; its exit status is rustc's.
-  # shellcheck disable=SC2086 # the flags are a deliberately word-split list
-  printf '' | rustc --crate-type lib --crate-name align_probe \
-    -o "$tmp/probe.rlib" $1 - 2>"$tmp/err"
+  # Compile the probe with the given flags; its exit status is rustc's.
+  local -a extra
+  read -r -a extra <<<"$1"
+  rustc --crate-type lib --crate-name align_probe -O \
+    -o "$tmp/probe.rlib" "${extra[@]}" "$tmp/probe.rs" 2>"$tmp/err"
 }
 
-if ! probe "$a"; then
-  echo "FAIL: rustc $(rustc --version | cut -d' ' -f2) rejects the release flags:" >&2
+if ! probe "$flags"; then
+  echo "FAIL: ${version} rejects the release flags:" >&2
   cat "$tmp/err" >&2
   echo "Re-measure or remove them: docs/agents/build-and-frontend.md." >&2
   exit 1
 fi
-echo "ok: rustc $(rustc --version | cut -d' ' -f2) accepts them"
+echo "ok: ${version} accepts them"
 
 if probe "-C llvm-args=-align-all-functionz=6"; then
   echo "FAIL: the probe accepted a misspelled LLVM option, so it proves nothing" >&2
   exit 1
 fi
-echo "ok: the probe rejects a misspelled option"
+if ! grep -q 'Unknown command line argument' "$tmp/err"; then
+  echo "FAIL: the misspelled option failed for an unexpected reason:" >&2
+  cat "$tmp/err" >&2
+  exit 1
+fi
+echo "ok: the probe rejects a misspelled option as an unknown LLVM argument"

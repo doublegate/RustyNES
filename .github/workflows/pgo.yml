@@ -120,8 +120,9 @@ jobs:
     # rustflags (checked: the value reached rustc next to -Cprofile-generate),
     # where a RUSTFLAGS variable would replace them; the same held next to
     # -Cprofile-use, the build that ships. check-release-align.sh (ci.yml
-    # `lint`) keeps this value equal to release.yml's. The best-effort BOLT job
-    # below does not set it: BOLT re-lays out the binary after linking anyway.
+    # `lint`) keeps this value equal to release.yml's. The BOLT job below sets
+    # it too, so the PGO build it rebuilds is the configuration this job
+    # qualified (BOLT then re-lays out the binary after linking).
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     outputs:
@@ -316,6 +317,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    # The same alignment as the `pgo` job above (and release.yml): BOLT's PGO
+    # rebuild must be the configuration the `pgo` gate qualified.
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     steps:
       - uses: actions/checkout@v7
         with:

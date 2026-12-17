@@ -20,21 +20,29 @@ Toolchain is **Rust 1.100.1** pinned in `rust-toolchain.toml` (1.86 until v1.3.0
 **Every toolchain bump re-checks the x86-64 release code alignment (v3.7.5).**
 The release workflow passes two LLVM internal options through `-C llvm-args`
 (`-align-all-functions=6`, `-align-all-nofallthru-blocks=5`) as
-`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in exactly two places:
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, in three places in two files:
 `release.yml`'s `Build release binary` step (the Linux asset only; Windows
-stays plain) and job-wide in `pgo.yml`. They are deliberately not in
+stays plain) and in `pgo.yml`'s `pgo` and `bolt` jobs. They are deliberately not in
 `.cargo/config.toml`, so local and CI builds do not get them. CI's `lint` job
-runs `.github/scripts/check-release-align.sh`, which fails if the two values
-differ, if either workflow sets `RUSTFLAGS` (it would override them), or if
-the pinned rustc rejects them, so a bump whose LLVM dropped an option fails on
-its own PR. A changed *effect* is silent, so on a bump also measure: build
+runs `.github/scripts/check-release-align.sh`, which fails if the values
+differ, if either workflow mentions a `RUSTFLAGS` variable outside a comment
+(it would override them), if `pgo.yml` moves off cargo-pgo 0.3.0, or if the
+pinned rustc rejects them, so a bump whose LLVM dropped an option fails on its
+own PR. A changed *effect* is silent, so on a bump also measure: build
 `full_frame` with the default linker twice, once with
 `RUSTFLAGS="-C target-cpu=x86-64"` and once with that plus the two options.
 Both sides need the `RUSTFLAGS`, because it also replaces a user config's
-`target-cpu` and linker and must do so identically. Compare with criterion
+`target-cpu` and any linker set through `rustflags` (such as
+`-fuse-ld=mold`), and must do so identically. It does not replace a
+`target.x86_64-unknown-linux-gnu.linker` key: unset that, or pass
+`--config 'target.x86_64-unknown-linux-gnu.linker="cc"'` on both sides, so
+both use the release job's default linker. Compare with criterion
 baselines on a quiet host, as in `docs/performance.md`, "v3.7.5 release code
-alignment". If alignment is no longer a gain on `nes_run_frame_*`, delete both
-entries (and the checker step) rather than carrying a loss. Also check whether
+alignment". If alignment is no longer a gain on `nes_run_frame_*`, delete all three
+entries (and the checker step) rather than carrying a loss. Placement also
+shifts with ordinary code changes, not only toolchains, so read the release
+cut's `ab_check.sh` A/B at this configuration too (aligned, `x86-64`, default
+linker), not only at `native`. Also check whether
 rustc now accepts the stable `-C min-function-alignment=64`
 (rust-lang/rust#142824; 1.100.1 rejects it) and switch the function half to it
 when it does.

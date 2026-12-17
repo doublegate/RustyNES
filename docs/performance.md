@@ -1796,11 +1796,15 @@ The Linux x86-64 release binary (`x86_64-unknown-linux-gnu`) is built with
 `-C llvm-args=-align-all-nofallthru-blocks=5`: every function starts on a
 64-byte boundary and every block reached only by a jump on a 32-byte one. The
 flags live in the `Build release binary` step of `release.yml`, as
-`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, and job-wide in `pgo.yml`,
-so a promoted PGO binary is aligned too;
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, and in `pgo.yml`'s `pgo`
+and `bolt` jobs, so a promoted PGO binary is aligned too;
 `.github/scripts/check-release-align.sh`, run by CI's `lint` job, fails if
-the two copies differ, if either workflow sets a `RUSTFLAGS` that would
-override them, or if the pinned rustc rejects them. They are deliberately
+the copies differ, if either workflow file mentions `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` or `CARGO_BUILD_RUSTFLAGS` outside a comment (a
+YAML key, a shell assignment or a `GITHUB_ENV` line, any of which would
+override them), if `pgo.yml` moves off the verified cargo-pgo 0.3.0, or if
+the pinned rustc rejects them. It cannot see a variable an action or the
+runner image sets. They are deliberately
 **not** in `.cargo/config.toml`: local, CI-test, libretro, wasm and mobile
 builds keep the default code generation (why: "At `target-cpu=native`"
 below), and so does the Windows asset (why: "What is not known").
@@ -1877,8 +1881,10 @@ measured `nestest` −3.45% / −3.40% but `flowing_palette` **+1.88% / +1.72%**
 and `flowing_palette_fast` **+3.20% / +1.82%** (run 1's control flat; run 2's
 drifted +1.59% on `flowing_palette`). The linker orders the function sections,
 so this is the same placement effect one level up. A project-wide
-`.cargo/config.toml` entry would have applied it to every native build; the
-release job pins both the target and the linker it was measured with.
+`.cargo/config.toml` entry would have applied it to every native build. The
+release job fixes the target (`x86-64`), but not the linker: it uses the
+runner image's default, which can change with the image, so a release built
+on a new image is a new measurement, not this one.
 
 **The other suites** (native through the user config, two runs; recorded as
 measured, not re-run under the release configuration):
@@ -1937,8 +1943,8 @@ extending the flags or citing the 3-5% for it.
 `-C llvm-args`; rustc promises nothing about them. A toolchain bump can remove
 them (rustc then rejects the flag and the release build fails, which is loud)
 or change their effect (silent), so every bump re-measures them
-(`docs/agents/build-and-frontend.md`) and both env entries go (one in
-`release.yml`, one in `pgo.yml`) if the gain is gone. A rejected option fails
+(`docs/agents/build-and-frontend.md`) and all three env entries go (one in
+`release.yml`, two in `pgo.yml`) if the gain is gone. A rejected option fails
 CI's `lint` job on the bump's own PR, through `check-release-align.sh`. A stable `-C min-function-alignment` was proposed upstream
 (rust-lang/rust#142824); rustc 1.100.1 still rejects it as an unknown codegen
 option. When it lands it replaces `-align-all-functions`; the block alignment
