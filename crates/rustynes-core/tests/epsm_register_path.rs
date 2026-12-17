@@ -855,3 +855,20 @@ fn the_epsm_levels_are_pinned() {
     use rustynes_core::{EPSM_LOUDER_LEVEL, EPSM_MIX_LEVEL};
     assert_eq!((EPSM_MIX_LEVEL, EPSM_LOUDER_LEVEL), (1.0, 1.5));
 }
+
+/// A state from before the EPSM was saved, loaded while the chip is playing:
+/// the sound stops, with nothing left over in the resampler.
+#[test]
+fn a_state_without_the_section_silences_a_playing_chip() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    assert!(peak_to_peak(&sound(&mut nes, 10)) > 0.1);
+    let mut old = nes.snapshot();
+    let at = find(&old, b"EPSM").unwrap();
+    old[at..at + 4].copy_from_slice(b"????");
+    nes.restore(&old).unwrap();
+    nes.drain_audio();
+    for _ in 0..5 {
+        nes.run_frame();
+    }
+    assert!(peak_to_peak(&nes.drain_audio()) < 1e-6);
+}

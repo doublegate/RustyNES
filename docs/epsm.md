@@ -639,11 +639,11 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states.** An `EPSM` section (version 1) is written only while the board
+- **Save states.** An `EPSM` section (version 2) is written only while the board
   is attached, so other games' states are unchanged. It holds the whole chip
   (registers, address and frequency latches, busy time, timers, every FM, SSG
   and drum voice) and the port (the `$4016` two-edge protocol and the 8 MHz
-  clock's phase), always at the same length. The user's rhythm ROM is not in it.
+  clock's phase) and its part of the resampler, always at the same length. The user's rhythm ROM is not in it.
   Loading refuses impossible values. A state of an EPSM game from before v3.7.5
   has no section: it loads, with the chip as after power-on. Run-ahead and
   netplay load states constantly, so a chip outside the state would break both.

@@ -131,6 +131,32 @@ pub struct BoardAudioState {
 }
 
 impl BoardAudioState {
+    /// Whether a running input can be in this state, for a DC blocker with
+    /// coefficient `coeff`. The rules are the main input's; the note on them in
+    /// the `snapshot` module derives each.
+    fn is_possible(&self, coeff: f32) -> bool {
+        use crate::snapshot::{
+            FILTER_SLACK, RESAMPLER_DRIFT_MAX, RESAMPLER_HELD_MAX, RESAMPLER_INTEGRATOR_MAX,
+        };
+        // False for NaN, and for infinity.
+        let within = |v: f32, limit: f32| v.abs() <= limit;
+        // Every level the integrator will pass through on its way.
+        let mut level = self.integrator;
+        let mut bounded = within(level, RESAMPLER_INTEGRATOR_MAX);
+        for delta in self.window {
+            level += delta;
+            bounded &= within(level, RESAMPLER_INTEGRATOR_MAX);
+        }
+        bounded
+            && within(self.held_value, RESAMPLER_HELD_MAX)
+            && within(level - self.held_value, RESAMPLER_DRIFT_MAX)
+            && within(self.filter_in, RESAMPLER_INTEGRATOR_MAX)
+            && within(
+                self.filter_out - coeff * self.filter_in,
+                coeff * RESAMPLER_INTEGRATOR_MAX + FILTER_SLACK,
+            )
+    }
+
     /// Bytes in a saved state.
     pub const LEN: usize = 4 * (4 + TAPS);
 
@@ -147,36 +173,6 @@ impl BoardAudioState {
         .chain(&self.window)
         .flat_map(|v| v.to_le_bytes())
         .collect()
-    }
-
-    /// Read [`Self::to_bytes`] back. `None` for a wrong length, or for values a
-    /// running input cannot have: not finite, too large, or deltas that do not
-    /// lead from the integrator to the held level.
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        // Inputs stay within 4 (`BlipBuf::sanitize`); the kernel's ringing and
-        // rounding add a little.
-        const LARGEST: f32 = 16.0;
-        const DRIFT: f32 = 0.5;
-        if bytes.len() != Self::LEN {
-            return None;
-        }
-        let mut values = [0.0_f32; 4 + TAPS];
-        for (value, b) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
-            *value = f32::from_le_bytes(*b);
-            if !value.is_finite() || value.abs() > LARGEST {
-                return None;
-            }
-        }
-        let [held_value, integrator, filter_in, filter_out, window @ ..] = values;
-        let settled: f32 = integrator + window.iter().sum::<f32>();
-        ((settled - held_value).abs() <= DRIFT).then_some(Self {
-            held_value,
-            integrator,
-            filter_in,
-            filter_out,
-            window,
-        })
     }
 }
 
@@ -490,10 +486,18 @@ impl BlipBuf {
     pub fn attach_board(&mut self) {
         #[allow(clippy::cast_precision_loss)] // host rates are far below 2^24
         let fs = self.sample_rate as f32;
+        // Run-ahead loads a state every frame: keep the ring's allocation.
+        let delta_ring = self.board.take().map_or_else(
+            || alloc::boxed::Box::new([0.0; RING_SIZE]),
+            |mut board| {
+                board.delta_ring.fill(0.0);
+                board.delta_ring
+            },
+        );
         self.board = Some(BoardInput {
             held_value: 0.0,
             integrator: 0.0,
-            delta_ring: alloc::boxed::Box::new([0.0; RING_SIZE]),
+            delta_ring,
             dc_blocker: OnePole::high_pass(BOARD_DC_CUTOFF_HZ, fs),
         });
     }
@@ -523,12 +527,13 @@ impl BlipBuf {
         }
     }
 
-    /// The board input's state, if one is attached.
+    /// The board input's state, if one is attached. Always one that
+    /// [`Self::board_state_from_bytes`] accepts.
     #[must_use]
     pub fn board_state(&self) -> Option<BoardAudioState> {
         let board = self.board.as_ref()?;
         let start = self.head.wrapping_sub(TAPS / 2);
-        Some(BoardAudioState {
+        let state = BoardAudioState {
             held_value: board.held_value,
             integrator: board.integrator,
             filter_in: board.dc_blocker.prev_in,
@@ -536,7 +541,43 @@ impl BlipBuf {
             window: core::array::from_fn(|tap| {
                 board.delta_ring[start.wrapping_add(tap) & RING_MASK]
             }),
+        };
+        if state.is_possible(board.dc_blocker.coeff) {
+            return Some(state);
+        }
+        // Only a damaged state loaded at its very limits gets here, for the
+        // fraction of a millisecond in which new sound adds to it. The machine's
+        // own snapshot must always load, so save the level it is settling to.
+        Some(BoardAudioState {
+            held_value: board.held_value,
+            integrator: board.held_value,
+            filter_in: board.held_value,
+            filter_out: 0.0,
+            window: [0.0; TAPS],
         })
+    }
+
+    /// Read [`BoardAudioState::to_bytes`] back for this buffer. `None` for a wrong
+    /// length or a state that breaks [`BoardAudioState::is_possible`].
+    #[must_use]
+    pub fn board_state_from_bytes(&self, bytes: &[u8]) -> Option<BoardAudioState> {
+        let coeff = self.board.as_ref()?.dc_blocker.coeff;
+        if bytes.len() != BoardAudioState::LEN {
+            return None;
+        }
+        let mut values = [0.0_f32; 4 + TAPS];
+        for (value, b) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *value = f32::from_le_bytes(*b);
+        }
+        let [held_value, integrator, filter_in, filter_out, window @ ..] = values;
+        let state = BoardAudioState {
+            held_value,
+            integrator,
+            filter_in,
+            filter_out,
+            window,
+        };
+        state.is_possible(coeff).then_some(state)
     }
 
     /// Install a state at this buffer's current position. Attaches the board's
@@ -625,6 +666,74 @@ impl BlipBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn board_buffer() -> BlipBuf {
+        let mut b = BlipBuf::new(44_100, CPU_HZ_NTSC);
+        b.attach_board();
+        b
+    }
+
+    fn state_bytes(head: [f32; 4], window: &[f32]) -> Vec<u8> {
+        let mut values = [0.0_f32; 4 + TAPS];
+        values[..4].copy_from_slice(&head);
+        values[4..4 + window.len()].copy_from_slice(window);
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// v3.7.5 — what a damaged state may not contain.
+    #[test]
+    fn impossible_board_states_are_refused() {
+        let b = board_buffer();
+        let good = state_bytes([0.0; 4], &[]);
+        assert!(b.board_state_from_bytes(&good).is_some());
+        assert!(b.board_state_from_bytes(&good[1..]).is_none());
+        assert!(b.board_state_from_bytes(&[]).is_none());
+        for (name, head, window) in [
+            ("not a number", [f32::NAN, 0.0, 0.0, 0.0], &[][..]),
+            ("infinite", [0.0, 0.0, f32::INFINITY, 0.0], &[]),
+            ("held too high", [5.0, 5.0, 0.0, 0.0], &[]),
+            ("integrator too high", [0.0, 17.0, 0.0, 0.0], &[-17.0]),
+            (
+                "goes too high on the way",
+                [0.0; 4],
+                &[16.0, 16.0, -16.0, -16.0],
+            ),
+            ("leads elsewhere", [1.0, -1.0, 0.0, 0.0], &[]),
+            ("filter runs away", [0.0, 0.0, -16.0, 16.0], &[]),
+        ] {
+            let bytes = state_bytes(head, window);
+            assert!(b.board_state_from_bytes(&bytes).is_none(), "{name}");
+        }
+        // A buffer without a board has nowhere to put one.
+        let none = BlipBuf::new(44_100, CPU_HZ_NTSC);
+        assert!(none.board_state_from_bytes(&good).is_none());
+    }
+
+    /// v3.7.5 — every state that is accepted leads only to states that are
+    /// accepted, at its limits too.
+    #[test]
+    fn an_accepted_board_state_can_always_be_saved_again() {
+        for (head, window) in [
+            ([4.0, 4.0, 16.0, 0.0], &[][..]),
+            ([-4.0, 4.0, 4.0, 15.0], &[-4.0, -4.0]),
+            ([0.0; 4], &[16.0, -32.0, 16.0]),
+            ([4.0, -11.0, -16.0, -31.0], &[15.0]),
+        ] {
+            let mut b = board_buffer();
+            let state = b
+                .board_state_from_bytes(&state_bytes(head, window))
+                .unwrap();
+            b.set_board_state(&state);
+            for n in 0..200_000 {
+                b.set_board_level(if n / 900 % 2 == 0 { 4.0 } else { -4.0 });
+                b.add_sample(0.0);
+                if n < 4000 || n % 500 == 0 {
+                    let bytes = b.board_state().unwrap().to_bytes();
+                    assert!(b.board_state_from_bytes(&bytes).is_some(), "step {n}");
+                }
+            }
+        }
+    }
 
     /// Total CPU cycles in 1 second of NTSC playback. Used as a "long-
     /// run" fixture for the determinism / DC tests.

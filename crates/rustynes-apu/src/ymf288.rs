@@ -437,16 +437,17 @@ impl Ymf288 {
     /// A new one is produced every 144 master cycles (`f_M / 144`, 55.56 kHz on
     /// the EPSM) [YMF288 data sheet].
     #[must_use]
-    pub fn fm_output(&self) -> [i32; 2] {
-        self.fm.output().map(clip)
+    pub const fn fm_output(&self) -> [i32; 2] {
+        let [left, right] = self.fm.output();
+        [clip(left), clip(right)]
     }
 
     /// The chip's latest output sample, left then right: FM and the drums, panned,
     /// and the SSG on both sides, clipped to 16 bits [YMF288 data sheet p.2-115].
     #[must_use]
-    pub fn output(&self) -> [i32; 2] {
+    pub const fn output(&self) -> [i32; 2] {
         let (fm, drums, ssg) = (self.fm.output(), self.rhythm.output(), self.ssg.output());
-        core::array::from_fn(|side| clip(fm[side] + drums[side] + ssg))
+        [clip(fm[0] + drums[0] + ssg), clip(fm[1] + drums[1] + ssg)]
     }
 
     /// The SSG unit's latest output sample. The SSG is not panned: the same
@@ -640,8 +641,14 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
 }
 
 /// The output word is 16 bits; louder sums clip.
-fn clip(sample: i32) -> i32 {
-    sample.clamp(-0x8000, 0x7FFF)
+const fn clip(sample: i32) -> i32 {
+    if sample < -0x8000 {
+        -0x8000
+    } else if sample > 0x7FFF {
+        0x7FFF
+    } else {
+        sample
+    }
 }
 
 /// How many output samples are due after `cycles` more master cycles, and the

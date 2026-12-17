@@ -826,6 +826,13 @@ impl Apu {
         self.blip.board_state()
     }
 
+    /// Read a saved [`Self::board_audio_state`] back, refusing impossible values;
+    /// see [`BlipBuf::board_state_from_bytes`].
+    #[must_use]
+    pub fn board_audio_state_from_bytes(&self, bytes: &[u8]) -> Option<crate::BoardAudioState> {
+        self.blip.board_state_from_bytes(bytes)
+    }
+
     /// Install a [`Self::board_audio_state`]. Call it after [`Self::restore`].
     pub fn set_board_audio_state(&mut self, state: &crate::BoardAudioState) {
         self.blip.set_board_state(state);

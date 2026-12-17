@@ -5397,7 +5397,7 @@ impl SystemBus {
                 chip_supports: EPSM_SECTION_VERSION,
             });
         }
-        port.decode(body)
+        port.decode(body, &self.apu)
             .map(Some)
             .map_err(|reason| SnapshotError::SectionInvalid { tag: tag(), reason })
     }
@@ -5485,7 +5485,8 @@ const AUDIO_LEN: usize = rustynes_apu::BoardAudioState::LEN;
 type LoadedEpsm = (EpsmPort, rustynes_apu::BoardAudioState);
 
 /// Version of the `EPSM` save-state section.
-const EPSM_SECTION_VERSION: u8 = 1;
+/// 2 added the board's audio state, before any release wrote version 1.
+const EPSM_SECTION_VERSION: u8 = 2;
 
 /// The EPSM on the expansion port: the YMF288 and the state of the universal
 /// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
@@ -5596,6 +5597,7 @@ impl EpsmPort {
             countdown,
         ]);
         // The bus attaches the audio input together with this port.
+        debug_assert!(audio.is_some(), "an EPSM without its audio input");
         let audio = audio.map_or_else(|| alloc::vec![0; AUDIO_LEN], |state| state.to_bytes());
         out.extend(audio);
         out.extend(self.chip.snapshot());
@@ -5603,7 +5605,7 @@ impl EpsmPort {
     }
 
     /// This port with the state in `data`; the reverse of [`Self::encode`].
-    fn decode(&self, data: &[u8]) -> Result<LoadedEpsm, alloc::string::String> {
+    fn decode(&self, data: &[u8], apu: &Apu) -> Result<LoadedEpsm, alloc::string::String> {
         let (acc, rest) = data
             .split_first_chunk::<8>()
             .ok_or("the port's state is too short")?;
@@ -5613,7 +5615,8 @@ impl EpsmPort {
         let (audio, chip) = rest
             .split_first_chunk::<AUDIO_LEN>()
             .ok_or("the board's audio state is too short")?;
-        let audio = rustynes_apu::BoardAudioState::from_bytes(audio)
+        let audio = apu
+            .board_audio_state_from_bytes(audio)
             .ok_or("the board's audio state is out of range")?;
         let acc = u64::from_le_bytes(*acc);
         // A waiting edge has one or two cycles to go; without one both are 0.
