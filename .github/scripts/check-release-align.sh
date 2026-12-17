@@ -17,8 +17,9 @@
 #      alignment. Deliberately conservative: it covers every job in both
 #      files, and an unrelated job that needs one must be reasoned about here.
 #   3. pgo.yml installs cargo-pgo at least once, and every non-comment line
-#      that installs it, in any argument order, pins 0.3.0 (`--version 0.3.0`
-#      or `cargo-pgo@0.3.0`): the version verified to keep per-triple
+#      that installs it, in any argument order, pins exactly 0.3.0 with an
+#      explicit `=` (`--version =0.3.0` or `cargo-pgo@=0.3.0`; cargo reads a
+#      bare version as exact too, but the `=` says so): the version verified to keep per-triple
 #      rustflags next to both -Cprofile-generate and -Cprofile-use. A
 #      different version must be re-verified before this pin moves.
 #   4. The pinned rustc accepts the flags while compiling a small function
@@ -98,7 +99,7 @@ if [ -z "$installs" ]; then
   echo "FAIL: found no cargo-pgo install line in pgo.yml to check" >&2
   exit 1
 fi
-if printf '%s\n' "$installs" | grep -vE -- '(--version[[:space:]=]+0\.3\.0|cargo-pgo@0\.3\.0)([^0-9.]|$)'; then
+if printf '%s\n' "$installs" | grep -vE -- '(--version[[:space:]=]+=|cargo-pgo@=)0\.3\.0([[:space:]]|$)'; then
   echo "FAIL: pgo.yml installs a cargo-pgo other than 0.3.0; re-verify that it keeps" >&2
   echo "      per-triple rustflags (docs/performance.md) before moving this pin" >&2
   exit 1

@@ -1840,7 +1840,9 @@ boundary. On Skylake-derived cores Intel's microcode fix for the
 jump-conditional-code (JCC) erratum keeps any 32-byte block holding a jump, or
 a fused pair, that crosses or ends on a 32-byte boundary out of the DSB, so
 that block is decoded by the slower legacy decoder on every PPU dot. Aligning
-jump targets to 32 bytes re-lays the function so no hot fused pair ends there.
+jump targets to 32 bytes re-lays the function, and in this build no hot pair
+ends there. That is an outcome, not a guarantee: a branch inside a longer or a
+fall-through block can still end on a boundary.
 
 **At the shipped CPU target** (`x86-64`, the release job's target and linker).
 `main` (`4b4b9f64`) with and without the two options, criterion with a saved
