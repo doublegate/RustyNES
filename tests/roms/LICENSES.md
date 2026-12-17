@@ -376,7 +376,7 @@ is linked, so the outputs are CC0-1.0 too:
 | `epsm/epsm_direct.nes` | writes a fixed table of YMF288 registers through `$401C-$401F` |
 | `epsm/epsm_universal.nes` | writes the same table through the universal `$4016` protocol, every store a long write |
 | `epsm/epsm_writes.txt` | that table, one `bank register value` line per write |
-| `epsm/epsm_parity.nes`, `epsm/epsm_parity_dmc.nes` | short `$4016` stores at a known CPU/APU parity after the wiki's OAM and DMC DMA syncs, plus a `DEC $4016` |
+| `epsm/epsm_parity.nes`, `epsm/epsm_parity_dmc.nes` | short `$4016` stores at a known CPU/APU parity after the wiki's OAM and DMC DMA syncs, plus `DEC $4016` and `ASL $4016` |
 | `epsm/epsm_parity_writes.txt` | the writes the parity ROMs must deliver |
 | `epsm/epsm_sync_probe.nes` | which CPU/APU parity each DMA sync leaves, by the controller-strobe method (no EPSM writes) |
 

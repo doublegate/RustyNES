@@ -102,8 +102,17 @@ sees the OUT1 change either on the `$4016` write cycle itself or on the next
 cycle. A write on a PUT cycle is the delayed case: OUT1 changes on the
 following cycle, and the EPSM latches whatever the data bus carries on that
 cycle. After a plain store (`STA`, `STX`, `STY`) that is the next opcode
-fetch; after a read-modify-write instruction on `$4016` (such as `INC`) it is
-the instruction's second write, which follows its first. A write on a GET cycle is latched as written. RustyNES
+fetch. A write on a GET cycle is latched as written.
+
+A read-modify-write instruction on `$4016` writes twice, on consecutive
+cycles. If the first (dummy) write lands on a PUT cycle, the second replaces
+it before the pins are updated, so the pin only ever sees the second value.
+`DEC $4016` reading `$40` with OUT1 high writes `$40` then `$3F`: no edge at
+all. `ASL $4016` writes `$40` then `$80`: one falling edge, latching `$80`.
+The wiki states the once-per-APU-clock rule; that a replaced value never
+reaches the pin follows from it, and the sync probe below shows the same for
+OUT0 in both emulators (`INC $4016`'s one-cycle strobe is missed when its
+first write is on a PUT cycle). RustyNES
 latches **the data bus on the cycle OUT1 changes**, so the delayed case
 reproduces the hardware's wrong latch. Software works around it with long
 writes (an opcode equal to the written value follows the store) or with
@@ -469,9 +478,11 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   stay open bus. A `$4016` store that changes OUT1 is an edge: on a GET
   cycle it latches the stored value, on a PUT cycle (the DMA engines'
   `put_cycle()` label) it latches the external data bus of the cycle after
-  the store: the next opcode fetch after a plain store, the second write of
-  `DEC`/`INC $4016` (resolved as that write happens), or the DMA's byte if
-  DMC DMA takes the cycle. The work runs once per CPU cycle from the start
+  the store: the next opcode fetch after a plain store, or the DMA's byte if
+  DMC DMA takes the cycle. A `$4016` store on that next cycle replaces a
+  waiting PUT-cycle value instead. Under the CPU overclock the delayed edge
+  latches the next CPU access, which is what a long write holds valid, so
+  both access methods work at 2x to 4x (tested). The work runs once per CPU cycle from the start
   of `cpu_clock`, so a ROM without the EPSM pays one predictable branch per
   cycle and nothing on its bus accesses. The chip is advanced by each CPU
   cycle's length in master clocks through an exact integer ratio (352/945
@@ -479,15 +490,20 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   it neither drifts nor speeds up when the CPU is overclocked. All EPSM
   state (the chip, the protocol latches, the clock accumulator) is one boxed
   `EpsmPort`, so the bus grows by one pointer; the measurements behind this
-  design are in `docs/performance.md` ("v3.7.5 D5"). The chip's state is not in save states yet (D7), so a save
-  state of an EPSM ROM does not restore it.
+  design are in `docs/performance.md` ("v3.7.5 D5"). A power cycle returns the
+  chip, its clock and the protocol state to power-on. The reset button does
+  not reach the chip (the expansion port carries no /RESET): registers, the
+  OUT1 level and a half-finished write survive, and only an edge still
+  waiting for its GET cycle is dropped; whether the 2A03 clears its OUT
+  register on reset is **NOT STATED**. The chip's state is not in save
+  states yet (D7), so a save state of an EPSM ROM does not restore it.
 - **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
   The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and
   RustyNES agrees. Its DMC DMA sync is said to leave a PUT cycle, but the
   probe ROM `tests/roms/epsm/epsm_sync_probe.nes` (the wiki's controller-
   strobe method, no EPSM involved) shows a GET cycle in both MesenCE 2.2.1,
   run as a black box, and RustyNES, which give identical results on all four
-  cases. So RustyNES's DMA timing matches the reference and the EPSM latch
+  cases (`00 0F 00 0F`: each raw sync, then each with a 3-cycle pad). So RustyNES's DMA timing matches the reference and the EPSM latch
   rule is not inverted; the G2 DMC-synced test adds three cycles to land on
   PUT. Whether real hardware follows the wiki's wording instead, in which
   case both emulators would mis-time a DMC-synced EPSM program, needs a

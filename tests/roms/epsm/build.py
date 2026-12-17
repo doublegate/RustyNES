@@ -21,7 +21,7 @@ Writes, into ``--out`` (default: this directory):
   sync respectively, with their expected writes in ``epsm_parity_writes.txt``;
 * ``epsm_sync_probe.nes``: no EPSM writes; measures which CPU/APU parity
   each sync leaves with the wiki's controller-strobe method (results at
-  ``$0300-$0303``; see ``SYNC_PROBE_EXPECTED``);
+  ``$0300-$0303``; see ``sync_probe_lines``);
 * ``epsm_writes.txt``: the expected chip writes, one ``bank register value``
   line each (``A`` or ``B``, then two hex bytes), which the G2 tests
   (``crates/rustynes-core/tests/epsm_register_path.rs``) read, so the table
@@ -379,27 +379,38 @@ PARITY_PUT_FOLLOWERS = [
 ]
 
 
-# The read-modify-write experiment: OUT1 is high, then DEC $4016 reads $40
-# (no buttons pressed: D0 = 0; D7-D5 are open bus, the $40 left by the
-# address's high byte; D4-D1 are not driven) and writes it back unchanged
-# (the dummy write: OUT1 falls) before writing $3F (OUT1 rises). With the
-# dummy write on a PUT cycle, its falling edge is latched one cycle later,
-# from the second write, so the address's low nibble is 3, not 4.
-DEC_READ = 0x40
-DEC_RISING = ("A", 0x40)  # bank and high nibble of the address it completes
-DEC_DATA = 0x55  # then written to that address with plain GET-cycle stores
+# The read-modify-write experiments. OUT1 is high and the high nibble of an
+# address latched; then an RMW instruction reads $40 from $4016 (no buttons
+# pressed: D0 = 0; D7-D5 are open bus, the $40 left by the address's high
+# byte; D4-D1 are not driven), writes it back unchanged on a PUT cycle (the
+# dummy write: bit 1 low) and writes its result on the next, GET, cycle. The
+# OUT pins are updated once per APU clock, on the GET cycle, so the pin only
+# ever sees the second write:
+#
+# * DEC writes $3F, bit 1 high again: the pin never moves. Nothing is latched
+#   or written, and the next store completes the address from the first rise.
+#   An emulator that treats the two writes as two edges writes $43 instead,
+#   latches a second rise and then writes bank B.
+# * ASL writes $80, bit 1 still low: one falling edge, latching the SECOND
+#   write's high nibble, so the address's low nibble is 8, not 4.
+RMW_READ = 0x40
+RMW_HIGH = 0x40  # the address high nibble both experiments latch, bank A
+DEC_WRITE = ("A", 0x45, 0x55)
+ASL_WRITE = ("A", 0x48, 0x66)
 
 
 def parity_program():
     """The parity experiments as source lines, plus the expected writes.
 
     Returns (lines, expected), expected being the writes the chip must
-    receive, computed by simulating the latch rule over every $4016 write:
-    an OUT1 edge on a GET-cycle write latches the written value, one on a
-    PUT-cycle write latches the next cycle's data bus.
+    receive, computed by simulating the pin rule over every $4016 write: the
+    OUT1 pin takes the register's value on GET cycles, so a GET-cycle write
+    that changes it latches the written value, a PUT-cycle write latches the
+    next cycle's data bus, and a PUT-cycle write followed by another write on
+    that next cycle never reaches the pin.
     """
     lines, t = [], 0  # t: cycles since the PUT cycle the sync leaves
-    writes = []  # ($4016 value, write on PUT, next cycle's data bus)
+    writes = []  # (cycle, $4016 value, write on PUT, next cycle's data bus)
 
     def emit(text, cycles):
         nonlocal t
@@ -416,7 +427,7 @@ def parity_program():
         emit("    sta $4016", 4)
         opcode, operand = follower or (0xEA, [])  # NOP
         emit("    .byte " + ", ".join(f"${b:02X}" for b in [opcode] + operand), 2)
-        writes.append((value, write_is_put, opcode))
+        writes.append((t - 3, value, write_is_put, opcode))
 
     def settle():
         for _ in range(22):  # 44 cycles: past the longest busy window
@@ -432,31 +443,46 @@ def parity_program():
             k += 2
         settle()
 
+    def rmw(mnemonic, result):
+        # Absolute RMW: 6 cycles, the dummy write on cycle 5 and the second
+        # write on cycle 6, placed so the dummy write lands on a PUT cycle.
+        if (t + 4) % 2 != 0:
+            emit("    sta $90", 3)
+        writes.append((t + 4, RMW_READ, True, result))
+        writes.append((t + 5, result, False, None))
+        emit(f"    {mnemonic} $4016", 6)
+
+    # Strobe the controllers with OUT1 low, so the RMW reads below return
+    # buttons (0) and not a spent report's 1s. 12 cycles; no OUT1 edge.
+    for value in (0x01, 0x00):
+        emit(f"    lda #${value:02X}", 2)
+        emit("    sta $4016", 4)
+        writes.append((t - 1, value, (t - 1) % 2 == 0, None))
+
     chip_write(*PARITY_GET_WRITE, want_put=False)
     chip_write(*PARITY_PUT_STORED, want_put=True, followers=PARITY_PUT_FOLLOWERS)
 
-    # DEC $4016 (abs: 6 cycles, the dummy write on cycle 5, the second write
-    # on cycle 6), placed so the dummy write lands on a PUT cycle.
-    bank, high = DEC_RISING
-    rising, _ = universal_bytes(bank, 0, high)
+    rising, _ = universal_bytes("A", 0, RMW_HIGH)
     store(rising, want_put=False)  # OUT1 high, the address high nibble latched
-    if (t + 4) % 2 != 0:
-        emit("    sta $90", 3)
-    emit("    dec $4016", 6)
-    second = (DEC_READ - 1) & 0xFF
-    writes.append((DEC_READ, True, second))  # dummy write, PUT: latches `second`
-    writes.append((second, False, None))  # second write, GET: OUT1 rises
-    _, falling_junk = universal_bytes("A", 0, 0x00)
-    store(falling_junk, want_put=False)  # completes the write the rise began
+    rmw("dec", (RMW_READ - 1) & 0xFF)
+    _, falling = universal_bytes("A", 0, DEC_WRITE[1])
+    store(falling, want_put=False)  # the address's low nibble
     settle()
-    address = ((high & 0xF0) | (second >> 4)) & 0xFF
-    rising, falling = universal_bytes(bank, 1, DEC_DATA)
+    for value in universal_bytes("A", 1, DEC_WRITE[2]):
+        store(value, want_put=False)
+    settle()
+
     store(rising, want_put=False)
-    store(falling, want_put=False)
+    rmw("asl", (RMW_READ << 1) & 0xFF)  # its second write completes the address
+    settle()
+    for value in universal_bytes("A", 1, ASL_WRITE[2]):
+        store(value, want_put=False)
     settle()
 
     expected, out1, rise, latched = [], False, 0, {}
-    for value, is_put, next_bus in writes:
+    for k, (cycle, value, is_put, next_bus) in enumerate(writes):
+        if is_put and k + 1 < len(writes) and writes[k + 1][0] == cycle + 1:
+            continue  # replaced before the GET cycle: never on the pin
         level = bool(value & 0x02)
         if level == out1:
             continue
@@ -474,8 +500,8 @@ def parity_program():
                 expected.append((chip_bank, latched.get(chip_bank, 0x00), data))
     if PARITY_GET_WRITE not in expected or PARITY_PUT_STORED in expected:
         raise SystemExit(f"parity experiment does not discriminate: {expected}")
-    if (bank, address, DEC_DATA) not in expected or address != 0x43:
-        raise SystemExit(f"DEC experiment does not reach $43: {expected}")
+    if expected[2:] != [DEC_WRITE, ASL_WRITE]:
+        raise SystemExit(f"RMW experiments deliver something else: {expected}")
     if any(reg == 0x20 for _, reg, _ in expected):
         raise SystemExit("parity experiment would write $20")
     return lines, expected
@@ -493,13 +519,12 @@ def parity_program():
 # method and both emulators give the same four results. So the DMC variant
 # adds the same 3-cycle pad, which makes it match the reference; whether
 # hardware follows the wiki's wording instead needs a hardware run.
-PARITY_SYNC_OAM = """\
+SYNC_OAM = """\
     lda #$02
     sta $4014           ; OAM DMA from $0200: ends on a PUT cycle
-    sta $90             ; 3 cycles from a GET: the next instruction is on a PUT
 """
 
-PARITY_SYNC = """\
+SYNC_DMC = """\
     lda #$0F
     sta $4010           ; DMC: no IRQ, no loop, fastest rate
     lda #$00
@@ -509,8 +534,11 @@ PARITY_SYNC = """\
     sta $4015           ; STx $4015: start the silent sample
     sta $00             ; STx zp: DMA lands 4 cycles later
     sta $00             ; STx zp: overrides the second DMA
-    sta $90             ; 3 cycles: the reference emulators leave a GET above
 """
+
+# Both syncs leave the next instruction on a GET cycle (the sync probe measures
+# it); the parity ROMs add this so their first cycle is a PUT.
+SYNC_PAD = "    sta $90             ; 3 cycles from a GET: the next instruction is on a PUT"
 
 
 PROLOGUE = """\
@@ -593,23 +621,15 @@ SEGMENTS {
 # D-pad bits then read 0 if it was seen and 1 if not. Four cases, after each
 # sync with a 0- or 3-cycle pad, store their D-pad nibble at $0300-$0303, and
 # $A5 at $0304 marks the end. MesenCE 2.2.1 and RustyNES both give
-# 0F 00 00 0F (SYNC_PROBE_EXPECTED).
-SYNC_PROBE_EXPECTED = [0x0F, 0x00, 0x00, 0x0F]
+# 00 0F 00 0F: seen with no pad, so both raw syncs leave a GET cycle.
 
 
 def sync_probe_lines():
     lines = []
     cases = (("oam", 0), ("oam", 3), ("dmc", 0), ("dmc", 3))
     for k, (sync, pad) in enumerate(cases):
-        # The probe uses the raw syncs, without the pad the EPSM ROMs add.
-        raw = (
-            PARITY_SYNC_OAM
-            if sync == "oam"
-            else PARITY_SYNC.replace(
-                "    sta $90             ; 3 cycles: the reference emulators leave a GET above\n",
-                "",
-            )
-        )
+        # The raw syncs, without the pad the parity ROMs add.
+        raw = SYNC_OAM if sync == "oam" else SYNC_DMC
         lines += [
             f"    ; case {k}: {sync} sync, pad {pad}",
             "    lda #1",
@@ -671,8 +691,8 @@ def build(out_dir):
         programs = (
             ("epsm_direct", lines_direct()),
             ("epsm_universal", lines_universal()),
-            ("epsm_parity", [PARITY_SYNC_OAM.rstrip("\n")] + parity_lines),
-            ("epsm_parity_dmc", [PARITY_SYNC.rstrip("\n")] + parity_lines),
+            ("epsm_parity", [SYNC_OAM.rstrip("\n"), SYNC_PAD] + parity_lines),
+            ("epsm_parity_dmc", [SYNC_DMC.rstrip("\n"), SYNC_PAD] + parity_lines),
             ("epsm_sync_probe", sync_probe_lines()),
         )
         for name, body in programs:
