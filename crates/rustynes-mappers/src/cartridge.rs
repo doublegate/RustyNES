@@ -289,6 +289,13 @@ pub struct Cartridge {
     /// high nibble = Vs. hardware type 5/6). Detection only; the two-CPU/two-PPU
     /// emulation is a documented v2.0 deferral.
     pub vs_dual_system: bool,
+    /// True when the header names the EPSM (Expansion Port Sound Module): a
+    /// valid NES 2.0 header with console type 3 (extended) in byte 7 bits
+    /// 0-1 and extended console type `$4` in byte 13's low nibble
+    /// (`docs/epsm.md`, "Header and attachment"). The EPSM is console-side
+    /// hardware, so this only tells the bus to attach the chip; no mapper
+    /// reads it. An iNES 1.0 header never sets it, whatever byte 7 holds.
+    pub epsm: bool,
     /// Requested PRG-RAM size in bytes.
     pub prg_ram_size: u32,
     /// Requested CHR-RAM size in bytes (0 if the cart ships with CHR-ROM only).
@@ -330,6 +337,7 @@ impl Cartridge {
             console_type: ConsoleType::Nes,
             vs_ppu_type: VsPpuType::None,
             vs_dual_system: false,
+            epsm: false,
             prg_ram_size,
             chr_ram_size,
             has_battery: false,

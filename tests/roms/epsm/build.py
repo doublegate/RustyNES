@@ -16,15 +16,22 @@ Writes, into ``--out`` (default: this directory):
   value's, so the EPSM latches the right bits whether OUT1 changes on the
   store's own cycle or on the opcode fetch that follows it (nesdev wiki,
   Expansion Port Sound Module, oldid 24689, "Long writes");
+* ``epsm_parity.nes`` / ``epsm_parity_dmc.nes``: short (not long) ``$4016``
+  stores at a known CPU/APU parity, after the wiki's OAM DMA sync and DMC DMA
+  sync respectively, with their expected writes in ``epsm_parity_writes.txt``;
+* ``epsm_sync_probe.nes``: no EPSM writes; measures which CPU/APU parity
+  each sync leaves with the wiki's controller-strobe method (results at
+  ``$0300-$0303``; see ``sync_probe_lines``);
 * ``epsm_writes.txt``: the expected chip writes, one ``bank register value``
-  line each (``A`` or ``B``, then two hex bytes), for the G2 tests (they land
-  with the D5 bus wiring) to read, so the table lives in exactly one place.
+  line each (``A`` or ``B``, then two hex bytes), which the G2 tests
+  (``crates/rustynes-core/tests/epsm_register_path.rs``) read, so the table
+  lives in exactly one place.
 
-Both ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the EPSM
-(byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 = ``$04``:
-extended console type EPSM), and they end in an idle loop with rendering off.
-They show nothing; the G2 tests (with D5) are to read the chip's registers
-after a few frames.
+All five ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the
+EPSM (byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 =
+``$04``: extended console type EPSM), and they end in an idle loop with
+rendering off. They show nothing; after a few frames the tests read the chip's
+registers, or for the sync probe its results in CPU RAM.
 
 Tool discovery: ``ca65``/``ld65`` from ``$CC65_HOME/bin`` or ``PATH``. A
 missing tool is an error, never a skip. The build runs in a temporary
@@ -346,6 +353,194 @@ def lines_universal():
     return out
 
 
+# --- epsm_parity.nes: the OUT1 timing at a known CPU/APU parity (G2) --------
+#
+# The nesdev wiki's DMC DMA sync (oldid 24689, "DMC DMA sync"): with a silent
+# one-byte, non-looping sample at the fastest rate, the sequence
+#     STx $4015 / STx zp / STx zp
+# leaves "the first cycle of the next instruction" on a PUT cycle. From there
+# the code is straight-line with every cycle counted (no branches, no page
+# crossings), so each $4016 store's write cycle has a known parity. A store
+# written on a GET cycle is latched as written; one written on a PUT cycle is
+# latched one cycle later, from the next instruction's opcode fetch. These
+# stores are deliberately NOT long writes, so the two cases latch different
+# bits and the result shows which one the emulator implemented.
+
+# Two-cycle followers for the PUT experiment, (opcode, operand bytes). Their
+# latched bits (7-4, plus 3 = A0 and 2 = A1 on a rising edge) spell a
+# different write than the stored values do.
+PARITY_GET_WRITE = ("A", 0x41, 0x3C)  # stored on GET cycles: must arrive
+PARITY_PUT_STORED = ("A", 0x40, 0x5A)  # stored on PUT cycles: must NOT arrive
+PARITY_PUT_FOLLOWERS = [
+    (0xA0, [0x00]),  # LDY #: rising, address phase: high nibble A, A0=0, A1=0
+    (0x88, []),  # DEY: falling: address low nibble 8 -> address $A8
+    (0x69, [0x00]),  # ADC #: rising, data phase: high nibble 6, A0=1, A1=0
+    (0xEA, []),  # NOP: falling: data low nibble E -> data $6E
+]
+
+
+# The read-modify-write experiments. OUT1 is high and the high nibble of an
+# address latched; then an RMW instruction reads $40 from $4016 (no buttons
+# pressed: D0 = 0; D7-D5 are open bus, the $40 left by the address's high
+# byte; D4-D1 are not driven), writes it back unchanged on a PUT cycle (the
+# dummy write: bit 1 low) and writes its result on the next, GET, cycle. The
+# OUT pins are updated once per APU clock, on the GET cycle, so the pin only
+# ever sees the second write:
+#
+# * DEC writes $3F, bit 1 high again: the pin never moves. Nothing is latched
+#   or written, and the next store completes the address from the first rise.
+#   An emulator that treats the two writes as two edges writes $43 instead,
+#   latches a second rise and then writes bank B.
+# * ASL writes $80, bit 1 still low: one falling edge, latching the SECOND
+#   write's high nibble, so the address's low nibble is 8, not 4.
+RMW_READ = 0x40
+RMW_HIGH = 0x40  # the address high nibble both experiments latch, bank A
+DEC_WRITE = ("A", 0x45, 0x55)
+ASL_WRITE = ("A", 0x48, 0x66)
+
+
+def parity_program():
+    """The parity experiments as source lines, plus the expected writes.
+
+    Returns (lines, expected), expected being the writes the chip must
+    receive, computed by simulating the pin rule over every $4016 write: the
+    OUT1 pin takes the register's value on GET cycles, so a GET-cycle write
+    that changes it latches the written value, a PUT-cycle write latches the
+    next cycle's data bus, and a PUT-cycle write followed by another write on
+    that next cycle never reaches the pin.
+    """
+    lines, t = [], 0  # t: cycles since the PUT cycle the sync leaves
+    writes = []  # (cycle, $4016 value, write on PUT, next cycle's data bus)
+
+    def emit(text, cycles):
+        nonlocal t
+        lines.append(text)
+        t += cycles
+
+    def store(value, want_put, follower=None):
+        # lda #imm is 2 cycles, sta abs 4; the write is the store's last cycle.
+        if ((t + 5) % 2 == 0) != want_put:
+            emit("    sta $90", 3)  # three cycles flip the parity
+        emit(f"    lda #${value:02X}", 2)
+        write_is_put = (t + 3) % 2 == 0
+        assert write_is_put == want_put
+        emit("    sta $4016", 4)
+        opcode, operand = follower or (0xEA, [])  # NOP
+        emit("    .byte " + ", ".join(f"${b:02X}" for b in [opcode] + operand), 2)
+        writes.append((t - 3, value, write_is_put, opcode))
+
+    def settle():
+        for _ in range(22):  # 44 cycles: past the longest busy window
+            emit("    nop", 2)
+
+    def chip_write(bank, register, value, want_put, followers=None):
+        followers = followers or [None] * 4
+        k = 0
+        for a0, data in ((0, register), (1, value)):
+            rising, falling = universal_bytes(bank, a0, data)
+            store(rising, want_put, followers[k])
+            store(falling, want_put, followers[k + 1])
+            k += 2
+        settle()
+
+    def rmw(mnemonic, result):
+        # Absolute RMW: 6 cycles, the dummy write on cycle 5 and the second
+        # write on cycle 6, placed so the dummy write lands on a PUT cycle.
+        if (t + 4) % 2 != 0:
+            emit("    sta $90", 3)
+        writes.append((t + 4, RMW_READ, True, result))
+        writes.append((t + 5, result, False, None))
+        emit(f"    {mnemonic} $4016", 6)
+
+    # Strobe the controllers with OUT1 low, so the RMW reads below return
+    # buttons (0) and not a spent report's 1s. 12 cycles; no OUT1 edge.
+    for value in (0x01, 0x00):
+        emit(f"    lda #${value:02X}", 2)
+        emit("    sta $4016", 4)
+        writes.append((t - 1, value, (t - 1) % 2 == 0, None))
+
+    chip_write(*PARITY_GET_WRITE, want_put=False)
+    chip_write(*PARITY_PUT_STORED, want_put=True, followers=PARITY_PUT_FOLLOWERS)
+
+    rising, _ = universal_bytes("A", 0, RMW_HIGH)
+    store(rising, want_put=False)  # OUT1 high, the address high nibble latched
+    rmw("dec", (RMW_READ - 1) & 0xFF)
+    _, falling = universal_bytes("A", 0, DEC_WRITE[1])
+    store(falling, want_put=False)  # the address's low nibble
+    settle()
+    for value in universal_bytes("A", 1, DEC_WRITE[2]):
+        store(value, want_put=False)
+    settle()
+
+    store(rising, want_put=False)
+    rmw("asl", (RMW_READ << 1) & 0xFF)  # its second write completes the address
+    settle()
+    for value in universal_bytes("A", 1, ASL_WRITE[2]):
+        store(value, want_put=False)
+    settle()
+
+    expected, out1, rise, latched = [], False, 0, {}
+    for k, (cycle, value, is_put, next_bus) in enumerate(writes):
+        if is_put and k + 1 < len(writes) and writes[k + 1][0] == cycle + 1:
+            continue  # replaced before the GET cycle: never on the pin
+        level = bool(value & 0x02)
+        if level == out1:
+            continue
+        out1 = level
+        bus = next_bus if is_put else value
+        if level:
+            rise = bus & 0xFC
+        else:
+            data = (rise & 0xF0) | (bus >> 4)
+            chip_bank = "B" if (rise >> 2) & 1 else "A"
+            if (rise >> 3) & 1 == 0:
+                latched[chip_bank] = data
+            else:
+                # A bank's address latch is $00 until written (power-on).
+                expected.append((chip_bank, latched.get(chip_bank, 0x00), data))
+    if PARITY_GET_WRITE not in expected or PARITY_PUT_STORED in expected:
+        raise SystemExit(f"parity experiment does not discriminate: {expected}")
+    if expected[2:] != [DEC_WRITE, ASL_WRITE]:
+        raise SystemExit(f"RMW experiments deliver something else: {expected}")
+    if any(reg == 0x20 for _, reg, _ in expected):
+        raise SystemExit("parity experiment would write $20")
+    return lines, expected
+
+
+# OAM DMA sync (the same wiki page, "OAM DMA sync"): OAM DMA always ends on
+# a PUT cycle, so the next instruction begins on a GET cycle; one 3-cycle
+# instruction then puts the experiments' first cycle on a PUT, as the
+# accounting in parity_program() assumes.
+#
+# The DMC sync is used too, with a caveat (T-EPSM-DMC-SYNC-PARITY). The wiki
+# says the instruction after its sequence starts on a PUT cycle, but in both
+# MesenCE 2.2.1 (run as a black box) and RustyNES it starts on a GET cycle:
+# epsm_sync_probe.nes below measures it with the wiki's controller-strobe
+# method and both emulators give the same four results. So the DMC variant
+# adds the same 3-cycle pad, which makes it match the reference; whether
+# hardware follows the wiki's wording instead needs a hardware run.
+SYNC_OAM = """\
+    lda #$02
+    sta $4014           ; OAM DMA from $0200: ends on a PUT cycle
+"""
+
+SYNC_DMC = """\
+    lda #$0F
+    sta $4010           ; DMC: no IRQ, no loop, fastest rate
+    lda #$00
+    sta $4012           ; sample at $C000
+    sta $4013           ; length 1 byte
+    lda #$10
+    sta $4015           ; STx $4015: start the silent sample
+    sta $00             ; STx zp: DMA lands 4 cycles later
+    sta $00             ; STx zp: overrides the second DMA
+"""
+
+# Both syncs leave the next instruction on a GET cycle (the sync probe measures
+# it); the parity ROMs add this so their first cycle is a PUT.
+SYNC_PAD = "    sta $90             ; 3 cycles from a GET: the next instruction is on a PUT"
+
+
 PROLOGUE = """\
 .segment "HEADER"
     .byte "NES", $1A
@@ -417,6 +612,59 @@ SEGMENTS {
 """
 
 
+# --- epsm_sync_probe.nes: which parity each sync leaves, without the EPSM --
+#
+# The wiki's "Controller strobe detection": with a standard controller whose
+# report is already read out (further reads return 1), INC $4016 raises the
+# strobe (OUT0) for one cycle, and whether the controller sees it depends on
+# the CPU/APU parity, by the same OUT-pin rule the EPSM's OUT1 follows. The
+# D-pad bits then read 0 if it was seen and 1 if not. Four cases, after each
+# sync with a 0- or 3-cycle pad, store their D-pad nibble at $0300-$0303, and
+# $A5 at $0304 marks the end. MesenCE 2.2.1 and RustyNES both give
+# 00 0F 00 0F: seen with no pad, so both raw syncs leave a GET cycle.
+
+
+def sync_probe_lines():
+    lines = []
+    cases = (("oam", 0), ("oam", 3), ("dmc", 0), ("dmc", 3))
+    for k, (sync, pad) in enumerate(cases):
+        # The raw syncs, without the pad the parity ROMs add.
+        raw = SYNC_OAM if sync == "oam" else SYNC_DMC
+        lines += [
+            f"    ; case {k}: {sync} sync, pad {pad}",
+            "    lda #1",
+            "    sta $4016",
+            "    lda #0",
+            "    sta $4016",
+            "    ldx #16",
+            ":   lda $4016           ; read the report out: further reads give 1",
+            "    dex",
+            "    bne :-",
+            raw.rstrip("\n"),
+        ]
+        if pad:
+            lines.append("    sta $90             ; 3-cycle pad")
+        lines += [
+            "    inc $4016           ; a one-cycle strobe, seen or not by parity",
+            "    lda $4016",
+            "    lda $4016",
+            "    lda $4016",
+            "    lda $4016           ; A, B, Select, Start",
+            "    lda #0",
+            "    sta $91",
+            "    ldx #4",
+            ":   lda $4016",
+            "    lsr a",
+            "    rol $91",
+            "    dex",
+            "    bne :-",
+            "    lda $91",
+            f"    sta ${0x0300 + k:04X}",
+        ]
+    lines += ["    lda #$A5", "    sta $0304"]
+    return lines
+
+
 def tool(name):
     # An explicit CC65_HOME must hold the tool: falling back to PATH there
     # could build with a different cc65 than the one the ROMs record.
@@ -439,7 +687,15 @@ def build(out_dir):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "nrom.cfg").write_text(CFG, encoding="utf-8", newline="\n")
-        for name, body in (("epsm_direct", lines_direct()), ("epsm_universal", lines_universal())):
+        parity_lines, parity_expected = parity_program()
+        programs = (
+            ("epsm_direct", lines_direct()),
+            ("epsm_universal", lines_universal()),
+            ("epsm_parity", [SYNC_OAM.rstrip("\n"), SYNC_PAD] + parity_lines),
+            ("epsm_parity_dmc", [SYNC_DMC.rstrip("\n"), SYNC_PAD] + parity_lines),
+            ("epsm_sync_probe", sync_probe_lines()),
+        )
+        for name, body in programs:
             src = tmp / f"{name}.s"
             src.write_text(
                 PROLOGUE + "\n".join(body) + "\n" + EPILOGUE, encoding="utf-8", newline="\n"
@@ -456,9 +712,10 @@ def build(out_dir):
                 ],
                 check=True,
             )
-    table = "".join(f"{bank} {register:02X} {value:02X}\n" for bank, register, value in WRITES)
     # LF and UTF-8 on every platform, so --check compares byte for byte.
-    (out_dir / "epsm_writes.txt").write_text(table, encoding="utf-8", newline="\n")
+    for name, writes in (("epsm_writes.txt", WRITES), ("epsm_parity_writes.txt", parity_expected)):
+        table = "".join(f"{bank} {register:02X} {value:02X}\n" for bank, register, value in writes)
+        (out_dir / name).write_text(table, encoding="utf-8", newline="\n")
 
 
 def main():

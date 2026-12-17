@@ -49,8 +49,9 @@ no emulator source of any kind (the provenance boundary is in the plan's
   [SSG unit](#ssg-unit)) is what RustyNES follows.
 - **Standby hazard.** EPSM revisions from 2026 and earlier tie the YMF288's
   `/STBY` pin to 5 V; writing NEW=1 and STBY=1 to `$20` makes the pin draw
-  current from the supply [EPSM]. RustyNES emulates standby as documented but
-  the debugger flags any write that enables it.
+  current from the supply [EPSM]. RustyNES stores the bits and does not model
+  standby yet; a debugger warning for a write that enables it is planned, not
+  implemented.
 
 ## Header and attachment
 
@@ -102,8 +103,17 @@ sees the OUT1 change either on the `$4016` write cycle itself or on the next
 cycle. A write on a PUT cycle is the delayed case: OUT1 changes on the
 following cycle, and the EPSM latches whatever the data bus carries on that
 cycle. After a plain store (`STA`, `STX`, `STY`) that is the next opcode
-fetch; after a read-modify-write instruction on `$4016` (such as `INC`) it is
-the instruction's second write, which follows its first. A write on a GET cycle is latched as written. RustyNES
+fetch. A write on a GET cycle is latched as written.
+
+A read-modify-write instruction on `$4016` writes twice, on consecutive
+cycles. If the first (dummy) write lands on a PUT cycle, the second replaces
+it before the pins are updated, so the pin only ever sees the second value.
+`DEC $4016` reading `$40` with OUT1 high writes `$40` then `$3F`: no edge at
+all. `ASL $4016` writes `$40` then `$80`: one falling edge, latching `$80`.
+The wiki states the once-per-APU-clock rule; that a replaced value never
+reaches the pin follows from it, and the sync probe below shows the same for
+OUT0 in both emulators (`INC $4016`'s one-cycle strobe is missed when its
+first write is on a PUT cycle). RustyNES
 latches **the data bus on the cycle OUT1 changes**, so the delayed case
 reproduces the hardware's wrong latch. Software works around it with long
 writes (an opcode equal to the written value follows the store) or with
@@ -125,7 +135,8 @@ The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
 software as "4 M2 cycles" per access, 41 after `$10` and 43 after `$28`. What
 a write inside a busy window does on hardware (dropped or accepted) is **NOT
 STATED** (open question 5); RustyNES accepts it, never lets it shorten the
-window already running, and the debugger flags it.
+window already running. A debugger warning for such a write is planned, not
+implemented.
 
 ## Register map
 
@@ -416,9 +427,9 @@ output's width and level against FM and SSG, are also **NOT STATED**. These
 are open questions 2, 3 and 15.
 
 **v3.7.5 ships the rhythm unit silent (decision D-3, 2026-12-15).** The
-registers above are decoded, stored, shown in the debugger and saved in save
-states as raw register values, but the unit produces no sound and keeps no
-per-voice state (`$10` is an event register; which voices are sounding is
+registers above are decoded and stored as raw register values (save states
+follow in D7; no debugger view exists yet), but the unit produces no sound and
+keeps no per-voice state (`$10` is an event register; which voices are sounding is
 defined with the decoder). The
 only descriptions of the decoding algorithm that could be found are derived
 from emulator source, which the provenance rules exclude, so the decoder
@@ -461,8 +472,44 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   banks and address latches, the frequency latches, the busy windows by
   mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
   and frequency observers for FM and SSG. Not yet: FM and SSG synthesis
-  (D1, D2), the bus wiring (D5), mixing (D6) and save states (D7). The G1
-  tests beside the module pin the numbers in this spec.
+  (D1, D2), mixing (D6) and save states (D7). The G1 tests beside the module
+  pin the numbers in this spec.
+- **Bus wiring (D5).** `Cartridge::epsm` is set for a valid NES 2.0 header
+  with console type 3 and extended console type `$4`, and the bus then owns
+  a chip (`Nes::epsm()` exposes it). `$401C-$401F` writes reach it; reads
+  stay open bus. A `$4016` store that changes OUT1 is an edge: on a GET
+  cycle it latches the stored value, on a PUT cycle (the DMA engines'
+  `put_cycle()` label) it latches the external data bus of the cycle after
+  the store: the next opcode fetch after a plain store, or the DMA's byte if
+  DMC DMA takes the cycle. A `$4016` store on that next cycle replaces a
+  waiting PUT-cycle value instead. Under the CPU overclock the delayed edge
+  latches the next CPU access, which is what a long write holds valid, so
+  both access methods work at 2x to 4x (tested). The work runs once per CPU cycle from the start
+  of `cpu_clock`, so a ROM without the EPSM pays one predictable branch per
+  cycle and nothing on its bus accesses. The chip is advanced by each CPU
+  cycle's length in master clocks through an exact integer ratio (352/945
+  chip cycles per master clock on NTSC, 640000/2128137 on PAL and Dendy), so
+  it neither drifts nor speeds up when the CPU is overclocked. All EPSM
+  state (the chip, the protocol latches, the clock accumulator) is one boxed
+  `EpsmPort`, so the bus grows by one pointer; the measurements behind this
+  design are in `docs/performance.md` ("v3.7.5 D5"). A power cycle returns the
+  chip, its clock and the protocol state to power-on. The reset button does
+  not reach the chip (the expansion port carries no /RESET): registers, the
+  OUT1 level and a half-finished write survive, and only an edge still
+  waiting for its GET cycle is dropped; whether the 2A03 clears its OUT
+  register on reset is **NOT STATED**. The chip's state is not in save
+  states yet (D7), so a save state of an EPSM ROM does not restore it.
+- **The two parity syncs, against a reference (`T-EPSM-DMC-SYNC-PARITY`).**
+  The wiki's OAM DMA sync leaves the next instruction on a GET cycle, and
+  RustyNES agrees. Its DMC DMA sync is said to leave a PUT cycle, but the
+  probe ROM `tests/roms/epsm/epsm_sync_probe.nes` (the wiki's controller-
+  strobe method, no EPSM involved) shows a GET cycle in both MesenCE 2.2.1,
+  run as a black box, and RustyNES, which give identical results on all four
+  cases (`00 0F 00 0F`: each raw sync, then each with a 3-cycle pad). So RustyNES's DMA timing matches the reference and the EPSM latch
+  rule is not inverted; the G2 DMC-synced test adds three cycles to land on
+  PUT. Whether real hardware follows the wiki's wording instead, in which
+  case both emulators would mis-time a DMC-synced EPSM program, needs a
+  hardware run.
 
 - **Accuracy level.** The register interface, timers, pitch formulas and
   tables, and the SSG are specified by documentation and can be exact. The FM

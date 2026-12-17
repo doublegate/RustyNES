@@ -1783,6 +1783,14 @@ impl Nes {
         self.bus.is_vs_dual_system()
     }
 
+    /// The EPSM's YMF288 (v3.7.5), attached only when the cartridge header
+    /// names the EPSM (NES 2.0 console type 3 with extended console type
+    /// `$4`). For tests and the debugger; the chip makes no sound yet.
+    #[must_use]
+    pub fn epsm(&self) -> Option<&rustynes_apu::ymf288::Ymf288> {
+        self.bus.epsm()
+    }
+
     /// Set the Vs. System 8-bit DIP-switch bank (switch 1 = bit 0 .. switch 8 =
     /// bit 7). Read through the upper bits of `$4016`/`$4017`. No effect on
     /// non-Vs. carts; the standard controller read stays byte-identical.

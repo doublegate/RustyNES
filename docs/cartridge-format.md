@@ -117,6 +117,11 @@ The two `Option` fields are `Some` exactly when the header is NES 2.0 and the
 console type is the matching one, so an iNES 1.0 dump's junk in byte 13 never
 becomes a hardware type.
 
+`Cartridge::epsm` (v3.7.5) is true exactly when the header is NES 2.0, the
+console type is 3 and the extended console type is `$4`, the Expansion Port
+Sound Module. It is the only extended console type that changes emulation:
+the bus then attaches a YMF288 (`docs/epsm.md`). No mapper reads it.
+
 ### Miscellaneous ROMs (NES 2.0)
 
 Byte 14 bits 0-1 give the number of miscellaneous ROMs present

@@ -22,6 +22,7 @@ use alloc::format;
 use alloc::{boxed::Box, vec::Vec};
 
 use crate::genie::{GenieCode, GenieError};
+use rustynes_apu::ymf288::Ymf288;
 use rustynes_apu::{Apu, ApuSnapshotError, Region as ApuRegion};
 
 /// v2.0 R1c-1 DIAGNOSTIC (gated `cpu-instr-cycle-trace`).
@@ -860,6 +861,29 @@ pub struct SystemBus {
     pub(crate) trace_r1_dot_start: u16,
     #[cfg(feature = "irq-timing-trace")]
     pub(crate) trace_r1_frame_start: u64,
+    /// The EPSM (v3.7.5 D5): the YMF288 and its expansion-port protocol
+    /// state, present only when the cartridge header names the EPSM
+    /// ([`Cartridge::epsm`]). It is console-side hardware on the expansion
+    /// port, so it lives here rather than in a mapper. Boxed, and every EPSM
+    /// field lives in the box, so `SystemBus` grows by one pointer whatever
+    /// the port holds. That is a layout choice, not a measured speed-up: the
+    /// timings of the inline and boxed forms differed only by code placement
+    /// (docs/performance.md, "v3.7.5 D5").
+    epsm: Option<Box<EpsmPort>>,
+}
+
+/// The state of a delayed EPSM OUT1 edge (see `EpsmPort::delayed`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EpsmDelay {
+    /// No edge pending.
+    None,
+    /// An edge whose latch waits for the access after the store.
+    Armed {
+        /// The new OUT1 level.
+        rising: bool,
+        /// Cycle starts left until that access has run (2 when armed).
+        countdown: u8,
+    },
 }
 
 impl SystemBus {
@@ -1012,7 +1036,9 @@ impl SystemBus {
         let apu_window_reads = mapper.drives_apu_window_reads();
         let oam_dma_snoop = mapper.snoops_oam_dma();
         let ppu_read_snoop = mapper.snoops_ppu_reads();
+        let epsm = cart.epsm.then(|| Box::new(EpsmPort::new(cart.region)));
         let mut bus = Self {
+            epsm,
             ram: fresh_ram(),
             ppu: Ppu::new(region),
             apu: Apu::new(apu_region, sample_rate),
@@ -1214,6 +1240,9 @@ impl SystemBus {
         self.dma_halt_addr = 0;
         self.deferred_dma_replay_addr = 0;
         self.unified_dma_clear();
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.reset();
+        }
         // v2.9.6: the boards that see the reset line (`Mapper::reset`).
         self.mapper.reset();
     }
@@ -1269,6 +1298,10 @@ impl SystemBus {
         {
             self.apu.set_dmc_driven_externally(true);
             self.apu.seed_apu_alignment(0);
+        }
+        // v3.7.5 — the EPSM is powered from the console, so it cold-boots too.
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.power_cycle();
         }
         self.controllers = [Controller::new(); 2];
         // The Four Score stays "plugged in" (it's hardware config), but its
@@ -4783,8 +4816,20 @@ impl Bus for SystemBus {
                 // reads).
                 self.vs_4016_bit1 = (value & 0x02) != 0;
                 self.vs_4016_bit1_dirty = true;
+                // EPSM universal access (v3.7.5 D5): OUT1 edges carry chip
+                // writes. Written from the nesdev wiki (docs/epsm.md
+                // "Universal access"), not from the controller model above.
+                self.epsm_out_write(value);
             }
-            0x4018..=0x401F => {}
+            // EPSM fully decoded addresses (docs/epsm.md): $401C/$401E select
+            // a bank A/B register, $401D/$401F write its data; A1 is address
+            // bit 1, A0 address bit 0. Reads stay open bus (open question 6).
+            0x401C..=0x401F => {
+                if let Some(port) = self.epsm.as_deref_mut() {
+                    port.chip.write(addr & 0x02 != 0, addr & 0x01 != 0, value);
+                }
+            }
+            0x4018..=0x401B => {}
             0x4020..=0xFFFF => self.mapper.cpu_write(addr, value),
         }
         #[cfg(feature = "irq-timing-trace")]
@@ -5006,6 +5051,7 @@ impl Bus for SystemBus {
             self.trace_r1_dot_start = self.ppu.dot();
             self.trace_r1_frame_start = self.ppu.frame();
         }
+        self.epsm_cycle();
         if self.controller_write_pending > 0 {
             self.controller_write_pending -= 1;
             if self.controller_write_pending == 0 {
@@ -5309,6 +5355,318 @@ impl Bus for SystemBus {
         if let Some(t) = self.irq_trace.as_mut() {
             t.push_with_sync(rec, sync);
         }
+    }
+}
+
+// --- EPSM (v3.7.5 D5) -------------------------------------------------------
+//
+// Written from docs/epsm.md and the nesdev wiki's Expansion Port Sound Module
+// page (oldid 24689); no emulator source. The bus owns the chip because the
+// EPSM sits on the expansion port, outside any cartridge.
+impl SystemBus {
+    /// The attached YMF288, if the cartridge names the EPSM.
+    #[must_use]
+    pub fn epsm(&self) -> Option<&Ymf288> {
+        self.epsm.as_deref().map(|port| &port.chip)
+    }
+
+    /// A `$4016` store, for the EPSM's universal access (see
+    /// [`EpsmPort::out_write`]).
+    fn epsm_out_write(&mut self, value: u8) {
+        let put = self.apu.put_cycle();
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.out_write(value, put);
+        }
+    }
+
+    /// The EPSM's per-CPU-cycle work, at the start of every CPU cycle
+    /// (`cpu_clock`, before the overclock early return): a ROM without the
+    /// EPSM pays this one inlined `is_some` test and nothing on its bus
+    /// accesses. Measured: hooks in the CPU's read/write path cost
+    /// `nes_run_frame_flowing_palette_fast` about 2.4% even with an inlined
+    /// fast path, and about 6% without it.
+    #[inline]
+    fn epsm_cycle(&mut self) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.cycle(self.open_bus, self.cpu_div_effective);
+        }
+    }
+}
+
+/// The EPSM on the expansion port: the YMF288 and the state of the universal
+/// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
+/// nesdev wiki's Expansion Port Sound Module page (oldid 24689); no emulator
+/// source.
+#[derive(Clone, Debug)]
+struct EpsmPort {
+    chip: Ymf288,
+    /// Fractional YMF288 master cycles owed, in units of `1 / den`. Each CPU
+    /// cycle adds its length in master clocks times `num`, and whole cycles
+    /// are run, so the chip's 8 MHz is tracked exactly against the NES
+    /// master clock (no drift, and CPU overclocking does not speed it up).
+    acc: u64,
+    /// YMF288 cycles per NES master clock, as `num / den`: 352/945 on NTSC
+    /// (8 MHz over 236.25/11 MHz), 640000/2128137 on PAL and Dendy (8 MHz
+    /// over 26.6017125 MHz).
+    num: u64,
+    /// See `num`.
+    den: u64,
+    /// The level on the OUT1 pin, which lags `$4016` bit 1 by a cycle after
+    /// a PUT-cycle store.
+    out1: bool,
+    /// The bits the last OUT1 rising edge latched: D7-D4 the data high
+    /// nibble, D3 the chip's A0, D2 its A1 (docs/epsm.md "Universal access").
+    rise: u8,
+    /// An OUT1 edge from a `$4016` store made on a PUT cycle: OUT1 changes on
+    /// the next cycle, and the EPSM latches the data bus there.
+    delayed: EpsmDelay,
+}
+
+impl EpsmPort {
+    fn new(region: rustynes_mappers::Region) -> Self {
+        let (num, den) = match region {
+            rustynes_mappers::Region::Pal | rustynes_mappers::Region::Dendy => (640_000, 2_128_137),
+            _ => (352, 945),
+        };
+        Self {
+            chip: Ymf288::new(rustynes_apu::ymf288::EPSM_CLOCK_HZ),
+            acc: 0,
+            num,
+            den,
+            out1: false,
+            rise: 0,
+            delayed: EpsmDelay::None,
+        }
+    }
+
+    /// A `$4016` store of `value` (`put`: made on a PUT cycle).
+    ///
+    /// The store changes the 2A03's internal register at once, but the
+    /// OUT0-OUT2 pins are "only updated on every APU clock" [nesdev wiki,
+    /// Expansion Port Sound Module], which is the GET cycle: `put` is the
+    /// access-point PUT label the DMA engines use (their GET half is
+    /// `!put_cycle`). So a GET-cycle store moves the pin on its own cycle and
+    /// the EPSM latches the stored value; a PUT-cycle store moves it one
+    /// cycle later and the EPSM latches that cycle's data bus.
+    ///
+    /// A store on the cycle after a PUT-cycle store (the second write of a
+    /// read-modify-write instruction) replaces the register before the pin
+    /// was updated, so the earlier value never reaches the pin: the edge, if
+    /// any, is between the old pin level and this value.
+    fn out_write(&mut self, value: u8, put: bool) {
+        self.delayed = EpsmDelay::None;
+        let rising = value & 0x02 != 0;
+        if rising == self.out1 {
+            return;
+        }
+        if put {
+            // Counted down at the start of each following cycle: at 1 the
+            // next access is running; at 0 it has run and the external data
+            // bus holds its value.
+            self.delayed = EpsmDelay::Armed {
+                rising,
+                countdown: 2,
+            };
+        } else {
+            self.edge(rising, value);
+        }
+    }
+
+    /// The console's power cycle: the chip and the protocol state return to
+    /// power-on; the clock ratio is the cartridge's region and stays.
+    fn power_cycle(&mut self) {
+        self.chip = Ymf288::new(self.chip.clock_hz());
+        self.acc = 0;
+        self.out1 = false;
+        self.rise = 0;
+        self.delayed = EpsmDelay::None;
+    }
+
+    /// The console's reset button. The expansion port carries no /RESET, so
+    /// the chip, the OUT1 level and a half-finished write all survive. Only
+    /// an edge still waiting for its GET cycle is dropped, so it cannot latch
+    /// the reset sequence's bus; whether the 2A03 clears its OUT register on
+    /// reset is not documented.
+    const fn reset(&mut self) {
+        self.delayed = EpsmDelay::None;
+    }
+
+    /// The OUT1 pin moves, latching data-bus value `bus`. Rising: D7-D4 become the
+    /// data high nibble, D3 the chip's A0 and D2 its A1 (the address bits
+    /// are reversed). Falling: D7-D4 become the low nibble and the write is
+    /// performed [nesdev wiki, Expansion Port Sound Module].
+    fn edge(&mut self, rising: bool, bus: u8) {
+        self.out1 = rising;
+        if rising {
+            // Bits 1-0 are not latched. Only bits 7-2 are ever read below, so
+            // the mask changes no behaviour (a mutation dropping it is
+            // equivalent); it is kept to state what the hardware latches.
+            self.rise = bus & 0xFC;
+        } else {
+            let data = (self.rise & 0xF0) | (bus >> 4);
+            let a0 = self.rise & 0x08 != 0;
+            let a1 = self.rise & 0x04 != 0;
+            self.chip.write(a1, a0, data);
+        }
+    }
+
+    /// One CPU cycle's start. `open_bus` is the external data bus (set by
+    /// every CPU read and write and by DMA reads), so it holds the value of
+    /// the access after a PUT-cycle store once the countdown reaches 0;
+    /// `cycle_len` is this CPU cycle's length in master clocks (the stock
+    /// divider, or one overclock phase, whose lengths sum to it).
+    #[inline(never)]
+    fn cycle(&mut self, open_bus: u8, cycle_len: u8) {
+        if let EpsmDelay::Armed { rising, countdown } = self.delayed {
+            if countdown <= 1 {
+                self.delayed = EpsmDelay::None;
+                self.edge(rising, open_bus);
+            } else {
+                self.delayed = EpsmDelay::Armed {
+                    rising,
+                    countdown: countdown - 1,
+                };
+            }
+        }
+        self.acc += u64::from(cycle_len) * self.num;
+        let cycles = self.acc / self.den;
+        self.acc %= self.den;
+        // At most 16 * 640000 / 2128137 + 1 < 6 per call: fits in u32.
+        #[allow(clippy::cast_possible_truncation)]
+        self.chip.run(cycles as u32);
+    }
+}
+
+#[cfg(test)]
+mod epsm_port_tests {
+    //! The OUT1 pin rule, at the port. OUT0-OUT2 are "only updated on every
+    //! APU clock" [nesdev wiki, Expansion Port Sound Module, "Timing"], so
+    //! the pin takes the `$4016` register's value on GET cycles only, and a
+    //! PUT-cycle value overwritten on the next (GET) cycle never reaches it.
+
+    use super::EpsmPort;
+    use rustynes_apu::ymf288::Bank;
+
+    const PUT: bool = true;
+    const GET: bool = false;
+
+    fn port() -> EpsmPort {
+        EpsmPort::new(rustynes_mappers::Region::Ntsc)
+    }
+
+    /// One CPU cycle: its start (with the previous access's bus value), then
+    /// the `$4016` store it makes, if any.
+    fn cycle(port: &mut EpsmPort, previous_bus: u8, store: Option<(u8, bool)>) {
+        port.cycle(previous_bus, 12);
+        if let Some((value, put)) = store {
+            port.out_write(value, put);
+        }
+    }
+
+    /// Complete a chip write of `value` to bank A `register` with GET stores.
+    fn write(port: &mut EpsmPort, register: u8, value: u8) {
+        for (a0, data) in [(0x00, register), (0x08, value)] {
+            cycle(port, 0, Some(((data & 0xF0) | a0 | 0x02, GET)));
+            cycle(port, 0, Some((data << 4, GET)));
+        }
+    }
+
+    /// High, then low on PUT and high again on GET (`DEC $4016` reading
+    /// `$40`): the pin never moved, so nothing is latched or written.
+    #[test]
+    fn a_put_low_overwritten_on_get_is_no_edge() {
+        let mut port = port();
+        cycle(&mut port, 0, Some((0x42, GET))); // rise: address high nibble 4
+        cycle(&mut port, 0x42, Some((0x40, PUT)));
+        cycle(&mut port, 0x40, Some((0x3F, GET)));
+        cycle(&mut port, 0x3F, None);
+        cycle(&mut port, 0x3F, None);
+        assert!(port.out1, "the pin stayed high");
+        assert_eq!(port.rise, 0x40, "no second rising edge was latched");
+        // The half-finished address write completes from the first rise.
+        cycle(&mut port, 0, Some((0x50, GET)));
+        cycle(&mut port, 0, Some((0x5A, GET))); // data high nibble 5, A0 = 1
+        cycle(&mut port, 0, Some((0x50, GET)));
+        assert_eq!(port.chip.register(Bank::A, 0x45), 0x55);
+        assert_eq!(port.chip.register(Bank::B, 0x00), 0x00);
+    }
+
+    /// Low, then high on PUT and low again on GET: no edge, so no chip write.
+    #[test]
+    fn a_put_high_overwritten_on_get_is_no_edge() {
+        let mut port = port();
+        write(&mut port, 0x45, 0x33);
+        let rise = port.rise;
+        cycle(&mut port, 0, Some((0x9E, PUT)));
+        cycle(&mut port, 0x9E, Some((0xF0, GET)));
+        cycle(&mut port, 0xF0, None);
+        cycle(&mut port, 0xF0, None);
+        assert!(!port.out1);
+        assert_eq!(port.rise, rise, "a rising edge was latched");
+        assert_eq!(port.chip.register(Bank::A, 0x45), 0x33);
+        assert_eq!(port.chip.register(Bank::B, 0x9F), 0x00, "spurious write");
+    }
+
+    /// Both writes at the new level (`ASL $4016` reading `$40`): one edge, on
+    /// the GET cycle, latching the second write's value.
+    #[test]
+    fn a_put_then_get_at_the_new_level_is_one_edge_from_the_second_write() {
+        let mut port = port();
+        cycle(&mut port, 0, Some((0x42, GET)));
+        cycle(&mut port, 0x42, Some((0x40, PUT)));
+        cycle(&mut port, 0x40, Some((0x80, GET)));
+        cycle(&mut port, 0x80, None);
+        cycle(&mut port, 0, Some((0x5A, GET)));
+        cycle(&mut port, 0, Some((0x50, GET)));
+        assert_eq!(port.chip.register(Bank::A, 0x48), 0x55);
+        assert_eq!(port.chip.register(Bank::A, 0x44), 0x00);
+    }
+
+    /// A lone PUT store still reaches the pin one cycle later, latching that
+    /// cycle's data bus.
+    #[test]
+    fn a_lone_put_store_latches_the_next_cycles_bus() {
+        let mut port = port();
+        cycle(&mut port, 0, Some((0x42, PUT)));
+        cycle(&mut port, 0x42, None);
+        assert!(!port.out1, "the pin has not moved during the store");
+        cycle(&mut port, 0xA4, None);
+        assert!(port.out1);
+        assert_eq!(port.rise, 0xA4);
+    }
+
+    /// A power cycle in the middle of a universal write clears every piece of
+    /// protocol state, not only the chip.
+    #[test]
+    fn power_cycle_clears_a_half_finished_write() {
+        let mut port = port();
+        write(&mut port, 0x45, 0x33);
+        cycle(&mut port, 0, Some((0x42, GET))); // OUT1 high, a nibble latched
+        cycle(&mut port, 0x42, Some((0x40, PUT))); // and an edge pending
+        port.power_cycle();
+        let fresh = self::port();
+        assert_eq!(port.out1, fresh.out1);
+        assert_eq!(port.rise, fresh.rise);
+        assert_eq!(port.acc, fresh.acc);
+        assert!(matches!(port.delayed, super::EpsmDelay::None));
+        assert_eq!((port.num, port.den), (fresh.num, fresh.den));
+        assert_eq!(port.chip.register(Bank::A, 0x45), 0x00);
+    }
+
+    /// The reset button drops an edge still waiting for its GET cycle and
+    /// keeps the chip and the latched half of a write.
+    #[test]
+    fn reset_drops_only_a_pending_edge() {
+        let mut port = port();
+        write(&mut port, 0x45, 0x33);
+        cycle(&mut port, 0, Some((0x42, GET)));
+        cycle(&mut port, 0x42, Some((0x40, PUT)));
+        port.reset();
+        cycle(&mut port, 0x77, None);
+        cycle(&mut port, 0x77, None);
+        assert!(port.out1);
+        assert_eq!(port.rise, 0x40);
+        assert_eq!(port.chip.register(Bank::A, 0x45), 0x33);
     }
 }
 

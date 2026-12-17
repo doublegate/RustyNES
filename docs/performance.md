@@ -1789,6 +1789,97 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.7.5 D5 — the EPSM's per-cycle hook, and what code placement does to `flowing_palette`
+
+The EPSM bus wiring (`T-EPSM-YM2608-RUST`, #761) adds work that a ROM without
+the EPSM must not pay for. Measured on 2026-12-15/16 with `ab_check.sh`
+against `main` (`4b4b9f64`), syncthing stopped (maintainer's OK) and runs
+through `quiet_ab.sh`, plus `perf stat -e instructions:u` over 3,060 frames of
+`frame_probe` (deterministic: 0.00% across three repeats). Figures are
+criterion's middle estimate; "flat" means p > 0.05 or inside the order-bias
+control's own drift.
+
+| Design | instructions vs `main` (`flowing_palette` / `nestest`) | `flowing_palette_fast` | `flowing_palette` |
+| --- | --- | --- | --- |
+| hooks in the CPU's `read`/`write` wrappers, out-of-line slow path | +0.688% / +0.486% | +5.76%, +6.01% (noisy host) | +6.08%, +5.40% |
+| the same, slow path `#[cold]` and inline fast path | not counted | +2.47%, +2.40% | +0.17% (n.s.), +1.36% |
+| one per-cycle check at the top of `cpu_clock`, EPSM fields inline in `SystemBus` | +0.171% / +0.201% | +2.78%, +2.71% | +1.05%, +0.79% |
+| the same, all EPSM state in one boxed `EpsmPort` (shipped) | not recounted | +3.57%, +2.91% | +1.92%, +2.12% |
+| shipped design, its slow path marked `#[cold]` | not counted | **+5.98%, +5.97%** | +5.32%, +5.57% |
+| shipped design with the `epsm_cycle()` call removed (diagnostic only) | n/a | +0.04% (flat) | −0.13% (flat), while `nestest` read −3.1% |
+
+**Which compiler flags each row used.** The maintainer's user-level
+`~/.cargo/config.toml` sets `target-cpu=native` for `x86_64-unknown-linux-gnu`,
+and a `RUSTFLAGS` environment variable replaces that rather than adding to it
+(`.cargo/config.toml`, the paragraph on the `full-*` aliases). So the table's
+rows ran at `target-cpu=native`; every row below that names `RUSTFLAGS` ran
+without it. Released binaries are built without `native`.
+
+**Reading.** The instruction cost of the shipped design is about two
+instructions per CPU cycle (one inlined `is_some` and its branch), 0.17%, yet
+its timing moved between +2.7% and +6.0% with changes that alter no work (an
+attribute, a struct layout), and removing the call made an unrelated workload
+3% faster. That is code placement, not cost.
+
+**The same comparisons at the shipped CPU target** (`RUSTFLAGS="-C
+target-cpu=x86-64"` on both sides, one run each, controls within 1.1%):
+
+| A/B | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| shipped design vs `main` | +1.56% | +1.28% | +1.40% | +2.41% |
+| v3.7.4 vs v3.7.3 | +2.34% | **+6.78%** | +1.34% | **+6.68%** |
+
+**With function and block alignment** (`RUSTFLAGS="-C llvm-args=-align-all-functions=6
+-C llvm-args=-align-all-nofallthru-blocks=5"`, which left `target-cpu` at the
+`x86-64` default, on both sides):
+
+| A/B | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| shipped design vs `main`, run 1 | −1.45% (control −2.06%) | +1.06% | +0.44% | −0.57% (control −1.16%) |
+| shipped design vs `main`, run 2 | +0.43% | +0.60% | +0.02% (flat) | −0.37% (flat) |
+| v3.7.4 vs v3.7.3 | +1.55% | −0.24% | +0.73% | +0.41% (flat) |
+
+So with alignment the EPSM wiring is flat on the path users run and under 1%
+on the general path, and v3.7.4's `flowing_palette` loss, which at the shipped
+CPU target is about 6.7% on both variants (worse than the +2.2% to +3.1% the
+release cut below recorded at `native`), disappears. No commit caused it; it is
+where the code landed, so the bisect that was started was stopped.
+
+**Alignment's own effect at the shipped CPU target.** `main` at `-C
+target-cpu=x86-64` with and without the two alignment flags, by criterion
+baselines pinned to CPUs 2-5, twice, each with a plain-against-plain control:
+aligned was faster on every workload, `nestest` −3.77% and −3.32%,
+`flowing_palette` −4.85% and −4.82%, `nestest_fast` −3.08% and −3.02%,
+`flowing_palette_fast` −4.17% and −4.17%, against controls of −0.59% to +0.23%.
+(An earlier aligned-versus-plain pair compared `native` against `x86-64`
+without meaning to, and is superseded by this one.) The flags are LLVM
+internal options passed through `-C llvm-args`, with no stability promise
+across toolchains. #762 adopts them for the two x86-64 release assets only (the
+release workflow, not `.cargo/config.toml`), with binary size and a re-check on
+every toolchain bump; its section, "v3.7.5 release code alignment", explains
+the mechanism.
+
+**Re-measured at the release configuration, with counters (2026-12-16).** The
+shipped design against `main`, both built at `-C target-cpu=x86-64` with the
+default linker, criterion with a saved baseline and a re-run of it as the
+control, pinned to CPUs 2-5, two runs per flag set (controls within ±1.2%):
+
+| flags | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| plain | +1.47%, +1.24% | +0.27% (n.s.), +0.62% | +1.30%, −0.28% (n.s.) | +0.45%, +0.50% |
+| aligned | +1.65%, +0.88% | +0.72%, +0.89% | +0.03% (n.s.), +0.46% | −0.09% (n.s.), +0.82% |
+
+Front-end counters on the same binaries (`perf stat`, user mode, three reps)
+show no placement change: the micro-op-cache share of `flowing_palette` is
+66.87-66.97% on `main` and 66.92-66.95% with the hook (aligned 72.93-73.02%
+and 72.04-72.13%), while IPC drops 0.0% to 1.0%. So at the configuration
+users get, the hook costs up to 1.7%, mostly 0.5% to 1.5%, with four of the
+sixteen readings flat (one load and branch on the hottest per-cycle path costs
+more time than its 0.17% instruction share), and
+the +2.7% to +6.0% swings in the first table, measured at `native` through a
+config that also links with mold, did not recur. Those swings stay
+unexplained; reproducing them needs that exact native+mold build.
+
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
 The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:
