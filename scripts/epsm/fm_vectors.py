@@ -105,10 +105,10 @@ def cases():
         c[f"attack-{ar}"] = note(ar=ar, length=40)
     for dr, d2, sl, rr in ((20, 0, 15, 9), (26, 20, 4, 15), (27, 0, 9, 7), (30, 18, 15, 5), (13, 9, 1, 0), (31, 25, 2, 12)):
         c[f"envelope-{dr}-{d2}-{sl}-{rr}"] = note(dr=dr, d2=d2, sl=sl, rr=rr, length=70, off=40)
-    # Every decay rate from 48 up: 2R at block 0, 2R + 3 at block 7.
+    # Every decay rate from 48 to 63: 2R plus 0 to 3 from the block's key code.
     for dr in range(24, 31):
-        for b in (0, 7):
-            c[f"envelope-rate-{2 * dr + (3 if b else 0)}"] = note(dr=dr, sl=15, f=0x480, b=b, mul=1 if b else 15, length=30)
+        for b in (0, 7) if dr not in (24, 30) else (0, 3, 5, 7):
+            c[f"envelope-rate-{2 * dr + {0: 0, 3: 1, 5: 2, 7: 3}[b]}"] = note(dr=dr, sl=15, f=0x480, b=b, mul=1 if b else 15, length=30)
     # A detune that takes the phase step below zero.
     c["detune-below-zero"] = note(dt=7, f=0x003, b=7)
     c["detune-below-zero-low"] = note(dt=6, f=0x000, b=0, mul=3, length=60)
@@ -191,10 +191,14 @@ def record(work, events, blocks):
     with wave.open(str(work / "case.wav")) as f:
         assert (f.getframerate(), f.getnchannels(), f.getsampwidth()) == (48000, 2, 2)
         a = array.array("h", f.readframes(f.getnframes()))
+    if sys.byteorder == "big":
+        a.byteswap()
     return a[0::2], a[1::2]
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: fm_vectors.py WORKDIR OUTPUT_STEM")
     work, stem = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     # The key-on sample's position in the recording: an instant attack's first

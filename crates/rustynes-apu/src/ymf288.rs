@@ -384,9 +384,9 @@ impl Ymf288 {
 
     /// Clock the FM unit once for every 144 master cycles that pass.
     fn clock_fm(&mut self, master_cycles: u32) {
-        self.sample_phase += master_cycles;
-        while self.sample_phase >= SAMPLE_CYCLES {
-            self.sample_phase -= SAMPLE_CYCLES;
+        let (samples, phase) = samples_due(self.sample_phase, master_cycles);
+        self.sample_phase = phase;
+        for _ in 0..samples {
             self.fm.clock(fm::Registers {
                 banks: &self.regs,
                 high: &self.latched_high,
@@ -407,8 +407,8 @@ impl Ymf288 {
         true
     }
 
-    /// The FM unit's latest output sample, left then right, as signed 16-bit
-    /// values. A new one is produced every 144 master cycles (`f_M / 144`,
+    /// The FM unit's latest output sample, left then right, clipped to the range
+    /// of a signed 16-bit value; `i32` because the mixer adds to it. A new one is produced every 144 master cycles (`f_M / 144`,
     /// 55.56 kHz on the EPSM) [YMF288 data sheet].
     #[must_use]
     pub const fn fm_output(&self) -> [i32; 2] {
@@ -514,6 +514,17 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // `+ 0.0` turns a -0.0 input into 0.0, so 0 Hz has one F-number.
     let fnumber = note_hz * scale + 0.0;
     fnumber.is_finite().then_some(fnumber)
+}
+
+/// How many output samples are due after `cycles` more master cycles, and the
+/// cycles left over. `phase` is below [`SAMPLE_CYCLES`].
+const fn samples_due(phase: u32, cycles: u32) -> (u32, u32) {
+    // Split first: `phase + cycles` can exceed 32 bits.
+    let rest = phase + cycles % SAMPLE_CYCLES;
+    (
+        cycles / SAMPLE_CYCLES + rest / SAMPLE_CYCLES,
+        rest % SAMPLE_CYCLES,
+    )
 }
 
 #[cfg(test)]

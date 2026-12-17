@@ -20,9 +20,11 @@ const SAMPLES: &[u8] = include_bytes!("../../../tests/fixtures/ymf288_fm.bin");
 const LEAD_IN: u32 = 6145;
 /// The sample at which the recorded part of every case starts (its key-on).
 const KEY_ON: usize = 400;
-/// Exact but for three samples in 195,760, each 1 against 0 at the tail of an
-/// SSG-type envelope; the cause is not known, so they are allowed, not hidden.
-const TOLERANCE: i32 = 1;
+/// Every sample must match exactly but for one in each of these three cases,
+/// where the recording says 0 and the model 1 at the start of a slow attack. The
+/// cause is not known.
+const ONE_OFF: [&str; 3] = ["ssg-1010-slow", "ssg-1011-slow", "ssg-1101-slow"];
+const ONE_OFF_SAMPLE: (usize, i32, i32) = (9, 1, 0);
 
 struct Case {
     name: &'static str,
@@ -41,12 +43,17 @@ fn cases() -> Vec<Case> {
     for line in SCRIPT.lines() {
         let f: Vec<&'static str> = line.split(' ').collect();
         match f[0] {
-            "case" => out.push(Case {
-                name: f[1],
-                writes: Vec::new(),
-                expected: samples.by_ref().take(f[2].parse().unwrap()).collect(),
-                right: f[3] == "R",
-            }),
+            "case" => {
+                let count: usize = f[2].parse().unwrap();
+                let expected: Vec<i32> = samples.by_ref().take(count).collect();
+                assert_eq!(expected.len(), count, "{}: samples missing", f[1]);
+                out.push(Case {
+                    name: f[1],
+                    writes: Vec::new(),
+                    expected,
+                    right: f[3] == "R",
+                });
+            }
             "w" => out.last_mut().unwrap().writes.push((
                 f[1].parse().unwrap(),
                 f[2] == "B",
@@ -57,6 +64,7 @@ fn cases() -> Vec<Case> {
         }
     }
     assert!(samples.next().is_none(), "unclaimed samples");
+    assert_eq!(SAMPLES.len() % 2, 0, "half a sample");
     out
 }
 
@@ -80,7 +88,8 @@ fn replay(case: &Case) -> (usize, Option<(usize, i32, i32)>) {
         if t >= KEY_ON {
             let got = chip.fm_output()[usize::from(case.right)];
             let want = case.expected[t - KEY_ON];
-            if (got - want).abs() > TOLERANCE {
+            let known = ONE_OFF.contains(&case.name) && ONE_OFF_SAMPLE == (t - KEY_ON, got, want);
+            if got != want && !known {
                 wrong += 1;
                 first = first.or(Some((t - KEY_ON, got, want)));
             }
@@ -91,6 +100,7 @@ fn replay(case: &Case) -> (usize, Option<(usize, i32, i32)>) {
             writes.next();
         }
     }
+    assert!(writes.next().is_none(), "{}: writes left over", case.name);
     (wrong, first)
 }
 
@@ -126,7 +136,8 @@ fn every_case_belongs_to_a_test() {
         "feedback",
         "attack",
         "envelope",
-        "key-",
+        "key-scale",
+        "key-on-held",
         "re-key",
         "slot-keys",
         "ssg",
@@ -266,15 +277,94 @@ fn detune_gives_the_manuals_hz_table() {
     }
 }
 
-/// The LFO speeds are the manual's: one cycle is 128 steps of the period. The
-/// printed values have three digits, and no other whole period is nearer.
+/// The LFO speeds are the manual's eight printed values, to the last digit, at
+/// the data sheet's 7.9872 MHz (at 8 MHz six of them differ).
 #[test]
 fn lfo_periods_give_the_manuals_frequencies() {
     for (period, hz) in super::LFO_PERIOD.iter().zip(LFO_HZ) {
-        let at = |p: u8| f64::from(EPSM_CLOCK_HZ) / 144.0 / 128.0 / f64::from(p);
-        for other in [period - 1, period + 1] {
-            assert!((at(*period) - hz).abs() < (at(other) - hz).abs(), "{hz} Hz");
+        let got = f64::from(DATASHEET_CLOCK_HZ) / 144.0 / 128.0 / f64::from(*period);
+        // Two decimals below 10 Hz, one above.
+        let unit = if hz < 10.0 { 0.01 } else { 0.1 };
+        assert!((got - hz).abs() <= unit / 2.0, "{got} Hz, manual {hz}");
+    }
+}
+
+/// The periods in use are those, not the recording's: the counter moves every
+/// [`super::LFO_PERIOD`] samples.
+#[test]
+fn the_lfo_runs_at_the_manuals_speed() {
+    for (speed, period) in (0_u8..).zip(super::LFO_PERIOD) {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        chip.write(false, false, 0x22);
+        chip.write(false, true, 8 | speed);
+        let mut steps = Vec::new();
+        for t in 0..1200_u32 {
+            let before = chip.fm.lfo_counter;
+            chip.run(144);
+            if chip.fm.lfo_counter != before {
+                steps.push(t);
+            }
         }
+        assert!(steps.len() > 2, "speed {speed}");
+        assert!(
+            steps.windows(2).all(|w| w[1] - w[0] == u32::from(period)),
+            "speed {speed}: {steps:?}"
+        );
+    }
+}
+
+/// With `$29` D7 (SCH) clear, FM4-FM6 cannot be keyed [YM2608 manual]. The
+/// recording emulator only mutes them, so a note keyed then would burst out when
+/// SCH is set; here the manual wins. Notes already on survive, muted.
+#[test]
+fn fm4_to_fm6_cannot_be_keyed_without_sch() {
+    let reg = |chip: &mut Ymf288, b: bool, r: u8, v: u8| {
+        chip.write(b, false, r);
+        chip.write(b, true, v);
+    };
+    let sounds = |chip: &mut Ymf288| {
+        (0..200).any(|_| {
+            chip.run(144);
+            chip.fm_output() != [0, 0]
+        })
+    };
+    let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+    for slot in [0x0, 0x4, 0x8, 0xC] {
+        for (r, v) in [(0x30, 1), (0x40, 0), (0x50, 31), (0x80, 0x0F)] {
+            reg(&mut chip, true, r + slot, v);
+        }
+    }
+    for (r, v) in [(0xB0, 7), (0xB4, 0xC0), (0xA4, 0x22), (0xA0, 0x69)] {
+        reg(&mut chip, true, r, v);
+    }
+    reg(&mut chip, false, 0x28, 0xF4);
+    assert!(!sounds(&mut chip));
+    reg(&mut chip, false, 0x29, 0x80);
+    assert!(!sounds(&mut chip), "keyed while SCH was clear");
+    reg(&mut chip, false, 0x28, 0xF4);
+    assert!(sounds(&mut chip));
+    reg(&mut chip, false, 0x29, 0x00);
+    assert!(!sounds(&mut chip), "muted while SCH is clear");
+    reg(&mut chip, false, 0x29, 0x80);
+    assert!(sounds(&mut chip), "still keyed");
+    reg(&mut chip, false, 0x29, 0x00);
+    reg(&mut chip, false, 0x28, 0x04);
+    chip.run(144 * 4000);
+    reg(&mut chip, false, 0x29, 0x80);
+    assert!(!sounds(&mut chip), "key-off works while SCH is clear");
+}
+
+/// Any cycle count gives the right number of samples, however large.
+#[test]
+fn sample_count_never_overflows() {
+    use super::super::samples_due;
+    assert_eq!(samples_due(0, 143), (0, 143));
+    assert_eq!(samples_due(143, 1), (1, 0));
+    for (phase, cycles) in [(143, u32::MAX), (0, u32::MAX), (100, u32::MAX - 99)] {
+        let total = u64::from(phase) + u64::from(cycles);
+        let (samples, left) = samples_due(phase, cycles);
+        assert_eq!(u64::from(samples), total / 144);
+        assert_eq!(u64::from(left), total % 144);
     }
 }
 

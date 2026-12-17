@@ -347,8 +347,8 @@ of the frequency table is not printed beside it; the manual's nominal clock is
 Yamaha's documents stop at the registers, formulas and levels above. The rest
 was measured on MAME 0.289's YM2608 [BLACKBOX] with register scripts written
 for this project and the candidates written down before each run; no source was
-read. `scripts/epsm/fm_vectors.py` records the vectors the tests replay (122
-cases, 195,760 samples). These are facts about that emulator.
+read. `scripts/epsm/fm_vectors.py` records the vectors the tests replay (124
+cases, 198,160 samples). These are facts about that emulator.
 
 - **Operator.** Phase is 20 bits and its top ten index the sine. Two
   256-entry tables: `round(-256 log2 sin((2i + 1) pi / 1024))` and
@@ -375,9 +375,13 @@ cases, 195,760 samples). These are facts about that emulator.
   adding whole, half and quarter shares that are rounded down separately.
 - **Detune** in phase steps per sample reproduces Yamaha's Hz table.
 
-**Where the emulator and Yamaha disagree, RustyNES follows Yamaha:** the LFO
-steps every 109, 78, 72, 68, 63, 45, 9 or 6 samples, as the printed
-frequencies require. The emulator's periods are each one sample shorter.
+**Where the emulator and Yamaha disagree, RustyNES follows Yamaha:**
+
+- The LFO steps every 109, 78, 72, 68, 63, 45, 9 or 6 samples, as the printed
+  frequencies require. The emulator's periods are each one sample shorter.
+- FM4-FM6 cannot be keyed on while `$29` D7 (SCH) is clear [AM]. The emulator
+  accepts the key and only mutes the channel, so the note is heard as soon as
+  SCH is set. A note already on stays on, muted, and can be keyed off.
 
 ## Timers
 
@@ -611,9 +615,9 @@ Questions 1-6 are the plan's; 7 onward were found while writing this spec.
 7. How the board wires `/COM`, and therefore whether NEW=1 can enter YMF288
    mode.
 8. *Settled:* `$27` on the YMF288 is the single mode bit D6 ([288] p.2-119).
-9. *Half settled:* the detune table is printed at 7.9872 MHz: the measured
-   steps give all 96 values at that clock and 49 at 8 MHz. The LFO table has
-   too few digits to tell the two clocks apart.
+9. *Settled:* both tables are printed at 7.9872 MHz. The detune steps give all
+   96 values at that clock and 49 at 8 MHz; the LFO periods give all eight
+   frequencies to the last digit at that clock and two at 8 MHz.
 10. *Settled:* key scaling, Rks = key code >> (3 - KS) ([AM] table 2-8).
 11. *Settled:* the eight SSG-type envelope shapes ([AM] section 2-5-2).
 12. *Settled as measured on an emulator* (2026-12-17, "What was measured"):

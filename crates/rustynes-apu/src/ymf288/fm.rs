@@ -14,7 +14,8 @@
 //! so FM output is BestEffort. `docs/epsm.md` lists which is which.
 //!
 //! Where the two disagree the manual wins: the LFO steps every 109 samples at
-//! the slowest speed as the manual's 3.98 Hz requires, not every 108.
+//! the slowest speed as the manual's 3.98 Hz requires, not every 108; and FM4-FM6
+//! cannot be keyed while `$29` D7 is clear, where the emulator only mutes them.
 //!
 //! # Order of events
 //!
@@ -462,16 +463,18 @@ impl Fm {
     }
 
     /// `$28`: bits 7-4 key S4-S1 and bits 2-0 name the channel (3 and 7 name
-    /// none). Keying a slot that is already on does nothing.
+    /// none). Keying a slot that is already on does nothing. With `$29` D7 (SCH)
+    /// clear, FM4-FM6 cannot be keyed on [YM2608 manual]; they can be keyed off.
     pub(super) fn key(&mut self, data: u8, registers: Registers<'_>) {
         let within = usize::from(data & 3);
         if within == 3 {
             return;
         }
         let channel = within + if data & 4 == 0 { 0 } else { 3 };
+        let keyable = channel < 3 || registers.banks[0][0x29] & 0x80 != 0;
         for (index, slot) in self.slots[channel].iter_mut().enumerate() {
             let on = data >> (4 + index) & 1 != 0;
-            if on != slot.keyed {
+            if on != slot.keyed && (keyable || !on) {
                 let voice = registers.voice(channel, index, 0);
                 if on {
                     slot.key_on(&voice);
@@ -486,12 +489,9 @@ impl Fm {
     /// Make the next output sample.
     pub(super) fn clock(&mut self, registers: Registers<'_>) {
         let vibrato_step = self.lfo_counter >> 2;
-        let mut voices = [[registers.voice(0, 0, vibrato_step); 4]; 6];
-        for (channel, row) in voices.iter_mut().enumerate() {
-            for (slot, voice) in row.iter_mut().enumerate() {
-                *voice = registers.voice(channel, slot, vibrato_step);
-            }
-        }
+        let voices: [[Voice; 4]; 6] = core::array::from_fn(|channel| {
+            core::array::from_fn(|slot| registers.voice(channel, slot, vibrato_step))
+        });
         self.finish_sample(&voices);
         self.output = self.mix(&voices, registers);
         self.clock_lfo(registers.banks[0][0x22]);
