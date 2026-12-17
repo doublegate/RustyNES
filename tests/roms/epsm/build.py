@@ -249,6 +249,10 @@ SAFE = {
 
 def long_write_follower(value, mask):
     """The safe instruction bytes whose opcode matches ``value`` under ``mask``."""
+    # Only the two masks the stream uses: 0xFC (rising: bits 7-2 matter) and
+    # 0xF0 (falling: bits 7-4). Any other would be searched wrongly below.
+    if mask not in (0xFC, 0xF0):
+        raise SystemExit(f"long_write_follower: unsupported mask ${mask:02X}")
     for low in range(4 if mask == 0xFC else 16):
         opcode = (value & mask) | low
         if opcode in SAFE:
@@ -384,7 +388,8 @@ idle:
 
 ; Longer than the longest busy window (192 master cycles, 24 us, about 43
 ; CPU cycles on NTSC): 12 for jsr/rts, 2 for ldy, then 9 * 5 for the taken
-; branches and 4 for the last dey and its untaken bne, 63 CPU cycles in all.
+; branches and 4 for the last dey and its untaken bne, at least 63 CPU cycles
+; (72 if the taken bne crosses a page, which only lengthens the wait).
 wait:
     ldy #10
 :   dey

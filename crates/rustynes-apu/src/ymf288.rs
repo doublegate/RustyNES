@@ -441,7 +441,9 @@ impl Ymf288 {
 /// `None` for a block outside the chip's 3-bit range (0-7), a zero clock, a
 /// `note_hz` that is NaN, infinite or negative, or a result too large for an
 /// `f64`, so no input can shift out of range, divide by zero, or return a
-/// meaningless F-number.
+/// non-finite number. A finite result is NOT checked against the 11-bit
+/// register field (0-2047): a note too high for `block` gives an F-number
+/// above 2047, and choosing a block that fits is the caller's job.
 #[must_use]
 pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // A note frequency is a finite, non-negative number of Hz; NaN, an
