@@ -36,6 +36,7 @@
 //! registers and never feed back into the state.
 
 mod fm;
+mod ssg;
 
 /// Master cycles per output sample: the FM prescaler's 6 times 24 operator
 /// slots [YMF288 data sheet: f_M / 144].
@@ -143,6 +144,8 @@ pub struct Ymf288 {
     sample_phase: u32,
     /// The FM unit (D1): operators, envelopes and LFO.
     fm: fm::Fm,
+    /// The SSG unit (D2): tones, noise and envelope.
+    ssg: ssg::Ssg,
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
@@ -188,6 +191,7 @@ impl Ymf288 {
             flags: 0,
             sample_phase: 0,
             fm: fm::Fm::new(),
+            ssg: ssg::Ssg::new(),
             elapsed: 0,
         }
     }
@@ -279,6 +283,10 @@ impl Ymf288 {
                     },
                 );
             }
+            (0, 0x0D) => {
+                self.regs[0][0x0D] = data;
+                self.ssg.restart_envelope();
+            }
             _ => self.regs[bank][usize::from(index)] = data,
         }
         self.apply_masks();
@@ -359,7 +367,7 @@ impl Ymf288 {
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
     pub fn run(&mut self, master_cycles: u32) {
-        self.clock_fm(master_cycles);
+        self.clock_samples(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
@@ -382,8 +390,8 @@ impl Ymf288 {
         self.apply_masks();
     }
 
-    /// Clock the FM unit once for every 144 master cycles that pass.
-    fn clock_fm(&mut self, master_cycles: u32) {
+    /// Make one output sample for every 144 master cycles that pass.
+    fn clock_samples(&mut self, master_cycles: u32) {
         let (samples, phase) = samples_due(self.sample_phase, master_cycles);
         self.sample_phase = phase;
         for _ in 0..samples {
@@ -391,6 +399,7 @@ impl Ymf288 {
                 banks: &self.regs,
                 high: &self.latched_high,
             });
+            self.ssg.clock(&self.regs[0]);
         }
     }
 
@@ -413,6 +422,13 @@ impl Ymf288 {
     #[must_use]
     pub const fn fm_output(&self) -> [i32; 2] {
         self.fm.output()
+    }
+
+    /// The SSG unit's latest output sample. The SSG is not panned: the same
+    /// value goes to both sides [YMF288 data sheet p.2-115].
+    #[must_use]
+    pub const fn ssg_output(&self) -> i32 {
+        self.ssg.output()
     }
 
     /// Timer A's period in master cycles: `72 * (1024 - NA)` [YM2608 manual
