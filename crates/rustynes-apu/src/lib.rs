@@ -67,7 +67,7 @@ mod triangle;
 pub mod ymf288;
 
 pub use apu::{Apu, CHANNEL_GAIN_UNITY, CHANNEL_MASK_ALL};
-pub use blip::{BlipBuf, CPU_HZ_NTSC, CPU_HZ_PAL};
+pub use blip::{BlipBuf, BoardAudioState, CPU_HZ_NTSC, CPU_HZ_PAL};
 pub use dmc::Dmc;
 pub use dmc::REENABLE_BUMP;
 pub use dmc::SUBPOS_DELAY;

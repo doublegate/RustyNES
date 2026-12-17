@@ -116,6 +116,9 @@ pub struct SettingsApply {
     /// new `[audio] filter_model` into the core under the emu lock. Default
     /// (`"nes"`) is byte-identical to earlier builds.
     pub apu_filter_model: bool,
+    /// v3.7.5 — the "Louder EPSM" switch changed; the app pushes
+    /// `[audio] epsm_louder` into the core under the emu lock.
+    pub epsm_louder: bool,
     /// v1.2.0 C2 — the composable shader stack changed (a pass added / removed /
     /// reordered / toggled / re-parameterized, or a preset loaded); the app
     /// rebuilds the live `gfx` shader stack from `[graphics] shader_stack`. An
@@ -165,6 +168,7 @@ impl SettingsApply {
             || self.audio_stereo
             || self.apu_channel_gain
             || self.apu_filter_model
+            || self.epsm_louder
             || self.shader_stack
             || self.palette_select
             || self.oam_decay
@@ -1411,6 +1415,22 @@ pub fn shader_stack_section(
         });
 }
 
+/// v3.7.5 — the EPSM's level against the console. The board's own level is not
+/// documented, so the louder balance is a choice, not a correction. Returns
+/// whether it changed, for the caller to save.
+fn epsm_louder_switch(
+    ui: &mut egui::Ui,
+    state: &mut SettingsPanelState,
+    config: &mut Config,
+) -> bool {
+    let changed = ui
+        .checkbox(&mut config.audio.epsm_louder, crate::t!(SetEpsmLouder))
+        .on_hover_text(crate::t!(SetEpsmLouderHover))
+        .changed();
+    state.apply.epsm_louder |= changed;
+    changed
+}
+
 /// The Audio section: master volume, sample rate, DRC latency target,
 /// dynamic rate control.
 pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
@@ -1469,6 +1489,9 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             save_config(config);
         }
     });
+    if epsm_louder_switch(ui, state, config) {
+        save_config(config);
+    }
     // v1.0.0 — per-APU-channel mute toggles (a studio/debug audio overlay).
     // Each checkbox flips one bit of `[audio] channel_mask`; the app pushes the
     // mask into the core under the emu lock on `apu_channels`. The default mask
@@ -2206,6 +2229,83 @@ fn enhancements_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where `text` is drawn in one frame of `add`, if it is.
+    fn find_text(
+        ctx: &egui::Context,
+        input: egui::RawInput,
+        text: &str,
+        mut add: impl FnMut(&mut egui::Ui),
+    ) -> Option<egui::Rect> {
+        let mut output = ctx.run_ui(input, |ui| add(ui));
+        // Nothing paints here; egui wants unused textures dropped on purpose.
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+    }
+
+    fn screen(events: Vec<egui::Event>) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 4000.0),
+            )),
+            events,
+            ..Default::default()
+        }
+    }
+
+    /// v3.7.5 — the audio page shows the "Louder EPSM" switch, off by default.
+    #[test]
+    fn the_audio_page_offers_the_louder_epsm() {
+        let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
+        assert!(!cfg.audio.epsm_louder);
+        let ctx = egui::Context::default();
+        let found = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+            audio_section(ui, &mut state, &mut cfg);
+        });
+        assert!(found.is_some());
+        assert!(!state.apply.epsm_louder, "nothing changed yet");
+    }
+
+    /// v3.7.5 — clicking the switch turns it on, asks the app to apply it, and
+    /// tells the caller to save; a second click turns it off.
+    #[test]
+    fn clicking_the_louder_epsm_switch_applies_it() {
+        let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
+        let ctx = egui::Context::default();
+        let at = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+            epsm_louder_switch(ui, &mut state, &mut cfg);
+        })
+        .unwrap()
+        .center();
+        for want in [true, false] {
+            state.apply.epsm_louder = false;
+            let mut saves = 0;
+            for pressed in [true, false] {
+                let events = vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ];
+                let _ = find_text(&ctx, screen(events), "Louder EPSM", |ui| {
+                    saves += u32::from(epsm_louder_switch(ui, &mut state, &mut cfg));
+                });
+            }
+            assert_eq!(cfg.audio.epsm_louder, want);
+            assert!(state.apply.epsm_louder);
+            assert_eq!(saves, 1);
+        }
+    }
 
     /// v3.7.4 VC-2 — the selector's preset and named palette exclude each
     /// other, and the editor seed follows the preset.

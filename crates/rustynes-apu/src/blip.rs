@@ -77,7 +77,7 @@
 #[cfg(test)]
 use crate::blip_kernel::PHASES;
 use crate::blip_kernel::{Kernel, TAPS};
-use crate::mixer::FilterChain;
+use crate::mixer::{FilterChain, OnePole};
 use alloc::vec::Vec;
 
 /// The most capacity [`BlipBuf::drain_all`] keeps for the next frame, in
@@ -99,6 +99,86 @@ pub const CPU_HZ_PAL: f64 = 1_662_607.0;
 /// frame's worth of output (~735 samples).
 const RING_SIZE: usize = 4096;
 const RING_MASK: usize = RING_SIZE - 1;
+
+/// A second input to [`BlipBuf`] that skips the console's output filters
+/// (v3.7.5, D6): the EPSM has its own output stage, so its sound joins after the
+/// NES's high-pass and low-pass filters.
+///
+/// It uses the main input's kernel, phase and ring position, so the two cannot
+/// drift apart, and it costs nothing while absent but one check per host sample.
+#[derive(Clone, Debug)]
+struct BoardInput {
+    held_value: f32,
+    integrator: f32,
+    delta_ring: alloc::boxed::Box<[f32; RING_SIZE]>,
+    /// Takes out the steady part of the sound, as a coupling capacitor does.
+    dc_blocker: OnePole,
+}
+
+/// Cutoff of [`BoardInput::dc_blocker`]. The board's own value is not
+/// documented; this is below hearing.
+const BOARD_DC_CUTOFF_HZ: f32 = 10.0;
+
+/// The saved state of the board's input: level, integrator, the filter's two
+/// values, and the deltas still in flight. The position is the main input's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoardAudioState {
+    held_value: f32,
+    integrator: f32,
+    filter_in: f32,
+    filter_out: f32,
+    window: [f32; TAPS],
+}
+
+impl BoardAudioState {
+    /// Bytes in a saved state.
+    pub const LEN: usize = 4 * (4 + TAPS);
+
+    /// The state as bytes, always [`Self::LEN`] of them.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        [
+            self.held_value,
+            self.integrator,
+            self.filter_in,
+            self.filter_out,
+        ]
+        .iter()
+        .chain(&self.window)
+        .flat_map(|v| v.to_le_bytes())
+        .collect()
+    }
+
+    /// Read [`Self::to_bytes`] back. `None` for a wrong length, or for values a
+    /// running input cannot have: not finite, too large, or deltas that do not
+    /// lead from the integrator to the held level.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        // Inputs stay within 4 (`BlipBuf::sanitize`); the kernel's ringing and
+        // rounding add a little.
+        const LARGEST: f32 = 16.0;
+        const DRIFT: f32 = 0.5;
+        if bytes.len() != Self::LEN {
+            return None;
+        }
+        let mut values = [0.0_f32; 4 + TAPS];
+        for (value, b) in values.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *value = f32::from_le_bytes(*b);
+            if !value.is_finite() || value.abs() > LARGEST {
+                return None;
+            }
+        }
+        let [held_value, integrator, filter_in, filter_out, window @ ..] = values;
+        let settled: f32 = integrator + window.iter().sum::<f32>();
+        ((settled - held_value).abs() <= DRIFT).then_some(Self {
+            held_value,
+            integrator,
+            filter_in,
+            filter_out,
+            window,
+        })
+    }
+}
 
 /// Streaming BLEP decimator + filter chain that feeds host-rate samples
 /// to the frontend's audio thread.
@@ -130,6 +210,8 @@ pub struct BlipBuf {
     /// buffer; the buffer is then integrated (cumulative sum) to
     /// recover the actual sample stream.
     delta_ring: [f32; RING_SIZE],
+    /// The expansion board's input, if one is attached.
+    board: Option<BoardInput>,
     /// Integer output-sample index of the **current** input's scatter
     /// center. Each scatter writes to ring positions
     /// `[head - TAPS/2, head + TAPS/2)`. The next emit reads at
@@ -184,6 +266,7 @@ impl BlipBuf {
             held_value: 0.0,
             kernel,
             delta_ring: [0.0; RING_SIZE],
+            board: None,
             // Start `head` at TAPS so the initial scatter (writing to
             // `head - TAPS/2 .. head + TAPS/2`) lands at indices
             // `[TAPS/2, 3*TAPS/2)` and never goes negative.
@@ -213,6 +296,9 @@ impl BlipBuf {
     /// Reset to silence. Empties the input ring, the pending output
     /// queue, and the filter chain state.
     pub fn reset(&mut self) {
+        if self.has_board() {
+            self.attach_board();
+        }
         self.phase = 0.0;
         self.filter.reset();
         self.samples.clear();
@@ -374,6 +460,10 @@ impl BlipBuf {
             let emit_idx = self.head.wrapping_sub(TAPS / 2 + 1) & RING_MASK;
             self.integrator += self.delta_ring[emit_idx];
             self.delta_ring[emit_idx] = 0.0;
+            if let Some(board) = &mut self.board {
+                board.integrator += board.delta_ring[emit_idx];
+                board.delta_ring[emit_idx] = 0.0;
+            }
 
             if !self.primed {
                 // Have we advanced past the initial dead zone? The
@@ -388,8 +478,80 @@ impl BlipBuf {
                 continue;
             }
 
-            let filtered = self.filter.process(self.integrator);
-            self.samples.push(filtered);
+            let mut sample = self.filter.process(self.integrator);
+            if let Some(board) = &mut self.board {
+                sample += board.dc_blocker.process_hpf(board.integrator);
+            }
+            self.samples.push(sample);
+        }
+    }
+
+    /// Attach the expansion board's input, silent, or silence the one attached.
+    pub fn attach_board(&mut self) {
+        #[allow(clippy::cast_precision_loss)] // host rates are far below 2^24
+        let fs = self.sample_rate as f32;
+        self.board = Some(BoardInput {
+            held_value: 0.0,
+            integrator: 0.0,
+            delta_ring: alloc::boxed::Box::new([0.0; RING_SIZE]),
+            dc_blocker: OnePole::high_pass(BOARD_DC_CUTOFF_HZ, fs),
+        });
+    }
+
+    /// Whether [`Self::attach_board`] was called.
+    pub(crate) const fn has_board(&self) -> bool {
+        self.board.is_some()
+    }
+
+    /// The board's level for the coming input sample. Call it before
+    /// [`Self::add_sample`] of the same cycle. Does nothing without a board.
+    pub fn set_board_level(&mut self, value: f32) {
+        let Some(board) = &mut self.board else {
+            return;
+        };
+        let value = Self::sanitize(value);
+        let delta = value - board.held_value;
+        if delta == 0.0 {
+            return;
+        }
+        board.held_value = value;
+        #[allow(clippy::cast_possible_truncation)]
+        let row = self.kernel.row(self.phase as f32);
+        let start = self.head.wrapping_sub(TAPS / 2);
+        for (tap, &coeff) in row.iter().enumerate() {
+            board.delta_ring[start.wrapping_add(tap) & RING_MASK] += delta * coeff;
+        }
+    }
+
+    /// The board input's state, if one is attached.
+    #[must_use]
+    pub fn board_state(&self) -> Option<BoardAudioState> {
+        let board = self.board.as_ref()?;
+        let start = self.head.wrapping_sub(TAPS / 2);
+        Some(BoardAudioState {
+            held_value: board.held_value,
+            integrator: board.integrator,
+            filter_in: board.dc_blocker.prev_in,
+            filter_out: board.dc_blocker.prev_out,
+            window: core::array::from_fn(|tap| {
+                board.delta_ring[start.wrapping_add(tap) & RING_MASK]
+            }),
+        })
+    }
+
+    /// Install a state at this buffer's current position. Attaches the board's
+    /// input if there is none.
+    pub fn set_board_state(&mut self, state: &BoardAudioState) {
+        self.attach_board();
+        let start = self.head.wrapping_sub(TAPS / 2);
+        if let Some(board) = &mut self.board {
+            board.held_value = state.held_value;
+            board.integrator = state.integrator;
+            board.dc_blocker.prev_in = state.filter_in;
+            board.dc_blocker.prev_out = state.filter_out;
+            for (tap, &v) in state.window.iter().enumerate() {
+                board.delta_ring[start.wrapping_add(tap) & RING_MASK] = v;
+            }
         }
     }
 

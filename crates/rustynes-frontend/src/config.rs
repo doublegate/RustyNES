@@ -1600,6 +1600,12 @@ pub struct AudioConfig {
     /// = `"nes"`, so a pre-v2.1.3 config loads byte-identical.
     #[serde(default = "default_audio_filter_model")]
     pub filter_model: String,
+    /// v3.7.5 — play the EPSM expansion board 1.5 times louder against the
+    /// console's own sound, the balance `MesenCE` uses. `false` (default) is the
+    /// balance chosen by ear. The board's real level is not documented. Only
+    /// games that use the EPSM are affected, and the save state never holds it.
+    #[serde(default)]
+    pub epsm_louder: bool,
     /// v1.7.0 "Forge" H3 — select the 20-band graphic EQ (using [`Self::eq_bands_20`])
     /// instead of the classic 5-band voicing ([`Self::eq_bands`]). `false`
     /// (default) keeps the 5-band behaviour, so a pre-v1.7.0 config with no key
@@ -1743,6 +1749,7 @@ impl Default for AudioConfig {
             eq_bands: default_audio_eq_bands(),
             channel_gain: default_audio_channel_gain(),
             filter_model: default_audio_filter_model(),
+            epsm_louder: false,
             eq_20_band: false,
             eq_bands_20: default_audio_eq_bands_20(),
             pan: default_audio_pan(),

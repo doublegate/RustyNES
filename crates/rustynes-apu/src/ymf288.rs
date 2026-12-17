@@ -8,9 +8,9 @@
 //! `/IRQ` output, and observers that turn register contents into the
 //! frequencies the Yamaha documents state. The sound units are in
 //! submodules: FM (D1, [`Ymf288::fm_output`]), SSG (D2,
-//! [`Ymf288::ssg_output`]) and rhythm (D3, [`Ymf288::rhythm_output`]). The
-//! mixing (D6) is still to come, so the console does not play the chip yet. The G1 tests at the bottom of this file pin every
-//! number those later steps must keep.
+//! [`Ymf288::ssg_output`]) and rhythm (D3, [`Ymf288::rhythm_output`]).
+//! [`Ymf288::output`] sums the three; the bus plays it. The G1 tests at the
+//! bottom of this file pin the documents' numbers.
 //!
 //! # Provenance
 //!
@@ -432,12 +432,21 @@ impl Ymf288 {
         true
     }
 
-    /// The FM unit's latest output sample, left then right, clipped to the range
-    /// of a signed 16-bit value; `i32` because the mixer adds to it. A new one is produced every 144 master cycles (`f_M / 144`,
-    /// 55.56 kHz on the EPSM) [YMF288 data sheet].
+    /// The FM unit's latest output sample, left then right, clipped to 16 bits as
+    /// if it were alone. [`Self::output`] clips only the sum of all three units.
+    /// A new one is produced every 144 master cycles (`f_M / 144`, 55.56 kHz on
+    /// the EPSM) [YMF288 data sheet].
     #[must_use]
-    pub const fn fm_output(&self) -> [i32; 2] {
-        self.fm.output()
+    pub fn fm_output(&self) -> [i32; 2] {
+        self.fm.output().map(clip)
+    }
+
+    /// The chip's latest output sample, left then right: FM and the drums, panned,
+    /// and the SSG on both sides, clipped to 16 bits [YMF288 data sheet p.2-115].
+    #[must_use]
+    pub fn output(&self) -> [i32; 2] {
+        let (fm, drums, ssg) = (self.fm.output(), self.rhythm.output(), self.ssg.output());
+        core::array::from_fn(|side| clip(fm[side] + drums[side] + ssg))
     }
 
     /// The SSG unit's latest output sample. The SSG is not panned: the same
@@ -466,7 +475,8 @@ impl Ymf288 {
     /// rhythm ROM are not part of it.
     #[must_use]
     pub fn snapshot(&self) -> Vec<u8> {
-        let mut writer = state::Writer::default();
+        // Run-ahead saves every frame; one allocation is enough.
+        let mut writer = state::Writer(Vec::with_capacity(1536));
         // `visit` serves both directions, so it takes `&mut`; the copy is small
         // and shares the ROM.
         let written = self.clone().visit(&mut writer);
@@ -627,6 +637,11 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // `+ 0.0` turns a -0.0 input into 0.0, so 0 Hz has one F-number.
     let fnumber = note_hz * scale + 0.0;
     fnumber.is_finite().then_some(fnumber)
+}
+
+/// The output word is 16 bits; louder sums clip.
+fn clip(sample: i32) -> i32 {
+    sample.clamp(-0x8000, 0x7FFF)
 }
 
 /// How many output samples are due after `cycles` more master cycles, and the

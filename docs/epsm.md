@@ -554,10 +554,24 @@ the YM2608's stays open (question 2), so the rhythm unit will be BestEffort.
   **NOT STATED** (open question 12).
 - **Into the NES mix.** The board mixes the chip's output with the 2A03's
   expansion-port audio; the analog level is **NOT STATED** (open question 4).
-  RustyNES reduces the chip's L and R to the mono APU path as their mean, so
-  a channel enabled on one side only enters at half the level of one enabled
-  on both, then scales it to a BestEffort level against the 2A03, pinned in
-  `expansion_audio_levels_are_pinned`.
+  RustyNES reduces the chip's L and R to the mono path as their mean, so a
+  channel enabled on one side only enters at half the level of one enabled on
+  both.
+  - **After the console's filters.** The EPSM has its own output stage, so its
+    sound does not pass through the NES's 90 Hz and 440 Hz high-pass and 14 kHz
+    low-pass filters. It is a second input to the APU's resampler that joins the
+    finished samples, with the same clock, so the two cannot drift. Only a 10 Hz
+    high-pass takes out the SSG's steady part; that cutoff is our choice.
+  - **Level (BestEffort).** A full-scale chip sample is 1.0 in the mixer's units
+    (`EPSM_MIX_LEVEL`), chosen by ear by the maintainer on a published EPSM game
+    (2026-12-17). Settings, Audio, "Louder EPSM" raises it 1.5 times, close to
+    MesenCE 2.2.1, where one FM operator at full level swings 2.5 times as far
+    as a full 2A03 pulse. Both are
+    pinned by a test.
+  - MesenCE plays one SSG channel at 0.34 of an FM operator; RustyNES follows
+    Yamaha's 0.25.
+  - The expansion channel's mute and volume apply to the EPSM.
+  - The output of all three units is summed first and clipped once, to 16 bits.
 
 ## Reset state
 
@@ -575,7 +589,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   banks and address latches, the frequency latches, the busy windows by
   mode, timers A and B with their flags, masks and `/IRQ`, the device ID,
   and frequency observers for FM and SSG. The FM, SSG and rhythm
-  units make samples and the whole state is saved. Not yet: mixing (D6). The G1 tests beside the module
+  units make samples, they are mixed into the console's sound (D6), and the whole
+  state is saved. The G1 tests beside the module
   pin the numbers in this spec.
 - **Bus wiring (D5).** `Cartridge::epsm` is set for a valid NES 2.0 header
   with console type 3 and extended console type `$4`, and the bus then owns
@@ -646,7 +661,7 @@ Questions 1-6 are the plan's; 7 onward were found while writing this spec.
 3. The rhythm ROM: the layout, rates and decoding algorithm are *settled as
    measured on an emulator* (2026-12-17, "Rhythm unit"); still open are a
    real chip's behaviour and the SHA-256 of a known-good image.
-4. The board's analog mix level against the 2A03.
+4. The board's analog mix level against the 2A03, and its own output filter.
 5. What a write inside a busy window does on hardware.
 6. Does the board decode any CPU read of the chip (status, register data)?
 7. How the board wires `/COM`, and therefore whether NEW=1 can enter YMF288

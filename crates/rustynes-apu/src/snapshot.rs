@@ -732,6 +732,11 @@ fn read_blip(r: &mut R<'_>, live: &BlipBuf) -> Result<BlipBuf, ApuSnapshotError>
     b.filter = filter;
     b.held_value = held_value;
     b.set_live_state(head, primed, integrator, &window);
+    // The expansion board's input is not in this section. It stays attached,
+    // silent, until the board's own section fills it in.
+    if live.has_board() {
+        b.attach_board();
+    }
     Ok(b)
 }
 

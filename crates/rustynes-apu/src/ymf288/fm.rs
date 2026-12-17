@@ -501,7 +501,8 @@ impl Fm {
         self.lfo_divider = divider.checked_sub(1);
         c.u8("LFO counter", &mut self.lfo_counter, 0x7F)?;
         for side in &mut self.output {
-            c.i32("FM output", side, 0x8000)?;
+            // Six channels of four carriers, each half of 8168.
+            c.i32("FM output", side, 6 * 4 * 4084)?;
         }
         Ok(())
     }
@@ -624,8 +625,7 @@ impl Fm {
                 }
             }
         }
-        // The output word is 16 bits; louder sums clip.
-        total.map(|sum| sum.clamp(-0x8000, 0x7FFF))
+        total
     }
 
     /// One channel: S1 with its feedback, then the algorithm's wiring.

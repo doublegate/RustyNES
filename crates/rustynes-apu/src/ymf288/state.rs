@@ -89,7 +89,6 @@ pub(super) trait Codec {
 }
 
 /// Saves: appends every field and changes none.
-#[derive(Default)]
 pub(super) struct Writer(pub(super) Vec<u8>);
 
 impl Codec for Writer {
@@ -207,6 +206,42 @@ mod tests {
             }
             assert_eq!(original.snapshot(), loaded.snapshot(), "seed {seed}");
         }
+    }
+
+    /// Fields at their very largest are still saved and loaded: the slowest LFO's
+    /// last count, and six full-level channels.
+    #[test]
+    fn the_largest_values_are_within_bounds() {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        let mut reg = |b: bool, r: u8, v: u8| {
+            chip.write(b, false, r);
+            chip.write(b, true, v);
+        };
+        reg(false, 0x29, 0x80);
+        for channel in 0..6_u8 {
+            let (b, c) = (channel > 2, channel % 3);
+            for slot in [0, 4, 8, 12] {
+                for (r, v) in [(0x30, 1), (0x40, 0), (0x50, 31), (0x80, 0x0F)] {
+                    reg(b, r + slot + c, v);
+                }
+            }
+            for (r, v) in [(0xB0, 7), (0xB4, 0xC0), (0xA4, 0x22), (0xA0, 0x69)] {
+                reg(b, r + c, v);
+            }
+        }
+        for channel in [0, 1, 2, 4, 5, 6] {
+            reg(false, 0x28, 0xF0 | channel);
+        }
+        reg(false, 0x22, 0x08);
+        let mut clipped = false;
+        for _ in 0..400 {
+            chip.run(SAMPLE_CYCLES);
+            clipped |= chip.output() == [0x7FFF; 2];
+            let mut other = Ymf288::new(EPSM_CLOCK_HZ);
+            other.restore(&chip.snapshot()).unwrap();
+            assert_eq!(other.output(), chip.output());
+        }
+        assert!(clipped, "never loud enough to clip");
     }
 
     /// The busy flag runs out at the same moment in a chip loaded while it is up.
@@ -327,7 +362,11 @@ mod tests {
                     assert_eq!(chip.snapshot(), before, "byte {at} = {value:02X}");
                 } else {
                     loaded += 1;
-                    chip.run(SAMPLE_CYCLES * 40);
+                    chip.run(SAMPLE_CYCLES * 300);
+                    // What it became can be saved and loaded again.
+                    let again = chip.snapshot();
+                    chip.restore(&again).unwrap();
+                    assert_eq!(chip.snapshot(), again, "byte {at} = {value:02X}");
                 }
             }
         }

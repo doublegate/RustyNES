@@ -1791,6 +1791,15 @@ impl Nes {
         self.bus.epsm()
     }
 
+    /// Play the EPSM 1.5 times louder against the console ([`crate::EPSM_LOUDER_LEVEL`]
+    /// instead of [`crate::EPSM_MIX_LEVEL`]). The board's real level is not
+    /// documented, so this is the listener's choice. It stays through a reset, a
+    /// power cycle and a load, and is in no save state. Does nothing without an
+    /// EPSM.
+    pub fn set_epsm_louder(&mut self, louder: bool) {
+        self.bus.set_epsm_louder(louder);
+    }
+
     /// Give the EPSM's rhythm unit the user's 8 KiB sample ROM, or take it away.
     /// This project ships no such data; without it the six drums are silent. The ROM
     /// stays through a reset and a power cycle. Does nothing without an EPSM.

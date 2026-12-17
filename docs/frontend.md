@@ -3289,6 +3289,7 @@ compared.
 | `set_fast_dotloop` | no: byte-identical by proof (`fast_dotloop_diff`) | preserved across `power_on_for_movie`, not recorded |
 | `set_custom_palette` | no: presentation (the RGBA LUT) | not recorded |
 | `set_apu_channel_mask` / `set_apu_channel_gain` / `set_apu_filter_model` | no: applied to the mix after synthesis, never fed back | not recorded |
+| `set_epsm_louder` | no: applied to the mix after synthesis, never fed back | not recorded |
 | Sample rate (`from_rom_with_sample_rate`) | no: output resampling | not recorded |
 | SOCD / opposing-direction cancel (frontend) | input cleaning before `set_buttons`, so its result IS the recorded input; replays and remote streams are not cleaned again | nothing to record |
 | Run-ahead, rewind capture, frame skip, pacing | no: frontend timeline orchestration | not recorded |
