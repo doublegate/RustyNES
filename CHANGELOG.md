@@ -30,6 +30,8 @@ cycle-accurate core later replaced.
 - **The EPSM's timer interrupts reach the CPU (v3.7.5, in progress).** Games use
   one to find out whether the board is there; without it, at least one falls back
   to its ordinary soundtrack.
+  `EMULATION_EPOCH` rises to 12 for it: movies and netplay peers from earlier
+  versions are refused. Games without the EPSM are unchanged.
 - **The EPSM's SSG and rhythm units (v3.7.5, in progress; not yet mixed into
   the sound).** The SSG's three square waves, noise and envelope, written from
   Yamaha's documents and the nesdev wiki; and the six drums, played from a ROM

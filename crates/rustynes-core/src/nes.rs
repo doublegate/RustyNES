@@ -1791,6 +1791,13 @@ impl Nes {
         self.bus.epsm()
     }
 
+    /// Give the EPSM's rhythm unit the user's 8 KiB sample ROM, or take it away.
+    /// This project ships no such data; without it the six drums are silent. The ROM
+    /// stays through a reset and a power cycle. Does nothing without an EPSM.
+    pub fn set_epsm_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
+        self.bus.set_epsm_rhythm_rom(rom);
+    }
+
     /// Set the Vs. System 8-bit DIP-switch bank (switch 1 = bit 0 .. switch 8 =
     /// bit 7). Read through the upper bits of `$4016`/`$4017`. No effect on
     /// non-Vs. carts; the standard controller read stays byte-identical.

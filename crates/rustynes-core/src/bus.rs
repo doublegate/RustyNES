@@ -3585,6 +3585,11 @@ impl SystemBus {
     /// applied as they are walked, so an error can leave some applied. Only
     /// for a caller that rolls back itself ([`crate::Nes::restore`]).
     pub(crate) fn restore_sections(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
+        // v3.7.5: the EPSM is not in the snapshot yet (D7). Its timers belong to
+        // the timeline being left, so their interrupt must not follow the CPU.
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.chip.drop_timer_flags();
+        }
         let (header, body_off) = save_state::parse_header(data)?;
         let _ = header; // currently informational
         let mut saw_bus = false;
@@ -5367,6 +5372,14 @@ impl Bus for SystemBus {
 // page (oldid 24689); no emulator source. The bus owns the chip because the
 // EPSM sits on the expansion port, outside any cartridge.
 impl SystemBus {
+    /// Give the EPSM's rhythm unit the user's sample ROM, or take it away. Does
+    /// nothing without an EPSM.
+    pub fn set_epsm_rhythm_rom(&mut self, rom: Option<rustynes_apu::ymf288::RhythmRom>) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.chip.set_rhythm_rom(rom);
+        }
+    }
+
     /// The attached YMF288, if the cartridge names the EPSM.
     #[must_use]
     pub fn epsm(&self) -> Option<&Ymf288> {
@@ -5478,7 +5491,7 @@ impl EpsmPort {
     /// The console's power cycle: the chip and the protocol state return to
     /// power-on; the clock ratio is the cartridge's region and stays.
     fn power_cycle(&mut self) {
-        self.chip = Ymf288::new(self.chip.clock_hz());
+        self.chip = self.chip.power_cycled();
         self.acc = 0;
         self.out1 = false;
         self.rise = 0;

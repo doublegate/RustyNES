@@ -522,6 +522,8 @@ maintainer put the drums back into v3.7.5, after the SSG unit:
 **Where the emulator and Yamaha disagree, RustyNES follows Yamaha:** the
 emulator is silent from 63 steps of attenuation down, but the manual prints
 about -47.5 dB for the lowest total level, so the level keeps falling instead.
+From there down results are rounded toward zero, our choice, so that a faint
+drum leaves no offset.
 
 **With the real ROM** (2026-12-17, a local copy that is not in the repository;
 8192 bytes, SHA-256
@@ -624,7 +626,9 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
 - **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
-  two-edge latch state, the rhythm decoder's included.
+  two-edge latch state, the rhythm decoder's included. Until then loading a state leaves the
+  chip running as it was and only drops its timer flags, so that no interrupt
+  arrives from the abandoned timeline.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 

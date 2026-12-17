@@ -33,6 +33,7 @@ CLOCK = 144 * 4000
 SPAN = 12  # recording samples per chip sample
 KEY = 10  # the block at which the cases key on
 ROMS = {"ym2608_adpcm_rom.bin": 8192, "ym2413_instruments.bin": 144, "dl-1425.bin": 24576}
+RHYTHM_ROM = "ym2608_adpcm_rom.bin"
 SLOT = (0x0, 0x8, 0x4, 0xC)  # register offsets of S1, S2, S3, S4 [YM2608 manual]
 
 
@@ -197,10 +198,12 @@ def record(work, events, blocks, rhythm=bytes(8192)):
 
     ``rhythm`` is the 8 KiB of drum data to give the chip; zeros by default.
     """
+    if len(rhythm) != ROMS[RHYTHM_ROM]:
+        raise SystemExit("the drum data must be 8 KiB")
     for device in ("ym2608", "ym2413", "qsound", "vgmplay"):
         (work / "roms" / device).mkdir(parents=True, exist_ok=True)
         for name, size in ROMS.items():
-            (work / "roms" / device / name).write_bytes(rhythm if size == len(rhythm) else bytes(size))
+            (work / "roms" / device / name).write_bytes(rhythm if name == RHYTHM_ROM else bytes(size))
     (work / "case.vgm").write_bytes(vgm(events, blocks))
     seconds = int(blocks * TICKS / 44100) + 3
     command = ["mame", "vgmplay", "-noreadconfig", "-rompath", str(work / "roms"), "-quik", str(work / "case.vgm")]

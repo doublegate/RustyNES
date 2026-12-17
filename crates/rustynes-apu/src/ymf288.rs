@@ -449,6 +449,21 @@ impl Ymf288 {
         self.rhythm.set_rom(rom);
     }
 
+    /// The chip as it is after power-on, with the same clock and the same rhythm
+    /// ROM: the ROM is the user's, not part of the console's state.
+    #[must_use]
+    pub fn power_cycled(&self) -> Self {
+        let mut chip = Self::new(self.clock_hz);
+        chip.set_rhythm_rom(self.rhythm.rom());
+        chip
+    }
+
+    /// Drop both timer flags, and `/IRQ` with them. For a host that moves to
+    /// another point in time without restoring the chip.
+    pub const fn drop_timer_flags(&mut self) {
+        self.flags = 0;
+    }
+
     /// Whether the rhythm unit has its sample ROM.
     #[must_use]
     pub const fn has_rhythm_rom(&self) -> bool {

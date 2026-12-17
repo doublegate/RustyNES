@@ -124,7 +124,15 @@ impl Voice {
     /// size; the result is rounded down to a multiple of four.
     fn level(self, attenuation: u8) -> i32 {
         let factor = 15 - i32::from(attenuation & 7);
-        (i32::from(self.accumulator) * factor) >> (1 + (attenuation >> 3)) & !3
+        let product = i32::from(self.accumulator) * factor;
+        let shift = 1 + (attenuation >> 3);
+        if attenuation < 63 {
+            product >> shift & !3
+        } else {
+            // Below where the recording goes silent. Rounding down would leave
+            // every negative sample at -4, however quiet, so round to zero.
+            product / (1 << shift) / 4 * 4
+        }
     }
 }
 
@@ -148,8 +156,15 @@ impl Rhythm {
         }
     }
 
+    /// Changing the ROM silences every drum: none carries on in other data.
     pub(super) fn set_rom(&mut self, rom: Option<RhythmRom>) {
         self.rom = rom;
+        self.voices = [Voice::new(); 6];
+        self.output = [0; 2];
+    }
+
+    pub(super) fn rom(&self) -> Option<RhythmRom> {
+        self.rom.clone()
     }
 
     pub(super) const fn has_rom(&self) -> bool {
@@ -163,7 +178,12 @@ impl Rhythm {
     /// `$10`: bits 5-0 select drums, bit 7 stops them instead of starting them.
     /// A start is silent at once and sounds from the next grid step; a stop
     /// holds the last value until then.
+    ///
+    /// Without a ROM there is nothing to start.
     pub(super) fn key(&mut self, data: u8) {
+        if self.rom.is_none() {
+            return;
+        }
         for (number, voice) in self.voices.iter_mut().enumerate() {
             if data >> number & 1 == 0 {
                 continue;
@@ -185,8 +205,6 @@ impl Rhythm {
         self.grid = (grid + 1) % GRID;
         self.output = [0; 2];
         let Some(rom) = &self.rom else {
-            // No data, no drum: a key-on must not wait for a ROM to appear.
-            self.voices = [Voice::new(); 6];
             return;
         };
         let total = !registers[0x11] & 0x3F;

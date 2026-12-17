@@ -62,6 +62,7 @@ fn cases() -> Vec<Case> {
                 },
                 skip: f[4].parse().unwrap(),
             }),
+            "w" if f[2] != "A" => panic!("the rhythm unit is in bank A"),
             "w" => out.last_mut().unwrap().writes.push((
                 f[1].parse().unwrap(),
                 u8::from_str_radix(f[3], 16).unwrap(),
@@ -71,6 +72,7 @@ fn cases() -> Vec<Case> {
         }
     }
     assert!(samples.next().is_none(), "unclaimed samples");
+    assert_eq!(SAMPLES.len() % 2, 0, "half a sample");
     out
 }
 
@@ -237,4 +239,58 @@ fn step_table_grows_by_a_tenth() {
         );
     }
     assert_eq!((STEP[0], STEP[48]), (16, 1552));
+}
+
+/// A key-on without the ROM is lost at once, not at the next sample, and
+/// changing the ROM silences whatever was playing.
+#[test]
+fn changing_the_rom_leaves_nothing_behind() {
+    let ready = || {
+        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+        reg(&mut chip, 0x11, 0x3F);
+        reg(&mut chip, 0x18, 0xDF);
+        chip
+    };
+    let quiet = |chip: &mut Ymf288| {
+        (0..500).all(|_| {
+            chip.run(SAMPLE_CYCLES);
+            chip.rhythm_output() == [0, 0]
+        })
+    };
+    let mut chip = ready();
+    reg(&mut chip, 0x10, 0x01);
+    chip.set_rhythm_rom(Some(drum_data()));
+    assert!(quiet(&mut chip), "keyed on before the ROM came");
+
+    reg(&mut chip, 0x10, 0x01);
+    chip.run(SAMPLE_CYCLES * 200);
+    assert_ne!(chip.rhythm_output(), [0, 0]);
+    chip.set_rhythm_rom(None);
+    assert_eq!(chip.rhythm_output(), [0, 0], "output left standing");
+    chip.set_rhythm_rom(Some(drum_data()));
+    assert!(quiet(&mut chip), "resumed on the new ROM");
+}
+
+/// Far down, where the recording emulator is already silent, levels round toward
+/// zero: rounding down would leave a one-sided offset. They still fall steadily.
+#[test]
+fn the_quietest_levels_have_no_offset() {
+    let level = |accumulator: i16, attenuation: u8| {
+        let mut voice = super::Voice::new();
+        voice.accumulator = accumulator;
+        voice.level(attenuation)
+    };
+    for attenuation in 63..=94 {
+        for accumulator in 0..=2047 {
+            assert_eq!(
+                level(-accumulator, attenuation),
+                -level(accumulator, attenuation),
+                "{accumulator} at {attenuation}"
+            );
+        }
+        assert!(level(2047, attenuation) <= level(2047, attenuation - 1));
+    }
+    // 63 steps is about -47 dB of 15,352; the quietest is the smallest step.
+    assert_eq!(level(2047, 63), 60);
+    assert_eq!((level(-2048, 94), level(900, 94)), (-4, 0));
 }

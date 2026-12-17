@@ -393,7 +393,7 @@ fn sync_probe_matches_the_reference_emulator() {
 /// A program that starts the chip's timer A, enables CPU interrupts and counts
 /// the ones it gets in `$0300`, acknowledging each through `$27`. A game uses
 /// this to find out whether an EPSM is there.
-fn timer_irq_count(irq_enable: u8, epsm: bool) -> u8 {
+fn timer_rom(irq_enable: u8, control: u8, acknowledge: u8, epsm: bool) -> Vec<u8> {
     let mut rom = DIRECT.to_vec();
     if !epsm {
         rom[7] = 0x08;
@@ -407,7 +407,13 @@ fn timer_irq_count(irq_enable: u8, epsm: bool) -> u8 {
     };
     store(0x40, 0x4017); // no frame interrupt
     store(0x00, 0x0300);
-    for (register, value) in [(0x29, irq_enable), (0x24, 0xF0), (0x25, 0), (0x27, 0x05)] {
+    for (register, value) in [
+        (0x29, irq_enable),
+        (0x24, 0x80),
+        (0x25, 0),
+        (0x26, 0xF0),
+        (0x27, control),
+    ] {
         store(register, 0x401C);
         store(value, 0x401D);
     }
@@ -415,31 +421,98 @@ fn timer_irq_count(irq_enable: u8, epsm: bool) -> u8 {
     let [lo, hi] = here.to_le_bytes();
     program.extend([0x58, 0x4C, lo, hi]); // CLI, then loop here
     let handler = [
-        0xEE, 0x00, 0x03, // INC $0300
-        0xA9, 0x27, 0x8D, 0x1C, 0x40, // $27:
-        0xA9, 0x30, 0x8D, 0x1D, 0x40, // clear both flags, stop both timers
+        0xEE,
+        0x00,
+        0x03, // INC $0300
+        0xA9,
+        0x27,
+        0x8D,
+        0x1C,
+        0x40, // $27:
+        0xA9,
+        acknowledge,
+        0x8D,
+        0x1D,
+        0x40, // clear the flags
         0x40, // RTI
     ];
+    // The unused NMI returns at once, through the handler's last byte.
+    let return_only = 0xC200 + u16::try_from(handler.len()).unwrap() - 1;
     let base = end - 0x4000;
     rom[base..base + program.len()].copy_from_slice(&program);
     rom[base + 0x200..base + 0x200 + handler.len()].copy_from_slice(&handler);
-    for (vector, target) in [(6, 0xC20D_u16), (4, 0xC000), (2, 0xC200)] {
+    for (vector, target) in [(6, return_only), (4, 0xC000), (2, 0xC200)] {
         rom[end - vector..end - vector + 2].copy_from_slice(&target.to_le_bytes());
     }
+    rom
+}
+
+/// Run [`timer_rom`] for ten frames: interrupts counted, chip cycles elapsed.
+fn timer_irqs(irq_enable: u8, control: u8, acknowledge: u8, epsm: bool) -> (u8, u64) {
+    let rom = timer_rom(irq_enable, control, acknowledge, epsm);
     let mut nes = Nes::from_rom(&rom).unwrap();
     for _ in 0..10 {
         nes.run_frame();
     }
-    nes.cpu_bus_peek(0x0300)
+    let cycles = nes.epsm().map_or(0, Ymf288::elapsed_cycles);
+    (nes.cpu_bus_peek(0x0300), cycles)
 }
 
 /// The chip's `/IRQ` reaches the CPU, once per acknowledged timer overflow.
 #[test]
 fn the_chips_irq_reaches_the_cpu() {
-    assert_eq!(timer_irq_count(0x81, true), 1);
-    // Not when `$29` masks timer A, with or without timer B's mask set.
-    assert_eq!(timer_irq_count(0x80, true), 0);
-    assert_eq!(timer_irq_count(0x82, true), 0);
+    const STOP: u8 = 0x30;
+    // `$27`: 0x05 loads timer A and lets it raise its flag, 0x0A timer B.
+    assert_eq!(timer_irqs(0x81, 0x05, STOP, true).0, 1, "timer A");
+    assert_eq!(timer_irqs(0x82, 0x0A, STOP, true).0, 1, "timer B");
+    // Not when `$29` masks the timer, with or without the other one's mask.
+    assert_eq!(timer_irqs(0x80, 0x05, STOP, true).0, 0);
+    assert_eq!(timer_irqs(0x82, 0x05, STOP, true).0, 0);
+    assert_eq!(timer_irqs(0x81, 0x0A, STOP, true).0, 0);
     // Not without the chip.
-    assert_eq!(timer_irq_count(0x81, false), 0);
+    assert_eq!(timer_irqs(0x81, 0x05, STOP, false).0, 0);
+}
+
+/// Cleared but left running, timer A interrupts again and again: the line drops
+/// at each acknowledgement and comes back with the next overflow.
+#[test]
+fn a_running_timer_keeps_interrupting() {
+    // `$24` = 0x80 is NA = 512, so timer A overflows every 72 x (1024 - 512)
+    // master cycles. The program starts it within the chip's first few.
+    let (count, cycles) = timer_irqs(0x81, 0x05, 0x35, true);
+    let want = cycles / (72 * 512);
+    assert!(want > 20);
+    assert!(
+        want.abs_diff(u64::from(count)) <= 1,
+        "{count} interrupts, want {want}"
+    );
+}
+
+/// The user's rhythm ROM stays through a power cycle and a reset.
+#[test]
+fn the_rhythm_rom_survives_power_and_reset() {
+    let mut nes = Nes::from_rom(DIRECT).unwrap();
+    assert!(!nes.epsm().unwrap().has_rhythm_rom());
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
+    for step in [Nes::reset, Nes::power_cycle] {
+        step(&mut nes);
+        assert!(nes.epsm().unwrap().has_rhythm_rom());
+    }
+    nes.set_epsm_rhythm_rom(None);
+    assert!(!nes.epsm().unwrap().has_rhythm_rom());
+}
+
+/// Loading a state does not carry the chip's interrupt over from the timeline
+/// being left. (The chip itself joins the save state in D7.)
+#[test]
+fn a_restore_drops_the_chips_pending_interrupt() {
+    // Acknowledged with 0x05, the flag stays set and the line stays low.
+    let mut nes = Nes::from_rom(&timer_rom(0x81, 0x05, 0x05, true)).unwrap();
+    let start = nes.snapshot();
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    assert!(nes.epsm().unwrap().irq());
+    nes.restore(&start).unwrap();
+    assert!(!nes.epsm().unwrap().irq());
 }
