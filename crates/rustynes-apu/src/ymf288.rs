@@ -36,7 +36,10 @@
 //! registers and never feed back into the state.
 
 mod fm;
+mod rhythm;
 mod ssg;
+
+pub use rhythm::{RHYTHM_ROM_SIZE, RhythmRom};
 
 /// Master cycles per output sample: the FM prescaler's 6 times 24 operator
 /// slots [YMF288 data sheet: f_M / 144].
@@ -146,6 +149,8 @@ pub struct Ymf288 {
     fm: fm::Fm,
     /// The SSG unit (D2): tones, noise and envelope.
     ssg: ssg::Ssg,
+    /// The rhythm unit (D3): six ADPCM drums.
+    rhythm: rhythm::Rhythm,
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
@@ -192,6 +197,7 @@ impl Ymf288 {
             sample_phase: 0,
             fm: fm::Fm::new(),
             ssg: ssg::Ssg::new(),
+            rhythm: rhythm::Rhythm::new(),
             elapsed: 0,
         }
     }
@@ -282,6 +288,11 @@ impl Ymf288 {
                         high: &self.latched_high,
                     },
                 );
+            }
+            // $10 starts or stops drums; like $28 it is an event, kept readable.
+            (0, 0x10) => {
+                self.regs[0][0x10] = data;
+                self.rhythm.key(data);
             }
             (0, 0x0D) => {
                 self.regs[0][0x0D] = data;
@@ -400,6 +411,7 @@ impl Ymf288 {
                 high: &self.latched_high,
             });
             self.ssg.clock(&self.regs[0]);
+            self.rhythm.clock(&self.regs[0]);
         }
     }
 
@@ -429,6 +441,25 @@ impl Ymf288 {
     #[must_use]
     pub const fn ssg_output(&self) -> i32 {
         self.ssg.output()
+    }
+
+    /// Give the rhythm unit its sample ROM, or take it away. RustyNES ships no
+    /// such data; without it the drums are silent (decision D-1).
+    pub fn set_rhythm_rom(&mut self, rom: Option<RhythmRom>) {
+        self.rhythm.set_rom(rom);
+    }
+
+    /// Whether the rhythm unit has its sample ROM.
+    #[must_use]
+    pub const fn has_rhythm_rom(&self) -> bool {
+        self.rhythm.has_rom()
+    }
+
+    /// The rhythm unit's latest output sample, left then right: the sum of its
+    /// voices, not yet clipped to the chip's 16 bits.
+    #[must_use]
+    pub const fn rhythm_output(&self) -> [i32; 2] {
+        self.rhythm.output()
     }
 
     /// Timer A's period in master cycles: `72 * (1024 - NA)` [YM2608 manual

@@ -192,12 +192,15 @@ def vgm(events, blocks):
     return bytes(data)
 
 
-def record(work, events, blocks):
-    """Play ``events`` and return the two channels of the 48 kHz recording."""
+def record(work, events, blocks, rhythm=bytes(8192)):
+    """Play ``events`` and return the two channels of the 48 kHz recording.
+
+    ``rhythm`` is the 8 KiB of drum data to give the chip; zeros by default.
+    """
     for device in ("ym2608", "ym2413", "qsound", "vgmplay"):
         (work / "roms" / device).mkdir(parents=True, exist_ok=True)
         for name, size in ROMS.items():
-            (work / "roms" / device / name).write_bytes(bytes(size))
+            (work / "roms" / device / name).write_bytes(rhythm if size == len(rhythm) else bytes(size))
     (work / "case.vgm").write_bytes(vgm(events, blocks))
     seconds = int(blocks * TICKS / 44100) + 3
     command = ["mame", "vgmplay", "-noreadconfig", "-rompath", str(work / "roms"), "-quik", str(work / "case.vgm")]
