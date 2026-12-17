@@ -355,10 +355,9 @@ def lines_universal():
 
 # --- epsm_parity.nes: the OUT1 timing at a known CPU/APU parity (G2) --------
 #
-# The nesdev wiki's DMC DMA sync (oldid 24689, "DMC DMA sync"): with a silent
-# one-byte, non-looping sample at the fastest rate, the sequence
-#     STx $4015 / STx zp / STx zp
-# leaves "the first cycle of the next instruction" on a PUT cycle. From there
+# Each ROM starts from one of the nesdev wiki's two syncs (SYNC_OAM and
+# SYNC_DMC below) plus a 3-cycle pad, which puts the first cycle of the next
+# instruction on a PUT cycle. From there
 # the code is straight-line with every cycle counted (no branches, no page
 # crossings), so each $4016 store's write cycle has a known parity. A store
 # written on a GET cycle is latched as written; one written on a PUT cycle is

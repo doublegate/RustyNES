@@ -1,22 +1,23 @@
 //! Yamaha YMF288 (OPN3-L), the sound chip of the EPSM (Expansion Port Sound
 //! Module): register interface, timers and the documented formulas.
 //!
-//! # Scope of this module (v3.7.5, step 3 of the plan)
+//! # Scope of this module (v3.7.5)
 //!
-//! This is the chip's *interface* half: the two register banks and their
+//! This file is the chip's *interface* half: the two register banks and their
 //! address latches, the busy windows, timers A and B with their flags and
 //! `/IRQ` output, and observers that turn register contents into the
-//! frequencies the Yamaha documents state. It produces **no audio yet**: the
-//! FM operators (D1), the SSG tone, noise and envelope generators (D2) and
-//! the mixing (D6) land in later steps, and the rhythm unit stays silent in
-//! v3.7.5 by decision D-3. The G1 tests at the bottom of this file pin every
+//! frequencies the Yamaha documents state. The FM unit (D1) is in the `fm`
+//! submodule and [`Ymf288::fm_output`] returns its samples. Still to come: the
+//! SSG generators (D2), the rhythm unit (D3) and the mixing (D6), so the
+//! console does not play the chip yet. The G1 tests at the bottom of this file pin every
 //! number those later steps must keep.
 //!
 //! # Provenance
 //!
 //! Written from Yamaha's YMF288 data sheet and YM2608 application manual and
 //! the nesdev wiki's EPSM pages, as specified in `docs/epsm.md`, which cites
-//! each behaviour. No emulator source was consulted. Where the documents are
+//! each behaviour; the FM unit adds black-box measurements, described in its
+//! own preamble. No emulator source was consulted. Where the documents are
 //! silent the behaviour chosen here is marked "not stated" and points at the
 //! open question in `docs/epsm.md` that tracks it.
 //!

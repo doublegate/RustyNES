@@ -288,11 +288,49 @@ fn the_overclock_keeps_every_write_and_the_chip_clock() {
     }
 }
 
-/// PAL: 8 MHz over 26.6017125 MHz, 16 master clocks per CPU cycle.
+/// The reset button does not reach the chip: its registers and clock run on.
 #[test]
-fn the_chip_is_clocked_at_8_mhz_on_pal() {
+fn the_reset_button_leaves_the_epsm_alone() {
+    let mut nes = Nes::from_rom(DIRECT).unwrap();
+    for _ in 0..8 {
+        nes.run_frame();
+    }
+    let before = nes.epsm().unwrap().clone();
+    nes.reset();
+    let after = nes.epsm().unwrap();
+    assert_eq!(registers(after), registers(&before));
+    assert!(after.elapsed_cycles() >= before.elapsed_cycles());
+}
+
+/// `$401C-$401F` are write-only: reading them returns the open bus, the same
+/// with the chip attached as without it.
+#[test]
+fn the_direct_addresses_read_as_open_bus() {
+    let mut plain = DIRECT.to_vec();
+    plain[7] = 0x08;
+    plain[13] = 0x00;
+    let mut with = Nes::from_rom(DIRECT).unwrap();
+    let mut without = Nes::from_rom(&plain).unwrap();
+    for _ in 0..8 {
+        with.run_frame();
+        without.run_frame();
+    }
+    for addr in 0x401C..=0x401F {
+        assert_eq!(with.cpu_bus_peek(addr), without.cpu_bus_peek(addr));
+    }
+}
+
+/// PAL (16 master clocks per CPU cycle) and Dendy (15): 8 MHz over
+/// 26.6017125 MHz.
+#[test]
+fn the_chip_is_clocked_at_8_mhz_on_pal_and_dendy() {
+    clocked_at_8_mhz(1, 16);
+    clocked_at_8_mhz(3, 15);
+}
+
+fn clocked_at_8_mhz(timing: u8, divider: u64) {
     let mut rom = DIRECT.to_vec();
-    rom[12] = 1; // NES 2.0 byte 12: PAL
+    rom[12] = timing; // NES 2.0 byte 12
     let mut nes = Nes::from_rom(&rom).unwrap();
     nes.run_frame();
     let (c1, e1) = (nes.cycle(), nes.epsm().unwrap().elapsed_cycles());
@@ -300,7 +338,7 @@ fn the_chip_is_clocked_at_8_mhz_on_pal() {
         nes.run_frame();
     }
     let (c2, e2) = (nes.cycle(), nes.epsm().unwrap().elapsed_cycles());
-    let want = (c2 - c1) * 16 * 640_000 / 2_128_137;
+    let want = (c2 - c1) * divider * 640_000 / 2_128_137;
     assert!((e2 - e1).abs_diff(want) <= 1, "{} vs {want}", e2 - e1);
 }
 

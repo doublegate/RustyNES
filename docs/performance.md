@@ -1927,9 +1927,10 @@ bar).
 
 **Output.** Alignment changes code addresses only. The test-ROM battery and
 every golden passed byte-identical with the options on (4,626 passed, 0 failed,
-19 ignored), and `pgo.yml`'s determinism oracle re-proves it for the aligned
-PGO build on every release that runs the PGO job (all but a dispatched
-re-build).
+19 ignored), and `pgo.yml`'s determinism oracle repeats the battery with the aligned PGO
+profile on every release that runs the PGO job (all but a dispatched
+re-build). It runs separately built test executables, so it is evidence about
+the shipped binary, not proof.
 
 **What is not known.** Intel documents the erratum for Skylake-derived cores
 (press coverage at the time named Skylake through Cascade Lake); which later
