@@ -3577,19 +3577,25 @@ impl SystemBus {
                 "rolling the bus back to its own snapshot failed: {rolled_back:?}"
             );
             self.apu.put_pending_audio(pending_audio);
+        } else {
+            self.stop_epsm_timers();
         }
         applied
+    }
+
+    /// v3.7.5: the EPSM is not in the snapshot yet (D7). Its timers belong to the
+    /// timeline a restore leaves, so their interrupts must not follow the CPU.
+    /// Called after a restore that succeeded, never for a rollback.
+    pub(crate) fn stop_epsm_timers(&mut self) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.chip.stop_timers();
+        }
     }
 
     /// The body of [`Self::restore`] without the rollback: sections are
     /// applied as they are walked, so an error can leave some applied. Only
     /// for a caller that rolls back itself ([`crate::Nes::restore`]).
     pub(crate) fn restore_sections(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
-        // v3.7.5: the EPSM is not in the snapshot yet (D7). Its timers belong to
-        // the timeline being left, so their interrupt must not follow the CPU.
-        if let Some(port) = self.epsm.as_deref_mut() {
-            port.chip.drop_timer_flags();
-        }
         let (header, body_off) = save_state::parse_header(data)?;
         let _ = header; // currently informational
         let mut saw_bus = false;

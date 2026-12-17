@@ -627,8 +627,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   output path; the scheme is recorded here with the implementation.
 - **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
   two-edge latch state, the rhythm decoder's included. Until then loading a state leaves the
-  chip running as it was and only drops its timer flags, so that no interrupt
-  arrives from the abandoned timeline.
+  chip running as it was but stops its timers, so that no interrupt arrives
+  from the abandoned timeline; a game that times its music with them needs D7.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 

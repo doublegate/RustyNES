@@ -3002,6 +3002,9 @@ impl Nes {
         // queue stands, as before. A move, so no allocation per frame.
         let pending_audio = self.bus.apu.take_pending_audio();
         let applied = self.apply_snapshot(data);
+        if applied.is_ok() {
+            self.bus.stop_epsm_timers();
+        }
         if applied.is_err() {
             // Our own fresh snapshot always restores (the round-trip
             // invariant every save-state test pins); if it somehow did not,

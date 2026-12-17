@@ -51,17 +51,22 @@ fn cases() -> Vec<Case> {
     for line in SCRIPT.lines() {
         let f: Vec<&'static str> = line.split(' ').collect();
         match f[0] {
-            "case" => out.push(Case {
-                name: f[1],
-                writes: Vec::new(),
-                expected: samples.by_ref().take(f[2].parse().unwrap()).collect(),
-                right: match f[3] {
-                    "L" => false,
-                    "R" => true,
-                    side => panic!("bad side {side}"),
-                },
-                skip: f[4].parse().unwrap(),
-            }),
+            "case" => {
+                let count: usize = f[2].parse().unwrap();
+                let expected: Vec<i32> = samples.by_ref().take(count).collect();
+                assert_eq!(expected.len(), count, "{}: samples missing", f[1]);
+                out.push(Case {
+                    name: f[1],
+                    writes: Vec::new(),
+                    expected,
+                    right: match f[3] {
+                        "L" => false,
+                        "R" => true,
+                        side => panic!("bad side {side}"),
+                    },
+                    skip: f[4].parse().unwrap(),
+                });
+            }
             "w" if f[2] != "A" => panic!("the rhythm unit is in bank A"),
             "w" => out.last_mut().unwrap().writes.push((
                 f[1].parse().unwrap(),

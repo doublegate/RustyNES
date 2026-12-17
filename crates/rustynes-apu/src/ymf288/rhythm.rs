@@ -125,12 +125,14 @@ impl Voice {
     fn level(self, attenuation: u8) -> i32 {
         let factor = 15 - i32::from(attenuation & 7);
         let product = i32::from(self.accumulator) * factor;
+        debug_assert!(attenuation <= 63 + 31, "two level registers' worth");
         let shift = 1 + (attenuation >> 3);
         if attenuation < 63 {
             product >> shift & !3
         } else {
             // Below where the recording goes silent. Rounding down would leave
-            // every negative sample at -4, however quiet, so round to zero.
+            // every negative sample at -4, however quiet, so round to zero. The
+            // smallest negative values step from -4 to 0 at this boundary.
             product / (1 << shift) / 4 * 4
         }
     }

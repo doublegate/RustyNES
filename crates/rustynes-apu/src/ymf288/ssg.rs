@@ -383,6 +383,36 @@ mod tests {
         }
     }
 
+    /// Shortening a period below the count already reached flips the tone at once
+    /// [5B].
+    #[test]
+    fn a_shortened_period_acts_at_once() {
+        let mut c = chip(&[(0x00, 0xFF), (0x01, 0x0F), (0x08, 0x0F), (0x07, 0x3E)]);
+        // Half of the 4095 ticks of 32 cycles; the tone is still low.
+        c.run(2000 * 32);
+        assert_eq!(c.ssg_output(), 0);
+        reg(&mut c, 0x01, 0x01);
+        assert_eq!(samples(&mut c, 3)[2], LEVEL[31]);
+    }
+
+    /// Tone periods 0-7 send their steady half level only while the noise, if
+    /// enabled, is high.
+    #[test]
+    fn noise_gates_the_steady_level() {
+        let mut c = chip(&[(0x00, 3), (0x06, 31), (0x08, 0x0F), (0x07, 0x36)]);
+        // Long enough for the noise, which starts with few ones, to even out.
+        let s = samples(&mut c, 30_000);
+        let (off, half) = (
+            s.iter().filter(|&&x| x == 0).count(),
+            s.iter().filter(|&&x| x == LEVEL[31] / 2).count(),
+        );
+        assert!(
+            off > 900 && half > 900,
+            "{off} silent, {half} at half level"
+        );
+        assert!(s.iter().all(|&x| x <= LEVEL[31] / 2));
+    }
+
     /// With both enabled a channel sounds only where tone and noise are high.
     #[test]
     fn tone_and_noise_together_are_an_and() {

@@ -458,10 +458,14 @@ impl Ymf288 {
         chip
     }
 
-    /// Drop both timer flags, and `/IRQ` with them. For a host that moves to
-    /// another point in time without restoring the chip.
-    pub const fn drop_timer_flags(&mut self) {
+    /// Stop both timers and drop their flags, and `/IRQ` with them, as `$27` =
+    /// `0x30` would; channel 3's mode bit stays. For a host that moves to another
+    /// point in time without restoring the chip.
+    pub const fn stop_timers(&mut self) {
         self.flags = 0;
+        self.regs[0][0x27] &= !0x0F;
+        self.timer_a_remaining = 0;
+        self.timer_b_remaining = 0;
     }
 
     /// Whether the rhythm unit has its sample ROM.

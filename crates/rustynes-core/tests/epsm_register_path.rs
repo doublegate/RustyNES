@@ -502,10 +502,11 @@ fn the_rhythm_rom_survives_power_and_reset() {
     assert!(!nes.epsm().unwrap().has_rhythm_rom());
 }
 
-/// Loading a state does not carry the chip's interrupt over from the timeline
-/// being left. (The chip itself joins the save state in D7.)
+/// Loading a state stops the chip's timers: neither a pending interrupt nor a
+/// later one from the timeline being left reaches the CPU. (The chip itself
+/// joins the save state in D7.)
 #[test]
-fn a_restore_drops_the_chips_pending_interrupt() {
+fn a_restore_stops_the_chips_timers() {
     // Acknowledged with 0x05, the flag stays set and the line stays low.
     let mut nes = Nes::from_rom(&timer_rom(0x81, 0x05, 0x05, true)).unwrap();
     let start = nes.snapshot();
@@ -514,5 +515,26 @@ fn a_restore_drops_the_chips_pending_interrupt() {
     }
     assert!(nes.epsm().unwrap().irq());
     nes.restore(&start).unwrap();
-    assert!(!nes.epsm().unwrap().irq());
+    let mut chip = nes.epsm().unwrap().clone();
+    assert!(!chip.irq());
+    // Two full periods of the timer that was running.
+    chip.run(2 * 72 * 512);
+    assert!(!chip.irq(), "the old timer ran on");
+}
+
+/// A state that is refused leaves the chip exactly as it was.
+#[test]
+fn a_refused_restore_leaves_the_chip_alone() {
+    let mut nes = Nes::from_rom(&timer_rom(0x81, 0x05, 0x05, true)).unwrap();
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    let whole = nes.snapshot();
+    assert!(nes.epsm().unwrap().irq());
+    for cut in [0, 10, whole.len() / 2, whole.len() - 1] {
+        assert!(nes.restore(&whole[..cut]).is_err(), "cut at {cut}");
+        let chip = nes.epsm().unwrap();
+        assert!(chip.irq(), "cut at {cut}");
+        assert_eq!(chip.register(Bank::A, 0x27), 0x05, "cut at {cut}");
+    }
 }
