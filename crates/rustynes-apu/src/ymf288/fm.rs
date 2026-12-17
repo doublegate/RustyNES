@@ -14,7 +14,8 @@
 //! so FM output is BestEffort. `docs/epsm.md` lists which is which.
 //!
 //! Where the two disagree the manual wins: the LFO steps every 109 samples at
-//! the slowest speed as the manual's 3.98 Hz requires, not every 108; and FM4-FM6
+//! the slowest speed as the manual's 3.98 Hz requires, not every 108, and one
+//! sample later at the other seven speeds too; and FM4-FM6
 //! cannot be keyed while `$29` D7 is clear, where the emulator only mutes them.
 //!
 //! # Order of events
@@ -580,7 +581,7 @@ impl Fm {
             let sample = self.channel(channel, row, algorithm, tremolo);
             if channel < channels {
                 for (side, sum) in total.iter_mut().enumerate() {
-                    if routing & 0x80 >> side != 0 {
+                    if routing & (0x80 >> side) != 0 {
                         *sum += sample;
                     }
                 }

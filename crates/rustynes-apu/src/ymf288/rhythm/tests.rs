@@ -55,7 +55,11 @@ fn cases() -> Vec<Case> {
                 name: f[1],
                 writes: Vec::new(),
                 expected: samples.by_ref().take(f[2].parse().unwrap()).collect(),
-                right: f[3] == "R",
+                right: match f[3] {
+                    "L" => false,
+                    "R" => true,
+                    side => panic!("bad side {side}"),
+                },
                 skip: f[4].parse().unwrap(),
             }),
             "w" => out.last_mut().unwrap().writes.push((

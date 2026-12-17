@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fm_vectors import BLOCK, KEY, SPAN, note, record  # noqa: E402
+from fm_vectors import BLOCK, KEY, SPAN, note, record, save  # noqa: E402
 
 VOICES = 6
 
@@ -70,6 +70,8 @@ def cases():
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: rhythm_vectors.py WORKDIR OUTPUT_STEM")
     work, stem = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     data = drum_data()
@@ -91,8 +93,7 @@ def main():
         print(f"{name}: peak {max(abs(wav[i]) for i in at)}", flush=True)
     if sys.byteorder == "big":
         samples.byteswap()
-    stem.with_suffix(".vec").write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
-    stem.with_suffix(".bin").write_bytes(samples.tobytes())
+    save(stem, text, samples)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,8 @@ const SAMPLES: &[u8] = include_bytes!("../../../tests/fixtures/ymf288_fm.bin");
 /// Samples the chip had already run when a recording's timeline starts, which
 /// sets the phase of the envelope clock all cases share.
 const LEAD_IN: u32 = 6145;
-/// The sample at which the recorded part of every case starts (its key-on).
+/// The sample at which the recorded part of every case starts. Most cases key
+/// on there; a few do up to 120 samples later.
 const KEY_ON: usize = 400;
 /// Every sample must match exactly but for one in each of these three cases,
 /// where the recording says 0 and the model 1 at the start of a slow attack. The
@@ -51,12 +52,20 @@ fn cases() -> Vec<Case> {
                     name: f[1],
                     writes: Vec::new(),
                     expected,
-                    right: f[3] == "R",
+                    right: match f[3] {
+                        "L" => false,
+                        "R" => true,
+                        side => panic!("bad side {side}"),
+                    },
                 });
             }
             "w" => out.last_mut().unwrap().writes.push((
                 f[1].parse().unwrap(),
-                f[2] == "B",
+                match f[2] {
+                    "A" => false,
+                    "B" => true,
+                    bank => panic!("bad bank {bank}"),
+                },
                 u8::from_str_radix(f[3], 16).unwrap(),
                 u8::from_str_radix(f[4], 16).unwrap(),
             )),
@@ -88,8 +97,14 @@ fn replay(case: &Case) -> (usize, Option<(usize, i32, i32)>) {
         if t >= KEY_ON {
             let got = chip.fm_output()[usize::from(case.right)];
             let want = case.expected[t - KEY_ON];
-            let known = ONE_OFF.contains(&case.name) && ONE_OFF_SAMPLE == (t - KEY_ON, got, want);
-            if got != want && !known {
+            let known = ONE_OFF.contains(&case.name) && t - KEY_ON == ONE_OFF_SAMPLE.0;
+            let want = if known {
+                assert_eq!(want, ONE_OFF_SAMPLE.2, "{}", case.name);
+                ONE_OFF_SAMPLE.1
+            } else {
+                want
+            };
+            if got != want {
                 wrong += 1;
                 first = first.or(Some((t - KEY_ON, got, want)));
             }
@@ -454,5 +469,96 @@ fn envelope_steps_by_rate() {
                 );
             }
         }
+    }
+}
+
+/// Bytes to write to bank A for one loud operator on channel 1.
+fn one_operator(attack: u8, decay: u8, sustain: u8) -> Ymf288 {
+    let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+    for (r, v) in [
+        (0x40, 127),
+        (0x44, 127),
+        (0x48, 127),
+        (0x3C, 1),
+        (0x4C, 0),
+        (0x5C, attack),
+        (0x6C, decay),
+        (0x7C, 0),
+        (0x8C, sustain << 4 | 0x0F),
+        (0xB0, 7),
+        (0xB4, 0xC0),
+        (0xA4, 0x22),
+        (0xA0, 0x69),
+    ] {
+        chip.write(false, false, r);
+        chip.write(false, true, v);
+    }
+    chip
+}
+
+fn peak(chip: &mut Ymf288, samples: usize) -> i32 {
+    (0..samples)
+        .map(|_| {
+            chip.run(144);
+            chip.fm_output()[0].abs()
+        })
+        .max()
+        .unwrap()
+}
+
+fn key(chip: &mut Ymf288, bank_b: bool, data: u8) {
+    chip.write(bank_b, false, 0x28);
+    chip.write(bank_b, true, data);
+}
+
+/// A rate of 0 never moves [YM2608 manual]: AR = 0 stays silent.
+#[test]
+fn an_attack_rate_of_zero_never_sounds() {
+    let mut chip = one_operator(0, 0, 0);
+    key(&mut chip, false, 0xF0);
+    assert_eq!(peak(&mut chip, 20_000), 0);
+}
+
+/// SL = 0 goes from the attack straight to the sustain rate, whatever DR is.
+#[test]
+fn a_sustain_level_of_zero_skips_the_decay() {
+    let mut chip = one_operator(31, 31, 0);
+    key(&mut chip, false, 0xF0);
+    peak(&mut chip, 2000);
+    // D2 = 0 in `one_operator`, so the level holds.
+    assert!(peak(&mut chip, 2000) > 4000);
+    let mut chip = one_operator(31, 31, 15);
+    key(&mut chip, false, 0xF0);
+    peak(&mut chip, 2000);
+    assert!(peak(&mut chip, 2000) < 10);
+}
+
+/// `$28` names channels with 0-2 and 4-6; 3 and 7 name none, and bank B has no
+/// key register.
+#[test]
+fn key_writes_that_name_no_channel_do_nothing() {
+    for (bank_b, data) in [(false, 0xF3), (false, 0xF7), (true, 0xF0)] {
+        let mut chip = one_operator(31, 0, 0);
+        key(&mut chip, bank_b, data);
+        assert_eq!(peak(&mut chip, 500), 0, "bank B {bank_b}, {data:02X}");
+    }
+}
+
+/// Running in uneven pieces gives the same samples as running sample by sample.
+#[test]
+fn uneven_runs_make_the_same_samples() {
+    let mut whole = one_operator(20, 12, 4);
+    key(&mut whole, false, 0xF0);
+    let mut pieces = whole.clone();
+    let mut left = 0_u32;
+    for n in 0..4000_u32 {
+        whole.run(144);
+        left += 144;
+        while left > 0 {
+            let step = (1 + n % 37).min(left);
+            pieces.run(step);
+            left -= step;
+        }
+        assert_eq!(whole.fm_output(), pieces.fm_output(), "sample {n}");
     }
 }

@@ -197,7 +197,7 @@ impl Rhythm {
             let control = registers[0x18 + number];
             let sample = voice.level(total + (!control & 0x1F));
             for (side, sum) in self.output.iter_mut().enumerate() {
-                if control & 0x80 >> side != 0 {
+                if control & (0x80 >> side) != 0 {
                     *sum += sample;
                 }
             }
