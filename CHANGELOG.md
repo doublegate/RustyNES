@@ -46,10 +46,9 @@ cycle-accurate core later replaced.
   `rustynes_apu::ymf288` models the YMF288's two register banks, the
   frequency latches, the busy windows, timers A and B with their flags,
   masks and IRQ output, and the device ID, written from Yamaha's documents
-  as `docs/epsm.md` specifies. It makes no sound yet and is not yet attached
-  to the bus. New test ROMs in `tests/roms/epsm/` (CC0-1.0, rebuilt by
+  as `docs/epsm.md` specifies. It makes no sound yet. New test ROMs in `tests/roms/epsm/` (CC0-1.0, rebuilt by
   `build.py`) write a fixed register table through `$401C-$401F` and
-  through the universal `$4016` protocol, for the bus tests that come next.
+  through the universal `$4016` protocol, for the bus tests.
   `tests/roms/LICENSES.md`'s committed-ROM total is corrected to 349.
 - **`docs/epsm.md`, the v3.7.5 EPSM (YMF288) specification, drafted before any
   code.** Written from Yamaha's YM2608 and YMF288 documents and the nesdev

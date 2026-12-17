@@ -49,8 +49,9 @@ no emulator source of any kind (the provenance boundary is in the plan's
   [SSG unit](#ssg-unit)) is what RustyNES follows.
 - **Standby hazard.** EPSM revisions from 2026 and earlier tie the YMF288's
   `/STBY` pin to 5 V; writing NEW=1 and STBY=1 to `$20` makes the pin draw
-  current from the supply [EPSM]. RustyNES emulates standby as documented but
-  the debugger flags any write that enables it.
+  current from the supply [EPSM]. RustyNES stores the bits and does not model
+  standby yet; a debugger warning for a write that enables it is planned, not
+  implemented.
 
 ## Header and attachment
 
@@ -134,7 +135,8 @@ The cycles are master-clock cycles at 7.9872 MHz. [EPSM-A] restates them for
 software as "4 M2 cycles" per access, 41 after `$10` and 43 after `$28`. What
 a write inside a busy window does on hardware (dropped or accepted) is **NOT
 STATED** (open question 5); RustyNES accepts it, never lets it shorten the
-window already running, and the debugger flags it.
+window already running. A debugger warning for such a write is planned, not
+implemented.
 
 ## Register map
 
@@ -425,9 +427,9 @@ output's width and level against FM and SSG, are also **NOT STATED**. These
 are open questions 2, 3 and 15.
 
 **v3.7.5 ships the rhythm unit silent (decision D-3, 2026-12-15).** The
-registers above are decoded, stored, shown in the debugger and saved in save
-states as raw register values, but the unit produces no sound and keeps no
-per-voice state (`$10` is an event register; which voices are sounding is
+registers above are decoded and stored as raw register values (save states
+follow in D7; no debugger view exists yet), but the unit produces no sound and
+keeps no per-voice state (`$10` is an event register; which voices are sounding is
 defined with the decoder). The
 only descriptions of the decoding algorithm that could be found are derived
 from emulator source, which the provenance rules exclude, so the decoder
