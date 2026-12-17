@@ -111,6 +111,20 @@ jobs:
     # oracle is the heaviest job in the repo; give it generous headroom over the
     # ~30 min release builds.
     timeout-minutes: 90
+    # v3.7.5: the same x86-64 code alignment release.yml's `build` job applies
+    # to the plain Linux asset (see the comment there; keep the two values in
+    # step). Job-wide, so the plain baseline, the instrumented and optimized
+    # builds and the test-roms determinism oracle all compile with it: the
+    # speedup gate compares aligned against aligned, and every release proves
+    # the aligned PGO binary byte-identical. cargo-pgo 0.3.0 keeps per-triple
+    # rustflags (checked: the value reached rustc next to -Cprofile-generate),
+    # where a RUSTFLAGS variable would replace them; the same held next to
+    # -Cprofile-use, the build that ships. check-release-align.sh (ci.yml
+    # `lint`) keeps this value equal to release.yml's. The BOLT job below sets
+    # it too, so the PGO build it rebuilds is the configuration this job
+    # qualified (BOLT then re-lays out the binary after linking).
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     outputs:
       promotable: ${{ steps.gate.outputs.promotable }}
       speedup_pct: ${{ steps.gate.outputs.speedup_pct }}
@@ -133,7 +147,7 @@ jobs:
           cache-key: pgo
 
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --version 0.3.0 --locked
+        run: cargo install cargo-pgo --version =0.3.0 --locked
 
       # ---- Stage 1: plain-release baseline -------------------------------
       # Same bench the ci.yml gate + docs/performance.md use. Save a Criterion
@@ -303,6 +317,10 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    # The same alignment as the `pgo` job above (and release.yml): BOLT's PGO
+    # rebuild must be the configuration the `pgo` gate qualified.
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -312,7 +330,7 @@ jobs:
           components: llvm-tools-preview
           cache-key: pgo-bolt
       - name: Install cargo-pgo
-        run: cargo install cargo-pgo --version 0.3.0 --locked
+        run: cargo install cargo-pgo --version =0.3.0 --locked
 
       # Probe for llvm-bolt by LOCATING THE BINARY, never by trusting a package
       # manager's exit code.

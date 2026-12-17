@@ -61,6 +61,27 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **The Linux x86-64 release binary aligns functions to 64 bytes and jump
+  targets to 32 bytes.** The release workflow builds that asset (and `pgo.yml`
+  its PGO candidate) with two LLVM options, `-align-all-functions=6` and
+  `-align-all-nofallthru-blocks=5`. On the one CPU measured, an Intel
+  i9-10850K (Comet Lake), `Nes::run_frame` at the release target was faster
+  on all four criterion workloads in all four runs: 3% to 5% in fifteen of
+  the sixteen readings, 0.9% in the other. The mechanism is Intel's JCC
+  erratum on Skylake-derived cores: v3.7.4's 6.7% `flowing_palette` loss
+  against v3.7.3 was code placement, not work. The micro-op cache's share
+  fell from about 72% to 66%, and the largest single site was a fused branch
+  in the PPU catch-up loop that came to end on a 32-byte boundary, which
+  keeps its block out of the micro-op cache. Aligned, the loss is gone. AMD
+  and newer Intel cores were not measured and may gain less or nothing; the
+  stripped binary grows 10.8% (about 3.1 MB) for every user. The Windows
+  asset stays plain, because it links with a linker that was never measured
+  and the linker alone flipped the result at `target-cpu=native`; local, CI,
+  libretro and other builds are unchanged for the same reason. Emulated
+  output is unchanged. The options are LLVM internals with no stability
+  promise: CI's `lint` job now fails a toolchain whose rustc rejects them,
+  and every toolchain bump re-measures them (`docs/performance.md`, "v3.7.5
+  release code alignment").
 - **Documentation corrected after the v3.7.4 release (release PR #750).**
   - Android: README, the release-line notes and `docs/android.md` said Android
     ships through the GitHub Releases. No release attaches an APK, and CI

@@ -1789,6 +1789,181 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the Linux x86-64 release binary (decision: ADOPTED, release workflow only)
+
+The Linux x86-64 release binary (`x86_64-unknown-linux-gnu`) is built with
+`-C llvm-args=-align-all-functions=6` and
+`-C llvm-args=-align-all-nofallthru-blocks=5`: every function starts on a
+64-byte boundary and every block reached only by a jump on a 32-byte one. The
+flags live in the `Build release binary` step of `release.yml`, as
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`, and in `pgo.yml`'s `pgo`
+and `bolt` jobs, so a promoted PGO binary is aligned too;
+`.github/scripts/check-release-align.sh`, run by CI's `lint` job, fails if
+the copies differ, if either workflow file mentions `RUSTFLAGS`,
+`CARGO_ENCODED_RUSTFLAGS` or `CARGO_BUILD_RUSTFLAGS` outside a comment (a
+YAML key, a shell assignment or a `GITHUB_ENV` line, any of which would
+override them), if `pgo.yml` moves off the verified cargo-pgo 0.3.0, or if
+the pinned rustc rejects them. It cannot see a variable an action or the
+runner image sets. They are deliberately
+**not** in `.cargo/config.toml`: local, CI-test, libretro, wasm and mobile
+builds keep the default code generation (why: "At `target-cpu=native`"
+below), and so does the Windows asset (why: "What is not known").
+
+**All of this was measured on one CPU,** an Intel Core i9-10850K (Comet Lake,
+a Skylake derivative), under Linux. AMD and newer Intel cores are
+unmeasured; see "What is not known".
+
+**The cause: code placement against the JCC erratum.** The question came
+from two regressions with no matching change in work. At the shipped `x86-64`
+target v3.7.4 measured +6.78% / +6.68% slower than v3.7.3 on
+`flowing_palette` / `flowing_palette_fast` (the v3.7.4 cut below saw about 2-3%
+at `native`), and no commit caused it. Front-end counters on bench binaries
+built at `x86-64` from both tags (`perf stat`, user mode, pinned to one CPU,
+three repetitions each, no event multiplexed) show where it went:
+
+| `flowing_palette` | v3.7.3 | v3.7.4 | v3.7.4 aligned |
+| --- | --- | --- | --- |
+| micro-ops delivered from the micro-op cache (DSB) | 71.6-72.4% | 66.2-66.7% | 71.4-72.8% |
+| DSB misses per 1,000 cycles, whole program | 50.0 | 57.8 | 39.8 |
+| DSB misses per 1,000 cycles inside `run_ppu_to` | 14.5 | 24.6 | 14.1 |
+
+`nestest` moves the same way (54.5% to 50.9% of micro-ops from the DSB,
+56.0-56.1% aligned). Precise sampling of `frontend_retired.dsb_miss` puts 18.4%
+of `run_ppu_to`'s misses in v3.7.4 on one address, the first instruction after
+a macro-fused `test %bl,%bl; je` pair in the inlined `Ppu::tick` (the
+`rendering_enabled()` test). `run_ppu_to` is the PPU catch-up loop, about a
+third of all frame cycles, and accounts for about 40% of the added misses.
+v3.7.4's PPU changes, inlined into it, made the function 41 bytes longer
+(9,574 to 9,615); its start stayed at the same offset, so the pair moved from
+bytes 16-19 of its 32-byte block to bytes 28-31, ending exactly on the
+boundary. On Skylake-derived cores Intel's microcode fix for the
+jump-conditional-code (JCC) erratum keeps any 32-byte block holding a jump, or
+a fused pair, that crosses or ends on a 32-byte boundary out of the DSB, so
+that block is decoded by the slower legacy decoder on every PPU dot. Aligning
+jump targets to 32 bytes re-lays the function, and in this build no hot pair
+ends there. That is an outcome, not a guarantee: a branch inside a longer or a
+fall-through block can still end on a boundary.
+
+**At the shipped CPU target** (`x86-64`, the release job's target and linker).
+`main` (`4b4b9f64`) with and without the two options, criterion with a saved
+baseline and a re-run of the baseline as the control, pinned to CPUs 2-5, four
+runs on two days:
+
+| run | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` | control range |
+| --- | --- | --- | --- | --- | --- |
+| 1 | −3.77% | −4.85% | −3.08% | −4.17% | −0.59% to +0.23% |
+| 2 | −3.32% | −4.82% | −3.02% | −4.17% | −0.59% to +0.23% |
+| 3 | −3.48% | −4.45% | −0.91% | −4.59% | −0.41% to −0.21% (n.s.) |
+| 4 | −3.22% | −4.70% | −3.05% | −4.51% | +0.06% to +1.15% |
+
+With both sides aligned, the v3.7.4-against-v3.7.3 comparison reads −0.24% /
++0.41% on the two `flowing_palette` workloads: the regression was placement.
+
+**The targeted mitigation is worse.** LLVM's
+`-x86-branches-within-32B-boundaries` pads only the branches the erratum
+affects (`.text` +3.2% against alignment's +25.6%, both on the `full_frame`
+bench binary; the shipped binary's `.text` grows 17.4% aligned, below). Same
+method, two runs, against plain `main`:
+
+| target | `nestest` | `flowing_palette` | `nestest_fast` | `flowing_palette_fast` |
+| --- | --- | --- | --- | --- |
+| `x86-64` | +2.29% / +3.28% | +4.98% / +4.43% | +3.56% / +3.25% | +4.52% / +4.93% |
+| `native` | +2.26% / +2.44% | +6.77% / +6.66% | +3.10% / +2.88% | +7.05% / +6.90% |
+
+It raises the DSB share only from 66.9% to 68.2% on `flowing_palette` while
+adding padding inside the hot loops. Rejected.
+
+**At `target-cpu=native` the result depends on the linker, so it is not
+adopted there.** Through the maintainer's user-level cargo config
+(`target-cpu=native`, linked with mold), `scripts/perf/quiet_ab.sh` against
+`origin/main` measured `nestest` −3.53% / −4.55% and `flowing_palette`
+−1.23% / −1.52% (controls −1.02% to +0.07%). The same flags at `native` with
+the default linker (`RUSTFLAGS` replaces that config, linker included)
+measured `nestest` −3.45% / −3.40% but `flowing_palette` **+1.88% / +1.72%**
+and `flowing_palette_fast` **+3.20% / +1.82%** (run 1's control flat; run 2's
+drifted +1.59% on `flowing_palette`). The linker orders the function sections,
+so this is the same placement effect one level up. A project-wide
+`.cargo/config.toml` entry would have applied it to every native build. The
+release job fixes the target (`x86-64`), but not the linker: it uses the
+runner image's default, which can change with the image, so a release built
+on a new image is a new measurement, not this one.
+
+**The other suites** (native through the user config, two runs; recorded as
+measured, not re-run under the release configuration):
+
+| suite | run 1 | run 2 | reading |
+| --- | --- | --- | --- |
+| `mapper_dispatch_cpu_read` NROM / MMC1 / MMC3 | −0.28% / −0.76% / −0.37% | +0.66% / −0.68% / −0.73% | flat (controls within 0.35%) |
+| `mapper_dispatch_cpu_read` MMC5 / M34 / FME-7 | −4.42% / −3.18% / −4.17% | −4.31% / −3.05% / −3.50% | **faster, reproduced** |
+| `ppu_tick_one_frame` | −1.11% | −1.05% | faster, reproduced (controls −0.21%, −0.31%, n.s.) |
+| `cpu_nop_step_x1000` | −0.05% (n.s.) | +0.05% (n.s.) | flat |
+| `apu_tick_*` silent / active / with external | −1.37% / +0.56% / −0.95% | −0.75% / +0.34% (n.s.) / +0.84% | flat: inside the controls (up to −0.91%) and mixed |
+| netplay `session_steady_state` | −1.12% | −1.34% | faster, reproduced (controls +0.01%, +0.32%) |
+| netplay digests | −0.06% / +0.00% (n.s.) | +0.54% / +0.27% (n.s.) | flat |
+| `snapshot_restore` (18 benches) | −3.7% to +2.8% | −4.2% to +4.3% | **unresolvable**: every bench that moved in run 1 moved the other way or not at all in run 2 (`nes_restore_quiet_flowing_palette` +2.31% then −2.72%, `vs_dual_serialize` −3.67% then +3.17%), and the suite's own control drifted −3.5% to +2.5%; no change reproduced in either direction |
+
+**Binary size** (the release shape: `--features full`,
+`--target x86_64-unknown-linux-gnu`, default linker, stripped as the release
+job strips it):
+
+| artifact | plain | aligned | change |
+| --- | --- | --- | --- |
+| `rustynes`, stripped (the shipped file) | 28,474,416 B | 31,550,512 B | +10.8% |
+| `rustynes`, unstripped | 31,530,488 B | 34,606,584 B | +9.8% |
+| `.text` | 17,649,520 B | 20,724,656 B | +17.4% |
+
+The padding sits between functions and before blocks reached only by a jump,
+so none of it executes; it costs file size and instruction-cache footprint,
+which the timings include.
+
+**Checked in the output.** In the aligned `full_frame` binary 5,158 of 5,165
+function starts (99.9%) sit on a 64-byte boundary, against 1,179 (22.8%)
+plain. cargo-pgo 0.3.0 keeps the per-triple flags next to both
+`-Cprofile-generate` and `-Cprofile-use` (a marker value set only in the
+environment variable reached rustc in both). Whether PGO plus alignment beats
+PGO alone is not measured; `pgo.yml` compares aligned PGO against aligned
+plain, and no PGO build has been promoted since v3.7.4 (1.00%, below the 3%
+bar).
+
+**Output.** Alignment changes code addresses only. The test-ROM battery and
+every golden passed byte-identical with the options on (4,626 passed, 0 failed,
+19 ignored), and `pgo.yml`'s determinism oracle re-proves it for the aligned
+PGO build on every release that runs the PGO job (all but a dispatched
+re-build).
+
+**What is not known.** Intel documents the erratum for Skylake-derived cores
+(press coverage at the time named Skylake through Cascade Lake); which later
+Intel cores are free of it was not confirmed here, and AMD cores are a
+different design. Where the erratum is absent the gain may be smaller, nil,
+or slightly negative, and no published measurement of these two options on
+such cores was found. The Windows asset links with link.exe, which was never
+measured; because the linker alone flipped the `native` result above, it is
+built plain until someone measures it. Re-measure on any other machine before
+extending the flags or citing the 3-5% for it.
+
+**The guard.** Both options are LLVM internals passed through the stable
+`-C llvm-args`; rustc promises nothing about them. A toolchain bump can remove
+them (rustc then rejects the flag and the release build fails, which is loud)
+or change their effect (silent), so every bump re-measures them
+(`docs/agents/build-and-frontend.md`) and all three env entries go (one in
+`release.yml`, two in `pgo.yml`) if the gain is gone. A rejected option fails
+CI's `lint` job on the bump's own PR, through `check-release-align.sh`. A stable `-C min-function-alignment` was proposed upstream
+(rust-lang/rust#142824); rustc 1.100.1 still rejects it as an unknown codegen
+option. When it lands it replaces `-align-all-functions`; the block alignment
+has no stable equivalent.
+
+**Measurement traps found on the way.** (1) Cargo discovers
+`.cargo/config.toml` from the *working directory*, not from
+`--manifest-path`, so a comparison run from one tree against the other builds
+both with the first tree's flags (it produced two identical 31,934,952-byte
+binaries); `ab_check.sh` is unaffected because it builds the reference in a
+throwaway worktree. (2) `RUSTFLAGS` replaces every config-file `rustflags`
+entry, including a user's `-C link-arg=-fuse-ld=mold`, so an A/B set up through
+`RUSTFLAGS` silently changes the linker as well as the flags under test.
+(3) cargo-pgo 0.3.0 keeps per-triple rustflags: a marker value set only in
+`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` reached rustc next to
+`-Cprofile-generate`, and again next to `-Cprofile-use`.
+
 ### v3.7.5 D5 — the EPSM's per-cycle hook, and what code placement does to `flowing_palette`
 
 The EPSM bus wiring (`T-EPSM-YM2608-RUST`, #761) adds work that a ROM without

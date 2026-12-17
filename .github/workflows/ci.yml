@@ -479,6 +479,13 @@ jobs:
       # derived and checked here rather than trusted (see the filter's note).
       - name: the platform filter lists every OS-specific file of the full build
         run: .github/scripts/check-platform-filter.sh
+      # v3.7.5: release.yml and pgo.yml build the Linux x86-64 release asset
+      # with two LLVM-internal alignment options, and neither workflow runs on
+      # a PR. This fails a toolchain bump whose rustc rejects them, and a PR
+      # that lets the two copies drift or adds a RUSTFLAGS that would override
+      # them, here rather than at release time. ~1 s; no network.
+      - name: the release code-alignment flags agree and the toolchain accepts them
+        run: bash .github/scripts/check-release-align.sh
       # v3.7.2: the Antigravity reviewer's offline selftest (AGY-REVIEWER.md:
       # "run it in the target's CI"). It had never run here: its checks --
       # among them that AGY_LOCK_WAIT outlasts one other review's whole hold of
