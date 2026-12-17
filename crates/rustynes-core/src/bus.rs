@@ -5382,6 +5382,9 @@ impl Bus for SystemBus {
 impl SystemBus {
     /// Read the `EPSM` save-state section; `None` when this machine has no EPSM.
     fn decode_epsm(&self, version: u8, body: &[u8]) -> Result<Option<EpsmPort>, SnapshotError> {
+        let Some(port) = &self.epsm else {
+            return Ok(None);
+        };
         let tag = || save_state::tag_string(save_state::tag::EPSM);
         if version != EPSM_SECTION_VERSION {
             return Err(SnapshotError::VersionMismatch {
@@ -5390,9 +5393,6 @@ impl SystemBus {
                 chip_supports: EPSM_SECTION_VERSION,
             });
         }
-        let Some(port) = &self.epsm else {
-            return Ok(None);
-        };
         port.decode(body)
             .map(Some)
             .map_err(|reason| SnapshotError::SectionInvalid { tag: tag(), reason })
@@ -5557,7 +5557,9 @@ impl EpsmPort {
             .split_first_chunk::<5>()
             .ok_or("the port's state is too short")?;
         let acc = u64::from_le_bytes(*acc);
-        if acc >= self.den || out1 > 1 || waiting > 1 || rising > 1 || countdown > 2 {
+        // A waiting edge has one or two cycles to go; without one both are 0.
+        let edge = matches!((waiting, rising, countdown), (0, 0, 0) | (1, 0 | 1, 1 | 2));
+        if acc >= self.den || out1 > 1 || !edge {
             return Err("a port field is out of range".into());
         }
         let mut port = self.clone();

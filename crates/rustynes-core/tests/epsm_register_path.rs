@@ -590,6 +590,44 @@ fn the_section_is_optional() {
     );
 }
 
+/// The port's own fields: values it cannot have, and combinations it cannot be
+/// in, refuse the whole state. The user's ROM stays through a load.
+#[test]
+fn the_ports_fields_are_checked() {
+    let mut nes = running_timer();
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
+    let good = nes.snapshot();
+    // Tag, version and length, then the clock phase (8 bytes), OUT1, the latched
+    // bits, and the delayed edge: waiting, rising, countdown.
+    let port = find(&good, b"EPSM").unwrap() + 4 + 1 + 4;
+    let edge = port + 10;
+    let refused = |nes: &mut Nes, at: usize, bytes: &[u8]| {
+        let mut damaged = good.clone();
+        damaged[at..at + bytes.len()].copy_from_slice(bytes);
+        assert!(
+            nes.restore(&damaged).is_err(),
+            "{bytes:02X?} at +{}",
+            at - port
+        );
+        assert!(nes.snapshot() == good);
+    };
+    refused(&mut nes, port, &[0xFF; 8]);
+    refused(&mut nes, port + 8, &[2]);
+    refused(&mut nes, edge, &[2, 0, 1]);
+    refused(&mut nes, edge, &[1, 2, 1]);
+    refused(&mut nes, edge, &[1, 0, 3]);
+    refused(&mut nes, edge, &[1, 1, 0]);
+    refused(&mut nes, edge, &[0, 1, 0]);
+    refused(&mut nes, edge, &[0, 0, 1]);
+    for edge_state in [[0, 0, 0], [1, 0, 1], [1, 1, 2]] {
+        let mut valid = good.clone();
+        valid[edge..edge + 3].copy_from_slice(&edge_state);
+        nes.restore(&valid).unwrap();
+        assert!(nes.snapshot() == valid, "{edge_state:?}");
+    }
+    assert!(nes.epsm().unwrap().has_rhythm_rom());
+}
+
 /// A chip field the hardware cannot hold refuses the whole state.
 #[test]
 fn a_damaged_section_is_refused() {

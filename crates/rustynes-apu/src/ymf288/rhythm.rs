@@ -171,6 +171,13 @@ impl Rhythm {
         self.rom.clone()
     }
 
+    /// A loaded state may hold drums that this machine has no data for.
+    pub(super) fn silence_without_rom(&mut self) {
+        if self.rom.is_none() {
+            self.set_rom(None);
+        }
+    }
+
     pub(super) const fn has_rom(&self) -> bool {
         self.rom.is_some()
     }
@@ -185,10 +192,10 @@ impl Rhythm {
         for (voice, drum) in self.voices.iter_mut().zip(&DRUMS) {
             c.flag("drum playing", &mut voice.playing)?;
             c.u16("drum position", &mut voice.position, drum.bytes * 2)?;
-            let mut accumulator = i32::from(voice.accumulator);
-            c.i32("drum level", &mut accumulator, 2048)?;
-            voice.accumulator = i16::try_from(accumulator)
-                .map_err(|_| Ymf288StateError::OutOfRange("drum level"))?;
+            // Offset by 2048, so that the 12-bit range is 0 to 4095.
+            let mut level = voice.accumulator.wrapping_add(2048).cast_unsigned();
+            c.u16("drum level", &mut level, 4095)?;
+            voice.accumulator = level.cast_signed().wrapping_sub(2048);
             c.u8("drum step index", &mut voice.index, 48)?;
         }
         c.u8("drum grid", &mut self.grid, GRID - 1)?;

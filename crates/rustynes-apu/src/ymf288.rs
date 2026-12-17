@@ -470,10 +470,7 @@ impl Ymf288 {
         // `visit` serves both directions, so it takes `&mut`; the copy is small
         // and shares the ROM.
         let written = self.clone().visit(&mut writer);
-        debug_assert!(
-            written.is_ok(),
-            "a field is out of its own range: {written:?}"
-        );
+        debug_assert!(written.is_ok(), "a writer refuses nothing: {written:?}");
         writer.0
     }
 
@@ -490,6 +487,10 @@ impl Ymf288 {
         if !reader.0.is_empty() {
             return Err(Ymf288StateError::TooLong);
         }
+        // As after a write: masked flags cannot be up, and without the ROM no
+        // drum can be sounding.
+        loaded.apply_masks();
+        loaded.rhythm.silence_without_rom();
         *self = loaded;
         Ok(())
     }
@@ -507,7 +508,8 @@ impl Ymf288 {
         let flags = STATUS_TIMER_A | STATUS_TIMER_B;
         c.u8("timer flags", &mut self.flags, flags)?;
         c.u32("sample phase", &mut self.sample_phase, SAMPLE_CYCLES - 1)?;
-        c.u64(&mut self.elapsed)?;
+        // Room to run on: 2^62 cycles are 18,000 years at 8 MHz.
+        c.u64("elapsed cycles", &mut self.elapsed, 1 << 62)?;
         self.fm.visit(c)?;
         self.ssg.visit(c)?;
         self.rhythm.visit(c)

@@ -31,10 +31,14 @@ type Visited = Result<(), Ymf288StateError>;
 pub(super) trait Codec {
     fn bytes<const N: usize>(&mut self, value: &mut [u8; N]) -> Visited;
 
+    /// Refuse an impossible value while loading. Saving never stops short: it
+    /// would leave a state of the wrong length, so a bad value is only asserted.
+    fn check(&self, name: &'static str, ok: bool) -> Visited;
+
     fn u8(&mut self, name: &'static str, value: &mut u8, max: u8) -> Visited {
         let mut b = [*value];
         self.bytes(&mut b)?;
-        in_range(name, b[0] <= max)?;
+        self.check(name, b[0] <= max)?;
         *value = b[0];
         Ok(())
     }
@@ -50,7 +54,7 @@ pub(super) trait Codec {
         let mut b = value.to_le_bytes();
         self.bytes(&mut b)?;
         let read = u16::from_le_bytes(b);
-        in_range(name, read <= max)?;
+        self.check(name, read <= max)?;
         *value = read;
         Ok(())
     }
@@ -59,15 +63,17 @@ pub(super) trait Codec {
         let mut b = value.to_le_bytes();
         self.bytes(&mut b)?;
         let read = u32::from_le_bytes(b);
-        in_range(name, read <= max)?;
+        self.check(name, read <= max)?;
         *value = read;
         Ok(())
     }
 
-    fn u64(&mut self, value: &mut u64) -> Visited {
+    fn u64(&mut self, name: &'static str, value: &mut u64, max: u64) -> Visited {
         let mut b = value.to_le_bytes();
         self.bytes(&mut b)?;
-        *value = u64::from_le_bytes(b);
+        let read = u64::from_le_bytes(b);
+        self.check(name, read <= max)?;
+        *value = read;
         Ok(())
     }
 
@@ -76,17 +82,9 @@ pub(super) trait Codec {
         let mut b = value.to_le_bytes();
         self.bytes(&mut b)?;
         let read = i32::from_le_bytes(b);
-        in_range(name, read.unsigned_abs() <= limit)?;
+        self.check(name, read.unsigned_abs() <= limit)?;
         *value = read;
         Ok(())
-    }
-}
-
-pub(super) const fn in_range(name: &'static str, ok: bool) -> Visited {
-    if ok {
-        Ok(())
-    } else {
-        Err(Ymf288StateError::OutOfRange(name))
     }
 }
 
@@ -97,6 +95,11 @@ pub(super) struct Writer(pub(super) Vec<u8>);
 impl Codec for Writer {
     fn bytes<const N: usize>(&mut self, value: &mut [u8; N]) -> Visited {
         self.0.extend_from_slice(value);
+        Ok(())
+    }
+
+    fn check(&self, name: &'static str, ok: bool) -> Visited {
+        debug_assert!(ok, "saving: {name} is out of range");
         Ok(())
     }
 }
@@ -113,6 +116,14 @@ impl Codec for Reader<'_> {
         *value = *field;
         self.0 = rest;
         Ok(())
+    }
+
+    fn check(&self, name: &'static str, ok: bool) -> Visited {
+        if ok {
+            Ok(())
+        } else {
+            Err(Ymf288StateError::OutOfRange(name))
+        }
     }
 }
 
@@ -252,6 +263,50 @@ mod tests {
         long.push(0);
         assert_eq!(chip.restore(&long), Err(Ymf288StateError::TooLong));
         assert_eq!(chip.snapshot(), before);
+    }
+
+    /// Values that a length check alone would let through.
+    #[test]
+    fn impossible_values_are_refused_or_put_right() {
+        let chip = busy(8);
+        let state = chip.snapshot();
+        // Two banks, two address latches, the busy time, the two high-byte
+        // latches and the two timers come before the flags.
+        let flags = 512 + 2 + 4 + 32 + 32 + 4 + 4;
+        let elapsed = flags + 1 + 4;
+        let mut late = state.clone();
+        late[elapsed..elapsed + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(chip.clone().restore(&late).is_err(), "elapsed cycles");
+        // Both flags up, both masked by bank B `$10`: no interrupt.
+        let mut masked = state;
+        masked[flags] = 0x03;
+        masked[256 + 0x10] = 0x03;
+        masked[0x29] = 0x83;
+        let mut loaded = chip;
+        loaded.restore(&masked).unwrap();
+        assert_eq!((loaded.status() & 0x03, loaded.irq()), (0, false));
+    }
+
+    /// Loaded without a ROM, a state with sounding drums is silent at once, and
+    /// the drums do not come back on a machine that has one.
+    #[test]
+    fn drums_do_not_survive_a_machine_without_the_rom() {
+        let mut source = Ymf288::new(EPSM_CLOCK_HZ);
+        source.set_rhythm_rom(Some(rom()));
+        for (register, data) in [(0x11, 0x3F), (0x18, 0xDF), (0x10, 0x01)] {
+            source.write(false, false, register);
+            source.write(false, true, data);
+        }
+        source.run(SAMPLE_CYCLES * 200);
+        assert_ne!(source.rhythm_output(), [0, 0]);
+        let mut without = Ymf288::new(EPSM_CLOCK_HZ);
+        without.restore(&source.snapshot()).unwrap();
+        assert_eq!(without.rhythm_output(), [0, 0]);
+        source.restore(&without.snapshot()).unwrap();
+        for _ in 0..100 {
+            source.run(SAMPLE_CYCLES);
+            assert_eq!(source.rhythm_output(), [0, 0]);
+        }
     }
 
     /// Any single damaged byte is either refused or gives a chip that still runs.
