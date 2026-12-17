@@ -86,8 +86,7 @@ WRITES = [
 # Opcodes that are safe as the instruction after a long-write store in these
 # ROMs, keyed by opcode, with the operand bytes to append. The program keeps
 # nothing in zero page but the pointer at $80-$81 and nothing at $0300-$03FF
-# (the reach of $0300 indexed by X or Y);
-# it reloads A before every store, never
+# (the reach of $0300 indexed by X or Y); it reloads A before every store, never
 # relies on X, Y or flags across a store, and runs with IRQs inhibited at the
 # source ($4017 = $40, no mapper IRQ), so the choices below only need to not
 # jump, not touch the stack, not write outside that scratch space and not be
@@ -276,6 +275,11 @@ def check_universal_stream():
     the follower's opcode (OUT1 changes one cycle later). Both must give
     ``WRITES``; a generator bug would otherwise build a ROM that tests
     something else."""
+    # Each (bank, register) once: the G2 tests compare final register state
+    # against this table, which a repeated register would make ambiguous.
+    seen = [(bank, register) for bank, register, _ in WRITES]
+    if len(seen) != len(set(seen)):
+        raise SystemExit("WRITES repeats a (bank, register) pair")
     for delayed in (False, True):
         decoded, high, address = [], None, {}
         for bank, register, value in WRITES:
@@ -409,9 +413,15 @@ SEGMENTS {
 
 
 def tool(name):
+    # An explicit CC65_HOME must hold the tool: falling back to PATH there
+    # could build with a different cc65 than the one the ROMs record.
+    # shutil.which also finds ``ca65.exe`` on Windows.
     home = os.environ.get("CC65_HOME")
-    if home and (Path(home) / "bin" / name).exists():
-        return str(Path(home) / "bin" / name)
+    if home:
+        found = shutil.which(name, path=str(Path(home) / "bin"))
+        if not found:
+            raise SystemExit(f"{name} not found in CC65_HOME/bin ({home}/bin)")
+        return found
     found = shutil.which(name)
     if not found:
         raise SystemExit(f"{name} not found (set CC65_HOME or PATH)")
@@ -423,10 +433,12 @@ def build(out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        (tmp / "nrom.cfg").write_text(CFG)
+        (tmp / "nrom.cfg").write_text(CFG, encoding="utf-8", newline="\n")
         for name, body in (("epsm_direct", lines_direct()), ("epsm_universal", lines_universal())):
             src = tmp / f"{name}.s"
-            src.write_text(PROLOGUE + "\n".join(body) + "\n" + EPILOGUE)
+            src.write_text(
+                PROLOGUE + "\n".join(body) + "\n" + EPILOGUE, encoding="utf-8", newline="\n"
+            )
             subprocess.run([tool("ca65"), "-o", str(tmp / f"{name}.o"), str(src)], check=True)
             subprocess.run(
                 [
@@ -440,22 +452,23 @@ def build(out_dir):
                 check=True,
             )
     table = "".join(f"{bank} {register:02X} {value:02X}\n" for bank, register, value in WRITES)
-    (out_dir / "epsm_writes.txt").write_text(table)
+    # LF and UTF-8 on every platform, so --check compares byte for byte.
+    (out_dir / "epsm_writes.txt").write_text(table, encoding="utf-8", newline="\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Rebuild the EPSM register-path test ROMs.")
-    parser.add_argument("--out", type=Path, default=HERE)
+    parser.add_argument("--out", type=Path, default=None, help="output directory (default: here)")
     parser.add_argument(
         "--check",
         action="store_true",
         help="rebuild into a temporary directory and fail if any committed output differs",
     )
     args = parser.parse_args()
-    if args.check and args.out != HERE:
+    if args.check and args.out is not None:
         parser.error("--check compares against the committed outputs; it does not take --out")
     if not args.check:
-        build(args.out)
+        build(args.out if args.out is not None else HERE)
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)

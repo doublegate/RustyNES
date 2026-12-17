@@ -124,6 +124,10 @@ pub struct Ymf288 {
     /// That is open question 19 in `docs/epsm.md`.
     pending_high: [u8; 32],
     /// Latched (effective) F-number/block high bytes, same indexing.
+    ///
+    /// Only 9 of the 32 slots in each array are used (0-2, 8-10, 16-18); the
+    /// rest is padding from the stride-16 indexing. A save-state format
+    /// (D7) should store the used slots, not the padding.
     latched_high: [u8; 32],
     timer_a_remaining: u32,
     timer_b_remaining: u32,
@@ -179,6 +183,11 @@ impl Ymf288 {
 
     /// A write on the chip bus: `a1` selects the bank, `a0` selects address
     /// (`false`) or data (`true`).
+    ///
+    /// Raw pin levels rather than a [`Bank`] on purpose: the caller is the
+    /// bus decoder, which holds the `A1`/`A0` bits of a `$401C-$401F` address
+    /// or of a universal `$4016` write. The read side, [`Self::register`],
+    /// takes a [`Bank`] because its callers are tests and debugger views.
     pub fn write(&mut self, a1: bool, a0: bool, data: u8) {
         let bank = usize::from(a1);
         if a0 {
@@ -261,6 +270,12 @@ impl Ymf288 {
     }
 
     /// The stored value of register `index` in `bank`.
+    ///
+    /// Not uniformly masked: bank A `$27` reads back with its RESET bits
+    /// (`$30`) clear, and bank B `$10` holds only its mask bits (D1-D0),
+    /// unchanged by a write with D7 set. Every other register returns the
+    /// byte last written, unused bits included (`$01`, `$03`, `$05`, `$06`,
+    /// `$25`, ...).
     #[must_use]
     pub fn register(&self, bank: Bank, index: u8) -> u8 {
         self.regs[bank.index()][usize::from(index)]
@@ -363,7 +378,10 @@ impl Ymf288 {
     /// and block: `F * f_M / 144 / 2^20 * 2^(B-1)` [YM2608 manual section
     /// 2-4-1].
     ///
-    /// A channel the chip does not have (6 or more) reads as 0 Hz.
+    /// A channel the chip does not have (6 or more) reads as 0 Hz. `$29`
+    /// SCH (6-channel enable, 0 at reset) is not consulted: FM4-FM6 report
+    /// their latched frequency either way. Whether SCH = 0 silences or
+    /// ignores bank B is for D1's synthesis to decide.
     #[must_use]
     pub fn fm_channel_hz(&self, channel: usize) -> f64 {
         if channel >= 6 {
@@ -434,7 +452,8 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // The constant part first, so a large but finite `note_hz` overflows only
     // in the final product, which the check below turns into `None`.
     let scale = 144.0 * 1_048_576.0 * 2.0 / f64::from(clock_hz) / f64::from(1_u32 << block);
-    let fnumber = note_hz * scale;
+    // `+ 0.0` turns a -0.0 input into 0.0, so 0 Hz has one F-number.
+    let fnumber = note_hz * scale + 0.0;
     fnumber.is_finite().then_some(fnumber)
 }
 
@@ -493,6 +512,11 @@ mod tests {
             assert_eq!(fnumber_for_hz(bad, 4, EPSM_CLOCK_HZ), None, "{bad}");
         }
         assert_eq!(fnumber_for_hz(0.0, 4, EPSM_CLOCK_HZ), Some(0.0));
+        let zero = fnumber_for_hz(-0.0, 4, EPSM_CLOCK_HZ).unwrap();
+        assert!(
+            zero == 0.0 && zero.is_sign_positive(),
+            "-0.0 not normalized"
+        );
         // Finite input whose F-number overflows an f64 (block 0 has the
         // largest scale, about 37.7 at 8 MHz).
         assert_eq!(fnumber_for_hz(f64::MAX, 0, EPSM_CLOCK_HZ), None);
