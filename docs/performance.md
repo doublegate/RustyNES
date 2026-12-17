@@ -1927,9 +1927,10 @@ bar).
 
 **Output.** Alignment changes code addresses only. The test-ROM battery and
 every golden passed byte-identical with the options on (4,626 passed, 0 failed,
-19 ignored), and `pgo.yml`'s determinism oracle re-proves it for the aligned
-PGO build on every release that runs the PGO job (all but a dispatched
-re-build).
+19 ignored), and `pgo.yml`'s determinism oracle repeats the battery with the aligned PGO
+profile on every release that runs the PGO job (all but a dispatched
+re-build). It runs separately built test executables, so it is evidence about
+the shipped binary, not proof.
 
 **What is not known.** Intel documents the erratum for Skylake-derived cores
 (press coverage at the time named Skylake through Cascade Lake); which later
@@ -2054,6 +2055,30 @@ more time than its 0.17% instruction share), and
 the +2.7% to +6.0% swings in the first table, measured at `native` through a
 config that also links with mold, did not recur. Those swings stay
 unexplained; reproducing them needs that exact native+mold build.
+
+### v3.7.5 D1 — the EPSM's FM unit: no added work for ordinary games
+
+Commit `10376dfc` against `3941493f`, one driver built twice with the release
+profile, 200 frames, two runs each, `perf stat` in user mode.
+
+| Workload | Instructions, `main` | Instructions, D1 | Cycles |
+| --- | --- | --- | --- |
+| `flowing_palette`, fast path | 7,349,149,997 | 7,349,148,854 | +2.7% |
+| `nestest`, fast path | 8,337,527,096 | 8,337,527,881 | -0.1% |
+| `flowing_palette`, exact path | 7,357,085,144 | 7,357,084,832 | +2.2% |
+
+The instruction counts agree to about one part in six million, so a game
+without the EPSM does no extra work. The extra cycles on `flowing_palette` are
+probably code placement, the measured cause in D5 above: the same instructions
+at other addresses. That was not isolated here, and the aligned Linux release
+build was not measured for this commit.
+
+`ab_check.sh` ran twice and both runs are **void**: the order-bias control
+moved by up to 5% in either direction on a busy desktop.
+
+Attaching the EPSM, with the FM unit running, costs about 0.85 ms a frame (3.16
+against 2.32 ms for the same test ROM with and without the EPSM header, means
+of three runs, not a quiet host).
 
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 

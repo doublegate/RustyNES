@@ -288,11 +288,77 @@ fn the_overclock_keeps_every_write_and_the_chip_clock() {
     }
 }
 
-/// PAL: 8 MHz over 26.6017125 MHz, 16 master clocks per CPU cycle.
+/// The reset button does not reach the chip: its registers and clock run on.
 #[test]
-fn the_chip_is_clocked_at_8_mhz_on_pal() {
+fn the_reset_button_leaves_the_epsm_alone() {
+    let mut nes = Nes::from_rom(DIRECT).unwrap();
+    for _ in 0..8 {
+        nes.run_frame();
+    }
+    let before = nes.epsm().unwrap().clone();
+    nes.reset();
+    let after = nes.epsm().unwrap();
+    assert_eq!(registers(after), registers(&before));
+    let at_reset = after.elapsed_cycles();
+    assert!(at_reset >= before.elapsed_cycles());
+    nes.run_frame();
+    let frame = nes.epsm().unwrap().elapsed_cycles() - at_reset;
+    // A frame is a sixtieth of a second of the 8 MHz clock.
+    assert!((130_000..136_000).contains(&frame), "{frame} cycles");
+}
+
+/// The CPU's own reads of `$401C-$401F`: `LDA $401C` leaves the last byte it
+/// fetched, `$40`, on the bus, and that is what it reads.
+#[test]
+fn cpu_reads_of_the_direct_addresses_are_open_bus() {
     let mut rom = DIRECT.to_vec();
-    rom[12] = 1; // NES 2.0 byte 12: PAL
+    let end = 16 + usize::from(rom[4]) * 0x4000;
+    let base = end - 0x4000;
+    let mut program = vec![0x78]; // SEI
+    for n in 0..4_u8 {
+        program.extend([0xAD, 0x1C + n, 0x40, 0x8D, n, 0x03]); // LDA $401C+n, STA $0300+n
+    }
+    let here = 0xC000 + u16::try_from(program.len()).unwrap();
+    let [lo, hi] = here.to_le_bytes();
+    program.extend([0x4C, lo, hi]); // loop here
+    rom[base..base + program.len()].copy_from_slice(&program);
+    rom[end - 4..end - 2].copy_from_slice(&0xC000_u16.to_le_bytes());
+    let mut nes = Nes::from_rom(&rom).unwrap();
+    nes.run_frame();
+    nes.run_frame();
+    let read: Vec<u8> = (0x0300..0x0304).map(|a| nes.cpu_bus_peek(a)).collect();
+    assert_eq!(read, [0x40; 4]);
+}
+
+/// The debugger's view of `$401C-$401F` is the same with the chip attached as
+/// without it.
+#[test]
+fn the_direct_addresses_read_as_open_bus() {
+    let mut plain = DIRECT.to_vec();
+    plain[7] = 0x08;
+    plain[13] = 0x00;
+    let mut with = Nes::from_rom(DIRECT).unwrap();
+    let mut without = Nes::from_rom(&plain).unwrap();
+    for _ in 0..8 {
+        with.run_frame();
+        without.run_frame();
+    }
+    for addr in 0x401C..=0x401F {
+        assert_eq!(with.cpu_bus_peek(addr), without.cpu_bus_peek(addr));
+    }
+}
+
+/// PAL (16 master clocks per CPU cycle) and Dendy (15): 8 MHz over
+/// 26.6017125 MHz.
+#[test]
+fn the_chip_is_clocked_at_8_mhz_on_pal_and_dendy() {
+    clocked_at_8_mhz(1, 16);
+    clocked_at_8_mhz(3, 15);
+}
+
+fn clocked_at_8_mhz(timing: u8, divider: u64) {
+    let mut rom = DIRECT.to_vec();
+    rom[12] = timing; // NES 2.0 byte 12
     let mut nes = Nes::from_rom(&rom).unwrap();
     nes.run_frame();
     let (c1, e1) = (nes.cycle(), nes.epsm().unwrap().elapsed_cycles());
@@ -300,7 +366,7 @@ fn the_chip_is_clocked_at_8_mhz_on_pal() {
         nes.run_frame();
     }
     let (c2, e2) = (nes.cycle(), nes.epsm().unwrap().elapsed_cycles());
-    let want = (c2 - c1) * 16 * 640_000 / 2_128_137;
+    let want = (c2 - c1) * divider * 640_000 / 2_128_137;
     assert!((e2 - e1).abs_diff(want) <= 1, "{} vs {want}", e2 - e1);
 }
 

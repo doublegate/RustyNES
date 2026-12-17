@@ -1,22 +1,23 @@
 //! Yamaha YMF288 (OPN3-L), the sound chip of the EPSM (Expansion Port Sound
 //! Module): register interface, timers and the documented formulas.
 //!
-//! # Scope of this module (v3.7.5, step 3 of the plan)
+//! # Scope of this module (v3.7.5)
 //!
-//! This is the chip's *interface* half: the two register banks and their
+//! This file is the chip's *interface* half: the two register banks and their
 //! address latches, the busy windows, timers A and B with their flags and
 //! `/IRQ` output, and observers that turn register contents into the
-//! frequencies the Yamaha documents state. It produces **no audio yet**: the
-//! FM operators (D1), the SSG tone, noise and envelope generators (D2) and
-//! the mixing (D6) land in later steps, and the rhythm unit stays silent in
-//! v3.7.5 by decision D-3. The G1 tests at the bottom of this file pin every
+//! frequencies the Yamaha documents state. The FM unit (D1) is in the `fm`
+//! submodule and [`Ymf288::fm_output`] returns its samples. Still to come: the
+//! SSG generators (D2), the rhythm unit (D3) and the mixing (D6), so the
+//! console does not play the chip yet. The G1 tests at the bottom of this file pin every
 //! number those later steps must keep.
 //!
 //! # Provenance
 //!
 //! Written from Yamaha's YMF288 data sheet and YM2608 application manual and
 //! the nesdev wiki's EPSM pages, as specified in `docs/epsm.md`, which cites
-//! each behaviour. No emulator source was consulted. Where the documents are
+//! each behaviour; the FM unit adds black-box measurements, described in its
+//! own preamble. No emulator source was consulted. Where the documents are
 //! silent the behaviour chosen here is marked "not stated" and points at the
 //! open question in `docs/epsm.md` that tracks it.
 //!
@@ -33,6 +34,12 @@
 //! All state is integer and advances only through [`Ymf288::write`] and
 //! [`Ymf288::run`]; the floating-point observers are pure functions of the
 //! registers and never feed back into the state.
+
+mod fm;
+
+/// Master cycles per output sample: the FM prescaler's 6 times 24 operator
+/// slots [YMF288 data sheet: f_M / 144].
+pub const SAMPLE_CYCLES: u32 = 144;
 
 /// The EPSM board's master clock (`f_M`), in Hz [EPSM audio wiki page].
 pub const EPSM_CLOCK_HZ: u32 = 8_000_000;
@@ -132,6 +139,10 @@ pub struct Ymf288 {
     timer_a_remaining: u32,
     timer_b_remaining: u32,
     flags: u8,
+    /// Master cycles since the last output sample, below [`SAMPLE_CYCLES`].
+    sample_phase: u32,
+    /// The FM unit (D1): operators, envelopes and LFO.
+    fm: fm::Fm,
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
@@ -175,6 +186,8 @@ impl Ymf288 {
             timer_a_remaining: 0,
             timer_b_remaining: 0,
             flags: 0,
+            sample_phase: 0,
+            fm: fm::Fm::new(),
             elapsed: 0,
         }
     }
@@ -253,6 +266,18 @@ impl Ymf288 {
                 let slot = bank * 16 + usize::from(index - 0xA0);
                 self.latched_high[slot] = self.pending_high[slot];
                 self.regs[bank][usize::from(index)] = data;
+            }
+            // $28 keys FM slots on and off; the register itself is not latched
+            // state, but the last write stays readable.
+            (0, 0x28) => {
+                self.regs[0][0x28] = data;
+                self.fm.key(
+                    data,
+                    fm::Registers {
+                        banks: &self.regs,
+                        high: &self.latched_high,
+                    },
+                );
             }
             _ => self.regs[bank][usize::from(index)] = data,
         }
@@ -334,6 +359,7 @@ impl Ymf288 {
     /// and a reload is what lets software use the timer as a periodic tick.
     /// A write to `$24-$26` takes effect at the next reload.
     pub fn run(&mut self, master_cycles: u32) {
+        self.clock_fm(master_cycles);
         self.elapsed += u64::from(master_cycles);
         self.busy_remaining = self.busy_remaining.saturating_sub(master_cycles);
         let control = self.regs[0][0x27];
@@ -356,6 +382,18 @@ impl Ymf288 {
         self.apply_masks();
     }
 
+    /// Clock the FM unit once for every 144 master cycles that pass.
+    fn clock_fm(&mut self, master_cycles: u32) {
+        let (samples, phase) = samples_due(self.sample_phase, master_cycles);
+        self.sample_phase = phase;
+        for _ in 0..samples {
+            self.fm.clock(fm::Registers {
+                banks: &self.regs,
+                high: &self.latched_high,
+            });
+        }
+    }
+
     /// Count `cycles` down from `remaining`, reloading with `period` on each
     /// overflow; returns whether at least one overflow happened. O(1) in
     /// `cycles`, so a long `run` costs the same as a short one.
@@ -367,6 +405,14 @@ impl Ymf288 {
         let after_first = cycles - *remaining;
         *remaining = period - after_first % period;
         true
+    }
+
+    /// The FM unit's latest output sample, left then right, clipped to the range
+    /// of a signed 16-bit value; `i32` because the mixer adds to it. A new one is produced every 144 master cycles (`f_M / 144`,
+    /// 55.56 kHz on the EPSM) [YMF288 data sheet].
+    #[must_use]
+    pub const fn fm_output(&self) -> [i32; 2] {
+        self.fm.output()
     }
 
     /// Timer A's period in master cycles: `72 * (1024 - NA)` [YM2608 manual
@@ -468,6 +514,17 @@ pub fn fnumber_for_hz(note_hz: f64, block: u8, clock_hz: u32) -> Option<f64> {
     // `+ 0.0` turns a -0.0 input into 0.0, so 0 Hz has one F-number.
     let fnumber = note_hz * scale + 0.0;
     fnumber.is_finite().then_some(fnumber)
+}
+
+/// How many output samples are due after `cycles` more master cycles, and the
+/// cycles left over. `phase` is below [`SAMPLE_CYCLES`].
+const fn samples_due(phase: u32, cycles: u32) -> (u32, u32) {
+    // Split first: `phase + cycles` can exceed 32 bits.
+    let rest = phase + cycles % SAMPLE_CYCLES;
+    (
+        cycles / SAMPLE_CYCLES + rest / SAMPLE_CYCLES,
+        rest % SAMPLE_CYCLES,
+    )
 }
 
 #[cfg(test)]

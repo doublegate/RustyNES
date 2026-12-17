@@ -27,6 +27,13 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The EPSM's FM unit (v3.7.5, in progress; not yet mixed into the sound).**
+  Six channels of four operators with the eight algorithms, self-feedback,
+  detune, envelopes with the SSG-type shapes, the LFO, and channel 3's special
+  mode. What Yamaha's manual leaves out was measured on a black-box emulator
+  and is labelled so in `docs/epsm.md`; detune, vibrato and tremolo depths and
+  LFO speeds are checked against the manual's printed figures. FM is
+  BestEffort: nothing here was compared with a real chip.
 - **The EPSM is attached to the bus (v3.7.5, in progress; still silent).** A
   ROM whose NES 2.0 header names the EPSM now gets a YMF288 on the
   expansion port: writes through `$401C-$401F` and through the universal
@@ -54,10 +61,9 @@ cycle-accurate core later replaced.
   code.** Written from Yamaha's YM2608 and YMF288 documents and the nesdev
   wiki, with every behaviour cited and every gap marked NOT STATED; figures
   the text extraction garbled were read from the rendered pages. The rhythm
-  unit ships silent in v3.7.5 (decision D-3): no clean source documents its
-  decoding algorithm, so the decoder moves to `T-EPSM-RHYTHM-DECODER`. The
-  v3.7.5 plan and ROADMAP record D-3, and G1 now tests each Yamaha table at
-  the clock it was printed at.
+  unit's decoder, first deferred for want of a clean source, is back in
+  scope: its step table is published, and the rest was measured on a
+  black-box emulator with sample data of our own.
 
 ### Changed
 

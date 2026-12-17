@@ -30,6 +30,14 @@ Citations below name the printed page where one survives. **What is not used:**
 no emulator source of any kind (the provenance boundary is in the plan's
 "Documentation boundary" section).
 
+Two more sources joined on 2026-12-17:
+
+- **[DIALOGIC]** Dialogic Corporation, "Dialogic ADPCM Algorithm", application
+  note 00-1366-001, 1988.
+- **[BLACKBOX]** Output of the released MAME 0.289 binary, recorded by this
+  project from register scripts and sample data it wrote itself. It documents
+  that emulator, not the chip.
+
 ## The board
 
 - The EPSM plugs into the NES-001's expansion port. It carries a Yamaha
@@ -334,6 +342,48 @@ The waveform is a sine and AM is enabled per slot by `$6x` D7 [AM]. The clock
 of the frequency table is not printed beside it; the manual's nominal clock is
 8 MHz (open question 9).
 
+### What was measured
+
+Yamaha's documents stop at the registers, formulas and levels above. The rest
+was measured on MAME 0.289's YM2608 [BLACKBOX] with register scripts written
+for this project and the candidates written down before each run; no source was
+read. `scripts/epsm/fm_vectors.py` records the vectors the tests replay (195
+cases, 255,520 samples). These are facts about that emulator.
+
+- **Operator.** Phase is 20 bits and its top ten index the sine. Two
+  256-entry tables: `round(-256 log2 sin((2i + 1) pi / 1024))` and
+  `round(1024 (2^(i/256) - 1))`. Output is 13 bits and a sign. Attenuation is
+  ten bits of 0.09375 dB.
+- **Modulation.** A modulator moves the phase by half its output, in the same
+  sample. Feedback is the sum of S1's last two outputs `>> (10 - FB)`.
+- **Mixing.** Each carrier is halved, rounding down, before the sum. The
+  output saturates at 16 bits (which may be the emulator's own mixer).
+- **Envelope clock.** One step every three samples. Below rate 48 a step
+  falls every `2^(11 - rate/4)` clocks in an eight-step pattern chosen by
+  `rate % 4`; from 48 the step is 1, 2 or 4 and doubles in a four-step
+  pattern; from 60 it is 8. Rates 2-5 use the pattern of rate 4 and 7 that of
+  6. Attack removes `(level + 1) x step / 16`, rounded up, each step; attack
+  rates 62 and 63 are instant.
+- **Keys.** A key event acts after the current sample. Key-on resets the phase
+  and starts the attack from the present level; on a slot already on it does
+  nothing.
+- **SSG-type envelope.** Steps are four times larger and stop at half range.
+  At half range each sample: alternate inverts the output, when neither alternate
+  nor hold is set the phase restarts, and without hold the attack starts again. With hold the level then stays at
+  silence or, inverted, at full, even if the last step jumped past half range.
+- **LFO.** Tremolo is a triangle that starts at its deepest, also while the LFO
+  is off. Vibrato has 32 steps and works on the F-number's top seven bits,
+  adding whole, half and quarter shares that are rounded down separately.
+- **Detune** in phase steps per sample reproduces Yamaha's Hz table.
+
+**Where the emulator and Yamaha disagree, RustyNES follows Yamaha:**
+
+- The LFO steps every 109, 78, 72, 68, 63, 45, 9 or 6 samples, as the printed
+  frequencies require. The emulator's periods are each one sample shorter.
+- FM4-FM6 cannot be keyed on while `$29` D7 (SCH) is clear [AM]. The emulator
+  accepts the key and only mutes the channel, so the note is heard as soon as
+  SCH is set. A note already on stays on, muted, and can be keyed off.
+
 ## Timers
 
 - **Timer A** = 72 x (1024 - NA) / f_M, NA 10 bits; 9 us steps at 8 MHz
@@ -413,9 +463,9 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
 bundles or downloads them. How the user provides them (file name, size and
 the hash that recognises them) is settled with the decoder under
-`T-EPSM-RHYTHM-DECODER` (open question 3), with a notice when the file is
-missing and a separate one when it does not match. None of this loading is in
-v3.7.5 (D-3).
+`T-EPSM-RHYTHM-DECODER`, with a notice when the file is
+missing and a separate one when it does not match. The loading comes with
+the decoder.
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
@@ -426,17 +476,40 @@ rhythm ROM. How the total and per-voice levels combine, and the rhythm
 output's width and level against FM and SSG, are also **NOT STATED**. These
 are open questions 2, 3 and 15.
 
-**v3.7.5 ships the rhythm unit silent (decision D-3, 2026-12-15).** The
-registers above are decoded and stored as raw register values (save states
-follow in D7; no debugger view exists yet), but the unit produces no sound and
-keeps no per-voice state (`$10` is an event register; which voices are sounding is
-defined with the decoder). The
-only descriptions of the decoding algorithm that could be found are derived
-from emulator source, which the provenance rules exclude, so the decoder
-waits for a die study or a hardware capture (ticket `T-EPSM-RHYTHM-DECODER`).
-The YM2610 application manual, whose ADPCM-A unit has exactly this register
-model, gives a fixed 18.5 kHz rate at 8 MHz [YM2610-AM] but no decoder
-either.
+**The decoder (decision D-3, reopened 2026-12-17).** D-3 first deferred the
+rhythm unit, because every description of its decoder that could be found came
+from emulator source. Two clean sources have since turned up, and the
+maintainer put the drums back into v3.7.5, after the SSG unit:
+
+- **The step table** is published: Dialogic Corporation's "Dialogic ADPCM
+  Algorithm" (00-1366-001, 1988), table 2, 49 entries from 16 to 1552
+  [DIALOGIC].
+- **Everything else was measured** on a black-box emulator [BLACKBOX] playing a
+  rhythm ROM of our own design, with the candidates written down before the
+  run. Dialogic's other details were among them and were rejected.
+
+| Detail | Value | Source |
+| --- | --- | --- |
+| Step table | 49 entries, 16 to 1552 | [DIALOGIC] |
+| Change per nibble, magnitude `m` | `((2m + 1) * step) >> 3`, bit 3 is the sign | [BLACKBOX] |
+| Index change for `m` = 0-7 | -1, -1, -1, -1, +2, +5, +7, +9, kept in 0-48 | [BLACKBOX] |
+| Accumulator | 12 bits signed, **wraps**; 0, with index 0, at key-on | [BLACKBOX] |
+| Nibble order | high first | [BLACKBOX] |
+
+| Sound | Start | Bytes | Master cycles per nibble |
+| --- | --- | --- | --- |
+| Bass drum | `$0000` | 448 | 432 |
+| Snare drum | `$01C0` | 640 | 432 |
+| Top cymbal | `$0440` | 5952 | 432 |
+| Hi-hat | `$1B80` | 384 | 432 |
+| Tom-tom | `$1D00` | 640 | 864 |
+| Rim shot | `$1F80` | 128 | 864 |
+
+The layout is printed in the README of the YM2608-Rhythm-Data-Builder tool and
+each address, length and rate was confirmed by measurement. 432 cycles is the
+18.5 kHz the YM2610 manual gives its ADPCM-A unit at 8 MHz [YM2610-AM]. None
+of this is evidence about a real chip, and whether the YMF288's samples equal
+the YM2608's stays open (question 2), so the rhythm unit will be BestEffort.
 
 ## Output and mixing
 
@@ -480,8 +553,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   stay open bus. A `$4016` store that changes OUT1 is an edge: on a GET
   cycle it latches the stored value, on a PUT cycle (the DMA engines'
   `put_cycle()` label) it latches the external data bus of the cycle after
-  the store: the next opcode fetch after a plain store, or the DMA's byte if
-  DMC DMA takes the cycle. A `$4016` store on that next cycle replaces a
+  the store: the next opcode fetch after a plain store, or whatever a DMA
+  puts on the bus if one takes the cycle. A `$4016` store on that next cycle replaces a
   waiting PUT-cycle value instead. Under the CPU overclock the delayed edge
   latches the next CPU access, which is what a long write holds valid, so
   both access methods work at 2x to 4x (tested). The work runs once per CPU cycle from the start
@@ -514,16 +587,16 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
 - **Accuracy level.** The register interface, timers, pitch formulas and
   tables, and the SSG are specified by documentation and can be exact. The FM
   operator's internal arithmetic (tables, widths, envelope stepping) is not
-  documented, so FM output is **BestEffort**, measured against MesenCE by the
-  G3 comparison. The rhythm unit is silent in v3.7.5 (D-3).
+  documented. It was measured on a black-box emulator (see "What was
+  measured" under the FM unit), so FM output is **BestEffort** and is also
+  compared with MesenCE by G3. The rhythm unit is BestEffort for the same
+  reason.
 - **Clock.** The board's 8 MHz clock is its own, so the chip runs at 8 MHz
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states.** A new section holds the chip state and the `$4016`
-  two-edge latch state. For the rhythm unit it holds only its registers
-  (`$10-$1D`); any decoder state is defined when the decoder exists
-  (`T-EPSM-RHYTHM-DECODER`), with its own snapshot version.
+- **Save states (planned, D7).** A new section will hold the chip state and the `$4016`
+  two-edge latch state, the rhythm decoder's included.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 
@@ -534,19 +607,23 @@ Questions 1-6 are the plan's; 7 onward were found while writing this spec.
 1. Is the YMF288's `/IRQ` wired to the NES on the EPSM board?
 2. Are the YMF288 rhythm samples identical to the YM2608's? [288] says
    "YM2608B compatible" only.
-3. The rhythm ROM: each voice's address range and sample rate, the full hash
-   of a known-good image (SHA-256, matching the project's other hashes), and **the ADPCM decoding algorithm**. Deferred with `T-EPSM-RHYTHM-DECODER` (D-3).
+3. The rhythm ROM: the layout, rates and decoding algorithm are *settled as
+   measured on an emulator* (2026-12-17, "Rhythm unit"); still open are a
+   real chip's behaviour and the SHA-256 of a known-good image.
 4. The board's analog mix level against the 2A03.
 5. What a write inside a busy window does on hardware.
 6. Does the board decode any CPU read of the chip (status, register data)?
 7. How the board wires `/COM`, and therefore whether NEW=1 can enter YMF288
    mode.
 8. *Settled:* `$27` on the YMF288 is the single mode bit D6 ([288] p.2-119).
-9. The clock at which the LFO frequency and detune tables are printed.
+9. *Settled:* both tables are printed at 7.9872 MHz. The detune steps give all
+   96 values at that clock and 49 at 8 MHz; the LFO periods give all eight
+   frequencies to the last digit at that clock and two at 8 MHz.
 10. *Settled:* key scaling, Rks = key code >> (3 - KS) ([AM] table 2-8).
 11. *Settled:* the eight SSG-type envelope shapes ([AM] section 2-5-2).
-12. The FM operator's internals: sine, log and exponent tables, widths, the
-    envelope counter, channel summing and clipping, phase reset on key-on.
+12. *Settled as measured on an emulator* (2026-12-17, "What was measured"):
+    the FM operator's tables, widths, envelope steps, summing and key-on
+    order. Open: whether a real YMF288 does the same.
 13. *Settled:* the algorithm graphs ([AM] figure 2-3).
 14. Timer auto-reload and writes to a running timer.
 15. How rhythm total and per-voice levels combine, and the rhythm output's
