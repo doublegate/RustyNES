@@ -27,6 +27,12 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The EPSM's SSG and rhythm units (v3.7.5, in progress; not yet mixed into
+  the sound).** The SSG's three square waves, noise and envelope, written from
+  Yamaha's documents and the nesdev wiki; and the six drums, played from a ROM
+  the user supplies. RustyNES ships no Yamaha data, and without the ROM the
+  drums are silent. The drums' decoder was measured on a black-box emulator
+  apart from its published step table, so they are BestEffort.
 - **The EPSM's FM unit (v3.7.5, in progress; not yet mixed into the sound).**
   Six channels of four operators with the eight algorithms, self-feedback,
   detune, envelopes with the SSG-type shapes, the LFO, and channel 3's special

@@ -6,10 +6,10 @@
 //! This file is the chip's *interface* half: the two register banks and their
 //! address latches, the busy windows, timers A and B with their flags and
 //! `/IRQ` output, and observers that turn register contents into the
-//! frequencies the Yamaha documents state. The FM unit (D1) is in the `fm`
-//! submodule and [`Ymf288::fm_output`] returns its samples. Still to come: the
-//! SSG generators (D2), the rhythm unit (D3) and the mixing (D6), so the
-//! console does not play the chip yet. The G1 tests at the bottom of this file pin every
+//! frequencies the Yamaha documents state. The sound units are in
+//! submodules: FM (D1, [`Ymf288::fm_output`]), SSG (D2,
+//! [`Ymf288::ssg_output`]) and rhythm (D3, [`Ymf288::rhythm_output`]). The
+//! mixing (D6) is still to come, so the console does not play the chip yet. The G1 tests at the bottom of this file pin every
 //! number those later steps must keep.
 //!
 //! # Provenance

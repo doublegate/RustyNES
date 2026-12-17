@@ -442,6 +442,10 @@ register-compatible with the YM2149 / AY-3-8910 family [DS]; [AM].
   same) [AM]. The dB per step is **NOT STATED** by Yamaha; RustyNES uses
   [5B]'s level curve.
 
+- **To the output rate.** How the SSG reaches the 55.5 kHz output is **NOT
+  STATED**. RustyNES averages it over each sample's 144 master cycles, so that
+  high tones do not fold back as false low ones.
+
 ## Rhythm unit
 
 Six fixed ADPCM voices played from a built-in ROM: bass drum, snare drum, top
@@ -461,11 +465,10 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 63 steps of 0.75 dB below the maximum give -47.25 dB [AM]; RustyNES follows the step size.
 
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
-bundles or downloads them. How the user provides them (file name, size and
-the hash that recognises them) is settled with the decoder under
-`T-EPSM-RHYTHM-DECODER`, with a notice when the file is
-missing and a separate one when it does not match. The loading comes with
-the decoder.
+bundles or downloads them. The chip takes the 8 KiB ROM through
+`Ymf288::set_rhythm_rom`; without it every register works and the drums are
+silent. Finding the file, recognising it by hash and the notices for a missing
+or wrong one belong to the frontend and the libretro core (plan D8 and D9).
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
@@ -486,11 +489,13 @@ maintainer put the drums back into v3.7.5, after the SSG unit:
   [DIALOGIC].
 - **Everything else was measured** on a black-box emulator [BLACKBOX] playing a
   rhythm ROM of our own design, with the candidates written down before the
-  run. Dialogic's other details were among them and were rejected.
+  run. Dialogic's other details were among them and were rejected. The level
+  rule is the exception: it was read off the recordings and then checked at all
+  64 settings from 0 to 63 steps.
 
 | Detail | Value | Source |
 | --- | --- | --- |
-| Step table | 49 entries, 16 to 1552 | [DIALOGIC] |
+| Step table | 49 entries, 16 to 1552: `16 x 1.1^n`, rounded down | [DIALOGIC] |
 | Change per nibble, magnitude `m` | `((2m + 1) * step) >> 3`, bit 3 is the sign | [BLACKBOX] |
 | Index change for `m` = 0-7 | -1, -1, -1, -1, +2, +5, +7, +9, kept in 0-48 | [BLACKBOX] |
 | Accumulator | 12 bits signed, **wraps**; 0, with index 0, at key-on | [BLACKBOX] |
@@ -504,6 +509,27 @@ maintainer put the drums back into v3.7.5, after the SSG unit:
 | Hi-hat | `$1B80` | 384 | 432 |
 | Tom-tom | `$1D00` | 640 | 864 |
 | Rim shot | `$1F80` | 128 | 864 |
+
+| Detail | Value | Source |
+| --- | --- | --- |
+| Level | with `a` steps of attenuation in all, the accumulator times `(15 - a % 8) / 2`, halved every eight steps, rounded down to a multiple of 4 | [BLACKBOX] |
+| Grid | drums step every 3 (or 6) output samples on a grid that the key-on does not move | [BLACKBOX] |
+| Key-on | silent at once, sounding from the next grid step; on a sounding drum it starts over | [BLACKBOX] |
+| Stop, end | the last value holds until the next grid step, then silence | [BLACKBOX] |
+
+**Where the emulator and Yamaha disagree, RustyNES follows Yamaha:** the
+emulator is silent from 63 steps of attenuation down, but the manual prints
+about -47.5 dB for the lowest total level, so the level keeps falling instead.
+
+**With the real ROM** (2026-12-17, a local copy that is not in the repository;
+8192 bytes, SHA-256
+`53afd0fa9c62eda3e2be939e23f3adf48a2af8ad37bb1640261726c5d5adeba8`, SHA-1
+`50b6c3e288eaa12ad275d4f323267bb72b0445df`, two copies from different places
+identical, though both may descend from one dump): all six drums match the
+emulator in every one of 36,700 samples each. WAV files of the drums from an
+unrelated sample library, whose origin is not stated, correlate 0.87 to 0.99
+with the decoded ROM at the expected rates. Neither is evidence from a real
+chip.
 
 The layout is printed in the README of the YM2608-Rhythm-Data-Builder tool and
 each address, length and rate was confirmed by measurement. 432 cycles is the
