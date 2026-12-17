@@ -366,7 +366,7 @@ cl65's temporary assembler file. The ELF records no build path
 
 `epsm/build.py` was written for RustyNES (`T-EPSM-YM2608-RUST`, plan
 deliverable D10) and is dedicated to the public domain under **CC0-1.0**. It
-generates two small ca65 programs, assembles them with ca65/ld65 (cc65 commit
+generates five small ca65 programs, assembles them with ca65/ld65 (cc65 commit
 `034f73a9e`) and writes the expected-writes table the G2 tests read
 (`crates/rustynes-core/tests/epsm_register_path.rs`); no library or runtime
 is linked, so the outputs are CC0-1.0 too:

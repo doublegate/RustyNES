@@ -27,10 +27,11 @@ Writes, into ``--out`` (default: this directory):
   (``crates/rustynes-core/tests/epsm_register_path.rs``) read, so the table
   lives in exactly one place.
 
-Both ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the EPSM
-(byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 = ``$04``:
-extended console type EPSM), and they end in an idle loop with rendering off.
-They show nothing; the G2 tests read the chip's registers after a few frames.
+All five ROMs are NROM-256 with 8 KiB CHR-RAM, an NES 2.0 header naming the
+EPSM (byte 7 = ``$0B``: NES 2.0 and console type 3, extended; byte 13 =
+``$04``: extended console type EPSM), and they end in an idle loop with
+rendering off. They show nothing; after a few frames the tests read the chip's
+registers, or for the sync probe its results in CPU RAM.
 
 Tool discovery: ``ca65``/``ld65`` from ``$CC65_HOME/bin`` or ``PATH``. A
 missing tool is an error, never a skip. The build runs in a temporary
