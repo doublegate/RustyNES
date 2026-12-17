@@ -5152,6 +5152,9 @@ impl Bus for SystemBus {
         (self.mapper_caps.irq_source && self.mapper.irq_pending())
             || self.apu.irq_line()
             || self.vs_external_irq
+            // v3.7.5: the EPSM's YMF288 pulls the same open-drain line for its
+            // timers. Games rely on it to tell whether the board is there.
+            || self.epsm.as_deref().is_some_and(|port| port.chip.irq())
             // v2.5.1 (ADR 0038). Level-sensitive and OR'd, exactly like
             // `vs_external_irq` beside it -- which is the precedent: an external
             // IRQ source already joins the wire-OR here, and this is the same

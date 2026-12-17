@@ -389,3 +389,57 @@ fn sync_probe_matches_the_reference_emulator() {
     let got: Vec<u8> = (0..5).map(|i| nes.peek(0x0300 + i)).collect();
     assert_eq!(got, [0x00, 0x0F, 0x00, 0x0F, 0xA5]);
 }
+
+/// A program that starts the chip's timer A, enables CPU interrupts and counts
+/// the ones it gets in `$0300`, acknowledging each through `$27`. A game uses
+/// this to find out whether an EPSM is there.
+fn timer_irq_count(irq_enable: u8, epsm: bool) -> u8 {
+    let mut rom = DIRECT.to_vec();
+    if !epsm {
+        rom[7] = 0x08;
+        rom[13] = 0x00;
+    }
+    let end = 16 + usize::from(rom[4]) * 0x4000;
+    let mut program = vec![0x78, 0xA2, 0xFF, 0x9A]; // SEI, LDX #$FF, TXS
+    let mut store = |value: u8, addr: u16| {
+        let [lo, hi] = addr.to_le_bytes();
+        program.extend([0xA9, value, 0x8D, lo, hi]); // LDA #value, STA addr
+    };
+    store(0x40, 0x4017); // no frame interrupt
+    store(0x00, 0x0300);
+    for (register, value) in [(0x29, irq_enable), (0x24, 0xF0), (0x25, 0), (0x27, 0x05)] {
+        store(register, 0x401C);
+        store(value, 0x401D);
+    }
+    let here = 0xC000 + u16::try_from(program.len()).unwrap() + 1;
+    let [lo, hi] = here.to_le_bytes();
+    program.extend([0x58, 0x4C, lo, hi]); // CLI, then loop here
+    let handler = [
+        0xEE, 0x00, 0x03, // INC $0300
+        0xA9, 0x27, 0x8D, 0x1C, 0x40, // $27:
+        0xA9, 0x30, 0x8D, 0x1D, 0x40, // clear both flags, stop both timers
+        0x40, // RTI
+    ];
+    let base = end - 0x4000;
+    rom[base..base + program.len()].copy_from_slice(&program);
+    rom[base + 0x200..base + 0x200 + handler.len()].copy_from_slice(&handler);
+    for (vector, target) in [(6, 0xC20D_u16), (4, 0xC000), (2, 0xC200)] {
+        rom[end - vector..end - vector + 2].copy_from_slice(&target.to_le_bytes());
+    }
+    let mut nes = Nes::from_rom(&rom).unwrap();
+    for _ in 0..10 {
+        nes.run_frame();
+    }
+    nes.cpu_bus_peek(0x0300)
+}
+
+/// The chip's `/IRQ` reaches the CPU, once per acknowledged timer overflow.
+#[test]
+fn the_chips_irq_reaches_the_cpu() {
+    assert_eq!(timer_irq_count(0x81, true), 1);
+    // Not when `$29` masks timer A, with or without timer B's mask set.
+    assert_eq!(timer_irq_count(0x80, true), 0);
+    assert_eq!(timer_irq_count(0x82, true), 0);
+    // Not without the chip.
+    assert_eq!(timer_irq_count(0x81, false), 0);
+}

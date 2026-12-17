@@ -405,9 +405,11 @@ cases, 255,520 samples). These are facts about that emulator.
   72 and 1152 with worked figures, so RustyNES follows them until a
   measurement says otherwise. On the EPSM the timers make no sound, so the
   choice moves no audio.
-- **Whether `/IRQ` reaches the NES is NOT STATED** for the EPSM board (open
-  question 1). Until a source says so, the timers set status flags and raise
-  no CPU interrupt.
+- **`/IRQ` reaches the NES.** The wiki does not say so, but a published game
+  (Sonic the Hedgehog Vol. 2 v1.7b, whose readme names the hardware) finds the
+  board only if timer A interrupts the CPU, and MesenCE 2.2.1, run as a black
+  box, delivers that interrupt. RustyNES joins the chip's level to the CPU's
+  other interrupt sources (2026-12-17). No schematic was checked.
 
 ## SSG unit
 
@@ -630,7 +632,8 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
 
 Questions 1-6 are the plan's; 7 onward were found while writing this spec.
 
-1. Is the YMF288's `/IRQ` wired to the NES on the EPSM board?
+1. *Settled by software evidence* (2026-12-17, "Timers"): the YMF288's
+   `/IRQ` is wired to the NES. A schematic would confirm it.
 2. Are the YMF288 rhythm samples identical to the YM2608's? [288] says
    "YM2608B compatible" only.
 3. The rhythm ROM: the layout, rates and decoding algorithm are *settled as
