@@ -1,18 +1,22 @@
 //! MMC3-clone A12 / scanline-IRQ **timing oracle** (Fathom task F3.3).
 //!
 //! The MMC3-clone cluster — mappers 44, 49, 52, 115, 134, 189, 205, 238,
-//! 245, 348, 366 — is implemented in `rustynes-mappers` as a single
+//! 348, 366 — is implemented in `rustynes-mappers` as a single
 //! reusable core, [`Mmc3Clone`], wrapped per board by
 //! [`Mmc3CloneMapper`] with a board-specific outer-bank transform. Every
 //! one of those boards routes its `$8000`-`$FFFF` register space (and thus
 //! the IRQ ports `$C000`/`$C001`/`$E000`/`$E001`) into the *same* shared
 //! counter, so the A12-clocked scanline IRQ is board-independent by
 //! construction. Most of the cluster is classified `Curated` in
-//! `crates/rustynes-mappers/src/tier.rs` (44/49/52/115/134/189/205/245); the
+//! `crates/rustynes-mappers/src/tier.rs` (44/49/52/115/134/189/205); the
 //! three high-id boards 238/348/366 are `BestEffort`. This suite is **additive
 //! test evidence** — it deepens the `Curated` members' classification and gives
 //! the `BestEffort` members real IRQ-timing evidence, but it does **not** move
-//! any tier (the shared `Mmc3Clone` core means all eleven share this timing).
+//! any tier (the shared `Mmc3Clone` core means all ten share this timing).
+//!
+//! Mapper 245 uses the same core and is not here since v3.8.0: its board
+//! grounds the MMC3's PPU A12 input (`INES_Mapper_245`), so it has no scanline
+//! IRQ to compare. `mmc3_clones.rs` tests that.
 //!
 //! ## What the MMC3 scanline counter does
 //!
@@ -71,11 +75,11 @@ use rustynes_core::rustynes_mappers as mappers;
 
 use mappers::{
     Mapper, MapperError, Mirroring, Mmc3, Mmc3CloneMapper, Mmc3Revision, new_m44, new_m49, new_m52,
-    new_m115, new_m134, new_m189, new_m205, new_m238, new_m245, new_m348, new_m366,
+    new_m115, new_m134, new_m189, new_m205, new_m238, new_m348, new_m366,
 };
 
 /// A clone-board constructor: `(prg, chr, mirroring) -> Mmc3CloneMapper`.
-/// All eleven `Mmc3CloneMapper`-backed boards share this signature.
+/// All `Mmc3CloneMapper`-backed boards share this signature.
 type CloneCtor = fn(Box<[u8]>, Box<[u8]>, Mirroring) -> Result<Mmc3CloneMapper, MapperError>;
 
 /// The MMC3-clone cluster: every board whose `$8000`-`$FFFF` register
@@ -95,7 +99,6 @@ const CLONE_BOARDS: &[(&str, u16, CloneCtor)] = &[
         238,
         new_m238,
     ),
-    ("Mapper 245 (Waixing CHR-RAM PRG-256K)", 245, new_m245),
     ("Mapper 348 (BMC-830118C)", 348, new_m348),
     ("Mapper 366 (BMC-GN-45)", 366, new_m366),
 ];
@@ -109,8 +112,7 @@ fn synth_prg(banks_8k: usize) -> Box<[u8]> {
 
 /// A synthetic CHR-ROM of `banks_1k` 1 KiB banks. Zero-filled for the same
 /// reason (the IRQ path never reads CHR). 128 banks = 128 KiB is a valid
-/// CHR-ROM for every ROM-CHR clone board; the CHR-RAM board (245)
-/// constructs equally well from it.
+/// CHR-ROM for every clone board here.
 fn synth_chr(banks_1k: usize) -> Box<[u8]> {
     vec![0u8; banks_1k * 0x0400].into_boxed_slice()
 }

@@ -1781,6 +1781,33 @@ and 255 is 225. Re-headered, the local dumps of 160, 248 and 255 run on those
 families. The one for 129 has no CHR-ROM, which 58 needs, and the one for 251
 draws nothing on 45.
 
+### v3.8.0: mapper 245 against its page, and two dumps that do not run on it
+
+`INES_Mapper_245` (Waixing F003) wires an MMC3 clone in three ways the model did
+not follow, and now does:
+
+- The CHR-RAM is unbanked: `$8000` bit 7 no longer swaps the pattern tables.
+- The 512 KiB PRG half is bit 1 of the *active* CHR register: R0/R1 while
+  `$8000` bit 7 is clear, R2-R5 while it is set. Only R0 was read before. The
+  page requires a set's registers to agree, so the first one stands for it.
+- The MMC3's PPU A12 input is grounded, so the board has no scanline IRQ.
+
+None of this changes a picture: every local dump with this header, twenty-three
+of them, draws the same frames before and after at five points in 1,500 frames.
+The two dumps that led here have causes of their own.
+
+- **18c9f26a is a mapper 192 image with a 245 header.** It carries 256 KiB of
+  CHR-ROM, which the F003 does not have, and it draws garbled text on 245. On
+  192 its first screen is correct.
+- **e7d7b49a contradicts itself.** A helper at `$C78D` loads the `$A000` bank
+  from `$6033`. Three callers put the wanted bank in A first, as if the helper
+  stored it, and the program has just cleared `$6033`, so bank 0 replaces bank 1
+  and the next call runs data. The NMI handler does rely on the load. Two related
+  dumps (16e6a5b7, 482771e0) have the same bytes. Under every mapper number from
+  0 to 255 that loads it, it had drawn no picture by frame 240. In a scratch copy whose three calls go to a stub that stores A
+  first, it reaches its title and name entry on 245. Nothing on the page makes a
+  load store, so nothing was added to the model for it.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1890,15 +1917,16 @@ gives that window an 8 KiB switchable PRG-ROM bank, selected by bank-select valu
 ROM flag, and it now always serves the bank. KS202 (56) keeps the RAM its own
 page documents. Core ledger F-09.
 
-**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** The eleven
-`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/245/348/366) all route
+**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** Ten
+`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/348/366; the eleventh,
+245, grounds the MMC3's A12 input and has no scanline IRQ) all route
 their `$8000`-`$FFFF` register space — including the IRQ ports
 `$C000`/`$C001`/`$E000`/`$E001` — into a single shared `Mmc3Clone` core, so the
 A12-clocked scanline IRQ is board-independent by construction.
 `crates/rustynes-test-harness/tests/mmc3_clone_a12.rs` is a chip-level oracle
 (no ROM files, deterministic, runs in the default `cargo test`) that pins that
 timing as **additive evidence** — behind the existing `Curated` classification of
-the eight Curated members (44/49/52/115/134/189/205/245) and, since the three
+the seven Curated members (44/49/52/115/134/189/205) and, since the three
 high-id boards 238/348/366 are `BestEffort`, giving those real IRQ-timing
 evidence too. It does **not** move any tier. The centerpiece drives every
 clone board and a reference plain `Mmc3` (Sharp / rev A) through the identical
