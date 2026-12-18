@@ -556,6 +556,7 @@ hardware passes all three lines.
 | 3. a block's CRC as written | the file-count item above | the byte in `$4024`, or nothing | the CRC register |
 | 4. the disk IRQ in write mode | *Family Computer Disk System*, "Byte Transfer Flag" | already raised, every 149 cycles | unchanged; now tested |
 | 5. when a gain change is heard | *FDS audio*, `$4080`, from loopy's measurements with a scope (forum thread 10233, 2019) | at once | at wave position 0; a direct write of 0 at once |
+| 6. master volume 2/3, 2/4, 2/5 | the ratios are analog: `$4089` grounds resistors in the DAC, giving 3.33 V, 2.5 V and 2 V of 5 V (decap, forum thread 25226) | rounded down to whole DAC steps, merging levels | exact, to one unit of the output scale |
 
 ### EEPROM battery round trip (Datach / 24C02)
 

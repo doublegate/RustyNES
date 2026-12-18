@@ -354,6 +354,8 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
   bit clears, and writes are ignored until D0 is set. `$4025` keeps `$06` then.
 - **The volume gain reaches the output at wave position 0** (`vol_out`), except
   that writing a gain of 0 mutes at once.
+- **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC
+  step first.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 
