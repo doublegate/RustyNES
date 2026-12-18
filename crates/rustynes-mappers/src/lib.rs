@@ -1774,6 +1774,11 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
+        144 => Box::new(
+            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
