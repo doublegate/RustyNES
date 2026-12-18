@@ -3,14 +3,16 @@
 //! A game reaches the chip through four addresses, and anything it writes there
 //! must be safe: this drives a bare chip with an arbitrary stream of register
 //! writes (both banks, address and data ports), clock runs of arbitrary length,
-//! status and interrupt reads, rhythm-ROM changes and save/restore round trips.
+//! status and interrupt reads, rhythm-ROM and mute changes and save/restore
+//! round trips.
 //! It also hands the raw input to `Ymf288::restore`, the parser of a save
 //! state's untrusted chip section. Checked on every step:
 //!
 //! - no panic, no out-of-range index, no arithmetic overflow (fuzz builds keep
 //!   overflow checks on);
 //! - every output stays within the 16 bits the chip clips to;
-//! - a state the chip saves loads back, and saves again byte for byte;
+//! - a state the chip saves loads back, sounds the same with voices muted, and
+//!   saves again byte for byte;
 //! - a refused state leaves the chip exactly as it was.
 //!
 //! The rhythm ROM is synthetic data made here: Yamaha's ROM is the user's own
@@ -29,7 +31,7 @@ use libfuzzer_sys::fuzz_target;
 use rustynes_apu::ymf288::{EPSM_CLOCK_HZ, RHYTHM_ROM_SIZE, Ymf288};
 
 fn in_range(chip: &Ymf288) {
-    for side in chip.output() {
+    for side in chip.output().into_iter().chain(chip.audible_output()) {
         assert!((-0x8000..=0x7FFF).contains(&side), "output {side}");
     }
 }
@@ -78,13 +80,17 @@ fuzz_target!(|data: &[u8]| {
             5 => {
                 let _ = (chip.status(), chip.irq(), chip.device_id());
             }
-            6 => chip.set_rhythm_rom((arg & 1 == 0).then(|| rom.clone())),
+            // The host's settings: the rhythm ROM and the listening mutes.
+            6 if op & 0x10 == 0 => chip.set_rhythm_rom((arg & 1 == 0).then(|| rom.clone())),
+            6 => chip.set_muted(u16::from(arg) << (op >> 5)),
             _ => {
                 // Save and load mid-stream: the copy plays on identically.
                 let saved = chip.snapshot();
                 let mut copy = Ymf288::new(EPSM_CLOCK_HZ);
                 copy.set_rhythm_rom(chip.has_rhythm_rom().then(|| rom.clone()));
+                copy.set_muted(chip.muted());
                 copy.restore(&saved).expect("the chip loads its own state");
+                assert_eq!(copy.audible_output(), chip.audible_output());
                 assert_eq!(copy.snapshot(), saved, "a round trip changed the state");
                 chip = copy;
             }

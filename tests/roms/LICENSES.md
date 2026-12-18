@@ -379,6 +379,8 @@ is linked, so the outputs are CC0-1.0 too:
 | `epsm/epsm_parity.nes`, `epsm/epsm_parity_dmc.nes` | short `$4016` stores at a known CPU/APU parity after the wiki's OAM and DMC DMA syncs, plus `DEC $4016` and `ASL $4016` |
 | `epsm/epsm_parity_writes.txt` | the writes the parity ROMs must deliver |
 | `epsm/epsm_sync_probe.nes` | which CPU/APU parity each DMA sync leaves, by the controller-strobe method (no EPSM writes) |
+| `epsm/epsm_notes.nes` | 19 notes over the FM, SSG and rhythm units, one at a time, for the comparison with MesenCE (gate G3) and the determinism test (G4) |
+| `epsm/epsm_notes.json` | each note's frames, unit and documented pitch |
 
 ## Notes
 
