@@ -45,6 +45,10 @@ cycle-accurate core later replaced.
   that sent faster than the other side read kept every message. At most 1,024
   messages and 4 MiB now wait; past that `comm.ws_send` drops the new message
   and the first drop is reported (`T-SCRIPT-WS-BOUNDS`).
+- **A special file in an HD pack no longer hangs the load.** HD packs and their
+  audio now open regular files only, and a pack folder's images and tracks have
+  the 64 MiB per-file limit an archive's entries already had
+  (`T-HDPACK-REGULAR-FILE`).
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
