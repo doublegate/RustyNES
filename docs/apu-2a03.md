@@ -489,6 +489,30 @@ Six on-cart expansion sound chips are synthesized (the table below; the Rainbow'
 
 All synth cores are behind the default-on `mapper-audio` Cargo feature; when it is off (e.g. the `no_std` build) the register decoders still latch (save-state round-trip preserved) but `clock`/`mix` are no-op shims that return silence. The one exception is the Rainbow (mapper 682), below: its channels clock in every build because the IPCM sample is CPU-visible at `$4011`, and the feature gates only its expansion mix. The VRC7 OPLL core is deliberately the MIT `emu2413` lineage — **not** Nuked-OPLL (GPL/LGPL, license-incompatible).
 
+### The EPSM: expansion-port audio (v3.7.5)
+
+The EPSM is not a cartridge chip: it sits on the console's expansion port, so
+its YMF288 lives in `rustynes_apu::ymf288` and the bus, not a mapper, owns it.
+The bus attaches it when a valid NES 2.0 header names extended console type
+`$4`, clocks it at 8 MHz against the master clock, and feeds its writes from
+`$401C-$401F` or the `$4016` protocol. Its spec is [`docs/epsm.md`](epsm.md).
+
+It is not behind the `mapper-audio` feature: every build that has the header
+attaches and clocks it, `no_std` ones included.
+
+Its sound joins the console's differently from the six cartridge chips.
+On the hardware the board's audio has its own output stage, so here it is a
+second input of the band-limited buffer (`BoardInput` in `blip.rs`), added
+**after** the console's analog filter model with a 10 Hz DC blocker of its
+own, so the console's high-pass filters do not thin its bass. The chip's left
+and right outputs are averaged (the console's output is mono). The level is 1.0 of the
+chip's full scale against the mixer's units, or 1.5 with the "Louder EPSM"
+setting (`EPSM_MIX_LEVEL`, `EPSM_LOUDER_LEVEL`); the expansion channel's mute
+and volume apply to it, and the debugger can mute each of its fifteen voices.
+The board's resampler state is part of the `EPSM` save-state section, so
+run-ahead and rewind keep it. A game without the board takes none of this
+path.
+
 ### MMC5 audio frame clock (v3.7.4)
 
 The MMC5 has no frame sequencer and never sees `$4017`. `nesdev_wiki/MMC5_audio.xhtml`: "envelope and length counter are fixed to a 240Hz update rate. Based on die images, the exact rate appears to be the M2 frequency divided by the simplified integer 7424, which gives 241.079Hz", and the "Length counter operates twice as fast as the APU length counter (might be clocked at the envelope rate)". So `Mmc5Audio::clock_frame_divider` counts M2 cycles and, every 7,424, clocks the envelope **and** the length counter of both pulses. The length table is the 2A03's, so a given length lasts half as long as on an APU pulse.
