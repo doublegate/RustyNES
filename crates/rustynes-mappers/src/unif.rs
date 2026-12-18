@@ -303,6 +303,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         "LH32" => 125,
         "KS7057" => 302,
         "SMB2J" => 304,
+        "EDU2000" => 329,
         "KS7012" => 346,
         "LH10" => 522,
         _ => return None,
@@ -627,6 +628,7 @@ mod tests {
             ("UNL-LH32", 125),
             ("UNL-KS7057", 302),
             ("UNL-SMB2J", 304),
+            ("UNL-EDU2000", 329),
             ("UNL-KS7012", 346),
             ("UNL-LH10", 522),
         ];

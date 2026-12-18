@@ -127,6 +127,7 @@ mod m151_konami_vs;
 mod m152_bandai152;
 mod m156_daou156;
 mod m163_nanjing;
+mod m167_subor;
 mod m172_m173_txc;
 mod m176_bmc_fk23c;
 mod m177_hengedianzi;
@@ -155,6 +156,7 @@ mod m268_bmc_coolboy;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
 mod m319_hp898f;
+mod m329_edu2000;
 mod m346_kaiser_ks7012;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
@@ -268,6 +270,7 @@ pub use m151_konami_vs::KonamiVs;
 pub use m152_bandai152::Bandai152;
 pub use m156_daou156::Daou156;
 pub use m163_nanjing::Nanjing163;
+pub use m167_subor::Subor167;
 pub use m172_m173_txc::{Txc172, Txc173};
 pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
@@ -296,6 +299,7 @@ pub use m268_bmc_coolboy::new_m268;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
+pub use m329_edu2000::Edu2000;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
@@ -1779,12 +1783,20 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        167 => Box::new(
+            Subor167::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         304 => Box::new(
             FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        329 => Box::new(
+            Edu2000::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         346 => Box::new(
