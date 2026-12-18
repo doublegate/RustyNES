@@ -5386,6 +5386,34 @@ mod tests {
         assert_eq!(fds.current_mirroring(), Mirroring::Horizontal);
     }
 
+    #[test]
+    fn the_byte_transfer_irq_runs_in_write_mode() {
+        // "Some games for the Super Magic Card ... use this with $4025.D7 set
+        // in order to use the byte transfer flag as an IRQ source for frame
+        // timing": write mode, whatever the motor does. $4024 acknowledges it;
+        // reading $4030 does not.
+        for control in [0xE0u8, 0xE2] {
+            let mut fds = make_device(1);
+            enable_disk_io(&mut fds);
+            fds.cpu_write(0x4025, control);
+            settle_drive(&mut fds);
+            for round in 0..3 {
+                run_cycles(&mut fds, DISK_BYTE_CYCLES - 1);
+                assert!(!fds.irq_pending(), "{control:02X}, round {round}: early");
+                run_cycles(&mut fds, 1);
+                assert!(fds.irq_pending(), "{control:02X}, round {round}");
+                assert_eq!(fds.cpu_read(0x4030) & 0x80, 0x80);
+                assert!(fds.irq_pending(), "$4030 does not acknowledge it");
+                fds.cpu_write(0x4024, 0x00);
+                assert!(!fds.irq_pending(), "$4024 does");
+            }
+            fds.cpu_write(0x4025, control & 0x7F);
+            run_cycles(&mut fds, DISK_BYTE_CYCLES);
+            assert!(!fds.irq_pending(), "{control:02X}: no IRQ without D7");
+            assert_eq!(fds.cpu_read(0x4030) & 0x80, 0x80, "the flag still rises");
+        }
+    }
+
     /// Read `n` disk bytes through `$4031`, one byte time each.
     fn read_bytes(fds: &mut Fds, n: usize) -> Vec<u8> {
         (0..n)
