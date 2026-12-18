@@ -41,13 +41,13 @@ Enforcement lives alongside the prose: `/ref-proj/` is gitignored/`.dockerignore
 
 RustyNES is a cycle-accurate Nintendo Entertainment System emulator written in pure Rust. The accuracy bar is Mesen2 / higan / ares: tight lockstep scheduling at PPU-dot resolution on a master-clock-precise timebase, sub-instruction PPU events visible to subsequent CPU code, and a lookup-table non-linear audio mixer with band-limited synthesis. The frontend is pure Rust (`winit` + `wgpu` + `cpal` + `egui`).
 
-**Current release: v3.7.4 "Mosaic"** (2026-12-14). **No hardware has run any MiSTer bitstream** (ADR 0043). What each release added, and the full release-line chain back to v3.0.0, are in `docs/agents/release-line.md`; suite counts, the mapper matrix and per-release detail live in `docs/STATUS.md`, `CHANGELOG.md` and the GitHub releases.
+**Current release: v3.7.5 "Sideband"** (2026-12-18). **No hardware has run any MiSTer bitstream** (ADR 0043). What each release added, and the full release-line chain back to v3.0.0, are in `docs/agents/release-line.md`; suite counts, the mapper matrix and per-release detail live in `docs/STATUS.md`, `CHANGELOG.md` and the GitHub releases.
 
 Platform builds (Android sideload, iOS TestFlight, the libretro core), the 222-family mapper breadth and release automation: `docs/agents/release-line.md`.
 
 **Format epochs.** The `.rns` / `.rnm` / netplay format breaks (v2.0.0, v2.9.8, v3.0.0) are recorded in `docs/agents/release-line.md`. The rule that applies to every change:
 
-- **Movies and netplay carry `EMULATION_EPOCH`** (ADR 0045): `.rnm` format 5, netplay protocol 6 (`"RNE6"`). A different epoch, or an older RustyNES peer, is refused with a reason. **The epoch must rise in the same change as anything that alters a frame, a sample or a bus cycle against the last release** (a re-blessed golden or moved snapshot is the trigger; `docs/agents/ci-and-release.md`).
+- **Movies and netplay carry `EMULATION_EPOCH`** (ADR 0045): `.rnm` format 9, netplay protocol 10 (`"RN10"`). A different epoch, or an older RustyNES peer, is refused with a reason. **The epoch must rise in the same change as anything that alters a frame, a sample or a bus cycle against the last release** (a re-blessed golden or moved snapshot is the trigger; `docs/agents/ci-and-release.md`).
 
 ---
 
@@ -160,12 +160,12 @@ Measured findings live in topic files, verbatim, read on demand:
 
 | read when the task touches | file | bullets |
 |---|---|---|
-| GitHub Actions, workflows, the release ceremony, lint coverage | [`docs/agents/ci-and-release.md`](docs/agents/ci-and-release.md) | 35 |
+| GitHub Actions, workflows, the release ceremony, lint coverage | [`docs/agents/ci-and-release.md`](docs/agents/ci-and-release.md) | 36 |
 | a PR review — the ceremony, where findings hide, which claims recur | [`docs/agents/review-bots.md`](docs/agents/review-bots.md) | 17 |
 | the libretro core, the buildbot, the upstream `.info`, RetroArch | [`docs/agents/libretro.md`](docs/agents/libretro.md) | 21 |
 | the MiSTer sibling — the RTL, Quartus, the rungs, the bitstream | [`docs/agents/mister-cosim.md`](docs/agents/mister-cosim.md) | 42 |
 | accuracy work — AccuracyCoin, blargg, sub-tests, goldens, the PPU | [`docs/agents/accuracy-oracle.md`](docs/agents/accuracy-oracle.md) | 24 |
-| reading a result — what it does and does not prove | [`docs/agents/measurement-discipline.md`](docs/agents/measurement-discipline.md) | 22 |
+| reading a result — what it does and does not prove | [`docs/agents/measurement-discipline.md`](docs/agents/measurement-discipline.md) | 23 |
 | the shell, `pre-commit`, `gh`, `/tmp`, long-running jobs | [`docs/agents/tooling-traps.md`](docs/agents/tooling-traps.md) | 30 |
 | a dependency bump, or why one is blocked | [`docs/agents/dependencies.md`](docs/agents/dependencies.md) | 10 |
 | a performance claim, or a debugger panel that outlives its `Nes` | [`docs/agents/perf-and-panels.md`](docs/agents/perf-and-panels.md) | 10 |
@@ -191,7 +191,7 @@ that is a reason to add a new topic file — not a reason to grow this section b
 - `ref-docs/` is immutable. Research updates go in dated supplemental files.
 - ADRs go in `docs/adr/` (Michael Nygard format).
 - `rustynes-core` re-exports the public types from the chip crates; downstream consumers (`rustynes-frontend`, `rustynes-test-harness`) should depend on `rustynes-core` rather than the chip crates directly.
-- Engine-lineage "v2.x" narrative is upstream history, never a current RustyNES release version. The current release is **v3.7.4 "Mosaic"** (2026-12-14). **Never claim any version *later* than v3.7.4 is released.** The two distinct "v2.0"s are explained in `docs/agents/release-line.md`.
+- Engine-lineage "v2.x" narrative is upstream history, never a current RustyNES release version. The current release is **v3.7.5 "Sideband"** (2026-12-18). **Never claim any version *later* than v3.7.5 is released.** The two distinct "v2.0"s are explained in `docs/agents/release-line.md`.
 - `to-dos/ROADMAP.md` is the planning entry point (detail: `docs/agents/conventions.md`).
 - The v1.0.0 release + GitHub Pages/CI + post-release record is in `docs/v1.0.0-synthesis-handoff-2026-06-13.md` — read it before touching CI, Pages, or release tooling. Full per-release history is in `CHANGELOG.md`.
 - **Markdownlint is a CI gate** (pinned `markdownlint-cli v0.50.1`): verify with `pre-commit run markdownlint --all-files`, and never lint or reformat the `.markdownlintignore` trees (the whitespace hooks still cover our own frozen trees, `docs/archive/` and `to-dos/plans/`, by design: `.pre-commit-config.yaml`). Keep the RetroAchievements User-Agent's leading `RustyNES/` token (`RA_USER_AGENT`, regression-tested). Detail: `docs/agents/conventions.md`.

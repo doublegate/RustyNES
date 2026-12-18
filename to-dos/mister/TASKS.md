@@ -543,6 +543,21 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
+## v3.7.5 "Sideband" — a version sync, no EPSM
+
+The oracle's v3.7.5 adds the EPSM, which the core does not have. No `rtl/`
+change and no new bitstreams.
+
+- [x] **Early `VERIFY=1`** against oracle `f38abda0` (every emulator change of
+      v3.7.5 that could reach a non-EPSM stem): 305 stems / 1,414 artifacts,
+      all identical.
+- [ ] **Re-pin** to the oracle's v3.7.5 release commit, `VERIFY=1` again, and
+      release with v3.7.4's seed-11 pair under v3.7.5 names. The sibling's
+      README, CHANGELOG and release notes say it has no EPSM.
+- [ ] **`T-MISTER-EPSM`**: the YMF288 in the FPGA. Unscheduled: the fitter
+      margin is thin (`T-MISTER-FITTER-PRESSURE`) and the comparable VRC7 FM
+      is itself deferred.
+
 ## v3.7.4 "Mosaic" — waves 4 and 5 (released 2026-12-14)
 
 The plan is the oracle's `to-dos/plans/v3.7.4-plan.md` (waves 4 and 5, and

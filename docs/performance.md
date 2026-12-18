@@ -2090,6 +2090,58 @@ set there instead: 0.01% more (7.3443 against 7.3435 G on `flowing_palette`,
 remains. Cycles were 1 to 4% lower in these short runs, which is within what
 code placement moves them.
 
+### v3.7.5 release cut — the whole release against v3.7.4 (gate G6)
+
+Measured on 2026-12-18 on the i9-10850K, at the gates branch (#769; its later
+commits changed tests, tools and the debugger panel only). The host was a desktop in use (a
+local language model and a file synchroniser were running), so the timings
+are read through their own spread and controls.
+
+**`ab_check.sh --base v3.7.4`, twice: nothing that its control does not also
+show.** This script builds at `target-cpu=native` with mold here. The candidate
+against v3.7.4, then the order-bias control (v3.7.4 against itself, last):
+
+| workload | run 1 | run 1 control | run 2 | run 2 control |
+| --- | --- | --- | --- | --- |
+| `nes_run_frame_nestest` | -2.26% | -3.93% | -1.56% | -0.71% |
+| `nes_run_frame_flowing_palette` | -2.05% | -2.42% | -1.72% | -1.71% |
+| `nes_run_frame_nestest_fast` | -1.86% | -1.95% | +0.27% (n.s.) | +0.25% (n.s.) |
+| `nes_run_frame_flowing_palette_fast` | -2.42% | -0.63% | -0.74% | -2.00% |
+
+By the script's own rule the drifting control voids these runs as a measure of
+small changes; they show only that nothing moved by more than about 2%.
+
+**At the shipped settings, with counters.** One driver (`Nes::run_frame` in a
+loop, fat LTO, one codegen unit) built from each tree at
+`-C target-cpu=x86-64`, plain and with the release workflow's alignment
+options; 2,000 frames, ten runs each in rotating order, pinned to one CPU,
+`perf stat` in user mode. Median cycles, v3.7.5 against v3.7.4 (within any one
+binary the runs spread 0.1% to 1.4%):
+
+| workload | instructions | **as shipped for Linux** (v3.7.5 aligned, v3.7.4 plain) | both plain | both aligned |
+| --- | --- | --- | --- | --- |
+| `nestest` | +0.19% | **-2.19%** | +2.63% | +0.15% |
+| `flowing_palette` | +0.17% | **-0.37%** | +0.78% | +2.06% |
+| `nestest_fast` | +0.22% | **-2.26%** | +0.28% | +0.36% |
+| `flowing_palette_fast` | +0.17% | **-0.01%** | +0.27% | +2.81% |
+
+- **The work grew by about 0.2%**, the check for an EPSM at each cycle (D5 and
+  D6, below). That part repeats exactly from run to run.
+- **The Linux release binary is 0% to 2.3% faster than v3.7.4's.** The
+  alignment gave 3% to 5% on the same code (the section above); the rest of
+  that gain is spent here.
+- **Cycles move by more than the work does**, by up to 2.8% at a fixed setting,
+  and which workload moves depends on the setting. That is what code placement
+  does; it was not traced to an address this time. Accepted: far inside CI's
+  10% bench gate, and the one shipped binary measured is not slower.
+  The Windows and macOS binaries are not aligned and were not measured; "both
+  plain" is the nearest column for Windows.
+
+**What the EPSM costs a game that uses it** (recorded, not gated): the G3 note
+ROM with and without its EPSM header, 1,600 frames, the aligned build, three
+runs: 3.38 ms a frame against 2.20, so **about 1.2 ms a frame**, and 43% more
+instructions. A frame lasts 16.6 ms.
+
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
 The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:

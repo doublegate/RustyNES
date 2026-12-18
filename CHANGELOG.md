@@ -25,85 +25,73 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
+
 ### Added
 
-- **The debugger shows the EPSM (v3.7.5, in progress).** For EPSM games the APU
-  window has an "EPSM (YMF288)" section: the chip's mode, timer flags, `/IRQ` and
-  rhythm ROM; one row per voice (six FM channels, three SSG channels, six drums)
-  with what its registers say and whether it is sounding; both register banks;
-  and a checkbox per voice to mute it. A mute changes only what you hear, holds
-  across save states and run-ahead, and lasts until the game is closed.
-- **EPSM games play their music (v3.7.5, in progress).** The board's sound joins
-  the console's after the NES's output filters, so it keeps its bass. Settings,
-  Audio, "Louder EPSM" plays it 1.5 times louder, about MesenCE's balance; the
-  real board's level is not documented. Other games' sound is unchanged.
-- **The EPSM's drums play with the user's own rhythm ROM (v3.7.5, in progress).**
-  Settings, Audio, "EPSM rhythm ROM" on the desktop; in the browser, upload it like
-  the FDS BIOS; in libretro, put `ym2608_adpcm_rom.bin` in the system directory.
-  RustyNES recognises the expected file by its SHA-256, and on the desktop and in
-  libretro warns about another 8 KiB file and refuses any other size (in the
-  browser an 8 KiB upload without that fingerprint is taken as the FDS BIOS,
-  which has the same size), and an EPSM game without one says once
-  that its drums are silent. RustyNES does not include the ROM. For netplay in
-  RetroArch, both players need the same rhythm ROM, or neither: RetroArch
-  compares whole save states, and without the ROM a drum never starts.
-  RustyNES's own netplay compares only the picture and timing, so there each
-  player may differ.
-- **`rustynes stems` covers EPSM games**: the board is in the expansion track,
-  and the re-rendered mix matches again (an EPSM game reported a mismatch).
-- **The EPSM is part of save states (v3.7.5, in progress)**, and so of rewind,
-  run-ahead and netplay. Other games' states are unchanged. An older state of an
-  EPSM game loads with the chip silent until the game sets it up again.
-- **The EPSM's timer interrupts reach the CPU (v3.7.5, in progress).** Games use
-  one to find out whether the board is there; without it, at least one falls back
-  to its ordinary soundtrack.
-  `EMULATION_EPOCH` rises to 12 for it: movies and netplay peers from earlier
-  versions are refused. Games without the EPSM are unchanged.
-- **The EPSM's SSG and rhythm units (v3.7.5, in progress).** The SSG's three square waves, noise and envelope, written from
-  Yamaha's documents and the nesdev wiki; and the six drums, played from a ROM
-  the user supplies. RustyNES ships no Yamaha data, and without the ROM the
-  drums are silent. The drums' decoder was measured on a black-box emulator
-  apart from its published step table, so they are BestEffort.
-- **The EPSM's FM unit (v3.7.5, in progress).**
-  Six channels of four operators with the eight algorithms, self-feedback,
-  detune, envelopes with the SSG-type shapes, the LFO, and channel 3's special
-  mode. What Yamaha's manual leaves out was measured on a black-box emulator
-  and is labelled so in `docs/epsm.md`; detune, vibrato and tremolo depths and
-  LFO speeds are checked against the manual's printed figures. FM is
-  BestEffort: nothing here was compared with a real chip.
-- **The EPSM is attached to the bus (v3.7.5, in progress; still silent).** A
-  ROM whose NES 2.0 header names the EPSM now gets a YMF288 on the
-  expansion port: writes through `$401C-$401F` and through the universal
-  `$4016` OUT1 protocol reach it, with the hardware's PUT-cycle delay (the
-  EPSM latches the next cycle's data bus, and a value replaced on that cycle
-  never reaches the pin), and it is clocked at exactly 8 MHz against the
-  master clock. A power cycle returns it to power-on; the reset button does
-  not reach it. No other ROM is affected. New test ROMs
-  check the OUT1 timing at a known CPU/APU parity, and a probe ROM shows
-  RustyNES leaves the same parity as MesenCE after both of the wiki's sync
-  methods (the wiki's text for the DMC one differs from both emulators;
-  `T-EPSM-DMC-SYNC-PARITY`). The chip is not in
-  save states yet: the snapshot schema audit records one known gap (the
-  boxed EPSM state: the chip and its `$4016` protocol and clock state) that
-  D7 closes in this release.
-- **The EPSM chip's register interface and timers (v3.7.5, in progress).**
-  `rustynes_apu::ymf288` models the YMF288's two register banks, the
-  frequency latches, the busy windows, timers A and B with their flags,
-  masks and IRQ output, and the device ID, written from Yamaha's documents
-  as `docs/epsm.md` specifies. It makes no sound yet. New test ROMs in `tests/roms/epsm/` (CC0-1.0, rebuilt by
-  `build.py`) write a fixed register table through `$401C-$401F` and
-  through the universal `$4016` protocol, for the bus tests.
-  `tests/roms/LICENSES.md`'s committed-ROM total is corrected to 349.
-- **`docs/epsm.md`, the v3.7.5 EPSM (YMF288) specification, drafted before any
-  code.** Written from Yamaha's YM2608 and YMF288 documents and the nesdev
-  wiki, with every behaviour cited and every gap marked NOT STATED; figures
-  the text extraction garbled were read from the rendered pages. The rhythm
-  unit's decoder, first deferred for want of a clean source, is back in
-  scope: its step table is published, and the rest was measured on a
-  black-box emulator with sample data of our own.
+- **The EPSM, the Expansion Port Sound Module: a Yamaha YMF288 on the
+  expansion port, in pure Rust.** Homebrew and hacks whose NES 2.0 header names
+  the board (extended console type `$4`) now play their full soundtrack. The
+  specification is `docs/epsm.md`; the chip is `rustynes_apu::ymf288`. Games
+  without the EPSM are unchanged: no golden or snapshot moved.
+  - **The board** (#761): writes through `$401C-$401F` and through the universal
+    `$4016` OUT1 protocol, with the hardware's PUT-cycle delay; the chip is
+    clocked at exactly 8 MHz against the master clock. A power cycle returns it
+    to power-on; the reset button does not reach it.
+  - **FM** (#763): six channels of four operators, the eight algorithms,
+    self-feedback, detune, the envelopes with the SSG-type shapes, the LFO and
+    channel 3's special mode.
+  - **SSG** (#764): three square waves, noise and the envelope.
+  - **Drums** (#764): six ADPCM sounds, played from a ROM the user supplies.
+  - **The timers and their interrupt** (#760, #764). Games use the interrupt to
+    find out whether the board is there; without it, at least one falls back to
+    its ordinary soundtrack.
+  - **Sources.** Yamaha's documents, the nesdev wiki, Dialogic's 1988 ADPCM note
+    for the drums' step table, and black-box recordings of two released
+    emulator programs for what the documents leave out; no emulator source was
+    read (`docs/originality-and-provenance.md`, the author's account). Nothing
+    was compared with a real chip, so FM and the drums are BestEffort.
+- **EPSM sound settings** (#765). The board's sound joins the console's after the
+  NES's output filters, so it keeps its bass, under the expansion channel's
+  mute and volume. Settings, Audio, "Louder EPSM" plays it 1.5 times louder,
+  about MesenCE's balance; the real board's level is not documented.
+- **The EPSM's rhythm ROM, from the user's own copy** (#766, #767). RustyNES does
+  not include it, and without it an EPSM game says once that its drums are
+  silent.
+  - Desktop: Settings, Audio, "EPSM rhythm ROM". Browser: upload it like the FDS
+    BIOS. libretro: `ym2608_adpcm_rom.bin` (or `ymf288_adpcm_rom.bin`) in the
+    system directory.
+  - The expected file is recognised by its SHA-256. On the desktop and in
+    libretro another 8 KiB file is used with a warning, and any other size is
+    refused. In the browser an 8 KiB upload without that fingerprint is taken as
+    the FDS BIOS, which has the same size.
+  - **Netplay in RetroArch needs the same rhythm ROM on both sides, or on
+    neither:** RetroArch compares whole save states, and without the ROM a drum
+    never starts. RustyNES's own netplay compares only the picture and the
+    timing, so there each player may differ.
+- **The debugger shows the EPSM** (#767, #769). For EPSM games the APU window has
+  an "EPSM (YMF288)" section: the chip's mode, timer flags, `/IRQ` and rhythm
+  ROM; one row per voice with what its registers say and whether it is
+  sounding; both register banks; and a checkbox to mute each of the fifteen
+  voices. A mute changes only what you hear, holds across save states and
+  run-ahead, and lasts until the game is closed.
+- **Save states, rewind and run-ahead carry the whole EPSM** (#764, #765, #767):
+  its registers, sound generators, timers and its part of the resampler. Other
+  games' states are unchanged.
+- **`rustynes stems` covers EPSM games** (#766): the board is in the expansion
+  track.
+- **Test ROMs in `tests/roms/epsm/`** (CC0-1.0, rebuilt by `build.py`): the
+  register paths, the `$4016` timing at a known CPU/APU parity, a sync probe,
+  and a 19-note sequence over every unit, with a harness that compares it with
+  a MesenCE recording (`scripts/epsm/g3_compare.py`). A fuzz target,
+  `epsm_registers`, joins CI's fuzz job (#769).
 
 ### Changed
 
+- **`EMULATION_EPOCH` rises from 11 to 12** (#764), because an EPSM game's program
+  can now see the chip's timer interrupt. Movies and netplay peers from v3.7.4
+  are refused with a reason. Save states from v3.7.4 load; one of an EPSM game
+  holds no EPSM, so the chip is silent until the game sets it up again.
 - **The Linux x86-64 release binary aligns functions to 64 bytes and jump
   targets to 32 bytes.** The release workflow builds that asset (and `pgo.yml`
   its PGO candidate) with two LLVM options, `-align-all-functions=6` and
