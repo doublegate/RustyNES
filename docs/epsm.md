@@ -1,7 +1,8 @@
 # EPSM (Expansion Port Sound Module): the YMF288 specification
 
-**Status: DRAFT for v3.7.5, written before any code (2026-12-15).** This is the
-spec the v3.7.5 EPSM work is built and tested against
+**Status: implemented in v3.7.5 "Sideband".** First written before any code
+(2026-12-15) and kept in step with it since. This is the spec the EPSM is
+built and tested against
 ([`to-dos/plans/v3.7.5-plan.md`](../to-dos/plans/v3.7.5-plan.md), ticket
 `T-EPSM-YM2608-RUST`). Every behaviour below is taken from public documentation
 and cited. Where the documentation is silent, the entry says **NOT STATED**,
@@ -553,7 +554,7 @@ The layout is printed in the README of the YM2608-Rhythm-Data-Builder tool and
 each address, length and rate was confirmed by measurement. 432 cycles is the
 18.5 kHz the YM2610 manual gives its ADPCM-A unit at 8 MHz [YM2610-AM]. None
 of this is evidence about a real chip, and whether the YMF288's samples equal
-the YM2608's stays open (question 2), so the rhythm unit will be BestEffort.
+the YM2608's stays open (question 2), so the rhythm unit is BestEffort.
 
 ## Output and mixing
 

@@ -121,7 +121,7 @@ fuzz_target!(|data: &[u8]| {
             }
             // The host's settings: the rhythm ROM and the listening mutes.
             6 if op & 0x10 == 0 => chip.set_rhythm_rom((arg & 1 == 0).then(|| rom.clone())),
-            6 => chip.set_muted(u16::from(arg) << (op >> 5)),
+            6 => chip.set_muted(chip.muted() ^ (u16::from(arg) << (op >> 5))),
             _ => {
                 // Save and load mid-stream: the copy plays on identically.
                 let saved = chip.snapshot();

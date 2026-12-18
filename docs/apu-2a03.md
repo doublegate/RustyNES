@@ -497,8 +497,11 @@ The bus attaches it when a valid NES 2.0 header names extended console type
 `$4`, clocks it at 8 MHz against the master clock, and feeds its writes from
 `$401C-$401F` or the `$4016` protocol. Its spec is [`docs/epsm.md`](epsm.md).
 
-It is not behind the `mapper-audio` feature: every build that has the header
-attaches and clocks it, `no_std` ones included.
+It is not behind the `mapper-audio` feature: every build, `no_std` ones
+included, attaches and clocks it when the ROM has that header, because the
+program can see it. The chip's timer interrupt reaches the CPU's `/IRQ`, and
+games use it to find out whether the board is there, so leaving the chip out
+would change what the program does, not only what is heard.
 
 Its sound joins the console's differently from the six cartridge chips.
 On the hardware the board's audio has its own output stage, so here it is a
@@ -507,7 +510,8 @@ second input of the band-limited buffer (`BoardInput` in `blip.rs`), added
 own, so the console's high-pass filters do not thin its bass. The chip's left
 and right outputs are averaged (the console's output is mono). The level is 1.0 of the
 chip's full scale against the mixer's units, or 1.5 with the "Louder EPSM"
-setting (`EPSM_MIX_LEVEL`, `EPSM_LOUDER_LEVEL`); the expansion channel's mute
+setting (`EPSM_MIX_LEVEL` and `EPSM_LOUDER_LEVEL` in `rustynes-core`'s
+`bus.rs`); the expansion channel's mute
 and volume apply to it, and the debugger can mute each of its fifteen voices.
 The board's resampler state is part of the `EPSM` save-state section, so
 run-ahead and rewind keep it. A game without the board takes none of this

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.4-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.5-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-222-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -219,7 +219,7 @@ the frontend's unit tests cannot obtain the real config path at all
 - **The EPSM** (v3.7.5), the Expansion Port Sound Module: a Yamaha YMF288 on
   the expansion port, with six FM channels, three SSG channels and six drums,
   in pure Rust from Yamaha's documents, the nesdev wiki and black-box
-  measurements ([sources](docs/originality-and-provenance.md)). The drums play
+  measurements ([sources](docs/originality-and-provenance.md#the-epsms-ymf288-v375-its-sources-as-the-author-states-them)). The drums play
   from the user's own copy of Yamaha's rhythm ROM, which RustyNES does not
   include; see [`docs/epsm.md`](docs/epsm.md).
 
@@ -449,14 +449,13 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.4 "Mosaic"** (2026-12-14). What it
+RustyNES's current release is **v3.7.5 "Sideband"** (2026-12-18). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-v3.7.4 ([plan](to-dos/plans/v3.7.4-plan.md)) raises the emulation epoch from
-10 to 11 and the `.rnm` movie format from 8 to 9. A v3.7.4 build refuses a
-v3.7.3 movie as an older format, and a v3.7.3 netplay peer by its epoch.
+v3.7.5 ([plan](to-dos/plans/v3.7.5-plan.md)) adds the EPSM and raises the
+emulation epoch from 11 to 12, so it refuses a v3.7.4 movie or netplay peer.
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
 epoch they were made under
@@ -475,8 +474,6 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.5:** EPSM, through a pure-Rust YMF288 written from documentation and
-  black-box measurements, and nothing else. The MiSTer core has no EPSM in this release.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.
 - **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation

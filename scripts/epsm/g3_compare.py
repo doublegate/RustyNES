@@ -307,15 +307,20 @@ def largest_groups(rows):
     return [[rows[i] for i in sorted(group)] for group in groups if len(group) == most]
 
 
-def medians(first, clean, recordings):
-    """One note's figures over one group of recordings."""
+def common_kinds(group):
+    """The envelope measures most recordings of a group were compared by: more
+    than one on a tie, and then each is judged."""
+    kinds = [r["envelope"][0] for r in group]
+    return [kind for kind in sorted(set(kinds)) if kinds.count(kind) == max(map(kinds.count, kinds))]
+
+
+def medians(first, clean, kind, recordings):
+    """One note's figures over one group of recordings, with the envelope
+    measured as ``kind``."""
     med = lambda f: float(np.median([f(r) for r in clean]))  # noqa: E731
     row = {"name": first["name"], "unit": first["unit"], "tonal": first["tonal"]}
     row["recordings"] = [len(clean), recordings]
     row["onset_ms"] = med(lambda r: r["onset_ms"])
-    kinds = [r["envelope"][0] for r in clean]
-    # On a tie, "nrmse" before "flat": a flat SSG level is reported, not gated.
-    kind = max(sorted(set(kinds), reverse=True), key=kinds.count)
     row["envelope"] = (kind, float(np.median([r["envelope"][1] for r in clean if r["envelope"][0] == kind])))
     row["level_db"] = med(lambda r: r["level_db"])
     if "cents" in clean[0]:
@@ -341,7 +346,11 @@ def consensus(per_run):
         if not rows:
             out.append({k: first[k] for k in ("name", "unit", "tonal")} | {"missing": sorted({why for run in per_run for why in run[i].get("missing", [])})})
             continue
-        judged = [medians(first, group, len(per_run)) for group in largest_groups(rows)]
+        judged = [
+            medians(first, group, kind, len(per_run))
+            for group in largest_groups(rows)
+            for kind in common_kinds(group)
+        ]
         out.append(max(judged, key=lambda row: (len(failures(row)), abs(row["onset_ms"]), str(row))))
     return out
 

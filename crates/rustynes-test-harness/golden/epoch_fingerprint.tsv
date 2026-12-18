@@ -4,7 +4,7 @@
 # the last release shipped, set by hand at each release cut: output may
 # move only while EMULATION_EPOCH is above it.
 # epoch	12
-# last_release_epoch	11
+# last_release_epoch	12
 # rom	rom_fnv	frames	framebuffer_fnv	audio_fnv	ram_fnv	cpu_cycles
 accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	b7462c57c2c53d54	9f10d28dacd4796f	6ff33260f7f230b9	95268161
 blargg/apu_mixer/triangle.nes	8bfe1e8f8b0c5733	600	1b6dac56c42f267a	87f291ef58273cac	983e19fe15e197d6	17838587
