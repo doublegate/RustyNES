@@ -54,6 +54,12 @@ cycle-accurate core later replaced.
   linear, with the same result (`T-DUMPCHECK-UNESCAPE`).
 - **The MCP server's `observe` shows the nametable the game has selected.** It
   always showed the first one (`T-MCP-OBSERVE-NAMETABLE`).
+- **The debugger's nametable view is steady during an MMC5 vertical split.**
+  Stopping inside the split drew all four tables from the split's data. They now
+  show the board's own mapping wherever the emulation stopped, and a fifth
+  choice shows the split's table (`T-DEBUGGER-MMC5-SPLIT-PEEK`). On mapper 163
+  opening the view could change the picture of the running game; it no longer
+  touches the board.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

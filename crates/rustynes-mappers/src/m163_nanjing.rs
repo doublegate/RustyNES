@@ -250,6 +250,13 @@ impl Mapper for Nanjing163 {
         None
     }
 
+    /// CIRAM, without the A9 latch a real fetch takes: until v3.8.0 the
+    /// debugger's nametable view took it, and so could change which CHR half
+    /// the next pattern fetch read.
+    fn nametable_peek(&mut self, _addr: u16) -> Option<u8> {
+        None
+    }
+
     fn nametable_write(&mut self, addr: u16, _value: u8) -> bool {
         self.on_nametable_access(addr);
         false
