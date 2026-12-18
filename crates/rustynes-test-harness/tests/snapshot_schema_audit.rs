@@ -421,6 +421,15 @@ const CHIPS: &[Chip] = &[
                  IRQ path, or any determinism-relevant state",
             ),
             (
+                "board_level",
+                "output-only: v3.7.5 copy of the EPSM level last handed to the resampler, \
+                 for the audio provenance trace (`MixRecord::board`) and so for `rustynes \
+                 stems`. Exists only with `debug-hooks`, is rewritten every CPU cycle by \
+                 `set_board_level` before any trace record reads it, and is never read by \
+                 synthesis. The resampler's own copy of the level IS saved, in the EPSM \
+                 section's audio part",
+            ),
+            (
                 "audio_prov",
                 "output-only: v2.3.7 audio provenance -- per-register write attribution, the \
                  per-CPU-cycle mix trace, and the PC/cycle context feeding them, all behind one \

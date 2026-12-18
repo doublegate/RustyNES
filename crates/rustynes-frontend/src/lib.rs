@@ -225,6 +225,7 @@ pub mod input_macros;
 // v1.8.9 "Backlog" — FDS firmware (disksys.rom) recognition for the Settings FDS
 // picker (size + known-hash classification).
 pub mod fds_firmware;
+pub mod rhythm_firmware;
 // v1.8.9 "Backlog" — BasicBot: a save-state-anchored brute-force input search over
 // the deterministic core.
 pub mod basic_bot;

@@ -283,6 +283,17 @@ pub struct MixRecord {
     /// earlier revision recorded the gained value on one of them, which review
     /// caught.
     pub external: f32,
+    /// v3.7.5 — what an expansion board with its own output stage (the EPSM)
+    /// added after the console's filters, as heard: after the expansion
+    /// channel's mute and volume, unlike [`Self::external`]. `0.0` without one.
+    ///
+    /// As heard because the board joins after the console's filters, where
+    /// the trace's consumers cannot apply the gain themselves: the re-rendered
+    /// mix must equal the console's bit for bit. So with the expansion channel
+    /// muted or turned down, the EPSM's stem follows the setting while another
+    /// expansion chip's (from [`Self::external`]) does not. `rustynes stems`
+    /// runs with the default mix, where the two agree.
+    pub board: f32,
     /// Pulse 1 output, 0-15.
     pub pulse1: u8,
     /// Pulse 2 output, 0-15.

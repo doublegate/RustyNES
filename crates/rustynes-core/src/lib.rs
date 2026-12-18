@@ -31,6 +31,7 @@ mod bus;
 pub use bus::instr_trace;
 pub mod bk2_interop;
 mod bus_snapshot;
+pub mod rhythm_rom;
 // v3.7.4 DB-3 — the 6502 opcode-length / control-flow table the frontend's
 // call-stack tracker and the guest profiler share. Pure; debug builds only.
 #[cfg(feature = "debug-hooks")]

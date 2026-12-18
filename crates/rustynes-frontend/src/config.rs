@@ -1606,6 +1606,12 @@ pub struct AudioConfig {
     /// games that use the EPSM are affected, and the save state never holds it.
     #[serde(default)]
     pub epsm_louder: bool,
+    /// v3.7.5 — the user's own copy of the 8 KiB rhythm ROM the EPSM's six drums
+    /// play from (`ym2608_adpcm_rom.bin`). Yamaha's data: never shipped,
+    /// downloaded or committed. Unset (the default), EPSM games play without
+    /// their drums and say so once when they start.
+    #[serde(default)]
+    pub epsm_rhythm_rom: Option<PathBuf>,
     /// v1.7.0 "Forge" H3 — select the 20-band graphic EQ (using [`Self::eq_bands_20`])
     /// instead of the classic 5-band voicing ([`Self::eq_bands`]). `false`
     /// (default) keeps the 5-band behaviour, so a pre-v1.7.0 config with no key
@@ -1750,6 +1756,7 @@ impl Default for AudioConfig {
             channel_gain: default_audio_channel_gain(),
             filter_model: default_audio_filter_model(),
             epsm_louder: false,
+            epsm_rhythm_rom: None,
             eq_20_band: false,
             eq_bands_20: default_audio_eq_bands_20(),
             pan: default_audio_pan(),

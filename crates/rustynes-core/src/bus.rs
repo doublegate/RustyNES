@@ -3606,7 +3606,7 @@ impl SystemBus {
         let mut saw_apu = false;
         let mut saw_map = false;
         let mut tape = None;
-        let mut epsm = None;
+        let mut epsm_section = None;
         for s in save_state::SectionIter::new(&data[body_off..]) {
             let s = s?;
             match s.tag {
@@ -3675,7 +3675,9 @@ impl SystemBus {
                     }
                     tape = Some(crate::data_recorder::DataRecorder::decode(s.body)?);
                 }
-                save_state::tag::EPSM => epsm = self.decode_epsm(s.version, s.body)?,
+                // Read after the loop: its audio part is checked against the APU
+                // this state installs, whatever order the sections are in.
+                save_state::tag::EPSM => stage_epsm(&mut epsm_section, s.version, s.body)?,
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
                     // so cross-version files load when they include
@@ -3702,6 +3704,7 @@ impl SystemBus {
         // state saved with none detaches one, as an empty port unplugs a
         // device.
         self.data_recorder = tape;
+        let epsm = self.decode_epsm(epsm_section)?;
         self.adopt_epsm(epsm);
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
         // IRQ revision, which is configuration rather than console state, so
@@ -5384,9 +5387,13 @@ impl Bus for SystemBus {
 // page (oldid 24689); no emulator source. The bus owns the chip because the
 // EPSM sits on the expansion port, outside any cartridge.
 impl SystemBus {
-    /// Read the `EPSM` save-state section; `None` when this machine has no EPSM.
-    fn decode_epsm(&self, version: u8, body: &[u8]) -> Result<Option<LoadedEpsm>, SnapshotError> {
-        let Some(port) = &self.epsm else {
+    /// Read the `EPSM` save-state section, if the state has one; `None` when this
+    /// machine has no EPSM.
+    fn decode_epsm(
+        &self,
+        section: Option<(u8, &[u8])>,
+    ) -> Result<Option<LoadedEpsm>, SnapshotError> {
+        let (Some(port), Some((version, body))) = (&self.epsm, section) else {
             return Ok(None);
         };
         let tag = || save_state::tag_string(save_state::tag::EPSM);
@@ -5483,6 +5490,22 @@ const AUDIO_LEN: usize = rustynes_apu::BoardAudioState::LEN;
 
 /// What an `EPSM` section holds: the port with its chip, and its audio.
 type LoadedEpsm = (EpsmPort, rustynes_apu::BoardAudioState);
+
+/// Keep the `EPSM` section for reading after the others. This emulator writes one; a
+/// second would let the first, never decoded, pass unchecked, so it is refused.
+fn stage_epsm<'a>(
+    staged: &mut Option<(u8, &'a [u8])>,
+    version: u8,
+    body: &'a [u8],
+) -> Result<(), SnapshotError> {
+    if staged.replace((version, body)).is_some() {
+        return Err(SnapshotError::SectionInvalid {
+            tag: save_state::tag_string(save_state::tag::EPSM),
+            reason: "the section appears twice".into(),
+        });
+    }
+    Ok(())
+}
 
 /// Version of the `EPSM` save-state section.
 /// 2 added the board's audio state, before any release wrote version 1.

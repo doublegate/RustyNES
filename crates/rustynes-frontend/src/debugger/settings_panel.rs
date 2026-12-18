@@ -119,6 +119,9 @@ pub struct SettingsApply {
     /// v3.7.5 — the "Louder EPSM" switch changed; the app pushes
     /// `[audio] epsm_louder` into the core under the emu lock.
     pub epsm_louder: bool,
+    /// v3.7.5 — the EPSM rhythm ROM path changed; the app reads it and installs
+    /// it in the running consoles.
+    pub epsm_rhythm_rom: bool,
     /// v1.2.0 C2 — the composable shader stack changed (a pass added / removed /
     /// reordered / toggled / re-parameterized, or a preset loaded); the app
     /// rebuilds the live `gfx` shader stack from `[graphics] shader_stack`. An
@@ -169,6 +172,7 @@ impl SettingsApply {
             || self.apu_channel_gain
             || self.apu_filter_model
             || self.epsm_louder
+            || self.epsm_rhythm_rom
             || self.shader_stack
             || self.palette_select
             || self.oam_decay
@@ -194,6 +198,9 @@ pub struct SettingsPanelState {
     /// (the rfd file picker is native; wasm uploads the BIOS via a file input).
     #[cfg(not(target_arch = "wasm32"))]
     fds_bios_status: Option<String>,
+    /// v3.7.5 — what the last rhythm-ROM pick found.
+    #[cfg(not(target_arch = "wasm32"))]
+    rhythm_rom_status: Option<String>,
     /// Warning pushed by the app when the configured present mode was not
     /// supported by the surface and the swapchain fell back to `Fifo`
     /// (v2.8.0 Phase 0 — the fallback used to be silent, leaving the
@@ -1415,6 +1422,61 @@ pub fn shader_stack_section(
         });
 }
 
+/// v3.7.5 — where the user's EPSM rhythm ROM is. Read at most one byte past
+/// its size, and only from a regular file, as the FDS BIOS picker does, so a
+/// huge file or a FIFO cannot stall the window thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
+    use crate::rhythm_firmware::{RhythmStatus, classify};
+    ui.horizontal(|ui| {
+        ui.label(crate::t!(SetRhythmRom));
+        let current = config.audio.epsm_rhythm_rom.as_ref().map_or_else(
+            || crate::t!(SetNotSet).to_owned(),
+            |p| p.display().to_string(),
+        );
+        ui.monospace(current);
+    });
+    ui.horizontal(|ui| {
+        if ui.button(crate::t!(SetBrowseRhythmRom)).clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("Rhythm ROM", &["bin", "rom"])
+                .pick_file()
+        {
+            use crate::rhythm_firmware::{ReadError, read};
+            state.rhythm_rom_status = Some(match read(&path) {
+                Err(ReadError::Size(n)) => crate::tf!(SetRhythmWrongSize, n),
+                Err(ReadError::Io(e)) => crate::tf!(SetReadError, e),
+                Ok(bytes) => match classify(&bytes) {
+                    RhythmStatus::WrongSize(n) => crate::tf!(SetRhythmWrongSize, n),
+                    found => {
+                        config.audio.epsm_rhythm_rom = Some(path);
+                        state.apply.epsm_rhythm_rom = true;
+                        save_config(config);
+                        match found {
+                            RhythmStatus::Unverified(hex) => {
+                                crate::tf!(SetRhythmUnverified, &hex[..16])
+                            }
+                            _ => crate::t!(SetRhythmRecognized).to_owned(),
+                        }
+                    }
+                },
+            });
+        }
+        if config.audio.epsm_rhythm_rom.is_some()
+            && ui.button(crate::t!(SetClearRhythmRom)).clicked()
+        {
+            config.audio.epsm_rhythm_rom = None;
+            state.apply.epsm_rhythm_rom = true;
+            state.rhythm_rom_status = None;
+            save_config(config);
+        }
+    });
+    if let Some(s) = &state.rhythm_rom_status {
+        ui.label(s);
+    }
+    ui.weak(crate::t!(SetRhythmNote));
+}
+
 /// v3.7.5 — the EPSM's level against the console. The board's own level is not
 /// documented, so the louder balance is a choice, not a correction. Returns
 /// whether it changed, for the caller to save.
@@ -1492,6 +1554,8 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
     if epsm_louder_switch(ui, state, config) {
         save_config(config);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    rhythm_rom_picker(ui, state, config);
     // v1.0.0 — per-APU-channel mute toggles (a studio/debug audio overlay).
     // Each checkbox flips one bit of `[audio] channel_mask`; the app pushes the
     // mask into the core under the emu lock on `apu_channels`. The default mask
@@ -2260,13 +2324,28 @@ mod tests {
         }
     }
 
+    /// v3.7.5 — the audio page offers the rhythm ROM, unset by default.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_audio_page_offers_the_rhythm_rom() {
+        let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
+        assert_eq!(cfg.audio.epsm_rhythm_rom, None);
+        let ctx = egui::Context::default();
+        let found = find_text(&ctx, screen(vec![]), crate::t!(SetBrowseRhythmRom), |ui| {
+            audio_section(ui, &mut state, &mut cfg);
+        });
+        assert!(found.is_some());
+    }
+
     /// v3.7.5 — the audio page shows the "Louder EPSM" switch, off by default.
+    /// The label is looked up as the panel looks it up, so a locale changed by
+    /// another test cannot make this one fail.
     #[test]
     fn the_audio_page_offers_the_louder_epsm() {
         let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
         assert!(!cfg.audio.epsm_louder);
         let ctx = egui::Context::default();
-        let found = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+        let found = find_text(&ctx, screen(vec![]), crate::t!(SetEpsmLouder), |ui| {
             audio_section(ui, &mut state, &mut cfg);
         });
         assert!(found.is_some());
@@ -2279,7 +2358,7 @@ mod tests {
     fn clicking_the_louder_epsm_switch_applies_it() {
         let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
         let ctx = egui::Context::default();
-        let at = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+        let at = find_text(&ctx, screen(vec![]), crate::t!(SetEpsmLouder), |ui| {
             epsm_louder_switch(ui, &mut state, &mut cfg);
         })
         .unwrap()
@@ -2297,7 +2376,7 @@ mod tests {
                         modifiers: egui::Modifiers::default(),
                     },
                 ];
-                let _ = find_text(&ctx, screen(events), "Louder EPSM", |ui| {
+                let _ = find_text(&ctx, screen(events), crate::t!(SetEpsmLouder), |ui| {
                     saves += u32::from(epsm_louder_switch(ui, &mut state, &mut cfg));
                 });
             }

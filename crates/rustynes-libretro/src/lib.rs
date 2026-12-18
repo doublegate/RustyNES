@@ -1517,9 +1517,59 @@ impl RustyNesLibretro {
         // SAFETY: `ctx` is the live `LoadGameContext`; its environment
         // callback is the frontend's own, valid for this call.
         let cb = unsafe { *generic_ctx.environment_callback() };
+        self.announce_game(cb, vs_table, generic_ctx.get_system_directory());
+        Ok(())
+    }
+
+    /// Tell the frontend about the game just loaded: its inputs, its audio
+    /// format and (v3.7.5) whether an EPSM cartridge's drums can play.
+    fn announce_game(
+        &mut self,
+        cb: rust_libretro::sys::retro_environment_t,
+        vs_table: Option<&'static [retro_input_descriptor]>,
+        system_dir: Option<&std::path::Path>,
+    ) {
         self.describe_inputs(cb, vs_table);
         self.negotiate_audio(cb);
-        Ok(())
+        self.install_rhythm_rom(system_dir, cb);
+    }
+
+    /// v3.7.5 (D9) — give an EPSM cartridge the user's rhythm ROM from the
+    /// frontend's system directory. Without a usable one the game plays with
+    /// silent drums, and the frontend is asked to say so once, for ten seconds:
+    /// a missing file is otherwise invisible to a player.
+    fn install_rhythm_rom(
+        &mut self,
+        system_dir: Option<&std::path::Path>,
+        cb: rust_libretro::sys::retro_environment_t,
+    ) {
+        let Some(nes) = self.nes.as_mut() else {
+            return;
+        };
+        if nes.epsm().is_none() {
+            return;
+        }
+        let found = rhythm_rom_from_dir(system_dir);
+        let (level, text) = match &found {
+            Ok((_, true)) => (
+                retro_log_level::RETRO_LOG_INFO,
+                "EPSM rhythm ROM recognised.".to_owned(),
+            ),
+            Ok((_, false)) => (
+                retro_log_level::RETRO_LOG_WARN,
+                "EPSM rhythm ROM is not the expected one; the drums may sound wrong.".to_owned(),
+            ),
+            Err(why) => (retro_log_level::RETRO_LOG_WARN, why.clone()),
+        };
+        nes.set_epsm_rhythm_rom(found.as_ref().ok().map(|(rom, _)| rom.clone()));
+        self.log(level, &text);
+        // Only a recognised ROM goes without a word: a wrong one sounds wrong.
+        if !matches!(found, Ok((_, true))) {
+            // SAFETY: `cb` is the frontend's environment callback, valid for the
+            // current `retro_load_game` call (the caller's context); the message
+            // is copied by the call and outlives nothing.
+            unsafe { rust_libretro::environment::set_message(cb, &text, 600) };
+        }
     }
 
     /// Choose the loaded game's audio format: float when the frontend
@@ -2593,6 +2643,75 @@ fn has_fds_signature(rom: &[u8]) -> bool {
     rom.starts_with(b"FDS\x1A") || rom.get(..15) == Some(b"\x01*NINTENDO-HVC*".as_slice())
 }
 
+/// v3.7.5 (D9) — the EPSM's rhythm ROM from the frontend's system directory,
+/// under either name emulators use for it, and whether it is the expected one.
+/// `Err` says why there is none, for the player.
+fn rhythm_rom_from_dir(
+    dir: Option<&std::path::Path>,
+) -> Result<(rustynes_core::rustynes_apu::ymf288::RhythmRom, bool), String> {
+    use rustynes_core::rhythm_rom::{FILE_NAMES, ROM_SIZE, RhythmStatus, classify, to_core};
+    use std::io::Read as _;
+    let missing = || {
+        format!(
+            "EPSM game: its drums are silent without {} in the system directory.",
+            FILE_NAMES[0]
+        )
+    };
+    let dir = dir.ok_or_else(missing)?;
+    // The first name present. Only "not found" moves on to the next: any other
+    // error (permissions, a directory by that name) is the player's to fix and
+    // is reported as itself.
+    let mut found = None;
+    for name in FILE_NAMES {
+        let path = dir.join(name);
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                found = Some((meta.len(), path));
+                break;
+            }
+            Ok(_) => {
+                return Err(format!(
+                    "EPSM rhythm ROM {} is not a file; the drums are silent.",
+                    path.display()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "EPSM rhythm ROM {} unreadable: {e}; the drums are silent.",
+                    path.display()
+                ));
+            }
+        }
+    }
+    let Some((len, path)) = found else {
+        return Err(missing());
+    };
+    // Then at most one byte past the size is read.
+    if len != ROM_SIZE as u64 {
+        return Err(format!(
+            "EPSM rhythm ROM {} is {len} bytes, not {ROM_SIZE}; the drums are silent.",
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(ROM_SIZE as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("EPSM rhythm ROM {} unreadable: {e}", path.display()))?;
+    let recognised = match classify(&bytes) {
+        RhythmStatus::WrongSize(n) => {
+            return Err(format!(
+                "EPSM rhythm ROM {} is {n} bytes, not {ROM_SIZE}; the drums are silent.",
+                path.display()
+            ));
+        }
+        RhythmStatus::Recognized => true,
+        RhythmStatus::Unverified(_) => false,
+    };
+    let rom = to_core(&bytes).ok_or_else(missing)?;
+    Ok((rom, recognised))
+}
+
 /// Whether a game passed through the standard `retro_game_info` is a Famicom
 /// Disk System image: a `.fds` path, or the FDS signature in the bytes.
 ///
@@ -3270,6 +3389,56 @@ mod abi_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v3.7.5 (D9) — the rhythm ROM is found under either name, refused at
+    /// the wrong size, and its absence is explained. The real ROM is never in
+    /// the repository, so a found file is an unrecognised one here.
+    #[test]
+    fn the_rhythm_rom_is_read_from_the_system_directory() {
+        use rustynes_core::rhythm_rom::{FILE_NAMES, ROM_SIZE};
+        let dir = std::env::temp_dir().join(format!("rustynes-d9-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
+        assert!(missing.contains(FILE_NAMES[0]), "{missing}");
+        assert!(rhythm_rom_from_dir(None).is_err());
+        for name in FILE_NAMES {
+            std::fs::write(dir.join(name), vec![0x5A; ROM_SIZE]).unwrap();
+            let (_, recognised) = rhythm_rom_from_dir(Some(&dir)).unwrap();
+            assert!(!recognised, "{name}");
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join(FILE_NAMES[1]), vec![0; ROM_SIZE + 100]).unwrap();
+        let wrong = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
+        std::fs::remove_file(dir.join(FILE_NAMES[1])).unwrap();
+        // Not a file, and a directory that cannot be searched: each is reported
+        // as itself, not as a missing or empty file.
+        std::fs::create_dir(dir.join(FILE_NAMES[0])).unwrap();
+        let not_file = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
+        assert!(not_file.contains("not a file"), "{not_file}");
+        std::fs::remove_dir(dir.join(FILE_NAMES[0])).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let locked = dir.join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            std::fs::write(locked.join(FILE_NAMES[0]), vec![0; ROM_SIZE]).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // A privileged process (root in a container) reads it anyway; the
+            // file system says so, and then there is nothing to refuse.
+            let privileged = std::fs::read_dir(&locked).is_ok();
+            let refused = rhythm_rom_from_dir(Some(&locked));
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+            if !privileged {
+                let refused = refused.unwrap_err();
+                assert!(refused.contains("unreadable"), "{refused}");
+            }
+        }
+        assert!(
+            wrong.contains(&format!("{} bytes", ROM_SIZE + 100)),
+            "{wrong}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// The fields of a `retro_memory_descriptor` that libretro.h puts rules
     /// on, copied out so a check can run after the frontend call returns.

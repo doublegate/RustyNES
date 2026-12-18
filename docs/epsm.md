@@ -405,9 +405,8 @@ cases, 255,520 samples). These are facts about that emulator.
   72 and 1152 with worked figures, so RustyNES follows them until a
   measurement says otherwise. On the EPSM the timers make no sound, so the
   choice moves no audio.
-- **`/IRQ` reaches the NES.** The wiki does not say so, but a published game
-  (Sonic the Hedgehog Vol. 2 v1.7b, whose readme names the hardware) finds the
-  board only if timer A interrupts the CPU, and MesenCE 2.2.1, run as a black
+- **`/IRQ` reaches the NES.** The wiki does not say so, but a published EPSM
+  homebrew game finds the board only if timer A interrupts the CPU, and MesenCE 2.2.1, run as a black
   box, delivers that interrupt. RustyNES joins the chip's level to the CPU's
   other interrupt sources (2026-12-17). No schematic was checked.
 
@@ -469,8 +468,26 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
 bundles or downloads them. The chip takes the 8 KiB ROM through
 `Ymf288::set_rhythm_rom`; without it every register works and the drums are
-silent. Finding the file, recognising it by hash and the notices for a missing
-or wrong one belong to the frontend and the libretro core (plan D8 and D9).
+silent. The user points RustyNES at their copy:
+
+- **Desktop:** Settings, Audio, "EPSM rhythm ROM". The path is kept in
+  `config.toml` (`audio.epsm_rhythm_rom`); changing it reaches a running game at
+  once. An EPSM game started without a usable ROM says so on the status line.
+- **Browser:** an uploaded or dropped 8 KiB file with the expected fingerprint is
+  taken as the rhythm ROM. Any other 8 KiB file is still taken as the FDS BIOS,
+  which has the same size.
+- **libretro:** `ym2608_adpcm_rom.bin` (MAME's name) or `ymf288_adpcm_rom.bin`
+  (MesenCE's) in the frontend's system directory, read when an EPSM game loads.
+  Without one, or with an unexpected one, the frontend is asked to show a
+  message for ten seconds. RetroArch's netplay compares whole save states, and a
+  drum keyed without the ROM does not start, so both players need the same file
+  (or neither); RustyNES's own netplay compares only the picture and the cycle
+  count, and needs no agreement.
+
+A file of the right size with another fingerprint is used, with a warning; one
+of another size is refused. Recognition is `rustynes_core::rhythm_rom`, shared
+by both. RustyNES's netplay needs no agreement on the ROM: its checksum covers
+the picture and the cycle count, not the sound.
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
@@ -525,15 +542,12 @@ about -47.5 dB for the lowest total level, so the level keeps falling instead.
 From there down results are rounded toward zero, our choice, so that a faint
 drum leaves no offset.
 
-**With the real ROM** (2026-12-17, a local copy that is not in the repository;
-8192 bytes, SHA-256
-`53afd0fa9c62eda3e2be939e23f3adf48a2af8ad37bb1640261726c5d5adeba8`, SHA-1
-`50b6c3e288eaa12ad275d4f323267bb72b0445df`, two copies from different places
-identical, though both may descend from one dump): all six drums match the
-emulator in every one of 36,700 samples each. WAV files of the drums from an
-unrelated sample library, whose origin is not stated, correlate 0.87 to 0.99
-with the decoded ROM at the expected rates. Neither is evidence from a real
-chip.
+**The expected rhythm ROM** is 8192 bytes with SHA-256
+`53afd0fa9c62eda3e2be939e23f3adf48a2af8ad37bb1640261726c5d5adeba8` (SHA-1
+`50b6c3e288eaa12ad275d4f323267bb72b0445df`); RustyNES recognises it by that
+fingerprint and never contains or fetches it. With it, all six drums match the
+emulator in every sample (checked locally on 2026-12-17). That is not evidence
+from a real chip.
 
 The layout is printed in the README of the YM2608-Rhythm-Data-Builder tool and
 each address, length and rate was confirmed by measurement. 432 cycles is the

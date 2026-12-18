@@ -813,6 +813,8 @@ fn the_sound_continues_after_a_restore() {
     other.power_cycle();
     other.drain_audio();
     other.run_frame();
+    // The program starts the note again at once, which swings about 0.25; a
+    // burst left over from before the power cycle would add to it.
     assert!(
         peak_to_peak(&other.drain_audio()) < 0.3,
         "no burst from before"
@@ -892,5 +894,73 @@ fn damaged_audio_and_other_versions_are_refused() {
         let refused = format!("{}", nes.restore(&damaged).unwrap_err());
         assert!(refused.contains(reason), "{refused}");
         assert!(nes.snapshot() == good);
+    }
+}
+
+/// One section of a state: tag, version, little-endian length, body.
+fn section_at(state: &[u8], at: usize) -> std::ops::Range<usize> {
+    let len = u32::from_le_bytes(state[at + 5..at + 9].try_into().unwrap());
+    at..at + 9 + usize::try_from(len).unwrap()
+}
+
+/// The order of the sections does not matter: an `EPSM` section in front of the
+/// `APU ` section loads the same.
+#[test]
+fn the_sections_may_come_in_any_order() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    sound(&mut nes, 5);
+    let state = nes.snapshot();
+    let epsm = section_at(&state, find(&state, b"EPSM").unwrap());
+    let apu = find(&state, b"APU ").unwrap();
+    assert!(apu < epsm.start);
+    let mut moved = state[..apu].to_vec();
+    moved.extend_from_slice(&state[epsm.clone()]);
+    moved.extend_from_slice(&state[apu..epsm.start]);
+    moved.extend_from_slice(&state[epsm.end..]);
+    assert_eq!(moved.len(), state.len());
+    nes.restore(&moved).unwrap();
+    let same = nes.snapshot() == state;
+    assert!(same, "a state with its sections reordered loads the same");
+}
+
+/// The user's own rhythm ROM, where they keep it in their checkout
+/// (`tests/roms/external/epsm/`, git-ignored; never in the repository): it is
+/// recognised by its fingerprint. Skipped, saying so, where it is absent, as on CI.
+#[test]
+fn a_local_rhythm_rom_is_recognised() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/roms/external/epsm/ym2608_adpcm_rom.bin");
+    let Ok(bytes) = std::fs::read(&path) else {
+        eprintln!("skipped: no local rhythm ROM at {}", path.display());
+        return;
+    };
+    assert_eq!(
+        rustynes_core::rhythm_rom::classify(&bytes),
+        rustynes_core::rhythm_rom::RhythmStatus::Recognized
+    );
+}
+
+/// A state whose `EPSM` section is broken is refused whole: the machine keeps
+/// running exactly as it was, even when everything else in the state differs
+/// from it. A second `EPSM` section is refused too.
+#[test]
+fn a_refused_state_leaves_the_machine_as_it_was() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    sound(&mut nes, 5);
+    let mut other = nes.snapshot();
+    sound(&mut nes, 20);
+    let before = nes.snapshot();
+    let at = find(&other, b"EPSM").unwrap();
+    let mut doubled = other.clone();
+    let section = section_at(&other, at);
+    doubled.extend_from_slice(&other[section]);
+    other[at + 4] = 9;
+    for (state, reason) in [(&other, "EPSM"), (&doubled, "twice")] {
+        let refused = format!("{}", nes.restore(state).unwrap_err());
+        assert!(refused.contains(reason), "{refused}");
+        assert!(
+            nes.snapshot() == before,
+            "{reason}: the machine is unchanged"
+        );
     }
 }
