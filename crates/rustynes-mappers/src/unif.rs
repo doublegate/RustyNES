@@ -83,6 +83,9 @@ pub struct UnifImage {
     pub board: String,
     /// iNES mapper id resolved from [`Self::board`] via [`board_to_mapper`].
     pub mapper_id: u16,
+    /// NES 2.0 submapper, where the board name identifies one
+    /// ([`board_to_submapper`]); 0 otherwise.
+    pub submapper: u8,
     /// PRG-ROM: `PRG0`..`PRGF` chunks concatenated in ascending index order.
     pub prg_rom: Vec<u8>,
     /// CHR-ROM: `CHR0`..`CHRF` concatenated (empty ⇒ the board uses CHR-RAM).
@@ -120,6 +123,19 @@ pub fn board_to_mapper(board: &str) -> Option<u16> {
         }
     }
     None
+}
+
+/// The NES 2.0 submapper a board name identifies, or 0 (v3.8.0).
+///
+/// One name in the table needs one: `UNL-8237A` is mapper 215 submapper 1
+/// (`NESdev` `INES_Mapper_215`).
+#[must_use]
+pub fn board_to_submapper(board: &str) -> u8 {
+    let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "UNL-8237A" | "8237A" => 1,
+        _ => 0,
+    }
 }
 
 /// Exact (already-uppercased) board-name lookup. The board-name -> mapper-number
@@ -271,6 +287,14 @@ fn lookup_board(b: &str) -> Option<u16> {
         "K-3046" => 336,
         "G-146" => 349,
         "BS-5" => 286,
+        // --- v3.8.0 (3.8-S3, batch A): every name below was read from its
+        // `NESdev` page or from the wiki's "UNIF to NES 2.0 Mapping" page, not
+        // from an emulator's table. First, names for families that existed.
+        "D1038" => 59,
+        "GHOSTBUSTERS63IN1" => 226,
+        "SUPERHIK8IN1" => 45,
+        "8237" | "8237A" => 215,
+        "BB" => 108,
         _ => return None,
     })
 }
@@ -360,6 +384,7 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
     }
 
     let board = board.ok_or(UnifError::NoMapr)?;
+    let submapper = board_to_submapper(&board);
     let mapper_id =
         board_to_mapper(&board).ok_or_else(|| UnifError::UnknownBoard(board.clone()))?;
 
@@ -375,6 +400,7 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
     Ok(UnifImage {
         board,
         mapper_id,
+        submapper,
         prg_rom,
         chr_rom,
         mirroring,
@@ -391,8 +417,8 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
 /// a CHR-RAM board (8 KiB CHR-RAM via NES 2.0 byte 11). NES 2.0 (not iNES 1.0)
 /// is used deliberately: it preserves the region (byte 12) the `TVCI` chunk
 /// gave us, and its byte-9 size MSB nibbles represent the large multicart PRG
-/// banks (> 255 × 16 KiB) that iNES 1.0 cannot. Every board in the table maps
-/// to a mapper id ≤ 255, well within range.
+/// banks (> 255 × 16 KiB) that iNES 1.0 cannot, and its 12-bit mapper number
+/// and submapper nibble hold every board in the table.
 // Every `as u8` below extracts a masked header byte-field (`& 0xFF` / `& 0x0F`),
 // so the truncation is the intended field slice, not a lossy cast.
 #[allow(clippy::cast_possible_truncation)]
@@ -429,7 +455,8 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // byte 7: mapper bits 4-7 in the high nibble; bits 2-3 = 0b10 (NES 2.0
     // marker); console type = 0 (NES).
     h[7] = ((((mapper >> 4) & 0x0F) as u8) << 4) | 0x08;
-    h[8] = ((mapper >> 8) & 0x0F) as u8; // mapper bits 8-11 (submapper nibble = 0)
+    // mapper bits 8-11, then the submapper in the high nibble.
+    h[8] = (((mapper >> 8) & 0x0F) as u8) | (img.submapper << 4);
     h[9] = (((prg_banks >> 8) & 0x0F) as u8) | ((((chr_banks >> 8) & 0x0F) as u8) << 4);
     // byte 10: PRG-RAM (low nibble) / PRG-NVRAM (high nibble) size shift
     // (size = 64 << shift). NES 2.0 byte 10 is authoritative — the iNES-1.0
@@ -470,6 +497,7 @@ const fn hex_nibble(b: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::format;
     use alloc::vec;
 
     /// Build a synthetic UNIF blob: header + the given chunks (id, data).
@@ -559,6 +587,42 @@ mod tests {
                 Some(mapper),
                 "prefixed board {prefixed:?} should resolve to mapper {mapper}"
             );
+        }
+    }
+
+    /// v3.8.0: names read from the `NESdev` board pages and from the wiki's
+    /// UNIF mapping page, as the dumps spell them.
+    #[test]
+    fn v3_8_0_boards_resolve_per_the_wiki() {
+        let cases: &[(&str, u16)] = &[
+            // Families that already existed.
+            ("BMC-D1038", 59),
+            ("BMC-Ghostbusters63in1", 226),
+            ("BMC-SuperHIK8in1", 45),
+            ("UNL-8237", 215),
+            ("UNL-8237A", 215),
+            ("UNL-BB", 108),
+        ];
+        for &(board, mapper) in cases {
+            assert_eq!(board_to_mapper(board), Some(mapper), "{board}");
+            assert!(
+                crate::mapper_tier(mapper, board_to_submapper(board)).is_some(),
+                "{board} must name a mapper `parse` builds"
+            );
+        }
+    }
+
+    /// `UNL-8237A` reaches the cartridge as 215.1; its sibling stays 215.0.
+    #[test]
+    fn a_board_name_carries_its_submapper() {
+        for (name, sub) in [("UNL-8237A", 1u8), ("UNL-8237", 0)] {
+            let blob = build_unif(&[
+                (b"MAPR", format!("{name}\0").into_bytes()),
+                (b"PRG0", vec![0u8; 256 * 1024]),
+                (b"CHR0", vec![0u8; 256 * 1024]),
+            ]);
+            let (cart, _mapper) = crate::parse(&blob).unwrap();
+            assert_eq!((cart.mapper_id, cart.submapper), (215, sub), "{name}");
         }
     }
 
