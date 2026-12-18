@@ -405,6 +405,25 @@ mod tests {
         assert_eq!(m.ppu_read(0x0010), 0x11, "auto-switch off: PPU A12");
     }
 
+    /// v3.8.0: the debugger peeks nametables while the game runs. With auto-switch
+    /// on and A13 low, a peek must not latch A9 as a fetch does, or opening the
+    /// view would change which table the next pattern fetch reads.
+    #[test]
+    fn a_nametable_peek_does_not_latch_a9() {
+        let mut m = board(4);
+        m.chr_ram[0x0010] = 0x11;
+        m.chr_ram[0x1010] = 0x22;
+        m.cpu_write(0x5000, 0x80);
+        let _ = m.nametable_fetch(0x2020); // top half: A9 = 0
+        let _ = m.ppu_read(0x0000); // A13 low: the next access would latch
+        let state = m.save_state();
+        let _ = m.nametable_peek(0x2220);
+        assert_eq!(m.save_state(), state, "a peek changes nothing");
+        assert_eq!(m.ppu_read(0x1010), 0x11, "still the left table");
+        let _ = m.nametable_fetch(0x2220);
+        assert_eq!(m.ppu_read(0x0010), 0x22, "a fetch does latch");
+    }
+
     #[test]
     fn wram_and_state_round_trip() {
         let mut a = board(8);
