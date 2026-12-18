@@ -52,6 +52,8 @@ cycle-accurate core later replaced.
 - **`dump-check` no longer stalls on a malformed DAT.** Decoding an attribute
   full of `&` took time proportional to the square of its length; it is now
   linear, with the same result (`T-DUMPCHECK-UNESCAPE`).
+- **The MCP server's `observe` shows the nametable the game has selected.** It
+  always showed the first one (`T-MCP-OBSERVE-NAMETABLE`).
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
