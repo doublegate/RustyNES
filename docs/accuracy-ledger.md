@@ -559,6 +559,7 @@ hardware passes all three lines.
 | 6. master volume 2/3, 2/4, 2/5 | the ratios are analog: `$4089` grounds resistors in the DAC, giving 3.33 V, 2.5 V and 2 V of 5 V (decap, forum thread 25226) | rounded down to whole DAC steps, merging levels | exact, to one unit of the output scale |
 | 7. `$4087.6`, the forced carry | *FDS audio*, `$4087`: "Step every clock"; in loopy's post a clock is an M2 clock (thread 10233). No test ROM reaches it | ignored | one step per CPU cycle |
 | 8. `$4089.7`, the hold | *FDS audio*, `$4089`; heard on hardware by rainwarrior (thread 10233, 2013) | the wave stopped | it runs on; only the level is held |
+| 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
 
 ### EEPROM battery round trip (Datach / 24C02)
 

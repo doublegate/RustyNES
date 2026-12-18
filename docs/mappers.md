@@ -359,6 +359,10 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
 - **`$4089.7` holds the output level, not the wave**: the position moves on
   underneath. It holds a halted wave's level as well.
+- **`$4023.D1` = 0 resets the channel** (`FdsAudio::set_enabled`): silent, with
+  the volume gain, the wave position and the mod counter forced to 0. The other
+  sound registers still take writes. **BestEffort**: hardware lets a note
+  survive a pause of up to about 1/20 s; here the volume is always lost.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 

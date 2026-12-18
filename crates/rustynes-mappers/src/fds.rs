@@ -723,6 +723,10 @@ fn parse_sides(body: &[u8], declared: u8, has_header: bool) -> Result<FdsDisk, R
 /// synthesis (`clock` / `output`) is only driven when the feature is on.
 #[derive(Clone)]
 pub(crate) struct FdsAudio {
+    /// `$4023` bit 1. Clear, the channel is held in its reset state
+    /// ([`Self::set_enabled`]). True by default: an NSF player has no `$4023`.
+    /// Not part of the audio save-state tail; the owner restores it.
+    enabled: bool,
     // --- Wavetable ($4040-$407F) ---
     /// 64-entry, 6-bit wavetable RAM (0..=63 per step).
     wavetable: [u8; 64],
@@ -806,6 +810,7 @@ pub(crate) struct FdsAudio {
 impl Default for FdsAudio {
     fn default() -> Self {
         Self {
+            enabled: true,
             wavetable: [0; 64],
             wave_write_enable: false,
             wave_acc: 0,
@@ -845,6 +850,9 @@ impl FdsAudio {
     /// (`$4040-$407F`) is only mutable while wave-write-enable (`$4089` bit 7)
     /// is set.
     pub(crate) fn write_reg(&mut self, addr: u16, value: u8) {
+        if !self.enabled && matches!(addr, 0x4080 | 0x4085 | 0x4088) {
+            return;
+        }
         match addr {
             0x4040..=0x407F => {
                 if self.wave_write_enable {
@@ -939,6 +947,27 @@ impl FdsAudio {
                 self.env_speed_mult = value;
             }
             _ => {}
+        }
+    }
+
+    /// `$4023` bit 1. While it is clear "the wavetable sound output is
+    /// paused/halted": the volume gain, the wave accumulator and the mod counter
+    /// are forced to 0 (*FDS audio*, "Audio reset", from TakuikaNinja's
+    /// FDS-4023-Test and FDS-Audio-Registers on a Twin Famicom).
+    ///
+    /// `$4080` and `$4085` therefore have no effect; `$4088` is ignored as well,
+    /// because writes to it "don't work properly" then. **`BestEffort`**: on
+    /// hardware a pause shorter than about 1/20 s lets the note go on at its old
+    /// volume, and how short varies as the console runs; here the volume is
+    /// always lost.
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.vol_env_disabled = true;
+            self.vol_gain = 0;
+            self.vol_out = 0;
+            self.wave_acc = 0;
+            self.mod_counter = 0;
         }
     }
 
@@ -1054,7 +1083,7 @@ impl FdsAudio {
     /// hardware by rainwarrior, NESdev forum thread 10233).
     #[cfg(feature = "mapper-audio")]
     fn clock_wave(&mut self) {
-        if !self.wave_halt {
+        if self.enabled && !self.wave_halt {
             let pitch = self.modulated_pitch();
             self.wave_acc = self.wave_acc.wrapping_add(pitch) & 0x00FF_FFFF;
         }
@@ -1119,10 +1148,12 @@ impl FdsAudio {
     /// every cycle and the wave + modulation units every 16 CPU cycles.
     #[cfg(feature = "mapper-audio")]
     pub(crate) fn clock(&mut self) {
-        self.clock_envelopes();
         self.cycle_prescaler += 1;
         let tick = self.cycle_prescaler >= 16;
-        self.clock_mod(tick);
+        if self.enabled {
+            self.clock_envelopes();
+            self.clock_mod(tick);
+        }
         if tick {
             self.cycle_prescaler = 0;
             self.clock_wave();
@@ -1428,7 +1459,7 @@ pub struct Fds {
     timer_irq_repeat: bool,
     /// $4023 bit 0 — master disk I/O register + timer enable.
     disk_io_enabled: bool,
-    /// $4023 bit 1 — sound I/O enable (latched; audio is Stage 2).
+    /// $4023 bit 1 — sound enable; clear, it holds the channel in reset.
     sound_io_enabled: bool,
     /// $4024 — last written disk write byte (write path is Stage 2).
     write_data: u8,
@@ -1583,7 +1614,12 @@ impl Fds {
             // path. `pre_rewind_head` starts at 0 (head parked at disk start).
             analog_head_seek: false,
             pre_rewind_head: 0,
-            audio: FdsAudio::default(),
+            // `$4023` powers up clear.
+            audio: {
+                let mut audio = FdsAudio::default();
+                audio.set_enabled(false);
+                audio
+            },
             trace_on: false,
             trace: Vec::new(),
         })
@@ -2627,6 +2663,7 @@ impl Mapper for Fds {
             0x4023 => {
                 self.disk_io_enabled = (value & 0x01) != 0;
                 self.sound_io_enabled = (value & 0x02) != 0;
+                self.audio.set_enabled(self.sound_io_enabled);
                 // D7: DRAM-refresh watchdog IRQ enable. Clearing it
                 // acknowledges a pending watchdog IRQ and disables further
                 // ones, but leaves the watchdog's counters alone.
@@ -2670,13 +2707,10 @@ impl Mapper for Fds {
             0x4025 => self.write_control(value),
             // $4026 external connector output.
             0x4026 => self.ext_output = value,
-            // Sound channel registers ($4040-$408A). Per the wiki these require
-            // the sound I/O enable bit ($4023 bit 1) to be set to take effect.
-            0x4040..=0x408A => {
-                if self.sound_io_enabled {
-                    self.audio.write_reg(addr, value);
-                }
-            }
+            // Sound channel registers ($4040-$408A). They take writes whatever
+            // $4023 bit 1 is ("always mapped/accessible"); what a disabled
+            // channel ignores is `FdsAudio`'s to say.
+            0x4040..=0x408A => self.audio.write_reg(addr, value),
             // PRG-RAM at $6000-$DFFF (writable); a PRG-RAM cycle for the
             // watchdog, as a read is.
             0x6000..=0xDFFF => {
@@ -3066,6 +3100,7 @@ impl Mapper for Fds {
         };
         // v2 audio tail.
         self.audio.read_tail(&data[off..off + FdsAudio::TAIL_LEN])?;
+        self.audio.set_enabled(self.sound_io_enabled);
         off += FdsAudio::TAIL_LEN;
         // v3 disk tail (mutable disk contents + insert / write-path state) and
         // the v4 head-seek tail, then the v5 watchdog and v6 wire tails when
@@ -4042,7 +4077,7 @@ mod tests {
     #[test]
     fn sound_io_gates_register_writes() {
         let mut fds = make_device(1);
-        // Sound I/O disabled: writes to $4080 etc. are ignored.
+        // Sound disabled: the volume is forced to 0.
         fds.cpu_write(0x4080, 0x9F); // direct gain 0x1F, would-be
         assert_eq!(fds.audio.vol_gain, 0, "no effect with sound I/O off");
         enable_sound_io(&mut fds);
@@ -4051,6 +4086,19 @@ mod tests {
             fds.audio.vol_gain, 0x1F,
             "direct gain set with sound I/O on"
         );
+        // Disabled again, the other registers still take writes ("wavetable RAM
+        // writes go through just fine while $4023.D1 = 0", thread 26313).
+        fds.cpu_write(0x4023, 0x81);
+        fds.cpu_write(0x4089, 0x82);
+        fds.cpu_write(0x4041, 0x2A);
+        fds.cpu_write(0x4082, 0x55);
+        fds.cpu_write(0x4084, 0x8F);
+        fds.cpu_write(0x4086, 0x66);
+        fds.cpu_write(0x408A, 0x77);
+        let a = &fds.audio;
+        assert_eq!((a.wavetable[1], a.master_volume), (0x2A, 2));
+        assert_eq!((a.wave_pitch, a.mod_gain), (0x55, 0x0F));
+        assert_eq!((a.mod_pitch, a.env_speed_mult), (0x66, 0x77));
     }
 
     #[test]
@@ -5538,6 +5586,43 @@ mod tests {
         fds.cpu_write(0x4089, 0x00);
         run_cycles(&mut fds, 16);
         assert_eq!(fds.audio.wave_out_latch, 5);
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn clearing_4023_d1_resets_the_channel() {
+        let mut fds = playing(63);
+        fds.cpu_write(0x4085, 0x15);
+        run_cycles(&mut fds, 40);
+        assert_ne!(fds.mix_audio(), 0);
+        assert_ne!(fds.audio.wave_acc, 0);
+        fds.cpu_write(0x4023, 0x81);
+        let check = |fds: &mut Fds, when: &str| {
+            assert_eq!(fds.mix_audio(), 0, "{when}: silent");
+            assert_eq!(fds.cpu_read(0x4090), 0x40, "{when}: volume");
+            assert_eq!(fds.cpu_read(0x4097), 0x00, "{when}: mod counter");
+            assert_eq!(fds.audio.wave_acc, 0, "{when}: wave accumulator");
+        };
+        check(&mut fds, "cleared");
+        fds.cpu_write(0x4080, 0xA0);
+        fds.cpu_write(0x4085, 0x15);
+        run_cycles(&mut fds, 100);
+        check(&mut fds, "held");
+        // The hold survives a state: `sound_io_enabled` carries it.
+        let blob = fds.save_state();
+        let mut fresh = make_device(1);
+        fresh.cpu_write(0x4023, 0x83);
+        fresh.load_state(&blob).expect("the blob loads");
+        run_cycles(&mut fresh, 100);
+        check(&mut fresh, "loaded");
+        // Enabled again it stays silent until the program sets a volume.
+        fds.cpu_write(0x4023, 0x83);
+        run_cycles(&mut fds, 100);
+        assert_eq!(fds.mix_audio(), 0);
+        assert_ne!(fds.audio.wave_acc, 0, "the wave runs again");
+        fds.cpu_write(0x4080, 0xA0);
+        run_cycles(&mut fds, 16 * 64);
+        assert_ne!(fds.mix_audio(), 0);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
