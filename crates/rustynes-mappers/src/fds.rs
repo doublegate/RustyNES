@@ -323,7 +323,8 @@ pub fn fds_crc32(data: &[u8]) -> u32 {
 /// "ready" on typical disks. A block rewritten that way therefore lands on the
 /// one it replaces.
 ///
-/// The read engine passes a gap at once, so its length moves no read.
+/// A read that starts in a gap passes it at once, so the length shows only to a
+/// program that keeps its transfer running through the gap.
 const WIRE_LEAD_IN_GAP: usize = 4_902;
 
 /// Inter-block gap length (in `$00` bytes) synthesized between consecutive

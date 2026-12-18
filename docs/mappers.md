@@ -301,6 +301,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   - **The gaps are as long as the ones the BIOS writes**, so a block it rewrites
     lands on the old one: 121 zero bytes between blocks (*FDS disk format*: 976
     bits, the start mark's byte included) and 4,902 before the first (408 ms).
+    They were 100 and 200. A read that starts in a gap passes it at once, so
+    only a transfer kept running through one sees the difference.
   - **A file can be appended**: the wire grows to 70,502 bytes (the `.fds`
     format's 65,500 and the two outer gaps). **BestEffort**: no source gives a
     disk's true length.

@@ -562,6 +562,18 @@ hardware passes all three lines.
 | 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
 | 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
 
+What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
+at seven points of the batch, which separates the rows as given:
+
+- **Frames:** `b988dd65` (the file-count fix); the probes `501bda77` (row 2),
+  `958dfad1` (rows 1, 2 and 10) and `80ccda54` (row 9), which print registers.
+- **Samples only:** `7f34fdb8`, `567cfbaf`, `6a4fa984`, `c6afbc7c`, `0bf24b1e`
+  (rows 5 and 6, and row 8 for `567cfbaf`); `e700ded6`, `af1c7cc0`, `f65cc381`
+  (row 5); `f3e3a7b8` (row 6). In a longer run with button presses `1cf0fa4b`
+  and `30734a7e` move too.
+- **Nothing:** the rest, `fdsirqtests` included. No staged image reaches row 7:
+  with its bit ignored, every baseline still matches.
+
 Rows 11 and 12 (a read resumed before `$00` bytes, a block overwritten from
 inside) keep their behaviour, as the maintainer decided on 2026-11-12.
 
