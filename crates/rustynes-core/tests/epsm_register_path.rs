@@ -1022,6 +1022,11 @@ fn the_mutes_survive_power_and_reset() {
 
 // --- G4: determinism -------------------------------------------------------
 
+/// FNV-1a over the sample bits of the note sequence's audio, as played by
+/// `the_note_sequence_is_deterministic`. Measured against `MesenCE` by gate G3 on
+/// 2026-12-18; update it only after re-running G3.
+const NOTES_SOUND: u64 = 0xc839_89a6_4de0_0979;
+
 /// Gate G3's note sequence: every FM, SSG and rhythm voice in turn.
 const NOTES: &[u8] = include_bytes!("../../../tests/roms/epsm/epsm_notes.nes");
 
@@ -1058,6 +1063,19 @@ fn the_note_sequence_is_deterministic() {
     assert!(peak_to_peak(&whole) > 0.1, "the sequence sounds");
     let same = whole == play(&mut two, last + 40);
     assert!(same, "two runs differ");
+    // The sequence's sound, pinned. CI cannot run MesenCE, so gate G3's
+    // comparison is made by hand; this is what makes a change to the EPSM's
+    // sound visible to CI, so that G3 is re-run before the value is updated.
+    let fingerprint = whole
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, sample| {
+            (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
+        });
+    assert_eq!(
+        fingerprint, NOTES_SOUND,
+        "the EPSM's sound changed: re-run gate G3 against MesenCE \
+         (scripts/epsm/g3_compare.py --gate, see the v3.7.5 plan) before updating NOTES_SOUND"
+    );
     // Mid-note in an FM note, an SSG tone and a drum (frames from the
     // manifest's layout: a note every 55 frames after a 600-frame lead-in).
     for frame in [
