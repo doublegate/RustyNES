@@ -203,10 +203,10 @@ fn finite_f32(v: f32, field: &'static str) -> Result<f32, ApuSnapshotError> {
 //   at 44.1 kHz gives ~1.4e-4 a sample against rounding near 1e-5). Real
 //   states sit far inside these bounds: the integrator stays near the
 //   clamped mixer level, under about 2.
-const RESAMPLER_HELD_MAX: f32 = 4.0;
-const RESAMPLER_INTEGRATOR_MAX: f32 = 16.0;
-const RESAMPLER_DRIFT_MAX: f32 = 1.0;
-const FILTER_SLACK: f32 = 1.0;
+pub const RESAMPLER_HELD_MAX: f32 = 4.0;
+pub const RESAMPLER_INTEGRATOR_MAX: f32 = 16.0;
+pub const RESAMPLER_DRIFT_MAX: f32 = 1.0;
+pub const FILTER_SLACK: f32 = 1.0;
 /// The bound on each chain stage's input, in order `hp1`, `hp2`, `lp`.
 const FILTER_INPUT_MAX: [f32; 3] = [
     RESAMPLER_INTEGRATOR_MAX,
@@ -832,7 +832,11 @@ impl Apu {
         // keeps the PAL sequencer positions. `read_fc` returns a counter with
         // `pal = false` (NTSC), which is correct for NTSC/Dendy.
         self.frame_counter.pal = matches!(self.region, Region::Pal);
-        self.blip = read_blip(&mut r, &self.blip)?;
+        let mut blip = read_blip(&mut r, &self.blip)?;
+        // The expansion board's input is not in this section: it stays attached,
+        // silent, until the board's own section fills it in.
+        blip.take_board_from(&mut self.blip);
+        self.blip = blip;
 
         self.apu_phase = r.bool()?;
         self.cpu_cycle = r.u64()?;

@@ -709,6 +709,8 @@ catalog! {
     SetVolume => "Volume", Some("Volumen");
     SetMute => "Mute", Some("Silenciar");
     SetFilterModel => "Filter model", Some("Modelo de filtro");
+    SetEpsmLouder => "Louder EPSM", Some("EPSM más fuerte");
+    SetEpsmLouderHover => "Plays the EPSM expansion board 1.5 times louder, the balance MesenCE uses. Only games that use the EPSM change.", Some("Reproduce la placa de expansión EPSM 1,5 veces más fuerte, el balance que usa MesenCE. Solo cambian los juegos que usan la EPSM.");
     SetFilterFamicom => "Famicom (37 Hz HPF — fuller)", Some("Famicom (HPF de 37 Hz: más cuerpo)");
     SetFilterClean => "Clean (full-range — fullest)", Some("Limpio (rango completo: máximo cuerpo)");
     SetFilterNes => "NES front-loader (authentic)", Some("NES de carga frontal (auténtico)");

@@ -564,6 +564,7 @@ fn configure_console_with_palette(
     nes.set_apu_filter_model(crate::config::parse_filter_model(
         &config.audio.filter_model,
     ));
+    nes.set_epsm_louder(config.audio.epsm_louder);
     nes.set_oam_decay(config.emulation.oam_decay);
     push_ppu_hardware_config(config, nes);
     nes.set_console_model(console_model_for(config));
@@ -7704,6 +7705,16 @@ impl App {
             .for_each_console(|nes| nes.set_apu_filter_model(model));
     }
 
+    /// v3.7.5 — push the "Louder EPSM" switch (`[audio] epsm_louder`) to the
+    /// core. Called at startup and on a Settings change; a ROM load and a Power
+    /// Cycle push it through [`configure_console`].
+    fn apply_epsm_louder(&self) {
+        let louder = self.config.audio.epsm_louder;
+        self.emu
+            .lock()
+            .for_each_console(|nes| nes.set_epsm_louder(louder));
+    }
+
     /// v2.1.4 F2.3 — push the configured optional OAM-decay accuracy toggle to the
     /// core. `false` (the default) is byte-identical to a decay-free core; `true`
     /// models the 2C02's dynamic sprite-RAM decay (NTSC/Dendy only). Called at
@@ -10568,6 +10579,7 @@ impl App {
             // Default (all 1.0) leaves the deterministic audio unchanged.
             self.apply_apu_channel_gain();
             self.apply_apu_filter_model();
+            self.apply_epsm_louder();
             // v2.1.4 F2.3 — push the persisted OAM-decay toggle (no-op if no ROM
             // is loaded yet; re-applied on each ROM load). Off = byte-identical.
             self.apply_oam_decay();
@@ -13160,6 +13172,9 @@ impl ApplicationHandler<AppEvent> for App {
                 if settings.apu_filter_model {
                     self.apply_apu_filter_model();
                 }
+                if settings.epsm_louder {
+                    self.apply_epsm_louder();
+                }
                 // v2.1.4 F2.3 — OAM-decay toggle live-apply: push the new state
                 // into the core under the emu lock. Off (default) = byte-identical.
                 if settings.oam_decay {
@@ -14301,6 +14316,7 @@ mod tests {
                 "self.apply_console_model()",
                 "self.apply_oam_decay()",
                 "self.apply_apu_filter_model()",
+                "self.apply_epsm_louder()",
                 "self.apply_apu_channel_mask()",
                 "self.apply_apu_channel_gain()",
                 "self.apply_active_palette()",
@@ -15183,6 +15199,7 @@ mod tests {
             "apply_apu_channel_mask",
             "apply_apu_channel_gain",
             "apply_apu_filter_model",
+            "apply_epsm_louder",
             "apply_oam_decay",
             "apply_fast_dotloop",
             "apply_console_model",

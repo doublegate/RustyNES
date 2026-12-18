@@ -2080,6 +2080,16 @@ Attaching the EPSM, with the FM unit running, costs about 0.85 ms a frame (3.16
 against 2.32 ms for the same test ROM with and without the EPSM header, means
 of three runs, not a quiet host).
 
+### v3.7.5 D6 — mixing the EPSM: where the check goes
+
+Against `a48c7f19`, same driver and method as D1. Asking "is there an EPSM?" in
+`apu_advance_one` cost games without one 0.25% more instructions (about 3 a CPU
+cycle). `epsm_cycle` already asks at the start of every cycle, so the level is
+set there instead: 0.01% more (7.3443 against 7.3435 G on `flowing_palette`,
+8.3382 against 8.3375 G on `nestest`), the one check per host sample that
+remains. Cycles were 1 to 4% lower in these short runs, which is within what
+code placement moves them.
+
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
 The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:

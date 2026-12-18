@@ -31,6 +31,9 @@ use super::state::Codec;
 
 /// Attenuation at which an operator is silent, in envelope units of 0.09375 dB.
 const MAX_ATTENUATION: u16 = 0x3FF;
+/// The largest output of [`operator`]: the table's 1023 and its implicit 1024,
+/// shifted left by two, less the sine table's own last step.
+const LOUDEST_OPERATOR: u32 = 8168;
 /// The SSG-type envelope turns over at this attenuation.
 const SSG_TURNOVER: u16 = 0x200;
 
@@ -501,7 +504,8 @@ impl Fm {
         self.lfo_divider = divider.checked_sub(1);
         c.u8("LFO counter", &mut self.lfo_counter, 0x7F)?;
         for side in &mut self.output {
-            c.i32("FM output", side, 0x8000)?;
+            // Six channels of four carriers, each halved before the sum.
+            c.i32("FM output", side, 6 * 4 * (LOUDEST_OPERATOR / 2))?;
         }
         Ok(())
     }
@@ -624,8 +628,7 @@ impl Fm {
                 }
             }
         }
-        // The output word is 16 bits; louder sums clip.
-        total.map(|sum| sum.clamp(-0x8000, 0x7FFF))
+        total
     }
 
     /// One channel: S1 with its feedback, then the algorithm's wiring.

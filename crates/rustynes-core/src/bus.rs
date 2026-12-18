@@ -1152,6 +1152,9 @@ impl SystemBus {
             #[cfg(feature = "irq-timing-trace")]
             trace_r1_frame_start: 0,
         };
+        if bus.epsm.is_some() {
+            bus.apu.attach_board();
+        }
         // Vs. System / PlayChoice-10: the arcade boards replace the 2C02 with a
         // 2C03 / 2C04 / 2C05 RGB PPU. For ConsoleType::Nes (the default), the
         // resolved type is VsPpuType::None -> Composite2C02, is_2c05 = false, so
@@ -1302,6 +1305,7 @@ impl SystemBus {
         // v3.7.5 — the EPSM is powered from the console, so it cold-boots too.
         if let Some(port) = self.epsm.as_deref_mut() {
             port.power_cycle();
+            self.apu.attach_board();
         }
         self.controllers = [Controller::new(); 2];
         // The Four Score stays "plugged in" (it's hardware config), but its
@@ -3543,7 +3547,7 @@ impl SystemBus {
                 out,
                 save_state::tag::EPSM,
                 EPSM_SECTION_VERSION,
-                &port.encode(),
+                &port.encode(self.apu.board_audio_state()),
             );
         }
     }
@@ -5381,7 +5385,7 @@ impl Bus for SystemBus {
 // EPSM sits on the expansion port, outside any cartridge.
 impl SystemBus {
     /// Read the `EPSM` save-state section; `None` when this machine has no EPSM.
-    fn decode_epsm(&self, version: u8, body: &[u8]) -> Result<Option<EpsmPort>, SnapshotError> {
+    fn decode_epsm(&self, version: u8, body: &[u8]) -> Result<Option<LoadedEpsm>, SnapshotError> {
         let Some(port) = &self.epsm else {
             return Ok(None);
         };
@@ -5393,7 +5397,7 @@ impl SystemBus {
                 chip_supports: EPSM_SECTION_VERSION,
             });
         }
-        port.decode(body)
+        port.decode(body, &self.apu)
             .map(Some)
             .map_err(|reason| SnapshotError::SectionInvalid { tag: tag(), reason })
     }
@@ -5401,12 +5405,27 @@ impl SystemBus {
     /// Take over the EPSM a state held. A state from before v3.7.5 has none: the
     /// chip is then as after power-on, silent until the game sets it up again,
     /// not whatever this one was playing.
-    fn adopt_epsm(&mut self, loaded: Option<EpsmPort>) {
+    fn adopt_epsm(&mut self, loaded: Option<LoadedEpsm>) {
         if let Some(port) = self.epsm.as_deref_mut() {
-            match loaded {
-                Some(loaded) => *port = loaded,
-                None => port.power_cycle(),
+            if let Some((loaded, audio)) = loaded {
+                *port = loaded;
+                self.apu.set_board_audio_state(&audio);
+            } else {
+                port.power_cycle();
+                self.apu.attach_board();
             }
+        }
+    }
+
+    /// Play the EPSM at [`EPSM_LOUDER_LEVEL`] instead of [`EPSM_MIX_LEVEL`]. Does
+    /// nothing without an EPSM.
+    pub fn set_epsm_louder(&mut self, louder: bool) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.mix_level = if louder {
+                EPSM_LOUDER_LEVEL
+            } else {
+                EPSM_MIX_LEVEL
+            };
         }
     }
 
@@ -5443,12 +5462,31 @@ impl SystemBus {
     fn epsm_cycle(&mut self) {
         if let Some(port) = self.epsm.as_deref_mut() {
             port.cycle(self.open_bus, self.cpu_div_effective);
+            // D6: the board's sound joins after the console's output filters, not
+            // through the mapper's sample. Set here, where the board is looked up
+            // anyway, so a game without one pays nothing more.
+            self.apu.set_board_level(port.level());
         }
     }
 }
 
+/// How loud the EPSM is: a full-scale sample of the chip in the mixer's units.
+/// The board's analog level is not documented, so this is a best effort; see
+/// `docs/epsm.md`, "Into the NES mix".
+pub const EPSM_MIX_LEVEL: f32 = 1.0;
+
+/// The louder choice a host may offer: about the balance `MesenCE` 2.2.1 plays,
+/// where one FM operator at full level is 2.5 times a full 2A03 pulse.
+pub const EPSM_LOUDER_LEVEL: f32 = 1.5;
+
+const AUDIO_LEN: usize = rustynes_apu::BoardAudioState::LEN;
+
+/// What an `EPSM` section holds: the port with its chip, and its audio.
+type LoadedEpsm = (EpsmPort, rustynes_apu::BoardAudioState);
+
 /// Version of the `EPSM` save-state section.
-const EPSM_SECTION_VERSION: u8 = 1;
+/// 2 added the board's audio state, before any release wrote version 1.
+const EPSM_SECTION_VERSION: u8 = 2;
 
 /// The EPSM on the expansion port: the YMF288 and the state of the universal
 /// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
@@ -5468,6 +5506,9 @@ struct EpsmPort {
     num: u64,
     /// See `num`.
     den: u64,
+    /// [`EPSM_MIX_LEVEL`] or [`EPSM_LOUDER_LEVEL`]: the host's choice, kept through
+    /// a power cycle and a load, and in no save state.
+    mix_level: f32,
     /// The level on the OUT1 pin, which lags `$4016` bit 1 by a cycle after
     /// a PUT-cycle store.
     out1: bool,
@@ -5487,6 +5528,7 @@ impl EpsmPort {
         };
         Self {
             chip: Ymf288::new(rustynes_apu::ymf288::EPSM_CLOCK_HZ),
+            mix_level: EPSM_MIX_LEVEL,
             acc: 0,
             num,
             den,
@@ -5529,10 +5571,20 @@ impl EpsmPort {
         }
     }
 
-    /// The `EPSM` save-state section: the port's own state, then the chip's. Always
+    /// What the board adds to the console's sound, in the mixer's units: the mean
+    /// of the chip's two sides, because the console's output is mono, so a voice
+    /// on one side only is half as loud as one on both.
+    #[allow(clippy::cast_precision_loss)] // 17 bits fit an f32 exactly
+    fn level(&self) -> f32 {
+        let [left, right] = self.chip.output();
+        (left + right) as f32 / 65_536.0 * self.mix_level
+    }
+
+    /// The `EPSM` save-state section: the port's own state, its audio, the chip's. Always
     /// the same length. The clock ratio follows from the cartridge's region.
-    fn encode(&self) -> Vec<u8> {
-        let mut out = self.acc.to_le_bytes().to_vec();
+    fn encode(&self, audio: Option<rustynes_apu::BoardAudioState>) -> Vec<u8> {
+        let mut out = Vec::with_capacity(2048);
+        out.extend(self.acc.to_le_bytes());
         let (waiting, rising, countdown) = match self.delayed {
             EpsmDelay::None => (false, false, 0),
             EpsmDelay::Armed { rising, countdown } => (true, rising, countdown),
@@ -5544,18 +5596,28 @@ impl EpsmPort {
             u8::from(rising),
             countdown,
         ]);
+        // The bus attaches the audio input together with this port.
+        debug_assert!(audio.is_some(), "an EPSM without its audio input");
+        let audio = audio.map_or([0; AUDIO_LEN], |state| state.to_bytes());
+        out.extend(audio);
         out.extend(self.chip.snapshot());
         out
     }
 
     /// This port with the state in `data`; the reverse of [`Self::encode`].
-    fn decode(&self, data: &[u8]) -> Result<Self, alloc::string::String> {
+    fn decode(&self, data: &[u8], apu: &Apu) -> Result<LoadedEpsm, alloc::string::String> {
         let (acc, rest) = data
             .split_first_chunk::<8>()
             .ok_or("the port's state is too short")?;
-        let (&[out1, rise, waiting, rising, countdown], chip) = rest
+        let (&[out1, rise, waiting, rising, countdown], rest) = rest
             .split_first_chunk::<5>()
             .ok_or("the port's state is too short")?;
+        let (audio, chip) = rest
+            .split_first_chunk::<AUDIO_LEN>()
+            .ok_or("the board's audio state is too short")?;
+        let audio = apu
+            .board_audio_state_from_bytes(audio)
+            .ok_or("the board's audio state is out of range")?;
         let acc = u64::from_le_bytes(*acc);
         // A waiting edge has one or two cycles to go; without one both are 0.
         let edge = matches!((waiting, rising, countdown), (0, 0, 0) | (1, 0 | 1, 1 | 2));
@@ -5575,7 +5637,7 @@ impl EpsmPort {
             }
         };
         port.chip.restore(chip).map_err(|e| format!("{e}"))?;
-        Ok(port)
+        Ok((port, audio))
     }
 
     /// The console's power cycle: the chip and the protocol state return to

@@ -635,8 +635,262 @@ fn a_damaged_section_is_refused() {
     let before = nes.snapshot();
     let mut damaged = before.clone();
     let at = find(&damaged, b"EPSM").unwrap();
-    let end = damaged.len().min(at + 1600);
-    damaged[at + 16..end].fill(0xFF);
-    assert!(nes.restore(&damaged).is_err());
+    // The section's length field, then its last bytes, which are the chip's:
+    // the drum unit's grid position and output.
+    let len = u32::from_le_bytes(damaged[at + 5..at + 9].try_into().unwrap());
+    let end = at + 9 + usize::try_from(len).unwrap();
+    damaged[end - 12..end].fill(0xFF);
+    let refused = nes.restore(&damaged).unwrap_err();
+    assert!(format!("{refused}").contains("drum"), "{refused}");
     assert!(nes.snapshot() == before);
+}
+
+// --- D6: the chip in the console's sound -----------------------------------
+
+/// The same program with and without the board: `prelude` bytes of code, then an
+/// endless loop.
+fn tone_rom(writes: &[(u16, u8)], epsm: bool) -> Vec<u8> {
+    let mut rom = DIRECT.to_vec();
+    if !epsm {
+        rom[7] = 0x08;
+        rom[13] = 0x00;
+    }
+    let end = 16 + usize::from(rom[4]) * 0x4000;
+    let mut program = vec![0x78]; // SEI
+    for &(addr, value) in writes {
+        let [lo, hi] = addr.to_le_bytes();
+        program.extend([0xA9, value, 0x8D, lo, hi]);
+    }
+    let here = 0xC000 + u16::try_from(program.len()).unwrap();
+    let [lo, hi] = here.to_le_bytes();
+    program.extend([0x4C, lo, hi]);
+    rom[end - 0x4000..end - 0x4000 + program.len()].copy_from_slice(&program);
+    rom[end - 4..end - 2].copy_from_slice(&0xC000_u16.to_le_bytes());
+    rom
+}
+
+/// Chip register writes as CPU writes to `$401C`/`$401D`.
+fn chip_writes(registers: &[(u8, u8)]) -> Vec<(u16, u8)> {
+    registers
+        .iter()
+        .flat_map(|&(r, v)| [(0x401C, r), (0x401D, v)])
+        .collect()
+}
+
+/// One FM sine on channel 1 at full level and about 440 Hz; `pan` is `$B4`.
+fn fm_sine(pan: u8) -> Vec<(u16, u8)> {
+    chip_writes(&[
+        (0x40, 127),
+        (0x44, 127),
+        (0x48, 127),
+        (0x3C, 1),
+        (0x4C, 0),
+        (0x5C, 31),
+        (0x8C, 0x0F),
+        (0xB0, 7),
+        (0xB4, pan),
+        (0xA4, 0x24),
+        (0xA0, 0x0D),
+        (0x28, 0xF0),
+    ])
+}
+
+/// Audio after the first twenty frames, `frames` long.
+fn sound(nes: &mut Nes, frames: usize) -> Vec<f32> {
+    for _ in 0..20 {
+        nes.run_frame();
+    }
+    nes.drain_audio();
+    for _ in 0..frames {
+        nes.run_frame();
+    }
+    nes.drain_audio()
+}
+
+fn peak_to_peak(samples: &[f32]) -> f32 {
+    let max = samples.iter().copied().fold(f32::MIN, f32::max);
+    let min = samples.iter().copied().fold(f32::MAX, f32::min);
+    max - min
+}
+
+/// One operator at full level swings 2 x 8168 / 2 of the chip's 65,536 steps, and
+/// comes out that large: the console's filters do not touch it.
+#[test]
+fn the_chip_is_heard_at_its_level() {
+    use rustynes_core::EPSM_MIX_LEVEL;
+    let mut both = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    let samples = sound(&mut both, 30);
+    let want = 2.0 * 4084.0 / 32_768.0 * EPSM_MIX_LEVEL;
+    let got = peak_to_peak(&samples);
+    assert!((got - want).abs() < 0.01 * want, "{got}, want {want}");
+    // On one side only it is half as loud: the console's output is mono.
+    let mut left = Nes::from_rom(&tone_rom(&fm_sine(0x80), true)).unwrap();
+    let half = peak_to_peak(&sound(&mut left, 30));
+    assert!((half - want / 2.0).abs() < 0.01 * want, "{half}");
+    // Without the board the same program is silent.
+    let mut none = Nes::from_rom(&tone_rom(&fm_sine(0xC0), false)).unwrap();
+    assert!(peak_to_peak(&sound(&mut none, 30)) < 1e-6);
+}
+
+/// The note's pitch survives the resampling: F-number 0x40D, block 4 at 8 MHz.
+#[test]
+fn the_chips_pitch_is_right() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    let samples = sound(&mut nes, 120);
+    let crossings = samples
+        .windows(2)
+        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+        .count();
+    let seconds = 120.0 / 60.098_8;
+    let hz = nes.epsm().unwrap().fm_channel_hz(0);
+    let want = hz * seconds;
+    assert!(
+        (f64::from(u32::try_from(crossings).unwrap()) - want).abs() <= 2.0,
+        "{crossings} cycles, want {want:.1} ({hz:.1} Hz)"
+    );
+}
+
+/// The SSG's sound is one-sided; the steady part is taken out.
+#[test]
+fn a_steady_level_fades_away() {
+    let writes = chip_writes(&[(0x07, 0x3F), (0x08, 0x0F)]);
+    let mut nes = Nes::from_rom(&tone_rom(&writes, true)).unwrap();
+    let samples = sound(&mut nes, 30);
+    assert!(samples.iter().all(|s| s.abs() < 1e-3));
+}
+
+/// An attached board that is not used changes nothing in the console's sound.
+#[test]
+fn an_idle_chip_leaves_the_consoles_sound_alone() {
+    let pulse = [(0x4015, 1), (0x4000, 0xBF), (0x4002, 0xFD), (0x4003, 0)];
+    let mut with = Nes::from_rom(&tone_rom(&pulse, true)).unwrap();
+    let mut without = Nes::from_rom(&tone_rom(&pulse, false)).unwrap();
+    let (a, b) = (sound(&mut with, 30), sound(&mut without, 30));
+    assert!(peak_to_peak(&a) > 0.05);
+    // Not `assert_eq!`, which would print both streams in full.
+    let same = a == b;
+    assert!(same);
+}
+
+/// The expansion channel's mute and volume apply to the board.
+#[test]
+fn the_expansion_volume_applies() {
+    let full = {
+        let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+        peak_to_peak(&sound(&mut nes, 30))
+    };
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    nes.set_apu_channel_gain([1.0, 1.0, 1.0, 1.0, 1.0, 0.5]);
+    let half = peak_to_peak(&sound(&mut nes, 30));
+    assert!((half - full / 2.0).abs() < 0.01 * full, "{half} of {full}");
+    nes.set_apu_channel_mask(0x1F);
+    assert!(peak_to_peak(&sound(&mut nes, 30)) < 1e-3);
+}
+
+/// The sound goes on exactly after a load, sample for sample, with no click.
+#[test]
+fn the_sound_continues_after_a_restore() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    sound(&mut nes, 5);
+    let state = nes.snapshot();
+    let play = |nes: &mut Nes| {
+        for _ in 0..5 {
+            nes.run_frame();
+        }
+        nes.drain_audio()
+    };
+    let first = play(&mut nes);
+    nes.restore(&state).unwrap();
+    nes.drain_audio();
+    let same = first == play(&mut nes);
+    assert!(same, "differs after a load");
+    // And in a machine that has been off.
+    let mut other = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    other.restore(&state).unwrap();
+    other.drain_audio();
+    let same = first == play(&mut other);
+    assert!(same, "differs in another machine");
+    other.power_cycle();
+    other.drain_audio();
+    other.run_frame();
+    assert!(
+        peak_to_peak(&other.drain_audio()) < 0.3,
+        "no burst from before"
+    );
+}
+
+/// The louder balance is 1.5 times the default. It is the listener's setting: it
+/// stays through a load of a state saved without it, a reset and a power cycle.
+#[test]
+fn the_louder_setting_stays() {
+    use rustynes_core::{EPSM_LOUDER_LEVEL, EPSM_MIX_LEVEL};
+    let rom = tone_rom(&fm_sine(0xC0), true);
+    let mut nes = Nes::from_rom(&rom).unwrap();
+    let normal = peak_to_peak(&sound(&mut nes, 30));
+    let state = nes.snapshot();
+    let want = normal * EPSM_LOUDER_LEVEL / EPSM_MIX_LEVEL;
+    nes.set_epsm_louder(true);
+    for (name, step) in [
+        ("set", (|_, _| {}) as fn(&mut Nes, &[u8])),
+        ("load", |nes, state| nes.restore(state).unwrap()),
+        ("reset", |nes, _| nes.reset()),
+        ("power cycle", |nes, _| nes.power_cycle()),
+    ] {
+        step(&mut nes, &state);
+        let got = peak_to_peak(&sound(&mut nes, 30));
+        assert!(
+            (got - want).abs() < 0.01 * want,
+            "{name}: {got}, want {want}"
+        );
+    }
+    nes.set_epsm_louder(false);
+    let back = peak_to_peak(&sound(&mut nes, 30));
+    assert!((back - normal).abs() < 0.01 * normal);
+}
+
+/// The levels are a listening decision (the maintainer's, 2026-12-17). A change
+/// here is audible in every EPSM game and needs the same care.
+#[test]
+fn the_epsm_levels_are_pinned() {
+    use rustynes_core::{EPSM_LOUDER_LEVEL, EPSM_MIX_LEVEL};
+    assert_eq!((EPSM_MIX_LEVEL, EPSM_LOUDER_LEVEL), (1.0, 1.5));
+}
+
+/// A state from before the EPSM was saved, loaded while the chip is playing:
+/// the sound stops, with nothing left over in the resampler.
+#[test]
+fn a_state_without_the_section_silences_a_playing_chip() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    assert!(peak_to_peak(&sound(&mut nes, 10)) > 0.1);
+    let mut old = nes.snapshot();
+    let at = find(&old, b"EPSM").unwrap();
+    old[at..at + 4].copy_from_slice(b"????");
+    nes.restore(&old).unwrap();
+    nes.drain_audio();
+    for _ in 0..5 {
+        nes.run_frame();
+    }
+    assert!(peak_to_peak(&nes.drain_audio()) < 1e-6);
+}
+
+/// A damaged audio part, or a section of another version, refuses the whole state
+/// and says why.
+#[test]
+fn damaged_audio_and_other_versions_are_refused() {
+    let mut nes = running_timer();
+    let good = nes.snapshot();
+    let at = find(&good, b"EPSM").unwrap();
+    let audio = at + 4 + 1 + 4 + 13;
+    for (offset, bytes, reason) in [
+        (at + 4, &[1_u8][..], "version"),
+        (at + 4, &[3], "version"),
+        (audio, &[0xFF; 4], "audio"),
+        (audio + 4, &[0x7F; 4], "audio"),
+    ] {
+        let mut damaged = good.clone();
+        damaged[offset..offset + bytes.len()].copy_from_slice(bytes);
+        let refused = format!("{}", nes.restore(&damaged).unwrap_err());
+        assert!(refused.contains(reason), "{refused}");
+        assert!(nes.snapshot() == good);
+    }
 }

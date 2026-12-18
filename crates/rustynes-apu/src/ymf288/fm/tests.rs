@@ -562,3 +562,10 @@ fn uneven_runs_make_the_same_samples() {
         assert_eq!(whole.fm_output(), pieces.fm_output(), "sample {n}");
     }
 }
+
+/// The bound on saved outputs is the operator's real peak.
+#[test]
+fn the_loudest_operator_is_known() {
+    let peak = (0..1024).map(|phase| super::operator(phase, 0)).max();
+    assert_eq!(peak, Some(super::LOUDEST_OPERATOR.cast_signed()));
+}

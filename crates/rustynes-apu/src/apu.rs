@@ -803,6 +803,41 @@ impl Apu {
         self.blip.drain(out)
     }
 
+    /// Attach an expansion board whose sound joins after the console's output
+    /// filters (v3.7.5: the EPSM), or silence the one attached.
+    pub fn attach_board(&mut self) {
+        self.blip.attach_board();
+    }
+
+    /// The board's level for the coming cycle, in the mixer's units. Call it
+    /// before the cycle's tick. The expansion channel's mute and volume apply.
+    pub fn set_board_level(&mut self, level: f32) {
+        let heard = if self.channel_mask & (1 << 5) != 0 {
+            level * self.channel_gain[5]
+        } else {
+            0.0
+        };
+        self.blip.set_board_level(heard);
+    }
+
+    /// The board's part of the audio state, for its own save-state section.
+    #[must_use]
+    pub fn board_audio_state(&self) -> Option<crate::BoardAudioState> {
+        self.blip.board_state()
+    }
+
+    /// Read a saved [`Self::board_audio_state`] back, refusing impossible values;
+    /// see [`BlipBuf::board_state_from_bytes`].
+    #[must_use]
+    pub fn board_audio_state_from_bytes(&self, bytes: &[u8]) -> Option<crate::BoardAudioState> {
+        self.blip.board_state_from_bytes(bytes)
+    }
+
+    /// Install a [`Self::board_audio_state`]. Call it after [`Self::restore`].
+    pub fn set_board_audio_state(&mut self, state: &crate::BoardAudioState) {
+        self.blip.set_board_state(state);
+    }
+
     /// Internal plumbing for transactional restore; not a frontend API.
     /// Drain audio with [`Self::drain_audio`] / [`Self::drain_audio_into`].
     ///
