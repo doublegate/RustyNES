@@ -164,6 +164,7 @@ this project previously mislabeled the second as the first.
 | higan | GPL-3.0-or-later | Scheduler-structure reference / oracle |
 | ares | ISC (corrected 2026-11-15 from BSD-2-Clause / Apache-2.0) | Palette-integration reference (§1) / oracle |
 | TriCNES | MIT | Incorporated (§5) **and** timing-calibration reference (§4) |
+| MAME 0.289 (binary) | GPL-2.0-or-later (the build used) | Oracle only, v3.7.5 EPSM: the released binary was run on register scripts and sample data this project wrote, and its audio output recorded; no source read |
 
 **GeraNES specifically (honest note).** Some in-source comments previously cited
 GeraNES *source* files, functions, and even quoted a line (e.g. a mapper
@@ -377,6 +378,23 @@ earlier document did.
   cross-reference; this is an attribution/fidelity matter, not a GPL one.
 
 ---
+
+### The EPSM's YMF288 (v3.7.5): its sources, as the author states them
+
+`crates/rustynes-apu/src/ymf288.rs` and `ymf288/` were written for v3.7.5 from
+Yamaha's documents (the YMF288 data sheet and the YM2608 application manual and
+data sheet), the nesdev wiki's EPSM pages, the Dialogic ADPCM application note
+(1988) for the rhythm decoder's step table, and measurements of two released
+emulator *binaries* run as black boxes: MAME 0.289 (FM details and the drum
+decoder, from register scripts and sample data written for this project) and
+MesenCE 2.2.1 (the board's interrupt, levels and gate G3's comparison). No
+emulator or synthesis-library source was read for it: not MAME's, MesenCE's,
+ymfm, Nuked-OPN, Genesis Plus GX, openMSX or any other. Where the documents and
+a black box disagree, the code follows the documents, and each disagreement is
+listed in [`docs/epsm.md`](epsm.md). Yamaha's documents and rhythm ROM are not
+in the repository. This is the author's account and has not been reviewed by
+anyone outside the project; it is recorded so that a reviewer can check it,
+not as a certification.
 
 ## 5. Incorporated permissive components
 
