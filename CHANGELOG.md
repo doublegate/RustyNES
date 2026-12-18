@@ -41,6 +41,10 @@ cycle-accurate core later replaced.
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
+- **A Lua script's WebSocket can no longer grow memory without limit.** A script
+  that sent faster than the other side read kept every message. At most 1,024
+  messages and 4 MiB now wait; past that `comm.ws_send` drops the new message
+  and the first drop is reported (`T-SCRIPT-WS-BOUNDS`).
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
