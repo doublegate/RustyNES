@@ -41,6 +41,10 @@ cycle-accurate core later replaced.
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
+- **Disk System games that rewrite their disk read it back correctly.** One game
+  stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
+  writes real gaps and the controller's own checksum, a rewritten block replaces
+  the old one, and a file added after the last one is kept in the saved disk.
 - **A save state taken while a Disk System game is writing keeps every byte.**
   Bytes written outside the blocks of the `.fds` image, to a gap or a checksum,
   were lost across a save and restore. The state now carries the disk surface

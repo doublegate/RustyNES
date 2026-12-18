@@ -21,7 +21,7 @@
 //!
 //! - **Disk write path**: with `$4025` in write mode (bit 2 clear), each
 //!   ~149-CPU-cycle byte-transfer tick stores the byte last written to `$4024`
-//!   into the inserted side at the head position, advances the head, raises the
+//!   on the medium at the head position, advances the head, raises the
 //!   byte-transfer flag/IRQ, and marks the disk image **dirty**.
 //! - **Multi-side eject/insert**: the inserted side is now an
 //!   `Option<usize>` (`None` = ejected). [`Fds::set_disk_side`] swaps sides; an
@@ -57,9 +57,10 @@
 //!
 //! - **Byte-stream disk medium with per-block CRC-16 on write**: reads present a
 //!   synthesized wire image (gap / `$80` start mark / block / CRC-16-KERMIT),
-//!   and each written block re-emits a fresh CRC-16 over its payload
-//!   ([`Fds::resynth_block_crc`]) — modelling the RP2C33 controller's per-block
-//!   CRC generator, so the medium stays self-consistent after a BIOS write.
+//!   and writes go to that image wherever the head is. Since v3.8.0 the
+//!   controller's CRC register is modelled: it sends a block's CRC when the
+//!   program asks for it (`$4025.D4`), zeros fill a gap being written, and the
+//!   raw `.fds` side is read back from the medium when the drive stops.
 //! - **Continuous analog head-seek / velocity model** ([`Fds::set_analog_head_seek`]):
 //!   an opt-in, default-OFF replacement for the fixed [`HEAD_RESEEK_CYCLES`]
 //!   not-ready window. The belt-driven head's rewind time becomes proportional
@@ -310,61 +311,91 @@ pub fn fds_crc32(data: &[u8]) -> u32 {
 }
 
 /// Lead-in gap length (in `$00` bytes) synthesized before the first block of a
-/// side. Hardware uses a long disk-start gap (≈26150-28300 bits ≈ 3300-3500
-/// bytes); the BIOS only requires "enough" zero bytes before the first `$80`
-/// start mark to settle its block-scan loop. A modest lead-in keeps the wire
-/// image small while still giving the loader its expected pre-disk gap.
-const WIRE_LEAD_IN_GAP: usize = 200;
+/// side: 4,902 bytes, the 408 ms gap a program leaves before it writes the first
+/// block (Brad Taylor's *FDS technical reference*, "writing first block on
+/// disk": wait for ready, 398 ms of gap, then the 10 ms every block starts
+/// with). The same text puts the first start mark about 40,000 bits after
+/// "ready" on typical disks. A block rewritten that way therefore lands on the
+/// one it replaces.
+///
+/// The read engine passes a gap at once, so its length moves no read.
+const WIRE_LEAD_IN_GAP: usize = 4_902;
 
 /// Inter-block gap length (in `$00` bytes) synthesized between consecutive
-/// blocks. Hardware uses ≥480 bits (≈60 bytes), 976 bits typical; the loader
-/// accepts a much smaller minimum (a few hundred bits). This value sits
-/// comfortably above the minimum the BIOS needs to re-detect a block start.
-const WIRE_BLOCK_GAP: usize = 100;
+/// blocks. *FDS disk format*: "Gap between blocks: At least 480 bits, 976 bits
+/// typical", ended by a single `1` bit. 976 bits are 122 bytes, the last of
+/// which is the `$80` start mark. It is also what the BIOS writes: 10 ms of
+/// zeros (120 bytes) and one zero byte before the mark, so a block it rewrites
+/// lands on the old one.
+const WIRE_BLOCK_GAP: usize = 121;
+
+/// Length (in `$00` bytes) of the gap kept after the last block, so a head past
+/// it reads `$00`.
+const WIRE_TRAILING_GAP: usize = 100;
+
+/// How far a write can extend a side's wire image. A disk holds more than its
+/// blocks: *FDS disk format* says "each side can hold more than 64KB", and the
+/// BIOS appends files after the last one. `BestEffort`: no source gives the
+/// true length, so this is the room the `.fds` format has, its 65,500 bytes
+/// plus the first and last gaps. A side whose image is longer keeps its length.
+const WIRE_CAPACITY: usize = WIRE_LEAD_IN_GAP + FDS_SIDE_LEN + WIRE_TRAILING_GAP;
+
+/// The gaps of the wire image before v3.8.0 (lead-in, then between blocks),
+/// needed to place the head of a v4 or v5 save state.
+const LEGACY_WIRE_GAPS: (usize, usize) = (200, 100);
 
 /// The FDS block start mark. On the medium each gap is terminated by a single
 /// `1` bit; in byte terms (little-endian) that is `$80`. The BIOS scans the bit
 /// stream for this mark to find the start of every block.
 const WIRE_START_MARK: u8 = 0x80;
 
-/// Synthesized FDS block descriptor: where a block's payload lives in the raw
-/// `.fds` side and where it (and its surrounding gap/mark/CRC) lands in the
-/// synthesized wire image. The mapping lets the write path translate a wire
-/// head position back to a raw side offset so persistence (`disk_image_bytes`)
-/// keeps working.
-#[derive(Debug, Clone, Copy)]
-struct WireBlock {
-    /// Offset of the block's first byte (its block-code byte) in the raw side.
-    raw_start: usize,
-    /// Block payload length in bytes (block-code byte included; CRC excluded —
-    /// it is not stored in the `.fds` form).
-    len: usize,
-    /// Offset in the wire image of this block's first payload byte (i.e. just
-    /// after its `$80` start mark).
-    wire_payload_start: usize,
-}
-
-/// CRC-16/KERMIT (a.k.a. CRC-16/CCITT, reflected, poly 0x8408) over the start
-/// mark + block bytes, matching the FDS RP2C33 block CRC. The BIOS does not
-/// verify it for the standard load path, but synthesizing a correct value keeps
-/// the wire image faithful and avoids tripping `$4030.D4` on stricter loaders.
-fn fds_block_crc(start_mark: u8, block: &[u8]) -> u16 {
-    let mut crc: u16 = 0;
-    let update = |byte: u8, crc: &mut u16| {
-        *crc ^= u16::from(byte);
-        for _ in 0..8 {
-            let carry = *crc & 1 != 0;
-            *crc >>= 1;
-            if carry {
-                *crc ^= 0x8408;
-            }
-        }
-    };
-    update(start_mark, &mut crc);
-    for &b in block {
-        update(b, &mut crc);
+/// One byte of the FDS block CRC: CRC-16/KERMIT (a.k.a. CRC-16/CCITT,
+/// reflected, poly 0x8408), initial value 0 (*FDS disk format*, "CRCs"). This
+/// is the RP2C33's CRC register; a `0` byte leaves a zero register alone, so
+/// the gap before a start mark does not count.
+const fn fds_crc_step(mut crc: u16, byte: u8) -> u16 {
+    crc ^= byte as u16;
+    let mut bit = 0;
+    while bit < 8 {
+        crc = if crc & 1 != 0 {
+            (crc >> 1) ^ 0x8408
+        } else {
+            crc >> 1
+        };
+        bit += 1;
     }
     crc
+}
+
+/// The CRC of a block: over its start mark, which the calculation includes,
+/// and its bytes.
+fn fds_block_crc(start_mark: u8, block: &[u8]) -> u16 {
+    block
+        .iter()
+        .fold(fds_crc_step(0, start_mark), |crc, &b| fds_crc_step(crc, b))
+}
+
+/// The length of the block that starts at `bytes[0]`, its code byte included,
+/// or `None` if that is not a block code. `pending_file_size` carries a file
+/// header's size to the data block that follows it.
+fn fds_block_len(bytes: &[u8], pending_file_size: &mut Option<usize>) -> Option<usize> {
+    match bytes.first()? {
+        0x01 => Some(56),
+        0x02 => Some(2),
+        0x03 => {
+            // File size lives at header offset 13-14 (LE u16); remember it
+            // for the file-data block that must follow.
+            let size = bytes
+                .get(13..15)
+                .map_or(0, |s| usize::from(s[0]) | (usize::from(s[1]) << 8));
+            *pending_file_size = Some(size);
+            Some(16)
+        }
+        0x04 => Some(1 + pending_file_size.take().unwrap_or(0)),
+        // Any other leading byte (most commonly $00 trailing padding) ends
+        // the structured region of the side.
+        _ => None,
+    }
 }
 
 /// Walk a raw `.fds` side and return its block descriptors in stream order.
@@ -382,34 +413,8 @@ fn fds_block_crc(start_mark: u8, block: &[u8]) -> u16 {
 fn parse_side_blocks(side: &[u8]) -> Vec<(usize, usize)> {
     let mut blocks = Vec::new();
     let mut pos = 0usize;
-    let mut pending_file_size: Option<usize> = None;
-    loop {
-        if pos >= side.len() {
-            break;
-        }
-        let code = side[pos];
-        let len = match code {
-            0x01 => 56,
-            0x02 => 2,
-            0x03 => {
-                // File size lives at header offset 13-14 (LE u16); remember it
-                // for the file-data block that must follow.
-                let size = if pos + 15 <= side.len() {
-                    usize::from(side[pos + 13]) | (usize::from(side[pos + 14]) << 8)
-                } else {
-                    0
-                };
-                pending_file_size = Some(size);
-                16
-            }
-            0x04 => {
-                let size = pending_file_size.take().unwrap_or(0);
-                1 + size
-            }
-            // Any other leading byte (most commonly $00 trailing padding) ends
-            // the structured region of the side.
-            _ => break,
-        };
+    let mut pending_file_size = None;
+    while let Some(len) = fds_block_len(&side[pos..], &mut pending_file_size) {
         if pos + len > side.len() {
             // A declared block runs past the end of the side: clamp and stop.
             blocks.push((pos, side.len() - pos));
@@ -417,6 +422,43 @@ fn parse_side_blocks(side: &[u8]) -> Vec<(usize, usize)> {
         }
         blocks.push((pos, len));
         pos += len;
+    }
+    blocks
+}
+
+/// Walk a wire image the way a loader does and return its blocks as
+/// `(payload start, length)`: pass the gap, take the start mark, take the block
+/// its code and header describe, pass the two CRC bytes. The inverse of
+/// [`build_side_wire`], for a medium that has been written to.
+///
+/// The walk ends at the first gap that no block follows. A block that runs past
+/// the wire, or past what a `.fds` side can hold, is cut there and ends it.
+fn parse_wire_blocks(wire: &[u8]) -> Vec<(usize, usize)> {
+    let mut blocks = Vec::new();
+    let mut pos = 0usize;
+    let mut raw_len = 0usize;
+    let mut pending_file_size = None;
+    loop {
+        while wire.get(pos) == Some(&0x00) {
+            pos += 1;
+        }
+        if wire.get(pos) != Some(&WIRE_START_MARK) {
+            break;
+        }
+        let start = pos + 1;
+        let Some(len) = fds_block_len(&wire[start..], &mut pending_file_size) else {
+            break;
+        };
+        let kept = len.min(wire.len() - start).min(FDS_SIDE_LEN - raw_len);
+        if kept == 0 {
+            break;
+        }
+        blocks.push((start, kept));
+        raw_len += kept;
+        pos = start + len + 2;
+        if kept < len {
+            break;
+        }
     }
     blocks
 }
@@ -430,13 +472,11 @@ fn parse_side_blocks(side: &[u8]) -> Vec<(usize, usize)> {
 /// run of trailing `$00` so the wire image always ends in a gap (so the head
 /// sitting at the inner track reads `$00`).
 ///
-/// Returns the wire bytes plus the [`WireBlock`] descriptors mapping each
-/// block's wire payload region back to its raw side offset (used by the write
-/// path to persist BIOS-written blocks into the raw `.fds` side).
-fn build_side_wire(side: &[u8]) -> (Vec<u8>, Vec<WireBlock>) {
+/// [`parse_wire_blocks`] reads the blocks back out of it.
+fn build_side_wire(side: &[u8]) -> Vec<u8> {
     let raw_blocks = parse_side_blocks(side);
-    let mut wire = Vec::with_capacity(side.len() + raw_blocks.len() * 32 + WIRE_LEAD_IN_GAP);
-    let mut map = Vec::with_capacity(raw_blocks.len());
+    let framing = WIRE_BLOCK_GAP + 1 + 2;
+    let mut wire = Vec::with_capacity(WIRE_CAPACITY + raw_blocks.len() * framing);
     for (i, &(raw_start, len)) in raw_blocks.iter().enumerate() {
         let gap = if i == 0 {
             WIRE_LEAD_IN_GAP
@@ -445,22 +485,39 @@ fn build_side_wire(side: &[u8]) -> (Vec<u8>, Vec<WireBlock>) {
         };
         wire.resize(wire.len() + gap, 0x00);
         wire.push(WIRE_START_MARK);
-        let wire_payload_start = wire.len();
         let block = &side[raw_start..raw_start + len];
         wire.extend_from_slice(block);
         let crc = fds_block_crc(WIRE_START_MARK, block);
-        wire.push((crc & 0xFF) as u8);
-        wire.push((crc >> 8) as u8);
-        map.push(WireBlock {
-            raw_start,
-            len,
-            wire_payload_start,
-        });
+        wire.extend_from_slice(&crc.to_le_bytes());
     }
     // Trailing gap so the head reads `$00` past the last block instead of
     // running straight off the end (a small, fixed tail is enough).
-    wire.resize(wire.len() + WIRE_BLOCK_GAP, 0x00);
-    (wire, map)
+    wire.resize(wire.len() + WIRE_TRAILING_GAP, 0x00);
+    wire
+}
+
+/// Move a wire position saved by v4 or v5 (shorter gaps, [`LEGACY_WIRE_GAPS`])
+/// to the same place in today's image of `side`: the same byte of a block, its
+/// mark or its CRC, or the same distance into a gap.
+fn translate_legacy_head(side: &[u8], head: usize) -> usize {
+    let (mut old, mut new) = (0usize, 0usize);
+    for (i, (_, len)) in parse_side_blocks(side).into_iter().enumerate() {
+        let (old_gap, new_gap) = if i == 0 {
+            (LEGACY_WIRE_GAPS.0, WIRE_LEAD_IN_GAP)
+        } else {
+            (LEGACY_WIRE_GAPS.1, WIRE_BLOCK_GAP)
+        };
+        // The block with its mark and CRC, after its gap.
+        let (old_end, new_end) = (old + old_gap + len + 3, new + new_gap + len + 3);
+        if head < old + old_gap {
+            break;
+        }
+        if head < old_end {
+            return new_end - (old_end - head);
+        }
+        (old, new) = (old_end, new_end);
+    }
+    new + (head - old)
 }
 
 /// A structural fault found by [`Fds::medium_write_verify`] while walking a
@@ -1216,6 +1273,9 @@ enum TransferState {
     Reading,
     /// Storing bytes to the current side (`$4025` write mode).
     Writing,
+    /// Write mode with the CRC unit off: the head moves and zeros go to the
+    /// disk, with no transfer flag. This is how a program writes a gap.
+    WritingGap,
 }
 
 /// One record in the optional FDS read-stream trace.
@@ -1261,13 +1321,12 @@ pub struct Fds {
     /// Read/write head position. This is an offset into the **wire image** of
     /// the currently inserted side ([`Fds::wire`]) — the synthesized gap /
     /// start-mark / block / CRC stream the BIOS scans — not a raw `.fds` side
-    /// offset. The write path maps it back to a raw side offset via
-    /// [`Fds::wire_map`].
+    /// offset.
     head: usize,
     /// Synthesized wire image of the currently inserted side (gap / `$80` /
-    /// block / CRC). Empty when ejected. Rebuilt on every insert/side-swap and
-    /// after the disk contents change (a BIOS save), so reads always present the
-    /// hardware wire format the loader expects.
+    /// block / CRC). Empty when ejected. Built from the raw side on every
+    /// insert/side-swap, and from then on the medium itself: writes land here,
+    /// and the raw side is read back from it.
     wire: Vec<u8>,
     /// Whether [`Fds::wire`] holds bytes written since it was last built. A
     /// write can land where the raw side has no place for it (a CRC, a gap), so
@@ -1275,14 +1334,18 @@ pub struct Fds {
     /// state carries it (`T-FDS-STATE-WIRE-EDITS`).
     wire_edited: bool,
     /// Bytes the save state reserves for the wire image, fixed at construction:
-    /// the longest wire any side of this disk builds. It is written even while
+    /// [`WIRE_CAPACITY`], or the longest wire any side of this disk builds if
+    /// that is longer. It is written even while
     /// the wire is unedited, so a state's length does not change in play
     /// (libretro asks for the length once, at load).
     wire_state_len: usize,
-    /// Per-block wire→raw mapping for the currently inserted side's [`Fds::wire`].
-    /// Lets [`Fds::store_byte`] translate the wire head position back into the
-    /// raw side offset so BIOS-written block payloads persist to `.fds`.
-    wire_map: Vec<WireBlock>,
+    /// Whether the wire holds writes the raw `.fds` side does not have yet. A
+    /// write can land anywhere, so the raw side is read back from the wire when
+    /// the drive stops or the side is taken out ([`Fds::commit_wire`]).
+    wire_uncommitted: bool,
+    /// The RP2C33's CRC register during a write: over every byte written since
+    /// `$4025.D6` rose, and shifted out while `$4025.D4` is set.
+    write_crc: u16,
     /// Whether the drive has completed its spin-up since the last insert. The
     /// long spin-up not-ready window opens only on the FIRST motor-on after an
     /// insert (the cold spin-up the BIOS reset disk-check waits for). The BIOS
@@ -1348,16 +1411,6 @@ pub struct Fds {
     sound_io_enabled: bool,
     /// $4024 — last written disk write byte (write path is Stage 2).
     write_data: u8,
-    /// `write_data` was programmed while `$4025.D4` (CRC transfer) was clear
-    /// and has not been transferred yet. The wiki's `$4024` is "the next 8-bit
-    /// quantity to load into the shift register (next time the byte transfer
-    /// flag raises)", so such a byte goes out as data on its transfer even if
-    /// the program raises D4 first (a block's last byte, written just before
-    /// the CRC transfer). A `$4024` write made while D4 is already set only
-    /// acknowledges the flag: those transfers carry the controller's CRC. The
-    /// rule is the same at every head position. Saved in the disk-flags byte
-    /// (bit 3).
-    write_latch_pending: bool,
     /// $4025 control register (raw last write, for debug + bit decode).
     control: u8,
     /// $4026 external connector output latch.
@@ -1438,18 +1491,17 @@ impl Fds {
             )));
         }
         // Synthesize the wire image for the power-on inserted side (side 0).
-        let (wire, wire_map) = if disk.side_count() > 0 {
+        let wire = if disk.side_count() > 0 {
             build_side_wire(disk.side(0))
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
         // Resolve the per-game timing quirk from the disk-image CRC-32 (over the
         // headerless side bytes, matching `disk_image_bytes`).
         let quirk = quirk_for_crc(fds_crc32(&disk.to_bytes()));
         let wire_state_len = (0..disk.side_count())
-            .map(|i| build_side_wire(disk.side(i)).0.len())
-            .max()
-            .unwrap_or(0);
+            .map(|i| build_side_wire(disk.side(i)).len())
+            .fold(WIRE_CAPACITY, usize::max);
         Ok(Self {
             prg_ram: vec![0u8; PRG_RAM_LEN].into_boxed_slice(),
             chr_ram: vec![0u8; CHR_RAM_LEN].into_boxed_slice(),
@@ -1460,7 +1512,8 @@ impl Fds {
             wire,
             wire_edited: false,
             wire_state_len,
-            wire_map,
+            wire_uncommitted: false,
+            write_crc: 0,
             disk_dirty: false,
             write_protected: false,
             timer_reload: 0,
@@ -1470,7 +1523,6 @@ impl Fds {
             disk_io_enabled: false,
             sound_io_enabled: false,
             write_data: 0,
-            write_latch_pending: false,
             control: 0,
             ext_output: 0,
             motor_on: false,
@@ -1543,6 +1595,21 @@ impl Fds {
             // Write mode: motor state is irrelevant.
             TransferState::Writing
         };
+        // Write mode with the CRC unit off: "While this bit is 0, data in $4024
+        // is ignored, and a stream of 0's is written to the disk instead"
+        // (Brad Taylor, $4025 bit 6). The BIOS creates every gap this way
+        // (WriteBlkType). It needs a turning disk: the motor on and $4025.D0 at
+        // "scan", as the BIOS keeps it.
+        let desired = if ready
+            && !self.read_mode
+            && !self.crc_enabled
+            && self.motor_on
+            && self.transfer_reset
+        {
+            TransferState::WritingGap
+        } else {
+            desired
+        };
         if self.transfer != desired {
             self.transfer = desired;
             if desired != TransferState::Idle {
@@ -1563,9 +1630,6 @@ impl Fds {
     /// the read register, raise the byte-transfer flag (and IRQ if enabled), and
     /// move the head forward.
     fn deliver_byte(&mut self) {
-        // A read byte time also passes the `$4024` load point, so a latch
-        // programmed before it is no longer pending data for a later write.
-        self.write_latch_pending = false;
         if self.inserted_side.is_some() {
             // When re-syncing to a block, the controller bit-shifts past the
             // gap ($00 run) and its terminating $80 start mark in hardware
@@ -1615,107 +1679,109 @@ impl Fds {
         }
     }
 
-    /// Rebuild the wire image + block map for the currently inserted side from
-    /// the raw `.fds` side contents. Called on insert/side-swap and after a BIOS
-    /// write changes the disk, so reads always present the up-to-date wire form.
+    /// Build the wire image of the currently inserted side from the raw `.fds`
+    /// side contents, on an insert, a side-swap or a state load.
     fn rebuild_wire(&mut self) {
         self.wire_edited = false;
+        self.wire_uncommitted = false;
         match self.inserted_side {
             Some(idx) if idx < self.disk.side_count() => {
-                let (wire, map) = build_side_wire(self.disk.side(idx));
-                self.wire = wire;
-                self.wire_map = map;
+                self.wire = build_side_wire(self.disk.side(idx));
             }
-            _ => {
-                self.wire.clear();
-                self.wire_map.clear();
-            }
+            _ => self.wire.clear(),
         }
     }
 
-    /// Map a wire head position to the raw side offset it corresponds to, when
-    /// the head sits inside a block's payload region. Returns `None` for gap /
-    /// start-mark / CRC positions (writes there modify only the synthesized
-    /// framing, which is regenerated from the raw side, so they are dropped).
-    fn wire_head_to_raw(&self, wire_pos: usize) -> Option<usize> {
-        for blk in &self.wire_map {
-            if wire_pos >= blk.wire_payload_start && wire_pos < blk.wire_payload_start + blk.len {
-                return Some(blk.raw_start + (wire_pos - blk.wire_payload_start));
-            }
+    /// The raw `.fds` side the wire image now holds: the blocks a loader would
+    /// find, one after the other.
+    ///
+    /// Bytes of the old image after its last block are not on the wire and are
+    /// kept where they are, unless the blocks now reach them. `None` if the side
+    /// no longer opens with a whole disk-info block: the `.fds` format cannot
+    /// hold such a side, so the caller keeps the image it has.
+    fn side_from_wire(&self) -> Option<Vec<u8>> {
+        let old = self.disk.side(self.inserted_side?);
+        let blocks = parse_wire_blocks(&self.wire);
+        let &(first, _) = blocks.first()?;
+        if self.wire[first] != 0x01 {
+            return None;
         }
-        None
+        let mut side = old.to_vec();
+        let mut end = 0;
+        for (start, len) in blocks {
+            side[end..end + len].copy_from_slice(&self.wire[start..start + len]);
+            end += len;
+        }
+        let old_end = parse_side_blocks(old)
+            .last()
+            .map_or(0, |&(at, len)| at + len);
+        if end < old_end {
+            side[end..old_end].fill(0);
+        }
+        Some(side)
     }
 
-    /// Advance the disk-write engine by one byte: store the byte last written to
-    /// `$4024` into the inserted side at the head position, mark the image
-    /// dirty, raise the byte-transfer flag (and IRQ if enabled), and move the
-    /// head forward. A write-protected disk drops the byte (the medium is not
-    /// modified) but still advances the transfer machinery so timing-dependent
-    /// BIOS code is unaffected. CRC/gap bytes are not synthesized (Stage-1
-    /// simplification) — only the raw `$4024` byte stream lands on the medium.
-    fn store_byte(&mut self) {
-        if let Some(idx) = self.inserted_side {
-            if self.head < self.wire.len() {
-                if !self.write_protected {
-                    // The BIOS write stream is itself the wire format (gap,
-                    // start mark, block bytes, CRC). Land the byte on the wire
-                    // image, and when it falls inside a block payload, mirror it
-                    // into the raw `.fds` side so the modified disk persists. The
-                    // BIOS writes whole blocks back to the same position it read
-                    // them, so the existing block geometry stays valid.
-                    let raw_off = self.wire_head_to_raw(self.head);
-                    let written_pos = self.head;
-                    // `$4025.D4` set ("CRC Transfer Control (1: transfer CRC
-                    // value)", nesdev_wiki/Family_Computer_Disk_System): the
-                    // controller shifts out its own CRC here, not the `$4024`
-                    // latch. That CRC is the one `resynth_block_crc` already
-                    // placed after the block's payload, so a framing position
-                    // (CRC, or the gap after it while the bit stays set) keeps
-                    // what the wire holds. Storing the stale latch there broke
-                    // the block's CRC and the next block's lead-in (Tobidase
-                    // Daisakusen's file-amount rewrite looped on it).
-                    //
-                    // v3.7.4 (ledger 3.141 of the MiSTer sibling): the rule no
-                    // longer depends on WHERE the head is. A byte programmed
-                    // into `$4024` while D4 was clear is data even when D4
-                    // rises before it loads ("the next 8-bit quantity to load
-                    // into the shift register"), so it is stored at a gap
-                    // position too; a D4-set transfer of a latch written after
-                    // D4 rose (an acknowledgement) stores nothing, inside a
-                    // payload too. Previously a payload position always took
-                    // the latch and a gap position never did, so the same
-                    // write sequence gave $00, the byte, or the image's CRC
-                    // depending on its alignment with the synthesized wire.
-                    let crc_transfer = (self.control & 0x10) != 0;
-                    let stores_data = !crc_transfer || self.write_latch_pending;
-                    if stores_data {
-                        self.wire[self.head] = self.write_data;
-                        self.wire_edited = true;
-                    }
-                    if stores_data
-                        && let Some(off) = raw_off
-                        && off < self.disk.side(idx).len()
-                    {
-                        self.disk.side_mut(idx)[off] = self.write_data;
-                        // The FDS controller emits a fresh CRC-16 after each
-                        // block it writes; re-synthesize this block's stored CRC
-                        // over its (now-updated) payload so the medium stays
-                        // self-consistent — the synthetic write-verify oracle and
-                        // any $4030.D4-checking loader then see a valid block.
-                        self.resynth_block_crc(written_pos);
-                    }
-                    self.disk_dirty = true;
-                }
-                self.head += 1;
-            } else {
-                self.end_of_head = true;
-            }
-        } else {
+    /// Read the raw `.fds` side back from the wire if it has been written to.
+    /// Called when the drive stops or the side is taken out, not per byte:
+    /// halfway through a write the medium has no valid block there, and an
+    /// image taken then would lose every file after it.
+    fn commit_wire(&mut self) {
+        if !self.wire_uncommitted {
+            return;
+        }
+        self.wire_uncommitted = false;
+        if let (Some(idx), Some(side)) = (self.inserted_side, self.side_from_wire()) {
+            self.disk.side_mut(idx).copy_from_slice(&side);
+            self.disk_dirty = true;
+        }
+    }
+
+    /// Write one byte to the medium at the head and move the head on. The wire
+    /// grows as needed, up to [`WIRE_CAPACITY`]; there the head is at the inner
+    /// track. A write-protected disk keeps its contents.
+    fn put_wire_byte(&mut self, byte: u8) {
+        if self.inserted_side.is_none() || self.head >= self.wire.len().max(WIRE_CAPACITY) {
             self.end_of_head = true;
+            return;
         }
-        // This byte time consumed the latch: a later D4-set transfer carries
-        // the CRC unless the program hands over new data first.
-        self.write_latch_pending = false;
+        let len = (self.head + 1 + WIRE_TRAILING_GAP).min(WIRE_CAPACITY);
+        if self.wire.len() < len {
+            self.wire.resize(len, 0x00);
+            self.wire_edited = true;
+        }
+        if !self.write_protected {
+            self.wire[self.head] = byte;
+            self.wire_edited = true;
+            self.wire_uncommitted = true;
+            self.disk_dirty = true;
+        }
+        self.head += 1;
+    }
+
+    /// Advance the disk-write engine by one byte: send a byte to the medium and
+    /// raise the byte-transfer flag (and IRQ if enabled).
+    ///
+    /// The byte is the one last written to `$4024`, or, while `$4025.D4` ("CRC
+    /// Transfer Control (1: transfer CRC value)") is set, the next byte of the
+    /// CRC register: "this instructs the 2C33 to pipe the current contents of
+    /// the CRC register to the disk (data in $4024 is effectively ignored during
+    /// this time)" (Brad Taylor, *FDS technical reference*). The low byte goes
+    /// first; an empty register sends zeros.
+    ///
+    /// `$4024` is ignored even if it was written before D4 rose. The BIOS proves
+    /// it: EndOfBlkWrite waits for the last data byte to load, which writes
+    /// `$4024` once more, and only then sets D4. Were that extra write sent, every
+    /// block a BIOS saves would fail its CRC. v3.7.4 and v3.7.5 sent it.
+    fn store_byte(&mut self) {
+        let byte = if self.control & 0x10 != 0 {
+            let [low, high] = self.write_crc.to_le_bytes();
+            self.write_crc = u16::from(high);
+            low
+        } else {
+            self.write_crc = fds_crc_step(self.write_crc, self.write_data);
+            self.write_data
+        };
+        self.put_wire_byte(byte);
         self.byte_transfer_flag = true;
         if self.irq_on_transfer {
             self.irq_pending = true;
@@ -1745,37 +1811,6 @@ impl Fds {
         base.saturating_add(self.quirk.extra_reseek_cycles)
     }
 
-    /// Re-emit the per-block CRC-16 for the block whose payload contains wire
-    /// offset `wire_pos`, recomputing it over the block's current payload bytes.
-    ///
-    /// Real FDS hardware appends a fresh CRC-16 immediately after each block it
-    /// writes; the RP2C33 controller's CRC generator runs continuously over the
-    /// block stream and the two CRC bytes it emits close the block. Modelling
-    /// that keeps the synthesized wire image self-consistent after a BIOS write:
-    /// once the last payload byte of a block lands, its stored CRC matches a
-    /// recomputation, so [`Self::medium_write_verify`] (and any stricter loader
-    /// that checks `$4030.D4`) sees a valid block. Gap / start-mark / CRC
-    /// positions map to no block payload and are skipped (their framing is
-    /// regenerated from the raw side on the next [`Self::rebuild_wire`]).
-    fn resynth_block_crc(&mut self, wire_pos: usize) {
-        for blk in &self.wire_map {
-            let payload_end = blk.wire_payload_start + blk.len;
-            if wire_pos >= blk.wire_payload_start && wire_pos < payload_end {
-                // The two CRC bytes sit immediately after the payload on the
-                // wire (build_side_wire lays them out `[block][crc_lo][crc_hi]`).
-                if payload_end + 1 < self.wire.len() {
-                    let crc = fds_block_crc(
-                        WIRE_START_MARK,
-                        &self.wire[blk.wire_payload_start..payload_end],
-                    );
-                    self.wire[payload_end] = (crc & 0xFF) as u8;
-                    self.wire[payload_end + 1] = (crc >> 8) as u8;
-                }
-                return;
-            }
-        }
-    }
-
     /// Walk the synthesized wire image of the currently inserted side and verify
     /// every block's gap / start-mark framing and per-block CRC-16 round-trips —
     /// the **synthetic FDS write-verify oracle** (v2.2.0 "Capstone").
@@ -1794,27 +1829,16 @@ impl Fds {
     /// CRC mismatch, truncated block, or a corrupted inter-block gap). Returns
     /// `Ok(())` when no side is inserted (nothing to verify).
     pub fn medium_write_verify(&self) -> Result<(), FdsMediumError> {
-        for (block, blk) in self.wire_map.iter().enumerate() {
-            // The `$80` start mark sits one byte before the payload.
-            if blk.wire_payload_start == 0
-                || self.wire[blk.wire_payload_start - 1] != WIRE_START_MARK
-            {
-                return Err(FdsMediumError::MissingStartMark {
-                    block,
-                    wire_pos: blk.wire_payload_start.saturating_sub(1),
-                });
-            }
-            let payload_end = blk.wire_payload_start + blk.len;
+        let blocks = parse_wire_blocks(&self.wire);
+        let mut pos = 0;
+        for (block, &(start, len)) in blocks.iter().enumerate() {
+            let payload_end = start + len;
             // Payload + its two CRC bytes must fit inside the wire.
-            if payload_end + 1 >= self.wire.len() {
+            let Some(&[low, high]) = self.wire.get(payload_end..payload_end + 2) else {
                 return Err(FdsMediumError::Truncated { block });
-            }
-            let expected = fds_block_crc(
-                WIRE_START_MARK,
-                &self.wire[blk.wire_payload_start..payload_end],
-            );
-            let stored =
-                u16::from(self.wire[payload_end]) | (u16::from(self.wire[payload_end + 1]) << 8);
+            };
+            let expected = fds_block_crc(WIRE_START_MARK, &self.wire[start..payload_end]);
+            let stored = u16::from_le_bytes([low, high]);
             if stored != expected {
                 return Err(FdsMediumError::CrcMismatch {
                     block,
@@ -1822,25 +1846,22 @@ impl Fds {
                     expected,
                 });
             }
-            // The gap before this block (from the prior block's CRC end, or the
-            // start of the wire) must be all `$00`.
-            let gap_start = if block == 0 {
-                0
-            } else {
-                let prev = &self.wire_map[block - 1];
-                prev.wire_payload_start + prev.len + 2
-            };
-            let mark_pos = blk.wire_payload_start - 1;
-            for (i, &b) in self.wire[gap_start..mark_pos].iter().enumerate() {
-                if b != 0x00 {
-                    return Err(FdsMediumError::GapNotZero {
-                        block,
-                        wire_pos: gap_start + i,
-                    });
-                }
-            }
+            pos = payload_end + 2;
         }
-        Ok(())
+        // After the last block nothing but gap may follow. A byte right after
+        // a CRC is in a gap; one after some gap is where a mark should be.
+        let block = blocks.len();
+        match self.wire[pos..].iter().position(|&b| b != 0x00) {
+            None => Ok(()),
+            Some(0) => Err(FdsMediumError::GapNotZero {
+                block,
+                wire_pos: pos,
+            }),
+            Some(gap) => Err(FdsMediumError::MissingStartMark {
+                block,
+                wire_pos: pos + gap,
+            }),
+        }
     }
 
     /// Enable or disable the continuous analog head-seek model (default off).
@@ -2041,6 +2062,10 @@ impl Fds {
         self.read_mode = (value & 0x04) != 0;
         self.crc_control = (value & 0x20) != 0;
         self.crc_enabled = (value & 0x40) != 0;
+        if !self.crc_enabled {
+            // "Disabling the CRC resets its state."
+            self.write_crc = 0;
+        }
         if self.motor_on && !was_motor_on {
             if self.spun_up {
                 // A motor RESTART after the cold spin-up. The belt-driven drive
@@ -2088,6 +2113,7 @@ impl Fds {
             // the next motor-on's re-seek window by that distance (belt
             // velocity). The fixed-window model ignores this field.
             self.pre_rewind_head = self.head;
+            self.commit_wire();
             self.head = 0;
             self.end_of_head = false;
             self.read_skipping_gap = true;
@@ -2279,25 +2305,22 @@ impl Fds {
         self.trace_event(2, side.map_or(0xFF, |s| s as u8));
         match side {
             Some(i) if i < self.disk.side_count() => {
+                self.commit_wire();
                 self.inserted_side = Some(i);
                 self.head = 0;
                 self.end_of_head = false;
                 self.insert_not_ready = INSERT_NOT_READY_CYCLES;
                 // A freshly inserted disk must spin up on the next motor-on.
                 self.spun_up = false;
-                // A byte handed to `$4024` for the old medium is not data for
-                // the new one: an insert or swap abandons it.
-                self.write_latch_pending = false;
                 self.rebuild_wire();
             }
             Some(_) => { /* out of range: ignore */ }
             None => {
+                self.commit_wire();
                 self.inserted_side = None;
                 self.insert_not_ready = 0;
                 self.end_of_head = false;
                 self.spun_up = false;
-                // An eject abandons a pending `$4024` byte too.
-                self.write_latch_pending = false;
                 self.rebuild_wire();
             }
         }
@@ -2350,11 +2373,7 @@ impl Fds {
         self.disk_dirty = (disk_flags & 0x01) != 0;
         self.write_protected = (disk_flags & 0x02) != 0;
         self.spun_up = (disk_flags & 0x04) != 0;
-        // Bit 3 (v3.7.4): a `$4024` byte programmed before `$4025.D4` rose and
-        // not yet transferred. Older blobs leave it clear, which restores as
-        // "no data pending": identical to them unless saved inside the one
-        // byte time between a block's last `$4024` write and its transfer.
-        self.write_latch_pending = (disk_flags & 0x08) != 0;
+        // Bit 3 was v3.7.4's pending `$4024` byte; v6 leaves it clear.
         // v4 continuous head-seek tail.
         self.analog_head_seek = data[off] != 0;
         off += 1;
@@ -2393,14 +2412,26 @@ impl Fds {
         // written bytes; otherwise it is what the raw side builds.
         self.rebuild_wire();
         if version == FDS_SAVE_VERSION {
+            self.write_crc = u16::from_le_bytes([data[off], data[off + 1]]);
+            off += 2;
             let wire_len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
             let region = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
             off += 8;
             if wire_len != 0 {
                 self.wire = data[off..off + wire_len].to_vec();
                 self.wire_edited = true;
+                self.wire_uncommitted = disk_flags & 0x10 != 0;
             }
             off += region;
+        } else {
+            // The older layouts saved positions in a wire with shorter gaps, and
+            // no CRC register.
+            self.write_crc = 0;
+            if let Some(idx) = self.inserted_side {
+                let side = self.disk.side(idx);
+                self.head = translate_legacy_head(side, self.head);
+                self.pre_rewind_head = translate_legacy_head(side, self.pre_rewind_head);
+            }
         }
         // The decode must have consumed exactly the blob the length check at the
         // top validated (`expected == data.len()`); assert the invariant and, in
@@ -2444,12 +2475,14 @@ impl Fds {
 ///   no watchdog IRQ until the program next writes `$4023` with D7 set (the
 ///   BIOS writes `$83` on every reset). v3 and older stay refused.
 /// - v6 (v3.8.0, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
-///   ([`FDS_V6_FIXED_LEN`] plus a region): the wire image's length, or 0 when
+///   ([`FDS_V6_FIXED_LEN`] plus a region): the CRC register of a write in
+///   progress, the wire image's length, or 0 when
 ///   it is exactly what the raw side builds, then the region's length, then
 ///   the region, which holds the image and zero padding. Before it, a byte
 ///   written to a CRC or a gap was lost across a save and restore, because the
 ///   wire was always rebuilt from the raw side. **v4 and v5 blobs still
-///   load**, with the wire rebuilt as it was then.
+///   load**: the wire is rebuilt, as it was then, and the head moved to the
+///   same place in today's longer gaps.
 const FDS_SAVE_VERSION: u8 = 6;
 
 /// The layout before the wire tail, which [`Mapper::load_state`] still accepts.
@@ -2467,9 +2500,10 @@ const FDS_V4_TAIL_LEN: usize = 1 + 4;
 /// `wd_timer` (u16, 2 bytes) and the watchdog flags byte (1 byte).
 const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
 
-/// The fixed part of the v6 tail, after the v5 tail: the wire image's length
-/// and the region's length (u32 each). The region follows.
-const FDS_V6_FIXED_LEN: usize = 4 + 4;
+/// The fixed part of the v6 tail, after the v5 tail: the write CRC register
+/// (u16), then the wire image's length and the region's length (u32 each). The
+/// region follows.
+const FDS_V6_FIXED_LEN: usize = 2 + 4 + 4;
 
 impl Mapper for Fds {
     fn sram(&self) -> &[u8] {
@@ -2590,9 +2624,6 @@ impl Mapper for Fds {
                     self.wd_irq_flag = false;
                     self.wd_refresh = 0;
                     self.wd_timer = WATCHDOG_TIMER_RESET;
-                    // The disk registers are reset: a `$4024` byte handed over
-                    // before this is not carried into a later CRC transfer.
-                    self.write_latch_pending = false;
                 }
                 // A `$4023` write can only clear IRQ sources, so it may lower
                 // the line but never raise it: with the line already dropped
@@ -2609,10 +2640,6 @@ impl Mapper for Fds {
             // write mode by `store_byte`). Writing $4024 acknowledges disk IRQs.
             0x4024 => {
                 self.write_data = value;
-                // Data only when programmed outside the CRC transfer, and only
-                // while the disk registers are enabled ($4023.D0: "0: reset &
-                // disable writes"); see `write_latch_pending`.
-                self.write_latch_pending = self.disk_io_enabled && (self.control & 0x10) == 0;
                 self.ack_disk_irq();
             }
             // $4025 FDS control.
@@ -2744,6 +2771,15 @@ impl Mapper for Fds {
                         self.transfer_timer = DISK_BYTE_CYCLES;
                     }
                 }
+                TransferState::WritingGap => {
+                    if self.transfer_timer > 0 {
+                        self.transfer_timer -= 1;
+                    }
+                    if self.transfer_timer == 0 {
+                        self.put_wire_byte(0x00);
+                        self.transfer_timer = DISK_BYTE_CYCLES;
+                    }
+                }
                 TransferState::Idle => {}
             }
         }
@@ -2791,8 +2827,23 @@ impl Mapper for Fds {
         self.take_trace()
     }
 
+    /// The disk as a host saves it. Writes the drive has finished but not yet
+    /// put into the raw side (the motor is still on) are included; while a
+    /// write is running the medium is incomplete, so the image is the one from
+    /// before it, and the disk is marked dirty again when the drive stops.
     fn disk_image_bytes(&self) -> Vec<u8> {
-        self.disk.to_bytes()
+        let mut out = self.disk.to_bytes();
+        let writing = matches!(
+            self.transfer,
+            TransferState::Writing | TransferState::WritingGap
+        );
+        if self.wire_uncommitted
+            && !writing
+            && let (Some(idx), Some(side)) = (self.inserted_side, self.side_from_wire())
+        {
+            out[idx * FDS_SIDE_LEN..][..FDS_SIDE_LEN].copy_from_slice(&side);
+        }
+        out
     }
 
     fn disk_is_dirty(&self) -> bool {
@@ -2841,11 +2892,14 @@ impl Mapper for Fds {
         flags |= u16::from(self.byte_transfer_flag) << 9;
         flags |= u16::from(self.crc_error) << 10;
         flags |= u16::from(self.end_of_head) << 11;
-        flags |= u16::from(self.transfer == TransferState::Reading) << 12;
+        // Bits 12 and 14 are the transfer state: read, write, or both for a
+        // gap being written (v6).
+        let gap = self.transfer == TransferState::WritingGap;
+        flags |= u16::from(gap || self.transfer == TransferState::Reading) << 12;
         flags |= u16::from(self.irq_pending) << 13;
         // Bit 14 distinguishes a write transfer (bit 12 covers read). v1/v2
         // never set bit 14, so they restore as a non-write (Idle/Reading).
-        flags |= u16::from(self.transfer == TransferState::Writing) << 14;
+        flags |= u16::from(gap || self.transfer == TransferState::Writing) << 14;
         // Bit 15: read-path gap-skip state. v1/v2 leave it clear, which restores
         // as "not skipping" — a mid-block read position, the safe default for a
         // legacy blob (a transfer-reset re-arms it anyway).
@@ -2866,12 +2920,12 @@ impl Mapper for Fds {
         disk_flags |= u8::from(self.disk_dirty);
         disk_flags |= u8::from(self.write_protected) << 1;
         disk_flags |= u8::from(self.spun_up) << 2;
-        disk_flags |= u8::from(self.write_latch_pending) << 3;
+        disk_flags |= u8::from(self.wire_uncommitted) << 4;
         out.push(disk_flags);
         // v4 tail (Capstone): continuous head-seek model state, after the v3
         // disk tail. Only v4 and v5 blobs load (v1-v3 are refused since
         // v2.9.8, ADR 0042), so every accepted blob carries the disk-flags
-        // byte above and restores each of its bits, bit 3 included.
+        // byte above.
         out.push(u8::from(self.analog_head_seek));
         out.extend_from_slice(&(self.pre_rewind_head as u32).to_le_bytes());
         // --- v5 watchdog tail ---
@@ -2883,6 +2937,7 @@ impl Mapper for Fds {
         wd_flags |= u8::from(self.wd_prg_ram_access) << 2;
         out.push(wd_flags);
         // --- v6 wire tail ---
+        out.extend_from_slice(&self.write_crc.to_le_bytes());
         let wire_len = if self.wire_edited { self.wire.len() } else { 0 };
         let region = self.wire_state_len.max(wire_len);
         out.extend_from_slice(&(wire_len as u32).to_le_bytes());
@@ -2961,16 +3016,19 @@ impl Mapper for Fds {
         self.transfer_reset = (flags & (1 << 5)) != 0;
         self.read_mode = (flags & (1 << 6)) != 0;
         self.irq_on_transfer = (flags & (1 << 7)) != 0;
+        // Not among the flags: decode them from the control byte again, or a
+        // transfer armed before the drive was ready never starts.
+        self.crc_control = (self.control & 0x20) != 0;
+        self.crc_enabled = (self.control & 0x40) != 0;
         self.timer_irq_flag = (flags & (1 << 8)) != 0;
         self.byte_transfer_flag = (flags & (1 << 9)) != 0;
         self.crc_error = (flags & (1 << 10)) != 0;
         self.end_of_head = (flags & (1 << 11)) != 0;
-        self.transfer = if (flags & (1 << 14)) != 0 {
-            TransferState::Writing
-        } else if (flags & (1 << 12)) != 0 {
-            TransferState::Reading
-        } else {
-            TransferState::Idle
+        self.transfer = match (flags & (1 << 14) != 0, flags & (1 << 12) != 0) {
+            (true, true) => TransferState::WritingGap,
+            (true, false) => TransferState::Writing,
+            (false, true) => TransferState::Reading,
+            (false, false) => TransferState::Idle,
         };
         self.irq_pending = (flags & (1 << 13)) != 0;
         self.read_skipping_gap = (flags & (1 << 15)) != 0;
@@ -2991,6 +3049,10 @@ impl Mapper for Fds {
         // present. It leaves the wire image restored or rebuilt; clamp the
         // head into it.
         self.load_disk_tail(data, off, version);
+        if version < FDS_SAVE_VERSION {
+            // A gap being written was not a transfer before v6: start it.
+            self.update_transfer_state();
+        }
         self.head = self.head.min(self.wire.len());
         Ok(())
     }
@@ -4395,24 +4457,19 @@ mod tests {
     fn write_mode_round_trips_through_read() {
         let mut fds = make_device(1);
         enable_disk_io(&mut fds);
-        // Park the head inside the disk-info block payload (past the synthesized
-        // lead-in gap + $80 start mark) so the writes mirror into the raw side.
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
+        // Park the head inside the disk-info block payload, after its code.
+        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 1);
         let payload = [0x11u8, 0x22, 0x33, 0x44, 0x55];
         write_bytes(&mut fds, &payload);
-        // The bytes landed at the start of the disk-info block in the raw side
-        // (wire payload start maps back to raw offset 0).
-        assert_eq!(&fds.disk.side(0)[..5], &payload);
-        // Rewind to the same payload offset and read them back in order through
-        // the wire image.
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
+        // Read them back in order through the wire image.
+        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 1);
         fds.cpu_write(0x4025, 0b0110_0100); // motor on, read mode
-        for expected in payload {
-            for _ in 0..DISK_BYTE_CYCLES {
-                fds.notify_cpu_cycle();
-            }
-            assert_eq!(fds.cpu_read(0x4031), expected, "read back written byte");
-        }
+        assert_eq!(read_bytes(&mut fds, 5), payload, "read back");
+        // They reach the raw side when the drive stops, one byte after the
+        // block's code.
+        assert_ne!(&fds.disk.side(0)[1..6], &payload);
+        fds.cpu_write(0x4025, 0x26);
+        assert_eq!(&fds.disk.side(0)[1..6], &payload);
     }
 
     #[test]
@@ -4437,6 +4494,7 @@ mod tests {
         seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 16);
         // Switch to write mode (head stays put) and store a payload.
         write_bytes(&mut fds, &[0xDE, 0xAD, 0xBE, 0xEF]);
+        fds.cpu_write(0x4025, 0x2D); // the write is over, the motor still on
         let bytes = fds.disk_image_bytes();
         assert_eq!(bytes.len(), FDS_SIDE_LEN, "single side re-serialized");
         assert_eq!(&bytes[16..20], &[0xDE, 0xAD, 0xBE, 0xEF]);
@@ -4543,20 +4601,21 @@ mod tests {
     fn multi_side_swap_isolates_writes() {
         let mut fds = make_device(2);
         enable_disk_io(&mut fds);
-        // Write into side 0's disk-info block payload.
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
+        // Write into side 0's disk-info block payload, past its signature.
+        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 16);
         write_bytes(&mut fds, &[0xA0, 0xA1]);
-        assert_eq!(&fds.disk.side(0)[..2], &[0xA0, 0xA1]);
         // Swap to side 1, wait ready, write different bytes into its block.
         fds.set_disk_side(Some(1));
         for _ in 0..INSERT_NOT_READY_CYCLES {
             fds.notify_cpu_cycle();
         }
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
+        assert_eq!(&fds.disk.side(0)[16..18], &[0xA0, 0xA1]);
+        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 16);
         write_bytes(&mut fds, &[0xB0, 0xB1]);
-        assert_eq!(&fds.disk.side(1)[..2], &[0xB0, 0xB1]);
+        fds.cpu_write(0x4025, 0x26); // the drive stops
+        assert_eq!(&fds.disk.side(1)[16..18], &[0xB0, 0xB1]);
         // Side 0 is untouched by the side-1 writes.
-        assert_eq!(&fds.disk.side(0)[..2], &[0xA0, 0xA1]);
+        assert_eq!(&fds.disk.side(0)[16..18], &[0xA0, 0xA1]);
         assert_eq!(fds.disk_side_count(), 2);
     }
 
@@ -4733,7 +4792,11 @@ mod tests {
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
-        assert_eq!(fresh.disk.side(0)[16], 0x77, "written byte restored");
+        assert_eq!(
+            fresh.wire[FIRST_BLOCK_WIRE_PAYLOAD + 16],
+            0x77,
+            "written byte restored"
+        );
         assert!(fresh.disk_is_dirty(), "dirty flag restored");
         assert_eq!(
             fresh.transfer,
@@ -4787,273 +4850,40 @@ mod tests {
 
     #[test]
     fn synthetic_write_verify_crc_and_gap_round_trip() {
-        // The BIOS-free synthetic write-verify oracle: drive the register-level
-        // WRITE path over a block payload, then re-walk the medium and assert the
-        // per-block CRC-16 was re-emitted and the gap/mark framing round-trips —
-        // no copyright FDS BIOS required (see docs/accuracy-ledger.md).
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        // Land inside the disk-info block payload so the writes mirror into the
-        // raw side and re-synthesize that block's CRC.
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
-        write_bytes(&mut fds, &[0xDE, 0xAD, 0xBE, 0xEF]);
-        assert!(fds.disk_is_dirty(), "a write dirties the medium");
-        // The whole medium remains structurally valid after the write.
+        // The BIOS-free synthetic write-verify oracle: rewrite a block through
+        // the registers, then re-walk the medium and assert its CRC-16 and the
+        // gap/mark framing -- no copyright FDS BIOS required (see
+        // docs/accuracy-ledger.md).
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_write_block(&mut fds, &[0x02, 0x07]);
         fds.medium_write_verify()
-            .expect("write path keeps the medium self-consistent");
-        // Prove the CRC oracle actually bites: corrupt one payload byte on the
-        // wire WITHOUT re-synthesizing its CRC and confirm the verifier catches
-        // the mismatch on the first (disk-info) block.
-        fds.wire[FIRST_BLOCK_WIRE_PAYLOAD] ^= 0xFF;
-        match fds.medium_write_verify() {
-            Err(FdsMediumError::CrcMismatch { block: 0, .. }) => {}
-            other => panic!("expected a block-0 CRC mismatch, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn crc_transfer_bit_writes_the_crc_not_the_data_latch() {
-        // nesdev_wiki/Family_Computer_Disk_System, $4025: bit 4 is "CRC Transfer
-        // Control (1: transfer CRC value)". When a block write ends, the BIOS sets
-        // it and the controller shifts out its own CRC, not the $4024 latch. The
-        // latch still holds the block's last byte (or whatever the program left
-        // there), and storing it at the CRC positions (and in the gap after
-        // them, while the bit stays set) corrupted the block's CRC and the next
-        // block's lead-in: Tobidase Daisakusen rewrites its file-amount block at
-        // start-up, re-reads it, finds the damage, and retries forever on its
-        // "PLEASE WAIT" screen.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        let blk = fds.wire_map[0];
-        // Rewrite the block with its last byte changed, so its CRC must be
-        // re-synthesized (a CRC left over from the image would not match).
-        let mut payload: Vec<u8> =
-            fds.wire[blk.wire_payload_start..blk.wire_payload_start + blk.len].to_vec();
-        let last = payload.len() - 1;
-        payload[last] ^= 0x5A;
-        seek_head(&mut fds, blk.wire_payload_start);
-        write_bytes(&mut fds, &payload);
-        let crc_pos = blk.wire_payload_start + blk.len;
-        assert_eq!(fds.head, crc_pos, "the payload write ends at the CRC");
-        // End of block: CRC transfer (D4) on; motor on (D1 = 0), write mode
-        // (D2 = 0), CRC enabled (D6), D5 set as the BIOS always sets it. The
-        // latch holds a stale non-zero byte for the next five byte times.
-        fds.cpu_write(0x4025, 0b0111_0000);
-        fds.update_transfer_state();
-        fds.cpu_write(0x4024, 0x29);
-        for _ in 0..5 * DISK_BYTE_CYCLES {
-            fds.notify_cpu_cycle();
-        }
-        assert_eq!(
-            fds.head,
-            crc_pos + 5,
-            "the five byte times were transferred (the write path was exercised)"
-        );
-        fds.medium_write_verify()
-            .expect("the CRC and the following gap survive the end-of-block CRC transfer");
-    }
-
-    #[test]
-    fn crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands() {
-        // nesdev_wiki/Family_Computer_Disk_System, $4024: "The data that this
-        // register is programmed with will be the next 8-bit quantity to load
-        // into the shift register (next time the byte transfer flag raises)".
-        // A program that hands a block's last byte to $4024 and then raises
-        // $4025.D4 ("transfer CRC value") before that byte loads has still
-        // programmed it as the next quantity, so it goes out as data; the
-        // transfers after it, with D4 still set, carry the controller's CRC,
-        // never the latch (the $4024 writes that acknowledge them are not data).
-        //
-        // The drive has no notion of where the image's blocks sit, so the
-        // outcome must be the same whether the head is over a block payload of
-        // the synthesized wire or over one of its gaps. Until this rule, a
-        // D4-set transfer stored the latch only at a payload position: the
-        // MiSTer sibling's `fdswrite544` (ledger 3.141) read the last byte back
-        // as $00 in a gap, as stored inside a payload, and as the image
-        // block's re-synthesized CRC lo / hi ($55 / $5B) one and two bytes past
-        // it.
-        let blk = make_device(1).wire_map[0];
-        let payload_pos = blk.wire_payload_start + 4;
-        let gap_pos = blk.wire_payload_start + blk.len + 2 + 20;
-        for (place, start) in [("payload", payload_pos), ("gap", gap_pos)] {
-            let mut fds = make_device(1);
-            enable_disk_io(&mut fds);
-            seek_head(&mut fds, start);
-            // The block body, written with D4 clear (stored everywhere).
-            write_bytes(&mut fds, &[0x80, 0x11, 0x22]);
-            let last_pos = fds.head;
-            assert_eq!(last_pos, start + 3, "{place}: the body was transferred");
-            let before: Vec<u8> = fds.wire[last_pos + 1..last_pos + 3].to_vec();
-            assert_ne!(before, [0x55, 0x55], "{place}: the ack value must show");
-            // The last byte, then D4 before it loads (the sibling's order).
-            fds.cpu_write(0x4024, 0xAF);
-            fds.cpu_write(0x4025, 0b0111_0000);
-            fds.update_transfer_state();
-            for _ in 0..DISK_BYTE_CYCLES {
-                fds.notify_cpu_cycle();
-            }
-            // Two CRC byte times, each acknowledged with a $4024 write. The
-            // acknowledgement is non-zero so a stored one shows over a gap.
-            for _ in 0..2 {
-                fds.cpu_write(0x4024, 0x55);
-                for _ in 0..DISK_BYTE_CYCLES {
-                    fds.notify_cpu_cycle();
-                }
-            }
-            assert_eq!(fds.head, last_pos + 3, "{place}: three byte times ran");
-            assert_eq!(
-                fds.wire[last_pos], 0xAF,
-                "{place}: the byte latched before D4 is written as data"
-            );
-            if place == "payload" {
-                // Over a block, the raw side follows the wire: the data byte
-                // lands, the acknowledgements do not.
-                let raw = blk.raw_start + (last_pos - blk.wire_payload_start);
-                assert_eq!(fds.disk.side(0)[raw], 0xAF, "the raw side takes the byte");
-                assert_eq!(
-                    &fds.disk.side(0)[raw + 1..raw + 3],
-                    &before[..],
-                    "the raw side keeps its bytes under the acknowledgements"
-                );
-            }
-            assert_eq!(
-                &fds.wire[last_pos + 1..last_pos + 3],
-                &before[..],
-                "{place}: the D4-set transfers after it do not store the latch"
-            );
-        }
-    }
-
-    #[test]
-    fn save_state_carries_the_pending_write_latch() {
-        // A state saved between a block's last $4024 write and its transfer
-        // must restore that byte as pending data (disk-flags bit 3), or the
-        // restored run drops it where the uninterrupted run stores it.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        fds.cpu_write(0x4025, 0b0110_0000);
-        fds.cpu_write(0x4024, 0xAF);
-        assert!(fds.write_latch_pending, "a D4-clear $4024 write is pending");
-        let blob = fds.save_state();
-        let mut fresh = make_device(1);
-        fresh.load_state(&blob).expect("the blob loads");
-        assert!(fresh.write_latch_pending, "the pending latch round-trips");
-        fds.cpu_write(0x4025, 0b0111_0000);
-        fds.cpu_write(0x4024, 0x00);
-        assert!(!fds.write_latch_pending, "a D4-set $4024 write is no data");
-        // Restore the cleared latch over an instance that has one pending, so
-        // the load must overwrite it rather than find it already clear.
-        assert!(fresh.write_latch_pending);
-        fresh.load_state(&fds.save_state()).expect("the blob loads");
-        assert!(!fresh.write_latch_pending, "the cleared latch round-trips");
-    }
-
-    #[test]
-    fn eject_swap_and_disk_io_reset_abandon_the_pending_write_latch() {
-        // A byte handed to $4024 and never transferred must not reach a later
-        // CRC transfer after the medium changes or the disk registers reset.
-        let arm = |fds: &mut Fds| {
-            fds.cpu_write(0x4025, 0b0110_0000);
-            fds.cpu_write(0x4024, 0xAF);
-            assert!(fds.write_latch_pending);
-        };
-        let mut fds = make_device(2);
-        enable_disk_io(&mut fds);
-        arm(&mut fds);
-        fds.set_disk_side(None);
-        assert!(!fds.write_latch_pending, "an eject abandons it");
-        fds.set_disk_side(Some(0));
-        arm(&mut fds);
-        fds.set_disk_side(Some(1));
-        assert!(!fds.write_latch_pending, "a side swap abandons it");
-        arm(&mut fds);
-        fds.set_disk_side(Some(9));
-        assert!(
-            fds.write_latch_pending,
-            "an ignored out-of-range side does not"
-        );
-        fds.cpu_write(0x4023, 0x00);
-        assert!(!fds.write_latch_pending, "$4023.D0 = 0 abandons it");
-        // With the disk registers disabled, a $4024 write is no pending data.
-        fds.cpu_write(0x4024, 0xAF);
-        assert!(
-            !fds.write_latch_pending,
-            "a disabled $4024 write is no data"
-        );
-    }
-
-    #[test]
-    fn a_read_byte_time_consumes_the_pending_write_latch() {
-        // A read byte time passes the $4024 load point, so a byte handed over
-        // before it is no data for a later D4-set write transfer.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        fds.cpu_write(0x4025, 0b0110_0000);
-        fds.cpu_write(0x4024, 0xAF);
-        assert!(fds.write_latch_pending);
-        fds.deliver_byte();
-        assert!(!fds.write_latch_pending, "the read byte time consumed it");
-    }
-
-    #[test]
-    fn a_refused_legacy_blob_leaves_the_pending_write_latch_untouched() {
-        // load_state accepts only v4 and v5 (ADR 0042): a v3 blob is refused
-        // before anything is written, so there is no legacy restore path that
-        // could skip the disk-flags byte, and a refused load keeps the live
-        // state as it was.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        fds.cpu_write(0x4025, 0b0110_0000);
-        fds.cpu_write(0x4024, 0xAF);
-        let mut blob = fds.save_state();
-        blob[0] = 3;
+            .expect("the write left a well-formed medium");
+        let wire = fds.wire.clone();
+        let (block, len) = parse_wire_blocks(&wire)[1];
+        assert_eq!(wire[block..block + len], [0x02, 0x07]);
+        // Prove the oracle bites: a payload byte its CRC does not cover, a byte
+        // right after a CRC, and a byte where the next mark should be.
+        fds.wire[block + 1] ^= 0xFF;
         assert!(matches!(
-            fds.load_state(&blob),
-            Err(MapperError::UnsupportedVersion(3))
+            fds.medium_write_verify(),
+            Err(FdsMediumError::CrcMismatch { block: 1, .. })
         ));
-        assert!(fds.write_latch_pending, "the refused load wrote nothing");
-    }
-
-    #[test]
-    fn crc_transfer_byte_landing_on_the_image_crc_is_stored() {
-        // The `fdswrite544` K = 100 case: the byte handed over before D4 lands
-        // on the image block's CRC lo. It used to keep the re-synthesized CRC
-        // there (read back as $55); it is data, so it is written.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        let blk = fds.wire_map[0];
-        let crc_pos = blk.wire_payload_start + blk.len;
-        seek_head(&mut fds, crc_pos - 2);
-        write_bytes(&mut fds, &[0x11, 0x22]);
-        assert_eq!(fds.head, crc_pos);
-        fds.cpu_write(0x4024, 0xAF);
-        fds.cpu_write(0x4025, 0b0111_0000);
-        fds.update_transfer_state();
-        for _ in 0..DISK_BYTE_CYCLES {
-            fds.notify_cpu_cycle();
+        for (off, gap) in [(2, true), (40, false)] {
+            fds.wire.clone_from(&wire);
+            fds.wire[block + len + off] = 0x11;
+            let found = fds.medium_write_verify();
+            let want = if gap {
+                matches!(found, Err(FdsMediumError::GapNotZero { block: 2, .. }))
+            } else {
+                matches!(
+                    found,
+                    Err(FdsMediumError::MissingStartMark { block: 2, .. })
+                )
+            };
+            assert!(want, "{found:?}");
         }
-        assert_eq!(
-            fds.wire[crc_pos], 0xAF,
-            "the byte is written over the CRC lo"
-        );
-    }
-
-    #[test]
-    fn resynthesized_block_crc_matches_reference() {
-        // After a block-payload write, the stored CRC-16 on the wire must equal a
-        // fresh reference computation over the (updated) payload.
-        let mut fds = make_device(1);
-        enable_disk_io(&mut fds);
-        seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD);
-        write_bytes(&mut fds, &[0x10, 0x20, 0x30]);
-        let blk = fds.wire_map[0];
-        let end = blk.wire_payload_start + blk.len;
-        let stored = u16::from(fds.wire[end]) | (u16::from(fds.wire[end + 1]) << 8);
-        let expected = fds_block_crc(WIRE_START_MARK, &fds.wire[blk.wire_payload_start..end]);
-        assert_eq!(
-            stored, expected,
-            "written block re-emits a consistent CRC-16"
-        );
     }
 
     #[test]
@@ -5089,6 +4919,428 @@ mod tests {
         // A head parked deep past the whole disk clamps to the spin-up ceiling.
         fds.pre_rewind_head = 10_000_000;
         assert_eq!(fds.reseek_window_cycles(), MOTOR_SPIN_UP_CYCLES);
+    }
+
+    // --- v3.8.0: blocks written the way the BIOS writes them ---
+
+    /// A one-side disk holding `files` (each a file header and its data), with
+    /// `tail` right after the last block.
+    fn make_files_device(files: &[&[u8]], tail: &[u8]) -> Fds {
+        let mut side = vec![0x01u8];
+        side.extend_from_slice(b"*NINTENDO-HVC*");
+        side.resize(56, 0x20);
+        side.extend_from_slice(&[0x02, files.len() as u8]);
+        for (n, data) in files.iter().enumerate() {
+            side.extend_from_slice(&file_header(n as u8, data.len() as u16));
+            side.push(0x04);
+            side.extend_from_slice(data);
+        }
+        side.extend_from_slice(tail);
+        side.resize(FDS_SIDE_LEN, 0x00);
+        Fds::new(parse_fds(&side).unwrap(), &dummy_bios()).unwrap()
+    }
+
+    fn file_header(number: u8, size: u16) -> [u8; 16] {
+        let mut h = [0x40u8; 16];
+        (h[0], h[1], h[2], h[15]) = (0x03, number, number, 0x00);
+        h[13..15].copy_from_slice(&size.to_le_bytes());
+        h
+    }
+
+    fn run_cycles(fds: &mut Fds, n: u32) {
+        for _ in 0..n {
+            fds.notify_cpu_cycle();
+        }
+    }
+
+    /// The BIOS's `MilSecTimer`, in NTSC CPU cycles.
+    fn delay_ms(fds: &mut Fds, ms: u32) {
+        run_cycles(fds, ms * 1_790);
+    }
+
+    fn wait_flag(fds: &mut Fds) {
+        for _ in 0..2 * DISK_BYTE_CYCLES {
+            if fds.cpu_read(0x4030) & 0x80 != 0 {
+                return;
+            }
+            fds.notify_cpu_cycle();
+        }
+        panic!("no byte transfer flag");
+    }
+
+    /// `WaitForRdy` (*FDS technical reference*): stop the motor, start it, and
+    /// wait for the drive to report ready.
+    fn bios_start(fds: &mut Fds) {
+        fds.cpu_write(0x4023, 0x83);
+        fds.cpu_write(0x4025, 0x26);
+        fds.cpu_write(0x4025, 0x25);
+        while fds.cpu_read(0x4032) & 0x02 != 0 {
+            fds.notify_cpu_cycle();
+        }
+    }
+
+    /// `CheckBlkType`, the block's bytes, then `EndOfBlkRead`: returns the
+    /// block and its two CRC bytes.
+    fn bios_read_block(fds: &mut Fds, len: usize) -> (Vec<u8>, u16) {
+        delay_ms(fds, 5);
+        fds.cpu_write(0x4025, 0x65);
+        let next = |fds: &mut Fds| {
+            wait_flag(fds);
+            fds.cpu_read(0x4031)
+        };
+        let block = (0..len).map(|_| next(fds)).collect();
+        let low = next(fds);
+        fds.cpu_write(0x4025, 0x75);
+        let high = next(fds);
+        fds.cpu_write(0x4025, 0x25);
+        (block, u16::from_le_bytes([low, high]))
+    }
+
+    /// `WriteBlkType`, the block's bytes, then `EndOfBlkWrite`.
+    fn bios_write_block(fds: &mut Fds, block: &[u8]) {
+        fds.cpu_write(0x4025, 0x21); // write mode, CRC unit off: the gap
+        delay_ms(fds, 10);
+        fds.cpu_write(0x4024, 0x00);
+        fds.cpu_write(0x4025, 0x61);
+        for &b in core::iter::once(&WIRE_START_MARK).chain(block) {
+            wait_flag(fds);
+            fds.cpu_write(0x4024, b);
+        }
+        // "pipes last byte written into shift registers": one more wait, and
+        // the write to $4024 that comes with it, whatever A holds.
+        wait_flag(fds);
+        fds.cpu_write(0x4024, 0x5A);
+        fds.cpu_write(0x4025, 0x71);
+        run_cycles(fds, 890); // 0.5 ms
+        fds.cpu_write(0x4025, 0x25);
+    }
+
+    /// Restart the drive and read `lens` blocks, checking each CRC.
+    fn bios_read_side(fds: &mut Fds, lens: &[usize]) -> Vec<Vec<u8>> {
+        bios_start(fds);
+        lens.iter()
+            .enumerate()
+            .map(|(i, &len)| {
+                let (block, crc) = bios_read_block(fds, len);
+                let want = fds_block_crc(WIRE_START_MARK, &block);
+                assert_eq!(crc, want, "block {i} {block:02X?}: its CRC");
+                block
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rewritten_file_amount_block_reads_back_in_place() {
+        // `T-FDS-TOBIDASE-FILECOUNT`: a game rewrites the file count and reads
+        // the side again. The block used to land inside the gap, with zeros
+        // for its CRC, and the old block still followed it.
+        let mut fds = make_files_device(&[&[0xA1; 20], &[0xB2; 9]], &[]);
+        let before = fds.disk_image_bytes();
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_write_block(&mut fds, &[0x02, 0x01]);
+        let blocks = bios_read_side(&mut fds, &[56, 2, 16, 21, 16, 10]);
+        assert_eq!(blocks[1], [0x02, 0x01]);
+        assert_eq!(blocks[2], file_header(0, 20));
+        assert_eq!(blocks[3][1..], [0xA1; 20]);
+        assert_eq!(blocks[5][1..], [0xB2; 9]);
+        let mut want = before;
+        want[57] = 0x01;
+        assert!(fds.disk_is_dirty());
+        assert_eq!(fds.disk_image_bytes(), want, "the image has the new count");
+    }
+
+    #[test]
+    fn a_file_appended_after_the_last_block_reads_back() {
+        // AppendFile. It used to run off the end of the wire after about 100
+        // bytes, and nothing of it reached the disk image.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        for len in [56, 2, 16, 21] {
+            bios_read_block(&mut fds, len);
+        }
+        let mut data = vec![0x04u8];
+        data.extend((0..3000u16).map(|i| (i * 7) as u8));
+        bios_write_block(&mut fds, &file_header(1, 3000));
+        bios_write_block(&mut fds, &data);
+        assert_eq!(fds.cpu_read(0x4030) & 0x40, 0, "the disk is not full");
+        let blocks = bios_read_side(&mut fds, &[56, 2, 16, 21, 16, 3001]);
+        assert_eq!(blocks[4], file_header(1, 3000));
+        assert_eq!(blocks[5], data);
+        // The saved image boots to the same disk.
+        let image = parse_fds(&fds.disk_image_bytes()).unwrap();
+        let mut again = Fds::new(image, &dummy_bios()).unwrap();
+        let blocks = bios_read_side(&mut again, &[56, 2, 16, 21, 16, 3001]);
+        assert_eq!(blocks[5], data);
+    }
+
+    #[test]
+    fn files_rewritten_in_the_middle_leave_the_next_one_readable() {
+        // Three files, six blocks, written in one go over the old ones: each
+        // gap the BIOS writes is 976 bits, as long as the one it replaces, so
+        // the file after them survives.
+        let mut fds = make_files_device(&[&[0xA1; 20], &[0xB2; 9], &[0xC3; 7], &[0xF6; 30]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_read_block(&mut fds, 2);
+        for (n, len) in [(0u8, 20u16), (1, 9), (2, 7)] {
+            bios_write_block(&mut fds, &file_header(n, len));
+            let mut data = vec![0xD0 | n; 1 + usize::from(len)];
+            data[0] = 0x04;
+            bios_write_block(&mut fds, &data);
+        }
+        let blocks = bios_read_side(&mut fds, &[56, 2, 16, 21, 16, 10, 16, 8, 16, 31]);
+        assert_eq!(blocks[3][1..], [0xD0; 20]);
+        assert_eq!(blocks[5][1..], [0xD1; 9]);
+        assert_eq!(blocks[7][1..], [0xD2; 7]);
+        assert_eq!(blocks[9][1..], [0xF6; 30]);
+        fds.medium_write_verify().expect("a well-formed medium");
+    }
+
+    #[test]
+    fn a_block_given_up_leaves_nothing_in_the_next_crc() {
+        // "Disabling the CRC resets its state": a block stopped halfway (no
+        // CRC transfer) must not count towards the one written after it.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        fds.cpu_write(0x4025, 0x61);
+        fds.cpu_write(0x4024, 0x5A);
+        run_cycles(&mut fds, 3 * DISK_BYTE_CYCLES);
+        assert_ne!(fds.write_crc, 0);
+        fds.cpu_write(0x4025, 0x21);
+        assert_eq!(fds.write_crc, 0);
+    }
+
+    #[test]
+    fn a_state_taken_before_ready_starts_the_transfer_it_was_waiting_for() {
+        // $4025.D5 and D6 arm a transfer that starts once the drive is ready.
+        // They live only in the saved control byte; a fresh device that did not
+        // decode them again after a load never started.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        fds.cpu_write(0x4023, 0x83);
+        fds.cpu_write(0x4025, 0x65);
+        run_cycles(&mut fds, 100);
+        let mut fresh = make_files_device(&[&[0xA1; 20]], &[]);
+        fresh.load_state(&fds.save_state()).expect("the blob loads");
+        for dev in [&mut fds, &mut fresh] {
+            run_cycles(dev, MOTOR_SPIN_UP_CYCLES - 100);
+            assert_eq!(read_bytes(dev, 3), [0x01, b'*', b'N']);
+        }
+    }
+
+    #[test]
+    fn a_first_block_rewritten_after_the_documented_gap_lands_on_the_old_one() {
+        // "writing first block on disk": 398 ms of gap once ready, then
+        // WriteBlkType's own 10 ms.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        let mut info = fds.disk.side(0)[..56].to_vec();
+        info[0x34] = 0x01;
+        bios_start(&mut fds);
+        fds.cpu_write(0x4025, 0x21);
+        delay_ms(&mut fds, 398);
+        bios_write_block(&mut fds, &info);
+        let blocks = bios_read_side(&mut fds, &[56, 2, 16, 21]);
+        assert_eq!(blocks[0], info);
+        assert_eq!(blocks[3][1..], [0xA1; 20]);
+    }
+
+    #[test]
+    fn a_write_stores_the_crc_then_zeros() {
+        // After the CRC's two bytes its register is empty, so the rest of the
+        // 0.5 ms sends zeros, not the CRC again and not the latch.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_write_block(&mut fds, &[0x02, 0x03]);
+        let (at, _) = parse_wire_blocks(&fds.wire)[1];
+        let crc = fds_block_crc(WIRE_START_MARK, &[0x02, 0x03]).to_le_bytes();
+        assert_eq!(fds.wire[at + 2..at + 4], crc);
+        assert_eq!(fds.wire[at + 4..at + 8], [0; 4]);
+        assert!(fds.head > at + 4, "the drive ran on after the CRC");
+    }
+
+    #[test]
+    fn a_gap_is_written_only_by_a_turning_disk() {
+        // Zeros go to the disk with the CRC unit off, at one byte a byte time
+        // and with no transfer flag; not with the motor stopped, not with
+        // $4025.D0 at reset, and not in read mode.
+        for (control, moves) in [(0x21u8, true), (0x23, false), (0x20, false), (0x25, false)] {
+            let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+            bios_start(&mut fds);
+            seek_head(&mut fds, WIRE_LEAD_IN_GAP);
+            fds.cpu_write(0x4025, control);
+            let head = fds.head;
+            run_cycles(&mut fds, 3 * DISK_BYTE_CYCLES);
+            assert_eq!(fds.head - head, if moves { 3 } else { 0 }, "{control:02X}");
+            assert_eq!(fds.cpu_read(0x4030) & 0x80, 0, "{control:02X}: no flag");
+            let mark = fds.wire[WIRE_LEAD_IN_GAP];
+            assert_eq!(mark, if moves { 0x00 } else { 0x80 }, "{control:02X}");
+        }
+    }
+
+    #[test]
+    fn the_image_is_not_taken_from_a_half_written_disk() {
+        // Halfway through a block the medium has no valid block there; a host
+        // that saves then gets the disk as it was, and is told again later.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        let before = fds.disk_image_bytes();
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        bios_read_block(&mut fds, 2);
+        fds.cpu_write(0x4025, 0x21);
+        delay_ms(&mut fds, 11); // over the old header's mark
+        assert_eq!(fds.disk_image_bytes(), before, "in the gap");
+        let mut header = file_header(7, 20).to_vec();
+        header.insert(0, WIRE_START_MARK);
+        fds.cpu_write(0x4025, 0x61);
+        for (i, &b) in header.iter().enumerate() {
+            fds.cpu_write(0x4024, b);
+            run_cycles(&mut fds, DISK_BYTE_CYCLES);
+            assert_eq!(fds.disk_image_bytes(), before, "{i} bytes in");
+        }
+        assert!(fds.disk_is_dirty());
+        fds.clear_disk_dirty();
+        fds.cpu_write(0x4025, 0x26);
+        assert!(fds.disk_is_dirty(), "marked again when the drive stops");
+        assert_eq!(fds.disk_image_bytes()[58 + 1], 7);
+    }
+
+    #[test]
+    fn a_side_taken_out_keeps_what_was_written() {
+        for side in [None, Some(1)] {
+            let mut fds = make_device(2);
+            enable_disk_io(&mut fds);
+            seek_head(&mut fds, FIRST_BLOCK_WIRE_PAYLOAD + 20);
+            write_bytes(&mut fds, &[0x77]);
+            fds.set_disk_side(side);
+            assert_eq!(fds.disk.side(0)[20], 0x77, "{side:?}");
+            fds.set_disk_side(Some(0));
+            assert_eq!(fds.wire[FIRST_BLOCK_WIRE_PAYLOAD + 20], 0x77, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn the_raw_side_survives_the_wire_and_back() {
+        // Bytes after the last block are not on the wire. They stay where they
+        // are, and a disk with fewer blocks than before has zeros up to them.
+        let tail = [0x77u8, 0x66, 0x55];
+        let mut fds = make_files_device(&[&[0xA1; 20], &[0xB2; 9]], &tail);
+        let old = fds.disk.side(0).to_vec();
+        assert_eq!(fds.side_from_wire().as_deref(), Some(&old[..]));
+        let end = parse_side_blocks(&old).last().map_or(0, |b| b.0 + b.1);
+        assert_eq!(old[end..end + 3], tail);
+        // Lose the second file: its header's mark is gone.
+        let (header, _) = parse_wire_blocks(&fds.wire)[4];
+        fds.wire[header - 1] = 0x00;
+        let short = fds.side_from_wire().unwrap();
+        let cut = end - 16 - 10;
+        assert_eq!(short[..cut], old[..cut]);
+        assert!(short[cut..end].iter().all(|&b| b == 0));
+        assert_eq!(short[end..], old[end..]);
+        // A side that no longer opens with a disk-info block is not a `.fds`
+        // side at all.
+        fds.wire[FIRST_BLOCK_WIRE_PAYLOAD] = 0x02;
+        assert_eq!(fds.side_from_wire(), None);
+        // A last block the side cuts short is read back as it was.
+        let mut cut = make_files_device(&[&[0xA1; 20]], &[]).disk.side(0).to_vec();
+        cut[58 + 13..58 + 15].copy_from_slice(&u16::MAX.to_le_bytes());
+        cut[75..].fill(0xEE);
+        let fds = Fds::new(parse_fds(&cut).unwrap(), &dummy_bios()).unwrap();
+        assert_eq!(fds.side_from_wire(), Some(cut));
+    }
+
+    #[test]
+    fn a_full_side_ends_the_write() {
+        // The wire stops growing at its capacity: the head is at the inner
+        // track ($4030.D6) and nothing is written past it.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        seek_head(&mut fds, WIRE_CAPACITY - 2);
+        write_bytes(&mut fds, &[0x11, 0x22]);
+        assert_eq!(fds.cpu_read(0x4030) & 0x40, 0);
+        write_bytes(&mut fds, &[0x33]);
+        assert_eq!(fds.cpu_read(0x4030) & 0x40, 0x40);
+        assert_eq!(fds.wire.len(), WIRE_CAPACITY);
+        assert_eq!(fds.wire[WIRE_CAPACITY - 2..], [0x11, 0x22]);
+    }
+
+    #[test]
+    fn a_state_taken_anywhere_in_a_block_write_changes_nothing() {
+        // In the gap, in the data, and between the two CRC bytes.
+        let run = |save_at: Option<u32>| {
+            let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+            bios_start(&mut fds);
+            bios_read_block(&mut fds, 56);
+            let script = [(0x21u8, 0x00u8, 17_900u32), (0x61, 0x00, 149)];
+            let data = [0x80u8, 0x02, 0x09].map(|b| (0x61, b, 149));
+            let crc = [(0x71u8, 0x5Au8, 149u32); 6];
+            let mut cycle = 0;
+            let over = [(0x25u8, 0x00u8, 50u32)];
+            for (control, latch, cycles) in script.into_iter().chain(data).chain(crc).chain(over) {
+                fds.cpu_write(0x4024, latch);
+                if fds.control != control {
+                    fds.cpu_write(0x4025, control);
+                }
+                for _ in 0..cycles {
+                    if save_at == Some(cycle) {
+                        let blob = fds.save_state();
+                        fds = make_files_device(&[&[0x00; 1]], &[]);
+                        fds.load_state(&blob).expect("the blob loads");
+                        assert_eq!(fds.save_state(), blob);
+                    }
+                    fds.notify_cpu_cycle();
+                    cycle += 1;
+                }
+            }
+            fds.cpu_write(0x4025, 0x26);
+            let image = fds.disk_image_bytes();
+            assert_eq!(image[57], 0x09, "state at {save_at:?}");
+            bios_read_side(&mut fds, &[56, 2, 16, 21]);
+            (fds.wire.clone(), image)
+        };
+        let want = run(None);
+        let data_at = 17_900 + 149;
+        let over_at = data_at + 9 * 149 + 25;
+        for at in [
+            9_000,
+            data_at + 2 * 149 + 70,
+            data_at + 4 * 149 + 70,
+            over_at,
+        ] {
+            assert_eq!(run(Some(at)), want, "state at {at}");
+        }
+    }
+
+    #[test]
+    fn a_legacy_head_keeps_its_place_in_the_longer_gaps() {
+        let fds = make_files_device(&[&[0xA1; 20]], &[]);
+        let side = fds.disk.side(0);
+        let blocks = parse_wire_blocks(&fds.wire);
+        // v5 positions: a 200-byte lead-in, then 100 bytes between blocks.
+        let info = 200 + 1;
+        let count = info + 56 + 2 + 100 + 1;
+        for (old, new) in [
+            (0, 0),
+            (info, blocks[0].0),
+            (info + 57, blocks[0].0 + 57),   // the second CRC byte
+            (count - 95, blocks[1].0 - 116), // six bytes into the gap
+            (count + 1, blocks[1].0 + 1),    // inside block 2
+            (count + 4, blocks[1].0 + 4),    // just past its CRC
+        ] {
+            assert_eq!(translate_legacy_head(side, old), new, "v5 head {old}");
+        }
+        // A v5 state taken mid-read goes on with the same byte.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        fds.cpu_write(0x4025, 0x65);
+        read_bytes(&mut fds, 5);
+        let mut blob = legacy_blob(&fds, 5);
+        let head_at = 1 + PRG_RAM_LEN + CHR_RAM_LEN + 4;
+        blob[head_at..head_at + 4].copy_from_slice(&(info as u32 + 5).to_le_bytes());
+        let mut old = make_files_device(&[&[0xA1; 20]], &[]);
+        old.load_state(&blob).expect("a v5 blob loads");
+        assert_eq!(read_bytes(&mut old, 9), *b"TENDO-HVC");
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
@@ -5147,7 +5399,7 @@ mod tests {
         // A wire longer than its region, or one that belongs to no side, is
         // refused before anything is written.
         let wire_len_at = clean.len() - fds.wire_state_len - 8;
-        let side_at = wire_len_at - FDS_V5_TAIL_LEN - FDS_V4_TAIL_LEN - 9;
+        let side_at = wire_len_at - 2 - FDS_V5_TAIL_LEN - FDS_V4_TAIL_LEN - 9;
         let mut long = edited.clone();
         long[wire_len_at + 3] = 0x7F;
         let mut ejected = edited;
@@ -5174,7 +5426,7 @@ mod tests {
             .load_state(&legacy_blob(&fds, 5))
             .expect("a v5 blob loads");
         assert!(!fresh.wire_edited);
-        assert_eq!(fresh.wire, build_side_wire(fresh.disk.side(0)).0);
+        assert_eq!(fresh.wire, build_side_wire(fresh.disk.side(0)));
     }
 
     #[test]

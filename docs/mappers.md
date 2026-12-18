@@ -286,11 +286,28 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   inter-block gaps between them. Reads stream this wire image; the controller's
   gap-skip hides the gap + start mark from the CPU (first byte delivered is the
   block's first real byte).
-- **Per-block CRC-16 on write**: when the BIOS writes a block payload, the write
-  path mirrors the byte into the raw side **and re-emits that block's CRC-16**
-  over the updated payload (`resynth_block_crc`), modelling the controller's
-  continuous CRC generator so the medium stays self-consistent (a stricter loader
-  checking `$4030.D4`, and the synthetic oracle below, see a valid block).
+- **Writing a block (v3.8.0).** A write goes to the wire image wherever the
+  head is, as Brad Taylor's *FDS technical reference* describes the RP2C33:
+  - **The gap.** In write mode with `$4025.D6` clear "a stream of 0's is written
+    to the disk": the head moves and zeros land, with no transfer flag
+    (`TransferState::WritingGap`). The motor must run and `$4025.D0` must be at
+    "scan".
+  - **The data.** Each byte from `$4024` also goes through the CRC register,
+    which `$4025.D6` = 0 resets.
+  - **The CRC.** While `$4025.D4` is set the controller sends the CRC register,
+    low byte first, then zeros; `$4024` is ignored, even if it was written before
+    D4 rose. The BIOS depends on that: `EndOfBlkWrite` writes `$4024` once more
+    just before it sets D4. (v3.7.4 and v3.7.5 stored that extra byte.)
+  - **The gaps are as long as the ones the BIOS writes**, so a block it rewrites
+    lands on the old one: 121 zero bytes between blocks (*FDS disk format*: 976
+    bits, the start mark's byte included) and 4,902 before the first (408 ms).
+  - **A file can be appended**: the wire grows to 70,502 bytes (the `.fds`
+    format's 65,500 and the two outer gaps). **BestEffort**: no source gives a
+    disk's true length.
+  - **The raw `.fds` side is read back from the wire** (`commit_wire`) when the
+    motor stops or the side is taken out, not per byte: halfway through a write
+    the medium has no valid block there. A side that no longer opens with a
+    disk-info block keeps its last image, because the format cannot hold it.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
   the belt-driven head's motor-restart rewind time is proportional to the
   distance it had travelled from the disk-start gap (a constant belt velocity,
@@ -299,30 +316,9 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   `HEAD_RESEEK_CYCLES` not-ready window with a position-dependent seek. **With the
   model disabled (the default) a non-writing `.fds` run is byte-identical** to
   prior releases; the model state round-trips the **v4** save-state tail.
-- **The CRC transfer bit on writes (v3.7.4).** `$4025.D4` is "CRC Transfer
-  Control (1: transfer CRC value)" (`Family_Computer_Disk_System`). While it is
-  set during a write, the controller shifts out its own CRC, not the `$4024`
-  latch, so `store_byte` leaves the CRC that `resynth_block_crc` placed after
-  the payload (and the gap after it) as it is. Before, the stale latch was
-  stored there and a game re-reading its own write found a broken block.
-  Pinned by `crc_transfer_bit_writes_the_crc_not_the_data_latch`.
-  **The rule does not depend on the head position (v3.7.4, sibling ledger
-  3.141).** `$4024` is "the next 8-bit quantity to load into the shift register
-  (next time the byte transfer flag raises)", so a byte written there while D4
-  was clear is data even when the program raises D4 before it loads (a block's
-  last byte handed over just before the CRC transfer): it is stored wherever
-  the head is. A `$4024` write made while D4 is already set only acknowledges
-  the flag, and that transfer stores nothing, over a block payload as well as
-  over a gap (`write_latch_pending`, saved as disk-flags bit 3; an eject, a
-  side swap or `$4023.D0 = 0` abandons a pending byte). Before, a
-  payload position of the synthesized wire always took the latch and a gap
-  never did, so one write sequence read back `$00`, the byte, or the image
-  block's re-synthesized CRC (`$55` / `$5B` in `fdswrite544`) depending only on
-  how it lined up with the wire. Pinned by
-  `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`. What the
-  controller's own CRC bytes are on a write that does not line up with the
-  image is not modelled: the wire keeps what it held there
-  (`T-MISTER-FDS-RAW-STREAM`).
+- **The save state carries the wire (v3.8.0, FDS state version 6)** when it
+  holds written bytes, in a region whose length never changes. v4 and v5 states
+  load with the wire rebuilt and the head moved to the same place.
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC

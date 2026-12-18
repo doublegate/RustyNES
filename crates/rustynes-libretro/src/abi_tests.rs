@@ -184,43 +184,36 @@ const DISK_MARKER: &[u8] = b"RUSTYNES-NL03-DISK-SAVE";
 ///
 /// ```text
 /// $E000  LDA #$01 / STA $4023     disk I/O on
-///        LDA #$00 / STA $4024     byte for head position 0
-///        LDA #$60 / STA $4025     write mode, motor on, CRC control
-///        LDX #200                 heads 1-200: the lead-in gap (not stored)
-/// gap:   BIT $4030 / BPL gap      wait for the byte-transfer flag
-///        LDA #$00 / STA $4024 / DEX / BNE gap
-///        LDY #0                   heads 201-256: the disk-info block
-/// pay:   BIT $4030 / BPL pay
-///        LDA $E100,Y / STA $4024 / INY / CPY #56 / BNE pay
-/// last:  BIT $4030 / BPL last     the last byte is on the disk
-///        LDA #$00 / STA $4023     disk I/O off
+///        LDA #$65 / STA $4025     read mode, motor on, CRC unit on
+/// first: BIT $4030 / BPL first    the disk-info block's first byte goes by
+///        LDA #$61 / STA $4025     write mode, from where the head is
+///        LDY #0
+/// pay:   LDA $E101,Y / STA $4024
+/// wait:  BIT $4030 / BPL wait     the byte is on the disk
+///        INY / CPY #55 / BNE pay
+///        LDA #$26 / STA $4025     motor off
 /// idle:  JMP idle
 /// $E080  RTI                      NMI / IRQ
 /// $E100  the 56-byte block: $01 "*NINTENDO-HVC*" DISK_MARKER, zeros
 /// ```
 ///
-/// The drive stores the byte in `$4024` at each head position and sets
-/// `$4030` bit 7; writing `$4024` clears it. After a 50,000-cycle spin-up and
-/// 257 bytes at 149 cycles each the write is done within three frames. The
-/// wire layout (a 200-byte lead-in gap, the `$80` start mark at 200, the
-/// first block's payload from 201) is `rustynes-mappers`' `fds.rs`.
+/// Reading the block's first byte puts the head on its second, wherever the
+/// first gap ends. After a 50,000-cycle spin-up and 56 bytes at 149 cycles each
+/// the write is done within three frames; stopping the motor puts it in the
+/// disk image.
 fn synthetic_bios() -> Vec<u8> {
     let mut bios = vec![0u8; 0x2000];
-    let program: [u8; 0x3D] = [
+    let program: [u8; 0x2E] = [
         0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01, STA $4023
-        0xA9, 0x00, 0x8D, 0x24, 0x40, // LDA #$00, STA $4024
-        0xA9, 0x60, 0x8D, 0x25, 0x40, // LDA #$60, STA $4025
-        0xA2, 0xC8, // $E00F LDX #200
-        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E011 BIT $4030, BPL $E011
-        0xA9, 0x00, 0x8D, 0x24, 0x40, // LDA #$00, STA $4024
-        0xCA, 0xD0, 0xF3, // DEX, BNE $E011
-        0xA0, 0x00, // $E01E LDY #0
-        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E020 BIT $4030, BPL $E020
-        0xB9, 0x00, 0xE1, 0x8D, 0x24, 0x40, // LDA $E100,Y, STA $4024
-        0xC8, 0xC0, 0x38, 0xD0, 0xF0, // INY, CPY #56, BNE $E020
-        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E030 BIT $4030, BPL $E030
-        0xA9, 0x00, 0x8D, 0x23, 0x40, // LDA #$00, STA $4023
-        0x4C, 0x3A, 0xE0, // $E03A JMP $E03A
+        0xA9, 0x65, 0x8D, 0x25, 0x40, // LDA #$65, STA $4025
+        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E00A BIT $4030, BPL $E00A
+        0xA9, 0x61, 0x8D, 0x25, 0x40, // LDA #$61, STA $4025
+        0xA0, 0x00, // LDY #0
+        0xB9, 0x01, 0xE1, 0x8D, 0x24, 0x40, // $E016 LDA $E101,Y, STA $4024
+        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E01C BIT $4030, BPL $E01C
+        0xC8, 0xC0, 0x37, 0xD0, 0xF0, // INY, CPY #55, BNE $E016
+        0xA9, 0x26, 0x8D, 0x25, 0x40, // LDA #$26, STA $4025
+        0x4C, 0x2B, 0xE0, // $E02B JMP $E02B
     ];
     bios[..program.len()].copy_from_slice(&program);
     bios[0x80] = 0x40; // $E080: RTI
