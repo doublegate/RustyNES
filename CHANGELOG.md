@@ -43,7 +43,8 @@ cycle-accurate core later replaced.
   is unchanged.
 - **Disk System registers and sound match the hardware more closely.** Write-only
   registers read back as open bus, `$4030` reports the nametable arrangement, and disabling the disk registers
-  resets `$4025`.
+  resets `$4025`. In the sound, a volume change waits for the start of the
+  waveform.
 - **Disk System games that rewrite their disk read it back correctly.** One game
   stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
   writes real gaps and the controller's own checksum, a rewritten block replaces

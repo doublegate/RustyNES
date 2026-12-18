@@ -555,6 +555,7 @@ hardware passes all three lines.
 | 2, the same test's third line: `$4023.D0` = 0 | FDS-Mirroring-Test, "$4023.D0=0"; "`$4025` is set to `$06`" | `$4025` unchanged | reset to `$06` and held |
 | 3. a block's CRC as written | the file-count item above | the byte in `$4024`, or nothing | the CRC register |
 | 4. the disk IRQ in write mode | *Family Computer Disk System*, "Byte Transfer Flag" | already raised, every 149 cycles | unchanged; now tested |
+| 5. when a gain change is heard | *FDS audio*, `$4080`, from loopy's measurements with a scope (forum thread 10233, 2019) | at once | at wave position 0; a direct write of 0 at once |
 
 ### EEPROM battery round trip (Datach / 24C02)
 

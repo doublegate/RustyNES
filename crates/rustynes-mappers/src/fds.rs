@@ -754,6 +754,9 @@ pub(crate) struct FdsAudio {
     vol_env_speed: u8,
     /// Current volume gain (0..=63; clamped to 32 at the output multiply).
     vol_gain: u8,
+    /// The gain the output uses: `vol_gain` as it was when the wave position
+    /// was last 0.
+    vol_out: u8,
     /// Volume-envelope clock timer (counts down CPU cycles).
     vol_timer: u32,
 
@@ -812,6 +815,7 @@ impl Default for FdsAudio {
             vol_env_increase: false,
             vol_env_speed: 0,
             vol_gain: 0,
+            vol_out: 0,
             vol_timer: 0,
             mod_env_disabled: false,
             mod_env_increase: false,
@@ -852,6 +856,11 @@ impl FdsAudio {
                 if self.vol_env_disabled {
                     // Direct gain: the speed bits double as the gain value.
                     self.vol_gain = value & 0x3F;
+                    if self.vol_gain == 0 {
+                        // "muting the volume by directly writing volume gain
+                        // to 0 takes effect immediately"
+                        self.vol_out = 0;
+                    }
                 }
                 // Writing resets the envelope clock timer (next tick c cycles on).
                 self.vol_timer = self.vol_env_period();
@@ -1108,6 +1117,13 @@ impl FdsAudio {
             self.clock_mod();
             self.clock_wave();
         }
+        // "Changes to the volume envelope only take effect while the wavetable
+        // pointer (top 6 bits of wave accumulator) is 0": the volume is a PWM
+        // whose comparator latches there (*FDS audio*, from loopy's hardware
+        // measurements).
+        if self.wave_acc >> 18 == 0 {
+            self.vol_out = self.vol_gain;
+        }
     }
 
     /// Current channel output sample as `i16`, scaled for the bus's external
@@ -1120,7 +1136,7 @@ impl FdsAudio {
     #[cfg(feature = "mapper-audio")]
     pub(crate) fn output(&self) -> i16 {
         // Volume gain clamps to 32 at the output multiply (PWM duty 32/32).
-        let gain = u32::from(self.vol_gain.min(32));
+        let gain = u32::from(self.vol_out.min(32));
         let sample = u32::from(self.wave_out_latch & 0x3F);
         // Master volume: 0=full(2/2), 1=2/3, 2=2/4, 3=2/5. Numerator 2,
         // denominator (master_volume + 2).
@@ -2414,7 +2430,8 @@ impl Fds {
         self.rebuild_wire();
         if version == FDS_SAVE_VERSION {
             self.write_crc = u16::from_le_bytes([data[off], data[off + 1]]);
-            off += 2;
+            self.audio.vol_out = data[off + 2] & 0x3F;
+            off += 3;
             let wire_len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
             let region = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
             off += 8;
@@ -2426,8 +2443,9 @@ impl Fds {
             off += region;
         } else {
             // The older layouts saved positions in a wire with shorter gaps, and
-            // no CRC register.
+            // no CRC register; the gain took effect at once.
             self.write_crc = 0;
+            self.audio.vol_out = self.audio.vol_gain;
             if let Some(idx) = self.inserted_side {
                 let side = self.disk.side(idx);
                 self.head = translate_legacy_head(side, self.head);
@@ -2477,7 +2495,8 @@ impl Fds {
 ///   BIOS writes `$83` on every reset). v3 and older stay refused.
 /// - v6 (v3.8.0, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
 ///   ([`FDS_V6_FIXED_LEN`] plus a region): the CRC register of a write in
-///   progress, the wire image's length, or 0 when
+///   progress, the volume gain the output has latched, the wire image's
+///   length, or 0 when
 ///   it is exactly what the raw side builds, then the region's length, then
 ///   the region, which holds the image and zero padding. Before it, a byte
 ///   written to a CRC or a gap was lost across a save and restore, because the
@@ -2502,9 +2521,9 @@ const FDS_V4_TAIL_LEN: usize = 1 + 4;
 const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
 
 /// The fixed part of the v6 tail, after the v5 tail: the write CRC register
-/// (u16), then the wire image's length and the region's length (u32 each). The
-/// region follows.
-const FDS_V6_FIXED_LEN: usize = 2 + 4 + 4;
+/// (u16), the latched volume gain (1 byte), then the wire image's length and the
+/// region's length (u32 each). The region follows.
+const FDS_V6_FIXED_LEN: usize = 2 + 1 + 4 + 4;
 
 impl Mapper for Fds {
     fn sram(&self) -> &[u8] {
@@ -2941,6 +2960,7 @@ impl Mapper for Fds {
         out.push(wd_flags);
         // --- v6 wire tail ---
         out.extend_from_slice(&self.write_crc.to_le_bytes());
+        out.push(self.audio.vol_out);
         let wire_len = if self.wire_edited { self.wire.len() } else { 0 };
         let region = self.wire_state_len.max(wire_len);
         out.extend_from_slice(&(wire_len as u32).to_le_bytes());
@@ -4194,7 +4214,7 @@ mod tests {
     #[allow(clippy::field_reassign_with_default)]
     fn fds_output_floors_level_and_midpoint_separately() {
         let mut a = FdsAudio::default();
-        a.vol_gain = 1;
+        a.vol_out = 1;
         a.master_volume = 1;
         a.wave_out_latch = 63;
         assert_eq!(a.output(), 147);
@@ -4202,7 +4222,7 @@ mod tests {
         a.wave_out_latch = 0;
         assert_eq!(a.output(), -147);
         // Full gain, full master: (63*32 - 32*32) = 992, x7 = 6944.
-        a.vol_gain = 32;
+        a.vol_out = 32;
         a.master_volume = 0;
         a.wave_out_latch = 63;
         assert_eq!(a.output(), 6944);
@@ -4246,6 +4266,7 @@ mod tests {
         // Direct full gain (32), full master (0 -> 2/2).
         fds.cpu_write(0x4080, 0x80 | 0x20);
         fds.cpu_write(0x4089, 0x00); // master volume = 0 (full)
+        fds.notify_cpu_cycle(); // the gain is latched at wave position 0
         // Force a known wave sample at the output.
         fds.audio.wave_out_latch = 63;
         let full = fds.mix_audio();
@@ -5414,6 +5435,50 @@ mod tests {
         }
     }
 
+    /// A device playing a flat wave of `level`, its position moving one step
+    /// every 16 CPU cycles, at gain 32 and full master volume.
+    fn playing(level: u8) -> Fds {
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.cpu_write(0x4083, 0x80); // halt: position 0
+        fds.cpu_write(0x4089, 0x80);
+        for i in 0..64 {
+            fds.cpu_write(0x4040 + i, level);
+        }
+        fds.cpu_write(0x4089, 0x00);
+        fds.cpu_write(0x4080, 0xA0);
+        fds.cpu_write(0x4084, 0x80); // no modulation: pitch * $40
+        fds.cpu_write(0x4082, 0x00);
+        fds.cpu_write(0x4083, 0x40); // pitch $000, envelopes off
+        fds.audio.wave_pitch = 0x1000; // one table step a tick
+        run_cycles(&mut fds, 16);
+        fds
+    }
+
+    #[test]
+    fn a_gain_change_waits_for_wave_position_0() {
+        let mut fds = playing(63);
+        assert_eq!(fds.audio.wave_acc >> 18, 1);
+        assert_eq!(fds.mix_audio(), 31 * 32 * 7);
+        fds.cpu_write(0x4080, 0x90); // gain 16, at position 1
+        assert_eq!(fds.cpu_read(0x4090), 0x50, "$4090 shows it at once");
+        run_cycles(&mut fds, 16 * 63 - 1);
+        assert_eq!(fds.audio.wave_acc >> 18, 63);
+        assert_eq!(fds.mix_audio(), 31 * 32 * 7, "not before position 0");
+        let blob = fds.save_state();
+        run_cycles(&mut fds, 1);
+        assert_eq!(fds.mix_audio(), 31 * 16 * 7, "at position 0");
+        // Muting does not wait.
+        run_cycles(&mut fds, 16);
+        fds.cpu_write(0x4080, 0x80);
+        assert_eq!(fds.mix_audio(), 0);
+        // The latched gain is state.
+        let mut fresh = make_device(1);
+        fresh.load_state(&blob).expect("the blob loads");
+        assert_eq!(fresh.mix_audio(), 31 * 32 * 7);
+        assert_eq!(fresh.save_state(), blob);
+    }
+
     /// Read `n` disk bytes through `$4031`, one byte time each.
     fn read_bytes(fds: &mut Fds, n: usize) -> Vec<u8> {
         (0..n)
@@ -5470,7 +5535,7 @@ mod tests {
         // A wire longer than its region, or one that belongs to no side, is
         // refused before anything is written.
         let wire_len_at = clean.len() - fds.wire_state_len - 8;
-        let side_at = wire_len_at - 2 - FDS_V5_TAIL_LEN - FDS_V4_TAIL_LEN - 9;
+        let side_at = wire_len_at - 3 - FDS_V5_TAIL_LEN - FDS_V4_TAIL_LEN - 9;
         let mut long = edited.clone();
         long[wire_len_at + 3] = 0x7F;
         let mut ejected = edited;

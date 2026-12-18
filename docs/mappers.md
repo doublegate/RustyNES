@@ -352,6 +352,8 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **`$4030.D3` is `$4025.D3`**, the nametable arrangement.
 - **`$4023.D0` = 0 holds `$4025` at `$06`**: the motor stops, the arrangement
   bit clears, and writes are ignored until D0 is set. `$4025` keeps `$06` then.
+- **The volume gain reaches the output at wave position 0** (`vol_out`), except
+  that writing a gain of 0 mutes at once.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 
