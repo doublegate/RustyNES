@@ -41,6 +41,10 @@ cycle-accurate core later replaced.
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
+- **A save state taken while a Disk System game is writing keeps every byte.**
+  Bytes written outside the blocks of the `.fds` image, to a gap or a checksum,
+  were lost across a save and restore. The state now carries the disk surface
+  itself (FDS state version 6); states from versions 4 and 5 still load.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

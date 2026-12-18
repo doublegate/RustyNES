@@ -1269,6 +1269,16 @@ pub struct Fds {
     /// after the disk contents change (a BIOS save), so reads always present the
     /// hardware wire format the loader expects.
     wire: Vec<u8>,
+    /// Whether [`Fds::wire`] holds bytes written since it was last built. A
+    /// write can land where the raw side has no place for it (a CRC, a gap), so
+    /// from then on the wire cannot be rebuilt from the raw side and the save
+    /// state carries it (`T-FDS-STATE-WIRE-EDITS`).
+    wire_edited: bool,
+    /// Bytes the save state reserves for the wire image, fixed at construction:
+    /// the longest wire any side of this disk builds. It is written even while
+    /// the wire is unedited, so a state's length does not change in play
+    /// (libretro asks for the length once, at load).
+    wire_state_len: usize,
     /// Per-block wire→raw mapping for the currently inserted side's [`Fds::wire`].
     /// Lets [`Fds::store_byte`] translate the wire head position back into the
     /// raw side offset so BIOS-written block payloads persist to `.fds`.
@@ -1436,6 +1446,10 @@ impl Fds {
         // Resolve the per-game timing quirk from the disk-image CRC-32 (over the
         // headerless side bytes, matching `disk_image_bytes`).
         let quirk = quirk_for_crc(fds_crc32(&disk.to_bytes()));
+        let wire_state_len = (0..disk.side_count())
+            .map(|i| build_side_wire(disk.side(i)).0.len())
+            .max()
+            .unwrap_or(0);
         Ok(Self {
             prg_ram: vec![0u8; PRG_RAM_LEN].into_boxed_slice(),
             chr_ram: vec![0u8; CHR_RAM_LEN].into_boxed_slice(),
@@ -1444,6 +1458,8 @@ impl Fds {
             inserted_side: Some(0),
             head: 0,
             wire,
+            wire_edited: false,
+            wire_state_len,
             wire_map,
             disk_dirty: false,
             write_protected: false,
@@ -1603,6 +1619,7 @@ impl Fds {
     /// the raw `.fds` side contents. Called on insert/side-swap and after a BIOS
     /// write changes the disk, so reads always present the up-to-date wire form.
     fn rebuild_wire(&mut self) {
+        self.wire_edited = false;
         match self.inserted_side {
             Some(idx) if idx < self.disk.side_count() => {
                 let (wire, map) = build_side_wire(self.disk.side(idx));
@@ -1673,6 +1690,7 @@ impl Fds {
                     let stores_data = !crc_transfer || self.write_latch_pending;
                     if stores_data {
                         self.wire[self.head] = self.write_data;
+                        self.wire_edited = true;
                     }
                     if stores_data
                         && let Some(off) = raw_off
@@ -1919,25 +1937,19 @@ impl Fds {
         }
     }
 
-    /// The exact byte length of a v4 / v5 blob: the fixed prefix, the audio
-    /// tail, the disk tail (whose side count is the `u32` right after the
-    /// audio tail, untrusted), the v4 head-seek tail and, for v5, the
-    /// watchdog tail. Checked arithmetic, per core audit v2.9.2 AUD-01 (see
+    /// Where a blob's v4 tail ends: the fixed prefix, the audio tail, the disk
+    /// tail (whose side count is the `u32` right after the audio tail,
+    /// untrusted) and the v4 head-seek tail. The v5 watchdog tail and the v6
+    /// wire tail follow. Checked arithmetic, per core audit v2.9.2 AUD-01 (see
     /// [`Self::load_disk_tail`]). The caller has already checked that the
     /// blob reaches the side count.
-    fn expected_blob_len(data: &[u8], base: usize, version: u8) -> Result<usize, MapperError> {
+    fn v4_blob_len(data: &[u8], base: usize) -> Result<usize, MapperError> {
         let at = base + FdsAudio::TAIL_LEN;
         let saved_sides = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
-        let tail_extra = FDS_V4_TAIL_LEN
-            + if version >= FDS_SAVE_VERSION {
-                FDS_V5_TAIL_LEN
-            } else {
-                0
-            };
         saved_sides
             .checked_mul(FDS_SIDE_LEN)
             .and_then(|sides_len| {
-                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + tail_extra)
+                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + FDS_V4_TAIL_LEN)
             })
             .ok_or_else(|| {
                 MapperError::Invalid(format!(
@@ -1946,24 +1958,59 @@ impl Fds {
             })
     }
 
-    /// Range-check a v5 blob's watchdog tail (its last [`FDS_V5_TAIL_LEN`]
-    /// bytes, called once the full length is verified) before
-    /// [`Mapper::load_state`] mutates anything, so a refused blob
-    /// leaves the device untouched. Only the field widths are checked (7-bit
-    /// refresh, 12-bit timer, three flag bits): a wider value cannot have come
-    /// from this core and is refused rather than masked. Cross-field
-    /// combinations are not checked.
-    fn validate_watchdog_tail(data: &[u8]) -> Result<(), MapperError> {
-        let Some(tail) = data
-            .len()
-            .checked_sub(FDS_V5_TAIL_LEN)
-            .map(|at| &data[at..])
-        else {
+    /// Check a blob's exact length and the ranges of its v5 and v6 tails,
+    /// before [`Mapper::load_state`] mutates anything, so a refused blob
+    /// leaves the device untouched. Returns where the v4 tail ends.
+    fn validate_blob(data: &[u8], base: usize, version: u8) -> Result<usize, MapperError> {
+        let v4_end = Self::v4_blob_len(data, base)?;
+        let overflow = || MapperError::Invalid(String::from("FDS save-state length overflows"));
+        let fixed = match version {
+            FDS_SAVE_VERSION_V4 => 0,
+            FDS_SAVE_VERSION_V5 => FDS_V5_TAIL_LEN,
+            _ => FDS_V5_TAIL_LEN + FDS_V6_FIXED_LEN,
+        };
+        let fixed_end = v4_end.checked_add(fixed).ok_or_else(overflow)?;
+        // A v6 blob ends with the wire region, whose length is its last fixed
+        // field. A blob too short to reach it fails the length check below.
+        let region = if version == FDS_SAVE_VERSION && data.len() >= fixed_end {
+            u32::from_le_bytes(data[fixed_end - 4..fixed_end].try_into().unwrap()) as usize
+        } else {
+            0
+        };
+        let expected = fixed_end.checked_add(region).ok_or_else(overflow)?;
+        if data.len() != expected {
             return Err(MapperError::WrongLength {
-                expected: FDS_V5_TAIL_LEN,
+                expected,
                 got: data.len(),
             });
-        };
+        }
+        if version >= FDS_SAVE_VERSION_V5 {
+            Self::validate_watchdog_tail(&data[v4_end..v4_end + FDS_V5_TAIL_LEN])?;
+        }
+        if version == FDS_SAVE_VERSION {
+            // The inserted side sits just before the not-ready count, the disk
+            // flags and the v4 tail. An edited wire belongs to a side.
+            let at = v4_end - FDS_V4_TAIL_LEN - 1 - 4 - 4;
+            let ejected = data[at..at + 4] == u32::MAX.to_le_bytes();
+            let len_at = fixed_end - 8;
+            let wire_len =
+                u32::from_le_bytes(data[len_at..len_at + 4].try_into().unwrap()) as usize;
+            if wire_len > region || (ejected && wire_len != 0) {
+                return Err(MapperError::Invalid(format!(
+                    "FDS save-state wire length {wire_len} does not fit \
+                     (region {region}, ejected {ejected})"
+                )));
+            }
+        }
+        Ok(v4_end)
+    }
+
+    /// Range-check a v5 or v6 blob's watchdog tail, passed as a slice of
+    /// exactly [`FDS_V5_TAIL_LEN`] bytes. Only the field widths are checked
+    /// (7-bit refresh, 12-bit timer, three flag bits): a wider value cannot
+    /// have come from this core and is refused rather than masked. Cross-field
+    /// combinations are not checked.
+    fn validate_watchdog_tail(tail: &[u8]) -> Result<(), MapperError> {
         let (refresh, timer, wd_flags) = (tail[0], u16::from_le_bytes([tail[1], tail[2]]), tail[3]);
         // The width checks; `{:#05X}` matches the debug-info formatting.
         if refresh > WATCHDOG_REFRESH_MASK || timer > WATCHDOG_TIMER_RESET || wd_flags > 0x07 {
@@ -2259,48 +2306,22 @@ impl Fds {
     }
 
     /// Parse the v3 disk tail starting at byte `off` (after the audio tail).
-    /// `base` is the fixed-prefix length used to validate the total v3 size.
-    fn load_disk_tail(
-        &mut self,
-        data: &[u8],
-        mut off: usize,
-        base: usize,
-        version: u8,
-    ) -> Result<(), MapperError> {
+    /// The caller has validated the whole blob ([`Self::validate_blob`]), so
+    /// nothing here can fail; every later tail starts where the previous ends.
+    fn load_disk_tail(&mut self, data: &[u8], mut off: usize, version: u8) {
         let saved_sides = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
         off += 4;
-        // Validate the full length now that the side count is known. v4 appends
-        // the continuous head-seek tail after the v3 fields; v5 appends the
-        // watchdog tail after that.
-        //
-        // Checked arithmetic (core audit v2.9.2 AUD-01). The count is untrusted
+        // Why the length was validated with checked arithmetic (core audit
+        // v2.9.2 AUD-01, [`Self::v4_blob_len`]). The count is untrusted
         // and `usize` is 32 bits on the wasm32 / armv7 / i686 targets RustyNES
         // ships, where `saved_sides * FDS_SIDE_LEN` wraps: a count of 2^30 wraps
         // the side region to zero bytes, so a blob with no side data passed the
-        // exact-length check below and the restore loop then sliced past its
+        // exact-length check and the restore loop then sliced past its
         // end (a panic in every profile; in `dev` the overflow check panicked
         // first). No separate cap is needed: the blob is already in memory, so
         // any count whose length does not fit in `usize` cannot describe it, and
         // any count that does fit must match `data.len()` exactly. The bound on
         // `saved_sides` is therefore the blob's own length, on every target.
-        let has_v5_tail = version >= FDS_SAVE_VERSION;
-        let tail_extra = FDS_V4_TAIL_LEN + if has_v5_tail { FDS_V5_TAIL_LEN } else { 0 };
-        let expected = saved_sides
-            .checked_mul(FDS_SIDE_LEN)
-            .and_then(|sides_len| {
-                sides_len.checked_add(base + FdsAudio::TAIL_LEN + 4 + 4 + 4 + 1 + tail_extra)
-            })
-            .ok_or_else(|| {
-                MapperError::Invalid(format!(
-                    "FDS save-state side count {saved_sides} overflows the address space"
-                ))
-            })?;
-        if data.len() != expected {
-            return Err(MapperError::WrongLength {
-                expected,
-                got: data.len(),
-            });
-        }
         // Restore the side contents into the matching local sides. A foreign
         // blob with a different side count restores only the overlap so we never
         // index out of range either way.
@@ -2342,9 +2363,9 @@ impl Fds {
         // total bytes read — preserving the "offset == consumed" invariant so
         // any future tail extension starts from the correct position.
         off += 4;
-        if has_v5_tail {
+        if version >= FDS_SAVE_VERSION_V5 {
             // v5 DRAM-refresh watchdog tail.
-            // Already range-checked by `validate_watchdog_tail` before
+            // Already range-checked by `validate_blob` before
             // `load_state` mutated anything.
             let refresh = data[off];
             off += 1;
@@ -2368,6 +2389,19 @@ impl Fds {
             self.wd_irq_flag = false;
             self.wd_prg_ram_access = false;
         }
+        // The wire image of the inserted side. v6 carries it when it holds
+        // written bytes; otherwise it is what the raw side builds.
+        self.rebuild_wire();
+        if version == FDS_SAVE_VERSION {
+            let wire_len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
+            let region = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
+            off += 8;
+            if wire_len != 0 {
+                self.wire = data[off..off + wire_len].to_vec();
+                self.wire_edited = true;
+            }
+            off += region;
+        }
         // The decode must have consumed exactly the blob the length check at the
         // top validated (`expected == data.len()`); assert the invariant and, in
         // doing so, read `off` on every path (no `unused_assignments`).
@@ -2376,7 +2410,6 @@ impl Fds {
             data.len(),
             "FDS disk tail consumed byte count must match the validated blob length"
         );
-        Ok(())
     }
 }
 
@@ -2410,9 +2443,20 @@ impl Fds {
 ///   run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, i.e.
 ///   no watchdog IRQ until the program next writes `$4023` with D7 set (the
 ///   BIOS writes `$83` on every reset). v3 and older stay refused.
-const FDS_SAVE_VERSION: u8 = 5;
+/// - v6 (v3.8.0, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
+///   ([`FDS_V6_FIXED_LEN`] plus a region): the wire image's length, or 0 when
+///   it is exactly what the raw side builds, then the region's length, then
+///   the region, which holds the image and zero padding. Before it, a byte
+///   written to a CRC or a gap was lost across a save and restore, because the
+///   wire was always rebuilt from the raw side. **v4 and v5 blobs still
+///   load**, with the wire rebuilt as it was then.
+const FDS_SAVE_VERSION: u8 = 6;
 
-/// The previous layout, which [`Mapper::load_state`] still accepts.
+/// The layout before the wire tail, which [`Mapper::load_state`] still accepts.
+const FDS_SAVE_VERSION_V5: u8 = 5;
+
+/// The layout before the watchdog tail, which [`Mapper::load_state`] still
+/// accepts.
 const FDS_SAVE_VERSION_V4: u8 = 4;
 
 /// Extra bytes the v4 disk tail appends after the v3 tail: the
@@ -2422,6 +2466,10 @@ const FDS_V4_TAIL_LEN: usize = 1 + 4;
 /// Extra bytes the v5 tail appends after the v4 tail: `wd_refresh` (1 byte),
 /// `wd_timer` (u16, 2 bytes) and the watchdog flags byte (1 byte).
 const FDS_V5_TAIL_LEN: usize = 1 + 2 + 1;
+
+/// The fixed part of the v6 tail, after the v5 tail: the wire image's length
+/// and the region's length (u32 each). The region follows.
+const FDS_V6_FIXED_LEN: usize = 4 + 4;
 
 impl Mapper for Fds {
     fn sram(&self) -> &[u8] {
@@ -2834,22 +2882,28 @@ impl Mapper for Fds {
         wd_flags |= u8::from(self.wd_irq_flag) << 1;
         wd_flags |= u8::from(self.wd_prg_ram_access) << 2;
         out.push(wd_flags);
+        // --- v6 wire tail ---
+        let wire_len = if self.wire_edited { self.wire.len() } else { 0 };
+        let region = self.wire_state_len.max(wire_len);
+        out.extend_from_slice(&(wire_len as u32).to_le_bytes());
+        out.extend_from_slice(&(region as u32).to_le_bytes());
+        let end = out.len() + region;
+        out.extend_from_slice(&self.wire[..wire_len]);
+        out.resize(end, 0);
         out
     }
 
     #[allow(clippy::too_many_lines)]
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
         // Device state, then the FdsAudio tail, the disk tail and the
-        // head-seek tail, then (v5) the watchdog tail. v5 and v4 are read; v4
-        // restores the watchdog at its reset values (see FDS_SAVE_VERSION).
-        // v1-v3 are refused since v2.9.8 (ADR 0042).
+        // head-seek tail, then (v5) the watchdog tail and (v6) the wire tail.
+        // v4 and v5 still load; what they lack takes its documented default
+        // (see FDS_SAVE_VERSION). v1-v3 are refused since v2.9.8 (ADR 0042).
         let base = 1 + self.prg_ram.len() + self.chr_ram.len() + 4 + 4 + 2 + 2 + 4 + 4 + 2;
         let version = data.first().copied().unwrap_or(0);
-        if version != FDS_SAVE_VERSION && version != FDS_SAVE_VERSION_V4 {
+        if !(FDS_SAVE_VERSION_V4..=FDS_SAVE_VERSION).contains(&version) {
             return Err(MapperError::UnsupportedVersion(version));
         }
-        // (The v5 watchdog tail is range-checked below, once the full blob
-        // length is known, and before anything is written.)
         // The disk tail is variable-length (it embeds its own side count as the
         // first u32), so validate the fixed prefix + audio tail + that count
         // here and the full length once the count is known.
@@ -2861,18 +2915,9 @@ impl Mapper for Fds {
             });
         }
         // The full length depends on the side count the disk tail carries;
-        // check it here, before anything is written, so a refused blob leaves
-        // the device untouched. Then range-check the v5 watchdog tail.
-        let expected = Self::expected_blob_len(data, base, version)?;
-        if data.len() != expected {
-            return Err(MapperError::WrongLength {
-                expected,
-                got: data.len(),
-            });
-        }
-        if version == FDS_SAVE_VERSION {
-            Self::validate_watchdog_tail(data)?;
-        }
+        // check it and the later tails' ranges here, before anything is
+        // written, so a refused blob leaves the device untouched.
+        Self::validate_blob(data, base, version)?;
         let mut off = 1;
         let pl = self.prg_ram.len();
         self.prg_ram.copy_from_slice(&data[off..off + pl]);
@@ -2942,12 +2987,10 @@ impl Mapper for Fds {
         self.audio.read_tail(&data[off..off + FdsAudio::TAIL_LEN])?;
         off += FdsAudio::TAIL_LEN;
         // v3 disk tail (mutable disk contents + insert / write-path state) and
-        // the v4 head-seek tail, then the v5 watchdog tail when present.
-        self.load_disk_tail(data, off, base, version)?;
-        // Rebuild the wire image from the (possibly modified) inserted side and
-        // clamp the restored head into it. The wire image is derived state — it
-        // is reconstructed from the saved raw side contents rather than stored.
-        self.rebuild_wire();
+        // the v4 head-seek tail, then the v5 watchdog and v6 wire tails when
+        // present. It leaves the wire image restored or rebuilt; clamp the
+        // head into it.
+        self.load_disk_tail(data, off, version);
         self.head = self.head.min(self.wire.len());
         Ok(())
     }
@@ -3042,6 +3085,17 @@ mod tests {
     fn dummy_bios() -> Vec<u8> {
         // Distinctive ramp so reads can be checked positionally.
         (0..BIOS_LEN).map(|i| (i & 0xFF) as u8).collect()
+    }
+
+    /// `fds`'s state in the v4 or v5 layout: the v6 blob cut after that
+    /// version's tail, with the version byte set.
+    fn legacy_blob(fds: &Fds, version: u8) -> Vec<u8> {
+        let mut blob = fds.save_state();
+        let base = 1 + PRG_RAM_LEN + CHR_RAM_LEN + 4 + 4 + 2 + 2 + 4 + 4 + 2;
+        let v4_end = Fds::v4_blob_len(&blob, base).expect("a genuine blob");
+        blob.truncate(v4_end + if version == 5 { FDS_V5_TAIL_LEN } else { 0 });
+        blob[0] = version;
+        blob
     }
 
     fn make_device(sides: u8) -> Fds {
@@ -3508,9 +3562,9 @@ mod tests {
         }
         let _ = fds.cpu_read(0x6000); // a pending PRG-RAM classification
         let blob = fds.save_state();
-        assert_eq!(blob[0], 5);
+        assert_eq!(blob[0], 6);
         let mut other = make_device(1);
-        other.load_state(&blob).expect("v5 loads");
+        other.load_state(&blob).expect("v6 loads");
         assert_eq!(
             (other.wd_refresh, other.wd_timer, other.wd_irq_enabled),
             (40, 4095 - 40, true)
@@ -3518,8 +3572,7 @@ mod tests {
         assert!(other.wd_prg_ram_access);
         // A v4 blob (no watchdog tail) loads with the counters initialised to
         // their reset values and D7 clear.
-        let mut v4 = blob[..blob.len() - FDS_V5_TAIL_LEN].to_vec();
-        v4[0] = 4;
+        let v4 = legacy_blob(&fds, 4);
         other.load_state(&v4).expect("v4 still loads");
         assert_eq!(
             (other.wd_refresh, other.wd_timer, other.wd_irq_enabled),
@@ -3527,7 +3580,7 @@ mod tests {
         );
         // An out-of-range field is refused, not masked, and the refusal
         // happens before anything is written: the device is left untouched.
-        let n = blob.len();
+        let n = legacy_blob(&fds, 5).len();
         for (at, byte, what) in [
             (n - 4, 0x80u8, "refresh $80: 8 bits"),
             (n - 2, 0x10, "timer $1xxx: 13 bits"),
@@ -3558,9 +3611,7 @@ mod tests {
         assert!(!other.irq_pending());
         // A v4 load over a device with a pending watchdog IRQ clears it; the
         // line comes from the blob's own `irq_pending` bit.
-        let mut v4 = make_device(1).save_state();
-        v4.truncate(v4.len() - FDS_V5_TAIL_LEN);
-        v4[0] = 4;
+        let v4 = legacy_blob(&make_device(1), 4);
         fds.load_state(&v4).expect("v4 loads");
         assert!(!fds.wd_irq_flag && !fds.irq_pending());
     }
@@ -3863,11 +3914,12 @@ mod tests {
     fn load_state_rejects_a_side_count_whose_length_wraps_on_32_bit() {
         let mut fds = make_device(2);
         let blob = fds.save_state();
-        assert_eq!(blob[0], 5, "fixture assumes the v5 layout");
+        assert_eq!(blob[0], 6, "fixture assumes the v6 layout");
         let base = 1 + fds.prg_ram.len() + fds.chr_ram.len() + 4 + 4 + 2 + 2 + 4 + 4 + 2;
         let sides_at = base + FdsAudio::TAIL_LEN;
-        // inserted(4) + insert_not_ready(4) + disk_flags(1) + the v4 and v5 tails.
-        let trailer = 4 + 4 + 1 + FDS_V4_TAIL_LEN + FDS_V5_TAIL_LEN;
+        // Everything after the side data: inserted(4) + insert_not_ready(4) +
+        // disk_flags(1) and the v4, v5 and v6 tails.
+        let trailer = blob.len() - (sides_at + 4 + 2 * FDS_SIDE_LEN);
         for hostile in [1u32 << 30, (1u32 << 30) + 1, 3u32 << 30, u32::MAX] {
             let mut crafted = blob[..sides_at].to_vec();
             crafted.extend_from_slice(&hostile.to_le_bytes());
@@ -4182,7 +4234,7 @@ mod tests {
             fds.notify_cpu_cycle();
         }
         let blob = fds.save_state();
-        assert_eq!(blob[0], 5, "FDS save version is 5 (v3.7.4 watchdog tail)");
+        assert_eq!(blob[0], 6, "FDS save version is 6 (v3.8.0 wire tail)");
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
@@ -4283,7 +4335,7 @@ mod tests {
         let mut fds = make_device(1);
         let blob = fds.save_state();
         let disk_tail = 4 + FDS_SIDE_LEN + 4 + 4 + 1;
-        let v4 = &blob[..blob.len() - FDS_V5_TAIL_LEN];
+        let v4 = legacy_blob(&fds, 4);
         let mut v3 = v4[..v4.len() - FDS_V4_TAIL_LEN].to_vec();
         v3[0] = 3;
         let mut v2 = v3[..v3.len() - disk_tail].to_vec();
@@ -4674,7 +4726,10 @@ mod tests {
         assert!(fds.disk_is_dirty());
         assert_eq!(fds.transfer, TransferState::Writing);
         let blob = fds.save_state();
-        assert_eq!(blob[0], 5, "FDS save version bumped to 5 (v3.7.4 watchdog)");
+        assert_eq!(
+            blob[0], 6,
+            "FDS save version bumped to 6 (v3.8.0 wire tail)"
+        );
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
@@ -5036,6 +5091,92 @@ mod tests {
         assert_eq!(fds.reseek_window_cycles(), MOTOR_SPIN_UP_CYCLES);
     }
 
+    /// Read `n` disk bytes through `$4031`, one byte time each.
+    fn read_bytes(fds: &mut Fds, n: usize) -> Vec<u8> {
+        (0..n)
+            .map(|_| {
+                for _ in 0..DISK_BYTE_CYCLES {
+                    fds.notify_cpu_cycle();
+                }
+                fds.cpu_read(0x4031)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_state_taken_mid_write_keeps_the_bytes_only_the_wire_holds() {
+        // `T-FDS-STATE-WIRE-EDITS`. Bytes written to a gap have no place in
+        // the raw `.fds` side, so a state that carries only the raw side loses
+        // them. Write four such bytes, take the state halfway through, finish
+        // the write on both machines, and read the medium back on both.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        let gap = WIRE_LEAD_IN_GAP / 2;
+        seek_head(&mut fds, gap);
+        write_bytes(&mut fds, &[0x80, 0x5A]);
+        fds.cpu_write(0x4024, 0xC3);
+        for _ in 0..DISK_BYTE_CYCLES / 2 {
+            fds.notify_cpu_cycle();
+        }
+        let blob = fds.save_state();
+        let mut fresh = make_device(1);
+        fresh.load_state(&blob).expect("the blob loads");
+        assert_eq!(fresh.save_state(), blob, "byte-identical round trip");
+        for dev in [&mut fds, &mut fresh] {
+            for _ in 0..DISK_BYTE_CYCLES {
+                dev.notify_cpu_cycle();
+            }
+            write_bytes(dev, &[0x3C]);
+            seek_head(dev, gap);
+            dev.cpu_write(0x4025, 0b0110_0100); // motor on, read mode
+            assert_eq!(read_bytes(dev, 3), [0x5A, 0xC3, 0x3C]);
+        }
+        assert_eq!(fresh.save_state(), fds.save_state(), "the runs agree");
+    }
+
+    #[test]
+    fn a_state_has_one_length_and_an_edited_wire_needs_a_side() {
+        // libretro sizes its buffers once, at load, so writing to the disk
+        // must not make the state longer.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        let clean = fds.save_state();
+        write_bytes(&mut fds, &[0x11]);
+        let edited = fds.save_state();
+        assert_eq!(edited.len(), clean.len());
+        // A wire longer than its region, or one that belongs to no side, is
+        // refused before anything is written.
+        let wire_len_at = clean.len() - fds.wire_state_len - 8;
+        let side_at = wire_len_at - FDS_V5_TAIL_LEN - FDS_V4_TAIL_LEN - 9;
+        let mut long = edited.clone();
+        long[wire_len_at + 3] = 0x7F;
+        let mut ejected = edited;
+        ejected[side_at..side_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        for (bad, what) in [(long, "too long"), (ejected, "no side")] {
+            let mut target = make_device(1);
+            assert!(
+                matches!(target.load_state(&bad), Err(MapperError::Invalid(_))),
+                "{what}"
+            );
+            assert_eq!(target.save_state(), make_device(1).save_state(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_v5_blob_still_loads_with_the_wire_rebuilt() {
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        let mut fresh = make_device(1);
+        enable_disk_io(&mut fresh);
+        seek_head(&mut fresh, 10);
+        write_bytes(&mut fresh, &[0x80, 0x5A]);
+        fresh
+            .load_state(&legacy_blob(&fds, 5))
+            .expect("a v5 blob loads");
+        assert!(!fresh.wire_edited);
+        assert_eq!(fresh.wire, build_side_wire(fresh.disk.side(0)).0);
+    }
+
     #[test]
     fn v4_save_state_round_trips_analog_head_seek() {
         // The v4 tail persists the head-seek model state.
@@ -5044,7 +5185,7 @@ mod tests {
         fds.set_analog_head_seek(true);
         fds.pre_rewind_head = 12_345;
         let blob = fds.save_state();
-        assert_eq!(blob[0], 5);
+        assert_eq!(blob[0], 6);
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
         assert!(fresh.analog_head_seek(), "v4 restores the opt-in flag");

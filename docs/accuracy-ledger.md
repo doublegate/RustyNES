@@ -502,6 +502,21 @@ retries the write for ever. Two causes were looked for:
   (`T-MISTER-FDS-RAW-STREAM`). The declared puNES-derived region of `fds.rs`
   was not read.
 
+### The FDS batch (v3.8.0)
+
+Sources: the local wiki mirror of May 2026 and the live pages, read 2026-12-18:
+*Family Computer Disk System* (revision 24640), *User:TakuikaNinja/FDS
+Registers* (24617), *FDS audio* (24639), *FDS disk format* (23575) and *FDS
+BIOS* (24615); Brad Taylor's *FDS technical reference* (nesdev.org); the NESdev
+forum threads 26313, 18668 and 10233 (prose only).
+
+- **`T-FDS-STATE-WIRE-EDITS`: DEFECT-FIXED.** The wire image was rebuilt from
+  the raw `.fds` side on every load, so a byte written to a gap or a CRC was
+  lost. FDS state version 6 carries the wire when it holds written bytes, in a
+  region of constant length (libretro asks for a state's length once). v4 and
+  v5 blobs load as before. Pinned by
+  `a_state_taken_mid_write_keeps_the_bytes_only_the_wire_holds`.
+
 ### EEPROM battery round trip (Datach / 24C02)
 
 **Added: `eeprom_battery_round_trip.rs`** (synthetic, default build). The game's
