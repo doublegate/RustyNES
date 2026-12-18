@@ -349,6 +349,7 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 
 - **Write-only addresses read open bus.** The device answers reads at
   `$4030-$4033`, `$4040-$407F` and `$4090-$4097` only.
+- **`$4030.D3` is `$4025.D3`**, the nametable arrangement.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 

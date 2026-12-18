@@ -2156,22 +2156,7 @@ impl Fds {
 
     /// Read of the disk status register `$4030` (acknowledges timer + disk IRQs).
     fn read_status_4030(&mut self) -> u8 {
-        let mut v = 0u8;
-        if self.timer_irq_flag {
-            v |= 0x01; // bit 0: timer IRQ
-        }
-        if self.wd_irq_flag {
-            v |= 0x02; // bit 1: DRAM-refresh watchdog IRQ
-        }
-        if self.byte_transfer_flag {
-            v |= 0x80; // bit 7: byte-transfer flag (NOT bit 1)
-        }
-        if self.crc_error {
-            v |= 0x10; // bit 4: CRC error
-        }
-        if self.end_of_head {
-            v |= 0x40; // bit 6: end of head
-        }
+        let v = self.read_status_4030_peek();
         // Reading $4030 acknowledges the timer IRQ but, contrary to older docs,
         // does NOT clear the byte-transfer flag nor acknowledge its IRQ — only a
         // $4024/$4031 service does (Takuika die-scan reference). Leaving the
@@ -2214,24 +2199,25 @@ impl Fds {
         }
     }
 
-    /// Non-mutating snapshot of the `$4030` status bits (for the trace record;
-    /// unlike [`Self::read_status_4030`] it does not acknowledge the timer IRQ).
+    /// The `$4030` status bits, without the acknowledgement a CPU read makes
+    /// ([`Self::read_status_4030`]).
     fn read_status_4030_peek(&self) -> u8 {
-        let mut v = 0u8;
+        // Bit 3 is the "Nametable Arrangement (from $4025.D3)".
+        let mut v = self.control & 0x08;
         if self.timer_irq_flag {
-            v |= 0x01;
+            v |= 0x01; // bit 0: timer IRQ
         }
         if self.wd_irq_flag {
-            v |= 0x02;
+            v |= 0x02; // bit 1: DRAM-refresh watchdog IRQ
         }
         if self.byte_transfer_flag {
-            v |= 0x80;
+            v |= 0x80; // bit 7: byte-transfer flag (NOT bit 1)
         }
         if self.crc_error {
-            v |= 0x10;
+            v |= 0x10; // bit 4: CRC error
         }
         if self.end_of_head {
-            v |= 0x40;
+            v |= 0x40; // bit 6: end of head
         }
         v
     }
@@ -5341,6 +5327,18 @@ mod tests {
         let mut old = make_files_device(&[&[0xA1; 20]], &[]);
         old.load_state(&blob).expect("a v5 blob loads");
         assert_eq!(read_bytes(&mut old, 9), *b"TENDO-HVC");
+    }
+
+    #[test]
+    fn status_4030_reports_the_nametable_arrangement() {
+        // FDS-Mirroring-Test, "$4030.D3 R".
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        for (control, want) in [(0x2Eu8, 0x08), (0x26, 0x00), (0x2E, 0x08)] {
+            fds.cpu_write(0x4025, control);
+            assert_eq!(fds.cpu_read(0x4030) & 0x08, want, "{control:02X}");
+            assert_eq!(fds.cpu_peek(0x4030) & 0x08, want, "{control:02X}: peek");
+        }
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
