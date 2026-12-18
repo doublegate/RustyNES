@@ -198,6 +198,8 @@ fn synth_for(id: u16) -> Vec<u8> {
         // multiple of 8 KiB).
         // v3.8.0: 55, 190, 300, 332 and 389 are CHR-ROM boards too.
         55 | 81 | 174 | 487 => synth_rom(id, 0, 16, 4),
+        // 304 (UNL-SMB2J) addresses 32 to 48 KiB of PRG and refuses more.
+        304 => synth_rom(id, 0, 2, 0),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
         // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
         59 => synth_rom(id, 0, 2, 4),
@@ -302,11 +304,11 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 32 KiB at `$8000`, where the sentinel's vectors are, and a CHR-RAM
     // image is one of its documented configurations, so it needs no arm.
     //
-    // 41 -> 42 in v3.8.0 (3.8-S3, batch A), boards written from their NESdev pages:
-    // 55.
+    // 41 -> 44 in v3.8.0 (3.8-S3, batch A), boards written from their NESdev pages:
+    // 55, 103, 304.
     assert_eq!(
         ids.len(),
-        42,
+        44,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

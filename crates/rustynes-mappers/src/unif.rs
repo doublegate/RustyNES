@@ -300,6 +300,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
         // share the name are refused by that board's size check.
         "MARIO1-MALEE2" => 55,
+        "SMB2J" => 304,
         _ => return None,
     })
 }
@@ -439,7 +440,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // repeated once since the iNES format only allows for 16 KiB PRG-ROM
     // banks", `NES_2.0_Mapper_283`; `INES_Mapper_055` allows either). Every
     // other board keeps the zero padding it always had.
-    if prg_rem != 0 && matches!(img.mapper_id, 55) {
+    if prg_rem != 0 && matches!(img.mapper_id, 55 | 304) {
         let chip = prg.len() - prg_rem;
         for i in 0..PRG_UNIT - prg_rem {
             prg.push(prg[chip + i]);
@@ -619,6 +620,7 @@ mod tests {
             ("UNL-BB", 108),
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
+            ("UNL-SMB2J", 304),
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");
@@ -661,7 +663,10 @@ mod tests {
                 .unwrap(),
             )
         };
-        for (name, main, chip) in [("BTL-MARIO1-MALEE2", 0x8000, 0x0800)] {
+        for (name, main, chip) in [
+            ("BTL-MARIO1-MALEE2", 0x8000, 0x0800),
+            ("UNL-SMB2J", 0x8000, 0x2000),
+        ] {
             let img = build(name, main, chip);
             let tail = &img[16 + main..16 + main + 0x4000];
             for (i, b) in tail.iter().enumerate() {

@@ -112,6 +112,7 @@ mod m095_namcot3425;
 mod m096_bandai96;
 mod m097_irem_tam_s1;
 mod m099_vs_system;
+mod m103_fds_conv_ram16k;
 mod m105_nes_event;
 mod m107_magic_dragon107;
 mod m108_fds_conv;
@@ -150,6 +151,7 @@ mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
+mod m304_fds_conv_09034a;
 mod m319_hp898f;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
@@ -247,6 +249,7 @@ pub use m095_namcot3425::Namcot3425M95;
 pub use m096_bandai96::Bandai96;
 pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
+pub use m103_fds_conv_ram16k::FdsConv103;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
 pub use m107_magic_dragon107::MagicDragon107;
 pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
@@ -285,6 +288,7 @@ pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
+pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
@@ -1752,6 +1756,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // its register diagram and the choices the page leaves open.
         55 => Box::new(
             Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        103 => Box::new(
+            FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        304 => Box::new(
+            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
