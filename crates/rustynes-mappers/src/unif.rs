@@ -301,7 +301,9 @@ fn lookup_board(b: &str) -> Option<u16> {
         // share the name are refused by that board's size check.
         "MARIO1-MALEE2" => 55,
         "LH32" => 125,
+        "KS7057" => 302,
         "SMB2J" => 304,
+        "KS7012" => 346,
         "LH10" => 522,
         _ => return None,
     })
@@ -623,7 +625,9 @@ mod tests {
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
             ("UNL-LH32", 125),
+            ("UNL-KS7057", 302),
             ("UNL-SMB2J", 304),
+            ("UNL-KS7012", 346),
             ("UNL-LH10", 522),
         ];
         for &(board, mapper) in cases {

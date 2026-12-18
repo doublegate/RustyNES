@@ -152,8 +152,10 @@ mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m268_bmc_coolboy;
+mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
 mod m319_hp898f;
+mod m346_kaiser_ks7012;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m522_whirlwind_lh10;
@@ -291,8 +293,10 @@ pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m268_bmc_coolboy::new_m268;
+pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
+pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
@@ -1770,8 +1774,16 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        302 => Box::new(
+            KaiserKs7057::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         304 => Box::new(
             FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        346 => Box::new(
+            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         522 => Box::new(
