@@ -1800,6 +1800,18 @@ impl Nes {
         self.bus.set_epsm_louder(louder);
     }
 
+    /// Mute EPSM voices for listening, one bit each: FM1-FM6, SSG A-C, then the
+    /// six drums ([`rustynes_apu::ymf288::VOICE_NAMES`]). Like
+    /// [`Self::set_apu_channel_mask`] it changes only the sound: the chip plays
+    /// on and saves the same state, and nothing a game reads or draws changes.
+    /// The resampler's saved state holds the sound that was played, so that part
+    /// of a save state differs, as with the console's own channel mutes. The
+    /// mutes stay through loads, resets and power cycles. Does nothing without
+    /// an EPSM.
+    pub fn set_epsm_muted(&mut self, voices: u16) {
+        self.bus.set_epsm_muted(voices);
+    }
+
     /// Give the EPSM's rhythm unit the user's 8 KiB sample ROM, or take it away.
     /// This project ships no such data; without it the six drums are silent. The ROM
     /// stays through a reset and a power cycle. Does nothing without an EPSM.

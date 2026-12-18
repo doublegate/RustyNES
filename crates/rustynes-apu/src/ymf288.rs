@@ -45,6 +45,32 @@ mod state;
 pub use rhythm::{RHYTHM_ROM_SIZE, RhythmRom};
 pub use state::Ymf288StateError;
 
+/// Voices [`Ymf288::set_muted`] can silence: six FM channels, three SSG
+/// channels and six drums.
+pub const VOICES: usize = 15;
+
+/// The voices' names, in [`Ymf288::set_muted`]'s bit order.
+pub const VOICE_NAMES: [&str; VOICES] = [
+    "FM1",
+    "FM2",
+    "FM3",
+    "FM4",
+    "FM5",
+    "FM6",
+    "SSG A",
+    "SSG B",
+    "SSG C",
+    "Bass drum",
+    "Snare drum",
+    "Top cymbal",
+    "Hi-hat",
+    "Tom",
+    "Rim shot",
+];
+
+/// Each unit's first bit and count in the mute mask: FM, SSG, drums.
+const MUTE_GROUPS: [(u16, u16); 3] = [(0, 6), (6, 3), (9, 6)];
+
 /// Master cycles per output sample: the FM prescaler's 6 times 24 operator
 /// slots [YMF288 data sheet: f_M / 144].
 pub const SAMPLE_CYCLES: u32 = 144;
@@ -158,6 +184,10 @@ pub struct Ymf288 {
     /// Master cycles run since power-on, for the debugger and the clocking
     /// tests.
     elapsed: u64,
+    /// Voices muted for listening ([`Self::set_muted`]). A setting of the
+    /// host, like the console's channel mask: never saved, kept across loads
+    /// and power cycles, and it changes only [`Self::audible_output`].
+    muted: u16,
 }
 
 impl Default for Ymf288 {
@@ -203,6 +233,7 @@ impl Ymf288 {
             ssg: ssg::Ssg::new(),
             rhythm: rhythm::Rhythm::new(),
             elapsed: 0,
+            muted: 0,
         }
     }
 
@@ -450,6 +481,53 @@ impl Ymf288 {
         [clip(fm[0] + drums[0] + ssg), clip(fm[1] + drums[1] + ssg)]
     }
 
+    /// [`Self::output`] without the voices [`Self::set_muted`] names: what the
+    /// console plays. Equal to the output while nothing is muted, and exact
+    /// after a load too, since each voice's part of the sample is saved.
+    #[must_use]
+    pub fn audible_output(&self) -> [i32; 2] {
+        let [fm, ssg, drums] = MUTE_GROUPS.map(|(first, count)| {
+            // Masked to the group's width, so the cast keeps every bit.
+            #[allow(clippy::cast_possible_truncation)]
+            let bits = (self.muted >> first & ((1 << count) - 1)) as u8;
+            bits
+        });
+        let (fm, drums, ssg) = (
+            self.fm.audible(fm),
+            self.rhythm.audible(drums),
+            self.ssg.audible(ssg),
+        );
+        [clip(fm[0] + drums[0] + ssg), clip(fm[1] + drums[1] + ssg)]
+    }
+
+    /// Mute voices for listening, one bit each: FM1-FM6 in bits 0-5, SSG A-C in
+    /// 6-8, the six drums in register order (bass drum first) in 9-14
+    /// ([`VOICE_NAMES`]). A setting of the host: the chip plays on exactly as
+    /// before and saves the same state; only [`Self::audible_output`] changes.
+    pub const fn set_muted(&mut self, voices: u16) {
+        self.muted = voices & ((1 << VOICES) - 1);
+    }
+
+    /// The voices muted by [`Self::set_muted`].
+    #[must_use]
+    pub const fn muted(&self) -> u16 {
+        self.muted
+    }
+
+    /// Which of FM channel `channel`'s (0-5) four operators are keyed on, S1
+    /// first, for the debugger; `None` for a channel the chip does not have.
+    #[must_use]
+    pub fn fm_keyed(&self, channel: usize) -> Option<[bool; 4]> {
+        self.fm.keyed(channel)
+    }
+
+    /// Whether drum `number` (0-5, register order) is sounding, for the
+    /// debugger; `None` for a drum the chip does not have.
+    #[must_use]
+    pub fn drum_playing(&self, number: usize) -> Option<bool> {
+        self.rhythm.playing(number)
+    }
+
     /// The SSG unit's latest output sample. The SSG is not panned: the same
     /// value goes to both sides [YMF288 data sheet p.2-115].
     #[must_use]
@@ -469,6 +547,7 @@ impl Ymf288 {
     pub fn power_cycled(&self) -> Self {
         let mut chip = Self::new(self.clock_hz);
         chip.set_rhythm_rom(self.rhythm.rom());
+        chip.muted = self.muted;
         chip
     }
 

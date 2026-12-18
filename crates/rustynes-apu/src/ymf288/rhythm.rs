@@ -147,7 +147,11 @@ pub(super) struct Rhythm {
     /// Output samples modulo [`GRID`]. The drums step on this fixed grid, not
     /// on one that starts with the key-on.
     grid: u8,
-    output: [i32; 2],
+    /// Each drum's part of the latest sample, left then right, after its
+    /// panning. Saved in parts, not as a total, so that what is heard with
+    /// voices muted can be rebuilt exactly after a load (run-ahead loads a
+    /// state every frame).
+    parts: [[i32; 2]; 6],
 }
 
 impl Rhythm {
@@ -156,7 +160,7 @@ impl Rhythm {
             rom: None,
             voices: [Voice::new(); 6],
             grid: 0,
-            output: [0; 2],
+            parts: [[0; 2]; 6],
         }
     }
 
@@ -164,7 +168,7 @@ impl Rhythm {
     pub(super) fn set_rom(&mut self, rom: Option<RhythmRom>) {
         self.rom = rom;
         self.voices = [Voice::new(); 6];
-        self.output = [0; 2];
+        self.parts = [[0; 2]; 6];
     }
 
     pub(super) fn rom(&self) -> Option<RhythmRom> {
@@ -178,12 +182,31 @@ impl Rhythm {
         }
     }
 
+    /// Whether drum `number` (register order) is sounding.
+    pub(super) fn playing(&self, number: usize) -> Option<bool> {
+        Some(self.voices.get(number)?.playing)
+    }
+
     pub(super) const fn has_rom(&self) -> bool {
         self.rom.is_some()
     }
 
     pub(super) const fn output(&self) -> [i32; 2] {
-        self.output
+        self.audible(0)
+    }
+
+    /// [`Self::output`] without the drums whose bits are set in `muted`.
+    pub(super) const fn audible(&self, muted: u8) -> [i32; 2] {
+        let mut sum = [0; 2];
+        let mut voice = 0;
+        while voice < 6 {
+            if muted >> voice & 1 == 0 {
+                sum[0] += self.parts[voice][0];
+                sum[1] += self.parts[voice][1];
+            }
+            voice += 1;
+        }
+        sum
     }
 
     /// Save or load; see the `state` module. The ROM is the user's, so it is
@@ -199,9 +222,9 @@ impl Rhythm {
             c.u8("drum step index", &mut voice.index, 48)?;
         }
         c.u8("drum grid", &mut self.grid, GRID - 1)?;
-        for side in &mut self.output {
-            // Six voices at 15 / 2 of 2048.
-            c.i32("drum output", side, 6 * 15_360)?;
+        for side in self.parts.iter_mut().flatten() {
+            // One voice at 15 / 2 of 2048.
+            c.i32("drum output", side, 15_360)?;
         }
         Ok(())
     }
@@ -234,7 +257,7 @@ impl Rhythm {
     pub(super) fn clock(&mut self, registers: &[u8; 256]) {
         let grid = self.grid;
         self.grid = (grid + 1) % GRID;
-        self.output = [0; 2];
+        self.parts = [[0; 2]; 6];
         let Some(rom) = &self.rom else {
             return;
         };
@@ -245,9 +268,9 @@ impl Rhythm {
             }
             let control = registers[0x18 + number];
             let sample = voice.level(total + (!control & 0x1F));
-            for (side, sum) in self.output.iter_mut().enumerate() {
+            for (side, part) in self.parts[number].iter_mut().enumerate() {
                 if control & (0x80 >> side) != 0 {
-                    *sum += sample;
+                    *part = sample;
                 }
             }
         }

@@ -1551,20 +1551,32 @@ impl RustyNesLibretro {
         }
         let found = rhythm_rom_from_dir(system_dir);
         let (level, text) = match &found {
-            Ok((_, true)) => (
+            Ok(FoundRhythmRom {
+                path,
+                unexpected: None,
+                ..
+            }) => (
                 retro_log_level::RETRO_LOG_INFO,
-                "EPSM rhythm ROM recognised.".to_owned(),
+                format!("EPSM rhythm ROM recognised: {}.", path.display()),
             ),
-            Ok((_, false)) => (
+            Ok(FoundRhythmRom {
+                path,
+                unexpected: Some(hash),
+                ..
+            }) => (
                 retro_log_level::RETRO_LOG_WARN,
-                "EPSM rhythm ROM is not the expected one; the drums may sound wrong.".to_owned(),
+                format!(
+                    "EPSM rhythm ROM {} is not the expected one (sha256 {hash}...); the drums may sound wrong.",
+                    path.display()
+                ),
             ),
             Err(why) => (retro_log_level::RETRO_LOG_WARN, why.clone()),
         };
-        nes.set_epsm_rhythm_rom(found.as_ref().ok().map(|(rom, _)| rom.clone()));
+        let recognised = found.as_ref().is_ok_and(|found| found.unexpected.is_none());
+        nes.set_epsm_rhythm_rom(found.ok().map(|found| found.rom));
         self.log(level, &text);
         // Only a recognised ROM goes without a word: a wrong one sounds wrong.
-        if !matches!(found, Ok((_, true))) {
+        if !recognised {
             // SAFETY: `cb` is the frontend's environment callback, valid for the
             // current `retro_load_game` call (the caller's context); the message
             // is copied by the call and outlives nothing.
@@ -2643,12 +2655,21 @@ fn has_fds_signature(rom: &[u8]) -> bool {
     rom.starts_with(b"FDS\x1A") || rom.get(..15) == Some(b"\x01*NINTENDO-HVC*".as_slice())
 }
 
+/// The rhythm ROM found in the system directory.
+#[derive(Debug)]
+struct FoundRhythmRom {
+    rom: rustynes_core::rustynes_apu::ymf288::RhythmRom,
+    /// Which of the two names it was found under.
+    path: std::path::PathBuf,
+    /// For a file that is not the expected one, the start of its SHA-256 in
+    /// hex, so the player can compare; `None` for the expected ROM.
+    unexpected: Option<String>,
+}
+
 /// v3.7.5 (D9) — the EPSM's rhythm ROM from the frontend's system directory,
 /// under either name emulators use for it, and whether it is the expected one.
 /// `Err` says why there is none, for the player.
-fn rhythm_rom_from_dir(
-    dir: Option<&std::path::Path>,
-) -> Result<(rustynes_core::rustynes_apu::ymf288::RhythmRom, bool), String> {
+fn rhythm_rom_from_dir(dir: Option<&std::path::Path>) -> Result<FoundRhythmRom, String> {
     use rustynes_core::rhythm_rom::{FILE_NAMES, ROM_SIZE, RhythmStatus, classify, to_core};
     use std::io::Read as _;
     let missing = || {
@@ -2697,19 +2718,34 @@ fn rhythm_rom_from_dir(
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| f.take(ROM_SIZE as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("EPSM rhythm ROM {} unreadable: {e}", path.display()))?;
-    let recognised = match classify(&bytes) {
+        .map_err(|e| {
+            format!(
+                "EPSM rhythm ROM {} unreadable: {e}; the drums are silent.",
+                path.display()
+            )
+        })?;
+    let unexpected = match classify(&bytes) {
         RhythmStatus::WrongSize(n) => {
             return Err(format!(
                 "EPSM rhythm ROM {} is {n} bytes, not {ROM_SIZE}; the drums are silent.",
                 path.display()
             ));
         }
-        RhythmStatus::Recognized => true,
-        RhythmStatus::Unverified(_) => false,
+        RhythmStatus::Recognized => None,
+        RhythmStatus::Unverified(hash) => {
+            Some(hash[..8].iter().fold(String::new(), |mut hex, b| {
+                use std::fmt::Write as _;
+                let _ = write!(hex, "{b:02x}");
+                hex
+            }))
+        }
     };
     let rom = to_core(&bytes).ok_or_else(missing)?;
-    Ok((rom, recognised))
+    Ok(FoundRhythmRom {
+        rom,
+        path,
+        unexpected,
+    })
 }
 
 /// Whether a game passed through the standard `retro_game_info` is a Famicom
@@ -3403,8 +3439,13 @@ mod tests {
         assert!(rhythm_rom_from_dir(None).is_err());
         for name in FILE_NAMES {
             std::fs::write(dir.join(name), vec![0x5A; ROM_SIZE]).unwrap();
-            let (_, recognised) = rhythm_rom_from_dir(Some(&dir)).unwrap();
-            assert!(!recognised, "{name}");
+            let found = rhythm_rom_from_dir(Some(&dir)).unwrap();
+            assert_eq!(found.path, dir.join(name));
+            assert_eq!(
+                found.unexpected.as_ref().map(String::len),
+                Some(16),
+                "{name}"
+            );
             std::fs::remove_file(dir.join(name)).unwrap();
         }
         std::fs::write(dir.join(FILE_NAMES[1]), vec![0; ROM_SIZE + 100]).unwrap();

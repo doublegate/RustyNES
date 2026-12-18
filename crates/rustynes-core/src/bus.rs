@@ -5444,6 +5444,14 @@ impl SystemBus {
         }
     }
 
+    /// Mute EPSM voices for listening; see [`Ymf288::set_muted`]. Does nothing
+    /// without an EPSM.
+    pub fn set_epsm_muted(&mut self, voices: u16) {
+        if let Some(port) = self.epsm.as_deref_mut() {
+            port.chip.set_muted(voices);
+        }
+    }
+
     /// The attached YMF288, if the cartridge names the EPSM.
     #[must_use]
     pub fn epsm(&self) -> Option<&Ymf288> {
@@ -5508,8 +5516,10 @@ fn stage_epsm<'a>(
 }
 
 /// Version of the `EPSM` save-state section.
-/// 2 added the board's audio state, before any release wrote version 1.
-const EPSM_SECTION_VERSION: u8 = 2;
+/// 2 added the board's audio state, and 3 saves each voice's part of the chip's
+/// latest sample instead of the units' totals, so that muted voices stay silent
+/// across a load. No release wrote versions 1 or 2.
+const EPSM_SECTION_VERSION: u8 = 3;
 
 /// The EPSM on the expansion port: the YMF288 and the state of the universal
 /// `$4016` protocol and of the chip's clock. Written from docs/epsm.md and the
@@ -5599,7 +5609,8 @@ impl EpsmPort {
     /// on one side only is half as loud as one on both.
     #[allow(clippy::cast_precision_loss)] // 17 bits fit an f32 exactly
     fn level(&self) -> f32 {
-        let [left, right] = self.chip.output();
+        // What is heard: the voices muted in the debugger are left out.
+        let [left, right] = self.chip.audible_output();
         (left + right) as f32 / 65_536.0 * self.mix_level
     }
 

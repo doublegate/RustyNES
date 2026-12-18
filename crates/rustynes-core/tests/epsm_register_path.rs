@@ -636,10 +636,10 @@ fn a_damaged_section_is_refused() {
     let mut damaged = before.clone();
     let at = find(&damaged, b"EPSM").unwrap();
     // The section's length field, then its last bytes, which are the chip's:
-    // the drum unit's grid position and output.
+    // the drums' parts of the latest sample, here far beyond any drum's reach.
     let len = u32::from_le_bytes(damaged[at + 5..at + 9].try_into().unwrap());
     let end = at + 9 + usize::try_from(len).unwrap();
-    damaged[end - 12..end].fill(0xFF);
+    damaged[end - 12..end].fill(0x7F);
     let refused = nes.restore(&damaged).unwrap_err();
     assert!(format!("{refused}").contains("drum"), "{refused}");
     assert!(nes.snapshot() == before);
@@ -885,7 +885,8 @@ fn damaged_audio_and_other_versions_are_refused() {
     let audio = at + 4 + 1 + 4 + 13;
     for (offset, bytes, reason) in [
         (at + 4, &[1_u8][..], "version"),
-        (at + 4, &[3], "version"),
+        (at + 4, &[2], "version"),
+        (at + 4, &[4], "version"),
         (audio, &[0xFF; 4], "audio"),
         (audio + 4, &[0x7F; 4], "audio"),
     ] {
@@ -962,5 +963,59 @@ fn a_refused_state_leaves_the_machine_as_it_was() {
             nes.snapshot() == before,
             "{reason}: the machine is unchanged"
         );
+    }
+}
+
+/// v3.7.5 (D8) — muting the EPSM's voices silences them in the console's sound
+/// and changes nothing else: the chip's state, the picture and the cycle count
+/// equal an unmuted run's (the resampler's saved state holds the sound played,
+/// so it differs), and the mutes outlast a load.
+#[test]
+fn muted_voices_are_silent_and_change_nothing_else() {
+    let rom = tone_rom(&fm_sine(0xC0), true);
+    let (mut plain, mut muted) = (Nes::from_rom(&rom).unwrap(), Nes::from_rom(&rom).unwrap());
+    // FM1 is the tone; mute only it.
+    muted.set_epsm_muted(1);
+    assert!(peak_to_peak(&sound(&mut plain, 10)) > 0.1);
+    assert!(peak_to_peak(&sound(&mut muted, 10)) < 1e-3);
+    let chip = |nes: &Nes| nes.epsm().unwrap().snapshot();
+    assert!(chip(&muted) == chip(&plain), "the same chip state");
+    assert!(muted.framebuffer() == plain.framebuffer());
+    assert_eq!(muted.bus().cycle(), plain.bus().cycle());
+    let state = plain.snapshot();
+    muted.restore(&state).unwrap();
+    assert_eq!(muted.epsm().unwrap().muted(), 1);
+    // Another voice muted instead: FM1 is heard again.
+    muted.set_epsm_muted(1 << 1);
+    assert!(peak_to_peak(&sound(&mut muted, 10)) > 0.1);
+}
+
+/// v3.7.5 (D8) — run-ahead loads a state every frame. A muted voice must stay
+/// silent through that, with no sample of it after each load.
+#[test]
+fn a_muted_voice_stays_silent_when_a_state_loads_every_frame() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    sound(&mut nes, 10);
+    nes.set_epsm_muted(1);
+    sound(&mut nes, 2);
+    for _ in 0..30 {
+        let state = nes.snapshot();
+        nes.restore(&state).unwrap();
+        nes.run_frame();
+    }
+    assert!(peak_to_peak(&nes.drain_audio()) < 1e-6);
+}
+
+/// The listener's mutes outlast a reset and a power cycle: they belong to the
+/// host, not to the console's state (the rhythm ROM's own test is
+/// `the_rhythm_rom_survives_power_and_reset`).
+#[test]
+fn the_mutes_survive_power_and_reset() {
+    let mut nes = Nes::from_rom(UNIVERSAL).unwrap();
+    nes.set_epsm_muted(0x0201);
+    nes.run_frame();
+    for step in [Nes::reset, Nes::power_cycle] {
+        step(&mut nes);
+        assert_eq!(nes.epsm().unwrap().muted(), 0x0201);
     }
 }

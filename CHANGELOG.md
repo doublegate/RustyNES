@@ -27,6 +27,12 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The debugger shows the EPSM (v3.7.5, in progress).** For EPSM games the APU
+  window has an "EPSM (YMF288)" section: the chip's mode, timer flags, `/IRQ` and
+  rhythm ROM; one row per voice (six FM channels, three SSG channels, six drums)
+  with what its registers say and whether it is sounding; both register banks;
+  and a checkbox per voice to mute it. A mute changes only what you hear, holds
+  across save states and run-ahead, and lasts until the game is closed.
 - **EPSM games play their music (v3.7.5, in progress).** The board's sound joins
   the console's after the NES's output filters, so it keeps its bass. Settings,
   Audio, "Louder EPSM" plays it 1.5 times louder, about MesenCE's balance; the
@@ -34,8 +40,10 @@ cycle-accurate core later replaced.
 - **The EPSM's drums play with the user's own rhythm ROM (v3.7.5, in progress).**
   Settings, Audio, "EPSM rhythm ROM" on the desktop; in the browser, upload it like
   the FDS BIOS; in libretro, put `ym2608_adpcm_rom.bin` in the system directory.
-  RustyNES recognises the expected file by its SHA-256, warns about another
-  8 KiB file and refuses any other size, and an EPSM game without one says once
+  RustyNES recognises the expected file by its SHA-256, and on the desktop and in
+  libretro warns about another 8 KiB file and refuses any other size (in the
+  browser an 8 KiB upload without that fingerprint is taken as the FDS BIOS,
+  which has the same size), and an EPSM game without one says once
   that its drums are silent. RustyNES does not include the ROM. For netplay in
   RetroArch, both players need the same rhythm ROM, or neither: RetroArch
   compares whole save states, and without the ROM a drum never starts.

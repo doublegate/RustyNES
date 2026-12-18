@@ -166,7 +166,11 @@ pub(super) struct Fm {
     lfo_divider: Option<u8>,
     /// Seven bits: one tremolo cycle, and four per vibrato step.
     lfo_counter: u8,
-    output: [i32; 2],
+    /// Each channel's part of the latest sample, left then right,
+    /// after its panning (zero while the channel is off). Saved in parts, not as a
+    /// total, so that what is heard with voices muted can be rebuilt exactly
+    /// after a load (run-ahead loads a state every frame).
+    parts: [[i32; 2]; 6],
     /// The vectors were recorded at the emulator's LFO speeds.
     #[cfg(test)]
     lfo_period: [u8; 8],
@@ -465,14 +469,33 @@ impl Fm {
             envelope_counter: 0,
             lfo_divider: None,
             lfo_counter: 0,
-            output: [0; 2],
+            parts: [[0; 2]; 6],
             #[cfg(test)]
             lfo_period: LFO_PERIOD,
         }
     }
 
     pub(super) const fn output(&self) -> [i32; 2] {
-        self.output
+        self.audible(0)
+    }
+
+    /// Which of `channel`'s four operators are keyed on, S1 first.
+    pub(super) fn keyed(&self, channel: usize) -> Option<[bool; 4]> {
+        Some(self.slots.get(channel)?.map(|slot| slot.keyed))
+    }
+
+    /// [`Self::output`] without the voices whose bits are set in `muted`.
+    pub(super) const fn audible(&self, muted: u8) -> [i32; 2] {
+        let mut sum = [0; 2];
+        let mut voice = 0;
+        while voice < 6 {
+            if muted >> voice & 1 == 0 {
+                sum[0] += self.parts[voice][0];
+                sum[1] += self.parts[voice][1];
+            }
+            voice += 1;
+        }
+        sum
     }
 
     /// Save or load; see the `state` module.
@@ -503,9 +526,9 @@ impl Fm {
         c.u8("LFO divider", &mut divider, longest)?;
         self.lfo_divider = divider.checked_sub(1);
         c.u8("LFO counter", &mut self.lfo_counter, 0x7F)?;
-        for side in &mut self.output {
-            // Six channels of four carriers, each halved before the sum.
-            c.i32("FM output", side, 6 * 4 * (LOUDEST_OPERATOR / 2))?;
+        for side in self.parts.iter_mut().flatten() {
+            // Four carriers, each halved before the sum.
+            c.i32("FM output", side, 4 * (LOUDEST_OPERATOR / 2))?;
         }
         Ok(())
     }
@@ -548,7 +571,7 @@ impl Fm {
             core::array::from_fn(|slot| registers.voice(channel, slot, vibrato_step))
         });
         self.finish_sample(&voices);
-        self.output = self.mix(&voices, registers);
+        self.parts = self.mix(&voices, registers);
         if lfo_on {
             self.clock_lfo(control);
         }
@@ -606,14 +629,14 @@ impl Fm {
         }
     }
 
-    fn mix(&mut self, voices: &[[Voice; 4]; 6], registers: Registers<'_>) -> [i32; 2] {
+    fn mix(&mut self, voices: &[[Voice; 4]; 6], registers: Registers<'_>) -> [[i32; 2]; 6] {
         // `$29` D7 (SCH) enables FM4-FM6.
         let channels = if registers.banks[0][0x29] & 0x80 == 0 {
             3
         } else {
             6
         };
-        let mut total = [0; 2];
+        let mut parts = [[0; 2]; 6];
         for (channel, row) in voices.iter().enumerate() {
             let (bank, within) = (channel / 3, channel % 3);
             let algorithm = registers.banks[bank][0xB0 + within];
@@ -621,14 +644,14 @@ impl Fm {
             let tremolo = self.tremolo(routing >> 4 & 3);
             let sample = self.channel(channel, row, algorithm, tremolo);
             if channel < channels {
-                for (side, sum) in total.iter_mut().enumerate() {
+                for (side, part) in parts[channel].iter_mut().enumerate() {
                     if routing & (0x80 >> side) != 0 {
-                        *sum += sample;
+                        *part = sample;
                     }
                 }
             }
         }
-        total
+        parts
     }
 
     /// One channel: S1 with its feedback, then the algorithm's wiring.

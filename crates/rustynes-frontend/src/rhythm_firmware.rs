@@ -99,7 +99,8 @@ mod tests {
         let big = dir.join("big.bin");
         std::fs::write(&big, vec![0; 20_000]).unwrap();
         assert!(matches!(read(&big), Err(ReadError::Size(20_000))));
-        assert!(read(&big).unwrap_err().describe().contains("20000 bytes"));
+        // The size is in the text in every locale; another test may switch it.
+        assert!(read(&big).unwrap_err().describe().contains("20000"));
         assert!(matches!(read(&dir), Err(ReadError::Io(_))));
         assert!(matches!(
             read(&dir.join("missing.bin")),
