@@ -154,6 +154,7 @@ mod m244_cne_decathlon;
 mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
+mod m265_bmc_t262;
 mod m268_bmc_coolboy;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
@@ -300,6 +301,7 @@ pub use m244_cne_decathlon::Decathlon244;
 pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
+pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
@@ -1800,6 +1802,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         236 => Box::new(
             Realtec8031::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        265 => Box::new(
+            BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)
