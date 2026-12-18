@@ -564,7 +564,7 @@ Each chip's `mix_audio()` is scaled so its full-volume square sits at the **rela
 
 | Chip (ROM)        | Target ratio vs APU square | RustyNES scale (`mix_audio`)         | Status |
 |-------------------|----------------------------|--------------------------------------|--------|
-| APU triangle (`db_apu`) | ≈ 0.524 (fixed 2A03 DAC balance) | `pulse_table` / `tnd_table` LUT   | **Asserted** |
+| APU triangle (`db_apu`) | ≈ 1.352, a peak ratio computed from the wiki's DAC formulas and filters; it was 0.524 through the withdrawn 440 Hz stage | `pulse_table` / `tnd_table` LUT   | **Asserted** |
 | VRC6 (`db_vrc6a/b`)     | ≈ 1.000                   | `VRC6_MIX_SCALE = 650` (`m024_vrc6.rs`; was 979) | **Asserted** (recalibrated v2.2.7) |
 | MMC5 (`db_mmc5`)        | ≈ 1.000 ("equivalent to APU") | pulse `×650` / PCM `×40` (`m005_mmc5.rs`; was 256/16) | **Asserted** (v2.1.6) |
 | Namco 163 1-ch (`db_n163`) | ≈ 6.02                | `NAMCO163_MIX_SCALE = 261` (`m019_namco163.rs`; was 64) | **Asserted** (v2.1.6) |

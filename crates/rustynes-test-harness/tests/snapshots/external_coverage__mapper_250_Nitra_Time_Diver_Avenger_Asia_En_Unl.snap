@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-250-Nitra/Time Diver - Avenger (Asia) (En) (Unl).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949776
 audio_samples=836505
-audio_fnv1a64=60e881095bc3ffde
+audio_fnv1a64=20868b93b262d58f
 checkpoint f900 fb_fnv1a64=4d73b41d35090bfd
 checkpoint f1100 fb_fnv1a64=4d73b41d35090bfd

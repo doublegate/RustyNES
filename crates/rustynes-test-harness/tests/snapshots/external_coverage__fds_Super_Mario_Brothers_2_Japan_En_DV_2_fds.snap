@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 908
 expression: text
 ---
 rom=fds/Super Mario Brothers 2 (Japan) (En) (DV 2).fds
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949827
 audio_samples=836506
-audio_fnv1a64=d4cb40ad55fa322f
+audio_fnv1a64=aff43ef062623109
 checkpoint f900 fb_fnv1a64=02f72b51af592523
 checkpoint f1100 fb_fnv1a64=ae35756a9fdc2090

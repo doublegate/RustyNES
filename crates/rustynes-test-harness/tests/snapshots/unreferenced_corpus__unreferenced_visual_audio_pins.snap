@@ -2,15 +2,15 @@
 source: crates/rustynes-test-harness/tests/unreferenced_corpus.rs
 expression: "lines.join(\"\\n\")"
 ---
-rom=extra/apu/apu_dmc_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=8da657cdcfc4e532
-rom=extra/apu/apu_env.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838620 audio_samples=439526 audio_fnv1a64=d75f515198854475
-rom=extra/apu/apu_lin_ctr.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=a504c269bde6860d
-rom=extra/apu/apu_noise_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838620 audio_samples=439526 audio_fnv1a64=4dcbb79c02742f29
-rom=extra/apu/apu_phase_reset.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=4bda156da2d8e0a9
-rom=extra/apu/apu_square_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838622 audio_samples=439526 audio_fnv1a64=e18aab922ba85dcb
-rom=extra/apu/apu_sweep_cutoff.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=4b09776bd2e93499
-rom=extra/apu/apu_sweep_sub.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838619 audio_samples=439526 audio_fnv1a64=e1c09a87dd34d1f5
-rom=extra/apu/apu_triangle_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838622 audio_samples=439526 audio_fnv1a64=f70b200b0f7cbbe7
-rom=extra/ppu/ppu_color.nes frames=600 fb_bytes=245760 fb_fnv1a64=af2ecd3ce6824828 cycles=17838520 audio_samples=439524 audio_fnv1a64=dda9e74ae2696052
-rom=extra/ppu/ppu_ntsc_torture.nes frames=600 fb_bytes=245760 fb_fnv1a64=21a4b0b54225d847 cycles=17838521 audio_samples=439524 audio_fnv1a64=dda9e74ae2696052
-rom=extra/ppu/ppu_palette.nes frames=600 fb_bytes=245760 fb_fnv1a64=f8ca2ddee5f89a07 cycles=17838522 audio_samples=439524 audio_fnv1a64=dda9e74ae2696052
+rom=extra/apu/apu_dmc_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=83fb4541e95dbb84
+rom=extra/apu/apu_env.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838620 audio_samples=439526 audio_fnv1a64=3a80cdc844390827
+rom=extra/apu/apu_lin_ctr.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=6e6ede6d6869e56a
+rom=extra/apu/apu_noise_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838620 audio_samples=439526 audio_fnv1a64=3fa7a30a2ebe57d2
+rom=extra/apu/apu_phase_reset.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=dfb6d6ecd4b88364
+rom=extra/apu/apu_square_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838622 audio_samples=439526 audio_fnv1a64=de0e0acf4d2e05f5
+rom=extra/apu/apu_sweep_cutoff.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838621 audio_samples=439526 audio_fnv1a64=548ef42811a3acfe
+rom=extra/apu/apu_sweep_sub.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838619 audio_samples=439526 audio_fnv1a64=d4ba84565740907f
+rom=extra/apu/apu_triangle_pitch.nes frames=600 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=17838622 audio_samples=439526 audio_fnv1a64=35e588b893116646
+rom=extra/ppu/ppu_color.nes frames=600 fb_bytes=245760 fb_fnv1a64=af2ecd3ce6824828 cycles=17838520 audio_samples=439524 audio_fnv1a64=b415fae4b07ebf6f
+rom=extra/ppu/ppu_ntsc_torture.nes frames=600 fb_bytes=245760 fb_fnv1a64=21a4b0b54225d847 cycles=17838521 audio_samples=439524 audio_fnv1a64=b415fae4b07ebf6f
+rom=extra/ppu/ppu_palette.nes frames=600 fb_bytes=245760 fb_fnv1a64=f8ca2ddee5f89a07 cycles=17838522 audio_samples=439524 audio_fnv1a64=b415fae4b07ebf6f
