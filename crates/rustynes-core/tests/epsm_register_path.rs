@@ -1019,3 +1019,60 @@ fn the_mutes_survive_power_and_reset() {
         assert_eq!(nes.epsm().unwrap().muted(), 0x0201);
     }
 }
+
+// --- G4: determinism -------------------------------------------------------
+
+/// Gate G3's note sequence: every FM, SSG and rhythm voice in turn.
+const NOTES: &[u8] = include_bytes!("../../../tests/roms/epsm/epsm_notes.nes");
+
+/// A machine playing the note sequence, with synthetic rhythm data (the real
+/// ROM is the user's and never in the repository).
+fn notes_machine() -> Nes {
+    let mut nes = Nes::from_rom(NOTES).unwrap();
+    let rom: [u8; 8192] = core::array::from_fn(|i| (i.to_le_bytes()[0]).wrapping_mul(97) ^ 0x5A);
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new(rom)));
+    nes
+}
+
+fn play(nes: &mut Nes, frames: usize) -> Vec<f32> {
+    for _ in 0..frames {
+        nes.run_frame();
+    }
+    nes.drain_audio()
+}
+
+/// Gate G4: the same ROM and input give byte-identical audio twice, over every
+/// voice of the chip; and a save and restore in the middle of a note, of each
+/// unit, gives byte-identical audio after it.
+#[test]
+fn the_note_sequence_is_deterministic() {
+    let manifest = include_str!("../../../tests/roms/epsm/epsm_notes.json");
+    let last: usize = manifest
+        .rsplit("\"start_frame\": ")
+        .next()
+        .and_then(|tail| tail.split(',').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap();
+    let (mut one, mut two) = (notes_machine(), notes_machine());
+    let whole = play(&mut one, last + 40);
+    assert!(peak_to_peak(&whole) > 0.1, "the sequence sounds");
+    let same = whole == play(&mut two, last + 40);
+    assert!(same, "two runs differ");
+    // Mid-note in an FM note, an SSG tone and a drum (frames from the
+    // manifest's layout: a note every 55 frames after a 600-frame lead-in).
+    for frame in [
+        600 + 10 + 15,
+        600 + 8 * 55 + 10 + 12,
+        600 + 13 * 55 + 10 + 1,
+    ] {
+        let mut nes = notes_machine();
+        play(&mut nes, frame);
+        let state = nes.snapshot();
+        let first = play(&mut nes, 30);
+        nes.restore(&state).unwrap();
+        nes.drain_audio();
+        let same = first == play(&mut nes, 30);
+        assert!(same, "differs after a restore at frame {frame}");
+        assert!(peak_to_peak(&first) > 0.01, "frame {frame} is mid-note");
+    }
+}
