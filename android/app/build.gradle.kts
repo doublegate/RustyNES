@@ -1,7 +1,7 @@
 import java.io.FileInputStream
+import java.time.Duration
 import java.util.Properties
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
-import java.time.Duration
 
 plugins {
     id("com.android.application")
