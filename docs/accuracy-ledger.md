@@ -560,6 +560,18 @@ hardware passes all three lines.
 | 7. `$4087.6`, the forced carry | *FDS audio*, `$4087`: "Step every clock"; in loopy's post a clock is an M2 clock (thread 10233). No test ROM reaches it | ignored | one step per CPU cycle |
 | 8. `$4089.7`, the hold | *FDS audio*, `$4089`; heard on hardware by rainwarrior (thread 10233, 2013) | the wave stopped | it runs on; only the level is held |
 | 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
+| 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
+
+Rows 11 and 12 (a read resumed before `$00` bytes, a block overwritten from
+inside) keep their behaviour, as the maintainer decided on 2026-11-12.
+
+FDS-Mirroring-Test now passes all three lines (it passed one).
+`fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
+screens. The same dump shows registers outside the ten rows that still differ
+here, not changed: `$4032` reads its five undriven bits as open bus (`$42`;
+`$02` here), and `$4091`, `$4093`, `$4094`, `$4095` hold live values (`$00`
+here). Also unmodelled: the CRC error flag, `$4030.D4`, and the 4x envelope
+speed of `$4083.7`.
 
 ### EEPROM battery round trip (Datach / 24C02)
 

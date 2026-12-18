@@ -42,7 +42,7 @@ cycle-accurate core later replaced.
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
 - **Disk System registers and sound match the hardware more closely.** Write-only
-  registers read back as open bus, `$4030` reports the nametable arrangement, and disabling the disk registers
+  registers read back as open bus, as do the top bits of the wave table, `$4030` reports the nametable arrangement, and disabling the disk registers
   resets `$4025`. In the sound, a volume change waits for the start of the
   waveform, and the quieter master volumes no longer lose steps. The
   modulator's forced-step bit works, and the wave runs on while a game rewrites

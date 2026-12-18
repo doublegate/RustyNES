@@ -2591,12 +2591,15 @@ impl Mapper for Fds {
             // When write-protect is active ($4089 bit 7 clear), reading any
             // wavetable byte ($4040-$407F) returns the value at the current
             // wave position; while write-enabled it reads back the RAM.
+            // Bits 7-6 are not driven and read 01, the open bus (a Twin Famicom
+            // dump shows $42 throughout the table, forum thread 26313).
             0x4040..=0x407F => {
-                if self.audio.wave_write_enable {
+                let sample = if self.audio.wave_write_enable {
                     self.audio.wavetable[(addr - 0x4040) as usize]
                 } else {
-                    self.audio.wave_out_latch & 0x3F
-                }
+                    self.audio.wave_out_latch
+                };
+                0x40 | (sample & 0x3F)
             }
             0x4090..=0x4097 => self.audio.read_reg(addr).unwrap_or(0),
             // PRG-RAM at $6000-$DFFF. The access pauses the watchdog's
@@ -4112,14 +4115,14 @@ mod tests {
         assert_eq!(fds.audio.wavetable[0], 0x3F);
         assert_eq!(fds.audio.wavetable[1], 0x2A);
         // While write-enabled, reads return the RAM byte.
-        assert_eq!(fds.cpu_read(0x4040), 0x3F);
+        assert_eq!(fds.cpu_read(0x4040), 0x40 | 0x3F);
         // Disable write-enable; further $4040 writes are ignored.
         fds.cpu_write(0x4089, 0x00);
         fds.cpu_write(0x4040, 0x11);
         assert_eq!(fds.audio.wavetable[0], 0x3F, "RAM write-protected");
         // Wave-RAM read while protected returns the current output latch.
         fds.audio.wave_out_latch = 0x07;
-        assert_eq!(fds.cpu_read(0x4040), 0x07);
+        assert_eq!(fds.cpu_read(0x4040), 0x40 | 0x07);
     }
 
     #[test]
