@@ -3423,10 +3423,15 @@ mod tests {
             std::fs::create_dir(&locked).unwrap();
             std::fs::write(locked.join(FILE_NAMES[0]), vec![0; ROM_SIZE]).unwrap();
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // A privileged process (root in a container) reads it anyway; the
+            // file system says so, and then there is nothing to refuse.
+            let privileged = std::fs::read_dir(&locked).is_ok();
             let refused = rhythm_rom_from_dir(Some(&locked));
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let refused = refused.unwrap_err();
-            assert!(refused.contains("unreadable"), "{refused}");
+            if !privileged {
+                let refused = refused.unwrap_err();
+                assert!(refused.contains("unreadable"), "{refused}");
+            }
         }
         assert!(
             wrong.contains(&format!("{} bytes", ROM_SIZE + 100)),
