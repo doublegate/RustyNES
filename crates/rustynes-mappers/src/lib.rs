@@ -136,6 +136,7 @@ mod m180_nichibutsu180;
 mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m190_74ls670;
 mod m196_mrcm;
 mod m199_fs309;
 mod m210_namco175;
@@ -279,6 +280,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
 pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
@@ -1785,6 +1787,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         167 => Box::new(
             Subor167::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        190 => Box::new(
+            Ls670M190::new(prg_rom, chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         302 => Box::new(
