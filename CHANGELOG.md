@@ -47,6 +47,8 @@ cycle-accurate core later replaced.
   waveform, and the quieter master volumes no longer lose steps. The
   modulator's forced-step bit works, and the wave runs on while a game rewrites
   it. Disabling the sound registers now silences the channel.
+  The drive reports a block that fails its checksum, and the sound chip's test
+  registers are live.
 - **Disk System games that rewrite their disk read it back correctly.** One game
   stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
   writes real gaps and the controller's own checksum, a rewritten block replaces

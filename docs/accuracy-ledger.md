@@ -562,6 +562,7 @@ hardware passes all three lines.
 | 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
 | 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
 | not listed: `$4032` bits 7-3 | the dump (`$42`); `$46` and `$47` as a disk comes out (thread 26313) | `00000` | `01000`, the open bus |
+| not listed: `$4030.D4`, the CRC error | "clear if the CRC register contains 0" (Brad Taylor; NewRisingSun in thread 18668 says the same); *FDS disk format*, error 27 | never set | the CRC register, over reads as well as writes |
 | not listed: `$4091`, `$4093`, `$4094`, `$4095` | *FDS audio*, from loopy's measurements (thread 10233) | `$00` | the accumulators, the product and the next step. BestEffort: the multiplier's steps and the upper half of `$4095` are not modelled |
 
 What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
@@ -581,10 +582,17 @@ inside) keep their behaviour, as the maintainer decided on 2026-11-12.
 
 FDS-Mirroring-Test now passes all three lines (it passed one).
 `fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
-screens. The same dump shows registers outside the ten rows that still differ
-here, not changed: `$4091`, `$4093`, `$4094`, `$4095` hold live values (`$00`
-here). Also unmodelled: the CRC error flag, `$4030.D4`, and the 4x envelope
-speed of `$4083.7`.
+screens.
+
+**Open: `$4083.7` and the envelopes.** The wiki gives three answers on one page:
+the register table says the bit makes the envelopes "run 4x faster", the text
+above it asks "which ones?", and the same section says "The envelopes are not
+ticked while the waveform is halted", under a note asking whether to remove that.
+The 4x comes from loopy's 2019 measurements, the halt from rainwarrior's of 2013,
+and the editor who last touched the section (revision 23770) says it "leaves more
+unanswered questions". No test ROM reaches it. Games set this bit for rests, so a
+wrong choice would be heard widely; the model keeps the halt. A recording of
+`$4090` and `$4092` with the bit set, on hardware, would settle it.
 
 ### EEPROM battery round trip (Datach / 24C02)
 

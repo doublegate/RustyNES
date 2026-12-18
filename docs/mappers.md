@@ -363,6 +363,8 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
   underneath. It holds a halted wave's level as well.
 - **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
   `$4032` (`$42` with a disk in and the motor off).
+- **`$4030.D4` is the CRC register being non-zero.** A block that ends in its own
+  CRC leaves 0. The register is live, so the bit is set inside a block too.
 - **The sound unit's test registers are live**: `$4091` (wave accumulator),
   `$4093` (mod accumulator), `$4094` (counter times gain) and `$4095` (the next
   step of the mod counter). **BestEffort**: `$4094` shows the finished product,
