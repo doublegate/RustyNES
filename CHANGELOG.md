@@ -25,8 +25,23 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).
+  Each branch knows the one it was forked from and can carry a name. Two
+  timelines can be compared frame by frame, and a range of input frames copied
+  from one into another, in the panel and from Lua: `tastudio:addbranch`,
+  `savebranch`, `removebranch`, `diffbranches`, `mergebranch` and
+  `getcurrentbranch`. `setbranchtext`, accepted but ignored until now, works.
+  Projects are saved as `.rnmproj` version 3; older projects still load, but an
+  older RustyNES cannot open a version-3 file.
+
 ### Fixed
 
+- **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
+  while `getbranches` and `getbranchtext` count from 1, so it loaded the branch
+  after the one named. It now counts from 1. A script that passed `n - 1` to
+  work around this must stop doing so.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It

@@ -40,8 +40,12 @@ use mlua::{Function, Lua, RegistryKey, Table, Value};
 // v2.9.0 re-audit NF-03: every string this surface copies to the host (a
 // marker, a branch annotation, a cell's text or icon key) is clipped with
 // `clip_host_text`, so the count-capped queue is byte-bounded too.
-use crate::types::{MAX_QUEUED_CMDS, TasCellDecor, TasCmd, TasSnapshot, clip_host_text};
+use crate::types::{
+    MAX_QUEUED_CMDS, TasBranchInfo, TasCellDecor, TasCmd, TasSnapshot, clip_host_text,
+};
 use crate::{Shared, SharedFlag};
+use rustynes_core::{FrameInput, diff_input_ranges};
+use std::sync::Arc;
 
 /// All shared engine-side state backing the `tastudio` Lua table. Held by the
 /// mlua backend and cloned (the `Shared` / `SharedFlag` `Arc` handles) into the
@@ -191,7 +195,8 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
                 .map(|(_, l)| l.clone()))
         })?,
     )?;
-    // `getbranches()` -> array of { frame=, text= } in branch order.
+    // `getbranches()` -> array of { frame=, text=, parent=, length= } in
+    // branch order.
     let snap = state.snapshot.clone();
     t.set(
         "getbranches",
@@ -200,17 +205,15 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
             // before building the Lua table (don't hold the guard across the
             // table-construction calls; clippy flags a `MutexGuard` held to
             // scope end).
-            let branches: Vec<(usize, String)> = snap
-                .borrow()
-                .branches
-                .iter()
-                .map(|b| (b.frame, b.text.clone()))
-                .collect();
+            let branches: Vec<TasBranchInfo> = snap.borrow().branches.clone();
             let arr = lua.create_table()?;
-            for (i, (frame, text)) in branches.into_iter().enumerate() {
+            for (i, branch) in branches.into_iter().enumerate() {
                 let entry = lua.create_table()?;
-                entry.set("frame", u64::try_from(frame).unwrap_or(0))?;
-                entry.set("text", text)?;
+                entry.set("frame", u64::try_from(branch.frame).unwrap_or(0))?;
+                entry.set("text", branch.text)?;
+                // v3.8.0 — the tree: a root has no `parent` field.
+                entry.set("parent", branch.parent.map(|p| p + 1))?;
+                entry.set("length", branch.input.len())?;
                 arr.set(i + 1, entry)?;
             }
             Ok(arr)
@@ -238,8 +241,52 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
                 .branches
                 .get(index.wrapping_sub(1))
                 .and_then(|b| b.input.get(frame).copied())
-                .map_or((None, None), |(p1, p2)| (Some(p1), Some(p2))))
+                .map_or((None, None), |f| (Some(f.p1.bits()), Some(f.p2.bits()))))
         })?,
+    )?;
+    // v3.8.0 (`T-TAS-BRANCH-TREE`) — `getcurrentbranch()` -> the branch the
+    // working timeline descends from, or nil.
+    let snap = state.snapshot.clone();
+    t.set(
+        "getcurrentbranch",
+        lua.create_function(move |_, _this: Value| {
+            Ok(snap.borrow().current_branch.map(|i| i + 1))
+        })?,
+    )?;
+    // `diffbranches(a, b [, first, last])` -> array of { first=, last= }, or
+    // nil when either timeline does not exist. Timeline 0 is the working one.
+    let snap = state.snapshot.clone();
+    t.set(
+        "diffbranches",
+        lua.create_function(
+            move |lua,
+                  (_this, a, b, first, last): (
+                Value,
+                usize,
+                usize,
+                Option<usize>,
+                Option<usize>,
+            )| {
+                // Two pointer copies, then the lock is released: the compare
+                // and the table building run without it.
+                let (a, b) = {
+                    let snap = snap.borrow();
+                    (timeline(&snap, a), timeline(&snap, b))
+                };
+                let (Some(a), Some(b)) = (a, b) else {
+                    return Ok(None);
+                };
+                let window = (first.unwrap_or(0), last.unwrap_or(usize::MAX));
+                let runs = lua.create_table()?;
+                for (first, last) in diff_input_ranges(&a, &b, Some(window)) {
+                    let run = lua.create_table()?;
+                    run.set("first", first)?;
+                    run.set("last", last)?;
+                    runs.push(run)?;
+                }
+                Ok(Some(runs))
+            },
+        )?,
     )?;
 
     // ---- Mutators (queue a gated TasCmd; dropped under a locked session) ----
@@ -412,6 +459,66 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
         })?,
     )?;
 
+    // ---- v3.8.0 (`T-TAS-BRANCH-TREE`): add, save, remove, merge. The host
+    // applies these after the frame's callbacks, so `getbranches` shows the
+    // result from the next frame on. ----
+
+    let cmds = state.commands.clone();
+    let locked = writes_locked.clone();
+    t.set(
+        "addbranch",
+        lua.create_function(move |_, (_this, text): (Value, Option<String>)| {
+            if !locked.get() {
+                let text = clip_host_text(text.unwrap_or_default());
+                push_capped(&cmds, TasCmd::AddBranch { text });
+            }
+            Ok(())
+        })?,
+    )?;
+    let cmds = state.commands.clone();
+    let locked = writes_locked.clone();
+    t.set(
+        "savebranch",
+        lua.create_function(move |_, (_this, index): (Value, usize)| {
+            if !locked.get() {
+                push_capped(&cmds, TasCmd::SaveBranch(index));
+            }
+            Ok(())
+        })?,
+    )?;
+    let cmds = state.commands.clone();
+    let locked = writes_locked.clone();
+    t.set(
+        "removebranch",
+        lua.create_function(move |_, (_this, index): (Value, usize)| {
+            if !locked.get() {
+                push_capped(&cmds, TasCmd::RemoveBranch(index));
+            }
+            Ok(())
+        })?,
+    )?;
+    let cmds = state.commands.clone();
+    let locked = writes_locked.clone();
+    t.set(
+        "mergebranch",
+        lua.create_function(
+            move |_, (_this, from, into, first, last): (Value, usize, usize, usize, usize)| {
+                if !locked.get() {
+                    push_capped(
+                        &cmds,
+                        TasCmd::MergeBranch {
+                            from,
+                            into,
+                            first,
+                            last,
+                        },
+                    );
+                }
+                Ok(())
+            },
+        )?,
+    )?;
+
     // ---- B2 callbacks (Rust-side registry keys; not script-visible) ----
 
     install_cb_registrar(lua, &t, "onqueryitembg", &state.query_bg)?;
@@ -431,6 +538,15 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
 
     lua.globals().set("tastudio", &t)?;
     Ok(())
+}
+
+/// The input of the timeline a script names: `0` is the working one, `n` is
+/// branch `n` as `getbranches` counts them.
+fn timeline(snap: &TasSnapshot, which: usize) -> Option<Arc<Vec<FrameInput>>> {
+    if which == 0 {
+        return Some(Arc::clone(&snap.input));
+    }
+    snap.branches.get(which - 1).map(|b| Arc::clone(&b.input))
 }
 
 /// Invoke the registered `onqueryitem*` callbacks for one cell `(frame, column)`

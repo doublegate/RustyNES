@@ -2474,6 +2474,36 @@ byte-identical (the HistoryViewer only *observes*; compression is lossless).
   assert byte-equality. LZ4 (`lz4_flex`, already a core dep + no_std-wired) is
   reused as the deflate codec; the round-trip gate is codec-agnostic.
 
+#### v3.8.0 — the branch tree
+
+`T-TAS-BRANCH-TREE`. `TAStudio`'s branches form a tree: each knows the branch it
+was forked from, and any two timelines can be compared and merged
+(`src/tastudio/branches.rs`; the Lua calls are in
+[scripting.md](scripting.md#tastudio--control-the-piano-roll-editor-b1)).
+
+- **The current branch** is the last one created, saved or loaded. A new branch
+  is its child. Deleting a branch moves its children up to its parent, so a
+  delete never takes another branch with it.
+- **Save** overwrites a branch with the working timeline (input, markers, cursor
+  and console state) and keeps its place and its text.
+- **Diff** lists the runs of frames whose input differs. Whole frames are
+  compared: four controllers, the expansion byte and the non-controller input.
+  Frames only the longer timeline has are differences, blank or not.
+- **Merge** copies a range of input frames from one timeline into another,
+  replacing each frame whole. A range past the source's end is cut there; a
+  target that ends sooner is extended with blank frames. Markers are not merged.
+  Merging into the working timeline is an ordinary input edit and counts
+  re-records. Merging into a branch before the frame its save-state was taken at
+  drops that state, and loading the branch then replays its input from power-on.
+- **The panel** indents the branches as a tree, underlines the current one, and
+  numbers them from 1 as Lua does. *Diff* compares a branch with the working
+  timeline; a click on a run selects it for *Merge*, which copies it from the
+  branch into the working timeline.
+- **The project file** (`.rnmproj`) is version 3: each branch adds its parent and
+  text, and the file ends with the current branch. Versions 1 and 2 still load,
+  with every branch a root. A parent must come before its child, so a file
+  cannot describe a cycle, and texts are charged to the 1 GiB decode budget.
+
 #### v2.1.10 "Creator Tools" (B8) — force-greenzone
 
 The normal greenzone keeps a density-tiered *skeleton* (keyframe stride + a dense

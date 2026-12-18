@@ -23,11 +23,15 @@
 //! uses, a seek re-derives state **bit-identically** to having played there —
 //! the determinism contract is unchanged (proven by the seek round-trip test).
 
+mod branches;
 mod greenzone;
+#[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+pub mod script;
 
 pub use greenzone::{Greenzone, MAX_FORCED_GREENZONE_FRAMES};
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use rustynes_core::{Buttons, FrameInput, Movie, Nes, StartPoint};
 use thiserror::Error;
@@ -46,7 +50,12 @@ pub const RNMPROJ_MAGIC: &[u8; 8] = b"RNMPROJ1";
 ///   from a recorded Zapper or FDS movie reloaded into a different run.
 ///   Version-1 projects still load (players 1 and 2, no extra input):
 ///   a project is the user's work, and what it holds is still a valid edit.
-pub const RNMPROJ_VERSION: u16 = 2;
+/// - **3 (v3.8.0, `T-TAS-BRANCH-TREE`)**: each branch also carries its parent
+///   and its text, and the project ends with the branch the working timeline
+///   descends from (both links are a branch number plus one, `0` for none).
+///   Older projects still load: their branches become roots with no text,
+///   because nothing in the file says what they were forked from.
+pub const RNMPROJ_VERSION: u16 = 3;
 
 /// Errors decoding a `.rnmproj` project file.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -73,6 +82,11 @@ pub enum RnmProjError {
     /// block, or a truncated record); the message is the core's.
     #[error("rnmproj input log is malformed: {0}")]
     BadInputLog(String),
+    /// v3.8.0 (`T-TAS-BRANCH-TREE`) — a branch names a parent that does not
+    /// come before it, or the project names a current branch it does not have.
+    /// Refused because a parent link that points forward could form a cycle.
+    #[error("rnmproj branch link {0} is out of range")]
+    BadBranchLink(usize),
     /// v3.6.1 (`T-TAS-PROJECT-DECODE-BOUND`) — the project's declared frame
     /// and marker counts would decode to more memory than
     /// [`RNMPROJ_DECODE_BUDGET`] allows. Raised from the counts alone, before
@@ -141,6 +155,11 @@ fn write_markers(w: &mut Vec<u8>, m: &BTreeMap<usize, String>) {
     }
 }
 
+/// Write a branch link: the branch's number plus one, or `0` for none.
+fn write_link(w: &mut Vec<u8>, link: Option<usize>) {
+    write_len(w, link.map_or(0, |i| i + 1));
+}
+
 /// A bounds-checked cursor reader over a `.rnmproj` blob — every read either
 /// advances within bounds or returns [`RnmProjError::Truncated`] (never panics).
 struct Reader<'a> {
@@ -206,6 +225,15 @@ impl<'a> Reader<'a> {
     fn bytes(&mut self) -> Result<Vec<u8>, RnmProjError> {
         let n = self.len()?;
         Ok(self.take(n)?.to_vec())
+    }
+
+    /// Read a branch link ([`write_link`]), refusing one that does not name a
+    /// branch below `limit`.
+    fn link(&mut self, limit: usize) -> Result<Option<usize>, RnmProjError> {
+        match self.len()?.checked_sub(1) {
+            Some(i) if i >= limit => Err(RnmProjError::BadBranchLink(i)),
+            link => Ok(link),
+        }
     }
 
     /// Bytes not yet consumed. Used to bound `with_capacity` against an
@@ -313,6 +341,12 @@ impl<'a> Reader<'a> {
             let state = self.len()?;
             self.charge(state as u64, 1)?;
             self.take(state)?;
+            if version >= 3 {
+                let _parent = self.len()?;
+                let text = self.len()?;
+                self.charge(text as u64, 1)?;
+                self.take(text)?;
+            }
         }
         Ok(self.charged)
     }
@@ -354,19 +388,31 @@ pub const DEFAULT_CAPTURE_INTERVAL: usize = 60;
 pub struct Branch {
     /// The frame the branch was forked at (the cursor at save time).
     pub frame: usize,
-    /// The full input log at fork time.
-    pub input_log: Vec<FrameInput>,
+    /// The full input log at fork time. Shared, so forking, loading and
+    /// showing a branch to a script copy a pointer rather than the log.
+    pub input_log: Arc<Vec<FrameInput>>,
     /// The markers at fork time.
     pub markers: BTreeMap<usize, String>,
-    /// The emulator save-state at [`Self::frame`].
+    /// The emulator save-state at [`Self::frame`], or empty when it has to be
+    /// re-derived: a merge into this branch changed the input before that
+    /// frame, so loading the branch replays to it
+    /// ([`TasEditor::merge_into_branch`]).
     pub state: Vec<u8>,
+    /// The branch this one was forked from, or `None` for a root. Always a
+    /// lower number than this branch's own: a branch is appended after its
+    /// parent and deletion keeps the order, so the links cannot form a cycle.
+    pub parent: Option<usize>,
+    /// The branch's annotation.
+    pub text: String,
 }
 
 /// The `TAStudio` editor model: an editable input log over a frame-keyed
 /// save-state greenzone, with deterministic seek + edit-invalidation.
 pub struct TasEditor {
-    /// The editable movie — one input per frame, index = frame number.
-    input_log: Vec<FrameInput>,
+    /// The editable movie — one input per frame, index = frame number. Shared
+    /// with the branches and the script snapshot; an edit copies it only while
+    /// one of those still holds it ([`Self::log_mut`]).
+    input_log: Arc<Vec<FrameInput>>,
     /// Frame-keyed save-state cache enabling instant seeking.
     greenzone: Greenzone,
     /// Current edit/playback position (frame index, `0..=len`).
@@ -387,6 +433,9 @@ pub struct TasEditor {
     /// Saved forkable timelines (A4). Each is a full project snapshot the user
     /// can branch off and return to.
     branches: Vec<Branch>,
+    /// The branch the working timeline descends from: the last one created,
+    /// saved or loaded. It becomes the next branch's parent.
+    current_branch: Option<usize>,
     /// Monotonic edit counter bumped on every mutation that changes a field a
     /// [`crate::app`]-built `TasSnapshot` reads (input log, lag log, greenzone,
     /// cursor, markers, branches). The script-host snapshot push reads it via
@@ -422,13 +471,14 @@ impl TasEditor {
         greenzone.add_anchor(0);
         greenzone.store(0, nes.snapshot(), 0);
         Self {
-            input_log: Vec::new(),
+            input_log: Arc::default(),
             greenzone,
             cursor: 0,
             capture_interval: capture_interval.max(1),
             lag_log: Vec::new(),
             markers: BTreeMap::new(),
             branches: Vec::new(),
+            current_branch: None,
             revision: 0,
             rerecord_count: 0,
             start_options: rustynes_core::HardwareOptions::capture(nes),
@@ -514,20 +564,26 @@ impl TasEditor {
         capture_interval: usize,
     ) -> Self {
         let mut editor = Self::new(nes, budget_bytes, capture_interval);
-        editor.input_log = inputs;
+        editor.input_log = Arc::new(inputs);
         editor.bump();
         editor
     }
 
     /// Number of frames in the input log.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.input_log.len()
+    }
+
+    /// The input log for editing, copied first if a branch or the script
+    /// snapshot still shares it.
+    fn log_mut(&mut self) -> &mut Vec<FrameInput> {
+        Arc::make_mut(&mut self.input_log)
     }
 
     /// `true` if the input log is empty.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.input_log.is_empty()
     }
 
@@ -596,7 +652,7 @@ impl TasEditor {
             self.start_options.clone(),
             Some(rustynes_core::BoardDescription::capture(nes)),
             StartPoint::PowerOn,
-            self.input_log.clone(),
+            self.input_log.to_vec(),
         );
         movie.rerecord_count = self.rerecord_count;
         movie
@@ -692,13 +748,19 @@ impl TasEditor {
     /// markers, cursor, and `nes`'s save-state into a stored [`Branch`].
     /// `nes` MUST be at the cursor frame (the caller seeks first). Returns the
     /// new branch's index.
+    ///
+    /// v3.8.0: the new branch is a child of the current one, and becomes the
+    /// current one.
     pub fn create_branch(&mut self, nes: &Nes) -> usize {
         self.branches.push(Branch {
             frame: self.cursor,
-            input_log: self.input_log.clone(),
+            input_log: Arc::clone(&self.input_log),
             markers: self.markers.clone(),
             state: nes.snapshot(),
+            parent: self.current_branch,
+            text: String::new(),
         });
+        self.current_branch = Some(self.branches.len() - 1);
         self.bump();
         self.branches.len() - 1
     }
@@ -716,11 +778,25 @@ impl TasEditor {
     }
 
     /// Delete branch `idx` (later branches shift down by one). No-op if absent.
+    ///
+    /// v3.8.0: its children move up to its own parent, so deleting a branch
+    /// never deletes another.
     pub fn delete_branch(&mut self, idx: usize) {
-        if idx < self.branches.len() {
-            self.branches.remove(idx);
-            self.bump();
+        if idx >= self.branches.len() {
+            return;
         }
+        let gone = self.branches.remove(idx);
+        // The deleted branch's parent is a lower number, so it has not moved.
+        let relink = |link: Option<usize>| match link {
+            Some(i) if i == idx => gone.parent,
+            Some(i) if i > idx => Some(i - 1),
+            link => link,
+        };
+        for b in &mut self.branches {
+            b.parent = relink(b.parent);
+        }
+        self.current_branch = relink(self.current_branch);
+        self.bump();
     }
 
     /// Load branch `idx`: restore its input log, markers, cursor, and emulator
@@ -729,14 +805,17 @@ impl TasEditor {
     /// at its frame, so seeking within the branch stays cheap; the lag log is
     /// dropped past the branch frame (re-derived on replay). Returns `false`
     /// (leaving `nes` untouched) if `idx` is out of range or the state is
-    /// malformed.
+    /// malformed. A branch whose state a merge dropped is replayed from frame 0
+    /// to its frame instead.
     pub fn load_branch(&mut self, idx: usize, nes: &mut Nes) -> bool {
         let Some(b) = self.branches.get(idx).cloned() else {
             return false;
         };
-        if nes.restore(&b.state).is_err() {
+        let replay = b.state.is_empty();
+        if !replay && nes.restore(&b.state).is_err() {
             return false;
         }
+        self.current_branch = Some(idx);
         self.input_log = b.input_log;
         self.markers = b.markers;
         self.cursor = b.frame;
@@ -744,13 +823,18 @@ impl TasEditor {
         // stale marker anchor, then pin the branch state at its frame.
         self.greenzone.clear_non_default_anchors();
         self.greenzone.invalidate_after(0);
-        self.greenzone.store(b.frame, b.state, b.frame);
+        if !replay {
+            self.greenzone.store(b.frame, b.state, b.frame);
+        }
         self.lag_log.truncate(b.frame.min(self.lag_log.len()));
         // Re-anchor the branch's markers (collect first to avoid borrowing self
         // across the mutable greenzone call).
         let marker_frames: Vec<usize> = self.markers.keys().copied().collect();
         for f in marker_frames {
             self.greenzone.add_anchor(f);
+        }
+        if replay {
+            self.seek(nes, b.frame);
         }
         self.bump();
         true
@@ -772,7 +856,10 @@ impl TasEditor {
             write_input_log(&mut w, &b.input_log);
             write_markers(&mut w, &b.markers);
             write_bytes(&mut w, &b.state);
+            write_link(&mut w, b.parent);
+            write_bytes(&mut w, b.text.as_bytes());
         }
+        write_link(&mut w, self.current_branch);
         w
     }
 
@@ -814,22 +901,37 @@ impl TasEditor {
         // least 4 length/frame u32s = 16 bytes); guards against an OOM from a
         // corrupt/hand-edited branch count.
         let mut branches = Vec::with_capacity(branch_count.min(r.remaining() / 16));
-        for _ in 0..branch_count {
+        for idx in 0..branch_count {
             let frame = r.len()?;
             let b_input = r.input_log(version)?;
             let b_markers = r.markers()?;
             let state = r.bytes()?;
+            let (parent, text) = if version >= 3 {
+                let parent = r.link(idx)?;
+                let text = String::from_utf8(r.bytes()?).map_err(|_| RnmProjError::BadLabel)?;
+                (parent, text)
+            } else {
+                (None, String::new())
+            };
             branches.push(Branch {
                 frame,
-                input_log: b_input,
+                input_log: Arc::new(b_input),
                 markers: b_markers,
                 state,
+                parent,
+                text,
             });
         }
+        let current_branch = if version >= 3 {
+            r.link(branches.len())?
+        } else {
+            None
+        };
         // Commit only after a fully-successful parse (no partial mutation).
-        self.input_log = input_log;
+        self.input_log = Arc::new(input_log);
         self.markers = markers;
         self.branches = branches;
+        self.current_branch = current_branch;
         // Drop stale marker anchors before re-pinning the loaded set.
         self.greenzone.clear_non_default_anchors();
         self.greenzone.invalidate_after(0);
@@ -850,12 +952,12 @@ impl TasEditor {
     /// actually changed (so the caller can skip a redundant re-seek).
     pub fn set_input(&mut self, frame: usize, input: FrameInput) -> bool {
         if frame >= self.input_log.len() {
-            self.input_log.resize(frame + 1, FrameInput::default());
+            self.log_mut().resize(frame + 1, FrameInput::default());
         }
         if self.input_log[frame] == input {
             return false;
         }
-        self.input_log[frame] = input;
+        self.log_mut()[frame] = input;
         // The state *before* `frame` is unaffected; the state after applying
         // `frame`'s input (keyframe `frame+1` onward) is stale. Frame `frame`'s
         // own lag verdict can change (different input -> different execution),
@@ -871,7 +973,7 @@ impl TasEditor {
     /// Invalidates the greenzone from the insertion point.
     pub fn insert_frame(&mut self, frame: usize) {
         let at = frame.min(self.input_log.len());
-        self.input_log.insert(at, FrameInput::default());
+        self.log_mut().insert(at, FrameInput::default());
         self.greenzone.invalidate_after(at.saturating_sub(1));
         self.lag_log.truncate(at);
         self.shift_markers(at, 1);
@@ -883,7 +985,7 @@ impl TasEditor {
     /// the end. Invalidates the greenzone from the deletion point.
     pub fn delete_frame(&mut self, frame: usize) {
         if frame < self.input_log.len() {
-            self.input_log.remove(frame);
+            self.log_mut().remove(frame);
             self.greenzone.invalidate_after(frame.saturating_sub(1));
             self.lag_log.truncate(frame);
             self.shift_markers(frame, -1);
@@ -946,10 +1048,11 @@ impl TasEditor {
     /// (the recording / live-drive path). Captures a keyframe per interval.
     pub fn record_frame(&mut self, nes: &mut Nes, input: FrameInput) {
         let frame = self.cursor;
-        if frame >= self.input_log.len() {
-            self.input_log.resize(frame + 1, FrameInput::default());
+        let log = self.log_mut();
+        if frame >= log.len() {
+            log.resize(frame + 1, FrameInput::default());
         }
-        self.input_log[frame] = input;
+        log[frame] = input;
         // Editing here invalidates any stale downstream cache.
         self.greenzone.invalidate_after(frame);
         // v2.9.9 (NF-14) — recorded frames run under the frame-0 options too.
@@ -1586,7 +1689,7 @@ mod tests {
         let mut a = TasEditor::from_inputs(&nes, log, 1 << 24, 20);
         a.create_branch(&nes);
         let bytes = a.to_rnmproj();
-        assert_eq!(&bytes[8..10], &2u16.to_le_bytes(), "written as version 2");
+        assert_eq!(&bytes[8..10], &3u16.to_le_bytes(), "written as version 3");
         let mut b = TasEditor::new(&nes, 1 << 24, 20);
         b.load_rnmproj(&bytes).expect("round-trip");
         assert_eq!(b.input_log(), a.input_log());
@@ -1727,7 +1830,8 @@ mod tests {
         let mut src = TasEditor::from_inputs(&nes, varied_inputs(1000), 1 << 20, 16);
         src.set_marker(10, "ab");
         for _ in 0..3 {
-            src.create_branch(&nes);
+            let idx = src.create_branch(&nes);
+            assert!(src.set_branch_text(idx, "route"));
         }
         let blob = src.to_rnmproj();
         let per_frame =
@@ -1737,11 +1841,12 @@ mod tests {
             .sum();
         // Four logs of 1,000 frames (varied_inputs carries no extra input, so
         // no events), one marker in each of the four marker maps, three
-        // branch structs, three states.
+        // branch structs, three states, three five-byte branch texts.
         let expected = 4 * 1000 * per_frame
             + 4 * (MARKER_DECODED_BYTES + 2)
             + 3 * size_of::<Branch>() as u64
-            + states;
+            + states
+            + 3 * 5;
         assert_eq!(rnmproj_decoded_cost_within(&blob, u64::MAX), Ok(expected));
 
         let mut ed = TasEditor::new(&nes, 1 << 20, 16);

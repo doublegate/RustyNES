@@ -384,7 +384,9 @@ under netplay / TAS replay / RA-hardcore). When no `TAStudio` session is open,
 | `tastudio:islag(frame)` | `true`/`false` lag verdict, or `nil` if `frame` is not yet emulated. |
 | `tastudio:hasstate(frame)` | `true` if a greenzone save-state exists at `frame`. |
 | `tastudio:getmarker(frame)` | The marker label at `frame`, or `nil`. |
-| `tastudio:getbranches()` | An array of `{ frame=, text= }` per saved branch. |
+| `tastudio:getbranches()` | An array of `{ frame=, text=, parent=, length= }` per saved branch. `parent` is the number of the branch it was forked from (absent for a root) and `length` its input log's length in frames (both v3.8.0). |
+| `tastudio:getcurrentbranch()` | The branch the working timeline descends from (the last added, saved or loaded), or `nil`. v3.8.0. |
+| `tastudio:diffbranches(a, b [, first, last])` | The runs of frames in which two timelines' input differs, as an array of `{ first=, last= }` (inclusive), or `nil` if either does not exist. `0` is the working timeline. v3.8.0. |
 | `tastudio:getbranchtext(index)` | A branch's annotation text (1-based), or `nil`. |
 | `tastudio:getbranchinput(index, frame)` | The branch's `(p1, p2)` button bitmasks at `frame`, or `(nil, nil)`. |
 | `tastudio:setrecording(bool)` / `:togglerecording()` | Set / toggle recording mode. **Gated.** |
@@ -393,14 +395,35 @@ under netplay / TAS replay / RA-hardcore). When no `TAStudio` session is open,
 | `tastudio:setmarker(frame, text)` / `:removemarker(frame)` | Set/rename or clear a marker. **Gated.** |
 | `tastudio:submitinputchange(frame, port, buttons)` | **Stage** one input edit (does not apply yet). **Gated.** |
 | `tastudio:applyinputchanges()` | Flush the staged edits as one atomic batch (the host re-seeks at most once). **Gated.** |
+| `tastudio:addbranch([text])` | Fork the working timeline into a new branch, a child of the current one. **Gated.** v3.8.0. |
+| `tastudio:savebranch(index)` | Overwrite a branch with the working timeline; its parent and text stay. **Gated.** v3.8.0. |
+| `tastudio:removebranch(index)` | Delete a branch; its children move up to its parent. Later branches are renumbered. **Gated.** v3.8.0. |
+| `tastudio:mergebranch(from, into, first, last)` | Copy input frames `first` to `last` (inclusive) of one timeline into another. `0` is the working timeline. **Gated.** v3.8.0. |
 | `tastudio:loadbranch(index)` | Restore a saved branch. **Gated.** |
 | `tastudio:setbranchtext(index, text)` | Set a branch's annotation. **Gated.** |
 
 `submitinputchange` + `applyinputchanges` are the BizHawk atomic-edit pattern:
 stage any number of per-frame edits, then apply them all in one shot so the
-editor re-derives state once. (`setrecording` / `setlag` / `setbranchtext` are
-accepted but the v1.6.0 editor model does not yet have a target for them, so
-they are documented host stubs.)
+editor re-derives state once. (`setrecording` and `setlag` are accepted but the
+editor model has no target for them, so they are documented host stubs;
+`setbranchtext` was one until v3.8.0.)
+
+Branches are numbered from 1 everywhere, in the order `getbranches` returns
+them. (Until v3.8.0 the host read `loadbranch`'s number from 0, so it loaded the
+branch after the one named.) Like every mutator, the branch commands are applied
+after the frame's callbacks, in the order they were called: a branch added in
+one frame is in `getbranches` from the next. A diff or a merge covers the whole
+frame, players 3 and 4 and the non-controller input included, not only the two
+controllers `getbranchinput` returns; what a merge does exactly is in
+[frontend.md](frontend.md#v380--the-branch-tree).
+
+```lua
+-- Keep the boss fight of branch 2 and everything else of branch 1.
+tastudio:mergebranch(2, 1, 5400, 7200)
+for _, run in ipairs(tastudio:diffbranches(1, 2)) do
+  emu.log(run.first .. '-' .. run.last)
+end
+```
 
 ### `tastudio` analysis-canvas callbacks (B2)
 
