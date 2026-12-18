@@ -1027,8 +1027,13 @@ mod tests {
     fn step_out_stops_across_the_wrap() {
         for s in [0x80, 0x01, 0x00] {
             let mut e = recursing(s);
-            let entry = s.wrapping_sub(2);
-            let stop = e.run_to(0xC006, Some(entry.wrapping_add(1)), &mut ten_frames());
+            e.step_instruction();
+            let entry = e.s();
+            assert_eq!((e.pc(), entry), (0xC010, s.wrapping_sub(2)));
+            // The address the `JSR` pushed, read back across the wrap too.
+            let ret = e.pushed_return(entry).wrapping_add(1);
+            assert_eq!(ret, 0xC006, "S = {s:02X}");
+            let stop = e.run_to(ret, Some(entry.wrapping_add(1)), &mut ten_frames());
             assert_eq!(stop, Stop::Step, "S = {s:02X}");
             assert_eq!((e.pc(), e.s()), (0xC006, s));
         }

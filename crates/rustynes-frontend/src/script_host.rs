@@ -942,8 +942,12 @@ impl WsOutbox {
         self.held.messages.fetch_add(1, Ordering::AcqRel);
         self.held.bytes.fetch_add(len, Ordering::AcqRel);
         // An error means the socket has already ended: the message goes
-        // nowhere, as with no socket open, and that is not a full queue.
-        let _ = self.tx.send(WsOut::Text(text));
+        // nowhere, as with no socket open, and that is not a full queue. It
+        // takes no room in one either.
+        if self.tx.send(WsOut::Text(text)).is_err() {
+            self.held.messages.fetch_sub(1, Ordering::AcqRel);
+            self.held.bytes.fetch_sub(len, Ordering::AcqRel);
+        }
         true
     }
 
@@ -1911,6 +1915,19 @@ mod tests {
         assert_eq!(drain(&rx), want, "the first messages, in order");
         assert!(tx.send_text("again".into()), "a drained queue accepts");
         assert_eq!(drain(&rx), ["again"]);
+    }
+
+    /// Sending to a socket that has ended is not a full queue, however often a
+    /// script does it: the messages go nowhere and take no room.
+    #[test]
+    fn sends_to_an_ended_websocket_never_fill_the_queue() {
+        let (tx, rx) = ws_outbox();
+        drop(rx);
+        for _ in 0..=WS_OUTBOUND_DEPTH {
+            assert!(tx.send_text("x".repeat(8 * 1024)));
+        }
+        assert_eq!(tx.held.messages.load(Ordering::Acquire), 0);
+        assert_eq!(tx.held.bytes.load(Ordering::Acquire), 0);
     }
 
     /// `ws_close` must work on the socket whose queue is full.

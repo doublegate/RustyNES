@@ -2306,14 +2306,10 @@ impl VmBackend for MluaBackend {
                 // A fresh coroutine resumes from its top; a yielded one resumes
                 // where `frameadvance` left off. No values are passed in.
                 #[cfg(feature = "lua-debug")]
-                if let Some(d) = &debugger {
-                    d.host_resumes(Some(&thread));
-                }
+                let turn = debugger.as_ref().map(|d| d.host_resumes(&thread));
                 let step = thread.resume::<()>(());
                 #[cfg(feature = "lua-debug")]
-                if let Some(d) = &debugger {
-                    d.host_resumes(None);
-                }
+                drop(turn);
                 match step {
                     Ok(()) => {
                         // Still resumable? keep it; finished? drop it.

@@ -419,16 +419,18 @@ impl State {
         }
     }
 
-    /// The host is about to resume `thread` itself, or (with `None`) has
-    /// finished doing so: the `emu.run` driver's turn in a frame.
-    pub(crate) fn host_resumes(&self, thread: Option<&Thread>) {
+    /// The host is about to resume `thread` itself: the `emu.run` driver's turn
+    /// in a frame, which lasts until the returned guard is dropped.
+    pub(crate) fn host_resumes(&self, thread: &Thread) -> HostTurn<'_> {
         let mut ctl = self.ctl();
         if let Step::Over(o) | Step::Out(o) = &mut ctl.step
-            && thread == Some(&o.thread)
+            && *thread == o.thread
         {
             o.resumer = Resumer::Host { ran: true };
         }
-        ctl.hosted = thread.cloned();
+        ctl.hosted = Some(thread.clone());
+        drop(ctl);
+        HostTurn(self)
     }
 
     pub(crate) fn register_chunk(&self, name: &str) {
@@ -483,6 +485,16 @@ impl State {
             ctl.hosted = None;
         }
         drop(old);
+    }
+}
+
+/// The `emu.run` driver's turn ([`State::host_resumes`]). A guard, so that it
+/// also ends when a handler's panic unwinds through the resume.
+pub(crate) struct HostTurn<'a>(&'a State);
+
+impl Drop for HostTurn<'_> {
+    fn drop(&mut self) {
+        self.0.ctl().hosted = None;
     }
 }
 
@@ -1623,6 +1635,58 @@ local done = true                     --L9
             engine.load_chunk("local a = 1\n", CHUNK).expect("load");
             assert_eq!(lines(&seen), [Some(1)]);
         });
+    }
+
+    /// The same while the host resumes the `emu.run` driver: the coroutine is
+    /// not left marked as the one being resumed.
+    #[test]
+    fn a_handler_that_panics_in_the_driver_ends_its_turn() {
+        struct Panics;
+        impl LuaStopHandler for Panics {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                panic!("a handler's bug (expected by this test)");
+            }
+        }
+        within(|| {
+            let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+            dbg.set_handler(Box::new(Panics));
+            dbg.set_breakpoints(CHUNK, &[6]);
+            engine.load_chunk(DRIVER, CHUNK).expect("load");
+            let mut nes = synth_nes();
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = engine.on_frame(&mut nes);
+            }));
+            assert!(caught.is_err(), "the panic reaches the host");
+            assert!(lock(&dbg.0.ctl).hosted.is_none());
+        });
+    }
+
+    /// Stepping from a function whose result a coroutine is then resumed with,
+    /// on the caller's line: the step ends on the caller's next line, not
+    /// inside the coroutine, which the function did not call and the caller
+    /// did.
+    #[test]
+    fn a_step_out_passes_a_coroutine_resumed_on_the_same_line() {
+        let script = "\
+local co = coroutine.wrap(function(x)  --L1
+  local a = x                          --L2
+  return a                             --L3
+end)                                   --L4
+local function foo()                   --L5
+  return 1                             --L6
+end                                    --L7
+local function caller()                --L8
+  local v = co(foo())                  --L9
+  return v                             --L10
+end                                    --L11
+local r = caller()                     --L12
+";
+        for resume in [LuaResume::StepOut, LuaResume::StepOver] {
+            let (mut engine, dbg, seen) = session(&[resume], &[]);
+            dbg.set_breakpoints(CHUNK, &[6]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            assert_eq!(lines(&seen), [Some(6), Some(10)], "{resume:?}");
+        }
     }
 
     /// A capped list says that it was cut, and one that just fits does not.

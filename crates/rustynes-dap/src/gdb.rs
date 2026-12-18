@@ -519,7 +519,9 @@ fn v_cont(actions: &str) -> Option<Resume> {
             Some((v, t)) => (v, Some(t)),
             None => (action, None),
         };
-        let signal = |s: &str| s.len() == 2 && u8::from_str_radix(s, 16).is_ok();
+        // Digits only: `from_str_radix` would take a sign as well.
+        let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let signal = |s: &str| s.len() == 2 && hex(s);
         let resume = match verb.split_at_checked(1)? {
             ("c", "") => Resume::Continue,
             ("s", "") => Resume::Step,
@@ -528,8 +530,11 @@ fn v_cont(actions: &str) -> Option<Resume> {
             _ => return None,
         };
         // `-1` is every thread and `0` any thread; ids are hexadecimal.
-        let ours = thread
-            .is_none_or(|t| t == "-1" || usize::from_str_radix(t, 16).is_ok_and(|id| id <= 1));
+        let ours = match thread {
+            None | Some("-1") => true,
+            Some(t) if hex(t) => usize::from_str_radix(t, 16).is_ok_and(|id| id <= 1),
+            Some(_) => return None,
+        };
         if ours && chosen.is_none() {
             chosen = Some(resume);
         }
@@ -587,6 +592,13 @@ mod tests {
             ("C:1", None),
             ("", None),
             ("s:1;", None),
+            // So does a thread id that is not one, and a sign, which Rust's
+            // own parser takes.
+            ("c:xyz;s", None),
+            ("c:;s", None),
+            ("s:+1", None),
+            ("C+1", None),
+            ("c:-2;s", None),
         ] {
             assert_eq!(v_cont(actions), want, "{actions:?}");
         }

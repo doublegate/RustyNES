@@ -1519,19 +1519,20 @@ mod tests {
         assert!(decoded > 50_000, "only {decoded} strings held an entity");
     }
 
-    /// The pathological input at the size the loader accepts. The old function
-    /// needs about 10^15 byte reads here, so this runs on a thread with a
-    /// deadline: a regression fails instead of hanging.
+    /// The pathological input, at a sixteenth of the size the loader accepts to
+    /// spare the test's memory. The old function reads about 10^13 bytes here,
+    /// so this runs on a thread with a deadline: a regression fails instead of
+    /// hanging.
     #[test]
-    fn unescape_is_linear_on_a_64_mib_run_of_ampersands() {
+    fn unescape_is_linear_on_a_long_run_of_ampersands() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut s = "&".repeat(64 * 1024 * 1024 - 1);
+            let mut s = "&".repeat(4 * 1024 * 1024 - 1);
             s.push(';');
             let _ = tx.send(unescape(&s) == s);
         });
         let same = rx
-            .recv_timeout(std::time::Duration::from_secs(60))
+            .recv_timeout(std::time::Duration::from_secs(20))
             .expect("unescape is not linear");
         assert!(same, "nothing in it decodes");
     }

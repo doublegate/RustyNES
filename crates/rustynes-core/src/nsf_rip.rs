@@ -61,6 +61,7 @@
 //! reason: the code is not in the image (the game copied it there), and the
 //! NSF player clears RAM before `init`.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -120,6 +121,9 @@ pub struct Tracer {
     /// program whose stack sits low in page 1 pushes from `$0100` to `$01FF`,
     /// where `S` grows although the stack got deeper. This goes on falling.
     sp: i32,
+    /// The value the program last loaded `S` with while no call was on the
+    /// shadow stack: where its stack starts. Loading it again is a reset.
+    home: Option<u8>,
     calls: Vec<Call>,
     writes: Vec<ApuWrite>,
     frames: u64,
@@ -138,6 +142,7 @@ impl Tracer {
         Self {
             stack: Vec::new(),
             sp: i32::from(nes.cpu().s),
+            home: None,
             calls: Vec::new(),
             writes: Vec::new(),
             frames: 0,
@@ -222,14 +227,14 @@ impl Tracer {
 
         // Follow `S` across its wrap. No instruction moves it by more than
         // three bytes except those that load it (`TXS`, and the unofficial
-        // `$9B` and `$BB`), which jump within the page they are in. On an
-        // interrupt step the opcode at `pc` did not run.
+        // `$9B` and `$BB`; see `loaded_sp`). On an interrupt step the opcode at
+        // `pc` did not run.
         let sp_before = self.sp;
-        self.sp += if entered.is_none() && matches!(opcode, 0x9A | 0x9B | 0xBB) {
-            i32::from(s_after) - i32::from(s_before)
+        if entered.is_none() && matches!(opcode, 0x9A | 0x9B | 0xBB) {
+            self.sp = self.loaded_sp(s_after);
         } else {
-            i32::from(s_after.wrapping_sub(s_before).cast_signed())
-        };
+            self.sp += i32::from(s_after.wrapping_sub(s_before).cast_signed());
+        }
 
         // Pop every call the stack pointer has climbed back past.
         if entered.is_none() {
@@ -246,6 +251,25 @@ impl Tracer {
         } else if let Some(kind) = entered {
             self.push(kind, pc_after, frame, sp_before);
         }
+    }
+
+    /// Where on [`Self::sp`]'s scale the stack is once the program has loaded
+    /// `S` with `s`.
+    ///
+    /// Before any wrap that is `s` itself, however far the jump: a deep stack
+    /// abandoned for `$FF` is ordinary. After one, several places have the low
+    /// byte `s`. The value the stack started from is the start again, with every
+    /// call abandoned; any other was saved from the stack or worked out from it,
+    /// so it is the place nearest to where the stack is now.
+    fn loaded_sp(&mut self, s: u8) -> i32 {
+        let there = i32::from(s);
+        if self.stack.is_empty() {
+            self.home = Some(s);
+        }
+        if self.home == Some(s) || (0..0x100).contains(&self.sp) {
+            return there;
+        }
+        there + (self.sp - there + 0x80).div_euclid(0x100) * 0x100
     }
 
     fn push(&mut self, kind: CallKind, target: u16, frame: u64, sp_entry: i32) {
@@ -399,7 +423,15 @@ fn common_prefix<'a>(mut chains: impl Iterator<Item = &'a [u32]>) -> Vec<u32> {
 /// NSF that plays nothing. What tells them apart is what one call does: a driver
 /// writes several channels, so some call must have written registers of at least
 /// two. A one-channel driver is refused with the helpers, as before v3.8.0.
-fn repeated_routine(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> {
+///
+/// That question reads the whole trace, so `drivers` keeps the answer for each
+/// routine from one frame to the next.
+fn repeated_routine(
+    t: &Tracer,
+    chains: &[&[u32]],
+    depth: usize,
+    drivers: &mut BTreeMap<u16, bool>,
+) -> Option<u16> {
     let target = |c: &[u32]| {
         c.get(depth)
             .map(|&i| t.calls[i as usize])
@@ -410,9 +442,17 @@ fn repeated_routine(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> 
     if !chains.iter().all(|c| target(c) == Some(routine)) {
         return None;
     }
+    (*drivers
+        .entry(routine)
+        .or_insert_with(|| writes_two_channels(t, routine)))
+    .then_some(routine)
+}
+
+/// Whether some one call of `routine` wrote registers of two channels or more.
+fn writes_two_channels(t: &Tracer, routine: u16) -> bool {
     // The channels each call wrote, as bits: pulse 1, pulse 2, triangle, noise,
     // DMC. `$4015` and `$4017` belong to none.
-    let mut channels: Vec<(u32, u8)> = Vec::new();
+    let mut channels: BTreeMap<u32, u8> = BTreeMap::new();
     for w in &t.writes {
         let bit = match w.addr {
             0x4000..=0x4013 => 1u8 << ((w.addr - 0x4000) / 4),
@@ -422,16 +462,14 @@ fn repeated_routine(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> 
             let k = t.calls[c as usize];
             k.kind == CallKind::Jsr && k.target == routine
         }) {
-            match channels.iter_mut().find(|(i, _)| *i == c) {
-                Some((_, bits)) => *bits |= bit,
-                None => channels.push((c, bit)),
+            let bits = channels.entry(c).or_default();
+            *bits |= bit;
+            if bits.count_ones() >= 2 {
+                return true;
             }
         }
     }
-    channels
-        .iter()
-        .any(|&(_, bits)| bits.count_ones() >= 2)
-        .then_some(routine)
+    false
 }
 
 /// The routine that encloses every APU write of a frame in the most frames,
@@ -441,6 +479,7 @@ fn repeated_routine(t: &Tracer, chains: &[&[u32]], depth: usize) -> Option<u16> 
 fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
     let mut enclosed: Vec<(u16, u64)> = Vec::new(); // (target, frames)
     let mut depth: Vec<(u16, usize)> = Vec::new(); // deepest position seen
+    let mut drivers = BTreeMap::new(); // see `repeated_routine`
     for &f in frames {
         let chains: Vec<&[u32]> = t
             .writes
@@ -454,7 +493,7 @@ fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
         if !prefix
             .iter()
             .any(|&c| t.calls[c as usize].kind == CallKind::Jsr)
-            && repeated_routine(t, &chains, prefix.len()).is_some()
+            && repeated_routine(t, &chains, prefix.len(), &mut drivers).is_some()
         {
             prefix.push(chains[0][prefix.len()]);
         }
@@ -535,7 +574,7 @@ fn pick_init(t: &Tracer, outside: &[&ApuWrite]) -> InitEvidence {
         .map(|&c| t.calls[c as usize])
         .find(|c| c.kind == CallKind::Jsr)
         .map(|c| c.target)
-        .or_else(|| repeated_routine(t, &chains, prefix.len()))
+        .or_else(|| repeated_routine(t, &chains, prefix.len(), &mut BTreeMap::new()))
         .map_or(none, |addr| InitEvidence::Routine {
             addr,
             writes: outside.len() as u64,
@@ -983,6 +1022,7 @@ mod tests {
         Tracer {
             stack: Vec::new(),
             sp: 0xFD,
+            home: None,
             calls: calls
                 .iter()
                 .map(|&(kind, target)| Call {
@@ -1155,6 +1195,79 @@ mod tests {
                 "S = {s:02X}"
             );
         }
+    }
+
+    /// `TXS` after the wrap: loading the value the stack started from abandons
+    /// every call, and loading one saved before the wrap goes back to it.
+    #[test]
+    fn txs_after_the_wrap_finds_its_way_back() {
+        #[rustfmt::skip]
+        let code = [
+            0xA2, 0x04, 0x9A,       // C000 LDX #4 / TXS
+            0x20, 0x10, 0xC0,       // C003 JSR $C010
+            0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+            0xBA, 0x86, 0x10,       // C010 TSX / STX $10      (S = $02)
+            0x20, 0x20, 0xC0,       // C013 JSR $C020
+            0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+            0x48, 0x48, 0x48,       // C020 PHA x3             (S = $FD)
+            0x8D, 0x00, 0x40,       // C023 STA $4000
+            0xA6, 0x10, 0x9A,       // C026 LDX $10 / TXS      (S = $02)
+            0x8D, 0x01, 0x40,       // C029 STA $4001
+            0x20, 0x30, 0xC0,       // C02C JSR $C030
+            0xEA,
+            0x48, 0x48, 0x48,       // C030 PHA x3             (S = $FD)
+            0xA2, 0x04, 0x9A,       // C033 LDX #4 / TXS
+            0x8D, 0x02, 0x40,       // C036 STA $4002
+            0x4C, 0x39, 0xC0,       // C039 JMP $C039
+        ];
+        let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+        rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+        rom[16..16 + code.len()].copy_from_slice(&code);
+        rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        let t = trace(&mut nes, 1);
+        let chains: Vec<(u16, Vec<u16>)> = t
+            .writes()
+            .iter()
+            .map(|w| {
+                let chain = w.chain.iter().map(|&c| t.calls()[c as usize].target);
+                (w.addr, chain.collect())
+            })
+            .collect();
+        assert_eq!(
+            chains,
+            [
+                (0x4000, vec![0xC010, 0xC020]),
+                (0x4001, vec![0xC010]),
+                (0x4002, vec![]),
+            ]
+        );
+    }
+
+    /// A stack that started at `$FF`, ran all the way round and is then reset:
+    /// the place nearest to `$FF` is two bytes away, and is not the start.
+    #[test]
+    fn a_reset_after_a_full_turn_of_the_stack_abandons_every_call() {
+        #[rustfmt::skip]
+        let code = [
+            0xA2, 0xFF, 0x9A,       // C000 LDX #$FF / TXS
+            0x20, 0x06, 0xC0,       // C003 JSR $C006
+            0xA2, 0x00,             // C006 LDX #0
+            0x48, 0xCA, 0xD0, 0xFC, // C008 PHA / DEX / BNE (256 times)
+            0x8D, 0x00, 0x40,       // C00C STA $4000
+            0xA2, 0xFF, 0x9A,       // C00F LDX #$FF / TXS
+            0x8D, 0x01, 0x40,       // C012 STA $4001
+            0x4C, 0x15, 0xC0,       // C015 JMP $C015
+        ];
+        let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+        rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+        rom[16..16 + code.len()].copy_from_slice(&code);
+        rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        let t = trace(&mut nes, 1);
+        let depths: Vec<(u16, usize)> =
+            t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+        assert_eq!(depths, [(0x4000, 1), (0x4001, 0)]);
     }
 
     #[test]

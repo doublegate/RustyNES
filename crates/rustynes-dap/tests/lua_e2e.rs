@@ -750,3 +750,40 @@ fn a_breakpoint_in_a_script_with_cr_line_ends_stops() {
     assert_eq!(c.lua_frames()[0]["line"], 8);
     c.finish();
 }
+
+/// A `pause` of the 6502 after a Lua stop in the same run stops the machine,
+/// whether it was running freely or stepping when the script stopped. The pause
+/// is sent behind the `continue`, so it is waiting when the machine resumes.
+#[test]
+fn a_6502_pause_after_a_lua_stop_stops_the_machine() {
+    for stepping in [false, true] {
+        let mut c = stopped_in_main("pause_after.lua");
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": c.script}, "breakpoints": [{"line": 8}]}),
+        );
+        let run = if stepping { "stepOut" } else { "continue" };
+        c.ok(run, json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2), "{run}");
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": c.script}, "breakpoints": []}),
+        );
+        let resumed = c.send("continue", &json!({"threadId": 2}));
+        let paused = c.send("pause", &json!({"threadId": 1}));
+        assert_eq!(c.response(resumed)["success"], true);
+        assert_eq!(c.response(paused)["success"], true);
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        // Once, and the machine is stopped: its stack can be read.
+        let st = c.ok("stackTrace", json!({"threadId": 1}));
+        let name = st["stackFrames"][0]["name"].as_str().expect("a name");
+        assert!(matches!(name, "main" | "add3"), "{run}: {name}");
+        assert!(!c.events.iter().any(|e| e["event"] == "stopped"), "{run}");
+        // And again after running freely for a while.
+        c.ok("continue", json!({"threadId": 1}));
+        std::thread::sleep(Duration::from_millis(50));
+        c.ok("pause", json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        c.finish();
+    }
+}

@@ -1551,11 +1551,28 @@ mod caps_tests {
     /// would and leaves the saved state byte-identical.
     #[test]
     fn nametable_peek_changes_nothing() {
+        // `synth_rom` with a NES 2.0 header, for the mappers past 255.
+        let nes2 = |id: u16| {
+            let [lo, hi] = id.to_le_bytes();
+            let mut rom = synth_rom(lo);
+            rom[7] |= 0x08;
+            rom[8] = hi;
+            rom
+        };
         let mut checked = 0usize;
-        for id in 0u8..=255 {
-            let Ok((_cart, mut mapper)) = parse(&synth_rom(id)) else {
+        let mut past_255 = Vec::new();
+        for id in 0u16..4096 {
+            let rom = u8::try_from(id).map_or_else(|_| nes2(id), synth_rom);
+            // Some boards take no CHR-ROM (595).
+            let mut chr_ram = rom.clone();
+            chr_ram[5] = 0;
+            chr_ram.truncate(16 + 32 * 1024);
+            let Ok((_cart, mut mapper)) = parse(&rom).or_else(|_| parse(&chr_ram)) else {
                 continue;
             };
+            if id > 255 {
+                past_255.push(id);
+            }
             for (reg, value) in [(0x8000u16, 0u8), (0x8001, 3), (0xA000, 5), (0xC000, 0x1F)] {
                 mapper.cpu_write(reg, value);
                 for addr in (0x2000u16..0x3000).step_by(0x0ED) {
@@ -1576,7 +1593,11 @@ mod caps_tests {
             }
             checked += 1;
         }
-        assert!(checked > 150, "only {checked} boards were checked");
+        assert!(checked > 170, "only {checked} boards were checked");
+        // The ones with a nametable hook of their own are among them.
+        for id in [595, 682] {
+            assert!(past_255.contains(&id), "mapper {id}: {past_255:?}");
+        }
     }
 
     /// v2.8.0 Phase 4 — the capability-flag contract for the key families.

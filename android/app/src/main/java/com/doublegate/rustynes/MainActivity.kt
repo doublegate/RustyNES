@@ -1145,6 +1145,13 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
      */
     @Volatile
     private var focusMuted = false
+
+    /** Set after [focusMuted] when focus is lost: what [queue] holds is from
+     *  before the interruption. The next [writeBytes] drops it, on the emulation
+     *  thread that owns the queue. A flag of its own, because focus can come back
+     *  before that (the loop was paused meanwhile). */
+    @Volatile
+    private var queueStale = false
     private var focusRequest: AudioFocusRequest? = null
     private var playing = true
 
@@ -1165,7 +1172,10 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
                 track.setVolume(1f)
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> track.setVolume(DUCK_VOLUME)
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> focusMuted = true
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusMuted = true
+                queueStale = true
+            }
         }
     }
 
@@ -1210,7 +1220,7 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
             .build()
             .also { focusRequest = it }
         focusMuted = am.requestAudioFocus(req) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (!focusMuted) track.setVolume(1f)
+        if (focusMuted) queueStale = true else track.setVolume(1f)
     }
 
     /** Stop output while emulation is paused (backgrounded or user-paused), and
@@ -1246,14 +1256,12 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
      * (Android is little-endian, so this is the identity).
      */
     fun writeBytes(bytes: ByteArray) {
-        if (focusMuted) {
-            // Another app holds audio focus (AND-03). What was still waiting for
-            // the track is from before the interruption: kept, it played as a
-            // stale fragment when focus came back (v3.8.0). Cleared here and not
-            // in the focus listener because the queue belongs to this thread.
+        if (queueStale) {
+            // Kept, it played as a stale fragment when focus came back (v3.8.0).
+            queueStale = false
             queue.clear()
-            return
         }
+        if (focusMuted) return // another app holds audio focus (AND-03)
         if (bytes.isEmpty()) return
         wroteThisFrame = true
         val took = queue.offer(bytes) { buf ->
