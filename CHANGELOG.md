@@ -140,6 +140,9 @@ cycle-accurate core later replaced.
   low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
   lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
   and netplay peers from v3.7.5 and earlier are refused.
+- **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
+  staged are still skipped, but each run now prints how many there were.
+  `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
