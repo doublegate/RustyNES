@@ -158,10 +158,13 @@ mod m265_bmc_t262;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
 mod m285_bmc_a65as;
+mod m300_bmc_190in1;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
+mod m314_bmc_64in1_norepeat;
 mod m319_hp898f;
 mod m329_edu2000;
+mod m332_bmc_ws;
 mod m346_kaiser_ks7012;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
@@ -307,10 +310,13 @@ pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
 pub use m285_bmc_a65as::BmcA65as;
+pub use m300_bmc_190in1::Bmc190in1;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
+pub use m314_bmc_64in1_norepeat::Bmc64in1NoRepeat;
 pub use m319_hp898f::Hp898f;
 pub use m329_edu2000::Edu2000;
+pub use m332_bmc_ws::BmcWs;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
@@ -1822,6 +1828,9 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
             )
         }
+        300 => Box::new(
+            Bmc190in1::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1830,9 +1839,16 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        314 => Box::new(
+            Bmc64in1NoRepeat::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         329 => Box::new(
             Edu2000::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        332 => Box::new(
+            BmcWs::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         346 => Box::new(
             KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
