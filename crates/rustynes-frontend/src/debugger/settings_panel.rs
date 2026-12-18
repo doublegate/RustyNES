@@ -1427,7 +1427,7 @@ pub fn shader_stack_section(
 /// huge file or a FIFO cannot stall the window thread.
 #[cfg(not(target_arch = "wasm32"))]
 fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: &mut Config) {
-    use crate::rhythm_firmware::{ROM_SIZE, RhythmStatus, classify};
+    use crate::rhythm_firmware::{RhythmStatus, classify};
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetRhythmRom));
         let current = config.audio.epsm_rhythm_rom.as_ref().map_or_else(
@@ -1442,15 +1442,10 @@ fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
                 .add_filter("Rhythm ROM", &["bin", "rom"])
                 .pick_file()
         {
-            use std::io::Read as _;
-            let read = crate::bounded_read::regular_file_metadata(&path)
-                .and_then(|_| std::fs::File::open(&path))
-                .and_then(|f| {
-                    let mut buf = Vec::new();
-                    f.take(ROM_SIZE as u64 + 1).read_to_end(&mut buf)?;
-                    Ok(buf)
-                });
-            state.rhythm_rom_status = Some(match read {
+            use crate::rhythm_firmware::{ReadError, read};
+            state.rhythm_rom_status = Some(match read(&path) {
+                Err(ReadError::Size(n)) => crate::tf!(SetRhythmWrongSize, n),
+                Err(ReadError::Io(e)) => crate::tf!(SetReadError, e),
                 Ok(bytes) => match classify(&bytes) {
                     RhythmStatus::WrongSize(n) => crate::tf!(SetRhythmWrongSize, n),
                     found => {
@@ -1465,7 +1460,6 @@ fn rhythm_rom_picker(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
                         }
                     }
                 },
-                Err(e) => crate::tf!(SetReadError, e),
             });
         }
         if config.audio.epsm_rhythm_rom.is_some()
@@ -2331,6 +2325,7 @@ mod tests {
     }
 
     /// v3.7.5 — the audio page offers the rhythm ROM, unset by default.
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_audio_page_offers_the_rhythm_rom() {
         let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());

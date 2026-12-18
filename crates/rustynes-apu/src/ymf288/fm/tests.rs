@@ -571,6 +571,10 @@ fn the_loudest_operator_is_known() {
         .max();
     assert_eq!(peak, Some(super::LOUDEST_OPERATOR));
     // Both signs reach it.
-    let low = (0..1024).map(|phase| super::operator(phase, 0)).min();
-    assert_eq!(low, Some(-super::LOUDEST_OPERATOR.cast_signed()));
+    let outputs = || (0..1024).map(|phase| super::operator(phase, 0));
+    assert_eq!(outputs().max(), Some(super::LOUDEST_OPERATOR.cast_signed()));
+    assert_eq!(
+        outputs().min(),
+        Some(-super::LOUDEST_OPERATOR.cast_signed())
+    );
 }

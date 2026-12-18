@@ -1563,7 +1563,8 @@ impl RustyNesLibretro {
         };
         nes.set_epsm_rhythm_rom(found.as_ref().ok().map(|(rom, _)| rom.clone()));
         self.log(level, &text);
-        if found.is_err() {
+        // Only a recognised ROM goes without a word: a wrong one sounds wrong.
+        if !matches!(found, Ok((_, true))) {
             // SAFETY: `cb` is the frontend's environment callback, valid for the
             // current `retro_load_game` call (the caller's context); the message
             // is copied by the call and outlives nothing.
@@ -2642,14 +2643,6 @@ fn has_fds_signature(rom: &[u8]) -> bool {
     rom.starts_with(b"FDS\x1A") || rom.get(..15) == Some(b"\x01*NINTENDO-HVC*".as_slice())
 }
 
-/// Whether a game passed through the standard `retro_game_info` is a Famicom
-/// Disk System image: a `.fds` path, or the FDS signature in the bytes.
-///
-/// The signature is checked whenever the extension does not already say FDS,
-/// including when a path is present: a frontend may pass a path with no
-/// extension, such as a temporary file extracted from an archive (agy, #556).
-/// Before, any path at all decided by extension alone, and such an image was
-/// handed to the iNES parser and refused.
 /// v3.7.5 (D9) — the EPSM's rhythm ROM from the frontend's system directory,
 /// under either name emulators use for it, and whether it is the expected one.
 /// `Err` says why there is none, for the player.
@@ -2672,7 +2665,14 @@ fn rhythm_rom_from_dir(
     else {
         return Err(missing());
     };
-    // One byte past the size is enough to refuse a larger file.
+    // The real size for the message; then at most one byte past the size.
+    let len = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+    if len != ROM_SIZE as u64 {
+        return Err(format!(
+            "EPSM rhythm ROM {} is {len} bytes, not {ROM_SIZE}; the drums are silent.",
+            path.display()
+        ));
+    }
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| f.take(ROM_SIZE as u64 + 1).read_to_end(&mut bytes))
@@ -2691,6 +2691,14 @@ fn rhythm_rom_from_dir(
     Ok((rom, recognised))
 }
 
+/// Whether a game passed through the standard `retro_game_info` is a Famicom
+/// Disk System image: a `.fds` path, or the FDS signature in the bytes.
+///
+/// The signature is checked whenever the extension does not already say FDS,
+/// including when a path is present: a frontend may pass a path with no
+/// extension, such as a temporary file extracted from an archive (agy, #556).
+/// Before, any path at all decided by extension alone, and such an image was
+/// handed to the iNES parser and refused.
 fn standard_game_is_fds(game: &retro_game_info, rom: &[u8]) -> bool {
     let fds_extension = standard_game_path(game).is_some_and(|path| {
         std::path::Path::new(&path)
@@ -3381,7 +3389,7 @@ mod tests {
         std::fs::write(dir.join(FILE_NAMES[1]), vec![0; ROM_SIZE + 100]).unwrap();
         let wrong = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
         assert!(
-            wrong.contains(&format!("{} bytes", ROM_SIZE + 1)),
+            wrong.contains(&format!("{} bytes", ROM_SIZE + 100)),
             "{wrong}"
         );
         std::fs::remove_dir_all(&dir).unwrap();

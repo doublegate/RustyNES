@@ -3677,7 +3677,7 @@ impl SystemBus {
                 }
                 // Read after the loop: its audio part is checked against the APU
                 // this state installs, whatever order the sections are in.
-                save_state::tag::EPSM => epsm_section = Some((s.version, s.body)),
+                save_state::tag::EPSM => stage_epsm(&mut epsm_section, s.version, s.body)?,
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
                     // so cross-version files load when they include
@@ -5490,6 +5490,22 @@ const AUDIO_LEN: usize = rustynes_apu::BoardAudioState::LEN;
 
 /// What an `EPSM` section holds: the port with its chip, and its audio.
 type LoadedEpsm = (EpsmPort, rustynes_apu::BoardAudioState);
+
+/// Keep the `EPSM` section for reading after the others. This emulator writes one; a
+/// second would let the first, never decoded, pass unchecked, so it is refused.
+fn stage_epsm<'a>(
+    staged: &mut Option<(u8, &'a [u8])>,
+    version: u8,
+    body: &'a [u8],
+) -> Result<(), SnapshotError> {
+    if staged.replace((version, body)).is_some() {
+        return Err(SnapshotError::SectionInvalid {
+            tag: save_state::tag_string(save_state::tag::EPSM),
+            reason: "the section appears twice".into(),
+        });
+    }
+    Ok(())
+}
 
 /// Version of the `EPSM` save-state section.
 /// 2 added the board's audio state, before any release wrote version 1.

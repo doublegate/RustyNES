@@ -96,6 +96,7 @@
 
 // `Path`/`PathBuf` are only used by the native filesystem ROM-load +
 // save-state paths; wasm32 loads ROMs via the browser file picker.
+use rustynes_core::rustynes_apu::ymf288::RhythmRom;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -2459,7 +2460,7 @@ impl App {
         // consoles the same way, and since v2.9.9 the live Settings applies
         // reach both too (`EmuCore::for_each_console`).
         configure_console(&self.config, &mut nes);
-        self.install_rhythm_rom(&mut nes, true);
+        let rhythm_notice = self.install_rhythm_rom(&mut nes);
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
             Some(self.load_rom_cheats(&mut nes, fds_key))
@@ -2644,11 +2645,12 @@ impl App {
         if self.ui.paused {
             self.set_paused(false);
         }
-        self.ui
-            .set_status(crate::ui_shell::StatusMessage::success(format!(
-                "Loaded: {}",
-                self.rom_label
-            )));
+        let loaded = format!("Loaded: {}", self.rom_label);
+        // An EPSM game's drum notice goes with it: one status line at a time.
+        self.ui.set_status(match rhythm_notice {
+            Some(notice) => crate::ui_shell::StatusMessage::info(format!("{loaded}. {notice}")),
+            None => crate::ui_shell::StatusMessage::success(loaded),
+        });
         // After the "Loaded" status, so a failed save's error replaces it
         // (#719 review).
         self.save_config_or_warn();
@@ -7721,10 +7723,10 @@ impl App {
     }
 
     /// v3.7.5 — the user's EPSM rhythm ROM, read from where the configuration
-    /// (or, in the browser, the last upload) says, and whether it can be used:
-    /// `Err` carries why not, for a notice. `Ok(None)` when none is set.
-    fn rhythm_rom(&self) -> Result<Option<rustynes_core::rustynes_apu::ymf288::RhythmRom>, String> {
-        use crate::rhythm_firmware::{RhythmStatus, classify, to_core};
+    /// (or, in the browser, the last upload) says, and whether it is the
+    /// expected one. `Ok(None)` when none is set; `Err` says why the one set
+    /// cannot be used.
+    fn rhythm_rom(&self) -> Result<Option<(RhythmRom, bool)>, String> {
         #[cfg(target_arch = "wasm32")]
         let bytes = match &self.rhythm_rom_upload {
             Some(bytes) => bytes.clone(),
@@ -7732,42 +7734,64 @@ impl App {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let bytes = match &self.config.audio.epsm_rhythm_rom {
-            Some(path) => crate::bounded_read::read(path).map_err(|e| e.to_string())?,
+            Some(path) => crate::rhythm_firmware::read(path).map_err(|e| e.describe())?,
             None => return Ok(None),
         };
-        match classify(&bytes) {
-            RhythmStatus::WrongSize(n) => Err(crate::tf!(SetRhythmWrongSize, n)),
-            RhythmStatus::Recognized | RhythmStatus::Unverified(_) => Ok(to_core(&bytes)),
+        let recognised = crate::rhythm_firmware::is_rhythm_rom(&bytes);
+        crate::rhythm_firmware::to_core(&bytes)
+            .map(|rom| Some((rom, recognised)))
+            .ok_or_else(|| crate::tf!(StatusRhythmWrongSize, bytes.len()))
+    }
+
+    /// v3.7.5 — the ROM to install, from [`Self::rhythm_rom`]'s answer.
+    fn usable(found: &Result<Option<(RhythmRom, bool)>, String>) -> Option<RhythmRom> {
+        found
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(|(rom, _)| rom.clone())
+    }
+
+    /// v3.7.5 — what to tell the player about an EPSM game's drums, if anything.
+    fn rhythm_notice(found: &Result<Option<(RhythmRom, bool)>, String>) -> Option<String> {
+        match found {
+            Ok(Some((_, true))) => None,
+            Ok(Some((_, false))) => Some(crate::t!(StatusRhythmUnverified).to_owned()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(None) => Some(crate::t!(StatusEpsmNoRhythm).to_owned()),
+            #[cfg(target_arch = "wasm32")]
+            Ok(None) => Some(crate::t!(StatusEpsmNoRhythmWeb).to_owned()),
+            Err(why) => Some(crate::tf!(StatusEpsmRhythmUnusable, why)),
         }
     }
 
-    /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. With
-    /// `announce`, a game whose drums cannot play says so once, on the status
-    /// line: there is no point asking for the file every time a game starts.
-    fn install_rhythm_rom(&mut self, nes: &mut Nes, announce: bool) {
-        if nes.epsm().is_none() {
-            return;
-        }
-        let rom = self.rhythm_rom();
-        let installed = rom.as_ref().is_ok_and(Option::is_some);
-        nes.set_epsm_rhythm_rom(rom.clone().ok().flatten());
-        if announce && !installed {
-            let text = match rom {
-                Err(why) => crate::tf!(StatusEpsmRhythmUnusable, why),
-                Ok(_) => crate::t!(StatusEpsmNoRhythm).to_owned(),
-            };
-            self.ui
-                .set_status(crate::ui_shell::StatusMessage::info(text));
-        }
+    /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. Returns the
+    /// notice for a game whose drums cannot play as they should, which the
+    /// caller shows with its "Loaded" status: set here, that status would
+    /// replace it before anyone saw it.
+    fn install_rhythm_rom(&self, nes: &mut Nes) -> Option<String> {
+        nes.epsm()?;
+        let found = self.rhythm_rom();
+        nes.set_epsm_rhythm_rom(Self::usable(&found));
+        Self::rhythm_notice(&found)
     }
 
     /// v3.7.5 — the rhythm ROM setting changed: install the new file in every
-    /// running console. A ROM in use that is replaced stops its drums.
-    fn apply_epsm_rhythm_rom(&self) {
-        let rom = self.rhythm_rom().ok().flatten();
+    /// running console. A file that cannot be used is said so, rather than
+    /// silently leaving the drums silent.
+    fn apply_epsm_rhythm_rom(&mut self) {
+        let found = self.rhythm_rom();
+        let rom = Self::usable(&found);
         self.emu
             .lock()
             .for_each_console(|nes| nes.set_epsm_rhythm_rom(rom.clone()));
+        if let Err(why) = &found {
+            self.ui
+                .set_status(crate::ui_shell::StatusMessage::error(crate::tf!(
+                    StatusEpsmRhythmUnusable,
+                    why
+                )));
+        }
     }
 
     /// v3.7.5 — push the "Louder EPSM" switch (`[audio] epsm_louder`) to the
@@ -10966,7 +10990,10 @@ impl App {
         // emulation thread run, it must find the console already configured.
         // These were pushed after that point, one lock at a time, until v2.9.8.
         configure_console(&self.config, &mut nes);
-        self.install_rhythm_rom(&mut nes, true);
+        if let Some(notice) = self.install_rhythm_rom(&mut nes) {
+            self.ui
+                .set_status(crate::ui_shell::StatusMessage::info(notice));
+        }
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {

@@ -939,3 +939,28 @@ fn a_local_rhythm_rom_is_recognised() {
         rustynes_core::rhythm_rom::RhythmStatus::Recognized
     );
 }
+
+/// A state whose `EPSM` section is broken is refused whole: the machine keeps
+/// running exactly as it was, even when everything else in the state differs
+/// from it. A second `EPSM` section is refused too.
+#[test]
+fn a_refused_state_leaves_the_machine_as_it_was() {
+    let mut nes = Nes::from_rom(&tone_rom(&fm_sine(0xC0), true)).unwrap();
+    sound(&mut nes, 5);
+    let mut other = nes.snapshot();
+    sound(&mut nes, 20);
+    let before = nes.snapshot();
+    let at = find(&other, b"EPSM").unwrap();
+    let mut doubled = other.clone();
+    let section = section_at(&other, at);
+    doubled.extend_from_slice(&other[section]);
+    other[at + 4] = 9;
+    for (state, reason) in [(&other, "EPSM"), (&doubled, "twice")] {
+        let refused = format!("{}", nes.restore(state).unwrap_err());
+        assert!(refused.contains(reason), "{refused}");
+        assert!(
+            nes.snapshot() == before,
+            "{reason}: the machine is unchanged"
+        );
+    }
+}

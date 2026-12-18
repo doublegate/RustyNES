@@ -36,7 +36,11 @@ cycle-accurate core later replaced.
   the FDS BIOS; in libretro, put `ym2608_adpcm_rom.bin` in the system directory.
   RustyNES recognises the expected file by its SHA-256, warns about another
   8 KiB file and refuses any other size, and an EPSM game without one says once
-  that its drums are silent. RustyNES does not include the ROM.
+  that its drums are silent. RustyNES does not include the ROM. For netplay in
+  RetroArch, both players need the same rhythm ROM, or neither: RetroArch
+  compares whole save states, and without the ROM a drum never starts.
+  RustyNES's own netplay compares only the picture and timing, so there each
+  player may differ.
 - **`rustynes stems` covers EPSM games**: the board is in the expansion track,
   and the re-rendered mix matches again (an EPSM game reported a mismatch).
 - **The EPSM is part of save states (v3.7.5, in progress)**, and so of rewind,

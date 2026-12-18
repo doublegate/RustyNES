@@ -478,12 +478,16 @@ silent. The user points RustyNES at their copy:
   which has the same size.
 - **libretro:** `ym2608_adpcm_rom.bin` (MAME's name) or `ymf288_adpcm_rom.bin`
   (MesenCE's) in the frontend's system directory, read when an EPSM game loads.
-  Without one, the frontend is asked to show a message for ten seconds.
+  Without one, or with an unexpected one, the frontend is asked to show a
+  message for ten seconds. RetroArch's netplay compares whole save states, and a
+  drum keyed without the ROM does not start, so both players need the same file
+  (or neither); RustyNES's own netplay compares only the picture and the cycle
+  count, and needs no agreement.
 
 A file of the right size with another fingerprint is used, with a warning; one
 of another size is refused. Recognition is `rustynes_core::rhythm_rom`, shared
-by both. Netplay needs no agreement on the ROM: its checksum covers the picture
-and the cycle count, not the sound.
+by both. RustyNES's netplay needs no agreement on the ROM: its checksum covers
+the picture and the cycle count, not the sound.
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its
