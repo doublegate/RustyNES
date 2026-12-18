@@ -562,6 +562,7 @@ hardware passes all three lines.
 | 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
 | 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
 | not listed: `$4032` bits 7-3 | the dump (`$42`); `$46` and `$47` as a disk comes out (thread 26313) | `00000` | `01000`, the open bus |
+| not listed: `$4091`, `$4093`, `$4094`, `$4095` | *FDS audio*, from loopy's measurements (thread 10233) | `$00` | the accumulators, the product and the next step. BestEffort: the multiplier's steps and the upper half of `$4095` are not modelled |
 
 What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
 at seven points of the batch, which separates the rows as given:

@@ -363,6 +363,10 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
   underneath. It holds a halted wave's level as well.
 - **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
   `$4032` (`$42` with a disk in and the motor off).
+- **The sound unit's test registers are live**: `$4091` (wave accumulator),
+  `$4093` (mod accumulator), `$4094` (counter times gain) and `$4095` (the next
+  step of the mod counter). **BestEffort**: `$4094` shows the finished product,
+  not the multiplier at work, and the unknown upper bits of `$4095` read 0.
 - **`$4023.D1` = 0 resets the channel** (`FdsAudio::set_enabled`): silent, with
   the volume gain, the wave position and the mod counter forced to 0. The other
   sound registers still take writes. **BestEffort**: hardware lets a note

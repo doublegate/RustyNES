@@ -977,6 +977,23 @@ impl FdsAudio {
     /// the device / open-bus behaviour).
     fn read_reg(&self, addr: u16) -> Option<u8> {
         match addr {
+            // "Bits 12-19 of the wavetable address accumulator".
+            0x4091 => Some((self.wave_acc >> 12) as u8),
+            // "Bits 5-11 of the modtable address accumulator"; bit 7 reads 0.
+            0x4093 => Some((self.mod_acc >> 5) as u8 & 0x7F),
+            // "Bits 4-11 of mod counter*gain". The hardware multiplies one bit
+            // at a time and shows the steps. `BestEffort`: only the finished
+            // product is modelled.
+            0x4094 => Some(((i32::from(self.mod_counter) * i32::from(self.mod_gain)) >> 4) as u8),
+            // "What will be added to the counter ... on the next address tick",
+            // in four bits: -4, -2 and -1 as C, E and F, and C for a reset too.
+            // `BestEffort`: the upper four bits are an "unknown counter" and read
+            // 0 here.
+            0x4095 => {
+                const INCREMENT: [u8; 8] = [0x0, 0x1, 0x2, 0x4, 0xC, 0xC, 0xE, 0xF];
+                let next = (self.mod_acc + 0x1000) >> 13 & 0x1F;
+                Some(INCREMENT[usize::from(self.mod_table[next as usize] & 0x07)])
+            }
             // Current volume gain (bits 5-0); bits 7-6 read as 01 (open bus).
             0x4090 => Some(0x40 | (self.vol_gain & 0x3F)),
             // Current mod gain (bits 5-0); bits 7-6 read as 01 (open bus).
@@ -5643,6 +5660,43 @@ mod tests {
         fds.set_disk_side(Some(0));
         bios_start(&mut fds);
         assert_eq!(fds.cpu_read(0x4032), 0x40, "ready");
+    }
+
+    #[test]
+    fn the_test_registers_show_the_live_accumulators() {
+        // *FDS audio*, $4091 and $4093-$4095 (loopy's measurements).
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.audio.wave_acc = 0x00AB_C123;
+        assert_eq!(fds.cpu_read(0x4091), 0xBC, "bits 12-19");
+        fds.audio.mod_acc = 0x0003_FAA0;
+        assert_eq!(fds.cpu_read(0x4093), 0x55, "bits 5-11, bit 7 clear");
+        for (counter, gain, want) in [(0x3Fu8, 0x3Fu8, 0xF8), (0x7F, 0x10, 0xFF), (5, 8, 2)] {
+            fds.cpu_write(0x4085, counter);
+            fds.cpu_write(0x4084, 0x80 | gain);
+            assert_eq!(fds.cpu_read(0x4094), want, "{counter:02X} * {gain:02X}");
+        }
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn register_4095_announces_the_next_increment() {
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.cpu_write(0x4087, 0x80);
+        for entry in 0..32u8 {
+            fds.cpu_write(0x4088, entry & 0x07);
+        }
+        let announced = [0x0u8, 0x1, 0x2, 0x4, 0xC, 0xC, 0xE, 0xF];
+        fds.cpu_write(0x4087, 0x40); // one step a cycle
+        for step in 1..=64usize {
+            let entry = (step / 2) % 8;
+            assert_eq!(fds.cpu_read(0x4095), announced[entry], "step {step}");
+            let before = fds.audio.mod_counter;
+            run_cycles(&mut fds, 1);
+            let change = [0i8, 1, 2, 4, -before, -4, -2, -1][entry];
+            assert_eq!(fds.audio.mod_counter, before + change, "step {step}");
+        }
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
