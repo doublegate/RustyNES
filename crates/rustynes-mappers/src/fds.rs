@@ -780,6 +780,8 @@ pub(crate) struct FdsAudio {
     /// $4087 bit 7 — mod unit disabled (accumulator held + reset on set,
     /// table writable via $4088).
     mod_halt: bool,
+    /// $4087 bit 6 — force a carry out of the accumulator's bit 11.
+    mod_force: bool,
     /// 18-bit mod phase accumulator. Bits 13..=17 are the 5-bit table address;
     /// bit 12 is the "ghost" bit (each entry steps twice); bits 0..=11 fraction.
     mod_acc: u32,
@@ -825,6 +827,7 @@ impl Default for FdsAudio {
             mod_counter: 0,
             mod_pitch: 0,
             mod_halt: false,
+            mod_force: false,
             mod_acc: 0,
             mod_table: [0; 32],
             mod_write_pos: 0,
@@ -907,7 +910,7 @@ impl FdsAudio {
                 self.mod_pitch = (self.mod_pitch & 0x0F00) | u16::from(value);
             }
             0x4087 => {
-                // HFxx FFFF: H=reset/disable mod, F=force carry (unused here).
+                // HFxx FFFF: H=reset/disable mod, F=force carry.
                 self.mod_pitch = (self.mod_pitch & 0x00FF) | (u16::from(value & 0x0F) << 8);
                 let new_halt = value & 0x80 != 0;
                 if new_halt {
@@ -916,6 +919,7 @@ impl FdsAudio {
                     self.mod_acc &= 0x0003_E000;
                 }
                 self.mod_halt = new_halt;
+                self.mod_force = value & 0x40 != 0;
             }
             0x4088 => {
                 // Mod table write — only effective while the mod unit is halted.
@@ -1017,18 +1021,22 @@ impl FdsAudio {
         self.mod_counter = v as i8;
     }
 
-    /// Advance the modulation unit one tick (called every 16 CPU cycles). When
-    /// the low 12 bits of the mod accumulator carry out (and the mod pitch is
-    /// non-zero), advance the table address and apply the next entry.
+    /// Advance the modulation unit by one CPU cycle. On the unit's `tick`,
+    /// every 16 cycles, the mod pitch goes into the accumulator. A carry out of
+    /// bit 11 steps the table and applies the next entry, and `$4087.6` forces
+    /// that carry: "Force a carry out from bit 11 of mod accumulator. Step every
+    /// clock." Loopy, whose measurements the page follows, calls the 16-cycle
+    /// tick "every 16 M2 clocks" in the same post, so a clock is one CPU cycle.
     #[cfg(feature = "mapper-audio")]
-    fn clock_mod(&mut self) {
-        if self.mod_halt || self.mod_pitch == 0 {
+    fn clock_mod(&mut self, tick: bool) {
+        if self.mod_halt {
             return;
         }
-        let before = self.mod_acc;
-        self.mod_acc = (self.mod_acc + u32::from(self.mod_pitch)) & 0x0003_FFFF;
-        // Carry out of bit 11 (the low 12 bits wrapped past 0xFFF).
-        if (before & 0x0FFF) + u32::from(self.mod_pitch) > 0x0FFF {
+        let pitch = if tick { u32::from(self.mod_pitch) } else { 0 };
+        let low = (self.mod_acc & 0x0FFF) + pitch;
+        self.mod_acc = (self.mod_acc & 0x0003_F000) | (low & 0x0FFF);
+        if self.mod_force || low > 0x0FFF {
+            self.mod_acc = (self.mod_acc + 0x1000) & 0x0003_FFFF;
             // The 5-bit table address is bits 13-17; bit 12 is the "ghost" bit
             // that makes each entry step twice. Index the 32-entry table.
             let table_index = ((self.mod_acc >> 13) & 0x1F) as usize;
@@ -1112,9 +1120,10 @@ impl FdsAudio {
     pub(crate) fn clock(&mut self) {
         self.clock_envelopes();
         self.cycle_prescaler += 1;
-        if self.cycle_prescaler >= 16 {
+        let tick = self.cycle_prescaler >= 16;
+        self.clock_mod(tick);
+        if tick {
             self.cycle_prescaler = 0;
-            self.clock_mod();
             self.clock_wave();
         }
         // "Changes to the volume envelope only take effect while the wavetable
@@ -1195,6 +1204,8 @@ impl FdsAudio {
         flags |= u16::from(self.mod_env_disabled) << 5;
         flags |= u16::from(self.mod_env_increase) << 6;
         flags |= u16::from(self.mod_halt) << 7;
+        // Clear in every blob from before v3.8.0, where it did nothing.
+        flags |= u16::from(self.mod_force) << 8;
         out.extend_from_slice(&flags.to_le_bytes());
     }
 
@@ -1268,6 +1279,7 @@ impl FdsAudio {
         self.mod_env_disabled = flags & (1 << 5) != 0;
         self.mod_env_increase = flags & (1 << 6) != 0;
         self.mod_halt = flags & (1 << 7) != 0;
+        self.mod_force = flags & (1 << 8) != 0;
         Ok(())
     }
 }
@@ -5464,6 +5476,41 @@ mod tests {
         fresh.load_state(&blob).expect("the blob loads");
         assert_eq!(fresh.mix_audio(), 31 * 32 * 7);
         assert_eq!(fresh.save_state(), blob);
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn a_forced_carry_steps_the_mod_table_every_cycle() {
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        fds.cpu_write(0x4087, 0x80);
+        for _ in 0..32 {
+            fds.cpu_write(0x4088, 0x01); // every entry: +1
+        }
+        fds.cpu_write(0x4085, 0x00);
+        // Forced, with a pitch of 0: one step a cycle, two per entry.
+        fds.cpu_write(0x4087, 0x40);
+        run_cycles(&mut fds, 10);
+        assert_eq!(fds.cpu_read(0x4097), 10);
+        assert_eq!(fds.audio.mod_acc >> 12, 10);
+        let blob = fds.save_state();
+        let mut fresh = make_device(1);
+        fresh.load_state(&blob).expect("the blob loads");
+        run_cycles(&mut fresh, 5);
+        assert_eq!(fresh.cpu_read(0x4097), 15, "the bit is state");
+        // Not forced, the same pitch stops the counter; halted, the bit does
+        // nothing.
+        for control in [0x00u8, 0xC0] {
+            fds.cpu_write(0x4087, control);
+            run_cycles(&mut fds, 40);
+            assert_eq!(fds.cpu_read(0x4097), 10, "{control:02X}");
+        }
+        // Not forced, the pitch goes in once every 16 cycles.
+        fds.cpu_write(0x4087, 0x80); // clears the low bits
+        fds.cpu_write(0x4086, 0x21);
+        fds.cpu_write(0x4087, 0x00);
+        run_cycles(&mut fds, 5 * 16);
+        assert_eq!(fds.audio.mod_acc & 0x0FFF, 5 * 0x21);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
