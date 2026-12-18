@@ -115,7 +115,12 @@ pub fn show(
         "APU",
         super::WindowCfg {
             default_pos: Some([560.0, 480.0]),
-            default_size: Some([420.0, 360.0]),
+            // Wide enough for the longest voice row on an EPSM cartridge.
+            default_size: Some(if epsm.is_some() {
+                [620.0, 560.0]
+            } else {
+                [420.0, 360.0]
+            }),
             // The EPSM section's voices and register banks outgrow a screen.
             vscroll: true,
             ..Default::default()
@@ -234,7 +239,7 @@ fn epsm_status(chip: &Ymf288) -> String {
     let status = chip.status();
     let flag = |bit: u8, name: &'static str| if status & bit != 0 { name } else { "--" };
     format!(
-        "{}  flags {} {}  /IRQ {}  rhythm ROM {}",
+        "{}  flags {} {}  /IRQ {}  rhythm ROM {}, total level {:2}",
         if chip.is_ymf288_mode() {
             "YMF288 mode"
         } else {
@@ -248,6 +253,8 @@ fn epsm_status(chip: &Ymf288) -> String {
         } else {
             "missing"
         },
+        // `$11` scales every drum: at 0 a playing drum is nearly silent.
+        chip.register(Bank::A, 0x11) & 0x3F,
     )
 }
 
@@ -276,13 +283,17 @@ fn epsm_voices(chip: &Ymf288) -> [String; VOICES] {
                     .map(|(&on, digit)| if on { digit } else { '-' })
                     .collect();
                 let fnum = u16::from(r(0xA4) & 7) << 8 | u16::from(r(0xA0));
-                let off = if voice >= 3 && !six_channels {
+                let note = if voice >= 3 && !six_channels {
                     "  off ($29 D7)"
+                } else if voice == 2 && a(0x27) & 0x40 != 0 {
+                    // S1-S3 then take their pitch from `$A8-$AE`; the row's is
+                    // S4's.
+                    "  3-slot ($27)"
                 } else {
                     ""
                 };
                 format!(
-                    "{name:<10} keyed {keyed}  block {} F {fnum:4}  alg {} fb {}  {}{off}",
+                    "{name:<10} keyed {keyed}  block {} F {fnum:4}  alg {} fb {}  {}{note}",
                     r(0xA4) >> 3 & 7,
                     r(0xB0) & 7,
                     r(0xB0) >> 3 & 7,
@@ -438,7 +449,7 @@ mod tests {
             (false, 0x24, 0xFF),
             (false, 0x25, 0x03),
             (false, 0x29, 0x81),
-            (false, 0x27, 0x05),
+            (false, 0x27, 0x45),
             (false, 0x08, 0x0C),
         ]);
         chip.set_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
@@ -450,11 +461,25 @@ mod tests {
         let status = epsm_status(&chip);
         assert!(status.contains("flags TA --"), "{status}");
         assert!(status.contains("/IRQ LOW"), "{status}");
-        assert!(status.ends_with("rhythm ROM loaded"), "{status}");
+        assert!(
+            status.ends_with("rhythm ROM loaded, total level 63"),
+            "{status}"
+        );
         let rows = epsm_voices(&chip);
         assert!(rows[9].contains("PLAYING  level 31  LR"), "{}", rows[9]);
         assert!(rows[10].contains("idle"), "{}", rows[10]);
+        assert!(rows[2].ends_with("3-slot ($27)"), "{}", rows[2]);
         assert!(rows[6].contains("level  12"), "{}", rows[6]);
+    }
+
+    /// v3.7.5 (D8) — only `$27` D6 splits FM3's operators, as in the chip; D7
+    /// alone was the YM2608's CSM mode, which the YMF288 does not have.
+    #[test]
+    fn only_d6_marks_the_three_slot_mode() {
+        for (mode, want) in [(0x00, false), (0x40, true), (0x80, false), (0xC0, true)] {
+            let row = &epsm_voices(&epsm(&[(false, 0x27, mode)]))[2];
+            assert_eq!(row.contains("3-slot"), want, "{mode:02X}: {row}");
+        }
     }
 
     /// v3.7.5 (D8) — clicking a voice's checkbox flips that voice's mute and no
@@ -542,7 +567,7 @@ mod tests {
         assert_eq!(rows[13], "Tom        idle     level  9   R");
         assert_eq!(
             epsm_status(&chip),
-            "YM2608 mode  flags -- --  /IRQ high  rhythm ROM missing"
+            "YM2608 mode  flags -- --  /IRQ high  rhythm ROM missing, total level  0"
         );
         assert!(epsm_status(&epsm(&[(false, 0x20, 0x02)])).starts_with("YMF288 mode"));
         // With $29 D7 clear, FM4-FM6 are said to be off.

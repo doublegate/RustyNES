@@ -1,0 +1,168 @@
+{
+ "comment": "Gate G3 notes (tests/roms/epsm/build.py, notes_program). Frames are NES frames counted from the first NMI; notes are played one at a time, each after a 1760 Hz FM1 marker of MARKER_ON_FRAMES frames that starts at marker_frame.",
+ "epsm_clock_hz": 8000000,
+ "marker_frames": 3,
+ "notes": [
+  {
+   "name": "FM1 A4",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 600,
+   "start_frame": 610,
+   "frames": 30,
+   "f0_hz": 439.962
+  },
+  {
+   "name": "FM2 E5",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 655,
+   "start_frame": 665,
+   "frames": 30,
+   "f0_hz": 659.519
+  },
+  {
+   "name": "FM3 C5",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 710,
+   "start_frame": 720,
+   "frames": 30,
+   "f0_hz": 523.037
+  },
+  {
+   "name": "FM4 C4",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 765,
+   "start_frame": 775,
+   "frames": 30,
+   "f0_hz": 261.519
+  },
+  {
+   "name": "FM5 A3 x2",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 820,
+   "start_frame": 830,
+   "frames": 30,
+   "f0_hz": 439.962
+  },
+  {
+   "name": "FM6 G4",
+   "unit": "fm",
+   "tonal": true,
+   "marker_frame": 875,
+   "start_frame": 885,
+   "frames": 30,
+   "f0_hz": 392.066
+  },
+  {
+   "name": "FM1 A4 feedback 7",
+   "unit": "fm",
+   "tonal": false,
+   "marker_frame": 930,
+   "start_frame": 940,
+   "frames": 30
+  },
+  {
+   "name": "FM6 C3 feedback 7",
+   "unit": "fm",
+   "tonal": false,
+   "marker_frame": 985,
+   "start_frame": 995,
+   "frames": 30
+  },
+  {
+   "name": "SSG A A4",
+   "unit": "ssg",
+   "tonal": true,
+   "marker_frame": 1040,
+   "start_frame": 1050,
+   "frames": 30,
+   "f0_hz": 440.141
+  },
+  {
+   "name": "SSG B E5",
+   "unit": "ssg",
+   "tonal": true,
+   "marker_frame": 1095,
+   "start_frame": 1105,
+   "frames": 30,
+   "f0_hz": 657.895
+  },
+  {
+   "name": "SSG C A3",
+   "unit": "ssg",
+   "tonal": true,
+   "marker_frame": 1150,
+   "start_frame": 1160,
+   "frames": 30,
+   "f0_hz": 220.07
+  },
+  {
+   "name": "SSG A noise 8",
+   "unit": "ssg",
+   "tonal": false,
+   "marker_frame": 1205,
+   "start_frame": 1215,
+   "frames": 30
+  },
+  {
+   "name": "SSG C noise 24",
+   "unit": "ssg",
+   "tonal": false,
+   "marker_frame": 1260,
+   "start_frame": 1270,
+   "frames": 30
+  },
+  {
+   "name": "Bass drum",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1315,
+   "start_frame": 1325,
+   "frames": 30
+  },
+  {
+   "name": "Snare drum",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1370,
+   "start_frame": 1380,
+   "frames": 30
+  },
+  {
+   "name": "Top cymbal",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1425,
+   "start_frame": 1435,
+   "frames": 30
+  },
+  {
+   "name": "Hi-hat",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1480,
+   "start_frame": 1490,
+   "frames": 30
+  },
+  {
+   "name": "Tom",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1535,
+   "start_frame": 1545,
+   "frames": 30
+  },
+  {
+   "name": "Rim shot",
+   "unit": "rhythm",
+   "tonal": false,
+   "marker_frame": 1590,
+   "start_frame": 1600,
+   "frames": 30
+  }
+ ]
+}

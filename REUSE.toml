@@ -590,6 +590,8 @@ path = [
   "tests/roms/epsm/epsm_sync_probe.nes",
   "tests/roms/epsm/epsm_writes.txt",
   "tests/roms/epsm/epsm_parity_writes.txt",
+  "tests/roms/epsm/epsm_notes.nes",
+  "tests/roms/epsm/epsm_notes.json",
 ]
 SPDX-FileCopyrightText = "2026 DoubleGate"
 SPDX-License-Identifier = "CC0-1.0"

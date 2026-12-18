@@ -201,8 +201,15 @@ nightly-only because libFuzzer needs it):
   `#[path]` so the fuzz crate does not build the GPU stack. "Framed" modes add the
   `PATCH`/`EOF` markers or a valid UPS/BPS CRC footer so the decode loops are
   reached. Clean over 1,716,229 inputs in a 10-minute seed-1 run when added.
+- **`epsm_registers`** (v3.7.5, gate G8): the EPSM's YMF288 driven by an
+  arbitrary stream of register writes, clock runs, status reads, rhythm-ROM and
+  mute changes and save/restore round trips, plus the input as a saved chip, raw and
+  laid over a real state so each field's range check is reached. Checks that
+  outputs stay within 16 bits, a saved state loads and saves back byte for
+  byte, and a refused one changes nothing. The rhythm ROM is synthetic. Clean
+  over 35,521 inputs in a 10-minute seed-1 run when added.
 
-**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all ten are built and each
+**In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all eleven are built and each
 runs 20,000 inputs from seed 1, so a failure is reproducible, and a crash input is
 uploaded as an artifact. Before v2.9.4 no workflow built them. Locally:
 `cd fuzz && cargo +nightly fuzz run <target> -O -- -runs=20000 -seed=1`. Under a

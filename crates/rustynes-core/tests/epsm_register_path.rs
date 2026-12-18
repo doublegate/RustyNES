@@ -1019,3 +1019,103 @@ fn the_mutes_survive_power_and_reset() {
         assert_eq!(nes.epsm().unwrap().muted(), 0x0201);
     }
 }
+
+// --- G4: determinism -------------------------------------------------------
+
+/// A hash (FNV-1a's, a whole sample at a time) of the note sequence's audio, as played by
+/// `the_note_sequence_is_deterministic`. Measured against `MesenCE` by gate G3 on
+/// 2026-12-18; update it only after re-running G3. The filter coefficients come
+/// from the platform's `sin`, `cos` and `exp`: the value holds on `x86_64` and
+/// `aarch64` Linux, which is where CI runs it.
+const NOTES_SOUND: u64 = 0xc839_89a6_4de0_0979;
+
+/// Gate G3's note sequence: every FM, SSG and rhythm voice in turn.
+const NOTES: &[u8] = include_bytes!("../../../tests/roms/epsm/epsm_notes.nes");
+
+/// A machine playing the note sequence, with synthetic rhythm data (the real
+/// ROM is the user's and never in the repository).
+fn notes_machine() -> Nes {
+    let mut nes = Nes::from_rom(NOTES).unwrap();
+    let rom: [u8; 8192] = core::array::from_fn(|i| (i.to_le_bytes()[0]).wrapping_mul(97) ^ 0x5A);
+    nes.set_epsm_rhythm_rom(Some(std::sync::Arc::new(rom)));
+    nes
+}
+
+fn play(nes: &mut Nes, frames: usize) -> Vec<f32> {
+    for _ in 0..frames {
+        nes.run_frame();
+    }
+    nes.drain_audio()
+}
+
+/// The samples' bits, so that "identical" does not let `-0.0` equal `0.0`.
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|sample| sample.to_bits()).collect()
+}
+
+/// Gate G4: the same ROM and input give byte-identical audio twice, over every
+/// voice of the chip; and a save and restore in the middle of a note, of each
+/// unit, gives byte-identical audio after it.
+#[test]
+fn the_note_sequence_is_deterministic() {
+    let manifest = include_str!("../../../tests/roms/epsm/epsm_notes.json");
+    let last: usize = manifest
+        .rsplit("\"start_frame\": ")
+        .next()
+        .and_then(|tail| tail.split(',').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap();
+    let (mut one, mut two) = (notes_machine(), notes_machine());
+    let whole = play(&mut one, last + 40);
+    assert!(peak_to_peak(&whole) > 0.1, "the sequence sounds");
+    let same = bits(&whole) == bits(&play(&mut two, last + 40));
+    assert!(same, "two runs differ");
+    // The sequence's sound, pinned. CI cannot run MesenCE, so gate G3's
+    // comparison is made by hand; this is what makes a change to the EPSM's
+    // sound visible to CI, so that G3 is re-run before the value is updated.
+    let fingerprint = whole
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, sample| {
+            (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
+        });
+    // Only where the value is known to hold: another platform's `exp` may round
+    // a filter coefficient differently without anything having changed.
+    let pinned = cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ));
+    assert!(
+        !pinned || fingerprint == NOTES_SOUND,
+        "the EPSM's sound changed: re-run gate G3 against MesenCE \
+         (scripts/epsm/g3_compare.py --gate, see the v3.7.5 plan) before updating NOTES_SOUND"
+    );
+    // Saved in the middle of an FM note, an SSG tone and a drum: `frame` is in
+    // the manifest's numbering, which starts at the first NMI, two frames after
+    // power-on.
+    for (voice, frame) in [
+        ("FM", 600 + 10 + 15),
+        ("SSG", 600 + 8 * 55 + 10 + 12),
+        ("a drum", 600 + 13 * 55 + 10 + 1),
+    ] {
+        let mut nes = notes_machine();
+        play(&mut nes, frame + 1);
+        // The frame just before the save already sounds, so the save is inside
+        // the note and not before it.
+        let before = play(&mut nes, 1);
+        assert!(peak_to_peak(&before) > 0.01, "{voice}: saved mid-note");
+        let chip = nes.epsm().unwrap();
+        let drum = (0..6).any(|number| chip.drum_playing(number) == Some(true));
+        assert_eq!(drum, voice == "a drum", "{voice}");
+        let state = nes.snapshot();
+        let first = play(&mut nes, 30);
+        assert!(
+            peak_to_peak(&first) > 0.01,
+            "{voice}: sounds after the save"
+        );
+        nes.restore(&state).unwrap();
+        nes.drain_audio();
+        let same = bits(&first) == bits(&play(&mut nes, 30));
+        assert!(same, "{voice}: differs after a restore");
+    }
+}

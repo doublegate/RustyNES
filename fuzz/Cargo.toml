@@ -107,3 +107,10 @@ path = "fuzz_targets/patch_apply.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "epsm_registers"
+path = "fuzz_targets/epsm_registers.rs"
+test = false
+doc = false
+bench = false
