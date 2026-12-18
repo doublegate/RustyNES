@@ -22,6 +22,10 @@ Writes, into ``--out`` (default: this directory):
 * ``epsm_sync_probe.nes``: no EPSM writes; measures which CPU/APU parity
   each sync leaves with the wiki's controller-strobe method (results at
   ``$0300-$0303``; see ``sync_probe_lines``);
+* ``epsm_notes.nes`` and ``epsm_notes.json``: gate G3's note sequence (FM,
+  SSG and rhythm notes, one at a time, each started on a counted frame) and its
+  manifest: each note's start frame, length, unit, whether it is tonal, and a
+  tonal note's fundamental from the documented formulas (see ``notes_program``);
 * ``epsm_writes.txt``: the expected chip writes, one ``bank register value``
   line each (``A`` or ``B``, then two hex bytes), which the G2 tests
   (``crates/rustynes-core/tests/epsm_register_path.rs``) read, so the table
@@ -44,6 +48,7 @@ our own (a table of opcodes safe in this program), not Fiskbit's library.
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -664,6 +669,210 @@ def sync_probe_lines():
     return lines
 
 
+# Gate G3 (plan v3.7.5): the board's clock, the NES frame and the note timing.
+EPSM_CLOCK_HZ = 8_000_000
+NOTE_ON_FRAMES = 30
+NOTE_OFF_FRAMES = 15
+# Long enough to start after MesenCE's own start-up, which moved its audio by
+# three or four frames about six seconds in on every measured run.
+LEAD_IN_FRAMES = 600
+# A short FM blip before every note. A recording made in real time (MesenCE's)
+# can gain or lose a few frames anywhere; each note's onset is measured from
+# its own marker, so such a glitch elsewhere cannot move it.
+MARKER_ON_FRAMES = 3
+MARKER_GAP_FRAMES = 7
+
+
+def fm_fnum(freq, block):
+    """The F-number for ``freq`` in ``block`` (docs/epsm.md, "Pitch")."""
+    return round(144 * freq * 2**20 / EPSM_CLOCK_HZ / 2 ** (block - 1))
+
+
+def fm_freq(fnum, block):
+    """The frequency an F-number gives, the inverse of ``fm_fnum``."""
+    return fnum * EPSM_CLOCK_HZ * 2 ** (block - 1) / (144 * 2**20)
+
+
+def ssg_period(freq):
+    """The SSG tone period for ``freq`` (docs/epsm.md, "SSG unit")."""
+    return round(EPSM_CLOCK_HZ / (64 * freq))
+
+
+def notes_program():
+    """Gate G3's notes: program lines and the manifest.
+
+    Every note is played alone, ``NOTE_ON_FRAMES`` long with
+    ``NOTE_OFF_FRAMES`` of silence after it, after ``LEAD_IN_FRAMES`` of
+    silence at the start; frames are counted by the NMI. Tonal notes are FM
+    algorithm 7 with one sounding operator, integer multiplier and no feedback,
+    and SSG tones; non-tonal ones are FM with feedback 7, SSG noise and the
+    six drums (which sound only where the user's rhythm ROM is present).
+    """
+    out, notes = [], []
+    frame = LEAD_IN_FRAMES
+
+    def write(bank, register, value):
+        latch, port = ("$401C", "$401D") if bank == "A" else ("$401E", "$401F")
+        out.extend(
+            [
+                f"    lda #${register:02X}",
+                f"    sta {latch}",
+                "    jsr wait",
+                f"    lda #${value:02X}",
+                f"    sta {port}",
+                "    jsr wait",
+            ]
+        )
+
+    def frames(count):
+        # X is eight bits: a longer wait is made of shorter ones.
+        while count > 0:
+            step = min(count, 255)
+            out.extend([f"    ldx #{step}", "    jsr frames"])
+            count -= step
+
+    def note(name, unit, tonal, f0, on, off):
+        nonlocal frame
+        marker_on()
+        frames(MARKER_ON_FRAMES)
+        marker_off()
+        frames(MARKER_GAP_FRAMES)
+        marker_frame = frame
+        frame += MARKER_ON_FRAMES + MARKER_GAP_FRAMES
+        on()
+        frames(NOTE_ON_FRAMES)
+        off()
+        frames(NOTE_OFF_FRAMES)
+        entry = {"name": name, "unit": unit, "tonal": tonal, "marker_frame": marker_frame,
+                 "start_frame": frame, "frames": NOTE_ON_FRAMES}
+        if f0 is not None:
+            entry["f0_hz"] = round(f0, 3)
+        notes.append(entry)
+        frame += NOTE_ON_FRAMES + NOTE_OFF_FRAMES
+
+    # YMF288 mode, six FM channels, every SSG channel off and silent.
+    for register, value in ((0x20, 0x02), (0x29, 0x80), (0x07, 0x3F), (0x08, 0), (0x09, 0),
+                            (0x0A, 0), (0x11, 0x3F)):
+        write("A", register, value)
+    frames(LEAD_IN_FRAMES)
+
+    def fm_voice(channel, freq, block, multiple, feedback):
+        """Key-on and key-off for one FM channel: algorithm 7, S1 alone."""
+        bank, within = ("A", channel) if channel < 3 else ("B", channel - 3)
+        code = channel if channel < 3 else channel + 1
+        fnum = fm_fnum(freq, block)
+
+        def on():
+            # S1 sounds (slot offset 0); S3, S2 and S4 are silent.
+            for slot in (0, 4, 8, 12):
+                level = 0 if slot == 0 else 0x7F
+                for register, value in ((0x30, multiple if slot == 0 else 1), (0x40, level),
+                                        (0x50, 0x1F), (0x60, 0), (0x70, 0), (0x80, 0x0F),
+                                        (0x90, 0)):
+                    write(bank, register + slot + within, value)
+            write(bank, 0xB0 + within, feedback << 3 | 7)
+            write(bank, 0xB4 + within, 0xC0)
+            write(bank, 0xA4 + within, block << 3 | fnum >> 8)
+            write(bank, 0xA0 + within, fnum & 0xFF)
+            write("A", 0x28, 0xF0 | code)
+
+        def off():
+            write("A", 0x28, code)
+
+        return on, off
+
+    def fm(name, channel, freq, block, multiple, feedback):
+        on, off = fm_voice(channel, freq, block, multiple, feedback)
+        tonal = feedback == 0
+        f0 = fm_freq(fm_fnum(freq, block), block) * multiple if tonal else None
+        note(name, "fm", tonal, f0, on, off)
+
+    marker_on, marker_off = fm_voice(0, 1760.0, 6, 1, 0)
+    fm("FM1 A4", 0, 440.0, 4, 1, 0)
+    fm("FM2 E5", 1, 659.255, 5, 1, 0)
+    fm("FM3 C5", 2, 523.251, 5, 1, 0)
+    fm("FM4 C4", 3, 261.626, 4, 1, 0)
+    fm("FM5 A3 x2", 4, 220.0, 3, 2, 0)
+    fm("FM6 G4", 5, 391.995, 4, 1, 0)
+    fm("FM1 A4 feedback 7", 0, 440.0, 4, 1, 7)
+    fm("FM6 C3 feedback 7", 5, 130.813, 3, 1, 7)
+
+    def ssg(name, channel, freq, noise_period):
+        def on():
+            if noise_period is None:
+                write("A", 2 * channel, ssg_period(freq) & 0xFF)
+                write("A", 2 * channel + 1, ssg_period(freq) >> 8)
+                write("A", 0x07, 0x3F & ~(1 << channel))
+            else:
+                write("A", 0x06, noise_period)
+                write("A", 0x07, 0x3F & ~(8 << channel))
+            write("A", 0x08 + channel, 0x0F)
+
+        def off():
+            write("A", 0x08 + channel, 0)
+            write("A", 0x07, 0x3F)
+
+        f0 = None if noise_period is not None else EPSM_CLOCK_HZ / (64 * ssg_period(freq))
+        note(name, "ssg", noise_period is None, f0, on, off)
+
+    ssg("SSG A A4", 0, 440.0, None)
+    ssg("SSG B E5", 1, 659.255, None)
+    ssg("SSG C A3", 2, 220.0, None)
+    ssg("SSG A noise 8", 0, None, 8)
+    ssg("SSG C noise 24", 2, None, 24)
+
+    for number, drum in enumerate(("bass drum", "snare drum", "top cymbal", "hi-hat", "tom",
+                                   "rim shot")):
+        def on(number=number):
+            write("A", 0x18 + number, 0xDF)
+            write("A", 0x10, 1 << number)
+
+        def off(number=number):
+            write("A", 0x10, 0x80 | 1 << number)
+
+        note(drum.capitalize(), "rhythm", False, None, on, off)
+
+    manifest = {
+        "comment": "Gate G3 notes (tests/roms/epsm/build.py, notes_program). Frames are NES "
+        "frames counted from the first NMI; notes are played one at a time, each after a "
+        "1760 Hz FM1 marker of MARKER_ON_FRAMES frames that starts at marker_frame.",
+        "epsm_clock_hz": EPSM_CLOCK_HZ,
+        "marker_frames": MARKER_ON_FRAMES,
+        "notes": notes,
+    }
+    return out, manifest
+
+
+NOTES_EPILOGUE = """\
+idle:
+    jmp idle
+
+; As in the other ROMs: longer than the longest busy window.
+wait:
+    ldy #10
+:   dey
+    bne :-
+    rts
+
+; Wait X frames, counted by the NMI.
+frames:
+    lda $10
+:   cmp $10
+    beq :-
+    dex
+    bne frames
+    rts
+
+nmi:
+    inc $10
+irq:
+    rti
+
+.segment "VECTORS"
+    .word nmi, reset, irq
+"""
+
+
 def tool(name):
     # An explicit CC65_HOME must hold the tool: falling back to PATH there
     # could build with a different cc65 than the one the ROMs record.
@@ -694,10 +903,26 @@ def build(out_dir):
             ("epsm_parity_dmc", [SYNC_DMC.rstrip("\n"), SYNC_PAD] + parity_lines),
             ("epsm_sync_probe", sync_probe_lines()),
         )
+        notes_lines, manifest = notes_program()
+        # The notes count frames by the NMI. The PPU ignores $2000 until it has
+        # warmed up (about one frame after power-on), so two vblanks pass first.
+        notes_body = [
+            "    bit $2002",
+            ":   bit $2002",
+            "    bpl :-",
+            ":   bit $2002",
+            "    bpl :-",
+            "    lda #0",
+            "    sta $10",
+            "    lda #$80",
+            "    sta $2000",
+        ]
+        programs += (("epsm_notes", notes_body + notes_lines),)
         for name, body in programs:
             src = tmp / f"{name}.s"
+            epilogue = NOTES_EPILOGUE if name == "epsm_notes" else EPILOGUE
             src.write_text(
-                PROLOGUE + "\n".join(body) + "\n" + EPILOGUE, encoding="utf-8", newline="\n"
+                PROLOGUE + "\n".join(body) + "\n" + epilogue, encoding="utf-8", newline="\n"
             )
             subprocess.run([tool("ca65"), "-o", str(tmp / f"{name}.o"), str(src)], check=True)
             subprocess.run(
@@ -715,6 +940,9 @@ def build(out_dir):
     for name, writes in (("epsm_writes.txt", WRITES), ("epsm_parity_writes.txt", parity_expected)):
         table = "".join(f"{bank} {register:02X} {value:02X}\n" for bank, register, value in writes)
         (out_dir / name).write_text(table, encoding="utf-8", newline="\n")
+    (out_dir / "epsm_notes.json").write_text(
+        json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def main():
