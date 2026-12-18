@@ -157,6 +157,7 @@ mod m252_waixing_vrc4;
 mod m265_bmc_t262;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
+mod m285_bmc_a65as;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
 mod m319_hp898f;
@@ -305,6 +306,7 @@ pub use m252_waixing_vrc4::Waixing252;
 pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
+pub use m285_bmc_a65as::BmcA65as;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
@@ -1812,6 +1814,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        285 => {
+            // Submapper 1 is the JY-066; the UNIF name cannot say which.
+            let jy066 = h.is_nes2 && h.submapper == 1;
+            Box::new(
+                BmcA65as::new(prg_rom, &chr_rom, jy066)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
