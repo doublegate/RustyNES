@@ -60,7 +60,11 @@ pub(super) struct Ssg {
     envelope_ramp: u8,
     /// Which half of a tick comes next.
     half_tick: bool,
-    output: i32,
+    /// Each channel's levels over the latest sample's units of time, before
+    /// they are averaged. Saved in parts, not as a total, so that what is heard
+    /// with voices muted can be rebuilt exactly after a load (run-ahead loads a
+    /// state every frame).
+    parts: [i32; 3],
 }
 
 impl Ssg {
@@ -76,12 +80,24 @@ impl Ssg {
             envelope_step: 0,
             envelope_ramp: 0,
             half_tick: false,
-            output: 0,
+            parts: [0; 3],
         }
     }
 
     pub(super) const fn output(&self) -> i32 {
-        self.output
+        self.audible(0)
+    }
+
+    /// [`Self::output`] without the channels whose bits are set in `muted`.
+    pub(super) const fn audible(&self, muted: u8) -> i32 {
+        let (mut heard, mut channel) = (0, 0);
+        while channel < 3 {
+            if muted >> channel & 1 == 0 {
+                heard += self.parts[channel];
+            }
+            channel += 1;
+        }
+        heard / UNITS_PER_SAMPLE
     }
 
     /// Save or load; see the `state` module.
@@ -98,8 +114,12 @@ impl Ssg {
         c.u8("SSG envelope step", &mut self.envelope_step, 31)?;
         c.u8("SSG envelope ramp", &mut self.envelope_ramp, 2)?;
         c.flag("SSG clock phase", &mut self.half_tick)?;
-        c.i32("SSG output", &mut self.output, 3 * LEVEL[31].unsigned_abs())?;
-        c.check("SSG output", self.output >= 0)
+        for part in &mut self.parts {
+            let most = UNITS_PER_SAMPLE.unsigned_abs() * LEVEL[31].unsigned_abs();
+            c.i32("SSG output", part, most)?;
+            c.check("SSG output", *part >= 0)?;
+        }
+        Ok(())
     }
 
     /// Writing `$0D`, even with the same value, restarts the envelope.
@@ -111,15 +131,17 @@ impl Ssg {
 
     /// Make the next output sample from bank A's registers.
     pub(super) fn clock(&mut self, registers: &[u8; 256]) {
-        let mut sum = 0;
+        let mut parts = [0; 3];
         for _ in 0..UNITS_PER_SAMPLE {
             if self.half_tick {
                 self.tick(registers);
             }
             self.half_tick = !self.half_tick;
-            sum += self.level(registers);
+            for (part, level) in parts.iter_mut().zip(self.levels(registers)) {
+                *part += level;
+            }
         }
-        self.output = sum / UNITS_PER_SAMPLE;
+        self.parts = parts;
     }
 
     fn tone_period(registers: &[u8; 256], channel: usize) -> u16 {
@@ -178,12 +200,13 @@ impl Ssg {
     }
 
     /// The three channels' sum right now.
-    fn level(&self, registers: &[u8; 256]) -> i32 {
+    /// Each channel's level this unit of time.
+    fn levels(&self, registers: &[u8; 256]) -> [i32; 3] {
         let disabled = registers[0x07];
         let noise = self.noise_shift & 1 != 0;
         let envelope = self.envelope_level(registers[0x0D]);
-        let mut sum = 0;
-        for (channel, tone) in self.tones.iter().enumerate() {
+        let mut levels = [0; 3];
+        for ((channel, tone), sum) in self.tones.iter().enumerate().zip(&mut levels) {
             let volume = registers[0x08 + channel];
             let level = match (volume & 0x10 != 0, volume & 0x0F) {
                 (true, _) => envelope,
@@ -197,17 +220,17 @@ impl Ssg {
                 continue;
             }
             if tone_off {
-                sum += level;
+                *sum = level;
             } else if Self::tone_period(registers, channel) < 8 {
                 // The YMF288 sends a steady level instead of these tones, half
                 // of what it sends with tone and noise both off [data sheet
                 // p.2-124].
-                sum += level / 2;
+                *sum = level / 2;
             } else if tone.high {
-                sum += level;
+                *sum = level;
             }
         }
-        sum
+        levels
     }
 }
 

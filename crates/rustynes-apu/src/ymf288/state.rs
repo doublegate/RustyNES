@@ -189,6 +189,176 @@ mod tests {
         )
     }
 
+    /// v3.7.5 (D8) — muting changes what is heard and nothing else: the
+    /// registers, status, interrupt, outputs and saved state are those of a
+    /// chip with nothing muted.
+    #[test]
+    fn muting_changes_only_what_is_heard() {
+        for seed in 1..20 {
+            let (mut plain, mut muted) = (busy(seed), busy(seed));
+            muted.set_muted(u16::MAX);
+            let (mut g, mut h) = (Lcg(seed + 9), Lcg(seed + 9));
+            for step in 0..40 {
+                traffic(&mut plain, &mut g, 3);
+                traffic(&mut muted, &mut h, 3);
+                assert_eq!(view(&plain), view(&muted), "seed {seed} step {step}");
+                assert_eq!(plain.audible_output(), plain.output());
+                assert_eq!(muted.audible_output(), [0, 0]);
+            }
+            assert_eq!(plain.snapshot(), muted.snapshot(), "seed {seed}");
+        }
+    }
+
+    /// Each voice is its own bit: the fifteen voices heard alone add up to the
+    /// whole (the SSG to within its averaging's rounding), and each is heard
+    /// somewhere, so the sum is not of silences.
+    #[test]
+    fn each_voice_is_its_own_bit() {
+        use crate::ymf288::VOICES;
+        let mut heard = [0_u32; VOICES];
+        #[allow(clippy::cast_possible_truncation)] // masked to at most six bits
+        let bits = |chip: &Ymf288, first: u16, count: u16| {
+            (chip.muted() >> first & ((1 << count) - 1)) as u8
+        };
+        for seed in 1..30 {
+            let mut whole = busy(seed);
+            let mut solos: Vec<Ymf288> = (0..VOICES)
+                .map(|voice| {
+                    let mut chip = busy(seed);
+                    chip.set_muted(!(1 << voice));
+                    chip
+                })
+                .collect();
+            let mut g = Lcg(seed + 77);
+            let mut gs: Vec<Lcg> = (0..VOICES).map(|_| Lcg(seed + 77)).collect();
+            for _ in 0..30 {
+                traffic(&mut whole, &mut g, 2);
+                for (chip, g) in solos.iter_mut().zip(&mut gs) {
+                    traffic(chip, g, 2);
+                }
+                for s in 0..2 {
+                    let fm: i32 = solos.iter().map(|c| c.fm.audible(bits(c, 0, 6))[s]).sum();
+                    let drums: i32 = solos
+                        .iter()
+                        .map(|c| c.rhythm.audible(bits(c, 9, 6))[s])
+                        .sum();
+                    assert_eq!(fm, whole.fm.output()[s]);
+                    assert_eq!(drums, whole.rhythm.output()[s]);
+                }
+                let ssg: i32 = solos.iter().map(|c| c.ssg.audible(bits(c, 6, 3))).sum();
+                assert!(
+                    (ssg - whole.ssg.output()).abs() <= 3,
+                    "{ssg} {}",
+                    whole.ssg.output()
+                );
+                for (count, chip) in heard.iter_mut().zip(&solos) {
+                    *count += u32::from(chip.audible_output() != [0, 0]);
+                }
+            }
+        }
+        assert!(heard.iter().all(|&n| n > 0), "{heard:?}");
+    }
+
+    /// Each bit names its own voice: with one voice sounding, muting every
+    /// other voice changes nothing, and muting that voice silences the chip.
+    #[test]
+    fn each_bit_names_its_voice() {
+        fn reg(chip: &mut Ymf288, bank_b: bool, register: u8, data: u8) {
+            chip.write(bank_b, false, register);
+            chip.write(bank_b, true, data);
+        }
+        let check = |mut chip: Ymf288, voice: usize| {
+            let (mut sounded, all) = (false, 0x7FFF_u16);
+            for _ in 0..3000 {
+                chip.set_muted(all & !(1 << voice));
+                chip.run(SAMPLE_CYCLES);
+                assert_eq!(chip.audible_output(), chip.output(), "voice {voice} alone");
+                sounded |= chip.output() != [0, 0];
+                chip.set_muted(1 << voice);
+                chip.run(SAMPLE_CYCLES);
+                assert_eq!(chip.audible_output(), [0, 0], "voice {voice} muted");
+            }
+            assert!(sounded, "voice {voice} never sounded");
+        };
+        // FM: all six play, only one is panned to either side.
+        for channel in 0..6 {
+            let mut chip = loud();
+            for other in 0..6_u8 {
+                let pan = if usize::from(other) == channel {
+                    0xC0
+                } else {
+                    0
+                };
+                reg(&mut chip, other > 2, 0xB4 + other % 3, pan);
+            }
+            check(chip, channel);
+        }
+        // SSG: one channel at a fixed level, tones and noise off.
+        for channel in 0..3_u8 {
+            let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+            reg(&mut chip, false, 0x07, 0x3F);
+            reg(&mut chip, false, 0x08 + channel, 0x0F);
+            check(chip, 6 + usize::from(channel));
+        }
+        // Drums: one keyed, at full level on both sides.
+        for drum in 0..6_u8 {
+            let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
+            chip.set_rhythm_rom(Some(rom()));
+            reg(&mut chip, false, 0x11, 0x3F);
+            reg(&mut chip, false, 0x18 + drum, 0xDF);
+            reg(&mut chip, false, 0x10, 1 << drum);
+            check(chip, 9 + usize::from(drum));
+        }
+    }
+
+    /// Run-ahead loads a state every frame, so a muted voice must stay silent
+    /// across a load: a chip saved and loaded after every step sounds exactly
+    /// like one that ran straight through.
+    #[test]
+    fn mutes_hold_across_every_load() {
+        for seed in 1..15 {
+            let mask = 0x5A5A & 0x7FFF;
+            let (mut steady, mut reloaded) = (busy(seed), busy(seed));
+            steady.set_muted(mask);
+            reloaded.set_muted(mask);
+            let (mut g, mut h) = (Lcg(seed + 3), Lcg(seed + 3));
+            for step in 0..60 {
+                traffic(&mut steady, &mut g, 2);
+                traffic(&mut reloaded, &mut h, 2);
+                let state = reloaded.snapshot();
+                let mut other = busy(seed + 500);
+                other.set_muted(mask);
+                other.restore(&state).unwrap();
+                reloaded = other;
+                assert_eq!(
+                    reloaded.audible_output(),
+                    steady.audible_output(),
+                    "seed {seed} step {step}"
+                );
+            }
+        }
+    }
+
+    /// Mutes are the host's: a load keeps the machine's own, as does a power
+    /// cycle, and bits past the fifteen voices are ignored.
+    #[test]
+    fn mutes_outlast_loads_and_power_cycles() {
+        let state = busy(3).snapshot();
+        let mut chip = busy(4);
+        chip.set_muted(0xFFFF);
+        assert_eq!(chip.muted(), 0x7FFF);
+        chip.set_muted(0x0205);
+        chip.restore(&state).unwrap();
+        assert_eq!(chip.muted(), 0x0205);
+        assert_eq!(chip.power_cycled().muted(), 0x0205);
+        // Right after a load, what is heard is the loaded chip's output, not
+        // what the machine was playing before.
+        let mut fresh = busy(4);
+        fresh.restore(&state).unwrap();
+        assert_ne!(busy(4).output(), fresh.output());
+        assert_eq!(fresh.audible_output(), fresh.output());
+    }
+
     #[test]
     fn a_loaded_chip_continues_exactly() {
         for seed in 1..40 {

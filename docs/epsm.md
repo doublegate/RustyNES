@@ -653,14 +653,21 @@ them. That choice is BestEffort and is checked against MesenCE by G3.
   against whichever CPU clock the region uses (1.789773 MHz on NTSC, and the
   PAL and Dendy rates); the EPSM is not documented as NTSC-only. Samples are produced at f_M / 144 and resampled into the APU's
   output path; the scheme is recorded here with the implementation.
-- **Save states.** An `EPSM` section (version 2) is written only while the board
+- **Save states.** An `EPSM` section (version 3) is written only while the board
   is attached, so other games' states are unchanged. It holds the whole chip
   (registers, address and frequency latches, busy time, timers, every FM, SSG
-  and drum voice) and the port (the `$4016` two-edge protocol and the 8 MHz
+  and drum voice, and each voice's part of the latest sample) and the port (the `$4016` two-edge protocol and the 8 MHz
   clock's phase) and its part of the resampler, always at the same length. The user's rhythm ROM is not in it.
   Loading refuses impossible values. A state of an EPSM game from before v3.7.5
   has no section: it loads, with the chip as after power-on. Run-ahead and
   netplay load states constantly, so a chip outside the state would break both.
+- **Muting voices (debugger).** Each of the fifteen voices (FM1-FM6, SSG A-C,
+  the six drums) can be muted for listening, in the APU window's EPSM section
+  (`Nes::set_epsm_muted`). A mute changes only what is heard: the chip plays on
+  and saves the same state. The resampler's saved audio holds the sound that was
+  played, so that part of a console state differs, as with the console's own
+  channel mutes. Each voice's part of the latest sample is saved, not the total,
+  so a muted voice stays silent across a load; run-ahead loads one every frame.
 - **Determinism.** The chip has no free-running state outside the master
   clock, so the determinism contract holds unchanged.
 
