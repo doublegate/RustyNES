@@ -281,6 +281,10 @@ pub struct Apu {
     /// the oracle / test ROMs (which never touch a gain) are unaffected. NEVER
     /// serialized into the save state (a UI preference, like the mask / volume).
     pub(crate) channel_gain: [f32; 6],
+    /// The expansion board's level last handed to the resampler, for the audio
+    /// trace (v3.7.5). Output only: never read back into synthesis.
+    #[cfg(feature = "debug-hooks")]
+    board_level: f32,
     /// v2.9.8 (D3): `channel_gain == CHANNEL_GAIN_UNITY`, cached.
     ///
     /// The per-cycle mix checks for unity gain on every CPU cycle. Comparing
@@ -392,6 +396,8 @@ impl Apu {
             last_frame_events: FrameEvents::default(),
             channel_mask: CHANNEL_MASK_ALL,
             channel_gain: CHANNEL_GAIN_UNITY,
+            #[cfg(feature = "debug-hooks")]
+            board_level: 0.0,
             gain_is_unity: true,
             filter_model: crate::mixer::FilterModel::NesRf,
             last_external: 0.0,
@@ -446,6 +452,7 @@ impl Apu {
         let rec = crate::provenance::MixRecord {
             mixed,
             external,
+            board: self.board_level,
             pulse1: self.pulse1.output(),
             pulse2: self.pulse2.output(),
             triangle: self.triangle.output(),
@@ -817,6 +824,10 @@ impl Apu {
         } else {
             0.0
         };
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.board_level = heard;
+        }
         self.blip.set_board_level(heard);
     }
 

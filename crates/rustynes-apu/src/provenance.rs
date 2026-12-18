@@ -283,6 +283,10 @@ pub struct MixRecord {
     /// earlier revision recorded the gained value on one of them, which review
     /// caught.
     pub external: f32,
+    /// v3.7.5 — what an expansion board with its own output stage (the EPSM)
+    /// added after the console's filters, as heard: after the expansion
+    /// channel's mute and volume, unlike [`Self::external`]. `0.0` without one.
+    pub board: f32,
     /// Pulse 1 output, 0-15.
     pub pulse1: u8,
     /// Pulse 2 output, 0-15.

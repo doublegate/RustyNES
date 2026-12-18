@@ -187,6 +187,8 @@ fn pipeline(sample_rate: u32, region: Region, filter: FilterModel) -> BlipBuf {
     };
     let mut b = BlipBuf::new(sample_rate, cpu_rate);
     b.set_filter_model(filter);
+    // An idle board input adds exactly zero, so every pipeline has one.
+    b.attach_board();
     b
 }
 
@@ -293,6 +295,8 @@ impl StemCapture {
                 .mix(v.pulse1, v.pulse2, v.triangle, v.noise, v.dmc)
                 + v.external,
             external: v.external,
+            // A board is silent before the first frame: nothing has keyed it.
+            board: 0.0,
             pulse1: v.pulse1,
             pulse2: v.pulse2,
             triangle: v.triangle,
@@ -307,7 +311,11 @@ impl StemCapture {
 
     /// Feed one CPU cycle's record to the re-rendered mix and every track.
     fn push(&mut self, r: &MixRecord) {
+        // An expansion board with its own output stage (the EPSM) joins after
+        // the filters, as in the console; it belongs to the expansion track.
+        self.mix.set_board_level(r.board);
         self.mix.add_sample(r.mixed);
+        self.tracks[Stem::Expansion.index()].set_board_level(r.board);
         for (buf, v) in self.tracks.iter_mut().zip(stem_values(&self.mixer, r)) {
             buf.add_sample(v);
         }
@@ -543,12 +551,61 @@ mod tests {
         assert!(ext.iter().all(|&v| v == 0.0), "no expansion chip on NROM");
     }
 
+    /// v3.7.5 — an EPSM tune: the board joins the mix after the filters, and
+    /// its track is the expansion track. The mix still re-renders bit for bit.
+    #[test]
+    fn the_epsm_is_in_the_expansion_track() {
+        let mut rom = include_bytes!("../../../tests/roms/epsm/epsm_direct.nes").to_vec();
+        let end = 16 + usize::from(rom[4]) * 0x4000;
+        // One FM operator at full level, about 440 Hz, then an endless loop.
+        let mut program = vec![0x78];
+        for (r, v) in [
+            (0x40_u8, 127_u8),
+            (0x44, 127),
+            (0x48, 127),
+            (0x3C, 1),
+            (0x4C, 0),
+            (0x5C, 31),
+            (0x8C, 0x0F),
+            (0xB0, 7),
+            (0xB4, 0xC0),
+            (0xA4, 0x24),
+            (0xA0, 0x0D),
+            (0x28, 0xF0),
+        ] {
+            program.extend([0xA9, r, 0x8D, 0x1C, 0x40, 0xA9, v, 0x8D, 0x1D, 0x40]);
+        }
+        let here = 0xC000 + u16::try_from(program.len()).unwrap();
+        program.extend([0x4C, here.to_le_bytes()[0], here.to_le_bytes()[1]]);
+        rom[end - 0x4000..end - 0x4000 + program.len()].copy_from_slice(&program);
+        rom[end - 4..end - 2].copy_from_slice(&0xC000_u16.to_le_bytes());
+        let (cap, tracks) = capture_rom(&rom, 60, 44_100, None);
+        assert_eq!(cap.mix_mismatches(), 0, "the mix re-renders bit for bit");
+        assert_eq!(cap.trace_mismatches(), 0);
+        let peak = |t: &[f32]| t.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        let expansion = peak(&tracks[1 + Stem::Expansion.index()]);
+        assert!(expansion > 0.1, "{expansion}");
+        // The console's own tracks are exactly those of the same program on a
+        // console without the board.
+        rom[7] = 0x08;
+        rom[13] = 0x00;
+        let (_, plain) = capture_rom(&rom, 60, 44_100, None);
+        for stem in Stem::ALL {
+            if stem != Stem::Expansion {
+                let same = tracks[1 + stem.index()] == plain[1 + stem.index()];
+                assert!(same, "{stem:?}");
+            }
+        }
+        assert!(peak(&plain[1 + Stem::Expansion.index()]) < 1e-6);
+    }
+
     #[test]
     fn a_stem_value_is_the_mixer_with_one_channel() {
         let m = Mixer::new();
         let r = MixRecord {
             mixed: m.mix(15, 15, 15, 15, 127) + 0.25,
             external: 0.25,
+            board: 0.0,
             pulse1: 15,
             pulse2: 15,
             triangle: 15,

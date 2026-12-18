@@ -2261,12 +2261,14 @@ mod tests {
     }
 
     /// v3.7.5 — the audio page shows the "Louder EPSM" switch, off by default.
+    /// The label is looked up as the panel looks it up, so a locale changed by
+    /// another test cannot make this one fail.
     #[test]
     fn the_audio_page_offers_the_louder_epsm() {
         let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
         assert!(!cfg.audio.epsm_louder);
         let ctx = egui::Context::default();
-        let found = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+        let found = find_text(&ctx, screen(vec![]), crate::t!(SetEpsmLouder), |ui| {
             audio_section(ui, &mut state, &mut cfg);
         });
         assert!(found.is_some());
@@ -2279,7 +2281,7 @@ mod tests {
     fn clicking_the_louder_epsm_switch_applies_it() {
         let (mut state, mut cfg) = (SettingsPanelState::default(), Config::default());
         let ctx = egui::Context::default();
-        let at = find_text(&ctx, screen(vec![]), "Louder EPSM", |ui| {
+        let at = find_text(&ctx, screen(vec![]), crate::t!(SetEpsmLouder), |ui| {
             epsm_louder_switch(ui, &mut state, &mut cfg);
         })
         .unwrap()
@@ -2297,7 +2299,7 @@ mod tests {
                         modifiers: egui::Modifiers::default(),
                     },
                 ];
-                let _ = find_text(&ctx, screen(events), "Louder EPSM", |ui| {
+                let _ = find_text(&ctx, screen(events), crate::t!(SetEpsmLouder), |ui| {
                     saves += u32::from(epsm_louder_switch(ui, &mut state, &mut cfg));
                 });
             }
