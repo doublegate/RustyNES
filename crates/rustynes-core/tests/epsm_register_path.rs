@@ -1078,8 +1078,15 @@ fn the_note_sequence_is_deterministic() {
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, sample| {
             (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
         });
-    assert_eq!(
-        fingerprint, NOTES_SOUND,
+    // Only where the value is known to hold: another platform's `exp` may round
+    // a filter coefficient differently without anything having changed.
+    let pinned = cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ));
+    assert!(
+        !pinned || fingerprint == NOTES_SOUND,
         "the EPSM's sound changed: re-run gate G3 against MesenCE \
          (scripts/epsm/g3_compare.py --gate, see the v3.7.5 plan) before updating NOTES_SOUND"
     );

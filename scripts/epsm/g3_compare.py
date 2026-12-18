@@ -189,7 +189,8 @@ def centroid(x):
 
 
 def cents(a, b):
-    return 1200 * np.log2(a / b)
+    # A fundamental of 0 is a note without one; NaN fails the gate.
+    return 1200 * np.log2(a / b) if a > 0 and b > 0 else float("nan")
 
 
 def compare_envelopes(a, b):
@@ -294,7 +295,9 @@ def largest_groups(rows):
     def grow(group, candidates, excluded):
         if not candidates and not excluded:
             groups.append(group)
-        for i in sorted(candidates):
+        # Only one of a pivot and its non-matches can be missing from a group.
+        pivot = max(candidates | excluded, key=lambda i: len(candidates & matches[i]), default=None)
+        for i in sorted(candidates - (matches[pivot] if pivot is not None else set())):
             grow(group | {i}, candidates & matches[i], excluded & matches[i])
             candidates = candidates - {i}
             excluded = excluded | {i}
@@ -336,7 +339,7 @@ def consensus(per_run):
     for i, first in enumerate(per_run[0]):
         rows = [run[i] for run in per_run if "onset_ms" in run[i]]
         if not rows:
-            out.append({k: first[k] for k in ("name", "unit", "tonal")} | {"missing": "in every recording"})
+            out.append({k: first[k] for k in ("name", "unit", "tonal")} | {"missing": sorted({why for run in per_run for why in run[i].get("missing", [])})})
             continue
         judged = [medians(first, group, len(per_run)) for group in largest_groups(rows)]
         out.append(max(judged, key=lambda row: (len(failures(row)), abs(row["onset_ms"]), str(row))))
@@ -358,7 +361,7 @@ LIMITS = {
 def failures(row):
     """What keeps one note from passing the gate; empty when it passes."""
     if "missing" in row:
-        return ["not found in any recording"]
+        return ["no recording has it: " + ", ".join(row["missing"])]
     out = []
     # One recording alone cannot show whether it dropped a frame in the note.
     if row["recordings"][0] < 2:
@@ -442,7 +445,7 @@ def main():
             f"{r.get('centroid_ratio', float('nan')):9.3f}"
         )
     summarise(rows)
-    sens = sensitivity(theirs, manifest)
+    sens = sensitivity(theirs, manifest) if max(found) else {}
     if args.json:
         args.json.write_text(json.dumps({"notes": rows, "sensitivity": sens}, indent=1) + "\n", encoding="utf-8")
     if args.gate:
