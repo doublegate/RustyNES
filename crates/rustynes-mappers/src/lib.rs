@@ -156,6 +156,7 @@ mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m265_bmc_t262;
 mod m268_bmc_coolboy;
+mod m283_bmc_gs2004;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
 mod m319_hp898f;
@@ -303,6 +304,7 @@ pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
+pub use m283_bmc_gs2004::BmcGs2004;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
@@ -1805,6 +1807,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         265 => Box::new(
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        283 => Box::new(
+            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         302 => Box::new(
             KaiserKs7057::new(prg_rom, &chr_rom)

@@ -312,7 +312,7 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // mapper 11 with a resistor on CPU D0. 285 read two sentences of its
         // page against a dump, and 304's IRQ length is one the page itself
         // attributes to an emulator.
-        | 55 | 103 | 125 | 144 | 167 | 190 | 236 | 265 | 302 | 304 | 329 | 346 | 521 | 522 => {
+        | 55 | 103 | 125 | 144 | 167 | 190 | 236 | 265 | 283 | 302 | 304 | 329 | 346 | 521 | 522 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -440,7 +440,7 @@ mod tests {
         595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
         682, // v3.7.4: Rainbow, from rainbow-net's mapper-doc.md; Wi-Fi stubbed.
         // v3.8.0 (3.8-S3, batch A): page-written boards, booted on local dumps.
-        55, 103, 125, 144, 167, 190, 236, 265, 302, 304, 329, 346, 521, 522,
+        55, 103, 125, 144, 167, 190, 236, 265, 283, 302, 304, 329, 346, 521, 522,
     ];
 
     #[test]

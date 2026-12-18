@@ -303,6 +303,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         "LH32" => 125,
         "70IN1" | "70IN1B" => 236,
         "T-262" => 265,
+        "GS-2004" | "GS-2013" => 283,
         "KS7057" => 302,
         "SMB2J" => 304,
         "EDU2000" => 329,
@@ -448,7 +449,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // repeated once since the iNES format only allows for 16 KiB PRG-ROM
     // banks", `NES_2.0_Mapper_283`; `INES_Mapper_055` allows either). Every
     // other board keeps the zero padding it always had.
-    if prg_rem != 0 && matches!(img.mapper_id, 55 | 304) {
+    if prg_rem != 0 && matches!(img.mapper_id, 55 | 283 | 304) {
         let chip = prg.len() - prg_rem;
         for i in 0..PRG_UNIT - prg_rem {
             prg.push(prg[chip + i]);
@@ -632,6 +633,8 @@ mod tests {
             ("BMC-70in1", 236),
             ("BMC-70in1B", 236),
             ("BMC-T-262", 265),
+            ("BMC-GS-2004", 283),
+            ("BMC-GS-2013", 283),
             ("UNL-KS7057", 302),
             ("UNL-SMB2J", 304),
             ("UNL-EDU2000", 329),
@@ -683,6 +686,7 @@ mod tests {
         for (name, main, chip) in [
             ("BTL-MARIO1-MALEE2", 0x8000, 0x0800),
             ("UNL-SMB2J", 0x8000, 0x2000),
+            ("BMC-GS-2004", 0x4_0000, 0x2000),
         ] {
             let img = build(name, main, chip);
             let tail = &img[16 + main..16 + main + 0x4000];
