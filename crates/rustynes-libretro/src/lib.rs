@@ -2658,15 +2658,36 @@ fn rhythm_rom_from_dir(
         )
     };
     let dir = dir.ok_or_else(missing)?;
-    let Some(path) = FILE_NAMES
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|path| path.is_file())
-    else {
+    // The first name present. Only "not found" moves on to the next: any other
+    // error (permissions, a directory by that name) is the player's to fix and
+    // is reported as itself.
+    let mut found = None;
+    for name in FILE_NAMES {
+        let path = dir.join(name);
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                found = Some((meta.len(), path));
+                break;
+            }
+            Ok(_) => {
+                return Err(format!(
+                    "EPSM rhythm ROM {} is not a file; the drums are silent.",
+                    path.display()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "EPSM rhythm ROM {} unreadable: {e}; the drums are silent.",
+                    path.display()
+                ));
+            }
+        }
+    }
+    let Some((len, path)) = found else {
         return Err(missing());
     };
-    // The real size for the message; then at most one byte past the size.
-    let len = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+    // Then at most one byte past the size is read.
     if len != ROM_SIZE as u64 {
         return Err(format!(
             "EPSM rhythm ROM {} is {len} bytes, not {ROM_SIZE}; the drums are silent.",
@@ -3388,6 +3409,25 @@ mod tests {
         }
         std::fs::write(dir.join(FILE_NAMES[1]), vec![0; ROM_SIZE + 100]).unwrap();
         let wrong = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
+        std::fs::remove_file(dir.join(FILE_NAMES[1])).unwrap();
+        // Not a file, and a directory that cannot be searched: each is reported
+        // as itself, not as a missing or empty file.
+        std::fs::create_dir(dir.join(FILE_NAMES[0])).unwrap();
+        let not_file = rhythm_rom_from_dir(Some(&dir)).unwrap_err();
+        assert!(not_file.contains("not a file"), "{not_file}");
+        std::fs::remove_dir(dir.join(FILE_NAMES[0])).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let locked = dir.join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            std::fs::write(locked.join(FILE_NAMES[0]), vec![0; ROM_SIZE]).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let refused = rhythm_rom_from_dir(Some(&locked));
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let refused = refused.unwrap_err();
+            assert!(refused.contains("unreadable"), "{refused}");
+        }
         assert!(
             wrong.contains(&format!("{} bytes", ROM_SIZE + 100)),
             "{wrong}"
