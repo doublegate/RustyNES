@@ -648,9 +648,21 @@ fn write_filter(w: &mut W, f: &FilterChain) {
     write_onepole(w, &f.hp2);
     write_onepole(w, &f.lp);
 }
+/// A second high-pass stage with a coefficient below this is the withdrawn 440 Hz
+/// one; see [`read_filter`].
+const WITHDRAWN_HP2_BELOW: f32 = 0.999;
+
 fn read_filter(r: &mut R<'_>) -> Result<FilterChain, ApuSnapshotError> {
     let hp1 = read_onepole(r, 0)?;
-    let hp2 = read_onepole(r, 1)?;
+    let mut hp2 = read_onepole(r, 1)?;
+    // The coefficients travel in the state, so one saved up to v3.7.5 with the
+    // default filter would bring its 440 Hz high-pass back (see
+    // `FilterModel::NesRf`). No model builds such a stage now: the softer ones use
+    // a 1 Hz corner, whose coefficient is above 0.999 at any sample rate from
+    // 8 kHz, and 440 Hz stays below that up to 2.7 MHz. Retire it.
+    if hp2.coeff < WITHDRAWN_HP2_BELOW {
+        hp2.coeff = 1.0;
+    }
     let lp = read_onepole(r, 2)?;
     Ok(FilterChain { hp1, hp2, lp })
 }
@@ -1248,6 +1260,28 @@ mod tests {
             Apu::new(Region::Ntsc, 44_100).restore(&a.snapshot()),
             Err(ApuSnapshotError::InvalidResampler("filter.kind"))
         ));
+    }
+
+    /// v3.8.0: a state saved by v3.7.5 carries the 440 Hz high-pass's coefficient.
+    /// Loading it must not bring that filter back, and the softer models' 1 Hz
+    /// stage must load as it was saved.
+    #[test]
+    fn an_old_states_440_hz_stage_is_retired_on_load() {
+        use crate::mixer::{FilterModel, OnePole};
+        for rate in [44_100_u32, 48_000, 96_000, 192_000] {
+            let mut old = Apu::new(Region::Ntsc, rate);
+            #[allow(clippy::cast_precision_loss)]
+            let stage = OnePole::high_pass(440.0, rate as f32);
+            old.blip.filter.hp2 = stage;
+            let mut new = Apu::new(Region::Ntsc, rate);
+            new.restore(&old.snapshot()).unwrap();
+            assert_eq!(new.blip.filter.hp2.coeff, 1.0, "{rate} Hz");
+
+            old.set_filter_model(FilterModel::Famicom);
+            let saved = old.blip.filter.hp2.coeff;
+            new.restore(&old.snapshot()).unwrap();
+            assert_eq!(new.blip.filter.hp2.coeff, saved, "{rate} Hz");
+        }
     }
 
     #[test]

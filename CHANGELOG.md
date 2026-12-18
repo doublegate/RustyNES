@@ -25,6 +25,15 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Changed
+
+- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
+  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
+  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
+  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
+  are unchanged. Every sample moves, so the emulation epoch rises to 13: movies
+  and netplay peers from v3.7.5 and earlier are refused.
+
 ### Fixed
 
 - **An Android unit test could hang the CI job.** The test that a screenshot is
