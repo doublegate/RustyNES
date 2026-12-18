@@ -166,6 +166,7 @@ mod m319_hp898f;
 mod m329_edu2000;
 mod m332_bmc_ws;
 mod m346_kaiser_ks7012;
+mod m389_caltron;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
 mod m521_dreamtech01;
@@ -318,6 +319,7 @@ pub use m319_hp898f::Hp898f;
 pub use m329_edu2000::Edu2000;
 pub use m332_bmc_ws::BmcWs;
 pub use m346_kaiser_ks7012::KaiserKs7012;
+pub use m389_caltron::Caltron389;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
 pub use m521_dreamtech01::Dreamtech01;
@@ -1852,6 +1854,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         346 => Box::new(
             KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        389 => Box::new(
+            Caltron389::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         521 => Box::new(
