@@ -155,6 +155,11 @@ const WATCHDOG_TIMER_RELOAD: u16 = 3245;
 /// The refresh counter is 7 bits wide; this masks an increment back into it.
 const WATCHDOG_REFRESH_MASK: u8 = 0x7F;
 
+/// `$4025` while `$4023.D0 = 0`: motor stopped, read mode, horizontal
+/// arrangement (*Family Computer Disk System*, "Disk I/O reset", from SCSR's
+/// analysis of the die).
+const CONTROL_RESET: u8 = 0x06;
+
 /// Deterministic "not ready" window (CPU cycles) opened after a side is
 /// inserted. Real hardware spins the disk up + seeks the head, which is not
 /// modelled cycle-exactly here; this short fixed window keeps `$4032` bit 1
@@ -1523,14 +1528,16 @@ impl Fds {
             disk_io_enabled: false,
             sound_io_enabled: false,
             write_data: 0,
-            control: 0,
+            // `$4023` powers up as if $00 had been written, which holds $4025
+            // at its reset value.
+            control: CONTROL_RESET,
             ext_output: 0,
             motor_on: false,
-            transfer_reset: true,
-            read_mode: false,
+            transfer_reset: false,
+            read_mode: true,
             crc_control: false,
             crc_enabled: false,
-            mirroring: Mirroring::Horizontal,
+            mirroring: Mirroring::Vertical,
             irq_on_transfer: false,
             timer_irq_flag: false,
             byte_transfer_flag: false,
@@ -2043,9 +2050,17 @@ impl Fds {
         Ok(())
     }
 
-    /// Decode a `$4025` control write into the individual control bits.
+    /// A CPU write of `$4025`. Disabled while `$4023.D0` is clear ("reset &
+    /// disable writes").
     fn write_control(&mut self, value: u8) {
-        self.trace_event(1, value);
+        if self.disk_io_enabled {
+            self.trace_event(1, value);
+            self.set_control(value);
+        }
+    }
+
+    /// Decode a `$4025` value into the individual control bits.
+    fn set_control(&mut self, value: u8) {
         self.control = value;
         // $4025 bit layout (per nesdev / Takuika die-scan):
         //   bit0 = transfer reset (1: reset transfer timing to the initial state)
@@ -2610,6 +2625,10 @@ impl Mapper for Fds {
                     self.wd_irq_flag = false;
                     self.wd_refresh = 0;
                     self.wd_timer = WATCHDOG_TIMER_RESET;
+                    // "$4025 is set to $06 (%00000110)": the motor stops and
+                    // the arrangement bit clears, and it stays that way when
+                    // D0 is set again.
+                    self.set_control(CONTROL_RESET);
                 }
                 // A `$4023` write can only clear IRQ sources, so it may lower
                 // the line but never raise it: with the line already dropped
@@ -3796,6 +3815,7 @@ mod tests {
         // BIOS licence-screen clear of $2000 wipe the $2800 approval tilemap and
         // fail every real-BIOS boot ("DISK TROUBLE ERR.20").
         let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
         // bit 3 = 0 -> Vertical mirroring ("Horizontal arrangement").
         fds.cpu_write(0x4025, 0b0010_0110); // motor stop, no transfer reset, read
         assert_eq!(fds.current_mirroring(), Mirroring::Vertical);
@@ -5339,6 +5359,31 @@ mod tests {
             assert_eq!(fds.cpu_read(0x4030) & 0x08, want, "{control:02X}");
             assert_eq!(fds.cpu_peek(0x4030) & 0x08, want, "{control:02X}: peek");
         }
+    }
+
+    #[test]
+    fn clearing_4023_d0_resets_4025() {
+        // FDS-Mirroring-Test, "$4023.D0=0": the arrangement goes back to
+        // horizontal, and stays there when D0 is set again. $4025 takes no
+        // write while D0 is clear.
+        let mut fds = make_device(1);
+        enable_disk_io(&mut fds);
+        fds.cpu_write(0x4025, 0xED); // a read with the disk IRQ on, D3 set
+        settle_drive(&mut fds);
+        run_cycles(&mut fds, 2 * DISK_BYTE_CYCLES);
+        assert!(fds.irq_pending() && fds.head > 0);
+        fds.cpu_write(0x4023, 0x00);
+        assert_eq!(fds.control, 0x06);
+        assert!(!fds.irq_pending(), "the disk IRQ is acknowledged");
+        assert_eq!(fds.current_mirroring(), Mirroring::Vertical);
+        assert_eq!(fds.cpu_read(0x4030) & 0x08, 0);
+        assert_eq!((fds.motor_on, fds.head), (false, 0), "the drive stops");
+        fds.cpu_write(0x4025, 0x2E);
+        assert_eq!(fds.control, 0x06, "a write is ignored");
+        fds.cpu_write(0x4023, 0x83);
+        assert_eq!(fds.current_mirroring(), Mirroring::Vertical, "stays reset");
+        fds.cpu_write(0x4025, 0x2E);
+        assert_eq!(fds.current_mirroring(), Mirroring::Horizontal);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.

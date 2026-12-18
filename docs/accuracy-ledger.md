@@ -552,6 +552,7 @@ hardware passes all three lines.
 | --- | --- | --- | --- |
 | 1. `$4020-$402F`, `$4034-$403F` read | the dump: `$40`, the open bus, at each, and at `$4080-$408F` and `$4098-$409F` too | `$00` | open bus, at all four ranges |
 | 2. `$4030.D3` | FDS-Mirroring-Test, "$4030.D3 R"; the dump (`$4030` = `$08`) | 0 | `$4025.D3` |
+| 2, the same test's third line: `$4023.D0` = 0 | FDS-Mirroring-Test, "$4023.D0=0"; "`$4025` is set to `$06`" | `$4025` unchanged | reset to `$06` and held |
 
 ### EEPROM battery round trip (Datach / 24C02)
 
