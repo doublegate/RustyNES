@@ -305,6 +305,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         "SMB2J" => 304,
         "EDU2000" => 329,
         "KS7012" => 346,
+        "DREAMTECH01" => 521,
         "LH10" => 522,
         _ => return None,
     })
@@ -630,6 +631,7 @@ mod tests {
             ("UNL-SMB2J", 304),
             ("UNL-EDU2000", 329),
             ("UNL-KS7012", 346),
+            ("DREAMTECH01", 521),
             ("UNL-LH10", 522),
         ];
         for &(board, mapper) in cases {

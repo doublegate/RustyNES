@@ -161,6 +161,7 @@ mod m329_edu2000;
 mod m346_kaiser_ks7012;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
+mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
 mod m558_yc0309;
 mod m595_4mrom;
@@ -305,6 +306,7 @@ pub use m329_edu2000::Edu2000;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
+pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
@@ -1807,6 +1809,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         346 => Box::new(
             KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        521 => Box::new(
+            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         522 => Box::new(
