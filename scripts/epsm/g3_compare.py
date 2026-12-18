@@ -311,7 +311,8 @@ def common_kinds(group):
     """The envelope measures most recordings of a group were compared by: more
     than one on a tie, and then each is judged."""
     kinds = [r["envelope"][0] for r in group]
-    return [kind for kind in sorted(set(kinds)) if kinds.count(kind) == max(map(kinds.count, kinds))]
+    most = max(map(kinds.count, kinds))
+    return [kind for kind in sorted(set(kinds)) if kinds.count(kind) == most]
 
 
 def medians(first, clean, kind, recordings):
