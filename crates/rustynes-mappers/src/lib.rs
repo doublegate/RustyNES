@@ -147,6 +147,7 @@ mod m228_action52;
 mod m230_reset_multicart;
 mod m232_camerica_bf9096;
 mod m235_golden_game;
+mod m236_realtec_8031;
 mod m240_cne_multicart;
 mod m241_bxrom241;
 mod m244_cne_decathlon;
@@ -292,6 +293,7 @@ pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
 pub use m232_camerica_bf9096::Camerica232;
 pub use m235_golden_game::GoldenGame235;
+pub use m236_realtec_8031::Realtec8031;
 pub use m240_cne_multicart::Cne240;
 pub use m241_bxrom241::Bxrom241;
 pub use m244_cne_decathlon::Decathlon244;
@@ -1793,6 +1795,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         190 => Box::new(
             Ls670M190::new(prg_rom, chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        236 => Box::new(
+            Realtec8031::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         302 => Box::new(
