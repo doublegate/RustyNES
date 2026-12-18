@@ -1556,6 +1556,9 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
     }
     #[cfg(not(target_arch = "wasm32"))]
     rhythm_rom_picker(ui, state, config);
+    // The browser has no file path to keep: the ROM is uploaded each visit.
+    #[cfg(target_arch = "wasm32")]
+    ui.weak(crate::t!(SetRhythmWebNote));
     // v1.0.0 — per-APU-channel mute toggles (a studio/debug audio overlay).
     // Each checkbox flips one bit of `[audio] channel_mask`; the app pushes the
     // mask into the core under the emu lock on `apu_channels`. The default mask

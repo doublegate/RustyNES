@@ -40,8 +40,10 @@ cycle-accurate core later replaced.
 - **The EPSM's drums play with the user's own rhythm ROM (v3.7.5, in progress).**
   Settings, Audio, "EPSM rhythm ROM" on the desktop; in the browser, upload it like
   the FDS BIOS; in libretro, put `ym2608_adpcm_rom.bin` in the system directory.
-  RustyNES recognises the expected file by its SHA-256, warns about another
-  8 KiB file and refuses any other size, and an EPSM game without one says once
+  RustyNES recognises the expected file by its SHA-256, and on the desktop and in
+  libretro warns about another 8 KiB file and refuses any other size (in the
+  browser an 8 KiB upload without that fingerprint is taken as the FDS BIOS,
+  which has the same size), and an EPSM game without one says once
   that its drums are silent. RustyNES does not include the ROM. For netplay in
   RetroArch, both players need the same rhythm ROM, or neither: RetroArch
   compares whole save states, and without the ROM a drum never starts.

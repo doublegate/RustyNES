@@ -5073,6 +5073,12 @@ impl App {
             crate::wasm_io::log("EPSM rhythm ROM accepted (8192 bytes)");
             self.rhythm_rom_upload = Some(bytes);
             self.apply_epsm_rhythm_rom();
+            // On screen too: an EPSM game may be showing that its drums are
+            // silent, and nothing else would replace that notice.
+            self.ui
+                .set_status(crate::ui_shell::StatusMessage::success(crate::t!(
+                    SetRhythmRecognized
+                )));
             return;
         }
         if bytes.len() != FDS_BIOS_SIZE {
