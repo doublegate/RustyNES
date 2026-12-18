@@ -1,5 +1,7 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import java.time.Duration
 
 plugins {
     id("com.android.application")
@@ -310,10 +312,10 @@ android {
         // (seconds) and well below the job's limit: Gradle then fails the task,
         // which keeps the report upload, where a cancelled job loses it.
         unitTests.all {
-            it.timeout.set(java.time.Duration.ofMinutes(10))
+            it.timeout.set(Duration.ofMinutes(10))
             it.testLogging {
                 events("started", "passed", "skipped", "failed")
-                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                exceptionFormat = TestExceptionFormat.FULL
             }
         }
     }
