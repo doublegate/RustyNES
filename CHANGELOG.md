@@ -60,6 +60,18 @@ cycle-accurate core later replaced.
   choice shows the split's table (`T-DEBUGGER-MMC5-SPLIT-PEEK`). On mapper 163
   opening the view could change the picture of the running game; it no longer
   touches the board.
+- **Review findings on the v3.6.0 debugger and ripper** (`T-DAP-REVIEW-631`).
+  - Stepping over or out of a call, and the recorded call stack, are right when
+    the 6502's stack pointer wraps below `$00`. Stepping out could run for ever.
+  - `nsf-rip` follows the same wrap, and recognises a driver the game calls
+    several times a frame, or an init it runs more than once.
+  - The GDB stub takes compound `vCont` packets, which GDB sends for an ordinary
+    step, and no longer reports a breakpoint as an interrupt when the two
+    coincide.
+  - `rustynes stems` names the file when writing a track fails.
+  - Android: audio from before an interruption no longer plays when focus
+    returns. iOS: a failed save says why, and a write that makes no progress
+    ends as an error.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

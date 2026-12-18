@@ -235,6 +235,25 @@ fn llvm_mos_step_in_and_out() {
     step_in_and_out(LLVM_MOS);
 }
 
+/// A rebuilt `.dbg` differs from the committed one only where the program or
+/// the toolchain did: `build.py` removes cl65's process id and the modification
+/// times, which changed the file on every build.
+#[test]
+fn the_cc65_debug_file_records_no_build_residue() {
+    let text = std::fs::read_to_string(CC65.debug_path()).expect("the debug file");
+    let files: Vec<&str> = text.lines().filter(|l| l.starts_with("file\t")).collect();
+    assert!(files.len() > 10, "{} file records", files.len());
+    assert!(files.iter().any(|l| l.contains("name=\"dapdemo.c.s\"")));
+    for l in files {
+        assert!(l.contains("mtime=0x00000000"), "{l}");
+    }
+    for l in text.lines() {
+        if let Some((_, rest)) = l.split_once("name=\"dapdemo.c.") {
+            assert!(rest.starts_with("s\"") || rest.starts_with("o\""), "{l}");
+        }
+    }
+}
+
 #[test]
 fn a_breakpoint_on_a_line_without_code_moves_forward() {
     for fx in [CC65, LLVM_MOS] {

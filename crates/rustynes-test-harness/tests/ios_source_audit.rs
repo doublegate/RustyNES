@@ -155,6 +155,15 @@ fn durable_write_keeps_the_sequence_in_order() {
     let all = body(&src, "private static func writeAll(", "\n    }\n");
     assert!(all.contains("if errno == EINTR { continue }"), "{all}");
     assert!(all.contains("left -= n"), "{all}");
+    // v3.8.0 (`T-DAP-REVIEW-631`): a zero-byte write is an error, checked before
+    // the loop goes round again, or the save would spin for ever.
+    assert!(
+        at(all, "if n == 0 { throw Failure(", "zero-byte write") < at(all, "left -= n", "advance"),
+        "{all}"
+    );
+    // The app shows `localizedDescription`, which only a `LocalizedError` fills.
+    assert!(src.contains("struct Failure: LocalizedError"));
+    assert!(src.contains("var errorDescription: String? { description }"));
     // The directory barrier propagates real errors.
     let d = body(&src, "private static func syncDirectory(", "\n    }\n");
     assert!(d.contains("O_DIRECTORY"), "{d}");

@@ -20,12 +20,11 @@ The build runs in a temporary directory holding only a copy of dapdemo.c,
 so the debug info records the source as the relative name ``dapdemo.c``
 (llvm-mos additionally gets ``-fdebug-prefix-map`` so no build path is kept)
 and the working tree is never littered with compiler intermediates. Two
-builds on one machine give identical ROMs and an identical ELF; the cc65
-``.dbg`` differs (it records cl65's temporary file name and source
-modification times). The absolute paths ld65 records for cc65's own
-runtime files (where cc65 was built or installed) are rewritten to
-``cc65/<dir>/...`` by ``normalize_dbg``, so no machine's home directory is
-kept. The tests never compare fixture bytes; they drive whatever this script
+builds on one machine give identical files. ``normalize_dbg`` is what makes
+that true of the cc65 ``.dbg``: it removes the process id from cl65's temporary
+file name and the modification times, and rewrites the absolute paths ld65
+records for cc65's own runtime files (where cc65 was built or installed) to
+``cc65/<dir>/...``, so no machine's home directory is kept. The tests never compare fixture bytes; they drive whatever this script
 produced.
 """
 
@@ -64,17 +63,28 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> None:
 # and lib directories were on the machine that built cc65 or installed it.
 _CC65_PATH = re.compile(r'name="(?:[A-Za-z]:)?/[^"]*?/(asminc|cfg|include|lib|libsrc)/')
 
+# cl65's intermediate assembly and object files, named with its process id.
+_CL65_TEMP = re.compile(r'name="dapdemo\.c\.\d+\.\d+\.([so])"')
+
+_MTIME = re.compile(r"\bmtime=0x[0-9A-Fa-f]+")
+
 
 def normalize_dbg(text: str) -> str:
-    """Replace the absolute paths of cc65's own files in an ld65 debug file
-    with ``cc65/<dir>/...``.
+    """Remove what differs between two builds from an ld65 debug file.
+
+    cl65's temporary ``dapdemo.c.<pid>.<n>.s`` and ``.o`` become
+    ``dapdemo.c.s`` and ``dapdemo.c.o``, every modification time becomes 0 (a
+    debugger would use it to notice a changed source; ours does not read it),
+    and the absolute paths of cc65's own files become ``cc65/<dir>/...``.
 
     ld65 records the include and library files it read by absolute path, which
     put the building machine's home directory into a committed fixture (and
     made two machines' builds differ for no reason the tests care about). The
     debugger never opens those files: only ``dapdemo.c`` is a source it maps.
     """
-    return _CC65_PATH.sub(lambda m: f'name="cc65/{m.group(1)}/', text)
+    text = _CC65_PATH.sub(lambda m: f'name="cc65/{m.group(1)}/', text)
+    text = _CL65_TEMP.sub(lambda m: f'name="dapdemo.c.{m.group(1)}"', text)
+    return _MTIME.sub("mtime=0x00000000", text)
 
 
 def sha256(path: Path) -> str:

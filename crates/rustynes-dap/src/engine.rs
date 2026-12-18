@@ -96,6 +96,27 @@ struct Shadow {
     base: Option<u16>,
 }
 
+/// How far `s` sits above `mark` on the stack, in bytes: positive when the stack
+/// has climbed past `mark` (calls made there have returned), negative when it is
+/// deeper, zero at it.
+///
+/// `S` is eight bits and wraps: a program that puts its stack low in page 1
+/// pushes from `$0100` to `$01FF`, and there the plain comparison reads a deeper
+/// stack as one that has returned. Two values at least 192 apart are therefore
+/// taken to lie on either side of the wrap. Below that the plain order holds, so
+/// a function with more than half a page on the stack is still seen as one.
+const fn climb(s: u8, mark: u8) -> i16 {
+    const WRAPPED: i16 = 0xC0;
+    let d = s as i16 - mark as i16;
+    if d >= WRAPPED {
+        d - 0x100
+    } else if d <= -WRAPPED {
+        d + 0x100
+    } else {
+        d
+    }
+}
+
 /// One frame of a stack trace.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameView {
@@ -138,7 +159,9 @@ pub struct Engine {
     user: BTreeSet<u16>,
     entries: HashMap<u16, Vec<usize>>,
     hooks: HashMap<u16, Vec<usize>>,
-    temp: Option<(u16, u8)>,
+    /// The temporary breakpoint: an address and, when a call has to have
+    /// returned, the least `S` it counts at ([`climb`]).
+    temp: Option<(u16, Option<u8>)>,
     frames: Vec<Shadow>,
     seen: Option<(u16, u64)>,
     /// The per-frame host callback, if any, and the frame it last ran after.
@@ -479,7 +502,7 @@ impl Engine {
             // repeated calls at one depth stacked up old frames as fictitious
             // callers (Codex on #631). Returns are not hooked, so this is
             // where they are noticed.
-            while self.frames.last().is_some_and(|f| f.entry_s <= s) {
+            while self.frames.last().is_some_and(|f| climb(s, f.entry_s) >= 0) {
                 self.frames.pop();
             }
             for func in funcs {
@@ -520,11 +543,11 @@ impl Engine {
         }
     }
 
-    /// Drop frames that have returned: their entry `S` is below the current
+    /// Drop frames that have returned: the stack has climbed past their entry
     /// `S`.
     fn prune(&mut self) {
         let s = self.s();
-        while self.frames.last().is_some_and(|f| f.entry_s < s) {
+        while self.frames.last().is_some_and(|f| climb(s, f.entry_s) > 0) {
             self.frames.pop();
         }
     }
@@ -595,7 +618,7 @@ impl Engine {
             let pc = self.pc();
             if let Some((t, min_s)) = self.temp
                 && t == pc
-                && self.s() >= min_s
+                && min_s.is_none_or(|m| climb(self.s(), m) >= 0)
             {
                 return Stop::Step;
             }
@@ -623,7 +646,7 @@ impl Engine {
         }
     }
 
-    fn run_to(&mut self, addr: u16, min_s: u8, poll: &mut dyn FnMut() -> bool) -> Stop {
+    fn run_to(&mut self, addr: u16, min_s: Option<u8>, poll: &mut dyn FnMut() -> bool) -> Stop {
         self.temp = Some((addr, min_s));
         self.sync();
         let stop = self.resume(poll);
@@ -659,7 +682,7 @@ impl Engine {
             if self.peek(pc) == 0x20 {
                 let target = self.peek16(pc.wrapping_add(1));
                 if kind == StepKind::Over || !self.has_source(target) {
-                    match self.run_to(pc.wrapping_add(3), s_before, poll) {
+                    match self.run_to(pc.wrapping_add(3), Some(s_before), poll) {
                         Stop::Step => {}
                         other => return other,
                     }
@@ -684,7 +707,7 @@ impl Engine {
                             .as_ref()
                             .is_some_and(|i| i.stmt_at(hook).is_some())
                     {
-                        return self.run_to(hook, 0, poll);
+                        return self.run_to(hook, None, poll);
                     }
                 }
             } else {
@@ -700,7 +723,7 @@ impl Engine {
             }
             let info = self.info.as_ref().unwrap_or_else(|| unreachable!());
             if let Some(loc) = info.stmt_at(pc)
-                && (Some(loc) != start || pc == start_pc || self.s() > start_s)
+                && (Some(loc) != start || pc == start_pc || climb(self.s(), start_s) > 0)
             {
                 return Stop::Step;
             }
@@ -732,7 +755,7 @@ impl Engine {
             return self.step_instruction();
         };
         let ret = self.pushed_return(top.entry_s).wrapping_add(1);
-        self.run_to(ret, top.entry_s.wrapping_add(1), poll)
+        self.run_to(ret, Some(top.entry_s.wrapping_add(1)), poll)
     }
 
     /// The word a `JSR` pushed for a frame whose entry stack pointer is
@@ -879,7 +902,7 @@ fn render(bytes: &[u8], enc: Encoding) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Engine, Shadow, render};
+    use super::{Engine, Shadow, Stop, climb, render};
     use crate::debuginfo::Encoding;
     use rustynes_core::Nes;
 
@@ -895,6 +918,115 @@ mod tests {
         bytes.extend_from_slice(&prg);
         bytes.resize(16 + 16 * 1024 + 8 * 1024, 0);
         bytes
+    }
+
+    /// An engine stopped at `$C003` with its stack pointer at `s`. The `JSR`
+    /// there calls a routine that first calls itself again through the same
+    /// `JSR`, so `$C006`, its return address, is reached twice: once inside the
+    /// inner call's caller, two bytes deeper, and once for good.
+    fn recursing(s: u8) -> Engine {
+        let mut bytes = rom();
+        #[rustfmt::skip]
+        let code = [
+            0xEA, 0xEA, 0xEA,
+            0x20, 0x10, 0xC0,       // C003 JSR $C010
+            0xA5, 0x10,             // C006 LDA $10
+            0xF0, 0x03,             //      BEQ $C00D
+            0xC6, 0x10,             //      DEC $10
+            0x60,                   //      RTS
+            0x4C, 0x0D, 0xC0,       // C00D JMP $C00D
+            0xA5, 0x10,             // C010 LDA $10
+            0xD0, 0x05,             //      BNE $C019
+            0xE6, 0x10,             //      INC $10
+            0x4C, 0x03, 0xC0,       //      JMP $C003
+            0x60,                   // C019 RTS
+            0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+            0xA9, 0x00,             // C020 LDA #0
+            0x85, 0x10,             //      STA $10
+            0xA2, s,                //      LDX #s
+            0x9A,                   //      TXS
+            0x4C, 0x03, 0xC0,       //      JMP $C003
+        ];
+        bytes[16..16 + code.len()].copy_from_slice(&code);
+        bytes[16 + 0x3FFC] = 0x20;
+        let mut e = Engine::new(Nes::from_rom(&bytes).expect("rom"), None);
+        while e.pc() != 0xC003 {
+            e.step_instruction();
+        }
+        assert_eq!(e.s(), s);
+        e
+    }
+
+    /// A poll that gives up after ten frames, so that a temporary breakpoint
+    /// that never counts fails the test instead of running for ever.
+    fn ten_frames() -> impl FnMut() -> bool {
+        let mut n = 0;
+        move || {
+            n += 1;
+            n > 10
+        }
+    }
+
+    #[test]
+    fn the_stack_order_survives_the_wrap() {
+        for s in 0u8..=255 {
+            assert_eq!(climb(s, s), 0);
+            // A `JSR` and an `RTS` from anywhere, the wrap included.
+            assert_eq!(climb(s.wrapping_sub(2), s), -2, "{s:02X}");
+            assert_eq!(climb(s.wrapping_add(2), s), 2, "{s:02X}");
+        }
+        assert_eq!(climb(0x70, 0xFD), -0x8D, "a deep frame is still deeper");
+    }
+
+    /// Stepping over a call compares `S` with the caller's. With the stack at
+    /// `$01` the callee's is `$FF`, which is deeper and not a return.
+    #[test]
+    fn step_over_waits_for_the_outer_return_across_the_wrap() {
+        for s in [0x80, 0x03, 0x01, 0x00] {
+            let mut e = recursing(s);
+            let stop = e.run_to(0xC006, Some(s), &mut ten_frames());
+            assert_eq!(stop, Stop::Step, "S = {s:02X}");
+            assert_eq!((e.pc(), e.s()), (0xC006, s));
+        }
+    }
+
+    /// Stepping out waits for `S` to pass the frame's entry value. Entered at
+    /// `$FE` from `$00`, the return lands on `$00`, which is past it.
+    #[test]
+    fn step_out_stops_across_the_wrap() {
+        for s in [0x80, 0x01, 0x00] {
+            let mut e = recursing(s);
+            let entry = s.wrapping_sub(2);
+            let stop = e.run_to(0xC006, Some(entry.wrapping_add(1)), &mut ten_frames());
+            assert_eq!(stop, Stop::Step, "S = {s:02X}");
+            assert_eq!((e.pc(), e.s()), (0xC006, s));
+        }
+    }
+
+    /// The recorded frames across the wrap: the outer call stays while the
+    /// inner one runs, and both go once they have returned.
+    #[test]
+    fn recorded_frames_survive_the_wrap() {
+        for s in [0x80u8, 0x03, 0x01] {
+            let mut e = recursing(s);
+            e.entries.insert(0xC010, vec![0]);
+            let mut calls = 0;
+            while calls < 2 {
+                e.step_instruction();
+                calls += usize::from(e.pc() == 0xC010);
+            }
+            let entered: Vec<u8> = e.frames.iter().map(|f| f.entry_s).collect();
+            assert_eq!(
+                entered,
+                [s.wrapping_sub(2), s.wrapping_sub(4)],
+                "S = {s:02X}"
+            );
+            while e.pc() != 0xC00D {
+                e.step_instruction();
+            }
+            e.prune();
+            assert!(e.frames.is_empty(), "S = {s:02X}: {:?}", e.frames);
+        }
     }
 
     /// An engine one frame in, holding a shadow frame (entered at `S = $FF`,

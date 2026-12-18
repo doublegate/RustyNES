@@ -1246,7 +1246,14 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
      * (Android is little-endian, so this is the identity).
      */
     fun writeBytes(bytes: ByteArray) {
-        if (focusMuted) return // another app holds audio focus (AND-03)
+        if (focusMuted) {
+            // Another app holds audio focus (AND-03). What was still waiting for
+            // the track is from before the interruption: kept, it played as a
+            // stale fragment when focus came back (v3.8.0). Cleared here and not
+            // in the focus listener because the queue belongs to this thread.
+            queue.clear()
+            return
+        }
         if (bytes.isEmpty()) return
         wroteThisFrame = true
         val took = queue.offer(bytes) { buf ->
