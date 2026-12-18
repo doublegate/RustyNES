@@ -129,9 +129,10 @@ fn fds_4023_test_with_real_bios() {
         match addr {
             0x4030 => assert_eq!(dump(addr), 0x08, "$4030: only D3 set"),
             0x4033 => assert_eq!(dump(addr), 0xFF, "$4033"),
-            // $4032's undriven bits and $4091-$4097 are not compared: see the
-            // FDS batch in `docs/accuracy-ledger.md`.
-            0x4031 | 0x4032 | 0x4091..=0x4097 => {}
+            0x4032 => assert_eq!(dump(addr), 0x42, "$4032: motor off, disk in"),
+            // $4031 is whatever byte came last, and $4091-$4097 depend on what
+            // the sound unit powered up with.
+            0x4031 | 0x4091..=0x4097 => {}
             0x4040..=0x407F | 0x4090 => {
                 assert_eq!(dump(addr) & 0xC0, 0x40, "${addr:04X}: bits 7-6");
             }

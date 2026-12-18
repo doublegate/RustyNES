@@ -361,7 +361,8 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
 - **`$4089.7` holds the output level, not the wave**: the position moves on
   underneath. It holds a halted wave's level as well.
-- **`$4040-$407F` read with bits 7-6 = 01**, the open bus.
+- **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
+  `$4032` (`$42` with a disk in and the motor off).
 - **`$4023.D1` = 0 resets the channel** (`FdsAudio::set_enabled`): silent, with
   the volume gain, the wave position and the mod counter forced to 0. The other
   sound registers still take writes. **BestEffort**: hardware lets a note

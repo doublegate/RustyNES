@@ -2317,7 +2317,10 @@ impl Fds {
     /// re-read with the not-ready -> ready transition the BIOS waits for.
     fn read_drive_status_4032(&self) -> u8 {
         let inserted = self.inserted_side.is_some();
-        let mut v = 0u8;
+        // Bits 7-3 are not driven: "xxxx xPRD" on the wiki, $42 in the Twin
+        // Famicom dump, and $46 and $47 as a disk comes out (forum thread 26313).
+        // They hold the open bus, the $40 of the register's own address.
+        let mut v = 0x40u8;
         // bit 0: disk flag (0: inserted, 1: not inserted).
         if !inserted {
             v |= 0x01;
@@ -5627,6 +5630,19 @@ mod tests {
         fds.cpu_write(0x4080, 0xA0);
         run_cycles(&mut fds, 16 * 64);
         assert_ne!(fds.mix_audio(), 0);
+    }
+
+    #[test]
+    fn drive_status_4032_reads_open_bus_above_its_three_bits() {
+        // Forum thread 26313, on a Twin Famicom: $42 with a writable disk in
+        // and the motor off, then $47 with the disk out.
+        let mut fds = make_device(1);
+        assert_eq!(fds.cpu_read(0x4032), 0x42);
+        fds.set_disk_side(None);
+        assert_eq!(fds.cpu_read(0x4032), 0x47);
+        fds.set_disk_side(Some(0));
+        bios_start(&mut fds);
+        assert_eq!(fds.cpu_read(0x4032), 0x40, "ready");
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.

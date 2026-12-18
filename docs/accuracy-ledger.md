@@ -561,6 +561,7 @@ hardware passes all three lines.
 | 8. `$4089.7`, the hold | *FDS audio*, `$4089`; heard on hardware by rainwarrior (thread 10233, 2013) | the wave stopped | it runs on; only the level is held |
 | 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
 | 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
+| not listed: `$4032` bits 7-3 | the dump (`$42`); `$46` and `$47` as a disk comes out (thread 26313) | `00000` | `01000`, the open bus |
 
 What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
 at seven points of the batch, which separates the rows as given:
@@ -580,8 +581,7 @@ inside) keep their behaviour, as the maintainer decided on 2026-11-12.
 FDS-Mirroring-Test now passes all three lines (it passed one).
 `fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
 screens. The same dump shows registers outside the ten rows that still differ
-here, not changed: `$4032` reads its five undriven bits as open bus (`$42`;
-`$02` here), and `$4091`, `$4093`, `$4094`, `$4095` hold live values (`$00`
+here, not changed: `$4091`, `$4093`, `$4094`, `$4095` hold live values (`$00`
 here). Also unmodelled: the CRC error flag, `$4030.D4`, and the 4x envelope
 speed of `$4083.7`.
 
