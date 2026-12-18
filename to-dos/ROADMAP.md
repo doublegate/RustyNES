@@ -1462,7 +1462,7 @@ re-minted: `T-PS-dual-runahead` (ADR 0032; **DONE v3.1.0**), `T-MISTER-SAVESTATE
 | `T-PAL-EMPHASIS` | The PAL/Dendy emphasis red/green swap **DONE v3.1.0** | ACC-01 | v3.1.0 |
 | `T-COMPOSITE-ARTIFACTS` | Differential phase distortion and inter-pixel artifacts, an opt-in video option (D20) **DONE v3.1.0** (differential phase; the inter-pixel artifacts already existed in the signal-decode pass) | ACC-02 | v3.1.0 |
 | `T-MMC3-NEC-OVERRIDE` | The NEC rev B MMC3 as a per-game or config override (D20) **DONE v3.1.0** | ACC-13 | v3.1.0 |
-| `T-MAPPER-BREADTH-V3` | The missing families with real titles, both cores (D26). **v3.2.0 part DONE**: 17 oracle families (191 -> 208), 16 MiSTer boards; the rest is v3.8.0's | MAP-03, MAP-05, FB-1 | v3.2.0, v3.8.0 |
+| `T-MAPPER-BREADTH-V3` | The missing families with real titles, both cores (D26). **v3.2.0 part DONE**: 17 oracle families (191 -> 208), 16 MiSTer boards; the rest is v3.8.0's, scanned and listed on 2026-12-18 in [`plans/v3.8.0-plan.md`](plans/v3.8.0-plan.md), "Mappers" | MAP-03, MAP-05, FB-1 | v3.2.0, v3.8.0 |
 | `T-KNOWN-BLANK` | Triage the 52 KNOWN_BLANK dumps. **v3.2.0**: 41 remain; 10 Famicom-only carts boot on the Famicom model (`FAMICOM_WIRED`) | ACC-08, ACC-09 | v3.2.0 |
 | `T-CURATED-EVIDENCE` | BestEffort → Curated on local-dump evidence under D23's record. **DONE v3.2.0**: 47, 121, 154, 191 and 243 (`docs/compatibility.md`) | MAP-01 | v3.2.0 |
 | `T-DUMP-CORPUS` | Every implemented family with a dump in `$RUSTYNES_ROM_LIBRARY/` gets a recorded boot; nothing committed but snapshots (D21). **DONE v3.2.0**: the gap was the families with a library dump and nothing staged (154, 243, 268, 290; `external_coverage.rs` snapshots every staged dump), now staged and blessed | MAP-02 | v3.2.0 |
