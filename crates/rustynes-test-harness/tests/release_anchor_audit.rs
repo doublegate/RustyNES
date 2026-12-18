@@ -1135,6 +1135,48 @@ fn a_release_line_chain_does_not_skip_a_release() {
     );
 }
 
+/// Where a codename's opening quote stands in `win`, the text right after a
+/// version, or `None` when the first quote there is not one.
+///
+/// The gap between a version and its codename is punctuation and perhaps a
+/// date, it holds no letter, and it holds whitespace: `v3.7.4 "Mosaic"`,
+/// `v2.6.10** (2026-08-31) — **"Abeyance"`. A quote that follows the version
+/// with no space between closes a phrase that ends in the version, as in
+/// `the "Resolved in v3.7.4" section`. Until v3.8.0 that counted as an opening
+/// one, so the phrase failed the cut of the release it named
+/// (`T-ANCHOR-AUDIT-QUOTED-VERSION`).
+fn codename_quote(win: &str) -> Option<usize> {
+    let open = win.find('"')?;
+    let gap = &win[..open];
+    (gap.contains(char::is_whitespace) && !gap.contains(|c: char| c.is_ascii_alphabetic()))
+        .then_some(open)
+}
+
+#[test]
+fn a_quote_that_closes_at_the_version_is_not_a_codename() {
+    // What follows the version in each, as the scan sees it.
+    for closing in [
+        // The phrase that failed the v3.7.4 cut, and the same in emphasis.
+        "\" except two;",
+        "\", and \"Known issues\" below it",
+        "**\" (the section)",
+        // The badge the letter rule was written for.
+        "-blue.svg\" alt=\"Version\"",
+        "",
+        " with no quote at all",
+    ] {
+        assert_eq!(codename_quote(closing), None, "{closing:?}");
+    }
+    for (opening, at) in [
+        (" \"Mosaic\"", 1),
+        ("** (2026-08-31) -- **\"Abeyance\"**", 21),
+        ("\n\"Mosaic\"", 1),
+        (" \"\"", 1),
+    ] {
+        assert_eq!(codename_quote(opening), Some(at), "{opening:?}");
+    }
+}
+
 /// A codename quoted NEAR the current version, past a date or a dash, must
 /// still be the CHANGELOG's codename.
 ///
@@ -1177,7 +1219,9 @@ fn a_codename_near_the_current_version_is_the_changelog_codename() {
                 continue;
             }
             let win: String = after.chars().take(WINDOW).collect();
-            let Some(open) = win.find('"') else { continue };
+            let Some(open) = codename_quote(&win) else {
+                continue;
+            };
             // The gap between a version and its codename is punctuation and a
             // date -- ` "`, or `** (2026-09-01) -- **"`. It never contains a
             // LETTER. `README.md`'s version badge does: the URL continues
@@ -1185,10 +1229,8 @@ fn a_codename_near_the_current_version_is_the_changelog_codename() {
             // delimiter and the codename it yields is ` alt=`. Caught by this
             // check's own first run, before it shipped -- and the narrower rule
             // tried first, rejecting `=<>/`, did NOT catch it, because the
-            // offending gap holds none of them.
-            if win[..open].contains(|c: char| c.is_ascii_alphabetic()) {
-                continue;
-            }
+            // offending gap holds none of them. [`codename_quote`] has both
+            // this rule and the one for a quote that CLOSES at the version.
             let rest = &win[open + 1..];
             // An opening quote that never closes, or closes on nothing, is
             // MALFORMED -- not "this site states a version only". Continuing
