@@ -1770,7 +1770,7 @@ as UNIF, and runs when the same data carries a NES 2.0 header for 285.1.
 (45), `UNL-8237` (215), `UNL-8237A` (215.1) and `UNL-BB` (108) now resolve to
 families that already existed, and the fifteen boards above that have a UNIF
 name resolve too. A board name can now carry a NES 2.0 submapper, which
-`UNL-8237A` needs. Where a dump's last ROM chip is smaller than 16 KiB, the
+`UNL-8237A` needs, under any vendor prefix the mapper lookup accepts. Where a dump's last ROM chip is smaller than 16 KiB, the
 synthesized image repeats it on 55, 283 and 304, as 283's page describes; every
 other board keeps its zero padding. `UNL-SMB2J` names several boards; only
 304's is built, and an image larger than 48 KiB is refused.

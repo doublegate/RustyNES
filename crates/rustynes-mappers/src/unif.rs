@@ -83,9 +83,6 @@ pub struct UnifImage {
     pub board: String,
     /// iNES mapper id resolved from [`Self::board`] via [`board_to_mapper`].
     pub mapper_id: u16,
-    /// NES 2.0 submapper, where the board name identifies one
-    /// ([`board_to_submapper`]); 0 otherwise.
-    pub submapper: u8,
     /// PRG-ROM: `PRG0`..`PRGF` chunks concatenated in ascending index order.
     pub prg_rom: Vec<u8>,
     /// CHR-ROM: `CHR0`..`CHRF` concatenated (empty ⇒ the board uses CHR-RAM).
@@ -108,34 +105,37 @@ pub struct UnifImage {
 /// it is not the full UNIF board universe.
 #[must_use]
 pub fn board_to_mapper(board: &str) -> Option<u16> {
+    resolve_board(board).map(|(mapper, _)| mapper)
+}
+
+/// The NES 2.0 submapper a board name identifies, or 0 (v3.8.0).
+///
+/// One board in the table needs one: `UNL-8237A` is mapper 215 submapper 1
+/// (`NESdev` `INES_Mapper_215`). It is looked up from [`UnifImage::board`] when
+/// the header is built rather than stored in that struct, whose public fields
+/// cannot change before v4.0.0.
+fn board_to_submapper(board: &str) -> u8 {
+    resolve_board(board).map_or(0, |(_, name)| u8::from(name == "8237A"))
+}
+
+/// The mapper a `MAPR` name resolves to, with the table name that matched: the
+/// name as given, or without its vendor prefix.
+fn resolve_board(board: &str) -> Option<(u16, String)> {
     // Strip the NUL terminator(s) first, THEN trim — otherwise trailing
     // whitespace hidden behind a `\0` (e.g. "NES-NROM \0") would survive.
     let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
     // Try the name as-is, then with a leading vendor prefix stripped.
     if let Some(m) = lookup_board(&upper) {
-        return Some(m);
+        return Some((m, upper));
     }
     for prefix in ["NES-", "HVC-", "UNL-", "BMC-", "BTL-"] {
         if let Some(rest) = upper.strip_prefix(prefix)
             && let Some(m) = lookup_board(rest)
         {
-            return Some(m);
+            return Some((m, String::from(rest)));
         }
     }
     None
-}
-
-/// The NES 2.0 submapper a board name identifies, or 0 (v3.8.0).
-///
-/// One name in the table needs one: `UNL-8237A` is mapper 215 submapper 1
-/// (`NESdev` `INES_Mapper_215`).
-#[must_use]
-pub fn board_to_submapper(board: &str) -> u8 {
-    let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
-    match upper.as_str() {
-        "UNL-8237A" | "8237A" => 1,
-        _ => 0,
-    }
 }
 
 /// Exact (already-uppercased) board-name lookup. The board-name -> mapper-number
@@ -403,7 +403,6 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
     }
 
     let board = board.ok_or(UnifError::NoMapr)?;
-    let submapper = board_to_submapper(&board);
     let mapper_id =
         board_to_mapper(&board).ok_or_else(|| UnifError::UnknownBoard(board.clone()))?;
 
@@ -419,7 +418,6 @@ pub fn parse_unif(bytes: &[u8]) -> Result<UnifImage, UnifError> {
     Ok(UnifImage {
         board,
         mapper_id,
-        submapper,
         prg_rom,
         chr_rom,
         mirroring,
@@ -485,7 +483,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // marker); console type = 0 (NES).
     h[7] = ((((mapper >> 4) & 0x0F) as u8) << 4) | 0x08;
     // mapper bits 8-11, then the submapper in the high nibble.
-    h[8] = (((mapper >> 8) & 0x0F) as u8) | (img.submapper << 4);
+    h[8] = (((mapper >> 8) & 0x0F) as u8) | (board_to_submapper(&img.board) << 4);
     h[9] = (((prg_banks >> 8) & 0x0F) as u8) | ((((chr_banks >> 8) & 0x0F) as u8) << 4);
     // byte 10: PRG-RAM (low nibble) / PRG-NVRAM (high nibble) size shift
     // (size = 64 << shift). NES 2.0 byte 10 is authoritative — the iNES-1.0
@@ -662,7 +660,14 @@ mod tests {
     /// `UNL-8237A` reaches the cartridge as 215.1; its sibling stays 215.0.
     #[test]
     fn a_board_name_carries_its_submapper() {
-        for (name, sub) in [("UNL-8237A", 1u8), ("UNL-8237", 0)] {
+        for (name, sub) in [
+            ("UNL-8237A", 1u8),
+            ("8237a", 1),
+            // Every vendor prefix `board_to_mapper` accepts counts here too.
+            ("BMC-8237A", 1),
+            ("UNL-8237", 0),
+            ("BMC-8237", 0),
+        ] {
             let blob = build_unif(&[
                 (b"MAPR", format!("{name}\0").into_bytes()),
                 (b"PRG0", vec![0u8; 256 * 1024]),

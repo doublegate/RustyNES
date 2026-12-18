@@ -352,9 +352,7 @@ pub use sachen_discrete::{
     SachenTca01M143,
 };
 pub use tier::{MapperTier, mapper_tier};
-pub use unif::{
-    UnifError, UnifImage, board_to_mapper, board_to_submapper, parse_unif, unif_to_ines,
-};
+pub use unif::{UnifError, UnifImage, board_to_mapper, parse_unif, unif_to_ines};
 pub use waixing::{Waixing178, Waixing242, WaixingFs304M162, new_m253};
 
 /// Returns the crate version string.
