@@ -191,8 +191,11 @@ pub enum FilterModel {
     Clean,
 }
 
-/// 3-stage filter chain. The stages are model-dependent (see [`FilterModel`]);
-/// the default [`FilterModel::NesRf`] is HPF 90 Hz → LPF 14 kHz.
+/// The output filter chain: a high-pass and a low-pass.
+///
+/// The corners are model-dependent (see [`FilterModel`]); the default
+/// [`FilterModel::NesRf`] is HPF 90 Hz → LPF 14 kHz. A third slot, `hp2`, is kept
+/// unused for the save-state layout.
 #[derive(Debug, Clone, Copy)]
 pub struct FilterChain {
     pub(crate) hp1: OnePole,
@@ -210,7 +213,7 @@ impl FilterChain {
     /// Build the filter chain for a specific [`FilterModel`] at `sample_rate` Hz.
     ///
     /// No model has a second high-pass since v3.8.0. The stage stays in the struct,
-    /// bypassed (a 0 Hz corner, see [`Self::process`]), because the save-state
+    /// unused (a 0 Hz corner, see [`Self::process`]), because the save-state
     /// layout carries it. `Famicom` and `Clean` used a 1 Hz corner there before,
     /// which left a tail that faded over a second and no console circuit has.
     #[must_use]
@@ -237,24 +240,15 @@ impl FilterChain {
         }
     }
 
-    /// Process one sample through all three stages: two high-passes, then the
-    /// low-pass. Each stage's kind is fixed at construction, so this calls
-    /// [`OnePole::process_hpf`] / [`OnePole::process_lpf`] directly.
+    /// Process one sample: the high-pass, then the low-pass. `hp2` is not run: no
+    /// model has a second high-pass since v3.8.0, and a loaded state's is retired
+    /// (`read_filter` in the `snapshot` module). Each stage's kind is fixed at
+    /// construction, so this calls [`OnePole::process_hpf`] /
+    /// [`OnePole::process_lpf`] directly.
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
         let a = self.hp1.process_hpf(x);
-        // A 0 Hz corner (coefficient exactly 1) means "no such stage". Running it
-        // would be `y = prev_out + x - prev_in`, which keeps any offset a save
-        // state from v3.7.5 left between the two forever, so the stage is skipped
-        // and follows its input.
-        let b = if self.hp2.coeff < 1.0 {
-            self.hp2.process_hpf(a)
-        } else {
-            self.hp2.prev_in = a;
-            self.hp2.prev_out = a;
-            a
-        };
-        self.lp.process_lpf(b)
+        self.lp.process_lpf(a)
     }
 
     /// Reset filter state.
@@ -339,17 +333,18 @@ mod tests {
                 let mut chain = FilterChain::for_model(fs, model);
                 let w = 2.0 * core::f64::consts::PI * hz / f64::from(fs);
                 let (mut re, mut im) = (0.0_f64, 0.0_f64);
-                // One second to settle, then one second: whole cycles at every `hz`.
-                for n in 0..2 * fs {
+                // Half a second to settle, then half a second: whole cycles at
+                // every `hz`.
+                for n in 0..fs {
                     let phase = w * f64::from(n);
                     #[allow(clippy::cast_possible_truncation)]
                     let y = f64::from(chain.process(libm::sin(phase) as f32));
-                    if n >= fs {
+                    if n >= fs / 2 {
                         re += y * libm::sin(phase);
                         im += y * libm::cos(phase);
                     }
                 }
-                let gain = 2.0 * libm::sqrt(re * re + im * im) / f64::from(fs);
+                let gain = 4.0 * libm::sqrt(re * re + im * im) / f64::from(fs);
                 let high = (hz / corner) / libm::sqrt(1.0 + (hz / corner) * (hz / corner));
                 let low = 1.0 / libm::sqrt(1.0 + (hz / 14_000.0) * (hz / 14_000.0));
                 let off_db = 20.0 * libm::log10(gain / (high * low));
@@ -359,20 +354,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// A v3.7.5 state carries the 440 Hz stage's history. The bypass must drop it,
-    /// not hold it as a constant offset.
-    #[test]
-    fn an_old_second_stage_leaves_no_offset() {
-        let mut chain = FilterChain::new(44_100);
-        chain.hp2.prev_in = 0.4;
-        chain.hp2.prev_out = -0.3;
-        let mut last = 1.0;
-        for _ in 0..44_100 {
-            last = chain.process(0.0);
-        }
-        assert!(last.abs() < 1e-6, "{last}");
     }
 
     /// A step dies away at the 90 Hz stage's rate: gone in a tenth of a second. A
