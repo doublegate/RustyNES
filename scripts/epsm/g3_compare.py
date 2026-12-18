@@ -41,11 +41,11 @@ Per note, the onset difference most recordings share (within 0.2 ms) is taken
 as the result, and every other number is the median over those recordings.
 The count of agreeing recordings is printed with each note.
 
-The plan's starting values (1 ms, 0.95, 5 cents) are not thresholds yet: the
-first run is a measurement, and the maintainer sets the thresholds from its
-numbers. So this prints the distribution and the harness's own sensitivity
+It prints the distribution of every metric and the harness's own sensitivity
 (MesenCE's recording against copies of itself delayed by known times and
-resampled by known pitch shifts) and judges nothing.
+resampled by known pitch shifts). With ``--gate`` it also judges every note
+against ``LIMITS``, which the maintainer set from the first measurement
+(plan, G3), and exits 1 if any note fails.
 """
 
 import argparse
@@ -294,6 +294,42 @@ def consensus(per_run):
     return out
 
 
+# Set by the maintainer from the first measurement (2026-12-18; plan, G3). A
+# threshold may be tightened later, never loosened to admit a result.
+LIMITS = {
+    "onset_ms": 1.5,
+    "cents": 1.0,
+    "corr": 0.99,
+    "flat_db": 0.5,
+    "nrmse": 0.1,
+    "centroid": (0.75, 1.33),
+}
+
+
+def failures(row):
+    """What keeps one note from passing the gate; empty when it passes."""
+    if "missing" in row:
+        return ["not found in any agreeing recording"]
+    out = []
+    if abs(row["onset_ms"]) > LIMITS["onset_ms"]:
+        out.append(f"onset {row['onset_ms']:.2f} ms")
+    kind, value = row["envelope"]
+    if kind == "corr" and value < LIMITS["corr"]:
+        out.append(f"envelope correlation {value:.3f}")
+    # The SSG's level is the documented choice (0.25 of an FM operator), not
+    # MesenCE's, so its flat-envelope level is reported and not gated.
+    if kind == "flat" and row["unit"] != "ssg" and abs(value) > LIMITS["flat_db"]:
+        out.append(f"level {value:.2f} dB")
+    if kind == "nrmse" and value > LIMITS["nrmse"]:
+        out.append(f"envelope error {value:.3f}")
+    if "cents" in row and abs(row["cents"]) > LIMITS["cents"]:
+        out.append(f"pitch {row['cents']:.2f} cents")
+    low, high = LIMITS["centroid"]
+    if "centroid_ratio" in row and not low <= row["centroid_ratio"] <= high:
+        out.append(f"centroid {row['centroid_ratio']:.3f}")
+    return out
+
+
 def summarise(rows):
     def stats(values):
         values = [v for v in values if v is not None and np.isfinite(v)]
@@ -319,6 +355,9 @@ def main():
         "--manifest", type=Path, default=HERE.parent.parent / "tests/roms/epsm/epsm_notes.json"
     )
     parser.add_argument("--json", type=Path, help="write every number here too")
+    parser.add_argument(
+        "--gate", action="store_true", help="judge every note against LIMITS; exit 1 if any fails"
+    )
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     ours = highpass(load_rustynes(args.rustynes))
@@ -342,6 +381,13 @@ def main():
     sens = sensitivity(theirs, manifest)
     if args.json:
         args.json.write_text(json.dumps({"notes": rows, "sensitivity": sens}, indent=1) + "\n")
+    if args.gate:
+        failed = [(r["name"], failures(r)) for r in rows if failures(r)]
+        for name, why in failed:
+            print(f"FAIL {name}: {'; '.join(why)}")
+        print(f"G3: {len(rows) - len(failed)} of {len(rows)} notes pass")
+        if failed:
+            return 1
     print("harness sensitivity (MesenCE against shifted copies of itself):")
     for key, value in sens.items():
         if isinstance(value, list):
