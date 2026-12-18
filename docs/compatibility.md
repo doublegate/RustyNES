@@ -228,7 +228,7 @@ edge-case 2 and `crates/rustynes-test-harness/src/bin/{repro_smb3,smb3_dma_trace
 | Sunsoft 5B (3 channels) | **Landed** (`m069_sunsoft_fme7.rs`, `Mapper::mix_audio`) | Gimmick! |
 | Namco 163 (1-8 channels) | **Landed** (`m019_namco163.rs`, `Mapper::mix_audio`) | Several Japanese RPGs |
 | FDS (wavetable + envelope) | **Landed** | 2C33 — 64-entry wavetable + 32-step modulation + envelopes + master volume; behind `mapper-audio` |
-| EPSM, expansion port (YMF288: 6 FM, 3 SSG, 6 drums) | **Landed** (v3.7.5, `rustynes_apu::ymf288`; `docs/epsm.md`) | Homebrew and hacks with an NES 2.0 header naming the EPSM (extended console type `$4`). Drums need the user's rhythm ROM. Not in the MiSTer core. |
+| EPSM, expansion port (YMF288: 6 FM, 3 SSG, 6 drums) | **Landed** (v3.7.5, `rustynes_apu::ymf288`; [`docs/epsm.md`](epsm.md)); not behind `mapper-audio` | Homebrew and hacks with an NES 2.0 header naming the EPSM (extended console type `$4`). Drums need the user's rhythm ROM. Not in the MiSTer core. |
 
 ## Game compatibility goals (v1.0)
 

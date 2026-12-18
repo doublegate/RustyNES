@@ -156,7 +156,7 @@ this project previously mislabeled the second as the first.
 
 | Reference emulator | License | Documented use |
 | --- | --- | --- |
-| Mesen2 / MesenCE | GPL-3.0-or-later | Derivation (§1) **and** oracle |
+| Mesen2 / MesenCE | GPL-3.0-or-later | Derivation (§1) **and** oracle; for the v3.7.5 EPSM, oracle only (the MesenCE 2.2.1 binary) |
 | puNES | GPL-2.0-or-later | Derivation (§1) **and** oracle |
 | FCEUX | GPL-2.0-or-later | Derivation (§1) **and** oracle |
 | Nestopia UE | GPL-2.0-or-later | Derivation (§1, FME-7/5B) **and** oracle |
@@ -377,17 +377,17 @@ earlier document did.
   plus an exact-141/141 CI gate. TriCNES (MIT) is retained as the original
   cross-reference; this is an attribution/fidelity matter, not a GPL one.
 
----
-
 ### The EPSM's YMF288 (v3.7.5): its sources, as the author states them
 
-`crates/rustynes-apu/src/ymf288.rs` and `ymf288/` were written for v3.7.5 from
+`crates/rustynes-apu/src/ymf288.rs` and the modules in
+`crates/rustynes-apu/src/ymf288/` were written for v3.7.5 from
 Yamaha's documents (the YMF288 data sheet and the YM2608 application manual and
 data sheet), the nesdev wiki's EPSM pages, the Dialogic ADPCM application note
 (1988) for the rhythm decoder's step table, and measurements of two released
 emulator *binaries* run as black boxes: MAME 0.289 (FM details and the drum
 decoder, from register scripts and sample data written for this project) and
-MesenCE 2.2.1 (the board's interrupt, levels and gate G3's comparison). No
+MesenCE 2.2.1 (the board's interrupt and levels, and a note-by-note
+comparison of pitch, timing and loudness). No
 emulator or synthesis-library source was read for it: not MAME's, MesenCE's,
 ymfm, Nuked-OPN, Genesis Plus GX, openMSX or any other. Where the documents and
 a black box disagree, the code follows the documents, and each disagreement is
@@ -395,6 +395,8 @@ listed in [`docs/epsm.md`](epsm.md). Yamaha's documents and rhythm ROM are not
 in the repository. This is the author's account and has not been reviewed by
 anyone outside the project; it is recorded so that a reviewer can check it,
 not as a certification.
+
+---
 
 ## 5. Incorporated permissive components
 

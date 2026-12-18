@@ -218,9 +218,10 @@ the frontend's unit tests cannot obtain the real config path at all
   for the few carts that depend on it.
 - **The EPSM** (v3.7.5), the Expansion Port Sound Module: a Yamaha YMF288 on
   the expansion port, with six FM channels, three SSG channels and six drums,
-  in pure Rust from Yamaha's documents. The drums play from the user's own
-  copy of Yamaha's rhythm ROM, which RustyNES does not include; see
-  [`docs/epsm.md`](docs/epsm.md).
+  in pure Rust from Yamaha's documents, the nesdev wiki and black-box
+  measurements ([sources](docs/originality-and-provenance.md)). The drums play
+  from the user's own copy of Yamaha's rhythm ROM, which RustyNES does not
+  include; see [`docs/epsm.md`](docs/epsm.md).
 
 ### Playing
 
@@ -474,8 +475,8 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.7.5:** EPSM, through a pure-Rust YMF288 written from Yamaha's documents,
-  and nothing else. The MiSTer core has no EPSM in this release.
+- **v3.7.5:** EPSM, through a pure-Rust YMF288 written from documentation and
+  black-box measurements, and nothing else. The MiSTer core has no EPSM in this release.
 - **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.
 - **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation

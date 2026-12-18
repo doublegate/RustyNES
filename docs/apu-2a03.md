@@ -497,12 +497,15 @@ The bus attaches it when a valid NES 2.0 header names extended console type
 `$4`, clocks it at 8 MHz against the master clock, and feeds its writes from
 `$401C-$401F` or the `$4016` protocol. Its spec is [`docs/epsm.md`](epsm.md).
 
-Its sound joins the console's differently from the chips in the table above.
+It is not behind the `mapper-audio` feature: every build that has the header
+attaches and clocks it, `no_std` ones included.
+
+Its sound joins the console's differently from the six cartridge chips.
 On the hardware the board's audio has its own output stage, so here it is a
 second input of the band-limited buffer (`BoardInput` in `blip.rs`), added
 **after** the console's analog filter model with a 10 Hz DC blocker of its
-own, so the console's high-pass filters do not thin its bass. The chip's two
-sides are averaged (the console's output is mono). The level is 1.0 of the
+own, so the console's high-pass filters do not thin its bass. The chip's left
+and right outputs are averaged (the console's output is mono). The level is 1.0 of the
 chip's full scale against the mixer's units, or 1.5 with the "Louder EPSM"
 setting (`EPSM_MIX_LEVEL`, `EPSM_LOUDER_LEVEL`); the expansion channel's mute
 and volume apply to it, and the debugger can mute each of its fifteen voices.
