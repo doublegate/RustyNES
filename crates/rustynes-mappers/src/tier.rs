@@ -312,7 +312,8 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // mapper 11 with a resistor on CPU D0. 285 read two sentences of its
         // page against a dump, and 304's IRQ length is one the page itself
         // attributes to an emulator.
-        | 55 | 103 | 125 | 144 | 167 | 190 | 236 | 265 | 283 | 285 | 300 | 302 | 304 | 314 | 329 | 332 | 346 | 389 | 521 | 522 => {
+        | 55 | 103 | 125 | 144 | 167 | 190 | 236 | 265 | 283 | 285 | 300 | 302 | 304 | 314 | 329
+        | 332 | 346 | 389 | 521 | 522 => {
             Some(MapperTier::BestEffort)
         }
 

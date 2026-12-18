@@ -25,6 +25,21 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **Twenty more mapper families, 222 to 242, all BestEffort** (v3.8.0,
+  3.8-S3 batch A): 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
+  304, 314, 329, 332, 346, 389, 521 and 522. They are multicarts,
+  FDS-to-cartridge conversions and educational cartridges. Each is written from
+  its NESdev page with a test per documented rule, and was booted on local dumps
+  to a picture that was looked at. No accuracy claim is made for them. The table
+  in `docs/mappers.md` lists them with the choices their pages leave open.
+- **UNIF files for 23 more board names load.** Six belong to families that were
+  already supported (59, 108, 215 with its submapper 1, 226, 45); the rest are
+  the new families above. One limit: the name BMC-A65AS covers two
+  incompatible boards, and a UNIF file cannot say which, so a JY-066 image
+  needs a NES 2.0 header (mapper 285, submapper 1) to run.
+
 ### Fixed
 
 - **An Android unit test could hang the CI job.** The test that a screenshot is

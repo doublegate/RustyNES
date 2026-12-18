@@ -282,6 +282,31 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "CALTRON6IN1": 41,
     "MAGICFLOOR": 218,
     "RET-CUFROM": 29,
+    # v3.8.0: read from the NESdev board pages and the wiki's "UNIF to NES 2.0
+    # Mapping" page, not from an emulator's table (unif.rs, same batch).
+    "D1038": 59,
+    "GHOSTBUSTERS63IN1": 226,
+    "SUPERHIK8IN1": 45,
+    "8237": 215,
+    "8237A": 215,
+    "BB": 108,
+    "MARIO1-MALEE2": 55,
+    "LH32": 125,
+    "70IN1": 236,
+    "70IN1B": 236,
+    "T-262": 265,
+    "GS-2004": 283,
+    "GS-2013": 283,
+    "A65AS": 285,
+    "190IN1": 300,
+    "KS7057": 302,
+    "SMB2J": 304,
+    "64IN1NOREPEAT": 314,
+    "EDU2000": 329,
+    "WS": 332,
+    "KS7012": 346,
+    "DREAMTECH01": 521,
+    "LH10": 522,
 }
 
 
@@ -331,6 +356,7 @@ FAMILY: dict[int, str] = {
     45: "GA23C",
     47: "SpikeVBall-NWC",
     48: "TaitoTC0690",
+    55: "Malee2",  # v3.8.0
     58: "Multicart58",
     59: "BMC-T3H53",  # v3.7.2
     60: "Multicart60",
@@ -371,6 +397,7 @@ FAMILY: dict[int, str] = {
     97: "Irem-TamSan",
     99: "VsSystem",
     101: "JalecoJF10",
+    103: "FDS-Conversion-RAM16K",  # v3.8.0
     105: "NES-EVENT",
     107: "MagicDragon",
     108: "FDS-Conversion",  # v3.7.2
@@ -380,11 +407,13 @@ FAMILY: dict[int, str] = {
     118: "TxSROM-TLSROM",
     119: "TQROM",
     121: "KashengA9711",
+    125: "Whirlwind-LH32",  # v3.8.0
     132: "TXC132",
     133: "SachenSA72008",
     137: "Sachen8259D",
     140: "JalecoJF11-14",
     143: "SachenTCA01",
+    144: "ColorDreams-D0",  # v3.8.0
     145: "SachenSA72007",
     146: "Sachen-NINA",
     147: "Sachen3018-JV001",
@@ -398,6 +427,7 @@ FAMILY: dict[int, str] = {
     159: "BandaiLZ93D50-24C01",
     162: "WaixingFS304",
     163: "NanjingFC001",
+    167: "Subor",  # v3.8.0
     174: "NTDEC-5in1",
     177: "Hengedianzi",
     178: "WaixingEdu",
@@ -406,6 +436,7 @@ FAMILY: dict[int, str] = {
     183: "ShuiGuanPipe",  # v3.7.4
     184: "Sunsoft1",
     185: "CNROM-Lock",
+    190: "74LS670",  # v3.8.0
     191: "Waixing191",
     192: "WaixingFS308",
     194: "Waixing194",
@@ -434,6 +465,7 @@ FAMILY: dict[int, str] = {
     232: "Camerica-Quattro",
     233: "BMC-42in1",
     234: "Maxi15",
+    236: "Realtec8031",  # v3.8.0
     240: "C-E-Multicart",
     241: "BxROM-Pirate",
     242: "Waixing43in1",
@@ -441,8 +473,21 @@ FAMILY: dict[int, str] = {
     246: "FongShenBang",
     249: "WaixingT9552",
     250: "Nitra",
+    265: "BMC-T-262",  # v3.8.0
+    283: "BMC-GS-2004",  # v3.8.0
+    285: "BMC-A65AS",  # v3.8.0
+    300: "BMC-190in1",  # v3.8.0
+    302: "Kaiser-KS7057",  # v3.8.0
+    304: "FDS-Conversion-09-034A",  # v3.8.0
+    314: "BMC-64in1NoRepeat",  # v3.8.0
     319: "HP-898F",  # v3.7.2
+    329: "EDU2000",  # v3.8.0
+    332: "BMC-WS",  # v3.8.0
+    346: "Kaiser-KS7012",  # v3.8.0
+    389: "Caltron389",  # v3.8.0
     487: "AVE-NINA-08",  # v3.7.4
+    521: "DREAMTECH01",  # v3.8.0
+    522: "Whirlwind-LH10",  # v3.8.0
     552: "TaitoX1-017-552",  # v3.7.4
     558: "YC-03-09",  # v3.7.2
     595: "NES-4MROM-512",  # v3.7.4
@@ -464,10 +509,10 @@ def mapper_dir_name(mapper: int) -> str:
 # embedded fallback (absorbs categorize_screenshots' static table).
 # --------------------------------------------------------------------------- #
 
-# Matches tier.rs at v3.7.4: 51 Core / 130 Curated / 41 BestEffort (v3.2.0
+# Matches tier.rs at v3.8.0: 51 Core / 130 Curated / 61 BestEffort (v3.2.0
 # promoted 47, 121, 154, 191 and 243 under D23; v3.7.2 added 59, 108, 196,
 # 199, 216, 222, 224, 319 and 558 to BestEffort; v3.7.4 added 183, 487, 552,
-# 595 and 682). Used only if that file
+# 595 and 682; v3.8.0 added twenty page-written boards). Used only if that file
 # cannot be parsed.
 _FALLBACK_CORE = {
     0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13, 16, 18, 19, 21, 22, 23, 24, 25, 26,
@@ -493,6 +538,9 @@ _FALLBACK_BEST_EFFORT = {
     59, 108, 196, 199, 216, 222, 224, 319, 558,
     # v3.7.4
     183, 487, 552, 595, 682,
+    # v3.8.0
+    55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302, 304, 314, 329,
+    332, 346, 389, 521, 522,
 }
 
 SPECIAL_EXTERNAL = {"fds", "pc10", "vs-system"}
