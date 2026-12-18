@@ -1024,7 +1024,9 @@ fn the_mutes_survive_power_and_reset() {
 
 /// A hash (FNV-1a's, a whole sample at a time) of the note sequence's audio, as played by
 /// `the_note_sequence_is_deterministic`. Measured against `MesenCE` by gate G3 on
-/// 2026-12-18; update it only after re-running G3.
+/// 2026-12-18; update it only after re-running G3. The filter coefficients come
+/// from the platform's `sin`, `cos` and `exp`: the value holds on `x86_64` and
+/// `aarch64` Linux, which is where CI runs it.
 const NOTES_SOUND: u64 = 0xc839_89a6_4de0_0979;
 
 /// Gate G3's note sequence: every FM, SSG and rhythm voice in turn.

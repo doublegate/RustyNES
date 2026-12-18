@@ -37,9 +37,11 @@ measured:
 **Several MesenCE recordings.** MesenCE is recorded in real time, and its
 recording gains or loses a few frames at random, more often the longer it runs;
 a note it hits is lost for that recording. So it is recorded several times.
-Per note, the onset difference most recordings share (within 0.2 ms) is taken
-as the result, and every other number is the median over those recordings.
-The count of agreeing recordings is printed with each note.
+Per note, the recordings are compared with each other, never with RustyNES: two
+hold the same note when its onset agrees within 0.2 ms and its envelope all
+through. The figures are medians over the largest group in which every pair
+matches, whose size is printed with each note; of several groups of that size
+the worst judged counts. ``--gate`` needs a group of at least two.
 
 It prints the distribution of every metric and the harness's own sensitivity
 (MesenCE's recording against copies of itself delayed by known times and
@@ -144,7 +146,8 @@ def find_notes(x, manifest):
     floor = max(loud * 0.05, 1e-4)
     anchor = first_sound(x, int(5 * FRAME), len(x), floor)
     if anchor is None:
-        sys.exit("no marker found in a recording")
+        # An empty or broken recording holds no note; the others still count.
+        return [(None, None)] * len(notes)
     anchor_frame = notes[0]["marker_frame"]
     found = []
     for note in notes:
@@ -281,44 +284,62 @@ def same_note(a, b):
     return bool(np.max(np.abs(x - y)) <= 0.05 * max(np.max(x), np.max(y), 1e-12))
 
 
+def largest_groups(rows):
+    """Every largest set of recordings in which each pair holds the same note.
+    Matching is not transitive, so one recording's matches need not match each
+    other."""
+    matches = [{j for j, b in enumerate(rows) if j != i and same_note(a, b)} for i, a in enumerate(rows)]
+    groups = []
+
+    def grow(group, candidates, excluded):
+        if not candidates and not excluded:
+            groups.append(group)
+        for i in sorted(candidates):
+            grow(group | {i}, candidates & matches[i], excluded & matches[i])
+            candidates = candidates - {i}
+            excluded = excluded | {i}
+
+    grow(frozenset(), set(range(len(rows))), set())
+    most = max(len(group) for group in groups)
+    return [[rows[i] for i in sorted(group)] for group in groups if len(group) == most]
+
+
+def medians(first, clean, recordings):
+    """One note's figures over one group of recordings."""
+    med = lambda f: float(np.median([f(r) for r in clean]))  # noqa: E731
+    row = {"name": first["name"], "unit": first["unit"], "tonal": first["tonal"]}
+    row["recordings"] = [len(clean), recordings]
+    row["onset_ms"] = med(lambda r: r["onset_ms"])
+    kinds = [r["envelope"][0] for r in clean]
+    # On a tie, "nrmse" before "flat": a flat SSG level is reported, not gated.
+    kind = max(sorted(set(kinds), reverse=True), key=kinds.count)
+    row["envelope"] = (kind, float(np.median([r["envelope"][1] for r in clean if r["envelope"][0] == kind])))
+    row["level_db"] = med(lambda r: r["level_db"])
+    if "cents" in clean[0]:
+        row["cents"] = med(lambda r: r["cents"])
+        row["f0_hz"] = [med(lambda r: r["f0_hz"][0]), med(lambda r: r["f0_hz"][1])]
+    if "cents_vs_doc" in clean[0]:
+        row["cents_vs_doc"] = [med(lambda r: r["cents_vs_doc"][0]), med(lambda r: r["cents_vs_doc"][1])]
+    if "centroid_ratio" in clean[0]:
+        row["centroid_ratio"] = med(lambda r: r["centroid_ratio"])
+    return row
+
+
 def consensus(per_run):
-    """Per note, the largest group of recordings that hold the same note, and
-    its medians.
+    """Per note, its figures over the largest group of recordings that match
+    each other. Of several groups of that size, the worst judged counts, so
+    neither a tie nor the order of the files can pass a note.
 
     ``per_run`` holds one ``measure`` result per MesenCE recording.
     """
     out = []
     for i, first in enumerate(per_run[0]):
         rows = [run[i] for run in per_run if "onset_ms" in run[i]]
-        row = {"name": first["name"], "unit": first["unit"], "tonal": first["tonal"]}
         if not rows:
-            row["missing"] = "in every recording"
-            out.append(row)
+            out.append({k: first[k] for k in ("name", "unit", "tonal")} | {"missing": "in every recording"})
             continue
-        onsets = np.array([r["onset_ms"] for r in rows])
-        agree = np.array([[same_note(a, b) for b in rows] for a in rows])
-        # The largest group; between groups of one size, the one furthest from
-        # RustyNES, so that neither the order of the files nor a tie can pass a
-        # note that another recording would fail.
-        size = agree.sum(axis=1)
-        pick = max(np.nonzero(size == size.max())[0], key=lambda k: (abs(onsets[k]), onsets[k]))
-        clean = [r for r, same in zip(rows, agree[pick]) if same]
-        row["recordings"] = [len(clean), len(per_run)]
-        med = lambda f: float(np.median([f(r) for r in clean]))  # noqa: E731
-        row["onset_ms"] = med(lambda r: r["onset_ms"])
-        kinds = [r["envelope"][0] for r in clean]
-        # A tie goes to the first in name order, so a run is repeatable.
-        kind = max(sorted(set(kinds)), key=kinds.count)
-        row["envelope"] = (kind, float(np.median([r["envelope"][1] for r in clean if r["envelope"][0] == kind])))
-        row["level_db"] = med(lambda r: r["level_db"])
-        if "cents" in clean[0]:
-            row["cents"] = med(lambda r: r["cents"])
-            row["f0_hz"] = [med(lambda r: r["f0_hz"][0]), med(lambda r: r["f0_hz"][1])]
-        if "cents_vs_doc" in clean[0]:
-            row["cents_vs_doc"] = [med(lambda r: r["cents_vs_doc"][0]), med(lambda r: r["cents_vs_doc"][1])]
-        if "centroid_ratio" in clean[0]:
-            row["centroid_ratio"] = med(lambda r: r["centroid_ratio"])
-        out.append(row)
+        judged = [medians(first, group, len(per_run)) for group in largest_groups(rows)]
+        out.append(max(judged, key=lambda row: (len(failures(row)), abs(row["onset_ms"]), str(row))))
     return out
 
 
@@ -402,8 +423,11 @@ def main():
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     ours = highpass(load_rustynes(args.rustynes))
     recordings = [highpass(load_mesence(path)) for path in args.mesence]
-    rows = consensus([measure(ours, theirs, manifest) for theirs in recordings])
-    theirs = recordings[0]
+    per_run = [measure(ours, theirs, manifest) for theirs in recordings]
+    rows = consensus(per_run)
+    # The harness tests itself on the recording in which it found most notes.
+    found = [sum("onset_ms" in row for row in run) for run in per_run]
+    theirs = recordings[int(np.argmax(found))]
     print(f"{'note':22} {'agree':>5} {'onset ms':>9} {'envelope':>16} {'level dB':>9} {'cents':>8} {'vs doc (ours, theirs)':>22} {'centroid':>9}")
     for r in rows:
         if "missing" in r:

@@ -25,7 +25,7 @@
 
 #![no_main]
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use libfuzzer_sys::fuzz_target;
 use rustynes_apu::ymf288::{EPSM_CLOCK_HZ, RHYTHM_ROM_SIZE, Ymf288};
@@ -59,7 +59,9 @@ fn offer(state: &[u8], used: &Ymf288) {
     in_range(&chip);
 }
 
-fuzz_target!(|data: &[u8]| {
+/// What every input starts from, built once: synthetic rhythm data, a chip that
+/// has been running, and one with that ROM and a drum sounding.
+static CHIPS: LazyLock<(Arc<[u8; RHYTHM_ROM_SIZE]>, Ymf288, Ymf288)> = LazyLock::new(|| {
     // A chip that is not in its power-on state, so that a refusal that resets
     // anything shows.
     let rom: Arc<[u8; RHYTHM_ROM_SIZE]> =
@@ -84,13 +86,18 @@ fuzz_target!(|data: &[u8]| {
     drumming.write(false, false, 0x10);
     drumming.write(false, true, 0x01);
     drumming.run(144 * 8);
+    (rom, used, drumming)
+});
+
+fuzz_target!(|data: &[u8]| {
+    let (rom, used, drumming) = &*CHIPS;
 
     // The raw input as a saved chip. Random bytes rarely have a state's length,
     // so most stop at the length check; the input laid over a real state
     // instead reaches every field's own range check.
-    offer(data, &used);
+    offer(data, used);
     if !data.is_empty() {
-        for chip in [&used, &drumming] {
+        for chip in [used, drumming] {
             let mut damaged = chip.snapshot();
             let len = damaged.len();
             for (i, b) in data.iter().enumerate() {
