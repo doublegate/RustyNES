@@ -1,5 +1,7 @@
 import java.io.FileInputStream
+import java.time.Duration
 import java.util.Properties
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     id("com.android.application")
@@ -304,6 +306,18 @@ android {
         // copy task below, its registration as a generated asset source, and
         // the merge -- rather than only the copy task's own output.
         unitTests.isIncludeAndroidResources = true
+        // Name each test as it starts and finishes. Without this the task is
+        // silent, so when the CI job hit its 45-minute limit on v3.7.5 nothing
+        // said which test was running. The timeout is far above a normal run
+        // (seconds) and well below the job's limit: Gradle then fails the task,
+        // which keeps the report upload, where a cancelled job loses it.
+        unitTests.all {
+            it.timeout.set(Duration.ofMinutes(10))
+            it.testLogging {
+                events("started", "passed", "skipped", "failed")
+                exceptionFormat = TestExceptionFormat.FULL
+            }
+        }
     }
 
     // 16 KB page alignment (Play requirement for Android 15+). NDK r27+ aligns

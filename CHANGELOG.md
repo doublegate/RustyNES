@@ -25,6 +25,14 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An Android unit test could hang the CI job.** The test that a screenshot is
+  never torn by a concurrent frame competed for a lock with a thread that never
+  let go of it for long, and sometimes ran until the job's 45-minute limit. It
+  now forces the one interleaving it checks, in under a second. The app itself
+  is unchanged.
+
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
 ### Added

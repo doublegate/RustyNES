@@ -5,6 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.random.Random
 
 /**
@@ -109,30 +113,49 @@ class CpuFrameTest {
     /** v3.7.0 (#646 review): a screenshot's Bitmap update on the main thread and the
      *  loop's publish on `Dispatchers.Default` must not interleave. [CpuFrame.materializeInto]
      *  hands [CpuFrame.pixels] to the copy while holding the monitor, so a copy taken
-     *  while another thread publishes uniform black and white frames is never torn. */
+     *  while another thread publishes is never torn.
+     *
+     *  The publish is started from inside the copy, halfway through, and must not land
+     *  until the copy is done. Free-running threads are no substitute: a Java monitor is
+     *  not fair, so a publisher that retakes it at once can hold the copier off for as
+     *  long as the scheduler allows (this test did that up to v3.7.5), and bounding the
+     *  race instead misses a missing lock in most runs. */
     @Test
     fun a_copy_through_materialize_into_is_never_torn_by_a_concurrent_publish() {
         val cpu = CpuFrame(n)
         val black = ByteArray(n * 4) { if (it % 4 == 3) -1 else 0 }
         val white = ByteArray(n * 4) { -1 }
-        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
-        val loop = Thread {
-            var k = 0
-            while (!stop.get()) cpu.publish(if (k++ % 2 == 0) black else white, eager = true)
-        }
-        loop.start()
         val copy = IntArray(n)
-        var torn = 0
-        try {
-            repeat(3000) {
-                cpu.materializeInto(always = true) { System.arraycopy(it, 0, copy, 0, n) }
-                if (copy.any { px -> px != copy[0] }) torn++
+        repeat(5) { round ->
+            cpu.publish(black, eager = true)
+            copy.fill(0)
+            val started = CountDownLatch(1)
+            val copying = CountDownLatch(1)
+            val publish = FutureTask {
+                started.countDown()
+                copying.await()
+                cpu.publish(white, eager = true)
             }
-        } finally {
-            stop.set(true)
-            loop.join()
+            Thread(publish).apply { isDaemon = true }.start()
+            // Running already, so the wait below measures the lock, not thread start-up.
+            assertTrue("round $round: the publisher starts", started.await(30, TimeUnit.SECONDS))
+            var landedMidCopy = false
+            cpu.materializeInto(always = true) {
+                System.arraycopy(it, 0, copy, 0, n / 2)
+                copying.countDown()
+                landedMidCopy = try {
+                    publish.get(100, TimeUnit.MILLISECONDS)
+                    true
+                } catch (_: TimeoutException) {
+                    false
+                }
+                System.arraycopy(it, n / 2, copy, n / 2, n - n / 2)
+            }
+            assertFalse("round $round: no publish lands in the middle of a copy", landedMidCopy)
+            assertTrue("round $round: the copy is all black", copy.all { px -> px == 0xFF000000.toInt() })
+            publish.get(30, TimeUnit.SECONDS) // lands after the copy; rethrows a publisher failure
+            assertTrue("round $round: the published frame is all white", cpu.pixels.all { px -> px == -1 })
         }
-        assertEquals("copies torn by a concurrent publish", 0, torn)
         // And without `always`, nothing pending means nothing to copy.
         var ran = false
         assertFalse(cpu.materializeInto(always = false) { ran = true })
