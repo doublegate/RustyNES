@@ -303,7 +303,16 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // and states no licence; no test ROM exists, the Wi-Fi chip is a
         // stub, and the one local dump (*Super Tilt Bro.*) is a boot check,
         // not accuracy evidence.
-        | 682 => {
+        | 682
+        // --- v3.8.0 BestEffort (3.8-S3, batch A): twenty boards, each written
+        // from its NESdev page in the local mirror (the module's docs name the
+        // page and list the choices it leaves open). Local dumps of all of them
+        // draw a correct picture, which is a boot check: none has a
+        // redistributable fixture, a D23 record or an accuracy gate. 144 is
+        // mapper 11 with a resistor on CPU D0. 285 read two sentences of its
+        // page against a dump, and 304's IRQ length is one the page itself
+        // attributes to an emulator.
+        | 55 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -430,6 +439,8 @@ mod tests {
         487, // v3.7.4: AVE NINA-08, page-only (unreleased cartridge).
         595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
         682, // v3.7.4: Rainbow, from rainbow-net's mapper-doc.md; Wi-Fi stubbed.
+        // v3.8.0 (3.8-S3, batch A): page-written boards, booted on local dumps.
+        55,
     ];
 
     #[test]

@@ -295,6 +295,11 @@ fn lookup_board(b: &str) -> Option<u16> {
         "SUPERHIK8IN1" => 45,
         "8237" | "8237A" => 215,
         "BB" => 108,
+        // Then the families the same batch adds. MARIO1-MALEE2 is mapper 55
+        // on its own page; the mapping page's 42 is a banked board that its
+        // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
+        // share the name are refused by that board's size check.
+        "MARIO1-MALEE2" => 55,
         _ => return None,
     })
 }
@@ -429,7 +434,17 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
 
     let mut prg = img.prg_rom.clone();
     let prg_rem = prg.len() % PRG_UNIT;
-    if prg_rem != 0 {
+    // v3.8.0: three boards carry a ROM chip smaller than 16 KiB after their
+    // main one, and the NES 2.0 image repeats it to fill the unit ("Its data is
+    // repeated once since the iNES format only allows for 16 KiB PRG-ROM
+    // banks", `NES_2.0_Mapper_283`; `INES_Mapper_055` allows either). Every
+    // other board keeps the zero padding it always had.
+    if prg_rem != 0 && matches!(img.mapper_id, 55) {
+        let chip = prg.len() - prg_rem;
+        for i in 0..PRG_UNIT - prg_rem {
+            prg.push(prg[chip + i]);
+        }
+    } else if prg_rem != 0 {
         prg.resize(prg.len() + (PRG_UNIT - prg_rem), 0);
     }
     let mut chr = img.chr_rom.clone();
@@ -602,6 +617,8 @@ mod tests {
             ("UNL-8237", 215),
             ("UNL-8237A", 215),
             ("UNL-BB", 108),
+            // Families the same batch adds.
+            ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");
@@ -624,6 +641,35 @@ mod tests {
             let (cart, _mapper) = crate::parse(&blob).unwrap();
             assert_eq!((cart.mapper_id, cart.submapper), (215, sub), "{name}");
         }
+    }
+
+    /// A ROM chip smaller than 16 KiB is repeated on the boards whose page
+    /// says so, and zero-padded, as ever, on the others.
+    #[test]
+    fn a_short_second_chip_is_repeated_only_where_documented() {
+        let build = |name: &str, main: usize, chip: usize| {
+            unif_to_ines(
+                &parse_unif(&build_unif(&[
+                    (b"MAPR", format!("{name}\0").into_bytes()),
+                    (b"PRG0", vec![0x11; main]),
+                    (
+                        b"PRG1",
+                        (0..chip).map(|i| i.to_le_bytes()[1] | 0x80).collect(),
+                    ),
+                    (b"CHR0", vec![0x55; 8 * 1024]),
+                ]))
+                .unwrap(),
+            )
+        };
+        for (name, main, chip) in [("BTL-MARIO1-MALEE2", 0x8000, 0x0800)] {
+            let img = build(name, main, chip);
+            let tail = &img[16 + main..16 + main + 0x4000];
+            for (i, b) in tail.iter().enumerate() {
+                assert_eq!(*b, (i % chip).to_le_bytes()[1] | 0x80, "{name} at {i:#x}");
+            }
+        }
+        let img = build("NES-NROM", 0x4000, 0x2000);
+        assert!(img[16 + 0x6000..16 + 0x8000].iter().all(|&b| b == 0));
     }
 
     #[test]

@@ -82,6 +82,7 @@ mod m041_caltron41;
 mod m042_fds_conv_bio_miracle;
 mod m048_taito_tc0690;
 mod m050_fds_conv_smb2j;
+mod m055_malee2;
 mod m059_bmc_t3h53;
 mod m064_rambo1;
 mod m065_irem_h3001;
@@ -216,6 +217,7 @@ pub use m041_caltron41::Caltron41;
 pub use m042_fds_conv_bio_miracle::Mapper42;
 pub use m048_taito_tc0690::TaitoTc0690;
 pub use m050_fds_conv_smb2j::Mapper50;
+pub use m055_malee2::Malee2M55;
 pub use m059_bmc_t3h53::T3h53;
 pub use m064_rambo1::Rambo1;
 pub use m065_irem_h3001::IremH3001;
@@ -1743,6 +1745,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         301 => Box::new(
             new_m301(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // --- v3.8.0 (3.8-S3, batch A): boards written from their `NESdev`
+        // pages, all BestEffort (`tier.rs`). Each module's docs give its page,
+        // its register diagram and the choices the page leaves open.
+        55 => Box::new(
+            Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
