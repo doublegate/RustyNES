@@ -1945,7 +1945,7 @@ impl Mapper for Mmc5 {
         self.mapped_nametable_byte(addr)
     }
 
-    /// The bank set background fetches use ([`Mmc5::non_sprite_set`]'s rules
+    /// The bank set background fetches use (`Mmc5::non_sprite_set`'s rules
     /// for a rendering fetch), without the split's or `ExGrafix`'s bank latched
     /// for the tile in progress. With `ExGrafix` on each tile has a bank of its
     /// own, which one answer per address cannot give: a view of it shows the
