@@ -36,34 +36,49 @@ fn in_range(chip: &Ymf288) {
     }
 }
 
-fuzz_target!(|data: &[u8]| {
-    // The raw input as a saved chip: refused or taken, never a panic, and a
-    // refusal changes nothing.
-    let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
-    let fresh = chip.snapshot();
-    if chip.restore(data).is_err() {
-        assert_eq!(chip.snapshot(), fresh, "a refused state changed the chip");
-    } else {
-        assert_eq!(chip.snapshot(), data, "a loaded state saves back unchanged");
+/// Offer `state` to a chip that has been running. A refusal changes nothing. A
+/// state that loads is tidied as a write would leave it (a masked timer flag is
+/// down, no drum sounds without a ROM), so what it saves may differ from what
+/// was offered, but that loads and saves back unchanged.
+fn offer(state: &[u8], used: &Ymf288) {
+    let mut chip = used.clone();
+    let before = chip.snapshot();
+    if chip.restore(state).is_err() {
+        assert_eq!(chip.snapshot(), before, "a refused state changed the chip");
+        return;
     }
+    let tidied = chip.snapshot();
+    chip.restore(&tidied).expect("a saved state loads");
+    assert_eq!(
+        chip.snapshot(),
+        tidied,
+        "a saved state saves back unchanged"
+    );
+    chip.run(144 * 64);
+    in_range(&chip);
+}
 
-    // Random bytes rarely have a state's length, so most stop at the length
-    // check. The input laid over a real state instead reaches every field's own
-    // range check.
+fuzz_target!(|data: &[u8]| {
+    // A chip that is not in its power-on state, so that a refusal that resets
+    // anything shows.
+    let mut used = Ymf288::new(EPSM_CLOCK_HZ);
+    for (register, value) in [(0x07, 0x38), (0x08, 0x0F), (0x24, 0x80), (0x27, 0x05)] {
+        used.write(false, false, register);
+        used.write(false, true, value);
+    }
+    used.run(144 * 32);
+
+    // The raw input as a saved chip. Random bytes rarely have a state's length,
+    // so most stop at the length check; the input laid over a real state
+    // instead reaches every field's own range check.
+    offer(data, &used);
     if !data.is_empty() {
-        let mut damaged = fresh.clone();
+        let mut damaged = used.snapshot();
+        let len = damaged.len();
         for (i, b) in data.iter().enumerate() {
-            damaged[i % fresh.len()] ^= b;
+            damaged[i % len] ^= b;
         }
-        let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
-        match chip.restore(&damaged) {
-            Err(_) => assert_eq!(chip.snapshot(), fresh, "a refused state changed the chip"),
-            Ok(()) => {
-                assert_eq!(chip.snapshot(), damaged, "a loaded state saves back unchanged");
-                chip.run(144 * 64);
-                in_range(&chip);
-            }
-        }
+        offer(&damaged, &used);
     }
 
     // The input as a program. Each step is an opcode byte and an argument byte.
@@ -90,8 +105,14 @@ fuzz_target!(|data: &[u8]| {
                 copy.set_rhythm_rom(chip.has_rhythm_rom().then(|| rom.clone()));
                 copy.set_muted(chip.muted());
                 copy.restore(&saved).expect("the chip loads its own state");
-                assert_eq!(copy.audible_output(), chip.audible_output());
                 assert_eq!(copy.snapshot(), saved, "a round trip changed the state");
+                for _ in 0..4 {
+                    assert_eq!(copy.output(), chip.output());
+                    assert_eq!(copy.audible_output(), chip.audible_output());
+                    copy.run(144);
+                    chip.run(144);
+                }
+                assert_eq!(copy.snapshot(), chip.snapshot(), "the copy drifted");
                 chip = copy;
             }
         }

@@ -285,7 +285,7 @@ fn epsm_voices(chip: &Ymf288) -> [String; VOICES] {
                 let fnum = u16::from(r(0xA4) & 7) << 8 | u16::from(r(0xA0));
                 let note = if voice >= 3 && !six_channels {
                     "  off ($29 D7)"
-                } else if voice == 2 && a(0x27) & 0xC0 != 0 {
+                } else if voice == 2 && a(0x27) & 0x40 != 0 {
                     // S1-S3 then take their pitch from `$A8-$AE`; the row's is
                     // S4's.
                     "  3-slot ($27)"
@@ -470,6 +470,16 @@ mod tests {
         assert!(rows[10].contains("idle"), "{}", rows[10]);
         assert!(rows[2].ends_with("3-slot ($27)"), "{}", rows[2]);
         assert!(rows[6].contains("level  12"), "{}", rows[6]);
+    }
+
+    /// v3.7.5 (D8) — only `$27` D6 splits FM3's operators, as in the chip; D7
+    /// alone was the YM2608's CSM mode, which the YMF288 does not have.
+    #[test]
+    fn only_d6_marks_the_three_slot_mode() {
+        for (mode, want) in [(0x00, false), (0x40, true), (0x80, false), (0xC0, true)] {
+            let row = &epsm_voices(&epsm(&[(false, 0x27, mode)]))[2];
+            assert_eq!(row.contains("3-slot"), want, "{mode:02X}: {row}");
+        }
     }
 
     /// v3.7.5 (D8) — clicking a voice's checkbox flips that voice's mute and no

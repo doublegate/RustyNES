@@ -54,6 +54,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.signal import lfilter
 
 FS = 48_000
 NTSC_FRAME_HZ = 60.0988
@@ -68,14 +69,14 @@ def load_rustynes(path):
 
 def load_mesence(path):
     raw = np.fromfile(path, "<i2").astype(np.float64) / 32768.0
+    # A recording cut mid-frame ends on one channel's sample.
+    raw = raw[: len(raw) // 2 * 2]
     return raw.reshape(-1, 2).mean(axis=1)
 
 
 def highpass(x):
     """A 10 Hz DC blocker, as RustyNES uses on the board's output (D6): it
     removes a held level without touching a bass drum."""
-    from scipy.signal import lfilter
-
     r = np.exp(-2 * np.pi * 10 / FS)
     return lfilter([1.0, -1.0], [1.0, -r], x)
 
@@ -171,7 +172,8 @@ def fundamental(x):
         k = int(np.argmax(spectrum))
         if 1 <= k < len(spectrum) - 1:
             a, b, c = np.log(spectrum[k - 1 : k + 2] + 1e-12)
-            k = k + 0.5 * (a - c) / (a - 2 * b + c)
+            if a - 2 * b + c != 0:
+                k = k + 0.5 * (a - c) / (a - 2 * b + c)
         freqs.append(k * FS / size)
     return float(np.median(freqs)) if freqs else float("nan")
 
@@ -219,7 +221,9 @@ def measure(ours, theirs, manifest):
         # Each note from its own marker, in each recording.
         row["onset_ms"] = 1000 * ((oa - ma) - (ob - mb)) / FS
         row["envelope"] = compare_envelopes(envelope(a), envelope(b))
-        row["level_db"] = float(20 * np.log10(np.sqrt(np.mean(a**2)) / np.sqrt(np.mean(b**2))))
+        row["level_db"] = float(
+            20 * np.log10(max(np.sqrt(np.mean(a**2)), 1e-12) / max(np.sqrt(np.mean(b**2)), 1e-12))
+        )
         if note["tonal"]:
             fa, fb = fundamental(a), fundamental(b)
             row["f0_hz"] = [fa, fb]
@@ -244,7 +248,8 @@ def sensitivity(theirs, manifest):
         for note, (_, onset) in zip(manifest["notes"], found):
             if onset is None:
                 continue
-            lo, hi = int(onset - FRAME), int(onset + note["frames"] * FRAME)
+            lo = max(int(onset - FRAME), 0)
+            hi = min(int(onset + note["frames"] * FRAME), len(theirs) - shift)
             moved[lo + shift : hi + shift] = theirs[lo:hi]
             moved[lo : lo + shift] = 0
         rows = measure(moved, theirs, manifest)
@@ -280,7 +285,8 @@ def consensus(per_run):
         med = lambda f: float(np.median([f(r) for r in clean]))  # noqa: E731
         row["onset_ms"] = med(lambda r: r["onset_ms"])
         kinds = [r["envelope"][0] for r in clean]
-        kind = max(set(kinds), key=kinds.count)
+        # A tie goes to the first in name order, so a run is repeatable.
+        kind = max(sorted(set(kinds)), key=kinds.count)
         row["envelope"] = (kind, float(np.median([r["envelope"][1] for r in clean if r["envelope"][0] == kind])))
         row["level_db"] = med(lambda r: r["level_db"])
         if "cents" in clean[0]:
@@ -311,6 +317,15 @@ def failures(row):
     if "missing" in row:
         return ["not found in any agreeing recording"]
     out = []
+    # A NaN passes every comparison below, so a metric that could not be
+    # measured (a note too short for the pitch window, say) fails by itself.
+    measured = {"onset": row["onset_ms"], "envelope": row["envelope"][1]}
+    for name, key in (("pitch", "cents"), ("centroid", "centroid_ratio")):
+        if key in row:
+            measured[name] = row[key]
+    out += [f"{name} not measurable" for name, value in measured.items() if not np.isfinite(value)]
+    if row["tonal"] != ("cents" in row):
+        out.append("pitch not measured" if row["tonal"] else "pitch measured on a noise")
     if abs(row["onset_ms"]) > LIMITS["onset_ms"]:
         out.append(f"onset {row['onset_ms']:.2f} ms")
     kind, value = row["envelope"]

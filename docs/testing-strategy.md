@@ -207,7 +207,7 @@ nightly-only because libFuzzer needs it):
   laid over a real state so each field's range check is reached. Checks that
   outputs stay within 16 bits, a saved state loads and saves back byte for
   byte, and a refused one changes nothing. The rhythm ROM is synthetic. Clean
-  over 219,692 inputs in a 10-minute seed-1 run when added.
+  over 72,509 inputs in a 10-minute seed-1 run when added.
 
 **In CI since v2.9.4** (the `fuzz` job in `ci.yml`): all eleven are built and each
 runs 20,000 inputs from seed 1, so a failure is reproducible, and a crash input is
