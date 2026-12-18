@@ -16,7 +16,7 @@
 //! ```text
 //! HEADER:
 //!     magic           : "RNESMOV1"   (8 bytes)
-//!     format version  : u16 LE        (currently 9 = MOVIE_FORMAT_VERSION)
+//!     format version  : u16 LE        (currently 10 = MOVIE_FORMAT_VERSION)
 //!     emulation epoch : u32 LE        (format 5+; `EMULATION_EPOCH`, ADR 0045)
 //!     region          : u8            (0 = NTSC, 1 = PAL, 2 = Dendy)
 //!     flags           : u8            (bit0 = embedded save-state start point,
@@ -131,17 +131,22 @@ pub const MOVIE_MAGIC: &[u8; 8] = b"RNESMOV1";
 ///   decode as truncated, so v8 is refused. No replayable movie is lost:
 ///   every v8 movie was recorded under epoch 10 or earlier, which v3.7.4
 ///   (epoch 11) refuses anyway.
-pub const MOVIE_FORMAT_VERSION: u16 = 9;
+/// - **v10 (v3.8.0, ACC-10)**: the [`crate::HardwareOptions`] record ends with
+///   the unexpected-reload-DMA flag. A v9 options record lacks it, so v9 is
+///   refused. No replayable movie is lost: every v9 movie was recorded under
+///   epoch 11, 12 or 13, which v3.8.0 (epoch 14) refuses anyway.
+pub const MOVIE_FORMAT_VERSION: u16 = 10;
 
-/// The oldest container version this build replays: v9.
+/// The oldest container version this build replays: v10.
 ///
-/// v9 is the first that records the open-bus decay, v8 the coherent mid-line
+/// v10 is the first that records the unexpected reload DMA, v9 the open-bus
+/// decay, v8 the coherent mid-line
 /// copy correction (v7
 /// first recorded the non-controller inputs, v6 first
 /// recorded the CPU overclock and the sprite-limit option, v5 the emulation
 /// epoch, v4 the board, v3 the options). Older movies fail with
 /// [`MovieError::FormatTooOld`].
-pub const MIN_MOVIE_FORMAT_VERSION: u16 = 9;
+pub const MIN_MOVIE_FORMAT_VERSION: u16 = 10;
 
 /// Peek a `.rnm` blob's header to learn its recording epoch.
 ///
@@ -2702,12 +2707,13 @@ mod tests {
     /// (`T-RADRACER-COHERENT-COPY`): a format-7 movie (v3.5.0 to v3.6.1) has
     /// no coherent mid-line copy byte in its options record; and v3.7.4
     /// (MD-3): a format-8 movie (v3.6.2 to v3.7.3) has no open-bus decay in
-    /// it. All three are refused as too old, with the reason the message
+    /// it; and v3.8.0 (ACC-10): a format-9 movie (v3.7.4 to v3.7.6) has no
+    /// unexpected-reload-DMA flag. All four are refused as too old, with the reason the message
     /// gives, rather than replayed.
     #[test]
-    fn a_format_6_7_or_8_movie_is_refused_as_too_old_with_its_reason() {
-        assert_eq!(MIN_MOVIE_FORMAT_VERSION, 9);
-        for old in [6u16, 7, 8] {
+    fn a_format_6_to_9_movie_is_refused_as_too_old_with_its_reason() {
+        assert_eq!(MIN_MOVIE_FORMAT_VERSION, 10);
+        for old in [6u16, 7, 8, 9] {
             let mut bytes = Movie::new(
                 Region::Ntsc,
                 [0; 32],
@@ -2720,7 +2726,7 @@ mod tests {
             bytes[8..10].copy_from_slice(&old.to_le_bytes());
             let err = Movie::deserialize(&bytes).expect_err("an old format is refused");
             assert!(
-                matches!(err, MovieError::FormatTooOld { got, min: 9 } if got == old),
+                matches!(err, MovieError::FormatTooOld { got, min: 10 } if got == old),
                 "{err:?}"
             );
             let text = alloc::string::ToString::to_string(&err);

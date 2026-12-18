@@ -130,8 +130,9 @@ pub const EMULATION_EPOCH: u32 = 14;
 /// option is then not a break.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
-// Five independent switches (OAM decay, Four Score, the Zapper light model,
-// the sprite limit, the per-game coherent mid-line copy correction), each
+// Independent switches (OAM decay, Four Score, the Zapper light model, the
+// sprite limit, the per-game coherent mid-line copy correction, the unexpected
+// reload DMA), each
 // mirroring one `Nes` setter one-to-one; no two are
 // states of one thing, so an enum or bitflags would only obscure the mapping.
 #[allow(clippy::struct_excessive_bools)]
@@ -191,6 +192,9 @@ pub struct HardwareOptions {
     /// `OPEN_BUS_DECAY_MIN_NTSC_CYCLES..=OPEN_BUS_DECAY_MAX_NTSC_CYCLES`,
     /// which the core would clamp and so could not replay as written.
     pub open_bus_decay_cycles: u32,
+    /// The 2A03's unexpected reload DMA ([`Nes::set_dmc_unexpected_reload`]),
+    /// v3.8.0 (ACC-10). Independent of `cpu_2a03_revision`.
+    pub dmc_unexpected_reload: bool,
 }
 
 impl Default for HardwareOptions {
@@ -216,6 +220,7 @@ impl Default for HardwareOptions {
             mirroring_override: None,
             genie_codes: Vec::new(),
             open_bus_decay_cycles: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
+            dmc_unexpected_reload: false,
         }
     }
 }
@@ -243,6 +248,7 @@ impl HardwareOptions {
             mirroring_override: nes.mirroring_override(),
             genie_codes: nes.genie_codes().map(|g| g.code().to_string()).collect(),
             open_bus_decay_cycles: nes.open_bus_decay_cycles(),
+            dmc_unexpected_reload: nes.dmc_unexpected_reload(),
         }
     }
 
@@ -324,6 +330,9 @@ impl HardwareOptions {
         if nes.open_bus_decay_cycles() != self.open_bus_decay_cycles {
             nes.set_open_bus_decay_cycles(self.open_bus_decay_cycles);
         }
+        if nes.dmc_unexpected_reload() != self.dmc_unexpected_reload {
+            nes.set_dmc_unexpected_reload(self.dmc_unexpected_reload);
+        }
         // The live codes iterate in address order, as `capture` records them,
         // so an unchanged list compares equal without sorting.
         if !nes
@@ -382,7 +391,8 @@ impl HardwareOptions {
     /// DIP, Vs. PPU type (`0xFF` = the header's), mirroring override (`0` =
     /// none, else variant + 1), then a code count and each Game Genie code as
     /// a length byte plus ASCII, then the open-bus decay as a `u32` (NTSC CPU
-    /// cycles; since `.rnm` format 9, v3.7.4). Every enum is an explicit byte, never a
+    /// cycles; since `.rnm` format 9, v3.7.4) and the unexpected-reload-DMA
+    /// flag (since `.rnm` format 10, v3.8.0). Every enum is an explicit byte, never a
     /// discriminant cast, so reordering a Rust enum cannot silently change
     /// what an old file means.
     pub fn write_to(&self, w: &mut BinWriter) {
@@ -439,6 +449,7 @@ impl HardwareOptions {
         w.u32(rustynes_ppu::clamp_open_bus_decay_cycles(
             self.open_bus_decay_cycles,
         ));
+        w.u8(u8::from(self.dmc_unexpected_reload));
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict: an unknown enum byte, a
@@ -534,6 +545,7 @@ impl HardwareOptions {
         {
             return Err("open-bus decay is outside the core's range");
         }
+        let dmc_unexpected_reload = flag(r, "unexpected-reload-DMA flag is not 0 or 1")?;
         Ok(Self {
             console_model,
             ppu_revision,
@@ -553,6 +565,7 @@ impl HardwareOptions {
             mirroring_override,
             genie_codes,
             open_bus_decay_cycles,
+            dmc_unexpected_reload,
         })
     }
 
@@ -616,6 +629,10 @@ impl HardwareOptions {
         check(
             self.open_bus_decay_cycles != other.open_bus_decay_cycles,
             "open-bus decay",
+        );
+        check(
+            self.dmc_unexpected_reload != other.dmc_unexpected_reload,
+            "unexpected reload DMA",
         );
         out
     }
@@ -911,6 +928,7 @@ mod tests {
             // Address order, the canonical form `read_from` produces.
             genie_codes: alloc::vec!["AAEAULPA".to_string(), "SXIOPO".to_string()],
             open_bus_decay_cycles: 8_000,
+            dmc_unexpected_reload: true,
         }
     }
 
@@ -930,11 +948,12 @@ mod tests {
             (OPEN_BUS_DECAY_MAX_NTSC_CYCLES + 1, false),
             (0, false),
         ] {
-            // A file carries the value in its last four bytes; patch it there,
-            // since `write_to` itself records only in-range (clamped) values.
+            // A file carries the value in the four bytes before the one-byte
+            // options that follow it; patch it there, since `write_to` itself
+            // records only in-range (clamped) values.
             let mut bytes = HardwareOptions::default().to_bytes();
-            let at = bytes.len() - 4;
-            bytes[at..].copy_from_slice(&cycles.to_le_bytes());
+            let at = bytes.len() - 1 - 4;
+            bytes[at..at + 4].copy_from_slice(&cycles.to_le_bytes());
             let decoded = HardwareOptions::read_from(&mut BinReader::new(&bytes));
             assert_eq!(decoded.is_ok(), ok, "open-bus decay {cycles}");
         }
@@ -965,6 +984,29 @@ mod tests {
             HardwareOptions::default().differences(&opts),
             ["open-bus decay"]
         );
+    }
+
+    /// v3.8.0 (ACC-10): the unexpected reload DMA is recorded, off by default,
+    /// reaches the console it is applied to, and is named when it differs.
+    #[test]
+    fn the_unexpected_reload_dma_is_an_option() {
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        assert!(!HardwareOptions::capture(&nes).dmc_unexpected_reload);
+        let opts = HardwareOptions {
+            dmc_unexpected_reload: true,
+            ..HardwareOptions::default()
+        };
+        opts.apply_live(&mut nes).expect("no Genie codes");
+        assert!(nes.dmc_unexpected_reload());
+        assert!(HardwareOptions::capture(&nes).dmc_unexpected_reload);
+        assert_eq!(
+            HardwareOptions::default().differences(&opts),
+            ["unexpected reload DMA"]
+        );
+        // A flag byte other than 0 or 1 is refused, not read as "on".
+        let mut bytes = opts.to_bytes();
+        *bytes.last_mut().expect("the flag ends the record") = 2;
+        assert!(HardwareOptions::read_from(&mut BinReader::new(&bytes)).is_err());
     }
 
     /// NC-13 (v2.9.9 re-audit): a list in file order, or with a duplicate,

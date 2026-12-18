@@ -3945,6 +3945,29 @@ impl Nes {
         self.bus.cpu_2a03_revision()
     }
 
+    /// v3.8.0 (ACC-10) -- model the "unexpected reload DMA" of the RP2A03H and
+    /// late RP2A03G: a one-byte sample that ends in the APU cycle in which its
+    /// buffer empties is fetched, and played, twice (nesdev wiki, "DMA",
+    /// "Bugs"; `docs/scheduler.md`).
+    ///
+    /// Off by default, and then byte-identical to a core without it. It is a
+    /// different mechanism from what [`Self::set_cpu_2a03_revision`] selects,
+    /// and independent of it: "RP2A03G" names chips from both sides of the
+    /// 1990 change. It acts on an NTSC console only, because the page leaves
+    /// the 2A07 open. A movie and the netplay handshake carry it
+    /// ([`crate::HardwareOptions`]), a power cycle keeps it, and a save state
+    /// does not contain it.
+    pub const fn set_dmc_unexpected_reload(&mut self, on: bool) {
+        self.bus.set_dmc_unexpected_reload(on);
+    }
+
+    /// v3.8.0 (ACC-10) -- whether the unexpected reload DMA is modelled
+    /// ([`Self::set_dmc_unexpected_reload`]).
+    #[must_use]
+    pub const fn dmc_unexpected_reload(&self) -> bool {
+        self.bus.dmc_unexpected_reload()
+    }
+
     /// Mapper debug info (bank registers, IRQ counters, mirroring, ...).
     #[must_use]
     pub fn mapper_info(&self) -> MapperDebugView {
@@ -5831,7 +5854,7 @@ mod tests {
         type Setting = (&'static str, fn(&mut Nes), fn(&Nes) -> bool);
         const PAL: [[u8; 3]; 64] = [[0x12, 0x34, 0x56]; 64];
         const GAIN: [f32; 6] = [0.5, 1.5, 0.25, 2.0, 0.0, 0.75];
-        let rows: [Setting; 7] = [
+        let rows: [Setting; 8] = [
             (
                 "custom palette",
                 |n| n.set_custom_palette(Some(PAL)),
@@ -5866,6 +5889,11 @@ mod tests {
                 "APU filter model",
                 |n| n.set_apu_filter_model(rustynes_apu::FilterModel::Famicom),
                 |n| n.apu_filter_model() == rustynes_apu::FilterModel::Famicom,
+            ),
+            (
+                "DMC unexpected reload",
+                |n| n.set_dmc_unexpected_reload(true),
+                Nes::dmc_unexpected_reload,
             ),
         ];
         let rom = synth_nrom(16, 8);
@@ -7526,5 +7554,264 @@ mod tests {
         a.run_frame();
         a.restore_quiet(&blob).expect("own snapshot loads quietly");
         assert!(a.drain_audio().is_empty(), "a quiet load clears the queue");
+    }
+}
+
+/// v3.8.0 (ACC-10) -- the three timelines of the nesdev wiki's "DMA" page,
+/// "Bugs", "Examples - DMC DMA bugs", measured on the whole console.
+///
+/// A board that logs every PRG read with its CPU cycle stands in for the
+/// cartridge. The program under test only executes `LDA abs` from PRG-ROM, so
+/// the CPU reads PRG-ROM on each cycle it runs; a cycle with no PRG read is one
+/// where it was halted. Each test then slides the `$4015` write across a whole
+/// DMC output cycle, which meets every alignment, and checks every one of them.
+#[cfg(test)]
+mod dmc_stop_bug_tests {
+    use super::Nes;
+    use alloc::boxed::Box;
+    use alloc::string::String;
+    use alloc::sync::Arc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use rustynes_mappers::{Mapper, MapperCaps, MapperError, Mirroring};
+    use std::sync::Mutex;
+
+    /// `(CPU cycle, address)` of each PRG read.
+    type Log = Arc<Mutex<Vec<(u64, u16)>>>;
+
+    struct LoggingBoard {
+        prg: Vec<u8>,
+        cycle: u64,
+        log: Log,
+    }
+
+    impl Mapper for LoggingBoard {
+        fn caps(&self) -> MapperCaps {
+            MapperCaps {
+                cpu_cycle_hook: true,
+                audio: false,
+                frame_event_hook: false,
+                irq_source: false,
+            }
+        }
+        fn notify_cpu_cycle(&mut self) {
+            self.cycle += 1;
+        }
+        fn cpu_read(&mut self, addr: u16) -> u8 {
+            if addr < 0x8000 {
+                return 0;
+            }
+            self.log.lock().unwrap().push((self.cycle, addr));
+            self.prg[usize::from(addr - 0x8000)]
+        }
+        fn cpu_write(&mut self, _addr: u16, _value: u8) {}
+        fn ppu_read(&mut self, _addr: u16) -> u8 {
+            0
+        }
+        fn ppu_peek(&self, _addr: u16) -> u8 {
+            0
+        }
+        fn ppu_write(&mut self, _addr: u16, _value: u8) {}
+        fn current_mirroring(&self) -> Mirroring {
+            Mirroring::Horizontal
+        }
+        fn save_state(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_state(&mut self, _data: &[u8]) -> Result<(), MapperError> {
+            Ok(())
+        }
+    }
+
+    /// The DMC's output cycle at rate 15: 8 bits of 54 CPU cycles.
+    const OUTPUT_CYCLE: u16 = 8 * 54;
+    /// Where the sample lives (`$4012` = 0).
+    const SAMPLE: u16 = 0xC000;
+
+    /// Append code that takes exactly `cycles` CPU cycles (at least 2).
+    fn delay(code: &mut Vec<u8>, cycles: u16) {
+        assert!(cycles >= 2);
+        let odd = cycles % 2 == 1;
+        if odd {
+            code.extend([0xA5, 0x00]); // LDA $00: 3 cycles
+        }
+        for _ in 0..(cycles - if odd { 3 } else { 0 }) / 2 {
+            code.push(0xEA); // NOP: 2 cycles
+        }
+    }
+
+    /// The 18 CPU cycles after a `$4015` write, one character each: `R` the
+    /// CPU read PRG-ROM, `B` the sample byte was fetched, `.` the CPU was
+    /// halted. With it, the DAC once playback is long over.
+    ///
+    /// With `stop`, a looping sample is already playing and the write clears
+    /// `$4015` bit 4; otherwise the write starts a one-byte sample.
+    fn run(region: rustynes_mappers::Region, on: bool, stop: bool, offset: u16) -> (String, u8) {
+        let mut code: Vec<u8> = vec![
+            0x78, // SEI
+            0xA9,
+            if stop { 0x4F } else { 0x0F },
+            0x8D,
+            0x10,
+            0x40, // $4010: rate 15
+            0xA9,
+            0x00,
+            0x8D,
+            0x12,
+            0x40, // $4012: $C000
+            0x8D,
+            0x13,
+            0x40, // $4013: one byte
+            0x8D,
+            0x11,
+            0x40, // $4011: DAC 0
+        ];
+        if stop {
+            code.extend([0xA9, 0x10, 0x8D, 0x15, 0x40]);
+        }
+        // Longer than one output cycle at the power-on rate, so the new one is
+        // in force whatever the offset.
+        code.extend([0xA2, 0x00, 0xA0, 0x04]); // LDX #0; LDY #4
+        code.extend([0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA]); // DEX/BNE; DEY/BNE
+        delay(&mut code, offset + 2);
+        code.extend([0xA9, if stop { 0x00 } else { 0x10 }, 0x8D, 0x15, 0x40]);
+        let write_operand = 0x8000 + u16::try_from(code.len()).unwrap() - 1;
+        for _ in 0..300 {
+            code.extend([0xAD, 0x00, 0x90]); // LDA $9000
+        }
+        let end = 0x8000 + u16::try_from(code.len()).unwrap();
+        code.extend([0x4C, end.to_le_bytes()[0], end.to_le_bytes()[1]]);
+
+        let mut prg = vec![0u8; 0x8000];
+        prg[..code.len()].copy_from_slice(&code);
+        prg[usize::from(SAMPLE - 0x8000)] = 0xFF; // eight +2 steps
+        prg[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+        let mut rom = vec![0u8; 16 + 0x8000 + 0x2000];
+        rom[..6].copy_from_slice(b"NES\x1A\x02\x01");
+        if region == rustynes_mappers::Region::Pal {
+            rom[7] = 0x08; // NES 2.0
+            rom[12] = 0x01; // PAL
+        }
+        rom[16..16 + 0x8000].copy_from_slice(&prg);
+
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        let log = Log::default();
+        nes.bus.mapper = Box::new(LoggingBoard {
+            prg,
+            cycle: 0,
+            log: Arc::clone(&log),
+        });
+        nes.bus.mapper_caps = nes.bus.mapper.caps();
+        nes.set_dmc_unexpected_reload(on);
+        // 2,100 instructions of preamble, 216 of delay, then the sled, whose
+        // 1,200 cycles outlast both bytes.
+        for _ in 0..2_700 {
+            nes.step_instruction();
+        }
+        let log = log.lock().unwrap().clone();
+        let write = log
+            .iter()
+            .find(|(_, addr)| *addr == write_operand)
+            .expect("the write was reached")
+            .0
+            + 1;
+        let mut line = String::new();
+        for cycle in write + 1..=write + 18 {
+            let mut here = log.iter().filter(|(c, _)| *c == cycle);
+            line.push(match here.next() {
+                Some((_, SAMPLE)) => 'B',
+                Some(_) => 'R',
+                None => '.',
+            });
+            assert!(here.next().is_none(), "one bus access a cycle");
+        }
+        (line, nes.bus.apu.dmc_out())
+    }
+
+    /// Every distinct timeline over one output cycle, with how many of the
+    /// 432 alignments give it.
+    fn sweep(region: rustynes_mappers::Region, on: bool, stop: bool) -> Vec<(String, u8, usize)> {
+        let mut seen: Vec<(String, u8, usize)> = Vec::new();
+        for offset in 0..OUTPUT_CYCLE {
+            let (line, dac) = run(region, on, stop, offset);
+            if let Some(row) = seen.iter_mut().find(|r| r.0 == line && r.1 == dac) {
+                row.2 += 1;
+            } else {
+                seen.push((line, dac, 1));
+            }
+        }
+        seen.sort();
+        seen
+    }
+
+    /// Assert a sweep's timelines and counts; DAC values and lines are the
+    /// page's, the counts say how many alignments meet them.
+    fn expect(seen: &[(String, u8, usize)], want: &[(&str, u8, usize)]) {
+        let seen: Vec<(&str, u8, usize)> = seen.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
+        assert_eq!(seen, want);
+    }
+
+    /// "Explicit-stop aborted DMA": the write stops a playing sample on the
+    /// 2nd or 3rd CPU cycle before a reload's halt attempt, and the DMA is one
+    /// halted cycle long. (The two lines with a `B` are the neighbouring
+    /// alignments, where the write is too late to stop the reload.) The option
+    /// concerns implicit stops only.
+    #[test]
+    fn an_explicit_stop_aborts_the_reload_after_one_cycle() {
+        for on in [false, true] {
+            expect(
+                &sweep(rustynes_mappers::Region::Ntsc, on, true),
+                &[
+                    ("...BRRRRRRRRRRRRRR", 126, 1),
+                    ("..BRRRRRRRRRRRRRRR", 126, 1),
+                    ("R.RRRRRRRRRRRRRRRR", 126, 1),
+                    ("RR.RRRRRRRRRRRRRRR", 126, 1),
+                    ("RRRRRRRRRRRRRRRRRR", 126, 428),
+                ],
+            );
+        }
+    }
+
+    /// "Implicit-stop aborted DMA", on every 2A03: the CPU resumes for two
+    /// cycles after the load, then loses one to the aborted reload. With the
+    /// option off no alignment fetches the byte twice.
+    #[test]
+    fn an_implicit_stop_aborts_the_reload_after_one_cycle() {
+        expect(
+            &sweep(rustynes_mappers::Region::Ntsc, false, false),
+            &[
+                ("RR..BRR.RRRRRRRRRR", 16, 1),
+                ("RR..BRRRRRRRRRRRRR", 16, 215),
+                ("RRR..BRR.RRRRRRRRR", 16, 1),
+                ("RRR..BRRRRRRRRRRRR", 16, 215),
+            ],
+        );
+    }
+
+    /// "Implicit-stop unexpected DMA", with the option on: one APU cycle of
+    /// the 216 in an output cycle (two alignments) runs a whole reload straight
+    /// after the load, from the same address, and the byte is played twice (the
+    /// DAC ends 32 up, not 16). The other 430 alignments are as without it.
+    #[test]
+    fn an_implicit_stop_at_the_reload_fetches_the_byte_again() {
+        expect(
+            &sweep(rustynes_mappers::Region::Ntsc, true, false),
+            &[
+                ("RR..B...BRRRRRRRRR", 32, 1),
+                ("RR..BRR.RRRRRRRRRR", 16, 1),
+                ("RR..BRRRRRRRRRRRRR", 16, 214),
+                ("RRR..B...BRRRRRRRR", 32, 1),
+                ("RRR..BRR.RRRRRRRRR", 16, 1),
+                ("RRR..BRRRRRRRRRRRR", 16, 214),
+            ],
+        );
+    }
+
+    /// The page: "It is not known whether 2A07 CPUs are affected by these
+    /// bugs." The option therefore changes nothing on a PAL console.
+    #[test]
+    fn the_unexpected_reload_is_not_modelled_on_pal() {
+        let pal = rustynes_mappers::Region::Pal;
+        assert_eq!(sweep(pal, true, false), sweep(pal, false, false));
     }
 }

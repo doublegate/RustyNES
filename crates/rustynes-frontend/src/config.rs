@@ -2251,6 +2251,13 @@ pub struct EmulationConfig {
     /// before this key existed loads the new default, not 0.
     #[serde(default = "default_open_bus_decay_cycles")]
     pub ppu_open_bus_decay_cycles: u32,
+
+    /// v3.8.0 (ACC-10) — model the RP2A03H and late RP2A03G's unexpected
+    /// reload DMA (`Nes::set_dmc_unexpected_reload`). Default `false`, the
+    /// earlier RP2A03G. A hardware option: a movie records it and a netplay
+    /// peer must match it. Applied as `ppu_open_bus_decay_cycles` is.
+    #[serde(default)]
+    pub dmc_unexpected_reload: bool,
 }
 
 /// Serde + [`Default`] value for
@@ -2308,6 +2315,7 @@ impl Default for EmulationConfig {
             mmc3_irq_revision: Mmc3IrqRevision::Auto,
             fast_dotloop: default_fast_dotloop(),
             ppu_open_bus_decay_cycles: default_open_bus_decay_cycles(),
+            dmc_unexpected_reload: false,
         }
     }
 }

@@ -243,7 +243,7 @@ tests code 1 IS the canonical answer.
 | `Controller Clocking` | 2 → **1** | Famicom → NES / AV Famicom | **FIXED v2.6.5** |
 | `DMA + $4016 Read` | 2 → **1** | Famicom → NES / AV Famicom | **FIXED v2.6.5** |
 | `Sprites On Scanline 0` | 2 | "RGB PPU Detected" | **open — see below** |
-| `Implicit DMA Abort` | 2 | "pre-1990 CPU" | revision selection |
+| `Implicit DMA Abort` | 2 | "pre-1990 CPU" | revision selection: code 1 with `set_dmc_unexpected_reload` (v3.8.0) |
 | `APU Register Activation` | 2 | the OAM-DMA bus conflict **clocked** the controller ports | **an accepted console variant, closed v2.9.5** |
 | `PPU Read Buffer` | 16 | `$41` = ASCII **`G`** — revision-G PPU | the revision this core models |
 | `Address $2004 behavior` | 16 | `$41` = ASCII **`G`** | the revision this core models |
@@ -691,6 +691,14 @@ byte-identical; one documented value disagrees with the table and is held back.
 | Item | Verdict | Evidence |
 | --- | --- | --- |
 | Vs. TKO Boxing PPU type | **HELD BACK** (output-moving; `tko_boxing_documented_ppu_is_2c04_0004`, `#[ignore]`) | Data East's installation and service manual (Internet Archive `vstkoboxing`), Table 1 "P.P.U. SELECTION", gives `RP2C04 0004` for DIP switches 6-8 OFF, which the row's DIP default selects. The row has RP2C04-0003, as John's Arcade's Vs. PPU list also gives. The NES 2.0 page says the header's PPU field is the PPU "when those DIP switches are all set to zero", which is this setting. Switches 6-8 tell the program which PPU is installed so it can remap its palette, so the disagreement could also mean the DIP encoding of switches 6-8 is wrong rather than the PPU; that is part of the question. Changing either moves Vs. output (`EMULATION_EPOCH`, MiSTer goldens); the maintainer decides (`T-PROV-VSDB-PENDING`). **Decided for v3.7.4 (maintainer, 2026-12-13):** the row keeps RP2C04-0003, and the documented RP2C04-0004 stays an ignored red test. |
+
+## v3.8.0 accuracy items (sprint 3.8-S4)
+
+Wiki pages are the local mirror unless a revision is given.
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| ACC-10, the unexpected reload DMA (RP2A03H, late RP2A03G) | **ADDED, opt-in** | `DMA`, "Bugs" (live text, 2026-12-18), gives the timeline cycle by cycle. `Nes::set_dmc_unexpected_reload`, off by default and byte-identical then. The page's three examples are tests over all 432 alignments of an output cycle (`dmc_stop_bug_tests`); the two aborted ones already held. AccuracyCoin's *Implicit DMA Abort* accepts both chips' answers: the default gives code 2, "pre-1990 CPU", and the option code 1, "post-1990 CPU", with no other result byte moved. Its third answer key also showed that a **looping** one-byte sample reloads at once on the later chips, which the page does not say; a first version without that failed the test with code 4. AO-15's H / late-G row above said no in-tree ROM covers this case: AccuracyCoin does. **Open:** the 2A07 (the page says unknown, so the option does nothing on PAL or Dendy), UA6527P clones (documented one APU cycle earlier, not modelled), a sample longer than one byte in the same position (BestEffort, as the looping one), and whether the second fetch raises the DMC IRQ again (it does not here) |
 
 ## Ignored-test dispositions
 

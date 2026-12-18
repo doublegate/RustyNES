@@ -39,6 +39,17 @@ cycle-accurate core later replaced.
   the new families above. One limit: the name BMC-A65AS covers two
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
+- **The late 2A03's repeated sample fetch, as an option.** The RP2A03H and the
+  RP2A03G chips made from 1990 on sometimes fetch and play a one-byte DPCM
+  sample twice. Settings > Emulation has a switch for it, off by default. Movies
+  record the choice, so the movie format rises to 10. Movies from v3.7.6 and
+  earlier were already refused by the new emulation epoch. (ACC-10)
+
+### Changed
+
+- **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
+  staged are still skipped, but each run now prints how many there were.
+  `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
 
 ### Fixed
 
@@ -140,9 +151,6 @@ cycle-accurate core later replaced.
   low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
   lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
   and netplay peers from v3.7.5 and earlier are refused.
-- **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
-  staged are still skipped, but each run now prints how many there were.
-  `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

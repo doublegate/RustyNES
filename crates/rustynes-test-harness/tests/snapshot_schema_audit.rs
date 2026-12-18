@@ -405,6 +405,11 @@ const CHIPS: &[Chip] = &[
                  lives in `blip`, which IS serialized",
             ),
             (
+                "dmc_unexpected_reload",
+                "config: the opt-in late-2A03 reload bug (v3.8.0, ACC-10), re-applied by the \
+                 host and carried in `HardwareOptions`",
+            ),
+            (
                 "channel_gain",
                 "config: frontend Audio Mixer per-channel gain",
             ),

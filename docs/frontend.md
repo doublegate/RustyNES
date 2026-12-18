@@ -1348,12 +1348,17 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   writes no RAM and is safe mid-game; a live change is deferred to the next
   ROM load while a netplay session or a movie runs, because the peers agreed
   on the value and a snapshot does not carry it. A hardware option: movies record it
-  (`HardwareOptions`, `.rnm` format 9, minimum 9) and netplay peers must
+  (`HardwareOptions`, since `.rnm` format 9) and netplay peers must
   match it (the configuration digest). The libretro core offers the same
   six choices as `rustynes_open_bus_decay` (Emulation category), recorded in
   byte 13 of its save-state options record as a fixed code, not the menu
   index: 0 is 559 ms, because every record before v3.7.4 holds 0 there and
-  ran at that decay, and 1 is the 21 ms default.
+  ran at that decay, and 1 is the 21 ms default. From v3.8.0 the group also
+  carries **Late 2A03: repeated sample fetch** — `[emulation]
+  dmc_unexpected_reload` (default `false`), the unexpected reload DMA of
+  `docs/scheduler.md`. It is a hardware option applied the way the open-bus
+  decay is, through `SettingsApply::chip_revisions`
+  (`App::apply_chip_revisions`). The libretro and mobile hosts do not offer it.
 - **Input** — the rebind grids + Port-2 device selector, now with contextual
   **device config** (v1.5.0 D4): SNES-mouse reported sensitivity + pointer-speed
   multiplier, Arkanoid Vaus pointer-speed, and the Power Pad / Family Trainer mat
@@ -3262,6 +3267,7 @@ compared.
 | `set_cpu_2a03_revision` | yes: the DMA unit's extra halt-read | option |
 | `set_oam_decay` | yes: OAM rows decay | option |
 | `set_open_bus_decay_cycles` (v3.7.4) | yes: how long a PPU open-bus read returns the last value | option (`.rnm` format 9) |
+| `set_dmc_unexpected_reload` (v3.8.0) | yes: a second DMC fetch at one alignment in 216 | option (`.rnm` format 10) |
 | `set_power_on_ram` (Zeroed / Seeded / Filled) | yes: work RAM and open bus at power-on | option |
 | `set_power_up_palette` | yes: palette RAM at power-on, readable by games | option |
 | `set_extra_scanlines` (overclock) | yes: CPU time per frame | option |
