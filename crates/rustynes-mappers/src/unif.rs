@@ -300,7 +300,9 @@ fn lookup_board(b: &str) -> Option<u16> {
         // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
         // share the name are refused by that board's size check.
         "MARIO1-MALEE2" => 55,
+        "LH32" => 125,
         "SMB2J" => 304,
+        "LH10" => 522,
         _ => return None,
     })
 }
@@ -620,7 +622,9 @@ mod tests {
             ("UNL-BB", 108),
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
+            ("UNL-LH32", 125),
             ("UNL-SMB2J", 304),
+            ("UNL-LH10", 522),
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");

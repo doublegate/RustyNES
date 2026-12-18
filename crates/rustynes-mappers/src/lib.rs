@@ -120,6 +120,7 @@ mod m113_ave_nina006;
 mod m116_somari;
 mod m118_txsrom;
 mod m119_tqrom;
+mod m125_whirlwind_lh32;
 mod m132_txc_22211;
 mod m136_sachen_3011;
 mod m151_konami_vs;
@@ -155,6 +156,7 @@ mod m304_fds_conv_09034a;
 mod m319_hp898f;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
+mod m522_whirlwind_lh10;
 mod m558_yc0309;
 mod m595_4mrom;
 mod m682_rainbow;
@@ -257,6 +259,7 @@ pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
 pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
+pub use m125_whirlwind_lh32::WhirlwindLh32;
 pub use m132_txc_22211::Txc132;
 pub use m136_sachen_3011::new_m136;
 pub use m151_konami_vs::KonamiVs;
@@ -292,6 +295,7 @@ pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m319_hp898f::Hp898f;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
+pub use m522_whirlwind_lh10::WhirlwindLh10;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
@@ -1762,8 +1766,16 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        125 => Box::new(
+            WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         304 => Box::new(
             FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        522 => Box::new(
+            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC

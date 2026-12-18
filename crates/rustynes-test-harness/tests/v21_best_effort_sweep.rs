@@ -304,11 +304,11 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 32 KiB at `$8000`, where the sentinel's vectors are, and a CHR-RAM
     // image is one of its documented configurations, so it needs no arm.
     //
-    // 41 -> 44 in v3.8.0 (3.8-S3, batch A), boards written from their NESdev pages:
-    // 55, 103, 304.
+    // 41 -> 46 in v3.8.0 (3.8-S3, batch A), boards written from their NESdev pages:
+    // 55, 103, 125, 304, 522.
     assert_eq!(
         ids.len(),
-        44,
+        46,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
