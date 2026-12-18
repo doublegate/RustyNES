@@ -673,8 +673,8 @@ impl Apu {
 
     /// v2.1.3 — select the analog output-filter model (see
     /// [`crate::mixer::FilterModel`]). Default [`crate::mixer::FilterModel::NesRf`]
-    /// is byte-identical to the pre-v2.1.3 output; the softer models drop the
-    /// aggressive 440 Hz high-pass for a fuller low end. Display/tonal only —
+    /// is the documented NES circuit; the softer models high-pass lower, for a
+    /// fuller low end. Display/tonal only —
     /// channel content is unchanged.
     pub fn set_filter_model(&mut self, model: crate::mixer::FilterModel) {
         self.filter_model = model;

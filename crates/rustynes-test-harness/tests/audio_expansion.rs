@@ -24,7 +24,7 @@
 //!
 //! | ROM        | comparison                        | target ratio |
 //! |------------|-----------------------------------|--------------|
-//! | `db_apu`   | APU triangle / APU square         | ~ 0.524      |
+//! | `db_apu`   | APU triangle / APU square         | ~ 1.35       |
 //! | `db_vrc6a` | VRC6 square / APU square           | ~ 1.000      |
 //! | `db_vrc6b` | VRC6 square / APU square (Madara)  | ~ 1.000      |
 //! | `db_mmc5`  | MMC5 square / APU square           | ~ 1.000      |
@@ -104,7 +104,7 @@ const DB_FRAMES: u64 = 660;
 /// band-limited synthesis, as it appears in every `db_*` capture. The
 /// reference-window alignment guard checks against this so a shifted ROM
 /// timeline fails loudly instead of silently measuring noise.
-const APU_SQUARE_PEAK: f32 = 0.14438;
+const APU_SQUARE_PEAK: f32 = 0.10136;
 
 /// Deterministic frame windows bounding the sustained **reference-square** and
 /// **expansion-square** segments shared by all five expansion `db_*` ROMs
@@ -144,9 +144,21 @@ fn assert_ratio(rom: &str, target: f32, tol: f32) {
 
 #[test]
 fn level_db_apu() {
-    // Reference ROM: full-volume APU triangle vs full-volume APU square. The
-    // ratio is a fixed 2A03 DAC characteristic (triangle `tnd_table` vs pulse
-    // `pulse_table`), also pinned by the `rustynes_apu::mixer` LUT unit tests.
+    // Reference ROM: full-volume APU triangle vs full-volume APU square, both at
+    // 440 Hz. The target is computed, not recorded: the wiki's two DAC formulas
+    // (`APU_Mixer`) through ideal 90 Hz high-pass and 14 kHz low-pass stages give
+    // a square peak of 0.0945, a triangle peak of 0.1278 and a ratio of 1.352.
+    // (A peak ratio depends on the filters: up to v3.7.5 this asserted 0.524,
+    // which was our own output through a 440 Hz high-pass that has since been
+    // withdrawn, described here as a property of the DAC.)
+    //
+    // Hardware agrees, weakly. In bbbradsmith's level survey (NESdev forum topic
+    // 17741) two Famicoms and two NES recordings put the two tones' RMS levels
+    // within 0.3 dB of each other; the same calculation gives +0.15 dB now and
+    // -0.42 dB with the 440 Hz stage, too close to tell the filters apart alone.
+    // The band-limited synthesis overshoots both ideal peaks: the square measures
+    // 0.1014 (+7 %) and the stepped triangle 0.1336 (+5 %), a ratio of 1.318.
+    // Hence +-0.06, where a target recorded from our own output had +-0.02.
     // db_apu has NO hotswap wait, so it uses its own square/triangle windows.
     let peaks = capture_frame_peaks("audio-tests/db_apu.nes", DB_FRAMES);
     let square_peak = window_peak(&peaks, 120, 200);
@@ -157,9 +169,9 @@ fn level_db_apu() {
     );
     let ratio = triangle_peak / square_peak;
     assert!(
-        (ratio - 0.524).abs() <= 0.02,
-        "db_apu: triangle/square DAC ratio {ratio:.4} (tri={triangle_peak:.5} \
-         sq={square_peak:.5}) outside 0.524 ± 0.02"
+        (ratio - 1.352).abs() <= 0.06,
+        "db_apu: triangle/square peak ratio {ratio:.4} (tri={triangle_peak:.5} \
+         sq={square_peak:.5}) outside 1.352 ± 0.06"
     );
 }
 

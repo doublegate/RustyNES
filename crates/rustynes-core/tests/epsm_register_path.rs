@@ -1024,10 +1024,11 @@ fn the_mutes_survive_power_and_reset() {
 
 /// A hash (FNV-1a's, a whole sample at a time) of the note sequence's audio, as played by
 /// `the_note_sequence_is_deterministic`. Measured against `MesenCE` by gate G3 on
-/// 2026-12-18; update it only after re-running G3. The filter coefficients come
+/// 2026-12-18, and again that day (19 of 19) when the console's 440 Hz high-pass
+/// went; update it only after re-running G3. The filter coefficients come
 /// from the platform's `sin`, `cos` and `exp`: the value holds on `x86_64` and
 /// `aarch64` Linux, which is where CI runs it.
-const NOTES_SOUND: u64 = 0xc839_89a6_4de0_0979;
+const NOTES_SOUND: u64 = 0x539e_8870_f989_2734;
 
 /// Gate G3's note sequence: every FM, SSG and rhythm voice in turn.
 const NOTES: &[u8] = include_bytes!("../../../tests/roms/epsm/epsm_notes.nes");
@@ -1088,7 +1089,8 @@ fn the_note_sequence_is_deterministic() {
     assert!(
         !pinned || fingerprint == NOTES_SOUND,
         "the EPSM's sound changed: re-run gate G3 against MesenCE \
-         (scripts/epsm/g3_compare.py --gate, see the v3.7.5 plan) before updating NOTES_SOUND"
+         (scripts/epsm/g3_compare.py --gate, see the v3.7.5 plan) before updating NOTES_SOUND \
+         (it is now {fingerprint:#018x})"
     );
     // Saved in the middle of an FM note, an SSG tone and a drum: `frame` is in
     // the manifest's numbering, which starts at the first NMI, two frames after

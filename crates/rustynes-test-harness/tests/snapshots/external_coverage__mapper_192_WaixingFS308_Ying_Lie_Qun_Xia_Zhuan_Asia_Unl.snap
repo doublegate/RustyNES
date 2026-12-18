@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-192-WaixingFS308/Ying Lie Qun Xia Zhuan (Asia) (Unl).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=40428960
 audio_samples=996152
-audio_fnv1a64=478a93277b3eba10
+audio_fnv1a64=ac190a7f751c8858
 checkpoint f900 fb_fnv1a64=4c8b3e7cfb6f1ff5
 checkpoint f1100 fb_fnv1a64=7b492bbb4ded3ded

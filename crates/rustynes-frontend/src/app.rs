@@ -7715,8 +7715,8 @@ impl App {
     }
 
     /// v2.1.3 — push the configured APU analog output-filter model to the core.
-    /// Default (`"nes"`) is byte-identical to earlier builds; `"famicom"` /
-    /// `"clean"` drop the aggressive 440 Hz high-pass for a fuller low end.
+    /// Default `"nes"`; `"famicom"` / `"clean"` high-pass lower, for a fuller
+    /// low end.
     /// Called at startup and on a Settings change; a ROM load and a Power Cycle
     /// push it through [`configure_console`] (v2.9.8). Before v2.9.8 the Power
     /// Cycle neither re-pushed it nor kept it, so the rebuilt APU ran the

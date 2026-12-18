@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-163-NanjingFC001/Yu-Gi-Oh (NJ032) (Ch) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949788
 audio_samples=836505
-audio_fnv1a64=2273bda945353976
+audio_fnv1a64=cf3148b1ebcd1272
 checkpoint f900 fb_fnv1a64=962f411a064f230c
 checkpoint f1100 fb_fnv1a64=962f411a064f230c

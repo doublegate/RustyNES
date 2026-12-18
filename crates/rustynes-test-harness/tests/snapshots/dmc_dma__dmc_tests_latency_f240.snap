@@ -2,4 +2,4 @@
 source: crates/rustynes-test-harness/tests/dmc_dma.rs
 expression: snap
 ---
-rom=dmc_tests/latency.nes frames=240 audio_samples=175360 audio_fnv1a64=2b4cacae717f270b
+rom=dmc_tests/latency.nes frames=240 audio_samples=175360 audio_fnv1a64=101cbdbc033f924f

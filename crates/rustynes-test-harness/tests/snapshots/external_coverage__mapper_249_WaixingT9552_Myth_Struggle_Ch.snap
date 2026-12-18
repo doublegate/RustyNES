@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-249-WaixingT9552/Myth Struggle (Ch).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949777
 audio_samples=836505
-audio_fnv1a64=d31e6e7ccdcd386d
+audio_fnv1a64=7a9f408a0940a060
 checkpoint f900 fb_fnv1a64=b81fdf4d0f66a5b5
 checkpoint f1100 fb_fnv1a64=12b3d8587d155b24
