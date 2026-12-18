@@ -41,6 +41,8 @@ cycle-accurate core later replaced.
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
+- **Disk System registers and sound match the hardware more closely.** Write-only
+  registers read back as open bus.
 - **Disk System games that rewrite their disk read it back correctly.** One game
   stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
   writes real gaps and the controller's own checksum, a rewritten block replaces

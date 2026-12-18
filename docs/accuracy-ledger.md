@@ -542,6 +542,16 @@ forum threads 26313, 18668 and 10233 (prose only).
 - **Row 3 of `T-FDS-WIKI-DIVERGENCE`, a block's CRC as written: DEFECT-FIXED**
   by the same change.
 
+`T-FDS-WIKI-DIVERGENCE`, the first ten rows of the sibling's ledger 3.137. The
+"dump" is a photograph of TakuikaNinja's FDS-4023-Test running on a Twin
+Famicom, posted in forum thread 26313: the value of every address from `$4020`
+to `$409F`. FDS-Mirroring-Test reports on its own screen; its README says
+hardware passes all three lines.
+
+| Row | Settled by | Before | Now |
+| --- | --- | --- | --- |
+| 1. `$4020-$402F`, `$4034-$403F` read | the dump: `$40`, the open bus, at each, and at `$4080-$408F` and `$4098-$409F` too | `$00` | open bus, at all four ranges |
+
 ### EEPROM battery round trip (Datach / 24C02)
 
 **Added: `eeprom_battery_round_trip.rs`** (synthetic, default build). The game's

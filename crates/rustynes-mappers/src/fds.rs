@@ -2667,17 +2667,15 @@ impl Mapper for Fds {
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
         // v2.7.2's "no save RAM -> `$6000-$7FFF` floats" default does not apply:
         // `sram()` is the 32 KiB PRG-RAM, never empty, so the window stays mapped.
-        {
-            // The FDS registers occupy $4020-$409F (the $4040-$4092 sound block is
-            // Stage 2 but still part of the device). Reporting these as MAPPED routes
-            // the reads to `cpu_read` instead of the open-bus latch. PRG-RAM and BIOS
-            // ($6000-$FFFF) are always mapped. Anything else in $40A0-$5FFF is
-            // genuinely unmapped (open bus).
-            if (0x4020..=0x409F).contains(&addr) {
-                return false;
-            }
-            (0x40A0..=0x5FFF).contains(&addr)
-        }
+        //
+        // The 2C33 answers a read only at $4030-$4033, $4040-$407F and
+        // $4090-$4097. "$402x registers are write-only" (*Family Computer Disk
+        // System*), and so are $4080-$408A; on a console, a dump of $4020-$409F
+        // shows $40, the open bus, at every other address (TakuikaNinja's
+        // FDS-4023-Test on a Twin Famicom, NESdev forum thread 26313). PRG-RAM
+        // and the BIOS ($6000-$FFFF) are always mapped.
+        (0x4020..=0x5FFF).contains(&addr)
+            && !matches!(addr, 0x4030..=0x4033 | 0x4040..=0x407F | 0x4090..=0x4097)
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
@@ -3265,10 +3263,12 @@ mod tests {
     #[test]
     fn registers_routed_not_open_bus() {
         let fds = make_device(1);
-        // $4020-$409F must report as MAPPED so the bus routes them to cpu_read.
-        assert!(!fds.cpu_read_unmapped(0x4020));
-        assert!(!fds.cpu_read_unmapped(0x4030));
-        assert!(!fds.cpu_read_unmapped(0x409F));
+        // What a Twin Famicom drives in $4020-$409F (forum thread 26313): the
+        // status, data and sound registers, and nothing else.
+        for addr in 0x4020..=0x409F {
+            let driven = matches!(addr, 0x4030..=0x4033 | 0x4040..=0x407F | 0x4090..=0x4097);
+            assert_eq!(!fds.cpu_read_unmapped(addr), driven, "${addr:04X}");
+        }
         // $40A0-$5FFF is unmapped (open bus).
         assert!(fds.cpu_read_unmapped(0x40A0));
         assert!(fds.cpu_read_unmapped(0x5000));

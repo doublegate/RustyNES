@@ -342,6 +342,14 @@ count that fits must still match the blob's own length exactly. Pinned by
 which is red only when the mapper tests run on a 32-bit target — the host suite
 and the host-run `save_state` fuzz target could not see this.
 
+### FDS registers and audio against hardware (v3.8.0)
+
+`T-FDS-WIKI-DIVERGENCE`. Each item names what settles it; the pages and their
+revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
+
+- **Write-only addresses read open bus.** The device answers reads at
+  `$4030-$4033`, `$4040-$407F` and `$4090-$4097` only.
+
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 
 The 2C33 refreshes its DRAM rows on CPU cycles that do not access PRG-RAM, and a
@@ -375,7 +383,7 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
-**Save state.** The FDS blob is version 5 (a 4-byte watchdog tail). A v4 blob
+**Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the wire tail, is above). A v4 blob
 still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
 watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
