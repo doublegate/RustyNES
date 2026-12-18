@@ -49,6 +49,9 @@ cycle-accurate core later replaced.
   audio now open regular files only, and a pack folder's images and tracks have
   the 64 MiB per-file limit an archive's entries already had
   (`T-HDPACK-REGULAR-FILE`).
+- **`dump-check` no longer stalls on a malformed DAT.** Decoding an attribute
+  full of `&` took time proportional to the square of its length; it is now
+  linear, with the same result (`T-DUMPCHECK-UNESCAPE`).
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
