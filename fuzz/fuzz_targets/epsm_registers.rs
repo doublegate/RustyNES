@@ -47,6 +47,7 @@ fn offer(state: &[u8], used: &Ymf288) {
         assert_eq!(chip.snapshot(), before, "a refused state changed the chip");
         return;
     }
+    in_range(&chip);
     let tidied = chip.snapshot();
     chip.restore(&tidied).expect("a saved state loads");
     assert_eq!(
@@ -61,30 +62,46 @@ fn offer(state: &[u8], used: &Ymf288) {
 fuzz_target!(|data: &[u8]| {
     // A chip that is not in its power-on state, so that a refusal that resets
     // anything shows.
+    let rom: Arc<[u8; RHYTHM_ROM_SIZE]> =
+        Arc::new(core::array::from_fn(|i| (i as u8).wrapping_mul(97) ^ 0x5A));
     let mut used = Ymf288::new(EPSM_CLOCK_HZ);
-    for (register, value) in [(0x07, 0x38), (0x08, 0x0F), (0x24, 0x80), (0x27, 0x05)] {
+    for (register, value) in [
+        (0x07, 0x38),
+        (0x08, 0x0F),
+        (0x24, 0x80),
+        (0x27, 0x05),
+        (0x11, 0x3F),
+        (0x18, 0xDF),
+    ] {
         used.write(false, false, register);
         used.write(false, true, value);
     }
     used.run(144 * 32);
+
+    // With the ROM and a drum sounding, so that a damaged drum position reads it.
+    let mut drumming = used.clone();
+    drumming.set_rhythm_rom(Some(rom.clone()));
+    drumming.write(false, false, 0x10);
+    drumming.write(false, true, 0x01);
+    drumming.run(144 * 8);
 
     // The raw input as a saved chip. Random bytes rarely have a state's length,
     // so most stop at the length check; the input laid over a real state
     // instead reaches every field's own range check.
     offer(data, &used);
     if !data.is_empty() {
-        let mut damaged = used.snapshot();
-        let len = damaged.len();
-        for (i, b) in data.iter().enumerate() {
-            damaged[i % len] ^= b;
+        for chip in [&used, &drumming] {
+            let mut damaged = chip.snapshot();
+            let len = damaged.len();
+            for (i, b) in data.iter().enumerate() {
+                damaged[i % len] ^= b;
+            }
+            offer(&damaged, chip);
         }
-        offer(&damaged, &used);
     }
 
     // The input as a program. Each step is an opcode byte and an argument byte.
     let mut chip = Ymf288::new(EPSM_CLOCK_HZ);
-    let rom: Arc<[u8; RHYTHM_ROM_SIZE]> =
-        Arc::new(core::array::from_fn(|i| (i as u8).wrapping_mul(97) ^ 0x5A));
     for step in data.chunks_exact(2) {
         let (op, arg) = (step[0], step[1]);
         match op % 8 {

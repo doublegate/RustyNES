@@ -95,13 +95,14 @@ def first_sound(x, start, stop, floor):
     burst is not a note: MesenCE emits a few just before an SSG tone starts."""
     seg = x[start:stop] ** 2
     ms = FS // 1000
-    if len(seg) < ms:
+    if len(seg) < (SUSTAIN_MS + 5) * ms:
         return None
     rms = np.sqrt(np.convolve(seg, np.ones(ms) / ms, mode="valid"))
     # Held is judged on a 5 ms RMS: a 1 ms one dips between the cycles of a
     # low note (a bass drum's last 10-16 ms), so a real note could fail it.
-    wide = np.convolve(seg, np.ones(5 * ms) / (5 * ms), mode="full")[: len(seg)]
-    loud = np.sqrt(wide[: len(rms)]) > floor
+    # Both windows start at their sample, so neither moves the onset.
+    wide = np.convolve(seg, np.ones(5 * ms) / (5 * ms), mode="valid")
+    loud = np.sqrt(wide) > floor
     steps = [loud[k * ms : len(loud) - (SUSTAIN_MS - k) * ms] for k in range(SUSTAIN_MS + 1)]
     held = np.logical_and.reduce(steps) if len(steps[-1]) else np.array([], bool)
     # The onset is still the first 1 ms window above the floor that starts a
@@ -139,7 +140,7 @@ def find_notes(x, manifest):
     lost time (MesenCE's, made in real time) is followed rather than lost.
     """
     notes = manifest["notes"]
-    loud = np.sqrt(np.mean(x[int(5 * FRAME) :] ** 2)) if len(x) else 0.0
+    loud = np.sqrt(np.mean(x[int(5 * FRAME) :] ** 2)) if len(x) > int(5 * FRAME) else 0.0
     floor = max(loud * 0.05, 1e-4)
     anchor = first_sound(x, int(5 * FRAME), len(x), floor)
     if anchor is None:
@@ -194,7 +195,7 @@ def compare_envelopes(a, b):
     cv = lambda e: np.std(e) / max(np.mean(e), 1e-12)  # noqa: E731
     flat_a, flat_b = cv(a) < 0.05, cv(b) < 0.05
     if flat_a and flat_b:
-        return "flat", float(20 * np.log10(np.mean(a) / max(np.mean(b), 1e-12)))
+        return "flat", float(20 * np.log10(max(np.mean(a), 1e-12) / max(np.mean(b), 1e-12)))
     if flat_a or flat_b:
         na, nb = a / max(np.mean(a), 1e-12), b / max(np.mean(b), 1e-12)
         return "nrmse", float(np.sqrt(np.mean((na - nb) ** 2)))
@@ -218,9 +219,14 @@ def measure(ours, theirs, manifest):
             continue
         length = int(note["frames"] * FRAME)
         a, b = ours[oa : oa + length], theirs[ob : ob + length]
+        if min(len(a), len(b)) < length:
+            row["missing"] = ["the recording ends inside the note"]
+            rows.append(row)
+            continue
         # Each note from its own marker, in each recording.
         row["onset_ms"] = 1000 * ((oa - ma) - (ob - mb)) / FS
         row["envelope"] = compare_envelopes(envelope(a), envelope(b))
+        row["theirs"] = envelope(b)
         row["level_db"] = float(
             20 * np.log10(max(np.sqrt(np.mean(a**2)), 1e-12) / max(np.sqrt(np.mean(b**2)), 1e-12))
         )
@@ -264,8 +270,20 @@ def sensitivity(theirs, manifest):
     return out
 
 
+def same_note(a, b):
+    """Whether two MesenCE recordings hold the same note: the same onset after
+    the marker, and the same envelope all through. MesenCE plays a ROM the same
+    way every time, so two recordings differ only where one dropped or repeated
+    a frame. RustyNES's sound has no part in this."""
+    if abs(a["onset_ms"] - b["onset_ms"]) >= 0.2:
+        return False
+    x, y = a["theirs"], b["theirs"]
+    return bool(np.max(np.abs(x - y)) <= 0.05 * max(np.max(x), np.max(y), 1e-12))
+
+
 def consensus(per_run):
-    """Per note, the recordings that agree, and their medians.
+    """Per note, the largest group of recordings that hold the same note, and
+    its medians.
 
     ``per_run`` holds one ``measure`` result per MesenCE recording.
     """
@@ -278,9 +296,13 @@ def consensus(per_run):
             out.append(row)
             continue
         onsets = np.array([r["onset_ms"] for r in rows])
-        agree = np.abs(onsets[:, None] - onsets[None, :]) < 0.2
-        pick = rows[int(np.argmax(agree.sum(axis=1)))]["onset_ms"]
-        clean = [r for r in rows if abs(r["onset_ms"] - pick) < 0.2]
+        agree = np.array([[same_note(a, b) for b in rows] for a in rows])
+        # The largest group; between groups of one size, the one furthest from
+        # RustyNES, so that neither the order of the files nor a tie can pass a
+        # note that another recording would fail.
+        size = agree.sum(axis=1)
+        pick = max(np.nonzero(size == size.max())[0], key=lambda k: (abs(onsets[k]), onsets[k]))
+        clean = [r for r, same in zip(rows, agree[pick]) if same]
         row["recordings"] = [len(clean), len(per_run)]
         med = lambda f: float(np.median([f(r) for r in clean]))  # noqa: E731
         row["onset_ms"] = med(lambda r: r["onset_ms"])
@@ -315,8 +337,11 @@ LIMITS = {
 def failures(row):
     """What keeps one note from passing the gate; empty when it passes."""
     if "missing" in row:
-        return ["not found in any agreeing recording"]
+        return ["not found in any recording"]
     out = []
+    # One recording alone cannot show whether it dropped a frame in the note.
+    if row["recordings"][0] < 2:
+        out.append("no two recordings agree")
     # A NaN passes every comparison below, so a metric that could not be
     # measured (a note too short for the pitch window, say) fails by itself.
     measured = {"onset": row["onset_ms"], "envelope": row["envelope"][1]}
@@ -395,7 +420,7 @@ def main():
     summarise(rows)
     sens = sensitivity(theirs, manifest)
     if args.json:
-        args.json.write_text(json.dumps({"notes": rows, "sensitivity": sens}, indent=1) + "\n")
+        args.json.write_text(json.dumps({"notes": rows, "sensitivity": sens}, indent=1) + "\n", encoding="utf-8")
     if args.gate:
         failed = [(r["name"], failures(r)) for r in rows if failures(r)]
         for name, why in failed:

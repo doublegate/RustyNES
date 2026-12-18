@@ -1022,7 +1022,7 @@ fn the_mutes_survive_power_and_reset() {
 
 // --- G4: determinism -------------------------------------------------------
 
-/// FNV-1a over the sample bits of the note sequence's audio, as played by
+/// A hash (FNV-1a's, a whole sample at a time) of the note sequence's audio, as played by
 /// `the_note_sequence_is_deterministic`. Measured against `MesenCE` by gate G3 on
 /// 2026-12-18; update it only after re-running G3.
 const NOTES_SOUND: u64 = 0xc839_89a6_4de0_0979;
@@ -1100,6 +1100,10 @@ fn the_note_sequence_is_deterministic() {
         assert_eq!(drum, voice == "a drum", "{voice}");
         let state = nes.snapshot();
         let first = play(&mut nes, 30);
+        assert!(
+            peak_to_peak(&first) > 0.01,
+            "{voice}: sounds after the save"
+        );
         nes.restore(&state).unwrap();
         nes.drain_audio();
         let same = bits(&first) == bits(&play(&mut nes, 30));
