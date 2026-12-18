@@ -648,20 +648,17 @@ fn write_filter(w: &mut W, f: &FilterChain) {
     write_onepole(w, &f.hp2);
     write_onepole(w, &f.lp);
 }
-/// A second high-pass stage with a coefficient below this is the withdrawn 440 Hz
-/// one; see [`read_filter`].
-const WITHDRAWN_HP2_BELOW: f32 = 0.999;
-
 fn read_filter(r: &mut R<'_>) -> Result<FilterChain, ApuSnapshotError> {
     let hp1 = read_onepole(r, 0)?;
     let mut hp2 = read_onepole(r, 1)?;
-    // The coefficients travel in the state, so one saved up to v3.7.5 with the
-    // default filter would bring its 440 Hz high-pass back (see
-    // `FilterModel::NesRf`). No model builds such a stage now: the softer ones use
-    // a 1 Hz corner, whose coefficient is above 0.999 at any sample rate from
-    // 8 kHz, and 440 Hz stays below that up to 2.7 MHz. Retire it.
-    if hp2.coeff < WITHDRAWN_HP2_BELOW {
+    // The coefficients travel in the state, so one saved up to v3.7.5 would bring
+    // its second high-pass back: 440 Hz on the NES model (see
+    // `FilterModel::NesRf`), 1 Hz on the others. No model has one now. Retire it
+    // with its history, as `FilterChain::for_model` builds it.
+    if hp2.coeff < 1.0 {
         hp2.coeff = 1.0;
+        hp2.prev_in = 0.0;
+        hp2.prev_out = 0.0;
     }
     let lp = read_onepole(r, 2)?;
     Ok(FilterChain { hp1, hp2, lp })
@@ -1262,25 +1259,31 @@ mod tests {
         ));
     }
 
-    /// v3.8.0: a state saved by v3.7.5 carries the 440 Hz high-pass's coefficient.
-    /// Loading it must not bring that filter back, and the softer models' 1 Hz
-    /// stage must load as it was saved.
+    /// v3.8.0: a state saved by v3.7.5 carries a second high-pass, at 440 Hz or 1 Hz
+    /// by model, with its history. Loading it must not bring the stage back, at any
+    /// sample rate, and the loaded machine must snapshot as it would have itself.
     #[test]
-    fn an_old_states_440_hz_stage_is_retired_on_load() {
-        use crate::mixer::{FilterModel, OnePole};
-        for rate in [44_100_u32, 48_000, 96_000, 192_000] {
-            let mut old = Apu::new(Region::Ntsc, rate);
-            #[allow(clippy::cast_precision_loss)]
-            let stage = OnePole::high_pass(440.0, rate as f32);
-            old.blip.filter.hp2 = stage;
-            let mut new = Apu::new(Region::Ntsc, rate);
-            new.restore(&old.snapshot()).unwrap();
-            assert_eq!(new.blip.filter.hp2.coeff, 1.0, "{rate} Hz");
-
-            old.set_filter_model(FilterModel::Famicom);
-            let saved = old.blip.filter.hp2.coeff;
-            new.restore(&old.snapshot()).unwrap();
-            assert_eq!(new.blip.filter.hp2.coeff, saved, "{rate} Hz");
+    fn an_old_states_second_high_pass_is_retired_on_load() {
+        use crate::mixer::OnePole;
+        for rate in [4_000_u32, 8_000, 44_100, 48_000, 96_000, 192_000] {
+            for corner in [440.0, 1.0] {
+                let mut old = Apu::new(Region::Ntsc, rate);
+                #[allow(clippy::cast_precision_loss)]
+                let mut stage = OnePole::high_pass(corner, rate as f32);
+                (stage.prev_in, stage.prev_out) = (0.25, 0.125);
+                old.blip.filter.hp2 = stage;
+                let mut new = Apu::new(Region::Ntsc, rate);
+                new.restore(&old.snapshot()).unwrap();
+                let hp2 = new.blip.filter.hp2;
+                assert_eq!(
+                    (hp2.coeff, hp2.prev_in, hp2.prev_out),
+                    (1.0, 0.0, 0.0),
+                    "{rate}"
+                );
+                let again = new.snapshot();
+                new.restore(&again).unwrap();
+                assert_eq!(new.snapshot(), again, "{rate}");
+            }
         }
     }
 

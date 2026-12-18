@@ -209,31 +209,29 @@ impl FilterChain {
 
     /// Build the filter chain for a specific [`FilterModel`] at `sample_rate` Hz.
     ///
-    /// The struct always keeps three one-pole stages. Since v3.8.0 no model has a
-    /// second high-pass: the NES model bypasses the stage (a 0 Hz corner, see
-    /// [`Self::process`]), and the softer models still neutralize it by setting its corner near-DC (~1 Hz, coefficient
-    /// ≈ 1.0 → effectively transparent), so no struct/save-state layout changes.
+    /// No model has a second high-pass since v3.8.0. The stage stays in the struct,
+    /// bypassed (a 0 Hz corner, see [`Self::process`]), because the save-state
+    /// layout carries it. `Famicom` and `Clean` used a 1 Hz corner there before,
+    /// which left a tail that faded over a second and no console circuit has.
     #[must_use]
     pub fn for_model(sample_rate: u32, model: FilterModel) -> Self {
         #[allow(clippy::cast_precision_loss)]
         let fs = sample_rate as f32;
-        // A ~1 Hz high-pass is an all-but-transparent DC blocker used to
-        // "disable" the second HPF stage, kept so the save-state layout holds.
-        let neutral_hpf = 1.0;
+        let bypassed = OnePole::high_pass(0.0, fs);
         match model {
             FilterModel::NesRf => Self {
                 hp1: OnePole::high_pass(90.0, fs),
-                hp2: OnePole::high_pass(0.0, fs), // bypassed, see `process`
+                hp2: bypassed,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
             FilterModel::Famicom => Self {
                 hp1: OnePole::high_pass(37.0, fs),
-                hp2: OnePole::high_pass(neutral_hpf, fs),
+                hp2: bypassed,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
             FilterModel::Clean => Self {
                 hp1: OnePole::high_pass(10.0, fs),
-                hp2: OnePole::high_pass(neutral_hpf, fs),
+                hp2: bypassed,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
         }
@@ -247,9 +245,8 @@ impl FilterChain {
         let a = self.hp1.process_hpf(x);
         // A 0 Hz corner (coefficient exactly 1) means "no such stage". Running it
         // would be `y = prev_out + x - prev_in`, which keeps any offset a save
-        // state from v3.7.5 left between the two for ever, so the stage is skipped
-        // and follows its input. A 1 Hz corner is not the same as no stage: it
-        // adds a tail that fades over a second, which the circuit does not have.
+        // state from v3.7.5 left between the two forever, so the stage is skipped
+        // and follows its input.
         let b = if self.hp2.coeff < 1.0 {
             self.hp2.process_hpf(a)
         } else {
@@ -298,7 +295,7 @@ mod tests {
     fn filter_models_differ_in_low_end() {
         // v2.1.3 — the softer models keep more bass. For a one-pole HPF,
         // coeff = exp(-2*pi*fc/fs): a HIGHER corner → SMALLER coeff → more
-        // low-end removed. Every model's second stage is neutral since v3.8.0.
+        // low-end removed. Every model's second stage is bypassed since v3.8.0.
         let fs = 44_100;
         let nes = FilterChain::for_model(fs, FilterModel::NesRf);
         let fami = FilterChain::for_model(fs, FilterModel::Famicom);
@@ -308,9 +305,9 @@ mod tests {
         assert_eq!(nes.hp1.coeff, legacy.hp1.coeff);
         assert_eq!(nes.hp2.coeff, legacy.hp2.coeff);
         // No model has a second high-pass: the 440 Hz one was withdrawn.
-        assert_eq!(nes.hp2.coeff, 1.0, "NesRf bypasses hp2");
-        assert!(fami.hp2.coeff > 0.999, "Famicom hp2 near-transparent");
-        assert!(clean.hp2.coeff > 0.999, "Clean hp2 near-transparent");
+        for chain in [&nes, &fami, &clean] {
+            assert_eq!(chain.hp2.coeff, 1.0, "hp2 is bypassed");
+        }
         // First HPF corner gentler on Famicom (37) than NesRf (90), gentlest on
         // Clean (10): gentler corner → larger coeff.
         assert!(
@@ -323,34 +320,44 @@ mod tests {
         assert_eq!(nes.lp.coeff, clean.lp.coeff);
     }
 
-    /// The default chain's gain, measured with sines, against the two corners the
-    /// nesdev "APU Mixer" page gives for the NES: a first-order high-pass at 90 Hz
-    /// and a first-order low-pass at 14 kHz. The sweep stops at 1 kHz because the
-    /// low-pass stage's discretisation, which is older and unchanged, departs from
-    /// the analog curve near its own corner. The 440 Hz high-pass that shipped up
-    /// to v3.7.5 misses by 13 dB at 100 Hz.
+    /// Each chain's gain, measured with sines, against the first-order corners the
+    /// nesdev "APU Mixer" page gives: a high-pass at 90 Hz (NES) or 37 Hz (Famicom)
+    /// and a low-pass at 14 kHz. Run at 192 kHz, where the stages' discretisation
+    /// follows the analog curve closely enough to check the low-pass at its own
+    /// corner. The 440 Hz stage that shipped up to v3.7.5 misses by 27 dB at 20 Hz.
     #[test]
-    fn the_nes_filter_matches_the_documented_corners() {
-        let fs = 48_000_u32;
-        for hz in [20.0_f64, 40.0, 60.0, 100.0, 200.0, 440.0, 1000.0] {
-            let mut chain = FilterChain::new(fs);
-            let w = 2.0 * core::f64::consts::PI * hz / f64::from(fs);
-            let (mut re, mut im) = (0.0_f64, 0.0_f64);
-            // One second to settle, then one second: whole cycles at every `hz`.
-            for n in 0..2 * fs {
-                let phase = w * f64::from(n);
-                #[allow(clippy::cast_possible_truncation)]
-                let y = f64::from(chain.process(libm::sin(phase) as f32));
-                if n >= fs {
-                    re += y * libm::sin(phase);
-                    im += y * libm::cos(phase);
+    fn the_filters_match_the_documented_corners() {
+        let fs = 192_000_u32;
+        for (model, corner) in [
+            (FilterModel::NesRf, 90.0),
+            (FilterModel::Famicom, 37.0),
+            (FilterModel::Clean, 10.0),
+        ] {
+            for hz in [
+                20.0_f64, 40.0, 100.0, 440.0, 1000.0, 5000.0, 10_000.0, 14_000.0,
+            ] {
+                let mut chain = FilterChain::for_model(fs, model);
+                let w = 2.0 * core::f64::consts::PI * hz / f64::from(fs);
+                let (mut re, mut im) = (0.0_f64, 0.0_f64);
+                // One second to settle, then one second: whole cycles at every `hz`.
+                for n in 0..2 * fs {
+                    let phase = w * f64::from(n);
+                    #[allow(clippy::cast_possible_truncation)]
+                    let y = f64::from(chain.process(libm::sin(phase) as f32));
+                    if n >= fs {
+                        re += y * libm::sin(phase);
+                        im += y * libm::cos(phase);
+                    }
                 }
+                let gain = 2.0 * libm::sqrt(re * re + im * im) / f64::from(fs);
+                let high = (hz / corner) / libm::sqrt(1.0 + (hz / corner) * (hz / corner));
+                let low = 1.0 / libm::sqrt(1.0 + (hz / 14_000.0) * (hz / 14_000.0));
+                let off_db = 20.0 * libm::log10(gain / (high * low));
+                assert!(
+                    off_db.abs() < 0.1,
+                    "{model:?}: {hz} Hz is {off_db:.3} dB off"
+                );
             }
-            let gain = 2.0 * libm::sqrt(re * re + im * im) / f64::from(fs);
-            let high = (hz / 90.0) / libm::sqrt(1.0 + (hz / 90.0) * (hz / 90.0));
-            let low = 1.0 / libm::sqrt(1.0 + (hz / 14_000.0) * (hz / 14_000.0));
-            let off_db = 20.0 * libm::log10(gain / (high * low));
-            assert!(off_db.abs() < 0.1, "{hz} Hz is {off_db:.2} dB off");
         }
     }
 

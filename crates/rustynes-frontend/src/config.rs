@@ -1596,7 +1596,7 @@ pub struct AudioConfig {
     /// a 440 Hz high-pass, since withdrawn), `"famicom"` (a 37 Hz high-pass —
     /// fuller bass), or `"clean"` (a ~10 Hz DC-block only — fullest,
     /// closest to Mesen2/FCEUX which omit the high-pass). Tonal only; channel
-    /// content is unchanged and it never touches the save state. `#[serde(default)]`
+    /// content is unchanged and the selection is not saved in a state. `#[serde(default)]`
     /// = `"nes"`, so a pre-v2.1.3 config loads unchanged.
     #[serde(default = "default_audio_filter_model")]
     pub filter_model: String,

@@ -3518,9 +3518,10 @@ impl Nes {
     /// [`rustynes_apu::FilterModel`]). The default
     /// [`rustynes_apu::FilterModel::NesRf`] (NES front-loader: 90 Hz HPF + 14 kHz
     /// LPF) lost the 440 Hz high-pass it had up to v3.7.5; `Famicom` (37 Hz HPF)
-    /// and `Clean` (~10 Hz DC-block) high-pass lower still, for a fuller low end. Tonal only — channel content is unchanged, and the
-    /// model is never written into the save state (a frontend/config concern,
-    /// re-applied at load), so determinism and round-trips are unaffected.
+    /// and `Clean` (~10 Hz DC-block) high-pass lower still, for a fuller low end.
+    /// Tonal only — channel content is unchanged, and the selection is not written
+    /// into the save state (a frontend/config concern, re-applied at load), so
+    /// determinism and round-trips are unaffected.
     pub fn set_apu_filter_model(&mut self, model: rustynes_apu::FilterModel) {
         self.bus.apu_mut().set_filter_model(model);
     }

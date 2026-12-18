@@ -156,6 +156,9 @@ fn level_db_apu() {
     // 17741) two Famicoms and two NES recordings put the two tones' RMS levels
     // within 0.3 dB of each other; the same calculation gives +0.15 dB now and
     // -0.42 dB with the 440 Hz stage, too close to tell the filters apart alone.
+    // The band-limited synthesis overshoots both ideal peaks: the square measures
+    // 0.1014 (+7 %) and the stepped triangle 0.1336 (+5 %), a ratio of 1.318.
+    // Hence +-0.06, where a target recorded from our own output had +-0.02.
     // db_apu has NO hotswap wait, so it uses its own square/triangle windows.
     let peaks = capture_frame_peaks("audio-tests/db_apu.nes", DB_FRAMES);
     let square_peak = window_peak(&peaks, 120, 200);

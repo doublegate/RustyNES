@@ -31,7 +31,7 @@ cycle-accurate core later replaced.
   RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
   wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
   low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
-  are unchanged. Every sample moves, so the emulation epoch rises to 13: movies
+  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
   and netplay peers from v3.7.5 and earlier are refused.
 
 ### Fixed

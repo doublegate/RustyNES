@@ -373,8 +373,9 @@ interaction track, so its stems sum to the mix; the APU itself is unchanged.
 front-loader** circuit and the default (`FilterModel::NesRf`). `Apu::set_filter_model`
 also offers **`Famicom`** (a ~37 Hz high-pass, the nesdev Famicom figure) and
 **`Clean`** (only a ~10 Hz DC block, the fullest low end). The model is tonal only:
-channel content is identical, it is never written into the save state, and the
-frontend re-applies it at ROM load. Frontend selector: **Settings → Audio → Filter
+channel content is identical. The selection itself is not saved, but a save state
+carries the built chain's coefficients, so a loaded state keeps the filter it was
+saved with until the selector is used or the ROM is reloaded. Frontend selector: **Settings → Audio → Filter
 model** (`[audio] filter_model` = `nes` / `famicom` / `clean`).
 
 Up to v3.7.5 the NES model had a second high-pass at 440 Hz. It came from the
@@ -382,10 +383,11 @@ nesdev "APU Mixer" page, which withdrew it on 2026-10-27 (revision 24528: "the 4
 filter is wrong"). The 2009 forum measurement behind it does not support the figure
 either, by our arithmetic: its two high-pass constants give corners of 1.2 Hz and
 28 Hz at the 44.1 kHz rate the post states. The stage stays in the struct, bypassed,
-so the save-state layout is unchanged; a state saved by v3.7.5 or earlier has the
-stage's coefficient in it, and loading one retires the stage. `the_nes_filter_matches_the_documented_corners`
-holds the default within 0.1 dB of the two documented corners from 20 Hz to 1 kHz.
-The MiSTer core never had the 440 Hz stage.
+so the save-state layout is unchanged; loading a state from v3.7.5 or earlier
+retires it. `Famicom` and `Clean` had a 1 Hz stage there, which is bypassed too.
+`the_filters_match_the_documented_corners` holds all three models within 0.1 dB of
+their first-order corners from 20 Hz to 14 kHz, at a 192 kHz sample rate. The
+MiSTer core never had the 440 Hz stage.
 
 **Per-channel gain.** `Apu::set_channel_gain` scales each channel's integer
 output before the lookup mixer. Each gain is clamped to `0.0..=2.0`, and since
