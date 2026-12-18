@@ -1367,6 +1367,10 @@ pub struct App {
     /// the FDS disk-load path. `None` until uploaded. wasm-only.
     #[cfg(target_arch = "wasm32")]
     fds_bios_bytes: Option<Vec<u8>>,
+    /// v3.7.5 — the EPSM rhythm ROM uploaded in the browser (wasm32), which has
+    /// no file path to keep in the configuration.
+    #[cfg(target_arch = "wasm32")]
+    rhythm_rom_upload: Option<Vec<u8>>,
     /// v2.7.0 — `RetroAchievements` session. `Some` whenever the
     /// `retroachievements` feature is built (so the login dialog always works;
     /// the `[retroachievements] enabled` flag only gates the startup auto-login,
@@ -1782,6 +1786,8 @@ impl App {
             browser_netplay: None,
             wasm_lobby: crate::wasm_lobby::WasmLobbyState::default(),
             fds_bios_bytes: None,
+            #[cfg(target_arch = "wasm32")]
+            rhythm_rom_upload: None,
             // v1.5.0 Workstream G — start with the casual-only browser RA session
             // created (un-initialized); `init` loads the side module lazily.
             #[cfg(feature = "browser-cheevos")]
@@ -2453,6 +2459,7 @@ impl App {
         // consoles the same way, and since v2.9.9 the live Settings applies
         // reach both too (`EmuCore::for_each_console`).
         configure_console(&self.config, &mut nes);
+        self.install_rhythm_rom(&mut nes, true);
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
             Some(self.load_rom_cheats(&mut nes, fds_key))
@@ -5058,6 +5065,14 @@ impl App {
     /// picked the disk before the BIOS), this kicks off the deferred load.
     #[cfg(target_arch = "wasm32")]
     fn set_fds_bios_wasm(&mut self, bytes: Vec<u8>, event_loop: &ActiveEventLoop) {
+        // v3.7.5 — the EPSM's rhythm ROM is also 8 KiB; its fingerprint tells
+        // them apart. A drop cannot know which it is until the bytes are read.
+        if crate::rhythm_firmware::is_rhythm_rom(&bytes) {
+            crate::wasm_io::log("EPSM rhythm ROM accepted (8192 bytes)");
+            self.rhythm_rom_upload = Some(bytes);
+            self.apply_epsm_rhythm_rom();
+            return;
+        }
         if bytes.len() != FDS_BIOS_SIZE {
             crate::wasm_io::log(&format!(
                 "FDS BIOS upload is {} bytes; disksys.rom must be exactly {FDS_BIOS_SIZE} bytes",
@@ -7703,6 +7718,56 @@ impl App {
         self.emu
             .lock()
             .for_each_console(|nes| nes.set_apu_filter_model(model));
+    }
+
+    /// v3.7.5 — the user's EPSM rhythm ROM, read from where the configuration
+    /// (or, in the browser, the last upload) says, and whether it can be used:
+    /// `Err` carries why not, for a notice. `Ok(None)` when none is set.
+    fn rhythm_rom(&self) -> Result<Option<rustynes_core::rustynes_apu::ymf288::RhythmRom>, String> {
+        use crate::rhythm_firmware::{RhythmStatus, classify, to_core};
+        #[cfg(target_arch = "wasm32")]
+        let bytes = match &self.rhythm_rom_upload {
+            Some(bytes) => bytes.clone(),
+            None => return Ok(None),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let bytes = match &self.config.audio.epsm_rhythm_rom {
+            Some(path) => crate::bounded_read::read(path).map_err(|e| e.to_string())?,
+            None => return Ok(None),
+        };
+        match classify(&bytes) {
+            RhythmStatus::WrongSize(n) => Err(crate::tf!(SetRhythmWrongSize, n)),
+            RhythmStatus::Recognized | RhythmStatus::Unverified(_) => Ok(to_core(&bytes)),
+        }
+    }
+
+    /// v3.7.5 — give `nes` the user's rhythm ROM if it has an EPSM. With
+    /// `announce`, a game whose drums cannot play says so once, on the status
+    /// line: there is no point asking for the file every time a game starts.
+    fn install_rhythm_rom(&mut self, nes: &mut Nes, announce: bool) {
+        if nes.epsm().is_none() {
+            return;
+        }
+        let rom = self.rhythm_rom();
+        let installed = rom.as_ref().is_ok_and(Option::is_some);
+        nes.set_epsm_rhythm_rom(rom.clone().ok().flatten());
+        if announce && !installed {
+            let text = match rom {
+                Err(why) => crate::tf!(StatusEpsmRhythmUnusable, why),
+                Ok(_) => crate::t!(StatusEpsmNoRhythm).to_owned(),
+            };
+            self.ui
+                .set_status(crate::ui_shell::StatusMessage::info(text));
+        }
+    }
+
+    /// v3.7.5 — the rhythm ROM setting changed: install the new file in every
+    /// running console. A ROM in use that is replaced stops its drums.
+    fn apply_epsm_rhythm_rom(&self) {
+        let rom = self.rhythm_rom().ok().flatten();
+        self.emu
+            .lock()
+            .for_each_console(|nes| nes.set_epsm_rhythm_rom(rom.clone()));
     }
 
     /// v3.7.5 — push the "Louder EPSM" switch (`[audio] epsm_louder`) to the
@@ -10901,6 +10966,7 @@ impl App {
         // emulation thread run, it must find the console already configured.
         // These were pushed after that point, one lock at a time, until v2.9.8.
         configure_console(&self.config, &mut nes);
+        self.install_rhythm_rom(&mut nes, true);
         // A cabinet's consoles carry no cheats, as on the menu load path.
         #[cfg(not(target_arch = "wasm32"))]
         let raw_cheats = if dual_cabinet.is_none() {
@@ -13174,6 +13240,9 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 if settings.epsm_louder {
                     self.apply_epsm_louder();
+                }
+                if settings.epsm_rhythm_rom {
+                    self.apply_epsm_rhythm_rom();
                 }
                 // v2.1.4 F2.3 — OAM-decay toggle live-apply: push the new state
                 // into the core under the emu lock. Off (default) = byte-identical.

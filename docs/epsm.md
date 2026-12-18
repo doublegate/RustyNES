@@ -468,8 +468,22 @@ new event [AM]. The total level's minimum is printed as -47.5 dB while
 **The samples are user-supplied** (decision D-1): RustyNES never commits,
 bundles or downloads them. The chip takes the 8 KiB ROM through
 `Ymf288::set_rhythm_rom`; without it every register works and the drums are
-silent. Finding the file, recognising it by hash and the notices for a missing
-or wrong one belong to the frontend and the libretro core (plan D8 and D9).
+silent. The user points RustyNES at their copy:
+
+- **Desktop:** Settings, Audio, "EPSM rhythm ROM". The path is kept in
+  `config.toml` (`audio.epsm_rhythm_rom`); changing it reaches a running game at
+  once. An EPSM game started without a usable ROM says so on the status line.
+- **Browser:** an uploaded or dropped 8 KiB file with the expected fingerprint is
+  taken as the rhythm ROM. Any other 8 KiB file is still taken as the FDS BIOS,
+  which has the same size.
+- **libretro:** `ym2608_adpcm_rom.bin` (MAME's name) or `ymf288_adpcm_rom.bin`
+  (MesenCE's) in the frontend's system directory, read when an EPSM game loads.
+  Without one, the frontend is asked to show a message for ten seconds.
+
+A file of the right size with another fingerprint is used, with a warning; one
+of another size is refused. Recognition is `rustynes_core::rhythm_rom`, shared
+by both. Netplay needs no agreement on the ROM: its checksum covers the picture
+and the cycle count, not the sound.
 
 **What the documents do not give.** None of the four Yamaha documents states
 the rhythm ROM's size or layout, each voice's start and end address, its

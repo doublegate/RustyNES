@@ -710,6 +710,15 @@ catalog! {
     SetMute => "Mute", Some("Silenciar");
     SetFilterModel => "Filter model", Some("Modelo de filtro");
     SetEpsmLouder => "Louder EPSM", Some("EPSM más fuerte");
+    SetRhythmRom => "EPSM rhythm ROM:", Some("ROM de ritmo de la EPSM:");
+    SetBrowseRhythmRom => "Browse for the rhythm ROM\u{2026}", Some("Buscar la ROM de ritmo\u{2026}");
+    SetClearRhythmRom => "Clear", Some("Quitar");
+    SetRhythmRecognized => "Recognized - the EPSM's drums will play.", Some("Reconocida: sonarán los tambores de la EPSM.");
+    SetRhythmUnverified => "8 KiB, not the expected ROM (sha256 {0}\u{2026}) - used, but the drums may sound wrong.", Some("8 KiB, no es la ROM esperada (sha256 {0}\u{2026}): se usa, pero los tambores pueden sonar mal.");
+    SetRhythmWrongSize => "Not a rhythm ROM: {0} bytes (need 8192) - not changed.", Some("No es una ROM de ritmo: {0} bytes (se necesitan 8192); no se cambió.");
+    SetRhythmNote => "Yamaha's drum samples for EPSM games (ym2608_adpcm_rom.bin, 8 KiB). Not included with RustyNES; without it the drums are silent.", Some("Las muestras de batería de Yamaha para juegos con EPSM (ym2608_adpcm_rom.bin, 8 KiB). No se incluyen con RustyNES; sin ellas los tambores no suenan.");
+    StatusEpsmNoRhythm => "EPSM game: its drums are silent without the rhythm ROM (Settings, Audio).", Some("Juego con EPSM: sus tambores no suenan sin la ROM de ritmo (Ajustes, Audio).");
+    StatusEpsmRhythmUnusable => "EPSM rhythm ROM not used: {0}", Some("ROM de ritmo de la EPSM no usada: {0}");
     SetEpsmLouderHover => "Plays the EPSM expansion board 1.5 times louder, the balance MesenCE uses. Only games that use the EPSM change.", Some("Reproduce la placa de expansión EPSM 1,5 veces más fuerte, el balance que usa MesenCE. Solo cambian los juegos que usan la EPSM.");
     SetFilterFamicom => "Famicom (37 Hz HPF — fuller)", Some("Famicom (HPF de 37 Hz: más cuerpo)");
     SetFilterClean => "Clean (full-range — fullest)", Some("Limpio (rango completo: máximo cuerpo)");

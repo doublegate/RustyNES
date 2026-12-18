@@ -922,3 +922,20 @@ fn the_sections_may_come_in_any_order() {
     let same = nes.snapshot() == state;
     assert!(same, "a state with its sections reordered loads the same");
 }
+
+/// The user's own rhythm ROM, where they keep it in their checkout
+/// (`tests/roms/external/epsm/`, git-ignored; never in the repository): it is
+/// recognised by its fingerprint. Skipped, saying so, where it is absent, as on CI.
+#[test]
+fn a_local_rhythm_rom_is_recognised() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/roms/external/epsm/ym2608_adpcm_rom.bin");
+    let Ok(bytes) = std::fs::read(&path) else {
+        eprintln!("skipped: no local rhythm ROM at {}", path.display());
+        return;
+    };
+    assert_eq!(
+        rustynes_core::rhythm_rom::classify(&bytes),
+        rustynes_core::rhythm_rom::RhythmStatus::Recognized
+    );
+}
