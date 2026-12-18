@@ -1955,8 +1955,9 @@ spec is [`epsm.md`](epsm.md); the gates are G1 to G8 in the
 | Drums (6) | BestEffort; silent without the user's rhythm ROM | 27 black-box cases, exact; the real drums, checked locally, exact |
 | Whole chip | 19 of 19 notes pass against MesenCE (G3, by hand) | each on 2 to 16 matching recordings |
 
-No real YMF288 or EPSM has been compared. A state from before v3.7.5 loads,
-with the chip at power-on until the game sets it up.
+No real YMF288 or EPSM has been compared. A v3.7.4 state loads, with
+the chip at power-on until the game sets it up; states older than v3.7.4 follow
+their own sections' rules, as before.
 
 ### MiSTer core (sibling `RustyNES_MiSTer`), v3.7.4 and v3.7.5
 

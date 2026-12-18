@@ -75,6 +75,9 @@ cycle-accurate core later replaced.
   sounding; both register banks; and a checkbox to mute each of the fifteen
   voices. A mute changes only what you hear, holds across save states and
   run-ahead, and lasts until the game is closed.
+- **Save states, rewind and run-ahead carry the whole EPSM** (#764, #765, #767):
+  its registers, sound generators, timers and its part of the resampler. Other
+  games' states are unchanged.
 - **`rustynes stems` covers EPSM games** (#766): the board is in the expansion
   track.
 - **Test ROMs in `tests/roms/epsm/`** (CC0-1.0, rebuilt by `build.py`): the
