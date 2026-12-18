@@ -1880,7 +1880,9 @@ two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319**, BMC-T3H53
 **59** and AVE NINA-08 **487** (v3.7.4) validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a
 CHR-RAM header with a typed `RomError` (not a panic), so the sweep hands them
 CHR-ROM geometry, as it does v3.8.0's **55**, **190**, **300**, **332** and
-**389**; **304** gets 32 KiB of PRG, since its board stops at 48. **319** also gets a 128 KiB PRG image (a three-bit bank) and
+**389**; **304** gets 32 KiB of PRG, since its board stops at 48, and **103**,
+**125** and **522** run the fixture at `$E000`, since they map RAM at `$C000`.
+**319** also gets a 128 KiB PRG image (a three-bit bank) and
 **59** a 32 KiB one (it powers on in NROM-256 with PRG banks 0/1 at
 `$8000`/`$C000`); **558** gets 8 x 16 KiB because it resets into 32 KiB
 bank #3. Mapper **108** needs no shape change: all four of its PCBs fix the last

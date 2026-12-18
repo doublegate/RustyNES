@@ -211,7 +211,24 @@ fn synth_for(id: u16) -> Vec<u8> {
         558 => synth_rom(id, 0, 8, 0),
         // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG.
         319 => synth_rom(id, 0, 8, 4),
+        // 103, 125 and 522 map PRG-RAM at $C000, where the fixture usually
+        // runs, so theirs runs in the fixed ROM at $E000.
+        _ if entry_for(id) != boot_sentinel::DEFAULT_ENTRY => {
+            let mut rom = synth_rom(id, 0, 16, 0);
+            let prg = boot_sentinel::sentinel_prg_at(256 * 1024, entry_for(id));
+            rom[16..16 + prg.len()].copy_from_slice(&prg);
+            rom
+        }
         _ => synth_rom(id, 0, 16, 0),
+    }
+}
+
+/// Where the fixture routine runs on `id`: `$C000`, or `$E000` on the boards
+/// with PRG-RAM at `$C000-$DFFF`.
+const fn entry_for(id: u16) -> u16 {
+    match id {
+        103 | 125 | 522 => 0xE000,
+        _ => boot_sentinel::DEFAULT_ENTRY,
     }
 }
 
@@ -363,7 +380,7 @@ fn every_best_effort_mapper_boot_smokes() {
             // nothing panicked: a bank with zero vectors (the bug this pins)
             // BRKs in RAM forever and never writes the sentinel. The check is the
             // one `v21_coverage_mappers.rs` makes, from `common::boot_sentinel`.
-            boot_sentinel::assert_sentinel_ran(&mut nes, &format!("mapper {id}"));
+            boot_sentinel::assert_sentinel_ran_at(&mut nes, &format!("mapper {id}"), entry_for(id));
         }));
 
         if let Err(payload) = outcome {
