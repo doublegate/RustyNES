@@ -42,6 +42,8 @@
 //! library function) shows as a frame with no variables.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustynes_core::Nes;
 
@@ -167,6 +169,10 @@ pub struct Engine {
     /// The per-frame host callback, if any, and the frame it last ran after.
     frame_hook: Option<FrameHook>,
     hooked_frame: u64,
+    /// Set by a frame hook that served a stop of its own from which the client
+    /// resumed: a step of the 6502 in progress is over then (see
+    /// [`Self::supersede_flag`]).
+    superseded: Arc<AtomicBool>,
     /// v3.7.4 DB-3: the guest profiler, while a client has it running. Fed
     /// after every `run_frame`, including the partial ones a hook or a
     /// breakpoint returns, so its per-frame totals cover whole frames.
@@ -193,6 +199,7 @@ impl Engine {
             seen: None,
             frame_hook: None,
             hooked_frame: 0,
+            superseded: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "guest-profiler")]
             profiler: None,
         };
@@ -221,6 +228,7 @@ impl Engine {
             let f = self.nes.frame();
             if f != self.hooked_frame {
                 let generation = self.nes.timeline_generation();
+                let at = (self.nes.cpu().pc, self.nes.cpu().s);
                 hook(&mut self.nes);
                 // Sampled after the callback: a script that loaded a save
                 // state moved the frame counter, and the next completed frame
@@ -230,14 +238,31 @@ impl Engine {
                 // another timeline: the shadow call stack and the arrival
                 // cache describe calls made on the one it left, so neither
                 // may build the next stack trace. Frames are recorded again
-                // from the next arrival. A callback that only read the
-                // machine leaves both as they were.
-                if self.nes.timeline_generation() != generation {
+                // from the next arrival. So did one that moved PC or S
+                // (`emu:setState`): the code it jumped to was not called by
+                // the recorded frames. A callback that only read the machine
+                // leaves both as they were.
+                if self.nes.timeline_generation() != generation
+                    || (self.nes.cpu().pc, self.nes.cpu().s) != at
+                {
                     self.frames.clear();
                     self.seen = None;
                 }
             }
         }
+    }
+
+    /// The flag a frame hook raises when the client resumed from a stop the
+    /// hook served. A step in progress then returns [`Stop::Pause`] as soon as
+    /// the hook has returned, instead of going on towards its own stop: the
+    /// resume was for every thread. The owner of the hook lowers it.
+    #[must_use]
+    pub fn supersede_flag(&self) -> Arc<AtomicBool> {
+        self.superseded.clone()
+    }
+
+    fn superseded(&self) -> bool {
+        self.superseded.load(Ordering::Relaxed)
     }
 
     /// v3.7.4 DB-3: start (or restart from zero) the guest profiler at the
@@ -616,6 +641,9 @@ impl Engine {
                 return Stop::Jam;
             }
             let pc = self.pc();
+            if self.temp.is_some() && self.superseded() && !self.user.contains(&pc) {
+                return Stop::Pause;
+            }
             if let Some((t, min_s)) = self.temp
                 && t == pc
                 && min_s.is_none_or(|m| climb(self.s(), m) >= 0)
@@ -720,6 +748,9 @@ impl Engine {
             let pc = self.pc();
             if self.user.contains(&pc) {
                 return Stop::Breakpoint;
+            }
+            if self.superseded() {
+                return Stop::Pause;
             }
             let info = self.info.as_ref().unwrap_or_else(|| unreachable!());
             if let Some(loc) = info.stmt_at(pc)
@@ -1065,6 +1096,25 @@ mod tests {
         let e = engine_with_history(false);
         assert_eq!(e.frames.len(), 1);
         assert_eq!(e.seen, Some((0xC000, 1)));
+    }
+
+    /// A frame hook that moves PC or S (`emu:setState`) leaves the recorded
+    /// calls behind, like a loaded state; one that sets other registers does
+    /// not.
+    #[test]
+    fn a_frame_hook_that_moves_the_machine_drops_the_shadow_stack() {
+        for (pc_by, s_by, kept) in [(0u16, 0u8, 1), (1, 0, 0), (0, 2, 0)] {
+            let mut e = engine_with_history(false);
+            e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+                let c = nes.cpu();
+                let (pc, s, p) = (c.pc, c.s, c.p.bits());
+                nes.debug_set_cpu_state(7, 8, 9, s.wrapping_add(s_by), p, pc + pc_by);
+            })));
+            e.nes.run_frame();
+            e.after_run();
+            assert_eq!(e.frames.len(), kept, "PC + {pc_by}, S + {s_by}");
+            assert_eq!(e.seen.is_some(), kept == 1);
+        }
     }
 
     #[test]

@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use common::{CC65, Fixture, LLVM_MOS};
 use rustynes_core::Nes;
 use rustynes_dap::debuginfo::DebugInfo;
@@ -233,6 +235,34 @@ fn cc65_step_in_and_out() {
 #[test]
 fn llvm_mos_step_in_and_out() {
     step_in_and_out(LLVM_MOS);
+}
+
+/// A frame hook that served a stop of its own raises the supersede flag: the
+/// step in progress returns at once. Stepping out of `main`, which never
+/// returns, would otherwise run until the poll gives up.
+#[test]
+fn a_superseded_step_returns_to_the_caller() {
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let f = file(&e);
+        e.set_source_breakpoints(f, &[common::line("main-call")])
+            .expect("armed");
+        assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+        e.set_source_breakpoints(f, &[]).expect("cleared");
+        let flag = e.supersede_flag();
+        let raise = flag.clone();
+        let frames = std::sync::Arc::new(AtomicU32::new(0));
+        let counted = frames.clone();
+        e.set_frame_hook(Some(Box::new(move |_| {
+            let n = counted.fetch_add(1, Ordering::Relaxed) + 1;
+            raise.store(n >= 3, Ordering::Relaxed);
+        })));
+        // Gives up after 20 frames, for a step that ignores the flag.
+        let stop = e.step_line(StepKind::Out, &mut || frames.load(Ordering::Relaxed) > 20);
+        assert_eq!(stop, Stop::Pause, "{}", fx.name);
+        assert_eq!(frames.load(Ordering::Relaxed), 3, "{}", fx.name);
+        assert!(flag.load(Ordering::Relaxed));
+    }
 }
 
 /// A rebuilt `.dbg` differs from the committed one only where the program or

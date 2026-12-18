@@ -72,6 +72,17 @@ cycle-accurate core later replaced.
   - Android: audio from before an interruption no longer plays when focus
     returns. iOS: a failed save says why, and a write that makes no progress
     ends as an error.
+- **Debugging a Lua script over DAP: the open follow-ups** (`T-LUA-DAP-FOLLOWUPS`).
+  - A step belongs to its function and coroutine. `next` on
+    `emu.frameadvance()` ends on the driver's next line a frame later, a tail
+    call or a resumed coroutine is stepped over, and stepping out of one
+    callback stops in the next one of the same frame.
+  - Pausing the Lua thread no longer ends a step of the 6502, and continuing
+    from a Lua stop no longer lets an old one stop later.
+  - The Lua thread exits when the script has nothing left to run.
+  - Clients that number lines or columns from 0 are converted for, and scripts
+    with carriage-return line ends take breakpoints on every line.
+  - A list of variables that was cut says so.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

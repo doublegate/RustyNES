@@ -61,6 +61,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mlua::debug::Debug;
+use mlua::thread::ThreadStatus;
 use mlua::{Function, Lua, Table, Thread, Value, VmState};
 
 /// The most frames a stack trace walks.
@@ -150,14 +151,126 @@ pub trait LuaStopHandler: Send {
 }
 
 /// A pending step.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
     None,
     In,
-    /// Stop when the stack is no deeper than this.
-    Over(usize),
-    /// Stop when the stack is shallower than this.
-    Out(usize),
+    /// Stop at the next line of this frame or of a caller.
+    Over(Origin),
+    /// Stop at the next line of a caller.
+    Out(Origin),
+}
+
+/// The frame a step over or out began in.
+///
+/// Depth alone does not identify it: each coroutine has a stack of its own, a
+/// tail call puts the callee where the frame was, and the host calls one
+/// callback after another at the same depth.
+struct Origin {
+    /// The coroutine the frame is on.
+    thread: Thread,
+    /// That coroutine's stack depth with the frame on top.
+    depth: usize,
+    /// The frame's function, and whether a tail call had entered it.
+    func: usize,
+    tail: bool,
+    /// No Lua function called the frame: the host did, or it is the first
+    /// function of its coroutine.
+    outermost: bool,
+    /// Who resumes the coroutine.
+    resumer: Resumer,
+}
+
+/// Who resumes the coroutine a step began in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Resumer {
+    /// The script.
+    Script,
+    /// The host, once a frame (`emu.run`'s driver), so nothing in the script is
+    /// its caller. `ran`: it has done so in the current script entry.
+    Host { ran: bool },
+}
+
+/// Where the running line is, relative to a step's [`Origin`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Place {
+    /// In something the frame called, or waiting for a hosted coroutine.
+    Inside,
+    /// In the frame itself.
+    Frame,
+    /// The frame has returned, or its coroutine has yielded to this code.
+    Outside,
+}
+
+impl Origin {
+    /// The frame now on top of the running stack. `hosted` is the coroutine
+    /// the host is resuming, if it is.
+    fn here(lua: &Lua, hosted: Option<&Thread>) -> Self {
+        let thread = lua.current_thread();
+        let (func, tail) = lua
+            .inspect_stack(0, |d| {
+                (d.function().to_pointer() as usize, d.is_tail_call())
+            })
+            .unwrap_or((0, false));
+        let depth = depth(lua);
+        let outermost = !(1..depth.min(MAX_FRAMES)).any(|n| {
+            lua.inspect_stack(n, |d| d.source().what != "C")
+                .unwrap_or(false)
+        });
+        Self {
+            resumer: if hosted == Some(&thread) {
+                Resumer::Host { ran: true }
+            } else {
+                Resumer::Script
+            },
+            thread,
+            depth,
+            func,
+            tail,
+            outermost,
+        }
+    }
+
+    fn place(&self, lua: &Lua, fns: &DebugFns, debug: &Debug) -> Place {
+        if lua.current_thread() != self.thread {
+            return match self.thread.status() {
+                // It resumed the running coroutine, or a host callback did
+                // after the frame had returned: the frame is still there when
+                // its level is. Level numbers count from the top, so level
+                // `depth - 1` exists only on a stack at least that deep.
+                ThreadStatus::Normal | ThreadStatus::Running => {
+                    let level = self.depth.saturating_sub(1);
+                    let alive = fns
+                        .getinfo
+                        .call::<Option<Table>>((self.thread.clone(), level, "f"))
+                        .is_ok_and(|i| i.is_some());
+                    if alive { Place::Inside } else { Place::Outside }
+                }
+                // Suspended. The script that resumed it runs on, unless that
+                // was the host: then the step waits for the next resume.
+                ThreadStatus::Resumable if self.resumer != Resumer::Script => Place::Inside,
+                _ => Place::Outside,
+            };
+        }
+        if !depth_at_most(lua, self.depth) {
+            return Place::Inside;
+        }
+        if depth_at_most(lua, self.depth.saturating_sub(1)) {
+            return Place::Outside;
+        }
+        // Same depth: this frame, or one that took its place.
+        let same = debug.function().to_pointer() as usize == self.func;
+        if debug.is_tail_call() && !(same && self.tail) {
+            // `return f(x)`: the callee runs where the frame was. (A function
+            // that was itself tail-called and tail-calls itself looks the
+            // same as before; Lua records no more.)
+            Place::Inside
+        } else if same || !self.outermost {
+            Place::Frame
+        } else {
+            // The host's next callback.
+            Place::Outside
+        }
+    }
 }
 
 struct Ctl {
@@ -166,6 +279,15 @@ struct Ctl {
     step: Step,
     pause: bool,
     aborted: bool,
+    /// The coroutine the host is resuming (see [`State::host_resumes`]).
+    hosted: Option<Thread>,
+}
+
+/// The handler slot.
+struct Slot {
+    handler: Option<Box<dyn LuaStopHandler>>,
+    /// The engine is gone: no handler is taken any more.
+    closed: bool,
 }
 
 /// The `debug` library functions the debugger keeps (never script-visible).
@@ -178,15 +300,18 @@ pub(crate) struct DebugFns {
 /// The debugger state the hook and the [`LuaDebugger`] handle share.
 pub(crate) struct State {
     ctl: Mutex<Ctl>,
-    handler: Mutex<Option<Box<dyn LuaStopHandler>>>,
+    handler: Mutex<Slot>,
     fns: DebugFns,
-    /// Line events the hook has delivered (only an armed hook asks for
-    /// them, so this stays 0 while nothing is armed).
+    /// Line events served. The hook asks for them always, but one that arrives
+    /// while nothing is armed returns before it is counted, so this stays 0
+    /// until something is.
     line_events: AtomicU64,
     /// The engine's `print` / `emu.log` queue, so a stop can hand the host
     /// what the script printed before it stopped ([`LuaStop::drain_log`]).
     log: crate::Shared<Vec<String>>,
-    /// Whether a handler is installed.
+    /// Whether a handler is installed (one that is serving a stop counts).
+    /// Written only under `handler`'s lock, so it cannot disagree with the
+    /// slot.
     has_handler: AtomicBool,
     /// [`State::armed`], recomputed whenever the control state changes (see
     /// [`CtlGuard`]): the hook reads it on every line, so the unarmed case
@@ -218,7 +343,9 @@ impl Drop for CtlGuard<'_> {
     fn drop(&mut self) {
         let c = &*self.g;
         let armed = c.aborted
-            || ((c.pause || c.step != Step::None || c.breakpoints.values().any(|s| !s.is_empty()))
+            || ((c.pause
+                || !matches!(c.step, Step::None)
+                || c.breakpoints.values().any(|s| !s.is_empty()))
                 && self.state.has_handler.load(Ordering::Acquire));
         self.state.armed_now.store(armed, Ordering::Release);
     }
@@ -237,8 +364,12 @@ impl State {
                 step: Step::None,
                 pause: false,
                 aborted: false,
+                hosted: None,
             }),
-            handler: Mutex::new(None),
+            handler: Mutex::new(Slot {
+                handler: None,
+                closed: false,
+            }),
             fns,
             line_events: AtomicU64::new(0),
             log,
@@ -270,11 +401,34 @@ impl State {
     /// returned, so the step finishes at the script's next line, in its next
     /// entry. Left as it was, a step out of a callback's outermost frame
     /// could never complete and kept the line hook armed for good.
+    ///
+    /// The exception is a step in the `emu.run` driver, which the host resumes
+    /// every frame: it has yielded, not returned, and the step waits for it. If
+    /// an entry passes without the host resuming it (the script started
+    /// another driver), the step finishes at the next line as the others do.
     pub(crate) fn end_entry(&self) {
         let mut ctl = self.ctl();
-        if matches!(ctl.step, Step::Over(_) | Step::Out(_)) {
-            ctl.step = Step::In;
+        if let Step::Over(o) | Step::Out(o) = &mut ctl.step {
+            if o.resumer == (Resumer::Host { ran: true })
+                && o.thread.status() == ThreadStatus::Resumable
+            {
+                o.resumer = Resumer::Host { ran: false };
+            } else {
+                ctl.step = Step::In;
+            }
         }
+    }
+
+    /// The host is about to resume `thread` itself, or (with `None`) has
+    /// finished doing so: the `emu.run` driver's turn in a frame.
+    pub(crate) fn host_resumes(&self, thread: Option<&Thread>) {
+        let mut ctl = self.ctl();
+        if let Step::Over(o) | Step::Out(o) = &mut ctl.step
+            && thread == Some(&o.thread)
+        {
+            o.resumer = Resumer::Host { ran: true };
+        }
+        ctl.hosted = thread.cloned();
     }
 
     pub(crate) fn register_chunk(&self, name: &str) {
@@ -285,14 +439,21 @@ impl State {
     /// there. The old handler comes back to the caller rather than being
     /// dropped under the slot's lock: its destructor may hold a
     /// [`LuaDebugger`] clone and call [`LuaDebugger::set_handler`], which
-    /// takes the same lock.
+    /// takes the same lock. After [`State::teardown`] the slot stays empty and
+    /// `handler` itself comes back.
     fn swap_handler(
         &self,
         handler: Option<Box<dyn LuaStopHandler>>,
     ) -> Option<Box<dyn LuaStopHandler>> {
-        let installed = handler.is_some();
-        let old = std::mem::replace(&mut *lock(&self.handler), handler);
-        self.has_handler.store(installed, Ordering::Release);
+        let old = {
+            let mut slot = lock(&self.handler);
+            if slot.closed {
+                handler
+            } else {
+                self.has_handler.store(handler.is_some(), Ordering::Release);
+                std::mem::replace(&mut slot.handler, handler)
+            }
+        };
         // Recompute `armed_now` for the new handler state.
         drop(self.ctl());
         old
@@ -304,8 +465,58 @@ impl State {
     /// functions it holds, alive in a reference cycle after the engine and
     /// every host handle are gone. Never called during a stop: a stop runs
     /// inside a script call on the engine, which cannot be dropped then.
+    ///
+    /// The slot is closed first: the old handler's destructor may install
+    /// another one, which would form the cycle again with nothing left to
+    /// break it.
     pub(crate) fn teardown(&self) {
-        drop(self.swap_handler(None));
+        let old = {
+            let mut slot = lock(&self.handler);
+            slot.closed = true;
+            self.has_handler.store(false, Ordering::Release);
+            slot.handler.take()
+        };
+        {
+            // These hold the Lua state too.
+            let mut ctl = self.ctl();
+            ctl.step = Step::None;
+            ctl.hosted = None;
+        }
+        drop(old);
+    }
+}
+
+/// The handler while it serves a stop. Dropping this puts it back, unless it
+/// replaced itself during the stop (a `set_handler` from inside `on_stop`
+/// installs the new one).
+///
+/// A handler that panics is dropped instead, and the debugger disarms: its
+/// state is unknown, and a host that catches the unwind would otherwise keep a
+/// debugger that believes it has a handler.
+struct Serving<'a> {
+    state: &'a State,
+    handler: Option<Box<dyn LuaStopHandler>>,
+}
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        let unwinding = std::thread::panicking();
+        let dropped = {
+            let mut slot = lock(&self.state.handler);
+            if slot.handler.is_some() || slot.closed {
+                self.handler.take()
+            } else if unwinding {
+                self.state.has_handler.store(false, Ordering::Release);
+                self.handler.take()
+            } else {
+                slot.handler = self.handler.take();
+                None
+            }
+        };
+        if unwinding {
+            drop(self.state.ctl());
+        }
+        drop(dropped);
     }
 }
 
@@ -326,7 +537,7 @@ impl LuaDebugger {
     /// inside its own `on_stop` replaces itself (the stop does not put the
     /// old one back). The engine drops its handler when it is dropped, so a
     /// handler may hold a clone of this handle without keeping the debugger
-    /// alive.
+    /// alive; from then on no handler is taken, and `handler` is dropped.
     pub fn set_handler(&self, handler: Box<dyn LuaStopHandler>) {
         // The previous handler is dropped here, after the slot's lock is
         // released and the armed state is published: its destructor may
@@ -418,10 +629,9 @@ fn depth_at_most(lua: &Lua, d: usize) -> bool {
 /// call that was running.
 pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Result<VmState> {
     state.line_events.fetch_add(1, Ordering::Relaxed);
-    let source = debug
-        .source()
-        .source
-        .map_or_default(std::borrow::Cow::into_owned);
+    // Borrowed: this runs on every line while anything is armed.
+    let from = debug.source();
+    let source = from.source.as_deref().unwrap_or_default();
     let line = debug
         .current_line()
         .and_then(|l| u32::try_from(l).ok())
@@ -433,14 +643,14 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         }
         // Only the debugged chunks stop: the sandbox's own Lua (its `pcall`
         // wrappers, the prelude) is stepped through, never shown as a stop.
-        if !ctl.chunks.contains(&source) {
+        if !ctl.chunks.contains(source) {
             return Ok(VmState::Continue);
         }
-        let step_done = match ctl.step {
+        let step_done = match &ctl.step {
             Step::None => false,
             Step::In => true,
-            Step::Over(d) => depth_at_most(lua, d),
-            Step::Out(d) => d == 0 || depth_at_most(lua, d - 1),
+            Step::Over(o) => o.place(lua, &state.fns, debug) != Place::Inside,
+            Step::Out(o) => o.place(lua, &state.fns, debug) == Place::Outside,
         };
         if ctl.pause {
             ctl.pause = false;
@@ -450,7 +660,7 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
         } else if let Some(line) = line
             && ctl
                 .breakpoints
-                .get(&source)
+                .get(source)
                 .is_some_and(|s| s.contains(&line))
         {
             Some(LuaStopReason::Breakpoint)
@@ -463,27 +673,32 @@ pub(crate) fn on_line(state: &Arc<State>, lua: &Lua, debug: &Debug) -> mlua::Res
     };
     // Take the handler out while it runs, so a handler that touches the
     // debugger handle (a breakpoint change during the stop) cannot deadlock.
-    let Some(mut handler) = lock(&state.handler).take() else {
+    let taken = lock(&state.handler).handler.take();
+    if taken.is_none() {
         return Ok(VmState::Continue);
+    }
+    let mut serving = Serving {
+        state,
+        handler: taken,
     };
     let resume = {
         let chunks = lock(&state.ctl).chunks.clone();
         let mut stop = LuaStop::new(lua, state, reason, &chunks);
-        handler.on_stop(&mut stop)
+        serving
+            .handler
+            .as_mut()
+            .map_or(LuaResume::Continue, |h| h.on_stop(&mut stop))
     };
-    // Put the handler back unless it replaced itself during the stop (a
-    // `set_handler` from inside `on_stop` installs the new one).
-    {
-        let mut slot = lock(&state.handler);
-        if slot.is_none() {
-            *slot = Some(handler);
-        }
-    }
+    drop(serving);
+    let origin = || {
+        let hosted = lock(&state.ctl).hosted.clone();
+        Origin::here(lua, hosted.as_ref())
+    };
     let step = match resume {
         LuaResume::Continue => Step::None,
         LuaResume::StepIn => Step::In,
-        LuaResume::StepOver => Step::Over(depth(lua)),
-        LuaResume::StepOut => Step::Out(depth(lua)),
+        LuaResume::StepOver => Step::Over(origin()),
+        LuaResume::StepOut => Step::Out(origin()),
         LuaResume::Abort => {
             let mut ctl = state.ctl();
             ctl.aborted = true;
@@ -632,6 +847,12 @@ impl<'a> LuaStop<'a> {
         self.reason
     }
 
+    /// How many frames [`Self::frames`] lists.
+    #[must_use]
+    pub const fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
     /// The stack, innermost first.
     #[must_use]
     pub fn frames(&self) -> Vec<LuaFrame> {
@@ -640,7 +861,8 @@ impl<'a> LuaStop<'a> {
 
     /// The locals of frame `frame` (an index into [`Self::frames`]), in
     /// declaration order. Lua's internal temporaries (names starting `(`)
-    /// are left out.
+    /// are left out. At most [`MAX_VARS`], then a [`MORE`] entry if there are
+    /// others.
     ///
     /// # Errors
     ///
@@ -664,16 +886,17 @@ impl<'a> LuaStop<'a> {
             if name.starts_with('(') {
                 continue;
             }
-            out.push(self.render(name, &value));
             if out.len() >= MAX_VARS {
+                out.push(more(MAX_VARS));
                 break;
             }
+            out.push(self.render(name, &value));
         }
         Ok(out)
     }
 
     /// The upvalues of frame `frame`'s function (`_ENV`, the globals, is
-    /// left out).
+    /// left out), bounded as [`Self::locals`].
     ///
     /// # Errors
     ///
@@ -699,16 +922,18 @@ impl<'a> LuaStop<'a> {
             if name == "_ENV" {
                 continue;
             }
-            out.push(self.render(name, &value));
             if out.len() >= MAX_VARS {
+                out.push(more(MAX_VARS));
                 break;
             }
+            out.push(self.render(name, &value));
         }
         Ok(out)
     }
 
     /// The entries of a table a [`LuaVar::children`] handle names, read raw
-    /// (no metamethod runs), at most [`MAX_CHILDREN`], array part first.
+    /// (no metamethod runs), at most [`MAX_CHILDREN`], array part first, then a
+    /// [`MORE`] entry if the table has others.
     ///
     /// # Errors
     ///
@@ -720,12 +945,14 @@ impl<'a> LuaStop<'a> {
             .cloned()
             .ok_or_else(|| format!("no Lua table handle {handle}"))?;
         let mut entries: Vec<(Value, Value)> = Vec::new();
+        let mut cut = false;
         for pair in t.pairs::<Value, Value>() {
             let (k, v) = pair.map_err(|e| e.to_string())?;
-            entries.push((k, v));
             if entries.len() >= MAX_CHILDREN {
+                cut = true;
                 break;
             }
+            entries.push((k, v));
         }
         entries.sort_by_key(|(k, _)| key_order(k));
         Ok(entries
@@ -744,6 +971,7 @@ impl<'a> LuaStop<'a> {
                 };
                 self.render(name, &v)
             })
+            .chain(cut.then(|| more(MAX_CHILDREN)))
             .collect())
     }
 
@@ -797,20 +1025,18 @@ impl<'a> LuaStop<'a> {
             let Some(k) = self.offset else {
                 return Err("locals are unavailable at this stop".into());
             };
-            {
-                for n in 1..=MAX_SLOTS {
-                    let r: mlua::Result<(Option<String>, Value)> =
-                        self.fns.getlocal.call((self.thread.clone(), k + frame, n));
-                    // An error is reported, not taken for the end of the
-                    // list (that could resolve a shadowed outer binding).
-                    let (Some(n2), v) = r.map_err(|e| e.to_string())? else {
-                        break;
-                    };
-                    if n2 == name {
-                        found = Some(v);
-                    } else if n2 == "_ENV" {
-                        env = Some(v);
-                    }
+            for n in 1..=MAX_SLOTS {
+                let r: mlua::Result<(Option<String>, Value)> =
+                    self.fns.getlocal.call((self.thread.clone(), k + frame, n));
+                // An error is reported, not taken for the end of the
+                // list (that could resolve a shadowed outer binding).
+                let (Some(n2), v) = r.map_err(|e| e.to_string())? else {
+                    break;
+                };
+                if n2 == name {
+                    found = Some(v);
+                } else if n2 == "_ENV" {
+                    env = Some(v);
                 }
             }
             if let Some(v) = found {
@@ -883,6 +1109,20 @@ impl<'a> LuaStop<'a> {
             type_name,
             children,
         }
+    }
+}
+
+/// The name of the entry that stands for what a capped list left out. It has
+/// no type and no children. `...` is not a name Lua gives a local or an
+/// upvalue, so it cannot be mistaken for one.
+pub const MORE: &str = "...";
+
+fn more(shown: usize) -> LuaVar {
+    LuaVar {
+        name: MORE.to_owned(),
+        value: format!("more not shown (the first {shown} are)"),
+        type_name: "",
+        children: None,
     }
 }
 
@@ -969,6 +1209,7 @@ mod tests {
     impl LuaStopHandler for Recorder {
         fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume {
             let frames = stop.frames();
+            assert_eq!(stop.frame_count(), frames.len());
             let locals = stop.locals(0).expect("locals");
             let upvalues = stop.upvalues(0).expect("upvalues");
             let children = locals
@@ -1316,6 +1557,112 @@ local done = true                     --L9
         });
     }
 
+    /// The engine's teardown drops the handler; if that handler's destructor
+    /// installs another one holding the debugger, the cycle the teardown broke
+    /// must not form again.
+    #[test]
+    fn a_handler_installed_by_the_teardowns_drop_is_refused() {
+        struct Holds {
+            _held: LuaDebugger,
+        }
+        impl LuaStopHandler for Holds {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                LuaResume::Continue
+            }
+        }
+        struct Regrows(LuaDebugger);
+        impl LuaStopHandler for Regrows {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                LuaResume::Continue
+            }
+        }
+        impl Drop for Regrows {
+            fn drop(&mut self) {
+                self.0.set_handler(Box::new(Holds {
+                    _held: self.0.clone(),
+                }));
+            }
+        }
+        let (engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+        let weak = Arc::downgrade(&dbg.0);
+        dbg.set_breakpoints(CHUNK, &[1]);
+        dbg.set_handler(Box::new(Regrows(dbg.clone())));
+        assert!(dbg.armed());
+        drop(engine);
+        assert!(!dbg.armed(), "no handler after the engine is gone");
+        drop(dbg);
+        assert!(weak.upgrade().is_none(), "the debugger state leaked");
+    }
+
+    /// A handler that panics into a host that catches it is gone, and the
+    /// debugger knows: nothing is armed until another is installed.
+    #[test]
+    fn a_handler_that_panics_disarms_the_debugger() {
+        struct Panics;
+        impl LuaStopHandler for Panics {
+            fn on_stop(&mut self, _stop: &mut LuaStop<'_>) -> LuaResume {
+                panic!("a handler's bug (expected by this test)");
+            }
+        }
+        within(|| {
+            let (mut engine, dbg) = ScriptEngine::new_debuggable().expect("engine");
+            dbg.set_handler(Box::new(Panics));
+            dbg.set_breakpoints(CHUNK, &[1]);
+            assert!(dbg.armed());
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = engine.load_chunk("local a = 1\n", CHUNK);
+            }));
+            assert!(caught.is_err(), "the panic reaches the host");
+            assert!(!dbg.armed(), "no handler, so nothing is armed");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            dbg.set_handler(Box::new(Recorder {
+                seen: seen.clone(),
+                resumes: VecDeque::new(),
+                evals: Vec::new(),
+            }));
+            engine.load_chunk("local a = 1\n", CHUNK).expect("load");
+            assert_eq!(lines(&seen), [Some(1)]);
+        });
+    }
+
+    /// A capped list says that it was cut, and one that just fits does not.
+    #[test]
+    fn a_cut_list_ends_in_a_marker() {
+        use std::fmt::Write as _;
+        for (entries, cut) in [(MAX_CHILDREN, false), (MAX_CHILDREN + 1, true)] {
+            let (mut engine, dbg, seen) = session(&[], &[]);
+            dbg.set_breakpoints(CHUNK, &[3]);
+            let script =
+                format!("local t = {{}}\nfor i = 1, {entries} do t[i] = i end\nlocal z = 1\n");
+            engine.load_chunk(&script, CHUNK).expect("load");
+            let kids = lock(&seen)[0].children.clone();
+            assert_eq!(kids.len(), MAX_CHILDREN + usize::from(cut));
+            assert_eq!(kids.last().is_some_and(|(n, _)| n == MORE), cut);
+        }
+        // Upvalues: 120 locals in each of two enclosing functions, all used by
+        // the innermost (a function holds at most 200 locals, so locals never
+        // reach the cap).
+        let mut script = String::new();
+        for i in 0..120 {
+            let _ = write!(script, "local a{i} = {i} ");
+        }
+        script.push_str("local function mid() ");
+        for i in 0..120 {
+            let _ = write!(script, "local b{i} = {i} ");
+        }
+        script.push_str("return function()\nlocal s = 0\n");
+        for i in 0..120 {
+            let _ = write!(script, "s = s + a{i} + b{i} ");
+        }
+        script.push_str("return s end end mid()()\n");
+        let (mut engine, dbg, seen) = session(&[], &[]);
+        dbg.set_breakpoints(CHUNK, &[2]);
+        engine.load_chunk(&script, CHUNK).expect("load");
+        let up = lock(&seen)[0].upvalues.clone();
+        assert_eq!(up.len(), MAX_VARS + 1);
+        assert_eq!(up[MAX_VARS].0, MORE);
+    }
+
     #[test]
     fn a_handler_holding_the_debugger_does_not_keep_it_alive() {
         // Held only to form the cycle the engine's teardown breaks.
@@ -1495,6 +1842,177 @@ local r = g()                 --L5
         assert_eq!(seen_now.len(), 2);
         assert_eq!(seen_now[1].reason, LuaStopReason::Step);
         assert!(!dbg.armed(), "the step completed and nothing is armed");
+    }
+
+    /// Load `script` with one breakpoint, run a frame, clear the breakpoint and
+    /// run `frames` more. Returns the lines stopped at.
+    fn step_through(script: &str, bp: u32, resume: LuaResume, frames: usize) -> Vec<Option<u32>> {
+        let (mut engine, dbg, seen) = session(&[resume], &[]);
+        dbg.set_breakpoints(CHUNK, &[bp]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let mut nes = synth_nes();
+        engine.on_frame(&mut nes).expect("first frame");
+        dbg.set_breakpoints(CHUNK, &[]);
+        for _ in 0..frames {
+            engine.on_frame(&mut nes).expect("frame");
+        }
+        assert!(!dbg.armed(), "the step completed");
+        lines(&seen)
+    }
+
+    const DRIVER: &str = "\
+emu.onFrame(function()        --L1
+  local c = 1                 --L2
+end)                          --L3
+emu.run(function()            --L4
+  while true do               --L5
+    emu.frameadvance()        --L6
+    local t = 1               --L7
+  end                         --L8
+end)                          --L9
+";
+
+    /// `next` on `emu.frameadvance()` finishes on the driver's next line, in
+    /// the next frame, not in the callback that runs before it.
+    #[test]
+    fn a_step_waits_for_the_emu_run_driver_to_be_resumed() {
+        within(|| {
+            for resume in [LuaResume::StepOver, LuaResume::StepIn] {
+                let got = step_through(DRIVER, 6, resume, 1);
+                let want = if resume == LuaResume::StepOver { 7 } else { 2 };
+                assert_eq!(got, [Some(6), Some(want)], "{resume:?}");
+            }
+        });
+    }
+
+    /// A driver the script replaced is never resumed again: the step ends at
+    /// the next line that runs instead of staying armed for good.
+    #[test]
+    fn a_step_in_an_abandoned_driver_ends_elsewhere() {
+        within(|| {
+            let (mut engine, dbg, seen) = session(&[LuaResume::StepOver], &[]);
+            dbg.set_breakpoints(CHUNK, &[6]);
+            engine.load_chunk(DRIVER, CHUNK).expect("load");
+            let mut nes = synth_nes();
+            engine.on_frame(&mut nes).expect("frame");
+            dbg.set_breakpoints(CHUNK, &[]);
+            engine
+                .load_chunk("emu.run(function() end)\n", "@other.lua")
+                .expect("replaces the driver");
+            engine.on_frame(&mut nes).expect("frame");
+            assert_eq!(lines(&seen), [Some(6), Some(2)]);
+            assert!(!dbg.armed());
+        });
+    }
+
+    /// The host calls callbacks one after another at one depth: stepping out of
+    /// the first stops in the second, and out of the last one in the driver.
+    #[test]
+    fn a_step_out_of_a_callback_stops_in_the_next_one() {
+        within(|| {
+            let script = "\
+emu.onFrame(function()        --L1
+  local a = 1                 --L2
+  local b = 2                 --L3
+end)                          --L4
+emu.onFrame(function()        --L5
+  local c = 3                 --L6
+end)                          --L7
+emu.run(function()            --L8
+  while true do               --L9
+    emu.frameadvance()        --L10
+  end                         --L11
+end)                          --L12
+";
+            let out = |bp| step_through(script, bp, LuaResume::StepOut, 0);
+            assert_eq!(out(2), [Some(2), Some(6)]);
+            assert_eq!(out(6), [Some(6), Some(10)]);
+        });
+    }
+
+    /// `next` on `return f(x)` runs the callee, which takes the frame's place.
+    #[test]
+    fn step_over_a_tail_call_does_not_stop_in_the_callee() {
+        let script = "\
+local function leaf(x)                --L1
+  return x + 1                        --L2
+end                                   --L3
+local function count(n)               --L4
+  if n == 0 then return leaf(n) end   --L5
+  return count(n - 1)                 --L6
+end                                   --L7
+local r = count(3)                    --L8
+local done = r                        --L9
+";
+        for resume in [LuaResume::StepOver, LuaResume::StepOut] {
+            let (mut engine, dbg, seen) = session(&[resume, LuaResume::Abort], &[]);
+            dbg.set_breakpoints(CHUNK, &[6]);
+            // The second stop ends the session, so the breakpoint on line 6
+            // cannot be what stops inside the recursion.
+            let _ = engine.load_chunk(script, CHUNK);
+            assert_eq!(lock(&seen)[0].reason, LuaStopReason::Breakpoint);
+            assert_eq!(lines(&seen)[1], Some(6), "the breakpoint, recursing");
+
+            let (mut engine, dbg, seen) = session(&[LuaResume::StepIn, resume], &[]);
+            dbg.set_breakpoints(CHUNK, &[8]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            let seen = lock(&seen).clone();
+            assert_eq!(seen[1].line, Some(5), "stepped into count");
+            let third = seen[2].line;
+            if resume == LuaResume::StepOver {
+                assert_eq!(third, Some(6));
+            } else {
+                assert!(matches!(third, Some(8 | 9)), "{third:?}");
+            }
+        }
+        // From line 6 itself, with nothing else armed.
+        let (mut engine, dbg, seen) = session(
+            &[LuaResume::StepIn, LuaResume::StepOver, LuaResume::StepOver],
+            &[],
+        );
+        dbg.set_breakpoints(CHUNK, &[8]);
+        engine.load_chunk(script, CHUNK).expect("load");
+        let got = lines(&seen);
+        assert_eq!(got[..3], [Some(8), Some(5), Some(6)]);
+        assert!(matches!(got[3], Some(8 | 9)), "{got:?}");
+    }
+
+    const COROUTINE: &str = "\
+local function wait(x)                --L1
+  local y = coroutine.yield(x)        --L2
+  return y                            --L3
+end                                   --L4
+local co = coroutine.wrap(function()  --L5
+  local a = wait(1)                   --L6
+  return a                            --L7
+end)                                  --L8
+local function pull()                 --L9
+  local v = co()                      --L10
+  return v                            --L11
+end                                   --L12
+local w = pull()                      --L13
+local z = w                           --L14
+";
+
+    /// A coroutine has a stack of its own, shallower than its resumer's: its
+    /// depth says nothing about the frame the step began in.
+    #[test]
+    fn steps_know_which_coroutine_they_began_in() {
+        let after = |bp, resume| {
+            let (mut engine, dbg, seen) = session(&[resume], &[]);
+            dbg.set_breakpoints(CHUNK, &[bp]);
+            engine.load_chunk(COROUTINE, CHUNK).expect("load");
+            let got = lines(&seen);
+            assert_eq!(got[0], Some(bp));
+            got[1]
+        };
+        // Over a resume: not into the coroutine.
+        assert_eq!(after(10, LuaResume::StepOver), Some(11));
+        // Over or out of a yield: to the code that resumed it, deeper or not.
+        assert_eq!(after(2, LuaResume::StepOver), Some(11));
+        assert_eq!(after(2, LuaResume::StepOut), Some(11));
+        // Into a resume: the coroutine's first line.
+        assert_eq!(after(10, LuaResume::StepIn), Some(6));
     }
 
     #[test]

@@ -1665,6 +1665,31 @@ impl MluaBackend {
         Ok((engine, crate::lua_debug::LuaDebugger(state)))
     }
 
+    /// See [`crate::ScriptEngine::has_frame_entry`]: every registry `on_frame`
+    /// calls from. The save-state events are left out, because only the
+    /// script's own callbacks can raise them.
+    #[cfg(feature = "lua-debug")]
+    pub(crate) fn has_frame_entry(&self) -> bool {
+        let lists = [
+            &self.frame_cbs,
+            &self.nmi_cbs,
+            &self.irq_cbs,
+            &self.event_start_frame,
+            &self.event_end_frame,
+            &self.event_input_polled,
+        ];
+        let by_address = [
+            &self.exec_cbs,
+            &self.read_cbs,
+            &self.write_cbs,
+            &self.breakpoint_cbs,
+            &self.modify_write_cbs,
+        ];
+        self.driver.borrow().is_some()
+            || lists.iter().any(|l| !l.borrow().is_empty())
+            || by_address.iter().any(|m| !m.borrow().is_empty())
+    }
+
     /// v3.7.4 `DB-4` — load a script under a chosen chunk name and mark that
     /// chunk as debugged (breakpoints and steps stop only in debugged
     /// chunks). The default [`VmBackend::load`] is unchanged.
@@ -1862,6 +1887,8 @@ impl VmBackend for MluaBackend {
         let state_slots = self.state_slots.clone();
         let controls = self.controls.clone();
         let driver = self.driver.clone();
+        #[cfg(feature = "lua-debug")]
+        let debugger = self.debugger.clone();
         // v1.7.0 "Forge" Workstream B (B3) — the additional event lists +
         // the value-modifying write callbacks, cloned for use inside the scope.
         let event_start_frame = self.event_start_frame.clone();
@@ -2278,7 +2305,15 @@ impl VmBackend for MluaBackend {
                 let thread = thread_res?;
                 // A fresh coroutine resumes from its top; a yielded one resumes
                 // where `frameadvance` left off. No values are passed in.
+                #[cfg(feature = "lua-debug")]
+                if let Some(d) = &debugger {
+                    d.host_resumes(Some(&thread));
+                }
                 let step = thread.resume::<()>(());
+                #[cfg(feature = "lua-debug")]
+                if let Some(d) = &debugger {
+                    d.host_resumes(None);
+                }
                 match step {
                     Ok(()) => {
                         // Still resumable? keep it; finished? drop it.
