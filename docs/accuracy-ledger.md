@@ -475,6 +475,13 @@ retries the write for ever. Two causes were looked for:
   more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
   game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
   declared puNES-derived region, was not read.
+- **REVERSED in v3.8.0; do not restore.** The rule below (#742) stores a byte
+  written to `$4024` just before D4 rises. The BIOS's own `EndOfBlkWrite` makes
+  that write at the end of every block and needs it ignored, or each block it
+  saves would fail its read-back (error 27). A D4-set transfer always sends the
+  CRC register: "The FDS batch (v3.8.0)", item 3, pinned by
+  `a_rewritten_file_amount_block_reads_back_in_place`. The finding as it was
+  recorded:
 - **DEFECT-FIXED (v3.7.4, after #734): the D4 rule depended on WHERE the
   write landed.** The MiSTer sibling's ledger 3.141 found that #734 dropped a
   D4-set byte at a gap position of the synthesized wire but stored it inside an
@@ -569,12 +576,14 @@ What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
 at seven points of the batch, which separates the rows as given:
 
 - **Frames:** `b988dd65` (the file-count fix); the probes `501bda77` (row 2),
-  `958dfad1` (rows 1, 2 and 10) and `80ccda54` (row 9), which print registers.
+  `958dfad1` (rows 1, 2 and 10, and `$4032`) and `80ccda54` (row 9 and the test
+  registers), which print registers.
 - **Samples only:** `7f34fdb8`, `567cfbaf`, `6a4fa984`, `c6afbc7c`, `0bf24b1e`
   (rows 5 and 6, and row 8 for `567cfbaf`); `e700ded6`, `af1c7cc0`, `f65cc381`
   (row 5); `f3e3a7b8` (row 6). In a longer run with button presses `1cf0fa4b`
   and `30734a7e` move too.
-- **Nothing:** the rest, `fdsirqtests` included. No staged image reaches row 7:
+- **Nothing:** the rest, `fdsirqtests` included. The CRC error flag moves no image, in
+  a minute of play with button presses either. No staged image reaches row 7:
   with its bit ignored, every baseline still matches.
 
 Rows 11 and 12 (a read resumed before `$00` bytes, a block overwritten from
