@@ -38,7 +38,7 @@
 //! they cannot drift from it. The board sits on the same `$4016` port block as
 //! the controllers, which is why it shares this window.
 //!
-//! Both are rendered from [`rustynes_core::DmcDebugView`] /
+//! The two v3.7.4 sections are rendered from [`rustynes_core::DmcDebugView`] /
 //! [`rustynes_core::ControllerDebugView`] through the pure `dmc_rows` /
 //! `controller_rows` formatters, so the tests pin the text against a real
 //! machine's snapshot without an egui context. Taking either view reads
@@ -116,6 +116,8 @@ pub fn show(
         super::WindowCfg {
             default_pos: Some([560.0, 480.0]),
             default_size: Some([420.0, 360.0]),
+            // The EPSM section's voices and register banks outgrow a screen.
+            vscroll: true,
             ..Default::default()
         },
         open,
@@ -174,7 +176,8 @@ pub fn show(
 struct EpsmView {
     status: String,
     voices: [String; VOICES],
-    registers: [Vec<String>; 2],
+    /// The two banks, formatted only while the register grid is open.
+    registers: [[u8; 256]; 2],
     muted: u16,
 }
 
@@ -183,7 +186,8 @@ impl EpsmView {
         Self {
             status: epsm_status(chip),
             voices: epsm_voices(chip),
-            registers: [register_rows(chip, Bank::A), register_rows(chip, Bank::B)],
+            registers: [Bank::A, Bank::B]
+                .map(|bank| core::array::from_fn(|r| chip.register(bank, r as u8))),
             muted: chip.muted(),
         }
     }
@@ -198,14 +202,14 @@ fn epsm_section(ui: &mut egui::Ui, view: &EpsmView, muted: &mut u16) {
             for (voice, row) in view.voices.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let mut heard = *muted >> voice & 1 == 0;
-                    if ui
+                    let toggle = ui
                         .checkbox(&mut heard, "")
-                        .on_hover_text("Heard / muted (only what you hear changes)")
-                        .changed()
-                    {
+                        .on_hover_text("Heard / muted (only what you hear changes)");
+                    // The row names the voice, for a screen reader too.
+                    let name = ui.monospace(row);
+                    if toggle.labelled_by(name.id).changed() {
                         *muted ^= 1 << voice;
                     }
-                    ui.monospace(row);
                 });
             }
             if *muted != 0 && ui.button("Hear every voice").clicked() {
@@ -214,9 +218,9 @@ fn epsm_section(ui: &mut egui::Ui, view: &EpsmView, muted: &mut u16) {
             egui::CollapsingHeader::new("Registers")
                 .default_open(false)
                 .show(ui, |ui| {
-                    for (bank, rows) in ["A", "B"].iter().zip(&view.registers) {
-                        ui.label(format!("Bank {bank}"));
-                        for row in rows {
+                    for (name, bank) in ["A", "B"].iter().zip(&view.registers) {
+                        ui.label(format!("Bank {name}"));
+                        for row in register_rows(bank) {
                             ui.monospace(row);
                         }
                     }
@@ -266,6 +270,7 @@ fn epsm_voices(chip: &Ymf288) -> [String; VOICES] {
                 let r = |reg: u8| chip.register(bank, reg + (voice % 3) as u8);
                 let keyed: String = chip
                     .fm_keyed(voice)
+                    .unwrap_or_default()
                     .iter()
                     .zip(['1', '2', '3', '4'])
                     .map(|(&on, digit)| if on { digit } else { '-' })
@@ -311,7 +316,7 @@ fn epsm_voices(chip: &Ymf288) -> [String; VOICES] {
                 let control = a(0x18 + drum);
                 format!(
                     "{name:<10} {}  level {:2}  {}",
-                    if chip.drum_playing(usize::from(drum)) {
+                    if chip.drum_playing(usize::from(drum)) == Some(true) {
                         "PLAYING"
                     } else {
                         "idle   "
@@ -325,13 +330,14 @@ fn epsm_voices(chip: &Ymf288) -> [String; VOICES] {
 }
 
 /// One bank as sixteen rows of sixteen bytes. Pure, for the tests.
-fn register_rows(chip: &Ymf288, bank: Bank) -> Vec<String> {
-    (0..16_u8)
-        .map(|row| {
-            let bytes: Vec<String> = (0..16_u8)
-                .map(|col| format!("{:02X}", chip.register(bank, row * 16 + col)))
-                .collect();
-            format!("${:X}0  {}", row, bytes.join(" "))
+fn register_rows(bank: &[u8; 256]) -> Vec<String> {
+    bank.as_chunks::<16>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(row, bytes)| {
+            let bytes: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
+            format!("${row:X}0  {}", bytes.join(" "))
         })
         .collect()
 }
@@ -412,6 +418,97 @@ mod tests {
         chip
     }
 
+    /// v3.7.5 (D8) — `$28` bits 4-7 key S1-S4, and the row shows them in that
+    /// order: each alone, so that two swapped operators would show.
+    #[test]
+    fn each_operator_shows_in_its_own_place() {
+        for (bit, want) in [(4, "1---"), (5, "-2--"), (6, "--3-"), (7, "---4")] {
+            let chip = epsm(&[(false, 0x28, 1 << bit)]);
+            let row = &epsm_voices(&chip)[0];
+            assert!(row.contains(&format!("keyed {want}")), "{row}");
+        }
+    }
+
+    /// v3.7.5 (D8) — the states the first test leaves out: a timer flag and its
+    /// interrupt, a rhythm ROM, a sounding drum and a fixed SSG level.
+    #[test]
+    fn epsm_rows_show_flags_drums_and_levels() {
+        let mut chip = epsm(&[
+            // Timer A at its shortest, loaded, its flag and interrupt enabled.
+            (false, 0x24, 0xFF),
+            (false, 0x25, 0x03),
+            (false, 0x29, 0x81),
+            (false, 0x27, 0x05),
+            (false, 0x08, 0x0C),
+        ]);
+        chip.set_rhythm_rom(Some(std::sync::Arc::new([0x5A; 8192])));
+        for (register, data) in [(0x11, 0x3F), (0x18, 0xDF), (0x10, 0x01)] {
+            chip.write(false, false, register);
+            chip.write(false, true, data);
+        }
+        chip.run(144 * 10);
+        let status = epsm_status(&chip);
+        assert!(status.contains("flags TA --"), "{status}");
+        assert!(status.contains("/IRQ LOW"), "{status}");
+        assert!(status.ends_with("rhythm ROM loaded"), "{status}");
+        let rows = epsm_voices(&chip);
+        assert!(rows[9].contains("PLAYING  level 31  LR"), "{}", rows[9]);
+        assert!(rows[10].contains("idle"), "{}", rows[10]);
+        assert!(rows[6].contains("level  12"), "{}", rows[6]);
+    }
+
+    /// v3.7.5 (D8) — clicking a voice's checkbox flips that voice's mute and no
+    /// other, and clicking again hears it again.
+    #[test]
+    fn clicking_a_voice_mutes_it() {
+        let view = EpsmView::of(&epsm(&[]));
+        let ctx = egui::Context::default();
+        let mut muted = 0;
+        let draw = |events: Vec<egui::Event>, muted: &mut u16| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 4000.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| epsm_section(ui, &view, muted));
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for voice in [0, 7, 14] {
+            let row = draw(vec![], &mut muted)
+                .into_iter()
+                .find(|(text, _)| text.starts_with(VOICE_NAMES[voice]))
+                .unwrap()
+                .1;
+            // The checkbox sits just left of its row.
+            let at = egui::pos2(row.left() - 14.0, row.center().y);
+            for want in [1 << voice, 0] {
+                for pressed in [true, false] {
+                    let button = egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    };
+                    draw(vec![egui::Event::PointerMoved(at), button], &mut muted);
+                }
+                assert_eq!(muted, want, "{}", VOICE_NAMES[voice]);
+            }
+        }
+    }
+
     /// v3.7.5 (D8) — each voice's row reads its own registers.
     #[test]
     fn epsm_rows_read_each_voices_registers() {
@@ -451,7 +548,7 @@ mod tests {
         // With $29 D7 clear, FM4-FM6 are said to be off.
         let compatible = epsm(&[(false, 0x29, 0x00)]);
         assert!(epsm_voices(&compatible)[3].ends_with("off ($29 D7)"));
-        let grid = register_rows(&chip, Bank::B);
+        let grid = register_rows(&EpsmView::of(&chip).registers[1]);
         assert_eq!(grid.len(), 16);
         assert!(
             grid[0xA].starts_with("$A0  00 6D 00 00 00 22"),

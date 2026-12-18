@@ -199,14 +199,13 @@ impl Ssg {
         }
     }
 
-    /// The three channels' sum right now.
     /// Each channel's level this unit of time.
     fn levels(&self, registers: &[u8; 256]) -> [i32; 3] {
         let disabled = registers[0x07];
         let noise = self.noise_shift & 1 != 0;
         let envelope = self.envelope_level(registers[0x0D]);
         let mut levels = [0; 3];
-        for ((channel, tone), sum) in self.tones.iter().enumerate().zip(&mut levels) {
+        for ((channel, tone), out) in self.tones.iter().enumerate().zip(&mut levels) {
             let volume = registers[0x08 + channel];
             let level = match (volume & 0x10 != 0, volume & 0x0F) {
                 (true, _) => envelope,
@@ -220,14 +219,14 @@ impl Ssg {
                 continue;
             }
             if tone_off {
-                *sum = level;
+                *out = level;
             } else if Self::tone_period(registers, channel) < 8 {
                 // The YMF288 sends a steady level instead of these tones, half
                 // of what it sends with tone and noise both off [data sheet
                 // p.2-124].
-                *sum = level / 2;
+                *out = level / 2;
             } else if tone.high {
-                *sum = level;
+                *out = level;
             }
         }
         levels

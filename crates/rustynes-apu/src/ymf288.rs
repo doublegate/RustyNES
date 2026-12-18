@@ -515,24 +515,16 @@ impl Ymf288 {
     }
 
     /// Which of FM channel `channel`'s (0-5) four operators are keyed on, S1
-    /// first: for the debugger.
-    ///
-    /// # Panics
-    ///
-    /// If `channel` is 6 or more.
+    /// first, for the debugger; `None` for a channel the chip does not have.
     #[must_use]
-    pub fn fm_keyed(&self, channel: usize) -> [bool; 4] {
+    pub fn fm_keyed(&self, channel: usize) -> Option<[bool; 4]> {
         self.fm.keyed(channel)
     }
 
-    /// Whether drum `number` (0-5, register order) is sounding: for the
-    /// debugger.
-    ///
-    /// # Panics
-    ///
-    /// If `number` is 6 or more.
+    /// Whether drum `number` (0-5, register order) is sounding, for the
+    /// debugger; `None` for a drum the chip does not have.
     #[must_use]
-    pub const fn drum_playing(&self, number: usize) -> bool {
+    pub fn drum_playing(&self, number: usize) -> Option<bool> {
         self.rhythm.playing(number)
     }
 

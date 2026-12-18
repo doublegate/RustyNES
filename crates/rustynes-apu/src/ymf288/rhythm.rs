@@ -183,8 +183,8 @@ impl Rhythm {
     }
 
     /// Whether drum `number` (register order) is sounding.
-    pub(super) const fn playing(&self, number: usize) -> bool {
-        self.voices[number].playing
+    pub(super) fn playing(&self, number: usize) -> Option<bool> {
+        Some(self.voices.get(number)?.playing)
     }
 
     pub(super) const fn has_rom(&self) -> bool {

@@ -480,8 +480,8 @@ impl Fm {
     }
 
     /// Which of `channel`'s four operators are keyed on, S1 first.
-    pub(super) fn keyed(&self, channel: usize) -> [bool; 4] {
-        self.slots[channel].map(|slot| slot.keyed)
+    pub(super) fn keyed(&self, channel: usize) -> Option<[bool; 4]> {
+        Some(self.slots.get(channel)?.map(|slot| slot.keyed))
     }
 
     /// [`Self::output`] without the voices whose bits are set in `muted`.

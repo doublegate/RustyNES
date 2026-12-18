@@ -3291,7 +3291,7 @@ compared.
 | `set_apu_channel_mask` / `set_apu_channel_gain` / `set_apu_filter_model` | no: applied to the mix after synthesis, never fed back | not recorded |
 | `set_epsm_louder` | no: applied to the mix after synthesis, never fed back | not recorded |
 | `set_epsm_rhythm_rom` | no: the samples the drums play; status reads only the timers and BUSY, so no game can see it. The drums' saved state differs, the picture and cycle count do not | not recorded |
-| `set_epsm_muted` | no: leaves voices out of what is heard; the chip plays on and saves the same state | not recorded |
+| `set_epsm_muted` | no: leaves voices out of what is heard; the chip plays on and saves the same state, and only the resampler's saved audio differs, as with `set_apu_channel_mask` | not recorded |
 | Sample rate (`from_rom_with_sample_rate`) | no: output resampling | not recorded |
 | SOCD / opposing-direction cancel (frontend) | input cleaning before `set_buttons`, so its result IS the recorded input; replays and remote streams are not cleaned again | nothing to record |
 | Run-ahead, rewind capture, frame skip, pacing | no: frontend timeline orchestration | not recorded |

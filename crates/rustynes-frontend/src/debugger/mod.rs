@@ -289,6 +289,9 @@ pub(crate) struct WindowCfg {
     pub default_width: Option<f32>,
     pub min_width: Option<f32>,
     pub resizable: Option<bool>,
+    /// Scroll the docked window when its contents are taller than the screen
+    /// (egui's default is not to). A detached window always scrolls.
+    pub vscroll: bool,
 }
 
 // v2.3.0 "Datum II" — thread-local "render target" for the multi-viewport detach.
@@ -505,6 +508,9 @@ pub(crate) fn detachable_window(
     }
     if let Some(r) = cfg.resizable {
         win = win.resizable(r);
+    }
+    if cfg.vscroll {
+        win = win.vscroll(true);
     }
     // Only the native build has a Detach affordance, so the click flag (and the
     // response we read the docked size from) are native-only.

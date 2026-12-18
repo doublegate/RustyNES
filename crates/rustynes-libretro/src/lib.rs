@@ -1551,16 +1551,23 @@ impl RustyNesLibretro {
         }
         let found = rhythm_rom_from_dir(system_dir);
         let (level, text) = match &found {
-            Ok(found) if found.unexpected.is_none() => (
+            Ok(FoundRhythmRom {
+                path,
+                unexpected: None,
+                ..
+            }) => (
                 retro_log_level::RETRO_LOG_INFO,
-                format!("EPSM rhythm ROM recognised: {}.", found.path.display()),
+                format!("EPSM rhythm ROM recognised: {}.", path.display()),
             ),
-            Ok(found) => (
+            Ok(FoundRhythmRom {
+                path,
+                unexpected: Some(hash),
+                ..
+            }) => (
                 retro_log_level::RETRO_LOG_WARN,
                 format!(
-                    "EPSM rhythm ROM {} is not the expected one (sha256 {}...); the drums may sound wrong.",
-                    found.path.display(),
-                    found.unexpected.as_deref().unwrap_or_default()
+                    "EPSM rhythm ROM {} is not the expected one (sha256 {hash}...); the drums may sound wrong.",
+                    path.display()
                 ),
             ),
             Err(why) => (retro_log_level::RETRO_LOG_WARN, why.clone()),
