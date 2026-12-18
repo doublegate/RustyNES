@@ -1045,22 +1045,23 @@ impl FdsAudio {
         }
     }
 
-    /// Advance the wave output unit one tick (called every 16 CPU cycles).
-    /// Adds the modulated pitch to the 24-bit wave accumulator and latches the
-    /// new wavetable sample (unless the channel is halted or held).
+    /// Advance the wave output unit one tick (called every 16 CPU cycles): add
+    /// the modulated pitch to the 24-bit accumulator and take the sample at the
+    /// new position. Halted ($4083 bit 7), the position stays 0, the `$4040`
+    /// value. While the table is writable ($4089 bit 7) the output level is
+    /// held, but "the wave unit will continue to run": when the bit is cleared
+    /// the output jumps to where it would have been (*FDS audio*; heard on
+    /// hardware by rainwarrior, NESdev forum thread 10233).
     #[cfg(feature = "mapper-audio")]
     fn clock_wave(&mut self) {
-        if self.wave_halt || self.wave_write_enable {
-            // Halted: hold the $4040 value. Write-enabled: hold current output.
-            if self.wave_halt {
-                self.wave_out_latch = self.wavetable[0] & 0x3F;
-            }
-            return;
+        if !self.wave_halt {
+            let pitch = self.modulated_pitch();
+            self.wave_acc = self.wave_acc.wrapping_add(pitch) & 0x00FF_FFFF;
         }
-        let pitch = self.modulated_pitch();
-        self.wave_acc = self.wave_acc.wrapping_add(pitch) & 0x00FF_FFFF;
-        let index = ((self.wave_acc >> 18) & 0x3F) as usize;
-        self.wave_out_latch = self.wavetable[index] & 0x3F;
+        if !self.wave_write_enable {
+            let index = ((self.wave_acc >> 18) & 0x3F) as usize;
+            self.wave_out_latch = self.wavetable[index] & 0x3F;
+        }
     }
 
     /// Advance a single envelope (volume or mod) by one CPU cycle. Returns the
@@ -5511,6 +5512,32 @@ mod tests {
         fds.cpu_write(0x4087, 0x00);
         run_cycles(&mut fds, 5 * 16);
         assert_eq!(fds.audio.mod_acc & 0x0FFF, 5 * 0x21);
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn a_held_wave_runs_on_underneath() {
+        let mut fds = playing(10);
+        fds.cpu_write(0x4089, 0x80);
+        let held = fds.mix_audio();
+        fds.cpu_write(0x4040 + 9, 50);
+        fds.cpu_write(0x4040, 60);
+        run_cycles(&mut fds, 16 * 8);
+        assert_eq!(fds.audio.wave_acc >> 18, 9, "the position moved on");
+        assert_eq!(fds.mix_audio(), held, "the level did not");
+        fds.cpu_write(0x4089, 0x00);
+        run_cycles(&mut fds, 16);
+        assert_eq!(fds.audio.wave_acc >> 18, 10);
+        // A halted wave is held too: the level does not follow $4040.
+        fds.cpu_write(0x4083, 0x80);
+        fds.cpu_write(0x4089, 0x80);
+        let held = fds.mix_audio();
+        fds.cpu_write(0x4040, 5);
+        run_cycles(&mut fds, 16);
+        assert_eq!(fds.mix_audio(), held);
+        fds.cpu_write(0x4089, 0x00);
+        run_cycles(&mut fds, 16);
+        assert_eq!(fds.audio.wave_out_latch, 5);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.

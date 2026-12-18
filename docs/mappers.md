@@ -357,6 +357,8 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC
   step first.
 - **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
+- **`$4089.7` holds the output level, not the wave**: the position moves on
+  underneath. It holds a halted wave's level as well.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 

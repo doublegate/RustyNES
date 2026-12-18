@@ -558,6 +558,7 @@ hardware passes all three lines.
 | 5. when a gain change is heard | *FDS audio*, `$4080`, from loopy's measurements with a scope (forum thread 10233, 2019) | at once | at wave position 0; a direct write of 0 at once |
 | 6. master volume 2/3, 2/4, 2/5 | the ratios are analog: `$4089` grounds resistors in the DAC, giving 3.33 V, 2.5 V and 2 V of 5 V (decap, forum thread 25226) | rounded down to whole DAC steps, merging levels | exact, to one unit of the output scale |
 | 7. `$4087.6`, the forced carry | *FDS audio*, `$4087`: "Step every clock"; in loopy's post a clock is an M2 clock (thread 10233). No test ROM reaches it | ignored | one step per CPU cycle |
+| 8. `$4089.7`, the hold | *FDS audio*, `$4089`; heard on hardware by rainwarrior (thread 10233, 2013) | the wave stopped | it runs on; only the level is held |
 
 ### EEPROM battery round trip (Datach / 24C02)
 

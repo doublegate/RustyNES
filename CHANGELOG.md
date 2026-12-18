@@ -45,7 +45,8 @@ cycle-accurate core later replaced.
   registers read back as open bus, `$4030` reports the nametable arrangement, and disabling the disk registers
   resets `$4025`. In the sound, a volume change waits for the start of the
   waveform, and the quieter master volumes no longer lose steps. The
-  modulator's forced-step bit works.
+  modulator's forced-step bit works, and the wave runs on while a game rewrites
+  it.
 - **Disk System games that rewrite their disk read it back correctly.** One game
   stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
   writes real gaps and the controller's own checksum, a rewritten block replaces
