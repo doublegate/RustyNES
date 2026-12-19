@@ -12,7 +12,8 @@ import "../src/index";
 import type { Budget } from "../src/budget";
 import { BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
-import { slowDigests } from "./helpers";
+import run from "./vectors/run.json";
+import { sleep, slowDigests } from "./helpers";
 
 const ROM = "ab".repeat(32);
 const RULES = { rom: ROM, epoch: 14, goal: "0xH0015=1", limit: 3600 };
@@ -244,6 +245,13 @@ describe("results", () => {
     const { id } = await body(await create({ ...RULES, goal }));
     expect((await submit(id, 100, { rules: { goal } })).status).toBe(200);
     expect((await board(id, { goal })).results).toHaveLength(1);
+  });
+
+  it("takes what RustyNES writes (its tests keep vectors/run.json)", async () => {
+    const bytes = Uint8Array.from(run.movie.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+    const rules = { rom: run.rom, epoch: run.epoch };
+    const r = await submit(await daily(), run.frames, { rules, body: bytes });
+    expect(r.status).toBe(200);
   });
 
   it("says that a run in an older file format is from an older version", async () => {
@@ -570,14 +578,13 @@ describe("bounds", () => {
           const has = now.get(who) ?? 0;
           if (has === 2 && had === 1) seen.secondWon += 1;
           for (const [other, n] of before) {
-            if (other === who || (now.get(other) ?? 0) > 0) continue;
-            // `other` has lost its last place: only to a source that had none,
-            // which then holds exactly one.
-            expect([had, has], `step ${i}`).toEqual([0, 1]);
-            if (n === 1) seen.lastLost += 1;
-            lost += 1;
+            if (other === who) continue;
+            const left = now.get(other) ?? 0;
+            lost += n - left;
+            if (left === 0 && n === 1) seen.lastLost += 1;
           }
-          expect(lost, `step ${i}`).toBeLessThanOrEqual(1);
+          // One place at most, and only for a source that had none.
+          expect(lost, `step ${i}`).toBeLessThanOrEqual(had === 0 && ok ? 1 : 0);
           if (long && ok && total <= [...before.values()].reduce((a, n) => a + n, 0)) seen.byBytes += 1;
         }
         return seen;
@@ -674,6 +681,111 @@ describe("bounds", () => {
     const over = await submit(id, 34_999, { rules });
     expect([over.status, (await body(over)).error]).toEqual([503, "full"]);
     expect((await submit(id, 50, { rules })).status).toBe(200);
+  });
+
+  it("takes nothing from a board that closes while a submission is under way", async () => {
+    const closes = Date.UTC(2036, 11, 19, 1);
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let paused = 0;
+    // Stop the submission at each of its digests in turn, the one place where
+    // the object serves something else, and let the alarm close the board there.
+    for (let stop = 1; ; stop++) {
+      await inStore((b, s) => {
+        (b as unknown as { challengeReads?: unknown }).challengeReads = undefined;
+        return s.storage.deleteAll();
+      });
+      const clock = at(closes - 7_200_000);
+      const id = await daily();
+      for (let i = 0; i < 5; i++) expect((await submit(id, 100 + i)).status).toBe(200);
+      const before = (await board(id)).results;
+      clock.mockReturnValue(closes - 1);
+      let calls = 0;
+      // Flags and not promises: one object may not settle another's promise.
+      let there = false;
+      let go = false;
+      let done = false;
+      const spy = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+        if (++calls === stop) {
+          there = true;
+          while (!go) await sleep(1);
+        }
+        return digest(algorithm, data);
+      });
+      const sent = submit(id, 50).finally(() => (done = true));
+      while (!there && !done) await sleep(1);
+      const hit = there;
+      if (hit) {
+        paused += 1;
+        clock.mockReturnValue(closes);
+        await runDurableObjectAlarm(stub());
+        expect(await count("holders")).toBe(0);
+        go = true;
+      }
+      const r = await sent;
+      spy.mockRestore();
+      if (!hit) break;
+      expect([r.status, (await body(r)).error], `digest ${stop}`).toEqual([403, "closed"]);
+      expect((await board(id)).results, `digest ${stop}`).toEqual(before);
+      expect(await count("holders"), `digest ${stop}`).toBe(0);
+      vi.restoreAllMocks();
+    }
+    expect(paused).toBeGreaterThan(0);
+  });
+
+  it("gives a source that has a place nothing of anyone else's", async () => {
+    const id = await daily();
+    const key = { id, ...RULES, limit: 36_000 };
+    await withEnv({ CHALLENGE_MAX_STORED_MIB: "64" }, async () => {
+      await inStore((b) => {
+        const store = (b as unknown as { board: () => ChallengeBoard }).board();
+        const send = (who: string, frames: number, run = movie(frames)) =>
+          store.submit(key, "Any", frames, run, who, Date.now()).ok;
+        // 16 sources with three places and one with two: a full board.
+        for (let i = 0; i < 50; i++) expect(send(`s${Math.floor(i / 3)}`, 1000 + i)).toBe(true);
+        expect(send("new", 100)).toBe(true); // a newcomer takes one place
+        expect(send("new", 101)).toBe(false); // and no second, slower or faster
+        expect(send("new", 99)).toBe(true); // only its own again
+        const own = store.results(key, Date.now());
+        expect(own.ok && own.results.filter((r) => r.frames < 1000).length).toBe(1);
+      });
+    });
+  });
+
+  it("takes one place from others at most, also when bytes are short", async () => {
+    const id = await daily();
+    const key = { id, ...RULES, limit: 36_000 };
+    await withEnv({ CHALLENGE_MAX_STORED_MIB: "64" }, async () => {
+      const left = await inStore((b, s) => {
+        const store = (b as unknown as { board: () => ChallengeBoard }).board();
+        const send = (who: string, frames: number, run = movie(frames)) =>
+          store.submit(key, "Any", frames, run, who, Date.now()).ok;
+        for (let i = 0; i < 23; i++) expect(send(`long-${i}`, 36_000 - i)).toBe(true);
+        for (const f of [100, 101, 102]) expect(send("short", f)).toBe(true);
+        expect(send("padded", 30_000, movie(30_000, { options: 4096, events: 32 * 1024 }))).toBe(false);
+        return s.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM results").one().n;
+      });
+      expect(left).toBe(26);
+    });
+  });
+
+  it("takes the place of the slowest run when several sources hold as many", async () => {
+    const id = await daily();
+    const rules = { limit: 36_000 };
+    await withEnv({ CHALLENGE_RESULTS_PER_IP_PER_HOUR: "10", CHALLENGE_MAX_STORED_MIB: "64" }, async () => {
+      const left = await inStore((b, s) => {
+        const store = (b as unknown as { board: () => ChallengeBoard }).board();
+        const key = { id, ...RULES, ...rules };
+        const send = (who: string, frames: number) =>
+          store.submit(key, "Any", frames, movie(frames), who, Date.now()).ok;
+        // 25 sources with two places each fill the board; source 0 is fastest.
+        for (let i = 0; i < 25; i++) for (const n of [100, 101]) expect(send(`s${i}`, i * 10 + n)).toBe(true);
+        expect(send("new", 5000)).toBe(true);
+        return s.storage.sql
+          .exec<{ who: string; n: number }>("SELECT who, COUNT(*) AS n FROM holders GROUP BY who HAVING n = 1")
+          .toArray();
+      });
+      expect(left.map((r) => r.who).sort()).toEqual(["new", "s24"]);
+    });
   });
 
   it("counts the bytes a run gives up when it replaces another in a full store", async () => {

@@ -168,7 +168,7 @@ const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:", "ch-day:", "ch-new-day:"] as
 
 export class Budget extends DurableObject<Env> {
   /** Count one credential for `ip` if both guards allow it. */
-  async admitTurn(ip: string, now: number = Date.now()): Promise<Admission> {
+  async admitTurn(ip: string, now?: number): Promise<Admission> {
     const perIp = intVar(this.env.TURN_PER_IP_PER_HOUR, 6, 0, 10000);
     const cap = intVar(this.env.TURN_DAILY_CAP, 500, 0, 10_000_000);
     return this.admit(ip, now, [{ prefix: "ip:", limit: perIp }], "day:", cap);
@@ -179,7 +179,7 @@ export class Budget extends DurableObject<Env> {
    * `login2`) if all three guards allow it. Nothing is refunded: an upstream
    * failure still sent a request under the shared User-Agent.
    */
-  async admitRa(ip: string, login: boolean, now: number = Date.now()): Promise<Admission> {
+  async admitRa(ip: string, login: boolean, now?: number): Promise<Admission> {
     const windows = [{ prefix: "ra-ip:", limit: intVar(this.env.RA_PER_IP_PER_HOUR, 240, 0, 100_000) }];
     if (login) windows.push({ prefix: "ra-login:", limit: intVar(this.env.RA_LOGINS_PER_IP_PER_HOUR, 10, 0, 10_000) });
     const cap = intVar(this.env.RA_DAILY_CAP, 50_000, 0, 10_000_000);
@@ -191,7 +191,7 @@ export class Budget extends DurableObject<Env> {
    * from `ip`, against the per-IP hourly and the global daily match limits.
    * Reconnecting to a match already claimed costs nothing (spectate.ts).
    */
-  async admitSpectate(ip: string, now: number = Date.now()): Promise<Admission> {
+  async admitSpectate(ip: string, now?: number): Promise<Admission> {
     const perIp = intVar(this.env.SPECTATE_MATCHES_PER_IP_PER_HOUR, 6, 0, 10_000);
     const cap = intVar(this.env.SPECTATE_DAILY_MATCHES, 500, 0, 10_000_000);
     return this.admit(ip, now, [{ prefix: "sp-ip:", limit: perIp }], "sp-day:", cap);
@@ -209,52 +209,44 @@ export class Budget extends DurableObject<Env> {
   }
 
   /**
-   * The key of `ip` as a holder of places on `id`'s boards. It is made with a
-   * salt of that challenge alone, so it links nothing to any other key here.
-   */
-  private async holder(ip: string, id: string, now: number): Promise<string | undefined> {
-    const salt = this.board().salt(id, now);
-    return salt === undefined ? undefined : netKey(ip, salt);
-  }
-
-  /**
    * Count one request by `ip` (in memory, for a minute). Every challenge request
    * passes here first, so it also keeps the sweep armed.
    */
-  private async readable(ip: string, now: number): Promise<Refusal | undefined> {
+  private async readable(ip: string): Promise<Refusal | undefined> {
     this.challengeReads ??= new WindowLimiter(intVar(this.env.CHALLENGE_READS_PER_IP_PER_MINUTE, 60, 0, 100_000), 60_000);
     const key = await ipKey(ip, await loadSalt(this.ctx.storage));
+    const now = Date.now();
     if (!this.challengeReads.hit(key, now)) return { ok: false, status: 429, error: "rate-limited", retryAfter: 60 };
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + HOUR_MS);
     return undefined;
   }
 
-  async challengeDaily(ip: string, now: number = Date.now()) {
-    return (await this.readable(ip, now)) ?? this.board().daily(now);
+  async challengeDaily(ip: string) {
+    return (await this.readable(ip)) ?? this.board().daily(Date.now());
   }
 
-  async challengeRace(ip: string, id: string, now: number = Date.now()) {
-    return (await this.readable(ip, now)) ?? this.board().race(id, now);
+  async challengeRace(ip: string, id: string) {
+    return (await this.readable(ip)) ?? this.board().race(id, Date.now());
   }
 
-  async challengeResults(ip: string, key: BoardKey, now: number = Date.now()) {
-    return (await this.readable(ip, now)) ?? this.board().results(key, now);
+  async challengeResults(ip: string, key: BoardKey) {
+    return (await this.readable(ip)) ?? this.board().results(key, Date.now());
   }
 
-  async challengeMovie(ip: string, id: string, now: number = Date.now()) {
-    return (await this.readable(ip, now)) ?? this.board().movie(id, now);
+  async challengeMovie(ip: string, id: string) {
+    return (await this.readable(ip)) ?? this.board().movie(id, Date.now());
   }
 
-  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">, now: number = Date.now()): Promise<Reply<{ id: string }>> {
-    const limited = await this.readable(ip, now);
-    if (limited) return limited;
+  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">): Promise<Reply<{ id: string }>> {
     const perIp = intVar(this.env.CHALLENGE_RACES_PER_IP_PER_HOUR, 5, 0, 10_000);
     const cap = intVar(this.env.CHALLENGE_DAILY_RACES, 200, 0, 1_000_000);
     const perNet = intVar(this.env.CHALLENGE_RACES_PER_NET_PER_DAY, 20, 0, 1_000_000);
-    const admission = await this.admit(ip, now, [{ prefix: "ch-new:", limit: perIp }], "ch-new-day:", cap, [
+    const limited = await this.readable(ip);
+    if (limited) return limited;
+    const admission = await this.admit(ip, undefined, [{ prefix: "ch-new:", limit: perIp }], "ch-new-day:", cap, [
       { what: "ch-new-day:", limit: perNet, add: 1 },
     ]);
-    return admission.ok ? this.board().create(rules, now) : admission;
+    return admission.ok ? this.board().create(rules, Date.now()) : admission;
   }
 
   async challengeSubmit(
@@ -263,26 +255,30 @@ export class Budget extends DurableObject<Env> {
     name: string,
     frames: number,
     movie: Uint8Array,
-    now: number = Date.now(),
   ): Promise<Reply<{ id: string }>> {
-    // A run with no place on its board is refused before it is counted.
     const size = movie.byteLength;
-    const limited = await this.readable(ip, now);
+    const limited = await this.readable(ip);
     if (limited) return limited;
-    // No salt means no such challenge, or a closed one: `precheck` says which.
-    const who = (await this.holder(ip, key.id, now)) ?? "";
-    const why = this.board().precheck(key, frames, size, who, now);
+    // Who is sending is a digest made with the challenge's own salt, so this one
+    // read has to come before an await. Everything it led to is checked again.
+    const salt = this.board().salt(key.id, Date.now());
+    const who = salt === undefined ? "" : await netKey(ip, salt);
+    // A run with no place on its board is refused before it is counted.
+    const why = this.board().precheck(key, frames, size, who, Date.now());
     if (why) return why;
     const perIp = intVar(this.env.CHALLENGE_RESULTS_PER_IP_PER_HOUR, 10, 0, 10_000);
     const cap = intVar(this.env.CHALLENGE_DAILY_RESULTS, 1000, 0, 1_000_000);
     const perNet = intVar(this.env.CHALLENGE_RESULTS_PER_NET_PER_DAY, 60, 0, 1_000_000);
     const bytes = intVar(this.env.CHALLENGE_KIB_PER_NET_PER_DAY, 1024, 0, 1_000_000) * 1024;
-    const admission = await this.admit(ip, now, [{ prefix: "ch-ip:", limit: perIp }], "ch-day:", cap, [
+    const admission = await this.admit(ip, undefined, [{ prefix: "ch-ip:", limit: perIp }], "ch-day:", cap, [
       { what: "ch-day:", limit: perNet, add: 1 },
       { what: "ch-bytes:", limit: bytes, add: size },
     ]);
-    // `submit` checks again: other requests ran during the awaits above.
-    return admission.ok ? this.board().submit(key, name, frames, movie, who, now) : admission;
+    if (!admission.ok) return admission;
+    // `submit` checks everything again, with the time as it is now and no await
+    // before its write: other requests, and the alarm that closes a board and
+    // forgets who holds its places, ran during the digests above.
+    return this.ctx.storage.transactionSync(() => this.board().submit(key, name, frames, movie, who, Date.now()));
   }
 
   /**
@@ -296,7 +292,7 @@ export class Budget extends DurableObject<Env> {
    */
   private async admit(
     ip: string,
-    now: number,
+    given: number | undefined,
     windows: Array<{ prefix: string; limit: number }>,
     dayPrefix: string,
     cap: number,
@@ -315,6 +311,8 @@ export class Budget extends DurableObject<Env> {
         : []);
     const key = await ipKey(ip, salt);
     const net = shares.length > 0 ? await netKey(ip, salt) : undefined;
+    // After the digests too: the alarm may have run in them and begun a new day.
+    const now = given ?? Date.now();
     const day = utcDay(now);
 
     const writes: Record<string, Window | number> = {};

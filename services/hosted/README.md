@@ -599,14 +599,13 @@ can be invented. Claiming one therefore takes as little as possible from anyone 
 
 - One source (an IPv4 address, or an IPv6 /48) holds at most 3 of a board's 50
   places. A better run replaces its own slowest.
-- A full board makes room from a source that would still hold more places than the
-  sender. If there is none, a sender that already has a place can only replace its
-  own slowest run, with a faster one. Only a sender with no place, on a board where
-  every source has one, competes on time.
-- So no source loses its only place so that another can hold more than one, and one
-  source can take at most one place from others, however many runs it sends and
-  however large they are. A
-  property test checks this over 1,600 random submissions.
+- On a full board, a sender that already has a place can only replace its own slowest
+  run, with a faster one. For a sender with none, the source with the most places
+  gives up its slowest run. Only when every source has one place does the new run
+  compete on time, against the slowest.
+- So a run takes at most one place from others, only for a sender that had none, and
+  however large it is. No source loses its only place so that another can hold more
+  than one. A property test checks this over 1,600 random submissions.
 - A result named in `CHALLENGE_HIDDEN` is deleted, so its place and bytes are free.
 
 Who holds a place is a hash of the network made with a random salt of that one

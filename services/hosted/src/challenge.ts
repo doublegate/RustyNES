@@ -47,16 +47,17 @@
 // IPv6 /48) holds at most PLACES_PER_SOURCE places on a board, and a better
 // run replaces its own slowest. When a board is full:
 //
-//   1. a source that would still hold more places than the sender, counting
-//      the sender's new one, gives up its slowest;
-//   2. otherwise a sender that already has a place may only replace its own
-//      slowest, with a faster run;
-//   3. otherwise (the sender has none, and every source has one) the slowest
-//      run goes, if the new one is faster.
+//   1. a sender that already has a place may only replace its own slowest run,
+//      with a faster one;
+//   2. otherwise the source with the most places gives up its slowest, if it has
+//      more than one;
+//   3. otherwise (every source has one) the slowest run goes, if the new one is
+//      faster.
 //
-// The invariant: no source ever loses its only place so that another can hold
-// more than one. So a source can take at most one place from others by claiming
-// times, however many runs it sends. Who holds a place is a key made with a salt of that one
+// The invariant: a run takes at most one place from others, and only for a sender
+// that had none. So no source loses its only place so that another can hold more
+// than one, and a source takes one place by claiming times, however many runs it
+// sends and however large they are. Who holds a place is a key made with a salt of that one
 // challenge, kept in a table apart from the results, returned by no route, and
 // deleted with its salt when the board closes ("holders").
 
@@ -464,21 +465,21 @@ export class ChallengeBoard {
     if (of(who).length >= PLACES_PER_SOURCE && !replaceOwn()) return undefined;
     const bytes = () => places.reduce((n, p) => n + p.size, 0);
     while (places.length >= BOARD_SIZE || bytes() + size > BOARD_BYTES) {
-      const most = places.reduce<Place[]>((a, p) => (of(p.who).length > a.length ? of(p.who) : a), []);
-      if (most.length > of(who).length + 1) {
-        clear(most[most.length - 1]);
-      } else if (hadPlace) {
+      if (hadPlace) {
         // `hadPlace`, not whether one is left: a sender that has just given its
         // own up must not then take someone else's.
         if (!replaceOwn()) return undefined;
-      } else {
-        // One place from others at most, also when bytes are what is short: a
-        // padded run could otherwise push out several.
-        const last = places[places.length - 1];
-        if (tookOne || frames >= last.frames) return undefined;
-        tookOne = true;
-        clear(last);
+        continue;
       }
+      // One place from others, whichever it is and whatever is short.
+      if (tookOne) return undefined;
+      tookOne = true;
+      // The source with the most places; among equals, the one whose slowest
+      // run is the slowest (`places` is fastest first, so the last one seen).
+      const most = places.reduce<Place[]>((a, p) => (of(p.who).length >= a.length ? of(p.who) : a), []);
+      const last = most[most.length - 1];
+      if (most.length === 1 && frames >= last.frames) return undefined;
+      clear(last);
     }
     return cleared;
   }
@@ -491,7 +492,9 @@ export class ChallengeBoard {
   precheck(key: BoardKey, frames: number, size: number, who: string, now: number): Refusal | undefined {
     const c = this.board(key, now);
     if (!c) return refuse(404, "unknown");
-    if (now >= c.closes) return refuse(403, "closed");
+    // With no salt the holders' names are gone, and every place would seem to be
+    // one source's.
+    if (now >= c.closes || c.salt === null) return refuse(403, "closed");
     if (!this.makeRoom(boardOf(key), who, frames, size)) return refuse(409, "not-faster");
     return undefined;
   }
