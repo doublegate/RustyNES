@@ -28,7 +28,7 @@
 //!   delta buffer**.
 //! - Integrate the delta buffer (running cumulative sum) to recover the
 //!   reconstructed signal, then push through the existing analog
-//!   [`crate::mixer::FilterChain`] (90 Hz HPF + 440 Hz HPF + 14 kHz LPF).
+//!   [`crate::mixer::FilterChain`] (90 Hz HPF + 14 kHz LPF).
 //!
 //! This is the textbook BLEP structure: each abrupt step in the input is
 //! replaced by the band-limited equivalent (`sinc * window`-shaped step
@@ -195,7 +195,7 @@ pub struct BlipBuf {
     pub(crate) phase: f64,
     /// Step per input sample (`sample_rate / cpu_rate`).
     step: f64,
-    /// Output filter chain (90 Hz HPF + 440 Hz HPF + 14 kHz LPF).
+    /// Output filter chain (90 Hz HPF + 14 kHz LPF).
     pub(crate) filter: FilterChain,
     /// Output ring of finalized post-filter samples awaiting drain.
     pub(crate) samples: Vec<f32>,

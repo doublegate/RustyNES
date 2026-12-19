@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-004-MMC3/Felix the Cat.nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949787
 audio_samples=836505
-audio_fnv1a64=54f487d6ea21b945
+audio_fnv1a64=6bd80feccf80d01e
 checkpoint f900 fb_fnv1a64=a6ec7e64d5fd1a79
 checkpoint f1100 fb_fnv1a64=ac2185ee6ffa9079

@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 908
 expression: text
 ---
 rom=mapper-064-TengenRAMBO1/Hard Drivin' (USA) (Proto) (Unl).zip
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949771
 audio_samples=836505
-audio_fnv1a64=21e1f250b663d7f0
+audio_fnv1a64=ed2db0bdc9dbf046
 checkpoint f900 fb_fnv1a64=5c31465ef3b4b001
 checkpoint f1100 fb_fnv1a64=d0764ba12f99ea19

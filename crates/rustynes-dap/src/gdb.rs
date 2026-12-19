@@ -318,11 +318,15 @@ impl Stub<'_> {
         self.out.flush()
     }
 
+    /// The stop reply for `stop`. `interrupted` says the client sent `^C`, which
+    /// is the reason for the stop only when nothing else was: a breakpoint
+    /// reached in the same frame is reported as a breakpoint (`SIGTRAP`), since
+    /// `swbreak` qualifies that signal and no other.
     fn stop_reply(engine: &Engine, stop: Stop, interrupted: bool) -> String {
         let pc = engine.nes().cpu().pc.to_le_bytes();
         let signal = match stop {
             Stop::Jam => "04",
-            _ if interrupted => "02",
+            Stop::Pause if interrupted => "02",
             _ => "05",
         };
         let swbreak = if stop == Stop::Breakpoint {
@@ -350,6 +354,16 @@ impl Stub<'_> {
                 Incoming::Packet(p) => p,
             };
             let pkt = String::from_utf8_lossy(&pkt).into_owned();
+            // `vCont` is reduced to the plain packet for the one thread there is.
+            let pkt = match pkt.strip_prefix("vCont;").map(v_cont) {
+                Some(Some(Resume::Continue)) => "c".to_owned(),
+                Some(Some(Resume::Step)) => "s".to_owned(),
+                Some(None) => {
+                    self.send("E00")?;
+                    continue;
+                }
+                None => pkt,
+            };
             let reply = match pkt.as_str() {
                 p if p.starts_with("qSupported") => {
                     "PacketSize=1000;qXfer:features:read+;swbreak+;QStartNoAckMode+;vContSupported+"
@@ -365,7 +379,8 @@ impl Stub<'_> {
                 "qC" => "QC1".into(),
                 "qfThreadInfo" => "m1".into(),
                 "qsThreadInfo" => "l".into(),
-                "vCont?" => "vCont;c;s".into(),
+                // GDB uses `vCont` only if all four are offered.
+                "vCont?" => "vCont;c;C;s;S".into(),
                 p if p.starts_with('H') => "OK".into(),
                 p if p.starts_with("qXfer:features:read:target.xml:") => {
                     self.xfer(&p["qXfer:features:read:target.xml:".len()..])
@@ -405,7 +420,7 @@ impl Stub<'_> {
                         "OK".into()
                     },
                 ),
-                "c" | "vCont;c" | "vCont;c:1" => {
+                "c" => {
                     let mut interrupted = false;
                     let mut eof = false;
                     let stop = engine.resume(&mut || match rx.try_recv() {
@@ -427,7 +442,7 @@ impl Stub<'_> {
                     last_stop = stop;
                     Self::stop_reply(engine, stop, interrupted)
                 }
-                "s" | "vCont;s" | "vCont;s:1" => {
+                "s" => {
                     let stop = engine.step_instruction();
                     last_stop = stop;
                     Self::stop_reply(engine, stop, false)
@@ -481,6 +496,53 @@ impl Stub<'_> {
     }
 }
 
+/// What a `vCont` asks of the CPU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Resume {
+    Continue,
+    Step,
+}
+
+/// Parse the actions of a `vCont` packet (`s:1;c`) and return the one for
+/// thread 1, the only thread.
+///
+/// Per the GDB manual's "Packets" appendix an action is `c`, `C sig`, `s` or
+/// `S sig`, with an optional `:thread-id`; one without a thread applies to every
+/// thread not named, and the leftmost match wins. GDB steps one thread with
+/// `vCont;s:1;c`, so taking only a lone action refused its ordinary step. The
+/// signal of `C` and `S` is dropped: a console has no signals to deliver.
+/// `None` for a malformed or unsupported action, or when none names thread 1.
+fn v_cont(actions: &str) -> Option<Resume> {
+    let mut chosen = None;
+    for action in actions.split(';') {
+        let (verb, thread) = match action.split_once(':') {
+            Some((v, t)) => (v, Some(t)),
+            None => (action, None),
+        };
+        // Digits only: `from_str_radix` would take a sign as well.
+        let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let signal = |s: &str| s.len() == 2 && hex(s);
+        let resume = match verb.split_at_checked(1)? {
+            ("c", "") => Resume::Continue,
+            ("s", "") => Resume::Step,
+            ("C", sig) if signal(sig) => Resume::Continue,
+            ("S", sig) if signal(sig) => Resume::Step,
+            _ => return None,
+        };
+        // `-1` is every thread and `0` any thread; ids are hexadecimal.
+        let ours = match thread {
+            None | Some("-1") => true,
+            // `ok`: one too large for any id is malformed too.
+            Some(t) if hex(t) => usize::from_str_radix(t, 16).ok()? <= 1,
+            Some(_) => return None,
+        };
+        if ours && chosen.is_none() {
+            chosen = Some(resume);
+        }
+    }
+    chosen
+}
+
 fn parse_bp(args: &str) -> Option<u16> {
     let addr = args.split(',').next()?;
     u16::from_str_radix(addr, 16).ok()
@@ -508,6 +570,61 @@ mod tests {
         assert!(x.contains(&format!("name=\"rs0\" bitsize=\"16\" regnum=\"9\" type=\"uint16\" group=\"imaginary\" dwarf_regnum=\"{}\"", 0x30000)));
         assert!(!x.contains("rs1"), "rc3 is missing, so rs1 is not exposed");
         assert_eq!(r.count(), 10);
+    }
+
+    #[test]
+    fn v_cont_takes_the_leftmost_action_for_the_thread() {
+        use Resume::{Continue, Step};
+        for (actions, want) in [
+            ("c", Some(Continue)),
+            ("s", Some(Step)),
+            ("s:1", Some(Step)),
+            ("c:-1", Some(Continue)),
+            ("s:1;c", Some(Step)),
+            ("s:1;c:-1", Some(Step)),
+            ("c:2;s", Some(Step)),
+            ("C05:1;c", Some(Continue)),
+            ("S05:1;c", Some(Step)),
+            // Another thread's action alone moves nothing here.
+            ("s:2", None),
+            // Malformed or unsupported anywhere refuses the packet whole.
+            ("t:1", None),
+            ("s:1;r10,20", None),
+            ("C:1", None),
+            ("", None),
+            ("s:1;", None),
+            // So does a thread id that is not one, and a sign, which Rust's
+            // own parser takes.
+            ("c:xyz;s", None),
+            ("c:;s", None),
+            ("s:+1", None),
+            ("C+1", None),
+            ("c:-2;s", None),
+            ("c:11111111111111111;s", None),
+        ] {
+            assert_eq!(v_cont(actions), want, "{actions:?}");
+        }
+    }
+
+    /// A `^C` that arrives in the frame a breakpoint is hit does not turn the
+    /// breakpoint into a `SIGINT` (the reply was `T02...swbreak:;`).
+    #[test]
+    fn an_interrupt_does_not_relabel_a_breakpoint() {
+        let rom = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/roms/dap/dapdemo_cc65.nes"),
+        )
+        .expect("the fixture");
+        let nes = rustynes_core::Nes::from_rom(&rom).expect("loads");
+        let e = Engine::new(nes, None);
+        let reply = |stop, interrupted| Stub::stop_reply(&e, stop, interrupted);
+        assert!(reply(Stop::Pause, true).starts_with("T02"));
+        assert!(!reply(Stop::Pause, true).contains("swbreak"));
+        for interrupted in [false, true] {
+            let r = reply(Stop::Breakpoint, interrupted);
+            assert!(r.starts_with("T05") && r.contains("swbreak:;"), "{r}");
+        }
+        assert!(reply(Stop::Jam, true).starts_with("T04"));
     }
 
     #[test]

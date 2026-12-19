@@ -227,6 +227,12 @@ fn llvm_mos_breakpoint_step_and_frame_relative_read() {
     // One instruction step moves the PC; writes are refused.
     let step = g.call("s");
     assert_ne!(Gdb::pc_of(&step), bp);
+    // The packet GDB itself steps one thread with.
+    assert_eq!(g.call("vCont?"), "vCont;c;C;s;S");
+    let next = g.call("vCont;s:1;c");
+    assert!(next.starts_with("T05"), "{next}");
+    assert_ne!(Gdb::pc_of(&next), Gdb::pc_of(&step));
+    assert_eq!(g.call("vCont;t:1"), "E00");
     assert_eq!(g.call("M0,1:ff"), "E01");
     assert_eq!(g.call("P0=ff"), "E01");
 

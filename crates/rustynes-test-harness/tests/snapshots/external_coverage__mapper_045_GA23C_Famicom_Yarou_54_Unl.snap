@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 681
 expression: text
 ---
 rom=mapper-045-GA23C/Famicom Yarou 54 (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949774
 audio_samples=836505
-audio_fnv1a64=1fa0c24bba268c44
+audio_fnv1a64=a222e3d0c21292e3
 checkpoint f900 fb_fnv1a64=09214315433092a4
 checkpoint f1100 fb_fnv1a64=09214315433092a4

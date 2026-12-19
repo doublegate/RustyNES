@@ -53,7 +53,7 @@ lists of button names, case-insensitive: `A`, `B`, `Select`, `Start`, `Up`,
 | `screenshot` | — | The frame as a 256x240 PNG |
 | `nametable` | `index` (0-3) | 30x32 tile indices in hex, the attribute table, the PPU scroll registers |
 | `oam` | — | The visible sprites (position, tile, palette, priority, flips); off-screen ones counted |
-| `observe` | `layers?` (`frame`, `nametable`, `oam`, `cpu`) | Several layers in one call (default: all) |
+| `observe` | `layers?` (`frame`, `nametable`, `oam`, `cpu`) | Several layers in one call (default: all). `nametable` is the one PPUCTRL bits 0-1 select; the `nametable` tool reads any of the four |
 | `reset` | `kind` (`soft`/`power`) | Reset or power-cycle the main machine |
 | `lua_eval` | `source` | Sandboxed, read-only Lua 5.4; `emu.onFrame` callbacks run once |
 | `fork_create` | `from?` (`main` or a fork id) | Branch a machine from a state; returns `f1`, `f2`, ... (at most 32) |

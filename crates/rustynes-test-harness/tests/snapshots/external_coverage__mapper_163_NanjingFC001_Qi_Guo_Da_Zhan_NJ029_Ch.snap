@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-163-NanjingFC001/Qi Guo Da Zhan (NJ029) (Ch) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949780
 audio_samples=836505
-audio_fnv1a64=3226d67aa23359ba
+audio_fnv1a64=8a37744be27800ac
 checkpoint f900 fb_fnv1a64=9bb637b693488ac9
 checkpoint f1100 fb_fnv1a64=9bb637b693488ac9

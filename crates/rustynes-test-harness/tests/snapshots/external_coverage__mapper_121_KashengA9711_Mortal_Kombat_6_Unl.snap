@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-121-KashengA9711/Mortal Kombat 6 (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949775
 audio_samples=836505
-audio_fnv1a64=9cf6d67048827d4a
+audio_fnv1a64=53493b0662161ad6
 checkpoint f900 fb_fnv1a64=7c65e5b5d12a2bca
 checkpoint f1100 fb_fnv1a64=089e07df2335f1b9

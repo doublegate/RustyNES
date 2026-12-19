@@ -616,3 +616,273 @@ fn every_request_deferred_at_a_lua_stop_is_answered_before_the_next_stop() {
     }
     c.finish();
 }
+
+/// Stop the 6502 in `main` with the Lua thread running and nothing armed.
+fn stopped_in_main(name: &str) -> Client {
+    let mut c = Client::launch_script(name, SCRIPT, &[], true);
+    assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+    c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": common::source()}, "breakpoints": [{"line": common::line("main-call")}]}),
+    );
+    c.ok("continue", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": common::source()}, "breakpoints": []}),
+    );
+    c
+}
+
+/// A `pause` of the Lua thread while the 6502 is stepping is the script's
+/// alone. Stepping out of `main` runs for good, so the first stop must be the
+/// script's; the step used to end with a stop of the 6502.
+#[test]
+fn pausing_the_lua_thread_leaves_a_6502_step_running() {
+    let mut c = stopped_in_main("pause_step.lua");
+    c.ok("stepOut", json!({"threadId": 1}));
+    c.ok("pause", json!({"threadId": 2}));
+    assert_eq!(c.stopped(), ("pause".to_owned(), 2));
+    c.finish();
+}
+
+/// Continuing from a Lua stop met in the middle of a 6502 step resumes every
+/// thread: the step is over and does not stop later. What was set aside at the
+/// Lua stop is answered before anything else stops.
+#[test]
+fn continuing_from_a_lua_stop_ends_a_6502_step_after_the_deferred_answers() {
+    let mut c = stopped_in_main("supersede.lua");
+    c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": c.script}, "breakpoints": [{"line": 8}]}),
+    );
+    // A frame is some hundreds of these steps; one of them contains its end.
+    let mut steps = 0;
+    while {
+        c.ok("next", json!({"threadId": 1}));
+        c.stopped() == ("step".to_owned(), 1)
+    } {
+        steps += 1;
+        assert!(steps < 20_000, "no frame ever ended");
+    }
+    let deferred = c.send("setFunctionBreakpoints", &json!({"breakpoints": []}));
+    c.ok("continue", json!({"threadId": 2}));
+    assert_eq!(
+        c.stopped(),
+        ("breakpoint".to_owned(), 2),
+        "the next stop is the script's, a frame later"
+    );
+    assert!(
+        c.events
+            .iter()
+            .any(|m| m["type"] == "response" && m["request_seq"] == deferred),
+        "the deferred request was answered before the stop"
+    );
+    c.finish();
+}
+
+/// A script that registers nothing to run has finished with its top level: its
+/// thread exits and is listed no more. One whose only driver returns exits
+/// then.
+#[test]
+fn a_script_with_nothing_left_to_run_exits_its_thread() {
+    for (name, text) in [
+        ("top_only.lua", "print('done')\n"),
+        (
+            "driver_ends.lua",
+            "emu.run(function()\n  emu.frameadvance()\nend)\n",
+        ),
+    ] {
+        // The first has exited before the machine runs at all.
+        let at_once = name == "top_only.lua";
+        let mut c = Client::launch_script(name, text, &[], at_once);
+        if at_once {
+            assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+            let threads = c.ok("threads", json!({}));
+            assert_eq!(threads["threads"], json!([{"id": 1, "name": "6502"}]));
+        }
+        let e = c.event("thread");
+        assert_eq!(e["body"], json!({"reason": "exited", "threadId": 2}));
+        let threads = c.ok("threads", json!({}));
+        assert_eq!(threads["threads"], json!([{"id": 1, "name": "6502"}]));
+        c.finish();
+    }
+}
+
+/// `linesStartAt1: false`: the breakpoint the client calls line 2 is line 3,
+/// and the stop on it is reported as line 2.
+#[test]
+fn a_client_that_numbers_lines_from_0_sees_its_own_numbers() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lua_e2e");
+    std::fs::create_dir_all(&dir).expect("script dir");
+    let script = dir.join("zero.lua");
+    std::fs::write(&script, SCRIPT).expect("write script");
+    let mut c = Client::start(script);
+    c.ok(
+        "initialize",
+        json!({"linesStartAt1": false, "columnsStartAt1": false}),
+    );
+    c.ok(
+        "launch",
+        json!({"program": CC65.rom_path(), "debugInfo": CC65.debug_path(), "script": c.script}),
+    );
+    c.event("initialized");
+    let body = c.ok(
+        "setBreakpoints",
+        json!({"source": {"path": c.script}, "breakpoints": [{"line": 2}]}),
+    );
+    assert_eq!(body["breakpoints"][0]["line"], 2);
+    c.ok("configurationDone", json!({}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    let frame = c.lua_frames()[0].clone();
+    assert_eq!(frame["name"], "tick");
+    assert_eq!((&frame["line"], &frame["column"]), (&json!(2), &json!(0)));
+    c.finish();
+}
+
+/// A script with lone carriage returns for line ends has the lines Lua gives
+/// it: a breakpoint past the first is accepted (`launch` checks) and stops.
+#[test]
+fn a_breakpoint_in_a_script_with_cr_line_ends_stops() {
+    let text = SCRIPT.replace('\n', "\r");
+    let mut c = Client::launch_script("cr.lua", &text, &[8], false);
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    assert_eq!(c.lua_frames()[0]["line"], 8);
+    c.finish();
+}
+
+/// A `pause` of the 6502 after a Lua stop in the same run stops the machine,
+/// whether it was running freely or stepping when the script stopped. The pause
+/// is sent behind the `continue`, so it is waiting when the machine resumes.
+#[test]
+fn a_6502_pause_after_a_lua_stop_stops_the_machine() {
+    for stepping in [false, true] {
+        let mut c = stopped_in_main("pause_after.lua");
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": c.script}, "breakpoints": [{"line": 8}]}),
+        );
+        let run = if stepping { "stepOut" } else { "continue" };
+        c.ok(run, json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2), "{run}");
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": c.script}, "breakpoints": []}),
+        );
+        let resumed = c.send("continue", &json!({"threadId": 2}));
+        let paused = c.send("pause", &json!({"threadId": 1}));
+        assert_eq!(c.response(resumed)["success"], true);
+        assert_eq!(c.response(paused)["success"], true);
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        // Once, and the machine is stopped: its stack can be read.
+        let st = c.ok("stackTrace", json!({"threadId": 1}));
+        let name = st["stackFrames"][0]["name"].as_str().expect("a name");
+        assert!(matches!(name, "main" | "add3"), "{run}: {name}");
+        assert!(!c.events.iter().any(|e| e["event"] == "stopped"), "{run}");
+        // And again after running freely for a while.
+        c.ok("continue", json!({"threadId": 1}));
+        std::thread::sleep(Duration::from_millis(50));
+        c.ok("pause", json!({"threadId": 1}));
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        c.finish();
+    }
+}
+
+/// A step of the 6502 that a Lua stop ends exactly where the step was going,
+/// with a breakpoint of the user's there: the stop is the breakpoint's. The
+/// script moves the machine to the address to make the two meet.
+#[test]
+fn a_breakpoint_where_a_superseded_step_was_going_still_stops() {
+    // Where `main` returns to, and `S` there: its `JSR`'s return address is on
+    // top of the stack while `main` is on a line of its own.
+    let mut c = stopped_in_main("meet_probe.lua");
+    c.ok("stackTrace", json!({"threadId": 1}));
+    let scopes = c.ok("scopes", json!({"frameId": 0}));
+    let registers = scopes["scopes"]
+        .as_array()
+        .expect("scopes")
+        .iter()
+        .find(|s| s["name"] == "Registers")
+        .expect("registers")["variablesReference"]
+        .clone();
+    let vars = c.ok("variables", json!({"variablesReference": registers}));
+    let s = vars["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .find(|v| v["name"] == "S")
+        .and_then(|v| v["value"].as_str())
+        .and_then(|v| u8::from_str_radix(v.trim_start_matches('$'), 16).ok())
+        .expect("S");
+    let byte = |c: &mut Client, at: u8| {
+        let r = c.ok(
+            "evaluate",
+            json!({"expression": format!("$01{at:02X}"), "frameId": 0}),
+        );
+        let text = r["result"].as_str().expect("a value").to_owned();
+        let hex = text
+            .split("0x")
+            .nth(1)
+            .or_else(|| text.strip_prefix('$'))
+            .expect("hex");
+        u8::from_str_radix(&hex[..2], 16).expect("a byte")
+    };
+    let pushed = [1, 2].map(|n| byte(&mut c, s.wrapping_add(n)));
+    let target = u16::from_le_bytes(pushed) + 1;
+    c.finish();
+
+    let script = format!(
+        "\
+local n = 0                              -- 1
+emu.onFrame(function()                   -- 2
+  n = n + 1                              -- 3
+  if n == 60 then                        -- 4
+    emu:setState({{ pc = {target}, s = {} }})  -- 5
+  end                                    -- 6
+end)                                     -- 7
+",
+        s.wrapping_add(2)
+    );
+    let mut c = Client::launch_script("meet.lua", &script, &[5], true);
+    assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+    let lines = |c: &mut Client, bps: Value| {
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": common::source()}, "breakpoints": bps}),
+        );
+    };
+    lines(&mut c, json!([{"line": common::line("main-call")}]));
+    c.ok("continue", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    lines(&mut c, json!([]));
+    let at = format!("0x{target:04X}");
+    c.ok(
+        "setInstructionBreakpoints",
+        json!({"breakpoints": [{"instructionReference": at}]}),
+    );
+    c.ok("stepOut", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    c.ok("continue", json!({"threadId": 2}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    let st = c.ok("stackTrace", json!({"threadId": 1}));
+    assert_eq!(st["stackFrames"][0]["instructionPointerReference"], at);
+    c.finish();
+}
+
+/// A `pause` of the 6502 during a step is answered first and stops once, like
+/// one sent while the machine runs freely.
+#[test]
+fn a_pause_during_a_step_is_answered_before_the_stop() {
+    for run in ["stepOut", "continue"] {
+        let mut c = stopped_in_main("pause_order.lua");
+        c.ok(run, json!({"threadId": 1}));
+        let paused = c.send("pause", &json!({"threadId": 1}));
+        assert_eq!(c.response(paused)["success"], true, "{run}");
+        let stops = |c: &Client| c.events.iter().filter(|e| e["event"] == "stopped").count();
+        assert_eq!(stops(&c), 0, "{run}: stopped before the answer");
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        c.ok("threads", json!({}));
+        assert_eq!(stops(&c), 0, "{run}: a second stop");
+        c.finish();
+    }
+}

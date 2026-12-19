@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-004-3-MC-ACC/WWF WrestleMania Steel Cage Challenge (USA).zip
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949777
 audio_samples=836505
-audio_fnv1a64=f2fd08f764b880ee
+audio_fnv1a64=2fc62d82423864c1
 checkpoint f900 fb_fnv1a64=a30d6a1903a73195
 checkpoint f1100 fb_fnv1a64=05e64d50fac21c95

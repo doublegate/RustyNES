@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-091-JYCompany91/Street Fighter III (18 Fighter) (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949772
 audio_samples=836505
-audio_fnv1a64=13dcbf26e5d60fc7
+audio_fnv1a64=1d6d56e1428087ac
 checkpoint f900 fb_fnv1a64=37e51efad32bad31
 checkpoint f1100 fb_fnv1a64=37e51efad32bad31

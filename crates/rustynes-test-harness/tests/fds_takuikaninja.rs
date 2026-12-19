@@ -11,17 +11,11 @@
 //! real FDS BIOS (`RUSTYNES_FDS_BIOS`, mirroring `fds.rs`) and the specific
 //! probe disk are present on disk, so CI stays clean by default.
 //!
-//! These probe the exact `$4023`/mirroring behavior that
-//! `crates/rustynes-mappers/src/fds.rs` already implements and unit-tests
-//! independently (`clear_4023_stops_and_acks` et al.) — they are
-//! regression-insurance against a second, hardware-verified oracle, not a
-//! fix for a known gap. As with `fds_irq_tests_with_real_bios`, we assert
-//! only that construction + a bounded run complete without panicking; these
-//! ROMs render pass/fail state as on-screen text/register dumps, and
-//! decoding that programmatically (framebuffer or nametable text-scrape) is
-//! a follow-up once the exact screen layout is confirmed against real
-//! hardware captures — asserting a specific outcome without that would
-//! claim precision this harness does not actually verify.
+//! These check `crates/rustynes-mappers/src/fds.rs` against a second,
+//! hardware-verified oracle. Since v3.7.6 the mirroring probe's three verdicts
+//! are asserted, and the `$4023` probe's start-up dump is compared with the
+//! author's capture from a Twin Famicom; both had shown real gaps. The audio
+//! probe shows values that change by the frame, so it is only run.
 //!
 //! `FDS-4030D1-Addr` in particular probes the FDS DRAM-refresh-watchdog IRQ
 //! (`$4030.D1`). Before v3.7.4 `RustyNES` did not model the watchdog and the
@@ -100,21 +94,51 @@ fn run_probe(test_name: &str, rom_filename: &str, frames: u64) -> Option<Nes> {
 }
 
 /// `FDS-Mirroring-Test`: `$4025.D3` write, `$4030.D3` read, and the
-/// previously-undocumented `$4023.D0=0` nametable-arrangement reset.
+/// previously-undocumented `$4023.D0=0` nametable-arrangement reset. Its README
+/// says original hardware passes all three. `RustyNES` passed only the first
+/// until v3.7.6.
 #[test]
 fn fds_mirroring_test_with_real_bios() {
-    run_probe(
+    let Some(nes) = run_probe(
         "fds_mirroring_test_with_real_bios",
         "mirroring-test.fds",
         600,
-    );
+    ) else {
+        return;
+    };
+    // The probe prints with ASCII tiles, one verdict per line.
+    for (row, line) in [(8, "$4025.D3 W"), (10, "$4030.D3 R"), (12, "$4023.D0=0")] {
+        let verdict = &nes.vram()[row * 32 + 20..row * 32 + 24];
+        assert_eq!(verdict, b"Pass", "{line}");
+    }
 }
 
 /// `FDS-4023-Test`: read-only register states ($4020-$409F) while toggling
-/// bits 0/1 of `$4023`.
+/// bits 0/1 of `$4023`. Its start-up screen is compared with the author's
+/// capture from a Twin Famicom (`NESdev` forum thread 26313) at the addresses
+/// nothing drives, which read the open bus, `$40`.
 #[test]
 fn fds_4023_test_with_real_bios() {
-    run_probe("fds_4023_test_with_real_bios", "4023-test.fds", 600);
+    let Some(nes) = run_probe("fds_4023_test_with_real_bios", "4023-test.fds", 600) else {
+        return;
+    };
+    // Eight rows of sixteen bytes, each drawn as the tile of that number.
+    let vram = nes.vram();
+    let dump = |addr: usize| vram[(12 + (addr - 0x4020) / 16) * 32 + 8 + addr % 16];
+    for addr in 0x4020..=0x409F {
+        match addr {
+            0x4030 => assert_eq!(dump(addr), 0x08, "$4030: only D3 set"),
+            0x4033 => assert_eq!(dump(addr), 0xFF, "$4033"),
+            0x4032 => assert_eq!(dump(addr), 0x42, "$4032: motor off, disk in"),
+            // $4031 is whatever byte came last, and $4091-$4097 depend on what
+            // the sound unit powered up with.
+            0x4031 | 0x4091..=0x4097 => {}
+            0x4040..=0x407F | 0x4090 => {
+                assert_eq!(dump(addr) & 0xC0, 0x40, "${addr:04X}: bits 7-6");
+            }
+            _ => assert_eq!(dump(addr), 0x40, "${addr:04X}: the open bus"),
+        }
+    }
 }
 
 /// `FDS-Audio-Registers`: FDS audio register readback while toggling

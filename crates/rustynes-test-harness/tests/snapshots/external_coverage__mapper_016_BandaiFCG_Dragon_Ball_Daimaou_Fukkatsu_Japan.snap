@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 798
 expression: text
 ---
 rom=mapper-016-BandaiFCG/Dragon Ball - Daimaou Fukkatsu (Japan).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949772
 audio_samples=836505
-audio_fnv1a64=0244cb3d59802ef8
+audio_fnv1a64=f6a5e2cddae8f275
 checkpoint f900 fb_fnv1a64=4c8ee5b1393ef986
 checkpoint f1100 fb_fnv1a64=4c8ee5b1393ef986

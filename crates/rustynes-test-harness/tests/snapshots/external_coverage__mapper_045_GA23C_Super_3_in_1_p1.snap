@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-045-GA23C/Super 3-in-1 [p1][!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949776
 audio_samples=836505
-audio_fnv1a64=708b6aa13c8f70eb
+audio_fnv1a64=98c121044d6c221b
 checkpoint f900 fb_fnv1a64=c0966110bfca7262
 checkpoint f1100 fb_fnv1a64=c0966110bfca7262

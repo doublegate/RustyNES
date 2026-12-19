@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-121-KashengA9711/Ultimate Mortal Kombat 3 (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949776
 audio_samples=836505
-audio_fnv1a64=477a2855d0e4e41d
+audio_fnv1a64=a04e8ce8a538acd9
 checkpoint f900 fb_fnv1a64=0df36f68eda18634
 checkpoint f1100 fb_fnv1a64=0df36f68eda18634

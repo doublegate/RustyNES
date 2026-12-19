@@ -142,6 +142,7 @@ closes it on the native backend:
   | the `comm.*` outbound queue, between host drains | 16 MiB | not queued; `httpGet` / `httpPost` / `ws_open` / `mmfRead` return 0 |
   | the script's memory-mapped files (names plus mapped regions, header and page rounding included; v3.5.0) | 16 MiB and 256 names | write dropped |
   | inbound WebSocket text the frame thread has not drained (v3.5.0) | 4 MiB, then the socket is not read until it drains; one message or frame at most 1 MiB | a larger message closes the socket |
+  | outbound WebSocket text waiting for the socket (v3.7.6) | 4 MiB and 1,024 messages | message dropped, socket kept; the first drop is reported on stderr |
   | a `userdata` key / value | 4 KiB / 1 MiB | Lua error |
   | the `userdata` store | 16 MiB and 65,536 keys | Lua error |
 
@@ -544,7 +545,16 @@ already uses), and the script still never holds the socket:
   message (or frame) is at most 1 MiB; a larger one closes the socket. While
   4 MiB of inbound text waits for the frame thread to drain it, the socket is
   not read at all, so a server that floods it is held back by its own TCP
-  window rather than by this process's memory.
+  window rather than by this process's memory. Outbound (since v3.7.6), at
+  most 1,024 messages and 4 MiB of text wait for the socket, also while it is
+  still connecting. When either is reached `ws_send` drops the new message:
+  the socket stays open, the messages already waiting go out in order, and
+  the first drop on each socket is reported on stderr. A full outbound queue
+  never holds `ws_close` back; like any request it is refused when the IPC
+  worker's own queue is full. A write the peer leaves blocked for 10 s ends the
+  socket (`open=false`). There is no deadline for a peer that has merely gone
+  quiet, so a script that must not lose a message should wait for replies, with
+  a deadline of its own.
 - **Off the frame thread.** The socket runs on a thread of its own; the IPC
   worker only hands it messages, so a slow handshake delays no HTTP request
   and no frame. Nothing about the Lua side changed: `ws_send` queues a request

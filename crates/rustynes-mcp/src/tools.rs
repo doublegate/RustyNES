@@ -186,7 +186,8 @@ pub struct NametableArgs {
 pub enum Layer {
     /// The frame as a PNG image.
     Frame,
-    /// Nametable 0 as tile text.
+    /// The nametable PPUCTRL bits 0-1 select, as tile text. The `nametable`
+    /// tool reads any of the four.
     Nametable,
     /// OAM as a sprite table.
     Oam,

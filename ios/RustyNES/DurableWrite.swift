@@ -56,10 +56,13 @@ import Foundation
 
 enum DurableWrite {
     /// Why a durable write failed: the system call and its `errno`.
-    struct Failure: Error, CustomStringConvertible {
+    /// `LocalizedError`, because the app shows `error.localizedDescription`,
+    /// which for any other error type is a generic sentence without the cause.
+    struct Failure: LocalizedError, CustomStringConvertible {
         let call: String
         let code: Int32
         var description: String { "\(call) failed: \(String(cString: strerror(code))) (errno \(code))" }
+        var errorDescription: String? { description }
     }
 
     /// Per-process counter in the scratch name (property 3).
@@ -117,6 +120,8 @@ enum DurableWrite {
                     if errno == EINTR { continue }
                     throw Failure(call: "write", code: errno)
                 }
+                // No progress and no error: retrying would loop for ever.
+                if n == 0 { throw Failure(call: "write", code: EIO) }
                 p += n
                 left -= n
             }

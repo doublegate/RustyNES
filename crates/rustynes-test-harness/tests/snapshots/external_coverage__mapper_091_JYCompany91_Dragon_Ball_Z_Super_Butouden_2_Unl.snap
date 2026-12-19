@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-091-JYCompany91/Dragon Ball Z - Super Butouden 2 (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949776
 audio_samples=836505
-audio_fnv1a64=9aff9746d1922aab
+audio_fnv1a64=e6e827814eb69ea1
 checkpoint f900 fb_fnv1a64=8529ea387b649f75
 checkpoint f1100 fb_fnv1a64=8529ea387b649f75

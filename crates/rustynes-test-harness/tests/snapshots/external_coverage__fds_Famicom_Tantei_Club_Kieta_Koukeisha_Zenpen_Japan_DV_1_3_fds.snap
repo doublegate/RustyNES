@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 908
 expression: text
 ---
 rom=fds/Famicom Tantei Club - Kieta Koukeisha - Zenpen (Japan) (DV 1, 3).fds
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949820
 audio_samples=836506
-audio_fnv1a64=0c4bf31c2fc634ac
+audio_fnv1a64=207e059175507ea8
 checkpoint f900 fb_fnv1a64=aedbc515476ddc61
 checkpoint f1100 fb_fnv1a64=aedbc515476ddc61

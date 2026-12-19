@@ -6,6 +6,10 @@ by a **board name** string in its `MAPR` chunk. To slot a UNIF ROM into the
 mapper number. `coverage.py` does that with the `UNIF_BOARD_MAP` dict; this
 document is the human-readable record of it.
 
+The table holds bare names. `unif_mapper` looks a raw `MAPR` name up
+as the emulator does: ignoring case, first as it stands, then without a leading
+`NES-`, `HVC-`, `UNL-`, `BMC-` or `BTL-`.
+
 ## Provenance
 
 The table is sourced from two reference emulators' UNIF board tables, then
@@ -17,6 +21,11 @@ column):
 
 Where the two references agree, the value is used directly. Where a board name
 has ambiguous variants, the variant suffix is honored (see Sachen 8259 below).
+
+The names added in v3.8.0 (the block marked so in `coverage.py`) came from
+neither: they were read from the NESdev board pages and from the wiki's "UNIF to
+NES 2.0 Mapping" page. Where the two disagree, the board's own page is used
+(`MARIO1-MALEE2` is 55 there, 42 on the mapping page).
 
 ## Sachen 8259 family (suffix-disambiguated — verified)
 

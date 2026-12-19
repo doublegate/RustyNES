@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-004-3-MC-ACC/T&C Surf Designs - Thrilla's Surfari (USA).zip
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949780
 audio_samples=836505
-audio_fnv1a64=d75887d11d777f7d
+audio_fnv1a64=53073d002814258b
 checkpoint f900 fb_fnv1a64=9f840cca1a88b9cc
 checkpoint f1100 fb_fnv1a64=c5d7811e1f4d74df
