@@ -217,15 +217,27 @@ impl RaceStore {
                 ));
             }
         }
+        // This very run, if it is kept already, and whether its record is missing
+        // (a write that failed).
+        let is_this = |r: &&RunName| {
+            let path = dir.join(r.file());
+            crate::bounded_read::read(&path).is_ok_and(|b| b == bytes)
+        };
+        let same = ours
+            .iter()
+            .filter(|r| goal.is_none() || r.number == frames)
+            .find(is_this);
+        if let Some(same) = same {
+            let path = dir.join(same.file());
+            if load_run(&path).is_ok_and(|r| r.record.is_none()) {
+                write_pair(&path, &bytes, &record)?;
+            } else if goal.is_some() {
+                return Ok(Kept::Slower);
+            }
+            return Ok(Kept::Kept);
+        }
         let (number, kept) = if goal.is_some() {
-            if let Some(tie) = ours.iter().find(|r| r.number == frames) {
-                let path = dir.join(tie.file());
-                // This very run, kept without its record by a write that failed.
-                let same = crate::bounded_read::read(&path).is_ok_and(|b| b == bytes);
-                if same && load_run(&path).is_ok_and(|r| r.record.is_none()) {
-                    write_pair(&path, &bytes, &record)?;
-                    return Ok(Kept::Kept);
-                }
+            if ours.iter().any(|r| r.number == frames) {
                 // A tie: the earlier run stands.
                 return Ok(Kept::Slower);
             }

@@ -102,6 +102,8 @@ pub fn daily(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Chall
 /// The reason, in words.
 pub fn create(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
     let limit = limit.min(service::MAX_LIMIT_FRAMES);
+    check_goal(goal)?;
+    check_limit(limit)?;
     let r = service::create_race(base, rom, EMULATION_EPOCH, goal, limit, TIMEOUT)
         .map_err(|e| e.to_string())?;
     from_service(r.board, r.seed, r.closes_at, rom)

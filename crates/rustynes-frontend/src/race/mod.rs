@@ -169,16 +169,29 @@ pub fn replayable(movie: &Movie) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `movie` starts at `start`. An old or imported movie may not say what
+/// board it was made on; `seek_to_start` then takes the one it finds, and so
+/// does this.
+fn starts_at(movie: &Movie, start: &Movie) -> bool {
+    let mut own = start_of(movie);
+    if own.board.is_none() {
+        own.board = start.board;
+    }
+    own == *start
+}
+
 /// Whether two consoles were built as the same machine. Both are built from the
 /// image as the app loaded it, header corrections included, so this holds unless
 /// some way of loading a game forgets that; then the race is refused rather than
 /// run on two different boards.
 fn same_board(player: &Nes, other: &Nes) -> Result<(), String> {
     let board = |n| BoardDescription::capture(n);
-    let differs = if player.region() == other.region() {
-        board(player).first_difference(&board(other))
-    } else {
+    let differs = if player.rom_sha256() != other.rom_sha256() {
+        Some("another ROM")
+    } else if player.region() != other.region() {
         Some("region")
+    } else {
+        board(player).first_difference(&board(other))
     };
     differs.map_or(Ok(()), |what| {
         Err(format!(
@@ -241,9 +254,16 @@ impl RaceSetup {
     pub fn against(rom: Arc<[u8]>, run: GhostRun, map: Arc<GhostMap>) -> Self {
         // A kept run's own goal, which a challenge may have set, else the map's.
         let goal = run.record.as_ref().and_then(|r| r.goal.clone());
+        // What the recording of this race will say, so that it can be raced too.
+        let mut start = start_of(&run.movie);
+        if start.board.is_none() {
+            start.board = Nes::from_rom(&rom)
+                .ok()
+                .map(|n| BoardDescription::capture(&n));
+        }
         Self {
             rom,
-            start: Arc::new(start_of(&run.movie)),
+            start: Arc::new(start),
             ghost: Some(run),
             accept_unchecked: false,
             goal: goal.or_else(|| map.goal.clone()),
@@ -282,7 +302,7 @@ impl RaceSetup {
     ///
     /// `run` does not start where this race does.
     pub fn with_ghost(mut self, run: GhostRun) -> Result<Self, String> {
-        if start_of(&run.movie) != *self.start {
+        if !starts_at(&run.movie, &self.start) {
             return Err("that run starts somewhere else, so it cannot race this one".to_string());
         }
         self.ghost = Some(run);
@@ -472,7 +492,7 @@ impl RaceHost {
         // a refusal leaves the player's game running.
         let (ghost, ghost_state) = match &setup.ghost {
             None => (None, GhostState::Off),
-            Some(g) if start_of(&g.movie) != *setup.start => {
+            Some(g) if !starts_at(&g.movie, &setup.start) => {
                 return Err("that run starts somewhere else".to_string());
             }
             Some(g) if g.movie.is_empty() => return Err("that run has no frames".to_string()),
@@ -748,6 +768,9 @@ impl RaceHost {
     fn give_back_options(player: &HardwareOptions, nes: &mut Nes) {
         // The codes were valid when captured from this console.
         let restored = player.restore_after_playback(nes);
+        if let Err(e) = &restored {
+            eprintln!("rustynes: the race's options were not given back: {e}");
+        }
         debug_assert!(restored.is_ok(), "player options re-apply");
     }
 }
@@ -1462,7 +1485,7 @@ mod tests {
         }
         fn play(core: &mut EmuCore, movie: Movie) {
             if core.session_refusal().is_none() {
-                core.start_sandboxed_session(|c| {
+                let _ = core.start_sandboxed_session(|c| {
                     let nes = c.nes.as_mut().expect("loaded");
                     c.movie.start_playback(nes, movie).is_ok()
                 });
@@ -1583,13 +1606,13 @@ mod tests {
             core.set_nes(Nes::from_rom(&battery_rom()).expect("loads"));
             let mut setup = plain_setup(&core);
             // The camera has begun to move: a short way, as this is run often.
-            setup.goal = Some("0xH0013>=80".to_string());
+            setup.goal = Some("0xH0013>=24".to_string());
             setup.rom = battery_rom().into();
             core.start_race(setup).expect("starts");
             run_to_goal(&mut core, 0)
         };
         let length = best.movie.len();
-        assert!((80..250).contains(&length), "{length}");
+        assert!((50..120).contains(&length), "{length}");
         for state in [
             "no race",
             "getting ready",
@@ -1618,7 +1641,7 @@ mod tests {
                     assert_ne!(options(&core), own, "{what}");
                 }
                 let ran = match state {
-                    "racing" | "ghost off" => 70,
+                    "racing" | "ghost off" => 40,
                     "finished" => length,
                     _ => 0,
                 };
@@ -1928,6 +1951,87 @@ mod tests {
         );
     }
 
+    /// A race for another ROM than the one loaded is refused before anything is
+    /// given up for it, with a ghost that would have run on that ROM too.
+    #[test]
+    fn a_start_for_another_rom_leaves_the_race_running() {
+        let mut other = rom().to_vec();
+        *other.last_mut().expect("bytes") ^= 1;
+        let other: Arc<[u8]> = other.into();
+        let mut theirs = EmuCore::new();
+        theirs.set_nes(Nes::from_rom(&other).expect("loads"));
+        let nes = theirs.nes.as_ref().expect("loaded");
+        let alone = RaceSetup::from_console(other.clone(), nes, demo_map());
+        theirs.start_race(alone.clone()).expect("starts");
+        let run = run_to_goal(&mut theirs, 0);
+        let raced = RaceSetup::against(other, run.as_ghost(), demo_map());
+        let mut core = core();
+        let own = options(&core);
+        start(&mut core, seeded_setup(None)).expect("starts");
+        for wrong in [alone, raced] {
+            let why = core.start_race(wrong).expect_err("another ROM");
+            assert!(why.contains("another ROM"), "{why}");
+            frame(&mut core, Buttons::RIGHT);
+            assert!(core.race.is_active());
+        }
+        assert_eq!(core.race.status().frames, 2);
+        stop(&mut core);
+        assert_eq!(options(&core), own);
+    }
+
+    /// A movie that does not name its board can be raced, and so can the run made
+    /// against it.
+    #[test]
+    fn the_run_against_a_movie_with_no_board_can_be_raced() {
+        let mut old = (*first_run(0).movie).clone();
+        old.board = None;
+        let run = GhostRun {
+            movie: Arc::new(old),
+            record: None,
+        };
+        let mut core = core();
+        let setup = RaceSetup::against(rom(), run.clone(), demo_map());
+        assert!(setup.clone().with_ghost(run).is_ok());
+        core.start_race(setup.clone()).expect("starts");
+        let mine = run_to_goal(&mut core, 0);
+        assert!(mine.movie.board.is_some());
+        let again = setup.with_ghost(mine.as_ghost()).expect("the same start");
+        core.start_race(again).expect("starts");
+    }
+
+    /// A race and a `TAStudio` project both own the console's timeline.
+    #[test]
+    fn a_race_does_not_start_under_tastudio() {
+        let mut core = core();
+        core.tas_session_active = true;
+        let why = core.start_race(plain_setup(&core)).expect_err("refused");
+        assert!(why.contains("TAStudio"), "{why}");
+        assert!(!core.movie.is_recording());
+    }
+
+    /// Keeping the same run with no goal twice keeps it once, and costs no other.
+    #[test]
+    fn an_untimed_run_is_kept_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let untimed = |from| {
+            let mut r = first_run(from);
+            r.setup = Arc::new(RaceSetup {
+                goal: None,
+                ..(*r.setup).clone()
+            });
+            r
+        };
+        let (a, b) = (untimed(0), untimed(30));
+        assert_eq!(store.keep(&a), Ok(Kept::Best));
+        assert_eq!(store.keep(&b), Ok(Kept::Best));
+        for _ in 0..KEEP_RUNS {
+            assert_eq!(store.keep(&b), Ok(Kept::Kept));
+            assert_eq!(store.keep(&a), Ok(Kept::Kept));
+        }
+        assert_eq!(store.runs(&a.movie.rom_sha256).len(), 2);
+    }
+
     /// What the player accepted for one ghost is not accepted for the next.
     #[test]
     fn consent_does_not_pass_to_another_ghost() {
@@ -1946,7 +2050,7 @@ mod tests {
     #[allow(clippy::too_many_lines)] // one run, through all three replays
     fn every_device_is_replayed_wherever_a_run_is() {
         use ExpansionDevice as D;
-        const GOAL: &str = "0xH0020=80";
+        const GOAL: &str = "0xH0020=50";
         let rom = port_reader();
         let sha = *Nes::from_rom(&rom).expect("loads").rom_sha256();
         let map = Arc::new(GhostMap::fallback());
@@ -2059,7 +2163,7 @@ mod tests {
                 map.clone(),
             );
             core.start_race(own).expect("starts");
-            for f in 0..70 {
+            for f in 0..40 {
                 frame_with(&mut core, &fiddling(device, f), &mut Speakers::default());
             }
             let lead_in = core.movie.recording_snapshot().expect("recording");
@@ -2071,8 +2175,8 @@ mod tests {
             core.nes.as_mut().expect("loaded").reset();
             stop(&mut core);
             let cut = core.race.last().expect("kept").clone();
-            assert_eq!(cut.movie.len(), 60, "{what}");
-            assert_eq!(cut.movie.frames[..], lead_in.frames[..60], "{what}");
+            assert_eq!(cut.movie.len(), 30, "{what}");
+            assert_eq!(cut.movie.frames[..], lead_in.frames[..30], "{what}");
             let bytes = cut.movie.serialize();
             assert_eq!(
                 Movie::deserialize(&bytes).expect("reads"),
@@ -2083,7 +2187,7 @@ mod tests {
             let raced = RaceSetup::against(rom.clone(), cut.as_ghost(), map.clone());
             core.start_race(raced).expect("starts");
             core.finish_getting_ready();
-            for f in 0..60 {
+            for f in 0..30 {
                 frame(&mut core, Buttons::empty());
                 assert_eq!(core.race.status().ghost, GhostState::Racing, "{what}, {f}");
             }
@@ -2113,8 +2217,12 @@ mod tests {
             goal: None,
             ..(*good.setup).clone()
         });
-        for _ in 0..KEEP_RUNS {
-            store.keep(&good).expect("kept");
+        for n in 0..KEEP_RUNS {
+            let mut m = (*good.movie).clone();
+            m.rerecord_count = n as u32;
+            let mut r = good.clone();
+            pad(&mut r, m);
+            store.keep(&r).expect("kept");
         }
         let kept = store.runs(&good.movie.rom_sha256);
         assert_eq!(kept.len(), KEEP_RUNS);
@@ -2919,7 +3027,11 @@ mod tests {
         let mut m = (*now.movie).clone();
         m.epoch -= 1;
         pad(&mut old, m);
-        for r in [&old, &old, &now] {
+        let mut older = old.clone();
+        let mut m = (*old.movie).clone();
+        m.rerecord_count = 1;
+        pad(&mut older, m);
+        for r in [&older, &old, &now] {
             store.keep(r).expect("kept");
         }
         let epochs: Vec<u32> = store

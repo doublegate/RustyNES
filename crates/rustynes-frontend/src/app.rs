@@ -4529,7 +4529,8 @@ impl App {
             let mut editor = None;
             // v2.9.0 — the power-on clears the save RAM, which must not reach
             // the `.sav` (`EmuCore::start_sandboxed_session`).
-            guard.start_sandboxed_session(|emu| {
+            // Refused or not, `editor` says.
+            let _ = guard.start_sandboxed_session(|emu| {
                 let Some(nes) = emu.nes.as_mut() else {
                     return false; // no ROM loaded — nothing to anchor on
                 };
@@ -8534,7 +8535,9 @@ impl App {
         // halves, split across the tick).
         let connecting = self.netplay.phase() == crate::netplay_ui::NetplayPhase::Connecting;
         if connecting {
-            emu.flush_battery_now();
+            // Written when the session was asked for, or it was refused
+            // (`Self::netplay_identity`); nothing has run since.
+            let _ = emu.flush_battery_now();
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -8736,7 +8739,8 @@ impl App {
         #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
         self.pause_emu_thread_for_netplay();
         self.netplay.start_edge_spectate(&url, identity);
-        self.emu.lock().start_sandboxed_session(|emu| {
+        // The save was written for `Self::netplay_identity`, or we are not here.
+        let _ = self.emu.lock().start_sandboxed_session(|emu| {
             emu.nes.as_mut().is_some_and(|nes| {
                 rustynes_core::power_on_for_movie(nes);
                 true
@@ -8860,7 +8864,8 @@ impl App {
                         // (found following CodeRabbit on #561). Kept off the
                         // `.sav` like every other such session.
                         if self.netplay.phase() == crate::netplay_ui::NetplayPhase::Spectating {
-                            self.emu.lock().start_sandboxed_session(|emu| {
+                            // The save was written for `Self::netplay_identity`, or we are not here.
+                            let _ = self.emu.lock().start_sandboxed_session(|emu| {
                                 emu.nes.as_mut().is_some_and(|nes| {
                                     rustynes_core::power_on_for_movie(nes);
                                     true

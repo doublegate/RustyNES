@@ -2992,6 +2992,7 @@ impl EmuCore {
     /// session does not start, and saving goes on being tried. On wasm32 the same two steps drive the
     /// `IndexedDB` battery record (v2.9.7): the pending change is handed to the
     /// browser store, and the record is released.
+    #[must_use = "the session may have been refused, to save the game"]
     pub fn start_sandboxed_session(&mut self, start: impl FnOnce(&mut Self) -> bool) -> bool {
         // v3.8.0 (CodeRabbit on #783) — if the player's progress cannot be
         // written, the session would replace the only copy of it.
@@ -3016,6 +3017,7 @@ impl EmuCore {
     /// follows cannot change what is written).
     ///
     /// Returns whether the save is safe: written, or nothing to write.
+    #[must_use = "false means the save is only in memory"]
     pub fn flush_battery_now(&mut self) -> bool {
         // v2.9.9 (NF-16) — the FDS disk is the game's save too.
         #[cfg(not(target_arch = "wasm32"))]
@@ -3051,8 +3053,14 @@ impl EmuCore {
     /// then as they were.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_race(&mut self, setup: crate::race::RaceSetup) -> Result<(), String> {
+        // A `TAStudio` project seeks, edits and loads branches on this console,
+        // from its panel and from Lua. Its own start asks `recording_refusal`.
+        if self.tas_session_active {
+            return Err("close TAStudio before racing".to_string());
+        }
         let mut result = Err(SAVE_UNWRITTEN.to_string());
-        self.start_sandboxed_session(|emu| {
+        // Refused or not, `result` says.
+        let _ = self.start_sandboxed_session(|emu| {
             emu.sync_idle_player_options();
             result = match emu.nes.as_mut() {
                 Some(nes) => emu

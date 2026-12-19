@@ -211,7 +211,12 @@ impl App {
         }
         let refused = {
             let emu = self.emu.lock();
-            if emu.tas_session_active {
+            // The overlay knows of an editor before the next redraw publishes it.
+            let editor = self
+                .debugger
+                .as_ref()
+                .is_some_and(crate::debugger::DebuggerOverlay::tas_active);
+            if editor || emu.tas_session_active {
                 Some("Close TAStudio before racing".to_string())
             } else {
                 emu.rom_edit_refusal()
@@ -441,7 +446,12 @@ impl App {
             RaceRequest::Restart => {
                 let setup = self.emu.lock().race.setup();
                 match setup {
-                    Some(s) => self.start_race((*s).clone(), self.race_ui.racing.clone()),
+                    Some(s) => {
+                        let mut setup = (*s).clone();
+                        // A map loaded since then is drawn by from now on.
+                        setup.map = self.race_map();
+                        self.start_race(setup, self.race_ui.racing.clone());
+                    }
                     None => self.race_say("There is no race to restart"),
                 }
             }
@@ -473,6 +483,8 @@ impl App {
                         Err(e) => e,
                     });
                     self.race_reload();
+                } else {
+                    self.race_say("There is no run, or no data folder, to keep");
                 }
             }
             RaceRequest::LoadMap => {
