@@ -156,6 +156,7 @@ mod m244_cne_decathlon;
 mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
+mod m262_sachen_shero;
 mod m265_bmc_t262;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
@@ -170,6 +171,7 @@ mod m332_bmc_ws;
 mod m346_kaiser_ks7012;
 mod m389_caltron;
 mod m487_ave_nina08;
+mod m512_sachen_daheng;
 mod m513_sachen_9602;
 mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
@@ -311,6 +313,7 @@ pub use m244_cne_decathlon::Decathlon244;
 pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
+pub use m262_sachen_shero::SachenShero;
 pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
@@ -325,6 +328,7 @@ pub use m332_bmc_ws::BmcWs;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m389_caltron::Caltron389;
 pub use m487_ave_nina08::AveNina08;
+pub use m512_sachen_daheng::SachenDaheng;
 pub use m513_sachen_9602::new_m513;
 pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
@@ -1827,6 +1831,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Realtec8031::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        262 => Box::new(
+            SachenShero::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         265 => Box::new(
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
@@ -1870,6 +1878,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         389 => Box::new(
             Caltron389::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        512 => Box::new(
+            SachenDaheng::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         521 => Box::new(

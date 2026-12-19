@@ -197,7 +197,7 @@ fn synth_for(id: u16) -> Vec<u8> {
         // NTDEC 81 / 174 and AVE NINA-08 487 require CHR-ROM (a non-zero
         // multiple of 8 KiB).
         // v3.8.0: 55, 190, 300, 332 and 389 are CHR-ROM boards too.
-        55 | 81 | 174 | 190 | 300 | 332 | 389 | 487 => synth_rom(id, 0, 16, 4),
+        55 | 81 | 174 | 190 | 262 | 300 | 332 | 389 | 487 | 512 => synth_rom(id, 0, 16, 4),
         // 304 (UNL-SMB2J) addresses 32 to 48 KiB of PRG and refuses more.
         304 => synth_rom(id, 0, 2, 0),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
@@ -327,7 +327,7 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 304 has a 48 KiB limit (`synth_for`); the default image suits the rest.
     assert_eq!(
         ids.len(),
-        63,
+        65,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()
