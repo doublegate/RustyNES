@@ -1160,12 +1160,12 @@ cycle-accurate core later replaced.
   paths, so the runner's `~/actions-runner/...` tree no longer appears inside
   the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
   workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
-  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
-  a small diff too. The dropped-round reader drains its input (no SIGPIPE
-  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
-  dies, and the denied-target log keeps printable ASCII only and records no
-  blank targets. The selftest grows from 436 to 456 checks; each new check was confirmed by a reverting
-  mutant.
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS`
+  caps the base budget on a small diff too. The dropped-round reader drains
+  its input (no SIGPIPE under `pipefail`), the in-jail egress bridge stops
+  waiting when `socat` dies, and the denied-target log keeps printable ASCII
+  only and records no blank targets. The selftest grows from 436 to 456
+  checks; each new check was confirmed by a reverting mutant.
 
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the
