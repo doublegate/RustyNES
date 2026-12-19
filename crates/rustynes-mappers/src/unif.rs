@@ -300,6 +300,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
         // share the name are refused by that board's size check.
         "SL1632" => 14,
+        "CC-21" => 27,
         "MARIO1-MALEE2" => 55,
         "H2288" => 123,
         "LH32" => 125,
@@ -307,9 +308,11 @@ fn lookup_board(b: &str) -> Option<u16> {
         "SHERO" => 262,
         "KOF97" => 263,
         "T-262" => 265,
+        "CITYFIGHT" => 266,
         "GS-2004" | "GS-2013" => 283,
         "A65AS" => 285,
         "411120-C" | "K-3088" => 287,
+        "TF1201" => 298,
         "190IN1" => 300,
         "KS7057" => 302,
         "SMB2J" => 304,
@@ -320,6 +323,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         "DREAMTECH01" => 521,
         "LH10" => 522,
         "T-230" => 529,
+        "AX5705" => 530,
         _ => return None,
     })
 }
@@ -640,6 +644,7 @@ mod tests {
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
             ("UNL-SL1632", 14),
+            ("UNL-CC-21", 27),
             ("UNL-H2288", 123),
             ("UNL-LH32", 125),
             ("BMC-70in1", 236),
@@ -647,11 +652,13 @@ mod tests {
             ("UNL-SHERO", 262),
             ("UNL-KOF97", 263),
             ("BMC-T-262", 265),
+            ("UNL-CITYFIGHT", 266),
             ("BMC-GS-2004", 283),
             ("BMC-GS-2013", 283),
             ("BMC-A65AS", 285),
             ("BMC-411120-C", 287),
             ("BMC-K-3088", 287),
+            ("UNL-TF1201", 298),
             ("BMC-190in1", 300),
             ("UNL-KS7057", 302),
             ("UNL-SMB2J", 304),
@@ -662,6 +669,7 @@ mod tests {
             ("DREAMTECH01", 521),
             ("UNL-LH10", 522),
             ("UNL-T-230", 529),
+            ("UNL-AX5705", 530),
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");

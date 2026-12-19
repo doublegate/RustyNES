@@ -71,6 +71,7 @@ mod m019_namco163;
 mod m021_vrc4;
 mod m022_vrc2;
 mod m024_vrc6;
+mod m027_cc27;
 mod m032_irem_g101;
 mod m033_taito_tc0190;
 mod m034_bnrom_nina001;
@@ -161,10 +162,12 @@ mod m252_waixing_vrc4;
 mod m262_sachen_shero;
 mod m263_rex_kof97;
 mod m265_bmc_t262;
+mod m266_city_fight;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
 mod m285_bmc_a65as;
 mod m287_bmc_411120c;
+mod m298_tf1201;
 mod m300_bmc_190in1;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
@@ -181,6 +184,7 @@ mod m516_cocoma;
 mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
 mod m529_t230;
+mod m530_ax5705;
 mod m558_yc0309;
 mod m595_4mrom;
 mod m682_rainbow;
@@ -234,6 +238,7 @@ pub use m019_namco163::Namco163;
 pub use m021_vrc4::Vrc4;
 pub use m022_vrc2::Vrc2;
 pub use m024_vrc6::Vrc6;
+pub use m027_cc27::Cc27;
 pub use m032_irem_g101::IremG101;
 pub use m033_taito_tc0190::TaitoTc0190;
 pub use m034_bnrom_nina001::{M34, M34Variant};
@@ -324,10 +329,12 @@ pub use m252_waixing_vrc4::Waixing252;
 pub use m262_sachen_shero::SachenShero;
 pub use m263_rex_kof97::RexKof97;
 pub use m265_bmc_t262::BmcT262;
+pub use m266_city_fight::CityFight266;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
 pub use m285_bmc_a65as::BmcA65as;
 pub use m287_bmc_411120c::Bmc411120C;
+pub use m298_tf1201::Tf1201;
 pub use m300_bmc_190in1::Bmc190in1;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
@@ -344,6 +351,7 @@ pub use m516_cocoma::Cocoma516;
 pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
 pub use m529_t230::T230M529;
+pub use m530_ax5705::Ax5705;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
@@ -1810,6 +1818,21 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Somari116::new_sl1632(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        27 => {
+            // 27 has two lives (`INES_Mapper_027`): the small CC-27 board, and a
+            // `VRC4f` the talk page would rather call 23 submapper 1.
+            if Cc27::fits(prg_rom.len(), chr_rom.len()) {
+                Box::new(
+                    Cc27::new(prg_rom, chr_rom)
+                        .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+                )
+            } else {
+                Box::new(
+                    Vrc4::new(prg_rom, chr_rom, 27, 0, h.mirroring)
+                        .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+                )
+            }
+        }
         55 => Box::new(
             Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1866,6 +1889,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         265 => Box::new(
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        266 => Box::new(
+            CityFight266::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         283 => Box::new(
             BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1880,6 +1907,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         }
         287 => Box::new(
             Bmc411120C::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        298 => Box::new(
+            Tf1201::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         300 => Box::new(
@@ -1937,6 +1968,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
             )
         }
+        530 => Box::new(
+            Ax5705::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
         // BMC / pirate cores. FK23C / COOLBOY / MINDKIDS / Sachen /
         // Waixing / Kaiser clusters. Register-decode + save-state unit-tested
