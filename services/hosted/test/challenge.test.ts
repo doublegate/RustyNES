@@ -10,7 +10,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index";
 import type { Budget } from "../src/budget";
-import { BOARD_SIZE, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
+import { BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
 import { slowDigests } from "./helpers";
 
@@ -451,6 +451,41 @@ describe("bounds", () => {
     });
   });
 
+  it("a padded run cannot push out two sources for the bytes it needs", async () => {
+    const key = { id: await daily(), ...RULES, limit: 36_000 };
+    await withEnv({ CHALLENGE_MAX_STORED_MIB: "64" }, async () => {
+      const [sent, left] = await inStore((b, s) => {
+        const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+        const send = (who: string, frames: number, run = movie(frames)) =>
+          store.submit(key, "Any", frames, run, who, Date.now()).ok;
+        // 24 sources with one run each, and about 21 kB to spare on the board.
+        for (let i = 0; i < 23; i++) send(`long-${i}`, 35_000);
+        send("shorter", 29_000);
+        const padded = movie(34_000, { options: 4096, events: 32 * 1024 });
+        const sent = send("padded", 34_000, padded);
+        return [sent, s.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM holders WHERE who LIKE 'long-%'").one().n];
+      });
+      expect([sent, left]).toEqual([false, 23]);
+    });
+  });
+
+  it("looks at one board, not at every stored run, until a run has been counted", async () => {
+    const key = { id: await daily(), ...RULES };
+    const asked = await inStore((_b, s) => {
+      const asked: string[] = [];
+      const sql = {
+        exec: (q: string, ...v: unknown[]) => {
+          asked.push(q);
+          return s.storage.sql.exec(q, ...(v as SqlStorageValue[]));
+        },
+      } as unknown as SqlStorage;
+      new ChallengeBoard(sql, env as unknown as Env).precheck(key, 100, 600, "who", Date.now());
+      return asked;
+    });
+    expect(asked.length).toBeGreaterThan(0);
+    for (const q of asked) expect(q).toMatch(/WHERE (r\.board|id) = \?/);
+  });
+
   it("a source with one place gets no second from sources that hold two", async () => {
     const key = { id: await daily(), ...RULES };
     const codes = await inStore((b) => {
@@ -504,6 +539,7 @@ describe("bounds", () => {
           expect(total).toBeLessThanOrEqual(BOARD_SIZE);
           expect(Math.max(0, ...now.values())).toBeLessThanOrEqual(3);
           if (!ok) expect(now).toEqual(before);
+          let lost = 0;
           const had = before.get(who) ?? 0;
           const has = now.get(who) ?? 0;
           if (has === 2 && had === 1) seen.secondWon += 1;
@@ -513,7 +549,9 @@ describe("bounds", () => {
             // which then holds exactly one.
             expect([had, has], `step ${i}`).toEqual([0, 1]);
             if (n === 1) seen.lastLost += 1;
+            lost += 1;
           }
+          expect(lost, `step ${i}`).toBeLessThanOrEqual(1);
           if (long && ok && total <= [...before.values()].reduce((a, n) => a + n, 0)) seen.byBytes += 1;
         }
         return seen;

@@ -117,6 +117,20 @@ describe("boundary rules", () => {
     for (const c of open) c.ws.close(1000, "");
   });
 
+  it("has no /48 limit while that is switched off, as it ships", async () => {
+    const stub = env.LOBBY.getByName("cap-v6-off");
+    await runInDurableObject(stub, (obj: Lobby) => {
+      const o = obj as unknown as { env: object };
+      o.env = { ...o.env, LOBBY_MAX_CONNECTIONS_PER_V6_NET: "0" };
+    });
+    const open = [];
+    for (let i = 0; i < 40; i++) open.push(await connectStub(stub, `2001:db8:1:${i.toString(16)}::1`));
+    await runInDurableObject(stub, (_obj: Lobby, state) => {
+      for (const ws of state.getWebSockets()) expect(state.getTags(ws)).toHaveLength(1);
+    });
+    for (const c of open) c.ws.close(1000, "");
+  });
+
   it("refuses an oversized frame with the reference's error-then-close", async () => {
     const stub = env.LOBBY.getByName("big-frame");
     const c = await connectStub(stub, "198.51.100.3");

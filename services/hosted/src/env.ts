@@ -16,6 +16,7 @@ export interface Env {
 
   ALLOWED_ORIGINS?: string;
   ALLOW_LOCALHOST?: string;
+  V6_NET_DAILY_PERCENT?: string;
 
   TURN_ENABLED?: string;
   TURN_TTL_SECONDS?: string;

@@ -104,7 +104,9 @@ export class Lobby extends DurableObject<Env> {
     const ip = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
     const key = await ipKey(ip, this.salt);
     // An IPv6 /48 holds 65,536 /64s, enough to fill the lobby eight at a time.
-    const net = networkOf(ip).v6 ? `net-${await netKey(ip, this.salt)}` : undefined;
+    // 0 is off, as it ships (README.md, "Whom a limit counts").
+    const perNet = intVar(this.env.LOBBY_MAX_CONNECTIONS_PER_V6_NET, 0, 0, 32000);
+    const net = perNet > 0 && networkOf(ip).v6 ? `net-${await netKey(ip, this.salt)}` : undefined;
     if (!this.connects.hit(key, Date.now())) {
       return new Response("too many connection attempts", { status: 429, headers: { "Retry-After": "60" } });
     }
@@ -114,7 +116,6 @@ export class Lobby extends DurableObject<Env> {
     if (this.ctx.getWebSockets(key).length >= intVar(this.env.LOBBY_MAX_CONNECTIONS_PER_IP, 8, 1, 1000)) {
       return new Response("too many connections from this address", { status: 429, headers: { "Retry-After": "60" } });
     }
-    const perNet = intVar(this.env.LOBBY_MAX_CONNECTIONS_PER_V6_NET, 128, 1, 32000);
     if (net && this.ctx.getWebSockets(net).length >= perNet) {
       return new Response("too many connections from this network", { status: 429, headers: { "Retry-After": "60" } });
     }

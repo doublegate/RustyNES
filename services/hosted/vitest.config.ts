@@ -38,6 +38,9 @@ export default defineConfig({
           SPECTATE_MAX_VIEWERS_PER_IP: "3",
           SPECTATE_MATCHES_PER_IP_PER_HOUR: "3",
           // v3.8.0: small limits for one IPv6 /48 and for challenges likewise.
+          // They ship switched off, and the tests switch them on.
+          CHALLENGE_ENABLED: "true",
+          V6_NET_DAILY_PERCENT: "25",
           LOBBY_MAX_CONNECTIONS_PER_V6_NET: "16",
           SPECTATE_MAX_VIEWERS_PER_V6_NET: "5",
           CHALLENGE_RESULTS_PER_IP_PER_HOUR: "3",

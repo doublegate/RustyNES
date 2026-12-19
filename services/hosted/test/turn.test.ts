@@ -91,6 +91,21 @@ describe("one IPv6 network", () => {
     expect((await call("2001:db8:6::1")).status).toBe(200);
   });
 
+  it("has no share of its own while that is switched off, as it ships", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const stub = env.BUDGET.getByName("global");
+    const set = (vars: object) =>
+      runInDurableObject(stub, (b: Budget) => {
+        const o = b as unknown as { env: object };
+        o.env = { ...o.env, ...vars };
+      });
+    await set({ V6_NET_DAILY_PERCENT: "0" });
+    for (let i = 0; i < 5; i++) expect((await call(`2001:db8:5:${i}::1`)).status).toBe(200);
+    const keys = await runInDurableObject(stub, async (_b: Budget, s) => [...(await s.storage.list()).keys()]);
+    expect(keys.filter((k) => k.startsWith("net:"))).toEqual([]);
+    await set({ V6_NET_DAILY_PERCENT: "25" });
+  });
+
   it("gets its share back when the mint fails", async () => {
     mockUpstream(() => new Response("", { status: 500 }));
     for (let i = 0; i < 4; i++) expect((await call(`2001:db8:5:${i}::1`)).status).toBe(502);

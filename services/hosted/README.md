@@ -59,15 +59,25 @@ an `error` frame, then the socket is closed.
 
 **Whom a limit counts (v3.8.0).** "Per address" means per IPv4 address or per
 IPv6 **/64**, everywhere: `networkOf` in `src/limits.ts` normalises before the key
-is made, and an IPv4-mapped IPv6 address is its IPv4 one. Until v3.8.0 the key was
-the full address, so an IPv6 customer, who is given at least 2^64 of them, had no
-per-address limit at all and could spend a daily cap alone. Because one customer is
-often given a whole **/48**, that is bounded too: 128 lobby sockets
-(`LOBBY_MAX_CONNECTIONS_PER_V6_NET`), 50 viewers of one match
-(`SPECTATE_MAX_VIEWERS_PER_V6_NET`), and a quarter of each daily cap (TURN
-credentials, new spectated matches, RetroAchievements calls). IPv4 callers keep the
+is made, and an IPv4-mapped IPv6 address is its IPv4 one. Until #779 (after v3.7.6)
+the key was the full address, so an IPv6 customer, who is given at least 2^64 of them, had no
+per-address limit at all and could spend a daily cap alone. IPv4 callers keep the
 keys and limits they had. Many people behind one /64 share its limits, as people
 behind one IPv4 address already do.
+
+One customer is often given a whole **/48**, which holds 65,536 /64s. The challenge
+service always limits it. For the older services there are three limits, **off as
+shipped** (`"0"`), so that deploying changes nothing for their callers:
+
+| Var | Suggested | What one /48 may use |
+| --- | --- | --- |
+| `LOBBY_MAX_CONNECTIONS_PER_V6_NET` | 128 | Lobby sockets, of 2,000 |
+| `SPECTATE_MAX_VIEWERS_PER_V6_NET` | 50 | Viewers of one match, of 200 |
+| `V6_NET_DAILY_PERCENT` | 25 | The share of each daily cap: TURN credentials, new spectated matches, RetroAchievements calls |
+
+Some providers give many customers one /48 between them, a /64 each. Those customers
+would share these limits, which is the reason to switch them on only when they are
+needed.
 
 **Counting under concurrency (v3.8.0).** Only storage operations hold a Durable
 Object's input gate shut, so a limit holds under concurrent requests only if nothing
@@ -580,7 +590,8 @@ can be invented. Claiming one therefore takes as little as possible from anyone 
   own slowest run, with a faster one. Only a sender with no place, on a board where
   every source has one, competes on time.
 - So no source loses its only place so that another can hold more than one, and one
-  source can take at most one place from others, however many runs it sends. A
+  source can take at most one place from others, however many runs it sends and
+  however large they are. A
   property test checks this over 1,600 random submissions.
 - A result named in `CHALLENGE_HIDDEN` is deleted, so its place and bytes are free.
 
@@ -597,7 +608,7 @@ address could vouch for their own.
 
 | Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
 | --- | --- | --- | --- |
-| `CHALLENGE_ENABLED` | `true` | The kill switch: anything else refuses every route with 503 `disabled`, before a Durable Object is reached | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_ENABLED` | `false` | The kill switch: anything else refuses every route with 503 `disabled`, before a Durable Object is reached | `the kill switch refuses every route and method ...` |
 | `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
 | `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
@@ -635,24 +646,28 @@ There is no migration and no secret. The deploy adds the `/challenge` routes, th
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
 is in a new instance of that class named `challenge`, created on first use.
 
-It also changes whom the existing limits count ("Whom a limit counts" above). An
-IPv4 caller keeps its key, so no window is reset. An IPv6 caller is counted by /64
-from then on and, in the lobby, the relay and the daily caps, by /48 too. The
-protocols and answers of the lobby, TURN, spectate and RetroAchievements routes are
-unchanged; the RetroAchievements proxy now stops reading an oversized body at its
-limit even when the body declares no length.
+It ships switched off (`CHALLENGE_ENABLED` is `"false"`). Deployed like that, the
+lobby, TURN, spectate and RetroAchievements routes behave as before, except that:
+
+- the hourly clean-up no longer deletes a new day's counts when it runs past
+  midnight UTC;
+- the RetroAchievements proxy stops reading an oversized body at its limit even when
+  the body declares no length (it is itself switched off);
+- `/challenge/...` answers 503 `disabled` where it answered 404.
 
 ```bash
 cd services/hosted
 npm ci && npm run check
-npx wrangler deploy      # CHALLENGE_ENABLED "false" in wrangler.jsonc first, to deploy it dark
+npx wrangler deploy
 ```
 
 Then, in order:
 
 1. `curl https://<base>/healthz` prints `ok`, and the lobby still answers
    (`hosted_lobby_live`, "Local development and tests" above).
-2. `curl https://<base>/challenge/daily` twice: the same id and seed both times.
+2. `curl https://<base>/challenge/daily` answers 503 `disabled`. Set
+   `CHALLENGE_ENABLED` to `true` in the dashboard when the service is to open (and in
+   `wrangler.jsonc`, or the next deploy closes it), and ask twice: the same id and seed both times.
 3. The whole path, from creating a race to a checked result (it leaves one race
    with one result, "Live test", which expires by itself):
 
@@ -661,8 +676,7 @@ Then, in order:
      cargo test -p rustynes-frontend --lib a_live_service -- --ignored
    ```
 
-4. Set `CHALLENGE_ENABLED` to `false` in the dashboard: step 2 answers 503
-   `disabled`. Set it back.
+4. Set `CHALLENGE_ENABLED` to `false`: step 2 answers 503 again. Set it back.
 
 ### Rolling it back
 

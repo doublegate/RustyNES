@@ -163,8 +163,6 @@ const WINDOW_PREFIXES = ["ip:", "ra-ip:", "ra-login:", "sp-ip:", "ch-ip:", "ch-n
  * one source can spend a cap that everyone shares: `net:<day>:<what><key>`.
  */
 const NET_PREFIX = "net:";
-/** The share of a daily cap one IPv6 /48 may spend: a quarter. */
-const V6_NET_SHARE = 4;
 /** Storage-key prefixes of the per-day counters (past days swept). */
 const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:", "ch-day:", "ch-new-day:"] as const;
 
@@ -265,7 +263,7 @@ export class Budget extends DurableObject<Env> {
     movie: Uint8Array,
     now: number = Date.now(),
   ): Promise<Reply<{ id: string }>> {
-    // A run that could not be listed is refused before it is counted.
+    // A run with no place on its board is refused before it is counted.
     const size = movie.byteLength;
     const limited = await this.readable(ip, now);
     if (limited) return limited;
@@ -291,8 +289,9 @@ export class Budget extends DurableObject<Env> {
    * counter under `dayPrefix` must be under `cap`; then all of them are counted
    * in one storage write (so a refusal counts nothing).
    *
-   * With no `perNet`, an IPv6 /48 may spend a quarter of the cap and an IPv4
-   * address is bounded by its hourly window alone, as it always was.
+   * With no `perNet`, an IPv6 /48 may spend V6_NET_DAILY_PERCENT of the cap, if
+   * that is switched on, and an IPv4 address is bounded by its hourly window
+   * alone.
    */
   private async admit(
     ip: string,
@@ -307,7 +306,14 @@ export class Budget extends DurableObject<Env> {
     // be no other await: a digest between them let concurrent requests read the
     // same count and all be admitted.
     const salt = await loadSalt(this.ctx.storage);
-    const [key, net] = await Promise.all([ipKey(ip, salt), netKey(ip, salt)]);
+    const percent = intVar(this.env.V6_NET_DAILY_PERCENT, 0, 0, 100);
+    const shares =
+      perNet ??
+      (percent > 0 && networkOf(ip).v6
+        ? [{ what: dayPrefix, limit: Math.ceil((cap * percent) / 100), add: 1 }]
+        : []);
+    const key = await ipKey(ip, salt);
+    const net = shares.length > 0 ? await netKey(ip, salt) : undefined;
     const day = utcDay(now);
 
     const writes: Record<string, Window | number> = {};
@@ -321,8 +327,6 @@ export class Budget extends DurableObject<Env> {
       }
       writes[winKey] = active ? { start: active.start, count: active.count + 1 } : { start: now, count: 1 };
     }
-    const shares =
-      perNet ?? (networkOf(ip).v6 ? [{ what: dayPrefix, limit: Math.ceil(cap / V6_NET_SHARE), add: 1 }] : []);
     for (const { what, limit, add } of shares) {
       const k = `${NET_PREFIX}${day}:${what}${net}`;
       const n = ((await this.ctx.storage.get<number>(k)) ?? 0) + add;
@@ -343,7 +347,7 @@ export class Budget extends DurableObject<Env> {
     // on #618).
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > now + HOUR_MS) await this.ctx.storage.setAlarm(now + HOUR_MS);
-    return { ok: true, day, key, net: shares.length > 0 ? net : undefined };
+    return { ok: true, day, key, net };
   }
 
   /** Give back an admission whose upstream mint failed (nothing was issued). */

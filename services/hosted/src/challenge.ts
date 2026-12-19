@@ -40,7 +40,7 @@
 // the numbers. Addresses are only ever held as the salted key the other
 // limits use, and never beside a result.
 //
-// # A claimed time buys nothing
+// # A claimed time buys little
 //
 // The service cannot tell a real time from an invented one, so claiming a time
 // takes as little as possible from anyone else. One source (an IPv4 address, or an
@@ -418,7 +418,7 @@ export class ChallengeBoard {
   /**
    * The places to clear so that `who` can add a run of `frames` frames and
    * `size` bytes, or undefined when there is no place for it. The rules and the
-   * invariant they keep are in "A claimed time buys nothing", above.
+   * invariant they keep are in "A claimed time buys little", above.
    */
   private makeRoom(board: string, who: string, frames: number, size: number): string[] | undefined {
     let places = this.sql
@@ -442,6 +442,7 @@ export class ChallengeBoard {
       return true;
     };
     const hadPlace = of(who).length > 0;
+    let tookOne = false;
     if (of(who).length >= PLACES_PER_SOURCE && !replaceOwn()) return undefined;
     const bytes = () => places.reduce((n, p) => n + p.size, 0);
     while (places.length >= BOARD_SIZE || bytes() + size > BOARD_BYTES) {
@@ -453,23 +454,27 @@ export class ChallengeBoard {
         // own up must not then take someone else's.
         if (!replaceOwn()) return undefined;
       } else {
+        // One place from others at most, also when bytes are what is short: a
+        // padded run could otherwise push out several.
         const last = places[places.length - 1];
-        if (frames >= last.frames) return undefined;
+        if (tookOne || frames >= last.frames) return undefined;
+        tookOne = true;
         clear(last);
       }
     }
     return cleared;
   }
 
-  /** Why a submission would be refused now, if it would. */
+  /**
+   * Why a submission would be refused now, if it would. Anyone can make this
+   * run as often as they like, so it reads one board and never every result;
+   * the check of the space used in all is in `submit`, which is counted.
+   */
   precheck(key: BoardKey, frames: number, size: number, who: string, now: number): Refusal | undefined {
     const c = this.board(key, now);
     if (!c) return refuse(404, "unknown");
     if (now >= c.closes) return refuse(403, "closed");
     if (!this.makeRoom(boardOf(key), who, frames, size)) return refuse(409, "not-faster");
-    const used = this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n;
-    const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 256, 0, 4096) * 1024 * 1024;
-    if (used + size > cap) return refuse(503, "full");
     return undefined;
   }
 
@@ -483,6 +488,9 @@ export class ChallengeBoard {
   ): Reply<{ id: string }> {
     const why = this.precheck(key, frames, movie.byteLength, who, now);
     if (why) return why;
+    const used = this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n;
+    const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 256, 0, 4096) * 1024 * 1024;
+    if (used + movie.byteLength > cap) return refuse(503, "full");
     for (const old of this.makeRoom(boardOf(key), who, frames, movie.byteLength) ?? []) this.drop(old);
     const closes = this.board(key, now)?.closes ?? now;
     const id = randomHex(16);

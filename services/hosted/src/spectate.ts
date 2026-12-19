@@ -186,7 +186,8 @@ export class Spectate extends DurableObject<Env> {
     const role = url.searchParams.get("role");
     const ipRaw = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
     const key = await ipKey(ipRaw, this.salt);
-    const net = networkOf(ipRaw).v6 ? `net-${await netKey(ipRaw, this.salt)}` : undefined;
+    const perNet = intVar(this.env.SPECTATE_MAX_VIEWERS_PER_V6_NET, 0, 0, 32000); // 0 is off
+    const net = perNet > 0 && networkOf(ipRaw).v6 ? `net-${await netKey(ipRaw, this.salt)}` : undefined;
     const now = Date.now();
     if (!this.connects.hit(key, now)) {
       return new Response("too many connection attempts", { status: 429, headers: { "Retry-After": "60" } });
@@ -260,7 +261,6 @@ export class Spectate extends DurableObject<Env> {
       if (this.ctx.getWebSockets(key).length >= intVar(this.env.SPECTATE_MAX_VIEWERS_PER_IP, 8, 1, 1000)) {
         return new Response("too many viewers from this address", { status: 429, headers: { "Retry-After": "60" } });
       }
-      const perNet = intVar(this.env.SPECTATE_MAX_VIEWERS_PER_V6_NET, 50, 1, 32000);
       if (net && this.ctx.getWebSockets(net).length >= perNet) {
         return new Response("too many viewers from this network", { status: 429, headers: { "Retry-After": "60" } });
       }
