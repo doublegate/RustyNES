@@ -1142,7 +1142,7 @@ fn a_release_line_chain_does_not_skip_a_release() {
 /// date, it holds no letter, and it holds whitespace: `v3.7.4 "Mosaic"`,
 /// `v2.6.10** (2026-08-31) — **"Abeyance"`. A quote that follows the version
 /// with no space between closes a phrase that ends in the version, as in
-/// `the "Resolved in v3.7.4" section`. Until v3.8.0 that counted as an opening
+/// `the "Resolved in v3.7.4" section`. Until v3.7.6 that counted as an opening
 /// one, so the phrase failed the cut of the release it named
 /// (`T-ANCHOR-AUDIT-QUOTED-VERSION`).
 fn codename_quote(win: &str) -> Option<usize> {

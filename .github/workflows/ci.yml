@@ -362,7 +362,7 @@ jobs:
               - 'crates/rustynes-gamedb/Cargo.toml'
               - 'crates/rustynes-gfx-shaders/Cargo.toml'
               - 'crates/rustynes-hdpack/Cargo.toml'
-              # v3.8.0: their FIFO tests are `cfg(unix)`.
+              # v3.7.6: their FIFO tests are `cfg(unix)`.
               - 'crates/rustynes-hdpack/src/hd_audio.rs'
               - 'crates/rustynes-hdpack/src/hdpack.rs'
               - 'crates/rustynes-mappers/Cargo.toml'

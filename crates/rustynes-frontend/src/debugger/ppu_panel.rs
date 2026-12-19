@@ -378,7 +378,7 @@ fn nametables_tab(
         for nt in 0..4u8 {
             ui.selectable_value(&mut state.nt_index, nt, format!("NT{nt}"));
         }
-        // v3.8.0: the MMC5's vertical split has a nametable of its own, in
+        // v3.7.6: the MMC5's vertical split has a nametable of its own, in
         // ExRAM, that none of the four shows.
         if nes.has_split_nametable() {
             ui.selectable_value(&mut state.nt_index, NT_SPLIT, "Split")

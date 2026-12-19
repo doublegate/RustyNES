@@ -190,7 +190,7 @@ controller strobe) is recorded with the chain of calls it happened under.
   counts when its calls enclose the writes between them, provided some call
   wrote at least two channels, since a helper that loads one channel has the
   same shape, and the routine is called in at least half of the frames
-  (since v3.8.0).
+  (since v3.7.6).
 - **init** is the innermost routine enclosing every APU write made outside
   `play`. When there is none (the reset code writes the APU inline, or never
   outside play), the NSF's init points at an `RTS` byte in the image, and the

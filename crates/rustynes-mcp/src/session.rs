@@ -731,7 +731,7 @@ impl Session {
                 Layer::Nametable => {
                     // The one PPUCTRL's base bits select, the same for every
                     // game that does not scroll across tables mid-frame. Until
-                    // v3.8.0 this was always table 0 (`T-MCP-OBSERVE-NAMETABLE`).
+                    // v3.7.6 this was always table 0 (`T-MCP-OBSERVE-NAMETABLE`).
                     let base = self.nes.ppu_snapshot().ctrl & 3;
                     out.texts.push(observe::nametable_text(&mut self.nes, base));
                 }

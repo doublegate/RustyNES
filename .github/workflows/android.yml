@@ -40,7 +40,7 @@ on:
       # catalogs), which `cargo tree` cannot see: a change to any of them
       # changes the Android library.
       - 'crates/rustynes-gamedb/**'
-      # v3.8.0: rustynes-hdpack compiles this one the same way.
+      # v3.7.6: rustynes-hdpack compiles this one the same way.
       - 'crates/rustynes-frontend/src/bounded_read.rs'
       - 'crates/rustynes-frontend/src/eq.rs'
       - 'crates/rustynes-frontend/src/genie_db.rs'

@@ -12,7 +12,7 @@
 //! probe disk are present on disk, so CI stays clean by default.
 //!
 //! These check `crates/rustynes-mappers/src/fds.rs` against a second,
-//! hardware-verified oracle. Since v3.8.0 the mirroring probe's three verdicts
+//! hardware-verified oracle. Since v3.7.6 the mirroring probe's three verdicts
 //! are asserted, and the `$4023` probe's start-up dump is compared with the
 //! author's capture from a Twin Famicom; both had shown real gaps. The audio
 //! probe shows values that change by the frame, so it is only run.
@@ -96,7 +96,7 @@ fn run_probe(test_name: &str, rom_filename: &str, frames: u64) -> Option<Nes> {
 /// `FDS-Mirroring-Test`: `$4025.D3` write, `$4030.D3` read, and the
 /// previously-undocumented `$4023.D0=0` nametable-arrangement reset. Its README
 /// says original hardware passes all three. `RustyNES` passed only the first
-/// until v3.8.0.
+/// until v3.7.6.
 #[test]
 fn fds_mirroring_test_with_real_bios() {
     let Some(nes) = run_probe(
