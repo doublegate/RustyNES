@@ -32,6 +32,11 @@ pub const DEFAULT_INSTRUCTION_BUDGET: u64 = 1_000_000;
 /// dropped.
 pub const MAX_QUEUED_CMDS: usize = 8192;
 
+/// Most runs one `tastudio:diffbranches` call returns. Each is a Lua table, and
+/// two long timelines can differ in every other frame. The call also returns
+/// the frame to go on from.
+pub const MAX_DIFF_RUNS: usize = 4096;
+
 /// Longest `emu.log` / `print` line kept, in bytes; longer lines are cut on a
 /// character boundary and marked. The log queue lives in HOST memory, outside
 /// the script heap limit, so without this one call per iteration of a large

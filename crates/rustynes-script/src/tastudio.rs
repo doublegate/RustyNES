@@ -41,10 +41,11 @@ use mlua::{Function, Lua, RegistryKey, Table, Value};
 // marker, a branch annotation, a cell's text or icon key) is clipped with
 // `clip_host_text`, so the count-capped queue is byte-bounded too.
 use crate::types::{
-    MAX_QUEUED_CMDS, TasBranchInfo, TasCellDecor, TasCmd, TasSnapshot, clip_host_text,
+    MAX_DIFF_RUNS, MAX_QUEUED_CMDS, TasBranchInfo, TasCellDecor, TasCmd, TasSnapshot,
+    clip_host_text,
 };
 use crate::{Shared, SharedFlag};
-use rustynes_core::{FrameInput, diff_input_ranges};
+use rustynes_core::{FrameInput, diff_input_ranges_up_to};
 use std::sync::Arc;
 
 /// All shared engine-side state backing the `tastudio` Lua table. Held by the
@@ -255,6 +256,8 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
     )?;
     // `diffbranches(a, b [, first, last])` -> array of { first=, last= }, or
     // nil when either timeline does not exist. Timeline 0 is the working one.
+    // At most `MAX_DIFF_RUNS` of them; if there are more, the second result is
+    // the frame the next one starts at, to pass as `first`.
     let snap = state.snapshot.clone();
     t.set(
         "diffbranches",
@@ -269,7 +272,7 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
             )| {
                 // With no editor open there is no timeline to compare.
                 if !snap.borrow().engaged {
-                    return Ok(None);
+                    return Ok((None, None));
                 }
                 // Two pointer copies, then the lock is released: the compare
                 // and the table building run without it.
@@ -278,17 +281,18 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
                     (timeline(&snap, a), timeline(&snap, b))
                 };
                 let (Some(a), Some(b)) = (a, b) else {
-                    return Ok(None);
+                    return Ok((None, None));
                 };
                 let window = (first.unwrap_or(0), last.unwrap_or(usize::MAX));
+                let (found, next) = diff_input_ranges_up_to(&a, &b, Some(window), MAX_DIFF_RUNS);
                 let runs = lua.create_table()?;
-                for (first, last) in diff_input_ranges(&a, &b, Some(window)) {
+                for (first, last) in found {
                     let run = lua.create_table()?;
                     run.set("first", first)?;
                     run.set("last", last)?;
                     runs.push(run)?;
                 }
-                Ok(Some(runs))
+                Ok((Some(runs), next))
             },
         )?,
     )?;

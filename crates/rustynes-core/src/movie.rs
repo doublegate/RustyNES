@@ -276,6 +276,21 @@ pub fn diff_input_ranges(
     b: &[FrameInput],
     window: Option<(usize, usize)>,
 ) -> Vec<(usize, usize)> {
+    diff_input_ranges_up_to(a, b, window, usize::MAX).0
+}
+
+/// v3.8.0 — [`diff_input_ranges`], stopping after `limit` runs.
+///
+/// Also returns the frame the next run starts at, if there is one: another
+/// compare from that frame gives the rest. For a caller that must bound what it
+/// keeps, because two long logs can differ in every other frame.
+#[must_use]
+pub fn diff_input_ranges_up_to(
+    a: &[FrameInput],
+    b: &[FrameInput],
+    window: Option<(usize, usize)>,
+    limit: usize,
+) -> (Vec<(usize, usize)>, Option<usize>) {
     let longest = a.len().max(b.len());
     let (first, last) = window.unwrap_or((0, usize::MAX));
     let end = last.saturating_add(1).min(longest);
@@ -284,12 +299,14 @@ pub fn diff_input_ranges(
         if a.get(f) == b.get(f) {
             continue;
         }
+        let held = out.len();
         match out.last_mut() {
             Some(run) if run.1 + 1 == f => run.1 = f,
+            _ if held == limit => return (out, Some(f)),
             _ => out.push((f, f)),
         }
     }
-    out
+    (out, None)
 }
 
 impl FrameInput {
