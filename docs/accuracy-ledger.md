@@ -432,7 +432,9 @@ interrupt suites pass either way, because they synchronise to the skip first.
 Deferred because the fix shifts the PPU by one dot on alternate frames for every
 NTSC game. Measured with it in place: the epoch fingerprint and five of the nine
 visual goldens move. The commercial snapshots were not run; expect most of them to
-move, and the MiSTer goldens with them, and the core needs the same change.
+move, and the MiSTer goldens with them, and the core needs the same change. The
+maintainer approved it for v3.8.0 in both repositories (2026-12-19), as a change
+of its own.
 
 ### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
 
@@ -757,7 +759,7 @@ step) closed with T-MMC3-BG-A12 for v3.0.0.
 | Vs. DualSystem GVS boots | 5 → **4** | `vs_dualsystem` boot ×4; the combined-dump diagnostic is a real test since v3.8.0 (ACC-07) | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
 | Live-network probes | 2 | `stun_probe`, `turn_probe` | Hit live public STUN / TURN servers; `#[ignore]`'d so CI/offline runs stay hermetic — run manually with `--ignored` |
 | HD-pack local | 1 | `hdpack` | Needs a copyrighted local HD pack via `RUSTYNES_HDPACK_LOCAL` |
-| v3.8.0 deferred defect | **1** | `the_first_frame_after_power_on_is_an_even_one` (`ppu.rs`) | **Open gap**, red on purpose: `T-PPU-POWER-ON-PARITY`, in "TI-2" above (accuracy). Its fix moves nearly every NTSC golden and the MiSTer core's, so it waits for the maintainer |
+| v3.8.0 deferred defect | **1** | `the_first_frame_after_power_on_is_an_even_one` (`ppu.rs`) | **Open gap**, red on purpose: `T-PPU-POWER-ON-PARITY`, in "TI-2" above (accuracy). Its fix moves nearly every NTSC golden and the MiSTer core's, so it is a change of its own, approved for v3.8.0 |
 | Wave 5 deferred defects (v3.7.4) | 3 → 2 → **0** | none left | `signal_decode_main_loop_left_edge_matches_mid_line` (frontend, `T-SIGNAL-DECODE-LEFT-EDGE`) was fixed in v3.7.4; AO-11's and AO-15's in v3.8.0 ("v3.8.0 accuracy items" above) |
 
 The 13 in the five rows above the wave 5 row are documented in `docs/testing-strategy.md`; the

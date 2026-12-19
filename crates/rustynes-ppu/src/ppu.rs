@@ -7455,7 +7455,8 @@ mod tests {
     ///
     /// The fix moves the PPU by a dot against the CPU on alternate frames, so
     /// it moves nearly every recorded cycle count and the `MiSTer` core with
-    /// them, and waits for the maintainer (`docs/accuracy-ledger.md`).
+    /// them. It is approved for v3.8.0 as a change of its own, in both
+    /// repositories (`docs/accuracy-ledger.md`).
     #[test]
     #[ignore = "T-PPU-POWER-ON-PARITY DEFECT-DEFERRED: the odd-frame skip falls on the wrong frames from power-on"]
     fn the_first_frame_after_power_on_is_an_even_one() {
