@@ -69,6 +69,8 @@ const submit = (id: string, frames: number, o: { name?: string; body?: BodyInit;
 const body = async (r: Response): Promise<any> => r.json();
 const daily = async (): Promise<string> => (await body(await get("daily"))).id;
 const board = async (id: string, rules = {}) => body(await get("results", { id, ...RULES, ...rules }));
+// Ten years ahead: an alarm set from a mocked clock in the past would be due at
+// once, and the runtime would run it in the middle of the test.
 const at = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
 const inStore = <T>(f: (b: Budget, s: DurableObjectState) => Promise<T> | T) => runInDurableObject(stub(), f);
 const count = (table: string) =>
@@ -100,17 +102,17 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("daily challenge", () => {
   it("gives everyone the same id and seed for a UTC day, and another the next", async () => {
-    const clock = at(Date.UTC(2026, 11, 18, 12));
+    const clock = at(Date.UTC(2036, 11, 18, 12));
     const a = await body(await get("daily"));
     const b = await body(await get("daily"));
     expect(a).toEqual(b);
-    expect(a.id).toBe("d-20261218");
+    expect(a.id).toBe("d-20361218");
     expect(a.seed).toMatch(/^[0-9a-f]{16}$/);
     // An hour past midnight, so a run begun at 23:55 can still be sent.
-    expect(a.closesAt).toBe(Date.UTC(2026, 11, 19, 1) / 1000);
-    clock.mockReturnValue(Date.UTC(2026, 11, 19, 0, 0, 1));
+    expect(a.closesAt).toBe(Date.UTC(2036, 11, 19, 1) / 1000);
+    clock.mockReturnValue(Date.UTC(2036, 11, 19, 0, 0, 1));
     const next = await body(await get("daily"));
-    expect(next.id).toBe("d-20261219");
+    expect(next.id).toBe("d-20361219");
     expect(next.seed).not.toBe(a.seed);
   });
 
@@ -124,11 +126,11 @@ describe("daily challenge", () => {
   });
 
   it("takes yesterday's runs for an hour after midnight, then closes", async () => {
-    const clock = at(Date.UTC(2026, 11, 18, 23, 55));
+    const clock = at(Date.UTC(2036, 11, 18, 23, 55));
     const id = await daily();
-    clock.mockReturnValue(Date.UTC(2026, 11, 19, 0, 59));
+    clock.mockReturnValue(Date.UTC(2036, 11, 19, 0, 59));
     expect((await submit(id, 100)).status).toBe(200);
-    clock.mockReturnValue(Date.UTC(2026, 11, 19, 1));
+    clock.mockReturnValue(Date.UTC(2036, 11, 19, 1));
     const late = await submit(id, 90);
     expect([late.status, (await body(late)).error]).toEqual([403, "closed"]);
     expect((await board(id)).results).toHaveLength(1);
@@ -298,7 +300,7 @@ describe("bounds", () => {
   });
 
   it("limits runs per address per hour, and frees the address after it", async () => {
-    const t0 = Date.UTC(2026, 11, 18, 3);
+    const t0 = Date.UTC(2036, 11, 18, 3);
     const clock = at(t0);
     const id = await daily();
     const ip = freshIp();
@@ -343,7 +345,7 @@ describe("bounds", () => {
   });
 
   it("limits reads per address per minute, on every read route", async () => {
-    const t0 = Date.UTC(2026, 11, 18, 3);
+    const t0 = Date.UTC(2036, 11, 18, 3);
     const clock = at(t0);
     const ip = freshIp();
     const id = (await body(await get("daily", {}, ip))).id;
@@ -567,7 +569,7 @@ describe("bounds", () => {
   });
 
   it("keeps who holds a place apart from the results, tells nobody, and forgets it when the board closes", async () => {
-    const t0 = Date.UTC(2026, 11, 18, 3);
+    const t0 = Date.UTC(2036, 11, 18, 3);
     const clock = at(t0);
     const id = await daily();
     const ip = "198.51.100.252";
@@ -590,7 +592,7 @@ describe("bounds", () => {
     ].join();
     for (const { who } of held) expect(answers).not.toContain(who);
     expect(answers).not.toContain("salt");
-    clock.mockReturnValue(Date.UTC(2026, 11, 19, 1));
+    clock.mockReturnValue(Date.UTC(2036, 11, 19, 1));
     await runDurableObjectAlarm(stub());
     expect(await holders()).toHaveLength(1);
     const salts = await inStore((_b, s) =>
@@ -611,12 +613,12 @@ describe("bounds", () => {
   });
 
   it("deletes everything a week after the board closes, then stops its alarm", async () => {
-    const t0 = Date.UTC(2026, 11, 18, 3);
+    const t0 = Date.UTC(2036, 11, 18, 3);
     const clock = at(t0);
     const id = await daily();
     await submit(id, 100);
     const race = await body(await create(RULES));
-    const closes = Date.UTC(2026, 11, 19, 1);
+    const closes = Date.UTC(2036, 11, 19, 1);
     clock.mockReturnValue(closes + KEEP_MS - 1);
     await runDurableObjectAlarm(stub());
     expect(await count("results")).toBe(1);

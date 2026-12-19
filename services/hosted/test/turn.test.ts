@@ -60,7 +60,8 @@ describe("concurrent requests", () => {
   });
 
   it("an alarm that runs past midnight keeps the new day's count", async () => {
-    const start = Date.UTC(2026, 11, 18, 23, 59, 58);
+    // Ten years ahead, so the alarm `scheduleRevoke` sets is not due for real.
+    const start = Date.UTC(2036, 11, 18, 23, 59, 58);
     const clock = vi.spyOn(Date, "now").mockReturnValue(start);
     await runInDurableObject(env.BUDGET.getByName("global"), async (b: Budget) => {
       await b.scheduleRevoke(["u-late"], start);
