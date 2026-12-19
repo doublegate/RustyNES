@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! The name of an `external_coverage` baseline.
 //!
 //! One function, because two tests depend on it: the sweep names each staged
@@ -11,7 +12,7 @@ use std::path::Path;
 ///
 /// `mapper-000-NROM/Some Game (U) [!].nes` becomes
 /// `mapper_000_NROM_Some_Game_U`: directory and stem, every run of other
-/// characters than letters and digits made a single `_`, and the extension
+/// characters than ASCII letters and digits made a single `_`, and the extension
 /// appended unless it is `.nes`. No byte of the ROM takes part, so the file name
 /// is predictable from the path alone.
 #[must_use]
@@ -72,4 +73,29 @@ pub fn snapshot_id(rom_rel: &str) -> String {
         }
     }
     id.trim_matches('_').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snapshot_id;
+
+    #[test]
+    fn ids_follow_the_path() {
+        for (rom, id) in [
+            (
+                "mapper-000-NROM/Some Game (U) [!].nes",
+                "mapper_000_NROM_Some_Game_U",
+            ),
+            (
+                "mapper-000-NROM/Some Game (U) [!].NES",
+                "mapper_000_NROM_Some_Game_U",
+            ),
+            ("fds/Disk (Japan).fds", "fds_Disk_Japan_fds"),
+            ("a/b.zip", "a_b_zip"),
+            ("a/--b..c--.nes", "a_b_c"),
+            ("a/Pok\u{e9}mon.nes", "a_Pok_mon"),
+        ] {
+            assert_eq!(snapshot_id(rom), id, "{rom}");
+        }
+    }
 }

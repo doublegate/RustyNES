@@ -4,9 +4,11 @@
 //! `external_coverage.rs` compares each staged commercial ROM with a baseline
 //! named after the ROM's path. The ROMs are private, so CI runs none of them, and
 //! a baseline whose ROM was renamed or never staged is simply never read. In
-//! v3.8.0 that was true of 82 of 926 files: 68 duplicated a ROM that had a
-//! baseline under its current name, and 14 covered ROMs nobody had staged. 71 of
-//! the 82 were removed and 11 refreshed.
+//! v3.8.0 that was true of 82 of 926 files. 53 were left behind by a rename: the
+//! same ROM, by SHA-256, had a baseline under its current name. They were
+//! removed. The other 29 cover ROMs that were not staged on the maintainer's
+//! machine. 11 of those were staged again and refreshed, and 18 are kept as they
+//! are.
 //!
 //! What can be checked from the files alone is checked here, so CI does it:
 //!
@@ -40,6 +42,10 @@ fn baselines() -> Vec<(String, String, String)> {
     for entry in std::fs::read_dir(dir).expect("the snapshots directory") {
         let path = entry.expect("a directory entry").path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        assert!(
+            !(name.starts_with(PREFIX) && name.ends_with(".snap.new")),
+            "{name}: an unreviewed snapshot"
+        );
         let Some(id) = name
             .strip_prefix(PREFIX)
             .and_then(|n| n.strip_suffix(".snap"))
@@ -51,8 +57,8 @@ fn baselines() -> Vec<(String, String, String)> {
         let sha = field(&text, "rom_sha256=").unwrap_or_else(|| panic!("{name}: no rom_sha256"));
         assert!(!rom.is_empty(), "{name}: an empty rom line");
         assert!(
-            sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
-            "{name}: rom_sha256 is not a SHA-256"
+            sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{name}: rom_sha256 is not a SHA-256 in lower case"
         );
         all.push((id.to_owned(), rom, sha));
     }
