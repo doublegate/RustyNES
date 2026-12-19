@@ -146,6 +146,8 @@ fn main() -> ExitCode {
             seeds,
             movie,
             json,
+            json_out,
+            epoch,
         }) => ExitCode::from(rustynes_frontend::hazards::run(
             &rustynes_frontend::hazards::HazardArgs {
                 rom,
@@ -153,6 +155,8 @@ fn main() -> ExitCode {
                 seeds,
                 movie,
                 json,
+                json_out,
+                epoch,
             },
         )),
         Some(CliCommand::TestRom {

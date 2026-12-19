@@ -30,9 +30,9 @@ cycle-accurate core later replaced.
 - **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
   runs a ROM from several power-on states and reports the first read whose
   result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
-  alignment, with its address, program counter, frame and cycle, as text or
-  JSON. Reads that come to nothing (dummy reads, masked bits, a byte saved and
-  put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
+  alignment, with its address, program counter, frame and cycle, as text, JSON
+  or both. Reads that come to nothing (dummy reads, masked bits, a byte saved
+  and put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
   MiSTer core's RTL is designed there and deferred.
 - **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew
   projects** (`T-HOMEBREW-HAZARDS`). Lua assertions, and golden hashes of chosen

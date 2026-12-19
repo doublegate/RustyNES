@@ -48,15 +48,31 @@ file() {
 }
 
 # fresh NAME VALUE: as `inside`, for a directory that is this run's own: new or
-# empty, with no symbolic link anywhere in its path. The checkout is whatever
-# the pull request's author put there, so a file already in the directory may be
-# a link to somewhere else, and writing to it would write there.
+# empty, with no `..` and no symbolic link anywhere in its path. The checkout is
+# whatever the pull request's author put there, so a name already in it may be a
+# link to somewhere else, and writing to it would write there.
+#
+# The same rule as crates/rustynes-frontend/src/output_dir.rs, which the program
+# applies again to what it is given and which says what the rule does not cover:
+# another process of the same user changing the checkout while this runs.
 fresh() {
+  [[ /$2/ != */../* ]] || fail "$1 contains '..'"
   inside "$1" "$2"
   [[ $(realpath -ms -- "$workspace/$2") == "$resolved" ]] ||
     fail "$1 goes through a symbolic link"
   [[ ! -e $resolved || (-d $resolved && -z $(ls -A -- "$resolved")) ]] ||
     fail "$1 must be a new or empty directory"
+}
+
+# claim: create `output`, each missing directory with a plain `mkdir`, which
+# fails on anything that has the name, a dangling link included.
+claim() {
+  local at=$workspace part parts
+  IFS=/ read -ra parts <<<"${output#"$workspace"/}"
+  for part in "${parts[@]}"; do
+    at+=/$part
+    [[ -d $at && ! -L $at ]] || mkdir -- "$at" || fail "output: cannot create a directory"
+  done
 }
 
 # Run a program with workflow commands switched off in its output: a script's
@@ -125,15 +141,10 @@ find_hazards() {
   local args=("$rom") status=0
   [[ -z ${INPUT_HAZARD_FRAMES:-} ]] || args+=(--frames "$INPUT_HAZARD_FRAMES")
   [[ -z $movie ]] || args+=(--movie "$movie")
+  [[ -z ${INPUT_EPOCH:-} ]] || args+=(--epoch "$INPUT_EPOCH")
+  # One analysis, both reports. It fails if it cannot write the file.
+  [[ -z $output ]] || args+=(--json-out "$output/hazards.json")
   quoted "$rustynes" hazards "${args[@]}" || status=$?
-  if [[ -n $output && ($status == 0 || $status == 4) ]]; then
-    mkdir -p -- "$output"
-    # The same runs again, as JSON: the report is the same by construction.
-    # Written outside the checkout and moved in, so no redirection ever opens
-    # a name inside it.
-    "$rustynes" hazards "${args[@]}" --json >"$settings/hazards.json" || true
-    mv -fT -- "$settings/hazards.json" "$output/hazards.json"
-  fi
   case $status in
     0) ;;
     4)
@@ -144,6 +155,7 @@ find_hazards() {
         echo "::error title=RustyNES::the ROM depends on its power-on state (see the log)"
       fi
       ;;
+    6) echo "::error title=RustyNES::this version of RustyNES is another emulation epoch" ;;
     *) echo "::error title=RustyNES::hazards could not run (exit $status)" ;;
   esac
   return "$status"
@@ -155,6 +167,9 @@ run_tests() {
   settings=$(mktemp -d)
   trap 'rm -rf -- "$settings"' EXIT
   export RUSTYNES_CONFIG_DIR=$settings/config RUSTYNES_DATA_DIR=$settings/data
+  # The program's working directory is where its own rule for links starts.
+  cd -- "$workspace"
+  [[ -z $output ]] || claim
   # Both run even if the first fails, so one push shows everything wrong.
   if [[ -n $script || -n $golden ]]; then
     check_rom || first=$?

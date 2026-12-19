@@ -267,6 +267,10 @@ pub fn install(lua: &Lua, state: &TasState, writes_locked: &SharedFlag) -> mlua:
                 Option<usize>,
                 Option<usize>,
             )| {
+                // With no editor open there is no timeline to compare.
+                if !snap.borrow().engaged {
+                    return Ok(None);
+                }
                 // Two pointer copies, then the lock is released: the compare
                 // and the table building run without it.
                 let (a, b) = {

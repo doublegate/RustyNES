@@ -1258,6 +1258,10 @@ impl SystemBus {
 
     /// Power-cycle. Zeroes RAM and resets all state. Caller resets the CPU.
     pub fn power_cycle(&mut self) {
+        #[cfg(feature = "debug-hooks")]
+        {
+            self.open_bus_flip = 0;
+        }
         self.ram.fill(0);
         // v2.9.8 — the PPU is rebuilt to its power-on state, but the host's
         // settings stored on it (custom palette, overclock scanlines, fast dot
@@ -4448,7 +4452,13 @@ impl SystemBus {
                     // parked in `$4000-$401F` (core audit v2.9.2 AUD-03).
                     // v2.9.6: a board whose register latches on reads (GTROM)
                     // sees the value that floated.
-                    self.mapper.notify_floating_read(addr, self.open_bus);
+                    // The hazard finder's flip is of the bus, which the board
+                    // sees too; the CPU's copy is flipped by the caller.
+                    #[cfg(feature = "debug-hooks")]
+                    let floating = self.open_bus ^ self.open_bus_flip;
+                    #[cfg(not(feature = "debug-hooks"))]
+                    let floating = self.open_bus;
+                    self.mapper.notify_floating_read(addr, floating);
                     self.open_bus
                 } else {
                     // The Game Genie physically substitutes the byte on the
@@ -4917,7 +4927,12 @@ impl Bus for SystemBus {
                 // discrimination.  Hence: even `self.cycle` → pending
                 // = 1 (commit next cycle); odd `self.cycle` → pending
                 // = 2 (commit cycle-after-next).
-                self.controller_write_pending = if (self.cycle & 1) == 0 { 1 } else { 2 };
+                //
+                // v3.8.0: that is for the APU phase every console here powers on
+                // in. In the other one (`Nes::power_cycle_aligned`) the put
+                // cycles are the odd ones.
+                let put = (self.cycle ^ self.apu.power_on_parity()) & 1 == 0;
+                self.controller_write_pending = if put { 1 } else { 2 };
                 // Vs. System (mapper 99): the CHR bank select is bit 2 of the
                 // value written to $4016 (shared with the controller strobe).
                 // Forward every $4016 write to the mapper; only mapper 99
@@ -6466,6 +6481,43 @@ mod four_score_tests {
             0x20,
             "$4015 bit 5 comes from the last non-$4015 cycle: the $5000 read"
         );
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — a board that latches what floats on a
+    /// read (GTROM, mapper 111) latches the flipped byte, as the CPU reads it:
+    /// the flip stands in for another byte on the bus, and the bus is one.
+    #[cfg(feature = "debug-hooks")]
+    #[test]
+    fn a_flipped_read_reaches_a_board_that_latches_it() {
+        let latched = |flip: u8| {
+            let mut bus = SystemBus::new(&prg_filled_rom(111, 32)).expect("GTROM parses");
+            bus.set_open_bus_flip(flip);
+            bus.open_bus = 0x50;
+            assert_eq!(bus.cpu_read(0x5000), 0x50 ^ flip);
+            bus.mapper.save_state()
+        };
+        let mut written = SystemBus::new(&prg_filled_rom(111, 32)).expect("GTROM parses");
+        written.cpu_write(0x5000, 0xAF);
+        assert_eq!(latched(0xFF), written.mapper.save_state());
+        assert_ne!(latched(0xFF), latched(0x00));
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — the controllers take a new strobe on a
+    /// put cycle, so swapping the APU's get and put cycles at power-on moves the
+    /// commit by one cycle.
+    #[test]
+    fn the_strobe_commit_follows_the_apu_phase() {
+        for cycle in [100, 101] {
+            let wait = |alignment| {
+                let mut bus = SystemBus::new(&prg_filled_rom(0, 1)).expect("NROM parses");
+                bus.apu.seed_apu_alignment(alignment);
+                bus.cycle = cycle;
+                bus.cpu_write(0x4016, 1);
+                bus.controller_write_pending
+            };
+            let default = if cycle == 100 { 1 } else { 2 };
+            assert_eq!((wait(0), wait(1)), (default, 3 - default), "cycle {cycle}");
+        }
     }
 
     /// iNES image for mapper `mapper` with `prg_16k` x 16 KiB of PRG filled

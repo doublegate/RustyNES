@@ -372,7 +372,8 @@ pub enum CliCommand {
     /// its address, program counter, frame and cycle. A clean report covers
     /// these frames and this input only. See `docs/hazards.md`.
     ///
-    /// Exit codes: 0 nothing found, 4 hazards reported, 1 an error.
+    /// Exit codes: 0 nothing found, 4 hazards reported, 6 another emulation
+    /// epoch, 1 an error.
     Hazards {
         /// The cartridge ROM.
         #[arg(value_name = "ROM", value_hint = clap::ValueHint::FilePath)]
@@ -394,6 +395,14 @@ pub enum CliCommand {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
+
+        /// Also write the JSON report to this file, which must not exist yet.
+        #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+        json_out: Option<PathBuf>,
+
+        /// Refuse to run unless this build has this emulation epoch.
+        #[arg(long, value_name = "N")]
+        epoch: Option<u32>,
     },
 
     /// Run a ROM headless and check it: Lua assertions, and golden hashes of
@@ -411,7 +420,7 @@ pub enum CliCommand {
         #[arg(value_name = "ROM", value_hint = clap::ValueHint::FilePath)]
         rom: PathBuf,
 
-        /// Frames to run (default: the golden's, else 600).
+        /// Frames to run (default: the golden's, else the movie's, else 600).
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=crate::rom_test::MAX_FRAMES))]
         frames: Option<u64>,
 
@@ -1029,6 +1038,7 @@ mod tests {
                 seeds,
                 movie,
                 json,
+                ..
             }) => {
                 assert_eq!(rom, PathBuf::from("g.nes"));
                 assert_eq!((frames, seeds, movie, json), (Some(60), 2, None, true));

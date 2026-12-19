@@ -391,6 +391,16 @@ impl ScriptEngine {
         self.inner.frame_callback_count()
     }
 
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — whether running a frame would call any
+    /// of the script: an `onFrame`, access, exec or interrupt callback, a
+    /// `startFrame`, `endFrame` or `inputPolled` event callback, or a driver
+    /// registered with `emu.run`. A script with none does nothing after it has
+    /// loaded.
+    #[must_use]
+    pub fn has_frame_work(&self) -> bool {
+        self.inner.has_frame_work()
+    }
+
     // ---- v1.7.0 "Forge" Workstream B — scriptable TAStudio + Lua parity ----
 
     /// B1 — push a read-only snapshot of the host's live `TAStudio` editor so
@@ -2062,6 +2072,24 @@ mod tests {
         );
         assert!(log[0].contains("hs60=true hs61=false mk5=start br1=alt route brn=30"));
         assert_eq!(log[1], "bi=2,128");
+    }
+
+    /// With no editor open there is no timeline, not an empty one.
+    #[cfg(not(feature = "script-wasm"))]
+    #[test]
+    fn a_diff_without_an_editor_is_nil() {
+        let mut nes = Nes::from_rom(&synth_rom()).expect("rom");
+        let mut eng = ScriptEngine::new().expect("engine");
+        eng.load("emu.onFrame(function() emu.log(type(tastudio:diffbranches(0, 0))) end)")
+            .expect("load");
+        for (engaged, expected) in [(false, "nil"), (true, "table")] {
+            eng.set_tas_snapshot(TasSnapshot {
+                engaged,
+                ..TasSnapshot::default()
+            });
+            eng.on_frame(&mut nes).expect("on_frame");
+            assert_eq!(eng.drain_log(), [expected], "engaged: {engaged}");
+        }
     }
 
     /// B1 — every `tastudio.*` mutator queues a [`TasCmd`] when unlocked, and is

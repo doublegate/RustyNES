@@ -4595,13 +4595,8 @@ impl App {
                     input_dirty = true;
                 }
                 TasRequest::CreateBranch => {
-                    // Flush any pending SetInput/InsertFrame/StampMacro edits into
-                    // the `Nes` (replay to the cursor) BEFORE snapshotting the
-                    // branch, so the branch captures the edited state rather than a
-                    // stale one; then create_branch reseats the `Nes` itself.
-                    if input_dirty {
-                        ed.seek(nes, ed.cursor());
-                    }
+                    // It seeks to the cursor itself, so the branch captures the
+                    // state the pending edits lead to.
                     input_dirty = false;
                     ed.create_branch(nes);
                 }
@@ -4616,12 +4611,10 @@ impl App {
                 }
                 TasRequest::DeleteBranch(i) => ed.delete_branch(i),
                 TasRequest::SaveBranch(i) => {
-                    // As for `CreateBranch`: the branch takes the edited state.
-                    if input_dirty {
-                        ed.seek(nes, ed.cursor());
+                    // As for `CreateBranch`; a number with no branch does nothing.
+                    if ed.save_branch(i, nes) {
+                        input_dirty = false;
                     }
-                    input_dirty = false;
-                    ed.save_branch(i, nes);
                 }
                 TasRequest::SetBranchText { idx, text } => {
                     ed.set_branch_text(idx, text);

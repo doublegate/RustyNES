@@ -145,6 +145,31 @@ fn an_aligned_power_cycle_is_one_power_cycle() {
     assert!(after_frames(&mut nes, 3) == plain, "back to the default");
 }
 
+/// A power cycle starts a new history: nothing logged before it is drained as
+/// if it came after, and the flip is gone with the rest.
+#[test]
+fn a_power_cycle_leaves_no_old_accesses_and_no_flip() {
+    let mut nes = Nes::from_rom(CLEAN).unwrap();
+    nes.set_access_logging(true);
+    nes.set_open_bus_flip(0xFF);
+    for _ in 0..100 {
+        nes.step_instruction();
+    }
+    nes.power_cycle();
+    let mut accesses = Vec::new();
+    nes.drain_accesses(&mut accesses);
+    assert!(accesses.len() < 10, "{} accesses", accesses.len());
+    let reset: Vec<u16> = accesses.iter().rev().take(2).map(|a| a.addr).collect();
+    assert_eq!(reset, [0xFFFD, 0xFFFC], "the reset's own are kept");
+    // LDA $5000 from RAM: the operand's high byte floats, unflipped.
+    for (addr, byte) in (0x0200..).zip([0xAD, 0x00, 0x50]) {
+        nes.poke_ram(addr, byte);
+    }
+    nes.debug_set_cpu_state(0, 0, 0, 0xFD, 0x24, 0x0200);
+    nes.step_instruction();
+    assert_eq!(nes.cpu().a, 0x50);
+}
+
 /// Stepping with the log drained after each instruction runs the same frames
 /// as `run_frame`, divided at the same instructions.
 #[test]

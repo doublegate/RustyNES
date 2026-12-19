@@ -8,6 +8,7 @@
 
 ```text
 rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M.rnm] [--json]
+                 [--json-out FILE] [--epoch N]
 ```
 
 An emulator starts every program from the same state. A console does not: its
@@ -27,8 +28,11 @@ game.nes: 300 frames
   open bus: no dependence found (3 compared)
 ```
 
-Exit codes: **0** no hazard, **4** at least one, **1** an error (a file, the ROM,
-the movie); 2 stays clap's usage error.
+Exit codes: **0** no hazard, **4** at least one, **6** this build is another
+emulation epoch than `--epoch` asks for, **1** an error (a file, the ROM, the
+movie, a report that could not be written); 2 stays clap's usage error.
+`--json-out` writes the JSON report beside the text one, to a file that must not
+exist yet ([homebrew-ci.md](homebrew-ci.md#where-output-goes)).
 
 **A clean report is not a certificate.** It says that these runs, for these
 frames and this input, did not depend on these causes. Use `--movie` to reach
@@ -48,9 +52,15 @@ Reading a byte nobody wrote is not a fault in itself. The 6502 makes dummy
 reads: `STA $0200,X`, the instruction every clear loop is made of, reads each
 byte before writing it. An interrupt handler may save such a byte and put it
 back. **The fault is the byte that reaches something**: a branch, an address, or
-a write to anything but RAM. It is found by replaying with only some of the
-candidate bytes changed, until the smallest set that still parts the runs at the
-same instruction is known; its last byte, and the last read of it, are reported.
+a write to anything but RAM. A write to `$6000-$7FFF` is to RAM if the byte reads
+back there; a board's register, or nothing at all, is not RAM.
+
+Which byte it was is found by replaying with only the first so many of the
+candidate bytes changed, in the order they were first read. The one reported is a
+byte with which the runs part at the same instruction and without which they do
+not, both tested; the read named is the last one of it. When bytes undo each
+other's effect there can be more than one such byte, and this is not always the
+first.
 
 With no fault, a read of unwritten RAM that came to nothing is mentioned in a
 note (`harmless` in the JSON). It does not change the exit code.
@@ -76,7 +86,9 @@ three runs flips the undriven bits of every CPU read (by `$FF`, `$55` and `$AA`)
 
 Again only a read whose bits reach something is a fault: part of every
 controller read is undriven, and a correct program masks it. Which read it was
-is found by starting the flip later and later, until the runs no longer part.
+is found by starting the flip later and later. With the one reported the runs
+part at the same instruction; starting just after it they do not. Both are
+tested.
 
 ### Clock alignment
 
@@ -133,6 +145,12 @@ order is only timing, and in one case the address named was not the read at
 fault. The four random-number reports also show the limit of the tool: it finds
 that a program depends on the alignment, not whether its author meant it to.
 
+Doing nothing is compared too. Something one run did, a write or a CPU jam, that
+the other still has not done **8 frames** later is reported as done by one run
+only. The runs go on for that long after the frames asked for, so that the last
+of those get the same chance. Two runs that never differ in a write, and neither
+of which jams, are the same to this tool even if they end in different loops.
+
 ## JSON
 
 `--json` prints one object. Addresses and program counters are strings
@@ -151,7 +169,8 @@ added without that.
 Each hazard has `kind`, `address`, `read` (`pc`, `frame`, `cycle`), `value` and
 `other_value` (the byte in the reference run and in the other),
 `other_configuration`, `oam_dma`, `written` (no read explains it: `address` is
-the write that differed), `waited` (the two read counts, or null) and `shown`
+the write that differed), `waited` (the two read counts, or null), `one_sided` (null, or the
+`event`, `write` or `jam`, that only one `run`, `reference` or `other`, did) and `shown`
 (where the dependence first had an effect, or null if at the read itself).
 Frames count from 0 and are the frames completed before the instruction.
 
@@ -163,9 +182,14 @@ Frames count from 0 and are the frames completed before the instruction.
 - A value that depends on the power-on state and only changes what is *drawn*
   later, such as a raster split a few dots off, is not a read and is not found.
 - A DMA is judged as if sprites were on.
+- A byte stored at `$6000-$7FFF` where the board has no RAM, or has it switched
+  off, counts as having reached something, because a register there looks the
+  same from outside.
+- Interrupts nested more than three deep share one stream.
 - `--frames` is at most 36,000 and `--seeds` at most 64.
-- Time: about 16 consoles run for the length given, more when a fault has to be
-  located. Three hundred frames take a few seconds.
+- Time: about 22 consoles run for the length given, and two more for each step of
+  locating a fault, of which there are usually under 20. Three hundred frames
+  take seconds; a long movie with a fault near its end takes many minutes.
 
 The finder steps its own consoles through hooks the running game never uses:
 `Nes::power_cycle_aligned`, `set_open_bus_flip`, `undriven_read_bits`,
@@ -198,7 +222,9 @@ RTL is needed for a ROM whose mapper the core implements.
 
 The design, for when the sibling can be used:
 
-1. `nes_golden_export --rom game.nes --out gold --frames N`, here.
+1. `nes_golden_export --rom game.nes --out gold --frames N --irq-trace CAP`, here.
+   `CAP` is the number of CPU cycles traced and must cover the run; without it no
+   checkpoints are written.
 2. The sibling's testbench on the same image for the same `N`, writing to `dut`.
 3. `checkpoint_diff` on the two; on a difference, the bus trace around the first
    differing checkpoint gives the program counter, the address and both bytes,

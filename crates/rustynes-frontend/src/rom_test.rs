@@ -24,6 +24,7 @@ use rustynes_core::{EMULATION_EPOCH, Nes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::output_dir::OutputDir;
 use crate::stems_cli::{DEFAULT_RATE, WavWriter, drive, load};
 
 /// Exit status: every check passed (or the goldens were written).
@@ -125,15 +126,19 @@ pub fn run(args: &RomTestArgs) -> u8 {
 }
 
 /// Refuse an epoch that is not this build's.
-fn require_epoch(wanted: u32, whose: &str) -> Result<(), Failure> {
+pub(crate) fn check_epoch(wanted: u32, whose: &str) -> Result<(), String> {
     if wanted == EMULATION_EPOCH {
         return Ok(());
     }
-    Err(Failure::Epoch(format!(
+    Err(format!(
         "{whose} is for emulation epoch {wanted}, and this build is epoch {EMULATION_EPOCH}: \
          use a release of that epoch, or write the goldens again with --bless after checking \
          the new output"
-    )))
+    ))
+}
+
+fn require_epoch(wanted: u32, whose: &str) -> Result<(), Failure> {
+    check_epoch(wanted, whose).map_err(Failure::Epoch)
 }
 
 fn read_golden(path: &Path) -> Result<Golden, Failure> {
@@ -189,7 +194,7 @@ struct Collector<'a> {
     pictures: BTreeMap<u64, String>,
     audio: Sha256,
     wav: Option<WavWriter>,
-    out: Option<&'a Path>,
+    out: Option<&'a OutputDir>,
 }
 
 impl Collector<'_> {
@@ -206,9 +211,7 @@ impl Collector<'_> {
             let picture = nes.framebuffer();
             let hash = hex::encode(Sha256::digest(picture));
             if let Some(dir) = self.out {
-                let path = dir.join(format!("frame-{:06}.png", self.frame));
-                crate::atomic_write::write_atomic(&path, &png_of(picture)?)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                dir.write(&format!("frame-{:06}.png", self.frame), &png_of(picture)?)?;
             }
             self.pictures.insert(self.frame, hash);
         }
@@ -234,35 +237,35 @@ impl Script {
         engine
             .load(&source)
             .map_err(|e| Failure::Check(format!("the script did not load: {e}")))?;
-        if engine.frame_callback_count() == 0
-            && !engine.needs_exec_log()
-            && !engine.needs_access_log()
-            && !engine.needs_interrupt_log()
-        {
+        if !engine.has_frame_work() {
             return Err(format!("{what} registers no callback, so it would check nothing").into());
         }
-        Ok(Self {
+        // What it asked for while loading is for the first frame.
+        let mut script = Self {
             engine,
             held: [0; 2],
-        })
+        };
+        script.drain();
+        Ok(script)
     }
 
-    /// Before a frame: the logs the script's callbacks read, and the buttons.
-    fn before(&mut self, nes: &mut Nes) {
+    /// Before a frame: the logs the script's callbacks read, and its buttons,
+    /// unless a movie's input is being played, which is then all there is.
+    fn before(&mut self, nes: &mut Nes, movie: bool) {
         nes.set_exec_logging(self.engine.needs_exec_log());
         nes.set_access_logging(self.engine.needs_access_log());
         nes.set_interrupt_logging(self.engine.needs_interrupt_log());
-        for (port, held) in std::mem::take(&mut self.held).into_iter().enumerate() {
-            if held != 0 {
-                let buttons = rustynes_core::Buttons::from_bits_truncate(held);
-                nes.set_buttons(port, buttons);
-            }
+        let held = std::mem::take(&mut self.held);
+        if movie {
+            return;
+        }
+        for (port, held) in held.into_iter().enumerate() {
+            nes.set_buttons(port, rustynes_core::Buttons::from_bits_truncate(held));
         }
     }
 
-    /// After a frame: the callbacks, then what they printed and asked for.
-    fn after(&mut self, nes: &mut Nes) -> Result<(), String> {
-        let result = self.engine.on_frame(nes);
+    /// Print what the script logged and take the buttons it asked for.
+    fn drain(&mut self) {
         for line in self.engine.drain_log() {
             println!("{line}");
         }
@@ -278,45 +281,30 @@ impl Script {
         drop(self.engine.drain_draws());
         drop(self.engine.drain_clients());
         drop(self.engine.drain_tas_commands());
+        #[cfg(feature = "script-ipc")]
+        drop(self.engine.drain_comm());
+    }
+
+    /// After a frame: the callbacks, then what they printed and asked for.
+    fn after(&mut self, nes: &mut Nes) -> Result<(), String> {
+        let result = self.engine.on_frame(nes);
+        self.drain();
         result.map_err(|e| e.to_string())
     }
 }
 
-/// Make sure `--out` names a directory of this run's own: one that does not
-/// exist yet, or an empty one.
-///
-/// In a CI job the working tree is whatever a pull request put there, so a
-/// file already in the directory may be a link to somewhere else, and so may
-/// the directory. `write_atomic` follows a link on purpose, for the user's own
-/// files; here there is never one to follow.
-fn fresh_directory(dir: &Path) -> Result<(), String> {
-    let what = dir.display();
-    match std::fs::symlink_metadata(dir) {
-        Ok(m) if m.file_type().is_symlink() => Err(format!(
-            "--out {what} is a symbolic link; name a new or empty directory"
-        )),
-        Ok(_) => {
-            let mut entries =
-                std::fs::read_dir(dir).map_err(|e| format!("cannot read --out {what}: {e}"))?;
-            if entries.next().is_some() {
-                return Err(format!(
-                    "--out {what} is not empty; name a new or empty directory"
-                ));
-            }
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {what}: {e}"))
-        }
-        Err(e) => Err(format!("cannot read --out {what}: {e}")),
-    }
+/// Create the audio file in the output directory. The writer stages it under a
+/// name of its own, created exclusively, and renames it into place.
+fn open_audio(out: &OutputDir) -> Result<WavWriter, String> {
+    let path = out.path("audio.wav");
+    WavWriter::create(&path, DEFAULT_RATE).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Claim the output directory and create the audio file in it.
-fn open_audio(dir: &Path) -> Result<WavWriter, String> {
-    fresh_directory(dir)?;
-    let path = dir.join("audio.wav");
-    WavWriter::create(&path, DEFAULT_RATE).map_err(|e| format!("{}: {e}", path.display()))
+/// How many frames a movie has.
+fn movie_frames(path: &Path) -> Result<u64, String> {
+    let movie = rustynes_core::Movie::deserialize(&crate::dump_check::read_capped(path)?)
+        .map_err(|e| format!("{} is not a valid movie: {e}", path.display()))?;
+    Ok(movie.len() as u64)
 }
 
 /// Compare a run with its golden, naming every part that differs.
@@ -357,10 +345,12 @@ fn run_inner(args: &RomTestArgs) -> Result<String, Failure> {
     {
         return Err(format!("the golden is of {} frames, not {frames}", golden.frames).into());
     }
-    let frames = args
-        .frames
-        .or_else(|| golden.as_ref().map(|g| g.frames))
-        .unwrap_or(DEFAULT_FRAMES);
+    let frames = match (args.frames, &golden, &args.movie) {
+        (Some(frames), _, _) => frames,
+        (None, Some(golden), _) => golden.frames,
+        (None, None, Some(movie)) => movie_frames(movie)?.clamp(1, MAX_FRAMES),
+        (None, None, None) => DEFAULT_FRAMES,
+    };
     let points = match &golden {
         Some(g) => g.frame_sha256.keys().copied().collect(),
         None if args.check_at.is_empty() => vec![frames],
@@ -374,7 +364,8 @@ fn run_inner(args: &RomTestArgs) -> Result<String, Failure> {
         return Err(why.to_owned().into());
     }
     let mut nes = load(&args.rom, None, DEFAULT_RATE)?;
-    let wav = args.out.as_deref().map(open_audio).transpose()?;
+    let out = args.out.as_deref().map(OutputDir::claim).transpose()?;
+    let wav = out.as_ref().map(open_audio).transpose()?;
     #[cfg_attr(not(feature = "scripting"), allow(unused_mut))]
     let mut broke: Option<String> = None;
     let (ran, seen) = drive(
@@ -388,19 +379,13 @@ fn run_inner(args: &RomTestArgs) -> Result<String, Failure> {
                 pictures: BTreeMap::new(),
                 audio: Sha256::new(),
                 wav,
-                out: args.out.as_deref(),
+                out: out.as_ref(),
             })
         },
         |nes, seen| {
             #[cfg(feature = "scripting")]
             if let Some(script) = &mut script {
-                // Only the script presses buttons here, for one frame each.
-                if args.movie.is_none() {
-                    for port in 0..2 {
-                        nes.set_buttons(port, rustynes_core::Buttons::empty());
-                    }
-                }
-                script.before(nes);
+                script.before(nes, args.movie.is_some());
             }
             nes.run_frame();
             seen.after_frame(nes)?;
@@ -541,54 +526,31 @@ mod tests {
         assert_eq!(inner(&broken).0, EXIT_ERROR);
     }
 
-    /// Whoever wrote the checkout a CI job runs on could have planted a link
-    /// where an output goes. Nothing may be written through one, whichever
-    /// file it stands for and whether it is the directory itself.
+    /// `--out` goes through [`OutputDir`], whose tests cover the links a pull
+    /// request could plant: nothing may be written into a directory that already
+    /// holds something.
     #[cfg(unix)]
     #[test]
-    fn output_is_never_written_through_a_planted_link() {
-        use std::os::unix::fs::symlink;
+    fn output_goes_only_into_a_directory_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
         let victim = dir.path().join("victim");
-        let elsewhere = dir.path().join("elsewhere");
-        std::fs::create_dir(&elsewhere).unwrap();
-        let run_into = |out: PathBuf| {
-            inner(&RomTestArgs {
+        std::fs::write(&victim, "untouched").unwrap();
+        for name in ["frame-000005.png", "audio.wav"] {
+            let out = dir.path().join(format!("out-{name}"));
+            std::fs::create_dir(&out).unwrap();
+            std::os::unix::fs::symlink(&victim, out.join(name)).unwrap();
+            let (code, message) = inner(&RomTestArgs {
                 rom: clean_rom(),
                 golden: Some(dir.path().join("g.json")),
                 bless: true,
                 frames: Some(5),
                 out: Some(out),
                 ..RomTestArgs::default()
-            })
-        };
-        for name in ["frame-000005.png", "audio.wav"] {
-            std::fs::write(&victim, "untouched").unwrap();
-            let out = dir.path().join(format!("out-{name}"));
-            std::fs::create_dir(&out).unwrap();
-            symlink(&victim, out.join(name)).unwrap();
-            let (code, message) = run_into(out);
+            });
             assert_eq!(std::fs::read(&victim).unwrap(), b"untouched", "{name}");
             assert_eq!(code, EXIT_ERROR, "{name}: {message}");
             assert!(message.contains("is not empty"), "{message}");
         }
-        for (link, target) in [
-            ("to-dir", &elsewhere),
-            ("dangling", &dir.path().join("new")),
-        ] {
-            let out = dir.path().join(link);
-            symlink(target, &out).unwrap();
-            let (code, message) = run_into(out);
-            assert_eq!(code, EXIT_ERROR, "{link}: {message}");
-            assert!(message.contains("is a symbolic link"), "{message}");
-        }
-        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
-        assert!(!dir.path().join("new").exists());
-        // An empty directory, and one that does not exist yet, are fine.
-        let empty = dir.path().join("empty");
-        std::fs::create_dir(&empty).unwrap();
-        assert_eq!(run_into(empty).0, EXIT_PASS);
-        assert_eq!(run_into(dir.path().join("a/b")).0, EXIT_PASS);
     }
 
     #[cfg(not(feature = "scripting"))]
@@ -631,6 +593,85 @@ mod tests {
         let (code, message) = with_script("local x = 1");
         assert_eq!(code, EXIT_ERROR);
         assert!(message.contains("registers no callback"), "{message}");
+    }
+
+    /// A movie of `frames` frames of no input on the clean ROM, in `dir`.
+    fn idle_movie(dir: &Path, frames: usize) -> PathBuf {
+        let mut nes = Nes::from_rom(&std::fs::read(clean_rom()).unwrap()).unwrap();
+        let mut editor = crate::tastudio::TasEditor::new_from_power_on(&mut nes, 1 << 20, 60);
+        editor.set_input(frames - 1, rustynes_core::FrameInput::default());
+        let path = dir.join("idle.rnm");
+        std::fs::write(&path, editor.to_movie(&nes).serialize()).unwrap();
+        path
+    }
+
+    /// With nothing else saying how long to run, the movie does, shorter or
+    /// longer than the default.
+    #[test]
+    fn a_movie_sets_the_length_of_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let golden = dir.path().join("g.json");
+        let args = |movie| RomTestArgs {
+            rom: clean_rom(),
+            movie: Some(movie),
+            golden: Some(golden.clone()),
+            bless: true,
+            ..RomTestArgs::default()
+        };
+        for frames in [30, 620] {
+            let (code, message) = inner(&args(idle_movie(dir.path(), frames)));
+            assert_eq!(code, EXIT_PASS, "{message}");
+            assert_eq!(read_golden(&golden).unwrap().frames, frames as u64);
+        }
+    }
+
+    /// A movie's input is the run's: the script may watch, not press.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_movies_input_wins_over_the_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("press.lua");
+        let source = "emu.onFrame(function() emu.setInput(0, 1); \
+                      assert(emu.read(0x0302) == 0, 'the press was seen') end)";
+        std::fs::write(&script, source).unwrap();
+        let (code, message) = inner(&RomTestArgs {
+            rom: clean_rom(),
+            movie: Some(idle_movie(dir.path(), 30)),
+            script: Some(script),
+            ..RomTestArgs::default()
+        });
+        assert_eq!((code, message.as_str()), (EXIT_PASS, "PASS: 30 frames"));
+    }
+
+    /// Every way a script can be called on each frame counts as a check.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn every_kind_of_callback_is_a_callback() {
+        for register in [
+            "emu.run(function() while true do emu.frameadvance() assert(false, 'ran') end end)",
+            "emu.addEventCallback(function() assert(false, 'ran') end, 'startFrame')",
+            "emu.addEventCallback(function() assert(false, 'ran') end, 'endFrame')",
+            "emu.addEventCallback(function() assert(false, 'ran') end, 'inputPolled')",
+            "emu.onRead(0x4016, function() assert(false, 'ran') end)",
+        ] {
+            let (code, message) = with_script(register);
+            assert_eq!(code, EXIT_FAIL, "{register}: {message}");
+            assert!(message.contains("ran"), "{register}: {message}");
+        }
+    }
+
+    /// A press asked for while the script loads is held for the first frame.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_press_at_load_is_held_for_the_first_frame() {
+        let (code, message) = with_script(
+            "emu.setInput(0, 0x81)
+             local n = 0
+             emu.onFrame(function() n = n + 1
+               if n == 1 then assert(joypad:get(0) == 0x81, 'held ' .. joypad:get(0)) end
+               if n == 2 then assert(joypad:get(0) == 0, 'still held') end end)",
+        );
+        assert_eq!(code, EXIT_PASS, "{message}");
     }
 
     /// `emu.setInput` holds its buttons for one frame, as in the window.

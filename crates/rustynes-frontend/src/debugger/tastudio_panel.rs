@@ -142,6 +142,18 @@ pub struct TasStudioPanelState {
     compare: Option<Compare>,
     /// v3.8.0 — the inclusive frame range the branches' Merge button copies.
     merge_range: (usize, usize),
+    /// v3.8.0 — the branch name being typed, if any.
+    naming: Option<Naming>,
+}
+
+/// v3.8.0 — a branch name being typed and not yet sent.
+struct Naming {
+    /// The numbering the branch's number belongs to.
+    numbering: u64,
+    /// The branch.
+    branch: usize,
+    /// What has been typed.
+    text: String,
 }
 
 /// v3.8.0 (`T-TAS-BRANCH-TREE`) — a branch compared with the working timeline.
@@ -192,6 +204,7 @@ impl Default for TasStudioPanelState {
             macro_len: 8,
             compare: None,
             merge_range: (0, 0),
+            naming: None,
         }
     }
 }
@@ -464,6 +477,40 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
     });
 }
 
+/// v3.8.0 — a branch's name. What is typed is kept in the panel and sent once,
+/// when the field is left: each edit of a branch makes the editor's snapshot for
+/// scripts, and an open compare, out of date.
+fn name_field(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor, idx: usize) {
+    let numbering = editor.branch_numbering();
+    let saved = editor.branch(idx).map_or("", |b| b.text.as_str());
+    let mut text = match &state.naming {
+        Some(n) if (n.numbering, n.branch) == (numbering, idx) => n.text.clone(),
+        _ => saved.to_owned(),
+    };
+    let field = ui.add(
+        egui::TextEdit::singleline(&mut text)
+            // Its own identity, so a delete does not hand the focus to whichever
+            // branch moves into this row.
+            .id_salt(("tas_branch_name", numbering, idx))
+            .hint_text("name")
+            .desired_width(90.0),
+    );
+    if field.changed() {
+        state.naming = Some(Naming {
+            numbering,
+            branch: idx,
+            text: text.clone(),
+        });
+    }
+    if field.lost_focus() && state.naming.take().is_some() && text != saved {
+        // Before whatever the click that left the field asked for: a delete
+        // would renumber the branches first.
+        state
+            .requests
+            .insert(0, TasRequest::SetBranchText { idx, text });
+    }
+}
+
 fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) {
     let count = editor.branch_count();
     if count == 0 {
@@ -472,8 +519,9 @@ fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEdit
     }
     ui.strong(format!("Branches ({count})"));
     // An edit may have changed the compare, or renumbered the branches.
+    // Or this may be another game's editor altogether.
     if let Some(c) = &state.compare
-        && c.revision != editor.revision()
+        && (c.numbering, c.revision) != (editor.branch_numbering(), editor.revision())
     {
         state.compare = c.refresh(editor);
     }
@@ -500,13 +548,7 @@ fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEdit
                     if here {
                         label.on_hover_text("The current branch: a new one is forked from it");
                     }
-                    let mut text = branch.text.clone();
-                    let edit = egui::TextEdit::singleline(&mut text)
-                        .hint_text("name")
-                        .desired_width(90.0);
-                    if ui.add(edit).changed() {
-                        state.emit(TasRequest::SetBranchText { idx, text });
-                    }
+                    name_field(ui, state, editor, idx);
                     if ui.small_button("Load").clicked() {
                         state.emit(TasRequest::LoadBranch(idx));
                     }
@@ -523,6 +565,8 @@ fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEdit
                         .clicked()
                     {
                         state.compare = Compare::new(editor, idx);
+                        // The range was picked in another compare.
+                        state.merge_range = (0, 0);
                     }
                     if ui
                         .small_button("🗑")
@@ -788,11 +832,11 @@ mod tests {
     /// and Merge copies from that number.
     #[test]
     fn a_compare_never_moves_to_another_branch() {
-        let nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
         let mut ed = TasEditor::new(&nes, 1 << 20, 8);
         for button in [Buttons::A, Buttons::B, Buttons::START] {
             ed.set_input(0, pad(button));
-            ed.create_branch(&nes);
+            ed.create_branch(&mut nes);
         }
         let compare = Compare::new(&ed, 1).unwrap();
         assert_eq!(compare.runs, [(0, 0)]);
@@ -806,6 +850,22 @@ mod tests {
         let project = ed.to_rnmproj();
         ed.load_rnmproj(&project).unwrap();
         assert!(compare.refresh(&ed).is_none(), "another project's branch");
+    }
+
+    /// Nor to a branch of the next game's editor, whose own counters start over.
+    #[test]
+    fn a_compare_does_not_survive_its_editor() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut session = || {
+            let mut ed = TasEditor::new(&nes, 1 << 20, 8);
+            ed.set_input(0, pad(Buttons::A));
+            ed.create_branch(&mut nes);
+            ed
+        };
+        let (first, second) = (session(), session());
+        let compare = Compare::new(&first, 0).unwrap();
+        assert!(compare.refresh(&first).is_some());
+        assert!(compare.refresh(&second).is_none());
     }
 
     #[test]

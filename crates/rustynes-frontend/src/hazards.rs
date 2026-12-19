@@ -99,6 +99,15 @@ pub struct Place {
     pub cycle: u64,
 }
 
+/// Something only one of two runs did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OneSided {
+    /// The CPU jammed; otherwise, a write was made.
+    pub jam: bool,
+    /// The reference run did it; otherwise, the other run.
+    pub reference: bool,
+}
+
 /// One reported read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hazard {
@@ -106,7 +115,8 @@ pub struct Hazard {
     pub kind: Kind,
     /// The address read.
     pub address: u16,
-    /// Where, in the reference run.
+    /// Where, in the reference run; in the other one if only it made the
+    /// reported write, or jammed, and no read explains it.
     pub place: Place,
     /// No read explains the difference (alignment only): the address is that of
     /// the first write that differed, and the bytes are what was written.
@@ -122,6 +132,9 @@ pub struct Hazard {
     /// The two runs read the same byte there a different number of times, so
     /// what differs is how long the program waited: the two counts.
     pub waited: Option<(u64, u64)>,
+    /// Only one of the two runs did what the dependence led to; the other never
+    /// did (alignment only).
+    pub one_sided: Option<OneSided>,
     /// Where the dependence first showed in what the program did, when that is
     /// not the read itself.
     pub shown: Option<Place>,
@@ -173,6 +186,9 @@ struct Step {
     next: u16,
     /// The stack pointer after it.
     stack: u8,
+    /// Every byte it wrote to `$6000-$7FFF` reads back, so what is there is RAM
+    /// and not a board's register (or nothing at all).
+    kept: bool,
     accesses: Vec<AccessRec>,
 }
 
@@ -190,6 +206,15 @@ impl Step {
         (!self.is_interrupt())
             .then(|| self.accesses.first().map(|a| a.value))
             .flatten()
+    }
+
+    /// Whether a write it made to `addr` only stored the byte.
+    const fn is_ram(&self, addr: u16) -> bool {
+        match addr {
+            0x0000..=0x1FFF => true,
+            0x6000..=0x7FFF => self.kept,
+            _ => false,
+        }
     }
 
     /// The page an OAM DMA was started from.
@@ -214,6 +239,8 @@ struct Run<'a> {
     steps: u64,
     step: Step,
     started: bool,
+    /// Where the CPU jammed, once it has.
+    jammed: Option<Place>,
 }
 
 impl<'a> Run<'a> {
@@ -232,20 +259,25 @@ impl<'a> Run<'a> {
                 },
                 next: 0,
                 stack: 0,
+                kept: true,
                 accesses: Vec::new(),
             },
             started: false,
+            jammed: None,
         }
     }
 
     /// Execute one step into [`Self::step`]. `false` once the CPU has jammed.
     fn advance(&mut self) -> bool {
-        if self.nes.cpu().is_jammed() {
+        if self.jammed.is_some() {
             return false;
         }
         if !self.started {
             self.started = true;
             self.begin_frame();
+            // The core powers on with a frame already complete, so the first
+            // `run_frame` executes nothing and takes a movie's first input.
+            self.end_frame();
         }
         self.step.place = Place {
             pc: self.nes.cpu().pc,
@@ -256,14 +288,35 @@ impl<'a> Run<'a> {
         self.nes.drain_accesses(&mut self.step.accesses);
         self.step.next = self.nes.cpu().pc;
         self.step.stack = self.nes.cpu().s;
+        self.step.kept = {
+            let (nes, accesses) = (&mut self.nes, &self.step.accesses);
+            // Only the last write to an address is there to read back.
+            accesses.iter().enumerate().all(|(i, a)| {
+                !a.write
+                    || !(0x6000..0x8000).contains(&a.addr)
+                    || accesses[i + 1..]
+                        .iter()
+                        .any(|b| b.write && b.addr == a.addr)
+                    // Where nothing answers, what floats is the byte just written.
+                    || (nes.undriven_read_bits(a.addr) == 0 && nes.cpu_bus_peek(a.addr) == a.value)
+            })
+        };
         self.steps += 1;
-        // The same latch `Nes::run_frame` ends on, so a movie's input lands on
-        // the frame it was recorded for.
+        if self.nes.cpu().is_jammed() {
+            self.jammed = Some(self.step.place);
+        }
+        self.end_frame();
+        true
+    }
+
+    /// Start the next frame if this one is complete, by the latch
+    /// `Nes::run_frame` ends on, so a movie's input lands on the frame it was
+    /// recorded for.
+    fn end_frame(&mut self) {
         if self.nes.take_frame_complete() {
             self.frame += 1;
             self.begin_frame();
         }
-        true
     }
 
     fn begin_frame(&mut self) {
@@ -326,7 +379,9 @@ pub const fn is_dummy_read(opcode: u8, i: usize, accesses: usize) -> bool {
             | 0xFC
     );
     if discards {
-        return i >= 1;
+        // Past the operand: one byte, or two for the absolute ones.
+        let operand = if opcode & 0x0C == 0x0C { 2 } else { 1 };
+        return i > operand;
     }
     if matches!(opcode, 0x20 | 0x28 | 0x40 | 0x60 | 0x68) {
         return i == 2 || (opcode == 0x60 && i == 5);
@@ -366,13 +421,6 @@ fn ram_patterns(seeds: u32) -> impl Iterator<Item = (String, PowerOnRam)> {
     })
 }
 
-/// Whether a write there only stores the byte. Cartridge RAM counts: a board
-/// with registers at `$6000` acts on the byte, but the bank it selects shows in
-/// the next fetch.
-const fn is_ram(addr: u16) -> bool {
-    matches!(addr, 0x0000..=0x1FFF | 0x6000..=0x7FFF)
-}
-
 /// Whether two runs in step have visibly parted: a different instruction, a
 /// different address, or a different byte sent anywhere but RAM. Registers and
 /// RAM may differ for as long as nothing comes of it: a handler that saves a
@@ -384,7 +432,7 @@ fn parted(x: &Step, y: &Step) -> bool {
         && x.accesses.first().map(|r| r.value) == y.accesses.first().map(|r| r.value)
         && x.accesses.iter().zip(&y.accesses).all(|(r, s)| {
             (r.write, r.addr) == (s.write, s.addr)
-                && (!r.write || r.value == s.value || is_ram(r.addr))
+                && (!r.write || r.value == s.value || (x.is_ram(r.addr) && y.is_ram(r.addr)))
         });
     !same
 }
@@ -402,8 +450,6 @@ enum Change<'a> {
 /// A read that returned something else in the second console.
 #[derive(Clone, Copy)]
 struct Touch {
-    /// The step it was made in.
-    at: u64,
     place: Place,
     addr: u16,
     value: u8,
@@ -417,11 +463,11 @@ struct Pair {
     parted: Option<(u64, Place)>,
     /// They parted at an OAM DMA, over this byte.
     dma: Option<(u16, u8, u8)>,
-    /// The reads that could be at fault. For RAM, one per byte nobody had
-    /// written when it was first read, in that order, each holding its latest
-    /// read. For open bus, every read of a flipped bit, in order.
+    /// For RAM: one entry per byte nobody had written when it was first read,
+    /// in that order, each holding its latest read.
     touched: Vec<Touch>,
-    /// The first of them as it was first made.
+    /// For RAM, the first of them as it was first made. For open bus, the read
+    /// made in the step the flip started at, if that step read a flipped bit.
     first: Option<Touch>,
     /// The reference run's CPU jammed here.
     jammed: Option<Place>,
@@ -447,48 +493,45 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
             other.nes.set_open_bus_flip(flip);
         }
         if !base.advance() {
-            pair.jammed = Some(base.step.place);
             break;
         }
         other.advance();
-        if let Some(i) = first_changed_read(&base.step, &other.step) {
+        let touch = |i: usize| {
             let (a, b) = (base.step.accesses[i], other.step.accesses[i]);
-            let read = Touch {
-                at,
+            Touch {
                 place: base.step.place,
                 addr: a.addr,
                 value: a.value,
                 other: b.value,
-            };
-            let before = pair.touched.len();
-            match change {
-                Change::Ram(_) => {
-                    let known = pair.touched.iter_mut().find(|t| t.addr == a.addr);
+            }
+        };
+        match change {
+            Change::Ram(_) => {
+                if let Some(read) = first_changed_read(&base.step, &other.step).map(touch)
+                    && read.addr < 0x2000
+                {
+                    let byte = read.addr & 0x07FF;
+                    let known = pair.touched.iter_mut().find(|t| t.addr & 0x07FF == byte);
                     if let Some(known) = known {
                         *known = read;
-                    } else if a.addr < 0x2000 && !written[usize::from(a.addr & 0x07FF)] {
+                    } else if !written[usize::from(byte)] {
                         pair.touched.push(read);
-                    }
-                }
-                // RAM can differ too, by holding undriven bits the program
-                // stored; those are not where they came from.
-                Change::OpenBus { .. } => {
-                    if base.nes.undriven_read_bits(a.addr) != 0
-                        || (0x2000..0x6000).contains(&a.addr)
-                    {
-                        match pair.touched.last_mut() {
-                            // A wait loop: only its last pass can matter.
-                            Some(t) if (t.place.pc, t.addr) == (read.place.pc, read.addr) => {
-                                *t = read;
-                            }
-                            _ => pair.touched.push(read),
-                        }
+                        pair.first = pair.first.or(Some(read));
                     }
                 }
             }
-            if before == 0 && !pair.touched.is_empty() {
-                pair.first = Some(read);
+            // The consoles are the same until this step, so whatever differs in
+            // it is the flip. A dummy read counts if nothing else does: a board
+            // can act on what floats there.
+            Change::OpenBus { from, .. } if at == from => {
+                pair.first = first_changed_read(&base.step, &other.step)
+                    .or_else(|| {
+                        let both = base.step.accesses.iter().zip(&other.step.accesses);
+                        both.into_iter().position(|(x, y)| x.value != y.value)
+                    })
+                    .map(touch);
             }
+            Change::OpenBus { .. } => {}
         }
         for a in base
             .step
@@ -504,6 +547,7 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
             break;
         }
     }
+    pair.jammed = base.jammed;
     Ok(pair)
 }
 
@@ -545,6 +589,7 @@ fn find_ram(rom: &[u8], opts: &Options) -> Result<RamResult, String> {
             dma,
             written: false,
             waited: None,
+            one_sided: None,
             shown: shown.filter(|&p| p != t.place),
         };
         let Some((at, place)) = pair.parted else {
@@ -555,16 +600,18 @@ fn find_ram(rom: &[u8], opts: &Options) -> Result<RamResult, String> {
         };
         let touch = if let Some((addr, value, other)) = pair.dma {
             Touch {
-                at,
                 place,
                 addr,
                 value,
                 other,
             }
         } else {
-            // The byte at fault is the one that completes the smallest set of
-            // bytes, in the order they were first read, that parts the runs at
-            // the same step when only those differ at power-on.
+            // Change only the first `n` bytes, in the order they were first
+            // read. With none the runs do not part, and with all they do. The
+            // byte at fault is one at which that turns: with it, and the ones
+            // before it, they part at the same step, and without it they do
+            // not. Both were run. There can be more than one such byte (one can
+            // undo what another did), and this is not always the first.
             let parts_with = |count: usize| -> Result<bool, String> {
                 let some: Vec<(u16, u8)> = pair.touched[..count]
                     .iter()
@@ -606,34 +653,40 @@ fn find_open_bus(rom: &[u8], opts: &Options) -> Result<Option<Hazard>, String> {
     let mut first = None;
     for flip in OPEN_BUS_FLIPS {
         let pair = run_pair(rom, opts, Change::OpenBus { flip, from: 0 }, u64::MAX)?;
-        let (Some((at, place)), Some(last)) = (pair.parted, pair.touched.len().checked_sub(1))
-        else {
+        let Some((at, place)) = pair.parted else {
             continue;
         };
-        // Flipping from step `n` on still parts the runs at the same step as
-        // long as the read at fault is not before `n`. So the read at fault is
-        // the last one whose own step, used as the start, still does. It is
-        // usually a recent one: double back from the end, then bisect.
-        let still = |index: usize| -> Result<bool, String> {
-            let from = pair.touched[index].at;
+        // Start the flip later and later. From step 0 the runs part here, and
+        // from after it they do not, so there is a step with which they do and
+        // without which they do not: its read is at fault. It is usually a
+        // recent one, so double back from the end, then bisect. Every answer
+        // is a run, and only a read that was tested this way is named.
+        let parts_from = |from: u64| -> Result<Option<Option<Touch>>, String> {
             let again = run_pair(rom, opts, Change::OpenBus { flip, from }, at + 1)?;
-            Ok(again.parted.is_some_and(|p| p.0 == at))
+            let same = again.parted.is_some_and(|p| p.0 == at);
+            Ok(same.then_some(again.first))
         };
-        let (mut low, mut high, mut back) = (last, last + 1, 1);
-        while low > 0 && !still(low)? {
+        let (mut low, mut high, mut back) = (at, at + 1, 1);
+        let mut found = loop {
+            if let Some(read) = parts_from(low)? {
+                break read;
+            }
+            if low == 0 {
+                return Err("the open-bus comparison did not repeat itself".to_owned());
+            }
             high = low;
             low = low.saturating_sub(back);
             back *= 2;
-        }
+        };
         while high - low > 1 {
             let middle = low + (high - low) / 2;
-            if still(middle)? {
-                low = middle;
+            if let Some(read) = parts_from(middle)? {
+                (low, found) = (middle, read);
             } else {
                 high = middle;
             }
         }
-        let touch = pair.touched[low];
+        let touch = found.ok_or("the open-bus comparison parted without a floating read")?;
         let hazard = Hazard {
             kind: Kind::OpenBus,
             address: touch.addr,
@@ -644,6 +697,7 @@ fn find_open_bus(rom: &[u8], opts: &Options) -> Result<Option<Hazard>, String> {
             dma: false,
             written: false,
             waited: None,
+            one_sided: None,
             shown: Some(place).filter(|&p| p != touch.place),
         };
         first = Some(earlier(first, hazard));
@@ -653,6 +707,11 @@ fn find_open_bus(rom: &[u8], opts: &Options) -> Result<Option<Hazard>, String> {
 
 /// Interrupt nesting levels followed apart; deeper ones share the last.
 const LEVELS: usize = 4;
+/// Frames one alignment may be behind another before what it has not done counts
+/// as not done. A wait that ends one vblank later is one frame, and a game that
+/// drops a frame in one run and not in the other gains one each time; a program
+/// this far from itself is not the same run any more.
+const GRACE: u64 = 8;
 /// Reads kept for explaining a write: a wait loop makes far more, and only the
 /// latest can have fed a register.
 const RECENT_READS: usize = 64;
@@ -694,6 +753,22 @@ struct Effect {
     cut: bool,
 }
 
+/// An interrupt being handled.
+#[derive(Clone, Copy)]
+struct Entry {
+    /// The stack pointer it was taken at.
+    at: u8,
+    /// Its three pushes went past `$00`, so its handler runs at the top.
+    wrapped: bool,
+}
+
+impl Entry {
+    /// Whether what the entry pushed is off the stack when its pointer is here.
+    const fn is_over(self, stack: u8) -> bool {
+        stack >= self.at && !(self.wrapped && stack >= 0x80)
+    }
+}
+
 /// What a program does, in an order its timing does not change.
 ///
 /// Two runs with different clock alignments are never in step: one waits a loop
@@ -713,7 +788,7 @@ struct Effect {
 struct Effects {
     /// The stack pointer each interrupt still being handled was taken at,
     /// outermost first; their number is the level.
-    entered: Vec<u8>,
+    entered: Vec<Entry>,
     /// Per level and RAM byte, the value it was last given ([`Self::UNSET`]
     /// before that).
     stored: Vec<u16>,
@@ -744,7 +819,10 @@ impl Effects {
 
     /// Note a store; whether it gives a RAM byte the value this level last gave
     /// it. Never so outside RAM, where storing is what matters.
-    fn repeats(&mut self, slot: usize, addr: u16, value: u8) -> bool {
+    fn repeats(&mut self, slot: usize, step: &Step, addr: u16, value: u8) -> bool {
+        if !step.is_ram(addr) {
+            return false;
+        }
         let byte = match addr {
             0x0000..=0x1FFF => usize::from(addr & 0x07FF),
             0x6000..=0x7FFF => 0x0800 + usize::from(addr - 0x6000),
@@ -760,7 +838,11 @@ impl Effects {
 
     /// Note that a handler was entered by a step that pushed three bytes.
     fn enter(&mut self, step: &Step) {
-        self.entered.push(step.stack.wrapping_add(3));
+        let at = step.stack.wrapping_add(3);
+        self.entered.push(Entry {
+            at,
+            wrapped: step.stack > at,
+        });
         let slot = self.slot();
         self.foreign[slot] = [true; 3];
     }
@@ -774,7 +856,7 @@ impl Effects {
         // `RTI`s left such a program, and every later interrupt of it, at the
         // deepest level for good, in one stream.
         let from = self.slot();
-        while self.entered.last().is_some_and(|&at| step.stack >= at) {
+        while self.entered.last().is_some_and(|e| e.is_over(step.stack)) {
             self.entered.pop();
         }
         if self.slot() < from && step.opcode() != Some(0x40) {
@@ -821,7 +903,7 @@ impl Effects {
         for (i, a) in step.accesses.iter().enumerate() {
             if a.write {
                 let kept = !self.is_timing(slot, opcode);
-                if kept && !self.repeats(slot, a.addr, a.value) {
+                if kept && !self.repeats(slot, step, a.addr, a.value) {
                     self.writes[slot].push_back(Effect {
                         place: step.place,
                         addr: a.addr,
@@ -853,6 +935,7 @@ impl Effects {
             0x81 | 0x85 | 0x8D | 0x91 | 0x95 | 0x99 | 0x9D => a, // STA
             0x86 | 0x8E | 0x96 => x,                             // STX
             0x84 | 0x8C | 0x94 => y,                             // STY
+            0x83 | 0x87 | 0x8F | 0x97 => a || x,                 // SAX
             _ => false,
         }
     }
@@ -862,7 +945,11 @@ impl Effects {
         let f = &mut self.foreign[slot];
         match opcode {
             0xA1 | 0xA5 | 0xA9 | 0xAD | 0xB1 | 0xB5 | 0xB9 | 0xBD | 0x68 => f[0] = false,
-            0xA2 | 0xA6 | 0xAE | 0xB6 | 0xBE | 0xBA => f[1] = false,
+            0xA2 | 0xA6 | 0xAE | 0xB6 | 0xBE => f[1] = false,
+            // LAX loads both.
+            0xA3 | 0xA7 | 0xAF | 0xB3 | 0xB7 | 0xBF => (f[0], f[1]) = (false, false),
+            // TSX: how deep the stack is, is the interrupted program's.
+            0xBA => f[1] = slot > 0,
             0xA0 | 0xA4 | 0xAC | 0xB4 | 0xBC => f[2] = false,
             0x8A => f[0] = f[1],
             0x98 => f[0] = f[2],
@@ -920,6 +1007,83 @@ struct Aligned<'a> {
 }
 
 impl Aligned<'_> {
+    /// Compare what both runs have done by the end of frame `now`.
+    fn check(&mut self, base: &Run<'_>, effects: &Effects, now: u64) -> Option<Hazard> {
+        if let Some((ours, theirs, level)) = self.compare(effects) {
+            return Some(self.hazard(level, &ours, &theirs));
+        }
+        self.overdue(base, effects, now)
+    }
+
+    /// Something one run did more than [`GRACE`] frames ago that the other still
+    /// has not: a write, or a JAM. Without this, two runs of which one goes
+    /// quiet would have nothing left to compare and look the same.
+    fn overdue(&self, base: &Run<'_>, effects: &Effects, now: u64) -> Option<Hazard> {
+        let late = |place: Place| place.frame + GRACE < now;
+        let writes = (0..LEVELS).find_map(|level| {
+            let ours = effects.writes[level].get(self.matched[level]);
+            let theirs = self.effects.writes[level].front();
+            // With both present, one is a cut the other has not come to.
+            match (
+                ours.filter(|e| late(e.place)),
+                theirs.filter(|e| late(e.place)),
+            ) {
+                (Some(e), _) => Some((level, e.place, e.addr, e.value, false, true)),
+                (None, Some(e)) => Some((level, e.place, e.addr, e.value, false, false)),
+                (None, None) => None,
+            }
+        });
+        let jams = || match (base.jammed, self.run.jammed) {
+            (Some(a), Some(b)) if a.pc == b.pc => None,
+            (Some(a), _) if late(a) => Some((effects.slot(), a, a.pc, 0, true, true)),
+            (_, Some(b)) if late(b) => Some((self.effects.slot(), b, b.pc, 0, true, false)),
+            _ => None,
+        };
+        let (level, at, addr, value, jam, reference) = writes.or_else(jams)?;
+        // Each run's latest reads: those its writes used, then those since.
+        let mut reads = self.reads[level].clone();
+        let mut add = |side: usize, more: &[Read]| {
+            for read in more {
+                remember(&mut reads[side], *read);
+            }
+        };
+        for e in effects.writes[level]
+            .iter()
+            .skip(self.matched[level])
+            .take(1)
+        {
+            add(0, &e.reads);
+        }
+        for e in self.effects.writes[level].iter().take(1) {
+            add(1, &e.reads);
+        }
+        if reference || jam {
+            add(1, &self.effects.pending[level]);
+        }
+        if !reference || jam {
+            add(0, &effects.pending[level]);
+        }
+        let named = blame(&reads[0], &reads[1]);
+        let (address, place, value, other) = named.map_or((addr, at, value, value), |(x, y)| {
+            (x.addr, x.place, x.value, y.value)
+        });
+        Some(Hazard {
+            kind: Kind::Alignment,
+            address,
+            place,
+            value,
+            other,
+            configuration: self.name.clone(),
+            dma: false,
+            written: named.is_none() && !jam,
+            waited: named
+                .filter(|(x, y)| x.value == y.value)
+                .map(|(x, y)| (x.count, y.count)),
+            one_sided: Some(OneSided { jam, reference }),
+            shown: Some(at).filter(|&p| p != place),
+        })
+    }
+
     /// Match this run's new writes against the reference's, up to the first
     /// that differs.
     fn compare(&mut self, base: &Effects) -> Option<(Effect, Effect, usize)> {
@@ -987,6 +1151,7 @@ impl Aligned<'_> {
             dma: false,
             written,
             waited,
+            one_sided: None,
             shown: (ours.place != place).then_some(ours.place),
         }
     }
@@ -1014,22 +1179,21 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
         }
     }
     let mut first: Option<Hazard> = None;
-    let mut jammed = false;
-    while first.is_none() && base.frame < opts.frames && !jammed {
-        let target = base.frame + 1;
-        while base.frame < target && !jammed {
-            jammed = !base.advance();
-            if !jammed {
-                base_effects.record(&base.step);
-            }
+    // The last frames asked for get as long as any other to be matched.
+    for now in 1..=opts.frames + GRACE + 1 {
+        while base.frame < now && base.advance() {
+            base_effects.record(&base.step);
         }
         for other in &mut others {
-            while other.run.frame < target && other.run.advance() {
+            while other.run.frame < now && other.run.advance() {
                 other.effects.record(&other.run.step);
             }
-            if let Some((ours, theirs, level)) = other.compare(&base_effects) {
-                first = Some(earlier(first, other.hazard(level, &ours, &theirs)));
+            if let Some(hazard) = other.check(&base, &base_effects, now) {
+                first = Some(earlier(first, hazard));
             }
+        }
+        if first.is_some() {
+            break;
         }
         // Drop the reference writes every run has matched.
         for (level, writes) in base_effects.writes.iter_mut().enumerate() {
@@ -1103,13 +1267,22 @@ pub fn render(name: &str, report: &Report) -> String {
             match h {
                 Hazard { dma: true, .. } => " copied by OAM DMA",
                 Hazard { written: true, .. } => " written",
+                Hazard {
+                    one_sided: Some(OneSided { jam: true, .. }),
+                    ..
+                } if h.address == h.place.pc => {
+                    ", an instruction that jams the CPU,"
+                }
                 _ => " read",
             },
             h.place.pc,
             h.place.frame,
             h.place.cycle
         );
+        // With nothing read and only one run writing, there is one byte, not two.
+        let alone = h.one_sided.is_some() && (h.written || h.address == h.place.pc);
         let _ = match h.waited {
+            _ if alone => writeln!(out, "    compared with {}", h.configuration),
             Some((a, b)) => writeln!(
                 out,
                 "    read {a} times before it moved on in the reference run and {b} with {}",
@@ -1121,6 +1294,15 @@ pub fn render(name: &str, report: &Report) -> String {
                 h.value, h.other, h.configuration
             ),
         };
+        if let Some(one) = h.one_sided {
+            let what = match (one.jam, h.written) {
+                (true, _) => "the CPU jammed",
+                (false, true) => "it was written",
+                (false, false) => "the write it led to was made",
+            };
+            let whose = if one.reference { "reference" } else { "other" };
+            let _ = writeln!(out, "    {what} in the {whose} run only");
+        }
         if let Some(p) = h.shown {
             let _ = writeln!(
                 out,
@@ -1169,6 +1351,10 @@ pub fn to_json(name: &str, report: &Report) -> String {
             "other_value": h.other,
             "other_configuration": h.configuration,
             "waited": h.waited.map(<[u64; 2]>::from),
+            "one_sided": h.one_sided.map(|o| serde_json::json!({
+                "event": if o.jam { "jam" } else { "write" },
+                "run": if o.reference { "reference" } else { "other" },
+            })),
             "shown": h.shown.map(place),
         })
     };
@@ -1204,6 +1390,10 @@ pub struct HazardArgs {
     pub movie: Option<PathBuf>,
     /// Print JSON instead of text.
     pub json: bool,
+    /// Also write the JSON report to this file, which must not exist.
+    pub json_out: Option<PathBuf>,
+    /// Refuse to run unless the build is this emulation epoch.
+    pub epoch: Option<u32>,
 }
 
 /// The input of a movie recorded on this ROM from power-on.
@@ -1224,7 +1414,18 @@ fn movie_input(path: &Path, rom: &[u8]) -> Result<Vec<FrameInput>, String> {
 /// Run `rustynes hazards`; returns the exit status.
 #[must_use]
 pub fn run(args: &HazardArgs) -> u8 {
+    if let Some(epoch) = args.epoch
+        && let Err(e) = crate::rom_test::check_epoch(epoch, "--epoch")
+    {
+        eprintln!("rustynes hazards: {e}");
+        return crate::rom_test::EXIT_EPOCH;
+    }
+    let name = args.rom.display().to_string();
     let inner = || -> Result<Report, String> {
+        // Before the analysis, which can take minutes.
+        if let Some(path) = &args.json_out {
+            crate::output_dir::check_new_file(path)?;
+        }
         let rom = crate::dump_check::read_capped(&args.rom)?;
         let inputs = match &args.movie {
             Some(path) => movie_input(path, &rom)?,
@@ -1235,7 +1436,7 @@ pub fn run(args: &HazardArgs) -> u8 {
             frames => frames.min(MAX_FRAMES),
         };
         let frames = args.frames.unwrap_or(whole_movie);
-        find(
+        let report = find(
             &rom,
             &Options {
                 frames,
@@ -1243,11 +1444,14 @@ pub fn run(args: &HazardArgs) -> u8 {
                 inputs,
             },
         )
-        .map_err(|e| format!("cannot load {}: {e}", args.rom.display()))
+        .map_err(|e| format!("{name}: {e}"))?;
+        if let Some(path) = &args.json_out {
+            crate::output_dir::write_new_file(path, to_json(&name, &report).as_bytes())?;
+        }
+        Ok(report)
     };
     match inner() {
         Ok(report) => {
-            let name = args.rom.display().to_string();
             if args.json {
                 print!("{}", to_json(&name, &report));
             } else {
@@ -1350,19 +1554,6 @@ mod tests {
     /// starts with and the other did not, and both must record the successor's.
     #[test]
     fn an_abandoned_programs_stores_do_not_hide_its_successors() {
-        let step = |stack, accesses: &[(bool, u16, u8)]| Step {
-            place: Place {
-                pc: 0x8000,
-                frame: 0,
-                cycle: 0,
-            },
-            next: 0x8002,
-            stack,
-            accesses: accesses
-                .iter()
-                .map(|&(write, addr, value)| AccessRec { write, addr, value })
-                .collect(),
-        };
         let store = |value| {
             let code = [(false, 0x8000, 0x85), (false, 0x8001, 0x15)];
             step(0xF0, &[code[0], code[1], (true, 0x0015, value)])
@@ -1480,6 +1671,201 @@ mod tests {
         let (a, b) = h.waited.expect("a wait");
         assert_ne!(a, b);
         assert_eq!((h.address, h.value), (0x0010, h.other));
+    }
+
+    /// `clean.nes` with its program replaced by `code` at `$8000`.
+    fn program(code: &[u8]) -> Vec<u8> {
+        let mut image = rom("clean");
+        image[16..16 + code.len()].copy_from_slice(code);
+        image
+    }
+
+    /// `alignment.nes` with what follows its `$2002` read replaced.
+    fn after_the_race(code: &[u8]) -> Vec<u8> {
+        let mut image = rom("alignment");
+        let at = 16 + usize::from(expected("alignment").1 - 0x8000) + 3;
+        image[at..at + code.len()].copy_from_slice(code);
+        image
+    }
+
+    /// One alignment stores a byte, the other does not, and both then loop
+    /// without writing: there is no later write to compare it with.
+    #[test]
+    fn a_write_only_one_alignment_makes_is_flagged() {
+        // BPL +2, STA $10, JMP to itself.
+        let image = after_the_race(&[0x10, 0x02, 0x85, 0x10, 0x4C, 0x25, 0x80]);
+        let (found, _) = find_alignment(&image, &short()).unwrap();
+        let h = found.expect("a write without a partner is not clean");
+        assert_eq!((h.address, h.place.pc), (0x2002, 0x801E));
+        let one_sided = h.one_sided.expect("only one run made it");
+        assert!(!one_sided.jam);
+        let report = find(&image, &short()).unwrap();
+        let text = render("x", &report);
+        assert!(
+            text.contains("the write it led to was made in the"),
+            "{text}"
+        );
+        let doc: serde_json::Value = serde_json::from_str(&to_json("x", &report)).unwrap();
+        assert_eq!(doc["hazards"][0]["one_sided"]["event"], "write");
+    }
+
+    /// The same with a JAM in place of the store: no write differs at all.
+    #[test]
+    fn a_jam_in_only_one_alignment_is_flagged() {
+        // BPL +1, JAM, JMP to itself.
+        let image = after_the_race(&[0x10, 0x01, 0x02, 0x4C, 0x24, 0x80]);
+        let (found, _) = find_alignment(&image, &short()).unwrap();
+        let h = found.expect("a jam in one run is not clean");
+        assert_eq!((h.address, h.place.pc), (0x2002, 0x801E));
+    }
+
+    /// A bank register at `$6000-$7FFF` is not RAM: an unwritten byte sent to
+    /// one has reached something, even if no later fetch shows it.
+    #[test]
+    fn a_mapper_register_in_the_ram_window_is_not_ram() {
+        // LDA $10, STA $6004, JMP to itself, at $F000: in the bank both boards
+        // power on with.
+        let code = [0xA5, 0x10, 0x8D, 0x04, 0x60, 0x4C, 0x05, 0xF0];
+        let mut image = program(&[]);
+        image[16 + 0x7000..][..code.len()].copy_from_slice(&code);
+        image[16 + 0x7FFC..][..2].copy_from_slice(&[0x00, 0xF0]);
+        let plain = find(&image, &short()).unwrap();
+        assert_eq!(plain.hazards, [], "mapper 0 keeps it in RAM");
+        assert_eq!(plain.harmless.unwrap().address, 0x0010);
+        let mut board = image;
+        board[5] = 1; // 8 KiB of CHR-ROM
+        board.extend([0; 0x2000]);
+        board[6] = 0x60;
+        board[7] = 0xF0; // mapper 246, a CHR bank register at $6004
+        let report = find(&board, &short()).unwrap();
+        assert_eq!(report.hazards.len(), 1, "{}", render("246", &report));
+        assert_eq!(report.hazards[0].address, 0x0010);
+    }
+
+    /// Two calls of one subroutine read open bus; the first result is used and
+    /// the second thrown away. The same instruction and address, but only one
+    /// of the two is at fault.
+    #[test]
+    fn the_right_one_of_two_reads_by_one_instruction_is_blamed() {
+        let mut image = program(&[
+            0x20, 0x10, 0x80, // JSR read
+            0xA8, // TAY
+            0x20, 0x10, 0x80, // JSR read
+            0xC0, 0x50, // CPY #$50
+            0xD0, 0xFE, // BNE to itself
+            0x4C, 0x0B, 0x80, // JMP to itself
+        ]);
+        image[16 + 0x10..][..4].copy_from_slice(&[0xAD, 0x00, 0x50, 0x60]); // read
+        let h = find_open_bus(&image, &short()).unwrap().expect("a hazard");
+        let mut nes = console(&image, PowerOnRam::Zeroed).unwrap();
+        nes.step_instruction();
+        assert_eq!((h.address, h.place.pc), (0x5000, 0x8010));
+        assert_eq!(h.place.cycle, nes.cycle(), "the first call");
+    }
+
+    /// The mirrors of work RAM are one byte, not two candidates.
+    #[test]
+    fn a_mirror_is_the_same_byte() {
+        // LDA $0810, LDA $0010, JMP to itself.
+        let code = [0xAD, 0x10, 0x08, 0xA5, 0x10, 0x4C, 0x05, 0x80];
+        let pair = run_pair(
+            &program(&code),
+            &short(),
+            Change::Ram(&[(0x0010, 0xFF)]),
+            u64::MAX,
+        );
+        assert_eq!(pair.unwrap().touched.len(), 1);
+    }
+
+    /// A JAM is reported even when it is the last thing the run does.
+    #[test]
+    fn a_jam_on_the_last_step_is_reported() {
+        let opts = Options {
+            frames: 1,
+            ..Options::default()
+        };
+        let jammed = find(&program(&[0x02]), &opts).unwrap().jammed;
+        assert_eq!(jammed.map(|p| p.pc), Some(0x8000));
+    }
+
+    /// A `Run`'s frames are `run_frame`'s from the first, which at power-on
+    /// executes nothing: otherwise a movie's input is one frame early.
+    #[test]
+    fn a_runs_frames_are_run_frames_frames() {
+        let image = rom("clean");
+        let mut whole = console(&image, PowerOnRam::Zeroed).unwrap();
+        let mut stepped = Run::new(console(&image, PowerOnRam::Zeroed).unwrap(), &[]);
+        whole.run_frame();
+        assert!(stepped.advance());
+        let first = stepped.step.place;
+        assert_eq!((first.frame, first.cycle), (1, whole.cycle()));
+        for frame in 2..5 {
+            whole.run_frame();
+            while stepped.frame < frame {
+                assert!(stepped.advance());
+            }
+            assert_eq!(stepped.nes.cycle(), whole.cycle(), "frame {frame}");
+        }
+    }
+
+    /// A step of the effect tests: an instruction at `$8000`, or an interrupt
+    /// entry, leaving the stack pointer at `stack`.
+    fn step(stack: u8, accesses: &[(bool, u16, u8)]) -> Step {
+        Step {
+            place: Place {
+                pc: 0x8000,
+                frame: 0,
+                cycle: 0,
+            },
+            next: 0x8002,
+            stack,
+            kept: true,
+            accesses: accesses
+                .iter()
+                .map(|&(write, addr, value)| AccessRec { write, addr, value })
+                .collect(),
+        }
+    }
+
+    fn entry(stack: u8) -> Step {
+        let (pc, push) = ((false, 0x8000, 0xEA), (true, 0x0100, 0));
+        step(stack, &[pc, pc, push, push, push])
+    }
+
+    /// An interrupt taken with the stack pointer near zero wraps it. The
+    /// handler is still a handler, and returning from it abandons nothing.
+    #[test]
+    fn an_interrupt_may_wrap_the_stack_pointer() {
+        let mut effects = Effects::default();
+        effects.record(&entry(0xFE)); // taken at $01
+        assert_eq!(effects.slot(), 1);
+        effects.record(&step(0xFE, &[(false, 0x8000, 0xEA)]));
+        assert_eq!(effects.slot(), 1);
+        effects.record(&step(0x01, &[(false, 0x8000, 0x40)])); // RTI
+        assert_eq!(effects.slot(), 0);
+        effects.record(&entry(0xFE));
+        effects.record(&step(0xFF, &[(false, 0x8000, 0x9A)])); // TXS
+        assert_eq!(effects.writes[0].iter().filter(|e| e.cut).count(), 0);
+        effects.record(&step(0x40, &[(false, 0x8000, 0x9A)]));
+        assert_eq!(effects.slot(), 0, "a reset further down ends it");
+    }
+
+    /// How deep an interrupt found the stack is the interrupted program's, as
+    /// its registers are.
+    #[test]
+    fn a_handler_that_saves_the_stack_pointer_is_not_a_hazard() {
+        let mut effects = Effects::default();
+        effects.record(&entry(0xF0));
+        effects.record(&step(0xF0, &[(false, 0x8000, 0xBA)])); // TSX
+        effects.record(&step(
+            0xF0,
+            &[
+                (false, 0x8000, 0x86),
+                (false, 0x8001, 0x15),
+                (true, 0x15, 0xF0),
+            ],
+        )); // STX $15
+        assert!(effects.writes.iter().all(VecDeque::is_empty));
     }
 
     /// A program that stops being run is reported as such, not as clean.
@@ -1609,11 +1995,47 @@ mod tests {
                 seeds: 1,
                 movie: None,
                 json: true,
+                json_out: None,
+                epoch: None,
             })
         };
         assert_eq!(run_on("clean.nes", &rom("clean")), EXIT_CLEAN);
         assert_eq!(run_on("ram.nes", &rom("uninit_ram")), EXIT_FOUND);
         assert_eq!(run_on("bad.nes", b"not a ROM"), EXIT_ERROR);
+    }
+
+    /// One analysis gives both reports, and a report that cannot be written is
+    /// an error even when the ROM is clean.
+    #[test]
+    fn the_json_file_is_written_or_the_command_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.json");
+        let args = HazardArgs {
+            rom: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/roms/hazards/clean.nes"),
+            frames: Some(5),
+            seeds: 1,
+            movie: None,
+            json: false,
+            json_out: Some(file.clone()),
+            epoch: Some(rustynes_core::EMULATION_EPOCH),
+        };
+        assert_eq!(run(&args), EXIT_CLEAN);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(doc["hazards"], serde_json::json!([]));
+        assert_eq!(run(&args), EXIT_ERROR, "it exists now");
+        let nowhere = HazardArgs {
+            json_out: Some(dir.path().join("missing/report.json")),
+            ..args.clone()
+        };
+        assert_eq!(run(&nowhere), EXIT_ERROR);
+        let another = HazardArgs {
+            json_out: None,
+            epoch: Some(rustynes_core::EMULATION_EPOCH + 1),
+            ..args
+        };
+        assert_eq!(run(&another), crate::rom_test::EXIT_EPOCH);
     }
 
     /// Input from a movie lands on the frames it was recorded for: the run

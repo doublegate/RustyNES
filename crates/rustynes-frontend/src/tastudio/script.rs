@@ -55,18 +55,16 @@ pub fn snapshot(editor: &TasEditor) -> TasSnapshot {
 /// for (`SetRecording`, `SetLag`) do nothing.
 pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
     // Named markers resolve to the frames they had when the batch began.
-    let markers: HashMap<String, usize> =
-        editor.markers().map(|(f, l)| (l.to_owned(), f)).collect();
-    // Each input edit only invalidates the greenzone; the replay is the
-    // `seek`. So edits accumulate and the cursor is re-sought ONCE: before a
-    // command that reads or replaces the console's state, or at the end.
-    let mut input_dirty = false;
-    let settle = |editor: &mut TasEditor, nes: &mut Nes, dirty: &mut bool| {
-        if std::mem::take(dirty) {
-            let cursor = editor.cursor();
-            editor.seek(nes, cursor);
-        }
+    let by_name = |c: &TasCmd| matches!(c, TasCmd::SetPlaybackMarker(_));
+    let markers: HashMap<String, usize> = if cmds.iter().any(by_name) {
+        editor.markers().map(|(f, l)| (l.to_owned(), f)).collect()
+    } else {
+        HashMap::new()
     };
+    // Each input edit only invalidates the greenzone; the replay is the
+    // `seek`. So edits accumulate and the cursor is re-sought ONCE: by the next
+    // command that seeks, or at the end.
+    let mut input_dirty = false;
     for cmd in cmds {
         match cmd {
             TasCmd::SetPlaybackFrame(f) => {
@@ -111,17 +109,24 @@ pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
                     editor.set_branch_text(i, text.clone());
                 }
             }
-            // A branch records the console at the cursor, so pending edits
-            // reach it first.
+            // Both seek to the cursor, pending edits included.
             TasCmd::AddBranch { text } => {
-                settle(editor, nes, &mut input_dirty);
+                if editor.branches_are_full() {
+                    eprintln!(
+                        "rustynes: tastudio:addbranch refused: the branches already hold as much \
+                         as a project can"
+                    );
+                    continue;
+                }
                 let i = editor.create_branch(nes);
                 editor.set_branch_text(i, text.clone());
+                input_dirty = false;
             }
             TasCmd::SaveBranch(n) => {
-                settle(editor, nes, &mut input_dirty);
-                if let Some(i) = n.checked_sub(1) {
-                    editor.save_branch(i, nes);
+                if let Some(i) = n.checked_sub(1)
+                    && editor.save_branch(i, nes)
+                {
+                    input_dirty = false;
                 }
             }
             TasCmd::RemoveBranch(n) => {
@@ -144,7 +149,10 @@ pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
             _ => {}
         }
     }
-    settle(editor, nes, &mut input_dirty);
+    if input_dirty {
+        let cursor = editor.cursor();
+        editor.seek(nes, cursor);
+    }
 }
 
 #[cfg(test)]

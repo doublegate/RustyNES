@@ -396,7 +396,7 @@ under netplay / TAS replay / RA-hardcore). When no `TAStudio` session is open,
 | `tastudio:setmarker(frame, text)` / `:removemarker(frame)` | Set/rename or clear a marker. **Gated.** |
 | `tastudio:submitinputchange(frame, port, buttons)` | **Stage** one input edit (does not apply yet). **Gated.** |
 | `tastudio:applyinputchanges()` | Flush the staged edits as one atomic batch (the host re-seeks at most once). **Gated.** |
-| `tastudio:addbranch([text])` | Fork the working timeline into a new branch, a child of the current one. **Gated.** v3.8.0. |
+| `tastudio:addbranch([text])` | Fork the working timeline into a new branch, a child of the current one. Refused, with a message on the terminal, once the branches hold 1 GiB of save-states. **Gated.** v3.8.0. |
 | `tastudio:savebranch(index)` | Overwrite a branch with the working timeline; its parent and text stay. **Gated.** v3.8.0. |
 | `tastudio:removebranch(index)` | Delete a branch; its children move up to its parent. Later branches are renumbered. **Gated.** v3.8.0. |
 | `tastudio:mergebranch(from, into, first, last)` | Copy input frames `first` to `last` (inclusive) of one timeline into another. `0` is the working timeline. **Gated.** v3.8.0. |
@@ -438,8 +438,8 @@ never mutate state. The event callbacks are observational.
 | `tastudio:onqueryitemtext(fn)` | `fn(frame, column)` returns replacement cell text, or `nil`. |
 | `tastudio:onqueryitemicon(fn)` | `fn(frame, column)` returns an icon key, or `nil`. |
 | `tastudio:clearIconCache()` | Ask the host to drop its cached cell icons. |
-| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` fires when an edit invalidates the greenzone. |
-| `tastudio:onbranchload(fn)` | `fn(index)` fires when a branch loads. |
+| `tastudio:ongreenzoneinvalidated(fn)` | `fn(firstFrame)` is meant to fire when an edit invalidates the greenzone. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
+| `tastudio:onbranchload(fn)` | `fn(index)` is meant to fire when a branch loads. The desktop does not fire it yet (`T-LUA-TAS-EVENTS`). |
 
 ### Full Lua parity (B3, Mesen2)
 

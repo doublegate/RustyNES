@@ -22,8 +22,8 @@ rustynes test-rom <ROM> [--frames N] [--movie M.rnm] [--script CHECK.lua]
 ```
 
 Runs with the core's defaults, not your settings, so the result is the same on
-every machine. The run lasts `--frames`, else as long as the golden says, else
-600 frames; at most 216,000 (an hour).
+every machine. The run lasts `--frames`, else as long as the golden says, else as
+long as the movie, else 600 frames; at most 216,000 (an hour).
 
 | Exit code | |
 | --- | --- |
@@ -54,8 +54,8 @@ emu.onFrame(function()
 end)
 ```
 
-A script that registers no callback is an error, because it would check nothing
-and pass. Scripts need a build with the `scripting` feature; the action's has it.
+A press asked for while the script loads is held for the first frame. A script
+that no frame would call is an error, because it would check nothing and pass. Scripts need a build with the `scripting` feature; the action's has it.
 
 ### Goldens
 
@@ -71,10 +71,25 @@ It holds SHA-256 hashes: of the 256 x 240 RGBA picture after each chosen frame,
 and of every sample of the run (48 kHz mono, 32-bit float, little-endian). Any
 change to the program that moves a picture or a sample fails the check, so bless
 again when you meant the change. `--out` writes the pictures and the audio of a
-run, failed ones included, so you can see what changed. The directory must be
-new or empty, and not a symbolic link, so that nothing already in it, such as a
-link planted by a pull request, can redirect a write. Delete or rename the last
-run's before the next.
+run, failed ones included, so you can see what changed. Delete or rename the last
+run's directory before the next.
+
+### Where output goes
+
+`--out` here, `--json-out` of `rustynes hazards` and the action's `output` follow
+one rule, because in CI everything below the working directory is whatever a pull
+request's author put there, symbolic links included:
+
+- The path has no `..`.
+- From where it enters the working directory, no part of it is a symbolic link,
+  and the last part never is. Links above the working directory are yours and
+  are followed.
+- The directory is new or empty. Missing directories are created one by one, and
+  every file is created new; neither succeeds on a name that exists.
+
+The rule does not cover another process of the same user that changes the
+directories while the command runs. Such a process can already write wherever
+the command can.
 
 **Goldens belong to one emulation epoch.** When a RustyNES release changes a
 frame or a sample it raises the epoch (13 in v3.7.6, 14 in v3.8.0). The file records the epoch
@@ -117,7 +132,7 @@ jobs:
 | Input | Default | |
 | --- | --- | --- |
 | `rom` | required | the ROM |
-| `epoch` | | the emulation epoch to insist on |
+| `epoch` | | the emulation epoch to insist on, for either command |
 | `frames` | the golden's, else 600 | frames to run |
 | `script`, `golden`, `movie` | | as the options above |
 | `hazards` | `fail` | `fail`, `warn` (a warning on the run) or `off` |
@@ -125,7 +140,7 @@ jobs:
 | `output` | | a directory for the pictures, the audio and `hazards.json` |
 
 Paths are relative to the workspace and must stay inside it, symbolic links
-included. `output` must be new or empty, with no symbolic link in its path. Both commands run even if the first fails.
+included; `output` follows the rule [above](#where-output-goes). Both commands run even if the first fails.
 
 **What it installs.** RustyNES is built from the action's own commit, so the SHA
 in your `uses:` line pins it, together with the Rust toolchain

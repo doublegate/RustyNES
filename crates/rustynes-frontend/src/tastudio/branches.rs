@@ -31,12 +31,29 @@ impl TasEditor {
         self.current_branch
     }
 
-    /// A value that changes whenever branch numbers do: after a delete and after
-    /// loading a project. Whoever keeps a branch number across edits compares
-    /// this too, or it may end up holding another branch's.
+    /// A value that changes whenever branch numbers do, after a delete and after
+    /// loading a project, and that no two editors share. Whoever keeps a branch
+    /// number across edits compares this too, or it may end up holding another
+    /// branch's, or another game's.
     #[must_use]
     pub const fn branch_numbering(&self) -> u64 {
         self.branch_numbering
+    }
+
+    /// Whether the branches' save-states take up the room a project may: one
+    /// more could not be saved. Each is a whole console, and a script can add
+    /// one every frame.
+    #[must_use]
+    pub fn branches_are_full(&self) -> bool {
+        self.states_reach(super::RNMPROJ_DECODE_BUDGET)
+    }
+
+    fn states_reach(&self, budget: u64) -> bool {
+        self.branches
+            .iter()
+            .map(|b| b.state.len() as u64)
+            .sum::<u64>()
+            >= budget
     }
 
     /// How many ancestors branch `idx` has: `0` for a root.
@@ -82,10 +99,14 @@ impl TasEditor {
     }
 
     /// Overwrite branch `idx` with the working timeline (its input, markers,
-    /// cursor and `nes`'s state), keeping its place in the tree and its text,
-    /// and make it the current branch. `nes` must be at the cursor frame, as
-    /// for [`Self::create_branch`]. `false` if there is no such branch.
-    pub fn save_branch(&mut self, idx: usize, nes: &Nes) -> bool {
+    /// cursor and `nes`'s state there), keeping its place in the tree and its
+    /// text, and make it the current branch. `nes` is brought to the cursor
+    /// first, as for [`Self::create_branch`]. `false` if there is no such branch.
+    pub fn save_branch(&mut self, idx: usize, nes: &mut Nes) -> bool {
+        if idx >= self.branches.len() {
+            return false;
+        }
+        self.seek(nes, self.cursor);
         let Some(b) = self.branches.get_mut(idx) else {
             return false;
         };
@@ -219,12 +240,12 @@ mod tests {
             ed.set_input(f, press(Buttons::SELECT));
         }
         ed.seek(&mut nes, 30);
-        ed.create_branch(&nes);
+        ed.create_branch(&mut nes);
         for f in 0..40 {
             ed.set_input(f, press(Buttons::B));
         }
         ed.seek(&mut nes, 30);
-        ed.create_branch(&nes);
+        ed.create_branch(&mut nes);
         (nes, ed)
     }
 
@@ -232,12 +253,12 @@ mod tests {
     fn branches_form_a_tree_under_the_one_they_were_forked_from() {
         let (mut nes, mut ed) = editor();
         assert_eq!(ed.current_branch(), None);
-        let root = ed.create_branch(&nes); // 0
-        let child = ed.create_branch(&nes); // 1, under 0
+        let root = ed.create_branch(&mut nes); // 0
+        let child = ed.create_branch(&mut nes); // 1, under 0
         assert!(ed.load_branch(root, &mut nes));
-        let sibling = ed.create_branch(&nes); // 2, under 0
+        let sibling = ed.create_branch(&mut nes); // 2, under 0
         assert!(ed.load_branch(child, &mut nes));
-        let grandchild = ed.create_branch(&nes); // 3, under 1
+        let grandchild = ed.create_branch(&mut nes); // 3, under 1
         let parents: Vec<_> = (0..4).map(|i| ed.branch(i).unwrap().parent).collect();
         assert_eq!(parents, [None, Some(root), Some(root), Some(child)]);
         assert_eq!(
@@ -250,9 +271,9 @@ mod tests {
 
     #[test]
     fn deleting_a_branch_moves_its_children_up_to_its_parent() {
-        let (nes, mut ed) = editor();
+        let (mut nes, mut ed) = editor();
         for _ in 0..4 {
-            ed.create_branch(&nes); // 0 <- 1 <- 2 <- 3
+            ed.create_branch(&mut nes); // 0 <- 1 <- 2 <- 3
         }
         ed.delete_branch(1);
         let parents: Vec<_> = (0..3).map(|i| ed.branch(i).unwrap().parent).collect();
@@ -272,8 +293,8 @@ mod tests {
         assert!(ed.set_branch_text(0, "route a"));
         ed.set_input(3, press(Buttons::START));
         ed.seek(&mut nes, 12);
-        assert!(ed.save_branch(1, &nes));
-        assert!(ed.save_branch(0, &nes));
+        assert!(ed.save_branch(1, &mut nes));
+        assert!(ed.save_branch(0, &mut nes));
         let saved = ed.branch(0).unwrap();
         assert_eq!(saved.input_log.as_slice(), ed.input_log());
         assert_eq!((saved.frame, saved.parent), (12, None));
@@ -281,7 +302,7 @@ mod tests {
         assert_eq!(saved.state, nes.snapshot());
         assert_eq!(ed.branch(1).unwrap().parent, Some(0));
         assert_eq!(ed.current_branch(), Some(0));
-        assert!(!ed.save_branch(9, &nes), "no such branch");
+        assert!(!ed.save_branch(9, &mut nes), "no such branch");
     }
 
     #[test]
@@ -370,16 +391,81 @@ mod tests {
         assert!(!ed.greenzone().has(32), "states after the merge are stale");
     }
 
+    /// Blank frames past the working timeline's end are new frames: they change
+    /// its length, so the merge counts them and everyone watching is told.
+    #[test]
+    fn a_merge_of_blank_frames_past_the_end_is_a_change() {
+        let (mut nes, mut ed) = editor();
+        ed.set_input(2, FrameInput::default());
+        ed.create_branch(&mut nes);
+        let (_, mut short) = editor();
+        short.load_rnmproj(&ed.to_rnmproj()).unwrap();
+        short.delete_frame(0);
+        short.delete_frame(0);
+        short.delete_frame(0);
+        let before = short.revision();
+        assert_eq!(short.merge_timelines(Some(0), None, 0..=0), Some(1));
+        assert_eq!(short.len(), 1);
+        assert_ne!(short.revision(), before);
+        let now = short.revision();
+        assert_eq!(short.merge_timelines(Some(0), None, 0..=0), Some(0));
+        assert_eq!(short.revision(), now, "an identical frame is no change");
+    }
+
+    #[test]
+    fn the_branches_states_are_counted_against_a_budget() {
+        let (_, mut ed) = two_routes();
+        let one = ed.branch(0).unwrap().state.len() as u64;
+        let both = one + ed.branch(1).unwrap().state.len() as u64;
+        assert!(ed.states_reach(both) && !ed.states_reach(both + 1));
+        assert!(!ed.branches_are_full());
+        ed.delete_branch(1);
+        assert!(!ed.states_reach(both), "a delete gives its share back");
+    }
+
+    /// A branch records the console at the cursor, wherever the console is:
+    /// paused frame advance moves it and leaves the cursor.
+    #[test]
+    fn a_branch_is_taken_at_the_cursor_not_where_the_console_is() {
+        let (mut nes, mut ed) = two_routes();
+        let at_cursor = nes.snapshot();
+        nes.run_frame();
+        ed.create_branch(&mut nes);
+        assert_eq!(ed.branch(2).unwrap().state, at_cursor);
+        nes.run_frame();
+        assert!(ed.save_branch(0, &mut nes));
+        assert_eq!(ed.branch(0).unwrap().state, at_cursor);
+    }
+
+    /// The branch frame is the length of its input at most. Anything else never
+    /// came from this editor, and as a cursor it would make the next recorded
+    /// frame allocate up to it.
+    #[test]
+    fn a_branch_past_its_own_input_is_refused() {
+        let (_, ed) = two_routes();
+        let good = ed.to_rnmproj();
+        // The first branch's frame, after the header, the log and the markers.
+        let log = FrameInput::encode_log(ed.input_log()).len();
+        let at = 8 + 2 + 4 + log + 4 + 4;
+        assert_eq!(good[at..at + 4], 30u32.to_le_bytes());
+        for (frame, ok) in [(40u32, true), (41, false), (u32::MAX, false)] {
+            let mut blob = good.clone();
+            blob[at..at + 4].copy_from_slice(&frame.to_le_bytes());
+            let (_, mut other) = editor();
+            assert_eq!(other.load_rnmproj(&blob).is_ok(), ok, "{frame}");
+        }
+    }
+
     #[test]
     fn a_merge_past_the_targets_end_grows_it() {
         let (mut nes, mut ed) = editor();
         ed.set_input(1, press(Buttons::SELECT));
-        ed.create_branch(&nes); // two frames
+        ed.create_branch(&mut nes); // two frames
         for f in 0..8 {
             ed.set_input(f, press(Buttons::B));
         }
         ed.seek(&mut nes, 0);
-        ed.create_branch(&nes);
+        ed.create_branch(&mut nes);
         assert_eq!(ed.merge_timelines(Some(1), Some(0), 6..=7), Some(2));
         let log = &ed.branch(0).unwrap().input_log;
         assert_eq!(log.len(), 8);
@@ -424,10 +510,10 @@ mod tests {
 
     #[test]
     fn the_tree_survives_a_save_and_load() {
-        let (nes, mut ed) = two_routes();
+        let (mut nes, mut ed) = two_routes();
         ed.set_branch_text(0, "route a");
         ed.merge_timelines(Some(0), Some(1), 0..=4); // drops branch 1's state
-        ed.create_branch(&nes);
+        ed.create_branch(&mut nes);
         ed.delete_branch(2);
         let blob = ed.to_rnmproj();
         let (_, mut other) = editor();

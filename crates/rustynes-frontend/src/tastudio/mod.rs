@@ -32,6 +32,7 @@ pub use greenzone::{Greenzone, MAX_FORCED_GREENZONE_FRAMES};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustynes_core::{Buttons, FrameInput, Movie, Nes, StartPoint};
 use thiserror::Error;
@@ -87,6 +88,18 @@ pub enum RnmProjError {
     /// Refused because a parent link that points forward could form a cycle.
     #[error("rnmproj branch link {0} is out of range")]
     BadBranchLink(usize),
+    /// v3.8.0 (`T-TAS-BRANCH-TREE`) — a branch's frame is past the end of its
+    /// own input. The editor never writes one, and as the cursor it would make
+    /// the next recorded frame allocate everything up to it.
+    #[error("rnmproj branch {branch} is at frame {frame} of a {length}-frame log")]
+    BadBranchFrame {
+        /// The branch's number, from 0.
+        branch: usize,
+        /// The frame it claims.
+        frame: usize,
+        /// The length of its input log.
+        length: usize,
+    },
     /// v3.6.1 (`T-TAS-PROJECT-DECODE-BOUND`) — the project's declared frame
     /// and marker counts would decode to more memory than
     /// [`RNMPROJ_DECODE_BUDGET`] allows. Raised from the counts alone, before
@@ -369,6 +382,13 @@ pub fn rnmproj_decoded_cost_within(bytes: &[u8], budget: u64) -> Result<u64, Rnm
     Reader::new(bytes, budget).cost_project()
 }
 
+/// A value no editor of this process has had: see
+/// [`TasEditor::branch_numbering`]. Never part of a project or of any state.
+fn next_numbering() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Default greenzone byte budget (256 MiB) — generous for desktop TAS work
 /// while bounded. Tunable by the frontend; the eviction policy keeps the
 /// cursor neighbourhood dense within whatever budget is set.
@@ -436,8 +456,8 @@ pub struct TasEditor {
     /// The branch the working timeline descends from: the last one created,
     /// saved or loaded. It becomes the next branch's parent.
     current_branch: Option<usize>,
-    /// Changes whenever a branch number may come to name another branch (a
-    /// delete, or another project): see [`Self::branch_numbering`].
+    /// Different whenever a branch number may have come to name another branch:
+    /// see [`Self::branch_numbering`].
     branch_numbering: u64,
     /// Monotonic edit counter bumped on every mutation that changes a field a
     /// [`crate::app`]-built `TasSnapshot` reads (input log, lag log, greenzone,
@@ -482,7 +502,7 @@ impl TasEditor {
             markers: BTreeMap::new(),
             branches: Vec::new(),
             current_branch: None,
-            branch_numbering: 0,
+            branch_numbering: next_numbering(),
             revision: 0,
             rerecord_count: 0,
             start_options: rustynes_core::HardwareOptions::capture(nes),
@@ -750,12 +770,17 @@ impl TasEditor {
 
     /// Fork a new branch from the current state: snapshot the input log,
     /// markers, cursor, and `nes`'s save-state into a stored [`Branch`].
-    /// `nes` MUST be at the cursor frame (the caller seeks first). Returns the
-    /// new branch's index.
+    /// Returns the new branch's index.
+    ///
+    /// The console is brought to the cursor first. It may be elsewhere: paused
+    /// frame advance moves it and not the cursor, and a batch of edits leaves it
+    /// to be re-derived. A state saved from anywhere else would be another
+    /// frame's under this one's number.
     ///
     /// v3.8.0: the new branch is a child of the current one, and becomes the
     /// current one.
-    pub fn create_branch(&mut self, nes: &Nes) -> usize {
+    pub fn create_branch(&mut self, nes: &mut Nes) -> usize {
+        self.seek(nes, self.cursor);
         self.branches.push(Branch {
             frame: self.cursor,
             input_log: Arc::clone(&self.input_log),
@@ -800,7 +825,7 @@ impl TasEditor {
             b.parent = relink(b.parent);
         }
         self.current_branch = relink(self.current_branch);
-        self.branch_numbering += 1;
+        self.branch_numbering = next_numbering();
         self.bump();
     }
 
@@ -909,6 +934,13 @@ impl TasEditor {
         for idx in 0..branch_count {
             let frame = r.len()?;
             let b_input = r.input_log(version)?;
+            if frame > b_input.len() {
+                return Err(RnmProjError::BadBranchFrame {
+                    branch: idx,
+                    frame,
+                    length: b_input.len(),
+                });
+            }
             let b_markers = r.markers()?;
             let state = r.bytes()?;
             let (parent, text) = if version >= 3 {
@@ -937,7 +969,7 @@ impl TasEditor {
         self.markers = markers;
         self.branches = branches;
         self.current_branch = current_branch;
-        self.branch_numbering += 1;
+        self.branch_numbering = next_numbering();
         // Drop stale marker anchors before re-pinning the loaded set.
         self.greenzone.clear_non_default_anchors();
         self.greenzone.invalidate_after(0);
@@ -957,11 +989,13 @@ impl TasEditor {
     /// and will be rebuilt on the next seek. Returns `true` if the stored input
     /// actually changed (so the caller can skip a redundant re-seek).
     pub fn set_input(&mut self, frame: usize, input: FrameInput) -> bool {
+        // A frame the log did not have is a change even when it is blank: the
+        // log is longer.
+        if self.input_log.get(frame) == Some(&input) {
+            return false;
+        }
         if frame >= self.input_log.len() {
             self.log_mut().resize(frame + 1, FrameInput::default());
-        }
-        if self.input_log[frame] == input {
-            return false;
         }
         self.log_mut()[frame] = input;
         // The state *before* `frame` is unaffected; the state after applying
@@ -1588,7 +1622,7 @@ mod tests {
         ed.set_marker(25, "fork point");
         let forked_cycle = nes.cycle();
         let forked_fb = nes.framebuffer().to_vec();
-        let idx = ed.create_branch(&nes);
+        let idx = ed.create_branch(&mut nes);
         assert_eq!(ed.branch_count(), 1);
         assert_eq!(ed.branch(idx).unwrap().frame, 25);
 
@@ -1637,14 +1671,14 @@ mod tests {
 
     #[test]
     fn delete_branch_removes_it() {
-        let nes = {
+        let mut nes = {
             let mut n = Nes::from_rom(&synth_nrom()).unwrap();
             n.power_cycle();
             n
         };
         let mut ed = TasEditor::new(&nes, 1 << 20, 16);
-        ed.create_branch(&nes);
-        ed.create_branch(&nes);
+        ed.create_branch(&mut nes);
+        ed.create_branch(&mut nes);
         assert_eq!(ed.branch_count(), 2);
         ed.delete_branch(0);
         assert_eq!(ed.branch_count(), 1);
@@ -1661,7 +1695,7 @@ mod tests {
         a.set_marker(5, "alpha");
         a.set_marker(18, "beta");
         a.seek(&mut nes, 12);
-        a.create_branch(&nes); // branch at 12 with the current input/markers/state
+        a.create_branch(&mut nes); // branch at 12 with the current input/markers/state
         let bytes = a.to_rnmproj();
 
         // Load into a fresh editor (same ROM power-on pinned at frame 0).
@@ -1693,7 +1727,7 @@ mod tests {
         let mut log = varied_inputs(6);
         log[2] = rich;
         let mut a = TasEditor::from_inputs(&nes, log, 1 << 24, 20);
-        a.create_branch(&nes);
+        a.create_branch(&mut nes);
         let bytes = a.to_rnmproj();
         assert_eq!(&bytes[8..10], &3u16.to_le_bytes(), "written as version 3");
         let mut b = TasEditor::new(&nes, 1 << 24, 20);
@@ -1828,7 +1862,7 @@ mod tests {
     /// A project inside the budget still opens, byte for byte.
     #[test]
     fn rnmproj_decode_budget_counts_every_branch() {
-        let nes = {
+        let mut nes = {
             let mut n = Nes::from_rom(&synth_nrom()).unwrap();
             n.power_cycle();
             n
@@ -1836,7 +1870,7 @@ mod tests {
         let mut src = TasEditor::from_inputs(&nes, varied_inputs(1000), 1 << 20, 16);
         src.set_marker(10, "ab");
         for _ in 0..3 {
-            let idx = src.create_branch(&nes);
+            let idx = src.create_branch(&mut nes);
             assert!(src.set_branch_text(idx, "route"));
         }
         let blob = src.to_rnmproj();

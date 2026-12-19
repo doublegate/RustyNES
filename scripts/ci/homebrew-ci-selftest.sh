@@ -29,7 +29,13 @@ printf '\n' >>"$STUB_LOG"
 echo "::error::from the script"
 case $1 in
   test-rom) exit "${STUB_TEST:-0}" ;;
-  hazards) exit "${STUB_HAZARDS:-0}" ;;
+  hazards)
+    while (($#)); do
+      [[ $1 != --json-out ]] || printf '{}' >"$2"
+      shift
+    done
+    exit "${STUB_HAZARDS:-0}"
+    ;;
 esac
 STUB
 chmod +x "$tmp/rustynes"
@@ -62,7 +68,7 @@ expect "absolute path" 1 "must be relative" check INPUT_ROM="$tmp/outside.nes"
 expect "path that climbs out" 1 "leaves the workspace" check INPUT_ROM=../outside.nes
 expect "symlink that leads out" 1 "leaves the workspace" check INPUT_ROM=link.nes
 expect "line break" 1 "contains a line break" check INPUT_ROM=$'a\n::warning::x'
-expect "output that climbs out" 1 "output leaves" check "$rom" INPUT_OUTPUT=../out
+expect "output that climbs out" 1 "output contains '..'" check "$rom" INPUT_OUTPUT=../out
 expect "frames not a number" 1 "frames must be" check "$rom" INPUT_FRAMES='1; id'
 expect "frames zero" 1 "frames must be" check "$rom" INPUT_FRAMES=0
 expect "frames too many" 1 "frames must be" check "$rom" INPUT_FRAMES=216001
@@ -95,6 +101,13 @@ expect "both run when the first fails" 4 "[hazards]" test "$rom" INPUT_SCRIPT=ch
 expect "a hazard fails by default" 4 "::error title=RustyNES::the ROM depends" test "$rom" STUB_HAZARDS=4
 expect "a hazard can be a warning" 0 "::warning title=RustyNES::the ROM depends" \
   test "$rom" STUB_HAZARDS=4 INPUT_HAZARDS=warn
+expect "a report that cannot be written" 1 "hazards could not run" \
+  test "$rom" STUB_HAZARDS=1 INPUT_OUTPUT=unwritten
+expect "a killed analysis" 137 "hazards could not run" test "$rom" STUB_HAZARDS=137
+expect "another epoch, hazards only" 6 "another emulation epoch" \
+  test "$rom" INPUT_EPOCH=13 STUB_HAZARDS=6
+expect "the epoch reaches the hazard finder" 0 "my game.nes][--epoch][14]" \
+  test "$rom" INPUT_EPOCH=14
 expect "a warning does not hide an error" 1 "hazards could not run" \
   test "$rom" STUB_HAZARDS=1 INPUT_HAZARDS=warn
 
@@ -124,11 +137,27 @@ for path in link-in link-in/ link-in/sub; do
     test "$rom" INPUT_OUTPUT="$path"
   untouched "an output link inside ($path)"
 done
+expect "an output that climbs and returns" 1 "output contains '..'" \
+  test "$rom" INPUT_OUTPUT=build/../fresh
+expect "an output that climbs through a link" 1 "output contains '..'" \
+  test "$rom" INPUT_OUTPUT=link-in/../fresh
+expect "an output that is a file" 1 "output must be a new or empty directory" \
+  test "$rom" INPUT_OUTPUT=check.lua
+expect "an output under a file" 1 "output: cannot create a directory" \
+  test "$rom" INPUT_OUTPUT=check.lua/sub
+expect "the workspace as output" 1 "output leaves the workspace" test "$rom" INPUT_OUTPUT=.
+for path in new1/ ./new2 new3/a/b; do
+  expect "a new output ($path)" 0 "[--json-out]" test "$rom" INPUT_OUTPUT="$path"
+  [[ -f $work/$path/hazards.json ]] || {
+    echo "FAIL no report in $path"
+    failures=$((failures + 1))
+  }
+done
 ln -s missing "$work/dangling"
 expect "a dangling output link" 1 "output goes through a symbolic link" \
   test "$rom" INPUT_OUTPUT=dangling
 mkdir "$work/empty"
-expect "an empty output directory" 0 "[--json]" test "$rom" INPUT_OUTPUT=empty
+expect "an empty output directory" 0 "[--json-out][$work/empty/hazards.json]" test "$rom" INPUT_OUTPUT=empty
 [[ -f $work/empty/hazards.json ]] || {
   echo "FAIL no report in an empty output directory"
   failures=$((failures + 1))
@@ -160,6 +189,28 @@ LUA
     echo "FAIL no JSON report"
     failures=$((failures + 1))
   }
+  # The program's own rule, from the workspace as a pull request left it.
+  ln -s "$tmp/elsewhere" "$work/real-link"
+  for path in real-link real-link/ real-link/sub link-in/ dangling; do
+    got=0
+    (cd "$work" && "$real" test-rom clean.nes --script real.lua --frames 5 --out "$path") \
+      >/dev/null 2>&1 || got=$?
+    [[ $got == 1 ]] || {
+      echo "FAIL real: --out $path: exit $got"
+      failures=$((failures + 1))
+    }
+    untouched "real: --out $path"
+  done
+  for path in real-link/r.json link-in/r.json dangling real-link; do
+    got=0
+    (cd "$work" && "$real" hazards clean.nes --frames 5 --seeds 1 --json-out "$path") \
+      >/dev/null 2>&1 || got=$?
+    [[ $got == 1 ]] || {
+      echo "FAIL real: --json-out $path: exit $got"
+      failures=$((failures + 1))
+    }
+    untouched "real: --json-out $path"
+  done
   expect "real: a hazard fails" 4 "uninitialised RAM: HAZARD" test RUSTYNES_BIN="$real" \
     INPUT_ROM=uninit_ram.nes INPUT_HAZARD_FRAMES=20
 fi

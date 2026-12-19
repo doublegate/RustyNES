@@ -846,6 +846,10 @@ impl Nes {
             self.logs_mid_frame = false;
         }
         self.bus.power_cycle();
+        // What the old run did is not this one's history. The accesses of the
+        // reset below are, and stay.
+        #[cfg(feature = "debug-hooks")]
+        self.bus.clear_accesses();
         place(&mut self.bus);
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
@@ -1497,6 +1501,9 @@ impl Nes {
     /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — take the "frame finished" latch
     /// [`Self::run_frame`] stops on, so a caller that steps instructions can
     /// divide the run into the same frames.
+    ///
+    /// Poll it before each step, not only after: `run_frame` does, and a console
+    /// powers on with the latch set, so the first frame executes nothing.
     #[cfg(feature = "debug-hooks")]
     pub const fn take_frame_complete(&mut self) -> bool {
         self.bus.take_frame_complete()
@@ -1509,7 +1516,8 @@ impl Nes {
     /// This models no console: it stands in for "some other value was left on
     /// the bus", so that a program that uses undriven bits behaves differently
     /// and one that masks them does not. Like the alignment, it is for a
-    /// console of its own, never the running game's: nothing records it.
+    /// console of its own, never the running game's: nothing records it, and a
+    /// power cycle ends it.
     #[cfg(feature = "debug-hooks")]
     pub const fn set_open_bus_flip(&mut self, bits: u8) {
         self.bus.set_open_bus_flip(bits);
