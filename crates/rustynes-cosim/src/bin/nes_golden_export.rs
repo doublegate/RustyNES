@@ -16,7 +16,7 @@
 //! Game Genie codes -- so the `RustyNES_MiSTer` input and cheat gates have a
 //! golden to compare against; `--zapper` (v3.4.0) attaches an NES Zapper on
 //! `$4017` the same way. Each is recorded in the manifest (`four_score`,
-//! `vaus`, `genie`, `zapper`) only when given; see `DeviceArgs`.
+//! `vaus`, `genie`, `zapper`, `vs`) only when given; see `DeviceArgs`.
 //! `--vs` (v3.8.0) sets a Vs. System cabinet's inputs for the whole run: the DIP
 //! bank, the two coin switches, the service button and the PPU fitted.
 //! `--ext-audio-trace` (v3.4.0) writes the cartridge's expansion-audio output
@@ -53,6 +53,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rustynes_core::rustynes_mappers::VsPpuType;
 use rustynes_cosim::Oracle;
 use sha2::{Digest, Sha256};
 
@@ -259,8 +260,8 @@ fn parse_zapper_spec(spec: &str) -> Option<(u8, u8, bool)> {
 }
 
 /// Parse `--vs DIP:COIN:SERVICE:PPU`: two hex digits, `0` to `3`, `0` or `1`,
-/// and one hex digit or `-`. A reserved PPU number is refused: the oracle would
-/// run it as a 2C03, and the manifest would name a chip that does not exist.
+/// and one hex digit or `-`. A PPU number the NES 2.0 page has as "reserved" is
+/// refused: the oracle would run it as a 2C03 under a manifest that says otherwise.
 fn parse_vs_spec(spec: &str) -> Option<VsArgs> {
     let mut it = spec.split(':');
     let (dip, coin, service, ppu) = (it.next()?, it.next()?, it.next()?, it.next()?);
@@ -281,15 +282,11 @@ fn parse_vs_spec(spec: &str) -> Option<VsArgs> {
     };
     let ppu = match ppu {
         "-" => None,
-        "0" => Some(0x0),
-        "2" => Some(0x2),
-        "3" => Some(0x3),
-        "4" => Some(0x4),
-        "5" => Some(0x5),
-        "8" => Some(0x8),
-        "9" => Some(0x9),
-        "a" | "A" => Some(0xA),
-        "b" | "B" => Some(0xB),
+        _ if ppu.len() == 1 => {
+            let n = u8::from_str_radix(ppu, 16).ok()?;
+            VsPpuType::try_from_byte13_low_nibble(n)?;
+            Some(n)
+        }
         _ => return None,
     };
     Some(VsArgs {
@@ -312,6 +309,10 @@ fn parse_vs_spec(spec: &str) -> Option<VsArgs> {
 /// - **Four Score with `--vaus`.** The `NESdev` "Arkanoid controller" page: "No
 ///   version is compatible with four player adapters." The oracle would let the
 ///   paddle take over port 2 regardless, producing a stream no console can.
+/// - **`--vs` with `--four-score`, `--vaus` or `--zapper`.** A cabinet has its DIP
+///   switches, coin switches and service button on the `$4016` / `$4017` bits
+///   those devices answer on, and no socket for them, so one would hide the other.
+/// - **`--vs` with `--bios`.** A disk image is a Famicom's, never a cabinet's.
 /// - **Two Game Genie codes at one address.** The oracle keeps one code per
 ///   address, so the second REPLACES the first; the manifest would list a code
 ///   that was never active.
@@ -341,6 +342,19 @@ fn device_error(args: &Args) -> Option<String> {
             "--zapper occupies port 2 ($4017), which --vaus and --four-score also use".to_owned(),
         );
     }
+    // v3.8.0: see the list above.
+    if d.vs.is_some() {
+        if d.four_score.is_some() || d.vaus.is_some() || d.zapper.is_some() {
+            return Some(
+                "--vs sets the bits of $4016 and $4017 that --four-score, --vaus and --zapper \
+                 answer on, and a Vs. cabinet has no socket for them"
+                    .to_owned(),
+            );
+        }
+        if args.bios.is_some() {
+            return Some("--vs with --bios: a disk image has no Vs. cabinet".to_owned());
+        }
+    }
     let mut seen: Vec<u16> = Vec::with_capacity(d.genie.len());
     for code in &d.genie {
         let gc = match rustynes_core::GenieCode::new(code) {
@@ -363,12 +377,18 @@ fn device_error(args: &Args) -> Option<String> {
 /// Attach the requested devices and codes to a freshly constructed oracle.
 ///
 /// Called before a single cycle runs, so the first strobe of the run already
-/// sees them. Infallible once [`device_error`] has passed; the `Result` is the
-/// genie decoder's, kept rather than unwrapped so a future path that skips the
-/// validation fails with a message instead of a panic, and `--vs` on a cartridge
-/// that is no Vs. System's: the console ignores it there, so the manifest would
-/// record inputs that did nothing. Only the parsed cartridge can tell.
+/// sees them.
+///
+/// Once [`device_error`] has passed, one refusal is left: `--vs` on a cartridge
+/// that is no Vs. System's, which only the parsed cartridge can tell. The console
+/// ignores it there, so the manifest would record inputs that did nothing. It is
+/// checked before anything is attached. The genie decoder's error is kept rather
+/// than unwrapped, so that a future path that skips the validation fails with a
+/// message instead of a panic.
 fn apply_devices(o: &mut Oracle, d: &DeviceArgs) -> Result<(), String> {
+    if d.vs.is_some() && !o.nes().is_vs_system() {
+        return Err("--vs: the image's header does not declare a Vs. System".to_owned());
+    }
     if let Some(pads) = d.four_score {
         o.nes_mut().set_four_score(true);
         for (port, bits) in pads.iter().enumerate() {
@@ -388,9 +408,6 @@ fn apply_devices(o: &mut Oracle, d: &DeviceArgs) -> Result<(), String> {
             .set_zapper(1, u16::from(x), u16::from(y), trigger);
     }
     if let Some(vs) = d.vs {
-        if !o.nes().is_vs_system() {
-            return Err("--vs: the image's header does not declare a Vs. System".to_owned());
-        }
         let nes = o.nes_mut();
         nes.set_vs_dip(vs.dip);
         for acceptor in 0..2 {
@@ -400,9 +417,7 @@ fn apply_devices(o: &mut Oracle, d: &DeviceArgs) -> Result<(), String> {
         }
         nes.set_vs_service(vs.service);
         if let Some(n) = vs.ppu {
-            nes.set_vs_ppu_type(
-                rustynes_core::rustynes_mappers::VsPpuType::from_byte13_low_nibble(n),
-            );
+            nes.set_vs_ppu_type(VsPpuType::from_byte13_low_nibble(n));
         }
     }
     for code in &d.genie {
@@ -2151,6 +2166,7 @@ mod device_tests {
             ppu: Some(0xA),
         };
         assert_eq!(parse_vs_spec("a5:2:1:a"), Some(v));
+        assert_eq!(parse_vs_spec("A5:2:1:A"), Some(v));
         assert_eq!(
             parse_vs_spec("00:0:0:-"),
             Some(VsArgs {
@@ -2170,7 +2186,11 @@ mod device_tests {
             "+5:2:1:0",
             "a5:2:1:1",
             "a5:2:1:6",
+            "a5:2:1:7",
             "a5:2:1:c",
+            "a5:2:1:F",
+            "a5:2:1:g",
+            "a5:2:1:0a",
             "a5:2:1:",
             "a5:2:1:0:0",
         ] {
@@ -2185,9 +2205,44 @@ mod device_tests {
     }
 
     #[test]
+    fn vs_is_refused_with_whatever_shares_its_port_bits() {
+        let vs = parse_vs_spec("a5:2:1:a");
+        let alone = args(DeviceArgs {
+            vs,
+            genie: vec!["SXIOPO".to_owned()],
+            ..DeviceArgs::default()
+        });
+        assert_eq!(device_error(&alone), None);
+        for other in [
+            DeviceArgs {
+                four_score: Some([0; 4]),
+                ..DeviceArgs::default()
+            },
+            DeviceArgs {
+                vaus: Some((0x80, false)),
+                ..DeviceArgs::default()
+            },
+            DeviceArgs {
+                zapper: Some((0, 0, false)),
+                ..DeviceArgs::default()
+            },
+        ] {
+            assert_eq!(device_error(&args(other.clone())), None, "{other:?}");
+            let both = args(DeviceArgs { vs, ..other });
+            assert!(device_error(&both).is_some_and(|e| e.contains("--vs")));
+        }
+        let disk = Args {
+            bios: Some(std::path::PathBuf::from("/dev/null")),
+            ..alone
+        };
+        assert!(device_error(&disk).is_some_and(|e| e.contains("--bios")));
+    }
+
+    #[test]
     fn vs_inputs_reach_the_ports_and_the_ppu() {
-        // A program that stores $2002, $4016 and $4017 at $00-$02; NES 2.0 type
-        // 1 (Vs. System), PPU $0. `home` clears the console type.
+        // A program that stores $2002, $4016 and $4017 at $00-$02, over and over, so
+        // that a read long after power-on sees an input that did not hold; NES 2.0
+        // type 1 (Vs. System), PPU $0. `home` clears the console type.
         let rom = |home: bool| {
             let mut rom = strobe_rom();
             rom[7] = if home { 0x08 } else { 0x09 };
@@ -2195,23 +2250,29 @@ mod device_tests {
                 0xAD, 0x02, 0x20, 0x85, 0x00, // LDA $2002 ; STA $00
                 0xAD, 0x16, 0x40, 0x85, 0x01, // LDA $4016 ; STA $01
                 0xAD, 0x17, 0x40, 0x85, 0x02, // LDA $4017 ; STA $02
-                0x4C, 0x0F, 0x80, // JMP $800F (itself)
+                0x4C, 0x00, 0x80, // JMP $8000
             ];
             rom[16..16 + code.len()].copy_from_slice(&code);
             rom
         };
-        let run = |spec: &str| {
-            let mut o = rustynes_cosim::Oracle::new(&rom(false), 0).expect("rom");
+        let run_on = |image: &[u8], spec: &str| {
+            let mut o = rustynes_cosim::Oracle::new(image, 0).expect("rom");
             let d = DeviceArgs {
                 vs: parse_vs_spec(spec),
                 ..DeviceArgs::default()
             };
             assert!(d.vs.is_some());
             apply_devices(&mut o, &d).expect("attach");
-            o.advance_frames(2);
-            let ram = o.nes().bus().ram_bytes();
-            (ram[0] & 0x1F, ram[1] & 0x7C, ram[2] & 0xFC)
+            let mut read = |frames| {
+                o.advance_frames(frames);
+                let ram = o.nes().bus().ram_bytes();
+                (ram[0] & 0x1F, ram[1] & 0x7C, ram[2] & 0xFC)
+            };
+            let early = read(2);
+            assert_eq!(read(60), early, "{spec}: held for the whole run");
+            early
         };
+        let run = |spec: &str| run_on(&rom(false), spec);
         // `Vs. System`: $4016 is PCCD DS0B -- coins in bits 6-5, DIP 2 and 1 in
         // bits 4-3, service in bit 2; $4017 bits 7-2 are DIP 8 to 3.
         assert_eq!(run("00:0:0:0").1, 0x00);
@@ -2220,10 +2281,21 @@ mod device_tests {
         assert_eq!(run("fc:0:0:0").2, 0xFC);
         assert_eq!(run("00:1:0:0").1, 0x20);
         assert_eq!(run("00:2:0:0").1, 0x40);
+        assert_eq!(run("00:3:0:0").1, 0x60);
         assert_eq!(run("00:0:1:0").1, 0x04);
         // The chip: the 2C05-03 and -04 identify themselves in `$2002`.
         assert_eq!(run("00:0:0:a").0, 0x1C);
         assert_eq!(run("00:0:0:b").0, 0x1B);
+        // `-` keeps the header's chip, and the manifest says `-`; a number replaces it.
+        let mut named = rom(false);
+        named[13] = 0x0A;
+        assert_eq!(run_on(&named, "00:0:0:-").0, 0x1C);
+        assert_eq!(run_on(&named, "00:0:0:b").0, 0x1B);
+        let kept = DeviceArgs {
+            vs: parse_vs_spec("0F:3:0:-"),
+            ..DeviceArgs::default()
+        };
+        assert_eq!(device_block(&kept), "vs           = 0f:3:0:-\n");
 
         let mut o = rustynes_cosim::Oracle::new(&rom(true), 0).expect("rom");
         let d = DeviceArgs {
