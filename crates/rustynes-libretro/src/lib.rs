@@ -2507,13 +2507,14 @@ const FDS_RAM_WINDOW: usize = 0x8000;
 ///   (`Nes::has_battery`); volatile work RAM is described with no flag, so it
 ///   stays visible and is not mistaken for a save.
 /// * **CIRAM**: nametable RAM on the PPU's own bus, in a named `"PPU"` space.
+///   A four-screen machine's other 2 KiB follows at `$2800` (v3.8.0).
 ///
 /// Every descriptor points at the same fixed-size buffer the legacy
 /// `retro_get_memory_data` path exposes, and libretro.h's "the same byte, the
 /// same pointer" rule holds because both PRG-RAM views use the buffer's base
 /// with an `offset`.
 fn memory_descriptors(nes: &mut Nes) -> Vec<retro_memory_descriptor> {
-    let mut descriptors = Vec::with_capacity(5);
+    let mut descriptors = Vec::with_capacity(6);
     let wram = nes.wram_mut();
     descriptors.push(retro_memory_descriptor {
         flags: u64::from(RETRO_MEMDESC_SYSTEM_RAM),
@@ -2586,6 +2587,20 @@ fn memory_descriptors(nes: &mut Nes) -> Vec<retro_memory_descriptor> {
         len: vram.len(),
         addrspace: PPU_ADDRSPACE.as_ptr(),
     });
+    // v3.8.0: the other two screens of a four-screen machine, where they are on
+    // the same bus. CIRAM then keeps `$2000-$27FF` alone.
+    if let Some(ram) = nes.four_screen_ram_mut() {
+        descriptors.push(retro_memory_descriptor {
+            flags: u64::from(RETRO_MEMDESC_VIDEO_RAM),
+            ptr: ram.as_mut_ptr().cast::<std::os::raw::c_void>(),
+            offset: 0,
+            start: 0x2800,
+            select: 0,
+            disconnect: 0,
+            len: ram.len(),
+            addrspace: PPU_ADDRSPACE.as_ptr(),
+        });
+    }
     descriptors
 }
 
@@ -3641,6 +3656,26 @@ mod tests {
                 },
             })
             .collect()
+    }
+
+    /// The PPU's nametables are 2 KiB at `$2000`, and 2 KiB more at `$2800` on a
+    /// four-screen machine (v3.8.0).
+    #[test]
+    fn a_four_screen_machine_describes_all_four_nametables() {
+        for (flags6, want) in [
+            (0x40u8, vec![(0x2000usize, 0x800usize)]),
+            (0x48, vec![(0x2000, 0x800), (0x2800, 0x800)]),
+        ] {
+            let mut rom = vec![0u8; 16 + 2 * 0x4000 + 0x2000];
+            rom[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, flags6, 0]);
+            let mut nes = Nes::from_rom(&rom).expect("mapper 4");
+            let ppu: Vec<_> = views(&memory_descriptors(&mut nes))
+                .into_iter()
+                .filter(|d| d.addrspace == "PPU")
+                .map(|d| (d.start, d.len))
+                .collect();
+            assert_eq!(ppu, want, "flags 6 = {flags6:#04x}");
+        }
     }
 
     /// Check one console's descriptors against libretro.h and the battery

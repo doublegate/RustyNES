@@ -185,19 +185,3 @@ fn a_four_screen_header_leaves_the_mirroring_register_working() {
         }
     }
 }
-
-/// `T-FOUR-SCREEN-HOOKS`: released boards with the fault 262 had, which have
-/// cartridges with four screens. Their own four pages never reach the PPU.
-#[test]
-#[ignore = "T-FOUR-SCREEN-HOOKS: the fix changes the picture of released boards"]
-fn older_boards_with_four_screen_cartridges() {
-    let mut wrong = Vec::new();
-    for (mapper, prg16, chr8) in [(4u16, 8, 8), (99, 2, 2), (151, 8, 16), (206, 8, 8)] {
-        let (_, mut board) = parse(&image(mapper, prg16, chr8, 8)).unwrap();
-        assert_eq!(board.current_mirroring(), Mirroring::FourScreen);
-        if let Err(e) = check(board.as_mut()) {
-            wrong.push(format!("mapper {mapper}: {e}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}

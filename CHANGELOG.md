@@ -110,6 +110,27 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **Games with four screens show all four.** A few cartridges and every Vs. System
+  cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
+  had ignored it: what a game drew there landed on the screen in view. On mapper 4
+  a racing game had sea and sky where its road belongs; on mapper 99 the title and
+  attract screens overprinted each other; on mapper 151 a title picture was
+  missing; on mapper 206 walls stood in the wrong places. If walls or scenery from
+  another screen still show up, the file may not mention the memory: choose
+  `FourScreen` in the ROM Database editor. That setting now works for every
+  cartridge except those with screen memory of their own. Save states of these games
+  from v3.7.6 or earlier load and look as they did until the game redraws, except on
+  a mapper 75 cartridge wired for four screens, where a state made after the game had
+  set its mirroring is refused.
+- **The ROM Database editor no longer applies a mirroring the next load would
+  refuse.** On a cartridge that switches its own mirroring, the value took effect at
+  once, broke the picture, and was gone after reopening the game. The editor now says
+  why a value is not applied. It also opens for a game given on the command line
+  and in the browser, where it had said "No cartridge loaded".
+- **Mapper 88 and 154 images marked with the header's old "alternative nametables"
+  bit** run as the board they come from, mapper 154. Its status panel was repeated
+  in the middle of the playfield. Save states of such an image from v3.7.6 or
+  earlier are refused: they do not say which screen the game had selected.
 - **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
   and the two frame buttons, had characters the app's fonts do not hold.
 - **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
@@ -1221,12 +1242,12 @@ cycle-accurate core later replaced.
   paths, so the runner's `~/actions-runner/...` tree no longer appears inside
   the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
   workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
-  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
-  a small diff too. The dropped-round reader drains its input (no SIGPIPE
-  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
-  dies, and the denied-target log keeps printable ASCII only and records no
-  blank targets. The selftest grows from 436 to 456 checks; each new check was confirmed by a reverting
-  mutant.
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS`
+  caps the base budget on a small diff too. The dropped-round reader drains
+  its input (no SIGPIPE under `pipefail`), the in-jail egress bridge stops
+  waiting when `socat` dies, and the denied-target log keeps printable ASCII
+  only and records no blank targets. The selftest grows from 436 to 456
+  checks; each new check was confirmed by a reverting mutant.
 
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the

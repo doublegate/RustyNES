@@ -1585,6 +1585,10 @@ impl Mapper for Rainbow {
         u16::from(bank & 1) * 0x400 + (addr & 0x03FF)
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         Some(self.nt_view(addr))
     }

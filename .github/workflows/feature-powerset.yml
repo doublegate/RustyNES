@@ -47,7 +47,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
         with:
-          cache-key: feature-powerset
+          # 555 MB saved once a week into the budget every PR restores from,
+          # for nothing: 612 s with the cache, 598 and 628 s without it
+          # (T-CI-MAIN-CACHE-SIZE).
+          cache: "false"
       - uses: taiki-e/install-action@v2.91.1
         with:
           tool: cargo-hack

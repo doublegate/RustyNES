@@ -258,6 +258,10 @@ impl Mapper for Nes4mrom512 {
         true
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         Some(self.ppu_ram[Self::ppu_offset(addr)])
     }
