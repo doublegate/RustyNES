@@ -194,7 +194,7 @@ struct Collector<'a> {
     pictures: BTreeMap<u64, String>,
     audio: Sha256,
     wav: Option<WavWriter>,
-    out: Option<&'a OutputDir>,
+    out: Option<OutputDir>,
 }
 
 impl Collector<'_> {
@@ -210,7 +210,7 @@ impl Collector<'_> {
         if self.points.binary_search(&self.frame).is_ok() {
             let picture = nes.framebuffer();
             let hash = hex::encode(Sha256::digest(picture));
-            if let Some(dir) = self.out {
+            if let Some(dir) = &self.out {
                 dir.write(&format!("frame-{:06}.png", self.frame), &png_of(picture)?)?;
             }
             self.pictures.insert(self.frame, hash);
@@ -375,22 +375,24 @@ fn run_inner(args: &RomTestArgs) -> Result<String, Failure> {
         return Err(why.to_owned().into());
     }
     let mut nes = load(&args.rom, None, DEFAULT_RATE)?;
-    let out = args.out.as_deref().map(OutputDir::claim).transpose()?;
-    let wav = out.as_ref().map(open_audio).transpose()?;
     #[cfg_attr(not(feature = "scripting"), allow(unused_mut))]
     let mut broke: Option<String> = None;
     let (ran, seen) = drive(
         &mut nes,
         args.movie.as_deref(),
         frames,
+        // Once a movie is known to play on this ROM, and not before: a run that
+        // cannot start leaves nothing behind.
         |_| {
+            let out = args.out.as_deref().map(OutputDir::claim).transpose()?;
+            let wav = out.as_ref().map(open_audio).transpose()?;
             Ok(Collector {
                 frame: 0,
                 points: &points,
                 pictures: BTreeMap::new(),
                 audio: Sha256::new(),
                 wav,
-                out: out.as_ref(),
+                out,
             })
         },
         |nes, seen| {
@@ -604,6 +606,26 @@ mod tests {
         let (code, message) = with_script("local x = 1");
         assert_eq!(code, EXIT_ERROR);
         assert!(message.contains("registers no callback"), "{message}");
+    }
+
+    /// A run whose movie cannot be played creates no output.
+    #[test]
+    fn a_movie_that_cannot_play_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let (movie, out) = (dir.path().join("m.rnm"), dir.path().join("out"));
+        std::fs::write(&movie, "not a movie").unwrap();
+        let (code, message) = inner(&RomTestArgs {
+            rom: clean_rom(),
+            movie: Some(movie),
+            golden: Some(dir.path().join("g.json")),
+            bless: true,
+            frames: Some(5),
+            out: Some(out.clone()),
+            ..RomTestArgs::default()
+        });
+        assert_eq!(code, EXIT_ERROR);
+        assert!(message.contains("not a valid movie"), "{message}");
+        assert!(!out.exists());
     }
 
     /// What a script printed before it failed to load is how its author finds

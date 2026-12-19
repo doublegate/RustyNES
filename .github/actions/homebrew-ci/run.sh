@@ -116,7 +116,6 @@ validate() {
 }
 
 build() {
-  [[ $(uname -s) == Linux ]] || fail "this action runs on Linux runners"
   # rustup, which the runner image carries, reads rust-toolchain.toml here.
   cd "$root"
   cargo build --release --locked -p rustynes-frontend --features scripting --bin rustynes
@@ -187,6 +186,8 @@ run_tests() {
   return "$first"
 }
 
+# Before any command: what they run uses GNU options and Linux libraries.
+[[ $(uname -s) == Linux ]] || fail "this action runs on Linux runners"
 case ${1:-} in
   check) validate ;;
   build) build ;;
