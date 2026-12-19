@@ -13,7 +13,9 @@
 //!   $4100 read   D~[J... ....]   the title jumper
 //! ```
 //!
-//! The register's mask is "unknown, but probably $C100"; that is the one used. The
+//! The register's mask is "unknown, but probably $C100"; that is the one used, in
+//! `$4100-$5FFF`. Taken literally it would also decode in `$6000-$7FFF`, where the
+//! page has nothing and an empty cartridge floats. The
 //! nametables are always four separate pages ("4 KiB of additional VRAM for
 //! four-screen mirroring"), so `$A000` and the header's bit change nothing.
 //!
@@ -90,9 +92,9 @@ impl SachenShero {
         })
     }
 
-    /// `$4100` under the page's probable mask `$C100`.
+    /// `$4100` under the page's probable mask `$C100`, below `$6000` only.
     const fn is_register(addr: u16) -> bool {
-        addr >= 0x4100 && addr & 0xC100 == 0x4100
+        addr >= 0x4100 && addr < 0x6000 && addr & 0x0100 != 0
     }
 
     /// The 8 KiB PRG bank for `addr` (`$8000-$FFFF`), before the mirror.
@@ -136,12 +138,6 @@ impl Mapper for SachenShero {
     /// The jumper drives bit 7 alone.
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
         if addr < 0x8000 { 0x80 } else { 0xFF }
-    }
-
-    /// The register's mask reaches `$6000-$7FFF`, where the bus asks for the
-    /// driven bits only of a board that says so.
-    fn may_drive_partial_prg(&self) -> bool {
-        true
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
@@ -308,9 +304,9 @@ mod tests {
     #[test]
     fn m262_register_decode_and_jumper() {
         let mut m = board();
-        m.cpu_write(0x7FFF, 8);
+        m.cpu_write(0x5FFF, 8);
         assert_eq!(m.ppu_read(0x0001), 1, "a mirror");
-        for a in [0x4200u16, 0x5000, 0x6000] {
+        for a in [0x4200u16, 0x5000, 0x6000, 0x7FFF] {
             m.cpu_write(a, 0);
             assert_eq!(m.ppu_read(0x0001), 1, "{a:#06x} is not decoded");
             assert!(m.cpu_read_unmapped(a));

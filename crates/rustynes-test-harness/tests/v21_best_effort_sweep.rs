@@ -201,26 +201,24 @@ fn synth_for(id: u16) -> Vec<u8> {
         55 | 81 | 106 | 117 | 171 | 174 | 190 | 262 | 300 | 332 | 389 | 487 | 512 => {
             synth_rom(id, 0, 16, 4)
         }
-        // These power on inside the first 128 KiB, so that is the image: the
-        // outer bank of 287, 331 and 516, and the internal ROM of 188, whose
-        // 256 KiB image would be two ROMs.
-        188 | 287 | 516 => synth_rom(id, 0, 8, 0),
-        331 => synth_rom(id, 0, 8, 4),
-        // 266 powers on in 32 KiB bank 0.
-        266 => synth_rom(id, 0, 2, 4),
         // 304 (UNL-SMB2J) addresses 32 to 48 KiB of PRG and refuses more.
         304 => synth_rom(id, 0, 2, 0),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
         // banks 0/1 at $8000/$C000, so 2 x 16 KiB is its whole power-on window.
-        59 => synth_rom(id, 0, 2, 4),
+        // 266 powers on in 32 KiB bank 0.
+        59 | 266 => synth_rom(id, 0, 2, 4),
         // 558 (Yànchéng YC-03-09) boots in 32 KiB PRG bank #3 -- its mode
         // register clears bit 2 on reset, which holds PRG A15/A16 high. 8 x
         // 16 KiB (4 x 32 KiB) makes bank #3 the last bank, the shape
         // `m558_yc0309.rs`'s `reset_boots_in_bank_three_and_the_vector_
         // comes_from_it` pins.
-        558 => synth_rom(id, 0, 8, 0),
-        // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG.
-        319 => synth_rom(id, 0, 8, 4),
+        // 188, 287 and 516 power on inside the first 128 KiB, so that is the
+        // image: the outer bank of the last two, and the internal ROM of 188,
+        // whose 256 KiB image would be two ROMs.
+        188 | 287 | 516 | 558 => synth_rom(id, 0, 8, 0),
+        // HP-898F 319 is CHR-ROM only and addresses at most 8 x 16 KiB PRG; 331
+        // powers on in the first 128 KiB.
+        319 | 331 => synth_rom(id, 0, 8, 4),
         // 103, 125 and 522 map PRG-RAM at $C000, where the fixture usually
         // runs, so theirs runs in the fixed ROM at $E000.
         _ if entry_for(id) != boot_sentinel::DEFAULT_ENTRY => {
