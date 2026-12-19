@@ -1259,7 +1259,7 @@ mod tests {
         ));
     }
 
-    /// v3.8.0: a state saved by v3.7.5 carries a second high-pass, at 440 Hz or 1 Hz
+    /// v3.7.6: a state saved by v3.7.5 carries a second high-pass, at 440 Hz or 1 Hz
     /// by model, with its history. Loading it must not bring the stage back, at any
     /// sample rate, and the loaded machine must snapshot as it would have itself.
     #[test]

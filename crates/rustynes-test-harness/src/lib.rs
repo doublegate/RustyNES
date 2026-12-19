@@ -13,6 +13,7 @@ pub mod access_dot;
 pub mod accuracy_coin;
 pub mod accuracy_coin_catalog;
 pub mod accuracy_coin_subtest;
+pub mod baseline_id;
 mod blargg;
 mod nes_runner;
 mod nestest;

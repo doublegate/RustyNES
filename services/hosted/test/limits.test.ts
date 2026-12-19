@@ -6,7 +6,7 @@
 // than two windows after the entry was created.
 
 import { describe, expect, it } from "vitest";
-import { WindowLimiter } from "../src/limits";
+import { WindowLimiter, hostOf, ipKey } from "../src/limits";
 
 const MIN = 60_000;
 
@@ -37,5 +37,39 @@ describe("WindowLimiter retention", () => {
     }
     // "a" expired at t0 + MIN and was pruned there; "b" is live.
     expect(l.size).toBe(1);
+  });
+});
+
+describe("hostOf", () => {
+  it("leaves an IPv4 address as it is, however it is written", () => {
+    for (const ip of ["192.0.2.1", "::ffff:192.0.2.1", "::ffff:c000:201", "0:0:0:0:0:ffff:192.0.2.1"]) {
+      expect(hostOf(ip)).toBe("192.0.2.1");
+    }
+  });
+
+  it("takes an IPv6 address to its /64", () => {
+    for (const ip of ["2001:db8:1:2::1", "2001:0DB8:0001:0002:ffff:ffff:ffff:ffff", "2001:db8:1:2:0:0:0:0"]) {
+      expect(hostOf(ip)).toBe("2001:db8:1:2::/64");
+    }
+    expect(hostOf("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(hostOf("::1")).toBe("0:0:0:0::/64");
+  });
+
+  it("keeps anything else whole rather than guess", () => {
+    for (const ip of ["unknown", "", "1::2::3", "2001:db8", "g::1", "::ffff:300.0.2.1", "1:2:3:4:5:6:7:8:9"]) {
+      expect(hostOf(ip)).toBe(ip);
+    }
+  });
+
+  it("keeps the key an IPv4 caller has always had, so a deploy resets nobody's window", async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("salt|192.0.2.1"));
+    const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    expect(await ipKey("192.0.2.1", "salt")).toBe(hex.slice(0, 32));
+  });
+
+  it("gives two addresses in one /64 one key, and two /64s two", async () => {
+    const key = await ipKey("2001:db8:1:2::1", "salt");
+    expect(await ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "salt")).toBe(key);
+    expect(await ipKey("2001:db8:1:3::1", "salt")).not.toBe(key);
   });
 });

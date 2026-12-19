@@ -40,15 +40,6 @@ cycle-accurate core later replaced.
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
 
-### Changed
-
-- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
-  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
-  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
-  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
-  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
-  and netplay peers from v3.7.5 and earlier are refused.
-
 ### Fixed
 
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
@@ -59,11 +50,96 @@ cycle-accurate core later replaced.
 - **The coverage tool knows prefixed UNIF names.** `scripts/coverage/coverage.py`
   looked a dump's board name up exactly as written, so `BMC-T-262` was reported
   as unknown while the table had `T-262`.
+- **The hosted netplay service counts an IPv6 caller by its network.** Each
+  address used to have limits of its own, and an IPv6 customer has at least 2^64
+  of them, so one caller could use up the daily allowances everyone shares.
+  Players on IPv4 are counted as before.
+
+## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
+
+### Fixed
+
+- **In-game saves to Famicom Disk System disks failed with ERR 24, and now
+  work.** Every older release we tried, from v1.2.0 to v3.7.5, failed. The drive
+  wrote a saved block in the wrong place, so the game read the old one back. It
+  now writes real gaps and the controller's own checksum, a rewritten block
+  replaces the old one, and a file added after the last one is kept in the saved
+  disk. A write cut off halfway leaves the rest of the saved disk as it was, and
+  a save that does not fit fails as on a full disk instead of being lost later.
+  An automatic save that lands in the middle of a write is followed by another,
+  and a write under way when the disk is changed does not go on over the new one.
+  One game that stopped at "PLEASE WAIT" for ever now asks for side B and plays.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
+- **Disk System registers and sound match the hardware more closely.** Write-only
+  registers read back as open bus, as do the top bits of the wave table, `$4030`
+  reports the nametable arrangement, and disabling the disk registers resets
+  them. In the sound, a volume change waits for the start of the waveform, and
+  the quieter master volumes no longer lose steps. The modulator's forced-step
+  bit works, and the wave runs on while a game rewrites it. Disabling the sound
+  registers now silences the channel. The drive reports a block that fails its
+  checksum, and the sound chip's test registers are live.
+- **A save state taken while a Disk System game is writing keeps every byte.**
+  Bytes written outside the blocks of the `.fds` image, to a gap or a checksum,
+  were lost across a save and restore. The state now carries the disk surface
+  itself (FDS state version 6); states from versions 4 and 5 still load.
+- **A Lua script's WebSocket can no longer grow memory without limit.** A script
+  that sent faster than the other side read kept every message. At most 1,024
+  messages and 4 MiB now wait; past that `comm.ws_send` drops the new message
+  and the first drop is reported (`T-SCRIPT-WS-BOUNDS`).
+- **A special file in an HD pack no longer hangs the load.** HD packs and their
+  audio now open regular files only, and a pack folder's images and tracks have
+  the 64 MiB per-file limit an archive's entries already had
+  (`T-HDPACK-REGULAR-FILE`).
+- **`dump-check` no longer stalls on a malformed DAT.** Decoding an attribute
+  full of `&` took time proportional to the square of its length; it is now
+  linear, with the same result (`T-DUMPCHECK-UNESCAPE`).
+- **The MCP server's `observe` shows the nametable the game has selected.** It
+  always showed the first one (`T-MCP-OBSERVE-NAMETABLE`).
+- **The debugger's nametable view is steady during an MMC5 vertical split.**
+  Stopping inside the split drew all four tables from the split's data. They now
+  show the board's own mapping wherever the emulation stopped, and a fifth
+  choice shows the split's table (`T-DEBUGGER-MMC5-SPLIT-PEEK`). On mapper 163
+  opening the view could change the picture of the running game; it no longer
+  touches the board.
+- **Review findings on the v3.6.0 debugger and ripper** (`T-DAP-REVIEW-631`).
+  - Stepping over or out of a call, and the recorded call stack, are right when
+    the 6502's stack pointer wraps below `$00`. Stepping out could run for ever.
+  - `nsf-rip` follows the same wrap, and recognises a driver the game calls
+    several times a frame, or an init it runs more than once.
+  - The GDB stub takes compound `vCont` packets, which GDB sends for an ordinary
+    step, and no longer reports a breakpoint as an interrupt when the two
+    coincide.
+  - `rustynes stems` names the file when writing a track fails.
+  - Android: audio from before an interruption no longer plays when focus
+    returns. iOS: a failed save says why, and a write that makes no progress
+    ends as an error.
+- **Debugging a Lua script over DAP: the open follow-ups** (`T-LUA-DAP-FOLLOWUPS`).
+  - A step belongs to its function and coroutine. `next` on
+    `emu.frameadvance()` ends on the driver's next line a frame later, a tail
+    call or a resumed coroutine is stepped over, and stepping out of one
+    callback stops in the next one of the same frame.
+  - Pausing the Lua thread no longer ends a step of the 6502, and continuing
+    from a Lua stop no longer lets an old one stop later.
+  - The Lua thread exits when the script has nothing left to run.
+  - Clients that number lines or columns from 0 are converted for, and scripts
+    with carriage-return line ends take breakpoints on every line.
+  - A list of variables that was cut says so.
+- **`nsf-rip` finds more drivers and inits.** A music driver or a setup routine
+  that the game calls several times is found, and one in RAM no longer stops the
+  rip: the no-op init is kept (#774 and this release's own fix).
+
+### Changed
+
+- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
+  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
+  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
+  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
+  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
+  and netplay peers from v3.7.5 and earlier are refused.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 

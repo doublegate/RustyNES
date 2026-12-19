@@ -37,7 +37,7 @@ enum Tab {
 /// Persistent state of the PPU panel.
 pub struct PpuPanelState {
     tab: Tab,
-    /// Which nametable to display (0..=3).
+    /// Which nametable to display (0..=3, or [`NT_SPLIT`]).
     nt_index: u8,
     /// Cached pattern textures (left + right).
     pattern_tex: [Option<egui::TextureHandle>; 2],
@@ -363,6 +363,10 @@ fn scanline_tab(ui: &mut egui::Ui, nes: &mut Nes) {
         });
 }
 
+/// `nt_index` for the board's split-screen region
+/// ([`Nes::split_nametable_rgba`]) rather than one of the four nametables.
+const NT_SPLIT: u8 = 4;
+
 fn nametables_tab(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -374,8 +378,20 @@ fn nametables_tab(
         for nt in 0..4u8 {
             ui.selectable_value(&mut state.nt_index, nt, format!("NT{nt}"));
         }
+        // v3.7.6: the MMC5's vertical split has a nametable of its own, in
+        // ExRAM, that none of the four shows.
+        if nes.has_split_nametable() {
+            ui.selectable_value(&mut state.nt_index, NT_SPLIT, "Split")
+                .on_hover_text("The split region's own nametable, unscrolled. Read only.");
+        } else if state.nt_index == NT_SPLIT {
+            state.nt_index = 0;
+        }
     });
-    let rgba = nes.nametable_rgba(state.nt_index);
+    let split = state.nt_index == NT_SPLIT;
+    let rgba = split
+        .then(|| nes.split_nametable_rgba())
+        .flatten()
+        .unwrap_or_else(|| nes.nametable_rgba(state.nt_index));
     let image = ColorImage::from_rgba_unmultiplied([256, 240], &rgba);
     let handle = state.nametable_tex.get_or_insert_with(|| {
         ctx.load_texture(
@@ -390,8 +406,9 @@ fn nametables_tab(
     // v1.7.0 "Forge" Workstream A1 — nametable tile/attribute editor. Click a
     // cell (32x30 grid) to select it, then queue a gated writeback for the
     // tile byte (NT) and/or the 2-bit attribute (packed in the attribute
-    // table). Only active while editing.
-    if state.a1.enabled {
+    // table). Only active while editing, and not on the split's table, which is
+    // not at a PPU address the writeback could name.
+    if state.a1.enabled && !split {
         let rect = response.rect;
         if response.clicked()
             && let Some(pos) = response.interact_pointer_pos()

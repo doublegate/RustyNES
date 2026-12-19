@@ -16,7 +16,8 @@ mod common;
 
 use base64::Engine as _;
 use common::{AFTER_READ_PC, LOOP_END_PC, call, host, ok, p1};
-use rustynes_mcp::session::replay_rnm;
+use rustynes_mcp::host::Host;
+use rustynes_mcp::session::{Session, SessionConfig, replay_rnm};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -282,6 +283,32 @@ fn every_declared_tool_dispatches_and_nothing_else_does() {
         );
     }
     let _ = call(&h, "pause", Value::Null);
+}
+
+/// `T-MCP-OBSERVE-NAMETABLE`: `observe` shows the nametable the game's
+/// PPUCTRL base bits select, not always table 0.
+#[test]
+fn observe_reports_the_selected_nametable() {
+    for base in 0u8..4 {
+        // NROM-256: `LDA #base / STA $2000 / JMP $8000`, repeated for ever
+        // because the PPU ignores `$2000` until it has warmed up.
+        let mut rom = vec![0u8; 16 + 0x8000 + 0x2000];
+        rom[..6].copy_from_slice(b"NES\x1a\x02\x01");
+        rom[16..24].copy_from_slice(&[0xA9, base, 0x8D, 0x00, 0x20, 0x4C, 0x00, 0x80]);
+        rom[16 + 0x7FFC..16 + 0x7FFE].copy_from_slice(&[0x00, 0x80]);
+        let h = Host::new(Session::new(SessionConfig { rom, out_dir: None }).expect("loads"));
+        ok(&h, "step_frames", json!({ "frames": 4 }));
+        let out = call(&h, "observe", json!({ "layers": ["nametable"] })).unwrap();
+        let want = format!(
+            "nametable {base} (${:04X})",
+            0x2000 + 0x400 * u16::from(base)
+        );
+        assert!(
+            out.texts[0].starts_with(&want),
+            "wanted {want}, got {}",
+            out.texts[0].lines().next().unwrap_or_default()
+        );
+    }
 }
 
 #[test]

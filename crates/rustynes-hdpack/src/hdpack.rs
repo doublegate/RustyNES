@@ -58,6 +58,7 @@ use std::path::Path;
 
 use rustynes_ppu::{HD_CHR_RAM, HD_TILE_NONE, HdTileSource};
 
+use crate::bounded_read::{read_limited, regular_file_metadata};
 use crate::hd_audio::{HdAudioDecl, TrackKind, parse_audio_decl};
 
 /// NES visible framebuffer dimensions (were the frontend's `gfx` constants).
@@ -526,12 +527,20 @@ impl HdPack {
     /// Load an HD-pack from a folder containing `hires.txt`, or from a `.zip`
     /// archive containing one. Returns `None` if no `hires.txt` is found or it
     /// parses to zero usable rules.
+    ///
+    /// Only regular files are opened: a FIFO or a device in the pack's place,
+    /// or in a pack folder, is refused before `open`, which is where a FIFO
+    /// blocks until a writer appears. Every file read whole is capped, in a
+    /// folder as in an archive (`MAX_HIRES_BYTES`, `MAX_HD_ENTRY_BYTES`).
+    /// The archive file itself has no cap: it is read through a seeking reader
+    /// one entry at a time, and large packs are ordinary.
     #[must_use]
     pub fn load(path: &Path) -> Option<Self> {
         let is_zip = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
         if is_zip {
+            regular_file_metadata(path).ok()?;
             Self::load_zip_from_reader(std::fs::File::open(path).ok()?, MAX_HD_PACK_BYTES)
         } else {
             Self::load_folder(path, MAX_HD_PACK_BYTES)
@@ -549,13 +558,14 @@ impl HdPack {
     /// `budget` is the decoded RGBA bytes the whole pack may hold
     /// ([`MAX_HD_PACK_BYTES`] outside tests); see [`decode_png`].
     fn load_folder(dir: &Path, mut budget: u64) -> Option<Self> {
-        let hires = read_hires(std::fs::File::open(dir.join("hires.txt")).ok()?)?;
+        let hires =
+            String::from_utf8(read_limited(&dir.join("hires.txt"), MAX_HIRES_BYTES).ok()?).ok()?;
         let parsed = parse_hires(&hires);
         let mut images = Vec::with_capacity(parsed.image_names.len());
         for name in &parsed.image_names {
             // Reject any name that would escape the pack dir (path traversal).
             let decoded = sanitize_image_name(name)
-                .and_then(|safe| std::fs::read(dir.join(safe)).ok())
+                .and_then(|safe| read_limited(&dir.join(safe), MAX_HD_ENTRY_BYTES).ok())
                 .and_then(|b| decode_png(&b, &mut budget));
             images.push(decoded);
         }
@@ -852,7 +862,7 @@ fn sanitize_image_name(name: &str) -> Option<&str> {
 /// a zip bomb / corrupt archive before it can OOM us — replacement images are at
 /// most a few MiB. Mirrors `app.rs::extract_rom_from_zip`'s cap: both the
 /// declared size AND the actual read are bounded, since the declared size can lie.
-const MAX_HD_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_HD_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// v2.9.0 NF-04 — the most bytes of `hires.txt` either loader reads. The rule
 /// file was the one pack input with no bound: images were capped per entry and
@@ -862,7 +872,7 @@ const MAX_HD_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 /// rule file would load as a different, partial pack.
 const MAX_HIRES_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Read a `hires.txt` stream, refusing one over [`MAX_HIRES_BYTES`] or not
+/// Read an archive's `hires.txt` entry, refusing one over [`MAX_HIRES_BYTES`] or not
 /// UTF-8. Reads at most one byte past the cap, whatever size the source claims.
 fn read_hires(r: impl std::io::Read) -> Option<String> {
     let mut buf = Vec::new();
@@ -2877,6 +2887,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!over, "folder: over the cap");
         assert!(control, "folder: control");
+    }
+
+    /// `T-HDPACK-REGULAR-FILE`: a FIFO anywhere a pack file is expected is
+    /// refused instead of blocking the load in `open`. Each load runs on its
+    /// own thread with a deadline, so a regression fails rather than hangs.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_a_pack_does_not_hang_the_load() {
+        fn fifo(p: &Path) {
+            let made = std::process::Command::new("mkfifo").arg(p).status();
+            assert!(made.expect("mkfifo runs").success());
+        }
+        fn loads(p: &Path, what: &str) -> bool {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = p.to_path_buf();
+            std::thread::spawn(move || tx.send(HdPack::load(&p).is_some()));
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("{what}: the load blocked"))
+        }
+        let hires = "<ver>106\n<scale>2\n<img>t0.png\n<tile>0,00000000000000000000000000000000,0F162736,0,0,1,N\n";
+        let tmp = tempfile::tempdir().unwrap();
+
+        let good = tmp.path().join("good");
+        std::fs::create_dir(&good).unwrap();
+        std::fs::write(good.join("hires.txt"), hires).unwrap();
+        std::fs::write(good.join("t0.png"), gray_png(64, 64)).unwrap();
+        assert!(
+            loads(&good, "control"),
+            "the same pack of plain files loads"
+        );
+
+        let rules = tmp.path().join("rules");
+        std::fs::create_dir(&rules).unwrap();
+        fifo(&rules.join("hires.txt"));
+        assert!(!loads(&rules, "hires.txt"));
+
+        let image = tmp.path().join("image");
+        std::fs::create_dir(&image).unwrap();
+        std::fs::write(image.join("hires.txt"), hires).unwrap();
+        fifo(&image.join("t0.png"));
+        assert!(!loads(&image, "image"), "its only rule lost its image");
+
+        let zip = tmp.path().join("pack.zip");
+        fifo(&zip);
+        assert!(!loads(&zip, "zip"));
+    }
+
+    /// A folder image over the per-entry cap is refused, as the archive
+    /// loader refuses one. The file is sparse, so it costs no disk; it starts
+    /// with a whole valid PNG, so only the cap can refuse it.
+    #[test]
+    fn a_folder_image_over_the_entry_cap_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hires = "<ver>106\n<scale>2\n<img>t0.png\n<tile>0,00000000000000000000000000000000,0F162736,0,0,1,N\n";
+        std::fs::write(tmp.path().join("hires.txt"), hires).unwrap();
+        let png = tmp.path().join("t0.png");
+        std::fs::write(&png, gray_png(64, 64)).unwrap();
+        let resize = |len| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&png)
+                .unwrap()
+                .set_len(len)
+                .unwrap();
+        };
+        resize(MAX_HD_ENTRY_BYTES);
+        assert!(HdPack::load(tmp.path()).is_some(), "at the cap");
+        resize(MAX_HD_ENTRY_BYTES + 1);
+        assert!(HdPack::load(tmp.path()).is_none(), "over the cap");
     }
 
     #[test]

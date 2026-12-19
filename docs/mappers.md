@@ -286,11 +286,62 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   inter-block gaps between them. Reads stream this wire image; the controller's
   gap-skip hides the gap + start mark from the CPU (first byte delivered is the
   block's first real byte).
-- **Per-block CRC-16 on write**: when the BIOS writes a block payload, the write
-  path mirrors the byte into the raw side **and re-emits that block's CRC-16**
-  over the updated payload (`resynth_block_crc`), modelling the controller's
-  continuous CRC generator so the medium stays self-consistent (a stricter loader
-  checking `$4030.D4`, and the synthetic oracle below, see a valid block).
+- **Writing a block (v3.7.6).** A write goes to the wire image wherever the
+  head is, as Brad Taylor's *FDS technical reference* describes the RP2C33:
+  - **The gap.** In write mode with `$4025.D6` clear "a stream of 0's is written
+    to the disk": the head moves and zeros land, with no transfer flag
+    (`TransferState::WritingGap`). The motor must run and `$4025.D0` must be at
+    "scan".
+  - **The data.** Each byte from `$4024` also goes through the CRC register,
+    which `$4025.D6` = 0 resets.
+  - **The CRC.** While `$4025.D4` is set the controller sends the CRC register,
+    low byte first, then zeros; `$4024` is ignored, even if it was written before
+    D4 rose. The BIOS depends on that: `EndOfBlkWrite` writes `$4024` once more
+    just before it sets D4. (v3.7.4 and v3.7.5 stored that extra byte;
+    disk saves failed before them too, for want of the gap.)
+  - **The gaps are as long as the ones the BIOS writes**, so a block it rewrites
+    lands on the old one: 121 zero bytes between blocks (*FDS disk format*: 976
+    bits, the start mark's byte included) and 4,902 before the first (408 ms).
+    They were 100 and 200. A read that starts in a gap passes it at once, so
+    only a transfer kept running through one sees the difference.
+  - **A file can be appended**, up to the disk's end at 72,300 bytes: one scan
+    "takes about 6 seconds" at 96.4 kHz (Brad Taylor). **BestEffort**, because
+    the wiki gives "about 7 seconds" for "a complete cycle" and, elsewhere, only
+    "more than 64KB". The longest of 40 retail sides needs 61,380.
+  - **A save that could not be kept fails in the game's sight.** A block gets no
+    CRC if the whole blocks on the disk, with it, would be more than the 65,500
+    bytes of the `.fds` format (`Fds::store_byte`). Gaps, marks and CRCs are not
+    in the file and do not count; blocks further on that are still whole do. Both
+    ends raise "end of head" (`$4030.6`, `$4032.1`), which the BIOS reports as a
+    full disk (errors 29 and 30).
+  - **One write can still be refused after the BIOS called it good.** A file that
+    grows over the start of the next one destroys it, as on a real disk. If the
+    program does not write that file again too, the disk has a hole that a `.fds`
+    image cannot show, and the last image stays.
+  - **A disk change ends a write.** A disk put in while the motor runs takes no
+    byte until the motor is stopped and started, which the BIOS does first
+    (`WaitForRdy`). A program that writes on sees the end of the disk.
+  - **The motor must run.** With it off in write mode the byte-transfer flag and
+    its IRQ go on, as the wiki says, and nothing reaches the disk.
+  - **A block is finished by the two bytes of its CRC** (`BlockWrite`), or by a
+    CRC the program sends as data.
+  - **The raw `.fds` side is read back from the wire** (`take_side`) after every
+    written block, and when the motor stops or the side is taken out, not per
+    byte: halfway through a write the medium has no valid block there. A write
+    cut short therefore keeps the blocks finished before it. **Only a whole
+    medium is taken**: every block complete with its CRC, in the documented order, side A with the
+    `*NINTENDO-HVC*` signature without which the saved file would not load, with
+    the files its count promises, and no write stopped inside a block. The packed
+    side must also read back as exactly those blocks. Otherwise the last image
+    stays, because one cut off at the damage would lose every file after it.
+    Leftovers of a longer file under a shorter one are passed over.
+    A refusal when the motor stops or the side comes out is recorded once for the
+    host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
+    do). After a block it is not: a save passes through states that are not whole.
+    A finished write marks the disk dirty again: a host that saved and cleared
+    the mark halfway through has the image from before it.
+  - **A side written with short gaps fits again.** The wire built from an image
+    shortens its gaps in proportion when the usual ones would overrun the disk.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
   the belt-driven head's motor-restart rewind time is proportional to the
   distance it had travelled from the disk-start gap (a constant belt velocity,
@@ -299,30 +350,11 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   `HEAD_RESEEK_CYCLES` not-ready window with a position-dependent seek. **With the
   model disabled (the default) a non-writing `.fds` run is byte-identical** to
   prior releases; the model state round-trips the **v4** save-state tail.
-- **The CRC transfer bit on writes (v3.7.4).** `$4025.D4` is "CRC Transfer
-  Control (1: transfer CRC value)" (`Family_Computer_Disk_System`). While it is
-  set during a write, the controller shifts out its own CRC, not the `$4024`
-  latch, so `store_byte` leaves the CRC that `resynth_block_crc` placed after
-  the payload (and the gap after it) as it is. Before, the stale latch was
-  stored there and a game re-reading its own write found a broken block.
-  Pinned by `crc_transfer_bit_writes_the_crc_not_the_data_latch`.
-  **The rule does not depend on the head position (v3.7.4, sibling ledger
-  3.141).** `$4024` is "the next 8-bit quantity to load into the shift register
-  (next time the byte transfer flag raises)", so a byte written there while D4
-  was clear is data even when the program raises D4 before it loads (a block's
-  last byte handed over just before the CRC transfer): it is stored wherever
-  the head is. A `$4024` write made while D4 is already set only acknowledges
-  the flag, and that transfer stores nothing, over a block payload as well as
-  over a gap (`write_latch_pending`, saved as disk-flags bit 3; an eject, a
-  side swap or `$4023.D0 = 0` abandons a pending byte). Before, a
-  payload position of the synthesized wire always took the latch and a gap
-  never did, so one write sequence read back `$00`, the byte, or the image
-  block's re-synthesized CRC (`$55` / `$5B` in `fdswrite544`) depending only on
-  how it lined up with the wire. Pinned by
-  `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`. What the
-  controller's own CRC bytes are on a write that does not line up with the
-  image is not modelled: the wire keeps what it held there
-  (`T-MISTER-FDS-RAW-STREAM`).
+- **The save state carries the wire (v3.7.6, FDS state version 6)** when it
+  holds written bytes, in a region whose length never changes. v4 and v5 states
+  load with the wire rebuilt and the head moved to the same place. Every
+  position in a state is cut to the disk, and a wire longer than this disk's
+  region is refused.
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC
@@ -345,6 +377,38 @@ count that fits must still match the blob's own length exactly. Pinned by
 `fds::tests::load_state_rejects_a_side_count_whose_length_wraps_on_32_bit`,
 which is red only when the mapper tests run on a 32-bit target — the host suite
 and the host-run `save_state` fuzz target could not see this.
+
+### FDS registers and audio against hardware (v3.7.6)
+
+`T-FDS-WIKI-DIVERGENCE`. Each item names what settles it; the pages and their
+revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
+
+- **Write-only addresses read open bus.** The device answers reads at
+  `$4030-$4033`, `$4040-$407F` and `$4090-$4097` only.
+- **`$4030.D3` is `$4025.D3`**, the nametable arrangement.
+- **`$4023.D0` = 0 holds `$4025` at `$06` and `$4026` at `$7F`**: the motor stops
+  and the arrangement bit clears. `$4024-$4026` ignore writes until D0 is set,
+  and keep those values then.
+- **The volume gain reaches the output at wave position 0** (`vol_out`), except
+  that writing a gain of 0 mutes at once.
+- **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC
+  step first.
+- **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
+- **`$4089.7` holds the wave's sample** (`wave_out_latch`): the position moves on
+  underneath. A halted wave's sample is held as well. The volume gain and the
+  master volume still apply to it.
+- **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
+  `$4032` (`$42` with a disk in and the motor off).
+- **`$4030.D4` is the CRC register being non-zero.** A block that ends in its own
+  CRC leaves 0. The register is live, so the bit is set inside a block too.
+- **The sound unit's test registers are live**: `$4091` (wave accumulator),
+  `$4093` (mod accumulator), `$4094` (counter times gain) and `$4095` (the next
+  step of the mod counter). **BestEffort**: `$4094` shows the finished product,
+  not the multiplier at work, and the unknown upper bits of `$4095` read 0.
+- **`$4023.D1` = 0 resets the channel** (`FdsAudio::set_enabled`): silent, with
+  the volume gain, the wave position and the mod counter forced to 0. The other
+  sound registers still take writes. **BestEffort**: hardware lets a note
+  survive a pause of up to about 1/20 s; here the volume is always lost.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 
@@ -379,8 +443,8 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
-**Save state.** The FDS blob is version 5 (a 4-byte watchdog tail). A v4 blob
-still loads, with the watchdog counters initialised to their reset values (they
+**Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the
+wire tail, is above). A v4 blob still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
 watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
 reset). Values wider than 7 / 12 bits, or unknown flag bits, are refused

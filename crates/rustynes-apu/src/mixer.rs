@@ -212,7 +212,7 @@ impl FilterChain {
 
     /// Build the filter chain for a specific [`FilterModel`] at `sample_rate` Hz.
     ///
-    /// No model has a second high-pass since v3.8.0. The stage stays in the struct,
+    /// No model has a second high-pass since v3.7.6. The stage stays in the struct,
     /// unused (a 0 Hz corner, see [`Self::process`]), because the save-state
     /// layout carries it. `Famicom` and `Clean` used a 1 Hz corner there before,
     /// which left a tail that faded over a second and no console circuit has.
@@ -241,7 +241,7 @@ impl FilterChain {
     }
 
     /// Process one sample: the high-pass, then the low-pass. `hp2` is not run: no
-    /// model has a second high-pass since v3.8.0, and a loaded state's is retired
+    /// model has a second high-pass since v3.7.6, and a loaded state's is retired
     /// (`read_filter` in the `snapshot` module). Each stage's kind is fixed at
     /// construction, so this calls [`OnePole::process_hpf`] /
     /// [`OnePole::process_lpf`] directly.
@@ -289,7 +289,7 @@ mod tests {
     fn filter_models_differ_in_low_end() {
         // v2.1.3 — the softer models keep more bass. For a one-pole HPF,
         // coeff = exp(-2*pi*fc/fs): a HIGHER corner → SMALLER coeff → more
-        // low-end removed. Every model's second stage is bypassed since v3.8.0.
+        // low-end removed. Every model's second stage is bypassed since v3.7.6.
         let fs = 44_100;
         let nes = FilterChain::for_model(fs, FilterModel::NesRf);
         let fami = FilterChain::for_model(fs, FilterModel::Famicom);

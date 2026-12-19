@@ -1498,9 +1498,7 @@ impl MluaBackend {
         self.lua.remove_hook();
         self.budget_tripped.set(false);
         #[cfg(feature = "lua-debug")]
-        if let Some(d) = &self.debugger {
-            d.end_entry();
-        }
+        self.end_debug_entry();
     }
 
     /// Run a host-fired callback dispatch under the instruction budget. Before
@@ -1663,6 +1661,44 @@ impl MluaBackend {
         let state = std::sync::Arc::new(crate::lua_debug::State::new(fns, engine.log.clone()));
         engine.debugger = Some(state.clone());
         Ok((engine, crate::lua_debug::LuaDebugger(state)))
+    }
+
+    /// Tell the debugger that a script entry has returned (`State::end_entry`).
+    #[cfg(feature = "lua-debug")]
+    fn end_debug_entry(&self) {
+        if let Some(d) = &self.debugger {
+            let driver = self
+                .driver
+                .borrow()
+                .as_ref()
+                .and_then(|k| self.lua.registry_value::<mlua::Thread>(k).ok());
+            d.end_entry(driver.as_ref());
+        }
+    }
+
+    /// See [`crate::ScriptEngine::has_frame_entry`]: every registry `on_frame`
+    /// calls from. The save-state events are left out, because only the
+    /// script's own callbacks can raise them.
+    #[cfg(feature = "lua-debug")]
+    pub(crate) fn has_frame_entry(&self) -> bool {
+        let lists = [
+            &self.frame_cbs,
+            &self.nmi_cbs,
+            &self.irq_cbs,
+            &self.event_start_frame,
+            &self.event_end_frame,
+            &self.event_input_polled,
+        ];
+        let by_address = [
+            &self.exec_cbs,
+            &self.read_cbs,
+            &self.write_cbs,
+            &self.breakpoint_cbs,
+            &self.modify_write_cbs,
+        ];
+        self.driver.borrow().is_some()
+            || lists.iter().any(|l| !l.borrow().is_empty())
+            || by_address.iter().any(|m| !m.borrow().is_empty())
     }
 
     /// v3.7.4 `DB-4` — load a script under a chosen chunk name and mark that
@@ -1862,6 +1898,8 @@ impl VmBackend for MluaBackend {
         let state_slots = self.state_slots.clone();
         let controls = self.controls.clone();
         let driver = self.driver.clone();
+        #[cfg(feature = "lua-debug")]
+        let debugger = self.debugger.clone();
         // v1.7.0 "Forge" Workstream B (B3) — the additional event lists +
         // the value-modifying write callbacks, cloned for use inside the scope.
         let event_start_frame = self.event_start_frame.clone();
@@ -2278,7 +2316,11 @@ impl VmBackend for MluaBackend {
                 let thread = thread_res?;
                 // A fresh coroutine resumes from its top; a yielded one resumes
                 // where `frameadvance` left off. No values are passed in.
+                #[cfg(feature = "lua-debug")]
+                let turn = debugger.as_ref().map(|d| d.host_resumes(&thread));
                 let step = thread.resume::<()>(());
+                #[cfg(feature = "lua-debug")]
+                drop(turn);
                 match step {
                     Ok(()) => {
                         // Still resumable? keep it; finished? drop it.
@@ -2411,9 +2453,7 @@ impl VmBackend for MluaBackend {
         lua.remove_hook();
         self.budget_tripped.set(false);
         #[cfg(feature = "lua-debug")]
-        if let Some(d) = &self.debugger {
-            d.end_entry();
-        }
+        self.end_debug_entry();
         result.map_err(ScriptError::from)
     }
 

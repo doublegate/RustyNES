@@ -2047,6 +2047,14 @@ impl Nes {
         self.bus.disk_is_dirty()
     }
 
+    /// Why [`Self::disk_image_bytes`] does not hold the last thing the game wrote
+    /// to its FDS disk, if that has happened since the last call. A host should
+    /// log it: the game left the disk damaged, so the image from before that
+    /// write was kept.
+    pub fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
+        self.bus.take_disk_save_refusal()
+    }
+
     /// Clear the FDS disk dirty flag after persisting the image.
     pub fn clear_disk_dirty(&mut self) {
         self.bus.clear_disk_dirty();
@@ -4023,25 +4031,57 @@ impl Nes {
     ///
     /// `nt` selects 0..=3 logical nametable. Uses the current
     /// BG pattern table base, attribute palette, and CHR data.
+    ///
+    /// The picture is the board's mapping, not the fetch in progress: on an
+    /// MMC5 it is the same wherever on a line the emulation stopped, inside the
+    /// vertical split or outside it. The split region has a nametable of its
+    /// own, drawn by [`Self::split_nametable_rgba`].
     pub fn nametable_rgba(&mut self, nt: u8) -> Vec<u8> {
+        let nt_base = 0x2000u16 + u16::from(nt & 0x03) * 0x400;
+        self.render_nametable(|nes, addr| {
+            if addr < 0x2000 {
+                nes.bus.debug_peek_bg_pattern(addr)
+            } else {
+                nes.ppu_bus_peek(nt_base + (addr & 0x3FF))
+            }
+        })
+    }
+
+    /// Render the nametable of the board's split-screen region as RGBA8
+    /// (256x240), or `None` when no split is enabled.
+    ///
+    /// On the MMC5 (`$5200-$5202`) the split has its own nametable, in
+    /// `ExRAM`, and its own 4 KiB CHR bank; none of the four logical nametables
+    /// shows it. The whole table is drawn, unscrolled: the screen shows the
+    /// columns `$5200` selects, from the row `$5201` selects. Mapper 682's
+    /// window split is not drawn here yet, and answers `None`.
+    pub fn split_nametable_rgba(&mut self) -> Option<Vec<u8>> {
+        self.bus.debug_peek_split(0x2000)?;
+        Some(self.render_nametable(|nes, addr| nes.bus.debug_peek_split(addr).unwrap_or(0)))
+    }
+
+    /// Whether [`Self::split_nametable_rgba`] has something to draw.
+    #[must_use]
+    pub fn has_split_nametable(&self) -> bool {
+        self.bus.debug_peek_split(0x2000).is_some()
+    }
+
+    /// Draw 32x30 tiles. `fetch` answers `$0000-$1FFF` with a pattern byte and
+    /// `$2000-$23FF` with a byte of the one nametable being drawn.
+    fn render_nametable(&mut self, mut fetch: impl FnMut(&mut Self, u16) -> u8) -> Vec<u8> {
         const FB_W: usize = 256;
         const FB_H: usize = 240;
-        let nt = nt & 0x03;
-        let nt_base = 0x2000u16 + u16::from(nt) * 0x400;
-        let attr_base = nt_base + 0x3C0;
         let bg_base = self.bus.ppu().bg_pattern_base();
         let mut out = vec![0u8; FB_W * FB_H * 4];
         for ty in 0..30u16 {
             for tx in 0..32u16 {
-                let nt_addr = nt_base + ty * 32 + tx;
-                let tile_idx = self.ppu_bus_peek(nt_addr);
-                let attr_addr = attr_base + (ty / 4) * 8 + (tx / 4);
-                let attr_byte = self.ppu_bus_peek(attr_addr);
+                let tile_idx = fetch(self, 0x2000 + ty * 32 + tx);
+                let attr_byte = fetch(self, 0x23C0 + (ty / 4) * 8 + (tx / 4));
                 let shift = ((ty & 2) << 1) | (tx & 2);
                 let palette = u16::from((attr_byte >> shift) & 0x03);
                 for row in 0..8u16 {
-                    let lo = self.ppu_bus_peek(bg_base + u16::from(tile_idx) * 16 + row);
-                    let hi = self.ppu_bus_peek(bg_base + u16::from(tile_idx) * 16 + row + 8);
+                    let lo = fetch(self, bg_base + u16::from(tile_idx) * 16 + row);
+                    let hi = fetch(self, bg_base + u16::from(tile_idx) * 16 + row + 8);
                     for col in 0..8u16 {
                         let bit = 7 - col;
                         let p = ((hi >> bit) & 1) << 1 | ((lo >> bit) & 1);

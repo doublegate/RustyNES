@@ -1988,7 +1988,7 @@ impl SystemBus {
                 } else {
                     addr
                 };
-                if let Some(v) = self.mapper.nametable_fetch(addr) {
+                if let Some(v) = self.mapper.nametable_peek(addr) {
                     v
                 } else {
                     let phys = match self.nt_mirroring_override {
@@ -2008,6 +2008,18 @@ impl SystemBus {
             }
             _ => 0,
         }
+    }
+
+    /// The main background's pattern byte, for a nametable view
+    /// ([`Mapper::bg_pattern_peek`]).
+    pub(crate) fn debug_peek_bg_pattern(&self, addr: u16) -> u8 {
+        self.mapper.bg_pattern_peek(addr & 0x1FFF)
+    }
+
+    /// A byte of the board's split-screen region
+    /// ([`Mapper::split_region_peek`]).
+    pub(crate) fn debug_peek_split(&self, addr: u16) -> Option<u8> {
+        self.mapper.split_region_peek(addr & 0x3FFF)
     }
 
     /// v1.7.0 "Forge" Workstream A1 — debugger writeback. The structural mirror
@@ -3128,6 +3140,12 @@ impl SystemBus {
     #[must_use]
     pub fn disk_is_dirty(&self) -> bool {
         self.mapper.disk_is_dirty()
+    }
+
+    /// Why the FDS disk image lacks the last write, once
+    /// ([`rustynes_mappers::Mapper::take_disk_save_refusal`]).
+    pub fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
+        self.mapper.take_disk_save_refusal()
     }
 
     /// Clear the FDS disk dirty flag (after the host persists the image).
