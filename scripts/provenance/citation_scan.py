@@ -56,7 +56,7 @@ CLASSES = ("open", "comparison", "record", "statement")
 # Canonical name -> how our text spells it. A name may open a sentence or sit in capitals, so each
 # is matched in those forms too; nothing looser, because "mame" and "ares" are also parts of words.
 EMULATORS = {
-    "Mesen": ("Mesen", "Mesen2", "MesenCE"),
+    "Mesen": ("Mesen", "Mesen2", "MesenCE", "mesen", "mesen2"),
     "TriCNES": ("TriCNES", "tricnes"),
     "TetaNES": ("TetaNES", "tetanes"),
     "FCEUX": ("FCEUX", "FCEU", "fceux"),
@@ -72,15 +72,15 @@ EMULATORS = {
 }
 
 
-def _name_re(spellings: tuple[str, ...]) -> re.Pattern[str]:
+def _alternatives(spellings: tuple[str, ...]) -> str:
     forms = {f for w in spellings for f in (w, w[0].upper() + w[1:], w.upper())}
-    # Longest first; no letter, digit or underscore on either side, so a script named after an
-    # emulator (`mesen2_irq_trace.lua`) is not a mention of it.
-    alt = "|".join(sorted(map(re.escape, forms), key=lambda f: (-len(f), f)))
-    return re.compile(rf"(?<!\w)(?:{alt})(?!\w)")
+    return "|".join(sorted(map(re.escape, forms), key=lambda f: (-len(f), f)))
 
 
-EMU_RE = {k: _name_re(v) for k, v in EMULATORS.items()}
+# A name may be the first part of a camel-case word (`GeraNESWindow`), but not of a longer lower-case
+# one or of a file name: `mesen2_irq_trace.lua` is a script of ours.
+_AFTER = r"(?![a-z0-9_])"
+EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in EMULATORS.items()}
 
 PATH_RE = re.compile(r"(?<![\w.])[\w/]*\w\.(?:cpp|cxx|cc|hpp|hxx|cs|c|h)(?![\w(.])")
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
@@ -96,7 +96,14 @@ CLAIM_RE = re.compile(
     r"|based\s+on|modelled\s+(?:on|after))\b",
     re.IGNORECASE,
 )
-CREDIT_RE = re.compile(r"[\w/]+(?='?s? \((?:L?GPL|MIT|ISC|BSD|Apache))")
+# A credit: one emulator, or several joined by "/", "," or "and", then a licence in parentheses.
+_ONE = (
+    rf"(?<!\w)(?:{'|'.join(_alternatives(v) for v in EMULATORS.values())}){_AFTER}(?: UE)?(?:'s)?"
+)
+CREDIT_RE = re.compile(
+    rf"{_ONE}(?:(?:\s*[/,&]\s*(?:and\s+)?|\s+and\s+){_ONE})*(?=\s*\((?:L?GPL|MIT|ISC|BSD|Apache))"
+)
+DISCLAIMER_RE = re.compile(r"\b(?:not|never|nor|neither|unlike)\b[^.;:]*", re.IGNORECASE)
 CLAIM_REACH = 60  # characters between a claim and the emulator it is about
 
 # C files that are cited often and belong to no emulator: the libretro API and RetroArch, the
@@ -275,29 +282,34 @@ def paths(cell: str, by_name: dict[str, list[str]]) -> list[str]:
     return out
 
 
+def base_names(files: list[str]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        out[f.rsplit("/", 1)[-1]].append(f)
+    return out
+
+
 def settled(root: Path, files: list[str]) -> dict[str, set[str]]:
     """File -> the emulators a row of the provenance record already names for it."""
     out: dict[str, set[str]] = defaultdict(set)
-    by_name: dict[str, list[str]] = defaultdict(list)
-    for f in files:
-        by_name[f.rsplit("/", 1)[-1]].append(f)
+    by_name = base_names(files)
     record = (root / RECORD).read_text(encoding="utf-8")
     for heading, cells in rows(record):
         if heading.startswith(OPEN_HEADINGS):
             continue  # a question is not an answer: those rows settle nothing
         for path in paths(cells[0], by_name):
             out[path] |= names(" ".join(cells)) | {"unnamed"}
-    for path, emu in open_rows(record):
+    for path, emu in open_rows(record, by_name):
         out[path].discard(emu)
     return out
 
 
-def open_rows(record: str) -> set[tuple[str, str]]:
+def open_rows(record: str, by_name: dict[str, list[str]] | None = None) -> set[tuple[str, str]]:
     """(file, emulator) of each question; `unnamed` where the second cell names no emulator."""
     out = set()
     for heading, cells in rows(record):
         if heading.startswith(OPEN_HEADINGS) and len(cells) > 1:
-            for path in paths(cells[0], {}):
+            for path in paths(cells[0], by_name or {}):
                 out |= {(path, emu) for emu in names(cells[1]) or {"unnamed"}}
     return out
 
@@ -330,23 +342,29 @@ def miscredited(root: Path) -> list[str]:
     """Where a code file's header and its section 1 row do not credit the same emulators.
 
     A header also names emulators it only compares with, so from it only those count that carry
-    a licence in parentheses, `Mesen2 (GPL-3.0-or-later)`, the form every credit uses.
+    a licence in parentheses, `Mesen2 (GPL-3.0-or-later)`. In the other direction any mention
+    answers a section 1 credit, because older headers write the licence elsewhere, except one that
+    disclaims it ("not from FCEUX").
     """
     rowed: dict[str, set[str]] = defaultdict(set)
     files = tracked_files(root)
     for heading, cells in rows((root / RECORD).read_text(encoding="utf-8")):
         if heading.startswith("## 1. ") and len(cells) > 1:
-            for path in paths(cells[0], {}):
+            for path in paths(cells[0], base_names(files)):
                 rowed[path] |= names(re.sub(r"\([^)]*\)", "", cells[1]))
-    out = []
+    out = [
+        f"{f}: section 1 names it, and there is no such file"
+        for f in sorted(rowed)
+        if "/" in f and not (root / f).is_file()
+    ]
     for f in files:
         if f.endswith(".md"):
             continue
         head = header_text(f, (root / f).read_text(encoding="utf-8"))
-        header = names(head)
         credited = names(" ".join(CREDIT_RE.findall(head)))
+        mentioned = credited | names(DISCLAIMER_RE.sub("", head))
         row = rowed.get(f, set())
-        out += [f"{f}: section 1 credits {e}, its header does not" for e in sorted(row - header)]
+        out += [f"{f}: section 1 credits {e}, its header does not" for e in sorted(row - mentioned)]
         out += [f"{f}: its header credits {e}, section 1 does not" for e in sorted(credited - row)]
     return out
 

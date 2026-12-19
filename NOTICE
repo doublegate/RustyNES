@@ -17,11 +17,12 @@ derived from Mesen2 (GPL-3.0-or-later), for 25 mapper files from GeraNES
 (GPL-3.0-only), and, for several mappers and the FDS drive model, from puNES,
 FCEUX, and Nestopia UE (all GPL-2.0-or-later). The GeraNES-derived files are why
 the whole is not "or later"; every other GPL file stays GPL-3.0-or-later, as its
-header or REUSE.toml says. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for the
-whole (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md). The complete per-file derivation
-record is in docs/originality-and-provenance.md (Section 1). An earlier version
-of this file incorrectly stated that no GPL emulator source was incorporated and
-licensed the project MIT/Apache-2.0; that was wrong and is corrected here.
+header or REUSE.toml says. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for
+the whole (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md). The
+complete per-file derivation record is in docs/originality-and-provenance.md
+(Section 1). An earlier version of this file incorrectly stated that no GPL
+emulator source was incorporated and licensed the project MIT/Apache-2.0; that
+was wrong and is corrected here.
 
 --------------------------------------------------------------------------------
 Code derived from GPL-licensed emulators
@@ -94,10 +95,11 @@ file-by-file table (source file, function, and line references).
 * puNES -- Copyright FHorse -- GPL-2.0-or-later
   https://github.com/FHorse/puNES
   Derived: the JV001 security chip / mapper 147 (ported bit-for-bit from JV001.c
-  / mapper_147.c; crates/rustynes-mappers/src/sachen_discrete.rs), the per-CRC FDS drive-timing table (fds.c), and the mapper 244
-  scramble tables (mapper_244, shared with Mesen2); recorded v3.7.4, the UNIF
-  board-name table (src/core/unif.c) in the mapper crate and the coverage tool;
-  recorded v3.8.0, the v1.5.0 mapper batch under GeraNES above, which names it.
+  / mapper_147.c; crates/rustynes-mappers/src/sachen_discrete.rs), the per-CRC
+  FDS drive-timing table (fds.c), and the mapper 244 scramble tables
+  (mapper_244, shared with Mesen2); recorded v3.7.4, the UNIF board-name table
+  (src/core/unif.c) in the mapper crate and the coverage tool; recorded v3.8.0,
+  the v1.5.0 mapper batch under GeraNES above, which names it.
 
 * FCEUX -- Copyright the FCEUX team -- GPL-2.0-or-later
   https://github.com/TASEmulators/fceux
@@ -122,15 +124,16 @@ cross-check documented hardware behavior (no code incorporated):
 
 * GeraNES -- GPL-3.0-only -- besides the derivation credited above, reference /
   cross-check for other mapper boards and some frontend UI conventions.
-  SUPERSEDED on 2026-12-19 (ADR 0054), kept as the record of what this file said:
-  the statement below that no GeraNES code was copied rested on a comparison of
-  two boards (mappers 89 and 93) and claimed more than that supported. Its source was consulted (not purely
-  black-box) as a cross-reference to confirm publicly-documented behavior -- the
-  nesdev-wiki bus-conflict / address-decode masks and RetroArch's public
-  `#pragma parameter` shader-UI convention -- but no GeraNES code was copied: the
-  RustyNES implementations are independent Rust of that documented behavior.
-  The maintainers' ASSESSMENT is that only the unprotectable documented behavior
-  was relied on (not GeraNES's copyrightable expression), and therefore that no
+  SUPERSEDED on 2026-12-19 (ADR 0054), kept as the record of what this file
+  said: the statement below that no GeraNES code was copied rested on a
+  comparison of two boards (mappers 89 and 93) and claimed more than that
+  supported. Its source was consulted (not purely black-box) as a
+  cross-reference to confirm publicly-documented behavior -- the nesdev-wiki
+  bus-conflict / address-decode masks and RetroArch's public `#pragma parameter`
+  shader-UI convention -- but no GeraNES code was copied: the RustyNES
+  implementations are independent Rust of that documented behavior. The
+  maintainers' ASSESSMENT is that only the unprotectable documented behavior was
+  relied on (not GeraNES's copyrightable expression), and therefore that no
   GPL-3.0-only code is incorporated and the project's "or-later" grant is
   unaffected. That is a position supported by a two-sided review, NOT a
   certification: whether a given coincidence is the single correct expression of

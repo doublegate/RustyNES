@@ -190,6 +190,57 @@ class Scan(unittest.TestCase):
             self.check("# nothing\n")[1],
         )
 
+    def test_a_credit_of_two_words_or_of_two_emulators_is_read_whole(self) -> None:
+        for n, (credit, missing) in enumerate(
+            {
+                "Nestopia UE (GPL-2.0-or-later)": ["Nestopia"],
+                "Mesen2 / puNES (GPL-2.0-or-later)": ["Mesen", "puNES"],
+                "Mesen2, puNES and Nestopia UE (GPL)": ["Mesen", "Nestopia", "puNES"],
+                "Mesen2 (MIT), unlike puNES": ["Mesen"],
+            }.items()
+        ):
+            name = f"crates/x/src/c{n}.rs"
+            self.put(name, f"// Provenance: the table is derived from {credit}.\nfn a() {{}}\n")
+            self.assertEqual(
+                [x for x in cs.miscredited(self.root) if x.startswith(f"{name}:")],
+                [f"{name}: its header credits {e}, section 1 does not" for e in missing],
+            )
+
+    def test_a_disclaimer_in_the_header_is_not_the_credit_of_section_1(self) -> None:
+        self.put(
+            "crates/x/src/row.rs",
+            "// Provenance: derived from puNES (GPL-2.0-or-later), not from FCEUX.\nfn a() {}\n",
+        )
+        self.assertIn(
+            "crates/x/src/row.rs: section 1 credits FCEUX, its header does not",
+            cs.miscredited(self.root),
+        )
+
+    def test_a_section_1_row_for_a_file_that_is_gone_is_reported(self) -> None:
+        self.put("crates/x/src/row.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
+        self.assertIn(
+            "crates/x/src/second.rs: section 1 names it, and there is no such file",
+            cs.miscredited(self.root),
+        )
+
+    def test_an_open_row_may_name_its_file_by_base_name(self) -> None:
+        self.put("crates/x/src/bare.rs", "// ported from GeraNES\n")
+        self.assertEqual(self.found(), set())
+        self.put(
+            cs.RECORD,
+            RECORD.replace("| `crates/x/src/asked.rs` | puNES |", "| `bare.rs` | GeraNES |"),
+        )
+        self.assertEqual(self.found(), {("crates/x/src/bare.rs", "GeraNES")})
+
+    def test_a_name_inside_a_camel_case_word_is_found(self) -> None:
+        for n, (word, emu) in enumerate(
+            {"GeraNESWindow": "GeraNES", "Mesen2Core": "Mesen", "mesen2": "Mesen"}.items()
+        ):
+            self.put(f"docs/w{n}.md", f"Ported from {word}.\n")
+            self.assertIn((f"docs/w{n}.md", emu), self.found(), word)
+        self.put("docs/x.md", "Ported from `scripts/mesen2_irq_trace.lua`, with softwares.\n")
+        self.assertNotIn("docs/x.md", {f for f, _ in self.found()})
+
     def test_a_record_row_settles_by_path_crate_path_and_base_name(self) -> None:
         for name in ("row", "second"):
             self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
@@ -229,6 +280,8 @@ class Scan(unittest.TestCase):
         self.assertEqual(self.found(), {("crates/x/src/asked.rs", "puNES")})
 
     def test_check_fails_on_a_new_citation_and_says_not_to_delete_it(self) -> None:
+        for name in ("row", "second", "tight"):  # the files section 1 names
+            self.put(f"crates/x/src/{name}.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
         self.put("crates/x/src/a.rs", "// ported from puNES\n")
         rc, out = self.check("# nothing\n")
         self.assertEqual(rc, 1)
