@@ -69,13 +69,13 @@ const IDLE_TAIL: u32 = 300;
 
 /// What a movie's replay is recorded to do.
 enum Outcome {
-    /// Reaches the recorded end state, checked by `check` after the tail.
-    #[allow(dead_code)] // no movie syncs yet; kept so a promotion is a one-line change
+    /// Reaches the movie's end. `last_input_fnv` is the FNV-1a of the frame the
+    /// last input produces, looked at before it was recorded.
     Reaches {
-        /// The end state, for the failure message.
+        /// What that frame shows.
         end_state: &'static str,
-        /// Predicate on the machine after the last input plus the tail.
-        check: fn(&mut Nes) -> bool,
+        /// FNV-1a 64 of its RGBA framebuffer.
+        last_input_fnv: u64,
     },
     /// Never replayed: no local dump matches the movie. Running it (the right
     /// dump staged) fails until its real outcome is recorded here.
@@ -176,8 +176,9 @@ fn sha1_hex(bytes: &[u8]) -> String {
 }
 
 /// Replay one movie. `None` when its files are absent or the dump is not the
-/// movie's; otherwise the machine after the last input plus the idle tail.
-fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
+/// movie's; otherwise the machine after the last input plus the idle tail, and
+/// the FNV-1a of the frame the last input produced.
+fn replay(id: &str, strict_identity: bool) -> Option<(Nes, u64)> {
     let dir = tas_dir();
     // Only a file that is not there skips: any other I/O error is a broken
     // local setup and fails the test with its cause.
@@ -232,6 +233,7 @@ fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
     while player.apply_next(&mut nes) {
         nes.run_frame();
     }
+    let last_input_fnv = fnv1a64(nes.framebuffer());
     nes.set_buttons(0, Buttons::empty());
     nes.set_buttons(1, Buttons::empty());
     for _ in 0..IDLE_TAIL {
@@ -254,7 +256,7 @@ fn replay(id: &str, strict_identity: bool) -> Option<Nes> {
             .unwrap_or_else(|e| panic!("{id}: cannot write {}: {e}", path.display()));
         eprintln!("[tas] {id}: wrote {}", path.display());
     }
-    Some(nes)
+    Some((nes, last_input_fnv))
 }
 
 fn write_png(path: &Path, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
@@ -268,14 +270,17 @@ fn write_png(path: &Path, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>>
 
 fn run_case(case: &TasCase) {
     let strict = !matches!(case.outcome, Outcome::NotYetReplayed { .. });
-    let Some(mut nes) = replay(case.id, strict) else {
+    let Some((nes, last_input_fnv)) = replay(case.id, strict) else {
         return;
     };
     match &case.outcome {
-        Outcome::Reaches { end_state, check } => assert!(
-            check(&mut nes),
-            "{}: the console-verified movie did not reach its end state ({end_state}): a \
-             desync. Record it in docs/accuracy-ledger.md (TI-2); do not tune for it",
+        Outcome::Reaches {
+            end_state,
+            last_input_fnv: want,
+        } => assert_eq!(
+            last_input_fnv, *want,
+            "{}: the console-verified movie did not reach its end ({end_state}): a desync. \
+             Find what changed; do not tune for the movie",
             case.id
         ),
         Outcome::NotYetReplayed { why } => panic!(
@@ -314,13 +319,18 @@ fn tas_7280m_super_mario_bros_2() {
 
 /// *Adventures of Lolo 2* (U) "Pro levels", BizHawk 1.13.0 NesHawk,
 /// 7,212 frames; the local GoodNES `[!]` file matches the movie's SHA-1.
+///
+/// **It syncs.** v3.7.4 recorded a desync because the run ends on the title
+/// screen, but that is where the game goes after its last Pro level: the replay
+/// enters the password, clears all four levels, and the movie's last input is
+/// the step onto the last chest (v3.8.0, `T-TAS-DESYNC-TRIAGE`).
 #[test]
 fn tas_3421m_adventures_of_lolo_2_pro_levels() {
     run_case(&TasCase {
         id: "3421M",
-        outcome: Outcome::KnownDesync {
-            observed: "the replay ends on the title screen instead of the ending",
-            end_fnv: 0xafba_6077_0a82_4ca3,
+        outcome: Outcome::Reaches {
+            end_state: "Lolo touches the open chest of the fourth and last Pro level",
+            last_input_fnv: 0x5d21_faa2_c28f_9cd7,
         },
     });
 }
@@ -348,8 +358,8 @@ fn tas_3650m_10_yard_fight() {
         outcome: Outcome::KnownDesync {
             observed: "the movie taps Start on frames 3, 7, 9 and 11; our replay starts the game \
                        on the first tap and the other three toggle pause, so it sits paused at \
-                       the first kickoff (High School, 60:00, 0-0) for the whole run. The same \
-                       end at every input offset tried, from -1 to +30 frames",
+                       the first kickoff (High School, 60:00, 0-0) for the whole run. MesenCE, \
+                       given the same input, does exactly the same",
             end_fnv: 0x1551_4eff_854e_39e4,
         },
     });

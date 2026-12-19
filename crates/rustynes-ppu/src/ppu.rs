@@ -7441,6 +7441,42 @@ mod tests {
         assert!(!skips(PpuRegion::Dendy), "Dendy never skips");
     }
 
+    /// DEFECT-DEFERRED (v3.8.0, `T-PPU-POWER-ON-PARITY`): the first frame after
+    /// power-on is an even one, so it keeps all 341 * 262 dots, and the first
+    /// frame with a dot missing is the second.
+    ///
+    /// `nesdev_wiki/PPU_power_up_state.xhtml` gives "odd frame: no" at power and
+    /// after reset. `Visual_2C02.xhtml` says which line that means: its preset
+    /// "Pre-render scanline, even frame" is "the chip is powered on ... and the
+    /// chip has been simulated for 260 complete scanlines", so the first
+    /// pre-render line belongs to an even frame. Here the PPU is built on the
+    /// last dot of a pre-render line as frame 0, the wrap makes the first whole
+    /// frame number 1, and the skip tests that number's low bit.
+    ///
+    /// The fix moves the PPU by a dot against the CPU on alternate frames, so
+    /// it moves nearly every recorded cycle count and the `MiSTer` core with
+    /// them, and waits for the maintainer (`docs/accuracy-ledger.md`).
+    #[test]
+    #[ignore = "T-PPU-POWER-ON-PARITY DEFECT-DEFERRED: the odd-frame skip falls on the wrong frames from power-on"]
+    fn the_first_frame_after_power_on_is_an_even_one() {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.mask = PpuMask::SHOW_BG;
+        let mut to_frame_start = || {
+            let mut dots = 0u32;
+            while dots < 2 * 341 * 262 {
+                ppu.advance_dot();
+                dots += 1;
+                if ppu.scanline == 0 && ppu.dot == 0 {
+                    break;
+                }
+            }
+            dots
+        };
+        to_frame_start();
+        let lengths = [to_frame_start(), to_frame_start(), to_frame_start()];
+        assert_eq!(lengths, [341 * 262, 341 * 262 - 1, 341 * 262]);
+    }
+
     /// Test bus that owns 8 KiB of CHR-RAM with horizontal mirroring map.
     /// CIRAM lives in the PPU; this bus only services CHR + A12.
     struct TestBus {
