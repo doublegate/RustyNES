@@ -47,6 +47,18 @@ file() {
   [[ -f $resolved ]] || fail "$1: no such file in the workspace"
 }
 
+# fresh NAME VALUE: as `inside`, for a directory that is this run's own: new or
+# empty, with no symbolic link anywhere in its path. The checkout is whatever
+# the pull request's author put there, so a file already in the directory may be
+# a link to somewhere else, and writing to it would write there.
+fresh() {
+  inside "$1" "$2"
+  [[ $(realpath -ms -- "$workspace/$2") == "$resolved" ]] ||
+    fail "$1 goes through a symbolic link"
+  [[ ! -e $resolved || (-d $resolved && -z $(ls -A -- "$resolved")) ]] ||
+    fail "$1 must be a new or empty directory"
+}
+
 # Run a program with workflow commands switched off in its output: a script's
 # `print` must not be able to set an annotation or end a group.
 quoted() {
@@ -72,7 +84,7 @@ validate() {
   movie=$resolved
   output=""
   if [[ -n ${INPUT_OUTPUT:-} ]]; then
-    inside output "$INPUT_OUTPUT"
+    fresh output "$INPUT_OUTPUT"
     output=$resolved
   fi
   number epoch "${INPUT_EPOCH:-}" 99999999
@@ -117,7 +129,10 @@ find_hazards() {
   if [[ -n $output && ($status == 0 || $status == 4) ]]; then
     mkdir -p -- "$output"
     # The same runs again, as JSON: the report is the same by construction.
-    "$rustynes" hazards "${args[@]}" --json >"$output/hazards.json" || true
+    # Written outside the checkout and moved in, so no redirection ever opens
+    # a name inside it.
+    "$rustynes" hazards "${args[@]}" --json >"$settings/hazards.json" || true
+    mv -fT -- "$settings/hazards.json" "$output/hazards.json"
   fi
   case $status in
     0) ;;

@@ -71,7 +71,10 @@ It holds SHA-256 hashes: of the 256 x 240 RGBA picture after each chosen frame,
 and of every sample of the run (48 kHz mono, 32-bit float, little-endian). Any
 change to the program that moves a picture or a sample fails the check, so bless
 again when you meant the change. `--out` writes the pictures and the audio of a
-run, failed ones included, so you can see what changed.
+run, failed ones included, so you can see what changed. The directory must be
+new or empty, and not a symbolic link, so that nothing already in it, such as a
+link planted by a pull request, can redirect a write. Delete or rename the last
+run's before the next.
 
 **Goldens belong to one emulation epoch.** When a RustyNES release changes a
 frame or a sample it raises the epoch (12 in v3.7.5). The file records the epoch
@@ -122,7 +125,7 @@ jobs:
 | `output` | | a directory for the pictures, the audio and `hazards.json` |
 
 Paths are relative to the workspace and must stay inside it, symbolic links
-included. Both commands run even if the first fails.
+included. `output` must be new or empty, with no symbolic link in its path. Both commands run even if the first fails.
 
 **What it installs.** RustyNES is built from the action's own commit, so the SHA
 in your `uses:` line pins it, together with the Rust toolchain

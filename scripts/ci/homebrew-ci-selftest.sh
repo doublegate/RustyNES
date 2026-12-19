@@ -98,6 +98,42 @@ expect "a hazard can be a warning" 0 "::warning title=RustyNES::the ROM depends"
 expect "a warning does not hide an error" 1 "hazards could not run" \
   test "$rom" STUB_HAZARDS=1 INPUT_HAZARDS=warn
 
+# Links planted in the checkout where the output goes. The stand-in writes
+# nothing, so what could reach the victim is the script's own report.
+# untouched NAME: the victim and the directory beside it are as they were.
+untouched() {
+  if [[ $(cat "$tmp/victim") != untouched || -n $(find "$tmp/elsewhere" "$work/inside" -mindepth 1) ]]; then
+    echo "FAIL $1: something was written through a link"
+    printf 'untouched' >"$tmp/victim"
+    find "$tmp/elsewhere" "$work/inside" -mindepth 1 -delete
+    failures=$((failures + 1))
+  fi
+}
+printf 'untouched' >"$tmp/victim"
+mkdir "$tmp/elsewhere" "$work/inside" "$work/planted"
+ln -s "$tmp/victim" "$work/planted/hazards.json"
+expect "a planted report" 1 "output must be a new or empty directory" \
+  test "$rom" INPUT_OUTPUT=planted
+untouched "a planted report"
+ln -s "$tmp/elsewhere" "$work/link-out"
+expect "an output link that leads out" 1 "output" test "$rom" INPUT_OUTPUT=link-out
+untouched "an output link that leads out"
+ln -s inside "$work/link-in"
+for path in link-in link-in/ link-in/sub; do
+  expect "an output link inside ($path)" 1 "output goes through a symbolic link" \
+    test "$rom" INPUT_OUTPUT="$path"
+  untouched "an output link inside ($path)"
+done
+ln -s missing "$work/dangling"
+expect "a dangling output link" 1 "output goes through a symbolic link" \
+  test "$rom" INPUT_OUTPUT=dangling
+mkdir "$work/empty"
+expect "an empty output directory" 0 "[--json]" test "$rom" INPUT_OUTPUT=empty
+[[ -f $work/empty/hazards.json ]] || {
+  echo "FAIL no report in an empty output directory"
+  failures=$((failures + 1))
+}
+
 # The program's output is bracketed by stop-commands with one random token.
 out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" RUSTYNES_BIN="$tmp/rustynes" \
   STUB_LOG="$tmp/log" "$rom" bash "$run_sh" test)

@@ -60,7 +60,8 @@ pub struct RomTestArgs {
     pub bless: bool,
     /// When blessing, the frames whose picture to record; the last if empty.
     pub check_at: Vec<u64>,
-    /// Write the checked pictures (PNG) and the audio (WAV) here.
+    /// Write the checked pictures (PNG) and the audio (WAV) here: a directory
+    /// that is new or empty, and not a symbolic link.
     pub out: Option<PathBuf>,
     /// Refuse to run unless the build is this emulation epoch.
     pub epoch: Option<u32>,
@@ -281,9 +282,39 @@ impl Script {
     }
 }
 
-/// Create the output directory and the audio file in it.
+/// Make sure `--out` names a directory of this run's own: one that does not
+/// exist yet, or an empty one.
+///
+/// In a CI job the working tree is whatever a pull request put there, so a
+/// file already in the directory may be a link to somewhere else, and so may
+/// the directory. `write_atomic` follows a link on purpose, for the user's own
+/// files; here there is never one to follow.
+fn fresh_directory(dir: &Path) -> Result<(), String> {
+    let what = dir.display();
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.file_type().is_symlink() => Err(format!(
+            "--out {what} is a symbolic link; name a new or empty directory"
+        )),
+        Ok(_) => {
+            let mut entries =
+                std::fs::read_dir(dir).map_err(|e| format!("cannot read --out {what}: {e}"))?;
+            if entries.next().is_some() {
+                return Err(format!(
+                    "--out {what} is not empty; name a new or empty directory"
+                ));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {what}: {e}"))
+        }
+        Err(e) => Err(format!("cannot read --out {what}: {e}")),
+    }
+}
+
+/// Claim the output directory and create the audio file in it.
 fn open_audio(dir: &Path) -> Result<WavWriter, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    fresh_directory(dir)?;
     let path = dir.join("audio.wav");
     WavWriter::create(&path, DEFAULT_RATE).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -508,6 +539,56 @@ mod tests {
             ..args
         };
         assert_eq!(inner(&broken).0, EXIT_ERROR);
+    }
+
+    /// Whoever wrote the checkout a CI job runs on could have planted a link
+    /// where an output goes. Nothing may be written through one, whichever
+    /// file it stands for and whether it is the directory itself.
+    #[cfg(unix)]
+    #[test]
+    fn output_is_never_written_through_a_planted_link() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let run_into = |out: PathBuf| {
+            inner(&RomTestArgs {
+                rom: clean_rom(),
+                golden: Some(dir.path().join("g.json")),
+                bless: true,
+                frames: Some(5),
+                out: Some(out),
+                ..RomTestArgs::default()
+            })
+        };
+        for name in ["frame-000005.png", "audio.wav"] {
+            std::fs::write(&victim, "untouched").unwrap();
+            let out = dir.path().join(format!("out-{name}"));
+            std::fs::create_dir(&out).unwrap();
+            symlink(&victim, out.join(name)).unwrap();
+            let (code, message) = run_into(out);
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched", "{name}");
+            assert_eq!(code, EXIT_ERROR, "{name}: {message}");
+            assert!(message.contains("is not empty"), "{message}");
+        }
+        for (link, target) in [
+            ("to-dir", &elsewhere),
+            ("dangling", &dir.path().join("new")),
+        ] {
+            let out = dir.path().join(link);
+            symlink(target, &out).unwrap();
+            let (code, message) = run_into(out);
+            assert_eq!(code, EXIT_ERROR, "{link}: {message}");
+            assert!(message.contains("is a symbolic link"), "{message}");
+        }
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert!(!dir.path().join("new").exists());
+        // An empty directory, and one that does not exist yet, are fine.
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert_eq!(run_into(empty).0, EXIT_PASS);
+        assert_eq!(run_into(dir.path().join("a/b")).0, EXIT_PASS);
     }
 
     #[cfg(not(feature = "scripting"))]

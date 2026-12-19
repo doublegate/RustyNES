@@ -441,7 +441,8 @@ pub enum CliCommand {
         )]
         check_at: Vec<u64>,
 
-        /// Write the checked pictures (PNG) and the audio (WAV) here.
+        /// Write the checked pictures (PNG) and the audio (WAV) into this
+        /// directory, which must be new or empty.
         #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
         out: Option<PathBuf>,
 

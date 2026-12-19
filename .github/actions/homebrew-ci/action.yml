@@ -49,7 +49,8 @@ inputs:
   output:
     description: >-
       A directory, relative to the workspace, for the checked pictures (PNG),
-      the audio (WAV) and the hazard report (JSON), for you to upload.
+      the audio (WAV) and the hazard report (JSON), for you to upload. It must
+      be new or empty, with no symbolic link in its path.
     default: ""
 
 runs:
