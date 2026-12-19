@@ -110,14 +110,6 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
-- **A movie, TAStudio or netplay could cost you a cartridge save.** Each of them
-  replaces the game's save memory. If the save file could not be written first
-  (a full disk, a read-only folder), it started anyway, and the progress since
-  the last save was gone. It is now refused, with the reason, and the save is
-  kept in memory until it can be written. Earlier releases are affected.
-- **Netplay in the browser no longer writes over your save.** The session starts
-  from empty save memory, and the browser went on storing that as your game's
-  save. Earlier releases are affected.
 - **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
   and the two frame buttons, had characters the app's fonts do not hold.
 - **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
@@ -159,6 +151,14 @@ cycle-accurate core later replaced.
   Players on IPv4 are counted as before.
   A whole /48, which one customer is often given, is bounded too: 128 lobby
   connections, 50 viewers of a match and a quarter of each daily allowance.
+- **A movie, TAStudio or netplay could cost you a cartridge save.** Each of them
+  replaces the game's save memory. If the save file could not be written first
+  (a full disk, a read-only folder), it started anyway, and the progress since
+  the last save was gone. It is now refused, with the reason, and the save is
+  kept in memory until it can be written. Earlier releases are affected.
+- **Netplay in the browser no longer writes over your save.** The session starts
+  from empty save memory, and the browser went on storing that as your game's
+  save. Earlier releases are affected.
 - **The relay-credential count of a new day could be lost.** Clean-up that started
   just before midnight UTC deleted the counts of the day that had just begun.
 - **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
