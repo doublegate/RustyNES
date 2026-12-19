@@ -218,7 +218,7 @@ export class Budget extends DurableObject<Env> {
   }
 
   /**
-   * Count one read by `ip` (in memory, for a minute). Every challenge request
+   * Count one request by `ip` (in memory, for a minute). Every challenge request
    * passes here first, so it also keeps the sweep armed.
    */
   private async readable(ip: string, now: number): Promise<Refusal | undefined> {
@@ -246,6 +246,8 @@ export class Budget extends DurableObject<Env> {
   }
 
   async challengeCreate(ip: string, rules: Omit<BoardKey, "id">, now: number = Date.now()): Promise<Reply<{ id: string }>> {
+    const limited = await this.readable(ip, now);
+    if (limited) return limited;
     const perIp = intVar(this.env.CHALLENGE_RACES_PER_IP_PER_HOUR, 5, 0, 10_000);
     const cap = intVar(this.env.CHALLENGE_DAILY_RACES, 200, 0, 1_000_000);
     const perNet = intVar(this.env.CHALLENGE_RACES_PER_NET_PER_DAY, 20, 0, 1_000_000);

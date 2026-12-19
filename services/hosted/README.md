@@ -631,7 +631,7 @@ address could vouch for their own.
 | `CHALLENGE_RACES_PER_IP_PER_HOUR` | 5 | New races per address | `limits new races ...` |
 | `CHALLENGE_RACES_PER_NET_PER_DAY` | 20 | New races per source per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_DAILY_RACES` | 200 | New races per UTC day, all callers | the same |
-| `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Reads per address (in memory) | `limits reads per address ...` |
+| `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Requests per address (in memory) | `limits reads per address ...` |
 | `CHALLENGE_MAX_STORED_MIB` | 256 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
 | `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
 | `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |

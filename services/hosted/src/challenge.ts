@@ -149,7 +149,8 @@ export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = "RNESMOV1";
   for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic.charCodeAt(i)) return false;
-  if (v.getUint32(10, true) !== epoch) return false;
+  // The offsets below are format 9's, so another format cannot be checked.
+  if (v.getUint16(8, true) !== 9 || v.getUint32(10, true) !== epoch) return false;
   // Flags: bit 0 is an embedded save state, which a seed challenge never has;
   // bit 1 is the board description.
   if ((bytes[15] & ~0x02) !== 0) return false;
@@ -420,7 +421,7 @@ export class ChallengeBoard {
    * `size` bytes, or undefined when there is no place for it. The rules and the
    * invariant they keep are in "A claimed time buys little", above.
    */
-  private makeRoom(board: string, who: string, frames: number, size: number): string[] | undefined {
+  private makeRoom(board: string, who: string, frames: number, size: number): Place[] | undefined {
     let places = this.sql
       .exec<Place>(
         `SELECT r.id, r.frames, r.size, h.who FROM results r LEFT JOIN holders h ON h.result = r.id
@@ -428,9 +429,9 @@ export class ChallengeBoard {
         board,
       )
       .toArray();
-    const cleared: string[] = [];
+    const cleared: Place[] = [];
     const clear = (p: Place) => {
-      cleared.push(p.id);
+      cleared.push(p);
       places = places.filter((q) => q !== p);
     };
     const of = (w: string | null) => places.filter((p) => p.who === w);
@@ -488,10 +489,13 @@ export class ChallengeBoard {
   ): Reply<{ id: string }> {
     const why = this.precheck(key, frames, movie.byteLength, who, now);
     if (why) return why;
-    const used = this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n;
+    const cleared = this.makeRoom(boardOf(key), who, frames, movie.byteLength) ?? [];
+    const used =
+      this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n -
+      cleared.reduce((n, p) => n + p.size, 0);
     const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 256, 0, 4096) * 1024 * 1024;
     if (used + movie.byteLength > cap) return refuse(503, "full");
-    for (const old of this.makeRoom(boardOf(key), who, frames, movie.byteLength) ?? []) this.drop(old);
+    for (const old of cleared) this.drop(old.id);
     const closes = this.board(key, now)?.closes ?? now;
     const id = randomHex(16);
     this.sql.exec(

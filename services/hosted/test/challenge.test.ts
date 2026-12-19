@@ -226,7 +226,7 @@ describe("results", () => {
   it("accepts only display names that are safe to show anywhere", async () => {
     for (const ok of ["A", "Ada", "a b", "x_-9", "1234567890123456"]) expect(NAME.test(ok), ok).toBe(true);
     const id = await daily();
-    for (const bad of ["", " a", "a ", "12345678901234567", "<b>", "a\nb", "a\u202eb", "Аda", "a&b", "a'--", "😀"]) {
+    for (const bad of ["", " a", "a ", "12345678901234567", "<b>", "a\nb", "a\u202eb", "Аda", "a&b", "a'--", "\u{1F600}"]) {
       const r = await submit(id, 100, { name: bad });
       expect([r.status, (await body(r)).error], JSON.stringify(bad)).toEqual([400, "bad-name"]);
     }
@@ -253,6 +253,7 @@ describe("results", () => {
       ["empty", new Uint8Array(0)],
       ["magic", poke(0, 0x52 ^ 1)],
       ["epoch", movie(100, { epoch: 12 })],
+      ["file format", ((m) => (new DataView(m.buffer).setUint16(8, 8, true), m))(movie(100))],
       ["rom", movie(100, { rom: "cd".repeat(32) })],
       ["save state", movie(100, { flags: 3 })],
       ["unknown flag", movie(100, { flags: 4 })],
@@ -326,6 +327,13 @@ describe("bounds", () => {
     await inStore((b) => {
       (b as unknown as { env: Env }).env = env as unknown as Env;
     });
+  });
+
+  it("counts a refused race request as a request, in memory", async () => {
+    const ip = freshIp();
+    for (let i = 0; i < 12; i++) await create(RULES, ip);
+    const r = await get("daily", {}, ip);
+    expect([r.status, r.headers.get("Retry-After")]).toEqual([429, "60"]);
   });
 
   it("limits new races per address and per day", async () => {
@@ -648,6 +656,20 @@ describe("bounds", () => {
     const over = await submit(id, 34_999, { rules });
     expect([over.status, (await body(over)).error]).toEqual([503, "full"]);
     expect((await submit(id, 50, { rules })).status).toBe(200);
+  });
+
+  it("counts the bytes a run gives up when it replaces another in a full store", async () => {
+    const id = await daily();
+    const rules = { limit: 36_000 };
+    const ip = freshIp();
+    await withEnv({ CHALLENGE_RESULTS_PER_IP_PER_HOUR: "10" }, async () => {
+      for (let i = 0; i < 3; i++) expect((await submit(id, 35_000 + i, { rules, ip })).status).toBe(200);
+      for (let i = 0; i < 2; i++) expect((await submit(id, 35_010 + i, { rules })).status).toBe(200);
+      expect((await submit(id, 34_999, { rules })).status).toBe(503);
+      // The same size, but from a source that gives up its own slowest place.
+      expect((await submit(id, 34_999, { rules, ip })).status).toBe(200);
+      expect(await count("results")).toBe(5);
+    });
   });
 
   it("deletes everything a week after the board closes, then stops its alarm", async () => {
