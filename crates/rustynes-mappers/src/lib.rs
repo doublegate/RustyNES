@@ -122,6 +122,7 @@ mod m118_txsrom;
 mod m119_tqrom;
 mod m123_kasheng_h2288;
 mod m125_whirlwind_lh32;
+mod m126_tec9719;
 mod m132_txc_22211;
 mod m136_sachen_3011;
 mod m151_konami_vs;
@@ -282,6 +283,7 @@ pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
 pub use m123_kasheng_h2288::KashengH2288;
 pub use m125_whirlwind_lh32::WhirlwindLh32;
+pub use m126_tec9719::Tec9719;
 pub use m132_txc_22211::Txc132;
 pub use m136_sachen_3011::new_m136;
 pub use m151_konami_vs::KonamiVs;
@@ -1814,6 +1816,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         125 => Box::new(
             WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        126 => Box::new(
+            Tec9719::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
