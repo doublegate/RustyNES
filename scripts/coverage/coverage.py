@@ -309,6 +309,27 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "LH10": 522,
 }
 
+# The vendor prefixes unif.rs's `board_to_mapper` strips.
+UNIF_PREFIXES = ("NES-", "HVC-", "UNL-", "BMC-", "BTL-")
+# A few keys are mixed case; matching is not.
+_UNIF_UPPER = {name.upper(): mapper for name, mapper in UNIF_BOARD_MAP.items()}
+
+
+def unif_mapper(board: str) -> int | None:
+    """The mapper for a raw `MAPR` name, matched as `board_to_mapper` does.
+
+    The table holds bare names; a dump says `BMC-Ghostbusters63in1`.
+    The name is tried as it stands before its vendor prefix is dropped.
+    """
+    name = board.rstrip("\0").strip().upper()
+    if name in _UNIF_UPPER:
+        return _UNIF_UPPER[name]
+    for prefix in UNIF_PREFIXES:
+        bare = name.removeprefix(prefix)
+        if bare != name and bare in _UNIF_UPPER:
+            return _UNIF_UPPER[bare]
+    return None
+
 
 # --------------------------------------------------------------------------- #
 # Mapper -> board / family name  (absorbs + extends rom_extract.FAMILY)
@@ -762,7 +783,7 @@ def scan_library(roots: list[str], full_titles: bool = True) -> dict:
         stats["unif_seen"] += 1
         rec = {
             "name": name if entry is None else f"{name}:{entry}",
-            "mapper": UNIF_BOARD_MAP.get(board),
+            "mapper": unif_mapper(board),
         }
         unif[board].append(rec)
 
@@ -1148,7 +1169,7 @@ def _stage_one(rec: dict, target_mapper: int, dest_dir: str, execute: bool) -> b
 def _unif_picks_for(idx: dict, mapper: int, need: int) -> list:
     out = []
     for board, recs in idx.get("unif", {}).items():
-        if UNIF_BOARD_MAP.get(board) == mapper:
+        if unif_mapper(board) == mapper:
             out.extend(recs)
             if len(out) >= need:
                 break
@@ -1158,7 +1179,7 @@ def _unif_picks_for(idx: dict, mapper: int, need: int) -> list:
 def _stage_unif_gaps(idx, impl, want_n, staged, shots, execute) -> None:
     print("\n== UNIF gap-filler ==")
     for board, recs in sorted(idx.get("unif", {}).items()):
-        m = UNIF_BOARD_MAP.get(board)
+        m = unif_mapper(board)
         if m is None:
             print(f"  unknown UNIF board (no iNES map): {board}  x{len(recs)}")
             continue
