@@ -702,7 +702,11 @@ Then, in order:
 - **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
   the deploy creates no Durable Object class. While rolled back, stored runs are
   unreachable but are not deleted: the older code's alarm does not know about them.
-  Nor does it keep their sweep going. If the service is not coming back, deploy this
-  version again, request `/challenge/daily` once (which starts the hourly sweep),
-  set the switch to `false`, and leave it for two weeks: everything is then
-  deleted.
+  Nor does it keep their sweep going. If the service is not coming back, its runs
+  still have to be deleted:
+  1. deploy this version again, and set `CHALLENGE_ENABLED` to `true`: it ships
+     `false`, and a request refused by the switch never reaches the store;
+  2. request `/challenge/daily` until it answers 200. That starts the hourly sweep;
+  3. set the switch back to `false`. The sweep goes on by itself;
+  4. leave this version deployed for 15 days. A race stays open for 7 days and is
+     kept for 7 more, and the last sweep may come an hour after that.

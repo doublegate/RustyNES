@@ -392,7 +392,8 @@ export class ChallengeBoard {
 
   create(rules: Omit<BoardKey, "id">, now: number): Reply<{ id: string }> {
     const id = raceId();
-    if (this.find(id, now)) return refuse(503, "full"); // one in 2^40
+    // One in 2^40, and a row that has expired but is not swept yet counts too.
+    if (this.find(id, 0)) return refuse(503, "full");
     this.insert(id, rules, now + RACE_OPEN_MS);
     return { ok: true, id };
   }

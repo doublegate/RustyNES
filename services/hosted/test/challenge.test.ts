@@ -768,6 +768,21 @@ describe("bounds", () => {
     });
   });
 
+  it("does not make a race under the id of one that has not been swept yet", async () => {
+    // Eight characters, all the first of the alphabet, twice.
+    vi.spyOn(crypto, "getRandomValues").mockImplementation((a) => a);
+    const made = await inStore((b) => {
+      const store = (b as unknown as { board: () => ChallengeBoard }).board();
+      const rules = { rom: ROM, epoch: 14, goal: "0xH0015=1", limit: 600 };
+      const then = Date.UTC(2036, 0, 1);
+      return [store.create(rules, then), store.create(rules, then + 30 * 86_400_000)];
+    });
+    expect(made).toEqual([
+      { ok: true, id: "r-AAAAAAAA" },
+      { ok: false, status: 503, error: "full" },
+    ]);
+  });
+
   it("takes the place of the slowest run when several sources hold as many", async () => {
     const id = await daily();
     const rules = { limit: 36_000 };
