@@ -333,6 +333,8 @@ pub struct Mmc3CloneMapper {
     /// clones that document WRAM (mapper 52's 7-in-1) put board registers in
     /// the same window, which needs its own per-board decode (core ledger).
     wram: Box<[u8]>,
+    /// The work RAM has no battery, so it is not a save. Mapper 52 only.
+    wram_volatile: bool,
 }
 
 impl Mmc3CloneMapper {
@@ -377,6 +379,7 @@ impl Mmc3CloneMapper {
             } else {
                 Box::new([])
             },
+            wram_volatile: false,
         })
     }
 
@@ -518,6 +521,19 @@ impl Mapper for Mmc3CloneMapper {
     }
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.wram
+    }
+
+    /// The same RAM, unless the header of a mapper 52 image makes it volatile.
+    fn save_data(&self) -> &[u8] {
+        if self.wram_volatile { &[] } else { &self.wram }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        if self.wram_volatile {
+            &mut []
+        } else {
+            &mut self.wram
+        }
     }
 
     fn caps(&self) -> MapperCaps {
@@ -813,12 +829,13 @@ impl Mapper for Mmc3CloneMapper {
 
 impl Mmc3CloneMapper {
     /// Fit 8 KiB of work RAM at `$6000-$7FFF`, for a mapper 52 image whose
-    /// header declares one (v3.8.0). Call it once, on a board fresh from its
-    /// constructor; an image without the declaration keeps the state layout it
-    /// had.
+    /// header declares one (v3.8.0). `battery` says whether it is also the save.
+    /// Call it once, on a board fresh from its constructor; an image without the
+    /// declaration keeps the state layout it had.
     #[must_use]
-    pub fn with_work_ram(mut self) -> Self {
+    pub fn with_work_ram(mut self, battery: bool) -> Self {
         self.wram = vec![0u8; 0x2000].into_boxed_slice();
+        self.wram_volatile = !battery;
         self
     }
 }
@@ -1186,14 +1203,14 @@ mod tests {
             )
             .unwrap()
         };
-        let mut m = build().with_work_ram();
+        let mut m = build().with_work_ram(true);
         m.cpu_write(0x6000, 0x82);
         assert_eq!(m.cpu_read(0xE000), 63);
         m.cpu_write(0x6000, 0x04);
         assert_eq!(m.cpu_read(0xE000), 63, "locked");
         assert_eq!(m.cpu_read(0x6000), 0x04, "the RAM took it");
         let blob = m.save_state();
-        let mut n = build().with_work_ram();
+        let mut n = build().with_work_ram(true);
         n.load_state(&blob).unwrap();
         assert_eq!((n.cpu_read(0xE000), n.cpu_read(0x6000)), (63, 0x04));
         n.cpu_write(0x6000, 0);

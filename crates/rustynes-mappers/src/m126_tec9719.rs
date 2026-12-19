@@ -38,6 +38,10 @@
 //! - **The inversion of `b` is applied to PRG A21 only.** The page says the bit is
 //!   inverted "before being output to the respective ASIC pin". The local dump's
 //!   menu is drawn from the CHR half that the plain bit selects.
+//! - **`L` in `$6002` does not hold itself.** The page says "Lock GFE bits", and `L`
+//!   is not among them, so a write with `L` clear is taken and the write after it can
+//!   release the locks. If the chip held `L` as well, only a reset could. No local
+//!   dump tells the two apart.
 //! - **The solder pad (SL0) reads 0**, and submappers 1 and 2 (two PRG chips) and
 //!   the work RAM that the registers overlay are not built: no header field or local
 //!   dump carries them.
@@ -192,7 +196,7 @@ impl Tec9719 {
             0 if !locked => self.outer = value,
             1 if !locked => self.misc = value,
             2 => {
-                // E, F and G hold B, C and D; L holds G, F and E.
+                // E, F and G hold B, C and D; L holds G, F and E, not itself.
                 let hold =
                     ((self.chr_8k >> 3) & 0x0E) | if self.chr_8k & 0x80 != 0 { 0x70 } else { 0 };
                 self.chr_8k = (value & !hold) | (self.chr_8k & hold);
@@ -533,6 +537,12 @@ mod tests {
         m.cpu_write(0x6002, 0xF6); // B, C, D locked and the locks locked
         m.cpu_write(0x6002, 0x09);
         assert_eq!(chr(&mut m, 0x0000), 7 * 8, "only A moves");
+        // L does not hold itself: that write had L clear, so the next one
+        // clears E, F and G, and the one after it moves B, C and D.
+        m.cpu_write(0x6002, 0x00);
+        assert_eq!(chr(&mut m, 0x0000), 6 * 8, "B, C, D held once more");
+        m.cpu_write(0x6002, 0x09);
+        assert_eq!(chr(&mut m, 0x0000), 9 * 8, "every lock released");
     }
 
     /// Mirroring from `$A000`, from `$A000` bit 1 with E, and from R6 bit 4.

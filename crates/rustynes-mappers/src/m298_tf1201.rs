@@ -87,6 +87,10 @@ impl Mapper for Tf1201 {
         }
     }
 
+    fn chr_phys(&self, addr: u16) -> Option<u32> {
+        self.inner.chr_rom_offset(addr)
+    }
+
     fn ppu_read(&mut self, addr: u16) -> u8 {
         self.inner.ppu_read(addr)
     }

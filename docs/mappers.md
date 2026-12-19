@@ -1894,7 +1894,10 @@ booted to frames that were looked at. Dumps are named by checksum prefix.
 - **126.** "Can only be written to if the WRAM bit is enabled": 80cb7394 clears
   that bit, never sets it, and writes all four registers. The page inverts `$6000`
   bit 5 at the ASIC pin. That is applied to PRG A21 and not to CHR A18, where the
-  plain bit selects the half with the menu's font.
+  plain bit selects the half with the menu's font. One reading stays open: `$6002`
+  bit 7 is "Lock GFE bits", and the model lets a later write clear it, because it
+  is not one of the bits it locks. If it held itself, only a reset could release
+  the locks.
 - **287.** The page draws the outer register on the data bus. d4405826 starts its
   games with `$00` stored at `$6802` and `$680B`, so the value is the address's
   A5-A0; with the data bus every start falls back to the menu.

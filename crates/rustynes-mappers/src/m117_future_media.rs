@@ -134,8 +134,10 @@ impl FutureMedia117 {
         r
     }
 
+    /// Whether the board can hold these. Disabling the IRQ drops a pending one,
+    /// so flags 2, pending but disabled, are never reached.
     const fn registers_valid(r: &[u8]) -> bool {
-        r[14] < 4 && r[15] < 2
+        r[14] < 4 && r[14] != 2 && r[15] < 2
     }
 
     fn set_registers(&mut self, r: &[u8]) {
@@ -433,12 +435,12 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m3.load_state(&bad).is_err(), "another version");
         assert!(m3.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[15] = 0x04;
-        assert!(
-            m3.load_state(&bad).is_err(),
-            "a value the register cannot hold"
-        );
+        // No such bit, and an IRQ pending while it is disabled.
+        for flags in [0x04, 0x02] {
+            let mut bad = blob.clone();
+            bad[15] = flags;
+            assert!(m3.load_state(&bad).is_err(), "IRQ flags {flags:#04x}");
+        }
         assert_eq!(m3.save_state(), before, "a refused state changes nothing");
     }
 }

@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -44,6 +45,22 @@ class UnifMapper(unittest.TestCase):
     def test_unknown_names_stay_unknown(self) -> None:
         for board in ("", "BMC-", "BMC-NOT-A-BOARD", "XXX-T-262"):
             self.assertIsNone(coverage.unif_mapper(board), board)
+
+    def test_the_table_is_the_emulators(self) -> None:
+        """Every name and number is the one in `unif.rs`, and none is missing."""
+        path = os.path.join(coverage.REPO, "crates/rustynes-mappers/src/unif.rs")
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        body = source.split("fn lookup_board(", 1)[1].split("\n}\n", 1)[0]
+        body = re.sub(r"//.*", "", body)
+        arms = re.findall(r'((?:"[^"]+"[\s|]*)+)=>\s*\{?\s*(\d+)', body)
+        emulator = {
+            name: int(mapper) for names, mapper in arms for name in re.findall(r'"([^"]+)"', names)
+        }
+        # Nothing in the function escaped the pattern above.
+        self.assertEqual(len(emulator), body.count('"') // 2)
+        tool = {name.upper(): mapper for name, mapper in coverage.UNIF_BOARD_MAP.items()}
+        self.assertEqual(tool, emulator)
 
     def test_every_table_key_is_reachable(self) -> None:
         for board, mapper in coverage.UNIF_BOARD_MAP.items():

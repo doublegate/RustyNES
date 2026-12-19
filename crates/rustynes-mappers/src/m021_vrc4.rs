@@ -249,6 +249,15 @@ impl Vrc4 {
         bank * CHR_BANK_1K + (addr & (CHR_BANK_1K - 1))
     }
 
+    /// The CHR-ROM offset behind a pattern address, or `None` with CHR-RAM: what
+    /// the boards that wrap this chip answer [`Mapper::chr_phys`] with (v3.8.0).
+    pub(crate) fn chr_rom_offset(&self, addr: u16) -> Option<u32> {
+        if self.chr_is_ram {
+            return None;
+        }
+        u32::try_from(self.chr_offset(addr)).ok()
+    }
+
     /// Whether the image has CHR-ROM that only the ninth bank bit reaches.
     fn has_ninth_chr_bit(&self) -> bool {
         !self.chr_is_ram && self.chr_rom.len() > 256 * CHR_BANK_1K

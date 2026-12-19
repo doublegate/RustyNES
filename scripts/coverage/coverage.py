@@ -5,8 +5,10 @@
 # derived from Mesen2's UNIF board table (GPL-3.0-or-later; the comment below
 # names no file, and crates/rustynes-mappers/src/unif.rs names `UnifLoader.cpp`
 # for its own table) and puNES's `src/core/unif.c` (GPL-2.0-or-later), as its
-# comment below says. unif.rs carries an overlapping, separately attributed
-# board table; the two share entries but are not identical.
+# comment below says. unif.rs carries a separately attributed board table. Since
+# v3.8.0 the two hold the same names: the ones missing here were copied from
+# unif.rs, which derives them from Mesen2's `UnifLoader.cpp` (GPL-3.0-or-later)
+# and FCEUX's `unif.cpp` (GPL-2.0-or-later).
 # Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12).
 # See docs/originality-and-provenance.md (Section 1) and NOTICE.
 """RustyNES mapper/ROM/screenshot coverage tool — the one master CLI.
@@ -282,6 +284,46 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "CALTRON6IN1": 41,
     "MAGICFLOOR": 218,
     "RET-CUFROM": 29,
+    # v3.8.0: the names unif.rs had and this table lacked, taken from unif.rs.
+    # Its own table derives them from Mesen2's `UnifLoader.cpp` and FCEUX's
+    # `unif.cpp`, except SC-127 and 42IN1RESETSWITCH, whose numbers are the
+    # wiki's. test_coverage.py keeps the two tables equal.
+    "SL1ROM": 1,
+    "TEROM": 4,
+    "NTBROM": 68,
+    "11160": 299,
+    "N625092": 221,
+    "22211": 132,
+    "43272": 227,
+    "WAIXING-FW01": 227,
+    "603-5052": 238,
+    "8157": 301,
+    "GK-192": 58,
+    "SC-127": 90,
+    "TEK90": 90,
+    "FS304": 162,
+    "NTD-03": 290,
+    "42IN1RESETSWITCH": 233,
+    "NOVELDIAMOND9999999IN1": 201,
+    "SA-002": 136,
+    "SA-9602B": 513,
+    "FK23C": 176,
+    "FK23CA": 176,
+    "SUPER24IN1SC03": 176,
+    "COOLBOY": 268,
+    "MINDKIDS": 268,
+    "KS7032": 142,
+    "KS7017": 303,
+    "KS7031": 305,
+    "KS7016": 306,
+    "KS7013B": 312,
+    "60311C": 289,
+    "810544-C-A1": 261,
+    "830425C-4391T": 320,
+    "830118C": 348,
+    "K-3046": 336,
+    "G-146": 349,
+    "BS-5": 286,
     # v3.8.0: read from the NESdev board pages and the wiki's "UNIF to NES 2.0
     # Mapping" page, not from an emulator's table (unif.rs, same batch).
     "D1038": 59,

@@ -58,7 +58,7 @@ cycle-accurate core later replaced.
   the cartridge's other half on a reset.
 - **Mapper 205**'s fourth block used the third one's CHR-ROM.
 - **Mapper 52** locks its outer bank register when asked, clears it on a reset,
-  and has work RAM where the header declares some. Save states of such images with
+  and has work RAM where the header declares some, saved only with a battery. Save states of such images with
   work RAM from v3.7.6 or earlier are refused, because they do not hold it; other
   mapper 52 states load.
 - **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
@@ -73,7 +73,8 @@ cycle-accurate core later replaced.
 - **The coverage tool knows prefixed UNIF names.** `scripts/coverage/coverage.py`
   looked a dump's board name up exactly as written, so `BMC-T-262` was reported
   as unknown while the table had `T-262`. Its `stage --unif` also refused every UNIF
-  file it picked, because it looked for an iNES header in it.
+  file it picked, because it looked for an iNES header in it. Its name table
+  lacked 36 of the emulator's names; a test now keeps the two equal.
 - **The hosted netplay service counts an IPv6 caller by its network.** Each
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.

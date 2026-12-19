@@ -136,8 +136,10 @@ impl RacerMate168 {
         ]
     }
 
+    /// Whether the board can hold these. A held counter is always 0.
     const fn registers_valid(r: &[u8]) -> bool {
-        r[0] & 0x30 == 0 && r[1] < 4 && r[3] < 0x10
+        let held = r[1] & 1 != 0;
+        r[0] & 0x30 == 0 && r[1] < 4 && r[3] < 0x10 && !(held && (r[2] | r[3]) != 0)
     }
 
     const fn set_registers(&mut self, r: &[u8]) {
@@ -423,12 +425,12 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m3.load_state(&bad).is_err(), "another version");
         assert!(m3.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[1] = 0x10;
-        assert!(
-            m3.load_state(&bad).is_err(),
-            "a value the register cannot hold"
-        );
+        // Bits the bank register lacks, and a held counter that is not 0.
+        for (at, value) in [(1, 0x10), (2, 0x01)] {
+            let mut bad = blob.clone();
+            bad[at] = value;
+            assert!(m3.load_state(&bad).is_err(), "byte {at} = {value:#04x}");
+        }
         assert_eq!(m3.save_state(), before, "a refused state changes nothing");
     }
 }

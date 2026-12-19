@@ -1706,7 +1706,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 h.has_battery
             };
             Box::new(if has_ram {
-                board.with_work_ram()
+                board.with_work_ram(h.has_battery)
             } else {
                 board
             })

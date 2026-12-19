@@ -27,6 +27,11 @@ neither: they were read from the NESdev board pages and from the wiki's "UNIF to
 NES 2.0 Mapping" page. Where the two disagree, the board's own page is used
 (`MARIO1-MALEE2` is 55 there, 42 on the mapping page).
 
+The 36 names that only the emulator's table (`unif.rs`) had were copied from it in
+v3.8.0. That table derives them from Mesen2's `UnifLoader.cpp` and FCEUX's
+`unif.cpp`, except `SC-127` (90) and `42IN1RESETSWITCH` (233), whose numbers are the
+wiki's. `test_coverage.py` fails when the two tables differ in a name or a number.
+
 ## Sachen 8259 family (suffix-disambiguated — verified)
 
 The Sachen 8259 protection chip ships in four pin-strap variants that the UNIF
@@ -54,6 +59,6 @@ homebrew/multicart boards). Board names with no implemented iNES equivalent
 `coverage.py stage --unif` reports them as `unknown UNIF board (no iNES map)`
 rather than guessing.
 
-To extend it: add the `MAPR` board string and its iNES mapper number to the
-`UNIF_BOARD_MAP` dict in `coverage.py`, cross-check against `docs/mappers.md`,
+To extend it: add the `MAPR` board string and its iNES mapper number to
+`lookup_board` in `unif.rs` and to the `UNIF_BOARD_MAP` dict in `coverage.py`, cross-check against `docs/mappers.md`,
 and note any suffix-variant split here.
