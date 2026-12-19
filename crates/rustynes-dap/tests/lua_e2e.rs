@@ -787,3 +787,102 @@ fn a_6502_pause_after_a_lua_stop_stops_the_machine() {
         c.finish();
     }
 }
+
+/// A step of the 6502 that a Lua stop ends exactly where the step was going,
+/// with a breakpoint of the user's there: the stop is the breakpoint's. The
+/// script moves the machine to the address to make the two meet.
+#[test]
+fn a_breakpoint_where_a_superseded_step_was_going_still_stops() {
+    // Where `main` returns to, and `S` there: its `JSR`'s return address is on
+    // top of the stack while `main` is on a line of its own.
+    let mut c = stopped_in_main("meet_probe.lua");
+    c.ok("stackTrace", json!({"threadId": 1}));
+    let scopes = c.ok("scopes", json!({"frameId": 0}));
+    let registers = scopes["scopes"]
+        .as_array()
+        .expect("scopes")
+        .iter()
+        .find(|s| s["name"] == "Registers")
+        .expect("registers")["variablesReference"]
+        .clone();
+    let vars = c.ok("variables", json!({"variablesReference": registers}));
+    let s = vars["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .find(|v| v["name"] == "S")
+        .and_then(|v| v["value"].as_str())
+        .and_then(|v| u8::from_str_radix(v.trim_start_matches('$'), 16).ok())
+        .expect("S");
+    let byte = |c: &mut Client, at: u8| {
+        let r = c.ok(
+            "evaluate",
+            json!({"expression": format!("$01{at:02X}"), "frameId": 0}),
+        );
+        let text = r["result"].as_str().expect("a value").to_owned();
+        let hex = text
+            .split("0x")
+            .nth(1)
+            .or_else(|| text.strip_prefix('$'))
+            .expect("hex");
+        u8::from_str_radix(&hex[..2], 16).expect("a byte")
+    };
+    let pushed = [1, 2].map(|n| byte(&mut c, s.wrapping_add(n)));
+    let target = u16::from_le_bytes(pushed) + 1;
+    c.finish();
+
+    let script = format!(
+        "\
+local n = 0                              -- 1
+emu.onFrame(function()                   -- 2
+  n = n + 1                              -- 3
+  if n == 60 then                        -- 4
+    emu:setState({{ pc = {target}, s = {} }})  -- 5
+  end                                    -- 6
+end)                                     -- 7
+",
+        s.wrapping_add(2)
+    );
+    let mut c = Client::launch_script("meet.lua", &script, &[5], true);
+    assert_eq!(c.stopped(), ("entry".to_owned(), 1));
+    let lines = |c: &mut Client, bps: Value| {
+        c.ok(
+            "setBreakpoints",
+            json!({"source": {"path": common::source()}, "breakpoints": bps}),
+        );
+    };
+    lines(&mut c, json!([{"line": common::line("main-call")}]));
+    c.ok("continue", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    lines(&mut c, json!([]));
+    let at = format!("0x{target:04X}");
+    c.ok(
+        "setInstructionBreakpoints",
+        json!({"breakpoints": [{"instructionReference": at}]}),
+    );
+    c.ok("stepOut", json!({"threadId": 1}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 2));
+    c.ok("continue", json!({"threadId": 2}));
+    assert_eq!(c.stopped(), ("breakpoint".to_owned(), 1));
+    let st = c.ok("stackTrace", json!({"threadId": 1}));
+    assert_eq!(st["stackFrames"][0]["instructionPointerReference"], at);
+    c.finish();
+}
+
+/// A `pause` of the 6502 during a step is answered first and stops once, like
+/// one sent while the machine runs freely.
+#[test]
+fn a_pause_during_a_step_is_answered_before_the_stop() {
+    for run in ["stepOut", "continue"] {
+        let mut c = stopped_in_main("pause_order.lua");
+        c.ok(run, json!({"threadId": 1}));
+        let paused = c.send("pause", &json!({"threadId": 1}));
+        assert_eq!(c.response(paused)["success"], true, "{run}");
+        let stops = |c: &Client| c.events.iter().filter(|e| e["event"] == "stopped").count();
+        assert_eq!(stops(&c), 0, "{run}: stopped before the answer");
+        assert_eq!(c.stopped(), ("pause".to_owned(), 1), "{run}");
+        c.ok("threads", json!({}));
+        assert_eq!(stops(&c), 0, "{run}: a second stop");
+        c.finish();
+    }
+}

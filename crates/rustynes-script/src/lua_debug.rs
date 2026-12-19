@@ -241,7 +241,7 @@ impl Origin {
                     let level = self.depth.saturating_sub(1);
                     let alive = fns
                         .getinfo
-                        .call::<Option<Table>>((self.thread.clone(), level, "f"))
+                        .call::<Option<Table>>((self.thread.clone(), level, ""))
                         .is_ok_and(|i| i.is_some());
                     if alive { Place::Inside } else { Place::Outside }
                 }
@@ -264,11 +264,16 @@ impl Origin {
             // that was itself tail-called and tail-calls itself looks the
             // same as before; Lua records no more.)
             Place::Inside
-        } else if same || !self.outermost {
+        } else if same {
             Place::Frame
-        } else {
+        } else if self.outermost {
             // The host's next callback.
             Place::Outside
+        } else {
+            // The frame has returned, and its caller has called this on the
+            // same line (`g(f())`): the step goes on to the caller's next line,
+            // as it does past a coroutine resumed there.
+            Place::Inside
         }
     }
 }
@@ -437,23 +442,20 @@ impl State {
         self.ctl().chunks.insert(name.to_owned());
     }
 
-    /// Put `handler` in the handler slot (or empty it), returning what was
-    /// there. The old handler comes back to the caller rather than being
+    /// Put `handler` in the handler slot, returning what was there. Only
+    /// [`State::teardown`] empties it, for good, and [`Serving`] for a stop. The old handler comes back to the caller rather than being
     /// dropped under the slot's lock: its destructor may hold a
     /// [`LuaDebugger`] clone and call [`LuaDebugger::set_handler`], which
     /// takes the same lock. After [`State::teardown`] the slot stays empty and
     /// `handler` itself comes back.
-    fn swap_handler(
-        &self,
-        handler: Option<Box<dyn LuaStopHandler>>,
-    ) -> Option<Box<dyn LuaStopHandler>> {
+    fn swap_handler(&self, handler: Box<dyn LuaStopHandler>) -> Option<Box<dyn LuaStopHandler>> {
         let old = {
             let mut slot = lock(&self.handler);
             if slot.closed {
-                handler
+                Some(handler)
             } else {
-                self.has_handler.store(handler.is_some(), Ordering::Release);
-                std::mem::replace(&mut slot.handler, handler)
+                self.has_handler.store(true, Ordering::Release);
+                slot.handler.replace(handler)
             }
         };
         // Recompute `armed_now` for the new handler state.
@@ -554,7 +556,7 @@ impl LuaDebugger {
         // The previous handler is dropped here, after the slot's lock is
         // released and the armed state is published: its destructor may
         // call back into this handle.
-        drop(self.0.swap_handler(Some(handler)));
+        drop(self.0.swap_handler(handler));
     }
 
     /// Stop at the next line of a debugged chunk.
@@ -1686,6 +1688,32 @@ local r = caller()                     --L12
             dbg.set_breakpoints(CHUNK, &[6]);
             engine.load_chunk(script, CHUNK).expect("load");
             assert_eq!(lines(&seen), [Some(6), Some(10)], "{resume:?}");
+        }
+    }
+
+    /// `g(f())`: stepping over or out of the end of `f` goes to the caller's
+    /// next line, not into `g`, which is at `f`'s depth.
+    #[test]
+    fn a_step_passes_a_function_called_on_the_same_line() {
+        let script = "\
+local function f()                     --L1
+  return 1                             --L2
+end                                    --L3
+local function g(x)                    --L4
+  local y = x                          --L5
+  return y                             --L6
+end                                    --L7
+local function caller()                --L8
+  local v = g(f())                     --L9
+  return v                             --L10
+end                                    --L11
+local r = caller()                     --L12
+";
+        for resume in [LuaResume::StepOut, LuaResume::StepOver] {
+            let (mut engine, dbg, seen) = session(&[resume], &[]);
+            dbg.set_breakpoints(CHUNK, &[2]);
+            engine.load_chunk(script, CHUNK).expect("load");
+            assert_eq!(lines(&seen), [Some(2), Some(10)], "{resume:?}");
         }
     }
 

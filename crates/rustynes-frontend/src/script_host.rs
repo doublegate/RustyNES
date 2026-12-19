@@ -894,6 +894,9 @@ enum WsOut {
 struct WsHeld {
     messages: AtomicUsize,
     bytes: AtomicUsize,
+    /// The socket thread has ended: what is counted above was never sent, and
+    /// nothing more will be.
+    ended: AtomicBool,
 }
 
 /// The sending end of the outbound queue (the IPC worker, its only sender).
@@ -930,7 +933,13 @@ impl WsOutbox {
     ///
     /// There is one sender, so checking before adding cannot overshoot; the
     /// receiver only ever lowers the counts.
+    ///
+    /// A message for a socket that has ended goes nowhere, as with no socket
+    /// open. That is not a full queue, even if the queue was full at the end.
     fn send_text(&self, text: String) -> bool {
+        if self.held.ended.load(Ordering::Acquire) {
+            return true;
+        }
         let len = text.len();
         if self.held.messages.load(Ordering::Acquire) >= WS_OUTBOUND_DEPTH
             || self.held.bytes.load(Ordering::Acquire).saturating_add(len) > WS_OUTBOUND_BUDGET
@@ -941,18 +950,20 @@ impl WsOutbox {
         // ahead of this addition.
         self.held.messages.fetch_add(1, Ordering::AcqRel);
         self.held.bytes.fetch_add(len, Ordering::AcqRel);
-        // An error means the socket has already ended: the message goes
-        // nowhere, as with no socket open, and that is not a full queue. It
-        // takes no room in one either.
-        if self.tx.send(WsOut::Text(text)).is_err() {
-            self.held.messages.fetch_sub(1, Ordering::AcqRel);
-            self.held.bytes.fetch_sub(len, Ordering::AcqRel);
-        }
+        // An error means the socket ended just now: `ended` is set before the
+        // receiver goes, so the counts are not looked at again.
+        let _ = self.tx.send(WsOut::Text(text));
         true
     }
 
     fn send_close(&self) {
         let _ = self.tx.send(WsOut::Close);
+    }
+}
+
+impl Drop for WsOutboxRx {
+    fn drop(&mut self) {
+        self.held.ended.store(true, Ordering::Release);
     }
 }
 
@@ -1921,13 +1932,17 @@ mod tests {
     /// script does it: the messages go nowhere and take no room.
     #[test]
     fn sends_to_an_ended_websocket_never_fill_the_queue() {
-        let (tx, rx) = ws_outbox();
-        drop(rx);
-        for _ in 0..=WS_OUTBOUND_DEPTH {
-            assert!(tx.send_text("x".repeat(8 * 1024)));
+        // With the queue empty when the socket ended, and with it full.
+        for waiting in [0, WS_OUTBOUND_DEPTH] {
+            let (tx, rx) = ws_outbox();
+            for _ in 0..waiting {
+                assert!(tx.send_text(String::new()));
+            }
+            drop(rx);
+            for _ in 0..=WS_OUTBOUND_DEPTH {
+                assert!(tx.send_text("x".repeat(8 * 1024)), "{waiting} waiting");
+            }
         }
-        assert_eq!(tx.held.messages.load(Ordering::Acquire), 0);
-        assert_eq!(tx.held.bytes.load(Ordering::Acquire), 0);
     }
 
     /// `ws_close` must work on the socket whose queue is full.

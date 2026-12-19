@@ -24,8 +24,8 @@ builds on one machine give identical files. ``normalize_dbg`` is what makes
 that true of the cc65 ``.dbg``: it removes the process id from cl65's temporary
 file name and the modification times, and rewrites the absolute paths ld65
 records for cc65's own runtime files (where cc65 was built or installed) to
-``cc65/<dir>/...``, so no machine's home directory is kept. The tests never compare fixture bytes; they drive whatever this script
-produced.
+``cc65/<dir>/...``, so no machine's home directory is kept. The tests never
+compare fixture bytes; they drive whatever this script produced.
 """
 
 import argparse

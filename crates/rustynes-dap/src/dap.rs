@@ -381,7 +381,10 @@ impl Numbering {
                 .store(from_0("linesStartAt1"), Ordering::Release);
             self.columns_from_0
                 .store(from_0("columnsStartAt1"), Ordering::Release);
-        } else if command == Some("setBreakpoints") && self.lines_from_0.load(Ordering::Acquire) {
+        } else if msg.get("type").and_then(Value::as_str) == Some("request")
+            && command == Some("setBreakpoints")
+            && self.lines_from_0.load(Ordering::Acquire)
+        {
             let up = |v: &mut Value| {
                 if let Some(n) = v.as_u64().and_then(|n| n.checked_add(1)) {
                     *v = json!(n);
@@ -477,6 +480,34 @@ fn is_lua_thread(req: &Value) -> bool {
         .and_then(|a| a.get("threadId"))
         .and_then(Value::as_i64)
         == Some(crate::lua::LUA_THREAD)
+}
+
+/// Whether the 6502 stops, and the client is told, when a run has ended with
+/// `stop`. `superseded`: the client resumed every thread from a Lua stop inside
+/// the run. `stepping`: the run was a step, and still is one. `pause`: what ended
+/// the run is a request to pause the 6502.
+///
+/// This is the one place that decides it. A request that arrived during the run
+/// is handled afterwards either way.
+const fn reports_stop(stop: Stop, superseded: bool, stepping: bool, pause: bool) -> bool {
+    match stop {
+        // Reasons of the machine's or the user's own.
+        Stop::Breakpoint | Stop::Jam | Stop::Entry => true,
+        // The step's.
+        Stop::Step | Stop::StepLimit => !superseded,
+        // The engine returned for a request. A `pause` makes its own stop when
+        // it is handled. Any other ends a step, and lets a machine that was
+        // running freely run on.
+        Stop::Pause => stepping && !superseded && !pause,
+    }
+}
+
+/// Whether the client asks to pause the 6502.
+fn is_machine_pause(incoming: &Incoming) -> bool {
+    matches!(incoming, Incoming::Message(req)
+        if req.get("type").and_then(Value::as_str) == Some("request")
+            && req.get("command").and_then(Value::as_str) == Some("pause")
+            && !is_lua_thread(req))
 }
 
 /// Without the `lua` feature there is no Lua thread.
@@ -691,42 +722,18 @@ impl Server {
                 }
                 // The client resumed every thread from that Lua stop, so a step
                 // of the 6502 that was in progress is over and the machine
-                // runs. A breakpoint or a jam met in the same run still stops.
-                if self.take_superseded() && matches!(stop, Stop::Step | Stop::Pause) {
+                // runs.
+                let superseded = self.take_superseded();
+                if superseded {
                     self.mode = Mode::Continue;
-                    let Some(m) = pending else { continue };
-                    if matches!(self.handle(m)?, Flow::Quit) {
-                        return Ok(());
-                    }
-                    continue;
                 }
-                if stop == Stop::Pause && pending.is_some() {
-                    let m = pending.take().unwrap_or_else(|| unreachable!());
-                    // A `pause` of a Lua thread that has exited is refused
-                    // below and the machine keeps running.
-                    if let Incoming::Message(req) = &m
-                        && req.get("command").and_then(Value::as_str) == Some("pause")
-                        && !is_lua_thread(req)
-                    {
-                        self.respond(req, Ok(json!({})))?;
-                        self.stopped(Stop::Pause)?;
-                        continue;
-                    }
-                    // Any other request: it is handled below, and the machine
-                    // keeps running afterwards unless the request stops it. A
-                    // step interrupted this way becomes a plain stop.
-                    if self.mode != Mode::Continue {
-                        self.stopped(Stop::Pause)?;
-                    }
-                    m
-                } else {
+                let stepping = self.mode != Mode::Continue;
+                let pause = pending.as_ref().is_some_and(is_machine_pause);
+                if reports_stop(stop, superseded, stepping, pause) {
                     self.stopped(stop)?;
-                    if let Some(m) = pending {
-                        m
-                    } else {
-                        continue;
-                    }
                 }
+                let Some(m) = pending else { continue };
+                m
             };
             if matches!(self.handle(incoming)?, Flow::Quit) {
                 return Ok(());
@@ -1469,6 +1476,61 @@ impl Server {
             "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
             "unreadableBytes": count - bytes.len(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    /// Every case of [`reports_stop`]: each stop, superseded or not, in a step
+    /// or running freely, with a `pause` waiting or not.
+    #[test]
+    fn which_stops_are_reported() {
+        // Bit 2: superseded. Bit 1: stepping. Bit 0: a `pause` waits.
+        let table = [
+            (Stop::Breakpoint, [true; 8]),
+            (Stop::Jam, [true; 8]),
+            (Stop::Entry, [true; 8]),
+            (
+                Stop::Step,
+                [true, true, true, true, false, false, false, false],
+            ),
+            (
+                Stop::StepLimit,
+                [true, true, true, true, false, false, false, false],
+            ),
+            (
+                Stop::Pause,
+                [false, false, true, false, false, false, false, false],
+            ),
+        ];
+        for (stop, want) in table {
+            for (i, want) in want.into_iter().enumerate() {
+                let (superseded, stepping, pause) = (i & 4 != 0, i & 2 != 0, i & 1 != 0);
+                assert_eq!(
+                    reports_stop(stop, superseded, stepping, pause),
+                    want,
+                    "{stop:?}, superseded {superseded}, stepping {stepping}, pause {pause}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_machine_pause_is_a_request_to_pause_the_6502() {
+        let msg = |m: Value| is_machine_pause(&Incoming::Message(m));
+        assert!(msg(json!({"type": "request", "command": "pause"})));
+        assert!(msg(
+            json!({"type": "request", "command": "pause", "arguments": {"threadId": 1}})
+        ));
+        assert!(!msg(json!({"type": "event", "command": "pause"})));
+        assert!(!msg(json!({"type": "request", "command": "threads"})));
+        #[cfg(feature = "lua")]
+        assert!(!msg(
+            json!({"type": "request", "command": "pause", "arguments": {"threadId": 2}})
+        ));
+        assert!(!is_machine_pause(&Incoming::Eof));
     }
 }
 

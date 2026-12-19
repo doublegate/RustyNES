@@ -431,3 +431,51 @@ fn the_profiler_counts_add3_and_attributes_every_cycle() {
         assert!(e.profiler_report().is_none());
     }
 }
+
+/// The same for stepping into a function, whose target is its first body line.
+/// A frame has to end inside the prologue, so this steps in again and again
+/// until one does, and then puts the machine on the target as a hook may.
+#[test]
+fn a_superseded_step_in_stops_on_a_breakpoint_at_its_target() {
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let f = file(&e);
+        let call = common::line("main-call");
+        let body = common::line("add3-body");
+        e.set_source_breakpoints(f, &[call, body]).expect("armed");
+        let target = {
+            let info = e.info().expect("debug info");
+            info.function_named("add3").expect("add3").frame_hook
+        };
+        e.set_address_breakpoints(&[target]).expect("armed");
+        let flag = e.supersede_flag();
+        let raise = flag.clone();
+        let stepping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = stepping.clone();
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if armed.load(Ordering::Relaxed) {
+                let cpu = nes.cpu();
+                let (sp, flags) = (cpu.s, cpu.p.bits());
+                nes.debug_set_cpu_state(0, 0, 0, sp, flags, target);
+                raise.store(true, Ordering::Relaxed);
+            }
+        })));
+        let mut met = false;
+        for _ in 0..200_000 {
+            assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+            if line_now(&mut e) != call {
+                continue;
+            }
+            stepping.store(true, Ordering::Relaxed);
+            let stop = e.step_line(StepKind::In, &mut never());
+            stepping.store(false, Ordering::Relaxed);
+            if flag.load(Ordering::Relaxed) {
+                assert_eq!(e.nes().cpu().pc, target, "{}", fx.name);
+                assert_eq!(stop, Stop::Breakpoint, "{}", fx.name);
+                met = true;
+                break;
+            }
+        }
+        assert!(met, "{}: no frame ended inside a step", fx.name);
+    }
+}

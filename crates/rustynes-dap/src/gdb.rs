@@ -532,7 +532,8 @@ fn v_cont(actions: &str) -> Option<Resume> {
         // `-1` is every thread and `0` any thread; ids are hexadecimal.
         let ours = match thread {
             None | Some("-1") => true,
-            Some(t) if hex(t) => usize::from_str_radix(t, 16).is_ok_and(|id| id <= 1),
+            // `ok`: one too large for any id is malformed too.
+            Some(t) if hex(t) => usize::from_str_radix(t, 16).ok()? <= 1,
             Some(_) => return None,
         };
         if ours && chosen.is_none() {
@@ -599,6 +600,7 @@ mod tests {
             ("s:+1", None),
             ("C+1", None),
             ("c:-2;s", None),
+            ("c:11111111111111111;s", None),
         ] {
             assert_eq!(v_cont(actions), want, "{actions:?}");
         }

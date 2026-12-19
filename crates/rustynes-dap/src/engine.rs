@@ -261,8 +261,17 @@ impl Engine {
         self.superseded.clone()
     }
 
-    fn superseded(&self) -> bool {
-        self.superseded.load(Ordering::Relaxed)
+    /// Where a step stops once it has been superseded, or `None` if it has not
+    /// been: at once, and on a user breakpoint if there is one here. The step's
+    /// own target no longer counts.
+    fn superseded_stop(&self) -> Option<Stop> {
+        self.superseded.load(Ordering::Relaxed).then(|| {
+            if self.user.contains(&self.pc()) {
+                Stop::Breakpoint
+            } else {
+                Stop::Pause
+            }
+        })
     }
 
     /// v3.7.4 DB-3: start (or restart from zero) the guest profiler at the
@@ -641,8 +650,10 @@ impl Engine {
                 return Stop::Jam;
             }
             let pc = self.pc();
-            if self.temp.is_some() && self.superseded() && !self.user.contains(&pc) {
-                return Stop::Pause;
+            if self.temp.is_some()
+                && let Some(stop) = self.superseded_stop()
+            {
+                return stop;
             }
             if let Some((t, min_s)) = self.temp
                 && t == pc
@@ -749,8 +760,8 @@ impl Engine {
             if self.user.contains(&pc) {
                 return Stop::Breakpoint;
             }
-            if self.superseded() {
-                return Stop::Pause;
+            if let Some(stop) = self.superseded_stop() {
+                return stop;
             }
             let info = self.info.as_ref().unwrap_or_else(|| unreachable!());
             if let Some(loc) = info.stmt_at(pc)
