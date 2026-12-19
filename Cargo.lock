@@ -4773,6 +4773,7 @@ dependencies = [
  "png",
  "pretty_assertions",
  "rustynes-ppu",
+ "tempfile",
  "zip",
 ]
 

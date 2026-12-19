@@ -1411,6 +1411,39 @@ impl Mmc5 {
         self.chr_set_offset(addr, self.non_sprite_set(read))
     }
 
+    /// The nametable byte `$5105` maps at `addr`; `None` for CIRAM, which the
+    /// PPU holds. No per-tile substitution.
+    fn mapped_nametable_byte(&self, addr: u16) -> Option<u8> {
+        let (src, local) = self.nt_resolve(addr);
+        match src {
+            NtSource::CiramA | NtSource::CiramB => None,
+            NtSource::ExRam => {
+                // ExRAM-as-nametable: synthesize the byte directly from
+                // ExRAM. In ExGrafix mode (mode 01) the byte is also used
+                // as a per-tile attribute by `peek_ex_attribute`; here we
+                // just return the raw byte for any nametable / AT read.
+                if self.exram_is_nametable() {
+                    Some(self.exram[local])
+                } else {
+                    // ExRAM not configured as nametable (modes 10/11) but
+                    // `$5105` points there — return open-bus 0.
+                    Some(0)
+                }
+            }
+            NtSource::Fill => {
+                // Fill mode: the 32x30 nametable region returns the fill
+                // tile (`$5106`); the 64-byte attribute region returns the
+                // 2-bit fill attribute (`$5107`) replicated 4 ways.
+                if local < 0x03C0 {
+                    Some(self.fill_tile)
+                } else {
+                    let a = self.fill_attr & 0x03;
+                    Some((a << 6) | (a << 4) | (a << 2) | a)
+                }
+            }
+        }
+    }
+
     /// Decode the per-1KiB nametable source for logical table 0..=3.
     fn nt_source(&self, table: u8) -> NtSource {
         let bits = (self.nametable_map >> ((table & 0x03) * 2)) & 0x03;
@@ -1901,34 +1934,44 @@ impl Mapper for Mmc5 {
             let local = (addr as usize) & (NAMETABLE_SIZE - 1);
             return Some(self.exram[local & (EXRAM_SIZE - 1)]);
         }
-        let (src, local) = self.nt_resolve(addr);
-        match src {
-            NtSource::CiramA | NtSource::CiramB => None,
-            NtSource::ExRam => {
-                // ExRAM-as-nametable: synthesize the byte directly from
-                // ExRAM. In ExGrafix mode (mode 01) the byte is also used
-                // as a per-tile attribute by `peek_ex_attribute`; here we
-                // just return the raw byte for any nametable / AT read.
-                if self.exram_is_nametable() {
-                    Some(self.exram[local])
-                } else {
-                    // ExRAM not configured as nametable (modes 10/11) but
-                    // `$5105` points there — return open-bus 0.
-                    Some(0)
-                }
-            }
-            NtSource::Fill => {
-                // Fill mode: the 32x30 nametable region returns the fill
-                // tile (`$5106`); the 64-byte attribute region returns the
-                // 2-bit fill attribute (`$5107`) replicated 4 ways.
-                if local < 0x03C0 {
-                    Some(self.fill_tile)
-                } else {
-                    let a = self.fill_attr & 0x03;
-                    Some((a << 6) | (a << 4) | (a << 2) | a)
-                }
-            }
+        self.mapped_nametable_byte(addr)
+    }
+
+    /// The `$5105` mapping alone. The split's substitution belongs to the tile
+    /// being fetched, so a view that followed it showed `ExRAM` across all four
+    /// tables whenever the emulation stopped inside the split, and the real
+    /// tables otherwise (`T-DEBUGGER-MMC5-SPLIT-PEEK`).
+    fn nametable_peek(&mut self, addr: u16) -> Option<u8> {
+        self.mapped_nametable_byte(addr)
+    }
+
+    /// The bank set background fetches use (`Mmc5::non_sprite_set`'s rules
+    /// for a rendering fetch), without the split's or `ExGrafix`'s bank latched
+    /// for the tile in progress. With `ExGrafix` on each tile has a bank of its
+    /// own, which one answer per address cannot give: a view of it shows the
+    /// right tile numbers drawn from the ordinary banks.
+    fn bg_pattern_peek(&self, addr: u16) -> u8 {
+        let set = if self.ppu_sprites_8x16 {
+            ChrSet::B
+        } else {
+            ChrSet::A
+        };
+        self.chr[self.chr_set_offset(addr & 0x1FFF, set) % self.chr.len()]
+    }
+
+    /// The split region's nametable is `ExRAM` and its patterns come from the
+    /// 4 KiB bank in `$5202`, exactly as `bg_split_state`, `nametable_fetch` and
+    /// `chr_offset` serve them during the fetches.
+    fn split_region_peek(&self, addr: u16) -> Option<u8> {
+        if !self.split_enable {
+            return None;
         }
+        Some(if addr < 0x2000 {
+            let off = self.chr_4k_offset(usize::from(self.split_chr_bank), addr);
+            self.chr[off % self.chr.len()]
+        } else {
+            self.exram[usize::from(addr) & (EXRAM_SIZE - 1)]
+        })
     }
 
     fn nametable_write(&mut self, addr: u16, value: u8) -> bool {

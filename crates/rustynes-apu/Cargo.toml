@@ -37,9 +37,9 @@ debug-hooks = []
 [dependencies]
 thiserror.workspace = true
 # Used only by the no_std build (`blip_kernel.rs` routes sin/cos through
-# `libm` when `std` is off), so Cargo's `unused_dependencies` lint reports it
-# on a host `cargo check`. That warning is a false positive: the
-# thumbv7em `--no-default-features` build needs it.
+# `libm` when `std` is off): the thumbv7em `--no-default-features` build needs
+# it. `lib.rs` names it in the `std` build too, so that Cargo's
+# `unused_dependencies` lint does not report it there.
 libm = { version = "0.2", default-features = false }
 
 [dev-dependencies]

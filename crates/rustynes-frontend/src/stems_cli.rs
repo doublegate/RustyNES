@@ -334,7 +334,8 @@ fn stems_inner(args: &StemsArgs) -> Result<u8, String> {
     let mut tracks = Vec::with_capacity(STEM_COUNT);
     for stem in Stem::ALL {
         let p = path(stem.name());
-        tracks.push(WavWriter::create(&p, args.rate).map_err(|e| io(&p, e))?);
+        let w = WavWriter::create(&p, args.rate).map_err(|e| io(&p, e))?;
+        tracks.push((p, w));
     }
     let mut levels = [Level::default(); STEM_COUNT + 1];
     let (frames, cap) = drive(
@@ -347,16 +348,16 @@ fn stems_inner(args: &StemsArgs) -> Result<u8, String> {
             let f = cap.after_frame(nes).map_err(|e| e.to_string())?;
             mix.write(f.mix).map_err(|e| io(&mix_path, e))?;
             levels[0].add(f.mix);
-            for (i, (w, t)) in tracks.iter_mut().zip(f.tracks).enumerate() {
-                w.write(t).map_err(|e| e.to_string())?;
+            for (i, ((p, w), t)) in tracks.iter_mut().zip(f.tracks).enumerate() {
+                w.write(t).map_err(|e| io(p, e))?;
                 levels[i + 1].add(t);
             }
             Ok(true)
         },
     )?;
     mix.finish().map_err(|e| io(&mix_path, e))?;
-    for w in tracks {
-        w.finish().map_err(|e| e.to_string())?;
+    for (p, w) in tracks {
+        w.finish().map_err(|e| io(&p, e))?;
     }
 
     let n = cap.samples();
@@ -645,6 +646,26 @@ mod tests {
             ext.iter().any(|&v| v.abs() > 0.02),
             "the VRC6 is in its stem"
         );
+    }
+
+    /// `T-DAP-REVIEW-631`: an error on one track names its file. A directory
+    /// in the track's place makes the final rename fail.
+    #[test]
+    fn a_failed_track_is_named() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let name = format!("{}.wav", Stem::Noise.name());
+        std::fs::create_dir(dir.path().join(&name)).expect("mkdir");
+        let args = StemsArgs {
+            rom: vrc6_rom(),
+            bios: None,
+            out: dir.path().to_path_buf(),
+            movie: None,
+            frames: 2,
+            rate: 44_100,
+            filter: FilterModel::NesRf,
+        };
+        let err = stems_inner(&args).expect_err("the rename fails");
+        assert!(err.contains(&name), "{err}");
     }
 
     #[test]

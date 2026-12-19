@@ -251,8 +251,8 @@ impl ScriptEngine {
     /// v3.7.4 `DB-4` — build an engine a debugger can inspect, and the
     /// [`LuaDebugger`] handle that sets its breakpoints and stop handler.
     /// The sandbox is the one [`Self::new`] builds; see [`lua_debug`] for
-    /// what differs (the hook widens to line events only while something is
-    /// armed).
+    /// what differs (the hook always asks for line events, and serves them only
+    /// while something is armed).
     ///
     /// # Errors
     ///
@@ -281,6 +281,20 @@ impl ScriptEngine {
     ))]
     pub fn load_chunk(&mut self, src: &str, chunk_name: &str) -> Result<(), ScriptError> {
         self.inner.load_chunk(src, chunk_name)
+    }
+
+    /// v3.8.0 — whether [`Self::on_frame`] has anything of the script's to run:
+    /// a per-frame, memory, interrupt or breakpoint callback, or an `emu.run`
+    /// driver that has not finished. A debugger ends the script's thread when
+    /// it has not.
+    #[cfg(all(
+        feature = "lua-debug",
+        feature = "mlua-backend",
+        not(feature = "script-wasm")
+    ))]
+    #[must_use]
+    pub fn has_frame_entry(&self) -> bool {
+        self.inner.has_frame_entry()
     }
 
     /// Load (and execute the top level of) a Lua script. Top-level code

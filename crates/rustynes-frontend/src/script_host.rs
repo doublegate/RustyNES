@@ -571,7 +571,7 @@ fn worker_loop(
             }
             CommCmd::WsSend(text) => {
                 // No open socket: dropped, as before (fire-and-forget).
-                if let Some(link) = ws.as_ref() {
+                if let Some(link) = ws.as_mut() {
                     link.send(text);
                 }
             }
@@ -873,16 +873,117 @@ const WS_MAX_MESSAGE: usize = 1024 * 1024;
 /// oldest); this bounds the step before it, the channel to the frame thread.
 const WS_INBOUND_BUDGET: usize = 4 * 1024 * 1024;
 
+/// v3.8.0 (`T-SCRIPT-WS-BOUNDS`) — how many outbound messages may wait for the
+/// socket thread. With [`WS_OUTBOUND_BUDGET`] it bounds what a script that
+/// sends faster than the peer reads can make this process hold; the count is
+/// separate because empty messages cost memory too and never reach the bytes.
+const WS_OUTBOUND_DEPTH: usize = 1024;
+
+/// The text those messages may add up to: the inbound budget, for symmetry,
+/// and four of the largest request the engine lets through (1 MiB).
+const WS_OUTBOUND_BUDGET: usize = 4 * 1024 * 1024;
+
 /// A command for the socket thread.
 enum WsOut {
     Text(String),
     Close,
 }
 
+/// What is waiting in a [`WsOutbox`], shared by its two ends.
+#[derive(Default)]
+struct WsHeld {
+    messages: AtomicUsize,
+    bytes: AtomicUsize,
+    /// The socket thread has ended: what is counted above was never sent, and
+    /// nothing more will be.
+    ended: AtomicBool,
+}
+
+/// The sending end of the outbound queue (the IPC worker, its only sender).
+///
+/// The channel itself is unbounded and the limits are kept beside it, so that
+/// `Close` always fits: a script must be able to close the socket whose peer
+/// has stopped reading, which is exactly when the queue is full.
+struct WsOutbox {
+    tx: Sender<WsOut>,
+    held: Arc<WsHeld>,
+}
+
+/// The socket thread's end of the outbound queue.
+struct WsOutboxRx {
+    rx: Receiver<WsOut>,
+    held: Arc<WsHeld>,
+}
+
+fn ws_outbox() -> (WsOutbox, WsOutboxRx) {
+    let (tx, rx) = channel::<WsOut>();
+    let held = Arc::new(WsHeld::default());
+    (
+        WsOutbox {
+            tx,
+            held: Arc::clone(&held),
+        },
+        WsOutboxRx { rx, held },
+    )
+}
+
+impl WsOutbox {
+    /// Queue `text`, or drop it and return `false` when the queue is full.
+    /// Never waits: the worker also serves HTTP and the memory-mapped files.
+    ///
+    /// There is one sender, so checking before adding cannot overshoot; the
+    /// receiver only ever lowers the counts.
+    ///
+    /// A message for a socket that has ended goes nowhere, as with no socket
+    /// open. That is not a full queue, even if the queue was full at the end.
+    fn send_text(&self, text: String) -> bool {
+        if self.held.ended.load(Ordering::Acquire) {
+            return true;
+        }
+        let len = text.len();
+        if self.held.messages.load(Ordering::Acquire) >= WS_OUTBOUND_DEPTH
+            || self.held.bytes.load(Ordering::Acquire).saturating_add(len) > WS_OUTBOUND_BUDGET
+        {
+            return false;
+        }
+        // Counted before it is sent, so the receiver's subtraction never runs
+        // ahead of this addition.
+        self.held.messages.fetch_add(1, Ordering::AcqRel);
+        self.held.bytes.fetch_add(len, Ordering::AcqRel);
+        // An error means the socket ended just now: `ended` is set before the
+        // receiver goes, so the counts are not looked at again.
+        let _ = self.tx.send(WsOut::Text(text));
+        true
+    }
+
+    fn send_close(&self) {
+        let _ = self.tx.send(WsOut::Close);
+    }
+}
+
+impl Drop for WsOutboxRx {
+    fn drop(&mut self) {
+        self.held.ended.store(true, Ordering::Release);
+    }
+}
+
+impl WsOutboxRx {
+    fn try_recv(&self) -> Result<WsOut, TryRecvError> {
+        let cmd = self.rx.try_recv()?;
+        if let WsOut::Text(t) = &cmd {
+            self.held.messages.fetch_sub(1, Ordering::AcqRel);
+            self.held.bytes.fetch_sub(t.len(), Ordering::AcqRel);
+        }
+        Ok(cmd)
+    }
+}
+
 /// The host's handle on the one open WebSocket. The socket itself lives on
 /// its thread; dropping the handle (or [`Self::close`]) closes it.
 struct WsLink {
-    out_tx: Sender<WsOut>,
+    outbox: WsOutbox,
+    /// Whether a dropped message has been reported (once per socket).
+    full_reported: bool,
 }
 
 impl WsLink {
@@ -898,24 +999,38 @@ impl WsLink {
         cancel: Arc<AtomicBool>,
         pending: Arc<AtomicUsize>,
     ) -> Option<Self> {
-        let (out_tx, out_rx) = channel::<WsOut>();
+        let (outbox, out_rx) = ws_outbox();
         std::thread::Builder::new()
             .name("script-ws".to_string())
             .spawn(move || {
                 ws_thread(id, &url, &allow, &out_rx, &result_tx, &cancel, &pending);
             })
             .ok()
-            .map(|_detached| Self { out_tx })
+            .map(|_detached| Self {
+                outbox,
+                full_reported: false,
+            })
     }
 
-    fn send(&self, text: String) {
-        let _ = self.out_tx.send(WsOut::Text(text));
+    /// Queue `text` for the socket. When [`WS_OUTBOUND_DEPTH`] messages or
+    /// [`WS_OUTBOUND_BUDGET`] bytes already wait, `text` is dropped and the
+    /// socket stays open; `comm.ws_send` has no reply to carry a failure, so
+    /// the first drop is reported on stderr.
+    fn send(&mut self, text: String) {
+        if !self.outbox.send_text(text) && !self.full_reported {
+            self.full_reported = true;
+            eprintln!(
+                "rustynes: script WebSocket: the peer is not keeping up; messages \
+                 sent while {WS_OUTBOUND_DEPTH} messages or {WS_OUTBOUND_BUDGET} bytes \
+                 wait are dropped"
+            );
+        }
     }
 
     /// Ask the socket to close. The thread finishes the closing handshake (or
     /// gives up after [`WS_CONNECT_TIMEOUT`]) and reports `open = false`.
     fn close(self) {
-        let _ = self.out_tx.send(WsOut::Close);
+        self.outbox.send_close();
     }
 }
 
@@ -979,6 +1094,8 @@ fn ws_connect(url: &str, allow: &[String]) -> Result<WsSocket, String> {
     stream
         .set_read_timeout(Some(WS_CONNECT_TIMEOUT))
         .map_err(|e| e.to_string())?;
+    // This one stays: a write the peer leaves blocked that long ends the socket.
+    // It is no deadline for a peer that stops reading while writes still fit.
     stream
         .set_write_timeout(Some(WS_CONNECT_TIMEOUT))
         .map_err(|e| e.to_string())?;
@@ -1006,7 +1123,7 @@ fn ws_thread(
     id: u64,
     url: &str,
     allow: &[String],
-    out_rx: &Receiver<WsOut>,
+    out_rx: &WsOutboxRx,
     result_tx: &Sender<CommResult>,
     cancel: &AtomicBool,
     pending: &AtomicUsize,
@@ -1781,6 +1898,120 @@ mod tests {
             "{:?}",
             asked.elapsed()
         );
+    }
+
+    /// `T-SCRIPT-WS-BOUNDS`: a script that sends to a peer that reads nothing
+    /// holds at most [`WS_OUTBOUND_BUDGET`] bytes and [`WS_OUTBOUND_DEPTH`]
+    /// messages. The messages that do not fit are dropped, the ones that did
+    /// keep their order, and the queue takes more once it drains.
+    #[test]
+    fn the_outbound_websocket_queue_is_bounded() {
+        // Measured from the channel itself, not from the counters.
+        let drain = |rx: &WsOutboxRx| {
+            let mut texts = Vec::new();
+            while let Ok(WsOut::Text(t)) = rx.try_recv() {
+                texts.push(t);
+            }
+            texts
+        };
+        // By bytes: 64 messages of the largest size the engine allows.
+        let (tx, rx) = ws_outbox();
+        let big = "x".repeat(1024 * 1024);
+        let accepted = (0..64).filter(|_| tx.send_text(big.clone())).count();
+        let held: usize = drain(&rx).iter().map(String::len).sum();
+        assert_eq!(held, WS_OUTBOUND_BUDGET);
+        assert_eq!(accepted, 4);
+        // By count: short messages never reach the byte budget.
+        let accepted = (0..10_000).filter(|i| tx.send_text(i.to_string())).count();
+        assert_eq!(accepted, WS_OUTBOUND_DEPTH);
+        let want: Vec<String> = (0..WS_OUTBOUND_DEPTH).map(|i| i.to_string()).collect();
+        assert_eq!(drain(&rx), want, "the first messages, in order");
+        assert!(tx.send_text("again".into()), "a drained queue accepts");
+        assert_eq!(drain(&rx), ["again"]);
+    }
+
+    /// Sending to a socket that has ended is not a full queue, however often a
+    /// script does it: the messages go nowhere and take no room.
+    #[test]
+    fn sends_to_an_ended_websocket_never_fill_the_queue() {
+        // With the queue empty when the socket ended, and with it full.
+        for waiting in [0, WS_OUTBOUND_DEPTH] {
+            let (tx, rx) = ws_outbox();
+            for _ in 0..waiting {
+                assert!(tx.send_text(String::new()));
+            }
+            drop(rx);
+            for _ in 0..=WS_OUTBOUND_DEPTH {
+                assert!(tx.send_text("x".repeat(8 * 1024)), "{waiting} waiting");
+            }
+        }
+    }
+
+    /// `ws_close` must work on the socket whose queue is full.
+    #[test]
+    fn a_close_fits_a_full_outbound_websocket_queue() {
+        let (tx, rx) = ws_outbox();
+        // A bounded loop: without the limit under test, "until refused" would
+        // never end and would eat the machine's memory instead of failing.
+        for _ in 0..WS_OUTBOUND_DEPTH {
+            assert!(tx.send_text(String::new()));
+        }
+        assert!(!tx.send_text(String::new()), "full");
+        tx.send_close();
+        let mut last = None;
+        while let Ok(cmd) = rx.try_recv() {
+            last = Some(cmd);
+        }
+        assert!(matches!(last, Some(WsOut::Close)));
+    }
+
+    /// The other half of `T-SCRIPT-WS-BOUNDS`: `open = true` means the
+    /// handshake completed. Two servers take the TCP connection; one refuses
+    /// the upgrade, the other never answers it. Neither is ever `open`.
+    #[test]
+    fn a_failed_handshake_is_never_reported_open() {
+        let refusing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = refusing.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let (mut s, _) = refusing.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        });
+        let host = ScriptHost::with_allowlist(vec!["127.0.0.1".into()]);
+        host.submit(CommCmd::WsOpen {
+            id: 8,
+            url: format!("ws://127.0.0.1:{port}/"),
+        })
+        .unwrap();
+        let mut seen = Vec::new();
+        let is_open = |r: &CommResult| matches!(r, CommResult::WsState { open: true, .. });
+        assert!(
+            wait_for(&host, &mut seen, |r| matches!(
+                r,
+                CommResult::WsState {
+                    id: 8,
+                    open: false,
+                    ..
+                }
+            )),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(is_open), "{seen:?}");
+
+        // Accepted by the kernel's backlog, never answered.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        host.submit(CommCmd::WsOpen {
+            id: 9,
+            url: format!("ws://127.0.0.1:{port}/"),
+        })
+        .unwrap();
+        let (_held, _) = silent.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let early = host.drain_results();
+        assert!(!early.iter().any(is_open), "{early:?}");
     }
 
     /// A local listener that accepts every connection and never answers,

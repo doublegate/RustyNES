@@ -1368,6 +1368,11 @@ fn attr(attrs: &[(String, String)], key: &str) -> Option<String> {
 
 /// Decode the five predefined entities and numeric character references;
 /// anything else is kept as written.
+///
+/// Linear in the input, which is a user-chosen DAT of up to 64 MiB. An entity
+/// never contains `&`, so the search for its `;` stops at the next `&` as well.
+/// Until v3.8.0 it ran on to the next `;` however far away, so a long run of
+/// `&` with the `;` at its end was scanned once per `&` (`T-DUMPCHECK-UNESCAPE`).
 fn unescape(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -1377,7 +1382,16 @@ fn unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(semi) = rest.find(';') else { break };
+        // No terminator at all: the rest is literal.
+        let Some(end) = rest[1..].find(['&', ';']) else {
+            break;
+        };
+        let semi = 1 + end;
+        if rest.as_bytes()[semi] == b'&' {
+            out.push_str(&rest[..semi]);
+            rest = &rest[semi..];
+            continue;
+        }
         let ent = &rest[1..semi];
         let decoded = match ent {
             "amp" => Some('&'),
@@ -1421,6 +1435,107 @@ fn parse_hex_32(s: &str) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
+
+    /// `unescape` as it was before v3.8.0, kept as the oracle for the linear
+    /// one below.
+    fn unescape_quadratic(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s;
+        while let Some(i) = rest.find('&') {
+            out.push_str(&rest[..i]);
+            rest = &rest[i..];
+            let Some(semi) = rest.find(';') else { break };
+            let ent = &rest[1..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => ent
+                    .strip_prefix("#x")
+                    .or_else(|| ent.strip_prefix("#X"))
+                    .map_or_else(
+                        || ent.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()),
+                        |h| u32::from_str_radix(h, 16).ok(),
+                    )
+                    .and_then(char::from_u32),
+            };
+            if let Some(c) = decoded {
+                out.push(c);
+                rest = &rest[semi + 1..];
+            } else {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// `T-DUMPCHECK-UNESCAPE`: the same output as the old function on 200,000
+    /// strings built from the pieces that matter (a fixed-seed generator, so a
+    /// failure reproduces).
+    #[test]
+    fn unescape_matches_the_old_function() {
+        const PIECES: [&str; 22] = [
+            "&",
+            "&",
+            ";",
+            ";",
+            "#",
+            "x",
+            "X",
+            "amp",
+            "lt",
+            "gt",
+            "quot",
+            "apos",
+            "&amp;",
+            "&#x26;",
+            "&#38;",
+            "&#xD800;",
+            "0",
+            "41",
+            "+",
+            "\u{e9}",
+            " ",
+            "&#x110000;",
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state >> 33).unwrap() % n
+        };
+        let mut decoded = 0;
+        for _ in 0..200_000 {
+            let s: String = (0..next(12)).map(|_| PIECES[next(PIECES.len())]).collect();
+            let want = unescape_quadratic(&s);
+            decoded += usize::from(want != s);
+            assert_eq!(unescape(&s), want, "{s:?}");
+        }
+        assert!(decoded > 50_000, "only {decoded} strings held an entity");
+    }
+
+    /// The pathological input, at a sixteenth of the size the loader accepts to
+    /// spare the test's memory. The old function reads about 10^13 bytes here,
+    /// so this runs on a thread with a deadline: a regression fails instead of
+    /// hanging.
+    #[test]
+    fn unescape_is_linear_on_a_long_run_of_ampersands() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = "&".repeat(4 * 1024 * 1024 - 1);
+            s.push(';');
+            let _ = tx.send(unescape(&s) == s);
+        });
+        let same = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("unescape is not linear");
+        assert!(same, "nothing in it decodes");
+    }
 
     /// `/dev/zero` reports 0 bytes but never ends: it is refused as not a
     /// regular file before anything is read (since #630; before, the bounded
