@@ -1536,6 +1536,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: fsfe/reuse-action@v6
+      # T-PROV-SCAN-EXTEND (v3.8.0): a comment or document that cites another
+      # emulator's source must be attributed, or triaged with a reason in
+      # scripts/provenance/citation_reviewed.tsv. Here rather than in `lint`
+      # because a docs-only PR can add one and `lint` skips those. Stdlib and
+      # git only, our own files only, no network, ~6 s.
+      - name: provenance citation scan
+        run: |
+          python3 -I scripts/provenance/test_citation_scan.py
+          python3 scripts/provenance/citation_scan.py --check
 
   ci-success:
     name: CI success
