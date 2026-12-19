@@ -308,10 +308,19 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     "takes about 6 seconds" at 96.4 kHz (Brad Taylor). **BestEffort**, because
     the wiki gives "about 7 seconds" for "a complete cycle" and, elsewhere, only
     "more than 64KB". The longest of 40 retail sides needs 61,380.
-  - **A save that could not be kept fails in the game's sight.** A write also ends
-    where the side would outgrow the 65,500 bytes of the `.fds` format
-    (`Fds::write_limit`). Both ends raise "end of head" (`$4030.6`, `$4032.1`),
-    which the BIOS reports as a full disk (errors 29 and 30).
+  - **A save that could not be kept fails in the game's sight.** A block gets no
+    CRC if the whole blocks on the disk, with it, would be more than the 65,500
+    bytes of the `.fds` format (`Fds::store_byte`). Gaps, marks and CRCs are not
+    in the file and do not count; blocks further on that are still whole do. Both
+    ends raise "end of head" (`$4030.6`, `$4032.1`), which the BIOS reports as a
+    full disk (errors 29 and 30).
+  - **One write can still be refused after the BIOS called it good.** A file that
+    grows over the start of the next one destroys it, as on a real disk. If the
+    program does not write that file again too, the disk has a hole that a `.fds`
+    image cannot show, and the last image stays.
+  - **A disk change ends a write.** A disk put in while the motor runs takes no
+    byte until the motor is stopped and started, which the BIOS does first
+    (`WaitForRdy`). A program that writes on sees the end of the disk.
   - **The motor must run.** With it off in write mode the byte-transfer flag and
     its IRQ go on, as the wiki says, and nothing reaches the disk.
   - **A block is finished by the two bytes of its CRC** (`BlockWrite`), or by a
@@ -319,7 +328,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   - **The raw `.fds` side is read back from the wire** (`commit_wire`) when the
     motor stops or the side is taken out, not per byte: halfway through a write
     the medium has no valid block there. **Only a whole medium is taken**: every
-    block complete with its CRC, in the documented order, with the files its
+    block complete with its CRC, in the documented order, side A with the
+    `*NINTENDO-HVC*` signature without which the saved file would not load, with the files its
     count promises, and no write stopped inside a block. Otherwise the last
     image stays, because one cut off at the damage would lose every file after
     it. Leftovers of a longer file under a shorter one are passed over.
