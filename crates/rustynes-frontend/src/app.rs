@@ -1310,6 +1310,9 @@ pub struct App {
     /// Shared with the emu thread on `spawn`. Native-only + `emu-thread`.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
     present_buffer: std::sync::Arc<crate::present_buffer::PresentBuffer>,
+    /// v3.8.0 (`T-GHOST-RACE`) — see `app/race_ops.rs`.
+    #[cfg(not(target_arch = "wasm32"))]
+    race_ui: race_ops::RaceUi,
     /// v2.8.0 Phase 5 increment 3 — the `EventLoopProxy` the emu thread uses
     /// to deliver [`AppEvent::EmuFrame`]. Captured by `run` before
     /// `run_app`. Native-only + `emu-thread` (wasm uses its own `proxy`).
@@ -1671,6 +1674,8 @@ impl App {
             emu_thread: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
             present_buffer: crate::present_buffer::PresentBuffer::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            race_ui: race_ops::RaceUi::default(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
             emu_proxy: None,
             netplay: crate::netplay_ui::NetplayUi::default(),
@@ -6376,6 +6381,8 @@ impl App {
                 #[cfg(target_arch = "wasm32")]
                 self.handle_movie_play_toggle_wasm();
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuAction::Race(r) => self.handle_race_request(r),
             MenuAction::MovieBranch => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.handle_movie_branch();
@@ -13396,6 +13403,11 @@ impl ApplicationHandler<AppEvent> for App {
                     self.handle_netplay_request(req);
                 }
 
+                // v3.8.0 (`T-GHOST-RACE`) — the Ghost Race window, and keeping
+                // a finished run (`app/race_ops.rs`).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.race_tick();
+
                 // v2.7.0 — act on a browser-netplay lobby connect/leave the user
                 // clicked this frame. wasm-only (WebRTC over a signaling server).
                 #[cfg(target_arch = "wasm32")]
@@ -13589,6 +13601,10 @@ pub fn run_wasm() -> winit::event_loop::EventLoopProxy<AppEvent> {
     event_loop.spawn_app(app);
     proxy
 }
+
+// v3.8.0 (`T-GHOST-RACE`) — the ghost-race handlers, kept out of this file.
+#[cfg(not(target_arch = "wasm32"))]
+mod race_ops;
 
 #[cfg(test)]
 mod tests {

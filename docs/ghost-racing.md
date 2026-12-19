@@ -1,0 +1,180 @@
+# Ghost racing and same-seed challenges
+
+Race a recorded run: it plays beside yours, translucent, frame for frame. Added
+in v3.8.0 (`T-GHOST-RACE`); the design is
+[ADR 0053](adr/0053-a-ghost-is-checked-not-refused.md) and the code is
+`crates/rustynes-frontend/src/race/`.
+
+Everything on this page works with no network, except the section
+[Online challenges](#online-challenges).
+
+## Where it works
+
+| Build | Local racing | Online challenges |
+| --- | --- | --- |
+| Desktop (Windows, macOS, Linux) | Yes, cartridge games | Yes, once turned on |
+| Desktop without the `race-online` feature | Yes | No |
+| Browser (wasm32) | No | No |
+| Android, iOS, libretro | No | No |
+
+FDS disks, NSF music and Vs. DualSystem cabinets cannot be raced.
+
+## Racing
+
+**Tools, Ghost Race** has the common commands; **Ghost Race Window** has all of
+them.
+
+| Command | What it does |
+| --- | --- |
+| Record a Run | Restarts the game from power-on and records. This is the first run |
+| Race Personal Best | Restarts and races the best run kept for this start and goal |
+| Race a Movie File... | Races any `.rnm` of this game: yours, or one someone gave you |
+| Restart Race | Starts the same race again |
+| Turn Ghost Off | Hides the ghost; your run goes on |
+| End Run | Ends your run and keeps it as the last run |
+| Race last run, Save last run..., Keep last run | In the window |
+
+A race is an ordinary recording, so it refuses what a recording refuses: loading
+a state, Reset, RAM cheats and debugger writes. It also turns off run-ahead and
+rewind until it ends. RetroAchievements hardcore does not allow ghosts.
+
+With a goal (from a ghost map or a challenge) a run ends on the frame the goal is
+reached and its time is its length. Without one, you end it yourself.
+
+Recording a video during a race records the ghost too. The composite NTSC filters
+and HD packs draw from the console's own picture data, so the ghost does not
+appear under them.
+
+### Personal bests
+
+A finished run with a goal is kept automatically when it is among the five
+fastest for its start, goal and emulation epoch. A run with no goal is kept when
+you press **Keep last run** (the five newest). They are in
+`<data directory>/races/<ROM hash>/`.
+
+- At most 64 different starts and goals are kept per game and epoch. Past that a
+  new one is refused; nothing is deleted to make room.
+- Only files this store wrote, and only those past its caps, are ever deleted.
+  A file you chose or saved yourself is never touched.
+
+### After an update
+
+RustyNES's *emulation epoch* rises whenever a frame, a sample or a bus cycle
+changes. Movie playback then refuses older recordings
+([ADR 0045](adr/0045-a-core-timing-epoch-guards-movies-and-netplay.md)). Ghosts
+do not: a ghost cannot affect your run, so it is raced and checked instead.
+
+- A kept or saved run has a **run record** beside it (`<name>.race.toml`): its
+  time, its version, and a hash of the game's RAM every 30 frames. The ghost is
+  drawn only while the hashes match. If one does not, the ghost stops before any
+  wrong frame is shown, and you are told that the recording no longer plays back
+  exactly on this version.
+- Its time stays listed, with the version that made it. It is never deleted or
+  replaced for being old.
+- A `.rnm` from another epoch with no record can be raced after a notice that
+  nothing can check it.
+- A `.rnm` in an older file format cannot be read at all, and is refused with the
+  reason.
+
+To give someone a run, use **Save last run...** and send both files.
+
+## Ghost maps
+
+Nothing in the console says which sprites are the player. A **ghost map** does.
+Without one, every sprite of the ghost is drawn at its own screen position, which
+suits a game that does not scroll.
+
+Put a map at `<data directory>/ghost-maps/<ROM hash>.toml` to have it found
+automatically, or load one for the session with **Load map...**. This is the map
+for the test game `tests/roms/ghost/ghost_demo.nes`:
+
+```toml
+format = 1
+rom_sha256 = "f235ccf63dc3be5ca1ee45625facee14a7da2f3ff1664b4b57be246f90861b33"
+name = "Ghost demo"
+ram_delay = 1
+scene = [0x0016]
+
+[sprites]
+slots = [4, 5, 6, 7]
+
+[camera]
+x = [0x0013, 0x0014]
+
+[run]
+goal = "0xH0015=1"
+limit_frames = 3600
+```
+
+| Key | Meaning |
+| --- | --- |
+| `format` | Always 1 |
+| `rom_sha256` | The ROM's identity: SHA-256 of the `.nes` file after its 16-byte header |
+| `name` | Optional label, up to 64 characters |
+| `sprites.slots` | The player's OAM slots, 0 to 63 |
+| `sprites.first_slot` or `first_offset`, with `count` | For a game that moves its sprites around OAM: the RAM byte holding the first slot (or its byte offset, slot times 4), and how many |
+| `camera.x`, `camera.y` | Optional. The camera position in RAM: `[low]` or `[low, high]`. The ghost is moved by the difference between the two runs' cameras |
+| `scene` | Optional. Up to 8 RAM bytes (a room, a level). The ghost is drawn only while all of them are equal in both runs |
+| `ram_delay` | 0 (default) or 1. Use 1 if the ghost lags or leads by a frame while scrolling: the game finishes its logic inside vertical blank, so its RAM already describes the next frame |
+| `run.goal` | Optional. The finish, in the speedrun timer's condition grammar (`crates/rustynes-core/src/speedrun.rs`, the subset of the RetroAchievements syntax it lists) |
+| `run.limit_frames` | Optional. The longest run, 1 to 216,000 frames |
+
+Addresses must be work RAM (`0x0000` to `0x07ff`) or cartridge RAM (`0x6000` to
+`0x7fff`). A map is validated whole before it is used, can only choose what is
+read, and is refused with the reason if anything in it is wrong. A map is at most
+16 KiB.
+
+## Same-seed challenges
+
+A challenge is a start two people can both begin from, with an optional goal and a
+limit. On one version of RustyNES, everyone who runs it starts from the same
+machine state, byte for byte, whatever their settings.
+
+- **Start from seed**: power-on, with the RAM a real console leaves undefined
+  filled from a 64-bit seed. Leave the seed empty for a random one.
+- **Start from here**: where the game is now. If the game has been recorded since
+  power-on (a race, or a movie), the challenge holds that recording and rebuilds
+  the start by replaying it; otherwise it holds a save state.
+- **Save challenge...** and **Open challenge...** exchange it as a file
+  (`.rnchallenge`).
+
+Prefer a seed for a challenge that should outlive an update. A recorded start is
+replayed and checked, and refused if this version does not arrive at the same
+state. A save state may not load on another version at all. Either way the refusal
+gives the reason.
+
+A challenge made from here contains the recorded input or the save state, never
+the ROM file.
+
+## Online challenges
+
+Off until you turn it on in the Ghost Race window. It needs a build or
+configuration that knows a hosted service (`[netplay] hosted_base_url`).
+
+- **Today's challenge** gives everyone the same seed for a UTC day. It needs the
+  service to fetch; once fetched it is kept (the last 30) and can be run offline.
+- **Create a race** gives an id to pass on; **Join** takes one. It is open for
+  seven days.
+- **Show results** lists up to 50 runs for that challenge, game, goal and limit,
+  fastest first. One network holds at most three places, so nobody can fill a board
+  with invented times. Every time is marked **unverified** until you check it.
+- **Send my last run** sends your run under the display name you chose.
+
+### What is checked, and what is not
+
+| | |
+| --- | --- |
+| The service | Checks that a file has the shape of a run of that ROM, epoch and length. It has no ROM and **cannot replay a run**, so every time it lists is a claim |
+| **Check** and **Race** | Download the run and replay it on your own ROM. "Checked" means the input reaches the goal in exactly that time |
+| Your own run | Is checked the same way before it is sent |
+| Never checked | Whether a person played it. A tool-assisted run passes |
+| Never checked | Who sent it. A display name is whatever its sender typed |
+
+A result can be sent and checked only on the emulation epoch the challenge was
+made under.
+
+What the service receives and keeps is in
+[`PRIVACY.md`](https://github.com/doublegate/RustyNES/blob/main/PRIVACY.md); its
+limits and kill switch are in
+[`services/hosted/README.md`](https://github.com/doublegate/RustyNES/blob/main/services/hosted/README.md).
+If it is off or unreachable the window says so, and local racing is unaffected.

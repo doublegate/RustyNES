@@ -798,6 +798,11 @@ pub struct EmuCore {
     /// publishes exactly the timeline a replay reproduces. Read-only.
     #[cfg(not(target_arch = "wasm32"))]
     pub speedrun: Option<crate::speedrun_host::SpeedrunHost>,
+    /// v3.8.0 (`T-GHOST-RACE`) — the running ghost race, if any. It reads the
+    /// player's console and draws on `present_fb`; nothing it does reaches the
+    /// console between a race's start and its end.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub race: crate::race::RaceHost,
     /// v1.7.0 "Forge" Workstream A1 — one-shot debugger writeback edits, queued
     /// by the editing-capable debugger panels (tile/CHR, palette, nametable,
     /// OAM, hex). Drained in the SAME gated post-frame stage as `raw_cheats`,
@@ -1430,6 +1435,9 @@ impl EmuCore {
     /// / [`Self::clear_rom`], so the native, command-line and browser loads
     /// are all covered here rather than at each call site.
     fn end_movie_session(&mut self) {
+        // v3.8.0 — a race belongs to its game too; its recording is kept below.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.race.unload();
         self.movie.stop_playback(None);
         if let Some(movie) = self.movie.finish_recording() {
             self.interrupted_recording = Some(movie);
@@ -1463,6 +1471,8 @@ impl EmuCore {
             raw_cheats: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             speedrun: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            race: crate::race::RaceHost::default(),
             debug_pokes: Vec::new(),
             rom_patch: None,
             rom_write_status: None,
@@ -2111,6 +2121,21 @@ impl EmuCore {
         {
             self.movie.stop_playback(Some(nes));
         }
+        // v3.8.0 — a ghost is a recording being played beside the game, and a
+        // race may start from a save state, so the same rule ends a race.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.race.is_active()
+            && crate::session_policy::hardcore::refuses(
+                crate::session_policy::hardcore::Feature::MoviePlayback,
+                hardcore_blocked,
+            )
+        {
+            self.race.abandon(
+                Some(nes),
+                &mut self.movie,
+                "The race ended: hardcore mode does not allow ghosts",
+            );
+        }
         // v3.1.0 — the CPU overclock applies only outside a movie session: a
         // recording captures what the console runs with when it starts, and a
         // playing movie holds the console to its own options every frame.
@@ -2132,6 +2157,9 @@ impl EmuCore {
                 crate::session_policy::hardcore::Feature::Rewind,
                 hardcore_blocked,
             );
+        // v3.8.0 — a race is a recording that must stay on its own timeline.
+        #[cfg(not(target_arch = "wasm32"))]
+        let rewinding = rewinding && !self.race.is_active();
         if rewinding {
             // Rewind is a live-only gesture; it never advances a movie
             // cursor or captures a frame.
@@ -2199,6 +2227,8 @@ impl EmuCore {
             // pre-frame save-state, so it never perturbs emulation. Skipped on
             // rewind (this branch is the non-rewind path).
             self.history.record_frame(nes);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.race.before_frame(nes);
             // v2.8.0 Phase 3 — run-ahead (native): run the persistent frame
             // + N hidden/visible frames, harvest the VISIBLE frame's
             // framebuffer + audio, then roll back to the persistent frame.
@@ -2314,6 +2344,16 @@ impl EmuCore {
                     crate::speedrun_host::describe(event, timer, nes)
                 );
             }
+            // v3.8.0 (`T-GHOST-RACE`) — step and draw the ghost, last: the
+            // frame's audio is out and its attestation folded, so the ghost
+            // can change only what is shown.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.race.after_frame(
+                nes,
+                &mut self.movie,
+                &mut self.present_fb,
+                fx.breakpoint_hit.is_some() || fx.event_break_hit.is_some(),
+            );
 
             // v1.7.0 — apply the enabled raw RAM cheats AFTER the frame,
             // caller-side. With run-ahead the pokes land on the PERSISTENT

@@ -2160,6 +2160,18 @@ All panels are floating windows in egui's window system. The tool panels
 Replay / TAS / HD Pixel Inspector) are the same windows the menu bar surfaces
 directly (see "Chip panels vs tool panels" above).
 
+### v3.8.0 ghost racing (`T-GHOST-RACE`)
+
+`crate::race` (native only) owns the race: `RaceHost` sits in `EmuCore` and is
+called at four points of `produce_one_frame`. The player's run is an ordinary
+`MovieUi` recording; the ghost is a second `Nes`, stepped and blended into
+`present_fb` after the frame's audio is out and its attestation folded. A race
+disables run-ahead and rewind. `app/race_ops.rs` acts on the Ghost Race window
+(`debugger/race_panel.rs`) and runs the slow parts (rebuilding a challenge's
+start, the network, replaying a result) on one worker thread. The online half is
+the `race-online` feature. User documentation, the ghost-map format and the
+platform table: [`ghost-racing.md`](ghost-racing.md).
+
 ### v1.5.0 "Lens" Workstream C — creator / TAS / speedrun tooling
 
 All frontend-only and additive; replay stays bit-identical (no new determinism

@@ -1060,6 +1060,26 @@ impl Movie {
     /// version, an unknown region byte, a frame width this build can't
     /// parse, or a truncated body. Never panics on malformed input.
     pub fn deserialize(bytes: &[u8]) -> Result<Self, MovieError> {
+        Self::parse(bytes, false)
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`, ADR 0053) -- [`Self::deserialize`] without the
+    /// emulation-epoch check, **for a ghost only**: a recording replayed on a
+    /// second console beside the player's, where it can mislead nobody but
+    /// itself and its caller checks it as it plays. Everything else about the
+    /// file is refused exactly as before, an older container format included.
+    ///
+    /// Movie playback, the TAS editor and netplay must use
+    /// [`Self::deserialize`] (ADR 0045).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::deserialize`], except [`MovieError::EpochMismatch`].
+    pub fn deserialize_any_epoch(bytes: &[u8]) -> Result<Self, MovieError> {
+        Self::parse(bytes, true)
+    }
+
+    fn parse(bytes: &[u8], any_epoch: bool) -> Result<Self, MovieError> {
         // Fixed header: magic(8) + version(2) + epoch(4, format 5+) +
         // region(1) + flags(1) + sha256(32) + frame_count(4) +
         // bytes_per_frame(1) = 53 bytes.
@@ -1095,7 +1115,7 @@ impl Movie {
         // anything else is parsed: a movie from a core that emulates
         // differently is refused whatever the rest of it holds.
         let epoch = r.u32().map_err(map_eof)?;
-        if epoch != crate::EMULATION_EPOCH {
+        if epoch != crate::EMULATION_EPOCH && !any_epoch {
             return Err(MovieError::EpochMismatch {
                 movie: epoch,
                 core: crate::EMULATION_EPOCH,
@@ -1209,6 +1229,18 @@ impl Movie {
     /// malformed.
     pub fn seek_to_start(&self, nes: &mut Nes) -> Result<(), MovieError> {
         self.check_epoch()?;
+        self.seek_to_start_any_epoch(nes)
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`, ADR 0053) -- [`Self::seek_to_start`] without the
+    /// emulation-epoch check, **for a ghost only**; see
+    /// [`Self::deserialize_any_epoch`]. The ROM, region, board and start state
+    /// are checked as ever.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::seek_to_start`], except [`MovieError::EpochMismatch`].
+    pub fn seek_to_start_any_epoch(&self, nes: &mut Nes) -> Result<(), MovieError> {
         if nes.rom_sha256() != &self.rom_sha256 {
             return Err(MovieError::RomMismatch);
         }

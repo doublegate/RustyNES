@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The **Ghost Race** window (`T-GHOST-RACE`, v3.8.0).
+//!
+//! Like the netplay and replay windows this is a command and view surface: it
+//! draws the [`RaceView`] the app pushes and queues one [`RaceRequest`] for the
+//! app to act on (`app/race_ops.rs`). It owns nothing of the race.
+//!
+//! Everything in the upper part works with no network. The "Online challenges"
+//! part is only in a build with the `race-online` feature, and its buttons
+//! appear only once the player has switched it on.
+
+use crate::race::{GhostState, RaceEnd, RaceStatus};
+
+/// What the player asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RaceRequest {
+    /// Open this window.
+    Open,
+    /// A run from power-on with no ghost.
+    Record,
+    /// Race the best run kept for a power-on start.
+    RaceBest,
+    /// Race the last run of this session.
+    RaceLast,
+    /// Race a kept run, by its file name.
+    RaceKept(String),
+    /// Choose a `.rnm` and race it.
+    RaceFile,
+    /// Race the ghost the notice is about, unchecked.
+    AcceptUnchecked,
+    /// Start the same race again.
+    Restart,
+    /// Take the ghost off the screen.
+    GhostOff,
+    /// End the run.
+    End,
+    /// Save the last run to a chosen file.
+    SaveLast,
+    /// Keep the last run in the store (a run with no goal).
+    KeepLast,
+    /// Choose a ghost map for this game.
+    LoadMap,
+    /// Run a new challenge from a seed (empty: a random one).
+    NewSeed {
+        /// 16 hex digits, or empty.
+        seed: String,
+        /// The goal condition, or empty.
+        goal: String,
+    },
+    /// Run a new challenge from where the game is now.
+    FromHere {
+        /// The goal condition, or empty.
+        goal: String,
+    },
+    /// Choose a challenge file and run it.
+    OpenChallenge,
+    /// Save the current challenge to a chosen file.
+    SaveChallenge,
+    /// Run a challenge kept from the service, by its position in the list.
+    RunKeptChallenge(usize),
+    /// Something for the online service.
+    #[cfg(feature = "race-online")]
+    Online(OnlineRequest),
+}
+
+/// What the player asked of the online service.
+#[cfg(feature = "race-online")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnlineRequest {
+    /// Turn online challenges on or off.
+    Enable(bool),
+    /// Set the display name.
+    Name(String),
+    /// Run today's challenge.
+    Daily {
+        /// The goal condition.
+        goal: String,
+    },
+    /// Create a race to share.
+    Create {
+        /// The goal condition.
+        goal: String,
+    },
+    /// Join a race by its id.
+    Join(String),
+    /// Fetch the current challenge's board.
+    Board,
+    /// Send the last run.
+    Submit,
+    /// Download a result's run and check it; then race it, if asked.
+    Check {
+        /// Its position in the list.
+        row: usize,
+        /// Race it once it checks out.
+        race: bool,
+    },
+}
+
+/// A kept run, as a line.
+#[derive(Clone, Debug, Default)]
+pub struct KeptRow {
+    /// The file name, to ask for it by.
+    pub file: String,
+    /// Its time.
+    pub time: String,
+    /// The version that made it.
+    pub version: String,
+    /// It is of the same start and goal as the last race started.
+    pub current: bool,
+    /// Why it cannot be raced here, once that is known.
+    pub retired: bool,
+}
+
+/// One line of a result board.
+#[cfg(feature = "race-online")]
+#[derive(Clone, Debug, Default)]
+pub struct BoardRow {
+    /// The sender's chosen name.
+    pub name: String,
+    /// The claimed time.
+    pub time: String,
+    /// `None` until checked; then whether it replays to that time, or why not.
+    pub check: Option<Result<(), String>>,
+}
+
+/// The online part of the view.
+#[cfg(feature = "race-online")]
+#[derive(Clone, Debug, Default)]
+pub struct OnlineView {
+    /// The player has turned it on.
+    pub on: bool,
+    /// The display name.
+    pub name: String,
+    /// A service address is known to this build or configuration.
+    pub has_base: bool,
+    /// The current challenge has a board.
+    pub has_board: bool,
+    /// The last run can be sent.
+    pub can_submit: bool,
+    /// The board last fetched.
+    pub board: Vec<BoardRow>,
+}
+
+/// Everything the window shows.
+#[derive(Clone, Debug, Default)]
+pub struct RaceView {
+    /// A cartridge game is loaded.
+    pub ready: bool,
+    /// The running race.
+    pub status: RaceStatus,
+    /// Frames a second, for times.
+    pub hz: f64,
+    /// The ghost map's name, when the game has one.
+    pub map: Option<String>,
+    /// The map's goal, offered as the default.
+    pub goal: String,
+    /// Kept runs, best first.
+    pub kept: Vec<KeptRow>,
+    /// Some run is kept for this game.
+    pub has_best: bool,
+    /// Challenges kept from the service.
+    pub challenges: Vec<String>,
+    /// The challenge being run or last run.
+    pub challenge: Option<String>,
+    /// A notice to accept before an uncheckable ghost is raced.
+    pub unchecked_notice: bool,
+    /// Work is under way on the worker thread.
+    pub busy: bool,
+    /// The last message.
+    pub message: String,
+    /// The online part.
+    #[cfg(feature = "race-online")]
+    pub online: OnlineView,
+}
+
+/// The window's own state.
+#[derive(Debug, Default)]
+pub struct RacePanelState {
+    view: RaceView,
+    request: Option<RaceRequest>,
+    seed: String,
+    goal: String,
+    /// The goal last offered by a map, so a new game refreshes the field.
+    offered: String,
+    #[cfg(feature = "race-online")]
+    join: String,
+    #[cfg(feature = "race-online")]
+    name: Option<String>,
+}
+
+impl RacePanelState {
+    /// Show `view` from the next frame on.
+    pub fn set(&mut self, view: RaceView) {
+        if view.goal != self.offered {
+            self.goal.clone_from(&view.goal);
+            self.offered.clone_from(&view.goal);
+        }
+        self.view = view;
+    }
+
+    /// The pending request, once.
+    pub const fn take_request(&mut self) -> Option<RaceRequest> {
+        self.request.take()
+    }
+}
+
+/// `frames` as a time: `1:02.35 (3748 frames)`.
+#[must_use]
+pub fn fmt_time(frames: u32, hz: f64) -> String {
+    let hundredths = (f64::from(frames) * 100.0 / hz).round();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // small and positive
+    let h = hundredths as u64;
+    format!(
+        "{}:{:02}.{:02} ({frames} frames)",
+        h / 6000,
+        h / 100 % 60,
+        h % 100
+    )
+}
+
+/// Draw the window.
+pub(super) fn show(
+    ctx: &egui::Context,
+    detached: &mut std::collections::HashSet<&'static str>,
+    open: &mut bool,
+    state: &mut RacePanelState,
+) {
+    if state.view.busy {
+        // The worker's answer arrives between frames; look for it while paused.
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    super::detachable_window(
+        ctx,
+        detached,
+        "ghost_race",
+        "Ghost Race",
+        super::WindowCfg {
+            default_size: Some([420.0, 520.0]),
+            ..Default::default()
+        },
+        open,
+        |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| body(ui, state));
+        },
+    );
+}
+
+fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
+    let view = state.view.clone();
+    if !view.ready {
+        ui.weak("Load a cartridge game to race.");
+        return;
+    }
+    let mut ask = None;
+    let mut button = |ui: &mut egui::Ui, enabled: bool, text: &str, r: RaceRequest| {
+        if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+            ask = Some(r);
+        }
+    };
+    status(ui, &view);
+    if view.unchecked_notice {
+        ui.colored_label(ui.visuals().warn_fg_color, crate::race::UNCHECKED_NOTICE);
+        button(ui, true, "Race it anyway", RaceRequest::AcceptUnchecked);
+    }
+    if !view.message.is_empty() {
+        ui.label(&view.message);
+    }
+    let active = view.status.active;
+    ui.horizontal_wrapped(|ui| {
+        button(ui, true, "Record a run", RaceRequest::Record);
+        button(
+            ui,
+            view.has_best,
+            "Race personal best",
+            RaceRequest::RaceBest,
+        );
+        button(
+            ui,
+            view.status.last.is_some(),
+            "Race last run",
+            RaceRequest::RaceLast,
+        );
+        button(ui, true, "Race a file...", RaceRequest::RaceFile);
+    });
+    ui.horizontal_wrapped(|ui| {
+        button(ui, view.status.can_restart, "Restart", RaceRequest::Restart);
+        let has_ghost = view.status.ghost_frames.is_some();
+        button(ui, has_ghost, "Turn ghost off", RaceRequest::GhostOff);
+        button(ui, active, "End run", RaceRequest::End);
+        let has_last = view.status.last.is_some();
+        button(ui, has_last, "Save last run...", RaceRequest::SaveLast);
+        button(ui, has_last, "Keep last run", RaceRequest::KeepLast);
+    });
+
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        match &view.map {
+            Some(name) if name.is_empty() => ui.label("Ghost map loaded."),
+            Some(name) => ui.label(format!("Ghost map: {name}")),
+            None => ui.weak("No ghost map: every sprite of the ghost is drawn."),
+        };
+        button(ui, true, "Load map...", RaceRequest::LoadMap);
+    });
+
+    if !view.kept.is_empty() {
+        ui.collapsing("Kept runs", |ui| {
+            for row in &view.kept {
+                ui.horizontal(|ui| {
+                    let text = format!("{}  by {}", row.time, row.version);
+                    if row.current {
+                        ui.strong(text);
+                    } else {
+                        ui.label(text).on_hover_text("From another start or goal");
+                    }
+                    if row.retired {
+                        ui.weak("no longer plays back here");
+                    } else {
+                        button(ui, true, "Race", RaceRequest::RaceKept(row.file.clone()));
+                    }
+                });
+            }
+        });
+    }
+
+    ui.separator();
+    ui.strong("Same-seed challenge");
+    if let Some(c) = &view.challenge {
+        ui.label(c);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        ui.add(egui::TextEdit::singleline(&mut state.seed).hint_text("random"));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Goal");
+        ui.add(egui::TextEdit::singleline(&mut state.goal).hint_text("none: end the run by hand"));
+    });
+    let goal = state.goal.trim().to_string();
+    ui.horizontal_wrapped(|ui| {
+        let seed = state.seed.trim().to_string();
+        let new = RaceRequest::NewSeed {
+            seed,
+            goal: goal.clone(),
+        };
+        button(ui, !view.busy, "Start from seed", new);
+        let here = RaceRequest::FromHere { goal: goal.clone() };
+        button(ui, !view.busy, "Start from here", here);
+        button(
+            ui,
+            !view.busy,
+            "Open challenge...",
+            RaceRequest::OpenChallenge,
+        );
+        let can_save = view.challenge.is_some();
+        button(
+            ui,
+            can_save,
+            "Save challenge...",
+            RaceRequest::SaveChallenge,
+        );
+    });
+    if !view.challenges.is_empty() {
+        ui.collapsing("Downloaded challenges", |ui| {
+            for (i, c) in view.challenges.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(c);
+                    button(ui, !view.busy, "Run", RaceRequest::RunKeptChallenge(i));
+                });
+            }
+        });
+    }
+    #[cfg(feature = "race-online")]
+    if let Some(r) = online(ui, &view, state, &goal) {
+        ask = Some(RaceRequest::Online(r));
+    }
+    #[cfg(not(feature = "race-online"))]
+    ui.weak("This build has no online challenges; a daily challenge needs them.");
+    if ask.is_some() {
+        state.request = ask;
+    }
+}
+
+fn status(ui: &mut egui::Ui, view: &RaceView) {
+    let s = &view.status;
+    if s.active {
+        ui.strong(format!("Racing: {}", fmt_time(s.frames, view.hz)));
+        let ghost = s.ghost_frames.unwrap_or_default();
+        #[allow(clippy::cast_possible_truncation)] // a run is far under 2^32 frames
+        let time = || fmt_time(ghost as u32, view.hz);
+        match s.ghost {
+            GhostState::Off => {}
+            GhostState::Racing => {
+                ui.label(format!("Ghost: {}", time()));
+            }
+            GhostState::Unchecked => {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("Ghost: {} (cannot be checked on this version)", time()),
+                );
+            }
+            GhostState::Done => {
+                ui.label(format!("The ghost has finished: {}", time()));
+            }
+            GhostState::Diverged(_) => {
+                ui.colored_label(ui.visuals().warn_fg_color, "The ghost was stopped.");
+            }
+        }
+    } else if let Some((end, frames)) = s.last {
+        #[allow(clippy::cast_possible_truncation)]
+        let time = fmt_time(frames as u32, view.hz);
+        ui.label(match end {
+            RaceEnd::Finished => format!("Finished: {time}"),
+            RaceEnd::OutOfTime => format!("Out of time: {time}"),
+            RaceEnd::Stopped => format!("Run ended: {time}"),
+        });
+    }
+    if !s.note.is_empty() {
+        ui.label(&s.note);
+    }
+}
+
+#[cfg(feature = "race-online")]
+fn online(
+    ui: &mut egui::Ui,
+    view: &RaceView,
+    state: &mut RacePanelState,
+    goal: &str,
+) -> Option<OnlineRequest> {
+    let o = &view.online;
+    let mut ask = None;
+    ui.separator();
+    ui.strong("Online challenges");
+    let mut on = o.on;
+    if ui
+        .checkbox(&mut on, "Use the online challenge service")
+        .on_hover_text(
+            "Off by default. When on, the buttons below contact the service: it sees your \
+             address, and what you send is public under the name you choose.",
+        )
+        .changed()
+    {
+        ask = Some(OnlineRequest::Enable(on));
+    }
+    if !o.on {
+        ui.weak("Off. A new daily challenge needs it; everything above works without it.");
+        return ask;
+    }
+    if !o.has_base {
+        ui.weak("No service address: set [netplay] hosted_base_url in the configuration.");
+        return ask;
+    }
+    let mut button = |ui: &mut egui::Ui, enabled: bool, text: &str, r: OnlineRequest| {
+        if ui
+            .add_enabled(enabled && !view.busy, egui::Button::new(text))
+            .clicked()
+        {
+            ask = Some(r);
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.label("Display name");
+        let name = state.name.get_or_insert_with(|| o.name.clone());
+        ui.add(egui::TextEdit::singleline(name).char_limit(16));
+        button(
+            ui,
+            *name != o.name,
+            "Set",
+            OnlineRequest::Name(name.trim().to_string()),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        let daily = OnlineRequest::Daily {
+            goal: goal.to_string(),
+        };
+        button(ui, !goal.is_empty(), "Today's challenge", daily);
+        let create = OnlineRequest::Create {
+            goal: goal.to_string(),
+        };
+        button(ui, !goal.is_empty(), "Create a race", create);
+        ui.add(
+            egui::TextEdit::singleline(&mut state.join)
+                .hint_text("r-ABCD2345")
+                .desired_width(90.0),
+        );
+        let join = state.join.trim().to_string();
+        button(ui, !join.is_empty(), "Join", OnlineRequest::Join(join));
+    });
+    if goal.is_empty() {
+        ui.weak("The daily challenge and shared races need a goal (a ghost map can supply one).");
+    }
+    ui.horizontal_wrapped(|ui| {
+        button(ui, o.has_board, "Show results", OnlineRequest::Board);
+        button(ui, o.can_submit, "Send my last run", OnlineRequest::Submit);
+    });
+    if !o.board.is_empty() {
+        ui.weak(
+            "These times are claims: the service lists what it is sent and cannot check it. \
+             \"Check\" replays the run on your own copy of the game.",
+        );
+        egui::Grid::new("race_board").num_columns(4).show(ui, |ui| {
+            for (row, r) in o.board.iter().enumerate() {
+                ui.label(&r.name);
+                ui.label(&r.time);
+                match &r.check {
+                    None => ui.weak("unverified"),
+                    Some(Ok(())) => ui.label("checked"),
+                    Some(Err(why)) => ui
+                        .colored_label(ui.visuals().error_fg_color, "rejected")
+                        .on_hover_text(why),
+                };
+                ui.horizontal(|ui| {
+                    if r.check.is_none() {
+                        let check = OnlineRequest::Check { row, race: false };
+                        button(ui, true, "Check", check);
+                    }
+                    if !matches!(r.check, Some(Err(_))) {
+                        let race = OnlineRequest::Check { row, race: true };
+                        button(ui, true, "Race", race);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    }
+    ask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_rounded_to_hundredths() {
+        assert_eq!(fmt_time(0, 60.0), "0:00.00 (0 frames)");
+        assert_eq!(fmt_time(3748, 60.0), "1:02.47 (3748 frames)");
+        assert_eq!(fmt_time(3600, 60.0), "1:00.00 (3600 frames)");
+    }
+
+    /// Run the window once headless and return the text it drew.
+    fn drawn(view: RaceView) -> String {
+        let mut state = RacePanelState::default();
+        state.set(view);
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        // Twice: a window sizes itself on its first pass.
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 1400.0),
+                )),
+                ..Default::default()
+            };
+            let mut open = true;
+            let mut out = ctx.run_ui(input, |ui| {
+                show(
+                    ui.ctx(),
+                    &mut std::collections::HashSet::new(),
+                    &mut open,
+                    &mut state,
+                );
+            });
+            out.textures_delta.clear();
+            text.clear();
+            let mut stack: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
+            while let Some(s) = stack.pop() {
+                match s {
+                    egui::Shape::Text(t) => {
+                        text.push_str(t.galley.text());
+                        text.push('\n');
+                    }
+                    egui::Shape::Vec(v) => stack.extend(v),
+                    _ => {}
+                }
+            }
+        }
+        text
+    }
+
+    fn ready() -> RaceView {
+        RaceView {
+            ready: true,
+            hz: 60.0,
+            ..RaceView::default()
+        }
+    }
+
+    #[test]
+    fn local_racing_is_offered_whatever_the_online_setting() {
+        let t = drawn(ready());
+        for want in [
+            "Record a run",
+            "Race a file...",
+            "Restart",
+            "Turn ghost off",
+            "Start from seed",
+            "Open challenge...",
+            "daily challenge needs",
+        ] {
+            assert!(t.contains(want), "{want:?} not in {t}");
+        }
+        assert!(!t.contains("Today's challenge"), "online is off");
+        assert!(drawn(RaceView::default()).contains("Load a cartridge game"));
+    }
+
+    #[test]
+    fn a_stopped_and_an_uncheckable_ghost_are_said_to_be_so() {
+        let mut v = ready();
+        v.status.active = true;
+        v.status.ghost = GhostState::Diverged(90);
+        v.status.note = "no longer plays back exactly".into();
+        let t = drawn(v);
+        assert!(t.contains("The ghost was stopped.") && t.contains("no longer plays back"));
+        let mut v = ready();
+        v.unchecked_notice = true;
+        assert!(drawn(v).contains("Race it anyway"));
+        let mut v = ready();
+        v.kept = vec![KeptRow {
+            time: "0:04.00 (240 frames)".into(),
+            version: "3.7.5".into(),
+            retired: true,
+            ..KeptRow::default()
+        }];
+        // Collapsed by default, so only its header shows; the rows are built.
+        assert!(drawn(v).contains("Kept runs"));
+    }
+
+    #[cfg(feature = "race-online")]
+    #[test]
+    fn a_board_says_its_times_are_not_checked() {
+        let mut v = ready();
+        v.online = OnlineView {
+            on: true,
+            has_base: true,
+            board: vec![BoardRow {
+                name: "Ada".into(),
+                time: "0:04.00".into(),
+                check: None,
+            }],
+            ..OnlineView::default()
+        };
+        let t = drawn(v.clone());
+        for want in ["Today's challenge", "cannot check it", "unverified"] {
+            assert!(t.contains(want), "{want:?} not in {t}");
+        }
+        v.online.board[0].check = Some(Err("no".into()));
+        assert!(drawn(v).contains("rejected"));
+    }
+}

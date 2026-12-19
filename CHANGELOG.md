@@ -25,6 +25,28 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+### Added
+
+- **Ghost racing** (desktop, Tools, Ghost Race; `docs/ghost-racing.md`). Race a
+  recorded run of a cartridge game: it plays beside yours on a second console,
+  frame for frame, with its player's sprites drawn translucently where your camera
+  would see them. Your own run is unchanged by it, sample for sample.
+  - **No network needed.** Record a run, race it, restart, or race any `.rnm` you
+    are given. The fastest runs are kept per game, start and goal.
+  - **Runs survive updates.** A kept run carries checkpoints, so a ghost from an
+    older version is raced while it still plays back exactly, and stopped with a
+    plain message before a wrong frame is shown. Its time stays on record either
+    way. Movie playback, TAStudio and netplay still refuse another version's
+    recordings (ADR 0053).
+  - **Ghost maps** tell RustyNES which sprites are the player, where the camera is
+    and where the finish is: a small TOML file per game. Without one, every sprite
+    of the ghost is drawn.
+- **Same-seed challenges.** Start from a seed, or from where you are, and give the
+  file to someone else: both of you begin from the same machine state.
+- **Daily challenges and shared races** through the hosted service, off until you
+  turn them on. The service cannot check a run, so a listed time is a claim until
+  **Check** has replayed it on your own copy of the game.
+
 ### Changed
 
 - **Games have their bass back: the default sound no longer cuts below 440 Hz.**
@@ -36,6 +58,11 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The hosted services had no per-address limit for IPv6.** The netplay lobby, the
+  TURN credentials, the spectate relay and the RetroAchievements proxy counted full
+  addresses, and an IPv6 customer has 2^64 or more. They now count by /64, with a
+  wider limit per /48. IPv4 is unchanged. Takes effect when the services are next
+  deployed.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It

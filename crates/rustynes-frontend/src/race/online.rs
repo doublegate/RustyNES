@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Online challenges: the daily challenge, shared races and their result
+//! boards (`T-GHOST-RACE`, the `race-online` feature).
+//!
+//! Every function here blocks on the network or replays a run, so the app calls
+//! them on a worker thread, and only after the player has turned online
+//! challenges on. What they return is an ordinary [`Challenge`] or
+//! [`GhostRun`]; from there the race is the local one.
+//!
+//! # A listed time is a claim
+//!
+//! The service has no copy of any game, so it lists what it is sent.
+//! [`checked_run`] is the check: download the run, replay it on the player's
+//! own ROM, and compare the time. [`submit`] makes the same check before it
+//! sends, so an honest client never sends a run others will reject. Both need
+//! the run, the challenge and this version to share one emulation epoch.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustynes_core::{EMULATION_EPOCH, Movie};
+use rustynes_netplay::challenge::{self as service, Board, Entry};
+
+use super::challenge::{Challenge, ChallengeStart, verify_run};
+use super::map::check_goal;
+use super::{GhostRun, RaceEnd, RaceResult};
+
+/// How long one request may take.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+fn from_service(
+    board: Board,
+    seed: u64,
+    closes_at: u64,
+    rom_sha256: &[u8; 32],
+) -> Result<Challenge, String> {
+    if board.rom != *rom_sha256 {
+        return Err("that race is for a different ROM".to_string());
+    }
+    if board.epoch != EMULATION_EPOCH {
+        return Err(
+            "that race was made by a version of RustyNES that emulates differently; \
+             its board takes results from that version only"
+                .to_string(),
+        );
+    }
+    check_goal(&board.goal)?;
+    Ok(Challenge {
+        id: Some(board.id),
+        rom_sha256: board.rom,
+        epoch: board.epoch,
+        start: ChallengeStart::Seed(seed),
+        goal: Some(board.goal),
+        limit_frames: board.limit,
+        closes_at: Some(closes_at),
+    })
+}
+
+/// The board a challenge's results belong to.
+fn board_of(c: &Challenge) -> Result<Board, String> {
+    let (Some(id), Some(goal), ChallengeStart::Seed(_)) = (&c.id, &c.goal, &c.start) else {
+        return Err("this challenge did not come from the service, so it has no board".to_string());
+    };
+    if c.epoch != EMULATION_EPOCH {
+        return Err(
+            "this challenge's board takes results only from the version of RustyNES it was \
+             made with; you can still race it"
+                .to_string(),
+        );
+    }
+    Ok(Board {
+        id: id.clone(),
+        rom: c.rom_sha256,
+        epoch: c.epoch,
+        goal: goal.clone(),
+        limit: c.limit_frames,
+    })
+}
+
+/// Today's challenge, for the loaded game and `goal`.
+///
+/// # Errors
+///
+/// The reason, in words.
+pub fn daily(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
+    let d = service::fetch_daily(base, TIMEOUT).map_err(|e| e.to_string())?;
+    let board = Board {
+        id: d.id,
+        rom: *rom,
+        epoch: EMULATION_EPOCH,
+        goal: goal.to_string(),
+        limit: limit.min(service::MAX_LIMIT_FRAMES),
+    };
+    from_service(board, d.seed, d.closes_at, rom)
+}
+
+/// Create a race others can join by its id.
+///
+/// # Errors
+///
+/// The reason, in words.
+pub fn create(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
+    let limit = limit.min(service::MAX_LIMIT_FRAMES);
+    let r = service::create_race(base, rom, EMULATION_EPOCH, goal, limit, TIMEOUT)
+        .map_err(|e| e.to_string())?;
+    from_service(r.board, r.seed, r.closes_at, rom)
+}
+
+/// Join a race by its id.
+///
+/// # Errors
+///
+/// The reason, in words.
+pub fn join(base: &str, rom: &[u8; 32], id: &str) -> Result<Challenge, String> {
+    let r = service::fetch_race(base, id.trim(), TIMEOUT).map_err(|e| e.to_string())?;
+    from_service(r.board, r.seed, r.closes_at, rom)
+}
+
+/// The results claimed for a challenge, fastest first.
+///
+/// # Errors
+///
+/// The reason, in words.
+pub fn board(base: &str, c: &Challenge) -> Result<Vec<Entry>, String> {
+    service::fetch_board(base, &board_of(c)?, TIMEOUT).map_err(|e| e.to_string())
+}
+
+/// Download a result's run and replay it on `rom`. `Ok` means the run reaches
+/// the goal in exactly the time it claims.
+///
+/// # Errors
+///
+/// The reason it does not count, in words.
+pub fn checked_run(base: &str, rom: &[u8], c: &Challenge, e: &Entry) -> Result<GhostRun, String> {
+    board_of(c)?;
+    let bytes = service::fetch_run(base, &e.id, TIMEOUT).map_err(|e| e.to_string())?;
+    let movie = Movie::deserialize(&bytes).map_err(|e| e.to_string())?;
+    let frames = verify_run(rom, c, &movie)?;
+    if frames != e.frames {
+        return Err(format!(
+            "the run takes {frames} frames, not the {} it claims",
+            e.frames
+        ));
+    }
+    Ok(GhostRun {
+        movie: Arc::new(movie),
+        record: None,
+    })
+}
+
+/// Check a finished run as others will, then send it.
+///
+/// # Errors
+///
+/// The reason it was not sent, in words.
+pub fn submit(base: &str, rom: &[u8], name: &str, result: &RaceResult) -> Result<(), String> {
+    if !service::valid_name(name) {
+        return Err(
+            "choose a display name first: 1 to 16 letters, digits, spaces, _ and -".to_string(),
+        );
+    }
+    let c = result
+        .setup
+        .challenge
+        .as_ref()
+        .ok_or("that run was not of a challenge")?;
+    if result.end != RaceEnd::Finished {
+        return Err("that run did not reach the goal".to_string());
+    }
+    let board = board_of(c)?;
+    let mut movie = (*result.movie).clone();
+    let frames = verify_run(rom, c, &movie)?;
+    // Others check by replaying, so the attestation would only add bytes.
+    movie.attestation = None;
+    service::submit_run(base, &board, name, frames, &movie.serialize(), TIMEOUT)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    use super::super::tests::{challenge_run, rom};
+    use super::*;
+
+    /// Answer each of `answers` once, in order, on a local port; the requests'
+    /// first lines come back when the thread ends. Nothing leaves the machine.
+    fn serve(answers: Vec<(u16, Vec<u8>)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let base = format!("http://{}", listener.local_addr().expect("bound"));
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in answers {
+                let (mut s, _) = listener.accept().expect("a request");
+                s.set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("timeout");
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                // Head, then the declared body; bounded by the read timeout.
+                loop {
+                    let n = s.read(&mut buf).expect("reads");
+                    req.extend_from_slice(&buf[..n]);
+                    let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        assert!(n > 0, "closed early");
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&req[..end]).to_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length: "))
+                        .map_or(0, |l| l.trim().parse::<usize>().expect("a length"));
+                    if req.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                let line = req.split(|&b| b == b'\r').next().unwrap_or_default();
+                seen.push(String::from_utf8_lossy(line).into_owned());
+                write!(
+                    s,
+                    "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .and_then(|()| s.write_all(&body))
+                .expect("writes");
+            }
+            seen
+        });
+        (base, server)
+    }
+
+    #[test]
+    fn the_daily_challenge_is_playable_like_any_other() {
+        let sha = challenge_run(0).setup.start.rom_sha256;
+        let answer = br#"{"id":"d-20261218","seed":"00000000000000ff","closesAt":9}"#;
+        let (base, server) = serve(vec![(200, answer.to_vec())]);
+        let c = daily(&base, &sha, "0xH0015=1", 999_999).expect("a challenge");
+        assert_eq!(c.start, ChallengeStart::Seed(0xFF));
+        assert_eq!(c.limit_frames, service::MAX_LIMIT_FRAMES);
+        assert!(c.start_movie(&rom()).is_ok());
+        assert_eq!(
+            server.join().expect("served"),
+            ["GET /challenge/daily HTTP/1.1"]
+        );
+    }
+
+    /// A switched-off service, an older one and an unreachable one each come
+    /// back as a sentence for the panel, not a failure.
+    #[test]
+    fn a_service_that_is_off_or_gone_is_reported_in_words() {
+        let off = br#"{"error":"disabled","message":"Online challenges are switched off."}"#;
+        let old = br#"{"error":"not-found"}"#;
+        let (base, server) = serve(vec![(503, off.to_vec()), (404, old.to_vec())]);
+        let ask = |base: &str| daily(base, &[0; 32], "0xH0015=1", 600).expect_err("refused");
+        assert_eq!(ask(&base), "Online challenges are switched off.");
+        assert!(ask(&base).contains("not-found"));
+        server.join().expect("served");
+        assert!(ask(&base).contains("cannot be reached"));
+    }
+
+    #[test]
+    fn a_race_for_another_game_or_epoch_is_refused() {
+        let race = |epoch: u32| {
+            format!(
+                r#"{{"id":"r-ABCD2345","seed":"0000000000000001","rom":"{}","epoch":{epoch},"goal":"0xH0015=1","limit":600,"closesAt":5}}"#,
+                "ab".repeat(32)
+            )
+            .into_bytes()
+        };
+        let (base, server) = serve(vec![
+            (200, race(EMULATION_EPOCH)),
+            (200, race(EMULATION_EPOCH)),
+            (200, race(EMULATION_EPOCH - 1)),
+        ]);
+        let id = "r-ABCD2345";
+        assert!(join(&base, &[0xAB; 32], id).is_ok());
+        let e = join(&base, &[0xCD; 32], id).expect_err("another game");
+        assert!(e.contains("different ROM"), "{e}");
+        let e = join(&base, &[0xAB; 32], id).expect_err("another epoch");
+        assert!(e.contains("emulates differently"), "{e}");
+        server.join().expect("served");
+    }
+
+    #[test]
+    fn a_result_counts_only_if_it_replays_to_the_time_it_claims() {
+        let r = challenge_run(0);
+        let c = r.setup.challenge.clone().expect("a challenge");
+        let run = r.movie.serialize();
+        let frames = r.movie.len() as u32;
+        let mut other = (*r.movie).clone();
+        other.frames.truncate(50);
+        let gone = br#"{"error":"unknown","message":"That run has expired."}"#.to_vec();
+        let (base, server) = serve(vec![
+            (200, run.clone()),
+            (200, run),
+            (200, other.serialize()),
+            (200, b"junk".to_vec()),
+            (404, gone),
+        ]);
+        let claim = |frames| Entry {
+            id: "0f".repeat(16),
+            name: "Ada".into(),
+            frames,
+        };
+        let check = |n| checked_run(&base, &rom(), &c, &claim(n));
+        assert_eq!(check(frames).expect("genuine").movie.len(), r.movie.len());
+        assert!(check(frames - 1).expect_err("a lie").contains("claims"));
+        assert!(check(50).expect_err("no goal").contains("does not reach"));
+        assert!(check(frames).expect_err("junk").contains("truncated"));
+        assert_eq!(check(frames).expect_err("gone"), "That run has expired.");
+        server.join().expect("served");
+    }
+
+    #[test]
+    fn only_a_checked_run_of_this_epoch_is_sent() {
+        let r = challenge_run(0);
+        let answer = format!(r#"{{"id":"{}"}}"#, "0f".repeat(16)).into_bytes();
+        let (base, server) = serve(vec![(200, answer)]);
+        submit(&base, &rom(), "Ada", &r).expect("sent");
+        let line = &server.join().expect("served")[0];
+        assert!(
+            line.starts_with("POST /challenge/results?id=r-ABCD2345&"),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!("&frames={} ", r.movie.len())),
+            "{line}"
+        );
+
+        // None of these reaches the network: the server above is gone.
+        let refused = |name: &str, r: &RaceResult, why: &str| {
+            let e = submit(&base, &rom(), name, r).expect_err(why);
+            assert!(e.contains(why), "{e}");
+        };
+        refused("", &r, "display name");
+        let mut tampered = r.clone();
+        let mut m = (*r.movie).clone();
+        m.frames[100].p1 = rustynes_core::Buttons::empty();
+        tampered.movie = Arc::new(m);
+        refused("Ada", &tampered, "does not reach");
+        let mut other_epoch = r.clone();
+        let mut setup = (*r.setup).clone();
+        let mut c = (**setup.challenge.as_ref().expect("one")).clone();
+        c.epoch -= 1;
+        setup.challenge = Some(Arc::new(c));
+        other_epoch.setup = Arc::new(setup);
+        refused("Ada", &other_epoch, "only from the version");
+        let mut stopped = r;
+        stopped.end = RaceEnd::Stopped;
+        refused("Ada", &stopped, "did not reach");
+    }
+
+    /// The whole path against a running service: `npm run dev` in
+    /// `services/hosted`, or a deployment.
+    #[test]
+    #[ignore = "needs RUSTYNES_CHALLENGE_BASE, a running challenge service"]
+    fn a_live_service_takes_a_race_from_creation_to_a_checked_result() {
+        let base = std::env::var("RUSTYNES_CHALLENGE_BASE").expect("RUSTYNES_CHALLENGE_BASE");
+        let sha = challenge_run(0).setup.start.rom_sha256;
+        let goal = "0xH0015=1";
+        let today = daily(&base, &sha, goal, 900).expect("today's");
+        assert_eq!(daily(&base, &sha, goal, 900), Ok(today));
+        let made = create(&base, &sha, goal, 900).expect("created");
+        let id = made.id.clone().expect("an id");
+        let joined = join(&base, &sha, &id).expect("joined");
+        assert_eq!(joined, made, "both entrants hold the same challenge");
+        let r = super::super::tests::run_challenge(Arc::new(joined), 0);
+        submit(&base, &rom(), "Live test", &r).expect("sent");
+        let list = board(&base, &made).expect("listed");
+        assert_eq!(list.len(), 1);
+        let ghost = checked_run(&base, &rom(), &made, &list[0]).expect("checks out");
+        assert_eq!(ghost.movie.frames, r.movie.frames);
+    }
+}

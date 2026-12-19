@@ -598,6 +598,12 @@ SPDX-License-Identifier = "CC0-1.0"
 SPDX-FileComment = "Built by tests/roms/epsm/build.py (CC0-1.0) with ca65/ld65 (cc65 034f73a9e); no library or runtime linked."
 
 [[annotations]]
+path = ["tests/roms/ghost/ghost_demo.nes", "tests/roms/ghost/ghost_demo.toml"]
+SPDX-FileCopyrightText = "2026 DoubleGate"
+SPDX-License-Identifier = "CC0-1.0"
+SPDX-FileComment = "ghost_demo.nes is built by tests/roms/ghost/build.py (CC0-1.0) with ca65/ld65 (cc65 034f73a9e); no library or runtime linked."
+
+[[annotations]]
 path = ["tests/roms/dap/dapdemo_llvm_mos.nes", "tests/roms/dap/dapdemo_llvm_mos.elf"]
 SPDX-FileCopyrightText = ["2026 DoubleGate", "The llvm-mos SDK authors"]
 SPDX-License-Identifier = "CC0-1.0 AND Apache-2.0 WITH LLVM-exception"

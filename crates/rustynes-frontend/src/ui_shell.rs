@@ -208,6 +208,9 @@ pub enum MenuAction {
     /// markers as a `SubRip` (`.srt`) subtitle track (frame-exact, at the
     /// region's frame rate), for muxing into an `A/V` dump. Native-only.
     MovieExportSubtitles,
+    /// v3.8.0 (`T-GHOST-RACE`) — a ghost-race command.
+    #[cfg(not(target_arch = "wasm32"))]
+    Race(crate::debugger::race_panel::RaceRequest),
     /// v1.7.0 "Forge" Workstream D1 — export the trailing `seconds` of the live
     /// session timeline (the `HistoryViewer` over the rewind ring) as a replayable
     /// `.rnm` clip via the save dialog. The clip begins at the nearest start
@@ -1504,6 +1507,27 @@ impl UiShell {
                             out.action = Some(MenuAction::HistoryExportClip { seconds: 30.0 });
                             ui.close();
                         }
+                    });
+                    // v3.8.0 (`T-GHOST-RACE`) — ghost racing.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ui.add_enabled_ui(rom, |ui| {
+                        use crate::debugger::race_panel::RaceRequest as Race;
+                        ui.menu_button(ic(glyph::VIDEO, "Ghost Race"), |ui| {
+                            for (label, request) in [
+                                ("Record a Run", Race::Record),
+                                ("Race Personal Best", Race::RaceBest),
+                                ("Race a Movie File...", Race::RaceFile),
+                                ("Restart Race", Race::Restart),
+                                ("Turn Ghost Off", Race::GhostOff),
+                                ("End Run", Race::End),
+                                ("Ghost Race Window", Race::Open),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    out.action = Some(MenuAction::Race(request));
+                                    ui.close();
+                                }
+                            }
+                        });
                     });
                     // ---- Audio ---------------------------------------------
                     ui.menu_button(ic(glyph::HEADPHONES, crate::t!(SettingsTabAudio)), |ui| {
