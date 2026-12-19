@@ -2461,6 +2461,17 @@ impl VmBackend for MluaBackend {
         self.frame_cbs.borrow().len()
     }
 
+    fn has_frame_work(&self) -> bool {
+        self.frame_callback_count() > 0
+            || self.needs_exec_log()
+            || self.needs_access_log()
+            || self.needs_interrupt_log()
+            || self.driver.borrow().is_some()
+            || !self.event_start_frame.borrow().is_empty()
+            || !self.event_end_frame.borrow().is_empty()
+            || !self.event_input_polled.borrow().is_empty()
+    }
+
     // ---- v1.7.0 "Forge" Workstream B ----
 
     fn set_tas_snapshot(&self, snapshot: TasSnapshot) {

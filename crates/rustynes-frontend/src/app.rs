@@ -4569,6 +4569,18 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.load_tas_project();
                 }
+                // In its place among the file requests: a name left by a click
+                // on Save belongs in the file, and one left by a click on Load
+                // to the project being replaced.
+                TasRequest::SetBranchText { idx, text } => {
+                    let editor = self
+                        .debugger
+                        .as_mut()
+                        .and_then(DebuggerOverlay::tas_editor_mut);
+                    if let Some(ed) = editor {
+                        ed.set_branch_text(idx, text);
+                    }
+                }
                 edit => edits.push(edit),
             }
         }
@@ -4613,13 +4625,8 @@ impl App {
                     input_dirty = true;
                 }
                 TasRequest::CreateBranch => {
-                    // Flush any pending SetInput/InsertFrame/StampMacro edits into
-                    // the `Nes` (replay to the cursor) BEFORE snapshotting the
-                    // branch, so the branch captures the edited state rather than a
-                    // stale one; then create_branch reseats the `Nes` itself.
-                    if input_dirty {
-                        ed.seek(nes, ed.cursor());
-                    }
+                    // It seeks to the cursor itself, so the branch captures the
+                    // state the pending edits lead to.
                     input_dirty = false;
                     ed.create_branch(nes);
                 }
@@ -4633,6 +4640,16 @@ impl App {
                     ed.load_branch(i, nes);
                 }
                 TasRequest::DeleteBranch(i) => ed.delete_branch(i),
+                TasRequest::SaveBranch(i) => {
+                    // As for `CreateBranch`; a number with no branch does nothing.
+                    if ed.save_branch(i, nes) {
+                        input_dirty = false;
+                    }
+                }
+                TasRequest::MergeBranch { from, first, last } => {
+                    let changed = ed.merge_timelines(Some(from), None, first..=last);
+                    input_dirty |= changed.is_some_and(|n| n > 0);
+                }
                 TasRequest::StampMacro { start, frames } => {
                     ed.stamp_macro(start, &frames);
                     input_dirty = true;
@@ -4642,7 +4659,9 @@ impl App {
                 // editor next seeks / records across them.
                 TasRequest::SetForcedGreenzone(range) => ed.set_forced_greenzone_range(range),
                 // Handled in the first pass (outside the lock — they open dialogs).
-                TasRequest::SaveProject | TasRequest::LoadProject => {}
+                TasRequest::SaveProject
+                | TasRequest::LoadProject
+                | TasRequest::SetBranchText { .. } => {}
             }
         }
         // Flush the batched input/timeline edits with one deterministic re-seek so
@@ -6866,78 +6885,18 @@ impl App {
     fn build_tas_snapshot(
         debugger: Option<&crate::debugger::DebuggerOverlay>,
     ) -> rustynes_script::TasSnapshot {
-        use rustynes_script::{TasBranchInfo, TasSnapshot};
-        let Some(editor) = debugger.and_then(crate::debugger::DebuggerOverlay::tas_editor) else {
-            return TasSnapshot::default();
-        };
-        // Per-frame lag verdicts for the played prefix (None reads back as
-        // `false`; a script bound-checks against `input_len`).
-        let lag: Vec<bool> = (0..editor.len())
-            .map(|f| editor.lag_at(f) == Some(true))
-            .collect();
-        let state_frames: Vec<usize> = editor.greenzone().cached_frames().collect();
-        let markers: Vec<(usize, String)> =
-            editor.markers().map(|(f, l)| (f, l.to_owned())).collect();
-        // The v1.6.0 `Branch` model has no annotation text yet, so `text` is
-        // empty (forward-compatible: `setbranchtext` is a documented host stub).
-        let branches: Vec<TasBranchInfo> = (0..editor.branch_count())
-            .filter_map(|i| editor.branch(i))
-            .map(|b| TasBranchInfo {
-                frame: b.frame,
-                text: String::new(),
-                input: b
-                    .input_log
-                    .iter()
-                    .map(|fi| (fi.p1.bits(), fi.p2.bits()))
-                    .collect(),
-            })
-            .collect();
-        TasSnapshot {
-            engaged: true,
-            // `recording` / `selection` are piano-roll UI concerns the v1.6.0
-            // editor model doesn't own; reported as the default until the model
-            // tracks them.
-            recording: false,
-            seek_frame: editor.cursor(),
-            selection: None,
-            lag,
-            state_frames,
-            markers,
-            branches,
-            input_len: editor.len(),
-        }
+        debugger
+            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
+            .map_or_default(crate::tastudio::script::snapshot)
     }
 
     /// v1.7.0 "Forge" Workstream B (B1) — apply the drained `tastudio.*` editor
     /// commands to the live `TasEditor`. Every command was already gated at the
     /// source (dropped by the script crate under a locked session), so this
-    /// path runs only for an unlocked session. Edits re-seek the editor so the
-    /// `Nes` tracks the change (the same deterministic replay path the panel
-    /// uses). Commands the v1.6.0 editor model can't yet honour
-    /// (`SetRecording` / `SetLag` / `SetBranchText`) are accepted no-ops.
+    /// path runs only for an unlocked session. What each command does is in
+    /// [`crate::tastudio::script::apply`].
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn apply_tas_commands(&mut self, cmds: &[rustynes_script::TasCmd]) {
-        use rustynes_core::Buttons;
-        use rustynes_script::TasCmd;
-        // Resolve any `setplayback(markerName)` targets to frames BEFORE taking
-        // the mutable editor borrow (avoids an immutable+mutable overlap).
-        let marker_targets: std::collections::HashMap<String, usize> = self
-            .debugger
-            .as_ref()
-            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
-            .map_or_default(|ed| {
-                let wanted: std::collections::HashSet<&str> = cmds
-                    .iter()
-                    .filter_map(|c| match c {
-                        TasCmd::SetPlaybackMarker(name) => Some(name.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                ed.markers()
-                    .filter(|(_, l)| wanted.contains(l))
-                    .map(|(f, l)| (l.to_owned(), f))
-                    .collect()
-            });
         let mut guard = self.emu.lock();
         let Some(nes) = guard.nes.as_mut() else {
             return;
@@ -6949,62 +6908,7 @@ impl App {
         else {
             return;
         };
-        // Batch `SetInput` edits: each `set_input` only invalidates the
-        // greenzone; the expensive deterministic replay is the `seek`. So we
-        // accumulate input edits and re-seek the cursor ONCE — either when a
-        // command that itself seeks intervenes (to preserve ordering) or at the
-        // end of the batch — instead of re-seeking per edit (the common
-        // `applyinputchanges` case stages a whole batch of `SetInput`s).
-        let mut input_dirty = false;
-        for cmd in cmds {
-            match cmd {
-                TasCmd::SetPlaybackFrame(f) => {
-                    input_dirty = false; // the explicit seek subsumes any pending edit re-seek.
-                    editor.seek(nes, *f);
-                }
-                TasCmd::SetPlaybackMarker(name) => {
-                    if let Some(&f) = marker_targets.get(name) {
-                        input_dirty = false;
-                        editor.seek(nes, f);
-                    }
-                }
-                TasCmd::SetMarker { frame, text } => editor.set_marker(*frame, text.clone()),
-                TasCmd::RemoveMarker(frame) => editor.remove_marker(*frame),
-                TasCmd::SetInput {
-                    frame,
-                    port,
-                    buttons,
-                } => {
-                    // Merge the edit into the frame's existing input for the
-                    // edited port (the script boundary already rejects any
-                    // `port > 1`; the match mirrors that defensively so an
-                    // out-of-range port can never silently apply to P2 here),
-                    // then mark the downstream state dirty for ONE re-seek.
-                    let mut input = editor.input_at(*frame).unwrap_or_default();
-                    let pad = Buttons::from_bits_truncate(*buttons);
-                    match *port {
-                        0 => input.p1 = pad,
-                        1 => input.p2 = pad,
-                        _ => continue, // unreachable past the boundary; ignore.
-                    }
-                    input_dirty |= editor.set_input(*frame, input);
-                }
-                TasCmd::LoadBranch(idx) => {
-                    input_dirty = false; // load_branch reseats the whole timeline.
-                    editor.load_branch(*idx, nes);
-                }
-                // No editor target in the v1.6.0 model: `SetRecording` /
-                // `SetLag` / `SetBranchText` are documented host stubs. The
-                // wildcard also absorbs them (and any future variant added
-                // script-side, since `TasCmd` is `#[non_exhaustive]`).
-                _ => {}
-            }
-        }
-        // Flush the batched input edits with a single deterministic re-seek.
-        if input_dirty {
-            let cursor = editor.cursor();
-            editor.seek(nes, cursor);
-        }
+        crate::tastudio::script::apply(editor, nes, cmds);
     }
 
     /// v1.6.0 "Studio" Workstream C — drive the debugger Watch panel's

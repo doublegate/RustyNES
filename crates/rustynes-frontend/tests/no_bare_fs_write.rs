@@ -70,6 +70,15 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
          descriptor; it writes no bytes",
     ),
     (
+        "output_dir.rs",
+        "OpenOptions::new(",
+        1,
+        "reports of a headless run, written only to names that do not exist: \
+         create_new never truncates or follows anything, which write_atomic does on \
+         purpose for a linked target and must not here, and a write that fails \
+         removes the file it began",
+    ),
+    (
         "stems_cli.rs",
         "OpenOptions::new(",
         1,
