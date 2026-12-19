@@ -327,7 +327,7 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // 304 has a 48 KiB limit (`synth_for`); the default image suits the rest.
     assert_eq!(
         ids.len(),
-        65,
+        68,
         "BestEffort family count changed to {} — if intentional, update this \
          assertion and docs/mappers.md; if not, a tier arm regressed",
         ids.len()

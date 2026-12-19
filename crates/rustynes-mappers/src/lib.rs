@@ -157,10 +157,12 @@ mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
 mod m262_sachen_shero;
+mod m263_rex_kof97;
 mod m265_bmc_t262;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
 mod m285_bmc_a65as;
+mod m287_bmc_411120c;
 mod m300_bmc_190in1;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
@@ -173,6 +175,7 @@ mod m389_caltron;
 mod m487_ave_nina08;
 mod m512_sachen_daheng;
 mod m513_sachen_9602;
+mod m516_cocoma;
 mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
 mod m558_yc0309;
@@ -314,10 +317,12 @@ pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
 pub use m262_sachen_shero::SachenShero;
+pub use m263_rex_kof97::RexKof97;
 pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
 pub use m285_bmc_a65as::BmcA65as;
+pub use m287_bmc_411120c::Bmc411120C;
 pub use m300_bmc_190in1::Bmc190in1;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
@@ -330,6 +335,7 @@ pub use m389_caltron::Caltron389;
 pub use m487_ave_nina08::AveNina08;
 pub use m512_sachen_daheng::SachenDaheng;
 pub use m513_sachen_9602::new_m513;
+pub use m516_cocoma::Cocoma516;
 pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
 pub use m558_yc0309::Yc0309;
@@ -1835,6 +1841,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             SachenShero::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        263 => Box::new(
+            RexKof97::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         265 => Box::new(
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
@@ -1850,6 +1860,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
             )
         }
+        287 => Box::new(
+            Bmc411120C::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         300 => Box::new(
             Bmc190in1::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
@@ -1882,6 +1896,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         512 => Box::new(
             SachenDaheng::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        516 => Box::new(
+            Cocoma516::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         521 => Box::new(
