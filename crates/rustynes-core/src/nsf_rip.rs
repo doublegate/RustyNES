@@ -597,7 +597,12 @@ fn pick_init(t: &Tracer, outside: &[&ApuWrite]) -> InitEvidence {
         .map(|&c| t.calls[c as usize])
         .find(|c| c.kind == CallKind::Jsr)
         .map(|c| c.target)
-        .or_else(|| repeated_routine(t, &chains, prefix.len(), &mut BTreeMap::new()))
+        .or_else(|| {
+            // Only a routine in ROM can be in the NSF. One in RAM would end the
+            // rip, where the no-op init may still do.
+            repeated_routine(t, &chains, prefix.len(), &mut BTreeMap::new())
+                .filter(|&addr| addr >= 0x8000)
+        })
         .map_or(none, |addr| InitEvidence::Routine {
             addr,
             writes: outside.len() as u64,
@@ -1222,6 +1227,33 @@ mod tests {
                 addr: INIT,
                 writes: 3,
                 calls: 2
+            }
+        );
+    }
+
+    /// A repeated setup helper in RAM is not proposed: an NSF's init must be in
+    /// the file, and the no-op init may work where an unusable one cannot.
+    #[test]
+    fn a_repeated_init_in_ram_leaves_the_no_op() {
+        use CallKind::{Jsr, Nmi};
+        const HELPER: u16 = 0x0300;
+        let t = synthetic_at(
+            &[(Jsr, HELPER), (Jsr, HELPER), (Nmi, NMI), (Jsr, PLAY)],
+            &[
+                (0, &[0], 0x4000),
+                (0, &[0], 0x4004),
+                (5, &[1], 0x4000),
+                (6, &[2, 3], 0x4000),
+                (7, &[2, 3], 0x4000),
+                (8, &[2, 3], 0x4000),
+            ],
+        );
+        let p = propose(&t).expect("a proposal");
+        assert_eq!(p.play.addr, PLAY);
+        assert_eq!(
+            p.init,
+            InitEvidence::None {
+                writes_outside_play: 3
             }
         );
     }
