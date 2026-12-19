@@ -555,6 +555,22 @@ const CHIPS: &[Chip] = &[
                  prg_may_unmap at the same two points",
             ),
             (
+                "four_screen_source",
+                "board identity: whether the cabinet, the cartridge or the board's own \
+                 memory provides four screens, found at power-on from the ROM",
+            ),
+            (
+                "nt_arrangement",
+                "derived: the serialized `nt_mirroring_override`, else four screens on a \
+                 Vs. System; `arrange_nametables` recomputes it when a state restores \
+                 the override",
+            ),
+            (
+                "four_screen_on",
+                "derived: `nt_arrangement` and `four_screen_source`, recomputed with the \
+                 first",
+            ),
+            (
                 "rom_bytes",
                 "board identity: the ROM image itself; a save state never carries it",
             ),
