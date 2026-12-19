@@ -606,11 +606,11 @@ fn ring_tls() -> ureq::tls::TlsConfig {
         .build()
 }
 
-/// The agent [`fetch_ice`] uses: *ring* TLS, a global `timeout`, statuses
+/// The agent [`fetch_ice`] and [`crate::challenge`] use: *ring* TLS, a global `timeout`, statuses
 /// returned rather than raised, and the `RustyNES/<version>` User-Agent. Its own
 /// function so a test can read the built config.
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
-fn hosted_agent(timeout: std::time::Duration) -> ureq::Agent {
+pub(crate) fn hosted_agent(timeout: std::time::Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(ring_tls())
         .timeout_global(Some(timeout))
