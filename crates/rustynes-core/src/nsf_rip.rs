@@ -273,7 +273,12 @@ impl Tracer {
         if self.stack.is_empty() {
             self.home = Some(s);
         }
-        if self.home == Some(s) || (0..0x100).contains(&self.sp) {
+        if self.home == Some(s) {
+            // The places read so far were on the stack this one replaces.
+            self.saved = [None; 0x100];
+            return there;
+        }
+        if (0..0x100).contains(&self.sp) {
             return there;
         }
         self.saved[usize::from(s)]
@@ -1349,6 +1354,34 @@ mod tests {
                 "{pushes} pushes"
             );
         }
+    }
+
+    /// A place that `TSX` read before the program set its stack up again is not
+    /// on the new stack, though it has the same low byte.
+    #[test]
+    fn a_new_stack_forgets_where_tsx_read() {
+        #[rustfmt::skip]
+        let code = [
+            0xA2, 0xFE, 0x9A, 0xBA,       // C000 LDX #$FE / TXS / TSX
+            0xA2, 0x04, 0x9A,             // C004 LDX #4 / TXS
+            0x20, 0x10, 0xC0,             // C007 JSR $C010
+            0x4C, 0x0A, 0xC0,             // C00A JMP $C00A
+            0xEA, 0xEA, 0xEA,
+            0x20, 0x13, 0xC0,             // C010 JSR $C013          (S = $02)
+            0x48, 0x48, 0x48, 0x48, 0x48, // C013 PHA, five times    (S = $00)
+            0xA2, 0xFE, 0x9A,             // C018 LDX #$FE / TXS     (S = $FB)
+            0x8D, 0x00, 0x40,             // C01B STA $4000
+            0x4C, 0x1E, 0xC0,             // C01E JMP $C01E
+        ];
+        let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+        rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+        rom[16..16 + code.len()].copy_from_slice(&code);
+        rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        let t = trace(&mut nes, 1);
+        let depths: Vec<(u16, usize)> =
+            t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+        assert_eq!(depths, [(0x4000, 2)]);
     }
 
     /// A stack that started at `$FF`, ran all the way round and is then reset:

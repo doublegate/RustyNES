@@ -424,8 +424,20 @@ impl State {
 
     /// The host is about to resume `thread` itself: the `emu.run` driver's turn
     /// in a frame, which lasts until the returned guard is dropped.
+    ///
+    /// A step that waits for another driver ends in this one: a callback has
+    /// replaced that driver since [`Self::end_entry`] looked, and it is not
+    /// resumed again.
     pub(crate) fn host_resumes(&self, thread: &Thread) -> HostTurn<'_> {
-        self.ctl().hosted = Some(thread.clone());
+        let mut ctl = self.ctl();
+        if let Step::Over(o) | Step::Out(o) = &ctl.step
+            && o.resumer == Resumer::Host
+            && o.thread != *thread
+        {
+            ctl.step = Step::In;
+        }
+        ctl.hosted = Some(thread.clone());
+        drop(ctl);
         HostTurn(self)
     }
 
@@ -2004,6 +2016,31 @@ end)                          --L7
 ";
             let got = step_through(script, 5, LuaResume::StepOver, 1);
             assert_eq!(got, [Some(5), Some(3)]);
+        });
+    }
+
+    /// So is one that a callback replaces while it waits for its next frame: a
+    /// replacement that runs once must not finish before the step does.
+    #[test]
+    fn a_step_in_a_driver_that_a_callback_replaces_ends_in_the_new_one() {
+        within(|| {
+            let script = "\
+emu.onFrame(function()        --L1
+  if n == 1 then              --L2
+    emu.run(function()        --L3
+      local b = 1             --L4
+    end)                      --L5
+  end                         --L6
+  n = (n or 0) + 1            --L7
+end)                          --L8
+emu.run(function()            --L9
+  emu.frameadvance()          --L10
+  local never = 1             --L11
+end)                          --L12
+";
+            for step in [LuaResume::StepOver, LuaResume::StepOut] {
+                assert_eq!(step_through(script, 10, step, 1), [Some(10), Some(4)]);
+            }
         });
     }
 
