@@ -471,10 +471,12 @@ impl Mmc3CloneMapper {
             CloneBoard::M189 => base,
             CloneBoard::M205 => {
                 let block = self.outer as usize & 0x03;
+                // `INES_Mapper_205`'s table: CHR-OR is $000, $080, $100, $180.
+                // Block 3 had block 2's $100 until v3.8.0.
                 if block >= 2 {
-                    (base & 0x7F) | 0x100
+                    (base & 0x7F) | (block << 7)
                 } else {
-                    base | if block == 1 { 0x80 } else { 0 }
+                    base | (block << 7)
                 }
             }
             CloneBoard::M238 => base,
@@ -495,7 +497,8 @@ impl Mapper for Mmc3CloneMapper {
         crate::mapper::debug_rom_slice(&mut self.chr, !self.chr_is_ram)
     }
 
-    // Mapper 245's WRAM is battery-backed; empty on the other clones.
+    // Mapper 245's WRAM is battery-backed, and mapper 52 may have some
+    // (`with_work_ram`); empty on the other clones.
     fn sram(&self) -> &[u8] {
         &self.wram
     }
@@ -620,7 +623,22 @@ impl Mapper for Mmc3CloneMapper {
                     self.core.write_register(addr, value);
                 }
             }
-            CloneBoard::M49 | CloneBoard::M52 | CloneBoard::M205 => {
+            CloneBoard::M52 => match addr {
+                // `INES_Mapper_052` (v3.8.0): bit 7 is "Lock Outer Bank register
+                // until next reset", and the register "overlaps any actual PRG
+                // RAM that may be present", so a write reaches both.
+                0x6000..=0x7FFF => {
+                    if self.outer & 0x80 == 0 {
+                        self.outer = value;
+                    }
+                    if !self.wram.is_empty() {
+                        self.wram[usize::from(addr - 0x6000)] = value;
+                    }
+                }
+                0x8000..=0xFFFF => self.core.write_register(addr, value),
+                _ => {}
+            },
+            CloneBoard::M49 | CloneBoard::M205 => {
                 if (0x6000..=0x7FFF).contains(&addr) {
                     self.outer = value;
                 } else if (0x8000..=0xFFFF).contains(&addr) {
@@ -696,6 +714,14 @@ impl Mapper for Mmc3CloneMapper {
         self.core.a12.tick();
     }
 
+    /// Mapper 52's outer bank register: "Value on reset: $00", which is also
+    /// the only way past its lock bit (v3.8.0).
+    fn reset(&mut self) {
+        if matches!(self.board, CloneBoard::M52) {
+            self.outer = 0;
+        }
+    }
+
     fn irq_pending(&self) -> bool {
         self.core.irq_pending
     }
@@ -755,6 +781,18 @@ impl Mapper for Mmc3CloneMapper {
         }
         self.wram.copy_from_slice(&data[cursor..cursor + wram_len]);
         Ok(())
+    }
+}
+
+impl Mmc3CloneMapper {
+    /// Fit 8 KiB of work RAM at `$6000-$7FFF`, for a mapper 52 image whose
+    /// header declares one (v3.8.0). Call it once, on a board fresh from its
+    /// constructor; an image without the declaration keeps the state layout it
+    /// had.
+    #[must_use]
+    pub fn with_work_ram(mut self) -> Self {
+        self.wram = vec![0u8; 0x2000].into_boxed_slice();
+        self
     }
 }
 
@@ -1024,5 +1062,60 @@ mod tests {
         let mut m2 = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
         m2.load_state(&blob).unwrap();
         assert_eq!(m2.ppu_read(0x0010), 0x42);
+    }
+
+    /// `INES_Mapper_205`'s CHR column: `$000`, `$080`, `$100`, `$180`.
+    #[test]
+    fn m205_chr_block_bases() {
+        let mut chr = vec![0u8; 512 * CHR_BANK_1K];
+        for (i, page) in chr.chunks_mut(CHR_BANK_1K).enumerate() {
+            page[0] = i as u8;
+            page[1] = (i >> 8) as u8;
+        }
+        let prg = vec![0u8; 64 * PRG_BANK_8K].into_boxed_slice();
+        let mut m = new_m205(prg, chr.into_boxed_slice(), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x8000, 2);
+        m.cpu_write(0x8001, 5);
+        for block in 0..4u8 {
+            m.cpu_write(0x6000, block);
+            let bank = usize::from(m.ppu_read(0x1000)) | usize::from(m.ppu_read(0x1001)) << 8;
+            assert_eq!(bank, usize::from(block) * 0x80 + 5);
+        }
+    }
+
+    /// `INES_Mapper_052`: bit 7 locks the register until a reset, and work RAM
+    /// under it is written whether it is locked or not.
+    #[test]
+    fn m052_lock_reset_and_work_ram() {
+        let mut prg = vec![0u8; 128 * PRG_BANK_8K];
+        for (i, bank) in prg.chunks_mut(PRG_BANK_8K).enumerate() {
+            bank[0] = i as u8;
+        }
+        let build = || {
+            new_m52(
+                prg.clone().into_boxed_slice(),
+                vec![0u8; 128 * CHR_BANK_1K].into_boxed_slice(),
+                Mirroring::Vertical,
+            )
+            .unwrap()
+        };
+        let mut m = build().with_work_ram();
+        m.cpu_write(0x6000, 0x82);
+        assert_eq!(m.cpu_read(0xE000), 63);
+        m.cpu_write(0x6000, 0x04);
+        assert_eq!(m.cpu_read(0xE000), 63, "locked");
+        assert_eq!(m.cpu_read(0x6000), 0x04, "the RAM took it");
+        let blob = m.save_state();
+        let mut n = build().with_work_ram();
+        n.load_state(&blob).unwrap();
+        assert_eq!((n.cpu_read(0xE000), n.cpu_read(0x6000)), (63, 0x04));
+        n.cpu_write(0x6000, 0);
+        assert_eq!(n.cpu_read(0xE000), 63, "still locked");
+        m.reset();
+        assert_eq!(m.cpu_read(0xE000), 31);
+
+        let plain = build();
+        assert!(plain.cpu_read_unmapped(0x6000));
+        assert_eq!(plain.save_state().len() + 0x2000, blob.len());
     }
 }

@@ -1697,10 +1697,22 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             new_m49(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
-        52 => Box::new(
-            new_m52(prg_rom, chr_rom, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
-        ),
+        52 => {
+            let board = new_m52(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            // v3.8.0: work RAM where a NES 2.0 header sizes some, or an iNES
+            // 1.0 one can only say that there is a save.
+            let has_ram = if h.is_nes2 {
+                h.prg_ram_window() != 0
+            } else {
+                h.has_battery
+            };
+            Box::new(if has_ram {
+                board.with_work_ram()
+            } else {
+                board
+            })
+        }
         115 => Box::new(
             new_m115(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,

@@ -196,10 +196,18 @@ fn synth_for(id: u16) -> Vec<u8> {
     match id {
         // NTDEC 81 / 174 and AVE NINA-08 487 require CHR-ROM (a non-zero
         // multiple of 8 KiB).
-        // v3.8.0: 55, 190, 300, 332 and 389 are CHR-ROM boards too.
-        55 | 81 | 106 | 117 | 171 | 174 | 190 | 262 | 300 | 331 | 332 | 389 | 487 | 512 => {
+        // v3.8.0: 55, 106, 117, 171, 190, 262, 300, 332, 389 and 512 are
+        // CHR-ROM boards too.
+        55 | 81 | 106 | 117 | 171 | 174 | 190 | 262 | 300 | 332 | 389 | 487 | 512 => {
             synth_rom(id, 0, 16, 4)
         }
+        // These power on inside the first 128 KiB, so that is the image: the
+        // outer bank of 287, 331 and 516, and the internal ROM of 188, whose
+        // 256 KiB image would be two ROMs.
+        188 | 287 | 516 => synth_rom(id, 0, 8, 0),
+        331 => synth_rom(id, 0, 8, 4),
+        // 266 powers on in 32 KiB bank 0.
+        266 => synth_rom(id, 0, 2, 4),
         // 304 (UNL-SMB2J) addresses 32 to 48 KiB of PRG and refuses more.
         304 => synth_rom(id, 0, 2, 0),
         // 59 (BMC-T3H53) is CHR-ROM only *and* powers on in NROM-256, with PRG
@@ -327,6 +335,10 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     // NESdev pages: 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
     // 304, 314, 329, 332, 346, 389, 521 and 522. Five are CHR-ROM boards and
     // 304 has a 48 KiB limit (`synth_for`); the default image suits the rest.
+    //
+    // 61 -> 84 (batch B): twenty-three more, the MMC3, VRC4 and MMC1 boards
+    // first: 14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188, 198, 262,
+    // 263, 264, 266, 287, 298, 331, 512, 516, 529 and 530.
     assert_eq!(
         ids.len(),
         84,
