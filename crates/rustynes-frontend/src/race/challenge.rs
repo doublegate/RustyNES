@@ -369,14 +369,20 @@ pub fn start_of(movie: &Movie) -> Movie {
     )
 }
 
-/// A short name for a start: equal exactly when two runs start the same. It
-/// covers the ROM, the options, the board and the start point, and not the
-/// epoch, which is kept beside it.
+/// A short name for a start: equal exactly when two runs start the same.
+///
+/// It covers the ROM, the options, the board and the start point, and not the
+/// epoch, which is kept beside it, nor the movie format: times are filed under
+/// this name, so it must stay the same in every later version. An option added
+/// to a later format has to be left out here while it is at its default.
 #[must_use]
 pub fn start_key(movie: &Movie) -> String {
     let mut start = start_of(movie);
     start.epoch = 0;
-    hex::encode(&Sha256::digest(start.serialize())[..8])
+    let mut bytes = start.serialize();
+    // The format version, after the 8-byte magic.
+    bytes[8..10].fill(0);
+    hex::encode(&Sha256::digest(bytes)[..8])
 }
 
 /// Evaluates a goal once per finished frame, the same way in a live race and

@@ -596,6 +596,7 @@ mod tests {
 
     use std::path::PathBuf;
 
+    use rustynes_core::rustynes_mappers::Mmc5Revision;
     use rustynes_core::{Buttons, PowerOnRam};
 
     use super::challenge::{ChallengeStart, verify_run};
@@ -1202,9 +1203,18 @@ mod tests {
         ];
         for (way, leave) in ways {
             let mut core = core();
-            core.nes.as_mut().expect("loaded").set_four_score(true);
+            let nes = core.nes.as_mut().expect("loaded");
+            nes.set_four_score(true);
+            nes.set_dmc_unexpected_reload(true);
+            nes.set_mmc5_revision(Mmc5Revision::Mmc5A);
             let before = options(&core);
             start(&mut core, seeded_setup(None)).expect("starts");
+            let during = options(&core);
+            assert!(
+                !during.dmc_unexpected_reload,
+                "a seed starts the stock console"
+            );
+            assert_eq!(during.mmc5_revision, Mmc5Revision::Mmc5);
             for _ in 0..40 {
                 frame(&mut core, Buttons::RIGHT);
             }
@@ -1787,6 +1797,121 @@ mod tests {
         assert!(play(r.as_ghost()) == play(unrecorded), "the same pictures");
     }
 
+    /// A recording made by the released v3.7.5 (movie format 9, epoch 12), and
+    /// the checkpoints that version's core gives it. Format 9 knows two hardware
+    /// options fewer, which are off in it, as that version ran.
+    #[test]
+    fn a_format_9_recording_is_raced_and_nothing_else_reads_it() {
+        let bytes = fixture("v3.7.5-run.rnm");
+        assert_eq!(bytes[8..10], 9u16.to_le_bytes());
+        let refused = Movie::deserialize(&bytes).expect_err("playback, TAS and netplay");
+        assert!(
+            refused.to_string().contains("format version 9"),
+            "{refused}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("old.rnm");
+        std::fs::write(&path, &bytes).expect("write");
+        let bare = load_run(&path).expect("a ghost may be this old");
+        assert_eq!((bare.movie.epoch, bare.movie.len()), (12, 722));
+        assert!(bare.record.is_none() && bare.is_uncheckable());
+        assert!(!bare.movie.options.dmc_unexpected_reload);
+        assert_eq!(bare.movie.options.mmc5_revision, Mmc5Revision::Mmc5);
+        std::fs::write(
+            path.with_extension("race.toml"),
+            fixture("v3.7.5-run.race.toml"),
+        )
+        .expect("write");
+        let checked = load_run(&path).expect("loads");
+        assert!(checked.record.is_some() && !checked.is_uncheckable());
+
+        let mut core = core();
+        let mut unsure = RaceSetup::against(rom(), bare, demo_map());
+        assert_eq!(
+            start(&mut core, unsure.clone()),
+            Err(UNCHECKED_NOTICE.to_string())
+        );
+        unsure.accept_unchecked = true;
+        let sure = RaceSetup::against(rom(), checked, demo_map());
+        for (setup, state) in [(unsure, GhostState::Unchecked), (sure, GhostState::Racing)] {
+            start(&mut core, setup).expect("starts");
+            for f in 1..=722 {
+                frame(&mut core, Buttons::empty());
+                assert_eq!(core.race.status().ghost, state, "frame {f}");
+            }
+            frame(&mut core, Buttons::empty());
+            assert_eq!(core.race.status().ghost, GhostState::Done);
+        }
+    }
+
+    /// The service takes one movie format, the one this version writes.
+    #[test]
+    fn the_service_takes_the_movie_format_this_version_writes() {
+        let path = "../../services/hosted/src/challenge.ts";
+        let ts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
+        let ts = std::fs::read_to_string(ts).expect("in the repository");
+        let bytes = first_run(0).movie.serialize();
+        let format = u16::from_le_bytes([bytes[8], bytes[9]]);
+        let want = format!("const MOVIE_FORMAT = {format};");
+        assert!(ts.contains(&want), "{want:?} is not in {path}");
+    }
+
+    /// The hardware options of movie format 10 are recorded with a run, held
+    /// during a race against it, and the player's own given back afterwards.
+    #[test]
+    fn a_run_keeps_the_chip_revisions_it_was_made_with() {
+        type Set = fn(&mut Nes);
+        let each: [Set; 2] = [
+            |n| n.set_dmc_unexpected_reload(true),
+            |n| {
+                n.set_mmc5_revision(Mmc5Revision::Mmc5A);
+            },
+        ];
+        let dir = tempfile::tempdir().expect("tempdir");
+        let stock = plain_setup(&core()).start;
+        for (i, set) in each.into_iter().enumerate() {
+            let mut theirs = core();
+            set(theirs.nes.as_mut().expect("loaded"));
+            let setup = plain_setup(&theirs);
+            assert_ne!(setup.start.options, stock.options);
+            assert_ne!(
+                challenge::start_key(&setup.start),
+                challenge::start_key(&stock),
+                "another start, so another list of best times"
+            );
+            start(&mut theirs, setup.clone()).expect("starts");
+            let run = run_to_goal(&mut theirs, 0);
+            let path = dir.path().join(format!("{i}.rnm"));
+            save_run(&path, &run).expect("saves");
+            let ghost = load_run(&path).expect("loads");
+            assert_eq!(ghost, run.as_ghost());
+            assert_eq!(ghost.movie.options, setup.start.options);
+
+            // A challenge from where this game is, sent to someone with neither.
+            let c = Challenge::from_here(
+                theirs.nes.as_ref().expect("loaded"),
+                Some(&run.movie),
+                None,
+                3600,
+            );
+            let c = Challenge::from_toml(&c.to_file().expect("writes")).expect("reads");
+            let started = c.start_movie(&rom()).expect("starts");
+            assert_eq!(started.options, setup.start.options);
+
+            let mut ours = core();
+            let before = options(&ours);
+            start(&mut ours, RaceSetup::against(rom(), ghost, demo_map())).expect("starts");
+            assert_eq!(options(&ours), setup.start.options);
+            for _ in 0..60 {
+                frame(&mut ours, Buttons::RIGHT);
+                assert_eq!(ours.race.status().ghost, GhostState::Racing);
+            }
+            stop(&mut ours);
+            assert_eq!(options(&ours), before);
+        }
+    }
+
     #[test]
     fn an_uncheckable_ghost_is_raced_only_after_the_notice() {
         let old = from_another_version(&first_run(0));
@@ -2036,9 +2161,24 @@ mod tests {
     fn a_start_is_named_without_its_epoch() {
         let r = first_run(0);
         let mut bytes = challenge::start_of(&r.movie).serialize();
-        bytes[10..14].fill(0);
+        bytes[8..14].fill(0);
         let want = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
         assert_eq!(challenge::start_key(&r.movie), hex::encode(&want[..8]));
+    }
+
+    /// Kept times are filed under this name, so it must outlive every change to
+    /// the movie format. If this fails because an option was added to
+    /// `HardwareOptions`, do not write a new value here: make `start_key` leave
+    /// the new option out while it is at its default, or every time kept so far
+    /// drops out of its list.
+    #[test]
+    fn a_starts_name_never_changes() {
+        let old = Movie::deserialize_any_epoch(&fixture("v3.7.5-run.rnm")).expect("reads");
+        assert_eq!(challenge::start_key(&old), "a5d0089aaa2a3994");
+        let mut now = first_run(0);
+        let m = Arc::make_mut(&mut now.movie);
+        m.options = old.options;
+        assert_eq!(challenge::start_key(m), "a5d0089aaa2a3994");
     }
 
     /// A setup put together by hand is checked like any other.

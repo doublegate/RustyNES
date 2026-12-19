@@ -390,7 +390,9 @@ public domain under **CC0-1.0**. It generates one small ca65 program and links n
 library, so `ghost/ghost_demo.nes` is CC0-1.0 too: a player in four sprites, a
 room two screens wide with a scrolling camera, a hazard that is not the player,
 and a finish post. `ghost/ghost_demo.toml` is its ghost map, the example in
-`docs/ghost-racing.md`.
+`docs/ghost-racing.md`. `ghost/v3.7.5-run.rnm` is button input recorded on it with
+the released v3.7.5, and `ghost/v3.7.5-run.race.toml` holds the checkpoints that
+version's core gives the recording; both are CC0-1.0.
 
 ## Notes
 

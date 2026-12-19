@@ -472,10 +472,22 @@ impl HardwareOptions {
     /// # Errors
     ///
     /// A fixed description of the first malformed field, or `"truncated"`.
+    pub fn read_from(r: &mut BinReader<'_>) -> Result<Self, OptionsDecodeError> {
+        Self::read(r, false)
+    }
+
+    /// Decode the record of a format 9 movie (v3.7.4 to v3.7.6), which ends
+    /// before the unexpected-reload-DMA flag and the MMC5 revision. Both are
+    /// what those versions always ran: off, and the letterless chip. For ghosts
+    /// alone (ADR 0053); everything else refuses the format.
+    pub(crate) fn read_from_format_9(r: &mut BinReader<'_>) -> Result<Self, OptionsDecodeError> {
+        Self::read(r, true)
+    }
+
     // One step per field in the file's order; splitting it would only hide that
     // it mirrors `write_to`.
     #[allow(clippy::too_many_lines)]
-    pub fn read_from(r: &mut BinReader<'_>) -> Result<Self, OptionsDecodeError> {
+    fn read(r: &mut BinReader<'_>, format_9: bool) -> Result<Self, OptionsDecodeError> {
         let console_model = match byte(r)? {
             0 => ConsoleModel::Nes,
             1 => ConsoleModel::Famicom,
@@ -560,11 +572,16 @@ impl HardwareOptions {
         {
             return Err("open-bus decay is outside the core's range");
         }
-        let dmc_unexpected_reload = flag(r, "unexpected-reload-DMA flag is not 0 or 1")?;
-        let mmc5_revision = match byte(r)? {
-            0 => rustynes_mappers::Mmc5Revision::Mmc5,
-            1 => rustynes_mappers::Mmc5Revision::Mmc5A,
-            _ => return Err("unknown MMC5 revision byte"),
+        let (dmc_unexpected_reload, mmc5_revision) = if format_9 {
+            (false, rustynes_mappers::Mmc5Revision::Mmc5)
+        } else {
+            let reload = flag(r, "unexpected-reload-DMA flag is not 0 or 1")?;
+            let mmc5 = match byte(r)? {
+                0 => rustynes_mappers::Mmc5Revision::Mmc5,
+                1 => rustynes_mappers::Mmc5Revision::Mmc5A,
+                _ => return Err("unknown MMC5 revision byte"),
+            };
+            (reload, mmc5)
         };
         Ok(Self {
             console_model,

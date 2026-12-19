@@ -15,7 +15,7 @@ import type { Env } from "../src/env";
 import { slowDigests } from "./helpers";
 
 const ROM = "ab".repeat(32);
-const RULES = { rom: ROM, epoch: 13, goal: "0xH0015=1", limit: 3600 };
+const RULES = { rom: ROM, epoch: 14, goal: "0xH0015=1", limit: 3600 };
 const stub = () => env.BUDGET.getByName("challenge");
 
 let ipSeq = 0;
@@ -29,14 +29,14 @@ function movie(
   frames: number,
   o: { rom?: string; epoch?: number; flags?: number; options?: number; events?: number; extra?: number } = {},
 ): Uint8Array {
-  const options = o.options ?? 60;
+  const options = o.options ?? 62;
   const events = o.events ?? 4;
   const b = new Uint8Array(53 + 4 + options + frames * 5 + 4 + events + 4 + (o.extra ?? 0));
   const v = new DataView(b.buffer);
   v.setUint32(53, options, true);
   v.setUint32(53 + 4 + options + frames * 5, events, true);
   b.set(new TextEncoder().encode("RNESMOV1"));
-  v.setUint16(8, 9, true);
+  v.setUint16(8, 10, true);
   v.setUint32(10, o.epoch ?? RULES.epoch, true);
   b[15] = o.flags ?? 2;
   const rom = o.rom ?? ROM;
@@ -45,6 +45,12 @@ function movie(
   b[52] = 5;
   return b;
 }
+
+/** `m` with another format version in its header. */
+const formatted = (version: number, m: Uint8Array): Uint8Array => {
+  new DataView(m.buffer).setUint16(8, version, true);
+  return m;
+};
 
 const url = (path: string, query: Record<string, string | number> = {}) => {
   const u = new URL(`https://hosted.test/challenge/${path}`);
@@ -150,7 +156,7 @@ describe("shared races", () => {
   it("keeps a race's rules: another ROM, epoch, goal or limit has no board there", async () => {
     const { id } = await body(await create(RULES));
     expect((await submit(id, 100)).status).toBe(200);
-    for (const rules of [{ rom: "cd".repeat(32) }, { epoch: 14 }, { goal: "0xH0000=0" }, { limit: 3599 }]) {
+    for (const rules of [{ rom: "cd".repeat(32) }, { epoch: 15 }, { goal: "0xH0000=0" }, { limit: 3599 }]) {
       const o = { rules, body: movie(100, rules) };
       expect((await submit(id, 100, o)).status, JSON.stringify(rules)).toBe(404);
       expect((await get("results", { id, ...RULES, ...rules })).status).toBe(404);
@@ -240,6 +246,18 @@ describe("results", () => {
     expect((await board(id, { goal })).results).toHaveLength(1);
   });
 
+  it("says that a run in an older file format is from an older version", async () => {
+    const id = await daily();
+    // What v3.7.6 writes: format 9, whose options are two bytes shorter.
+    for (const old of [formatted(9, movie(100, { options: 60 })), formatted(9, movie(100, { options: 60, epoch: 13 }))]) {
+      const r = await submit(id, 100, { body: old });
+      const { error, message } = await body(r);
+      expect([r.status, error]).toEqual([400, "old-version"]);
+      expect(message).toMatch(/older version/);
+    }
+    expect((await submit(id, 100)).status).toBe(200);
+  });
+
   it("refuses a body that is not a run of the stated ROM, epoch and length", async () => {
     const good = movie(100);
     expect(checkMovie(good, ROM, RULES.epoch, 100)).toBe(true);
@@ -253,7 +271,7 @@ describe("results", () => {
       ["empty", new Uint8Array(0)],
       ["magic", poke(0, 0x52 ^ 1)],
       ["epoch", movie(100, { epoch: 12 })],
-      ["file format", ((m) => (new DataView(m.buffer).setUint16(8, 8, true), m))(movie(100))],
+      ["a later file format", formatted(11, movie(100))],
       ["rom", movie(100, { rom: "cd".repeat(32) })],
       ["save state", movie(100, { flags: 3 })],
       ["unknown flag", movie(100, { flags: 4 })],

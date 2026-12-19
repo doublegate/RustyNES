@@ -34,21 +34,32 @@ than one reasonable answer.
 2. **A ghost is checked, not refused.** A run kept for racing has a *run record*
    beside its `.rnm`: the time, the epoch, the version, and a hash of work RAM
    and cartridge RAM every 30 frames and at the finish. The record has its own
-   version number; the `.rnm` format does not change. The ghost runs 30 frames
+   version number, and the `.rnm` format is untouched by it. The ghost runs 30 frames
    ahead and each frame is held back until the next checkpoint matches. At the
    first mismatch the ghost stops and the player is told; no unconfirmed frame
    is drawn. A run from another epoch with no record is raced only after a
    notice that nothing can check it.
+   - A ghost may be a movie in format 10 (v3.8.0) or format 9 (v3.7.4 to
+     v3.7.6). Format 9 lacks two hardware options, the late 2A03's unexpected
+     reload DMA and the MMC5A; both are read as off, which is what those versions
+     ran. Formats 5 to 8 (v3.0.0 to v3.7.3) are refused, because each leaves out
+     something its versions varied or did differently (format 8 the speed of the
+     open-bus decay, format 7 the coherent mid-line copy), and formats 1 to 4 do
+     not say which emulation made them. A later format keeps reading the earlier
+     ones down to 9 as long as it can say what they ran.
    - The exception has its own entry points, `Movie::deserialize_any_epoch` and
      `Movie::seek_to_start_any_epoch`. A test fails if anything outside
      `crates/rustynes-frontend/src/race/` uses them. Movie playback, TAStudio
      and netplay follow ADR 0045 as before.
    - A best time stays listed, with the version that made it, whether or not its
      ghost can still be raced. Runs are ranked and pruned within one epoch, so a
-     newer run never displaces an older version's.
+     newer run never displaces an older version's. The name a time is filed under
+     leaves out the epoch and the movie format, and a test pins it.
    - A challenge starts, in order of preference, from a seed, from a recorded
      lead-in that is replayed and checked against a hash of the state it should
-     reach, or from a save state, which another version may be unable to load.
+     reach, or from a save state, which another version may be unable to load. A
+     lead-in carries the hardware options it was recorded with; a seed or a save
+     state starts the stock console, whatever either player has configured.
 3. **The client checks a result by replaying it; the service says it has not.**
    Every board carries `"verified": false`. The client downloads a run and
    replays it on the player's own ROM before calling it checked, and checks its

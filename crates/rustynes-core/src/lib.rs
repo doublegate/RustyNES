@@ -121,9 +121,9 @@ pub use legacy_movie::{
 };
 pub use movie::{
     ATTESTATION_CHECKPOINT_INTERVAL, ATTESTATION_MAGIC, ATTESTATION_VERSION, Attestation,
-    AttestationBuilder, BYTES_PER_FRAME, FrameInput, MIN_MOVIE_FORMAT_VERSION,
-    MOVIE_FORMAT_VERSION, MOVIE_MAGIC, Movie, MovieError, MoviePlayer, MovieRecorder, StartPoint,
-    VerifyOutcome, power_on_for_movie, recorded_before_v2_timebase,
+    AttestationBuilder, BYTES_PER_FRAME, FrameInput, MIN_GHOST_FORMAT_VERSION,
+    MIN_MOVIE_FORMAT_VERSION, MOVIE_FORMAT_VERSION, MOVIE_MAGIC, Movie, MovieError, MoviePlayer,
+    MovieRecorder, StartPoint, VerifyOutcome, power_on_for_movie, recorded_before_v2_timebase,
 };
 pub use movie_extra::{DeviceInput, ExtraInput};
 #[cfg(feature = "debug-hooks")]

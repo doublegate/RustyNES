@@ -73,8 +73,9 @@ do not: a ghost cannot affect your run, so it is raced and checked instead.
   replaced for being old.
 - A `.rnm` from another epoch with no record can be raced after a notice that
   nothing can check it.
-- A `.rnm` in an older file format cannot be read at all, and is refused with the
-  reason.
+- A `.rnm` from v3.7.4 or later can be a ghost. One from v3.7.3 or earlier is
+  refused with the reason: its file format leaves out part of what the console was
+  set to. The time of a kept run stays listed all the same.
 
 To give someone a run, use **Save last run...** and send both files.
 

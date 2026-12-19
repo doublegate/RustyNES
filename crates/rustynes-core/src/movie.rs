@@ -149,6 +149,14 @@ pub const MOVIE_FORMAT_VERSION: u16 = 10;
 /// [`MovieError::FormatTooOld`].
 pub const MIN_MOVIE_FORMAT_VERSION: u16 = 10;
 
+/// The oldest container version a ghost may have (ADR 0053): v9.
+///
+/// Read by [`Movie::deserialize_any_epoch`] alone. Format 9 says everything v10
+/// does about the console of a version that had neither of v10's two options.
+/// An older one leaves something out that its version did vary or did otherwise
+/// (v8 the open-bus decay, v7 the coherent mid-line copy), so it stays refused.
+pub const MIN_GHOST_FORMAT_VERSION: u16 = 9;
+
 /// Peek a `.rnm` blob's header to learn its recording epoch.
 ///
 /// Checks whether it was recorded on a pre-v2.0.0-timebase build
@@ -1073,19 +1081,25 @@ impl Movie {
     /// emulation-epoch check, **for a ghost only**: a recording replayed on a
     /// second console beside the player's, where it can mislead nobody but
     /// itself and its caller checks it as it plays. Everything else about the
-    /// file is refused exactly as before, an older container format included.
+    /// file is refused exactly as before, and so is a container format before
+    /// [`MIN_GHOST_FORMAT_VERSION`]. Format 9 is read with the two options it
+    /// does not know at what its versions ran: no unexpected reload DMA, and the
+    /// letterless MMC5.
     ///
     /// Movie playback, the TAS editor and netplay must use
     /// [`Self::deserialize`] (ADR 0045).
     ///
     /// # Errors
     ///
-    /// As [`Self::deserialize`], except [`MovieError::EpochMismatch`].
+    /// As [`Self::deserialize`], except [`MovieError::EpochMismatch`] and, for
+    /// format 9, [`MovieError::FormatTooOld`].
     pub fn deserialize_any_epoch(bytes: &[u8]) -> Result<Self, MovieError> {
         Self::parse(bytes, true)
     }
 
-    fn parse(bytes: &[u8], any_epoch: bool) -> Result<Self, MovieError> {
+    /// `ghost` accepts another emulation epoch, and formats back to
+    /// [`MIN_GHOST_FORMAT_VERSION`].
+    fn parse(bytes: &[u8], ghost: bool) -> Result<Self, MovieError> {
         // Fixed header: magic(8) + version(2) + epoch(4, format 5+) +
         // region(1) + flags(1) + sha256(32) + frame_count(4) +
         // bytes_per_frame(1) = 53 bytes.
@@ -1111,17 +1125,22 @@ impl Movie {
                 max: MOVIE_FORMAT_VERSION,
             });
         }
-        if format_version < MIN_MOVIE_FORMAT_VERSION {
+        let min = if ghost {
+            MIN_GHOST_FORMAT_VERSION
+        } else {
+            MIN_MOVIE_FORMAT_VERSION
+        };
+        if format_version < min {
             return Err(MovieError::FormatTooOld {
                 got: format_version,
-                min: MIN_MOVIE_FORMAT_VERSION,
+                min,
             });
         }
         // v3.0.0 (format 5, ADR 0045): the emulation epoch. Checked before
         // anything else is parsed: a movie from a core that emulates
         // differently is refused whatever the rest of it holds.
         let epoch = r.u32().map_err(map_eof)?;
-        if epoch != crate::EMULATION_EPOCH && !any_epoch {
+        if epoch != crate::EMULATION_EPOCH && !ghost {
             return Err(MovieError::EpochMismatch {
                 movie: epoch,
                 core: crate::EMULATION_EPOCH,
@@ -1161,7 +1180,12 @@ impl Movie {
         // format added a field this build would otherwise silently ignore.
         let block = r.lp_bytes().map_err(map_eof)?;
         let mut br = BinReader::new(block);
-        let options = HardwareOptions::read_from(&mut br).map_err(MovieError::BadOptions)?;
+        let options = if format_version == 9 {
+            HardwareOptions::read_from_format_9(&mut br)
+        } else {
+            HardwareOptions::read_from(&mut br)
+        }
+        .map_err(MovieError::BadOptions)?;
         let board = if flags & FLAG_HAS_BOARD != 0 {
             Some(BoardDescription::read_from(&mut br).map_err(MovieError::BadOptions)?)
         } else {
@@ -2745,6 +2769,48 @@ mod tests {
     /// as too old, with the reason the message gives, rather than replayed. The
     /// format is checked before the epoch, so a v3.7.6 movie (epoch 13) is told
     /// about its format.
+    #[test]
+    fn a_ghost_may_be_a_format_9_movie() {
+        let mut movie = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            HardwareOptions {
+                four_score: true,
+                ..HardwareOptions::default()
+            },
+            None,
+            StartPoint::PowerOn,
+            vec![FrameInput::default(); 3],
+        );
+        movie.epoch = 13;
+        let v10 = movie.serialize();
+        // Format 9 is format 10 without the last two bytes of the options.
+        let len = movie.options.to_bytes().len();
+        let block = 53 + 4;
+        let mut v9 = v10.clone();
+        v9.drain(block + len - 2..block + len);
+        v9[8..10].copy_from_slice(&9u16.to_le_bytes());
+        v9[53..57].copy_from_slice(&u32::try_from(len - 2).unwrap().to_le_bytes());
+        assert_eq!(Movie::deserialize_any_epoch(&v9).expect("reads"), movie);
+        assert!(matches!(
+            Movie::deserialize(&v9),
+            Err(MovieError::FormatTooOld { got: 9, min: 10 })
+        ));
+        // The options are read for the format the file says, never guessed.
+        let mut lying = v10;
+        lying[8..10].copy_from_slice(&9u16.to_le_bytes());
+        assert!(Movie::deserialize_any_epoch(&lying).is_err());
+        let mut lying = v9.clone();
+        lying[8..10].copy_from_slice(&10u16.to_le_bytes());
+        assert!(Movie::deserialize_any_epoch(&lying).is_err());
+        // Nothing older: format 8 does not say how fast the open bus decays.
+        v9[8..10].copy_from_slice(&8u16.to_le_bytes());
+        assert!(matches!(
+            Movie::deserialize_any_epoch(&v9),
+            Err(MovieError::FormatTooOld { got: 8, min: 9 })
+        ));
+    }
+
     #[test]
     fn a_format_6_to_9_movie_is_refused_as_too_old_with_its_reason() {
         assert_eq!(MIN_MOVIE_FORMAT_VERSION, 10);

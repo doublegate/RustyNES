@@ -135,6 +135,19 @@ function parseRules(get: (k: string) => unknown): Omit<BoardKey, "id"> | undefin
   return { rom, epoch, goal, limit };
 }
 
+/** The movie format this service reads: `MOVIE_FORMAT_VERSION` in movie.rs. */
+const MOVIE_FORMAT = 10;
+
+/**
+ * Whether `bytes` is a movie in a format from before {@link MOVIE_FORMAT}. It is
+ * refused with that reason: a challenge is played on the current version, and
+ * the other players could not check the run.
+ */
+export function isOldMovie(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 10 || new TextDecoder().decode(bytes.subarray(0, 8)) !== "RNESMOV1") return false;
+  return bytes[8] + bytes[9] * 256 < MOVIE_FORMAT;
+}
+
 /**
  * Whether `bytes` has the shape of a power-on `.rnm` of `frames` frames for
  * this ROM and epoch: the header of the movie format
@@ -149,8 +162,10 @@ export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = "RNESMOV1";
   for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic.charCodeAt(i)) return false;
-  // The offsets below are format 9's, so another format cannot be checked.
-  if (v.getUint16(8, true) !== 9 || v.getUint32(10, true) !== epoch) return false;
+  // The offsets below are format 10's, so another format cannot be checked.
+  // (Format 9 had the same ones: its options were two bytes shorter, and they
+  // are skipped by their stated length.)
+  if (v.getUint16(8, true) !== MOVIE_FORMAT || v.getUint32(10, true) !== epoch) return false;
   // Flags: bit 0 is an embedded save state, which a seed challenge never has;
   // bit 1 is the board description.
   if ((bytes[15] & ~0x02) !== 0) return false;
@@ -171,6 +186,7 @@ const MESSAGES: Record<string, string> = {
   "bad-request": "The request is not a valid challenge request.",
   "bad-name": "A display name is 1-16 letters, digits, spaces, _ and -.",
   "bad-movie": "That file is not a RustyNES run of this challenge.",
+  "old-version": "That run was recorded by an older version of RustyNES. Run the challenge again on this one.",
   "too-large": "The run is too large.",
   unknown: "That challenge or run does not exist, or has expired.",
   closed: "This challenge is closed.",
@@ -238,6 +254,7 @@ export async function handleChallenge(
     if (frames === undefined) return answer(refuse(400, "bad-request"));
     const movie = await readBounded(request, MAX_MOVIE);
     if (!movie) return answer(refuse(413, "too-large"));
+    if (isOldMovie(movie)) return answer(refuse(400, "old-version"));
     if (!checkMovie(movie, key.rom, key.epoch, frames)) return answer(refuse(400, "bad-movie"));
     return answer(await store.challengeSubmit(ip, key, name, frames, movie));
   }

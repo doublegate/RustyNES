@@ -636,6 +636,7 @@ address could vouch for their own.
 | `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
 | `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |
 | `MAX_MOVIE` | 216,929 B | One run; the body is read only up to it, and must end exactly where its own lengths say (options at most 4 KiB, input events at most 32 KiB) | `refuses an oversized run ...`, `refuses a body that is not a run ...` |
+| `MOVIE_FORMAT` | 10 | The one movie format taken. An older one (v3.7.6 and before) is answered 400 `old-version`, "recorded by an older version of RustyNES": a challenge is played on the current version, and the other players could not check the run. **A release that raises `MOVIE_FORMAT_VERSION` must raise this and be deployed with it** | `says that a run in an older file format ...` |
 | `MAX_RACE_BODY` | 1 KiB | A new race's JSON | `refuses a malformed race` |
 | `MAX_LIMIT_FRAMES` | 36,000 | The longest run a board takes (ten minutes) | the same |
 | `BOARD_SIZE` | 50 | Results kept per board; a slower run is refused before it is counted | `keeps the best of a board ...` |
