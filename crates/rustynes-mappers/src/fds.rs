@@ -160,6 +160,9 @@ const WATCHDOG_REFRESH_MASK: u8 = 0x7F;
 /// analysis of the die).
 const CONTROL_RESET: u8 = 0x06;
 
+/// `$4026` while `$4023.D0 = 0` (the same section): every output released.
+const EXT_OUTPUT_RESET: u8 = 0x7F;
+
 /// Deterministic "not ready" window (CPU cycles) opened after a side is
 /// inserted. Real hardware spins the disk up + seeks the head, which is not
 /// modelled cycle-exactly here; this short fixed window keeps `$4032` bit 1
@@ -1671,7 +1674,7 @@ impl Fds {
             // `$4023` powers up as if $00 had been written, which holds $4025
             // at its reset value.
             control: CONTROL_RESET,
-            ext_output: 0,
+            ext_output: EXT_OUTPUT_RESET,
             motor_on: false,
             transfer_reset: false,
             read_mode: true,
@@ -2841,6 +2844,8 @@ impl Mapper for Fds {
                     // the arrangement bit clears, and it stays that way when
                     // D0 is set again.
                     self.set_control(CONTROL_RESET);
+                    // "$4026 is set to $7F" and stays so until it is written.
+                    self.ext_output = EXT_OUTPUT_RESET;
                 }
                 // A `$4023` write can only clear IRQ sources, so it may lower
                 // the line but never raise it: with the line already dropped
@@ -2855,6 +2860,10 @@ impl Mapper for Fds {
             // $4024 write data register: the byte to load into the shift
             // register on the next byte-transfer tick (stored to the medium in
             // write mode by `store_byte`). Writing $4024 acknowledges disk IRQs.
+            //
+            // $4024-$4026 take no write while $4023.D0 is clear ("0: reset &
+            // disable writes").
+            0x4024 | 0x4026 if !self.disk_io_enabled => {}
             0x4024 => {
                 self.write_data = value;
                 self.ack_disk_irq();
@@ -6143,6 +6152,31 @@ mod tests {
             let wire = build_side_wire(side);
             assert_eq!(side_wire_len(&parse_side_blocks(side)), wire.len());
         }
+    }
+
+    #[test]
+    fn clearing_4023_d0_resets_4026_and_locks_it() {
+        // TakuikaNinja's monitor session on a Twin Famicom (forum thread 26313):
+        // what was written, then what $4033 read.
+        let mut fds = make_device(1);
+        assert_eq!(fds.cpu_read(0x4033), 0xFF, "as at power-on");
+        enable_disk_io(&mut fds);
+        for (addr, value, want) in [
+            (0x4026u16, 0x00u8, 0x80u8),
+            (0x4023, 0x00, 0xFF),
+            (0x4026, 0x55, 0xFF),
+            (0x4023, 0x83, 0xFF),
+            (0x4026, 0xAA, 0xAA),
+            (0x4026, 0x75, 0xF5),
+        ] {
+            fds.cpu_write(addr, value);
+            assert_eq!(fds.cpu_read(0x4033), want, "${addr:04X} = {value:02X}");
+        }
+        // $4024 takes no write then either.
+        fds.cpu_write(0x4024, 0x11);
+        fds.cpu_write(0x4023, 0x00);
+        fds.cpu_write(0x4024, 0x22);
+        assert_eq!(fds.write_data, 0x11);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.

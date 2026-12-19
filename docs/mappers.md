@@ -355,8 +355,9 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **Write-only addresses read open bus.** The device answers reads at
   `$4030-$4033`, `$4040-$407F` and `$4090-$4097` only.
 - **`$4030.D3` is `$4025.D3`**, the nametable arrangement.
-- **`$4023.D0` = 0 holds `$4025` at `$06`**: the motor stops, the arrangement
-  bit clears, and writes are ignored until D0 is set. `$4025` keeps `$06` then.
+- **`$4023.D0` = 0 holds `$4025` at `$06` and `$4026` at `$7F`**: the motor stops
+  and the arrangement bit clears. `$4024-$4026` ignore writes until D0 is set,
+  and keep those values then.
 - **The volume gain reaches the output at wave position 0** (`vol_out`), except
   that writing a gain of 0 mutes at once.
 - **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC

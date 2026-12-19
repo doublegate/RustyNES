@@ -560,6 +560,7 @@ hardware passes all three lines.
 | 1. `$4020-$402F`, `$4034-$403F` read | the dump: `$40`, the open bus, at each, and at `$4080-$408F` and `$4098-$409F` too | `$00` | open bus, at all four ranges |
 | 2. `$4030.D3` | FDS-Mirroring-Test, "$4030.D3 R"; the dump (`$4030` = `$08`) | 0 | `$4025.D3` |
 | 2, the same test's third line: `$4023.D0` = 0 | FDS-Mirroring-Test, "$4023.D0=0"; "`$4025` is set to `$06`" | `$4025` unchanged | reset to `$06` and held |
+| the same bit and `$4024`, `$4026` | a monitor session on a Twin Famicom (thread 26313): with D0 clear, `$4026` = `$55` leaves `$4033` at `$FF` | writable, and `$4026` kept its value | no write taken; `$4026` reset to `$7F` |
 | 3. a block's CRC as written | the file-count item above | the byte in `$4024`, or nothing | the CRC register |
 | 4. the disk IRQ in write mode | *Family Computer Disk System*, "Byte Transfer Flag" | already raised, every 149 cycles | unchanged; now tested |
 | 5. when a gain change is heard | *FDS audio*, `$4080`, from loopy's measurements with a scope (forum thread 10233, 2019) | at once | at wave position 0; a direct write of 0 at once |
