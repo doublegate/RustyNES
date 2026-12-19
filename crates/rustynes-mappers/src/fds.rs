@@ -1065,7 +1065,7 @@ impl FdsAudio {
             // 0 here.
             0x4095 => {
                 const INCREMENT: [u8; 8] = [0x0, 0x1, 0x2, 0x4, 0xC, 0xC, 0xE, 0xF];
-                let next = (self.mod_acc + 0x1000) >> 13 & 0x1F;
+                let next = ((self.mod_acc + 0x1000) >> 13) & 0x1F;
                 Some(INCREMENT[usize::from(self.mod_table[next as usize] & 0x07)])
             }
             // Current volume gain (bits 5-0); bits 7-6 read as 01 (open bus).
@@ -1378,9 +1378,12 @@ impl FdsAudio {
         off += 4;
         self.mod_timer = u32::from_le_bytes(src[off..off + 4].try_into().unwrap());
         off += 4;
-        self.vol_gain = src[off];
+        self.vol_gain = src[off] & 0x3F;
+        // The gain the output has latched is not in this tail. A v6 disk tail
+        // carries it; without one, the gain took effect at once.
+        self.vol_out = self.vol_gain;
         off += 1;
-        self.mod_gain = src[off];
+        self.mod_gain = src[off] & 0x3F;
         off += 1;
         self.vol_env_speed = src[off];
         off += 1;
@@ -1960,7 +1963,8 @@ impl Fds {
     /// `$4024` is ignored even if it was written before D4 rose. The BIOS proves
     /// it: EndOfBlkWrite waits for the last data byte to load, which writes
     /// `$4024` once more, and only then sets D4. Were that extra write sent, every
-    /// block a BIOS saves would fail its CRC. v3.7.4 and v3.7.5 sent it.
+    /// block a BIOS saves would fail its CRC. v3.7.4 and v3.7.5 sent it; saves
+    /// failed before them too, because no gap was written.
     fn store_byte(&mut self) {
         let byte = if self.control & 0x10 != 0 {
             let [low, high] = self.crc.to_le_bytes();
@@ -1972,7 +1976,9 @@ impl Fds {
         };
         self.put_wire_byte(byte);
         // A block is finished when its CRC has left the register.
-        self.write_open = self.crc != 0 && !self.write_protected;
+        if !self.write_protected {
+            self.write_open = self.crc != 0;
+        }
         self.byte_transfer_flag = true;
         if self.irq_on_transfer {
             self.irq_pending = true;
@@ -2174,8 +2180,8 @@ impl Fds {
 
     /// Check a blob's exact length and the ranges of its v5 and v6 tails,
     /// before [`Mapper::load_state`] mutates anything, so a refused blob
-    /// leaves the device untouched. Returns where the v4 tail ends.
-    fn validate_blob(data: &[u8], base: usize, version: u8) -> Result<usize, MapperError> {
+    /// leaves the device untouched.
+    fn validate_blob(data: &[u8], base: usize, version: u8) -> Result<(), MapperError> {
         let v4_end = Self::v4_blob_len(data, base)?;
         let overflow = || MapperError::Invalid(String::from("FDS save-state length overflows"));
         let fixed = match version {
@@ -2230,7 +2236,7 @@ impl Fds {
                 )));
             }
         }
-        Ok(v4_end)
+        Ok(())
     }
 
     /// Range-check a v5 or v6 blob's watchdog tail, passed as a slice of
@@ -2643,9 +2649,8 @@ impl Fds {
             off += region;
         } else {
             // The older layouts saved positions in a wire with shorter gaps, and
-            // no CRC register; the gain took effect at once.
+            // no CRC register.
             self.crc = 0;
-            self.audio.vol_out = self.audio.vol_gain;
             let reading = self.transfer == TransferState::Reading && !self.read_skipping_gap;
             if let Some(idx) = self.inserted_side {
                 let side = self.disk.side(idx);
@@ -4301,6 +4306,7 @@ mod tests {
         // Wave-RAM read while protected returns the current output latch.
         fds.audio.wave_out_latch = 0x07;
         assert_eq!(fds.cpu_read(0x4040), 0x40 | 0x07);
+        assert_eq!(fds.cpu_peek(0x4040), 0x40 | 0x07);
     }
 
     #[test]
@@ -6222,6 +6228,36 @@ mod tests {
         blob[at] = 0x20;
         fds.load_state(&blob).expect("a 6-bit gain loads");
         assert_eq!(fds.audio.vol_out, 0);
+    }
+
+    #[test]
+    fn a_legacy_gain_wider_than_its_register_still_saves() {
+        // The gains are 6 bits. A wider one in a v5 blob became a v6 state that
+        // this core then refused.
+        let mut fds = make_device(1);
+        enable_sound_io(&mut fds);
+        let mut blob = legacy_blob(&fds, 5);
+        let audio_at = 1 + PRG_RAM_LEN + CHR_RAM_LEN + 4 + 4 + 2 + 2 + 4 + 4 + 2;
+        let gain_at = audio_at + FdsAudio::TAIL_LEN - 12;
+        blob[gain_at] = 0xE1;
+        fds.load_state(&blob).expect("a v5 blob loads");
+        assert_eq!((fds.audio.vol_gain, fds.audio.vol_out), (0x21, 0x21));
+        run_cycles(&mut fds, 20);
+        let again = fds.save_state();
+        fds.load_state(&again).expect("its own state loads");
+    }
+
+    #[test]
+    fn protecting_a_disk_in_mid_write_does_not_finish_the_block() {
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        fds.cpu_write(0x4025, 0x61);
+        fds.cpu_write(0x4024, 0x80);
+        run_cycles(&mut fds, DISK_BYTE_CYCLES);
+        assert!(fds.write_open);
+        fds.set_disk_write_protected(true);
+        run_cycles(&mut fds, DISK_BYTE_CYCLES);
+        assert!(fds.write_open, "the medium still holds half a block");
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
