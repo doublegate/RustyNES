@@ -2537,9 +2537,17 @@ impl SystemBus {
     /// v1.1.0 beta.1 (T-110-B4) — set (`Some`) or clear (`None`) the per-game
     /// nametable mirroring override. A frontend load-time correction; `None`
     /// (default) defers to the mapper (byte-identical).
-    pub const fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
+    ///
+    /// Where the override is what fitted the second 2 KiB of nametable RAM, leaving
+    /// `FourScreen` empties it: a save state taken then does not carry it, so what
+    /// it held must not come back when the override does (v3.8.0).
+    pub fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
+        let had = self.has_four_screen_ram();
         self.nt_mirroring_override = m;
         self.arrange_nametables();
+        if had && !self.has_four_screen_ram() {
+            self.four_screen_ram.fill(0);
+        }
     }
 
     /// The current per-game mirroring override (for the save-state).
@@ -3866,7 +3874,7 @@ impl SystemBus {
         // state saved with none detaches one, as an empty port unplugs a
         // device.
         self.data_recorder = tape;
-        self.adopt_four_screen_ram(four_screen);
+        self.adopt_four_screen_ram(four_screen)?;
         let epsm = self.decode_epsm(epsm_section)?;
         self.adopt_epsm(epsm);
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
@@ -4691,9 +4699,11 @@ fn four_screen_offset(
     mapper: &dyn Mapper,
     addr: u16,
 ) -> Option<usize> {
-    let mirroring = arrangement.unwrap_or_else(|| mapper.current_mirroring());
-    (addr & 0x0800 != 0 && mirroring == rustynes_mappers::Mirroring::FourScreen)
-        .then_some(usize::from(addr & 0x07FF))
+    let four = || {
+        arrangement.unwrap_or_else(|| mapper.current_mirroring())
+            == rustynes_mappers::Mirroring::FourScreen
+    };
+    (addr & 0x0800 != 0 && four()).then_some(usize::from(addr & 0x07FF))
 }
 
 /// Adapter that exposes the [`PpuBus`] interface over a `&mut dyn Mapper`.
@@ -4887,20 +4897,34 @@ impl SystemBus {
     /// each table gets the page it showed, and the picture is the older version's
     /// until the game draws the rest again. Where an override still asks for two
     /// screens, CIRAM is already right and is left alone.
-    fn adopt_four_screen_ram(&mut self, section: Option<&FourScreenRam>) {
+    ///
+    /// The section on a machine without the RAM is refused. The override is in the
+    /// state, so the state is of another machine: the same game under a header with
+    /// the four-screen bit, which the ROM's identity leaves out.
+    fn adopt_four_screen_ram(
+        &mut self,
+        section: Option<&FourScreenRam>,
+    ) -> Result<(), SnapshotError> {
         use rustynes_mappers::Mirroring;
         const PAGE: usize = 0x0400;
         self.four_screen_ram.fill(0);
         if !self.has_four_screen_ram() {
-            return;
+            return match section {
+                None => Ok(()),
+                Some(_) => Err(SnapshotError::SectionInvalid {
+                    tag: save_state::tag_string(save_state::tag::NT4),
+                    reason: "made with four screens, which this cartridge does not have here"
+                        .into(),
+                }),
+            };
         }
         if let Some(saved) = section {
             *self.four_screen_ram = *saved;
-            return;
+            return Ok(());
         }
         let board = self.mapper.current_mirroring();
         if self.nt_arrangement.unwrap_or(board) != Mirroring::FourScreen {
-            return;
+            return Ok(());
         }
         let then = self.nt_mirroring_override.unwrap_or(board);
         let ciram = self.ppu.vram_mut();
@@ -4911,6 +4935,7 @@ impl SystemBus {
         for (page, table) in pages.chain(extra).zip(0..4) {
             page.copy_from_slice(&old[then.physical_bank(table) * PAGE..][..PAGE]);
         }
+        Ok(())
     }
 
     /// Read-only nametable-address resolution for the pixel-provenance panel.
@@ -7545,8 +7570,54 @@ mod four_screen_tests {
         poke(&mut nes, 0x2810, 7);
         poke(&mut nes, 0x2C10, 8);
         assert_eq!(tables(&mut nes, 0x010), [2, 4, 7, 8]);
+        // The same value again, as the editor sets it when another field is saved.
+        nes.set_mirroring_override(Some(Mirroring::FourScreen));
+        assert_eq!(tables(&mut nes, 0x010), [2, 4, 7, 8]);
         nes.set_mirroring_override(None);
         assert_eq!(tables(&mut nes, 0x010), [2, 2, 4, 4]);
+    }
+
+    /// Off and on again gives the same RAM with a save state in between as without
+    /// one: empty where the override had fitted it, kept where the machine has it.
+    #[test]
+    fn an_override_off_and_on_again_is_the_same_through_a_state() {
+        for (what, flags, off, want) in [
+            ("H", 0x00, None, [2, 4, 0, 0]),
+            ("four", 0x08, Some(Mirroring::Horizontal), [1, 2, 3, 4]),
+        ] {
+            for through_a_state in [false, true] {
+                let mut nes = console(&image(4, 2, 1, flags)).unwrap();
+                fill(&mut nes, 0x010, [1, 2, 3, 4]);
+                nes.set_mirroring_override(Some(Mirroring::FourScreen));
+                if flags == 0 {
+                    poke(&mut nes, 0x2810, 7);
+                }
+                nes.set_mirroring_override(off);
+                if through_a_state {
+                    let state = nes.snapshot();
+                    nes.restore(&state).unwrap();
+                }
+                nes.set_mirroring_override(Some(Mirroring::FourScreen));
+                let got = tables(&mut nes, 0x010);
+                assert_eq!(got, want, "{what}, through a state: {through_a_state}");
+            }
+        }
+    }
+
+    /// The same game under a header without the bit has nowhere to put the section.
+    #[test]
+    fn a_four_screen_state_is_refused_by_a_two_screen_machine() {
+        // Not mapper 4, whose own section already differs in length.
+        let state = console(&image(0, 2, 1, 0x08)).unwrap().snapshot();
+        let mut nes = console(&image(0, 2, 1, 0x00)).unwrap();
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        let before = nes.snapshot();
+        let refused = nes.restore(&state);
+        assert!(
+            matches!(&refused, Err(SnapshotError::SectionInvalid { tag, .. }) if tag.starts_with("NT4")),
+            "{refused:?}"
+        );
+        assert_eq!(nes.snapshot(), before);
     }
 
     /// A board that answers the PPU itself is asked first, whatever the override.
@@ -7582,6 +7653,7 @@ mod four_screen_tests {
         for rom in [image(75, 2, 2, 0x08), image(151, 2, 2, 0x08)] {
             let mut nes = console(&rom).unwrap();
             nes.bus_mut().mapper.cpu_write(0x9000, 0x01);
+            nes.reset();
             fill(&mut nes, 0x010, [1, 2, 3, 4]);
             assert_eq!(tables(&mut nes, 0x010), [1, 2, 3, 4]);
         }

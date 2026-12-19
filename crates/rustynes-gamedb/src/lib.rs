@@ -1659,6 +1659,16 @@ mod tests {
         use rustynes_core::Nes;
         use rustynes_core::rustynes_mappers::Mirroring::{FourScreen, Horizontal};
 
+        // The player's entries are process-wide. No other test here writes one or
+        // looks up these two CRCs, and none sets the directory they are saved to;
+        // a failed assertion must not leave one behind.
+        struct Forget(u32);
+        impl Drop for Forget {
+            fn drop(&mut self) {
+                let _ = remove_user_entry(self.0);
+            }
+        }
+
         let build = |mapper: u16, crc| {
             let m = mapper.to_le_bytes();
             let mut header = [0u8; 16];
@@ -1684,6 +1694,7 @@ mod tests {
             assert_eq!(nes.mirroring_override(), None);
 
             // And read back from the editor's file at load.
+            let _forget = Forget(crc);
             let mut entry = vendored_entry(crc).unwrap().clone();
             upsert_user_entry(entry.clone()).unwrap();
             assert!(correct_console(&mut nes, crc), "mapper {mapper}");
@@ -1691,7 +1702,6 @@ mod tests {
             entry.mirroring = None;
             upsert_user_entry(entry).unwrap();
             assert!(!correct_console(&mut build(mapper, crc), crc));
-            remove_user_entry(crc).unwrap();
         }
         // The other values keep to hardwired boards.
         assert!(set_player_mirroring(&mut build(0, 1), Some(Horizontal)).is_ok());

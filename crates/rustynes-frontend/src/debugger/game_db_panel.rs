@@ -141,6 +141,21 @@ fn region_label(r: Option<Region>) -> &'static str {
         .map_or("(no override)", |(_, l)| l)
 }
 
+/// Apply a saved entry's mirroring to the running game, and say what came of it.
+///
+/// The old value is dropped only where the new one is refused, as a reload would
+/// drop it. Clearing it first would empty the RAM behind four screens whenever the
+/// player saves another field.
+fn apply_saved_mirroring(nes: &mut Nes, mirroring: Option<Mirroring>) -> String {
+    match game_db::set_player_mirroring(nes, mirroring) {
+        Ok(()) => "Saved to user overrides.".to_string(),
+        Err(why) => {
+            nes.set_mirroring_override(None);
+            format!("Saved. Mirroring not applied: {why}.")
+        }
+    }
+}
+
 /// Render the ROM-database editor window.
 pub fn show(
     ctx: &egui::Context,
@@ -234,12 +249,7 @@ pub fn show(
                     let entry = state.to_entry(crc);
                     match game_db::upsert_user_entry(entry.clone()) {
                         Ok(()) => {
-                            nes.set_mirroring_override(None);
-                            state.status =
-                                Some(match game_db::set_player_mirroring(nes, entry.mirroring) {
-                                    Ok(()) => "Saved to user overrides.".to_string(),
-                                    Err(why) => format!("Saved. Mirroring not applied: {why}."),
-                                });
+                            state.status = Some(apply_saved_mirroring(nes, entry.mirroring));
                         }
                         Err(e) => state.status = Some(format!("Save failed: {e}")),
                     }
@@ -374,4 +384,26 @@ fn persist_dip(crc: u32, state: &GameDbPanelState) -> String {
 #[cfg(target_arch = "wasm32")]
 fn persist_dip(_crc: u32, _state: &GameDbPanelState) -> String {
     "Per-game files are unavailable in the browser build (applied live only).".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saving another field keeps what the game drew on the other two screens; a
+    /// value the board refuses ends the old one.
+    #[test]
+    fn saving_another_field_keeps_the_four_screens() {
+        let mut rom = vec![0u8; 16 + 2 * 0x4000 + 0x2000];
+        rom[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, 0x40, 0]);
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        apply_saved_mirroring(&mut nes, Some(Mirroring::FourScreen));
+        nes.four_screen_ram_mut().unwrap()[0x10] = 7;
+        apply_saved_mirroring(&mut nes, Some(Mirroring::FourScreen));
+        assert_eq!(nes.four_screen_ram_mut().unwrap()[0x10], 7);
+
+        let status = apply_saved_mirroring(&mut nes, Some(Mirroring::Vertical));
+        assert!(status.contains("not applied"), "{status}");
+        assert_eq!(nes.mirroring_override(), None);
+    }
 }

@@ -1620,8 +1620,9 @@ mod caps_tests {
         assert!(checked > 170, "only {checked} boards were checked");
         // A board that answers only after a register write the loop above does not
         // make (`$5105`, `$D000.5`, ...).
-        for id in [5u8, 6, 19, 35, 68, 90, 209, 211] {
-            let (_, mapper) = parse(&synth_rom(id)).expect("parses");
+        for id in [5u16, 6, 19, 35, 68, 90, 209, 211, 512] {
+            let rom = u8::try_from(id).map_or_else(|_| nes2(id), synth_rom);
+            let (_, mapper) = parse(&rom).expect("parses");
             assert!(mapper.serves_nametables(), "mapper {id}");
         }
         // The ones with a nametable hook of their own are among them.

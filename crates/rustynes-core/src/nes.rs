@@ -2602,7 +2602,7 @@ impl Nes {
     /// so the determinism / `AccuracyCoin` contract and the core test suites are
     /// unaffected (they never set it). Persisted in the save-state. Does not
     /// affect mappers with on-cart VRAM (4-screen).
-    pub const fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
+    pub fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
         self.bus.set_mirroring_override(m);
     }
 

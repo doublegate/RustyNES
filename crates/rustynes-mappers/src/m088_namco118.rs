@@ -379,7 +379,8 @@ impl Mapper for Namco118 {
         // Until v3.8.0 a mapper 88 or 154 image with header bit 3 was built with
         // four screens, so its one-screen select did nothing: the state cannot say
         // which page the game had chosen, and what it drew is in the wrong one.
-        if !self.fixed_4screen && data.len() == expected + 2 * NAMETABLE_SIZE {
+        // Such an image is now built as 154; no other board meets its states.
+        if self.board == Namco118Board::M154 && data.len() == expected + 2 * NAMETABLE_SIZE {
             return Err(MapperError::Invalid(
                 "a state of v3.7.6 or earlier, made while this one-screen board was \
                  taken for a four-screen one"
@@ -722,6 +723,13 @@ mod tests {
             assert_eq!(m.save_state(), before);
         }
         let state = build(Mirroring::FourScreen, Namco118Board::Dxrom).save_state();
+        // Any other board without the room only has the wrong length.
+        for other in [Namco118Board::Dxrom, Namco118Board::M88] {
+            assert!(matches!(
+                build(Mirroring::Vertical, other).load_state(&state),
+                Err(MapperError::WrongLength { .. })
+            ));
+        }
         build(Mirroring::FourScreen, Namco118Board::Dxrom)
             .load_state(&state)
             .unwrap();
