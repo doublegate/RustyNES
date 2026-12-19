@@ -261,11 +261,16 @@ fn lookup_board(b: &str) -> Option<u16> {
         "603-5052" => 238,
         "8157" => 301,
         "GK-192" => 58,
-        "SC-127" => 35,
+        // v3.8.0: 90 on the wiki's "UNIF to NES 2.0 Mapping" page; it was 35,
+        // the same ASIC without 90's nametable jumper.
+        "SC-127" => 90,
         "TEK90" => 90,
         "FS304" => 162,
         "NTD-03" => 290,
-        "42IN1RESETSWITCH" => 226,
+        // v3.8.0: 233 on the same page, and on the one local dump, whose games
+        // write 233's two mirroring bits; as 226 the upper one picked a wrong
+        // PRG bank.
+        "42IN1RESETSWITCH" => 233,
         "NOVELDIAMOND9999999IN1" => 201,
         // Sachen (TXC protection / 9602 ASIC).
         "SA-002" => 136,
@@ -581,11 +586,11 @@ mod tests {
             ("603-5052", 238),
             ("8157", 301),
             ("GK-192", 58),
-            ("SC-127", 35),
+            ("SC-127", 90),
             ("TEK90", 90),
             ("FS304", 162),
             ("NTD-03", 290),
-            ("42IN1RESETSWITCH", 226),
+            ("42IN1RESETSWITCH", 233),
             ("NOVELDIAMOND9999999IN1", 201),
             // Sachen.
             ("SA-002", 136),
