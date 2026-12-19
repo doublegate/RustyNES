@@ -58,11 +58,36 @@ cycle-accurate core later replaced.
   its NESdev page with a test per documented rule, and was booted on local dumps
   to a picture that was looked at. No accuracy claim is made for them. The table
   in `docs/mappers.md` lists them with the choices their pages leave open.
+- **Twenty-three more mapper families, 242 to 265, all BestEffort** (v3.8.0,
+  3.8-S3 batch B): 14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188,
+  198, 262, 263, 264, 266, 287, 298, 331, 512, 516, 529 and 530. They are MMC3,
+  VRC4 and MMC1 relatives, a TEC9719 multicart, and single boards. Each is written from its
+  NESdev page with a test per documented rule and booted on local dumps. Where a
+  dump contradicted its page the dump was followed, and `docs/mappers.md` says
+  so for each case. Thirteen more UNIF names load with them.
+- **Mapper 1 submapper 7**, the KS-7058, keeps the header's nametable
+  arrangement.
 - **UNIF files for 23 more board names load.** Six belong to families that were
   already supported (59, 108, 215 with its submapper 1, 226, 45); the rest are
   the new families above. One limit: the name BMC-A65AS covers two
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
+- **The late 2A03's repeated sample fetch, as an option.** The RP2A03H and the
+  RP2A03G chips made from 1990 on sometimes fetch and play a one-byte DPCM
+  sample twice. Settings > Emulation has a switch for it, off by default. Movies
+  record the choice, so the movie format rises to 10. Movies from v3.7.6 and
+  earlier were already refused by the new emulation epoch. (ACC-10)
+- **A switch for the MMC5A.** Settings > Emulation can run mapper 5 games on the
+  later MMC5 chip, with its hardware timer. Off by default; no released game
+  needs it. Movies and netplay now carry the choice. (AO-12)
+- **Both switches are core options in the libretro core**, off by default and
+  recorded in its save states.
+
+### Changed
+
+- **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
+  staged are still skipped, but each run now prints how many there were.
+  `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
 
 ### Fixed
 
@@ -72,18 +97,48 @@ cycle-accurate core later replaced.
   while `getbranches` and `getbranchtext` count from 1, so it loaded the branch
   after the one named. It now counts from 1. A script that passed `n - 1` to
   work around this must stop doing so.
+- **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
+  `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
+- **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down
+  stopped games from starting), has the page's mirroring for mode 0, and moves to
+  the cartridge's other half on a reset.
+- **Mapper 205**'s fourth block used the third one's CHR-ROM.
+- **Mapper 52** locks its outer bank register when asked, clears it on a reset,
+  and has work RAM where the header declares some, saved only with a battery. Save states of such images with
+  work RAM from v3.7.6 or earlier are refused, because they do not hold it; other
+  mapper 52 states load.
+- **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
+  Save states of such images from v3.7.6 or earlier are refused; every other VRC4
+  image's load.
+- **Damaged or unusual files that could stop the emulator** no longer do: an MMC1
+  image with 4 KiB of CHR-ROM, and a VRC4 save state with an impossible IRQ
+  prescaler, which is now refused.
+- **Mapper 252** with more than 256 KiB of CHR-ROM takes bank `$106` for ROM. No
+  known image is that large.
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
   register picks the 512 KiB PRG half, and it has no scanline IRQ. No dump that
-  was tried looks different. A save state of a 245 game from v3.7.5 or earlier is
-  refused, because it can hold the pattern tables the other way round. Two dumps that do not run with this header are
-  explained in `docs/mappers.md`: one is a mapper 192 image.
+  was tried looks different. A save state of a 245 game from v3.7.6 or earlier is
+  refused, because it can hold the pattern tables the other way round. Two dumps
+  that do not run with this header are explained in `docs/mappers.md`: one is a
+  mapper 192 image.
 - **The coverage tool knows prefixed UNIF names.** `scripts/coverage/coverage.py`
   looked a dump's board name up exactly as written, so `BMC-T-262` was reported
-  as unknown while the table had `T-262`.
+  as unknown while the table had `T-262`. Its `stage --unif` also refused every UNIF
+  file it picked, because it looked for an iNES header in it. Its name table
+  lacked 36 of the emulator's names; a test now keeps the two equal.
 - **The hosted netplay service counts an IPv6 caller by its network.** Each
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.
   Players on IPv4 are counted as before.
+- **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
+  RGB PPUs have no such feature, so a read there now returns ordinary video
+  memory, as the NESdev wiki documents. (AO-11)
+- **A Bandai game without a save chip no longer gets a save file.** An NES 2.0
+  mapper 16 (submapper 5) image whose header declares no save memory was given a
+  256-byte EEPROM. Save states of such a game from v3.7.6 and earlier no longer
+  load. (AO-15)
+- **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
+  NESdev wiki documents. (T-MMC5-SPLIT)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

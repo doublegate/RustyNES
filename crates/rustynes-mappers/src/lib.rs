@@ -71,6 +71,7 @@ mod m019_namco163;
 mod m021_vrc4;
 mod m022_vrc2;
 mod m024_vrc6;
+mod m027_cc27;
 mod m032_irem_g101;
 mod m033_taito_tc0190;
 mod m034_bnrom_nina001;
@@ -114,13 +115,17 @@ mod m097_irem_tam_s1;
 mod m099_vs_system;
 mod m103_fds_conv_ram16k;
 mod m105_nes_event;
+mod m106_discrete_irq16;
 mod m107_magic_dragon107;
 mod m108_fds_conv;
 mod m113_ave_nina006;
 mod m116_somari;
+mod m117_future_media;
 mod m118_txsrom;
 mod m119_tqrom;
+mod m123_kasheng_h2288;
 mod m125_whirlwind_lh32;
+mod m126_tec9719;
 mod m132_txc_22211;
 mod m136_sachen_3011;
 mod m151_konami_vs;
@@ -128,6 +133,7 @@ mod m152_bandai152;
 mod m156_daou156;
 mod m163_nanjing;
 mod m167_subor;
+mod m168_racermate;
 mod m172_m173_txc;
 mod m176_bmc_fk23c;
 mod m177_hengedianzi;
@@ -136,8 +142,11 @@ mod m180_nichibutsu180;
 mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m187_kasheng_a98402;
+mod m188_karaoke_studio;
 mod m190_74ls670;
 mod m196_mrcm;
+mod m198_tnrom_5000_ram;
 mod m199_fs309;
 mod m210_namco175;
 mod m216_bonza;
@@ -154,23 +163,33 @@ mod m244_cne_decathlon;
 mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
+mod m262_sachen_shero;
+mod m263_rex_kof97;
 mod m265_bmc_t262;
+mod m266_city_fight;
 mod m268_bmc_coolboy;
 mod m283_bmc_gs2004;
 mod m285_bmc_a65as;
+mod m287_bmc_411120c;
+mod m298_tf1201;
 mod m300_bmc_190in1;
 mod m302_kaiser_ks7057;
 mod m304_fds_conv_09034a;
 mod m314_bmc_64in1_norepeat;
 mod m319_hp898f;
 mod m329_edu2000;
+mod m331_bmc_12in1;
 mod m332_bmc_ws;
 mod m346_kaiser_ks7012;
 mod m389_caltron;
 mod m487_ave_nina08;
+mod m512_sachen_vram;
 mod m513_sachen_9602;
+mod m516_edubank;
 mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
+mod m529_t230;
+mod m530_ax5705;
 mod m558_yc0309;
 mod m595_4mrom;
 mod m682_rainbow;
@@ -208,7 +227,7 @@ pub use homebrew_boards::{Action53M28, Cufrom29, Gtrom111, Inl31, MagicFloor218,
 pub use jaleco_discrete::{Jaleco72, Jaleco86, Jaleco92, Jaleco101, Jaleco140};
 pub use kaiser::{new_m56, new_m142, new_m303, new_m305, new_m306, new_m312};
 pub use m000_nrom::Nrom;
-pub use m001_mmc1::Mmc1;
+pub use m001_mmc1::{Mmc1, Mmc1Variant};
 pub use m002_uxrom::UxRom;
 pub use m003_cnrom::CnRom;
 pub use m004_mmc3::{Mmc3, Mmc3Revision, Mmc3Variant};
@@ -224,6 +243,7 @@ pub use m019_namco163::Namco163;
 pub use m021_vrc4::Vrc4;
 pub use m022_vrc2::Vrc2;
 pub use m024_vrc6::Vrc6;
+pub use m027_cc27::Cc27;
 pub use m032_irem_g101::IremG101;
 pub use m033_taito_tc0190::TaitoTc0190;
 pub use m034_bnrom_nina001::{M34, M34Variant};
@@ -267,13 +287,17 @@ pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
 pub use m103_fds_conv_ram16k::FdsConv103;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
+pub use m106_discrete_irq16::DiscreteIrq106;
 pub use m107_magic_dragon107::MagicDragon107;
 pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
 pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
+pub use m117_future_media::FutureMedia117;
 pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
+pub use m123_kasheng_h2288::KashengH2288;
 pub use m125_whirlwind_lh32::WhirlwindLh32;
+pub use m126_tec9719::Tec9719;
 pub use m132_txc_22211::Txc132;
 pub use m136_sachen_3011::new_m136;
 pub use m151_konami_vs::KonamiVs;
@@ -281,6 +305,7 @@ pub use m152_bandai152::Bandai152;
 pub use m156_daou156::Daou156;
 pub use m163_nanjing::Nanjing163;
 pub use m167_subor::Subor167;
+pub use m168_racermate::RacerMate168;
 pub use m172_m173_txc::{Txc172, Txc173};
 pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
@@ -289,8 +314,11 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m187_kasheng_a98402::KashengA98402;
+pub use m188_karaoke_studio::KaraokeStudio188;
 pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
+pub use m198_tnrom_5000_ram::Tnrom198;
 pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m216_bonza::Bonza216;
@@ -307,23 +335,33 @@ pub use m244_cne_decathlon::Decathlon244;
 pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
+pub use m262_sachen_shero::SachenShero;
+pub use m263_rex_kof97::RexKof97;
 pub use m265_bmc_t262::BmcT262;
+pub use m266_city_fight::CityFight266;
 pub use m268_bmc_coolboy::new_m268;
 pub use m283_bmc_gs2004::BmcGs2004;
 pub use m285_bmc_a65as::BmcA65as;
+pub use m287_bmc_411120c::Bmc411120C;
+pub use m298_tf1201::Tf1201;
 pub use m300_bmc_190in1::Bmc190in1;
 pub use m302_kaiser_ks7057::KaiserKs7057;
 pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m314_bmc_64in1_norepeat::Bmc64in1NoRepeat;
 pub use m319_hp898f::Hp898f;
 pub use m329_edu2000::Edu2000;
+pub use m331_bmc_12in1::Bmc12in1M331;
 pub use m332_bmc_ws::BmcWs;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m389_caltron::Caltron389;
 pub use m487_ave_nina08::AveNina08;
+pub use m512_sachen_vram::SachenVram512;
 pub use m513_sachen_9602::new_m513;
+pub use m516_edubank::EduBank516;
 pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
+pub use m529_t230::T230M529;
+pub use m530_ax5705::Ax5705;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
@@ -626,8 +664,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 h.prg_ram_window() as usize
             };
+            // v3.8.0: submapper 7 is the KS-7058, whose nametables are wired.
+            let variant = if h.is_nes2 && h.submapper == 7 {
+                Mmc1Variant::HardwiredNametables
+            } else {
+                Mmc1Variant::Standard
+            };
             let mmc1 = Mmc1::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_variant(variant);
             Box::new(mmc1)
         }
         2 => {
@@ -808,7 +853,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // counter latching + EEPROM (nesdev INES_Mapper_016 §submappers):
             //   0 — unspecified (emulate both windows; LZ93D50 behaviour).
             //   4 — FCG-1/2 ($6000-$7FFF window, direct counter, no EEPROM).
-            //   5 — LZ93D50 ($8000-$FFFF window, latched counter, 24C02).
+            //   5 — LZ93D50 ($8000-$FFFF window, latched counter, 24C02 or none).
             // Submappers 1/2/3 are deprecated aliases of mappers 159/157/153;
             // a mapper-16 cart carrying them is treated as the closest FCG
             // behaviour (LZ93D50 + 24C02) here.
@@ -819,7 +864,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             };
             let fcg = BandaiFcg::new(prg_rom, chr_rom, h.mirroring, variant)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-            Box::new(fcg)
+            // v3.8.0 (AO-15): an NES 2.0 submapper-5 header that declares no
+            // save memory at all is the board without the EEPROM.
+            if h.is_nes2 && h.submapper == 5 && h.prg_nvram_size == 0 && !h.has_battery {
+                Box::new(fcg.without_eeprom())
+            } else {
+                Box::new(fcg)
+            }
         }
         153 => {
             // v2.9.6: Bandai LZ93D50 with 8 KiB WRAM and an outer PRG bank
@@ -1650,10 +1701,22 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             new_m49(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
-        52 => Box::new(
-            new_m52(prg_rom, chr_rom, h.mirroring)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
-        ),
+        52 => {
+            let board = new_m52(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            // v3.8.0: work RAM where a NES 2.0 header sizes some, or an iNES
+            // 1.0 one can only say that there is a save.
+            let has_ram = if h.is_nes2 {
+                h.prg_ram_window() != 0
+            } else {
+                h.has_battery
+            };
+            Box::new(if has_ram {
+                board.with_work_ram(h.has_battery)
+            } else {
+                board
+            })
+        }
         115 => Box::new(
             new_m115(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1784,40 +1847,135 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // --- v3.8.0 (3.8-S3, batch A): boards written from their `NESdev`
         // pages, all BestEffort (`tier.rs`). Each module's docs give its page,
         // its register diagram and the choices the page leaves open.
+        14 => Box::new(
+            Somari116::new_sl1632(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        27 => {
+            // 27 has two lives (`INES_Mapper_027`): the small CC-27 board, and a
+            // `VRC4f` the talk page would rather call 23 submapper 1.
+            if Cc27::fits(prg_rom.len(), chr_rom.len()) {
+                Box::new(
+                    Cc27::new(prg_rom, chr_rom)
+                        .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+                )
+            } else {
+                Box::new(
+                    Vrc4::new(prg_rom, chr_rom, 27, 0, h.mirroring.two_screen())
+                        .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+                )
+            }
+        }
         55 => Box::new(
-            Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
+            Malee2M55::new(prg_rom, chr_rom, h.mirroring.two_screen(), h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         103 => Box::new(
             FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        106 => Box::new(
+            DiscreteIrq106::new(prg_rom, chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        117 => Box::new(
+            FutureMedia117::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        123 => Box::new(
+            KashengH2288::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         125 => Box::new(
             WhirlwindLh32::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
-        // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
-        144 => Box::new(
-            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
+        126 => Box::new(
+            Tec9719::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
+        144 => Box::new(
+            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        155 => {
+            // `Mmc1Variant` documents both (`m001_mmc1.rs`).
+            let mmc1 = Mmc1::new(
+                prg_rom,
+                chr_rom,
+                h.mirroring.two_screen(),
+                usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            Box::new(mmc1.with_variant(Mmc1Variant::Mmc1A))
+        }
         167 => Box::new(
             Subor167::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        168 => Box::new(
+            RacerMate168::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        171 => {
+            // The old use of the number, the Kaiser KS-7058, now mapper 1
+            // submapper 7. The number's present one, a keyboard famiclone, is
+            // not a cartridge; it has no CHR-ROM (`INES_Mapper_171`).
+            if chr_rom.is_empty() {
+                return Err(RomError::InvalidConfig(
+                    "mapper 171 without CHR-ROM is a keyboard famiclone, not the KS-7058".into(),
+                ));
+            }
+            let mmc1 = Mmc1::new(
+                prg_rom,
+                chr_rom,
+                h.mirroring.two_screen(),
+                usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            Box::new(mmc1.with_variant(Mmc1Variant::HardwiredNametables))
+        }
+        187 => Box::new(
+            KashengA98402::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        188 => Box::new(
+            KaraokeStudio188::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         190 => Box::new(
-            Ls670M190::new(prg_rom, chr_rom, h.has_battery)
+            Ls670M190::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        198 => Box::new(
+            Tnrom198::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         236 => Box::new(
             Realtec8031::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        262 => Box::new(
+            SachenShero::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        263 => Box::new(
+            RexKof97::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        264 => Box::new(
+            Cony83::new_yoko264(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         265 => Box::new(
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        266 => Box::new(
+            CityFight266::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         283 => Box::new(
-            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
+            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         285 => {
@@ -1828,6 +1986,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
             )
         }
+        287 => Box::new(
+            Bmc411120C::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        298 => Box::new(
+            Tf1201::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         300 => Box::new(
             Bmc190in1::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
@@ -1836,7 +2002,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         304 => Box::new(
-            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         314 => Box::new(
@@ -1847,23 +2013,48 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Edu2000::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        331 => Box::new(
+            Bmc12in1M331::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         332 => Box::new(
             BmcWs::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         346 => Box::new(
-            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring.two_screen(), h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         389 => Box::new(
             Caltron389::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        512 => Box::new(
+            SachenVram512::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        516 => Box::new(
+            EduBank516::new(prg_rom, chr_rom, h.mirroring.two_screen())
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         521 => Box::new(
-            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring)
+            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         522 => Box::new(
-            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring.two_screen(), h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        529 => {
+            // NES 2.0 declares the EEPROM as PRG-NVRAM; UNIF and iNES 1.0 can
+            // only say that the board keeps a save.
+            let eeprom = h.has_battery || h.prg_nvram_size != 0;
+            Box::new(
+                T230M529::new(prg_rom, chr_rom, h.mirroring.two_screen(), eeprom)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
+        530 => Box::new(
+            Ax5705::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
@@ -2115,6 +2306,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // which keeps its data with no battery, so its save is persisted whatever
     // byte 6's battery bit says (`T-BESTEFFORT-217-BOARDS`).
     if h.mapper_id == 558 && Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
+        cart.has_battery = true;
+    }
+    // v3.8.0: two more boards keep their save under any header. 168's second
+    // CHR-RAM chip "is always protected and battery-backed"
+    // (`INES_Mapper_168`); 529's 93C56 is declared by the PRG-NVRAM size, and an
+    // EEPROM needs no battery. The T-230 without one has no `save_data()`.
+    if matches!(h.mapper_id, 168 | 529) && !mapper.save_data().is_empty() {
         cart.has_battery = true;
     }
 

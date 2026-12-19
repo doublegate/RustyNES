@@ -306,6 +306,10 @@ pub struct Apu {
     /// restore it still names the host's selection, which is what the next
     /// power cycle should rebuild. NEVER serialized (a UI preference).
     pub(crate) filter_model: crate::mixer::FilterModel,
+    /// v3.8.0 (ACC-10) -- whether this is a 2A03 with the "unexpected reload
+    /// DMA" bug ([`Self::set_dmc_unexpected_reload`]). Configuration, so it is
+    /// carried across a power cycle and never serialized.
+    pub(crate) dmc_unexpected_reload: bool,
     /// v2.1.6 "Expansion Audio" — the most recent RAW external / on-cart
     /// expansion-audio sample fed into [`Self::tick_with_external`] (BEFORE the
     /// UI [`Self::channel_gain`] `[5]` re-weight), retained purely so the
@@ -400,6 +404,7 @@ impl Apu {
             board_level: 0.0,
             gain_is_unity: true,
             filter_model: crate::mixer::FilterModel::NesRf,
+            dmc_unexpected_reload: false,
             last_external: 0.0,
             #[cfg(feature = "debug-hooks")]
             audio_prov: None,
@@ -689,6 +694,35 @@ impl Apu {
         self.filter_model
     }
 
+    /// v3.8.0 (ACC-10) -- model the "unexpected reload DMA" of the RP2A03H and
+    /// of the RP2A03G made from some time in 1990 on. Off by default, which is
+    /// the earlier RP2A03G.
+    ///
+    /// Source: nesdev wiki, "DMA", section "Bugs". A non-looping one-byte
+    /// sample that starts with the buffer empty ends when its only byte is
+    /// fetched. If the output cycle ends in that same APU cycle and empties
+    /// the buffer again, these chips still run the reload DMA, from the same
+    /// address, and play the byte a second time.
+    ///
+    /// A looping one-byte sample in the same position has its reload at once
+    /// too, where the earlier chip waits for the next output cycle. The wiki
+    /// does not say so; `AccuracyCoin`'s "Implicit DMA Abort" does, in its
+    /// answer key for a "post-1990 CPU". That a longer sample behaves like the
+    /// looping one is our inference (BestEffort).
+    ///
+    /// The page says it is not known whether the 2A07 does this, and that the
+    /// UA6527P clones do it one APU cycle away, so the option acts only on an
+    /// NTSC console.
+    pub const fn set_dmc_unexpected_reload(&mut self, on: bool) {
+        self.dmc_unexpected_reload = on;
+    }
+
+    /// v3.8.0 (ACC-10) -- see [`Self::set_dmc_unexpected_reload`].
+    #[must_use]
+    pub const fn dmc_unexpected_reload(&self) -> bool {
+        self.dmc_unexpected_reload
+    }
+
     /// v2.9.8 — carry the host's settings from `prev` onto this freshly built
     /// APU, so a power cycle (which rebuilds the APU from [`Self::new`]) keeps
     /// them.
@@ -697,7 +731,8 @@ impl Apu {
     /// (the externally driven DMC and the alignment seed), so the channel mask,
     /// the per-channel gain and the filter model reverted to their defaults
     /// and every host had to push them again. Carried: [`Self::channel_mask`],
-    /// [`Self::channel_gain`] and [`Self::filter_model`]. The filter goes
+    /// [`Self::channel_gain`], [`Self::filter_model`] and (v3.8.0)
+    /// [`Self::dmc_unexpected_reload`]. The filter goes
     /// through [`Self::set_filter_model`], which builds a fresh chain for the
     /// model at this APU's sample rate -- the chain a fresh console gets when
     /// a host selects the model, with no IIR history carried from the old
@@ -715,6 +750,7 @@ impl Apu {
         // `a_power_cycle_keeps_a_non_unity_gain_audible` pins it.
         self.set_channel_gain(prev.channel_gain);
         self.set_filter_model(prev.filter_model);
+        self.dmc_unexpected_reload = prev.dmc_unexpected_reload;
     }
 
     /// Current per-channel output gain. See [`Apu::set_channel_gain`].
@@ -1651,9 +1687,32 @@ impl Apu {
         // consume edge right here (BEFORE the reload-arm step) so the
         // deferred arm fires exactly on-grid, like TriCNES's
         // `BytesRemaining > 0` edge arm.
+        //
+        // v3.8.0 (ACC-10): the RP2A03H and late RP2A03G do not block that arm.
+        // They start the reload at once, even when the load fetched the
+        // sample's last byte and nothing is left to play: the "unexpected
+        // reload DMA" of the NESdev wiki ("DMA", "Bugs"). It then reads
+        // `dmc_dma_addr`, which still holds the address just fetched, and the
+        // status stays applied until it completes, as for any reload that ends
+        // a sample. The latch is the ordinary reload's, so the halt attempt is
+        // on the next cycle, a put.
         if timer_phase && self.dmc.bits_remaining() == 8 && d4015_bits_before <= 1 {
             if self.dmc_edge_arm_suppress {
                 self.dmc_edge_arm_suppress = false;
+            } else if self.cannot_run_dmc_dma == 2
+                && self.dmc_unexpected_reload
+                && matches!(self.region, Region::Ntsc)
+                && !self.pending_dmc_dma
+            {
+                if self.dmc.bytes_remaining > 0 {
+                    self.dmc_dma_addr = self.dmc.dma_addr();
+                }
+                self.pending_dmc_dma_next = true;
+                self.dmc_status_applied = true;
+                self.dmc_dma_is_load = false;
+                self.dmc_dma_short = false;
+                self.dmc_need_halt = true;
+                self.dmc_need_dummy_read = true;
             } else if self.cannot_run_dmc_dma == 2 && self.dmc.needs_dma() && !self.pending_dmc_dma
             {
                 self.dmc_edge_arm_suppress = true;

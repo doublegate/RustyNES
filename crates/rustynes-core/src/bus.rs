@@ -345,7 +345,7 @@ pub struct SystemBus {
     /// virtual dispatches (`notify_cpu_cycle` / `mix_audio` /
     /// `notify_frame_event` / `irq_pending`) on boards that don't use
     /// them. Constant per mapper type; NOT part of the save-state.
-    mapper_caps: rustynes_mappers::MapperCaps,
+    pub(crate) mapper_caps: rustynes_mappers::MapperCaps,
     /// v3.2.0 — [`Mapper::may_unmap_prg_rom`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points. When `false` the
     /// `$8000-$FFFF` read path skips the per-read `cpu_read_unmapped`
@@ -1762,6 +1762,18 @@ impl SystemBus {
     /// [`Cpu2A03Revision`] docs + ADR 0033.
     pub const fn set_cpu_2a03_revision(&mut self, revision: Cpu2A03Revision) {
         self.cpu_2a03_revision = revision;
+    }
+
+    /// v3.8.0 (ACC-10) -- the 2A03's unexpected reload DMA; held by the APU.
+    /// See [`rustynes_apu::Apu::set_dmc_unexpected_reload`].
+    pub const fn set_dmc_unexpected_reload(&mut self, on: bool) {
+        self.apu.set_dmc_unexpected_reload(on);
+    }
+
+    /// v3.8.0 (ACC-10) -- see [`Self::set_dmc_unexpected_reload`].
+    #[must_use]
+    pub const fn dmc_unexpected_reload(&self) -> bool {
+        self.apu.dmc_unexpected_reload()
     }
 
     /// v2.1.7 — the configured 2A03 die revision (default
@@ -7012,6 +7024,42 @@ mod n163_nametable_tests {
     // N163's nametable select in `ppu_read`/`ppu_write`, which the PPU never
     // calls for `$2000-$3EFF`, and its unit tests called `ppu_read` directly,
     // so none of this was reachable in the emulator (PR #550 review).
+
+    /// Mapper 262's four screens, written and read through the PPU's own
+    /// registers: `$2800` used to overwrite `$2000` (PR #781 review).
+    #[test]
+    fn mapper_262_gives_the_ppu_four_nametables() {
+        const TABLES: [(u16, u8); 4] = [
+            (0x2005, 0x11),
+            (0x2405, 0x22),
+            (0x2805, 0x33),
+            (0x2C05, 0x44),
+        ];
+        let mut rom = alloc::vec![0u8; 16 + 0x8000 + 0x2000];
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 2;
+        rom[5] = 1;
+        rom[6] = 0x60;
+        rom[7] = 0x08; // NES 2.0
+        rom[8] = 0x01; // 262 = $106
+        rom[16 + 0x6000..16 + 0x6003].copy_from_slice(&[0x4C, 0x00, 0xE0]);
+        rom[16 + 0x7FFA..16 + 0x8000].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        let mut nes = crate::Nes::from_rom(&rom).expect("mapper 262 parses");
+        nes.run_frame();
+        nes.run_frame();
+        for (table, value) in TABLES {
+            poke(&mut nes, table, value);
+        }
+        let bus = nes.bus_mut();
+        for (table, want) in TABLES {
+            let [hi, lo] = table.to_be_bytes();
+            bus.cpu_write(0x2006, hi);
+            bus.cpu_write(0x2006, lo);
+            let _ = bus.cpu_read(0x2007); // the read buffer
+            assert_eq!(bus.cpu_read(0x2007), want, "{table:#06x}");
+            assert_eq!(bus.debug_peek_ppu(table), want);
+        }
+    }
 
     #[test]
     fn a_chr_rom_nametable_page_is_fetched_and_read_only() {

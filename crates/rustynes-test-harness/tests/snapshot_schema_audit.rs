@@ -405,6 +405,11 @@ const CHIPS: &[Chip] = &[
                  lives in `blip`, which IS serialized",
             ),
             (
+                "dmc_unexpected_reload",
+                "config: the opt-in late-2A03 reload bug (v3.8.0, ACC-10), re-applied by the \
+                 host and carried in `HardwareOptions`",
+            ),
+            (
                 "channel_gain",
                 "config: frontend Audio Mixer per-channel gain",
             ),
@@ -589,7 +594,7 @@ const CHIPS: &[Chip] = &[
             (
                 "mmc5_revision",
                 "config: the v3.7.4 (wave 5, AO-12) MMC5 die revision, set by the host \
-                 through `Nes::set_mmc5_revision` (not in `HardwareOptions`); the bus keeps \
+                 through `Nes::set_mmc5_revision` and carried in `HardwareOptions`; the bus keeps \
                  it only to re-apply it to the mapper a power cycle rebuilds. The MMC5's MAP \
                  section never carries it, so a restore leaves the live mapper's setting",
             ),

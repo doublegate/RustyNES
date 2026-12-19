@@ -119,6 +119,14 @@
 //! hundreds of newly-staged ROMs is one command + `cargo insta accept`.
 //! In normal mode a mismatch is likewise caught per-ROM and aggregated
 //! into one failure report instead of aborting on the first ROM.
+//!
+//! ## Baselines whose ROM is missing (v3.8.0)
+//!
+//! The sweep starts from the staged ROMs, so it never sees a baseline whose ROM
+//! is gone. Every run over a staged corpus therefore prints, for this file and
+//! the two curated ones, "snapshots skipped, ROM missing: N of M". It is a
+//! notice and never a failure, because corpora differ between machines. Set
+//! `RUSTYNES_COVERAGE_LIST_MISSING=1` to list the files.
 
 #![cfg(feature = "commercial-roms")]
 #![allow(clippy::doc_markdown)]
@@ -208,6 +216,9 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 /// v3.3.0 removed the *TwinBee Yahoo!!* music demo: it is a CHR-RAM VRC4
 /// image, and it was blank only because VRC4 wrote CHR-RAM unbanked while
 /// reading it banked (`T-VRC4-CHRRAM-BANKING`). It now draws its display.
+///
+/// An entry is a path, or `sha256:` and the dump's hash as its baseline records
+/// it, for a dump whose path would put a title here ([`is_known_blank`]).
 const KNOWN_BLANK: &[&str] = &[
     "fds/Akumajou Dracula (Japan) (Rev 2) (Disk Writer).fds",
     // Cause measured at v3.2.0: a mis-headered dump. The payload is the VRC4
@@ -280,6 +291,14 @@ const KNOWN_BLANK: &[&str] = &[
     "vs-system/GVS Tennis.nes",
     "vs-system/GVS Wrecking Crew (Dual).nes",
     "vs-system/GVS Wrecking Crew.nes",
+    // Added at v3.8.0: 935aa436, a mis-headered dump. It is 32 separate NROM
+    // programs, 31 of which draw when cut out with their own CHR-ROM; mapper 233
+    // has CHR-RAM only and starts page 1's program in page 0. It was not blank
+    // before because a wrong 233 ran it into a JAM (`docs/mappers.md`).
+    "sha256:87f5111d08640ab2aa4b59a04b733ad2579208e65cd9f34fe5c9f82156729a83",
+    // Added at v3.8.0: e7d7b49a, whose code contradicts itself and jams in its
+    // first second on every mapper number that loads it (`docs/mappers.md`).
+    "sha256:4329d4670b55da7387e6a5037ce4cf5146922865a7cccc6130185e6bc553c316",
 ];
 
 /// Staged dumps that boot only with Famicom reset wiring (v3.2.0).
@@ -308,6 +327,9 @@ const FAMICOM_WIRED: &[&str] = &[
     "mapper-185-CNROM-Lock/Sansuu 1 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 2 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 3 Nen - Keisan Game (Japan).zip",
+    // Added at v3.8.0: it copies its menu program out of CHR-ROM through
+    // `$2006` / `$2007` one vertical blank after power-on.
+    "mapper-205-BMC-JC016/0ba540125d6f.nes",
     "mapper-227-BMC-1200in1/Biohazard (China) (Unl) (En) (1.0).nes",
     "mapper-227-BMC-1200in1/Xiao Ao Jiang Wu (Ch) (Wxn).nes",
 ];
@@ -722,7 +744,7 @@ fn external_coverage_boot_smoke() {
             }
             // Snapshot passed but the final frame was blank/few-colour.
             BootOutcome::Blank(reason) => {
-                if KNOWN_BLANK.contains(&rom_rel.as_str()) {
+                if KNOWN_BLANK.iter().any(|k| is_known_blank(k, rom_rel)) {
                     blank_seen.push(rom_rel.as_str());
                 } else {
                     failures.push(format!("{rom_rel}  (snapshot id: {id}) — {reason}"));
@@ -741,7 +763,9 @@ fn external_coverage_boot_smoke() {
     // The other half of the ratchet: a listed ROM that was swept and did not
     // come back blank now renders, and the list must say so.
     for known in KNOWN_BLANK {
-        if roms.iter().any(|r| r == known) && !blank_seen.contains(known) {
+        if roms.iter().any(|r| is_known_blank(known, r))
+            && !blank_seen.iter().any(|r| is_known_blank(known, r))
+        {
             failures.push(format!(
                 "{known} is in KNOWN_BLANK but no longer boots blank; remove it from the list"
             ));
@@ -758,6 +782,56 @@ fn external_coverage_boot_smoke() {
         roms.len(),
         failures.join("\n  "),
     );
+}
+
+/// Whether a [`KNOWN_BLANK`] entry names this staged ROM: by its whole path, or
+/// by the SHA-256 in its baseline, which the sweep has just compared with the
+/// file's own.
+fn is_known_blank(entry: &str, rom_rel: &str) -> bool {
+    entry
+        .strip_prefix("sha256:")
+        .map_or(entry == rom_rel, |sha| {
+            baseline_text(rom_rel).is_some_and(|text| {
+                text.lines()
+                    .any(|line| line.strip_prefix("rom_sha256=") == Some(sha))
+            })
+        })
+}
+
+/// The committed baseline of a staged ROM.
+fn baseline_text(rom_rel: &str) -> Option<String> {
+    let name = format!("external_coverage__{}.snap", snapshot_id(rom_rel));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// A `sha256:` entry names one dump and no other. Runs without any ROM.
+#[test]
+fn a_known_blank_hash_names_exactly_one_baseline() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let roms: Vec<String> = std::fs::read_dir(dir)
+        .expect("the snapshots directory")
+        .filter_map(|entry| {
+            let path = entry.expect("a directory entry").path();
+            let name = path.file_name()?.to_str()?;
+            if !name.starts_with("external_coverage__") {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).expect("a readable baseline");
+            text.lines()
+                .find_map(|l| l.strip_prefix("rom=").map(str::to_owned))
+        })
+        .collect();
+    let hashes: Vec<_> = KNOWN_BLANK
+        .iter()
+        .filter(|k| k.starts_with("sha256:"))
+        .collect();
+    for entry in hashes {
+        let named = roms.iter().filter(|r| is_known_blank(entry, r)).count();
+        assert_eq!(named, 1, "{entry}");
+    }
+    assert!(is_known_blank("a/b.nes", "a/b.nes"));
+    assert!(!is_known_blank("a/b", "a/b.nes"), "no prefix match");
 }
 
 /// What one ROM's boot check came to (`boot_one`).
@@ -1060,5 +1134,142 @@ fn the_staged_corpus_has_no_snapshot_id_collisions() {
              will collapse byte-identical ones, but the corpus is meant to be 1:1 -- \
              a new collision means a duplicate or a near-duplicate filename was staged.",
         before - ids.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// v3.8.0: say how many committed baselines had no ROM to check.
+//
+// Everything above walks the staged ROMs, so a baseline whose ROM is missing is
+// never looked at and the run still passes. That is right for a corpus smaller
+// than the one the baselines came from, but a ROM that goes missing from a
+// corpus that had it looks exactly the same: fourteen games went unchecked that
+// way. So the run states the number. It never fails on it.
+// ---------------------------------------------------------------------------
+
+/// The three test files whose baselines name a ROM under `external/`.
+const CORPUS_SUITES: [&str; 3] = [
+    "external_coverage",
+    "external_extended",
+    "external_real_games",
+];
+
+/// One suite's baselines, and the ROMs they name that are not staged.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SuiteGap {
+    /// Baselines that name a ROM. The few that do not (the mapper 157 card
+    /// tests record a decoded card instead) are left out.
+    baselines: usize,
+    /// The `rom=` path of each baseline whose file is absent, sorted.
+    missing: Vec<String>,
+}
+
+/// Compare the baselines in `snapshots` with the files under `corpus`, one
+/// entry per [`CORPUS_SUITES`] item. `None` when nothing is staged at all (a
+/// fresh checkout, or CI), where every baseline is skipped by design.
+fn baselines_without_a_rom(snapshots: &Path, corpus: &Path) -> Option<Vec<SuiteGap>> {
+    fs::read_dir(corpus).ok()?.next()?.ok()?;
+    let mut gaps: Vec<SuiteGap> = CORPUS_SUITES.iter().map(|_| SuiteGap::default()).collect();
+    for entry in fs::read_dir(snapshots).ok()?.filter_map(Result::ok) {
+        let name = entry.file_name();
+        // Not the `.snap.new` files of a run that found a difference.
+        let Some((suite, _)) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".snap"))
+            .and_then(|n| n.split_once("__"))
+        else {
+            continue;
+        };
+        let Some(i) = CORPUS_SUITES.iter().position(|s| *s == suite) else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Some(rom) = text.lines().find_map(|l| l.strip_prefix("rom=")) else {
+            continue;
+        };
+        gaps[i].baselines += 1;
+        if !corpus.join(rom).is_file() {
+            gaps[i].missing.push(rom.to_string());
+        }
+    }
+    for gap in &mut gaps {
+        gap.missing.sort();
+    }
+    Some(gaps)
+}
+
+/// Print the count for this machine's corpus. `RUSTYNES_COVERAGE_LIST_MISSING=1`
+/// adds the paths.
+///
+/// Written to the stderr handle and not with `eprintln!`, because libtest
+/// captures the print macros and shows them only for a test that fails.
+#[test]
+fn baselines_whose_rom_is_missing_are_reported() {
+    use std::io::Write;
+    let snapshots = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let Some(gaps) = baselines_without_a_rom(&snapshots, &external_root()) else {
+        return;
+    };
+    let mut out = std::io::stderr().lock();
+    for (suite, gap) in CORPUS_SUITES.iter().zip(&gaps) {
+        let _ = writeln!(
+            out,
+            "[{suite}] snapshots skipped, ROM missing: {} of {}",
+            gap.missing.len(),
+            gap.baselines
+        );
+        if std::env::var("RUSTYNES_COVERAGE_LIST_MISSING").is_ok_and(|v| v == "1") {
+            for rom in &gap.missing {
+                let _ = writeln!(out, "    {rom}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_baseline_is_counted_missing_only_when_its_rom_is_absent() {
+    let root = stage_tmp_corpus(
+        "missing-rom",
+        &[
+            ("corpus/mapper-000/Here.nes", b"x"),
+            (
+                "snaps/external_coverage__a.snap",
+                b"---\n---\nrom=mapper-000/Here.nes\n",
+            ),
+            (
+                "snaps/external_coverage__b.snap",
+                b"---\n---\nrom=mapper-000/Gone.nes\n",
+            ),
+            (
+                "snaps/external_extended__c.snap",
+                b"---\n---\nconsole: Famicom\nrom=mapper-001/Gone.nes\n",
+            ),
+            ("snaps/external_extended__card.snap", b"---\n---\ncard=1\n"),
+            (
+                "snaps/visual_regression__d.snap",
+                b"---\n---\nrom=mapper-000/Other.nes\n",
+            ),
+        ],
+    );
+    let gaps = baselines_without_a_rom(&root.join("snaps"), &root.join("corpus"))
+        .expect("a staged corpus");
+    let gap = |baselines, missing: &[&str]| SuiteGap {
+        baselines,
+        missing: missing.iter().map(ToString::to_string).collect(),
+    };
+    assert_eq!(
+        gaps,
+        [
+            gap(2, &["mapper-000/Gone.nes"]),
+            gap(1, &["mapper-001/Gone.nes"]),
+            gap(0, &[]),
+        ]
+    );
+    assert_eq!(
+        baselines_without_a_rom(&root.join("snaps"), &root.join("no-corpus")),
+        None,
+        "nothing staged: every baseline is skipped by design, so no count"
     );
 }

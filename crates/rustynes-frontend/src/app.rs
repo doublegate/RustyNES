@@ -617,6 +617,24 @@ fn push_ppu_hardware_config(config: &crate::config::Config, nes: &mut Nes) {
     nes.set_open_bus_decay_cycles(rustynes_core::clamp_open_bus_decay_cycles(
         config.emulation.ppu_open_bus_decay_cycles,
     ));
+    push_chip_revisions(config, nes);
+}
+
+/// v3.8.0 — push the chip-revision options that are safe to change mid-game:
+/// the 2A03's unexpected reload DMA (ACC-10) and the MMC5A (AO-12). Both are
+/// off by default.
+fn push_chip_revisions(config: &crate::config::Config, nes: &mut Nes) {
+    use rustynes_core::rustynes_mappers::Mmc5Revision;
+    nes.set_dmc_unexpected_reload(config.emulation.dmc_unexpected_reload);
+    let mmc5 = if config.emulation.mmc5a {
+        Mmc5Revision::Mmc5A
+    } else {
+        Mmc5Revision::Mmc5
+    };
+    // Compared first: setting the letterless chip drops a running timer.
+    if nes.mmc5_revision() != mmc5 {
+        nes.set_mmc5_revision(mmc5);
+    }
 }
 
 /// v2.9.8 — the `[emulation] famicom_console` choice as a
@@ -7820,6 +7838,23 @@ impl App {
         emu.for_each_console(|nes| nes.set_open_bus_decay_cycles(decay));
     }
 
+    /// v3.8.0 — push the chip-revision options ([`push_chip_revisions`]) into
+    /// the running console(s) after a Settings change. Deferred to the next ROM
+    /// load or power cycle while netplay or a movie runs, for the reasons
+    /// [`Self::apply_open_bus_decay`] gives: they are hardware options the
+    /// peers agreed on, and a snapshot does not carry them.
+    fn apply_chip_revisions(&self) {
+        let mut emu = self.emu.lock();
+        if self.netplay_is_active() || emu.movie.is_recording() || emu.movie.is_playing() {
+            eprintln!(
+                "rustynes: chip-revision change deferred while netplay or a movie \
+                 runs; it applies at the next ROM load"
+            );
+            return;
+        }
+        emu.for_each_console(|nes| push_chip_revisions(&self.config, nes));
+    }
+
     /// v1.4.0 Workstream C — query the loaded mapper's expansion-audio chip name
     /// from the core and push it into the Settings panel, so the Audio tab shows
     /// the expansion-channel volume slider only for boards with on-cart audio.
@@ -13197,6 +13232,9 @@ impl ApplicationHandler<AppEvent> for App {
                 if settings.open_bus_decay {
                     self.apply_open_bus_decay();
                 }
+                if settings.chip_revisions {
+                    self.apply_chip_revisions();
+                }
                 // v1.0.0 — act on a Save-States manager Save / Load click this
                 // frame, routing through the existing slot handlers; a Save
                 // invalidates that slot's cached thumbnail so the grid refreshes.
@@ -15199,6 +15237,7 @@ mod tests {
             "apply_fast_dotloop",
             "apply_console_model",
             "apply_open_bus_decay",
+            "apply_chip_revisions",
             "apply_active_palette",
         ] {
             let (_, rest) = prod

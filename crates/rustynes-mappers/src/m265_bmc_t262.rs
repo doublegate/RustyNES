@@ -40,6 +40,9 @@ use alloc::{boxed::Box, format, vec, vec::Vec};
 const PRG_BANK_16K: usize = 0x4000;
 /// Address latch bit 13: no further write changes the address latch.
 const LOCK: u16 = 0x2000;
+/// The address lines the latch decodes: A13, A9-A5, A1 and A0. The rest are not
+/// kept, so a save state does not depend on them.
+const DECODED: u16 = 0x23E3;
 const CHR_BANK_8K: usize = 0x2000;
 const NAMETABLE_SIZE: usize = 0x0400;
 const SAVE_STATE_VERSION: u8 = 1;
@@ -136,7 +139,7 @@ impl Mapper for BmcT262 {
     fn cpu_write(&mut self, addr: u16, value: u8) {
         if addr >= 0x8000 {
             if self.latch & LOCK == 0 {
-                self.latch = addr;
+                self.latch = addr & DECODED;
             }
             self.inner = value & 0x07;
         }
@@ -213,7 +216,7 @@ impl Mapper for BmcT262 {
         // Checked before the first assignment, so a refused state leaves the
         // board as it was.
         let latch = u16::from_le_bytes([data[1], data[2]]);
-        if data[3] > 0x07 {
+        if latch & !DECODED != 0 || data[3] > 0x07 {
             return Err(MapperError::Invalid(format!(
                 "mapper 265 register state {:02x?} is not one the board holds",
                 &data[1..STATE_HEAD]
@@ -310,13 +313,16 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m2.load_state(&bad).is_err(), "another version");
         assert!(m2.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[3] = 0x08;
         let before = m2.save_state();
-        assert!(
-            m2.load_state(&bad).is_err(),
-            "a value the latch cannot hold"
-        );
-        assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        // The inner latch is three bits; A2 and A10 of the address are not kept.
+        for (at, value) in [(3, 0x08), (1, blob[1] | 0x04), (2, blob[2] | 0x04)] {
+            let mut bad = blob.clone();
+            bad[at] = value;
+            assert!(m2.load_state(&bad).is_err(), "byte {at} = {value:#04x}");
+            assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        }
+        // The same write with every undecoded line high is the same state.
+        m.cpu_write(0x80A2 | (0x7FFF & !DECODED), 5);
+        assert_eq!(m.save_state(), blob);
     }
 }
