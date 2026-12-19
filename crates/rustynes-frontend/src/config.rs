@@ -2258,6 +2258,12 @@ pub struct EmulationConfig {
     /// peer must match it. Applied as `ppu_open_bus_decay_cycles` is.
     #[serde(default)]
     pub dmc_unexpected_reload: bool,
+
+    /// v3.8.0 (AO-12) — run mapper 5 games on the MMC5A instead of the
+    /// letterless MMC5 (`Nes::set_mmc5_revision`). Default `false`. A hardware
+    /// option, applied as `dmc_unexpected_reload` is.
+    #[serde(default)]
+    pub mmc5a: bool,
 }
 
 /// Serde + [`Default`] value for
@@ -2316,6 +2322,7 @@ impl Default for EmulationConfig {
             fast_dotloop: default_fast_dotloop(),
             ppu_open_bus_decay_cycles: default_open_bus_decay_cycles(),
             dmc_unexpected_reload: false,
+            mmc5a: false,
         }
     }
 }

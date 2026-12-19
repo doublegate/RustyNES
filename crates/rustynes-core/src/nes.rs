@@ -3740,8 +3740,8 @@ impl Nes {
     /// loaded board is an MMC5 that applied it; the setting is kept either
     /// way. Configuration, not save state: the bus re-applies it when a power
     /// cycle rebuilds the board, and a restore keeps it because the mapper's
-    /// state does not carry it. Not part of [`crate::HardwareOptions`], so a movie or a
-    /// netplay session does not record it; no frontend control sets it yet.
+    /// state does not carry it. A movie and the netplay handshake record it
+    /// since v3.8.0 ([`crate::HardwareOptions`]).
     pub fn set_mmc5_revision(&mut self, revision: rustynes_mappers::Mmc5Revision) -> bool {
         self.bus.set_mmc5_revision(revision)
     }

@@ -44,6 +44,9 @@ cycle-accurate core later replaced.
   sample twice. Settings > Emulation has a switch for it, off by default. Movies
   record the choice, so the movie format rises to 10. Movies from v3.7.6 and
   earlier were already refused by the new emulation epoch. (ACC-10)
+- **A switch for the MMC5A.** Settings > Emulation can run mapper 5 games on the
+  later MMC5 chip, with its hardware timer. Off by default; no released game
+  needs it. Movies and netplay now carry the choice. (AO-12)
 
 ### Changed
 

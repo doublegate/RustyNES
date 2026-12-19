@@ -594,7 +594,7 @@ const CHIPS: &[Chip] = &[
             (
                 "mmc5_revision",
                 "config: the v3.7.4 (wave 5, AO-12) MMC5 die revision, set by the host \
-                 through `Nes::set_mmc5_revision` (not in `HardwareOptions`); the bus keeps \
+                 through `Nes::set_mmc5_revision` and carried in `HardwareOptions`; the bus keeps \
                  it only to re-apply it to the mapper a power cycle rebuilds. The MMC5's MAP \
                  section never carries it, so a restore leaves the live mapper's setting",
             ),

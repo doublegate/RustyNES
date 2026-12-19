@@ -150,8 +150,8 @@ pub struct SettingsApply {
     /// v3.7.4 (MD-3) — `[emulation] ppu_open_bus_decay_cycles` changed; the app
     /// pushes it into the core (deferred while netplay or a movie runs).
     pub open_bus_decay: bool,
-    /// v3.8.0 — a chip-revision option (`[emulation] dmc_unexpected_reload`)
-    /// changed; the app pushes them (deferred while netplay or a movie runs).
+    /// v3.8.0 — a chip-revision option (`[emulation] dmc_unexpected_reload` or
+    /// `mmc5a`) changed; the app pushes them (deferred while netplay or a movie runs).
     pub chip_revisions: bool,
 }
 
@@ -2109,16 +2109,19 @@ pub fn advanced_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, confi
         }
     }
 
-    // v3.8.0 (ACC-10) — the 2A03's unexpected reload DMA. A hardware option,
-    // applied live through `SettingsApply::chip_revisions`.
-    if ui
+    // v3.8.0 — the 2A03's unexpected reload DMA (ACC-10) and the MMC5A
+    // (AO-12). Hardware options, applied live through
+    // `SettingsApply::chip_revisions`.
+    let reload = ui
         .checkbox(
             &mut config.emulation.dmc_unexpected_reload,
             crate::t!(SetUnexpectedReloadDma),
         )
-        .on_hover_text(crate::t!(SetUnexpectedReloadDmaHover))
-        .changed()
-    {
+        .on_hover_text(crate::t!(SetUnexpectedReloadDmaHover));
+    let mmc5a = ui
+        .checkbox(&mut config.emulation.mmc5a, crate::t!(SetMmc5a))
+        .on_hover_text(crate::t!(SetMmc5aHover));
+    if reload.changed() || mmc5a.changed() {
         state.apply.chip_revisions = true;
         save_config(config);
     }

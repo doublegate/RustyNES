@@ -195,6 +195,9 @@ pub struct HardwareOptions {
     /// The 2A03's unexpected reload DMA ([`Nes::set_dmc_unexpected_reload`]),
     /// v3.8.0 (ACC-10). Independent of `cpu_2a03_revision`.
     pub dmc_unexpected_reload: bool,
+    /// The MMC5 die revision ([`Nes::set_mmc5_revision`]), v3.8.0 (AO-12).
+    /// Inert on every other board.
+    pub mmc5_revision: rustynes_mappers::Mmc5Revision,
 }
 
 impl Default for HardwareOptions {
@@ -221,6 +224,7 @@ impl Default for HardwareOptions {
             genie_codes: Vec::new(),
             open_bus_decay_cycles: OPEN_BUS_DECAY_DEFAULT_NTSC_CYCLES,
             dmc_unexpected_reload: false,
+            mmc5_revision: rustynes_mappers::Mmc5Revision::default(),
         }
     }
 }
@@ -249,6 +253,7 @@ impl HardwareOptions {
             genie_codes: nes.genie_codes().map(|g| g.code().to_string()).collect(),
             open_bus_decay_cycles: nes.open_bus_decay_cycles(),
             dmc_unexpected_reload: nes.dmc_unexpected_reload(),
+            mmc5_revision: nes.mmc5_revision(),
         }
     }
 
@@ -333,6 +338,9 @@ impl HardwareOptions {
         if nes.dmc_unexpected_reload() != self.dmc_unexpected_reload {
             nes.set_dmc_unexpected_reload(self.dmc_unexpected_reload);
         }
+        if nes.mmc5_revision() != self.mmc5_revision {
+            nes.set_mmc5_revision(self.mmc5_revision);
+        }
         // The live codes iterate in address order, as `capture` records them,
         // so an unchanged list compares equal without sorting.
         if !nes
@@ -392,7 +400,7 @@ impl HardwareOptions {
     /// none, else variant + 1), then a code count and each Game Genie code as
     /// a length byte plus ASCII, then the open-bus decay as a `u32` (NTSC CPU
     /// cycles; since `.rnm` format 9, v3.7.4) and the unexpected-reload-DMA
-    /// flag (since `.rnm` format 10, v3.8.0). Every enum is an explicit byte, never a
+    /// flag and the MMC5 revision (both since `.rnm` format 10, v3.8.0). Every enum is an explicit byte, never a
     /// discriminant cast, so reordering a Rust enum cannot silently change
     /// what an old file means.
     pub fn write_to(&self, w: &mut BinWriter) {
@@ -450,6 +458,10 @@ impl HardwareOptions {
             self.open_bus_decay_cycles,
         ));
         w.u8(u8::from(self.dmc_unexpected_reload));
+        w.u8(match self.mmc5_revision {
+            rustynes_mappers::Mmc5Revision::Mmc5 => 0,
+            rustynes_mappers::Mmc5Revision::Mmc5A => 1,
+        });
     }
 
     /// Decode what [`Self::write_to`] wrote. Strict: an unknown enum byte, a
@@ -460,6 +472,9 @@ impl HardwareOptions {
     /// # Errors
     ///
     /// A fixed description of the first malformed field, or `"truncated"`.
+    // One step per field in the file's order; splitting it would only hide that
+    // it mirrors `write_to`.
+    #[allow(clippy::too_many_lines)]
     pub fn read_from(r: &mut BinReader<'_>) -> Result<Self, OptionsDecodeError> {
         let console_model = match byte(r)? {
             0 => ConsoleModel::Nes,
@@ -546,6 +561,11 @@ impl HardwareOptions {
             return Err("open-bus decay is outside the core's range");
         }
         let dmc_unexpected_reload = flag(r, "unexpected-reload-DMA flag is not 0 or 1")?;
+        let mmc5_revision = match byte(r)? {
+            0 => rustynes_mappers::Mmc5Revision::Mmc5,
+            1 => rustynes_mappers::Mmc5Revision::Mmc5A,
+            _ => return Err("unknown MMC5 revision byte"),
+        };
         Ok(Self {
             console_model,
             ppu_revision,
@@ -566,6 +586,7 @@ impl HardwareOptions {
             genie_codes,
             open_bus_decay_cycles,
             dmc_unexpected_reload,
+            mmc5_revision,
         })
     }
 
@@ -634,6 +655,7 @@ impl HardwareOptions {
             self.dmc_unexpected_reload != other.dmc_unexpected_reload,
             "unexpected reload DMA",
         );
+        check(self.mmc5_revision != other.mmc5_revision, "MMC5 revision");
         out
     }
 }
@@ -929,6 +951,7 @@ mod tests {
             genie_codes: alloc::vec!["AAEAULPA".to_string(), "SXIOPO".to_string()],
             open_bus_decay_cycles: 8_000,
             dmc_unexpected_reload: true,
+            mmc5_revision: rustynes_mappers::Mmc5Revision::Mmc5A,
         }
     }
 
@@ -952,7 +975,7 @@ mod tests {
             // options that follow it; patch it there, since `write_to` itself
             // records only in-range (clamped) values.
             let mut bytes = HardwareOptions::default().to_bytes();
-            let at = bytes.len() - 1 - 4;
+            let at = bytes.len() - 2 - 4;
             bytes[at..at + 4].copy_from_slice(&cycles.to_le_bytes());
             let decoded = HardwareOptions::read_from(&mut BinReader::new(&bytes));
             assert_eq!(decoded.is_ok(), ok, "open-bus decay {cycles}");
@@ -1005,7 +1028,38 @@ mod tests {
         );
         // A flag byte other than 0 or 1 is refused, not read as "on".
         let mut bytes = opts.to_bytes();
-        *bytes.last_mut().expect("the flag ends the record") = 2;
+        let at = bytes.len() - 2;
+        bytes[at] = 2;
+        assert!(HardwareOptions::read_from(&mut BinReader::new(&bytes)).is_err());
+    }
+
+    /// v3.8.0 (AO-12): so is the MMC5 revision, now that a host can set it. A
+    /// replay or a peer on the other chip would read `$5010` and the timer
+    /// registers differently.
+    #[test]
+    fn the_mmc5_revision_is_an_option() {
+        use rustynes_mappers::Mmc5Revision;
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        assert_eq!(
+            HardwareOptions::capture(&nes).mmc5_revision,
+            Mmc5Revision::Mmc5
+        );
+        let opts = HardwareOptions {
+            mmc5_revision: Mmc5Revision::Mmc5A,
+            ..HardwareOptions::default()
+        };
+        opts.apply_live(&mut nes).expect("no Genie codes");
+        assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5A);
+        assert_eq!(
+            HardwareOptions::capture(&nes).mmc5_revision,
+            Mmc5Revision::Mmc5A
+        );
+        assert_eq!(
+            HardwareOptions::default().differences(&opts),
+            ["MMC5 revision"]
+        );
+        let mut bytes = opts.to_bytes();
+        *bytes.last_mut().expect("the revision ends the record") = 2;
         assert!(HardwareOptions::read_from(&mut BinReader::new(&bytes)).is_err());
     }
 

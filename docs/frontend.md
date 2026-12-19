@@ -1358,7 +1358,9 @@ Per-tab content the panel sections render (`debugger/settings_panel.rs`):
   dmc_unexpected_reload` (default `false`), the unexpected reload DMA of
   `docs/scheduler.md`. It is a hardware option applied the way the open-bus
   decay is, through `SettingsApply::chip_revisions`
-  (`App::apply_chip_revisions`). The libretro and mobile hosts do not offer it.
+  (`App::apply_chip_revisions`). Beside it, **MMC5A (mapper 5)** — `[emulation]
+  mmc5a` (default `false`) — selects `Mmc5Revision::Mmc5A` the same way. The
+  libretro and mobile hosts offer neither.
 - **Input** — the rebind grids + Port-2 device selector, now with contextual
   **device config** (v1.5.0 D4): SNES-mouse reported sensitivity + pointer-speed
   multiplier, Arkanoid Vaus pointer-speed, and the Power Pad / Family Trainer mat
@@ -3268,6 +3270,7 @@ compared.
 | `set_oam_decay` | yes: OAM rows decay | option |
 | `set_open_bus_decay_cycles` (v3.7.4) | yes: how long a PPU open-bus read returns the last value | option (`.rnm` format 9) |
 | `set_dmc_unexpected_reload` (v3.8.0) | yes: a second DMC fetch at one alignment in 216 | option (`.rnm` format 10) |
+| `set_mmc5_revision` (recorded since v3.8.0) | yes: `$5010` bit 0 and the `$5209` / `$520A` timer IRQ, on mapper 5 | option (`.rnm` format 10) |
 | `set_power_on_ram` (Zeroed / Seeded / Filled) | yes: work RAM and open bus at power-on | option |
 | `set_power_up_palette` | yes: palette RAM at power-on, readable by games | option |
 | `set_extra_scanlines` (overclock) | yes: CPU time per frame | option |

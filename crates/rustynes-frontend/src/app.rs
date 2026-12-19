@@ -621,9 +621,20 @@ fn push_ppu_hardware_config(config: &crate::config::Config, nes: &mut Nes) {
 }
 
 /// v3.8.0 — push the chip-revision options that are safe to change mid-game:
-/// the 2A03's unexpected reload DMA (ACC-10). Off by default.
-const fn push_chip_revisions(config: &crate::config::Config, nes: &mut Nes) {
+/// the 2A03's unexpected reload DMA (ACC-10) and the MMC5A (AO-12). Both are
+/// off by default.
+fn push_chip_revisions(config: &crate::config::Config, nes: &mut Nes) {
+    use rustynes_core::rustynes_mappers::Mmc5Revision;
     nes.set_dmc_unexpected_reload(config.emulation.dmc_unexpected_reload);
+    let mmc5 = if config.emulation.mmc5a {
+        Mmc5Revision::Mmc5A
+    } else {
+        Mmc5Revision::Mmc5
+    };
+    // Compared first: setting the letterless chip drops a running timer.
+    if nes.mmc5_revision() != mmc5 {
+        nes.set_mmc5_revision(mmc5);
+    }
 }
 
 /// v2.9.8 — the `[emulation] famicom_console` choice as a
