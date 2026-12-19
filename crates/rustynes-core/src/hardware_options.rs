@@ -955,6 +955,30 @@ mod tests {
         }
     }
 
+    /// v3.8.0: a player's four screens on a board that only has the header's two
+    /// travel like any other mirroring override. A movie records these bytes and
+    /// replays through `apply_live`; a netplay session compares them.
+    #[test]
+    fn four_screens_travel_with_the_options() {
+        let mut rom = synth_nrom();
+        rom[6] = 0xE1; // 206, vertical
+        rom[7] = 0xC0;
+        let mut recorded = Nes::from_rom(&rom).expect("mapper 206");
+        let plain = HardwareOptions::capture(&recorded);
+        recorded.set_mirroring_override(Some(Mirroring::FourScreen));
+        let options = HardwareOptions::capture(&recorded);
+        assert_eq!(plain.differences(&options), ["mirroring override"]);
+
+        let back = HardwareOptions::read_from(&mut BinReader::new(&options.to_bytes())).unwrap();
+        assert_eq!(back, options);
+        let mut replay = Nes::from_rom(&rom).expect("mapper 206");
+        assert!(replay.four_screen_ram_mut().is_none());
+        back.apply_live(&mut replay).unwrap();
+        assert!(replay.four_screen_ram_mut().is_some());
+        plain.apply_live(&mut replay).unwrap();
+        assert!(replay.four_screen_ram_mut().is_none());
+    }
+
     /// v3.7.4 (MD-3): the open-bus decay is recorded, defaults to the cold
     /// 2C02G `ppudecay` reading, round-trips through a console, and a value
     /// the core would clamp is refused rather than replayed differently.

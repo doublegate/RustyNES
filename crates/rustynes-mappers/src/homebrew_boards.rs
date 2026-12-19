@@ -398,6 +398,10 @@ impl Mapper for MagicFloor218 {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         Some(self.ciram[self.nt_offset(addr)])
     }
@@ -798,6 +802,10 @@ impl Mapper for Gtrom111 {
     }
 
     fn nametable_unfolded(&self) -> bool {
+        true
+    }
+
+    fn serves_nametables(&self) -> bool {
         true
     }
 
@@ -1492,6 +1500,10 @@ impl Mapper for Unrom512M30 {
     }
 
     fn nametable_unfolded(&self) -> bool {
+        self.four_screen_offset(0x2000).is_some()
+    }
+
+    fn serves_nametables(&self) -> bool {
         self.four_screen_offset(0x2000).is_some()
     }
 

@@ -493,6 +493,17 @@ pub trait Mapper: Send {
     /// Write a byte to the PPU address space `$0000-$3FFF`.
     fn ppu_write(&mut self, addr: u16, value: u8);
 
+    /// Whether this board can answer nametable reads from its own memory, in any
+    /// register state ([`Self::nametable_fetch`] returning `Some`).
+    ///
+    /// Such a board decides itself what each of the four tables shows, so a
+    /// player's override to four screens has nothing to correct there (v3.8.0,
+    /// ADR 0031). Fixed for the life of the board. `true` wherever the fetch can
+    /// return a byte, which `nametable_peek_changes_nothing` checks.
+    fn serves_nametables(&self) -> bool {
+        false
+    }
+
     /// Optionally synthesize a nametable byte for `addr` ($2000-$3EFF).
     ///
     /// When the mapper returns `Some(v)`, the PPU uses `v` directly and
@@ -593,10 +604,10 @@ pub trait Mapper: Send {
     /// console-side VRAM.
     ///
     /// Default impl applies the mirroring reported by [`Mapper::current_mirroring`]
-    /// via [`crate::Mirroring::physical_bank`]. Mappers with on-cart 4-screen
-    /// VRAM (Gauntlet, Rad Racer II) can override this; the lockstep bus
-    /// will trampoline the read/write back through the mapper for any offset
-    /// outside `0..0x800` if needed (Phase 4).
+    /// via [`crate::Mirroring::physical_bank`]. A four-screen board needs no
+    /// override: while it reports [`crate::Mirroring::FourScreen`] and leaves
+    /// [`Self::nametable_fetch`] alone, the bus answers `$2800-$2FFF` from 2 KiB
+    /// of its own and this hook is asked only for `$2000-$27FF` (v3.8.0).
     #[allow(clippy::cast_possible_truncation)]
     fn nametable_address(&self, addr: u16) -> u16 {
         const NAMETABLE_SIZE: u16 = 0x0400;
@@ -1588,6 +1599,10 @@ mod caps_tests {
                     mapper.ppu_read(0x0000);
                     let saved = mapper.save_state();
                     let peeked = mapper.nametable_peek(addr);
+                    assert!(
+                        peeked.is_none() || mapper.serves_nametables(),
+                        "mapper {id} answers ${addr:04X} and does not say so"
+                    );
                     assert_eq!(
                         mapper.save_state(),
                         saved,
@@ -1603,6 +1618,13 @@ mod caps_tests {
             checked += 1;
         }
         assert!(checked > 170, "only {checked} boards were checked");
+        // A board that answers only after a register write the loop above does not
+        // make (`$5105`, `$D000.5`, ...).
+        for id in [5u16, 6, 19, 35, 68, 90, 209, 211, 512] {
+            let rom = u8::try_from(id).map_or_else(|_| nes2(id), synth_rom);
+            let (_, mapper) = parse(&rom).expect("parses");
+            assert!(mapper.serves_nametables(), "mapper {id}");
+        }
         // The ones with a nametable hook of their own are among them.
         for id in [595, 682] {
             assert!(past_255.contains(&id), "mapper {id}: {past_255:?}");

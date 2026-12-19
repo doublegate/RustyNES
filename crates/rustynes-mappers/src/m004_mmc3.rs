@@ -1236,8 +1236,8 @@ impl Mapper for Mmc3 {
 
     fn nametable_address(&self, addr: u16) -> u16 {
         // For 2 KiB CIRAM (the bus's PPU vram) the offset must fit in 0..0x800.
-        // For 4-screen we keep the full 4 KiB on-cart and serve via ppu_read/write,
-        // so the bus's CIRAM index does not matter — just return a canonical 0.
+        // On a 4-screen board the bus answers `$2800-$2FFF` itself (v3.8.0), so
+        // this is asked for the first two tables only, which are CIRAM's pages.
         let off = self.nametable_offset(addr);
         u16::try_from(off & 0x07FF).unwrap_or(0)
     }
