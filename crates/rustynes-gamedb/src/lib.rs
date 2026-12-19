@@ -233,12 +233,18 @@ fn parse_row_from(line: &str, zero_mapper_is_unset: bool) -> Option<GameDbEntry>
 /// `RwLock`). The vendored base alone is reachable via [`vendored_entry`].
 #[must_use]
 pub fn entry_for_crc(crc: u32) -> Option<GameDbEntry> {
-    if let Ok(overlay) = user_overlay().read()
-        && let Ok(i) = overlay.binary_search_by_key(&crc, |e| e.crc)
-    {
-        return Some(overlay[i].clone());
+    if let Some(entry) = user_entry(crc) {
+        return Some(entry);
     }
     vendored_entry(crc).cloned()
+}
+
+/// The player's own entry for a ROM, from the editor, without the vendored base.
+#[must_use]
+pub fn user_entry(crc: u32) -> Option<GameDbEntry> {
+    let overlay = user_overlay().read().ok()?;
+    let i = overlay.binary_search_by_key(&crc, |e| e.crc).ok()?;
+    Some(overlay[i].clone())
 }
 
 /// The entry the **load path** applies to a ROM whose header-excluded CRC32 is
@@ -287,10 +293,8 @@ pub fn entry_for_crc(crc: u32) -> Option<GameDbEntry> {
 /// [`apply_header_overrides`]).
 #[must_use]
 pub fn load_time_entry(crc: u32, header: &[u8]) -> Option<GameDbEntry> {
-    if let Ok(overlay) = user_overlay().read()
-        && let Ok(i) = overlay.binary_search_by_key(&crc, |e| e.crc)
-    {
-        return Some(overlay[i].clone());
+    if let Some(entry) = user_entry(crc) {
+        return Some(entry);
     }
     let mut entry = vendored_entry(crc)?.clone();
     let is_nes2 = header.len() >= 16 && &header[0..4] == b"NES\x1A" && (header[7] & 0x0C) == 0x08;
@@ -830,17 +834,65 @@ pub fn correct_rom(bytes: &mut [u8]) -> Option<u32> {
 /// corrupts its rendering -- Wizards & Warriors' row froze the game (ADR 0031)
 /// -- so the guard is the load-bearing half, not the lookup.
 ///
+/// The vendored table's word also ends there (v3.8.0): it never gives a Vs. System
+/// anything, whose cabinet shows four screens whatever the cartridge's pads say,
+/// and it never gives any board four screens ([`database_mirroring`]). An entry the
+/// player wrote in the editor goes through [`set_player_mirroring`] instead.
+///
 /// Returns `true` when an override was applied. A host running a Vs.
 /// `DualSystem` cabinet calls it on each of the two consoles (v2.9.8; until
 /// then no host corrected a cabinet's consoles at all).
 pub fn correct_console(nes: &mut rustynes_core::Nes, crc: u32) -> bool {
-    if let Some(m) = mirroring_for_crc(crc)
-        && nes.mapper_has_hardwired_mirroring()
-    {
-        nes.set_mirroring_override(Some(m));
-        return true;
+    if let Some(entry) = user_entry(crc) {
+        return entry.mirroring.is_some() && set_player_mirroring(nes, entry.mirroring).is_ok();
     }
-    false
+    let correction = database_mirroring(nes, crc);
+    if correction.is_some() {
+        nes.set_mirroring_override(correction);
+    }
+    correction.is_some()
+}
+
+/// The mirroring the vendored table corrects on this console, if any.
+///
+/// `FourScreen` is never taken from it. The table has it for 13 images, and it is
+/// wrong for some: the mapper 0 row `38810A91` is a board wired for vertical
+/// mirroring, which got exactly that while four screens had no RAM behind them.
+/// The header's own bit, and the player, are the two ways to four screens.
+#[must_use]
+pub fn database_mirroring(nes: &rustynes_core::Nes, crc: u32) -> Option<Mirroring> {
+    vendored_entry(crc)?.mirroring.filter(|&m| {
+        m != Mirroring::FourScreen && nes.mapper_has_hardwired_mirroring() && !nes.is_vs_system()
+    })
+}
+
+/// Set the mirroring the player chose for this game, or clear it with `None`.
+///
+/// Four screens are allowed on every board whose nametables are the console's
+/// (v3.8.0, ADR 0031): a cartridge with that RAM has nothing left for a mirroring
+/// register to switch, so the two cannot disagree, and a header without the bit is
+/// the case the setting is for. Any other value needs a board with hardwired
+/// mirroring, as from the database.
+///
+/// # Errors
+///
+/// Says why the board does not take the value, for the player to read. The
+/// console is then unchanged.
+pub fn set_player_mirroring(
+    nes: &mut rustynes_core::Nes,
+    mirroring: Option<Mirroring>,
+) -> Result<(), &'static str> {
+    match mirroring {
+        Some(Mirroring::FourScreen) if nes.mapper_serves_nametables() => {
+            return Err("this cartridge has its own screen memory, so FourScreen does nothing");
+        }
+        Some(m) if m != Mirroring::FourScreen && !nes.mapper_has_hardwired_mirroring() => {
+            return Err("this cartridge switches its mirroring itself; only FourScreen can be set");
+        }
+        _ => {}
+    }
+    nes.set_mirroring_override(mirroring);
+    Ok(())
 }
 
 /// Test support for the hosts' load-path tests (feature `test-support`):
@@ -1585,11 +1637,85 @@ mod tests {
         assert!(correct_console(&mut nes, crc));
         assert_eq!(nes.mirroring_override(), Some(Mirroring::Vertical));
 
+        // The same cartridge in a Vs. System is left alone (v3.8.0): the cabinet
+        // has four screens of its own.
+        let mut arcade = bytes.clone();
+        arcade[7] |= 0x01;
+        let mut arcade = Nes::from_rom(&arcade).expect("the same board");
+        assert!(arcade.is_vs_system() && arcade.mapper_has_hardwired_mirroring());
+        assert!(!correct_console(&mut arcade, crc));
+        assert_eq!(arcade.mirroring_override(), None);
+
         // Idempotent: a second pass over corrected bytes changes nothing (the
         // desktop's startup path can reach the correction twice).
         let mut again = bytes.clone();
         assert_eq!(correct_rom(&mut again), Some(crc));
         assert_eq!(again, bytes);
+    }
+
+    /// Who may ask for which mirroring, by board (v3.8.0, ADR 0031).
+    #[test]
+    fn only_the_player_gives_a_board_four_screens() {
+        use rustynes_core::Nes;
+        use rustynes_core::rustynes_mappers::Mirroring::{FourScreen, Horizontal};
+
+        // The player's entries are process-wide. No other test here writes one or
+        // looks up these two CRCs, and none sets the directory they are saved to;
+        // a failed assertion must not leave one behind.
+        struct Forget(u32);
+        impl Drop for Forget {
+            fn drop(&mut self) {
+                let _ = remove_user_entry(self.0);
+            }
+        }
+
+        let build = |mapper: u16, crc| {
+            let m = mapper.to_le_bytes();
+            let mut header = [0u8; 16];
+            header[..4].copy_from_slice(b"NES\x1A");
+            header[4] = 2;
+            header[5] = 1;
+            header[6] = (m[0] << 4) | 1;
+            header[7] = (m[0] & 0xF0) | 0x08;
+            header[8] = m[1];
+            Nes::from_rom(&test_support::image_with_crc(header, crc)).expect("builds")
+        };
+        // The table says four screens for both; the header, vertical.
+        for (mapper, crc) in [(0, 0x3881_0A91), (206, 0xEC96_8C51)] {
+            assert_eq!(mirroring_for_crc(crc), Some(FourScreen));
+            let mut nes = build(mapper, crc);
+            assert!(!correct_console(&mut nes, crc), "mapper {mapper}");
+            assert_eq!(nes.mirroring_override(), None);
+
+            // The same, chosen by the player.
+            assert_eq!(set_player_mirroring(&mut nes, Some(FourScreen)), Ok(()));
+            assert_eq!(nes.mirroring_override(), Some(FourScreen));
+            assert_eq!(set_player_mirroring(&mut nes, None), Ok(()));
+            assert_eq!(nes.mirroring_override(), None);
+
+            // And read back from the editor's file at load.
+            let _forget = Forget(crc);
+            let mut entry = vendored_entry(crc).unwrap().clone();
+            upsert_user_entry(entry.clone()).unwrap();
+            assert!(correct_console(&mut nes, crc), "mapper {mapper}");
+            assert_eq!(nes.mirroring_override(), Some(FourScreen));
+            entry.mirroring = None;
+            upsert_user_entry(entry).unwrap();
+            assert!(!correct_console(&mut build(mapper, crc), crc));
+        }
+        // The other values keep to hardwired boards.
+        assert!(set_player_mirroring(&mut build(0, 1), Some(Horizontal)).is_ok());
+        for mapper in [4, 7, 206] {
+            let mut nes = build(mapper, 1);
+            assert!(set_player_mirroring(&mut nes, Some(Horizontal)).is_err());
+            assert_eq!(nes.mirroring_override(), None, "mapper {mapper}");
+        }
+        // Boards with screen memory of their own.
+        for mapper in [5, 19, 68, 682] {
+            let mut nes = build(mapper, 1);
+            assert!(set_player_mirroring(&mut nes, Some(FourScreen)).is_err());
+            assert_eq!(nes.mirroring_override(), None, "mapper {mapper}");
+        }
     }
 
     /// Not an iNES image: nothing to correct, and `None` rather than an error,

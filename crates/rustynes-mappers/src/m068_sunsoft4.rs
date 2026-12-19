@@ -300,6 +300,10 @@ impl Mapper for Sunsoft4 {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         if self.nt_rom_mode && (0x2000..=0x2FFF).contains(&(addr & 0x3FFF)) {
             Some(self.chr_nt_byte(addr & 0x2FFF))

@@ -455,6 +455,14 @@ impl Nes {
         self.bus.ppu.vram_mut()
     }
 
+    /// The nametable RAM behind `$2800-$2FFF` on a four-screen machine (v3.8.0):
+    /// the other 2 KiB beside [`Self::vram`], on the cartridge or in the Vs.
+    /// cabinet. `None` on a two-screen machine, and on a board that keeps its
+    /// nametables itself.
+    pub fn four_screen_ram_mut(&mut self) -> Option<&mut [u8]> {
+        self.bus.four_screen_ram_mut()
+    }
+
     /// Build a new emulator from raw ROM bytes (iNES 1.0 or NES 2.0).
     ///
     /// # Errors
@@ -1442,7 +1450,9 @@ impl Nes {
     /// provenance panel can go from "this pixel's tile came from `$2002`" to
     /// "and instruction X wrote that byte" without reimplementing mirroring.
     ///
-    /// Returns `None` for an address outside the nametable window.
+    /// Returns `None` for an address outside the nametable window, and for
+    /// `$2800-$2FFF` on a four-screen machine whose second 2 KiB the bus holds
+    /// (v3.8.0): no CIRAM byte is behind it.
     ///
     /// # Boards with mapper-supplied nametable memory
     ///
@@ -1462,7 +1472,8 @@ impl Nes {
             return None;
         }
         let nt_addr = if a >= 0x3000 { a - 0x1000 } else { a };
-        Some((self.bus.resolve_nametable_address(nt_addr) as usize) & 0x07FF)
+        let offset = self.bus.resolve_nametable_address(nt_addr)?;
+        Some(usize::from(offset) & 0x07FF)
     }
 
     /// v1.1.0 beta.3 (T-110-E2) — start/stop the Lua bus-access log. While on,
@@ -2591,7 +2602,7 @@ impl Nes {
     /// so the determinism / `AccuracyCoin` contract and the core test suites are
     /// unaffected (they never set it). Persisted in the save-state. Does not
     /// affect mappers with on-cart VRAM (4-screen).
-    pub const fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
+    pub fn set_mirroring_override(&mut self, m: Option<rustynes_mappers::Mirroring>) {
         self.bus.set_mirroring_override(m);
     }
 
@@ -2614,6 +2625,14 @@ impl Nes {
     #[must_use]
     pub fn mapper_has_hardwired_mirroring(&self) -> bool {
         self.bus.mapper_has_hardwired_mirroring()
+    }
+
+    /// Whether the board answers nametable reads from its own memory, so that an
+    /// override to four screens has no effect on it (v3.8.0). See
+    /// [`rustynes_mappers::Mapper::serves_nametables`].
+    #[must_use]
+    pub fn mapper_serves_nametables(&self) -> bool {
+        self.bus.mapper_serves_nametables()
     }
 
     /// Write a byte directly into CPU work RAM (`$0000-$1FFF`). Used by the

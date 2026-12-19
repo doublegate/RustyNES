@@ -726,6 +726,10 @@ impl Mapper for Namco163 {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     // The PPU fetches nametables through these three hooks, never through
     // `ppu_read`/`ppu_write` (`Bus`, `PpuBusAdapter`). Without them the
     // `$C000-$DFFF` CHR-ROM pages and CIRAM-as-CHR worked only when a test

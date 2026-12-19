@@ -83,6 +83,9 @@ pub mod tag {
     /// The EPSM: the YMF288 and its port (v3.7.5). Written only when the
     /// cartridge names the board.
     pub const EPSM: [u8; 4] = *b"EPSM";
+    /// v3.8.0 — the nametable RAM behind `$2800-$2FFF` of a four-screen board.
+    /// Written only for such a board.
+    pub const NT4: [u8; 4] = *b"NT4 ";
     /// Optional UI thumbnail (128x120 RGBA8 nearest-neighbor of the current
     /// framebuffer). NOT part of the deterministic save-state contract --
     /// frontends use it for slot pickers. See ADR 0003.
