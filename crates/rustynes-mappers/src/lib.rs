@@ -735,7 +735,8 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 h.prg_ram_window() as usize
             };
-            let mmc5 = Mmc5::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes)
+            // `$5105` arranges the nametables; no MMC5 board has four of RAM.
+            let mmc5 = Mmc5::new(prg_rom, chr_rom, h.mirroring.two_screen(), prg_ram_bytes)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(mmc5)
         }
@@ -1175,13 +1176,24 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // silicon on a Nintendo Vs. System board. Banking is byte-identical
             // to mapper 75 (VRC1); the console type was forced to Vs. System +
             // the 2C03 RGB PPU above (mapper-driven, like mapper 99).
-            let m151 = KonamiVs::new(prg_rom, chr_rom, h.mirroring)
+            // The VRC1's own mirroring bit is kept working although the cabinet's
+            // four screens hide it (`SystemBus`): it is in the save state, and
+            // tells how an older version showed the game (v3.8.0).
+            let m151 = KonamiVs::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m151)
         }
         88 => {
-            // Namco 118 with PPU A12 -> CHR A16 (disjoint 64 KiB halves).
-            let m88 = Namco118::new(prg_rom, chr_rom, h.mirroring, Namco118Board::M88)
+            // Namco 118 with PPU A12 -> CHR A16 (disjoint 64 KiB halves). Before
+            // 154 was numbered, iNES bit 3 ("alternative nametables") told its
+            // one-screen board from this one, as it told 152 from 70
+            // (`INES_Mapper_070`); no mapper 88 board has four screens (v3.8.0).
+            let kind = if h.mirroring == Mirroring::FourScreen {
+                Namco118Board::M154
+            } else {
+                Namco118Board::M88
+            };
+            let m88 = Namco118::new(prg_rom, chr_rom, h.mirroring.two_screen(), kind)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m88)
         }
@@ -1189,8 +1201,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // NAMCOT-3453: mapper 88 plus a one-screen nametable select. The
             // board powers up with whatever the header claims; the game sets it
             // on its first $8000-$FFFF write.
-            let m154 = Namco118::new(prg_rom, chr_rom, h.mirroring, Namco118Board::M154)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            let m154 = Namco118::new(
+                prg_rom,
+                chr_rom,
+                h.mirroring.two_screen(),
+                Namco118Board::M154,
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m154)
         }
         206 => {

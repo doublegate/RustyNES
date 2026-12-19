@@ -3416,7 +3416,11 @@ functions in `rustynes-gamedb`, and every platform calls both, in this order:
 `correct_rom(&mut bytes)` rewrites the header (the lookup above, then
 `apply_header_overrides`) and returns the header-excluded CRC32; the console is
 built from the corrected bytes; `correct_console(&mut nes, crc)` applies the
-mirroring override, only on a board whose mirroring is hardwired (ADR 0031). The
+mirroring override, only on a board whose mirroring is hardwired (ADR 0031), and
+not on a Vs. System, which always has four screens (v3.8.0). The vendored table
+never gives four screens; the player's own entry or `<rom>.json` may, on any
+board without nametable memory of its own (`set_player_mirroring`; ADR 0031,
+addendum). The
 callers are the desktop's File-menu and CLI paths (through
 `apply_game_db_header_overrides` / `apply_game_db`), both browser builds, the
 Android / iOS bridge (`rustynes-mobile`'s `build_console`), the libretro core

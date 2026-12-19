@@ -171,6 +171,10 @@ impl Mapper for Irem77 {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         // Consume the nametable read from on-cart 4-screen RAM.
         Some(self.nt_ram[Self::nt_offset(addr)])

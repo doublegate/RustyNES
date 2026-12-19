@@ -594,6 +594,10 @@ impl Mapper for SuperMagicCard {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         (!self.ciram_nametables()).then(|| self.chr[self.nt_chr_offset(addr)])
     }

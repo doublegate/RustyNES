@@ -423,10 +423,10 @@ pub(crate) fn apply_game_db_header_overrides(bytes: &mut [u8]) -> Option<u32> {
 /// final say. A no-op for `None` or an inert overlay, so the default path is
 /// byte-identical.
 ///
-/// A static mirroring override is valid only on a board with hardwired
-/// mirroring; on a mapper-controlled board (MMC1, MMC3, ...) it corrupts
-/// rendering, so it is declined there with a note -- the hazard ADR 0031 and
-/// `rustynes_gamedb::correct_console` guard against.
+/// Which values a board takes is [`crate::game_db::set_player_mirroring`]'s to
+/// say: four screens nearly everywhere, the others only on a board with hardwired
+/// mirroring, because on one that switches its own (MMC1, MMC3, ...) they corrupt
+/// rendering (ADR 0031). A value it declines is noted on the console.
 ///
 /// v2.9.9 (NF-23): one function for both native load paths. The command-line
 /// load had its own copy WITHOUT the guard, so `rustynes game.nes` applied an
@@ -441,19 +441,28 @@ fn apply_per_game_overlay(nes: &mut Nes, cfg: Option<&crate::per_game::PerGameCo
         .mirroring
         .as_deref()
         .and_then(crate::per_game::mirroring_from_token)
+        && let Err(why) = crate::game_db::set_player_mirroring(nes, Some(m))
     {
-        if nes.mapper_has_hardwired_mirroring() {
-            nes.set_mirroring_override(Some(m));
-        } else {
-            eprintln!(
-                "rustynes: ignoring per-game mirroring override ({m:?}) — this \
-                 mapper controls its own mirroring; a static override would \
-                 corrupt rendering"
-            );
-        }
+        eprintln!("rustynes: ignoring per-game mirroring override ({m:?}): {why}");
     }
     if let Some(dip) = cfg.dip_switches {
         nes.set_vs_dip(dip);
+    }
+}
+
+/// Tell the tool windows which ROM is loaded.
+///
+/// v1.2.0 (B4) — the ROM-database editor keys its overlay on the header-excluded
+/// CRC. v2.1.3 — the Game Genie picklist matches on either that or the full-file
+/// (No-Intro) CRC, so any dump variant of the loaded game finds its codes.
+///
+/// v3.8.0: one function for both load paths. A game given on the command line, and
+/// every game in the browser, is installed by `finish_start_nes`, which set
+/// neither, so the editor said "No cartridge loaded" over a running game.
+fn key_tools_on_rom(debugger: Option<&mut DebuggerOverlay>, bytes: &[u8]) {
+    if let Some(debugger) = debugger {
+        debugger.set_rom_crc(crate::game_db::rom_crc32(bytes));
+        debugger.set_rom_crc_full(crate::game_db::rom_crc32_full(bytes));
     }
 }
 
@@ -2485,15 +2494,7 @@ impl App {
         } else {
             None
         };
-        // v1.2.0 (B4) — let the ROM-database editor key its overlay on this ROM.
-        // v2.1.3 — also stash the full-file (No-Intro) CRC so the Game Genie
-        // picklist matches on either key (any dump variant of the loaded game).
-        let rom_crc = crate::game_db::rom_crc32(&bytes);
-        let rom_crc_full = crate::game_db::rom_crc32_full(&bytes);
-        if let Some(debugger) = self.debugger.as_mut() {
-            debugger.set_rom_crc(rom_crc);
-            debugger.set_rom_crc_full(rom_crc_full);
-        }
+        key_tools_on_rom(self.debugger.as_mut(), &bytes);
 
         self.rom_label = loaded_bundle.as_ref().map_or_else(
             || {
@@ -10916,6 +10917,7 @@ impl App {
         self.apply_vs_db(&mut nes);
         // v1.1.0 beta.1 (T-110-B4) — per-game nametable mirroring override.
         Self::apply_game_db(&mut nes, &self.rom_bytes);
+        key_tools_on_rom(self.debugger.as_mut(), &self.rom_bytes);
         // v1.7.0 "Forge" Workstream H4 — the per-game overlay's
         // post-construction settings (mirroring / Vs. DIP) for the startup ROM
         // too, layered on top of the game-DB / Vs.-DB results above. Its
@@ -15074,8 +15076,8 @@ mod tests {
     /// static override corrupts), and it resolved the overlay with no ROM path,
     /// so a `<rom>.json` beside the ROM corrected the header but not the
     /// mirroring or DIP. `App` needs a window, so this pins the shape: exactly
-    /// one production call of `set_mirroring_override`, inside the shared
-    /// function and behind the hardwired check, and no path-less resolve.
+    /// one production call that sets a mirroring, the checked one, inside the
+    /// shared function, and no path-less resolve.
     #[test]
     fn the_per_game_overlay_is_applied_through_one_guarded_function() {
         const APP_SRC: &str = include_str!("app.rs");
@@ -15090,6 +15092,11 @@ mod tests {
         );
         assert_eq!(
             prod.matches(".set_mirroring_override(").count(),
+            0,
+            "a load path sets the per-game mirroring unchecked"
+        );
+        assert_eq!(
+            prod.matches("set_player_mirroring(").count(),
             1,
             "a load path sets the per-game mirroring outside the shared function"
         );
@@ -15097,11 +15104,13 @@ mod tests {
             .split_once("fn apply_per_game_overlay(")
             .map(|(_, rest)| rest.split_once(" fn ").map_or(rest, |(b, _)| b))
             .expect("the shared per-game function exists");
-        let guard = body
-            .find("mapper_has_hardwired_mirroring()")
-            .expect("the shared function checks for hardwired mirroring");
-        let set = body.find(".set_mirroring_override(").expect("and sets it");
-        assert!(guard < set, "the check must come before the override");
+        assert!(body.contains("set_player_mirroring("));
+        assert_eq!(
+            prod.matches("key_tools_on_rom(self.debugger.as_mut()")
+                .count(),
+            2,
+            "both load paths tell the ROM Database editor which game is loaded"
+        );
         assert_eq!(
             prod.matches("apply_per_game_overlay(&mut nes").count(),
             2,
@@ -15143,6 +15152,18 @@ mod tests {
         assert!(!mmc3.mapper_has_hardwired_mirroring(), "fixture: MMC3");
         apply_per_game_overlay(&mut mmc3, Some(&cfg));
         assert_eq!(mmc3.mirroring_override(), None, "MMC3 declines it");
+
+        // Four screens are the exception (v3.8.0): the board's own register has
+        // nothing to switch on a cartridge with that RAM.
+        cfg.overrides.mirroring = Some("FourScreen".into());
+        apply_per_game_overlay(&mut mmc3, Some(&cfg));
+        assert_eq!(
+            mmc3.mirroring_override(),
+            Some(rustynes_core::rustynes_mappers::Mirroring::FourScreen)
+        );
+        let mut mmc5 = Nes::from_rom(&rom(5)).unwrap();
+        apply_per_game_overlay(&mut mmc5, Some(&cfg));
+        assert_eq!(mmc5.mirroring_override(), None, "MMC5 has its own");
 
         let mut untouched = Nes::from_rom(&rom(0)).unwrap();
         apply_per_game_overlay(&mut untouched, None);

@@ -188,6 +188,10 @@ impl Mapper for SachenShero {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     /// The four pages are on the cartridge (the MMC3 core holds them), so the PPU
     /// never uses its own.
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
