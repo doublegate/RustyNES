@@ -4569,6 +4569,18 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.load_tas_project();
                 }
+                // In its place among the file requests: a name left by a click
+                // on Save belongs in the file, and one left by a click on Load
+                // to the project being replaced.
+                TasRequest::SetBranchText { idx, text } => {
+                    let editor = self
+                        .debugger
+                        .as_mut()
+                        .and_then(DebuggerOverlay::tas_editor_mut);
+                    if let Some(ed) = editor {
+                        ed.set_branch_text(idx, text);
+                    }
+                }
                 edit => edits.push(edit),
             }
         }
@@ -4634,9 +4646,6 @@ impl App {
                         input_dirty = false;
                     }
                 }
-                TasRequest::SetBranchText { idx, text } => {
-                    ed.set_branch_text(idx, text);
-                }
                 TasRequest::MergeBranch { from, first, last } => {
                     let changed = ed.merge_timelines(Some(from), None, first..=last);
                     input_dirty |= changed.is_some_and(|n| n > 0);
@@ -4650,7 +4659,9 @@ impl App {
                 // editor next seeks / records across them.
                 TasRequest::SetForcedGreenzone(range) => ed.set_forced_greenzone_range(range),
                 // Handled in the first pass (outside the lock — they open dialogs).
-                TasRequest::SaveProject | TasRequest::LoadProject => {}
+                TasRequest::SaveProject
+                | TasRequest::LoadProject
+                | TasRequest::SetBranchText { .. } => {}
             }
         }
         // Flush the batched input/timeline edits with one deterministic re-seek so

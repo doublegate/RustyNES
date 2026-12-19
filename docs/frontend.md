@@ -2508,8 +2508,10 @@ was forked from, and any two timelines can be compared and merged
 - **The panel** indents the branches as a tree, underlines the current one, and
   numbers them from 1 as Lua does. *Diff* compares a branch with the working
   timeline; a click on a run selects it for *Merge*, which copies it from the
-  branch into the working timeline. The compare closes when a delete or another
-  project renumbers the branches.
+  branch into the working timeline, as far as the branch goes; a run past its end
+  cannot be selected. The compare closes when a delete or another project
+  renumbers the branches. A name is applied once, when its field is left or the
+  panel is closed, and before anything the same click asks for, a save included.
 - **The project file** (`.rnmproj`) is version 3: each branch adds its parent and
   text, and the file ends with the current branch. Versions 1 and 2 still load,
   with every branch a root. A parent must come before its child, so a file

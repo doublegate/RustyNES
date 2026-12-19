@@ -218,6 +218,63 @@ impl TasStudioPanelState {
     fn emit(&mut self, req: TasRequest) {
         self.requests.push(req);
     }
+
+    /// What is being typed as the name of branch `idx`, if anything. A branch
+    /// is its number and the numbering that belongs to, so after a delete what
+    /// was typed is not shown for whichever branch has the number now.
+    fn typed_name(&self, editor: &TasEditor, idx: usize) -> Option<&str> {
+        let n = self.naming.as_ref()?;
+        ((n.numbering, n.branch) == (editor.branch_numbering(), idx)).then_some(&n.text)
+    }
+
+    /// Keep what has been typed as the name of branch `idx` so far.
+    fn type_name(&mut self, editor: &TasEditor, idx: usize, text: String) {
+        if self.typed_name(editor, idx).is_none() {
+            self.leave_name(editor);
+        }
+        self.naming = Some(Naming {
+            numbering: editor.branch_numbering(),
+            branch: idx,
+            text,
+        });
+    }
+
+    /// The name field was left, or is gone with the panel: send what was typed,
+    /// once, if it is a change and its branch is still there under that number.
+    fn leave_name(&mut self, editor: &TasEditor) {
+        let Some(Naming {
+            numbering,
+            branch: idx,
+            text,
+        }) = self.naming.take()
+        else {
+            return;
+        };
+        if numbering == editor.branch_numbering()
+            && editor.branch(idx).is_some_and(|b| b.text != text)
+        {
+            // Before whatever the click that left the field asked for: a delete
+            // would renumber the branches first.
+            self.requests
+                .insert(0, TasRequest::SetBranchText { idx, text });
+        }
+    }
+
+    /// The panel was not drawn in this pass. If it is not in a window of its
+    /// own either, a name being typed has nowhere left to be finished.
+    pub(super) fn not_drawn(
+        &mut self,
+        detached: &std::collections::HashSet<&'static str>,
+        editor: Option<&TasEditor>,
+    ) {
+        // A pass that draws one detached window draws no other panel.
+        if super::current_detach_target().is_none()
+            && !detached.contains(WINDOW)
+            && let Some(editor) = editor
+        {
+            self.leave_name(editor);
+        }
+    }
 }
 
 /// Toggle one `button` of `port` in `input`, returning the edited frame.
@@ -291,7 +348,9 @@ fn row_tint(kind: RowKind) -> Option<egui::Color32> {
 /// extend the movie by painting into the future.
 const FUTURE_PAD: usize = 8;
 
-#[allow(clippy::too_many_lines)]
+/// The panel's window id.
+const WINDOW: &str = "tas";
+
 pub fn show(
     ctx: &egui::Context,
     detached: &mut std::collections::HashSet<&'static str>,
@@ -299,10 +358,11 @@ pub fn show(
     state: &mut TasStudioPanelState,
     editor: Option<&TasEditor>,
 ) {
+    let mut drawn = false;
     super::detachable_window(
         ctx,
         detached,
-        "tas",
+        WINDOW,
         "TAStudio",
         super::WindowCfg {
             default_size: Some([460.0, 520.0]),
@@ -315,6 +375,7 @@ pub fn show(
                 ui.weak("No TAStudio session. Load a ROM and open TAStudio from Tools.");
                 return;
             };
+            drawn = true;
 
             // Follow-cursor: when enabled, auto-scroll to the cursor row only
             // when it actually advances (playback / seek), so a manual scroll
@@ -333,6 +394,10 @@ pub fn show(
             grid(ui, state, editor);
         },
     );
+    if !drawn {
+        // Collapsed, or closed by its own button.
+        state.not_drawn(detached, editor);
+    }
 }
 
 /// v1.8.9 — the input-macro / pattern bank: record a pattern from the cursor and
@@ -480,36 +545,44 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
 /// v3.8.0 — a branch's name. What is typed is kept in the panel and sent once,
 /// when the field is left: each edit of a branch makes the editor's snapshot for
 /// scripts, and an open compare, out of date.
-fn name_field(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor, idx: usize) {
-    let numbering = editor.branch_numbering();
-    let saved = editor.branch(idx).map_or("", |b| b.text.as_str());
-    let mut text = match &state.naming {
-        Some(n) if (n.numbering, n.branch) == (numbering, idx) => n.text.clone(),
-        _ => saved.to_owned(),
-    };
+fn name_field(
+    ui: &mut egui::Ui,
+    state: &mut TasStudioPanelState,
+    editor: &TasEditor,
+    idx: usize,
+) -> egui::Response {
+    let saved = || editor.branch(idx).map_or("", |b| b.text.as_str());
+    let typed = state.typed_name(editor, idx);
+    let mut text = typed.unwrap_or_else(saved).to_owned();
     let field = ui.add(
         egui::TextEdit::singleline(&mut text)
             // Its own identity, so a delete does not hand the focus to whichever
             // branch moves into this row.
-            .id_salt(("tas_branch_name", numbering, idx))
+            .id_salt(("tas_branch_name", editor.branch_numbering(), idx))
             .hint_text("name")
             .desired_width(90.0),
     );
     if field.changed() {
-        state.naming = Some(Naming {
-            numbering,
-            branch: idx,
-            text: text.clone(),
-        });
+        state.type_name(editor, idx, text);
     }
-    let ours = |n: &mut Naming| (n.numbering, n.branch) == (numbering, idx);
-    if field.lost_focus() && state.naming.take_if(ours).is_some() && text != saved {
-        // Before whatever the click that left the field asked for: a delete
-        // would renumber the branches first.
-        state
-            .requests
-            .insert(0, TasRequest::SetBranchText { idx, text });
+    // Not `lost_focus`: a panel moved to its own window, or back, is drawn by
+    // another egui context, where the field never had it.
+    if !field.has_focus() && state.typed_name(editor, idx).is_some() {
+        state.leave_name(editor);
     }
+    field
+}
+
+/// The frames to select for a merge when a run of differing frames is picked:
+/// as much of it as a branch of `held` frames has, or `None` if it ends sooner.
+fn mergeable((first, last): (usize, usize), held: usize) -> Option<(usize, usize)> {
+    (first < held).then(|| (first, last.min(held - 1)))
+}
+
+/// Whether merging these frames from a branch of `held` frames copies what they
+/// say: they are in order and the branch has all of them.
+const fn can_merge((first, last): (usize, usize), held: usize) -> bool {
+    first <= last && last < held
 }
 
 fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) {
@@ -599,15 +672,17 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
             from + 1,
             compare.runs.len()
         ));
-        for &(first, last) in compare.runs.iter().take(LISTED) {
-            // The branch ends before this run: there is nothing to merge.
+        for &run in compare.runs.iter().take(LISTED) {
+            let (first, last) = run;
+            // `None` if the branch ends before this run.
+            let frames = mergeable(run, held);
             let button = egui::Button::new(format!("{first}-{last}")).small();
             if ui
-                .add_enabled(first < held, button)
+                .add_enabled(frames.is_some(), button)
                 .on_disabled_hover_text("The branch has no input there")
                 .clicked()
             {
-                select = Some((first, last));
+                select = frames;
             }
         }
         if compare.runs.len() > LISTED {
@@ -626,7 +701,10 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
         ui.add(egui::DragValue::new(&mut state.merge_range.1).range(0..=end));
         let (first, last) = state.merge_range;
         if ui
-            .add_enabled(first <= last && last < held, egui::Button::new("Merge"))
+            .add_enabled(
+                can_merge(state.merge_range, held),
+                egui::Button::new("Merge"),
+            )
             .on_hover_text("Copy these input frames from the branch into the working timeline")
             .clicked()
         {
@@ -756,6 +834,8 @@ fn button_cell(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use rustynes_core::Nes;
 
@@ -872,6 +952,164 @@ mod tests {
         let compare = Compare::new(&first, 0).unwrap();
         assert!(compare.refresh(&first).is_some());
         assert!(compare.refresh(&second).is_none());
+    }
+
+    /// An editor with `branches` branches of three frames.
+    fn branched(branches: usize) -> TasEditor {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut ed = TasEditor::new(&nes, 1 << 20, 8);
+        ed.set_input(2, pad(Buttons::A));
+        for _ in 0..branches {
+            ed.create_branch(&mut nes);
+        }
+        ed
+    }
+
+    /// The name fields alone, in a headless egui context.
+    struct Fields {
+        ctx: egui::Context,
+        state: TasStudioPanelState,
+    }
+
+    impl Fields {
+        fn new() -> Self {
+            Self {
+                ctx: egui::Context::default(),
+                state: TasStudioPanelState::default(),
+            }
+        }
+
+        /// Draw one frame with this typed in it; the fields, top to bottom.
+        fn draw(&mut self, ed: &TasEditor, typed: &str) -> Vec<egui::Response> {
+            let mut input = egui::RawInput::default();
+            if !typed.is_empty() {
+                input.events.push(egui::Event::Text(typed.to_owned()));
+            }
+            let mut fields = Vec::new();
+            let mut output = self.ctx.clone().run_ui(input, |ui| {
+                fields = (0..ed.branch_count())
+                    .map(|i| name_field(ui, &mut self.state, ed, i))
+                    .collect();
+            });
+            output.textures_delta.clear(); // nothing paints it
+            fields
+        }
+
+        fn sent(&mut self) -> Vec<(usize, String)> {
+            let named = |r| match r {
+                TasRequest::SetBranchText { idx, text } => (idx, text),
+                other => panic!("{other:?}"),
+            };
+            self.state.take_requests().into_iter().map(named).collect()
+        }
+    }
+
+    /// Nothing is sent while a name is typed, and the whole of it once when the
+    /// field is left, for another field or for nothing.
+    #[test]
+    fn a_name_is_sent_once_when_its_field_is_left() {
+        let ed = branched(2);
+        let mut f = Fields::new();
+        f.draw(&ed, "")[1].request_focus();
+        for typed in ["r", "oute", "", " b"] {
+            f.draw(&ed, typed);
+            assert_eq!(f.sent(), []);
+        }
+        f.draw(&ed, "")[0].request_focus();
+        f.draw(&ed, "x");
+        assert_eq!(f.sent(), [(1, "route b".to_owned())]);
+        f.draw(&ed, "")[0].surrender_focus();
+        f.draw(&ed, "");
+        f.draw(&ed, "");
+        assert_eq!(f.sent(), [(0, "x".to_owned())]);
+    }
+
+    /// A field that is left as it was found asks for nothing.
+    #[test]
+    fn an_unchanged_name_is_not_sent() {
+        let mut ed = branched(1);
+        ed.set_branch_text(0, "ab");
+        let mut state = TasStudioPanelState::default();
+        state.type_name(&ed, 0, "abc".to_owned());
+        state.type_name(&ed, 0, "ab".to_owned());
+        state.leave_name(&ed);
+        assert!(state.take_requests().is_empty() && state.naming.is_none());
+    }
+
+    /// The name goes before the delete that the same click asked for. After it,
+    /// the field's number is another branch's: that one gets neither the focus
+    /// nor what was typed.
+    #[test]
+    fn a_name_stays_with_its_branch_when_one_above_is_deleted() {
+        let mut ed = branched(3);
+        let mut f = Fields::new();
+        f.draw(&ed, "")[1].request_focus();
+        f.draw(&ed, "mine");
+        f.state.emit(TasRequest::DeleteBranch(0));
+        f.draw(&ed, "")[1].surrender_focus();
+        f.draw(&ed, "");
+        let text = "mine".to_owned();
+        assert_eq!(
+            f.state.take_requests(),
+            [
+                TasRequest::SetBranchText { idx: 1, text },
+                TasRequest::DeleteBranch(0)
+            ]
+        );
+
+        // A script deletes it while the field is in use.
+        f.draw(&ed, "")[1].request_focus();
+        f.draw(&ed, "typed");
+        ed.delete_branch(0);
+        let fields = f.draw(&ed, "more");
+        assert!(fields.iter().all(|r| !r.has_focus()));
+        f.draw(&ed, "");
+        // Nor when the panel closes after that.
+        f.state.not_drawn(&HashSet::new(), Some(&ed));
+        assert_eq!(f.sent(), []);
+    }
+
+    /// Closing or collapsing the panel leaves the field. Detaching it does not:
+    /// the panel is then drawn in a pass of its own, by another context.
+    #[test]
+    fn a_name_being_typed_survives_the_panel() {
+        let ed = branched(1);
+        let (docked, mut detached) = (HashSet::new(), HashSet::new());
+        detached.insert(WINDOW);
+        let mut f = Fields::new();
+        f.draw(&ed, "")[0].request_focus();
+        f.draw(&ed, "ab");
+        f.state.not_drawn(&detached, Some(&ed));
+        assert_eq!(f.sent(), []);
+        f.state.not_drawn(&docked, Some(&ed));
+        f.state.not_drawn(&docked, Some(&ed));
+        assert_eq!(f.sent(), [(0, "ab".to_owned())]);
+
+        // Moved to another window in the middle of a name.
+        f.draw(&ed, "cd");
+        f.ctx = egui::Context::default();
+        f.draw(&ed, "");
+        let sent = f.sent();
+        assert!(matches!(sent.as_slice(), [(0, text)] if text.contains("cd")));
+    }
+
+    /// Frames a branch does not have are neither offered nor merged.
+    #[test]
+    fn a_merge_stays_inside_the_branch() {
+        assert_eq!(mergeable((2, 5), 10), Some((2, 5)));
+        assert_eq!(mergeable((2, 5), 4), Some((2, 3)), "as much as there is");
+        assert_eq!(mergeable((4, 5), 4), None);
+        assert_eq!(mergeable((0, 0), 0), None, "an empty branch");
+        for held in 0..6 {
+            for first in 0..6 {
+                for last in 0..6 {
+                    let frames = (first..=last).count();
+                    let copied = (first..=last).filter(|&f| f < held).count();
+                    let whole = frames > 0 && copied == frames;
+                    assert_eq!(can_merge((first, last), held), whole);
+                }
+            }
+        }
     }
 
     #[test]

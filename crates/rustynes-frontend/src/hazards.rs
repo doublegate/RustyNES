@@ -2108,6 +2108,8 @@ mod tests {
         };
         assert!(up_to(last + 1));
         assert!(!up_to(last), "frame {last} was not asked for");
+        // `Options` is public, so the frames after the last may not exist.
+        assert!(up_to(u64::MAX));
     }
 
     /// A movie plays on the console it was recorded on, in every comparison.
