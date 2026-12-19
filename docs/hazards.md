@@ -89,7 +89,7 @@ three runs flips the undriven bits of every CPU read (by `$FF`, `$55` and `$AA`)
 | --- | --- |
 | `$2000`, `$2001`, `$2003`, `$2005`, `$2006` | all |
 | `$2002` | 0-4 (none on a 2C05 PPU) |
-| `$2007`, reading the palette | 6-7 |
+| `$2007`, reading the palette | 6-7 (none on the Vs. System's RGB PPUs, which cannot read it) |
 | `$4000-$4014`, `$4018-$401F` | all, unless the board drives them |
 | `$4015` | 5 |
 | `$4016`, `$4017` | 5-7 (none on a Vs. System) |
