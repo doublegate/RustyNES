@@ -535,6 +535,12 @@ pub struct SystemBus {
     /// consistent. The core test suites never set it, so `AccuracyCoin` / the
     /// oracle are unaffected.
     nt_mirroring_override: Option<rustynes_mappers::Mirroring>,
+    /// v3.8.0 (`T-FOUR-SCREEN-HOOKS`) — the cartridge's (or the Vs. cabinet's)
+    /// 2 KiB of nametable RAM behind `$2800-$2FFF`, on a four-screen board that
+    /// does not serve the PPU itself. `None` on every other board, so a
+    /// two-screen game is byte-identical. Zeroed at power-on, like the PPU's own
+    /// CIRAM here. See [`four_screen_slot`].
+    four_screen_ram: Option<Box<FourScreenRam>>,
     /// v1.1.0 beta.2 (T-110-C3) — event-viewer log (this frame's CPU-write
     /// events). Output-only; populated only while `event_logging`, cleared per
     /// frame. Gated on `debug-hooks` so the default hot path is untouched.
@@ -1081,6 +1087,7 @@ impl SystemBus {
             famicom_mic: false,
             data_recorder: None,
             nt_mirroring_override: None,
+            four_screen_ram: None,
             #[cfg(feature = "debug-hooks")]
             events: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
@@ -1169,6 +1176,7 @@ impl SystemBus {
             // from the power-on PRNG (the 2 AccuracyCoin answer-key alignments).
             bus.apu.seed_apu_alignment(0);
         }
+        bus.fit_four_screen_ram();
         bus
     }
 
@@ -1414,6 +1422,7 @@ impl SystemBus {
                 self.apu_window_reads = self.mapper.drives_apu_window_reads();
                 self.oam_dma_snoop = self.mapper.snoops_oam_dma();
                 self.ppu_read_snoop = self.mapper.snoops_ppu_reads();
+                self.fit_four_screen_ram();
                 // v3.1.0: a fresh board starts on its header's MMC3 revision;
                 // the override is configuration and carries over.
                 if self.mmc3_revision_override.is_some() {
@@ -1990,6 +1999,13 @@ impl SystemBus {
                 };
                 if let Some(v) = self.mapper.nametable_peek(addr) {
                     v
+                } else if let Some(v) = four_screen_slot(
+                    self.four_screen_ram.as_deref_mut(),
+                    self.nt_mirroring_override,
+                    &*self.mapper,
+                    addr,
+                ) {
+                    *v
                 } else {
                     let phys = match self.nt_mirroring_override {
                         Some(m) => override_nt_addr(m, addr) as usize,
@@ -2044,7 +2060,16 @@ impl SystemBus {
                 };
                 // Give the mapper a chance to absorb the write (ExRAM
                 // nametables, fill-mode drops), exactly like `write_vram`.
-                if !self.mapper.nametable_write(nt_addr, value) {
+                if self.mapper.nametable_write(nt_addr, value) {
+                    // The board took it.
+                } else if let Some(slot) = four_screen_slot(
+                    self.four_screen_ram.as_deref_mut(),
+                    self.nt_mirroring_override,
+                    &*self.mapper,
+                    nt_addr,
+                ) {
+                    *slot = value;
+                } else {
                     let phys = match self.nt_mirroring_override {
                         Some(m) => override_nt_addr(m, nt_addr) as usize,
                         None => self.mapper.nametable_address(nt_addr) as usize,
@@ -3558,6 +3583,10 @@ impl SystemBus {
                 &r.encode(),
             );
         }
+        // v3.8.0: likewise the second half of a four-screen board's nametables.
+        if let Some(ram) = self.four_screen_ram.as_deref() {
+            save_state::write_section(out, save_state::tag::NT4, FOUR_SCREEN_SECTION_VERSION, ram);
+        }
         // v3.7.5 (D7): likewise only with the board attached, so every other
         // game's state is unchanged.
         if let Some(port) = &self.epsm {
@@ -3616,6 +3645,7 @@ impl SystemBus {
     /// The body of [`Self::restore`] without the rollback: sections are
     /// applied as they are walked, so an error can leave some applied. Only
     /// for a caller that rolls back itself ([`crate::Nes::restore`]).
+    #[allow(clippy::too_many_lines)] // one arm per save-state section
     pub(crate) fn restore_sections(&mut self, data: &[u8]) -> Result<(), SnapshotError> {
         let (header, body_off) = save_state::parse_header(data)?;
         let _ = header; // currently informational
@@ -3625,6 +3655,7 @@ impl SystemBus {
         let mut saw_map = false;
         let mut tape = None;
         let mut epsm_section = None;
+        let mut four_screen: Option<&FourScreenRam> = None;
         for s in save_state::SectionIter::new(&data[body_off..]) {
             let s = s?;
             match s.tag {
@@ -3695,6 +3726,7 @@ impl SystemBus {
                 }
                 // Read after the loop: its audio part is checked against the APU
                 // this state installs, whatever order the sections are in.
+                save_state::tag::NT4 => stage_four_screen(&mut four_screen, s.version, s.body)?,
                 save_state::tag::EPSM => stage_epsm(&mut epsm_section, s.version, s.body)?,
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
@@ -3722,6 +3754,7 @@ impl SystemBus {
         // state saved with none detaches one, as an empty port unplugs a
         // device.
         self.data_recorder = tape;
+        self.adopt_four_screen_ram(four_screen);
         let epsm = self.decode_epsm(epsm_section)?;
         self.adopt_epsm(epsm);
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
@@ -3969,6 +4002,7 @@ impl SystemBus {
                 let mut adapter = PpuBusAdapter {
                     mapper: self.mapper.as_mut(),
                     nt_override: self.nt_mirroring_override,
+                    four_screen_ram: self.four_screen_ram.as_deref_mut(),
                     snoop_reads: self.ppu_read_snoop,
                     sub_dot: 2,
                 };
@@ -3978,6 +4012,7 @@ impl SystemBus {
                 let mut adapter = PpuBusAdapter {
                     mapper: self.mapper.as_mut(),
                     nt_override: self.nt_mirroring_override,
+                    four_screen_ram: self.four_screen_ram.as_deref_mut(),
                     snoop_reads: self.ppu_read_snoop,
                     // CPU register replay (e.g. $2007 read-bug): treated as
                     // M2-high (sub_dot 2) since the 6502 drives its bus
@@ -4419,6 +4454,7 @@ impl SystemBus {
         let mut adapter = PpuBusAdapter {
             mapper: self.mapper.as_mut(),
             nt_override: self.nt_mirroring_override,
+            four_screen_ram: self.four_screen_ram.as_deref_mut(),
             snoop_reads: self.ppu_read_snoop,
             // CPU bus access happens during φ2 → sub_dot 2 (M2-high).
             sub_dot: 2,
@@ -4439,6 +4475,7 @@ impl SystemBus {
         let mut adapter = PpuBusAdapter {
             mapper: self.mapper.as_mut(),
             nt_override: self.nt_mirroring_override,
+            four_screen_ram: self.four_screen_ram.as_deref_mut(),
             snoop_reads: self.ppu_read_snoop,
             // CPU bus access happens during φ2 → sub_dot 2 (M2-high).
             sub_dot: 2,
@@ -4458,6 +4495,54 @@ const fn override_nt_addr(m: rustynes_mappers::Mirroring, addr: u16) -> u16 {
     (m.physical_bank(table as u8) as u16) * NT + local
 }
 
+/// Body version of the `NT4 ` save-state section: the 2 KiB, as they are.
+const FOUR_SCREEN_SECTION_VERSION: u8 = 1;
+
+/// Check an `NT4 ` section and set it aside until the PPU's is in.
+fn stage_four_screen<'a>(
+    staged: &mut Option<&'a FourScreenRam>,
+    version: u8,
+    body: &'a [u8],
+) -> Result<(), SnapshotError> {
+    let tag = || save_state::tag_string(save_state::tag::NT4);
+    if version != FOUR_SCREEN_SECTION_VERSION {
+        return Err(SnapshotError::VersionMismatch {
+            tag: tag(),
+            file_version: version,
+            chip_supports: FOUR_SCREEN_SECTION_VERSION,
+        });
+    }
+    let ram = body.try_into().map_err(|_| SnapshotError::SectionInvalid {
+        tag: tag(),
+        reason: format!("{} bytes of nametable RAM, not 2048", body.len()),
+    })?;
+    *staged = Some(ram);
+    Ok(())
+}
+
+/// The second 2 KiB of nametable RAM of a four-screen machine.
+type FourScreenRam = [u8; 0x0800];
+
+/// Where a nametable address lands in the extra RAM of a four-screen board, or
+/// `None` when the PPU's own CIRAM answers it.
+///
+/// The PPU has 2 KiB, which keeps `$2000-$27FF`; `$2800-$2FFF` is the other chip.
+/// A cartridge that disables CIRAM and fits 4 KiB of its own (TVROM, DRROM) looks
+/// the same to the game. The board's reported arrangement decides on every
+/// access, so a board that starts on a four-screen header and then selects two
+/// screens gets two, and a per-game override still wins.
+fn four_screen_slot<'r>(
+    ram: Option<&'r mut FourScreenRam>,
+    nt_override: Option<rustynes_mappers::Mirroring>,
+    mapper: &dyn Mapper,
+    addr: u16,
+) -> Option<&'r mut u8> {
+    let ram = ram?;
+    let mirroring = nt_override.unwrap_or_else(|| mapper.current_mirroring());
+    (addr & 0x0800 != 0 && mirroring == rustynes_mappers::Mirroring::FourScreen)
+        .then(|| &mut ram[usize::from(addr & 0x07FF)])
+}
+
 /// Adapter that exposes the [`PpuBus`] interface over a `&mut dyn Mapper`.
 struct PpuBusAdapter<'a> {
     mapper: &'a mut dyn Mapper,
@@ -4465,6 +4550,8 @@ struct PpuBusAdapter<'a> {
     /// in at construction. When `Some`, `nametable_address` uses it instead of
     /// the mapper's mirroring.
     nt_override: Option<rustynes_mappers::Mirroring>,
+    /// The bus's `four_screen_ram`, `None` on a two-screen board.
+    four_screen_ram: Option<&'a mut FourScreenRam>,
     /// v3.5.0 — the bus's cached [`Mapper::snoops_ppu_reads`]. The PPU
     /// reports every read it makes; only when this is `true` does the
     /// adapter forward it to the mapper (`notify_ppu_read`).
@@ -4499,10 +4586,22 @@ impl PpuBus for PpuBusAdapter<'_> {
         self.mapper.nametable_unfolded()
     }
     fn peek_nametable(&mut self, addr: u16) -> Option<u8> {
-        self.mapper.nametable_fetch(addr)
+        self.mapper.nametable_fetch(addr).or_else(|| {
+            let ram = self.four_screen_ram.as_deref_mut();
+            four_screen_slot(ram, self.nt_override, &*self.mapper, addr).map(|byte| *byte)
+        })
     }
     fn write_nametable(&mut self, addr: u16, value: u8) -> bool {
-        self.mapper.nametable_write(addr, value)
+        if self.mapper.nametable_write(addr, value) {
+            return true;
+        }
+        let ram = self.four_screen_ram.as_deref_mut();
+        let slot = four_screen_slot(ram, self.nt_override, &*self.mapper, addr);
+        let taken = slot.is_some();
+        if let Some(byte) = slot {
+            *byte = value;
+        }
+        taken
     }
     fn peek_ex_attribute(&mut self, v: u16) -> Option<PpuExAttribute> {
         self.mapper.peek_ex_attribute(v).map(|ex| PpuExAttribute {
@@ -4565,6 +4664,43 @@ fn resolve_nt_addr(
 }
 
 impl SystemBus {
+    /// Fit (or leave out) the extra nametable RAM for the board just built: it is
+    /// there when the board reports four screens and does not answer the PPU
+    /// itself.
+    fn fit_four_screen_ram(&mut self) {
+        let four = self.mapper.current_mirroring() == rustynes_mappers::Mirroring::FourScreen
+            && self.mapper.nametable_peek(0x2800).is_none();
+        self.four_screen_ram = four.then(|| Box::new([0; 0x0800]));
+    }
+
+    /// Take the `NT4 ` section of a save state, on a board with the RAM.
+    ///
+    /// A state from v3.7.6 or earlier has no such section. The game then had two
+    /// screens, each shown twice as the header's mirroring said (a four-screen
+    /// header gave the vertical layout), so each table gets the page it showed:
+    /// the picture is the older version's until the game draws the rest again. A
+    /// board that a register had rearranged refuses its older states itself
+    /// (`Vrc1::load_state`).
+    fn adopt_four_screen_ram(&mut self, section: Option<&FourScreenRam>) {
+        const PAGE: usize = 0x0400;
+        let Some(ram) = self.four_screen_ram.as_deref_mut() else {
+            return;
+        };
+        if let Some(saved) = section {
+            *ram = *saved;
+            return;
+        }
+        let shown = |table: u8| self.cart.mirroring.physical_bank(table) * PAGE;
+        let ciram = self.ppu.vram_mut();
+        let mut old = [0u8; 2 * PAGE];
+        old.copy_from_slice(ciram);
+        let pages = ciram.as_chunks_mut::<PAGE>().0.iter_mut();
+        let extra = ram.as_chunks_mut::<PAGE>().0.iter_mut();
+        for (page, table) in pages.chain(extra).zip(0..4) {
+            page.copy_from_slice(&old[shown(table)..][..PAGE]);
+        }
+    }
+
     /// Read-only nametable-address resolution for the pixel-provenance panel.
     ///
     /// Shares [`resolve_nt_addr`] with the PPU's own fetch path, so a board with
@@ -5045,6 +5181,7 @@ impl Bus for SystemBus {
             let mut adapter = PpuBusAdapter {
                 mapper: self.mapper.as_mut(),
                 nt_override: self.nt_mirroring_override,
+                four_screen_ram: self.four_screen_ram.as_deref_mut(),
                 snoop_reads: self.ppu_read_snoop,
                 sub_dot,
             };
@@ -6826,6 +6963,269 @@ mod partial_drive_tests {
             0xFF,
             "the peek keeps every PRG bit for a board without the capability"
         );
+    }
+}
+
+#[cfg(test)]
+mod four_screen_tests {
+    use super::*;
+    use crate::{ConsoleModel, Nes};
+    use alloc::vec;
+    use rustynes_mappers::Mirroring;
+
+    const TABLES: [u16; 4] = [0x2000, 0x2400, 0x2800, 0x2C00];
+
+    /// An NES 2.0 image whose header has the four-screen bit and, with it, `low`
+    /// in byte 6. Every 8 KiB of PRG ends in vectors to `$E000`, so any bank at
+    /// the top boots into a loop that touches no PPU register.
+    fn image(mapper: u16, prg16: u8, chr8: u8, low: u8) -> Vec<u8> {
+        let m = mapper.to_le_bytes();
+        let mut rom = vec![0xEAu8; 16 + usize::from(prg16) * 0x4000];
+        for bank in rom[16..].chunks_mut(0x2000) {
+            bank[0x1FFA..].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        }
+        rom[..16].fill(0);
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = prg16;
+        rom[5] = chr8;
+        rom[6] = (m[0] << 4) | low;
+        rom[7] = (m[0] & 0xF0) | 0x08;
+        rom[8] = m[1] & 0x0F;
+        rom[11] = if chr8 == 0 { 0x07 } else { 0 };
+        rom.resize(rom.len() + usize::from(chr8) * 0x2000, 0);
+        rom
+    }
+
+    /// A Famicom, whose PPU takes register writes from the first cycle.
+    fn console(rom: &[u8]) -> Option<Nes> {
+        let mut nes = Nes::from_rom(rom).ok()?;
+        nes.set_console_model(ConsoleModel::Famicom);
+        nes.power_cycle();
+        Some(nes)
+    }
+
+    fn poke(nes: &mut Nes, addr: u16, value: u8) {
+        let bus = nes.bus_mut();
+        let [hi, lo] = addr.to_be_bytes();
+        bus.cpu_write(0x2006, hi);
+        bus.cpu_write(0x2006, lo);
+        bus.cpu_write(0x2007, value);
+    }
+
+    /// A byte as the CPU reads it through `$2007`, checked against the debugger.
+    fn peek(nes: &mut Nes, addr: u16) -> u8 {
+        let bus = nes.bus_mut();
+        let [hi, lo] = addr.to_be_bytes();
+        bus.cpu_write(0x2006, hi);
+        bus.cpu_write(0x2006, lo);
+        let _ = bus.cpu_read(0x2007); // the read buffer
+        let value = bus.cpu_read(0x2007);
+        assert_eq!(bus.debug_peek_ppu(addr), value, "{addr:#06x}: the debugger");
+        value
+    }
+
+    fn tables(nes: &mut Nes, offset: u16) -> [u8; 4] {
+        TABLES.map(|base| peek(nes, base + offset))
+    }
+
+    fn fill(nes: &mut Nes, offset: u16, values: [u8; 4]) {
+        for (base, value) in TABLES.into_iter().zip(values) {
+            poke(nes, base + offset, value);
+        }
+    }
+
+    /// Every board that reports four screens gives the PPU four tables, whatever
+    /// its mapper number (`T-FOUR-SCREEN-HOOKS`): mapper 4 and the Vs. boards
+    /// gave two from v1.0.0 to v3.7.6.
+    #[test]
+    fn every_board_that_reports_four_screens_has_them() {
+        let mut boards = Vec::new();
+        let mut wrong = Vec::new();
+        for mapper in 0..=4095u16 {
+            for (prg16, chr8) in [(2, 1), (2, 0), (3, 1), (4, 4), (8, 0), (8, 16), (16, 32)] {
+                let Some(mut nes) = console(&image(mapper, prg16, chr8, 0x08)) else {
+                    continue;
+                };
+                if nes.bus_mut().mapper.current_mirroring() != Mirroring::FourScreen {
+                    continue;
+                }
+                boards.push(mapper);
+                fill(&mut nes, 0x005, [0x11, 0x22, 0x33, 0x44]);
+                fill(&mut nes, 0x3BF, [0x55, 0x66, 0x77, 0x88]);
+                if tables(&mut nes, 0x005) != [0x11, 0x22, 0x33, 0x44]
+                    || tables(&mut nes, 0x3BF) != [0x55, 0x66, 0x77, 0x88]
+                {
+                    wrong.push((mapper, prg16, chr8));
+                }
+            }
+        }
+        boards.dedup();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // The boards known to have had four-screen machines.
+        for mapper in [4, 77, 99, 151, 206, 262] {
+            assert!(boards.contains(&mapper), "mapper {mapper} was not tested");
+        }
+    }
+
+    /// The pages the PPU draws, not only the ones `$2007` reaches: a solid tile
+    /// in `$2800` alone, with the scroll on that table.
+    #[test]
+    fn the_background_is_drawn_from_the_third_table() {
+        let mut rom = image(4, 2, 1, 0x08);
+        let chr = rom.len() - 0x2000;
+        rom[chr + 0x10..chr + 0x18].fill(0xFF); // tile 1, colour 1
+        let mut nes = console(&rom).unwrap();
+        for offset in 0..0x3C0 {
+            poke(&mut nes, 0x2800 + offset, 1);
+        }
+        poke(&mut nes, 0x3F01, 0x2A);
+        let mut middle = |ctrl: u8| {
+            let bus = nes.bus_mut();
+            let _ = bus.cpu_read(0x2002);
+            bus.cpu_write(0x2000, ctrl);
+            bus.cpu_write(0x2005, 0);
+            bus.cpu_write(0x2005, 0);
+            bus.cpu_write(0x2001, 0x0A);
+            nes.run_frame();
+            nes.run_frame();
+            let at = (120 * 256 + 128) * 4;
+            nes.framebuffer()[at..at + 4].to_vec()
+        };
+        assert_ne!(middle(0), middle(2), "$2000 is empty and $2800 is not");
+    }
+
+    #[test]
+    fn a_two_screen_board_has_no_extra_ram_and_the_same_state() {
+        for low in [0x00, 0x01] {
+            let nes = console(&image(4, 2, 1, low)).unwrap();
+            let state = nes.snapshot();
+            assert!(!state.windows(4).any(|w| w == save_state::tag::NT4));
+        }
+    }
+
+    /// The header of the `NT4 ` section in a state: where its body starts.
+    fn section(state: &[u8]) -> usize {
+        let at = state
+            .windows(4)
+            .position(|w| w == save_state::tag::NT4)
+            .expect("the section");
+        at + 4 + 1 + 4
+    }
+
+    #[test]
+    fn the_four_tables_survive_a_save_state() {
+        let rom = image(4, 2, 1, 0x08);
+        let mut nes = console(&rom).unwrap();
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        let state = nes.snapshot();
+        fill(&mut nes, 0x010, [9, 9, 9, 9]);
+        nes.restore(&state).unwrap();
+        assert_eq!(tables(&mut nes, 0x010), [1, 2, 3, 4]);
+        nes.power_cycle();
+        assert_eq!(tables(&mut nes, 0x010), [0; 4], "power-on RAM is zero");
+    }
+
+    /// A state from v3.7.6 has no section. Its game had two screens, each shown
+    /// twice, and that is what it loads as.
+    #[test]
+    fn an_older_state_loads_as_the_two_screens_it_had() {
+        let rom = image(4, 2, 1, 0x08);
+        let mut nes = console(&rom).unwrap();
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        let mut state = nes.snapshot();
+        let body = section(&state);
+        state.drain(body - 9..body + 0x800);
+        nes.restore(&state).unwrap();
+        assert_eq!(tables(&mut nes, 0x010), [1, 2, 1, 2]);
+        // Mapper 99 had two screens in the arrangement of its header.
+        for (low, want) in [(0x00, [1, 1, 2, 2]), (0x01, [1, 2, 1, 2])] {
+            let mut nes = console(&image(99, 2, 2, low)).unwrap();
+            fill(&mut nes, 0x010, [1, 2, 3, 4]);
+            let mut state = nes.snapshot();
+            let body = section(&state);
+            state.drain(body - 9..body + 0x800);
+            nes.restore(&state).unwrap();
+            assert_eq!(tables(&mut nes, 0x010), want, "header {low}");
+        }
+    }
+
+    /// The Vs. cabinet has the RAM whatever the header says, and a VRC1 wired for
+    /// four screens ignores its mirroring bit. Its older states, made when the
+    /// bit worked, are refused.
+    #[test]
+    fn vs_boards_are_four_screen_under_any_header() {
+        for (mapper, low) in [
+            (99u16, 0x00),
+            (99, 0x01),
+            (151, 0x00),
+            (151, 0x01),
+            (75, 0x08),
+        ] {
+            let mut nes = console(&image(mapper, 2, 2, low)).unwrap();
+            nes.bus_mut().mapper.cpu_write(0x9000, 0x01);
+            fill(&mut nes, 0x010, [1, 2, 3, 4]);
+            assert_eq!(tables(&mut nes, 0x010), [1, 2, 3, 4], "mapper {mapper}");
+        }
+        let mut nes = console(&image(151, 2, 2, 0x08)).unwrap();
+        let good = nes.snapshot();
+        let map = good.windows(4).position(|w| w == save_state::tag::MAP);
+        let mut old = good.clone();
+        let tag = map.unwrap() + 9 + 8;
+        assert_eq!(old[tag], Mirroring::FourScreen as u8);
+        old[tag] = Mirroring::Horizontal as u8;
+        assert!(nes.restore(&old).is_err());
+        assert_eq!(nes.snapshot(), good);
+    }
+
+    #[test]
+    fn a_damaged_section_is_refused_and_changes_nothing() {
+        let rom = image(4, 2, 1, 0x08);
+        let mut nes = console(&rom).unwrap();
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        let state = nes.snapshot();
+        let body = section(&state);
+        let mut newer = state.clone();
+        newer[body - 5] = FOUR_SCREEN_SECTION_VERSION + 1;
+        let mut short = state;
+        short.remove(body);
+        short[body - 4..body].copy_from_slice(&0x7FFu32.to_le_bytes());
+        fill(&mut nes, 0x010, [5, 6, 7, 8]);
+        assert!(matches!(
+            nes.restore(&newer),
+            Err(SnapshotError::VersionMismatch { .. })
+        ));
+        assert!(matches!(
+            nes.restore(&short),
+            Err(SnapshotError::SectionInvalid { .. })
+        ));
+        assert_eq!(tables(&mut nes, 0x010), [5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn the_alternative_nametables_bit_of_mapper_88_means_154() {
+        for mapper in [88u16, 154] {
+            let mut nes = console(&image(mapper, 8, 8, 0x08)).unwrap();
+            for (value, want) in [
+                (0x40, Mirroring::SingleScreenB),
+                (0, Mirroring::SingleScreenA),
+            ] {
+                let board = &mut nes.bus_mut().mapper;
+                board.cpu_write(0x8000, value);
+                assert_eq!(board.current_mirroring(), want, "mapper {mapper}");
+            }
+        }
+        let mut nes = console(&image(88, 8, 8, 0x01)).unwrap();
+        nes.bus_mut().mapper.cpu_write(0x8000, 0x40);
+        let plain = nes.bus_mut().mapper.current_mirroring();
+        assert_eq!(plain, Mirroring::Vertical, "without the bit it is 88");
+    }
+
+    #[test]
+    fn a_mirroring_override_still_wins() {
+        let mut nes = console(&image(206, 8, 8, 0x08)).unwrap();
+        nes.set_mirroring_override(Some(Mirroring::Horizontal));
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        assert_eq!(tables(&mut nes, 0x010), [2, 2, 4, 4]);
     }
 }
 

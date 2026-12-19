@@ -66,6 +66,9 @@ pub struct Vrc1 {
     chr_lo_msb: u8,
     chr_hi_msb: u8,
     mirroring: Mirroring,
+    /// Wired for four-screen VRAM, which makes `$9000` bit 0 do nothing
+    /// (`NESdev` "VRC1"; v3.8.0). Set at construction.
+    fixed_4screen: bool,
 }
 
 impl Vrc1 {
@@ -107,6 +110,7 @@ impl Vrc1 {
             chr_lo_msb: 0,
             chr_hi_msb: 0,
             mirroring,
+            fixed_4screen: mirroring == Mirroring::FourScreen,
         })
     }
 }
@@ -144,11 +148,13 @@ impl Mapper for Vrc1 {
             0x8000 => self.prg_banks[0] = value & 0x0F,
             0x9000 => {
                 // Mirroring (bit 0) + CHR MSB bits.
-                self.mirroring = if value & 1 == 0 {
-                    Mirroring::Vertical
-                } else {
-                    Mirroring::Horizontal
-                };
+                if !self.fixed_4screen {
+                    self.mirroring = if value & 1 == 0 {
+                        Mirroring::Vertical
+                    } else {
+                        Mirroring::Horizontal
+                    };
+                }
                 self.chr_lo_msb = (value >> 1) & 1;
                 self.chr_hi_msb = (value >> 2) & 1;
             }
@@ -269,12 +275,7 @@ impl Mapper for Vrc1 {
                 got: data.len(),
             });
         }
-        self.prg_banks.copy_from_slice(&data[1..4]);
-        self.chr_lo = data[4];
-        self.chr_hi = data[5];
-        self.chr_lo_msb = data[6];
-        self.chr_hi_msb = data[7];
-        self.mirroring = match data[8] {
+        let mirroring = match data[8] {
             0 => Mirroring::Horizontal,
             1 => Mirroring::Vertical,
             2 => Mirroring::SingleScreenA,
@@ -283,6 +284,20 @@ impl Mapper for Vrc1 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
+        // Until v3.8.0 `$9000` switched a four-screen board to two screens, and
+        // the state does not hold the other two. Checked before the first
+        // assignment, so a refused state leaves the board as it was.
+        if self.fixed_4screen && mirroring != Mirroring::FourScreen {
+            return Err(MapperError::Invalid(format!(
+                "a state of v3.7.6 or earlier, with {mirroring:?} nametables on a four-screen board"
+            )));
+        }
+        self.mirroring = mirroring;
+        self.prg_banks.copy_from_slice(&data[1..4]);
+        self.chr_lo = data[4];
+        self.chr_hi = data[5];
+        self.chr_lo_msb = data[6];
+        self.chr_hi_msb = data[7];
         self.vram.copy_from_slice(&data[9..core_len]);
         if self.chr_is_ram {
             self.chr_rom.copy_from_slice(&data[core_len..]);
