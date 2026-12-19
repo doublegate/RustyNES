@@ -46,7 +46,11 @@ jobs:
         with:
           toolchain: ${{ matrix.toolchain }}
           components: clippy
-          cache-key: canary-${{ matrix.toolchain }}
+          # 0.9 GB saved once a week into the budget every PR restores from,
+          # and usually evicted before the next run: two of the last three
+          # `stable` runs found none (T-CI-MAIN-CACHE-SIZE). Nothing waits for
+          # this job.
+          cache: "false"
       - name: Toolchain in use
         run: cargo +${{ matrix.toolchain }} --version && rustc +${{ matrix.toolchain }} --version
       # `+toolchain` overrides rust-toolchain.toml for these commands only.

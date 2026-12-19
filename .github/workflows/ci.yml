@@ -1001,7 +1001,10 @@ jobs:
         with:
           targets: thumbv7em-none-eabihf
           apt: "false"
-          cache-key: no_std
+          # No cargo cache (T-CI-MAIN-CACHE-SIZE): the 136 MB entry is almost
+          # all registry crates this build never opens. 18 s without it against
+          # 10-13 s plus the restore with it.
+          cache: "false"
       # Proves the chip stack (rustynes-cpu / rustynes-ppu / rustynes-apu / rustynes-mappers /
       # rustynes-core) is genuinely no_std-capable. `rustynes-frontend` uses wgpu /
       # winit / cpal and stays std-only; we deliberately don't build the
@@ -1184,7 +1187,10 @@ jobs:
         with:
           toolchain: ${{ steps.buildbot.outputs.toolchain }}
           apt: "false"
-          cache-key: libretro-${{ matrix.target }}
+          # No cargo cache (T-CI-MAIN-CACHE-SIZE): seven entries of 161 MB,
+          # 1.13 GB, each almost all the same registry crates. `cargo check`
+          # takes 15-27 s without one and 4-18 s plus the restore with it.
+          cache: "false"
       # Point bindgen at the NDK sysroot, which is what `cargo ndk` does for us
       # on the buildbot. Without it clang has no Android `stdint.h` and the
       # build script panics before a single Rust line is compiled. The NDK path
