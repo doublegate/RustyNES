@@ -96,6 +96,27 @@ pub struct LuaSide {
     alive: Arc<AtomicBool>,
     /// The script's line count: a breakpoint past it can never stop.
     line_count: u32,
+    /// Raised when the client resumes from a Lua stop
+    /// ([`Engine::supersede_flag`], filled in by [`LuaSide::start`]).
+    resumed: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+/// How many lines Lua numbers in `source`.
+///
+/// Its lexer (the manual, 3.1) takes a carriage return, a newline, or either
+/// followed by the other as one line break; [`str::lines`] does not count a
+/// lone carriage return, so a script with such line ends had one line and no
+/// breakpoint past it was accepted. Text after the last break is a line; an
+/// empty rest is not.
+fn lua_line_count(source: &str) -> u32 {
+    let mut breaks = 0u32;
+    let mut rest = source;
+    while let Some(i) = rest.find(['\r', '\n']) {
+        breaks = breaks.saturating_add(1);
+        let pair = rest[i..].starts_with("\r\n") || rest[i..].starts_with("\n\r");
+        rest = &rest[i + 1 + usize::from(pair)..];
+    }
+    breaks.saturating_add(u32::from(!rest.is_empty()))
 }
 
 impl LuaSide {
@@ -119,7 +140,8 @@ impl LuaSide {
             ScriptEngine::new_debuggable().map_err(|e| format!("Lua sandbox: {e}"))?;
         let chunk = format!("@{}", path.display());
         let regs = Arc::new(Mutex::new(Regs::default()));
-        let line_count = u32::try_from(source.lines().count()).unwrap_or(u32::MAX);
+        let line_count = lua_line_count(&source);
+        let resumed = Arc::new(Mutex::new(None));
         debugger.set_handler(Box::new(LuaServe {
             line_count,
             inbox,
@@ -128,6 +150,7 @@ impl LuaSide {
             chunk: chunk.clone(),
             path: path.clone(),
             bp_ids,
+            resumed: resumed.clone(),
         }));
         Ok(Self {
             debugger,
@@ -138,6 +161,7 @@ impl LuaSide {
             regs,
             alive: Arc::new(AtomicBool::new(true)),
             line_count,
+            resumed,
         })
     }
 
@@ -190,6 +214,7 @@ impl LuaSide {
             return;
         };
         *lock(&self.regs) = Regs::of(engine.nes());
+        *lock(&self.resumed) = Some(engine.supersede_flag());
         let loaded = script.load_chunk(&self.source, &self.chunk);
         // Nothing is sent once a client ended the session at a stop: its
         // `terminated` has gone out (a script that caught the abort could
@@ -212,6 +237,14 @@ impl LuaSide {
         // A client that ended the session at a top-level stop (and a script
         // that swallowed the abort): nothing more is set up.
         if self.debugger.aborted() {
+            self.alive.store(false, Ordering::Relaxed);
+            return;
+        }
+        // A script that registered nothing to run has finished: its thread
+        // ends rather than stay listed for a session in which it can never
+        // run, stop or answer a pause.
+        if !script.has_frame_entry() {
+            exited(out);
             self.alive.store(false, Ordering::Relaxed);
             return;
         }
@@ -253,6 +286,11 @@ impl LuaSide {
             } else if debugger.aborted() {
                 // The client ended the session at a stop the script then
                 // swallowed: it runs no more.
+                alive.store(false, Ordering::Relaxed);
+                script = None;
+            } else if !s.has_frame_entry() {
+                // Its `emu.run` driver returned and there is nothing else.
+                exited(&out);
                 alive.store(false, Ordering::Relaxed);
                 script = None;
             } else {
@@ -307,6 +345,8 @@ struct LuaServe {
     bp_ids: Arc<AtomicI64>,
     /// The script's line count (see [`within_script`]).
     line_count: u32,
+    /// See [`LuaSide`]'s field of the same name.
+    resumed: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 /// The output channel is gone (the writer failed): the stop cannot be
@@ -473,7 +513,7 @@ impl LuaServe {
                     let id = arg(args, "frameId").and_then(Value::as_i64).unwrap_or(-1);
                     let r = if id == HOST_FRAME {
                         Ok(json!({"scopes": [{"name": "Registers", "presentationHint": "registers", "variablesReference": REF_REGISTERS, "expensive": false}]}))
-                    } else if let Some(n) = lua_frame(id).filter(|&n| n < stop.frames().len()) {
+                    } else if let Some(n) = lua_frame(id).filter(|&n| n < stop.frame_count()) {
                         let base = REF_SCOPE_BASE + 2 * i64::try_from(n).unwrap_or(0);
                         Ok(json!({"scopes": [
                             {"name": "Locals", "presentationHint": "locals", "variablesReference": base, "expensive": false},
@@ -495,11 +535,9 @@ impl LuaServe {
                     let expr = arg(args, "expression")
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    // No frame named: the innermost Lua frame. A frame named
-                    // must be one of the Lua thread's (the 6502's one frame
-                    // here has no variables to evaluate).
-                    // Absent: the innermost frame. Present: it must name a Lua
-                    // frame (a non-number or another thread's id is refused).
+                    // Absent: the innermost frame. Present: it must name one of
+                    // the Lua thread's (the 6502's one frame here has no
+                    // variables to evaluate; a non-number is refused too).
                     let frame = match arg(args, "frameId") {
                         None | Some(Value::Null) => Ok(0),
                         Some(v) => v.as_i64().and_then(lua_frame).ok_or_else(|| {
@@ -596,7 +634,15 @@ impl LuaStopHandler for LuaServe {
     fn on_stop(&mut self, stop: &mut LuaStop<'_>) -> LuaResume {
         // A failed output (the writer ended) cannot serve the stop: end the
         // session rather than wait for a client that cannot be answered.
-        self.serve(stop).unwrap_or_else(|Gone| self.abort())
+        let resume = self.serve(stop).unwrap_or_else(|Gone| self.abort());
+        // Every thread runs on from here (`allThreadsContinued`), so a step the
+        // 6502 was in the middle of is over.
+        if resume != LuaResume::Abort
+            && let Some(flag) = lock(&self.resumed).as_ref()
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+        resume
     }
 }
 
@@ -667,4 +713,28 @@ pub fn lua_breakpoints(lines: &[Option<u32>], source: &Value, first_id: i64, ali
         })
         .collect();
     json!({"breakpoints": bps})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lua_line_count;
+
+    /// Each text's count is the line Lua itself numbers its last token with.
+    #[test]
+    fn lines_are_counted_as_lua_counts_them() {
+        for (text, want) in [
+            ("", 0),
+            ("a", 1),
+            ("a\n", 1),
+            ("a\nb", 2),
+            ("a\r\nb\r\n", 2),
+            ("a\rb\rc", 3),
+            ("a\n\rb", 2),
+            ("a\n\nb", 3),
+            ("a\r\rb", 3),
+            ("a\r\n\rb", 3),
+        ] {
+            assert_eq!(lua_line_count(text), want, "{text:?}");
+        }
+    }
 }

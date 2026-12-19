@@ -14,5 +14,14 @@
 //!
 //! Presentation-only — nothing here touches emulation or the determinism contract.
 
+// v3.8.0 (`T-HDPACK-REGULAR-FILE`) -- the desktop's bounded, regular-file-only
+// reader, compiled from its own source file rather than copied, as the mobile
+// bridge does with the equalizer. The frontend depends on this crate (and only
+// with its `hd-pack` feature), so the dependency cannot run the other way. Only
+// `read_limited` and `regular_file_metadata` are used here, hence `dead_code`;
+// `unreachable_pub` because the items are public in the frontend.
+#[allow(dead_code, unreachable_pub)]
+#[path = "../../rustynes-frontend/src/bounded_read.rs"]
+mod bounded_read;
 pub mod hd_audio;
 pub mod hdpack;

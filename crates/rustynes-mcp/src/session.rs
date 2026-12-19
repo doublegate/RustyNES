@@ -728,7 +728,13 @@ impl Session {
                     out.png =
                         Some(observe::png_rgba(self.nes.framebuffer()).map_err(ToolError::Failed)?);
                 }
-                Layer::Nametable => out.texts.push(observe::nametable_text(&mut self.nes, 0)),
+                Layer::Nametable => {
+                    // The one PPUCTRL's base bits select, the same for every
+                    // game that does not scroll across tables mid-frame. Until
+                    // v3.8.0 this was always table 0 (`T-MCP-OBSERVE-NAMETABLE`).
+                    let base = self.nes.ppu_snapshot().ctrl & 3;
+                    out.texts.push(observe::nametable_text(&mut self.nes, base));
+                }
                 Layer::Oam => out.texts.push(observe::oam_text(&self.nes)),
                 Layer::Cpu => out.texts.push(observe::cpu_text(&self.nes)),
             }

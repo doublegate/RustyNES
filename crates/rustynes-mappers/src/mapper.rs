@@ -505,6 +505,40 @@ pub trait Mapper: Send {
         None
     }
 
+    /// [`Self::nametable_fetch`] for inspection: the byte at `addr` with no
+    /// side effects, and as the board maps it rather than as one fetch in
+    /// progress sees it.
+    ///
+    /// A board overrides this when its fetch is not such a read: mapper 163
+    /// latches PPU A9 from it, and the MMC5 substitutes `ExRAM` for whichever
+    /// tile the PPU is on when that tile is in the vertical split. Every other
+    /// board's fetch already is one, which `nametable_peek_changes_nothing`
+    /// checks, so the default forwards to it.
+    fn nametable_peek(&mut self, addr: u16) -> Option<u8> {
+        self.nametable_fetch(addr)
+    }
+
+    /// The background's pattern byte at `addr` (`$0000-$1FFF`) for a view of a
+    /// whole nametable.
+    ///
+    /// [`Self::ppu_peek`] answers what a read would return at this instant. On
+    /// the MMC5 that follows the CHR bank latched for the tile being drawn, so
+    /// a view drawn with it changes with the dot the emulation stopped on.
+    /// This answers for the main background whatever tile is in progress. No
+    /// side effects.
+    fn bg_pattern_peek(&self, addr: u16) -> u8 {
+        self.ppu_peek(addr)
+    }
+
+    /// The byte the PPU fetches at `addr` inside the board's split-screen
+    /// region, for inspection: `$0000-$1FFF` patterns, `$2000-$23FF` the
+    /// region's own nametable and attributes. `None` while the board has no
+    /// split enabled, and on a board that does not implement this (the default).
+    /// No side effects.
+    fn split_region_peek(&self, _addr: u16) -> Option<u8> {
+        None
+    }
+
     /// Optionally absorb a nametable write for `addr` ($2000-$3EFF) directly
     /// into mapper-resident storage.
     ///
@@ -1516,6 +1550,62 @@ mod caps_tests {
             }
         }
         assert!(checked > 150, "only {checked} boards were checked");
+    }
+
+    /// v3.8.0 (`T-DEBUGGER-MMC5-SPLIT-PEEK`): a nametable view must not change
+    /// the machine. For every parsable mapper, after the same register writes as
+    /// the CHR check above and with a pattern access last (which is what arms
+    /// mapper 163's A9 latch), `nametable_peek` returns what `nametable_fetch`
+    /// would and leaves the saved state byte-identical.
+    #[test]
+    fn nametable_peek_changes_nothing() {
+        // `synth_rom` with a NES 2.0 header, for the mappers past 255.
+        let nes2 = |id: u16| {
+            let [lo, hi] = id.to_le_bytes();
+            let mut rom = synth_rom(lo);
+            rom[7] |= 0x08;
+            rom[8] = hi;
+            rom
+        };
+        let mut checked = 0usize;
+        let mut past_255 = Vec::new();
+        for id in 0u16..4096 {
+            let rom = u8::try_from(id).map_or_else(|_| nes2(id), synth_rom);
+            // Some boards take no CHR-ROM (595).
+            let mut chr_ram = rom.clone();
+            chr_ram[5] = 0;
+            chr_ram.truncate(16 + 32 * 1024);
+            let Ok((_cart, mut mapper)) = parse(&rom).or_else(|_| parse(&chr_ram)) else {
+                continue;
+            };
+            if id > 255 {
+                past_255.push(id);
+            }
+            for (reg, value) in [(0x8000u16, 0u8), (0x8001, 3), (0xA000, 5), (0xC000, 0x1F)] {
+                mapper.cpu_write(reg, value);
+                for addr in (0x2000u16..0x3000).step_by(0x0ED) {
+                    mapper.ppu_read(0x0000);
+                    let saved = mapper.save_state();
+                    let peeked = mapper.nametable_peek(addr);
+                    assert_eq!(
+                        mapper.save_state(),
+                        saved,
+                        "mapper {id}: peeking ${addr:04X} changed its state"
+                    );
+                    assert_eq!(
+                        peeked,
+                        mapper.nametable_fetch(addr),
+                        "mapper {id}: ${addr:04X}"
+                    );
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 170, "only {checked} boards were checked");
+        // The ones with a nametable hook of their own are among them.
+        for id in [595, 682] {
+            assert!(past_255.contains(&id), "mapper {id}: {past_255:?}");
+        }
     }
 
     /// v2.8.0 Phase 4 — the capability-flag contract for the key families.

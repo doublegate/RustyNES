@@ -52,6 +52,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::bounded_read::read_limited;
+
 /// v2.9.0 re-audit NF-05 — the longest track decoded, in seconds of SOURCE
 /// audio. Decoding had no bound at all: a 315 KiB OGG of an hour of 8 kHz
 /// silence decodes to 172.8 M samples at 48 kHz (691 MB of `f32`), and the
@@ -567,7 +569,9 @@ fn decode_tracks_capped(
                     // of the budget, rather than after it was fully built; the
                     // filter then catches the resampler's rounding.
                     let pcm = sanitize_audio_name(&d.file)
-                        .and_then(|safe| std::fs::read(dir.join(safe)).ok())
+                        .and_then(|safe| {
+                            read_limited(&dir.join(safe), crate::hdpack::MAX_HD_ENTRY_BYTES).ok()
+                        })
                         .and_then(|bytes| {
                             decode_ogg_capped(&bytes, out_rate, remaining, MAX_SOURCE_SAMPLES)
                         })
@@ -629,6 +633,47 @@ mod tests {
     fn the_source_buffer_has_its_own_ceiling() {
         assert!(decode_ogg_capped(SILENCE_1S_8K, 1_000, 1_000, u64::MAX).is_some());
         assert!(decode_ogg_capped(SILENCE_1S_8K, 1_000, 1_000, 4_000).is_none());
+    }
+
+    /// `T-HDPACK-REGULAR-FILE`: a track that is a FIFO, or larger than the
+    /// per-file cap, is inert; the load neither blocks on it nor reads it. On a
+    /// thread with a deadline, so a regression fails rather than hangs.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_or_an_oversized_track_is_inert() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("ok.ogg"), SILENCE_1S_8K).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join("pipe.ogg"))
+            .status();
+        assert!(made.expect("mkfifo runs").success());
+        // Sparse, and a whole valid track at its start.
+        std::fs::write(dir.join("big.ogg"), SILENCE_1S_8K).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("big.ogg"))
+            .unwrap()
+            .set_len(crate::hdpack::MAX_HD_ENTRY_BYTES + 1)
+            .unwrap();
+        let decls: Vec<_> = ["ok.ogg", "pipe.ogg", "big.ogg"]
+            .iter()
+            .zip(0u8..)
+            .map(|(file, track)| HdAudioDecl {
+                kind: TrackKind::Bgm,
+                album: 0,
+                track,
+                file: (*file).to_string(),
+            })
+            .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(decode_tracks_from_folder(&dir, &decls, 48_000)));
+        let tracks = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the load blocked on the FIFO");
+        assert!(!tracks[0].pcm.is_empty(), "control");
+        assert!(tracks[1].pcm.is_empty(), "FIFO");
+        assert!(tracks[2].pcm.is_empty(), "over the cap");
     }
 
     /// NF-05 — a file declared N times is decoded ONCE and shared, and the

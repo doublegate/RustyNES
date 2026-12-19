@@ -321,6 +321,19 @@ class AudioPacingTest {
         assertTrue(src.contains("val remainingMs = audio.paceDelayNanos(System.nanoTime() - start) / 1_000_000"))
     }
 
+    /** v3.8.0: audio queued before an interruption is dropped at the next write,
+     *  even when focus came back first, and only by the thread that owns the queue. */
+    @Test
+    fun losing_focus_drops_what_was_queued() {
+        val src = mainActivity()
+        val listener = src.substringAfter("OnAudioFocusChangeListener { change ->").substringBefore("\n    }\n")
+        assertTrue(listener, listener.contains("queueStale = true"))
+        assertFalse(listener, listener.contains("queue.clear()"))
+        val write = src.substringAfter("fun writeBytes(bytes: ByteArray) {").substringBefore("\n    }\n")
+        val cleared = write.indexOf("queue.clear()")
+        assertTrue(write, cleared >= 0 && cleared < write.indexOf("if (focusMuted) return"))
+    }
+
     @Test
     fun the_loop_plays_only_while_the_activity_is_started() {
         val src = mainActivity()
