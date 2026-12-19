@@ -461,7 +461,7 @@ pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
     let record = run_text(result, &bytes)?;
     let beside = record_path(path);
     // The player agreed to replace the run they named, not this file.
-    if beside.exists()
+    if std::fs::symlink_metadata(&beside).is_ok()
         && text(&beside, MAX_RECORD_BYTES)
             .and_then(|t| RunRecord::from_toml(&t))
             .is_err()

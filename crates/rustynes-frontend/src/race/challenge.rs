@@ -170,7 +170,11 @@ impl Challenge {
         limit_frames: u32,
     ) -> Self {
         let start = match recording {
-            Some(m) if m.start == StartPoint::PowerOn && (1..=MAX_LEAD_IN).contains(&m.len()) => {
+            Some(m)
+                if m.start == StartPoint::PowerOn
+                    && (1..=MAX_LEAD_IN).contains(&m.len())
+                    && super::replayable(m).is_ok() =>
+            {
                 ChallengeStart::Inputs {
                     lead_in: m.serialize(),
                     check: start_hash(nes),
@@ -362,6 +366,7 @@ fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOpt
             "the challenge's lead-in must be a run from power-on of up to ten minutes".into(),
         );
     }
+    super::replayable(&movie)?;
     movie
         .seek_to_start_any_epoch(nes)
         .map_err(|e| e.to_string())?;
@@ -451,6 +456,7 @@ pub fn verify_run(rom: &[u8], challenge: &Challenge, movie: &Movie) -> Result<u3
     if frames == 0 || frames > challenge.limit_frames {
         return Err("the run is empty or longer than the limit".to_string());
     }
+    super::replayable(movie)?;
     let mut nes = Nes::from_rom(rom).map_err(|e| e.to_string())?;
     movie.seek_to_start(&mut nes).map_err(|e| e.to_string())?;
     let mut clock = GoalClock::new(goal)?;

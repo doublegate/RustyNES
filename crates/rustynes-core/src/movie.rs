@@ -1097,6 +1097,20 @@ impl Movie {
         Self::parse(bytes, true)
     }
 
+    /// v3.8.0 — keep the first `frames` frames and drop the rest, as if the
+    /// recording had been stopped there. Every input goes with its frame, the
+    /// non-controller ones included, because [`FrameInput`] holds them all; the
+    /// attestation is of the whole run, so it is dropped when anything is.
+    ///
+    /// The one way to shorten a movie: what a later format adds per frame, or
+    /// about the whole run, is dealt with here.
+    pub fn cut_at(&mut self, frames: usize) {
+        if frames < self.frames.len() {
+            self.frames.truncate(frames);
+            self.attestation = None;
+        }
+    }
+
     /// `ghost` accepts another emulation epoch, and formats back to
     /// [`MIN_GHOST_FORMAT_VERSION`].
     fn parse(bytes: &[u8], ghost: bool) -> Result<Self, MovieError> {
@@ -2769,6 +2783,117 @@ mod tests {
     /// as too old, with the reason the message gives, rather than replayed. The
     /// format is checked before the epoch, so a v3.7.6 movie (epoch 13) is told
     /// about its format.
+    /// Everything a movie holds, taken apart with no `..` and no `_`, so that a
+    /// field added later does not compile until somebody has decided here how a
+    /// replay gets it. A replay is [`Movie::seek_to_start`], then
+    /// [`FrameInput::apply_to`] before each frame: playback, `TAStudio`, the
+    /// ghost, a challenge's lead-in and the check of a result all do just that.
+    #[test]
+    fn every_field_of_a_movie_reaches_a_replay() {
+        use crate::movie_extra::DeviceInput;
+        let extra = ExtraInput {
+            devices: [
+                DeviceInput::Zapper {
+                    x: 12,
+                    y: 34,
+                    trigger: true,
+                },
+                DeviceInput::PowerPad(0x0A5),
+            ],
+            microphone: true,
+            tape: Some(crate::data_recorder::TapeMode::Recording),
+            ..ExtraInput::default()
+        };
+        let frame = FrameInput {
+            p1: Buttons::A,
+            p2: Buttons::B,
+            p3: Buttons::START,
+            p4: Buttons::SELECT,
+            expansion: 0,
+            extra: Some(extra),
+        };
+        let mut movie = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            HardwareOptions::default(),
+            None,
+            StartPoint::PowerOn,
+            vec![frame; 4],
+        );
+        movie.frames[3].p1 = Buttons::UP;
+        movie.attestation = None;
+        let Movie {
+            // Compared with the console by `seek_to_start`, which refuses.
+            region: _,
+            rom_sha256: _,
+            epoch: _,
+            board: _,
+            // Applied to it by `seek_to_start`.
+            options: _,
+            start: _,
+            // Below.
+            frames,
+            // About the recording, not the run.
+            rerecord_count: _,
+            // Says whether a replay was the same; changes nothing in one.
+            attestation: _,
+        } = movie.clone();
+        let FrameInput {
+            p1,
+            p2,
+            p3,
+            p4,
+            // Always zero; the devices are in `extra`.
+            expansion: _,
+            extra: Some(held),
+        } = frames[0]
+        else {
+            panic!("recorded with its extra inputs");
+        };
+        let ExtraInput {
+            devices,
+            microphone,
+            // Only a Vs. cabinet, an FDS disk or a Datach takes these; the
+            // harness's `movie_input_stream` drives each on its own machine.
+            vs_coin: _,
+            vs_service: _,
+            disk_side: _,
+            barcode: _,
+            tape,
+            tape_rewind: _,
+        } = held;
+
+        // `apply_to` gives a console each of them...
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        nes.set_data_recorder_attached(true);
+        frame.apply_to(&mut nes);
+        assert_eq!([nes.buttons(0), nes.buttons(1)], [p1, p2]);
+        assert_eq!([nes.buttons(2), nes.buttons(3)], [p3, p4]);
+        let now = ExtraInput::capture(&nes);
+        assert_eq!(now.devices, devices);
+        assert_eq!((now.microphone, now.tape), (microphone, tape));
+        assert_eq!(
+            FrameInput::held_on(&nes),
+            frame,
+            "and is all there is to read"
+        );
+
+        // ...a file keeps them, and a cut takes them with their frames.
+        assert_eq!(
+            Movie::deserialize(&movie.serialize()).expect("reads"),
+            movie
+        );
+        let mut short = movie.clone();
+        short.cut_at(2);
+        assert_eq!(short.frames[..], movie.frames[..2]);
+        assert_eq!(
+            Movie::deserialize(&short.serialize()).expect("reads"),
+            short
+        );
+        short.cut_at(9);
+        assert_eq!(short.len(), 2, "no longer than it is");
+    }
+
     #[test]
     fn a_ghost_may_be_a_format_9_movie() {
         let mut movie = Movie::new(

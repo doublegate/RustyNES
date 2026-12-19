@@ -51,15 +51,14 @@ pub(super) struct Overlay {
 
 impl Overlay {
     /// Collect the visible pixels of OAM `slots` from the frame `nes` just
-    /// ran. `oam` is the sprite table as the frame began, which is what the
-    /// frame drew: a game replaces it in the vertical blank that ends the
-    /// frame.
-    fn cut(&mut self, nes: &Nes, oam: &[u8; 256], slots: u64) {
+    /// ran. `oam` is the sprite table as the frame began, and `tall` the sprite
+    /// height, which is what the frame drew: a game replaces them in the
+    /// vertical blank that ends the frame.
+    fn cut(&mut self, nes: &Nes, oam: &[u8; 256], tall: bool, slots: u64) {
         let Some(prov) = nes.pixel_provenance() else {
             return;
         };
         let fb = nes.framebuffer();
-        let tall = nes.ppu_snapshot().sprite_size_16;
         let height = if tall { 16 } else { 8 };
         for slot in (0..64).filter(|s| slots >> s & 1 == 1) {
             let &[y, tile, attr, x] = &oam[slot * 4..slot * 4 + 4] else {
@@ -217,8 +216,7 @@ impl Ghost {
         self.cursor
     }
 
-    /// The ghost's console, for the lockstep tests.
-    #[cfg(test)]
+    /// The ghost's console.
     pub(super) const fn nes(&self) -> &Nes {
         &self.nes
     }
@@ -253,6 +251,7 @@ impl Ghost {
         };
         self.ram.sample(map, &mut self.nes);
         let oam = self.nes.oam();
+        let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
         // Never played; drained so the buffer does not grow.
@@ -261,7 +260,7 @@ impl Ghost {
         // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
         let ram = self.ram.shown(map).copied().unwrap_or_default();
         if self.ram.shown(map).is_some() {
-            overlay.cut(&self.nes, &oam, map.slots(&ram));
+            overlay.cut(&self.nes, &oam, tall, map.slots(&ram));
         }
         self.ahead.push_back((overlay, ram));
         self.cursor += 1;
@@ -328,16 +327,16 @@ mod tests {
         let mut oam = nes.oam();
         nes.run_frame();
         let mut once = Overlay::default();
-        once.cut(&nes, &oam, 1 << 4);
+        once.cut(&nes, &oam, false, 1 << 4);
         assert_eq!(once.pixels.len(), 64, "one solid 8x8 sprite");
         oam.copy_within(16..20, 40);
         let mut twice = Overlay::default();
-        twice.cut(&nes, &oam, 1 << 4 | 1 << 10);
+        twice.cut(&nes, &oam, false, 1 << 4 | 1 << 10);
         assert_eq!(twice.pixels, once.pixels);
         // A sprite of another tile in the same place drew none of them.
         oam[40 + 1] = 9;
         let mut other = Overlay::default();
-        other.cut(&nes, &oam, 1 << 10);
+        other.cut(&nes, &oam, false, 1 << 10);
         assert_eq!(other.pixels.len(), 0);
     }
 }

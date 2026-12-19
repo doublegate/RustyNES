@@ -781,11 +781,14 @@ fn parse_goal(goal: &str) -> Result<Option<String>, String> {
 /// A challenge, as a line.
 fn describe(c: &Challenge) -> String {
     let id = c.id.as_deref().unwrap_or("local");
-    match &c.start {
-        ChallengeStart::Seed(s) => format!("Challenge {id}: seed {s:016x}"),
-        ChallengeStart::Inputs { .. } => format!("Challenge {id}: from a recorded start"),
-        ChallengeStart::State(_) => format!("Challenge {id}: from a save state"),
-    }
+    let start = match &c.start {
+        ChallengeStart::Seed(s) => format!("seed {s:016x}"),
+        ChallengeStart::Inputs { .. } => "from a recorded start".to_string(),
+        ChallengeStart::State(_) => "from a save state".to_string(),
+    };
+    // Every daily challenge of one day has the same id and seed.
+    let goal = c.goal.as_ref().map(|g| format!(", goal {g}"));
+    format!("Challenge {id}: {start}{}", goal.unwrap_or_default())
 }
 
 /// 64 unpredictable bits from the standard library's own hasher keys; a seed

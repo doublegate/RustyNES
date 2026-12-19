@@ -17,7 +17,9 @@ Everything on this page works with no network, except the section
 | Browser (wasm32) | No | No |
 | Android, iOS, libretro | No | No |
 
-FDS disks, NSF music and Vs. DualSystem cabinets cannot be raced.
+FDS disks, NSF music and Vs. DualSystem cabinets cannot be raced. Every controller and
+expansion device is recorded and replayed with the run. The one thing that is not is
+what is on a Data Recorder's tape, so a run that plays a tape is refused.
 
 ## Racing
 

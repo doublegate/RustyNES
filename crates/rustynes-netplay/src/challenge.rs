@@ -268,9 +268,10 @@ impl Fields {
         }
     }
 
-    fn id(&self) -> Result<String, ChallengeError> {
+    /// The id, of the kind that starts with `prefix`.
+    fn id(&self, prefix: &str) -> Result<String, ChallengeError> {
         self.text("id")
-            .filter(|id| valid_id(id))
+            .filter(|id| valid_id(id) && id.starts_with(prefix))
             .map(str::to_string)
             .ok_or(ChallengeError::Malformed("no id"))
     }
@@ -296,7 +297,7 @@ impl Fields {
 pub fn parse_daily(body: &str) -> Result<Daily, ChallengeError> {
     let f = Fields::parse(body)?;
     Ok(Daily {
-        id: f.id()?,
+        id: f.id("d-")?,
         seed: f.seed()?,
         closes_at: f.closes_at()?,
     })
@@ -334,7 +335,7 @@ pub fn parse_race(body: &str) -> Result<SharedRace, ChallengeError> {
     let small = |key| f.int(key).and_then(|n| u32::try_from(n).ok());
     Ok(SharedRace {
         board: Board {
-            id: f.id()?,
+            id: f.id("r-")?,
             rom,
             epoch: small("epoch").ok_or(ChallengeError::Malformed("no epoch"))?,
             goal: f

@@ -69,7 +69,10 @@ impl RaceRequest {
     pub const fn leads_to_a_race(&self) -> bool {
         #[cfg(feature = "race-online")]
         if let Self::Online(
-            OnlineRequest::Daily { .. } | OnlineRequest::Create { .. } | OnlineRequest::Join(_),
+            OnlineRequest::Daily { .. }
+            | OnlineRequest::Create { .. }
+            | OnlineRequest::Join(_)
+            | OnlineRequest::Check { race: true, .. },
         ) = self
         {
             return true;
@@ -87,6 +90,11 @@ impl RaceRequest {
     /// Whether this starts a race at once, with no worker thread.
     #[must_use]
     pub const fn starts_a_race(&self) -> bool {
+        // At once when the result has been checked already.
+        #[cfg(feature = "race-online")]
+        if let Self::Online(OnlineRequest::Check { race: true, .. }) = self {
+            return true;
+        }
         matches!(
             self,
             Self::Record

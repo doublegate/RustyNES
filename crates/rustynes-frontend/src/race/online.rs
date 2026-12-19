@@ -22,7 +22,7 @@ use rustynes_core::{EMULATION_EPOCH, Movie};
 use rustynes_netplay::challenge::{self as service, Board, Entry};
 
 use super::challenge::{Challenge, ChallengeStart, verify_run};
-use super::map::check_goal;
+use super::map::{check_goal, check_limit};
 use super::{GhostRun, RaceEnd, RaceResult};
 
 /// How long one request may take.
@@ -45,6 +45,7 @@ fn from_service(
         );
     }
     check_goal(&board.goal)?;
+    check_limit(board.limit)?;
     Ok(Challenge {
         id: Some(board.id),
         rom_sha256: board.rom,

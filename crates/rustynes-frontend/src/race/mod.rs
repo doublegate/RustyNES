@@ -33,6 +33,31 @@
 //! taken, after the frame has been folded into the recording's attestation. So
 //! the ghost can only change what is shown.
 //!
+//! # What a replay is made of
+//!
+//! The ghost, a challenge's lead-in and the check of a result replay a movie
+//! exactly as movie playback and `TAStudio` do: `Movie::seek_to_start`, then
+//! `FrameInput::apply_to` before every frame, the one function that gives a
+//! console a frame's input. What a recorded session can hold, and how it gets
+//! there:
+//!
+//! | | Replayed by |
+//! |---|---|
+//! | Four controllers, and the Four Score that polls the last two | `apply_to`; the Four Score is a hardware option |
+//! | Zapper, Vaus, Power Pad, Family Trainer, mouse, keyboards, Hyper Shots, Hori Track, network controller, microphone | `apply_to` (`FrameInput::extra`), plugging in and unplugging included |
+//! | Vs. coins and service button, Datach barcodes | `apply_to`. The DIP switches and the Vs. PPU are hardware options |
+//! | FDS disk side | `apply_to`, but disks cannot be raced: the app offers no race for one |
+//! | Data Recorder | `apply_to`, except what is on the tape. [`replayable`] refuses a run that plays one |
+//! | Hardware options, Game Genie codes, mirroring override | Set at the start, and held: `MovieUi::before_frame` puts them back every frame, so none changes mid-run |
+//! | Reset, power cycle, loaded state, rewind | Not in a movie. They end the race at the last checkpoint, or are refused |
+//! | Header corrections (game database, per-game file) | Already in the image both consoles are built from; `same_board` compares the two |
+//! | RAM and ROM edits, raw cheats, script writes | Refused while anything records |
+//!
+//! Core's `every_field_of_a_movie_reaches_a_replay` does not compile when a
+//! field is added to the format until it has been decided there, and
+//! `every_device_is_replayed_wherever_a_run_is` runs each device through all
+//! three.
+//!
 //! # What ends a race
 //!
 //! While a race runs the console, its options and the recorder are the race's.
@@ -69,7 +94,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use rustynes_core::{EMULATION_EPOCH, HardwareOptions, Movie, Nes, StartPoint};
+use rustynes_core::{BoardDescription, EMULATION_EPOCH, HardwareOptions, Movie, Nes, StartPoint};
 
 use crate::movie_ui::{MovieMode, MovieUi};
 
@@ -121,6 +146,46 @@ pub const RACE_RUNS: &str = "a ghost race is running; end the run first";
 const LEFT_TIMELINE: &str = "The race ended: the game left its recorded timeline";
 /// The player stopped the recording itself, from the Movie menu.
 pub const RECORDING_ENDED: &str = "The race ended with its recording";
+
+/// Whether replaying `movie` frame by frame is enough to play it again.
+///
+/// The module's "What a replay is made of" lists what a movie holds. The one
+/// input it names without holding is what is on a Data Recorder's tape.
+///
+/// # Errors
+///
+/// What is missing, in words.
+pub fn replayable(movie: &Movie) -> Result<(), String> {
+    let plays = |f: &rustynes_core::FrameInput| {
+        f.extra
+            .is_some_and(|e| e.tape == Some(rustynes_core::data_recorder::TapeMode::Playing))
+    };
+    if movie.frames.iter().any(plays) {
+        return Err(
+            "that run plays a Data Recorder tape, and a recording does not hold what is on it"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether two consoles were built as the same machine. Both are built from the
+/// image as the app loaded it, header corrections included, so this holds unless
+/// some way of loading a game forgets that; then the race is refused rather than
+/// run on two different boards.
+fn same_board(player: &Nes, other: &Nes) -> Result<(), String> {
+    let board = |n| BoardDescription::capture(n);
+    let differs = if player.region() == other.region() {
+        board(player).first_difference(&board(other))
+    } else {
+        Some("region")
+    };
+    differs.map_or(Ok(()), |what| {
+        Err(format!(
+            "the ghost's console would not be the same machine as yours ({what})"
+        ))
+    })
+}
 
 /// Everything needed to start a race, kept so it can be started again.
 #[derive(Clone, Debug)]
@@ -221,6 +286,8 @@ impl RaceSetup {
             return Err("that run starts somewhere else, so it cannot race this one".to_string());
         }
         self.ghost = Some(run);
+        // What the player accepted was the last one.
+        self.accept_unchecked = false;
         Ok(self)
     }
 }
@@ -385,8 +452,7 @@ impl RaceHost {
     /// # Errors
     ///
     /// The reason it cannot start. The console, any movie and a race already
-    /// running are then as they were (except that a start state that does not
-    /// load, with no ghost to have tried it first, has ended that race).
+    /// running are then as they were.
     pub fn start(
         &mut self,
         nes: &mut Nes,
@@ -420,9 +486,22 @@ impl RaceHost {
                 } else {
                     GhostState::Racing
                 };
-                (Some(Ghost::new(&setup.rom, movie, record)?), state)
+                replayable(&movie)?;
+                let ghost = Ghost::new(&setup.rom, movie, record)?;
+                same_board(nes, ghost.nes())?;
+                (Some(ghost), state)
             }
         };
+        if ghost.is_none() && self.is_active() {
+            // With no ghost to have tried the start, a console made for it does,
+            // so that a race already running is not ended for nothing.
+            let mut other = Nes::from_rom(&setup.rom).map_err(|e| e.to_string())?;
+            same_board(nes, &other)?;
+            setup
+                .start
+                .seek_to_start(&mut other)
+                .map_err(|e| e.to_string())?;
+        }
         self.abandon(Some(nes), movie, "");
         let player_options = HardwareOptions::capture(nes);
         setup.start.seek_to_start(nes).map_err(|e| e.to_string())?;
@@ -495,8 +574,7 @@ impl RaceHost {
         let Some(mut run) = run.filter(|m| whole > 0 && m.len() >= whole) else {
             return;
         };
-        run.frames.truncate(whole);
-        run.attestation = None;
+        run.cut_at(whole);
         run.start = s.setup.start.start.clone();
         let _ = write!(
             self.note,
@@ -1446,7 +1524,8 @@ mod tests {
                 None
             }),
             ("another race", Replaced, |c| {
-                let setup = plain_setup(c);
+                let mut setup = plain_setup(c);
+                setup.rom = battery_rom().into();
                 c.start_race(setup).expect("starts");
                 None
             }),
@@ -1703,6 +1782,312 @@ mod tests {
         let mut now = RamSampler::default();
         now.sample(&GhostMap::fallback(), &mut nes);
         assert!(now.shown(&GhostMap::fallback()).is_some());
+    }
+
+    /// A cartridge of our own that reads everything on both controller ports,
+    /// sixteen times a frame and more, and mixes it into RAM, so that any input
+    /// a replay leaves out is seen at the next checkpoint. `$20` counts frames.
+    fn port_reader() -> Arc<[u8]> {
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[1, 1, 0, 0]);
+        rom.resize(16, 0);
+        let mut prg = vec![0xEAu8; 0x4000];
+        let code: &[u8] = &[
+            0x78, 0xD8, 0xA2, 0xFF, 0x9A, // SEI, CLD, LDX #$FF, TXS
+            0x2C, 0x02, 0x20, 0x10, 0xFB, // BIT $2002, BPL -5
+            0x2C, 0x02, 0x20, 0x10, 0xFB, // BIT $2002, BPL -5
+            0xA9, 0x3F, 0x8D, 0x06, 0x20, // LDA #$3F, STA $2006
+            0xA9, 0x00, 0x8D, 0x06, 0x20, // LDA #$00, STA $2006
+            0xA9, 0x30, 0x8D, 0x07, 0x20, // LDA #$30, STA $2007: a white backdrop
+            0xA9, 0x80, 0x8D, 0x00, 0x20, // LDA #$80, STA $2000
+            0xA9, 0x0A, 0x8D, 0x01, 0x20, // LDA #$0A, STA $2001
+            0xA5, 0x20, 0xC5, 0x20, 0xF0, 0xFC, // LDA $20, CMP $20, BEQ -4
+            0xA9, 0x01, 0x8D, 0x16, 0x40, // LDA #1, STA $4016
+            0xA9, 0x00, 0x8D, 0x16, 0x40, // LDA #0, STA $4016
+            0xA2, 0x40, // LDX #64
+            0xAD, 0x16, 0x40, // LDA $4016
+            0x18, 0x65, 0x10, 0x2A, 0x85, 0x10, // CLC, ADC $10, ROL, STA $10
+            0xAD, 0x17, 0x40, // LDA $4017
+            0x45, 0x11, 0x65, 0x10, 0x85, 0x11, // EOR $11, ADC $10, STA $11
+            0xCA, 0xD0, 0xEB, // DEX, BNE -21
+            0x4C, 0x28, 0xC0, // JMP the frame wait
+        ];
+        prg[..code.len()].copy_from_slice(code);
+        prg[0x100..0x103].copy_from_slice(&[0xE6, 0x20, 0x40]); // INC $20, RTI
+        prg[0x3FFA..].copy_from_slice(&[0x00, 0xC1, 0x00, 0xC0, 0x00, 0xC1]);
+        rom.extend_from_slice(&prg);
+        rom.resize(16 + 0x4000 + 0x2000, 0);
+        rom.into()
+    }
+
+    /// What is held on every input the window has, changing from frame to frame.
+    fn fiddling(device: ExpansionDevice, f: usize) -> FrameInputs {
+        let n = f as u16;
+        FrameInputs {
+            four_score: false,
+            microphone: f % 7 < 3,
+            expansion: device,
+            mouse_nes: (n * 3 % 256, n * 5 % 240),
+            mouse_pressed: f % 11 < 4,
+            mouse_delta: (n as i16 % 9 - 4, n as i16 % 5 - 2),
+            mouse_right: f.is_multiple_of(3),
+            mouse_sensitivity: 1,
+            power_pad: n.wrapping_mul(37) & 0xFFF,
+            family_keyboard: [n as u8; 9],
+            konami_hyper_shot: n as u8 & 0xF,
+            bandai_hyper_shot: n as u8,
+            network_keys: n.wrapping_mul(13),
+            ..inputs(Buttons::from_bits_truncate(n as u8))
+        }
+    }
+
+    /// A header corrected when the game was loaded is corrected for the ghost as
+    /// well, since both consoles are built from the corrected image; so is a
+    /// mirroring override, which is a hardware option. A way of loading that
+    /// forgot the first would be refused, with a race already running left alone.
+    #[test]
+    fn the_ghost_gets_the_board_the_player_has() {
+        let file = rom();
+        let mut corrected = file.to_vec();
+        corrected[6] ^= 1; // the other mirroring
+        let corrected: Arc<[u8]> = corrected.into();
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&corrected).expect("loads"));
+        core.nes
+            .as_mut()
+            .expect("loaded")
+            .set_mirroring_override(Some(rustynes_core::rustynes_mappers::Mirroring::FourScreen));
+        let nes = core.nes.as_ref().expect("loaded");
+        let own = RaceSetup::from_console(corrected, nes, demo_map());
+        core.start_race(own.clone()).expect("starts");
+        let run = run_to_goal(&mut core, 0);
+        assert!(run.movie.options.mirroring_override.is_some());
+        let raced = own.clone().with_ghost(run.as_ghost()).expect("same start");
+        core.start_race(raced.clone()).expect("starts");
+        core.finish_getting_ready();
+        for _ in 0..run.movie.len() - 1 {
+            frame(&mut core, Buttons::empty());
+            assert_eq!(core.race.status().ghost, GhostState::Racing);
+        }
+        let frames = core.race.status().frames;
+
+        // The file's own header, with a ghost and without one.
+        for mut wrong in [raced, own] {
+            wrong.rom = file.clone();
+            let why = core.start_race(wrong).expect_err("another board");
+            assert!(why.contains("mirroring"), "{why}");
+            assert_eq!(core.race.status().frames, frames, "the race goes on");
+        }
+    }
+
+    /// What is on a Data Recorder's tape is not in a recording, so a run that
+    /// plays one is refused in each place that would replay it.
+    #[test]
+    fn a_run_that_plays_a_tape_is_refused_with_the_reason() {
+        use rustynes_core::data_recorder::TapeMode;
+        let taped = |mode| {
+            let mut m = (*first_run(0).movie).clone();
+            let mut extra = m.frames[9].extra.expect("recorded");
+            extra.tape = Some(mode);
+            m.frames[9].extra = Some(extra);
+            m
+        };
+        assert!(replayable(&taped(TapeMode::Stopped)).is_ok());
+        assert!(
+            replayable(&taped(TapeMode::Recording)).is_ok(),
+            "to a blank one"
+        );
+        let movie = taped(TapeMode::Playing);
+        let run = GhostRun {
+            movie: Arc::new(movie.clone()),
+            record: None,
+        };
+        let mut core = core();
+        let setup = RaceSetup::against(rom(), run, demo_map());
+        assert!(
+            start(&mut core, setup)
+                .expect_err("refused")
+                .contains("tape")
+        );
+        // A check of the same movie as a challenge's result: from its start, and
+        // with the goal a result needs.
+        let setup = seeded_setup(Some("0xH0015=1"));
+        let mut result = (*setup.start).clone();
+        result.frames.clone_from(&movie.frames);
+        let c = setup.challenge.expect("one");
+        assert!(
+            verify_run(&rom(), &c, &result)
+                .expect_err("refused")
+                .contains("tape")
+        );
+        let nes = core.nes.as_mut().expect("loaded");
+        let here = Challenge::from_here(nes, Some(&movie), None, 600);
+        assert!(
+            matches!(here.start, ChallengeStart::State(_)),
+            "not by replay"
+        );
+    }
+
+    /// What the player accepted for one ghost is not accepted for the next.
+    #[test]
+    fn consent_does_not_pass_to_another_ghost() {
+        let mut setup = plain_setup(&core());
+        setup.accept_unchecked = true;
+        let next = setup
+            .with_ghost(first_run(0).as_ghost())
+            .expect("same start");
+        assert!(!next.accept_unchecked);
+    }
+
+    /// Everything a frame was played with is replayed by the ghost, by the
+    /// rebuilding of a start and by the check of a result, for every device the
+    /// program can plug in, and goes with the frames when a run is cut.
+    #[test]
+    #[allow(clippy::too_many_lines)] // one run, through all three replays
+    fn every_device_is_replayed_wherever_a_run_is() {
+        use ExpansionDevice as D;
+        const GOAL: &str = "0xH0020=80";
+        let rom = port_reader();
+        let sha = *Nes::from_rom(&rom).expect("loads").rom_sha256();
+        let map = Arc::new(GhostMap::fallback());
+        let fresh = || {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&rom).expect("loads"));
+            core
+        };
+        let devices = [
+            D::None,
+            D::Zapper,
+            D::Vaus,
+            D::PowerPad,
+            D::SnesMouse,
+            D::FamilyKeyboard,
+            D::FamilyTrainer,
+            D::SuborKeyboard,
+            D::KonamiHyperShot,
+            D::BandaiHyperShot,
+            D::HoriTrack,
+            D::NetworkController,
+        ];
+        for device in devices {
+            // No `_`: a device added later has to be added above.
+            match device {
+                D::None
+                | D::Zapper
+                | D::Vaus
+                | D::PowerPad
+                | D::SnesMouse
+                | D::FamilyKeyboard
+                | D::FamilyTrainer
+                | D::SuborKeyboard
+                | D::KonamiHyperShot
+                | D::BandaiHyperShot
+                | D::HoriTrack
+                | D::NetworkController => {}
+            }
+            let what = format!("{device:?}");
+            let challenge = Arc::new(Challenge::from_seed(sha, 7, Some(GOAL.to_string()), 600));
+            let setup = RaceSetup::for_challenge(rom.clone(), challenge.clone(), map.clone())
+                .expect("same ROM");
+            let mut core = fresh();
+            core.start_race(setup.clone()).expect("starts");
+            let mut run = None;
+            for f in 0..300 {
+                frame_with(&mut core, &fiddling(device, f), &mut Speakers::default());
+                run = core.race.take_result();
+                if run.is_some() {
+                    break;
+                }
+            }
+            let run = run.unwrap_or_else(|| panic!("{what}: no finish"));
+            assert_eq!(run.end, RaceEnd::Finished, "{what}");
+
+            // As a file, the way a friend gets it.
+            let movie = Movie::deserialize(&run.movie.serialize()).expect("reads");
+            assert_eq!(movie, *run.movie, "{what}");
+            assert_eq!(
+                verify_run(&rom, &challenge, &movie),
+                Ok(movie.len() as u32),
+                "{what}"
+            );
+            let ghost = run.as_ghost();
+            let mut core = fresh();
+            let raced = setup.clone().with_ghost(ghost).expect("same start");
+            core.start_race(raced).expect("starts");
+            core.finish_getting_ready();
+            for f in 0..movie.len() - 1 {
+                frame(&mut core, Buttons::empty());
+                assert_eq!(core.race.status().ghost, GhostState::Racing, "{what}, {f}");
+            }
+
+            // The same run with the devices left out is another run: the check
+            // above is able to fail.
+            let mut without = movie.clone();
+            for f in &mut without.frames {
+                f.extra = None;
+            }
+            let record = run
+                .record
+                .as_ref()
+                .clone()
+                .of_epoch(EMULATION_EPOCH, &without);
+            let forgot = GhostRun {
+                movie: Arc::new(without),
+                record: Some(Arc::new(record)),
+            };
+            let mut core = fresh();
+            let raced = setup.with_ghost(forgot).expect("same start");
+            core.start_race(raced).expect("starts");
+            core.finish_getting_ready();
+            for _ in 0..movie.len() {
+                frame(&mut core, Buttons::empty());
+            }
+            assert!(
+                matches!(core.race.status().ghost, GhostState::Diverged(_))
+                    || core
+                        .race
+                        .last()
+                        .is_some_and(|r| matches!(r.ghost, GhostState::Diverged(_))),
+                "{what}: the program does not see the device"
+            );
+
+            // As a lead-in, and cut at a checkpoint by a reset.
+            let mut core = fresh();
+            let own = RaceSetup::from_console(
+                rom.clone(),
+                core.nes.as_ref().expect("loaded"),
+                map.clone(),
+            );
+            core.start_race(own).expect("starts");
+            for f in 0..70 {
+                frame_with(&mut core, &fiddling(device, f), &mut Speakers::default());
+            }
+            let lead_in = core.movie.recording_snapshot().expect("recording");
+            let nes = core.nes.as_mut().expect("loaded");
+            let here = Challenge::from_here(nes, Some(&lead_in), None, 600);
+            assert!(matches!(here.start, ChallengeStart::Inputs { .. }));
+            here.start_movie(&rom)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            core.nes.as_mut().expect("loaded").reset();
+            stop(&mut core);
+            let cut = core.race.last().expect("kept").clone();
+            assert_eq!(cut.movie.len(), 60, "{what}");
+            assert_eq!(cut.movie.frames[..], lead_in.frames[..60], "{what}");
+            let bytes = cut.movie.serialize();
+            assert_eq!(
+                Movie::deserialize(&bytes).expect("reads"),
+                *cut.movie,
+                "{what}"
+            );
+            let mut core = fresh();
+            let raced = RaceSetup::against(rom.clone(), cut.as_ghost(), map.clone());
+            core.start_race(raced).expect("starts");
+            core.finish_getting_ready();
+            for f in 0..60 {
+                frame(&mut core, Buttons::empty());
+                assert_eq!(core.race.status().ghost, GhostState::Racing, "{what}, {f}");
+            }
+        }
     }
 
     /// A run ended before its first frame (paused, or while the ghost takes its
