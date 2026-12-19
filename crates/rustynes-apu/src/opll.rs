@@ -965,11 +965,13 @@ impl Opll {
     /// too. The envelope clock is not named, and runs on (`BestEffort`).
     pub fn silence_reset(&mut self) {
         let (vibrato, envelope_clock) = (self.pm_phase, self.eg_counter);
+        // Before the slots, which hold copies of their patches. (`reset` gives
+        // each slot an empty one, so no copy of the old patch is left.)
+        self.patch_set[0] = Patch::from_dump_modulator(&[0; 8]);
+        self.patch_set[1] = Patch::from_dump_carrier(&[0; 8]);
         self.reset();
         self.pm_phase = vibrato;
         self.eg_counter = envelope_clock;
-        self.patch_set[0] = Patch::from_dump_modulator(&[0; 8]);
-        self.patch_set[1] = Patch::from_dump_carrier(&[0; 8]);
     }
 
     /// Load the patch ROM for a chip type.
@@ -2528,17 +2530,20 @@ mod tests {
         let mut plain = custom_note(patch);
         let mut tested = custom_note(patch);
         tested.write_reg(0x0F, 0x01);
-        assert!(peak(&mut plain, 20_000) > 0, "fixture: the note sounds");
-        let _ = peak(&mut tested, 20_000);
-        assert_eq!(peak(&mut plain, 2_000), 0, "fixture: the note has died");
-        assert!(peak(&mut tested, 2_000) > 1_000, "full volume");
+        // Into the decay, where a tick of difference shows.
+        let mid_decay = |s: &Slot| s.eg_out > 8 && s.eg_out < 100;
+        let mut ticks = 0;
+        while !mid_decay(&plain.slot[1]) {
+            let _ = (plain.calc(), tested.calc());
+            ticks += 1;
+            assert!(ticks < 20_000, "fixture: the note decays");
+        }
+        assert!(peak(&mut tested.clone(), 200) > 1_900, "full volume");
+        assert!(peak(&mut plain.clone(), 200) < 1_500, "fixture: decayed");
         tested.write_reg(0x0F, 0x00);
-        let _ = plain.calc();
         for tick in 0..2_000 {
             assert_eq!(tested.calc(), plain.calc(), "the envelope ran, tick {tick}");
-            if tick == 0 {
-                assert_eq!(tested.slot[1].eg_out, plain.slot[1].eg_out);
-            }
+            assert_eq!(tested.slot[1].eg_out, plain.slot[1].eg_out);
         }
     }
 
@@ -2569,6 +2574,29 @@ mod tests {
         let mut back = Opll::new(ChipType::Vrc7);
         back.restore(&o.snapshot()).unwrap();
         assert_eq!((o.test_flag, back.test_flag), (0x0E, 0x0E));
+    }
+
+    /// One call, with no sample after it, leaves nothing of the old instrument:
+    /// a key-on that writes neither the patch nor the instrument number then
+    /// plays what a chip that never had one plays.
+    #[test]
+    fn silence_reset_leaves_no_copy_of_the_old_patch() {
+        let mut o = custom_note([0xE1, 0xE1, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F]);
+        o.write_reg(0x31, 0x50); // a channel on an instrument of the ROM
+        let _ = peak(&mut o, 5_000);
+        o.silence_reset();
+        let mut fresh = Opll::new(ChipType::Vrc7);
+        (fresh.pm_phase, fresh.eg_counter) = (o.pm_phase, o.eg_counter);
+        assert!(o.snapshot() == fresh.snapshot(), "the whole chip");
+        for chip in [&mut o, &mut fresh] {
+            for ch in 0..2 {
+                chip.write_reg(0x10 + ch, 0x22);
+                chip.write_reg(0x20 + ch, 0x19);
+            }
+        }
+        for tick in 0..5_000 {
+            assert_eq!(o.calc(), fresh.calc(), "tick {tick}");
+        }
     }
 
     /// The VRC7's silence line clears the registers, the custom patch among

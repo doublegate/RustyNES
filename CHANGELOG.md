@@ -165,7 +165,8 @@ cycle-accurate core later replaced.
   as the one that mutes the sound. The chip is now as loud as NESdev's level table
   says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
   and in NSF files. Saved games were never affected. Save states from v3.7.6 and
-  earlier load and play with sound.
+  earlier load and play with sound. While a game keeps that RAM switched off, it
+  can no longer be written, and reads find nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
   and the test register no longer destroys the envelopes.

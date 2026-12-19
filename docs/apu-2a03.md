@@ -579,7 +579,7 @@ VRC6 (1.506), MMC5 (1.0) and N163 (6.02) were the v2.1.6 level corrections; MMC5
 
 **VRC7 FM level (v3.8.0).** `nesdev_wiki/NSFe.xhtml` ("mixe") gives the chip a default of 1100 millibels, +11.00 dB, against the APU square, and says how to compare: the RMS of one channel at full volume, near 440 Hz, playing a "pseudo-square" patch (`$22 $21 $20 $07 $F0 $F0 $0F $0F`). `db_vrc7.nes` plays exactly that pair of tones and `level_db_vrc7` measures it. The bare `Opll::calc()` sample, which was the mix up to v3.7.6, gave -8.32 dB, 19.3 dB under the page; `vrc7_mix` multiplies it by 37/4 and gives +11.00. The cartridge and the NSF player share the function.
 
-- **Headroom.** One channel's pseudo-square peaks at 0.35 of full scale. Six of them at full volume pass 1.0: `clip_vrc7.nes`, written to show the clipping of the VRC7's own amplifier, peaks at 1.74 here, where 13 % of its samples are over 1.0 and the output device or libretro's 16-bit conversion limits them. The amplifier's own curve is not modelled. In the first music of the chip's one commercial game the whole mix peaks at 0.31. WAV stems are 32-bit float, so they keep the overshoot.
+- **Headroom.** One channel's pseudo-square peaks at 0.35 of full scale. Six of them at full volume pass 1.0: `clip_vrc7.nes`, written to show the clipping of the VRC7's own amplifier, peaks at 1.74 here, where 13 % of its samples are over 1.0. A host saturates there and does not wrap: the libretro core clamps to 16 bits (`sample_to_i16`, tested at four times full scale), the desktop's 16-bit output converts with a saturating cast, and the 32-bit float outputs (desktop, Android) pass the value on for the system's mixer to limit. The amplifier's own curve is not modelled. In the first music of the chip's one commercial game the whole mix peaks at 0.31. WAV stems are 32-bit float, so they keep the overshoot.
 - **The instrument ROM** is checked separately (`vrc7_all_15_melodic_patches_match_nuke_ykt_canonical`).
 
 **The other chips against the same page (measured in v3.8.0, not changed).** Same method, RMS, from the `db_*` ROMs; the FDS has no such ROM, so its figure comes from a tone of our own in an NSF (full volume, square wave table).
@@ -603,7 +603,8 @@ From `nesdev_wiki/VRC7.xhtml` and `nesdev_wiki/VRC7_audio.xhtml`:
 - **Silence is `$E000` bit 6**, and bit 7 is the WRAM enable. While it is set the output is zero, the sound registers (the custom patch too) and the tremolo LFO are held clear, the vibrato LFO runs on, and writes to `$9010` / `$9030` are disregarded. Clearing the bit brings no note back. An NSF's `$E000` write does the same unless the file also asks for the Sunsoft 5B, whose data port it is (`nesdev_wiki/NSF.xhtml`).
 - **The registers are `$00-$07`, `$0F`, `$10-$15`, `$20-$25` and `$30-$35`**; "Other register values are ignored". Until v3.8.0 `$40` and up wrote `$00-$3F`, and the YM2413's mirrors (`$19` for `$10`, ...) applied to the VRC7.
 - **Test register `$0F`, low four bits.** Bit 0 puts the envelopes at full volume while they run on underneath (they used to be lost). Bit 1 holds both LFOs at zero. Bit 2 holds the waveform phase at zero. Bit 3 runs the LFOs 64x (tremolo) and 1024x (vibrato) faster. A save state keeps all four bits (it kept bit 0 only).
-- **BestEffort:** the address latch is cleared with the registers, the envelope clock is not, and a read of protected WRAM still returns its contents. No page says.
+- **BestEffort:** the address latch is cleared with the registers, and the envelope clock is not. No page says.
+- **BestEffort:** a read of `$6000-$7FFF` while the WRAM is not enabled is open bus. `VRC7_pinout` gives the chip one work-RAM output, "PRG RAM /CE", and no write enable.
 
 ### NSF expansion-audio routing (v1.7.0 "Forge" G2/G3)
 
