@@ -155,7 +155,9 @@ fn v3_8_0_work_ram_is_exposed_and_saved_only_with_a_battery() {
 
             assert_eq!(b.sram().len(), ram, "{what}: the RAM a host sees");
             assert_eq!(b.sram_mut().len(), ram, "{what}: the same, mutable");
-            assert_eq!(b.sram_cpu_window().0, base, "{what}");
+            // The window never claims more than the CPU sees from `base`: 103
+            // splits its 16 KiB and 329 banks its 32 KiB, both past 8 KiB.
+            assert_eq!(b.sram_cpu_window(), (base, ram.min(0x2000)), "{what}");
             b.cpu_write(base, 0x5A);
             assert_eq!(b.cpu_read(base), 0x5A, "{what}: RAM at {base:#06x}");
             assert_eq!(b.sram()[0], 0x5A, "{what}: the RAM the CPU writes");

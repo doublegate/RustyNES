@@ -58,17 +58,22 @@ cycle-accurate core later replaced.
   the cartridge's other half on a reset.
 - **Mapper 205**'s fourth block used the third one's CHR-ROM.
 - **Mapper 52** locks its outer bank register when asked, clears it on a reset,
-  and has work RAM where the header declares some.
+  and has work RAM where the header declares some. Save states of such images with
+  work RAM from v3.7.6 or earlier are refused, because they do not hold it; other
+  mapper 52 states load.
 - **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
-  States of such images made before this are refused; every other image's load.
+  Save states of such images from v3.7.6 or earlier are refused; every other VRC4
+  image's load.
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
   register picks the 512 KiB PRG half, and it has no scanline IRQ. No dump that
-  was tried looks different. A save state of a 245 game from v3.7.5 or earlier is
-  refused, because it can hold the pattern tables the other way round. Two dumps that do not run with this header are
-  explained in `docs/mappers.md`: one is a mapper 192 image.
+  was tried looks different. A save state of a 245 game from v3.7.6 or earlier is
+  refused, because it can hold the pattern tables the other way round. Two dumps
+  that do not run with this header are explained in `docs/mappers.md`: one is a
+  mapper 192 image.
 - **The coverage tool knows prefixed UNIF names.** `scripts/coverage/coverage.py`
   looked a dump's board name up exactly as written, so `BMC-T-262` was reported
-  as unknown while the table had `T-262`.
+  as unknown while the table had `T-262`. Its `stage --unif` also refused every UNIF
+  file it picked, because it looked for an iNES header in it.
 - **The hosted netplay service counts an IPv6 caller by its network.** Each
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.

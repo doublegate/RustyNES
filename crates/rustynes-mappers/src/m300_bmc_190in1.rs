@@ -34,13 +34,15 @@ const NAMETABLE_SIZE: usize = 0x0400;
 const SAVE_STATE_VERSION: u8 = 1;
 /// The save state's version byte and registers, before the RAM blocks.
 const STATE_HEAD: usize = 2;
+/// The address lines the latch keeps: A4-A2 and A0. A1 selects nothing.
+const DECODED: u8 = 0x1D;
 
 /// Mapper 300 (BMC-190in1).
 pub struct Bmc190in1 {
     prg_rom: Box<[u8]>,
     chr_rom: Box<[u8]>,
     vram: Box<[u8]>,
-    /// A4-A0 of the last write: `GGG.M`.
+    /// A4-A2 and A0 of the last write: `GGG.M`.
     latch: u8,
 }
 
@@ -121,7 +123,7 @@ impl Mapper for Bmc190in1 {
 
     fn cpu_write(&mut self, addr: u16, _value: u8) {
         if addr >= 0x8000 {
-            self.latch = (addr & 0x1F) as u8;
+            self.latch = addr as u8 & DECODED;
         }
     }
 
@@ -191,7 +193,7 @@ impl Mapper for Bmc190in1 {
         }
         // Checked before the first assignment, so a refused state leaves the
         // board as it was.
-        if data[1] > 0x1F {
+        if data[1] & !DECODED != 0 {
             return Err(MapperError::Invalid(format!(
                 "mapper 300 register state {:02x?} is not one the board holds",
                 &data[1..STATE_HEAD]
@@ -271,13 +273,14 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m2.load_state(&bad).is_err(), "another version");
         assert!(m2.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[1] = 0x20;
         let before = m2.save_state();
-        assert!(
-            m2.load_state(&bad).is_err(),
-            "a value the latch cannot hold"
-        );
-        assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        for value in [0x20, 0x02] {
+            let mut bad = blob.clone();
+            bad[1] = value;
+            assert!(m2.load_state(&bad).is_err(), "latch {value:#04x}");
+            assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        }
+        m.cpu_write(0x8017, 0);
+        assert_eq!(m.save_state(), blob, "A1 is not kept");
     }
 }

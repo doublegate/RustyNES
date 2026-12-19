@@ -1912,14 +1912,28 @@ second, 31a2ac78, writes 233's two mirroring bits, and as 226 part of its games
 took the upper one for a PRG bank. It also showed that 233 decoded writes below
 `$8000`, had mirroring mode 0 wrong and ignored the reset switch; all three are
 fixed. The two 233 images already in the corpus move with that: 997bbb9a's menu
-no longer repeats its lower half at the top, and 935aa436, the page's "Unknown
-Multi Cart 1", runs on to a blank screen where it used to jam. No local dump
-carries `SC-127`.
+no longer repeats its lower half at the top, and 935aa436 goes from a jam to a
+blank screen. No local dump carries `SC-127`.
+
+935aa436 is not a 233 cartridge; its header is wrong and the board is left alone.
+It is the page's "Unknown Multi Cart 1": 32 separate programs of 16 KiB PRG-ROM,
+each with 8 KiB of CHR-ROM stored eight pages away (CHR page = PRG page - 8). Cut
+into 32 NROM images that way, 31 draw a correct screen, and with the CHR page of
+the same number none does. 233 cannot run it for two reasons: the board has
+CHR-RAM and no CHR-ROM, and it powers on with pages 0 and 1 as one 32 KiB bank, so
+the reset vector of page 1's program enters page 0's. What it shows as 233 means
+nothing, so it is in the coverage test's `KNOWN_BLANK`. How the real cartridge
+picks a page is not known, so no board is guessed for it.
 
 **205 and 52.** 0ba54012 (205) needs the Famicom model, because it writes the PPU
 during the warm-up an NES ignores; its third game then showed that block 3 took
 block 2's CHR-ROM. 055c3fcb (52) keeps data in RAM under the outer bank register,
 which needs the register's lock bit and the RAM itself. Both are fixed.
+
+**Save states of older versions that are refused.** Three kinds of image from
+v3.7.6 or earlier, each because the state lacks or misplaces something: VRC4 with
+more than 256 KiB of CHR-ROM (no ninth bank bits), 52 whose header declares work
+RAM (no RAM), and 245 (below). Other images of those boards load as before.
 
 **Dumps that still do not run, and why.** They stay out of the corpus.
 
@@ -1929,6 +1943,9 @@ which needs the register's lock bit and the RAM itself. Both are fixed.
   4cf1fc14 (187) ran on none of 4, 115, 121 and 189.
 - 2dd81217 and its UNIF twin 23e97906 (123) run code from RAM at `$5000-$7FFF`,
   the register's own address included. The page gives the board no RAM.
+- 55245071 (254) loads as mapper 14. It has text in header bytes 9-15, and the
+  iNES rule in use since v2.9.8 drops mapper bits 4-7 when bytes 12-15 of an iNES
+  1.0 header are not zero. It was refused only while 14 was not implemented.
 - f7640b0b (27) has the PRG-ROM of 90850682 and half its CHR-ROM, with the two
   digits of each bank number exchanged: a bad dump.
 - 09a00e46 (168) declares CHR-ROM, which the board does not have.
@@ -1946,9 +1963,10 @@ not follow, and now does:
 
 None of this changes a picture: every local dump with this header, twenty-three
 of them, draws the same frames before and after at five points in 1,500 frames.
-A 245 save state from v3.7.5 or earlier is refused (the board's state version is
+A 245 save state from v3.7.6 or earlier is refused (the board's state version is
 4; the other MMC3 clones stay at 3): its CHR-RAM could be stored with the pattern
-tables swapped, and its IRQ line could be up.
+tables swapped, and its IRQ line could be up. A version 4 state with the IRQ up is
+refused too, because no such board can have written it.
 
 The two dumps that led here have causes of their own.
 

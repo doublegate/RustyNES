@@ -43,7 +43,7 @@
 use crate::a12_filter::A12RiseFilter;
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
-use alloc::{boxed::Box, format, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 
 const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
@@ -133,6 +133,8 @@ struct Mmc3Clone {
 
 impl Mmc3Clone {
     const SAVE_LEN: usize = 8 + 10;
+    /// Where [`Self::save`] puts `irq_pending`.
+    const IRQ_PENDING_AT: usize = 16;
 
     fn new(prg_count_8k: usize, chr_count_1k: usize, mirroring: Mirroring) -> Self {
         Self {
@@ -275,7 +277,7 @@ impl Mmc3Clone {
         self.irq_latch = data[13];
         self.irq_reload = data[14] != 0;
         self.irq_enabled = data[15] != 0;
-        self.irq_pending = data[16] != 0;
+        self.irq_pending = data[Self::IRQ_PENDING_AT] != 0;
         self.a12 = A12RiseFilter::from_byte(data[17]);
     }
 }
@@ -783,6 +785,14 @@ impl Mapper for Mmc3CloneMapper {
                 got: data.len(),
             });
         }
+        // 245 has no scanline counter input, so no state it wrote can hold a
+        // pending IRQ. The bus does not poll this board for one (`caps`); the
+        // refusal is the rule that a board takes only values it can produce.
+        if matches!(self.board, CloneBoard::M245) && data[3 + Mmc3Clone::IRQ_PENDING_AT] != 0 {
+            return Err(MapperError::Invalid(String::from(
+                "mapper 245 state holds an IRQ the board cannot raise",
+            )));
+        }
         self.outer = data[1];
         self.outer2 = data[2];
         let mut cursor = 3;
@@ -1063,7 +1073,7 @@ mod tests {
         assert!(m.caps().irq_source && m.caps().cpu_cycle_hook);
     }
 
-    /// Through v3.7.5 the CHR-RAM in a 245 state was laid out through the
+    /// Through v3.7.6 the CHR-RAM in a 245 state was laid out through the
     /// `$8000` bit 7 swap and the IRQ line could be up, so such a state (version
     /// 3) is refused; the other clones still read theirs.
     #[test]
@@ -1114,6 +1124,21 @@ mod tests {
         m2.load_state(&blob).unwrap();
         assert_eq!(m2.cpu_read(0x8000), m.cpu_read(0x8000));
         assert_eq!(m2.ppu_read(0x2005), 0x5A);
+    }
+
+    /// The board cannot raise an IRQ, so a state that holds one is refused and
+    /// changes nothing.
+    #[test]
+    fn m245_refuses_a_state_with_a_pending_irq() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        let good = m.save_state();
+        let mut bad = good.clone();
+        bad[1] = 0x55; // the outer register, so a partial load would show
+        bad[3 + Mmc3Clone::IRQ_PENDING_AT] = 1;
+        assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
+        assert!(!m.irq_pending());
+        assert_eq!(m.save_state(), good);
+        m.load_state(&good).unwrap();
     }
 
     #[test]

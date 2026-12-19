@@ -10,10 +10,16 @@
 
 use rustynes_mappers::{Mapper, parse};
 
-/// An NES 2.0 image with the four-screen bit set.
-fn image(mapper: u16, prg16: u8, chr8: u8) -> Vec<u8> {
+/// The largest image [`image`] makes: 16 units of PRG-ROM and 32 of CHR-ROM.
+const LARGEST: usize = 16 + 16 * 0x4000 + 32 * 0x2000;
+
+/// An NES 2.0 image with the four-screen bit set, in a zeroed buffer of
+/// [`LARGEST`] bytes that every image shares: only the header differs.
+fn image(buffer: &mut [u8], mapper: u16, prg16: u8, chr8: u8) -> &[u8] {
     let m = mapper.to_le_bytes();
-    let mut rom = vec![0u8; 16];
+    let len = 16 + usize::from(prg16) * 0x4000 + usize::from(chr8) * 0x2000;
+    let rom = &mut buffer[..len];
+    rom[..16].fill(0);
     rom[..4].copy_from_slice(b"NES\x1a");
     rom[4] = prg16;
     rom[5] = chr8;
@@ -23,10 +29,6 @@ fn image(mapper: u16, prg16: u8, chr8: u8) -> Vec<u8> {
     if chr8 == 0 {
         rom[11] = 0x07; // 8 KiB of CHR-RAM
     }
-    rom.resize(
-        16 + usize::from(prg16) * 0x4000 + usize::from(chr8) * 0x2000,
-        0,
-    );
     rom
 }
 
@@ -44,9 +46,10 @@ fn sweep(board: &mut dyn Mapper) {
 #[test]
 fn a_four_screen_header_is_safe_on_every_board() {
     let mut loaded = Vec::new();
+    let mut buffer = vec![0u8; LARGEST];
     for mapper in 0..=4095u16 {
         for (prg16, chr8) in [(2, 1), (2, 0), (3, 1), (4, 4), (8, 0), (8, 16), (16, 32)] {
-            if let Ok((_, mut board)) = parse(&image(mapper, prg16, chr8)) {
+            if let Ok((_, mut board)) = parse(image(&mut buffer, mapper, prg16, chr8)) {
                 sweep(board.as_mut());
                 loaded.push(mapper);
             }

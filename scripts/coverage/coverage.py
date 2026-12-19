@@ -1187,12 +1187,16 @@ def _stage_one(rec: dict, target_mapper: int, dest_dir: str, execute: bool) -> b
     if data is None:
         print(f"  ?? unreadable: {rec['name']}")
         return False
-    m = ines_mapper(data[:16])
+    # A UNIF file names its board; only an iNES one has a mapper number to read.
+    board = _unif_board(data)
+    m = ines_mapper(data[:16]) if board is None else unif_mapper(board)
     if m != target_mapper:
         print(f"  !! mapper mismatch got={m} want={target_mapper}: {rec['name']}")
         return False
-    base = re.sub(r"\.(nes|zip)$", "", os.path.basename(rec["name"].split(":")[-1]), flags=re.I)
-    out = os.path.join(dest_dir, base + ".nes")
+    base = re.sub(
+        r"\.(nes|zip|unf|unif)$", "", os.path.basename(rec["name"].split(":")[-1]), flags=re.I
+    )
+    out = os.path.join(dest_dir, base + (".nes" if board is None else ".unf"))
     rel = os.path.relpath(out, REPO)
     if execute:
         os.makedirs(dest_dir, exist_ok=True)

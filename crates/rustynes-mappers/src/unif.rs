@@ -108,31 +108,28 @@ pub fn board_to_mapper(board: &str) -> Option<u16> {
     resolve_board(board).map(|(mapper, _)| mapper)
 }
 
-/// The NES 2.0 submapper a board name identifies, or 0 (v3.8.0).
+/// The mapper and NES 2.0 submapper a `MAPR` name resolves to, trying the name
+/// as given and then without its vendor prefix (v3.8.0).
 ///
-/// One board in the table needs one: `UNL-8237A` is mapper 215 submapper 1
-/// (`NESdev` `INES_Mapper_215`). It is looked up from [`UnifImage::board`] when
-/// the header is built rather than stored in that struct, whose public fields
-/// cannot change before v4.0.0.
-fn board_to_submapper(board: &str) -> u8 {
-    resolve_board(board).map_or(0, |(_, name)| u8::from(name == "8237A"))
-}
-
-/// The mapper a `MAPR` name resolves to, with the table name that matched: the
-/// name as given, or without its vendor prefix.
-fn resolve_board(board: &str) -> Option<(u16, String)> {
+/// One board in the table needs a submapper: `UNL-8237A` is mapper 215
+/// submapper 1 (`NESdev` `INES_Mapper_215`); every other name gives 0. The
+/// submapper is looked up from [`UnifImage::board`] when the header is built
+/// rather than stored in that struct, whose public fields cannot change before
+/// v4.0.0.
+fn resolve_board(board: &str) -> Option<(u16, u8)> {
+    let find = |name: &str| lookup_board(name).map(|mapper| (mapper, u8::from(name == "8237A")));
     // Strip the NUL terminator(s) first, THEN trim — otherwise trailing
     // whitespace hidden behind a `\0` (e.g. "NES-NROM \0") would survive.
     let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
     // Try the name as-is, then with a leading vendor prefix stripped.
-    if let Some(m) = lookup_board(&upper) {
-        return Some((m, upper));
+    if let Some(found) = find(&upper) {
+        return Some(found);
     }
     for prefix in ["NES-", "HVC-", "UNL-", "BMC-", "BTL-"] {
         if let Some(rest) = upper.strip_prefix(prefix)
-            && let Some(m) = lookup_board(rest)
+            && let Some(found) = find(rest)
         {
-            return Some((m, String::from(rest)));
+            return Some(found);
         }
     }
     None
@@ -471,7 +468,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     if prg_rem != 0 && matches!(img.mapper_id, 55 | 283 | 304) {
         let chip = prg.len() - prg_rem;
         for i in 0..PRG_UNIT - prg_rem {
-            prg.push(prg[chip + i]);
+            prg.push(prg[chip + i % prg_rem]);
         }
     } else if prg_rem != 0 {
         prg.resize(prg.len() + (PRG_UNIT - prg_rem), 0);
@@ -500,7 +497,8 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // marker); console type = 0 (NES).
     h[7] = ((((mapper >> 4) & 0x0F) as u8) << 4) | 0x08;
     // mapper bits 8-11, then the submapper in the high nibble.
-    h[8] = (((mapper >> 8) & 0x0F) as u8) | (board_to_submapper(&img.board) << 4);
+    let submapper = resolve_board(&img.board).map_or(0, |(_, submapper)| submapper);
+    h[8] = (((mapper >> 8) & 0x0F) as u8) | (submapper << 4);
     h[9] = (((prg_banks >> 8) & 0x0F) as u8) | ((((chr_banks >> 8) & 0x0F) as u8) << 4);
     // byte 10: PRG-RAM (low nibble) / PRG-NVRAM (high nibble) size shift
     // (size = 64 << shift). NES 2.0 byte 10 is authoritative — the iNES-1.0
@@ -681,7 +679,8 @@ mod tests {
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");
             assert!(
-                crate::mapper_tier(mapper, board_to_submapper(board)).is_some(),
+                resolve_board(board)
+                    .is_some_and(|(mapper, sub)| crate::mapper_tier(mapper, sub).is_some()),
                 "{board} must name a mapper `parse` builds"
             );
         }

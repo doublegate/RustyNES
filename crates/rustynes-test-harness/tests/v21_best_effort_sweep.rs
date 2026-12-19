@@ -331,8 +331,9 @@ fn best_effort_set_is_nonempty_and_matches_classifier() {
     //
     // 41 -> 61 in v3.8.0 (3.8-S3, batch A): twenty boards written from their
     // NESdev pages: 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
-    // 304, 314, 329, 332, 346, 389, 521 and 522. Five are CHR-ROM boards and
-    // 304 has a 48 KiB limit (`synth_for`); the default image suits the rest.
+    // 304, 314, 329, 332, 346, 389, 521 and 522. Five are CHR-ROM boards,
+    // 304 has a 48 KiB limit, and 103, 125 and 522 run the fixture at `$E000`
+    // (`synth_for`); the default image suits the rest.
     //
     // 61 -> 84 (batch B): twenty-three more, the MMC3, VRC4 and MMC1 boards
     // first: 14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188, 198, 262,
