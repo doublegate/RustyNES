@@ -1254,6 +1254,10 @@ impl FdsAudio {
         // pointer (top 6 bits of wave accumulator) is 0": the volume is a PWM
         // whose comparator latches there (*FDS audio*, from loopy's hardware
         // measurements).
+        //
+        // Only while it IS 0. A pitch above 2^18 (a full-range mod bias can give
+        // almost 2^20) steps over positions, and one that steps over 0 latches
+        // nothing.
         if self.wave_acc >> 18 == 0 {
             self.vol_out = self.vol_gain;
         }
@@ -2209,6 +2213,12 @@ impl Fds {
                 )));
             }
             let len_at = fixed_end - 8;
+            let vol_out = data[len_at - 1];
+            if vol_out > 0x3F {
+                return Err(MapperError::Invalid(format!(
+                    "FDS volume gain {vol_out:#04X} is wider than 6 bits"
+                )));
+            }
             let wire_len =
                 u32::from_le_bytes(data[len_at..len_at + 4].try_into().unwrap()) as usize;
             if wire_len > region || (ejected && wire_len != 0) {
@@ -2609,7 +2619,11 @@ impl Fds {
         self.rebuild_wire();
         if version == FDS_SAVE_VERSION {
             self.crc = u16::from_le_bytes([data[off], data[off + 1]]);
-            self.audio.vol_out = data[off + 2] & 0x3F;
+            // Range-checked by `validate_blob`.
+            self.audio.vol_out = data[off + 2];
+            if !self.sound_io_enabled {
+                self.audio.vol_out = 0; // held in reset
+            }
             off += 3;
             let wire_len = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
             let region = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
@@ -6177,6 +6191,35 @@ mod tests {
         fds.cpu_write(0x4023, 0x00);
         fds.cpu_write(0x4024, 0x22);
         assert_eq!(fds.write_data, 0x11);
+    }
+
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn a_wave_that_steps_over_position_0_latches_no_gain() {
+        let mut fds = playing(63);
+        fds.audio.wave_pitch = 0x2000; // two table steps a tick, from position 1
+        fds.cpu_write(0x4080, 0x90);
+        run_cycles(&mut fds, 16 * 64);
+        assert_eq!(fds.audio.wave_acc >> 18, 1, "twice round the table");
+        assert_eq!(fds.mix_audio(), 31 * 32 * 7, "the old gain");
+    }
+
+    #[test]
+    fn a_restored_volume_latch_is_checked_and_held_in_reset() {
+        let mut fds = make_device(1);
+        let mut blob = fds.save_state();
+        let at = blob.len() - fds.wire_state_len - 9;
+        let before = blob.clone();
+        blob[at] = 0x40;
+        assert!(matches!(
+            fds.load_state(&blob),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(fds.save_state(), before, "refused untouched");
+        // The sound registers are off here, which forces the gain to 0.
+        blob[at] = 0x20;
+        fds.load_state(&blob).expect("a 6-bit gain loads");
+        assert_eq!(fds.audio.vol_out, 0);
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.
