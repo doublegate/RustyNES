@@ -212,6 +212,10 @@ impl Mapper for SachenVram512 {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     /// Mode 1's nametables come from the cartridge, not from CIRAM.
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         self.vram_on().then(|| self.vram[Self::vram_offset(addr)])

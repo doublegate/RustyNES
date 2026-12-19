@@ -32,6 +32,9 @@
 //! - **70 with a four-screen header**: the pre-152 encoding of the
 //!   single-screen variant ("alternative nametables" bit), so the board is
 //!   not known to be fixed.
+//! - **88, 206**: the mirroring is fixed, but the table files these games as
+//!   mapper 4 and its value is wrong for most of those that differ from their
+//!   header (`T-GAMEDB-MIRRORING-206`).
 //! - **86, 101, 140**: the vendored wiki pages state no mirroring, so they
 //!   keep the safe default until one does.
 

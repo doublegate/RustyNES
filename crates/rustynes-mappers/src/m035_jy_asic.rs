@@ -775,6 +775,10 @@ impl Mapper for JyAsic {
         }
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         // Serve a ROM (CHR) nametable byte when ROM nametables are active for
         // this table; otherwise return `None` so the PPU reads CIRAM (banked

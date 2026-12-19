@@ -259,6 +259,56 @@ pub struct FrameInput {
     pub extra: Option<ExtraInput>,
 }
 
+/// v3.8.0 (`T-TAS-BRANCH-TREE`) — the runs of frames in which two input logs
+/// differ, as inclusive `(first, last)` pairs in ascending order.
+///
+/// Whole frames are compared: all four controllers, the expansion byte and
+/// the non-controller input ([`FrameInput::extra`]). A frame only the longer
+/// log has is a difference even when it holds no buttons, because the two
+/// movies have different lengths there. `window` limits the comparison to the
+/// frames it names (inclusive); an inverted window compares nothing.
+///
+/// Here rather than in a front end so that the `TAStudio` editor and the Lua
+/// `tastudio:diffbranches` query give one answer.
+#[must_use]
+pub fn diff_input_ranges(
+    a: &[FrameInput],
+    b: &[FrameInput],
+    window: Option<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    diff_input_ranges_up_to(a, b, window, usize::MAX).0
+}
+
+/// v3.8.0 — [`diff_input_ranges`], stopping after `limit` runs.
+///
+/// Also returns the frame the next run starts at, if there is one: another
+/// compare from that frame gives the rest. For a caller that must bound what it
+/// keeps, because two long logs can differ in every other frame.
+#[must_use]
+pub fn diff_input_ranges_up_to(
+    a: &[FrameInput],
+    b: &[FrameInput],
+    window: Option<(usize, usize)>,
+    limit: usize,
+) -> (Vec<(usize, usize)>, Option<usize>) {
+    let longest = a.len().max(b.len());
+    let (first, last) = window.unwrap_or((0, usize::MAX));
+    let end = last.saturating_add(1).min(longest);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for f in first..end {
+        if a.get(f) == b.get(f) {
+            continue;
+        }
+        let held = out.len();
+        match out.last_mut() {
+            Some(run) if run.1 + 1 == f => run.1 = f,
+            _ if held == limit => return (out, Some(f)),
+            _ => out.push((f, f)),
+        }
+    }
+    (out, None)
+}
+
 impl FrameInput {
     /// Build a two-controller frame (players 3/4 released, no expansion byte).
     #[must_use]
@@ -380,15 +430,12 @@ impl FrameInput {
             return 0;
         };
         let frames = u64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
-        let per_frame =
-            (core::mem::size_of::<Self>() + core::mem::size_of::<Option<ExtraInput>>()) as u64;
-        let mut cost = frames.saturating_mul(per_frame);
         // The INPUT EVENTS block follows the records, length-prefixed.
         let records = usize::try_from(frames)
             .ok()
             .and_then(|f| f.checked_mul(usize::from(BYTES_PER_FRAME)))
             .and_then(|n| n.checked_add(4));
-        if let Some(block_at) = records
+        let block = if let Some(block_at) = records
             && let Some(len) = bytes.get(block_at..block_at + 4)
         {
             let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
@@ -396,10 +443,41 @@ impl FrameInput {
             // A truncated block is charged on what is there; `decode_log`
             // refuses it. `start` is in range: the length was read below it.
             let end = start.saturating_add(len).min(bytes.len());
-            let block = &bytes[start..end];
-            cost = cost.saturating_add(movie_extra::decoded_events_bytes(block));
-        }
-        cost
+            &bytes[start..end]
+        } else {
+            &[]
+        };
+        Self::decoded_log_bytes(frames, block)
+    }
+
+    /// v3.8.0 — what [`Self::decode_log_cost`] answers for the log these
+    /// frames encode to, without encoding the records. A host that lets a log
+    /// grow asks this before it does, so the log it holds is one it can read
+    /// back. The frames come as an iterator, so the cost of an edit can be
+    /// asked before the edited log exists.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `frames` yields more than `u32::MAX` frames.
+    #[must_use]
+    pub fn log_cost<'a>(frames: impl Iterator<Item = &'a Self>) -> u64 {
+        let mut count = 0u64;
+        let events = movie_extra::encode_events(
+            frames
+                .inspect(|_| count += 1)
+                .map(|frame| frame.extra.as_ref()),
+        );
+        Self::decoded_log_bytes(count, &events)
+    }
+
+    /// The memory `frames` decoded frames and the events of `block` take: the
+    /// one sum behind [`Self::decode_log_cost`] and [`Self::log_cost`].
+    fn decoded_log_bytes(frames: u64, block: &[u8]) -> u64 {
+        let per_frame =
+            (core::mem::size_of::<Self>() + core::mem::size_of::<Option<ExtraInput>>()) as u64;
+        frames
+            .saturating_mul(per_frame)
+            .saturating_add(movie_extra::decoded_events_bytes(block))
     }
 
     /// v3.5.0 — decode what [`Self::encode_log`] wrote, exactly (trailing
@@ -1710,6 +1788,57 @@ mod tests {
     use super::*;
     use crate::nes::PowerOnRam;
     use alloc::vec;
+
+    /// A log of these frames, where `x` holds A and anything else nothing.
+    fn marked(frames: &str) -> Vec<FrameInput> {
+        let pad = |c| {
+            if c == 'x' {
+                Buttons::A
+            } else {
+                Buttons::empty()
+            }
+        };
+        let frame = |c| FrameInput::new(pad(c), Buttons::empty());
+        frames.chars().map(frame).collect()
+    }
+
+    /// A bounded compare stops where the next run starts, and not inside the
+    /// last one it gives; going on from there gives the rest.
+    #[test]
+    fn a_bounded_compare_stops_between_runs() {
+        let (a, b) = (marked("xx.xxx..x."), marked(".........."));
+        let runs = [(0, 1), (3, 5), (8, 8)];
+        let up_to = |limit| diff_input_ranges_up_to(&a, &b, None, limit);
+        assert_eq!(diff_input_ranges(&a, &b, None), runs);
+        assert_eq!(up_to(0), (vec![], Some(0)));
+        assert_eq!(up_to(1), (runs[..1].to_vec(), Some(3)));
+        assert_eq!(up_to(2), (runs[..2].to_vec(), Some(8)));
+        assert_eq!(up_to(3), (runs.to_vec(), None), "exactly as many");
+        assert_eq!(up_to(4), (runs.to_vec(), None));
+        assert_eq!(diff_input_ranges_up_to(&a, &a, None, 0), (vec![], None));
+
+        let mut given = Vec::new();
+        let mut from = Some(0);
+        while let Some(first) = from {
+            let window = Some((first, usize::MAX));
+            let (mut runs, next) = diff_input_ranges_up_to(&a, &b, window, 1);
+            given.append(&mut runs);
+            from = next;
+        }
+        assert_eq!(given, runs);
+    }
+
+    /// A run past the window's last frame is neither given nor announced, and
+    /// one across it is cut there.
+    #[test]
+    fn a_bounded_compare_ends_with_its_window() {
+        let (a, b) = (marked("xx.xxx..x."), marked(".........."));
+        let within = |last| diff_input_ranges_up_to(&a, &b, Some((1, last)), 1);
+        assert_eq!(within(2), (vec![(1, 1)], None));
+        assert_eq!(within(3), (vec![(1, 1)], Some(3)));
+        let cut = diff_input_ranges_up_to(&a, &b, Some((1, 4)), 2);
+        assert_eq!(cut, (vec![(1, 1), (3, 4)], None));
+    }
 
     // ----------------------------------------------------------------- v2.3.2
     // Replay attestation ("Lucid" phase 4)

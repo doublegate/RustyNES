@@ -5,8 +5,8 @@
 //! the ROM CRC32) and lets the user edit the corrections, persisting them to the
 //! user overlay (`<data-dir>/game_db_user.txt`) via [`crate::game_db`].
 //!
-//! The **mirroring** override applies live (through
-//! [`rustynes_core::Nes::set_mirroring_override`]); the region / mapper /
+//! The **mirroring** override applies live, where the board takes it
+//! ([`crate::game_db::set_player_mirroring`]); the region / mapper /
 //! submapper overrides are applied by rewriting the iNES header at ROM load, so
 //! they take effect the next time the ROM is opened. This is all frontend-side —
 //! the deterministic core / test suites never consult the DB.
@@ -67,9 +67,13 @@ fn dip_bits_from(byte: u8) -> [bool; 8] {
 impl GameDbPanelState {
     /// Load the edit buffers from the effective DB entry for `crc` (or blank
     /// defaults if the ROM is not listed).
-    fn load_from_db(&mut self, crc: u32) {
+    fn load_from_db(&mut self, nes: &Nes, crc: u32) {
         let entry = game_db::entry_for_crc(crc);
-        self.mirroring = entry.as_ref().and_then(|e| e.mirroring);
+        // A mirroring the table lists and this board does not take is not shown as
+        // a setting: saving another field would turn it into the player's choice
+        // (v3.8.0).
+        self.mirroring = game_db::user_entry(crc)
+            .map_or_else(|| game_db::database_mirroring(nes, crc), |e| e.mirroring);
         self.region = entry.as_ref().and_then(|e| e.region);
         self.mapper = entry
             .as_ref()
@@ -137,6 +141,21 @@ fn region_label(r: Option<Region>) -> &'static str {
         .map_or("(no override)", |(_, l)| l)
 }
 
+/// Apply a saved entry's mirroring to the running game, and say what came of it.
+///
+/// The old value is dropped only where the new one is refused, as a reload would
+/// drop it. Clearing it first would empty the RAM behind four screens whenever the
+/// player saves another field.
+fn apply_saved_mirroring(nes: &mut Nes, mirroring: Option<Mirroring>) -> String {
+    match game_db::set_player_mirroring(nes, mirroring) {
+        Ok(()) => "Saved to user overrides.".to_string(),
+        Err(why) => {
+            nes.set_mirroring_override(None);
+            format!("Saved. Mirroring not applied: {why}.")
+        }
+    }
+}
+
 /// Render the ROM-database editor window.
 pub fn show(
     ctx: &egui::Context,
@@ -163,7 +182,7 @@ pub fn show(
             };
             // Reload the buffers when the loaded ROM changes.
             if state.loaded_crc != Some(crc) {
-                state.load_from_db(crc);
+                state.load_from_db(nes, crc);
             }
 
             ui.label(format!("ROM CRC32: {crc:08X}"));
@@ -208,6 +227,16 @@ pub fn show(
             ui.separator();
             ui.label(
                 egui::RichText::new(
+                    "Try FourScreen when walls or scenery from another screen show up: \
+                 the cartridge may have memory for four screens that its file does not \
+                 mention. Cartridges with their own screen memory ignore it. The other \
+                 values work only where the cartridge does not switch mirroring itself.",
+                )
+                .small()
+                .weak(),
+            );
+            ui.label(
+                egui::RichText::new(
                     "Mirroring applies immediately. Region / mapper / submapper apply \
                  on the next ROM load (reopen the ROM).",
                 )
@@ -220,8 +249,7 @@ pub fn show(
                     let entry = state.to_entry(crc);
                     match game_db::upsert_user_entry(entry.clone()) {
                         Ok(()) => {
-                            nes.set_mirroring_override(entry.mirroring);
-                            state.status = Some("Saved to user overrides.".to_string());
+                            state.status = Some(apply_saved_mirroring(nes, entry.mirroring));
                         }
                         Err(e) => state.status = Some(format!("Save failed: {e}")),
                     }
@@ -229,9 +257,10 @@ pub fn show(
                 if ui.button("Reset to Default").clicked() {
                     match game_db::remove_user_entry(crc) {
                         Ok(()) => {
-                            state.load_from_db(crc);
-                            // Re-apply whatever the vendored base specifies (or clear).
-                            nes.set_mirroring_override(state.mirroring);
+                            state.load_from_db(nes, crc);
+                            // What loading the game without the entry would do.
+                            nes.set_mirroring_override(None);
+                            game_db::correct_console(nes, crc);
                             state.status = Some("Reverted to the vendored default.".to_string());
                         }
                         Err(e) => state.status = Some(format!("Reset failed: {e}")),
@@ -355,4 +384,26 @@ fn persist_dip(crc: u32, state: &GameDbPanelState) -> String {
 #[cfg(target_arch = "wasm32")]
 fn persist_dip(_crc: u32, _state: &GameDbPanelState) -> String {
     "Per-game files are unavailable in the browser build (applied live only).".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saving another field keeps what the game drew on the other two screens; a
+    /// value the board refuses ends the old one.
+    #[test]
+    fn saving_another_field_keeps_the_four_screens() {
+        let mut rom = vec![0u8; 16 + 2 * 0x4000 + 0x2000];
+        rom[..8].copy_from_slice(&[b'N', b'E', b'S', 0x1A, 2, 1, 0x40, 0]);
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        apply_saved_mirroring(&mut nes, Some(Mirroring::FourScreen));
+        nes.four_screen_ram_mut().unwrap()[0x10] = 7;
+        apply_saved_mirroring(&mut nes, Some(Mirroring::FourScreen));
+        assert_eq!(nes.four_screen_ram_mut().unwrap()[0x10], 7);
+
+        let status = apply_saved_mirroring(&mut nes, Some(Mirroring::Vertical));
+        assert!(status.contains("not applied"), "{status}");
+        assert_eq!(nes.mirroring_override(), None);
+    }
 }

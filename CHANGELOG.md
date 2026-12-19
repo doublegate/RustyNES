@@ -27,6 +27,30 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
+  runs a ROM from several power-on states and reports the first read whose
+  result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
+  alignment, with its address, program counter, frame and cycle, as text, JSON
+  or both. Reads that come to nothing (dummy reads, masked bits, a byte saved
+  and put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
+  MiSTer core's RTL is designed there and deferred.
+- **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew
+  projects** (`T-HOMEBREW-HAZARDS`). Lua assertions, and golden hashes of chosen
+  pictures and all the audio, pinned to an emulation epoch. The action
+  (`.github/actions/homebrew-ci`) needs no secrets and builds RustyNES from the
+  commit you name. See `docs/homebrew-ci.md`.
+- **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): two
+  clean programs and five that each depend on one part of the power-on state.
+- **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).
+  Each branch knows the one it was forked from and can carry a name. Two
+  timelines can be compared frame by frame, and a range of input frames copied
+  from one into another, in the panel and from Lua: `tastudio:addbranch`,
+  `savebranch`, `removebranch`, `diffbranches`, `mergebranch` and
+  `getcurrentbranch`. `setbranchtext`, accepted but ignored until now, works.
+  Projects are saved as `.rnmproj` version 3; older projects still load, but an
+  older RustyNES cannot open a version-3 file.
+  A script cannot grow a project past what can be opened again (1 GiB in
+  memory): the edit that would is refused.
 - **Twenty more mapper families, 222 to 242, all BestEffort** (v3.8.0,
   3.8-S3 batch A): 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
   304, 314, 329, 332, 346, 389, 521 and 522. They are multicarts,
@@ -67,6 +91,33 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **Games with four screens show all four.** A few cartridges and every Vs. System
+  cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
+  had ignored it: what a game drew there landed on the screen in view. On mapper 4
+  a racing game had sea and sky where its road belongs; on mapper 99 the title and
+  attract screens overprinted each other; on mapper 151 a title picture was
+  missing; on mapper 206 walls stood in the wrong places. If walls or scenery from
+  another screen still show up, the file may not mention the memory: choose
+  `FourScreen` in the ROM Database editor. That setting now works for every
+  cartridge except those with screen memory of their own. Save states of these games
+  from v3.7.6 or earlier load and look as they did until the game redraws, except on
+  a mapper 75 cartridge wired for four screens, where a state made after the game had
+  set its mirroring is refused.
+- **The ROM Database editor no longer applies a mirroring the next load would
+  refuse.** On a cartridge that switches its own mirroring, the value took effect at
+  once, broke the picture, and was gone after reopening the game. The editor now says
+  why a value is not applied. It also opens for a game given on the command line
+  and in the browser, where it had said "No cartridge loaded".
+- **Mapper 88 and 154 images marked with the header's old "alternative nametables"
+  bit** run as the board they come from, mapper 154. Its status panel was repeated
+  in the middle of the playfield. Save states of such an image from v3.7.6 or
+  earlier are refused: they do not say which screen the game had selected.
+- **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
+  and the two frame buttons, had characters the app's fonts do not hold.
+- **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
+  while `getbranches` and `getbranchtext` count from 1, so it loaded the branch
+  after the one named. It now counts from 1. A script that passed `n - 1` to
+  work around this must stop doing so.
 - **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
   `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
 - **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down
@@ -1172,12 +1223,12 @@ cycle-accurate core later replaced.
   paths, so the runner's `~/actions-runner/...` tree no longer appears inside
   the empty jail `HOME`. The script's default `AGY_LOCK_WAIT` is the
   workflow's 1860 s, and a non-numeric value falls back to 1860 too (it fell
-  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS` caps the base budget on
-  a small diff too. The dropped-round reader drains its input (no SIGPIPE
-  under `pipefail`), the in-jail egress bridge stops waiting when `socat`
-  dies, and the denied-target log keeps printable ASCII only and records no
-  blank targets. The selftest grows from 436 to 456 checks; each new check was confirmed by a reverting
-  mutant.
+  back to 600, agy's blocking item on #733). `AGY_PRINT_TIMEOUT_MAX_SECONDS`
+  caps the base budget on a small diff too. The dropped-round reader drains
+  its input (no SIGPIPE under `pipefail`), the in-jail egress bridge stops
+  waiting when `socat` dies, and the denied-target log keeps printable ASCII
+  only and records no blank targets. The selftest grows from 436 to 456
+  checks; each new check was confirmed by a reverting mutant.
 
 - **The provenance firewall names four more sources, tree by tree, and the
   v3.7.4 plan is written.** `docs/agents/provenance-firewall.md` records the

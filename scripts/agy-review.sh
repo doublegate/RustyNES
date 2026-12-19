@@ -163,10 +163,12 @@ agy_record_denied() {
     mkdir -p -- "$(dirname -- "$dst")" || exit 1
     {
       if [ -f "$dst" ]; then cat "$dst"; fi
-      # Printable ASCII only (an allowlist): a denied target is attacker-chosen, and raw escape
-      # sequences would act on the terminal of whoever later reads this log. A target made only of
-      # stripped bytes leaves a blank line, which is not recorded (`NF`).
-      LC_ALL=C tr -cd '\012\040-\176' < "$src" | sort -u | cut -c1-253 \
+      # Printable ASCII without the space (an allowlist): a denied target is attacker-chosen, raw
+      # escape sequences would act on the terminal of whoever later reads this log, and a space
+      # would forge a field of this space-separated record. A target made only of stripped bytes
+      # leaves a blank line, which is not recorded (`NF`). Cut BEFORE the de-duplication, so two
+      # targets that share their first 253 bytes are one record, whatever the locale.
+      LC_ALL=C tr -cd '\012\041-\176' < "$src" | cut -c1-253 | LC_ALL=C sort -u \
         | AGY_DENIED_PREFIX="${stamp} ${tag} " awk 'NF { print ENVIRON["AGY_DENIED_PREFIX"] $0 }'   # not -v: it would expand backslashes
     } > "$dst.new" || { rm -f -- "$dst.new"; exit 1; }
     # On any failure the scratch files are removed and the failure reported, never left behind.
@@ -2057,8 +2059,9 @@ flock -w "$AGY_LOCK_WAIT" 9 || {
 }
 
 # One resolution of the script directory, shared by the jail bind and the script(1) fallback, so a
-# symlinked checkout path cannot make them name different files.
-here="$(cd "$(dirname "$0")" && pwd -P)"
+# symlinked checkout path, or this script itself being a symlink, cannot make them name different
+# files.
+here="$(dirname -- "$(readlink -f -- "$0")")"
 [ "$AGY_ISOLATION" = none ] && log "WARNING: AGY_ISOLATION=none: agy runs unjailed, with the host's files, keyring and network; AGY_EGRESS has no effect"
 # --- the bubblewrap jail (AGY_ISOLATION=bwrap) --------------------------------------------------
 # Verified 2026-11-22: inside this jail agy authenticates and reviews, sees only an empty HOME, has

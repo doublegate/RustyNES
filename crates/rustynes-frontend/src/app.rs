@@ -423,10 +423,10 @@ pub(crate) fn apply_game_db_header_overrides(bytes: &mut [u8]) -> Option<u32> {
 /// final say. A no-op for `None` or an inert overlay, so the default path is
 /// byte-identical.
 ///
-/// A static mirroring override is valid only on a board with hardwired
-/// mirroring; on a mapper-controlled board (MMC1, MMC3, ...) it corrupts
-/// rendering, so it is declined there with a note -- the hazard ADR 0031 and
-/// `rustynes_gamedb::correct_console` guard against.
+/// Which values a board takes is [`crate::game_db::set_player_mirroring`]'s to
+/// say: four screens nearly everywhere, the others only on a board with hardwired
+/// mirroring, because on one that switches its own (MMC1, MMC3, ...) they corrupt
+/// rendering (ADR 0031). A value it declines is noted on the console.
 ///
 /// v2.9.9 (NF-23): one function for both native load paths. The command-line
 /// load had its own copy WITHOUT the guard, so `rustynes game.nes` applied an
@@ -441,19 +441,28 @@ fn apply_per_game_overlay(nes: &mut Nes, cfg: Option<&crate::per_game::PerGameCo
         .mirroring
         .as_deref()
         .and_then(crate::per_game::mirroring_from_token)
+        && let Err(why) = crate::game_db::set_player_mirroring(nes, Some(m))
     {
-        if nes.mapper_has_hardwired_mirroring() {
-            nes.set_mirroring_override(Some(m));
-        } else {
-            eprintln!(
-                "rustynes: ignoring per-game mirroring override ({m:?}) — this \
-                 mapper controls its own mirroring; a static override would \
-                 corrupt rendering"
-            );
-        }
+        eprintln!("rustynes: ignoring per-game mirroring override ({m:?}): {why}");
     }
     if let Some(dip) = cfg.dip_switches {
         nes.set_vs_dip(dip);
+    }
+}
+
+/// Tell the tool windows which ROM is loaded.
+///
+/// v1.2.0 (B4) — the ROM-database editor keys its overlay on the header-excluded
+/// CRC. v2.1.3 — the Game Genie picklist matches on either that or the full-file
+/// (No-Intro) CRC, so any dump variant of the loaded game finds its codes.
+///
+/// v3.8.0: one function for both load paths. A game given on the command line, and
+/// every game in the browser, is installed by `finish_start_nes`, which set
+/// neither, so the editor said "No cartridge loaded" over a running game.
+fn key_tools_on_rom(debugger: Option<&mut DebuggerOverlay>, bytes: &[u8]) {
+    if let Some(debugger) = debugger {
+        debugger.set_rom_crc(crate::game_db::rom_crc32(bytes));
+        debugger.set_rom_crc_full(crate::game_db::rom_crc32_full(bytes));
     }
 }
 
@@ -2485,15 +2494,7 @@ impl App {
         } else {
             None
         };
-        // v1.2.0 (B4) — let the ROM-database editor key its overlay on this ROM.
-        // v2.1.3 — also stash the full-file (No-Intro) CRC so the Game Genie
-        // picklist matches on either key (any dump variant of the loaded game).
-        let rom_crc = crate::game_db::rom_crc32(&bytes);
-        let rom_crc_full = crate::game_db::rom_crc32_full(&bytes);
-        if let Some(debugger) = self.debugger.as_mut() {
-            debugger.set_rom_crc(rom_crc);
-            debugger.set_rom_crc_full(rom_crc_full);
-        }
+        key_tools_on_rom(self.debugger.as_mut(), &bytes);
 
         self.rom_label = loaded_bundle.as_ref().map_or_else(
             || {
@@ -4569,6 +4570,18 @@ impl App {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.load_tas_project();
                 }
+                // In its place among the file requests: a name left by a click
+                // on Save belongs in the file, and one left by a click on Load
+                // to the project being replaced.
+                TasRequest::SetBranchText { idx, text } => {
+                    let editor = self
+                        .debugger
+                        .as_mut()
+                        .and_then(DebuggerOverlay::tas_editor_mut);
+                    if let Some(ed) = editor {
+                        ed.set_branch_text(idx, text);
+                    }
+                }
                 edit => edits.push(edit),
             }
         }
@@ -4613,13 +4626,8 @@ impl App {
                     input_dirty = true;
                 }
                 TasRequest::CreateBranch => {
-                    // Flush any pending SetInput/InsertFrame/StampMacro edits into
-                    // the `Nes` (replay to the cursor) BEFORE snapshotting the
-                    // branch, so the branch captures the edited state rather than a
-                    // stale one; then create_branch reseats the `Nes` itself.
-                    if input_dirty {
-                        ed.seek(nes, ed.cursor());
-                    }
+                    // It seeks to the cursor itself, so the branch captures the
+                    // state the pending edits lead to.
                     input_dirty = false;
                     ed.create_branch(nes);
                 }
@@ -4633,6 +4641,16 @@ impl App {
                     ed.load_branch(i, nes);
                 }
                 TasRequest::DeleteBranch(i) => ed.delete_branch(i),
+                TasRequest::SaveBranch(i) => {
+                    // As for `CreateBranch`; a number with no branch does nothing.
+                    if ed.save_branch(i, nes) {
+                        input_dirty = false;
+                    }
+                }
+                TasRequest::MergeBranch { from, first, last } => {
+                    let changed = ed.merge_timelines(Some(from), None, first..=last);
+                    input_dirty |= changed.is_some_and(|n| n > 0);
+                }
                 TasRequest::StampMacro { start, frames } => {
                     ed.stamp_macro(start, &frames);
                     input_dirty = true;
@@ -4642,7 +4660,9 @@ impl App {
                 // editor next seeks / records across them.
                 TasRequest::SetForcedGreenzone(range) => ed.set_forced_greenzone_range(range),
                 // Handled in the first pass (outside the lock — they open dialogs).
-                TasRequest::SaveProject | TasRequest::LoadProject => {}
+                TasRequest::SaveProject
+                | TasRequest::LoadProject
+                | TasRequest::SetBranchText { .. } => {}
             }
         }
         // Flush the batched input/timeline edits with one deterministic re-seek so
@@ -6866,78 +6886,18 @@ impl App {
     fn build_tas_snapshot(
         debugger: Option<&crate::debugger::DebuggerOverlay>,
     ) -> rustynes_script::TasSnapshot {
-        use rustynes_script::{TasBranchInfo, TasSnapshot};
-        let Some(editor) = debugger.and_then(crate::debugger::DebuggerOverlay::tas_editor) else {
-            return TasSnapshot::default();
-        };
-        // Per-frame lag verdicts for the played prefix (None reads back as
-        // `false`; a script bound-checks against `input_len`).
-        let lag: Vec<bool> = (0..editor.len())
-            .map(|f| editor.lag_at(f) == Some(true))
-            .collect();
-        let state_frames: Vec<usize> = editor.greenzone().cached_frames().collect();
-        let markers: Vec<(usize, String)> =
-            editor.markers().map(|(f, l)| (f, l.to_owned())).collect();
-        // The v1.6.0 `Branch` model has no annotation text yet, so `text` is
-        // empty (forward-compatible: `setbranchtext` is a documented host stub).
-        let branches: Vec<TasBranchInfo> = (0..editor.branch_count())
-            .filter_map(|i| editor.branch(i))
-            .map(|b| TasBranchInfo {
-                frame: b.frame,
-                text: String::new(),
-                input: b
-                    .input_log
-                    .iter()
-                    .map(|fi| (fi.p1.bits(), fi.p2.bits()))
-                    .collect(),
-            })
-            .collect();
-        TasSnapshot {
-            engaged: true,
-            // `recording` / `selection` are piano-roll UI concerns the v1.6.0
-            // editor model doesn't own; reported as the default until the model
-            // tracks them.
-            recording: false,
-            seek_frame: editor.cursor(),
-            selection: None,
-            lag,
-            state_frames,
-            markers,
-            branches,
-            input_len: editor.len(),
-        }
+        debugger
+            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
+            .map_or_default(crate::tastudio::script::snapshot)
     }
 
     /// v1.7.0 "Forge" Workstream B (B1) — apply the drained `tastudio.*` editor
     /// commands to the live `TasEditor`. Every command was already gated at the
     /// source (dropped by the script crate under a locked session), so this
-    /// path runs only for an unlocked session. Edits re-seek the editor so the
-    /// `Nes` tracks the change (the same deterministic replay path the panel
-    /// uses). Commands the v1.6.0 editor model can't yet honour
-    /// (`SetRecording` / `SetLag` / `SetBranchText`) are accepted no-ops.
+    /// path runs only for an unlocked session. What each command does is in
+    /// [`crate::tastudio::script::apply`].
     #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
     fn apply_tas_commands(&mut self, cmds: &[rustynes_script::TasCmd]) {
-        use rustynes_core::Buttons;
-        use rustynes_script::TasCmd;
-        // Resolve any `setplayback(markerName)` targets to frames BEFORE taking
-        // the mutable editor borrow (avoids an immutable+mutable overlap).
-        let marker_targets: std::collections::HashMap<String, usize> = self
-            .debugger
-            .as_ref()
-            .and_then(crate::debugger::DebuggerOverlay::tas_editor)
-            .map_or_default(|ed| {
-                let wanted: std::collections::HashSet<&str> = cmds
-                    .iter()
-                    .filter_map(|c| match c {
-                        TasCmd::SetPlaybackMarker(name) => Some(name.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                ed.markers()
-                    .filter(|(_, l)| wanted.contains(l))
-                    .map(|(f, l)| (l.to_owned(), f))
-                    .collect()
-            });
         let mut guard = self.emu.lock();
         let Some(nes) = guard.nes.as_mut() else {
             return;
@@ -6949,62 +6909,7 @@ impl App {
         else {
             return;
         };
-        // Batch `SetInput` edits: each `set_input` only invalidates the
-        // greenzone; the expensive deterministic replay is the `seek`. So we
-        // accumulate input edits and re-seek the cursor ONCE — either when a
-        // command that itself seeks intervenes (to preserve ordering) or at the
-        // end of the batch — instead of re-seeking per edit (the common
-        // `applyinputchanges` case stages a whole batch of `SetInput`s).
-        let mut input_dirty = false;
-        for cmd in cmds {
-            match cmd {
-                TasCmd::SetPlaybackFrame(f) => {
-                    input_dirty = false; // the explicit seek subsumes any pending edit re-seek.
-                    editor.seek(nes, *f);
-                }
-                TasCmd::SetPlaybackMarker(name) => {
-                    if let Some(&f) = marker_targets.get(name) {
-                        input_dirty = false;
-                        editor.seek(nes, f);
-                    }
-                }
-                TasCmd::SetMarker { frame, text } => editor.set_marker(*frame, text.clone()),
-                TasCmd::RemoveMarker(frame) => editor.remove_marker(*frame),
-                TasCmd::SetInput {
-                    frame,
-                    port,
-                    buttons,
-                } => {
-                    // Merge the edit into the frame's existing input for the
-                    // edited port (the script boundary already rejects any
-                    // `port > 1`; the match mirrors that defensively so an
-                    // out-of-range port can never silently apply to P2 here),
-                    // then mark the downstream state dirty for ONE re-seek.
-                    let mut input = editor.input_at(*frame).unwrap_or_default();
-                    let pad = Buttons::from_bits_truncate(*buttons);
-                    match *port {
-                        0 => input.p1 = pad,
-                        1 => input.p2 = pad,
-                        _ => continue, // unreachable past the boundary; ignore.
-                    }
-                    input_dirty |= editor.set_input(*frame, input);
-                }
-                TasCmd::LoadBranch(idx) => {
-                    input_dirty = false; // load_branch reseats the whole timeline.
-                    editor.load_branch(*idx, nes);
-                }
-                // No editor target in the v1.6.0 model: `SetRecording` /
-                // `SetLag` / `SetBranchText` are documented host stubs. The
-                // wildcard also absorbs them (and any future variant added
-                // script-side, since `TasCmd` is `#[non_exhaustive]`).
-                _ => {}
-            }
-        }
-        // Flush the batched input edits with a single deterministic re-seek.
-        if input_dirty {
-            let cursor = editor.cursor();
-            editor.seek(nes, cursor);
-        }
+        crate::tastudio::script::apply(editor, nes, cmds);
     }
 
     /// v1.6.0 "Studio" Workstream C — drive the debugger Watch panel's
@@ -11012,6 +10917,7 @@ impl App {
         self.apply_vs_db(&mut nes);
         // v1.1.0 beta.1 (T-110-B4) — per-game nametable mirroring override.
         Self::apply_game_db(&mut nes, &self.rom_bytes);
+        key_tools_on_rom(self.debugger.as_mut(), &self.rom_bytes);
         // v1.7.0 "Forge" Workstream H4 — the per-game overlay's
         // post-construction settings (mirroring / Vs. DIP) for the startup ROM
         // too, layered on top of the game-DB / Vs.-DB results above. Its
@@ -15170,8 +15076,8 @@ mod tests {
     /// static override corrupts), and it resolved the overlay with no ROM path,
     /// so a `<rom>.json` beside the ROM corrected the header but not the
     /// mirroring or DIP. `App` needs a window, so this pins the shape: exactly
-    /// one production call of `set_mirroring_override`, inside the shared
-    /// function and behind the hardwired check, and no path-less resolve.
+    /// one production call that sets a mirroring, the checked one, inside the
+    /// shared function, and no path-less resolve.
     #[test]
     fn the_per_game_overlay_is_applied_through_one_guarded_function() {
         const APP_SRC: &str = include_str!("app.rs");
@@ -15186,6 +15092,11 @@ mod tests {
         );
         assert_eq!(
             prod.matches(".set_mirroring_override(").count(),
+            0,
+            "a load path sets the per-game mirroring unchecked"
+        );
+        assert_eq!(
+            prod.matches("set_player_mirroring(").count(),
             1,
             "a load path sets the per-game mirroring outside the shared function"
         );
@@ -15193,11 +15104,13 @@ mod tests {
             .split_once("fn apply_per_game_overlay(")
             .map(|(_, rest)| rest.split_once(" fn ").map_or(rest, |(b, _)| b))
             .expect("the shared per-game function exists");
-        let guard = body
-            .find("mapper_has_hardwired_mirroring()")
-            .expect("the shared function checks for hardwired mirroring");
-        let set = body.find(".set_mirroring_override(").expect("and sets it");
-        assert!(guard < set, "the check must come before the override");
+        assert!(body.contains("set_player_mirroring("));
+        assert_eq!(
+            prod.matches("key_tools_on_rom(self.debugger.as_mut()")
+                .count(),
+            2,
+            "both load paths tell the ROM Database editor which game is loaded"
+        );
         assert_eq!(
             prod.matches("apply_per_game_overlay(&mut nes").count(),
             2,
@@ -15239,6 +15152,18 @@ mod tests {
         assert!(!mmc3.mapper_has_hardwired_mirroring(), "fixture: MMC3");
         apply_per_game_overlay(&mut mmc3, Some(&cfg));
         assert_eq!(mmc3.mirroring_override(), None, "MMC3 declines it");
+
+        // Four screens are the exception (v3.8.0): the board's own register has
+        // nothing to switch on a cartridge with that RAM.
+        cfg.overrides.mirroring = Some("FourScreen".into());
+        apply_per_game_overlay(&mut mmc3, Some(&cfg));
+        assert_eq!(
+            mmc3.mirroring_override(),
+            Some(rustynes_core::rustynes_mappers::Mirroring::FourScreen)
+        );
+        let mut mmc5 = Nes::from_rom(&rom(5)).unwrap();
+        apply_per_game_overlay(&mut mmc5, Some(&cfg));
+        assert_eq!(mmc5.mirroring_override(), None, "MMC5 has its own");
 
         let mut untouched = Nes::from_rom(&rom(0)).unwrap();
         apply_per_game_overlay(&mut untouched, None);

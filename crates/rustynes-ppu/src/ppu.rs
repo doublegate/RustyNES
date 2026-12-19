@@ -3162,6 +3162,28 @@ impl Ppu {
         until > 0 && until <= i32::from(dots)
     }
 
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — the bits of a CPU read of register `reg`
+    /// that the PPU does not drive, so they hold what was last on its data bus
+    /// (nesdev wiki, "Open bus behavior", PPU open bus). Read-only.
+    ///
+    /// This is the map of what [`Self::cpu_read_register`] does, arm for arm: a
+    /// bit it takes from the latch is undriven and no other is. `$2004` has
+    /// none on any PPU, because that read returns OAM on all of them; what the
+    /// PPUs that cannot read it return is not documented (AO-11).
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn undriven_read_bits(&self, reg: u8) -> u8 {
+        match self.map_register(reg) {
+            0 | 1 | 3 | 5 | 6 => 0xFF,
+            // A 2C05 drives the low bits with its identifier.
+            2 if !self.is_2c05 => 0x1F,
+            // Only where the palette can be read. Elsewhere the whole read
+            // buffer comes back.
+            7 if self.v & 0x3F00 == 0x3F00 && self.active_palette.palette_ram_is_readable() => 0xC0,
+            _ => 0,
+        }
+    }
+
     /// CPU register read at `$2000-$3FFF` (only the low 3 bits matter).
     #[allow(clippy::too_many_lines)]
     pub fn cpu_read_register<B: PpuBus>(&mut self, reg: u8, bus: &mut B) -> u8 {

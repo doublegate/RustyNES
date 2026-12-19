@@ -1920,6 +1920,10 @@ impl Mapper for Mmc5 {
         (bank * NAMETABLE_SIZE + local) as u16
     }
 
+    fn serves_nametables(&self) -> bool {
+        true
+    }
+
     fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
         // Vertical split-screen: when the current BG fetch group has been
         // marked as inside the alt region (split CHR bank latched), the

@@ -32,7 +32,8 @@
 //! (`OUT1`) decides whether it sees that RAM (1) or open bus (0); the
 //! `DualSystem` wrapper shares one copy between both consoles instead.
 //!
-//! Mirroring is fixed from the iNES header. There is no IRQ.
+//! The board reports the header's mirroring. The cabinet has 4 KiB of nametable RAM
+//! and always shows four screens, which the core sees to (v3.8.0). There is no IRQ.
 //!
 //! See `docs/mappers.md` §Vs. System and `nesdev_wiki/INES_Mapper_099.xhtml`.
 

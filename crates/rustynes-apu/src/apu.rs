@@ -1964,6 +1964,13 @@ impl Apu {
         }
     }
 
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — the phase [`Self::seed_apu_alignment`]
+    /// set: `1` when the get and put cycles are swapped against the default.
+    #[must_use]
+    pub const fn power_on_parity(&self) -> u64 {
+        self.parity_seed & 1
+    }
+
     /// CPU register write (`$4000-$4017` excluding `$4014`).
     pub fn write_register(&mut self, addr: u16, value: u8) {
         // v2.3.7 "Overtone" — attribute the write BEFORE dispatching it, so the

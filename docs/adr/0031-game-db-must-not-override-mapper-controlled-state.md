@@ -1,6 +1,6 @@
 # ADR 0031 — The game database must never override hardware/mapper-controlled state
 
-**Status:** Accepted
+**Status:** Accepted; addendum 2026-12-19 (four screens) at the end
 **Date:** 2026-07-10
 **Author:** RustyNES maintainers
 **Supersedes:** none
@@ -104,3 +104,35 @@ cartridge identity, not live state.
   failure reproduces only through the frontend, diff the **full** core state
   (save-state snapshot) between the frontend and a headless replay early — it collapses
   the search to the exact differing byte.
+
+## Addendum, 2026-12-19 (v3.8.0): the player may choose four screens on any board
+
+The rule above limits every mirroring override to boards with hardwired mirroring,
+because a board with a mirroring register would otherwise fight it: the game switches
+screens and the picture does not follow.
+
+Four screens do not have that conflict. A cartridge with RAM for all four tables shows
+each at its own address, and a mirroring register has nothing left to switch. Until
+v3.8.0 the value was meaningless for another reason, since nothing held the other two
+tables. Now the bus does (`docs/mappers.md`, "Four-screen boards"), and a header can
+lack the bit: one local mapper 206 dump does, and no setting could correct it.
+
+So, through `rustynes_gamedb::set_player_mirroring`:
+
+1. **`FourScreen`, set by the player for one game, is applied on every board** whose
+   nametables are the console's. It comes from the ROM Database editor or the per-game
+   `<rom>.json`.
+2. **A board that can serve its own nametables ignores it**
+   (`Mapper::serves_nametables`), and the editor says so. The core ignores it there too,
+   whoever sets it.
+3. **Every other value keeps the limit above.** The editor had applied them live
+   without the check, and only the next load declined them.
+4. **The vendored table never gives four screens**, on hardwired boards either. Its
+   value is wrong for some images: the mapper 0 row `38810A91` is wired for vertical
+   mirroring, which the value happened to produce while it had no RAM behind it. The
+   editor does not show a value the table lists and the board does not take, so saving
+   another field cannot turn it into the player's choice.
+
+A wrong choice of four screens breaks the picture of a game with two, and clearing the
+setting restores it. Movies, netplay and save states carry the choice as they carry any
+mirroring override.
