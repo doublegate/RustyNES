@@ -120,6 +120,7 @@ mod m113_ave_nina006;
 mod m116_somari;
 mod m118_txsrom;
 mod m119_tqrom;
+mod m123_kasheng_h2288;
 mod m125_whirlwind_lh32;
 mod m132_txc_22211;
 mod m136_sachen_3011;
@@ -136,6 +137,7 @@ mod m180_nichibutsu180;
 mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m187_kasheng_a98402;
 mod m190_74ls670;
 mod m196_mrcm;
 mod m199_fs309;
@@ -273,6 +275,7 @@ pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
 pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
+pub use m123_kasheng_h2288::KashengH2288;
 pub use m125_whirlwind_lh32::WhirlwindLh32;
 pub use m132_txc_22211::Txc132;
 pub use m136_sachen_3011::new_m136;
@@ -289,6 +292,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m187_kasheng_a98402::KashengA98402;
 pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
 pub use m199_fs309::Fs309;
@@ -1794,6 +1798,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        123 => Box::new(
+            KashengH2288::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         125 => Box::new(
             WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1805,6 +1813,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         167 => Box::new(
             Subor167::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        187 => Box::new(
+            KashengA98402::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         190 => Box::new(
