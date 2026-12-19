@@ -319,6 +319,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         "KS7012" => 346,
         "DREAMTECH01" => 521,
         "LH10" => 522,
+        "T-230" => 529,
         _ => return None,
     })
 }
@@ -660,6 +661,7 @@ mod tests {
             ("UNL-KS7012", 346),
             ("DREAMTECH01", 521),
             ("UNL-LH10", 522),
+            ("UNL-T-230", 529),
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");

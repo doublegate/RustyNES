@@ -180,6 +180,7 @@ mod m513_sachen_9602;
 mod m516_cocoma;
 mod m521_dreamtech01;
 mod m522_whirlwind_lh10;
+mod m529_t230;
 mod m558_yc0309;
 mod m595_4mrom;
 mod m682_rainbow;
@@ -342,6 +343,7 @@ pub use m513_sachen_9602::new_m513;
 pub use m516_cocoma::Cocoma516;
 pub use m521_dreamtech01::Dreamtech01;
 pub use m522_whirlwind_lh10::WhirlwindLh10;
+pub use m529_t230::T230M529;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
@@ -1926,6 +1928,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        529 => {
+            // NES 2.0 declares the EEPROM as PRG-NVRAM; UNIF and iNES 1.0 can
+            // only say that the board keeps a save.
+            let eeprom = h.has_battery || h.prg_nvram_size != 0;
+            Box::new(
+                T230M529::new(prg_rom, chr_rom, h.mirroring, eeprom)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
         // BMC / pirate cores. FK23C / COOLBOY / MINDKIDS / Sachen /
         // Waixing / Kaiser clusters. Register-decode + save-state unit-tested

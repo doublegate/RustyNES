@@ -313,7 +313,8 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // page against a dump, and 304's IRQ length is one the page itself
         // attributes to an emulator.
         | 14 | 55 | 103 | 123 | 125 | 126 | 144 | 167 | 187 | 190 | 198 | 236 | 262 | 263 | 265
-        | 283 | 285 | 287 | 300 | 302 | 304 | 314 | 329 | 332 | 346 | 389 | 512 | 516 | 521 | 522 => {
+        | 283 | 285 | 287 | 300 | 302 | 304 | 314 | 329 | 332 | 346 | 389 | 512 | 516 | 521 | 522
+        | 529 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -442,7 +443,7 @@ mod tests {
         682, // v3.7.4: Rainbow, from rainbow-net's mapper-doc.md; Wi-Fi stubbed.
         // v3.8.0 (3.8-S3, batch A): page-written boards, booted on local dumps.
         14, 55, 103, 123, 125, 126, 144, 167, 187, 190, 198, 236, 262, 263, 265, 283, 285, 287, 300,
-        302, 304, 314, 329, 332, 346, 389, 512, 516, 521, 522,
+        302, 304, 314, 329, 332, 346, 389, 512, 516, 521, 522, 529,
     ];
 
     #[test]

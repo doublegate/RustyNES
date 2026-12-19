@@ -157,7 +157,7 @@
 #![allow(clippy::doc_markdown)]
 
 use crate::cartridge::Mirroring;
-use crate::eeprom_93c66::{EEPROM_93C66_LEN, Eeprom93c66};
+use crate::eeprom_93c66::{EEPROM_93C66_LEN, Eeprom93c66, Organisation};
 use crate::mapper::{Mapper, MapperCaps, MapperError};
 use alloc::{boxed::Box, format, vec, vec::Vec};
 
@@ -318,11 +318,7 @@ impl Yc0309 {
         5 + self.prg_ram.len()
             + self.vram.len()
             + self.chr_ram.len()
-            + if self.eeprom.is_some() {
-                Eeprom93c66::state_len()
-            } else {
-                0
-            }
+            + self.eeprom.as_ref().map_or(0, Eeprom93c66::state_len)
     }
 
     /// Whether `addr` is the $5500 DAT read page (mask $FF00).
@@ -600,16 +596,12 @@ impl Mapper for Yc0309 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
-        let board_len = expected
-            - if self.eeprom.is_some() {
-                Eeprom93c66::state_len()
-            } else {
-                0
-            };
+        let board_len = expected - self.eeprom.as_ref().map_or(0, Eeprom93c66::state_len);
         // Validate the chip's part before assigning anything, so a refused
         // blob leaves the board untouched.
         if self.eeprom.is_some() {
-            let Some(probe) = Eeprom93c66::from_state(&data[board_len..]) else {
+            let Some(probe) = Eeprom93c66::from_state(Organisation::X8Of93c66, &data[board_len..])
+            else {
                 return Err(MapperError::Invalid(
                     "mapper 558: the 93C66 state is not one the chip can reach".into(),
                 ));
@@ -1263,7 +1255,7 @@ mod tests {
         // A chip state no line sequence reaches is refused before anything
         // is assigned.
         let mut bad = blob.clone();
-        let phase_at = blob.len() - Eeprom93c66::state_len() + 1;
+        let phase_at = blob.len() - Eeprom93c66::new().state_len() + 1;
         bad[phase_at] = 9;
         let before = n.save_state();
         assert!(matches!(n.load_state(&bad), Err(MapperError::Invalid(_))));
