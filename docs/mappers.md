@@ -411,8 +411,8 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
-**Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the wire tail, is above). A v4 blob
-still loads, with the watchdog counters initialised to their reset values (they
+**Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the
+wire tail, is above). A v4 blob still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
 watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
 reset). Values wider than 7 / 12 bits, or unknown flag bits, are refused

@@ -2009,10 +2009,12 @@ impl Fds {
     /// This is deliberately BIOS-free: it validates the emulator's own medium
     /// synthesis (gap runs, `$80` start marks, CRC-16/KERMIT block CRCs) so the
     /// write path can be exercised and checked entirely in CI without any
-    /// copyright FDS BIOS. The real-BIOS write path (which recomputes the CRC in
-    /// its own RAM and streams it to `$4024`) is validated only from a local,
-    /// gitignored dump — see `docs/accuracy-ledger.md` for the CI-verifiable vs
-    /// local-only split.
+    /// copyright FDS BIOS. The real-BIOS write path is validated only from a
+    /// local, gitignored dump — see `docs/accuracy-ledger.md` for the
+    /// CI-verifiable vs local-only split.
+    ///
+    /// It does not judge a gap's length, only its contents, and a start mark that
+    /// no known block code follows is reported as a missing one.
     ///
     /// # Errors
     ///
@@ -2701,8 +2703,8 @@ impl Fds {
 ///   no watchdog IRQ until the program next writes `$4023` with D7 set (the
 ///   BIOS writes `$83` on every reset). v3 and older stay refused.
 /// - v6 (v3.8.0, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
-///   ([`FDS_V6_FIXED_LEN`] plus a region): the CRC register, the volume gain the output has latched, the wire image's
-///   length, or 0 when
+///   ([`FDS_V6_FIXED_LEN`] plus a region): the CRC register, the volume gain the
+///   output has latched, the wire image's length, or 0 when
 ///   it is exactly what the raw side builds, then the region's length, then
 ///   the region, which holds the image and zero padding. Before it, a byte
 ///   written to a CRC or a gap was lost across a save and restore, because the

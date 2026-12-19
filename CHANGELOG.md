@@ -42,17 +42,18 @@ cycle-accurate core later replaced.
   now forces the one interleaving it checks, in under a second. The app itself
   is unchanged.
 - **Disk System registers and sound match the hardware more closely.** Write-only
-  registers read back as open bus, as do the top bits of the wave table, `$4030` reports the nametable arrangement, and disabling the disk registers
-  resets `$4025`. In the sound, a volume change waits for the start of the
-  waveform, and the quieter master volumes no longer lose steps. The
-  modulator's forced-step bit works, and the wave runs on while a game rewrites
-  it. Disabling the sound registers now silences the channel.
-  The drive reports a block that fails its checksum, and the sound chip's test
-  registers are live.
+  registers read back as open bus, as do the top bits of the wave table, `$4030`
+  reports the nametable arrangement, and disabling the disk registers resets
+  them. In the sound, a volume change waits for the start of the waveform, and
+  the quieter master volumes no longer lose steps. The modulator's forced-step
+  bit works, and the wave runs on while a game rewrites it. Disabling the sound
+  registers now silences the channel. The drive reports a block that fails its
+  checksum, and the sound chip's test registers are live.
 - **Disk System games that rewrite their disk read it back correctly.** One game
   stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
   writes real gaps and the controller's own checksum, a rewritten block replaces
-  the old one, and a file added after the last one is kept in the saved disk.
+  the old one, and a file added after the last one is kept in the saved disk. A
+  write cut off halfway leaves the saved disk as it was.
 - **A save state taken while a Disk System game is writing keeps every byte.**
   Bytes written outside the blocks of the `.fds` image, to a gap or a checksum,
   were lost across a save and restore. The state now carries the disk surface
