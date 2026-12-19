@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-522-Whirlwind-LH10/43a791e905fb.unf
+rom_sha256=2230d840741aaa762f0e3ba688db4610c5604a29965c420e30fd1ee6c27c6047
+frames=1141
+fb_bytes=245760
+cycles=33949778
+audio_samples=836505
+audio_fnv1a64=ae2d61dcfbc4f7fb
+checkpoint f900 fb_fnv1a64=651e62c74413908e
+checkpoint f1100 fb_fnv1a64=f040010b6c119f21

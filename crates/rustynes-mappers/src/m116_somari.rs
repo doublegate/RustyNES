@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Mapper 116: Gouder's SOMARI-P board (the Huang-1 / Huang-2 ASIC and a
 //! PAL), which simulates three different mapper chips and switches between
-//! them at run time (v3.2.0).
+//! them at run time (v3.2.0); and mapper 14, his SL-1632 board, the same ASIC
+//! under another PAL (v3.8.0).
 //!
 //! **Provenance.** Written from the vendored `INES_Mapper_116.md`, and from
 //! the pages of the three chips it simulates: `VRC2_and_VRC4.md` (the VRC2b
@@ -46,6 +47,29 @@
 //!   page suggests these games use it, and the board has no WRAM.
 //! - Submapper 3's reset-switched 5-in-1 (named on the page in one sentence,
 //!   with no register description) is not modelled.
+//!
+//! ## Mapper 14: SL-1632 (UNL-SL1632)
+//!
+//! From the vendored `INES_Mapper_014.md`: "like INES Mapper 116, it uses the
+//! Huang-1 ASIC together with a PAL that provides a supervisor register for
+//! selecting CHR A18 and for switching between MMC3 and VRC2 modes (A0/A1,
+//! VRC2b), but moves the supervisor register address to $A131, overlapping the
+//! MMC3 and VRC2 registers there":
+//!
+//! ```text
+//!   $A131 write  D~[A.B. C.M.]
+//!     M  0: VRC2; 1: MMC3
+//!     C  CHR A18 for PPU $0000-$0FFF
+//!     B  CHR A18 for PPU $1000-$17FF;  A  for PPU $1800-$1FFF
+//! ```
+//!
+//! There is no MMC1 mode. A write to `$A131` also reaches the chip that was
+//! selected when it was made, since the page says that the two overlap. Only
+//! the exact address is decoded (the page: "Mask: $FFFF?"). The page reports
+//! one emulator's claim that mirroring is under the VRC2's control alone and
+//! that its registers have no mirrors, says that it contradicts others and is
+//! unverified, and is not followed here. A CHR-RAM size is not given either;
+//! without CHR-ROM the board gets 8 KiB, as 116 does.
 
 #![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
 
@@ -82,8 +106,20 @@ enum Mode {
     Mmc1,
 }
 
-/// Mapper 116 (SOMARI-P, Huang-1 / Huang-2). See the module docs.
+/// Which of Gouder's PCBs carries the ASIC, and so which PAL decodes the
+/// supervisor register.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pcb {
+    /// Mapper 116: the register at `$4100`.
+    SomariP,
+    /// Mapper 14: the register at `$A131`.
+    Sl1632,
+}
+
+/// Mapper 116 (SOMARI-P, Huang-1 / Huang-2) or 14 (SL-1632). See the module
+/// docs.
 pub struct Somari116 {
+    pcb: Pcb,
     prg_rom: Box<[u8]>,
     /// CHR-ROM, or 8 KiB of CHR-RAM when the image has none.
     chr: Box<[u8]>,
@@ -91,7 +127,7 @@ pub struct Somari116 {
     /// The console's 2 KiB of nametable RAM, mapped by the active chip's
     /// mirroring.
     vram: Box<[u8]>,
-    /// The `$4100` supervisor register.
+    /// The supervisor register: `$4100` on SOMARI-P, `$A131` on SL-1632.
     supervisor: u8,
     /// The Huang-2 ASIC: the MMC1 PRG register is shifted left by one.
     huang2: bool,
@@ -107,8 +143,25 @@ pub struct Somari116 {
     mmc1: Mmc1,
 }
 
+impl Pcb {
+    const fn id(self) -> u16 {
+        match self {
+            Self::SomariP => 116,
+            Self::Sl1632 => 14,
+        }
+    }
+
+    /// The supervisor register's decoded bits.
+    const fn supervisor_mask(self) -> u8 {
+        match self {
+            Self::SomariP => 0x07,
+            Self::Sl1632 => 0xAA,
+        }
+    }
+}
+
 impl Somari116 {
-    /// Construct the board. The Huang-2 is selected by the page's size
+    /// Construct mapper 116. The Huang-2 is selected by the page's size
     /// heuristic (PRG-ROM and CHR-ROM both 128 KiB).
     ///
     /// # Errors
@@ -120,19 +173,44 @@ impl Somari116 {
         chr_rom: Box<[u8]>,
         mirroring: Mirroring,
     ) -> Result<Self, MapperError> {
+        let huang2 = prg_rom.len() == 128 * 1024 && chr_rom.len() == 128 * 1024;
+        Self::build(Pcb::SomariP, huang2, prg_rom, chr_rom, mirroring)
+    }
+
+    /// Construct mapper 14, the SL-1632: a Huang-1 with its supervisor
+    /// register at `$A131`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_sl1632(
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        Self::build(Pcb::Sl1632, false, prg_rom, chr_rom, mirroring)
+    }
+
+    fn build(
+        pcb: Pcb,
+        huang2: bool,
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        let id = pcb.id();
         if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_16K) {
             return Err(MapperError::Invalid(format!(
-                "mapper 116 PRG-ROM size {} is not a non-zero multiple of 16 KiB",
+                "mapper {id} PRG-ROM size {} is not a non-zero multiple of 16 KiB",
                 prg_rom.len()
             )));
         }
         if !chr_rom.len().is_multiple_of(CHR_BANK_1K) {
             return Err(MapperError::Invalid(format!(
-                "mapper 116 CHR-ROM size {} is not a multiple of 1 KiB",
+                "mapper {id} CHR-ROM size {} is not a multiple of 1 KiB",
                 chr_rom.len()
             )));
         }
-        let huang2 = prg_rom.len() == 128 * 1024 && chr_rom.len() == 128 * 1024;
         let chr_is_ram = chr_rom.is_empty();
         let chr = if chr_is_ram {
             vec![0u8; 8 * CHR_BANK_1K].into_boxed_slice()
@@ -144,6 +222,7 @@ impl Somari116 {
         // would carry into every save state.
         let mmc1 = Mmc1::register_core(mirroring);
         Ok(Self {
+            pcb,
             prg_rom,
             chr,
             chr_is_ram,
@@ -159,11 +238,22 @@ impl Somari116 {
     }
 
     const fn mode(&self) -> Mode {
-        match self.supervisor & 3 {
-            0 => Mode::Vrc2,
-            1 => Mode::Mmc3,
-            _ => Mode::Mmc1,
+        match (self.pcb, self.supervisor & 3) {
+            (_, 0) => Mode::Vrc2,
+            (Pcb::SomariP, 1) | (Pcb::Sl1632, _) => Mode::Mmc3,
+            (Pcb::SomariP, _) => Mode::Mmc1,
         }
+    }
+
+    /// CHR A18 for a pattern-table address, from the supervisor register.
+    const fn chr_a18(&self, addr: u16) -> bool {
+        let bit = match self.pcb {
+            Pcb::SomariP => 0x04,
+            Pcb::Sl1632 if addr & 0x1000 == 0 => 0x08,
+            Pcb::Sl1632 if addr & 0x0800 == 0 => 0x20,
+            Pcb::Sl1632 => 0x80,
+        };
+        self.supervisor & bit != 0
     }
 
     /// The 8 KiB PRG bank at `addr` (`$8000-$FFFF`), before the mirror.
@@ -215,7 +305,7 @@ impl Somari116 {
                 (usize::from(bank4k & 0x1F) << 2) | usize::from((addr >> 10) & 3)
             }
         };
-        inner | (usize::from((self.supervisor >> 2) & 1) << 8)
+        inner | (usize::from(self.chr_a18(addr)) << 8)
     }
 
     fn chr_offset(&self, addr: u16) -> usize {
@@ -279,18 +369,24 @@ impl Mapper for Somari116 {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         match addr {
-            0x4020..=0x5FFF if addr & 0xE100 == 0x4100 => {
+            0x4020..=0x5FFF if self.pcb == Pcb::SomariP && addr & 0xE100 == 0x4100 => {
                 let was_mmc1 = self.mode() == Mode::Mmc1;
-                self.supervisor = value & 0x07;
+                self.supervisor = value & self.pcb.supervisor_mask();
                 if !was_mmc1 && self.mode() == Mode::Mmc1 {
                     self.mmc1.reset_shift_register();
                 }
             }
-            0x8000..=0xFFFF => match self.mode() {
-                Mode::Vrc2 => self.vrc2_write(addr, value),
-                Mode::Mmc3 => self.mmc3.cpu_write(addr, value),
-                Mode::Mmc1 => self.mmc1.cpu_write(addr, value),
-            },
+            0x8000..=0xFFFF => {
+                match self.mode() {
+                    Mode::Vrc2 => self.vrc2_write(addr, value),
+                    Mode::Mmc3 => self.mmc3.cpu_write(addr, value),
+                    Mode::Mmc1 => self.mmc1.cpu_write(addr, value),
+                }
+                // SL-1632: the supervisor register overlaps the chip's.
+                if self.pcb == Pcb::Sl1632 && addr == 0xA131 {
+                    self.supervisor = value & self.pcb.supervisor_mask();
+                }
+            }
             _ => {}
         }
     }
@@ -387,11 +483,11 @@ impl Mapper for Somari116 {
                 info
             }
         };
-        info.mapper_id = 116;
-        info.name = if self.huang2 {
-            "SOMARI-P Huang-2 (116)"
-        } else {
-            "SOMARI-P Huang-1 (116)"
+        info.mapper_id = self.pcb.id();
+        info.name = match (self.pcb, self.huang2) {
+            (Pcb::Sl1632, _) => "SL-1632 Huang-1 (14)",
+            (Pcb::SomariP, true) => "SOMARI-P Huang-2 (116)",
+            (Pcb::SomariP, false) => "SOMARI-P Huang-1 (116)",
         }
         .to_string();
         info.mirroring = crate::mapper::mirroring_name(self.current_mirroring());
@@ -475,7 +571,7 @@ impl Mapper for Somari116 {
             return Err(e);
         }
         cur += mmc1_len;
-        self.supervisor = data[1] & 0x07;
+        self.supervisor = data[1] & self.pcb.supervisor_mask();
         self.vrc2_prg = [data[2] & 0x1F, data[3] & 0x1F];
         self.vrc2_mirroring = data[4] & 1;
         self.vrc2_chr.copy_from_slice(&data[5..13]);

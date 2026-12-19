@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Mapper 83: Cony / Yoko (v2.9.6 "Roster").
+//! Mapper 83: Cony / Yoko (v2.9.6 "Roster"), and mapper 264, the same maker's
+//! UNL-YOKO board (v3.8.0).
 //!
 //! Written from `nesdev_wiki/output/INES_Mapper_083.md`. Three subtypes,
 //! told apart by NES 2.0 submapper or, on an iNES header, by CHR-ROM size as
@@ -30,6 +31,31 @@
 //! masks only as "probably `$DF00`" / "probably `$DF03`". Taken literally,
 //! `$DF00` would also decode at `$7000`, which submappers 0 and 1 use for
 //! PRG-ROM, so both are decoded inside `$5000-$5FFF` only.
+//!
+//! ## Mapper 264 (UNL-YOKO, v3.8.0)
+//!
+//! Written from `nesdev_wiki/output/NES_2.0_Mapper_264.md` ("similar but not
+//! quite identical to several other Cony mappers"); no reference-emulator source
+//! was read. The mode register, the IRQ counter and the scratch RAM are 83's, and
+//! CHR has submapper 1's four 2 KiB banks. What differs:
+//!
+//! - the registers are two address lines further up (mask `$8C17`): `$8000` PRG
+//!   register 4 (`[.... OPPp]`), `$8400` mode, `$8800`/`$8801` IRQ, `$8C00-$8C03`
+//!   and `$8C10/1/6/7`; the DIP switch answers at `$5000` (mask `$D400`) and the
+//!   scratch RAM at `$5400` (`$D403`), again inside `$5000-$5FFF` only here;
+//! - in PRG modes 2 and 3 the fourth window is banked too, by `$8C03`, and
+//!   `O` is bank bit 4 of all four;
+//! - `$6000-$7FFF` is empty: the page has no ROM or RAM there.
+//!
+//! **Power-up.** The page leaves it open: one game runs from `$E000` and "first
+//! what it does is to change mode to 2 and continues to execute code from the same
+//! place", so "power-up mode is 0/2/3 plus $8C03 needs to be set to $0F (or maybe
+//! every bit of every register is initialized with ones)". Mode 0 with every PRG
+//! register at its all-ones value is used; the local dumps need no more.
+//!
+//! **The DIP switch starts at 1.** One game times its raster splits for NTSC when
+//! the lowest bit is 1 and for PAL when it is 0, says the page, and the other
+//! only asks whether the value is zero.
 
 // Bank arithmetic narrows values already reduced modulo a bank count, and the
 // accessors stay non-`const` to match the other mapper modules; both lints
@@ -43,9 +69,20 @@ use alloc::{boxed::Box, format, vec, vec::Vec};
 const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
 const WRAM_SUB2: usize = 0x8000;
+/// Mapper 264's DIP switch as built: the NTSC setting.
+const YOKO264_DIP: u8 = 1;
 const SAVE_STATE_VERSION: u8 = 1;
 
-/// Mapper 83 (Cony / Yoko).
+/// Whose register addresses the board decodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pcb {
+    /// Mapper 83, any submapper.
+    Cony83,
+    /// Mapper 264, UNL-YOKO.
+    Yoko264,
+}
+
+/// Mapper 83 (Cony / Yoko), or 264 (UNL-YOKO).
 pub struct Cony83 {
     prg_rom: Box<[u8]>,
     chr: Box<[u8]>,
@@ -53,6 +90,9 @@ pub struct Cony83 {
     vram: Box<[u8]>,
     wram: Box<[u8]>,
     submapper: u8,
+    /// Mapper 264: its register addresses and PRG window 3 over submapper 1's
+    /// CHR. Fixed at construction.
+    pcb: Pcb,
     mode: u8,
     /// `$8000`: PRG register 4 / outer bank / WRAM bank.
     reg4: u8,
@@ -112,6 +152,7 @@ impl Cony83 {
             vram: vec![0u8; 0x800].into_boxed_slice(),
             wram: vec![0u8; if submapper == 2 { WRAM_SUB2 } else { 0 }].into_boxed_slice(),
             submapper,
+            pcb: Pcb::Cony83,
             mode: 0,
             reg4: 0,
             prg_regs: [0; 4],
@@ -124,7 +165,31 @@ impl Cony83 {
         })
     }
 
-    /// Set the DIP switch (0-3) read at `$5000`.
+    /// Construct mapper 264 (UNL-YOKO): submapper 1's CHR banking behind the
+    /// board's own register addresses.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_yoko264(prg_rom: Box<[u8]>, chr_rom: Box<[u8]>) -> Result<Self, MapperError> {
+        let mut board = Self::new(prg_rom, chr_rom, Some(1))?;
+        board.pcb = Pcb::Yoko264;
+        board.reg4 = 0x0F;
+        board.prg_regs = [0x0F; 4];
+        board.dip = YOKO264_DIP;
+        Ok(board)
+    }
+
+    fn is_yoko264(&self) -> bool {
+        self.pcb == Pcb::Yoko264
+    }
+
+    /// The board a save state belongs to: 83's submapper, or 264.
+    fn state_tag(&self) -> u8 {
+        self.submapper | (u8::from(self.is_yoko264()) << 4)
+    }
+
+    /// Set the DIP switch (0-3) read at `$5000`. 83 starts at 0, 264 at 1.
     pub fn set_dip(&mut self, dip: u8) {
         self.dip = dip & 0x03;
     }
@@ -153,6 +218,10 @@ impl Cony83 {
                 }
             }
             1 => (r4 >> 1) * 4 + slot,
+            // 264: four windows, with `O` as bank bit 4.
+            _ if self.is_yoko264() => {
+                usize::from(self.prg_regs[slot] & 0x0F) | (usize::from(self.reg4 & 0x08) << 1)
+            }
             _ => {
                 if slot < 3 {
                     usize::from(self.prg_regs[slot])
@@ -200,7 +269,27 @@ impl Cony83 {
 
     /// Submappers 0/1: `$6000-$7FFF` is ROM when mode bit 5 is set.
     fn low_rom_enabled(&self) -> bool {
-        self.submapper != 2 && self.mode & 0x20 != 0
+        self.submapper != 2 && !self.is_yoko264() && self.mode & 0x20 != 0
+    }
+
+    /// A `$5000-$5FFF` address that reads the DIP switch, not the scratch RAM.
+    fn is_dip(&self, addr: u16) -> bool {
+        if self.is_yoko264() {
+            addr & 0xF400 == 0x5000
+        } else {
+            addr & 0xFF00 == 0x5000
+        }
+    }
+
+    /// The 83 register a write to `addr` (`$8000-$FFFF`) means: `addr` itself,
+    /// or on 264 the address with A11-A10 moved down to A9-A8 and A3, which that
+    /// board does not decode, cleared.
+    fn register(&self, addr: u16) -> u16 {
+        if self.is_yoko264() {
+            0x8000 | ((addr >> 2) & 0x0300) | (addr & 0x0017)
+        } else {
+            addr
+        }
     }
 
     fn wram_offset(&self, addr: u16) -> usize {
@@ -239,13 +328,13 @@ impl Mapper for Cony83 {
     }
 
     fn cpu_read_driven_mask(&self, addr: u16) -> u8 {
-        if addr & 0xFF00 == 0x5000 { 0x03 } else { 0xFF }
+        if self.is_dip(addr) { 0x03 } else { 0xFF }
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
         match addr {
-            0x5000..=0x50FF => self.dip,
-            0x5100..=0x5FFF => self.scratch[usize::from(addr & 0x03)],
+            0x5000..=0x5FFF if self.is_dip(addr) => self.dip,
+            0x5000..=0x5FFF => self.scratch[usize::from(addr & 0x03)],
             0x6000..=0x7FFF if self.low_rom_enabled() => {
                 let bank = usize::from(self.prg_regs[3]) % (self.prg_rom.len() / PRG_BANK_8K);
                 self.prg_rom[bank * PRG_BANK_8K + usize::from(addr & 0x1FFF)]
@@ -260,16 +349,18 @@ impl Mapper for Cony83 {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         match addr {
-            0x5100..=0x5FFF => self.scratch[usize::from(addr & 0x03)] = value,
+            0x5000..=0x5FFF if !self.is_dip(addr) => {
+                self.scratch[usize::from(addr & 0x03)] = value;
+            }
             0x6000..=0x7FFF if !self.wram.is_empty() => {
                 let off = self.wram_offset(addr);
                 self.wram[off] = value;
             }
-            0x8000..=0xFFFF => match addr & 0x8300 {
+            0x8000..=0xFFFF => match self.register(addr) & 0x8300 {
                 0x8000 => self.reg4 = value,
                 0x8100 => self.mode = value,
                 0x8200 => {
-                    if addr & 0x01 == 0 {
+                    if self.register(addr) & 0x01 == 0 {
                         self.irq_counter = (self.irq_counter & 0xFF00) | u16::from(value);
                         self.irq_pending = false;
                     } else {
@@ -277,7 +368,7 @@ impl Mapper for Cony83 {
                         self.irq_enabled = self.mode & 0x80 != 0;
                     }
                 }
-                _ => match addr & 0x831F {
+                _ => match self.register(addr) & 0x831F {
                     r @ 0x8300..=0x8303 => self.prg_regs[usize::from(r & 0x03)] = value,
                     r @ 0x8310..=0x8317 => self.chr_regs[usize::from(r & 0x07)] = value,
                     _ => {}
@@ -357,8 +448,12 @@ impl Mapper for Cony83 {
 
     fn debug_info(&self) -> MapperDebugInfo {
         let mut info = MapperDebugInfo {
-            mapper_id: 83,
-            name: format!("Cony/Yoko (submapper {})", self.submapper),
+            mapper_id: if self.is_yoko264() { 264 } else { 83 },
+            name: if self.is_yoko264() {
+                "UNL-YOKO (264)".into()
+            } else {
+                format!("Cony/Yoko (submapper {})", self.submapper)
+            },
             mirroring: crate::mapper::mirroring_name(self.mirroring()),
             ..Default::default()
         };
@@ -382,7 +477,7 @@ impl Mapper for Cony83 {
     fn save_state(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(32 + self.vram.len() + self.wram.len());
         out.push(SAVE_STATE_VERSION);
-        out.push(self.submapper);
+        out.push(self.state_tag());
         out.push(self.mode);
         out.push(self.reg4);
         out.extend_from_slice(&self.prg_regs);
@@ -413,10 +508,11 @@ impl Mapper for Cony83 {
         if data[0] != SAVE_STATE_VERSION {
             return Err(MapperError::UnsupportedVersion(data[0]));
         }
-        if data[1] != self.submapper {
+        if data[1] != self.state_tag() {
             return Err(MapperError::Invalid(format!(
-                "state is for mapper 83 submapper {}, this board is {}",
-                data[1], self.submapper
+                "state is for mapper 83 variant {:#04x}, this board is {:#04x}",
+                data[1],
+                self.state_tag()
             )));
         }
         self.mode = data[2];
@@ -460,6 +556,113 @@ mod tests {
 
     fn chr_at(m: &mut Cony83, addr: u16) -> usize {
         usize::from(m.ppu_read(addr)) | usize::from(m.ppu_read(addr + 1)) << 8
+    }
+
+    // --- Mapper 264 ----------------------------------------------------------
+
+    fn yoko() -> Cony83 {
+        let b = board(32, 512, Some(1));
+        Cony83::new_yoko264(b.prg_rom, b.chr).unwrap()
+    }
+
+    fn prg_at(m: &mut Cony83) -> [u8; 4] {
+        [0x8000, 0xA000, 0xC000, 0xE000].map(|a| m.cpu_read(a))
+    }
+
+    /// Modes 0 and 1 use `$8000`; 2 and 3 bank all four windows, with `O`.
+    #[test]
+    fn yoko264_prg_modes() {
+        let mut m = yoko();
+        assert_eq!(m.cpu_read(0xE000), 31);
+        m.cpu_write(0x8400, 0x10);
+        assert_eq!(m.cpu_read(0xE000), 31, "the mode change under the program");
+        for (i, v) in [3u8, 4, 5, 6].into_iter().enumerate() {
+            m.cpu_write(0x8C00 + i as u16, v);
+        }
+        m.cpu_write(0x8000, 0x05);
+        assert_eq!(prg_at(&mut m), [3, 4, 5, 6]);
+        m.cpu_write(0x8000, 0x0D);
+        assert_eq!(prg_at(&mut m), [19, 20, 21, 22], "O");
+        m.cpu_write(0x8400, 0x18);
+        assert_eq!(prg_at(&mut m), [19, 20, 21, 22], "mode 3 = mode 2");
+        m.cpu_write(0x8400, 0x00);
+        assert_eq!(prg_at(&mut m), [26, 27, 30, 31]);
+        m.cpu_write(0x8400, 0x08);
+        assert_eq!(prg_at(&mut m), [24, 25, 26, 27]);
+    }
+
+    /// The `$8C17` mask, with 83's addresses no longer registers of their own.
+    #[test]
+    fn yoko264_register_addresses() {
+        let mut m = yoko();
+        for (r, v) in [(0x8C10u16, 3u8), (0x8C11, 4), (0x8C16, 5), (0xFFFF, 6)] {
+            m.cpu_write(r, v);
+        }
+        m.cpu_write(0x8C12, 0x7F);
+        assert_eq!(
+            [0x0000u16, 0x0800, 0x1000, 0x1C00].map(|a| chr_at(&mut m, a)),
+            [6, 8, 10, 13]
+        );
+        m.cpu_write(0x8310, 0x00); // $8000 there: PRG register 4
+        assert_eq!(chr_at(&mut m, 0x0000), 6);
+        assert_eq!(m.reg4, 0);
+        m.cpu_write(0x8400, 0xC1); // count down, enable latch, horizontal
+        assert_eq!(m.current_mirroring(), Mirroring::Horizontal);
+        m.cpu_write(0x8800, 1);
+        m.cpu_write(0x8801, 0);
+        m.notify_cpu_cycle();
+        assert!(m.irq_pending());
+        m.cpu_write(0x8BFE, 1);
+        assert!(!m.irq_pending(), "$8800 acknowledges");
+    }
+
+    /// DIP switch at `$5000` and `$5200`, scratch RAM at `$5400`, nothing at
+    /// `$6000`, whatever mode bit 5 says.
+    #[test]
+    fn yoko264_low_addresses() {
+        let mut m = yoko();
+        m.set_dip(2);
+        for a in [0x5000u16, 0x5200, 0x5BFF] {
+            m.cpu_write(a, 1);
+            assert_eq!(
+                (m.cpu_read(a), m.cpu_read_driven_mask(a)),
+                (2, 3),
+                "{a:#06x}"
+            );
+        }
+        m.cpu_write(0x5401, 0xA5);
+        assert_eq!(
+            (m.cpu_read(0x5FFD), m.cpu_read_driven_mask(0x5401)),
+            (0xA5, 0xFF)
+        );
+        m.cpu_write(0x8400, 0x20);
+        assert!(m.cpu_read_unmapped(0x6000));
+    }
+
+    /// The state names the board, so 83.1 and 264 refuse each other's.
+    #[test]
+    fn yoko264_state_round_trips() {
+        let mut m = yoko();
+        m.cpu_write(0x8400, 0x11);
+        m.cpu_write(0x8C02, 9);
+        m.cpu_write(0x5402, 0x44);
+        m.ppu_write(0x2001, 0x77);
+        let blob = m.save_state();
+        let mut n = yoko();
+        n.load_state(&blob).unwrap();
+        assert_eq!((n.cpu_read(0xC000), n.cpu_read(0x5402)), (25, 0x44));
+        assert_eq!(n.ppu_read(0x2001), 0x77);
+        assert_eq!(n.save_state(), blob);
+        assert_eq!(n.debug_info().mapper_id, 264);
+        let mut other = board(32, 512, Some(1));
+        let before = other.save_state();
+        assert!(other.load_state(&blob).is_err());
+        assert!(n.load_state(&before).is_err());
+        assert_eq!(
+            other.save_state(),
+            before,
+            "a refused state changes nothing"
+        );
     }
 
     #[test]

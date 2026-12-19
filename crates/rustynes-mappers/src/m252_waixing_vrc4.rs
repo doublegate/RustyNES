@@ -34,7 +34,7 @@ use alloc::{boxed::Box, format, vec, vec::Vec};
 
 const CHR_BANK_1K: usize = 0x0400;
 /// The two CHR bank numbers that select CHR-RAM instead of CHR-ROM.
-const RAM_PAGES: [u8; 2] = [6, 7];
+const RAM_PAGES: [u16; 2] = [6, 7];
 const SAVE_STATE_VERSION: u8 = 1;
 
 /// Mapper 252 (Waixing VRC4 clone with CHR-RAM pages 6 and 7).
@@ -79,7 +79,7 @@ impl Waixing252 {
     /// page 6 or 7.
     fn ram_offset(&self, addr: u16) -> Option<usize> {
         let slot = usize::from((addr >> 10) & 0x07);
-        let bank = self.inner.chr_reg(slot);
+        let bank = self.inner.chr_bank(slot);
         RAM_PAGES
             .iter()
             .position(|&p| p == bank)
@@ -190,7 +190,7 @@ impl Mapper for Waixing252 {
             format!(
                 "{:?}",
                 (0..8)
-                    .filter(|&s| RAM_PAGES.contains(&self.inner.chr_reg(s)))
+                    .filter(|&s| RAM_PAGES.contains(&self.inner.chr_bank(s)))
                     .collect::<Vec<_>>()
             ),
         ));
@@ -336,5 +336,21 @@ mod tests {
         assert_eq!(b.ppu_read(0x1000), 0x42);
         assert_eq!(b.cpu_read(0x6000), 0x99);
         assert!(b.load_state(&blob[..10]).is_err());
+    }
+
+    /// With more than 256 KiB of CHR-ROM the bank has nine bits, and only pages 6
+    /// and 7 are RAM: `$106` is ROM (PR #781 review).
+    #[test]
+    fn m252_page_106_is_rom() {
+        let prg = vec![0u8; 0x8000].into_boxed_slice();
+        let mut rom = vec![0u8; 512 * CHR_BANK_1K];
+        rom[0x106 * CHR_BANK_1K] = 0x5A;
+        let mut m = Waixing252::new(prg, rom.into_boxed_slice(), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xB000, 0x06);
+        m.ppu_write(0x0000, 0x33);
+        assert_eq!(m.ppu_read(0x0000), 0x33, "page 6 is RAM");
+        m.cpu_write(0xB004, 0x10); // bit 8
+        assert_eq!(m.ppu_read(0x0000), 0x5A);
+        assert_eq!(m.debug_info().extra[0].1, "[]", "no slot is RAM");
     }
 }

@@ -365,9 +365,9 @@ SPDX-FileComment = "Contains UNIF board tables derived from Mesen2 (GPL-3.0-or-l
 [[annotations]]
 path = ["scripts/coverage/coverage.py", "scripts/coverage/UNIF_BOARD_MAP.md"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)", "The FCEUX team"]
 SPDX-License-Identifier = "GPL-3.0-or-later"
-SPDX-FileComment = "The UNIF board-name table is derived from Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later); see coverage.py's Provenance comment and docs/originality-and-provenance.md section 1."
+SPDX-FileComment = "The UNIF board-name table is derived from Mesen2 (GPL-3.0-or-later), puNES (GPL-2.0-or-later) and, through unif.rs, FCEUX (GPL-2.0-or-later); see coverage.py's Provenance comment and docs/originality-and-provenance.md section 1."
 
 [[annotations]]
 path = "crates/rustynes-gfx-shaders/src/crt_stack.rs"

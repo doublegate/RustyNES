@@ -155,14 +155,40 @@ fn v3_8_0_work_ram_is_exposed_and_saved_only_with_a_battery() {
 
             assert_eq!(b.sram().len(), ram, "{what}: the RAM a host sees");
             assert_eq!(b.sram_mut().len(), ram, "{what}: the same, mutable");
-            assert_eq!(b.sram_cpu_window().0, base, "{what}");
+            // The window never claims more than the CPU sees from `base`: 103
+            // splits its 16 KiB and 329 banks its 32 KiB, both past 8 KiB.
+            assert_eq!(b.sram_cpu_window(), (base, ram.min(0x2000)), "{what}");
             b.cpu_write(base, 0x5A);
             assert_eq!(b.cpu_read(base), 0x5A, "{what}: RAM at {base:#06x}");
             assert_eq!(b.sram()[0], 0x5A, "{what}: the RAM the CPU writes");
 
-            let saved = if battery { ram } else { 0 };
+            // 190's page: its RAM "is not battery backed".
+            let saved = if battery && mapper != 190 { ram } else { 0 };
             assert_eq!(b.save_data().len(), saved, "{what}: the save");
             assert_eq!(b.save_data_mut().len(), saved, "{what}: the save, mutable");
         }
+    }
+}
+
+/// Mapper 52's work RAM is a save only when the header has the battery bit. A
+/// header that declares volatile RAM gets the RAM, and nothing to write to a
+/// battery file.
+#[test]
+fn mapper_52_saves_its_ram_only_with_a_battery() {
+    for (battery, ram_byte) in [(false, 0x07u8), (true, 0x70)] {
+        let mut img = vec![0u8; 16 + 256 * 1024];
+        img[..4].copy_from_slice(b"NES\x1A");
+        img[4] = 8;
+        img[5] = 16;
+        img[6] = 0x40 | (u8::from(battery) << 1);
+        img[7] = 0x38; // NES 2.0
+        img[10] = ram_byte;
+        let (_cart, mut b) = parse(&img).unwrap();
+        b.cpu_write(0x7123, 0x5A);
+        assert_eq!(b.cpu_read(0x7123), 0x5A, "battery {battery}");
+        assert_eq!(b.sram()[0x1123], 0x5A, "battery {battery}: a host sees it");
+        let saved = if battery { 0x2000 } else { 0 };
+        assert_eq!(b.save_data().len(), saved, "battery {battery}");
+        assert_eq!(b.save_data_mut().len(), saved, "battery {battery}, mutable");
     }
 }
