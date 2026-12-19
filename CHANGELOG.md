@@ -64,6 +64,11 @@ cycle-accurate core later replaced.
 - **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
   Save states of such images from v3.7.6 or earlier are refused; every other VRC4
   image's load.
+- **Damaged or unusual files that could stop the emulator** no longer do: an MMC1
+  image with 4 KiB of CHR-ROM, and a VRC4 save state with an impossible IRQ
+  prescaler, which is now refused.
+- **Mapper 252** with more than 256 KiB of CHR-ROM takes bank `$106` for ROM. No
+  known image is that large.
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
   register picks the 512 KiB PRG half, and it has no scanline IRQ. No dump that
   was tried looks different. A save state of a 245 game from v3.7.6 or earlier is

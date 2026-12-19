@@ -29,6 +29,19 @@ pub enum Mirroring {
 }
 
 impl Mirroring {
+    /// This arrangement on a board with 2 KiB of nametable RAM (v3.8.0): what the
+    /// header asks for, and Vertical where it asks for four screens the board
+    /// does not have. Vertical is what [`Self::physical_bank`] already gave; a
+    /// board that kept the flag also reported four screens, and an MMC3 built
+    /// with it ignores `$A000`.
+    #[must_use]
+    pub(crate) const fn two_screen(self) -> Self {
+        match self {
+            Self::FourScreen | Self::MapperControlled => Self::Vertical,
+            other => other,
+        }
+    }
+
     /// Resolve a logical nametable index (0..=3, in `$2000` / `$2400` /
     /// `$2800` / `$2C00` order) to a 2 KiB-VRAM physical bank index (0 or 1)
     /// under this mirroring mode. Used by every mapper's `nametable_offset`

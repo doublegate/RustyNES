@@ -379,7 +379,8 @@ impl Mapper for Tec9719 {
         }
         // The MMC3 part is the remainder; it checks its own length and content
         // before it writes anything.
-        self.core.load_state(&data[fixed..])?;
+        self.core
+            .load_state_pinned_revision(&data[fixed..], Mmc3Revision::Sharp)?;
         self.outer = data[1];
         self.misc = data[2];
         self.chr_8k = data[3];

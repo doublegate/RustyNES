@@ -188,6 +188,17 @@ impl Mapper for SachenShero {
         }
     }
 
+    /// The four pages are on the cartridge (the MMC3 core holds them), so the PPU
+    /// never uses its own.
+    fn nametable_fetch(&mut self, addr: u16) -> Option<u8> {
+        Some(self.core.ppu_peek(addr))
+    }
+
+    fn nametable_write(&mut self, addr: u16, value: u8) -> bool {
+        self.core.ppu_write(addr, value);
+        true
+    }
+
     fn nametable_address(&self, addr: u16) -> u16 {
         self.core.nametable_address(addr)
     }
@@ -254,7 +265,8 @@ impl Mapper for SachenShero {
         }
         // The MMC3 part is the remainder; it checks its own length and content
         // before it writes anything.
-        self.core.load_state(&data[fixed..])?;
+        self.core
+            .load_state_pinned_revision(&data[fixed..], Mmc3Revision::Sharp)?;
         self.chr_ctrl = data[1];
         let rest = &data[STATE_HEAD..fixed];
         self.chr_ram.copy_from_slice(rest);

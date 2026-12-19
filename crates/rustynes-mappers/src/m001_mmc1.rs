@@ -366,7 +366,10 @@ impl Mmc1 {
             // 8 KiB CHR bank: CHR0 selects, low bit forced to 0.
             let bank_count = (self.chr.len() / CHR_BANK_8K).max(1);
             let bank = ((self.chr0 as usize) >> 1) % bank_count;
-            bank * CHR_BANK_8K + (addr as usize & (CHR_BANK_8K - 1))
+            // 4 KiB of CHR is half a bank, and repeats (v3.8.0). Every size is a
+            // multiple of 4 KiB, so the mask is one of two.
+            let size = CHR_BANK_8K.min(self.chr.len());
+            bank * CHR_BANK_8K + (addr as usize & (size - 1))
         } else {
             // 4 KiB banks
             let bank_count = (self.chr.len() / CHR_BANK_4K).max(1);
@@ -1270,5 +1273,28 @@ mod tests {
             probe.load_state(&edge).is_ok(),
             "count 4, shift $1F is a real state"
         );
+    }
+
+    /// 4 KiB of CHR-ROM is half of the default 8 KiB bank; it repeats (PR #781
+    /// review: it was read past its end). The header can declare it only in NES
+    /// 2.0's exponent form.
+    #[test]
+    fn four_kib_of_chr_rom_fills_both_pattern_tables() {
+        for mapper in [1u16, 155, 171] {
+            let mut rom = vec![0u8; 16 + 2 * 0x4000 + CHR_BANK_4K];
+            rom[..4].copy_from_slice(b"NES\x1a");
+            rom[4] = 2;
+            rom[5] = 0x30; // 2^12
+            rom[6] = (mapper as u8) << 4;
+            rom[7] = (mapper as u8 & 0xF0) | 0x08;
+            rom[9] = 0xF0; // CHR-ROM in exponent form
+            let last = rom.len() - 1;
+            rom[last] = 0x77;
+            let (_, mut m) = crate::parse(&rom).unwrap();
+            assert_eq!(m.ppu_read(0x0FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.ppu_read(0x1FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.ppu_peek(0x1FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.chr_phys(0x1FFF), Some(0x0FFF), "mapper {mapper}");
+        }
     }
 }

@@ -162,7 +162,8 @@ fn v3_8_0_work_ram_is_exposed_and_saved_only_with_a_battery() {
             assert_eq!(b.cpu_read(base), 0x5A, "{what}: RAM at {base:#06x}");
             assert_eq!(b.sram()[0], 0x5A, "{what}: the RAM the CPU writes");
 
-            let saved = if battery { ram } else { 0 };
+            // 190's page: its RAM "is not battery backed".
+            let saved = if battery && mapper != 190 { ram } else { 0 };
             assert_eq!(b.save_data().len(), saved, "{what}: the save");
             assert_eq!(b.save_data_mut().len(), saved, "{what}: the save, mutable");
         }

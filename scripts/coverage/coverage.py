@@ -1255,9 +1255,8 @@ def _unif_picks_for(idx: dict, mapper: int, need: int) -> list:
     for board, recs in idx.get("unif", {}).items():
         if unif_mapper(board) == mapper:
             out.extend(recs)
-            if len(out) >= need:
-                break
-    return out[:need]
+    # One per title, as for iNES: `Game.unf` and `Game.unif` stage to one file.
+    return _rank_candidates(out, need)
 
 
 def _stage_unif_gaps(idx, impl, want_n, staged, shots, execute) -> None:

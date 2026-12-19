@@ -244,8 +244,7 @@ impl Vrc4 {
         let addr = (addr & 0x1FFF) as usize;
         let total_1k = (self.chr_rom.len() / CHR_BANK_1K).max(1);
         let slot = addr / CHR_BANK_1K;
-        let bank = usize::from(self.chr[slot]) | (usize::from(self.chr_bit8 >> slot & 1) << 8);
-        let bank = bank % total_1k;
+        let bank = usize::from(self.chr_bank(slot)) % total_1k;
         bank * CHR_BANK_1K + (addr & (CHR_BANK_1K - 1))
     }
 
@@ -478,9 +477,9 @@ impl Mapper for Vrc4 {
             .push(("PRG_mid".into(), format!("{:#04x}", self.prg_mid)));
         info.prg_banks
             .push(("swap".into(), format!("{}", self.prg_swap)));
-        for (i, b) in self.chr.iter().enumerate() {
+        for i in 0..self.chr.len() {
             info.chr_banks
-                .push((format!("CHR{i}"), format!("{b:#04x}")));
+                .push((format!("CHR{i}"), format!("{:#04x}", self.chr_bank(i))));
         }
         info.irq_state
             .push(("latch".into(), format!("{:#04x}", self.irq_latch)));
@@ -561,6 +560,10 @@ impl Mapper for Vrc4 {
                 .try_into()
                 .map_err(|_| MapperError::Invalid("prescaler".into()))?,
         );
+        // It is set to 341, loses 3 a cycle and gains 341 once it is 0 or less.
+        if !(1..=341).contains(&irq_prescaler) {
+            return Err(MapperError::Invalid(format!("prescaler {irq_prescaler}")));
+        }
         self.prg_lo = data[1];
         self.prg_mid = data[2];
         self.prg_swap = data[3] != 0;
@@ -592,11 +595,13 @@ impl Vrc4 {
         &self.prg_rom
     }
 
-    /// The 1 KiB CHR bank register for PPU slot `slot` (`0..8`, one per
-    /// 1 KiB of `$0000-$1FFF`). For boards that wrap the VRC4 and intercept
-    /// particular bank numbers (mapper 252's CHR-RAM pages, v3.2.0).
-    pub(crate) fn chr_reg(&self, slot: usize) -> u8 {
-        self.chr[slot & 7]
+    /// The 1 KiB CHR bank for PPU slot `slot` (`0..8`, one per 1 KiB of
+    /// `$0000-$1FFF`), before the mirror: nine bits, the ninth always 0 on an
+    /// image it could not reach. Boards that wrap the VRC4 and intercept
+    /// particular bank numbers (mapper 252's CHR-RAM pages, v3.2.0) compare it.
+    pub(crate) fn chr_bank(&self, slot: usize) -> u16 {
+        let slot = slot & 7;
+        u16::from(self.chr[slot]) | (u16::from(self.chr_bit8 >> slot & 1) << 8)
     }
 
     /// Drop a pending IRQ and leave the counter's enable as it is. The VRC4's
@@ -877,6 +882,59 @@ mod tests {
                 "{name}: $9001/$9003"
             );
             assert_eq!(m.cpu_read(0x8000), 30, "{name}: $9001/$9003");
+        }
+    }
+
+    /// The debugger shows the whole bank number (PR #781 review).
+    #[test]
+    fn debug_info_shows_the_ninth_chr_bit() {
+        let prg = vec![0u8; 0x8000].into_boxed_slice();
+        let chr = vec![0u8; 512 * CHR_BANK_1K].into_boxed_slice();
+        let mut m = Vrc4::new(prg, chr, 23, 1, Mirroring::Vertical).unwrap();
+        m.cpu_write(0xB001, 0x10); // the high half of CHR 0: bit 8 of the bank
+        assert_eq!(m.chr_bank(0), 0x100);
+        assert_eq!(
+            m.debug_info().chr_banks[..2],
+            [
+                ("CHR0".into(), "0x100".into()),
+                ("CHR1".into(), "0x00".into())
+            ]
+        );
+    }
+
+    /// The prescaler runs from 341 down to 1. A state with any other value could
+    /// overflow the next subtraction, so it is refused and changes nothing.
+    #[test]
+    fn a_prescaler_the_chip_cannot_hold_is_refused() {
+        let build = || {
+            let prg = vec![0u8; 0x8000].into_boxed_slice();
+            Vrc4::new(prg, Box::new([]), 23, 1, Mirroring::Vertical).unwrap()
+        };
+        let mut m = build();
+        m.cpu_write(0xF002, 0x02); // enabled, scanline mode
+        let (mut low, mut high) = (i32::MAX, i32::MIN);
+        for _ in 0..2000 {
+            low = low.min(m.irq_prescaler);
+            high = high.max(m.irq_prescaler);
+            m.notify_cpu_cycle();
+        }
+        assert_eq!((low, high), (1, 341), "what the chip reaches");
+        let good = m.save_state();
+        let mut n = build();
+        let before = n.save_state();
+        for value in [0, -1, 342, i32::MIN, i32::MAX] {
+            let mut bad = good.clone();
+            bad[18..22].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                matches!(n.load_state(&bad), Err(MapperError::Invalid(_))),
+                "{value}"
+            );
+            assert_eq!(n.save_state(), before, "{value}: unchanged");
+        }
+        for value in [1i32, 341] {
+            let mut edge = good.clone();
+            edge[18..22].copy_from_slice(&value.to_le_bytes());
+            n.load_state(&edge).unwrap();
         }
     }
 }

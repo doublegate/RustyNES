@@ -110,5 +110,14 @@ class StageOne(unittest.TestCase):
         self.assertEqual(self.stage("a.nes", bytes(64), 0), (False, []))
 
 
+class UnifPicks(unittest.TestCase):
+    def test_two_records_for_one_destination_count_once(self) -> None:
+        records = [{"name": "Game.unf"}, {"name": "Game.unif"}, {"name": "Other.unf"}]
+        index = {"unif": {"BMC-T-262": records[:2], "T-262": records[2:]}}
+        picks = coverage._unif_picks_for(index, 265, 2)
+        self.assertEqual([r["name"] for r in picks], ["Game.unf", "Other.unf"])
+        self.assertEqual(len(coverage._unif_picks_for(index, 265, 3)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

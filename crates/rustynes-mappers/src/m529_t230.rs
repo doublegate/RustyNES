@@ -72,6 +72,11 @@ impl T230M529 {
             eeprom: eeprom.then(|| Eeprom93c66::with_organisation(Organisation::X16Of93c56)),
         })
     }
+
+    /// The 16 KiB bank fixed at `$C000`.
+    fn last_prg_bank(&self) -> usize {
+        self.inner.prg_rom().len().div_ceil(PRG_BANK_16K) - 1
+    }
 }
 
 impl Mapper for T230M529 {
@@ -115,11 +120,11 @@ impl Mapper for T230M529 {
             return chip.map_or(0, |c| u8::from(c.data_out()));
         }
         let prg = self.inner.prg_rom();
-        let count = prg.len().div_ceil(PRG_BANK_16K);
         let bank = if addr & 0x4000 == 0 {
+            let count = prg.len().div_ceil(PRG_BANK_16K);
             mirror_bank(usize::from(self.prg_bank), count)
         } else {
-            count - 1
+            self.last_prg_bank()
         };
         prg[(bank * PRG_BANK_16K + usize::from(addr & 0x3FFF)) % prg.len()]
     }
@@ -176,8 +181,11 @@ impl Mapper for T230M529 {
         let mut info = self.inner.debug_info();
         info.mapper_id = 529;
         info.name = "UNL-T-230 (529)".into();
-        info.extra
-            .push(("prg_bank".into(), format!("{:#04x}", self.prg_bank)));
+        // The VRC4's own PRG registers drive nothing on this board.
+        info.prg_banks = vec![
+            ("$8000".into(), format!("{:#04x}", self.prg_bank)),
+            ("$C000".into(), format!("{:#04x}", self.last_prg_bank())),
+        ];
         info
     }
 
@@ -367,5 +375,21 @@ mod tests {
             "an EEPROM phase that does not exist"
         );
         assert_eq!(m3.save_state(), before, "a refused state changes nothing");
+    }
+
+    /// The debugger lists this board's two 16 KiB windows, not the VRC4's 8 KiB
+    /// registers, which drive nothing here (PR #781 review).
+    #[test]
+    fn m529_debug_info_shows_the_real_prg_banks() {
+        let mut m = board();
+        m.cpu_write(0xA000, 9);
+        assert_eq!(
+            m.debug_info().prg_banks,
+            [
+                ("$8000".into(), "0x09".into()),
+                ("$C000".into(), format!("{:#04x}", m.last_prg_bank()))
+            ]
+        );
+        assert_eq!(m.cpu_read(0xC000), m.last_prg_bank() as u8);
     }
 }

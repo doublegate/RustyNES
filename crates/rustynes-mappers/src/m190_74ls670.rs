@@ -29,8 +29,9 @@
 //!   vertical both dumps draw both screens.
 //! - **Power-on and reset.** Every register powers on at 0 and a console reset
 //!   keeps it (the trait default); the page gives neither.
-//! - **A battery** bit in the header is honoured as a save, although the page says
-//!   the RAM has none.
+//!
+//! The page says the RAM has no battery, so it is never a save, whatever the header
+//! says.
 //!
 //! `BestEffort` (ADR 0011): written from the page, booted on local dumps only
 //! (`docs/mappers.md`), with no accuracy gate behind it.
@@ -57,8 +58,6 @@ pub struct Ls670M190 {
     vram: Box<[u8]>,
     /// 8 KiB of RAM at `$6000-$7FFF`.
     wram: Box<[u8]>,
-    /// The header's battery bit: whether `wram` is a save.
-    battery: bool,
     /// The 16 KiB PRG bank at `$8000`: CPU A14 of the write, then D2-D0.
     prg_8000: u8,
     /// The four 2 KiB CHR banks.
@@ -72,7 +71,7 @@ impl Ls670M190 {
     ///
     /// [`MapperError::Invalid`] when PRG is not a non-zero multiple of 16 KiB
     /// or CHR-ROM is not a non-zero multiple of 8 KiB.
-    pub fn new(prg_rom: Box<[u8]>, chr_rom: Box<[u8]>, battery: bool) -> Result<Self, MapperError> {
+    pub fn new(prg_rom: Box<[u8]>, chr_rom: Box<[u8]>) -> Result<Self, MapperError> {
         if prg_rom.is_empty() || !prg_rom.len().is_multiple_of(PRG_BANK_16K) {
             return Err(MapperError::Invalid(format!(
                 "mapper 190 PRG-ROM size {} is not a non-zero multiple of 16 KiB",
@@ -90,7 +89,6 @@ impl Ls670M190 {
             chr_rom,
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             wram: vec![0u8; WRAM_SIZE].into_boxed_slice(),
-            battery,
             prg_8000: 0,
             chr_regs: [0; 4],
         })
@@ -131,7 +129,7 @@ impl Mapper for Ls670M190 {
         crate::mapper::debug_rom_slice(&mut self.chr_rom, true)
     }
 
-    /// The work RAM, with or without a battery: a host's memory map shows it.
+    /// The work RAM: a host's memory map shows it.
     fn sram(&self) -> &[u8] {
         &self.wram
     }
@@ -140,17 +138,13 @@ impl Mapper for Ls670M190 {
         &mut self.wram
     }
 
-    /// The same RAM, when the header says a battery keeps it.
+    /// "Not battery backed", so nothing is saved.
     fn save_data(&self) -> &[u8] {
-        if self.battery { &self.wram } else { &[] }
+        &[]
     }
 
     fn save_data_mut(&mut self) -> &mut [u8] {
-        if self.battery {
-            &mut self.wram
-        } else {
-            &mut []
-        }
+        &mut []
     }
 
     fn caps(&self) -> MapperCaps {
@@ -286,7 +280,6 @@ mod tests {
         Ls670M190::new(
             banked(256 * 1024, PRG_BANK_16K),
             banked(128 * 1024, CHR_BANK_2K),
-            false,
         )
         .unwrap()
     }
@@ -331,7 +324,7 @@ mod tests {
             Mirroring::Vertical,
             "a horizontal header"
         );
-        let r = Ls670M190::new(banked(0x4000, 0x4000), Box::new([]), false);
+        let r = Ls670M190::new(banked(0x4000, 0x4000), Box::new([]));
         assert!(r.is_err(), "the board has CHR-ROM");
     }
 

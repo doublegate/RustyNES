@@ -2727,4 +2727,39 @@ mod tests {
             Err(MapperError::WrongLength { .. })
         ));
     }
+
+    /// The boards built on an MMC3 of a fixed revision refuse a state that names
+    /// the other one, and stay as they were (PR #781 review).
+    #[test]
+    fn v3_8_0_boards_keep_their_irq_revision() {
+        for mapper in [123u16, 126, 187, 198, 262, 263, 287, 512, 516] {
+            let m = mapper.to_le_bytes();
+            let chr8 = if mapper == 198 { 0u8 } else { 32 };
+            let mut rom = vec![0u8; 16 + 16 * 0x4000 + usize::from(chr8) * 0x2000];
+            rom[..4].copy_from_slice(b"NES\x1a");
+            rom[4] = 16;
+            rom[5] = chr8;
+            rom[6] = m[0] << 4;
+            rom[7] = (m[0] & 0xF0) | 0x08;
+            rom[8] = m[1];
+            rom[11] = if chr8 == 0 { 0x07 } else { 0 };
+            let (_, mut board) = crate::parse(&rom).unwrap();
+            let good = board.save_state();
+            // The MMC3's own blob ends the board's.
+            let mirroring = board.current_mirroring();
+            let sharp = Mmc3::register_core(mirroring, Mmc3Revision::Sharp).save_state();
+            let nec = Mmc3::register_core(mirroring, Mmc3Revision::Nec).save_state();
+            let tag = sharp.iter().zip(&nec).position(|(a, b)| a != b).unwrap();
+            let at = good.len() - sharp.len() + tag;
+            assert_eq!(good[at], sharp[tag], "mapper {mapper}: where the tag is");
+            let mut bad = good.clone();
+            bad[at] = nec[tag];
+            assert!(
+                matches!(board.load_state(&bad), Err(MapperError::Invalid(_))),
+                "mapper {mapper}"
+            );
+            assert_eq!(board.save_state(), good, "mapper {mapper}: unchanged");
+            board.load_state(&good).unwrap();
+        }
+    }
 }

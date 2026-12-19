@@ -229,7 +229,8 @@ impl Mapper for RexKof97 {
         }
         // The MMC3 part is the remainder; it checks its own length and content
         // before it writes anything.
-        self.core.load_state(&data[fixed..])?;
+        self.core
+            .load_state_pinned_revision(&data[fixed..], Mmc3Revision::Sharp)?;
         if self.chr_is_ram {
             self.chr.copy_from_slice(&data[STATE_HEAD..fixed]);
         }

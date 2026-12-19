@@ -1842,7 +1842,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // pages, all BestEffort (`tier.rs`). Each module's docs give its page,
         // its register diagram and the choices the page leaves open.
         14 => Box::new(
-            Somari116::new_sl1632(prg_rom, chr_rom, h.mirroring)
+            Somari116::new_sl1632(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         27 => {
@@ -1855,13 +1855,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 )
             } else {
                 Box::new(
-                    Vrc4::new(prg_rom, chr_rom, 27, 0, h.mirroring)
+                    Vrc4::new(prg_rom, chr_rom, 27, 0, h.mirroring.two_screen())
                         .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
                 )
             }
         }
         55 => Box::new(
-            Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
+            Malee2M55::new(prg_rom, chr_rom, h.mirroring.two_screen(), h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         103 => Box::new(
@@ -1877,7 +1877,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         123 => Box::new(
-            KashengH2288::new(prg_rom, chr_rom, h.mirroring)
+            KashengH2288::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         125 => Box::new(
@@ -1885,12 +1885,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         126 => Box::new(
-            Tec9719::new(prg_rom, chr_rom, h.mirroring)
+            Tec9719::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
         144 => Box::new(
-            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
+            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         155 => {
@@ -1898,7 +1898,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             let mmc1 = Mmc1::new(
                 prg_rom,
                 chr_rom,
-                h.mirroring,
+                h.mirroring.two_screen(),
                 usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
             )
             .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
@@ -1924,14 +1924,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             let mmc1 = Mmc1::new(
                 prg_rom,
                 chr_rom,
-                h.mirroring,
+                h.mirroring.two_screen(),
                 usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
             )
             .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(mmc1.with_variant(Mmc1Variant::HardwiredNametables))
         }
         187 => Box::new(
-            KashengA98402::new(prg_rom, chr_rom, h.mirroring)
+            KashengA98402::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         188 => Box::new(
@@ -1939,11 +1939,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         190 => Box::new(
-            Ls670M190::new(prg_rom, chr_rom, h.has_battery)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            Ls670M190::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         198 => Box::new(
-            Tnrom198::new(prg_rom, &chr_rom, h.mirroring)
+            Tnrom198::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         236 => Box::new(
@@ -1955,7 +1954,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         263 => Box::new(
-            RexKof97::new(prg_rom, chr_rom, h.mirroring)
+            RexKof97::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         264 => Box::new(
@@ -1966,11 +1965,11 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         266 => Box::new(
-            CityFight266::new(prg_rom, chr_rom, h.mirroring)
+            CityFight266::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         283 => Box::new(
-            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
+            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         285 => {
@@ -1982,11 +1981,11 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             )
         }
         287 => Box::new(
-            Bmc411120C::new(prg_rom, chr_rom, h.mirroring)
+            Bmc411120C::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         298 => Box::new(
-            Tf1201::new(prg_rom, chr_rom, h.mirroring)
+            Tf1201::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         300 => Box::new(
@@ -1997,7 +1996,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         304 => Box::new(
-            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         314 => Box::new(
@@ -2016,7 +2015,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             BmcWs::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         346 => Box::new(
-            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring.two_screen(), h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         389 => Box::new(
@@ -2024,19 +2023,19 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         512 => Box::new(
-            SachenVram512::new(prg_rom, chr_rom, h.mirroring)
+            SachenVram512::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         516 => Box::new(
-            EduBank516::new(prg_rom, chr_rom, h.mirroring)
+            EduBank516::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         521 => Box::new(
-            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring)
+            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         522 => Box::new(
-            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring.two_screen(), h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         529 => {
@@ -2044,12 +2043,12 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // only say that the board keeps a save.
             let eeprom = h.has_battery || h.prg_nvram_size != 0;
             Box::new(
-                T230M529::new(prg_rom, chr_rom, h.mirroring, eeprom)
+                T230M529::new(prg_rom, chr_rom, h.mirroring.two_screen(), eeprom)
                     .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
             )
         }
         530 => Box::new(
-            Ax5705::new(prg_rom, chr_rom, h.mirroring)
+            Ax5705::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC
@@ -2301,6 +2300,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
     // which keeps its data with no battery, so its save is persisted whatever
     // byte 6's battery bit says (`T-BESTEFFORT-217-BOARDS`).
     if h.mapper_id == 558 && Yc0309::nvram_selects_eeprom(h.prg_nvram_size) {
+        cart.has_battery = true;
+    }
+    // v3.8.0: two more boards keep their save under any header. 168's second
+    // CHR-RAM chip "is always protected and battery-backed"
+    // (`INES_Mapper_168`); 529's 93C56 is declared by the PRG-NVRAM size, and an
+    // EEPROM needs no battery. The T-230 without one has no `save_data()`.
+    if matches!(h.mapper_id, 168 | 529) && !mapper.save_data().is_empty() {
         cart.has_battery = true;
     }
 

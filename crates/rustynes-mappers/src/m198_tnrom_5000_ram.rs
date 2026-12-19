@@ -235,7 +235,8 @@ impl Mapper for Tnrom198 {
         }
         // The MMC3 part is the remainder; it checks its own length and content
         // before it writes anything.
-        self.core.load_state(&data[fixed..])?;
+        self.core
+            .load_state_pinned_revision(&data[fixed..], Mmc3Revision::Sharp)?;
         let mut rest = &data[STATE_HEAD..fixed];
         let (head, tail) = rest.split_at(self.wram.len());
         self.wram.copy_from_slice(head);

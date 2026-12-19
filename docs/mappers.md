@@ -260,7 +260,7 @@ A board's CHR bank outputs drive the address lines of whatever chip sits on the 
 
 ### Mirroring
 
-Most mappers expose a register that selects horizontal, vertical, single-screen A, or single-screen B. The PPU's nametable fetch consults `cart.ppu_read(addr)` for `$2000-$3FFF`; the mapper applies mirroring. Four-screen mode requires extra cart-side VRAM (typically 2 KB) on top of the console's 2 KB.
+Most mappers expose a register that selects horizontal, vertical, single-screen A, or single-screen B. For `$2000-$3EFF` the PPU asks `nametable_fetch` / `nametable_write` first, and when the board declines it uses its own 2 KiB of CIRAM at `nametable_address`, which applies the mirroring. It never calls `ppu_read` / `ppu_write` there. Four-screen mode requires extra cart-side VRAM (typically 2 KB) on top of the console's 2 KB, so a four-screen board must answer the two hooks; v3.8.0's boards all do or report two screens (`tests/v380_nametables.rs`), and some older ones do not (`T-FOUR-SCREEN-HOOKS`).
 
 **Per-game mirroring override (v1.1.0 beta.1, T-110-B4).** The bus carries an optional `nt_mirroring_override: Option<Mirroring>` (set via `Nes::set_mirroring_override`). When `Some`, the bus's `$2000-$3EFF` nametable translation uses it instead of the mapper's `nametable_address` — a load-time correction for ROMs with a wrong iNES mirroring flag, supplied by the frontend's CRC32-keyed game database (the `rustynes_frontend::game_db` module). It does **not** affect mapper-supplied VRAM (`nametable_fetch`, e.g. four-screen), is `None` by default (byte-identical; the core test suites never set it), and is persisted in the save-state. The database itself (its format, CRC keys and the load-time rules for when an entry may apply) is documented in the `rustynes-gamedb` crate docs (`crates/rustynes-gamedb/src/lib.rs`); the CHANGELOG has the rollout.
 
@@ -1805,7 +1805,7 @@ on the local dumps, named here by checksum prefix, and the frames were looked at
 | 125 | `m125_whirlwind_lh32.rs` | UNL-LH32 | — | 60c4e31e | RAM at `$C000`, the bank register at `$6000` |
 | 144 | `m011_color_dreams.rs` | Color Dreams with a resistor on CPU D0 | — | 02ff199b, 527df638 | Mapper 11, except that the ROM always wins a bus conflict on D0 |
 | 167 | `m167_subor.rs` | Subor | — | 182d5ccb, 75363476, 7ab38eb6, c92007e9 | Two copies of each bank bit, XORed; UNROM, reverse UNROM and NROM-256 modes |
-| 190 | `m190_74ls670.rs` | Two 74LS670s | — | 04063e66, cf51e1b3 | `$C000` is the *first* bank. The page does not cover mirroring; it is vertical whatever the header says, because cf51e1b3, whose header says horizontal, only runs that way |
+| 190 | `m190_74ls670.rs` | Two 74LS670s | — | 04063e66, cf51e1b3 | `$C000` is the *first* bank. The page does not cover mirroring; it is vertical whatever the header says, because cf51e1b3, whose header says horizontal, only runs that way. Its RAM is never a save: the page says it has no battery |
 | 236 | `m236_realtec_8031.rs` | BMC-70in1, BMC-70in1B | — | 40fc3cbb, 9d1d2e8d | Address latches; the CHR-RAM variant moves the outer PRG bits. Solder pads read 0 |
 | 265 | `m265_bmc_t262.rs` | BMC-T-262 | — | 0b1f1d8f, 279ea80e, 5baadf86, 96cfa09e, f01aa3bd | Address and data latches; the lock holds the address latch only |
 | 283 | `m283_bmc_gs2004.rs` | BMC-GS-2004, BMC-GS-2013 | — | 457f2a98, d081faf2 | 8 KiB of ROM at `$6000`, from its own chip on the GS-2004 |
@@ -1866,7 +1866,7 @@ booted to frames that were looked at. Dumps are named by checksum prefix.
 | 123 | `m123_kasheng_h2288.rs` | UNL-H2288 | A12 | 30e11e20 | Scrambled MMC3 indices and an NROM override at `$5800` |
 | 126 | `m126_tec9719.rs` | TEC9719 | A12 | 80cb7394 | See below |
 | 155 | `m001_mmc1.rs` | MMC1A | — | 26f61f9e, 822b0d08 | PRG-RAM always on; PRG bit 4 hands the fixed bank's A17 to bit 3 |
-| 168 | `m168_racermate.rs` | RacerMate | 1,024 CPU cycles | 08f3642e, b8e6d2a4, e94a4bdf, ea6987dd | 64 KiB of CHR-RAM; its second chip is the save. The exercise bike is not modelled |
+| 168 | `m168_racermate.rs` | RacerMate | 1,024 CPU cycles | 08f3642e, b8e6d2a4, e94a4bdf, ea6987dd | 64 KiB of CHR-RAM; its second chip is the save, whatever the header says. The exercise bike is not modelled |
 | 171 | `m001_mmc1.rs` | Kaiser KS-7058 | — | d84e8613 | The old use of the number, now 1.7: an MMC1 with wired nametables |
 | 187 | `m187_kasheng_a98402.rs` | Kasheng A98402 | A12 | 0286ff35, 8a203c9e, f2f65b73 | CHR A18 is PPU A12. The protection read drives bit 7 alone, the only documented bit |
 | 188 | `m188_karaoke_studio.rs` | Karaoke Studio | — | 26ef83bc, 2d1024f1, 2ff6aa21, 4daeb318, a719c4bb, b496d839, c666dd2d | Internal and expansion ROM; an empty socket floats. The microphone is silent |
@@ -1932,6 +1932,15 @@ picks a page is not known, so no board is guessed for it.
 during the warm-up an NES ignores; its third game then showed that block 3 took
 block 2's CHR-ROM. 055c3fcb (52) keeps data in RAM under the outer bank register,
 which needs the register's lock bit and the RAM itself. Both are fixed.
+
+**Four-screen headers.** Only 262 and 512 have more than 2 KiB of nametable RAM.
+262 is always four-screen and serves the four pages itself. On every other v3.8.0
+board the header's four-screen bit means Vertical, the layout it gave anyway, so
+the board does not report screens it lacks and an MMC3 keeps obeying `$A000`.
+
+**What is kept without power.** 168's second CHR-RAM chip and 529's EEPROM raise
+the cartridge's battery flag themselves, as 558's does. 190's RAM is never a save.
+Everything else follows the header's battery bit (`tests/v380_persistence.rs`).
 
 **Save states of older versions that are refused.** Three kinds of image from
 v3.7.6 or earlier, each because the state lacks or misplaces something: VRC4 with
