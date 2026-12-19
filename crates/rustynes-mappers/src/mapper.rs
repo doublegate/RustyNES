@@ -282,7 +282,8 @@ pub trait Mapper: Send {
     /// hottest reads in the machine. A board that can leave part of
     /// `$8000-$FFFF` undriven (an absent chip, an empty socket) returns
     /// `true`, and the bus then asks on every read as before. Today that is
-    /// *Action 52* (228) and the Golden Game multicart (235). A board that
+    /// *Action 52* (228), the Golden Game multicart (235) and, since v3.8.0,
+    /// Karaoke Studio's expansion socket (188). A board that
     /// wraps another must forward this along with `cpu_read_unmapped`.
     ///
     /// Read once when the bus takes the mapper, so it must not depend on
@@ -1282,7 +1283,7 @@ mod caps_tests {
             }
         }
         assert!(checked > 150, "only {checked} boards were checked");
-        assert_eq!(declared, vec![228, 235], "the declared set moved");
+        assert_eq!(declared, vec![188, 228, 235], "the declared set moved");
     }
 
     /// v3.7.0 (live ROM writes): every buffer a board offers through

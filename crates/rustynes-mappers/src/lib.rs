@@ -115,10 +115,12 @@ mod m097_irem_tam_s1;
 mod m099_vs_system;
 mod m103_fds_conv_ram16k;
 mod m105_nes_event;
+mod m106_discrete_irq16;
 mod m107_magic_dragon107;
 mod m108_fds_conv;
 mod m113_ave_nina006;
 mod m116_somari;
+mod m117_future_media;
 mod m118_txsrom;
 mod m119_tqrom;
 mod m123_kasheng_h2288;
@@ -131,6 +133,7 @@ mod m152_bandai152;
 mod m156_daou156;
 mod m163_nanjing;
 mod m167_subor;
+mod m168_racermate;
 mod m172_m173_txc;
 mod m176_bmc_fk23c;
 mod m177_hengedianzi;
@@ -140,6 +143,7 @@ mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
 mod m187_kasheng_a98402;
+mod m188_karaoke_studio;
 mod m190_74ls670;
 mod m196_mrcm;
 mod m198_tnrom_5000_ram;
@@ -174,6 +178,7 @@ mod m304_fds_conv_09034a;
 mod m314_bmc_64in1_norepeat;
 mod m319_hp898f;
 mod m329_edu2000;
+mod m331_bmc_12in1;
 mod m332_bmc_ws;
 mod m346_kaiser_ks7012;
 mod m389_caltron;
@@ -282,10 +287,12 @@ pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
 pub use m103_fds_conv_ram16k::FdsConv103;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
+pub use m106_discrete_irq16::DiscreteIrq106;
 pub use m107_magic_dragon107::MagicDragon107;
 pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
 pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
+pub use m117_future_media::FutureMedia117;
 pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
 pub use m123_kasheng_h2288::KashengH2288;
@@ -298,6 +305,7 @@ pub use m152_bandai152::Bandai152;
 pub use m156_daou156::Daou156;
 pub use m163_nanjing::Nanjing163;
 pub use m167_subor::Subor167;
+pub use m168_racermate::RacerMate168;
 pub use m172_m173_txc::{Txc172, Txc173};
 pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
@@ -307,6 +315,7 @@ pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
 pub use m187_kasheng_a98402::KashengA98402;
+pub use m188_karaoke_studio::KaraokeStudio188;
 pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
 pub use m198_tnrom_5000_ram::Tnrom198;
@@ -341,6 +350,7 @@ pub use m304_fds_conv_09034a::FdsConv09034a;
 pub use m314_bmc_64in1_norepeat::Bmc64in1NoRepeat;
 pub use m319_hp898f::Hp898f;
 pub use m329_edu2000::Edu2000;
+pub use m331_bmc_12in1::Bmc12in1M331;
 pub use m332_bmc_ws::BmcWs;
 pub use m346_kaiser_ks7012::KaiserKs7012;
 pub use m389_caltron::Caltron389;
@@ -1848,6 +1858,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        106 => Box::new(
+            DiscreteIrq106::new(prg_rom, chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        117 => Box::new(
+            FutureMedia117::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         123 => Box::new(
             KashengH2288::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
@@ -1880,6 +1898,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             Subor167::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        168 => Box::new(
+            RacerMate168::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         171 => {
             // The old use of the number, the Kaiser KS-7058, now mapper 1
             // submapper 7. The number's present one, a keyboard famiclone, is
@@ -1900,6 +1922,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         }
         187 => Box::new(
             KashengA98402::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        188 => Box::new(
+            KaraokeStudio188::new(prg_rom, &chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         190 => Box::new(
@@ -1966,6 +1992,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         329 => Box::new(
             Edu2000::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        331 => Box::new(
+            Bmc12in1M331::new(prg_rom, chr_rom)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         332 => Box::new(
