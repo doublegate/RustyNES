@@ -744,7 +744,7 @@ impl BandaiFcg {
     /// effect ("only has an effect if a 24C02 EEPROM is present"), and there
     /// is no battery save.
     #[must_use]
-    pub fn without_eeprom(mut self) -> Self {
+    pub(crate) fn without_eeprom(mut self) -> Self {
         self.eeprom = None;
         self.nv = Box::default();
         self

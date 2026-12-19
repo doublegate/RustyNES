@@ -3308,6 +3308,10 @@ impl Ppu {
                     // in `Ppu::tick`; the returned value stays the OLD buffer
                     // (the priming-read contract). Delay 0 = immediate latch
                     // of the current bus value.
+                    //
+                    // `addr` plays no part here, so a `$3F00-$3FFF` read of a
+                    // PPU that cannot read palette RAM needs no mask: the
+                    // buffer takes what the PPU's own fetch drove on the bus.
                     if self.mask.rendering_enabled() && self.is_render_scanline() {
                         octal_trace::push(
                             octal_trace::K_R2007,
@@ -8608,6 +8612,33 @@ mod tests {
             );
             assert_eq!(p.data_buffer, 0x5C, "{palette:?}: the byte at $2F05");
             assert_eq!(p.v, 0x3F06);
+        }
+    }
+
+    /// The same read while the picture is drawn. The buffer then takes a byte of
+    /// the PPU's own fetches a few dots later, never one of palette RAM.
+    #[test]
+    fn rgb_2c03_palette_read_during_rendering_never_buffers_palette_ram() {
+        use crate::palette::PpuPalette;
+        for start in 96..104 {
+            let (mut p, mut b) = fresh_ppu();
+            p.set_palette(PpuPalette::Rgb2C03, false, 0);
+            p.palette_ram.fill(0x15);
+            p.cpu_write_register(1, 0x18, &mut b);
+            p.scanline = 100;
+            p.dot = start;
+            for _ in 0..8 {
+                p.tick(&mut b);
+            }
+            p.data_buffer = 0xAB;
+            p.v = 0x3F05;
+            assert_eq!(p.cpu_read_register(7, &mut b), 0xAB, "dot {start}");
+            for _ in 0..16 {
+                p.tick(&mut b);
+                assert_ne!(p.data_buffer, 0x15, "dot {start}: palette RAM was read");
+            }
+            assert_eq!(p.ppudata_sm_countdown, 0);
+            assert_ne!(p.data_buffer, 0xAB, "dot {start}: the buffer was reloaded");
         }
     }
 

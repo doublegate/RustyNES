@@ -1106,7 +1106,12 @@ fn baselines_without_a_rom(snapshots: &Path, corpus: &Path) -> Option<Vec<SuiteG
     let mut gaps: Vec<SuiteGap> = CORPUS_SUITES.iter().map(|_| SuiteGap::default()).collect();
     for entry in fs::read_dir(snapshots).ok()?.filter_map(Result::ok) {
         let name = entry.file_name();
-        let Some((suite, _)) = name.to_str().and_then(|n| n.split_once("__")) else {
+        // Not the `.snap.new` files of a run that found a difference.
+        let Some((suite, _)) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".snap"))
+            .and_then(|n| n.split_once("__"))
+        else {
             continue;
         };
         let Some(i) = CORPUS_SUITES.iter().position(|s| *s == suite) else {
