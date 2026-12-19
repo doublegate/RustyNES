@@ -104,6 +104,10 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
     if id == 91 && submapper == 1 {
         return Some(MapperTier::BestEffort);
     }
+    // Mapper 1 submapper 7 is the KS-7058 (v3.8.0), as 171 is: one local dump.
+    if id == 1 && submapper == 7 {
+        return Some(MapperTier::BestEffort);
+    }
     match id {
         // --- Tier 0 / Core: the original 51 families (AccuracyCoin/oracle-gated).
         0 | 1 | 2 | 3 | 4 | 5 | 7 | 9 | 10 | 11 | 13 | 16 | 18 | 19 | 21 | 22 | 23 | 24 | 25
@@ -312,9 +316,9 @@ pub const fn mapper_tier(id: u16, submapper: u8) -> Option<MapperTier> {
         // mapper 11 with a resistor on CPU D0. 285 read two sentences of its
         // page against a dump, and 304's IRQ length is one the page itself
         // attributes to an emulator.
-        | 14 | 27 | 55 | 103 | 123 | 125 | 126 | 144 | 167 | 187 | 190 | 198 | 236 | 262 | 263
-        | 265 | 266 | 283 | 285 | 287 | 298 | 300 | 302 | 304 | 314 | 329 | 332 | 346 | 389 | 512
-        | 516 | 521 | 522 | 529 | 530 => {
+        | 14 | 27 | 55 | 103 | 123 | 125 | 126 | 144 | 155 | 167 | 171 | 187 | 190 | 198 | 236
+        | 262 | 263 | 265 | 266 | 283 | 285 | 287 | 298 | 300 | 302 | 304 | 314 | 329 | 332 | 346
+        | 389 | 512 | 516 | 521 | 522 | 529 | 530 => {
             Some(MapperTier::BestEffort)
         }
 
@@ -442,8 +446,8 @@ mod tests {
         595, // v3.7.4: NES-4MROM-512, shift-register banking + UNROM 512 flash.
         682, // v3.7.4: Rainbow, from rainbow-net's mapper-doc.md; Wi-Fi stubbed.
         // v3.8.0 (3.8-S3, batch A): page-written boards, booted on local dumps.
-        14, 27, 55, 103, 123, 125, 126, 144, 167, 187, 190, 198, 236, 262, 263, 265, 266, 283, 285,
-        287, 298, 300, 302, 304, 314, 329, 332, 346, 389, 512, 516, 521, 522, 529, 530,
+        14, 27, 55, 103, 123, 125, 126, 144, 155, 167, 171, 187, 190, 198, 236, 262, 263, 265, 266,
+        283, 285, 287, 298, 300, 302, 304, 314, 329, 332, 346, 389, 512, 516, 521, 522, 529, 530,
     ];
 
     #[test]

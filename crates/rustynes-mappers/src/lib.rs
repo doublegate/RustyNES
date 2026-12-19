@@ -222,7 +222,7 @@ pub use homebrew_boards::{Action53M28, Cufrom29, Gtrom111, Inl31, MagicFloor218,
 pub use jaleco_discrete::{Jaleco72, Jaleco86, Jaleco92, Jaleco101, Jaleco140};
 pub use kaiser::{new_m56, new_m142, new_m303, new_m305, new_m306, new_m312};
 pub use m000_nrom::Nrom;
-pub use m001_mmc1::Mmc1;
+pub use m001_mmc1::{Mmc1, Mmc1Variant};
 pub use m002_uxrom::UxRom;
 pub use m003_cnrom::CnRom;
 pub use m004_mmc3::{Mmc3, Mmc3Revision, Mmc3Variant};
@@ -656,8 +656,15 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             } else {
                 h.prg_ram_window() as usize
             };
+            // v3.8.0: submapper 7 is the KS-7058, whose nametables are wired.
+            let variant = if h.is_nes2 && h.submapper == 7 {
+                Mmc1Variant::HardwiredNametables
+            } else {
+                Mmc1Variant::Standard
+            };
             let mmc1 = Mmc1::new(prg_rom, chr_rom, h.mirroring, prg_ram_bytes)
-                .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?
+                .with_variant(variant);
             Box::new(mmc1)
         }
         2 => {
@@ -1858,10 +1865,39 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        155 => {
+            // `Mmc1Variant` documents both (`m001_mmc1.rs`).
+            let mmc1 = Mmc1::new(
+                prg_rom,
+                chr_rom,
+                h.mirroring,
+                usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            Box::new(mmc1.with_variant(Mmc1Variant::Mmc1A))
+        }
         167 => Box::new(
             Subor167::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
+        171 => {
+            // The old use of the number, the Kaiser KS-7058, now mapper 1
+            // submapper 7. The number's present one, a keyboard famiclone, is
+            // not a cartridge; it has no CHR-ROM (`INES_Mapper_171`).
+            if chr_rom.is_empty() {
+                return Err(RomError::InvalidConfig(
+                    "mapper 171 without CHR-ROM is a keyboard famiclone, not the KS-7058".into(),
+                ));
+            }
+            let mmc1 = Mmc1::new(
+                prg_rom,
+                chr_rom,
+                h.mirroring,
+                usize::try_from(h.prg_ram_window()).unwrap_or(usize::MAX),
+            )
+            .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
+            Box::new(mmc1.with_variant(Mmc1Variant::HardwiredNametables))
+        }
         187 => Box::new(
             KashengA98402::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
