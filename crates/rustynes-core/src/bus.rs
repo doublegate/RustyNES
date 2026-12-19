@@ -2545,6 +2545,13 @@ impl SystemBus {
         self.mapper.has_hardwired_mirroring()
     }
 
+    /// Whether the board answers nametable reads itself. See
+    /// [`rustynes_mappers::Mapper::serves_nametables`].
+    #[must_use]
+    pub fn mapper_serves_nametables(&self) -> bool {
+        self.mapper.serves_nametables()
+    }
+
     /// v1.1.0 beta.2 (T-110-C3) — start/stop event-viewer recording.
     #[cfg(feature = "debug-hooks")]
     pub const fn set_event_logging(&mut self, enabled: bool) {
@@ -4575,7 +4582,8 @@ enum FourScreenSource {
     /// games always use 4-screen layout" (`NESdev` "Vs. System"), whatever mapper
     /// and header the image has.
     Cabinet,
-    /// The board answers the PPU itself, so nothing here applies.
+    /// The board answers the PPU itself, or does when a register says so. Four
+    /// screens asked for by an override mean nothing to it.
     Served,
 }
 
@@ -4721,7 +4729,11 @@ impl SystemBus {
     /// Power-on: find where this machine's four screens come from, and clear them.
     fn fit_four_screens(&mut self) {
         let reports = self.mapper.current_mirroring() == rustynes_mappers::Mirroring::FourScreen;
-        self.four_screen_source = if self.mapper.nametable_peek(0x2800).is_some() {
+        // The Sunsoft-4 serves CHR-ROM pages only once a register asks for them. With
+        // the header's bit it has four screens from here until then.
+        let served = self.mapper.serves_nametables()
+            && (!reports || self.mapper.nametable_peek(0x2800).is_some());
+        self.four_screen_source = if served {
             FourScreenSource::Served
         } else if self.is_vs_system() {
             FourScreenSource::Cabinet
@@ -4739,8 +4751,10 @@ impl SystemBus {
     const fn arrange_nametables(&mut self) {
         use rustynes_mappers::Mirroring;
         let cabinet = matches!(self.four_screen_source, FourScreenSource::Cabinet);
+        let served = matches!(self.four_screen_source, FourScreenSource::Served);
         self.nt_arrangement = match self.nt_mirroring_override {
             None if cabinet => Some(Mirroring::FourScreen),
+            Some(Mirroring::FourScreen) if served => None,
             other => other,
         };
         self.four_screen_on = match self.nt_arrangement {
@@ -7411,6 +7425,14 @@ mod four_screen_tests {
             let state = nes.snapshot();
             assert!(!state.windows(4).any(|w| w == save_state::tag::NT4));
         }
+        // The MMC5 answers from its own memory only where `$5105` says so, and
+        // that register keeps deciding: here, CIRAM page A for all four.
+        let mut nes = console(&image(5, 2, 1, 0x00)).unwrap();
+        nes.set_mirroring_override(Some(Mirroring::FourScreen));
+        nes.bus_mut().mapper.cpu_write(0x5105, 0x00);
+        fill(&mut nes, 0x010, [1, 2, 3, 4]);
+        assert_eq!(tables(&mut nes, 0x010), [4; 4], "MMC5");
+        assert!(nes.four_screen_ram_mut().is_none());
     }
 
     /// The VRC1's mirroring bit: ignored on a four-screen cartridge, and hidden by

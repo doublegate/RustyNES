@@ -2548,6 +2548,14 @@ impl Nes {
         self.bus.mapper_has_hardwired_mirroring()
     }
 
+    /// Whether the board answers nametable reads from its own memory, so that an
+    /// override to four screens has no effect on it (v3.8.0). See
+    /// [`rustynes_mappers::Mapper::serves_nametables`].
+    #[must_use]
+    pub fn mapper_serves_nametables(&self) -> bool {
+        self.bus.mapper_serves_nametables()
+    }
+
     /// Write a byte directly into CPU work RAM (`$0000-$1FFF`). Used by the
     /// frontend's raw RAM cheats (GameShark-style); applied *after*
     /// [`Self::run_frame`], so the deterministic core run loop is unchanged
