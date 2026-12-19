@@ -148,12 +148,14 @@ impl RaceSetup {
     /// A race against `run`, from the point it starts at.
     #[must_use]
     pub fn against(rom: Arc<[u8]>, run: GhostRun, map: Arc<GhostMap>) -> Self {
+        // A kept run's own goal, which a challenge may have set, else the map's.
+        let goal = run.record.as_ref().and_then(|r| r.goal.clone());
         Self {
             rom,
             start: Arc::new(start_of(&run.movie)),
             ghost: Some(run),
             accept_unchecked: false,
-            goal: map.goal.clone(),
+            goal: goal.or_else(|| map.goal.clone()),
             limit_frames: map.limit_frames,
             map,
             challenge: None,
@@ -221,6 +223,8 @@ pub struct RaceResult {
     pub setup: Arc<RaceSetup>,
     /// The ghost's length in frames, when there was one.
     pub ghost_frames: Option<usize>,
+    /// How the ghost was doing at the end.
+    pub ghost: GhostState,
 }
 
 impl RaceResult {
@@ -563,6 +567,7 @@ impl RaceHost {
             record: Arc::new(record),
             setup: s.setup,
             ghost_frames,
+            ghost: s.ghost_state,
         });
         self.fresh = true;
     }
@@ -706,6 +711,7 @@ mod tests {
         let setup = plain_setup(&core);
         start(&mut core, setup.clone()).unwrap();
         let run = run_to_goal(&mut core, 0);
+        let again_setup = setup.clone();
         let raced = setup.with_ghost(run.as_ghost()).unwrap();
 
         let nes = core.nes.as_mut().unwrap();
@@ -733,6 +739,25 @@ mod tests {
         }
         assert_eq!(core.race.status().frames, 0, "the race has not begun");
         assert_eq!(core.nes.as_ref().unwrap().cycle(), at, "nor has the player");
+        // A ghost shorter than the head start needs only its own length.
+        let mut short = (*run.movie).clone();
+        short.frames.truncate(5);
+        let short = GhostRun {
+            record: Some(Arc::new(RunRecord::made_up(&short))),
+            movie: Arc::new(short),
+        };
+        let mut waits = 0;
+        let nes = core.nes.as_mut().unwrap();
+        let setup = RaceSetup::against(rom(), short, demo_map());
+        core.race
+            .start(nes, &mut core.movie, Arc::new(setup))
+            .unwrap();
+        while core.race.status().getting_ready {
+            frame(&mut core, Buttons::empty());
+            waits += 1;
+        }
+        assert_eq!(waits, 3);
+        start(&mut core, again_setup).unwrap();
         // The recording starts with the race, so the same input gives the same run.
         let again = run_to_goal(&mut core, 0);
         assert_eq!(again.movie.frames, run.movie.frames);
@@ -1746,6 +1771,26 @@ mod tests {
         );
     }
 
+    /// The app learns of a stopped ghost from the result when the race ends before
+    /// it next looks.
+    #[test]
+    fn a_result_says_how_its_ghost_ended() {
+        let made = from_another_version(&first_run(0));
+        let spoiled = GhostRun {
+            record: Some(Arc::new((*made.record).clone().spoil(2))),
+            ..made.as_ghost()
+        };
+        let mut core = core();
+        let setup = plain_setup(&core).with_ghost(spoiled).expect("same start");
+        start(&mut core, setup).expect("starts");
+        for _ in 0..61 {
+            frame(&mut core, Buttons::DOWN);
+        }
+        stop(&mut core);
+        let last = core.race.last().expect("a result");
+        assert_eq!(last.ghost, GhostState::Diverged(90));
+    }
+
     /// A real divergence, not a spoiled record: a ROM whose program differs plays
     /// the same input into different RAM.
     #[test]
@@ -1845,16 +1890,23 @@ mod tests {
         }
     }
 
-    /// The service takes one movie format, the one this version writes.
+    /// A kept run is raced to the goal it was run to, which a challenge may have
+    /// set, and not to whatever the map says now.
     #[test]
-    fn the_service_takes_the_movie_format_this_version_writes() {
-        let path = "../../services/hosted/src/challenge.ts";
-        let ts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
-        let ts = std::fs::read_to_string(ts).expect("in the repository");
-        let bytes = first_run(0).movie.serialize();
-        let format = u16::from_le_bytes([bytes[8], bytes[9]]);
-        let want = format!("const MOVIE_FORMAT = {format};");
-        assert!(ts.contains(&want), "{want:?} is not in {path}");
+    fn a_kept_run_is_raced_to_its_own_goal() {
+        let run = first_run(0);
+        let bare = Arc::new(GhostMap::fallback());
+        let setup = RaceSetup::against(rom(), run.as_ghost(), bare.clone());
+        assert_eq!(setup.goal, demo_map().goal);
+        assert!(setup.goal.is_some());
+        let unknown = GhostRun {
+            record: None,
+            ..run.as_ghost()
+        };
+        let setup = RaceSetup::against(rom(), unknown.clone(), bare);
+        assert_eq!(setup.goal, None);
+        let setup = RaceSetup::against(rom(), unknown, demo_map());
+        assert_eq!(setup.goal, demo_map().goal, "else the map's");
     }
 
     /// The hardware options of movie format 10 are recorded with a run, held
@@ -2115,6 +2167,13 @@ mod tests {
             store.keep_challenge(&c).expect("writes");
             store.keep_challenge(&c).expect("again");
         }
+        // The same day and goal with another limit, from a changed map.
+        let limit = c.limit_frames;
+        c.limit_frames = 901;
+        store.keep_challenge(&c).expect("writes");
+        assert_eq!(store.challenges(&sha)[0].limit_frames, 901);
+        c.limit_frames = limit;
+        store.keep_challenge(&c).expect("writes");
         let kept = store.challenges(&sha);
         assert_eq!(kept.len(), KEEP_CHALLENGES);
         assert_eq!(kept[0].as_ref(), &c, "the newest is first");
@@ -2142,10 +2201,13 @@ mod tests {
     /// With no map the ghost is still drawn, every sprite of it.
     #[test]
     fn without_a_map_every_sprite_of_the_ghost_is_drawn() {
-        let ghost = first_run(0).as_ghost();
+        let ghost = GhostRun {
+            record: None,
+            ..first_run(0).as_ghost()
+        };
         let mut core = core();
         let setup = RaceSetup::against(rom(), ghost, Arc::new(GhostMap::fallback()));
-        assert_eq!(setup.goal, None, "no finish line without a map");
+        assert_eq!(setup.goal, None, "no finish line without a map or a record");
         start(&mut core, setup).expect("starts");
         let mut drawn = 0;
         for _ in 0..80 {

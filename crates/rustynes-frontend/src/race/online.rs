@@ -116,13 +116,54 @@ pub fn join(base: &str, rom: &[u8; 32], id: &str) -> Result<Challenge, String> {
     from_service(r.board, r.seed, r.closes_at, rom)
 }
 
+/// One line of a board, and what came of checking it.
+pub type Row = (Entry, Option<Result<GhostRun, String>>);
+
+/// The results claimed for one board.
+///
+/// They are shown and used only for a challenge of that same board. Every daily challenge of one day has the same id and seed,
+/// so the id alone would show one goal's times, and let its checked runs count,
+/// under another.
+#[derive(Clone, Debug)]
+pub struct Results {
+    of: Board,
+    rows: Vec<Row>,
+}
+
+impl Results {
+    /// The lines, or none if `c` is of another board.
+    #[must_use]
+    pub fn rows(&self, c: Option<&Challenge>) -> &[Row] {
+        if c.and_then(|c| board_of(c).ok()).as_ref() == Some(&self.of) {
+            &self.rows
+        } else {
+            &[]
+        }
+    }
+
+    /// Note what came of checking line `row` for `c`; ignored if `c` is of
+    /// another board.
+    pub fn checked(&mut self, c: &Challenge, row: usize, run: Result<GhostRun, String>) {
+        if !self.rows(Some(c)).is_empty()
+            && let Some(r) = self.rows.get_mut(row)
+        {
+            r.1 = Some(run);
+        }
+    }
+}
+
 /// The results claimed for a challenge, fastest first.
 ///
 /// # Errors
 ///
 /// The reason, in words.
-pub fn board(base: &str, c: &Challenge) -> Result<Vec<Entry>, String> {
-    service::fetch_board(base, &board_of(c)?, TIMEOUT).map_err(|e| e.to_string())
+pub fn board(base: &str, c: &Challenge) -> Result<Results, String> {
+    let of = board_of(c)?;
+    let list = service::fetch_board(base, &of, TIMEOUT).map_err(|e| e.to_string())?;
+    Ok(Results {
+        of,
+        rows: list.into_iter().map(|e| (e, None)).collect(),
+    })
 }
 
 /// Download a result's run and replay it on `rom`. `Ok` means the run reaches
@@ -312,6 +353,78 @@ mod tests {
         server.join().expect("served");
     }
 
+    /// The daily challenges of one day share an id and a seed, whatever the goal
+    /// and the limit, so a board is known by all five parts of its key.
+    #[test]
+    fn a_board_is_shown_only_for_its_own_challenge() {
+        let r = challenge_run(0);
+        let c = (**r.setup.challenge.as_ref().expect("one")).clone();
+        let list = format!(
+            r#"{{"verified":false,"closesAt":5,"results":[{{"id":"{}","name":"Ada","frames":90}}]}}"#,
+            "0f".repeat(16)
+        );
+        let (base, server) = serve(vec![(200, list.into_bytes())]);
+        let mut got = board(&base, &c).expect("listed");
+        server.join().expect("served");
+        assert_eq!(got.rows(Some(&c)).len(), 1);
+        assert_eq!(got.rows(None).len(), 0);
+        let with = |f: fn(&mut Challenge)| {
+            let mut other = c.clone();
+            f(&mut other);
+            other
+        };
+        for (part, other) in [
+            ("id", with(|c| c.id = Some("r-ZZZZZZZZ".into()))),
+            ("rom", with(|c| c.rom_sha256 = [1; 32])),
+            ("epoch", with(|c| c.epoch += 1)),
+            ("goal", with(|c| c.goal = Some("0xH0000=1".into()))),
+            ("limit", with(|c| c.limit_frames += 1)),
+        ] {
+            assert_eq!(got.rows(Some(&other)).len(), 0, "{part}");
+            got.checked(&other, 0, Ok(r.as_ghost()));
+        }
+        assert!(got.rows(Some(&c))[0].1.is_none(), "another board's check");
+        got.checked(&c, 0, Err("no".into()));
+        assert!(got.rows(Some(&c))[0].1.is_some());
+    }
+
+    /// What this version writes, for the service's own tests to accept
+    /// (`services/hosted/test/vectors/run.json`): the two sides must agree on
+    /// the movie format, and the service cannot run this code.
+    #[test]
+    fn the_services_example_run_is_what_this_version_writes() {
+        let mut movie = (*challenge_run(0).movie).clone();
+        movie.attestation = None;
+        movie.frames.truncate(40);
+        // Any epoch will do, and one that stays keeps the file still.
+        movie.epoch = 14;
+        let json = format!(
+            "{{\n  \"rom\": \"{}\",\n  \"epoch\": 14,\n  \"frames\": 40,\n  \"movie\": \"{}\"\n}}\n",
+            hex::encode(movie.rom_sha256),
+            hex::encode(movie.serialize()),
+        );
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../services/hosted/test/vectors/run.json");
+        if std::env::var_os("RUSTYNES_CHALLENGE_VECTOR_BLESS").is_some() {
+            std::fs::write(&path, &json).expect("write the vector");
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            committed, json,
+            "the movie format changed: raise MOVIE_FORMAT in services/hosted/src/challenge.ts, \
+             then re-record with RUSTYNES_CHALLENGE_VECTOR_BLESS=1"
+        );
+    }
+
+    #[test]
+    fn an_error_page_is_not_an_answer() {
+        let page = br#"{"id":"d-20261218","seed":"00ff00ff00ff00ff","closesAt":1}"#.to_vec();
+        let (base, server) = serve(vec![(502, page)]);
+        let e = daily(&base, &[0; 32], "0xH0015=1", 900).expect_err("not a success");
+        assert!(e.contains("unexpected"), "{e}");
+        server.join().expect("served");
+    }
+
     #[test]
     fn only_a_checked_run_of_this_epoch_is_sent() {
         let r = challenge_run(0);
@@ -368,8 +481,9 @@ mod tests {
         let r = super::super::tests::run_challenge(Arc::new(joined), 0);
         submit(&base, &rom(), "Live test", &r).expect("sent");
         let list = board(&base, &made).expect("listed");
-        assert_eq!(list.len(), 1);
-        let ghost = checked_run(&base, &rom(), &made, &list[0]).expect("checks out");
+        let rows = list.rows(Some(&made));
+        assert_eq!(rows.len(), 1);
+        let ghost = checked_run(&base, &rom(), &made, &rows[0].0).expect("checks out");
         assert_eq!(ghost.movie.frames, r.movie.frames);
     }
 }

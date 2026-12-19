@@ -26,10 +26,11 @@ enum Done {
     Setup(Box<RaceSetup>, bool),
     /// The board of the current challenge.
     #[cfg(feature = "race-online")]
-    Board(Vec<rustynes_netplay::challenge::Entry>),
+    Board(crate::race::online::Results),
     /// A result was checked.
     #[cfg(feature = "race-online")]
     Checked {
+        challenge: Arc<Challenge>,
         row: usize,
         race: bool,
         run: Result<GhostRun, String>,
@@ -57,10 +58,7 @@ pub(super) struct RaceUi {
     job: Option<Receiver<Result<Done, String>>>,
     message: String,
     #[cfg(feature = "race-online")]
-    board: Vec<(
-        rustynes_netplay::challenge::Entry,
-        Option<Result<GhostRun, String>>,
-    )>,
+    board: Option<crate::race::online::Results>,
 }
 
 impl App {
@@ -144,7 +142,12 @@ impl App {
     fn race_collect_result(&mut self) {
         let (result, ghost) = {
             let mut emu = self.emu.lock();
-            (emu.race.take_result(), emu.race.status().ghost)
+            let result = emu.race.take_result();
+            // A finished race has no ghost any more; its result says how it went.
+            let ghost = result
+                .as_ref()
+                .map_or_else(|| emu.race.status().ghost, |r| r.ghost);
+            (result, ghost)
         };
         if matches!(ghost, GhostState::Diverged(_))
             && let Some(file) = self.race_ui.racing.take()
@@ -224,14 +227,7 @@ impl App {
             return;
         }
         let challenge = setup.challenge.is_some();
-        #[cfg(feature = "race-online")]
-        let id = setup.challenge.as_ref().and_then(|c| c.id.clone());
         let mut guard = self.emu.lock();
-        #[cfg(feature = "race-online")]
-        let same_board = guard
-            .race
-            .setup()
-            .is_some_and(|s| s.challenge.as_ref().and_then(|c| c.id.clone()) == id);
         let mut refused = None;
         // The run starts from cleared save RAM, which must not reach the
         // `.sav` (`EmuCore::start_sandboxed_session`).
@@ -248,11 +244,6 @@ impl App {
         drop(guard);
         if refused.is_none() {
             self.race_ui.racing = kept;
-            // The board shown is of the challenge raced before.
-            #[cfg(feature = "race-online")]
-            if !same_board {
-                self.race_ui.board.clear();
-            }
         }
         match refused {
             Some(why) => self.race_say(format!("Race refused: {why}")),
@@ -322,15 +313,21 @@ impl App {
             }
             #[cfg(feature = "race-online")]
             Ok(Done::Board(list)) => {
-                self.race_ui.board = list.into_iter().map(|e| (e, None)).collect();
-                if self.race_ui.board.is_empty() {
+                let current = self.race_current_challenge();
+                if list.rows(current.as_deref()).is_empty() {
                     self.race_say("No results yet");
                 }
+                self.race_ui.board = Some(list);
             }
             #[cfg(feature = "race-online")]
-            Ok(Done::Checked { row, race, run }) => {
-                if let Some(r) = self.race_ui.board.get_mut(row) {
-                    r.1 = Some(run.clone());
+            Ok(Done::Checked {
+                challenge,
+                row,
+                race,
+                run,
+            }) => {
+                if let Some(b) = self.race_ui.board.as_mut() {
+                    b.checked(&challenge, row, run.clone());
                 }
                 match run {
                     Ok(ghost) if race => self.race_against_result(ghost),
@@ -388,6 +385,10 @@ impl App {
         // challenge being raced now.
         if self.race_ui.job.is_some() && req.starts_a_race() {
             self.race_say("Still working; try again in a moment");
+            return;
+        }
+        // Before any dialog, download or replay that would end in a refusal.
+        if req.leads_to_a_race() && !self.race_allowed() {
             return;
         }
         match req {
@@ -638,10 +639,12 @@ impl App {
                 on: self.config.race.online,
                 name: self.config.race.display_name.clone(),
                 has_base: self.config.netplay.hosted_base().is_some(),
-                has_board: challenge.is_some_and(|c| c.id.is_some()),
+                has_board: challenge.as_ref().is_some_and(|c| c.id.is_some()),
                 can_submit,
                 board: u
                     .board
+                    .as_ref()
+                    .map_or(&[][..], |b| b.rows(challenge.as_deref()))
                     .iter()
                     .map(|(e, check)| BoardRow {
                         name: e.name.clone(),
@@ -739,7 +742,9 @@ impl App {
                 }
             }
             OnlineRequest::Check { row, race } => {
-                let Some((entry, checked)) = self.race_ui.board.get(row).cloned() else {
+                let rows = self.race_ui.board.as_ref();
+                let rows = rows.map_or(&[][..], |b| b.rows(current.as_deref()));
+                let Some((entry, checked)) = rows.get(row).cloned() else {
                     return;
                 };
                 if let (Some(Ok(ghost)), true) = (checked, race) {
@@ -747,7 +752,12 @@ impl App {
                 } else if let Some(c) = current {
                     self.race_job(move || {
                         let run = online::checked_run(&base, &rom, &c, &entry);
-                        Ok(Done::Checked { row, race, run })
+                        Ok(Done::Checked {
+                            challenge: c,
+                            row,
+                            race,
+                            run,
+                        })
                     });
                 }
             }

@@ -175,9 +175,18 @@ pub fn create_request(
     goal: &str,
     limit: u32,
 ) -> (String, String) {
-    // A goal is printable ASCII (the caller's grammar check), so these two are
-    // the only characters JSON needs escaped.
-    let goal = goal.replace('\\', "\\\\").replace('"', "\\\"");
+    // The caller has checked the goal's grammar; this only keeps the JSON whole
+    // whatever it is given.
+    let goal = goal.chars().fold(String::new(), |mut s, c| {
+        match c {
+            '"' | '\\' => s.extend(['\\', c]),
+            c if c.is_control() => {
+                let _ = write!(s, "\\u{:04x}", u32::from(c));
+            }
+            c => s.push(c),
+        }
+        s
+    });
     let body = format!(
         r#"{{"rom":"{}","epoch":{epoch},"goal":"{goal}","limit":{limit}}}"#,
         hex(rom)
@@ -361,10 +370,18 @@ pub fn parse_board(body: &str) -> Result<Vec<Entry>, ChallengeError> {
             Some(Entry {
                 id: e.text("id").filter(|i| valid_run_id(i))?.to_string(),
                 name: e.text("name").filter(|n| valid_name(n))?.to_string(),
-                frames: u32::try_from(e.int("frames")?).ok()?,
+                frames: u32::try_from(e.int("frames")?)
+                    .ok()
+                    .filter(|f| (1..=MAX_LIMIT_FRAMES).contains(f))?,
             })
         })
         .collect())
+}
+
+/// The refusal in `body`, or "unexpected" if there is none.
+#[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
+fn refusal(body: &str) -> Result<(), ChallengeError> {
+    Fields::parse(body).and(Err(ChallengeError::Malformed("an unexpected answer")))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
@@ -407,8 +424,14 @@ mod fetch {
         post: Option<(&str, &[u8])>,
         timeout: Duration,
     ) -> Result<String, ChallengeError> {
-        let (_, body) = exchange(url, post, timeout, MAX_RESPONSE_BYTES)?;
-        String::from_utf8(body).map_err(|_| ChallengeError::Malformed("not text"))
+        let (status, body) = exchange(url, post, timeout, MAX_RESPONSE_BYTES)?;
+        let body = String::from_utf8(body).map_err(|_| ChallengeError::Malformed("not text"))?;
+        // A refusal says why in the body, which the parsers read. Any other
+        // answer that is not a success is not the service's.
+        if !(200..300).contains(&status) {
+            super::refusal(&body)?;
+        }
+        Ok(body)
     }
 
     /// Fetch today's challenge (blocking).
@@ -502,8 +525,7 @@ mod fetch {
         if status == 200 {
             return Ok(body);
         }
-        let text = String::from_utf8_lossy(&body);
-        parse_created(&text).and(Err(ChallengeError::Malformed("an unexpected answer")))
+        super::refusal(&String::from_utf8_lossy(&body)).map(|()| body)
     }
 }
 
@@ -591,7 +613,7 @@ mod tests {
         }
         let id = "0f".repeat(16);
         let list = format!(
-            r#"{{"results":[{{"id":"{id}","name":"<b>x</b>","frames":1}},{{"id":"../x","name":"A","frames":1}},{{"id":"{id}","name":"A","frames":1.5}},7,{{"id":"{id}","name":"Ok","frames":2}}]}}"#
+            r#"{{"results":[{{"id":"{id}","name":"<b>x</b>","frames":1}},{{"id":"../x","name":"A","frames":1}},{{"id":"{id}","name":"A","frames":1.5}},{{"id":"{id}","name":"A","frames":0}},{{"id":"{id}","name":"A","frames":36001}},7,{{"id":"{id}","name":"Ok","frames":2}}]}}"#
         );
         let names: Vec<String> = parse_board(&list)
             .expect("a list")

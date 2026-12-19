@@ -305,8 +305,8 @@ impl RaceStore {
         runs
     }
 
-    /// Keep a challenge from the service so it can be run offline. One already
-    /// kept is left alone.
+    /// Keep a challenge from the service so it can be run offline, in place of
+    /// one kept before for the same id and goal.
     ///
     /// # Errors
     ///
@@ -320,8 +320,10 @@ impl RaceStore {
         let dir = self.rom_dir(&challenge.rom_sha256);
         let goal = goal_key(challenge.goal.as_deref().unwrap_or_default());
         let path = dir.join(format!("challenge-{id}-{goal}.toml"));
-        if !path.exists() {
-            crate::atomic_write::write_atomic(&path, challenge.to_file()?.as_bytes())
+        // The day's id and the goal name the file; the limit can change under them.
+        let file = challenge.to_file()?;
+        if text(&path, MAX_CHALLENGE_BYTES).is_ok_and(|t| t != file) || !path.exists() {
+            crate::atomic_write::write_atomic(&path, file.as_bytes())
                 .map_err(|e| format!("cannot keep the challenge: {e}"))?;
         }
         let mut kept: Vec<(std::time::SystemTime, PathBuf)> = challenge_files(&dir)

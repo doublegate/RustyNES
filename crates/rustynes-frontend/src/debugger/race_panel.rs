@@ -64,6 +64,26 @@ pub enum RaceRequest {
 }
 
 impl RaceRequest {
+    /// Whether this ends in a race, at once or after a worker thread's work.
+    #[must_use]
+    pub const fn leads_to_a_race(&self) -> bool {
+        #[cfg(feature = "race-online")]
+        if let Self::Online(
+            OnlineRequest::Daily { .. } | OnlineRequest::Create { .. } | OnlineRequest::Join(_),
+        ) = self
+        {
+            return true;
+        }
+        self.starts_a_race()
+            || matches!(
+                self,
+                Self::NewSeed { .. }
+                    | Self::FromHere { .. }
+                    | Self::OpenChallenge
+                    | Self::RunKeptChallenge(_)
+            )
+    }
+
     /// Whether this starts a race at once, with no worker thread.
     #[must_use]
     pub const fn starts_a_race(&self) -> bool {
@@ -498,7 +518,7 @@ fn online(
         ui.add(egui::TextEdit::singleline(name).char_limit(16));
         button(
             ui,
-            *name != o.name,
+            name.trim() != o.name,
             "Set",
             OnlineRequest::Name(name.trim().to_string()),
         );

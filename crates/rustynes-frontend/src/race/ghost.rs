@@ -177,7 +177,11 @@ impl Ghost {
         nes.set_pixel_provenance(true);
         // With a record, the ghost runs ahead to its first checkpoint before
         // the race begins, so that each race frame then costs one ghost frame.
-        let lead = if record.is_some() { INTERVAL } else { 0 };
+        let lead = if record.is_some() {
+            INTERVAL.min(movie.len())
+        } else {
+            0
+        };
         Ok(Self {
             nes,
             movie,
