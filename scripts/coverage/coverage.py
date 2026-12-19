@@ -7,8 +7,8 @@
 # for its own table) and puNES's `src/core/unif.c` (GPL-2.0-or-later), as its
 # comment below says. unif.rs carries a separately attributed board table. Since
 # v3.8.0 the two hold the same names: the ones missing here were copied from
-# unif.rs, which derives them from Mesen2's `UnifLoader.cpp` (GPL-3.0-or-later)
-# and FCEUX's `unif.cpp` (GPL-2.0-or-later).
+# unif.rs, which derives them from Mesen2's `UnifLoader.cpp` (GPL-3.0-or-later),
+# FCEUX's `unif.cpp` and puNES's `src/core/unif.c` (both GPL-2.0-or-later).
 # Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12).
 # See docs/originality-and-provenance.md (Section 1) and NOTICE.
 """RustyNES mapper/ROM/screenshot coverage tool — the one master CLI.
@@ -285,8 +285,8 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "MAGICFLOOR": 218,
     "RET-CUFROM": 29,
     # v3.8.0: the names unif.rs had and this table lacked, taken from unif.rs.
-    # Its own table derives them from Mesen2's `UnifLoader.cpp` and FCEUX's
-    # `unif.cpp`, except SC-127 and 42IN1RESETSWITCH, whose numbers are the
+    # Its own table derives them from Mesen2's `UnifLoader.cpp`, FCEUX's `unif.cpp`
+    # and puNES's `src/core/unif.c`, except SC-127 and 42IN1RESETSWITCH, whose numbers are the
     # wiki's. test_coverage.py keeps the two tables equal.
     "SL1ROM": 1,
     "TEROM": 4,
