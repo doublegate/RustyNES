@@ -436,8 +436,12 @@ keeps its meaning for everything that counts frames. Pinned by
   has rendering on at the end of the pre-render line.
 - **Save states** from v3.7.6 load and keep the parity they ran with
   (`docs/ppu-2c02.md`, "v14").
-- **Still open:** a warm reset keeps the dot, scanline and parity, where an NES's
-  PPU restarts all three (`T-PPU-WARM-RESET`).
+
+**`T-PPU-WARM-RESET` (FIXED in v3.8.0).** A warm reset kept the PPU's dot,
+scanline and parity, where a front-loading NES restarts all three and the colour
+phase (`PPU_pinout`, `PPU_power_up_state`). It also kept T and fine X, which that
+page's reset clears. The Famicom model keeps them all, as documented
+(`docs/ppu-2c02.md`, "Power-up and reset state").
 
 ### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
 

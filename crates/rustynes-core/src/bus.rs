@@ -1251,6 +1251,14 @@ impl SystemBus {
         self.mapper.reset();
     }
 
+    /// The PPU's clock divider restarts with the CPU's reset, so the two clocks
+    /// stand as they do at power-on, where both start from 0
+    /// (`T-PPU-WARM-RESET`). `cpu_master_clock` is the CPU's clock as its reset
+    /// begins.
+    pub(crate) const fn restart_ppu_clock(&mut self, cpu_master_clock: u64) {
+        self.ppu_clock = cpu_master_clock;
+    }
+
     /// Power-cycle. Zeroes RAM and resets all state. Caller resets the CPU.
     pub fn power_cycle(&mut self) {
         self.ram.fill(0);

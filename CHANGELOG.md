@@ -86,6 +86,11 @@ cycle-accurate core later replaced.
   falls where it does on the console. Random numbers a game draws from that timing
   can come out differently. Save states from v3.7.6 load and keep the timing they
   were made with. (T-PPU-POWER-ON-PARITY)
+- **The Reset button restarts the picture, as on a front-loading NES.** It already
+  cleared the PPU's registers; the PPU now also starts again at the top of the
+  screen, where it used to carry on from where it was. With "Famicom console" on,
+  Reset reaches only the CPU, as on a Famicom or a top-loading NES.
+  (T-PPU-WARM-RESET)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

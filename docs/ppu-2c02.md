@@ -190,9 +190,12 @@ The PPU has a reset mask distinct from the CPU reset sequence:
 | PPUCTRL / PPUMASK | `$00` | `$00` |
 | PPUSTATUS | Partly unspecified | VBL unchanged; other bits partly unspecified |
 | OAMADDR | `$00` on documented cold power | Unchanged, but rendering normally disturbs it |
-| PPUSCROLL / latch | `$0000`, write toggle clear | `$0000`, write toggle clear |
-| PPUADDR | `$0000` | Unchanged |
+| PPUSCROLL / latch | `$0000`, write toggle clear | `$0000` (T and fine X), write toggle clear |
+| PPUADDR | `$0000` | Unchanged (V) |
 | PPUDATA read buffer | `$00` | `$00` |
+| Dot, scanline | The top of the picture | The top of the picture |
+| Even/odd frame toggle | Even | Even |
+| Video phase | Restarts | Restarts |
 | OAM, palette, nametable RAM, CHR RAM | Unspecified | Unchanged or unspecified depending on storage |
 
 Writes to `$2000`, `$2001`, `$2005`, and `$2006` are ignored for roughly
@@ -207,6 +210,19 @@ unspecified power-up palette RAM and CPU work RAM are modeled by the opt-in,
 default-off knobs described below (see [Power-up palette RAM](#power-up-palette-ram-optional-opt-in-default-off-v217-p5)
 and [Power-on work-RAM model](#power-on-work-ram-model-optional-opt-in-default-off-v217-p5));
 the default keeps both deterministic (all-zero).
+
+**Reset restarts the picture (v3.8.0, `T-PPU-WARM-RESET`).** `/RST` "resets
+certain parts of the chip to their initial power-on state: the clock divider,
+video phase generator, scanline/pixel counters, and the even/odd frame toggle"
+(`PPU_pinout`), and the PPU "comes out of power and reset at the top of the
+picture" (`PPU_power_up_state`). Until v3.8.0 `Ppu::reset` kept all of them.
+
+- The PPU goes back to the dot `Ppu::new` starts on, from any dot. The frame in
+  progress starts over under its own number, and the next `Nes::run_frame` runs a
+  whole frame.
+- The PPU's clock divider restarts from the CPU's clock, so both stand as they do
+  after power-on (`docs/scheduler.md`).
+- BestEffort, as no page says: accesses, copies and sprites in flight are dropped.
 
 The table and window above describe the front-loading NES (NES-001), where the
 CPU and PPU share one reset line. That is the default model, and the one every
@@ -237,7 +253,7 @@ sets it, and the bus consults it in two places:
 | Event | `ConsoleModel::Nes` (default) | `ConsoleModel::Famicom` |
 |---|---|---|
 | Power-on / power-cycle | Window armed (29,658 / 33,132 cycles) | Window closed before the first instruction (`Ppu::end_warmup`) |
-| Warm reset | `Ppu::reset` (table above) | PPU untouched; APU, DMA and cartridge reset as on the NES |
+| Warm reset | `Ppu::reset` (table above): registers and picture | PPU untouched and running on; APU, DMA and cartridge reset as on the NES |
 | Selecting the model | Stored; applies from the next reset | Stored, and any window in progress ends now |
 
 The last row is what gives a host the Famicom power-on: the frontend applies
@@ -257,7 +273,20 @@ same as the other hardware knobs in this file (OAM decay, die revision,
 power-on RAM): replaying one under a different setting can diverge from its
 first frames. With the model at its default, every output is byte-identical.
 
-Tests: `ppu::tests::end_warmup_lets_masked_registers_write_immediately`
+**Which console follows which column.** The switch decides, for every game; no
+console type picks a column by itself.
+
+| Console | Reset button | Source |
+|---|---|---|
+| NES-001, NTSC and PAL | `Nes`: CPU and PPU | `PPU_power_up_state`: "On front-loading consoles (NES-001), the Reset button on the Control Deck resets both"; its PAL test gives the window "after power and reset" |
+| Famicom, NES-101 top-loader | `Famicom`: CPU only | Same page: "On top-loaders (Famicom, NES-101), only the CPU is reset" |
+| Dendy and other famiclones | The switch; off by default, so the PPU resets | None found. BestEffort |
+| Vs. System, PlayChoice-10 | The switch; off by default, so the PPU resets | None found. BestEffort |
+
+Tests: `ppu::tests::reset_restarts_the_picture_from_any_dot`,
+`ppu::tests::reset_follows_the_power_up_table`,
+`nes::tests::reset_restarts_the_picture_on_an_nes_and_not_on_a_famicom`,
+`ppu::tests::end_warmup_lets_masked_registers_write_immediately`
 (`rustynes-ppu`), `nes::tests::famicom_console_model_ppu_leaves_reset_before_the_cpu`
 (`rustynes-core`), and the commercial-ROM check
 `crates/rustynes-test-harness/tests/famicom_console.rs` (999-in-1, local dump).

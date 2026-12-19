@@ -107,8 +107,11 @@ pub struct PowerOnConfig {
 ///   model puts it rather than advanced by a guessed amount.
 /// - A warm reset under [`Self::Famicom`] leaves the PPU untouched. The APU,
 ///   DMA unit and cartridge reset exactly as under [`Self::Nes`].
-/// - The NES-101 top-loader shares the Famicom's reset wiring, but `NESdev` does
-///   not document its power-on lead, so it is not offered as a separate model.
+/// - A warm reset under [`Self::Nes`] resets the PPU's registers and, since
+///   v3.8.0, restarts its picture ([`rustynes_ppu::Ppu::reset`]).
+/// - The NES-101 top-loader shares the Famicom's reset wiring, so
+///   [`Self::Famicom`] is its Reset button too. `NESdev` does not document its
+///   power-on lead, so it is not offered as a separate model.
 ///
 /// **Off by default.** [`Self::Nes`] is the model every release before v2.9.8
 /// emulated, so the default build is byte-identical. The selection is a
@@ -769,7 +772,9 @@ impl Nes {
         Ok(nes)
     }
 
-    /// Reset (warm boot). Preserves WRAM; reloads PC from `$FFFC/D`.
+    /// The Reset button (warm boot). Preserves WRAM; reloads PC from `$FFFC/D`.
+    /// On [`ConsoleModel::Nes`] the PPU is reset as well ([`rustynes_ppu::Ppu::reset`]);
+    /// on [`ConsoleModel::Famicom`] it runs on.
     pub fn reset(&mut self) {
         // v2.4.0 item B — a warm reset lands somewhere else on the timeline, so a
         // reconstructed call stack and the access counters describe a run that no
@@ -781,11 +786,21 @@ impl Nes {
         {
             self.logs_mid_frame = false;
         }
+        let resets_ppu = matches!(self.console_model(), ConsoleModel::Nes);
         self.bus.reset();
+        if resets_ppu {
+            self.bus.restart_ppu_clock(self.cpu.master_clock());
+        }
         self.cpu.reset(&mut self.bus);
+        // The PPU has started the picture over, and the CPU's reset cycles ran
+        // it across the line into the first frame. That is not a frame end, so
+        // the next `run_frame` runs a whole one.
+        if resets_ppu {
+            let _ = self.bus.take_frame_complete();
+        }
     }
 
-    /// Power-cycle (cold boot). Zeroes WRAM, re-rolls phase, reloads vectors.
+    /// Power-cycle (cold boot). Zeroes WRAM, restarts both clocks, reloads vectors.
     ///
     /// A cold boot of the CONSOLE, not of its configuration. The PPU and the
     /// APU are rebuilt to their power-on state, and since v2.9.8 every host
@@ -4938,6 +4953,73 @@ mod tests {
         assert_eq!(fc.bus().ppu().warmup_cycles_remaining(), 0);
         run_frames(&mut fc, 2);
         assert_eq!(fc.bus().ppu().debug_registers()[..2], [0x90, 0x01]);
+    }
+
+    /// v3.8.0 (`T-PPU-WARM-RESET`): where the PPU stands after the Reset
+    /// button, on each console, from the start of a frame and from its middle.
+    /// A front-loading NES starts the picture over and stands where it does
+    /// after power-on; on a Famicom the PPU runs on, so it has only moved by the
+    /// cycles of the CPU's own reset.
+    #[test]
+    fn reset_restarts_the_picture_on_an_nes_and_not_on_a_famicom() {
+        let rom = one_shot_ppu_write_rom();
+        for model in [ConsoleModel::Nes, ConsoleModel::Famicom] {
+            for into_the_frame in [0_u64, 5_000, 20_000, 28_500] {
+                let mut nes = Nes::from_rom(&rom).expect("boot");
+                nes.set_console_model(model);
+                run_frames(&mut nes, 4);
+                let start = nes.cycle();
+                while nes.cycle() < start + into_the_frame {
+                    nes.step_instruction();
+                }
+                let position = |nes: &Nes| {
+                    let ppu = nes.bus().ppu();
+                    i64::from(ppu.scanline()) * 341 + i64::from(ppu.dot())
+                };
+                let (frame, at, cycle) = (nes.frame(), position(&nes), nes.cycle());
+                nes.reset();
+                let moved = position(&nes) - at;
+                let ran = i64::try_from((nes.cycle() - cycle) * 3).unwrap();
+                assert_eq!(nes.frame(), frame, "the frame count");
+                match model {
+                    ConsoleModel::Nes => {
+                        let fresh = Nes::from_rom(&rom).expect("boot");
+                        assert_eq!(position(&nes), position(&fresh));
+                    }
+                    // The reset spends nine CPU cycles of the master clock
+                    // and counts eight of them (`Cpu::reset`).
+                    ConsoleModel::Famicom => assert_eq!(moved, ran + 3),
+                }
+
+                // The next call runs to the end of the frame, not to a frame
+                // end that fell inside the reset.
+                let (left, before) = (341 * 262 - position(&nes), nes.cycle());
+                nes.run_frame();
+                assert_eq!(nes.frame(), frame + 1);
+                let ran = i64::try_from((nes.cycle() - before) * 3).unwrap();
+                assert!((ran - left).abs() < 60, "{model:?}: {ran} of {left} dots");
+            }
+        }
+    }
+
+    /// The same ROM, inputs and reset give the same machine.
+    #[test]
+    fn a_reset_replays_the_same_way() {
+        let rom = one_shot_ppu_write_rom();
+        for model in [ConsoleModel::Nes, ConsoleModel::Famicom] {
+            let run = || {
+                let mut nes = Nes::from_rom(&rom).expect("boot");
+                nes.set_console_model(model);
+                for f in 0..12 {
+                    if f == 5 {
+                        nes.reset();
+                    }
+                    nes.run_frame();
+                }
+                (nes.cycle(), nes.snapshot())
+            };
+            assert!(run() == run(), "{model:?}: two runs differ");
+        }
     }
 
     #[test]

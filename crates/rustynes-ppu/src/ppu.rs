@@ -2411,15 +2411,27 @@ impl Ppu {
         self.cached_emph_offset = (emph as usize) << 6;
     }
 
-    /// Performs a soft-reset of the PPU (warm boot). Per `docs/ppu-2c02.md`:
-    ///   - PPUCTRL := 0
-    ///   - PPUMASK := 0
-    ///   - w toggle := 0
-    ///   - PPUSTATUS bits 7 (VBL) unchanged on real hardware (we leave it
-    ///     as-is for parity with `$2002`-race tests)
-    ///   - PPUDATA buffer := 0
-    ///   - Mask window restarts (writes to $2000/$2001/$2005/$2006 ignored
-    ///     for the documented number of cycles after reset).
+    /// The PPU's `/RST` (warm boot): what the Reset button does on a
+    /// front-loading NES. On a Famicom or a top-loader the button does not reach
+    /// the PPU, and the caller does not call this.
+    ///
+    /// Registers, by the "After Reset" column of `NESdev`'s PPU power up state:
+    /// PPUCTRL, PPUMASK, PPUSCROLL (T and fine X), the write toggle and the read
+    /// buffer are cleared; OAMADDR, V, the VBL flag, the palette and the
+    /// memories are kept; writes to `$2000` / `$2001` / `$2005` / `$2006` are
+    /// ignored for the documented number of cycles.
+    ///
+    /// Since v3.8.0 (`T-PPU-WARM-RESET`) the picture starts over too: `/RST`
+    /// "resets certain parts of the chip to their initial power-on state: the
+    /// clock divider, video phase generator, scanline/pixel counters, and the
+    /// even/odd frame toggle" (PPU pinout), and the chip "comes out of power and
+    /// reset at the top of the picture". Accesses and copies in flight are
+    /// dropped, as at power-on (no page says; `BestEffort`).
+    ///
+    /// The clock divider is the caller's: the core owns both chips' clocks.
+    ///
+    /// The frame in progress starts over under its own number, so the count
+    /// agrees with the number of frames a host has run.
     pub const fn reset(&mut self) {
         self.ctrl = PpuCtrl::empty();
         self.mask = PpuMask::empty();
@@ -2430,16 +2442,39 @@ impl Ppu {
         self.rendering_enabled_delayed = false;
         self.rendering_enabled_delayed2 = false;
         self.spr_rearm_deferred = false;
-        // The rendering-gate pipeline is the same class of state as the two
-        // skip-check stages above and was simply missed. Reset preserves the
-        // current dot, so a reset at dot 254 otherwise reaches dot 256 with
-        // stale history and fires `inc_vert_v()` against an empty PPUMASK.
-        // Found in review on #515; the two-dot stage widened the window that
-        // made it observable, but `rendering_enabled_delayed` had the same hole.
         self.w = false;
+        self.t = 0;
+        self.x = 0;
         self.data_buffer = 0;
         self.post_reset_mask_remaining = self.region.post_reset_mask_cycles();
         self.nmi_line = false;
+        self.suppress_vbl_this_frame = false;
+
+        // The picture, where `Ppu::new` starts it: the next dot is (0, 0), and
+        // it ends a frame, hence the number and the toggle before that dot.
+        self.dot = 340;
+        self.scanline = self.region.prerender_line();
+        self.frame = self.frame.saturating_sub(1);
+        self.odd_frame = true;
+        self.frame_complete = false;
+        self.extra_lines_remaining = 0;
+        // The colour phase is this count modulo 3. The count itself runs on: the
+        // OAM-decay ages are read against it.
+        self.dot_counter = self.dot_counter.next_multiple_of(3);
+
+        // Work that would otherwise land some dots from now.
+        self.dot0_replaced = false;
+        self.copy_v_delay = 0;
+        self.ale_armed = false;
+        self.ppudata_sm_countdown = 0;
+        self.ppudata_v_inc_pending = false;
+        self.mask_write_delay = 0;
+        self.bg_reload_render = false;
+        self.oam_corruption_pending = false;
+        self.spr_count = 0;
+        self.spr_extra_count = 0;
+        self.spr_zero_in_line = false;
+
         // v2.1.4 F2.3 — mark every OAM row freshly refreshed at reset, matching
         // Mesen2's `NesPpu::Reset` (which stamps `_oamDecayCycles` with the current
         // clock unconditionally). Doing this regardless of the enable flag keeps the
@@ -7482,6 +7517,79 @@ mod tests {
         to_frame_start();
         let lengths = [to_frame_start(), to_frame_start(), to_frame_start()];
         assert_eq!(lengths, [341 * 262, 341 * 262 - 1, 341 * 262]);
+    }
+
+    /// `T-PPU-WARM-RESET` (v3.8.0): the PPU's `/RST` restarts "the scanline/pixel
+    /// counters, and the even/odd frame toggle" (`PPU_pinout`), whatever dot it
+    /// comes on, so the frames after it run as they do after power-on.
+    #[test]
+    fn reset_restarts_the_picture_from_any_dot() {
+        for region in [PpuRegion::Ntsc, PpuRegion::Pal, PpuRegion::Dendy] {
+            for (scanline, dot) in [(0, 2), (100, 254), (239, 339), (241, 1)] {
+                for odd in [false, true] {
+                    let mut ppu = Ppu::new(region);
+                    ppu.frame = 7;
+                    ppu.odd_frame = odd;
+                    (ppu.scanline, ppu.dot) = (scanline, dot);
+                    ppu.dot_counter = 1_000;
+                    ppu.reset();
+                    let fresh = Ppu::new(region);
+                    assert_eq!(
+                        (ppu.scanline, ppu.dot, ppu.odd_frame),
+                        (fresh.scanline, fresh.dot, fresh.odd_frame)
+                    );
+                    assert_eq!(ppu.dot_counter % 3, 0, "the video phase restarts");
+                    ppu.advance_dot();
+                    assert_eq!((ppu.scanline, ppu.dot), (0, 0));
+                    assert_eq!(ppu.frame, 7, "the frame starts over under its number");
+                    assert!(!ppu.odd_frame, "\"odd frame: no\" after reset");
+                }
+            }
+        }
+    }
+
+    /// The register column "After Reset" of `PPU_power_up_state`.
+    #[test]
+    fn reset_follows_the_power_up_table() {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.ctrl = PpuCtrl::from_bits_truncate(0x90);
+        ppu.mask = PpuMask::SHOW_BG;
+        ppu.status = PpuStatus::VBLANK;
+        ppu.oam_addr = 0x24;
+        (ppu.v, ppu.t, ppu.x, ppu.w) = (0x2345, 0x1234, 5, true);
+        ppu.data_buffer = 0x77;
+        ppu.oam[3] = 0xAB;
+        ppu.palette_ram[5] = 0x21;
+        ppu.ciram[10] = 0xCD;
+        ppu.post_reset_mask_remaining = 0;
+        // Work in flight at the reset must not land after it.
+        ppu.copy_v_delay = 2;
+        ppu.ppudata_sm_countdown = 3;
+        ppu.ppudata_v_inc_pending = true;
+        ppu.extra_lines_remaining = 4;
+        ppu.dot0_replaced = true;
+        ppu.spr_count = 3;
+
+        ppu.reset();
+
+        assert!(ppu.ctrl.is_empty() && ppu.mask.is_empty());
+        assert_eq!((ppu.t, ppu.x, ppu.w), (0, 0, false), "PPUSCROLL, latch");
+        assert_eq!(ppu.data_buffer, 0);
+        assert_eq!(
+            ppu.post_reset_mask_remaining,
+            PpuRegion::Ntsc.post_reset_mask_cycles()
+        );
+        assert!(ppu.status.contains(PpuStatus::VBLANK), "VBL: unchanged");
+        assert_eq!(ppu.oam_addr, 0x24, "OAMADDR: unchanged");
+        assert_eq!(ppu.v, 0x2345, "\"V is not cleared\"");
+        assert_eq!(
+            (ppu.oam[3], ppu.palette_ram[5], ppu.ciram[10]),
+            (0xAB, 0x21, 0xCD),
+            "memory: unchanged"
+        );
+        assert_eq!((ppu.copy_v_delay, ppu.ppudata_sm_countdown), (0, 0));
+        assert!(!ppu.ppudata_v_inc_pending && !ppu.dot0_replaced);
+        assert_eq!((ppu.extra_lines_remaining, ppu.spr_count), (0, 0));
     }
 
     /// Test bus that owns 8 KiB of CHR-RAM with horizontal mirroring map.
