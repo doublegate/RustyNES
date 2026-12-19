@@ -2895,6 +2895,9 @@ impl DebuggerOverlay {
                 &mut self.tas_ui,
                 self.tas_editor.as_ref(),
             );
+        } else {
+            self.tas_ui
+                .not_drawn(&self.detached_panels, self.tas_editor.as_ref());
         }
         if self.show_cheat {
             // The Cheats panel reads `nes`; with no ROM loaded there is nothing
