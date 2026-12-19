@@ -1842,7 +1842,10 @@ booted to frames that were looked at. Dumps are named by checksum prefix.
 second, 31a2ac78, writes 233's two mirroring bits, and as 226 part of its games
 took the upper one for a PRG bank. It also showed that 233 decoded writes below
 `$8000`, had mirroring mode 0 wrong and ignored the reset switch; all three are
-fixed. No local dump carries `SC-127`.
+fixed. The two 233 images already in the corpus move with that: 997bbb9a's menu
+no longer repeats its lower half at the top, and 935aa436, the page's "Unknown
+Multi Cart 1", runs on to a blank screen where it used to jam. No local dump
+carries `SC-127`.
 
 **205 and 52.** 0ba54012 (205) needs the Famicom model, because it writes the PPU
 during the warm-up an NES ignores; its third game then showed that block 3 took
