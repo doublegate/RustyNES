@@ -29,6 +29,10 @@ use crate::hosted::Json;
 
 /// The largest run downloaded or sent, in bytes (the service's limit).
 pub const MAX_RUN_BYTES: usize = 256 * 1024;
+/// The most console options a run sent to the service may carry.
+pub const MAX_OPTIONS_BYTES: usize = 4 * 1024;
+/// The most input beyond the controllers a run sent to the service may carry.
+pub const MAX_EVENTS_BYTES: usize = 32 * 1024;
 /// The longest run a board takes, in frames (the service's limit).
 pub const MAX_LIMIT_FRAMES: u32 = 36_000;
 /// At most this many results are kept from an answer (the service's limit).
@@ -303,7 +307,7 @@ pub fn parse_daily(body: &str) -> Result<Daily, ChallengeError> {
     })
 }
 
-/// Parse the answer to a created race or a sent run: its id.
+/// Parse the answer to a sent run: its id.
 ///
 /// # Errors
 ///
@@ -311,9 +315,55 @@ pub fn parse_daily(body: &str) -> Result<Daily, ChallengeError> {
 pub fn parse_created(body: &str) -> Result<String, ChallengeError> {
     let f = Fields::parse(body)?;
     f.text("id")
-        .filter(|id| valid_id(id) || valid_run_id(id))
+        .filter(|id| valid_run_id(id))
         .map(str::to_string)
         .ok_or(ChallengeError::Malformed("no id"))
+}
+
+/// Parse the seed of the challenge a board belongs to, from the same answer as
+/// [`parse_board`].
+///
+/// # Errors
+///
+/// The service's refusal, or a malformed answer.
+pub fn parse_board_seed(body: &str) -> Result<u64, ChallengeError> {
+    Fields::parse(body)?.seed()
+}
+
+/// Why the service would refuse the recording `run` for its size, if it would.
+/// The limits are those of `checkMovie` in `services/hosted/src/challenge.ts`.
+#[must_use]
+pub fn over_limit(run: &[u8]) -> Option<String> {
+    /// The fixed header, up to the first length: "On-wire layout" in `movie.rs`.
+    const HEADER: usize = 53;
+    let int = |at: usize| -> Option<usize> {
+        let b = run.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_le_bytes(b.try_into().ok()?)).ok()
+    };
+    let options = int(HEADER)?;
+    let frames = int(48)?;
+    let events = int(frames
+        .checked_mul(5)?
+        .checked_add(options)?
+        .checked_add(HEADER + 4)?)?;
+    [
+        ("console options", options, MAX_OPTIONS_BYTES),
+        (
+            "input beyond the controllers (a light gun's aim, for one)",
+            events,
+            MAX_EVENTS_BYTES,
+        ),
+    ]
+    .into_iter()
+    .find(|(_, size, limit)| size > limit)
+    .map(|(what, size, limit)| {
+        format!(
+            "the run holds {} KiB of {what}, and online challenges take up to {} KiB; it can \
+             still be raced and given to others as a file",
+            size.div_ceil(1024),
+            limit / 1024
+        )
+    })
 }
 
 /// Parse a shared race. The goal's grammar is the caller's to check.
@@ -326,7 +376,7 @@ pub fn parse_race(body: &str) -> Result<SharedRace, ChallengeError> {
     let mut rom = [0u8; 32];
     let text = f
         .text("rom")
-        .filter(|r| r.len() == 64 && r.is_ascii())
+        .filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or(ChallengeError::Malformed("no ROM"))?;
     for (i, out) in rom.iter_mut().enumerate() {
         *out = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)
@@ -391,8 +441,8 @@ mod fetch {
 
     use super::{
         Board, ChallengeError, Daily, Entry, MAX_RUN_BYTES, SharedRace, board_url, create_request,
-        daily_url, parse_board, parse_created, parse_daily, parse_race, race_url, run_url,
-        submit_url,
+        daily_url, parse_board, parse_board_seed, parse_created, parse_daily, parse_race, race_url,
+        run_url, submit_url,
     };
     use crate::hosted::MAX_RESPONSE_BYTES;
 
@@ -463,7 +513,20 @@ mod fetch {
         }
     }
 
-    /// Create a race and fetch it back, seed and all (blocking).
+    /// Fetch the seed of the challenge a board belongs to (blocking).
+    ///
+    /// # Errors
+    ///
+    /// See [`ChallengeError`].
+    pub fn fetch_board_seed(
+        base: &str,
+        board: &Board,
+        timeout: Duration,
+    ) -> Result<u64, ChallengeError> {
+        parse_board_seed(&text(&board_url(base, board), None, timeout)?)
+    }
+
+    /// Create a race, which comes back with its seed (blocking).
     ///
     /// # Errors
     ///
@@ -478,7 +541,13 @@ mod fetch {
     ) -> Result<SharedRace, ChallengeError> {
         let (url, body) = create_request(base, rom, epoch, goal, limit);
         let post = Some(("application/json", body.as_bytes()));
-        fetch_race(base, &parse_created(&text(&url, post, timeout)?)?, timeout)
+        let race = parse_race(&text(&url, post, timeout)?)?;
+        let b = &race.board;
+        if (&b.rom, b.epoch, b.goal.as_str(), b.limit) == (rom, epoch, goal, limit) {
+            Ok(race)
+        } else {
+            Err(ChallengeError::Malformed("a different race"))
+        }
     }
 
     /// Fetch a result board (blocking).
@@ -531,7 +600,9 @@ mod fetch {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "netplay-client"))]
-pub use fetch::{create_race, fetch_board, fetch_daily, fetch_race, fetch_run, submit_run};
+pub use fetch::{
+    create_race, fetch_board, fetch_board_seed, fetch_daily, fetch_race, fetch_run, submit_run,
+};
 
 #[cfg(test)]
 mod tests {
@@ -570,9 +641,11 @@ mod tests {
                 closes_at: 5
             })
         );
+        // A sign is not a digit, though `from_str_radix` takes one.
+        assert!(parse_race(&race.replacen("abab", "+bab", 1)).is_err());
         let run = "0f".repeat(16);
         let list = format!(
-            r#"{{"verified":false,"closesAt":5,"results":[{{"id":"{run}","name":"Ada L","frames":90}}]}}"#
+            r#"{{"verified":false,"seed":"0000000000000001","closesAt":5,"results":[{{"id":"{run}","name":"Ada L","frames":90}}]}}"#
         );
         assert_eq!(
             parse_board(&list),
@@ -582,7 +655,36 @@ mod tests {
                 frames: 90
             }])
         );
+        assert_eq!(parse_board_seed(&list), Ok(1));
         assert_eq!(parse_created(&format!(r#"{{"id":"{run}"}}"#)), Ok(run));
+    }
+
+    /// The client's limits are the service's, and are found where it looks.
+    #[test]
+    fn a_run_too_large_for_the_service_is_known_before_it_is_sent() {
+        let service = include_str!("../../../services/hosted/src/challenge.ts");
+        assert!(service.contains("const MAX_OPTIONS = 4 * 1024;"));
+        assert!(service.contains("const MAX_EVENTS = 32 * 1024;"));
+        let run = |options: u32, events: u32| {
+            let mut b = vec![0u8; 48];
+            b.extend(2u32.to_le_bytes());
+            b.push(5);
+            b.extend(options.to_le_bytes());
+            b.resize(b.len() + options as usize + 2 * 5, 0);
+            b.extend(events.to_le_bytes());
+            b.resize(b.len() + events as usize + 4, 0);
+            b
+        };
+        assert_eq!(over_limit(&run(4096, 32 * 1024)), None);
+        assert!(
+            over_limit(&run(4097, 0))
+                .expect("refused")
+                .contains("options")
+        );
+        let why = over_limit(&run(10, 32 * 1024 + 1)).expect("refused");
+        assert!(why.contains("33 KiB") && why.contains("32 KiB"), "{why}");
+        // What is not a run is the service's to refuse.
+        assert_eq!(over_limit(b"junk"), None);
     }
 
     #[test]

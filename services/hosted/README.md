@@ -583,9 +583,9 @@ rollback` cannot return to a version before `v2`, because that deploy created th
 | Route | Answer |
 | --- | --- |
 | `GET /challenge/daily` | `{"id":"d-YYYYMMDD","seed","closesAt"}`: one seed per UTC day for everyone, drawn when it is first asked for |
-| `POST /challenge/races` | Body `{"rom","epoch","goal","limit"}`; answers `{"id":"r-XXXXXXXX"}` |
-| `GET /challenge/races/<id>` | The race's rules, seed and closing time |
-| `GET /challenge/results?id&rom&epoch&goal&limit` | `{"verified":false,"closesAt","results":[{"id","name","frames"}]}`, fastest first |
+| `POST /challenge/races` | Body `{"rom","epoch","goal","limit"}`; answers the new race as the next line does |
+| `GET /challenge/races/<id>` | `{"id":"r-XXXXXXXX","seed","rom","epoch","goal","limit","closesAt"}` |
+| `GET /challenge/results?id&rom&epoch&goal&limit` | `{"verified":false,"seed","closesAt","results":[{"id","name","frames"}]}`, fastest first |
 | `POST /challenge/results?...&name&frames` | Body: the `.rnm`. Answers the result's id |
 | `GET /challenge/movies/<id>` | That result's `.rnm`, as a download |
 
@@ -621,7 +621,7 @@ address could vouch for their own.
 
 | Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
 | --- | --- | --- | --- |
-| `CHALLENGE_ENABLED` | `false` | The kill switch: anything else refuses every route with 503 `disabled`, before a Durable Object is reached | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_ENABLED` | `false` | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
 | `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
 | `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
@@ -631,6 +631,7 @@ address could vouch for their own.
 | `CHALLENGE_RACES_PER_NET_PER_DAY` | 20 | New races per source per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_DAILY_RACES` | 200 | New races per UTC day, all callers | the same |
 | `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Requests per address (in memory) | `limits reads per address ...` |
+| `CHALLENGE_READS_PER_V6_NET_PER_MINUTE` | 600 | The same for one IPv6 /48 | `limits the requests of one IPv6 /48 ...` |
 | `CHALLENGE_MAX_STORED_MIB` | 256 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
 | `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
 | `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |

@@ -10,7 +10,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index";
 import type { Budget } from "../src/budget";
-import { BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
+import { BOARD_BYTES, BOARD_SIZE, ChallengeBoard, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
 import run from "./vectors/run.json";
 import { sleep, slowDigests } from "./helpers";
@@ -102,7 +102,9 @@ beforeEach(async () => {
     await s.storage.deleteAll();
     await s.storage.deleteAlarm();
     // The in-memory read counter would otherwise carry over.
-    (b as unknown as { challengeReads?: unknown }).challengeReads = undefined;
+    const reads = b as unknown as { challengeReads?: unknown; challengeNetReads?: unknown };
+    reads.challengeReads = undefined;
+    reads.challengeNetReads = undefined;
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -149,6 +151,8 @@ describe("shared races", () => {
     const made = await body(await create(RULES));
     expect(made.id).toMatch(/^r-[A-Z2-9]{8}$/);
     const race = await body(await get(`races/${made.id}`));
+    expect(made).toEqual(race);
+    expect((await board(made.id)).seed).toBe(race.seed);
     expect(race).toMatchObject({ id: made.id, ...RULES });
     expect(race.seed).toMatch(/^[0-9a-f]{16}$/);
     expect(await body(await get(`races/${made.id}`))).toEqual(race);
@@ -355,6 +359,21 @@ describe("bounds", () => {
     });
   });
 
+  it("limits the requests of one IPv6 /48, however many /64s they come from", async () => {
+    const from = (n: number) => `2001:db8:77:${n.toString(16)}::1`;
+    const codes: number[] = [];
+    await withEnv({ CHALLENGE_READS_PER_V6_NET_PER_MINUTE: "24" }, async () => {
+      for (let n = 0; n < 25; n++) codes.push((await get("daily", {}, from(n))).status);
+      expect(codes).toEqual([...Array(24).fill(200), 429]);
+      expect((await get("daily", {}, "2001:db8:78::1")).status).toBe(200);
+      expect((await get("daily")).status).toBe(200);
+    });
+    // "0" is off, as for the other limits on a /48.
+    await withEnv({ CHALLENGE_READS_PER_V6_NET_PER_MINUTE: "0" }, async () => {
+      expect((await get("daily", {}, from(99))).status).toBe(200);
+    });
+  });
+
   it("counts a refused race request as a request, in memory", async () => {
     const ip = freshIp();
     for (let i = 0; i < 12; i++) await create(RULES, ip);
@@ -483,6 +502,39 @@ describe("bounds", () => {
     await withEnv({ CHALLENGE_RESULTS_PER_IP_PER_HOUR: "100" }, async () => {
       expect((await submit(id, 2, { name: "Bot", ip })).status).toBe(409);
     });
+  });
+
+  it("a run replaces one of the sender's own at most, however large it is", async () => {
+    const key = { id: await daily(), ...RULES, limit: 36_000 };
+    await withEnv({ CHALLENGE_MAX_STORED_MIB: "64" }, () => inStore((b) => {
+      const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      const send = (who: string, frames: number, run = movie(frames)) =>
+        store.submit(key, "Any", frames, run, who, Date.now()).ok;
+      const mine = () => store.results(key, Date.now());
+      const held = () => {
+        const r = mine();
+        return r.ok ? r.results.map((x) => x.frames) : [];
+      };
+      for (const n of [110, 111]) expect(send("me", n)).toBe(true);
+      // Fill the board up to about 7 kB from its limit.
+      let room = BOARD_BYTES - movie(110).byteLength - movie(111).byteLength;
+      for (let i = 0; room > 7_200; i++) {
+        const n = Math.min(35_000, Math.floor((room - 7_172) / 5));
+        const run = movie(n);
+        expect(send(`other-${i}`, n, run)).toBe(true);
+        room -= run.byteLength;
+      }
+      const before = held();
+      const large = movie(100, { events: room + 100 });
+      expect(large.byteLength).toBeGreaterThan(room + movie(111).byteLength);
+      expect(large.byteLength).toBeLessThan(room + movie(110).byteLength + movie(111).byteLength);
+      expect(send("me", 100, large)).toBe(false);
+      expect(held()).toEqual(before);
+      // One that fits in the place of the slowest alone goes in.
+      expect(send("me", 100, movie(100, { events: room - 100 }))).toBe(true);
+      expect(held()).toContain(110);
+      expect(held()).not.toContain(111);
+    }));
   });
 
   it("a padded run cannot push out two sources for the bytes it needs", async () => {
@@ -777,7 +829,7 @@ describe("bounds", () => {
       const then = Date.UTC(2036, 0, 1);
       return [store.create(rules, then), store.create(rules, then + 30 * 86_400_000)];
     });
-    expect(made).toEqual([
+    expect(made).toMatchObject([
       { ok: true, id: "r-AAAAAAAA" },
       { ok: false, status: 503, error: "full" },
     ]);

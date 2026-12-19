@@ -117,6 +117,7 @@
     "CHALLENGE_DAILY_RACES": "200",
     // Reads (daily, race, board, run) per client IP per minute.
     "CHALLENGE_READS_PER_IP_PER_MINUTE": "60",
+    "CHALLENGE_READS_PER_V6_NET_PER_MINUTE": "600",
     // Runs kept in all, MiB. Past it a submission is refused until old ones expire.
     "CHALLENGE_MAX_STORED_MIB": "256",
     // Result ids to delete, comma-separated (an offensive name, a false time).

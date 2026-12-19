@@ -92,7 +92,7 @@
 // after next) and no day's count outlives that day by more than an hour.
 
 import { DurableObject } from "cloudflare:workers";
-import { type BoardKey, ChallengeBoard, type Refusal, type Reply } from "./challenge";
+import { type BoardKey, ChallengeBoard, type Refusal, type Reply, type SharedRace } from "./challenge";
 import type { Env } from "./env";
 import { WindowLimiter, intVar, ipKey, loadSalt, netKey, netLimit, networkOf } from "./limits";
 import { TURN_API } from "./turn";
@@ -203,6 +203,7 @@ export class Budget extends DurableObject<Env> {
   // "Where the data lives", says why they are in this class.
 
   private challengeReads?: WindowLimiter;
+  private challengeNetReads?: WindowLimiter;
 
   private board(): ChallengeBoard {
     return new ChallengeBoard(this.ctx.storage.sql, this.env).open();
@@ -214,9 +215,15 @@ export class Budget extends DurableObject<Env> {
    */
   private async readable(ip: string): Promise<Refusal | undefined> {
     this.challengeReads ??= new WindowLimiter(intVar(this.env.CHALLENGE_READS_PER_IP_PER_MINUTE, 60, 0, 100_000), 60_000);
-    const key = await ipKey(ip, await loadSalt(this.ctx.storage));
+    const perNet = netLimit(this.env.CHALLENGE_READS_PER_V6_NET_PER_MINUTE, 600, 100_000);
+    this.challengeNetReads ??= new WindowLimiter(perNet, 60_000);
+    const salt = await loadSalt(this.ctx.storage);
+    const key = await ipKey(ip, salt);
+    // A /48 has 65,536 /64s, each with a limit of its own.
+    const net = perNet > 0 && networkOf(ip).v6 ? await netKey(ip, salt) : undefined;
     const now = Date.now();
-    if (!this.challengeReads.hit(key, now)) return { ok: false, status: 429, error: "rate-limited", retryAfter: 60 };
+    if (!this.challengeReads.hit(key, now) || (net && !this.challengeNetReads.hit(net, now)))
+      return { ok: false, status: 429, error: "rate-limited", retryAfter: 60 };
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + HOUR_MS);
     return undefined;
   }
@@ -237,7 +244,7 @@ export class Budget extends DurableObject<Env> {
     return (await this.readable(ip)) ?? this.board().movie(id, Date.now());
   }
 
-  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">): Promise<Reply<{ id: string }>> {
+  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">): Promise<Reply<SharedRace>> {
     const perIp = intVar(this.env.CHALLENGE_RACES_PER_IP_PER_HOUR, 5, 0, 10_000);
     const cap = intVar(this.env.CHALLENGE_DAILY_RACES, 200, 0, 1_000_000);
     const perNet = intVar(this.env.CHALLENGE_RACES_PER_NET_PER_DAY, 20, 0, 1_000_000);

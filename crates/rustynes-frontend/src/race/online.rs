@@ -213,10 +213,24 @@ pub fn submit(base: &str, rom: &[u8], name: &str, result: &RaceResult) -> Result
     }
     let board = board_of(c)?;
     let mut movie = (*result.movie).clone();
-    let frames = verify_run(rom, c, &movie)?;
     // Others check by replaying, so the attestation would only add bytes.
     movie.attestation = None;
-    service::submit_run(base, &board, name, frames, &movie.serialize(), TIMEOUT)
+    let run = movie.serialize();
+    if let Some(why) = service::over_limit(&run) {
+        return Err(why);
+    }
+    let frames = verify_run(rom, c, &movie)?;
+    // A challenge file can have been edited. A run from another seed would stand
+    // on the board and be rejected by everyone who checks it.
+    let seed = service::fetch_board_seed(base, &board, TIMEOUT).map_err(|e| e.to_string())?;
+    if c.start != ChallengeStart::Seed(seed) {
+        return Err(
+            "this challenge file starts from a different seed than the service's challenge of \
+             that id, so the run was not sent"
+                .to_string(),
+        );
+    }
+    service::submit_run(base, &board, name, frames, &run, TIMEOUT)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -326,6 +340,27 @@ mod tests {
         server.join().expect("served");
     }
 
+    /// Creating a race takes one request, so there is no second to be refused
+    /// once the race exists.
+    #[test]
+    fn a_created_race_comes_back_whole() {
+        let race = |goal: &str| {
+            format!(
+                r#"{{"id":"r-ABCD2345","seed":"0000000000000007","rom":"{}","epoch":{EMULATION_EPOCH},"goal":"{goal}","limit":600,"closesAt":5}}"#,
+                "ab".repeat(32)
+            )
+            .into_bytes()
+        };
+        let (base, server) = serve(vec![(200, race("0xH0015=1")), (200, race("0xH0016=1"))]);
+        let c = create(&base, &[0xAB; 32], "0xH0015=1", 600).expect("created");
+        assert_eq!(c.id.as_deref(), Some("r-ABCD2345"));
+        assert_eq!(c.start, ChallengeStart::Seed(7));
+        let e = create(&base, &[0xAB; 32], "0xH0015=1", 600).expect_err("not what was asked");
+        assert!(e.contains("different race"), "{e}");
+        let asked = server.join().expect("served");
+        assert_eq!(asked, ["POST /challenge/races HTTP/1.1"; 2]);
+    }
+
     #[test]
     fn a_result_counts_only_if_it_replays_to_the_time_it_claims() {
         let r = challenge_run(0);
@@ -354,6 +389,41 @@ mod tests {
         assert!(check(frames).expect_err("junk").contains("truncated"));
         assert_eq!(check(frames).expect_err("gone"), "That run has expired.");
         server.join().expect("served");
+    }
+
+    /// What the service would refuse is said before anything is sent, and so is a
+    /// seed that is not the challenge's.
+    #[test]
+    fn a_run_the_board_cannot_use_is_not_sent() {
+        let r = challenge_run(0);
+        let answer = |seed: u64| {
+            format!(r#"{{"verified":false,"seed":"{seed:016x}","closesAt":5,"results":[]}}"#)
+                .into_bytes()
+        };
+        let sent = br#"{"id":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}"#.to_vec();
+        let (base, server) = serve(vec![(200, answer(43)), (200, answer(42)), (200, sent)]);
+        let mut busy = r.clone();
+        let mut movie = (*r.movie).clone();
+        for f in 0..3000u16 {
+            let mut input = movie.frames[0];
+            let mut extra = input.extra.expect("recorded");
+            extra.devices[1] = rustynes_core::DeviceInput::Zapper {
+                x: f % 256,
+                y: 100,
+                trigger: false,
+            };
+            input.extra = Some(extra);
+            movie.frames.push(input);
+        }
+        busy.movie = Arc::new(movie);
+        let e = submit(&base, &rom(), "Ada", &busy).expect_err("too much input");
+        assert!(e.contains("32 KiB"), "{e}");
+        let e = submit(&base, &rom(), "Ada", &r).expect_err("another seed");
+        assert!(e.contains("different seed"), "{e}");
+        submit(&base, &rom(), "Ada", &r).expect("sent");
+        let asked = server.join().expect("served");
+        assert!(asked[0].starts_with("GET /challenge/results?") && asked[1].starts_with("GET "));
+        assert!(asked[2].starts_with("POST /challenge/results?"));
     }
 
     /// The daily challenges of one day share an id and a seed, whatever the goal
@@ -432,9 +502,10 @@ mod tests {
     fn only_a_checked_run_of_this_epoch_is_sent() {
         let r = challenge_run(0);
         let answer = format!(r#"{{"id":"{}"}}"#, "0f".repeat(16)).into_bytes();
-        let (base, server) = serve(vec![(200, answer)]);
+        let seed = br#"{"seed":"000000000000002a","results":[]}"#.to_vec();
+        let (base, server) = serve(vec![(200, seed), (200, answer)]);
         submit(&base, &rom(), "Ada", &r).expect("sent");
-        let line = &server.join().expect("served")[0];
+        let line = &server.join().expect("served")[1];
         assert!(
             line.starts_with("POST /challenge/results?id=r-ABCD2345&"),
             "{line}"

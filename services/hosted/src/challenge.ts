@@ -79,7 +79,7 @@ export const BOARD_SIZE = 50;
 /** Places one source may hold on a board. */
 export const PLACES_PER_SOURCE = 3;
 /** Bytes of runs kept per board. */
-const BOARD_BYTES = 4 * 1024 * 1024;
+export const BOARD_BYTES = 4 * 1024 * 1024;
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -279,6 +279,9 @@ export async function handleChallenge(
   return answer(refuse(404, "unknown"));
 }
 
+/** A race as it is given to a player. */
+export type SharedRace = BoardKey & { seed: string; closesAt: number };
+
 const randomHex = (n: number): string =>
   [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -390,18 +393,16 @@ export class ChallengeBoard {
     return { ok: true, id, seed: row.seed, closesAt: Math.floor(row.closes / 1000) };
   }
 
-  create(rules: Omit<BoardKey, "id">, now: number): Reply<{ id: string }> {
+  create(rules: Omit<BoardKey, "id">, now: number): Reply<SharedRace> {
     const id = raceId();
     // One in 2^40, and a row that has expired but is not swept yet counts too.
     if (this.find(id, 0)) return refuse(503, "full");
     this.insert(id, rules, now + RACE_OPEN_MS);
-    return { ok: true, id };
+    // Whole, so that the creator needs no second request, which could be refused.
+    return this.race(id, now);
   }
 
-  race(
-    id: string,
-    now: number,
-  ): Reply<{ id: string; seed: string; rom: string; epoch: number; goal: string; limit: number; closesAt: number }> {
+  race(id: string, now: number): Reply<SharedRace> {
     const r = this.find(id, now);
     if (!r || r.rom === null || r.epoch === null || r.goal === null || r.frames === null) return refuse(404, "unknown");
     const closesAt = Math.floor(r.closes / 1000);
@@ -420,7 +421,7 @@ export class ChallengeBoard {
   results(
     key: BoardKey,
     now: number,
-  ): Reply<{ verified: false; closesAt: number; results: Array<{ id: string; name: string; frames: number }> }> {
+  ): Reply<{ verified: false; seed: string; closesAt: number; results: Array<{ id: string; name: string; frames: number }> }> {
     const c = this.board(key, now);
     if (!c) return refuse(404, "unknown");
     const rows = this.sql
@@ -432,7 +433,7 @@ export class ChallengeBoard {
       )
       .toArray();
     const closesAt = Math.floor(c.closes / 1000);
-    return { ok: true, verified: false, closesAt, results: rows };
+    return { ok: true, verified: false, seed: c.seed, closesAt, results: rows };
   }
 
   /**
@@ -457,7 +458,8 @@ export class ChallengeBoard {
     /** Give up the sender's own slowest place, if the new run is faster. */
     const replaceOwn = (): boolean => {
       const own = of(who).at(-1);
-      if (!own || frames >= own.frames) return false;
+      // One for one: two runs for a larger one is not a better run.
+      if (cleared.length > 0 || !own || frames >= own.frames) return false;
       clear(own);
       return true;
     };
