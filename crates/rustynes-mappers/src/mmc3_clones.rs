@@ -55,6 +55,10 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// v2.9.8 (ADR 0042); v1 used to load with the WRAM zeroed and v1/v2 with a
 /// bare A12 level.
 const SAVE_STATE_VERSION: u8 = 3;
+/// Mapper 245's own version (v3.8.0). Its CHR-RAM is stored unbanked since then;
+/// a v3 state could hold it with the pattern tables swapped, and an IRQ the board
+/// cannot raise, so those are refused.
+const SAVE_STATE_VERSION_M245: u8 = 4;
 
 // ---------------------------------------------------------------------------
 // Shared nametable helper (mirrors the one in the other simple-mapper modules).
@@ -295,7 +299,8 @@ enum CloneBoard {
     M205,
     /// Mapper 238 — `$4020-$7FFF` security register (read-back LUT).
     M238,
-    /// Mapper 245 — `$8001` R0 bit 1 -> PRG 256 KiB outer; CHR-RAM 4K/4K swap.
+    /// Mapper 245 — Waixing F003: the MMC3's CHR A11 output is PRG A19, its
+    /// PPU A12 input is grounded and the CHR-RAM is unbanked.
     M245,
     /// Mapper 348 — `$6800` outer-bank register (BMC-830118C).
     M348,
@@ -373,6 +378,14 @@ impl Mmc3CloneMapper {
         })
     }
 
+    /// The save-state version this board writes and reads.
+    const fn state_version(&self) -> u8 {
+        match self.board {
+            CloneBoard::M245 => SAVE_STATE_VERSION_M245,
+            _ => SAVE_STATE_VERSION,
+        }
+    }
+
     /// Resolve the final 8 KiB PRG bank for a CPU slot after the board outer
     /// transform.
     fn resolve_prg(&self, slot: usize) -> usize {
@@ -423,12 +436,15 @@ impl Mmc3CloneMapper {
             }
             CloneBoard::M238 => base,
             CloneBoard::M245 => {
-                let or = if self.core.regs[0] & 0x02 != 0 {
-                    0x40
-                } else {
-                    0
-                };
-                (base & 0x3F) | or
+                // "bit 1 (bit value $02) of the currently active MMC3 CHR bank
+                // register selects the 512 KiB PRG-ROM bank". With PPU A12
+                // grounded, the MMC3 always sees the low pattern table: R0/R1,
+                // or R2-R5 while `$8000` bit 7 inverts the CHR layout. The page
+                // requires the registers of a set to agree (the bank would
+                // otherwise follow the rendering), so the first one stands for
+                // the set.
+                let active = if self.core.chr_mode { 2 } else { 0 };
+                (base & 0x3F) | ((self.core.regs[active] as usize & 0x02) << 5)
             }
             CloneBoard::M348 => (base & 0x0F) | ((self.outer as usize & 0x0C) << 2),
             CloneBoard::M366 => (base & 0x0F) | (self.outer as usize & 0x30),
@@ -500,6 +516,11 @@ impl Mapper for Mmc3CloneMapper {
     }
 
     fn caps(&self) -> MapperCaps {
+        // 245's A12 input is grounded (see `notify_a12`): nothing to clock and
+        // no IRQ to poll.
+        if matches!(self.board, CloneBoard::M245) {
+            return MapperCaps::NONE;
+        }
         MapperCaps {
             // v2.9.7: the A12 filter's clock (`notify_cpu_cycle`); the bus
             // calls it only on boards that declare this.
@@ -638,11 +659,6 @@ impl Mapper for Mmc3CloneMapper {
         match addr {
             0x0000..=0x1FFF => {
                 if self.chr_is_ram {
-                    if matches!(self.board, CloneBoard::M245) {
-                        let half = if self.core.chr_mode { 0x1000 } else { 0 };
-                        let off = (half ^ (addr as usize & 0x1FFF)) & (self.chr.len() - 1);
-                        return self.chr[off];
-                    }
                     return self.chr[addr as usize & (self.chr.len() - 1)];
                 }
                 let slot = (addr as usize) / CHR_BANK_1K;
@@ -659,11 +675,6 @@ impl Mapper for Mmc3CloneMapper {
         match addr {
             0x0000..=0x1FFF => {
                 if self.chr_is_ram {
-                    if matches!(self.board, CloneBoard::M245) {
-                        let half = if self.core.chr_mode { 0x1000 } else { 0 };
-                        let off = (half ^ (addr as usize & 0x1FFF)) & (self.chr.len() - 1);
-                        return self.chr[off];
-                    }
                     return self.chr[addr as usize & (self.chr.len() - 1)];
                 }
                 let slot = (addr as usize) / CHR_BANK_1K;
@@ -679,14 +690,8 @@ impl Mapper for Mmc3CloneMapper {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF if self.chr_is_ram => {
-                if matches!(self.board, CloneBoard::M245) {
-                    let half = if self.core.chr_mode { 0x1000 } else { 0 };
-                    let off = (half ^ (addr as usize & 0x1FFF)) & (self.chr.len() - 1);
-                    self.chr[off] = value;
-                } else {
-                    let off = addr as usize & (self.chr.len() - 1);
-                    self.chr[off] = value;
-                }
+                let off = addr as usize & (self.chr.len() - 1);
+                self.chr[off] = value;
             }
             0x2000..=0x3EFF => {
                 let off = nametable_offset(addr, self.core.mirroring);
@@ -697,7 +702,11 @@ impl Mapper for Mmc3CloneMapper {
     }
 
     fn notify_a12(&mut self, level: bool) {
-        self.core.notify_a12(level);
+        // 245: "The MMC3's PPU A12 input is connected to GND", so its scanline
+        // counter never sees an edge (`INES_Mapper_245`).
+        if !matches!(self.board, CloneBoard::M245) {
+            self.core.notify_a12(level);
+        }
     }
 
     fn notify_cpu_cycle(&mut self) {
@@ -719,7 +728,7 @@ impl Mapper for Mmc3CloneMapper {
     fn save_state(&self) -> Vec<u8> {
         let chr_ram = if self.chr_is_ram { self.chr.len() } else { 0 };
         let mut out = Vec::with_capacity(3 + Mmc3Clone::SAVE_LEN + self.vram.len() + chr_ram);
-        out.push(SAVE_STATE_VERSION);
+        out.push(self.state_version());
         out.push(self.outer);
         out.push(self.outer2);
         self.core.save(&mut out);
@@ -737,7 +746,7 @@ impl Mapper for Mmc3CloneMapper {
             expected: 1,
             got: 0,
         })?;
-        if version != SAVE_STATE_VERSION {
+        if version != self.state_version() {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let wram_len = self.wram.len();
@@ -834,7 +843,7 @@ clone_ctor!(
     new_m245,
     CloneBoard::M245,
     245,
-    "Mapper 245 (Waixing MMC3 clone, CHR-RAM PRG-256K outer)."
+    "Mapper 245 (Waixing F003: MMC3 clone, unbanked CHR-RAM, PRG A19 from CHR A11)."
 );
 clone_ctor!(
     new_m348,
@@ -875,7 +884,7 @@ mod tests {
     /// it clocked on every rise and depended on the PPU delivering only one.
     #[test]
     fn irq_counts_scanlines_not_raw_a12_pulses() {
-        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        let mut m = new_m44(synth_prg_8k(16), synth_chr_1k(128), Mirroring::Vertical).unwrap();
         assert_eq!(crate::a12_filter::irqs_over_scanlines(&mut m, 16), 2);
     }
 
@@ -899,7 +908,7 @@ mod tests {
 
     #[test]
     fn mmc3_clone_prg_layout_and_a12_irq() {
-        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        let mut m = new_m44(synth_prg_8k(16), synth_chr_1k(128), Mirroring::Vertical).unwrap();
         m.cpu_write(0x8000, 0x06); // bank-select R6
         m.cpu_write(0x8001, 5);
         m.cpu_write(0x8000, 0x07); // bank-select R7
@@ -935,6 +944,106 @@ mod tests {
         m.cpu_write(0x8001, 5); // R6 = 5
         // R6 base 5 -> (5 & 0x3F) | 0x40 = 69.
         assert_eq!(m.cpu_read(0x8000), 69);
+    }
+
+    /// `INES_Mapper_245`: registers 0/1 pick the 512 KiB half while `$8000`
+    /// bit 7 is clear, registers 2-5 while it is set, and the half "applies to
+    /// the entire CPU $8000-$FFFF address range".
+    #[test]
+    fn m245_the_active_chr_register_picks_the_prg_half() {
+        let mut m = new_m245(synth_prg_8k(128), Box::new([]), Mirroring::Vertical).unwrap();
+        let mut set = |select: u8, value: u8| {
+            m.cpu_write(0x8000, select);
+            m.cpu_write(0x8001, value);
+            (m.cpu_read(0x8000), m.cpu_read(0xE000))
+        };
+        for r in 2..6 {
+            set(r, 0x02);
+        }
+        assert_eq!(set(6, 5), (5, 63), "R2-R5 are idle while bit 7 is clear");
+        assert_eq!(
+            set(0x86, 5),
+            (69, 127),
+            "and select the half while it is set"
+        );
+        set(0x80, 0x02);
+        for r in 2..6 {
+            set(0x80 | r, 0x00);
+        }
+        assert_eq!(set(0x86, 5), (5, 63), "R0 is idle while bit 7 is set");
+        assert_eq!(set(6, 5), (69, 127));
+    }
+
+    /// "CHR-RAM's A10-A12 inputs are connected directly to PPU A10-A12 ... the
+    /// MMC3's CHR bank registers have no effect at all on pattern tables", and
+    /// neither does `$8000` bit 7.
+    #[test]
+    fn m245_chr_ram_is_unbanked() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m.ppu_write(0x0010, 0x11);
+        m.ppu_write(0x1010, 0x22);
+        for select in 0..6 {
+            m.cpu_write(0x8000, 0x80 | select);
+            m.cpu_write(0x8001, 0x1F);
+            let seen = (m.ppu_read(0x0010), m.ppu_read(0x1010));
+            assert_eq!(seen, (0x11, 0x22), "register {select}");
+            assert_eq!(m.ppu_peek(0x1010), 0x22);
+        }
+        m.ppu_write(0x0020, 0x33);
+        m.cpu_write(0x8000, 0x00);
+        assert_eq!(m.ppu_read(0x0020), 0x33, "a write is not swapped either");
+    }
+
+    /// "The MMC3's PPU A12 input is connected to GND": no scanline IRQ.
+    ///
+    /// Driven by hand, clock included: `irqs_over_scanlines` is for boards that
+    /// declare the filter's clock, and 245 does not.
+    #[test]
+    fn m245_has_no_scanline_irq() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m.cpu_write(0xC000, 7);
+        m.cpu_write(0xC001, 0);
+        m.cpu_write(0xE001, 0);
+        for _ in 0..64 {
+            for _ in 0..85 {
+                m.notify_cpu_cycle();
+            }
+            m.notify_a12(true);
+            m.notify_cpu_cycle();
+            m.notify_a12(false);
+            assert!(!m.irq_pending());
+        }
+    }
+
+    /// The bus polls `irq_pending` and clocks the A12 filter only on boards that
+    /// declare them; 245 has neither, the other clones have both.
+    #[test]
+    fn m245_declares_no_irq() {
+        let m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        assert_eq!(m.caps(), MapperCaps::NONE);
+        let m = new_m115(synth_prg_8k(32), synth_chr_1k(256), Mirroring::Vertical).unwrap();
+        assert!(m.caps().irq_source && m.caps().cpu_cycle_hook);
+    }
+
+    /// Through v3.7.5 the CHR-RAM in a 245 state was laid out through the
+    /// `$8000` bit 7 swap and the IRQ line could be up, so such a state (version
+    /// 3) is refused; the other clones still read theirs.
+    #[test]
+    fn m245_refuses_a_state_from_before_its_chr_ram_was_unbanked() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m.ppu_write(0x0010, 0x42);
+        let before = m.save_state();
+        let mut old = before.clone();
+        old[0] = 3;
+        assert!(matches!(
+            m.load_state(&old),
+            Err(MapperError::UnsupportedVersion(3))
+        ));
+        assert_eq!(m.save_state(), before, "a refused state changes nothing");
+        let mut m = new_m115(synth_prg_8k(32), synth_chr_1k(256), Mirroring::Vertical).unwrap();
+        let blob = m.save_state();
+        assert_eq!(blob[0], 3, "unaffected clones keep their version");
+        m.load_state(&blob).unwrap();
     }
 
     #[test]

@@ -1789,6 +1789,98 @@ changes are:
   256-byte battery save. Pinned by an `#[ignore]`d red test; the fix would
   change that title's save layout, so it waits for the maintainer.
 
+### v3.8.0 batch A: twenty page-written boards (BestEffort), and six more UNIF names
+
+Sprint 3.8-S3, first batch. Each board was written from its page in the local
+NESdev mirror (`nesdev_wiki/`, pages of 2026-06-15); no reference-emulator
+source was read. Each has a unit test per documented rule, a reverting mutant
+those tests catch, a save-state round trip that also refuses bad data, a row in
+`tier.rs` and a place in the BestEffort boot-smoke sweep. Each was also booted
+on the local dumps, named here by checksum prefix, and the frames were looked at.
+
+| iNES | Module | Board | IRQ | Local dumps | Notes |
+|------|--------|-------|-----|-------------|-------|
+| 55 | `m055_malee2.rs` | BTL-MARIO1-MALEE2 | — | 0753e6db, 0d7131ac | NROM-256 plus 2 KiB of PRG-ROM at `$6000` and 2 KiB of RAM at `$7000`. The wiki's UNIF mapping page says 42; 55's own page names the board, and the dumps are 32 + 2 + 8 KiB |
+| 103 | `m103_fds_conv_ram16k.rs` | FDS conversion | — | fb66dcef | 16 KiB of RAM at `$6000` and `$B800`, always written, read unless `$F000` bit 4 is set |
+| 125 | `m125_whirlwind_lh32.rs` | UNL-LH32 | — | 60c4e31e | RAM at `$C000`, the bank register at `$6000` |
+| 144 | `m011_color_dreams.rs` | Color Dreams with a resistor on CPU D0 | — | 02ff199b, 527df638 | Mapper 11, except that the ROM always wins a bus conflict on D0 |
+| 167 | `m167_subor.rs` | Subor | — | 182d5ccb, 75363476, 7ab38eb6, c92007e9 | Two copies of each bank bit, XORed; UNROM, reverse UNROM and NROM-256 modes |
+| 190 | `m190_74ls670.rs` | Two 74LS670s | — | 04063e66, cf51e1b3 | `$C000` is the *first* bank. The page does not cover mirroring; it is vertical whatever the header says, because cf51e1b3, whose header says horizontal, only runs that way |
+| 236 | `m236_realtec_8031.rs` | BMC-70in1, BMC-70in1B | — | 40fc3cbb, 9d1d2e8d | Address latches; the CHR-RAM variant moves the outer PRG bits. Solder pads read 0 |
+| 265 | `m265_bmc_t262.rs` | BMC-T-262 | — | 0b1f1d8f, 279ea80e, 5baadf86, 96cfa09e, f01aa3bd | Address and data latches; the lock holds the address latch only |
+| 283 | `m283_bmc_gs2004.rs` | BMC-GS-2004, BMC-GS-2013 | — | 457f2a98, d081faf2 | 8 KiB of ROM at `$6000`, from its own chip on the GS-2004 |
+| 285 | `m285_bmc_a65as.rs` | BMC-A65AS (sub 0), JY-066 (sub 1) | — | 7267945f, 50c684b8 | See below |
+| 300 | `m300_bmc_190in1.rs` | BMC-190in1 | — | f4960565 | One number selects PRG and CHR |
+| 302 | `m302_kaiser_ks7057.rs` | UNL-KS7057 | — | e81ae8a8 | Eight 2 KiB PRG windows, banks written as nibbles |
+| 304 | `m304_fds_conv_09034a.rs` | UNL-SMB2J | M2 | aa64f488 | IRQ 5,750 cycles after `$4068` bit 0 is set. `$4042-$4055` read `$FF` |
+| 314 | `m314_bmc_64in1_norepeat.rs` | BMC-64in1NoRepeat | — | 50c04111 | Registers at `$5000-$5002` with documented power-on values |
+| 329 | `m329_edu2000.rs` | UNL-EDU2000 | — | 52cb35b4, 6432d2e2 | BNROM-like, 32 KiB of banked RAM |
+| 332 | `m332_bmc_ws.rs` | BMC-WS | — | 04711144 | CHR A14 and A13 each from a register or a CNROM latch; the registers clear on reset. Solder pads open |
+| 346 | `m346_kaiser_ks7012.rs` | UNL-KS7012 | — | 209e645a | The bank is picked by which of two addresses is written |
+| 389 | `m389_caltron.rs` | Caltron | — | 97128790 | Three address latches, NROM-256 or a 64 KiB UNROM |
+| 521 | `m521_dreamtech01.rs` | DREAMTECH01 | — | e712f439, 0ac65c87 | One register at `$5020`; the fixed bank is a chip of its own |
+| 522 | `m522_whirlwind_lh10.rs` | UNL-LH10 | — | 43a791e9 | Registers 6 and 7 of an MMC3 clone, RAM at `$C000` |
+
+**285 reads its page against a dump.** The page names bits 2-1 alone for the
+32 KiB mode, which reaches 128 KiB of a 512 KiB board. The menu of 7267945f
+starts two of its games with the values `$48` and `$D0` and jumps into 32 KiB
+banks 4 and 8, so the outer bank applies in that mode too. Submapper 0 takes its
+horizontal/vertical bit from bit 5, as the page's diagram draws it, not from
+"bit 3" as the line below says. Both PCBs have the UNIF name BMC-A65AS, so a
+UNIF file is built as submapper 0: 50c684b8 is a JY-066, stays on a grey screen
+as UNIF, and runs when the same data carries a NES 2.0 header for 285.1.
+
+**UNIF.** `BMC-D1038` (59), `BMC-Ghostbusters63in1` (226), `BMC-SuperHIK8in1`
+(45), `UNL-8237` (215), `UNL-8237A` (215.1) and `UNL-BB` (108) now resolve to
+families that already existed, and the fifteen boards above that have a UNIF
+name resolve too. A board name can now carry a NES 2.0 submapper, which
+`UNL-8237A` needs, under any vendor prefix the mapper lookup accepts. Where a dump's last ROM chip is smaller than 16 KiB, the
+synthesized image repeats it on 55, 283 and 304, as 283's page describes; every
+other board keeps its zero padding. `UNL-SMB2J` names several boards; only
+304's is built, and an image larger than 48 KiB is refused.
+
+**Work RAM.** The eight boards with PRG-RAM (55, 103, 125, 167, 190, 329, 346,
+522) always map it, and always describe it to a host through `sram()`, so the
+libretro memory map has it. It is a battery save (`save_data()`) only when the
+header says so.
+
+**Headers that are wrong rather than boards.** The wiki calls these numbers
+duplicates, so they stay refused: 129 is 58, 160 is 90, 248 is 115, 251 is 45
+and 255 is 225. Re-headered, the local dumps of 160, 248 and 255 run on those
+families. The one for 129 has no CHR-ROM, which 58 needs, and the one for 251
+draws nothing on 45.
+
+### v3.8.0: mapper 245 against its page, and two dumps that do not run on it
+
+`INES_Mapper_245` (Waixing F003) wires an MMC3 clone in three ways the model did
+not follow, and now does:
+
+- The CHR-RAM is unbanked: `$8000` bit 7 no longer swaps the pattern tables.
+- The 512 KiB PRG half is bit 1 of the *active* CHR register: R0/R1 while
+  `$8000` bit 7 is clear, R2-R5 while it is set. Only R0 was read before. The
+  page requires a set's registers to agree, so the first one stands for it.
+- The MMC3's PPU A12 input is grounded, so the board has no scanline IRQ.
+
+None of this changes a picture: every local dump with this header, twenty-three
+of them, draws the same frames before and after at five points in 1,500 frames.
+A 245 save state from v3.7.5 or earlier is refused (the board's state version is
+4; the other MMC3 clones stay at 3): its CHR-RAM could be stored with the pattern
+tables swapped, and its IRQ line could be up.
+
+The two dumps that led here have causes of their own.
+
+- **18c9f26a is a mapper 192 image with a 245 header.** It carries 256 KiB of
+  CHR-ROM, which the F003 does not have, and it draws garbled text on 245. On
+  192 its first screen is correct.
+- **e7d7b49a contradicts itself.** A helper at `$C78D` loads the `$A000` bank
+  from `$6033`. Three callers put the wanted bank in A first, as if the helper
+  stored it, and the program has just cleared `$6033`, so bank 0 replaces bank 1
+  and the next call runs data. The NMI handler does rely on the load. Two related
+  dumps (16e6a5b7, 482771e0) have the same bytes. Under every mapper number from
+  0 to 255 that loads it, it had drawn no picture by frame 240. In a scratch copy whose three calls go to a stub that stores A
+  first, it reaches its title and name entry on 245. Nothing on the page makes a
+  load store, so nothing was added to the model for it.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1801,8 +1893,8 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **222 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-41 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **242 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+61 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2
 adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
@@ -1811,14 +1903,15 @@ adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
 conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
 BestEffort families; v3.7.4 adds 552 (Taito X1-017 in wired PRG order),
 183 (*Shui Guan Pipe*), 487 (AVE NINA-08), 595 (NES-4MROM-512) and 682
-(Broke Studio's Rainbow), all BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
+(Broke Studio's Rainbow), all BestEffort; v3.8.0 adds the twenty page-written
+boards of batch A, all BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
 BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
 unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **41** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **61** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested, with no accuracy gate (a few, such
 as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot
 of a local dump, compared only when that dump is staged) — the 16 NES 2.0 high-id boards
@@ -1842,8 +1935,9 @@ either variant, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
 extra bank registers; the four v3.7.4 page-only families, 552, 183, 487
-and 595; and 682 (Rainbow, v3.7.4 wave 5), written from a vendor document
-(16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 = 41). 111 left the list at
+and 595; 682 (Rainbow, v3.7.4 wave 5), written from a vendor document; and
+the twenty boards of v3.8.0 batch A, booted on local dumps only
+(16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 + 20 = 61). 111 left the list at
 v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1858,7 +1952,10 @@ and adds no oracle claim — accuracy stays defined by the Core/Curated gate. Th
 two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319**, BMC-T3H53
 **59** and AVE NINA-08 **487** (v3.7.4) validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a
 CHR-RAM header with a typed `RomError` (not a panic), so the sweep hands them
-CHR-ROM geometry. **319** also gets a 128 KiB PRG image (a three-bit bank) and
+CHR-ROM geometry, as it does v3.8.0's **55**, **190**, **300**, **332** and
+**389**; **304** gets 32 KiB of PRG, since its board stops at 48, and **103**,
+**125** and **522** run the fixture at `$E000`, since they map RAM at `$C000`.
+**319** also gets a 128 KiB PRG image (a three-bit bank) and
 **59** a 32 KiB one (it powers on in NROM-256 with PRG banks 0/1 at
 `$8000`/`$C000`); **558** gets 8 x 16 KiB because it resets into 32 KiB
 bank #3. Mapper **108** needs no shape change: all four of its PCBs fix the last
@@ -1895,15 +1992,16 @@ gives that window an 8 KiB switchable PRG-ROM bank, selected by bank-select valu
 ROM flag, and it now always serves the bank. KS202 (56) keeps the RAM its own
 page documents. Core ledger F-09.
 
-**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** The eleven
-`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/245/348/366) all route
+**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** Ten
+`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/348/366; the eleventh,
+245, grounds the MMC3's A12 input and has no scanline IRQ) all route
 their `$8000`-`$FFFF` register space — including the IRQ ports
 `$C000`/`$C001`/`$E000`/`$E001` — into a single shared `Mmc3Clone` core, so the
 A12-clocked scanline IRQ is board-independent by construction.
 `crates/rustynes-test-harness/tests/mmc3_clone_a12.rs` is a chip-level oracle
 (no ROM files, deterministic, runs in the default `cargo test`) that pins that
 timing as **additive evidence** — behind the existing `Curated` classification of
-the eight Curated members (44/49/52/115/134/189/205/245) and, since the three
+the seven Curated members (44/49/52/115/134/189/205) and, since the three
 high-id boards 238/348/366 are `BestEffort`, giving those real IRQ-timing
 evidence too. It does **not** move any tier. The centerpiece drives every
 clone board and a reference plain `Mmc3` (Sharp / rev A) through the identical
@@ -2039,6 +2137,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (221 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (242 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).
