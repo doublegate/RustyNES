@@ -342,9 +342,9 @@ fn tas_5767m_alfred_chicken() {
     run_case(&TasCase {
         id: "5767M",
         outcome: Outcome::KnownDesync {
-            observed: "the replay ends on the title screen (Press start, last score 70) instead \
-                       of the ending",
-            end_fnv: 0x7f70_aea6_8ad6_0a62,
+            observed: "the replay ends on the pause screen (score 120, no lives left) instead of \
+                       the ending",
+            end_fnv: 0x2da3_d911_4ad5_eece,
         },
     });
 }

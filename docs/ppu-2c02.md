@@ -115,7 +115,7 @@ Per `ref-docs/research-report.md` §Frame and scanline structure:
 
 **VBL flag vs /NMI assertion timing.** The VBL bit (`PPUSTATUS` bit 7) is set at scanline 241 dot 1 per nesdev. Real hardware pulls /NMI low one PPU clock later (dot 2). In our scheduler, where `SystemBus::cpu_read`/`cpu_write` performs the bus access *before* the cycle's 3 PPU dots tick (vs. real hardware's mid-cycle bus access), we delay /NMI assertion by **2 additional PPU dots** (assert at scanline 241 dot 3) so that blargg's `ppu_vbl_nmi/05-nmi_timing` and `08-nmi_off_timing` sample the rising edge on the same CPU cycle a real 6502 would. The CPU samples the /NMI level (`Bus::nmi_level`, the PPU's `nmi_line`) once per CPU cycle and edge-detects it itself (`mc_prev_nmi_line` in `rustynes-cpu`); `ppu_vbl_nmi/07-nmi_on_timing` passes on that path. Before v2.0.0 a bus-side detector sampled the line between every PPU dot of `tick_one_cpu_cycle`, to latch a glitched edge inside one CPU cycle. It had no caller after v2.0.0's scheduler and was removed at v2.9.8 with the rest of that path (ADR 0042).
 
-Odd-frame skip on NTSC: the pre-render scanline of odd frames omits the final dot, jumping `(339, 261) → (0, 0)`. (Known defect, `T-PPU-POWER-ON-PARITY`: our first whole frame after power-on counts as odd, and on the chip it is even.) The decision is taken on the transition out of dot 339 and gated on the rendering-enabled flag. The flag read by the dot-skip detector lags `mask` by **two PPU clocks** via a two-stage shift pipeline (`mask_for_skip_check` / `mask_skip_pipe1`), so a `$2001` write whose CPU cycle straddles dot 339 doesn't move the threshold by a full CPU cycle. This compensates for `SystemBus`'s atomic write-before-tick ordering (CPU PPUMASK write lands ~3 PPU dots earlier than real hardware's φ2 latch); two dots of delay align the visible threshold with blargg's `ppu_vbl_nmi/10-even_odd_timing` expectations. The pipeline is fed only from `mask` and does not affect background, sprite, or palette-greyscale paths, all of which keep using `mask` directly.
+Odd-frame skip on NTSC: the pre-render scanline of odd frames omits the final dot, jumping `(339, 261) → (0, 0)`. The parity is a toggle of its own (`odd_frame`), flipped at every frame boundary whether or not rendering is on (`PPU_frame_timing`). The first whole frame after power-on is an even one (`PPU_power_up_state`: "odd frame: no"; `Visual_2C02`: the powered-on chip's first pre-render line is an "even frame" one), so the first shortened frame is the second. Until v3.8.0 the skip read the low bit of the frame number, which starts whole frames at 1, and every skip came a frame early (`T-PPU-POWER-ON-PARITY`). The decision is taken on the transition out of dot 339 and gated on the rendering-enabled flag. The flag read by the dot-skip detector lags `mask` by **two PPU clocks** via a two-stage shift pipeline (`mask_for_skip_check` / `mask_skip_pipe1`), so a `$2001` write whose CPU cycle straddles dot 339 doesn't move the threshold by a full CPU cycle. This compensates for `SystemBus`'s atomic write-before-tick ordering (CPU PPUMASK write lands ~3 PPU dots earlier than real hardware's φ2 latch); two dots of delay align the visible threshold with blargg's `ppu_vbl_nmi/10-even_odd_timing` expectations. The pipeline is fed only from `mask` and does not affect background, sprite, or palette-greyscale paths, all of which keep using `mask` directly.
 
 **The skip moves scanline 0's first sprite pixel to X=0 (v2.9.5).** The sprite shifters are told to start counting on dot 339 and see that signal a dot late, at dot 340 (`forums.nesdev.org/viewtopic.php?t=26291`, from Visual2C02 analysis). When the skip removes dot 340, every loaded shifter starts scanline 0 still in the drawing state. It outputs its first pixel at X=0, shifts, and then counts one dot late, so pixels 1-7 land where they normally do. In the model, the skip puts the loaded slots back to `spr_halted`, and `emit_pixel` releases them after pixel 0 (`spr_rearm_deferred`, serialized in the `PPU_SNAPSHOT_VERSION` 11 tail because it lives across the frame boundary). AccuracyCoin's `Sprites On Scanline 0` reads this as a composite 2C02, code 1; without it the two frames agree and the ROM reports an RGB PPU, code 2. An X=0 sprite is unaffected.
 
@@ -490,6 +490,12 @@ reader accepts `PPU_SNAPSHOT_VERSION` only: every per-version upconversion is go
 and a `.rns` from v2.9.7 or earlier is refused at the container header before the
 PPU section is read.
 
+**Compatibility: v14 (v3.8.0) still reads v13.** v14 appends the even/odd frame
+toggle. A v13 section (v3.1.0 to v3.7.6) lacks it, and the build that wrote it used the
+frame number's low bit, so the reader takes that: an old state goes on skipping on the
+frames it would have skipped on. Anything before v13 (`PPU_SNAPSHOT_MIN_VERSION`) is
+refused.
+
 Future work (post-flip):
 
 - Reading `$2004` during cycles 1-64 should return `$FF` (idle clear
@@ -560,7 +566,7 @@ Section 1. That record was missing from v2.1.4 until v2.9.4.
   - **The fix:** a restore sets the shift so the live clock has the saved phase. A
     run that is never restored keeps shift 0, so decay behaviour and output are
     unchanged.
-  - **Compatibility:** no format break. `PPU_SNAPSHOT_VERSION` stays 13, and a
+  - **Compatibility:** no format break. `PPU_SNAPSHOT_VERSION` stayed 13, and a
     v3.6.x state, whose phase bits are zero, still loads. Its unrecorded phase is
     taken as 0, out by at most the one cycle v3.6.x's own restore could be. A
     version bump would have refused every older state for every game; the
@@ -786,8 +792,8 @@ pixel (unit test `index_framebuffer_mirrors_rgba_output`). The true composite NE
 filter (T-110-A1) uploads this as an `R16Uint` texture and reconstructs the analog
 signal in a shader.
 
-`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC; frame parity on
-PAL/Dendy), snapshotted at each frame boundary from a free-running master-cycle
+`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC; the frame number's
+low bit on PAL/Dendy, which the chip does not do: `T-PAL-FILTER-PHASE`), snapshotted at each frame boundary from a free-running master-cycle
 counter. This is the source of the NTSC dot-crawl; the filter derives the per-scanline
 (`videoPhase*4 + y*341*8`) and per-pixel (`x*8`) phase from it.
 

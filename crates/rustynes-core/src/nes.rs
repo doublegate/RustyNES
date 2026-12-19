@@ -5550,12 +5550,15 @@ mod tests {
         nes.run_frame();
         let current = nes.snapshot();
         let (_h, body_off) = save_state::parse_header(&current).unwrap();
-        for (delta, words) in [(-1i16, "older release"), (1, "newer release")] {
+        for (ppu_version, words) in [
+            (rustynes_ppu::PPU_SNAPSHOT_MIN_VERSION - 1, "older release"),
+            (rustynes_ppu::PPU_SNAPSHOT_VERSION + 1, "newer release"),
+        ] {
             let mut patched = current[..body_off].to_vec();
             for s in save_state::SectionIter::new(&current[body_off..]) {
                 let s = s.unwrap();
                 let version = if s.tag == save_state::tag::PPU {
-                    u8::try_from(i16::from(s.version) + delta).unwrap()
+                    ppu_version
                 } else {
                     s.version
                 };
@@ -5569,6 +5572,60 @@ mod tests {
             );
             assert!(text.contains(words), "{text}");
         }
+    }
+
+    /// v3.8.0 (`T-PPU-POWER-ON-PARITY`): a v3.7.6 state still loads, and goes
+    /// on skipping the dot on the frames it would have skipped it on. The state
+    /// is rebuilt here as v3.7.6 wrote it: PPU section 13, without the toggle.
+    #[test]
+    fn a_v3_7_6_state_keeps_the_parity_it_ran_with() {
+        // LDA #$08; STA $2001 in a loop: background on, after the warm-up.
+        let mut rom = synth_nrom(16, 8);
+        rom[16..16 + 8].copy_from_slice(&[0xA9, 0x08, 0x8D, 0x01, 0x20, 0x4C, 0x00, 0x80]);
+        rom[16 + 0x3FFC] = 0x00;
+        rom[16 + 0x3FFD] = 0x80;
+        let mut nes = Nes::from_rom(&rom).expect("parse + boot");
+        // The length of each of the next four frames in dots: three per CPU
+        // cycle, less what the last instruction ran into the frame after.
+        let lengths = |nes: &mut Nes| {
+            [(); 4].map(|()| {
+                let before = nes.cycle() * 3 - u64::from(nes.bus().ppu().dot());
+                nes.run_frame();
+                assert_eq!(nes.bus().ppu().scanline(), 0);
+                nes.cycle() * 3 - u64::from(nes.bus().ppu().dot()) - before
+            })
+        };
+        for _ in 0..4 {
+            nes.run_frame();
+        }
+        let state = nes.snapshot();
+        let (_h, body_off) = save_state::parse_header(&state).unwrap();
+        let mut old = state[..body_off].to_vec();
+        for s in save_state::SectionIter::new(&state[body_off..]) {
+            let s = s.unwrap();
+            if s.tag == save_state::tag::PPU {
+                let mut body = s.body[..s.body.len() - 1].to_vec();
+                body[0] = 13;
+                save_state::write_section(&mut old, s.tag, 13, &body);
+            } else {
+                save_state::write_section(&mut old, s.tag, s.version, s.body);
+            }
+        }
+        let frame = nes.frame();
+        let ours = lengths(&mut nes);
+        nes.restore(&old).expect("a v3.7.6 state loads");
+        assert_eq!(nes.frame(), frame);
+        let theirs = lengths(&mut nes);
+        let short = 341 * 262 - 1;
+        // The frame in progress is number `frame`, and v3.7.6 skips in the odd
+        // ones.
+        let expected = core::array::from_fn(|i| short + (frame + i as u64 + 1) % 2);
+        assert_eq!(theirs, expected, "skips when the frame number is odd");
+        assert_eq!(
+            [ours[1], ours[2]],
+            [theirs[0], theirs[1]],
+            "this build: the others"
+        );
     }
 
     /// v2.7.4 (frontend audit MOB-08): a load that fails leaves the machine as

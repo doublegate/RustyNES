@@ -389,7 +389,7 @@ replay fails the gate and the movie is looked at again.
 |---|---|---|---|
 | 7280M *Super Mario Bros. 2* (U), "game end glitch" | BizHawk 2.11.1 SubNESHawk | **NOT RUN** | Its `SHA1` (D3F8CFD7...) matches no local dump, whole or headerless: GoodNES PRG0 and PRG1 and No-Intro Rev 1 all differ. Skipped with a note. Replayed on the PRG0 image anyway (not evidence), Toad clears the first area of 1-1 and never takes the door the run needs |
 | 3421M *Adventures of Lolo 2* (U) "Pro levels" | BizHawk 1.13.0 NesHawk | **SYNCS** (corrected in v3.8.0) | Clears all four Pro levels; the last input is the step onto the last chest (`0x5d21faa2c28f9cd7`). v3.7.4 read the title screen at the end as a desync, but that is where the game goes after its last Pro level |
-| 5767M *Alfred Chicken* (U) | BizHawk 2.9.1 NesHawk | **DESYNC** | Ends on the title screen (Press start, last score 70); `0x7f70aea68ad60a62` |
+| 5767M *Alfred Chicken* (U) | BizHawk 2.9.1 NesHawk | **DESYNC** | Ends on the pause screen (score 120, no lives left) since `T-PPU-POWER-ON-PARITY`, on the title screen before it; `0x2da3d9114ad5eece` |
 | 3650M *10-Yard Fight* (J) | BizHawk 2.2.1 QuickNES | **DESYNC** | The movie taps Start on frames 3, 7, 9 and 11. Our replay starts the game on the first tap and the next three toggle pause, so it sits paused at the first kickoff (High School, 60:00, 0-0) for all 33,723 frames. See "T-TAS-DESYNC-TRIAGE" below: MesenCE does the same with the same input. `0x15514eff854e39e4` |
 | 3667M *Adventure Island* (U) | BizHawk 1.12.1 QuickNES | **DESYNC** | Ends on the title screen (PUSH START); `0x403e5fb36eef5c36`. `#[ignore]`d for its run time (128,945 frames, about 15 minutes in release) |
 
@@ -419,22 +419,25 @@ entirely different method of timing inputs".
 | 3421M (NesHawk) | None. It plays to its last input on RustyNES and on MesenCE | - |
 | 3650M (QuickNES) | Row 3, the first Start tap. RustyNES and MesenCE both accept it, so the taps on rows 7, 9 and 11 pause, resume and pause, and both sit at "PAUSE, 60:00". The recording goes on from there, so its first tap cannot have counted: QuickNES was still starting the game. Dropping that tap (the log moved 4 to 7 rows earlier) lets the game run here too, but not in step. v3.7.4's note that no offset helps tried later input only | **The recorder's** power-on timing |
 | 3667M (QuickNES) | The Start taps on rows 7 and 9. RustyNES and MesenCE both start the game and are both back on the title at frame 6,000. At every offset from -2 to +2 rows the replay is at that point on the title or still in the first area | **The recorder's**, as above. Judged from screens and not from a cycle log |
-| 5767M (NesHawk) | Row 377, a Start tap on the first frames of the title: missed here at offset 0, taken at -1. The game draws its random numbers in the loop that waits for NMI, so a cycle matters. RustyNES and MesenCE run the same cycles and dots through the first 1.28 million cycles of start-up; at the first frames with rendering on they separate by one PPU dot on every second frame, because the odd-frame skip falls on opposite frames | **Ours, in part.** The skip is on the wrong frames here: see `T-PPU-POWER-ON-PARITY`. With it moved, the PPU dot agrees with MesenCE's at all 468 logged points and the tap is taken, but the movie still leaves its route in the first level, as it does on MesenCE. The rest is the power-on state the recorder started from |
+| 5767M (NesHawk) | Row 377, a Start tap on the first frames of the title: missed here at offset 0, taken at -1. The game draws its random numbers in the loop that waits for NMI, so a cycle matters. RustyNES and MesenCE run the same cycles and dots through the first 1.28 million cycles of start-up; at the first frames with rendering on they separate by one PPU dot on every second frame, because the odd-frame skip fell on opposite frames | **Ours, in part.** The skip was on the wrong frames here: see `T-PPU-POWER-ON-PARITY`. Since that fix the PPU dot agrees with MesenCE's at all 468 logged points and the tap is taken, but the movie still leaves its route in the first level, as it does on MesenCE. The rest is the power-on state the recorder started from |
 
-**`T-PPU-POWER-ON-PARITY` (DEFECT-DEFERRED).** `PPU_power_up_state` gives "odd
+**`T-PPU-POWER-ON-PARITY` (FIXED in v3.8.0).** `PPU_power_up_state` gives "odd
 frame: no" at power-on, and `Visual_2C02` describes the simulated chip's first
-pre-render line as an "even frame", which keeps its last dot. Our PPU counts its
-first whole frame as 1, so with rendering on it would shorten the first, third
-and fifth frames and not the second, fourth and sixth. Pinned red by
-`ppu::tests::the_first_frame_after_power_on_is_an_even_one` (`#[ignore]`d). No
-test ROM can tell: AccuracyCoin (147 of 147) and the blargg PPU, VBL/NMI and
-interrupt suites pass either way, because they synchronise to the skip first.
-Deferred because the fix shifts the PPU by one dot on alternate frames for every
-NTSC game. Measured with it in place: the epoch fingerprint and five of the nine
-visual goldens move. The commercial snapshots were not run; expect most of them to
-move, and the MiSTer goldens with them, and the core needs the same change. The
-maintainer approved it for v3.8.0 in both repositories (2026-12-19), as a change
-of its own.
+pre-render line as an "even frame", which keeps its last dot. Our skip read the
+low bit of the frame number, and the first whole frame is number 1, so with
+rendering on it shortened the first, third and fifth frames and not the second,
+fourth and sixth. The parity is now a toggle of its own, and the frame number
+keeps its meaning for everything that counts frames. Pinned by
+`ppu::tests::the_first_frame_after_power_on_is_an_even_one`.
+
+- **No test ROM can tell.** AccuracyCoin (147 of 147) and the blargg PPU, VBL/NMI
+  and interrupt suites pass either way: they synchronise to the skip first.
+- **What moves:** the PPU by one dot on alternate frames, for every NTSC game that
+  has rendering on at the end of the pre-render line.
+- **Save states** from v3.7.6 load and keep the parity they ran with
+  (`docs/ppu-2c02.md`, "v14").
+- **Still open:** a warm reset keeps the dot, scanline and parity, where an NES's
+  PPU restarts all three (`T-PPU-WARM-RESET`).
 
 ### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
 
@@ -759,7 +762,7 @@ step) closed with T-MMC3-BG-A12 for v3.0.0.
 | Vs. DualSystem GVS boots | 5 → **4** | `vs_dualsystem` boot ×4; the combined-dump diagnostic is a real test since v3.8.0 (ACC-07) | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
 | Live-network probes | 2 | `stun_probe`, `turn_probe` | Hit live public STUN / TURN servers; `#[ignore]`'d so CI/offline runs stay hermetic — run manually with `--ignored` |
 | HD-pack local | 1 | `hdpack` | Needs a copyrighted local HD pack via `RUSTYNES_HDPACK_LOCAL` |
-| v3.8.0 deferred defect | **1** | `the_first_frame_after_power_on_is_an_even_one` (`ppu.rs`) | **Open gap**, red on purpose: `T-PPU-POWER-ON-PARITY`, in "TI-2" above (accuracy). Its fix moves nearly every NTSC golden and the MiSTer core's, so it is a change of its own, approved for v3.8.0 |
+| v3.8.0 deferred defect | 1 → **0** | none left | `the_first_frame_after_power_on_is_an_even_one` (`ppu.rs`, `T-PPU-POWER-ON-PARITY`) was fixed within v3.8.0 |
 | Wave 5 deferred defects (v3.7.4) | 3 → 2 → **0** | none left | `signal_decode_main_loop_left_edge_matches_mid_line` (frontend, `T-SIGNAL-DECODE-LEFT-EDGE`) was fixed in v3.7.4; AO-11's and AO-15's in v3.8.0 ("v3.8.0 accuracy items" above) |
 
 The 13 in the five rows above the wave 5 row are documented in `docs/testing-strategy.md`; the

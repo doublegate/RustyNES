@@ -784,8 +784,15 @@ pub struct Ppu {
     /// Current scanline (-1 in pre-render, 0..=239 visible, 240 post-render,
     /// 241..=260/310 vblank). Stored as i16 to allow temporary -1.
     pub(crate) scanline: i16,
-    /// Frame counter (for odd-frame skip).
+    /// Frames completed since power-on. Only a count: hosts phase turbo, timers
+    /// and "run until frame N" on it. The skip reads [`Self::odd_frame`].
     pub(crate) frame: u64,
+    /// The even/odd frame toggle the NTSC skip reads. It flips at every frame
+    /// boundary, "regardless of whether rendering is enabled" (`NESdev` PPU
+    /// frame timing). Apart from [`Self::frame`] since v3.8.0
+    /// (`T-PPU-POWER-ON-PARITY`): the first whole frame after power-on is an
+    /// even one, and it is frame number 1.
+    pub(crate) odd_frame: bool,
     /// `frame_complete` latch — set to `true` on the dot the PPU finishes
     /// a frame; consumed by the run loop and cleared on next read.
     pub(crate) frame_complete: bool,
@@ -1736,6 +1743,9 @@ impl Ppu {
             dot: 340,
             scanline: region.prerender_line(),
             frame: 0,
+            // The PPU starts on the last dot of a pre-render line. That line
+            // belongs to the frame before the first whole one, which is even.
+            odd_frame: true,
             frame_complete: false,
             post_reset_mask_remaining: region.post_reset_mask_cycles(),
             nt_latch: 0,
@@ -6956,13 +6966,14 @@ impl Ppu {
         // dot 339.
         if self.scanline == self.region.prerender_line()
             && self.dot == 339
-            && (self.frame & 1) == 1
+            && self.odd_frame
             && self.skip_gate_mask().rendering_enabled()
             && self.region == PpuRegion::Ntsc
         {
             self.dot = 0;
             self.scanline = 0;
             self.frame = self.frame.wrapping_add(1);
+            self.odd_frame = !self.odd_frame;
             self.frame_complete = true;
             self.snapshot_ntsc_phase();
             self.dot0_replaced = true;
@@ -6989,6 +7000,7 @@ impl Ppu {
             if self.scanline == self.region.prerender_line() {
                 self.scanline = 0;
                 self.frame = self.frame.wrapping_add(1);
+                self.odd_frame = !self.odd_frame;
                 self.frame_complete = true;
                 self.snapshot_ntsc_phase();
             } else if self.extra_scanlines != 0 && self.scanline + 1 == self.region.prerender_line()
@@ -7427,7 +7439,7 @@ mod tests {
         fn skips(region: PpuRegion) -> bool {
             let mut ppu = Ppu::new(region);
             // Force an odd frame, rendering on, parked at pre-render dot 339.
-            ppu.frame = 1;
+            ppu.odd_frame = true;
             ppu.mask = PpuMask::SHOW_BG;
             ppu.mask_for_skip_check = PpuMask::SHOW_BG;
             ppu.scanline = region.prerender_line();
@@ -7441,24 +7453,18 @@ mod tests {
         assert!(!skips(PpuRegion::Dendy), "Dendy never skips");
     }
 
-    /// DEFECT-DEFERRED (v3.8.0, `T-PPU-POWER-ON-PARITY`): the first frame after
-    /// power-on is an even one, so it keeps all 341 * 262 dots, and the first
-    /// frame with a dot missing is the second.
+    /// `T-PPU-POWER-ON-PARITY` (v3.8.0): the first frame after power-on is an
+    /// even one, so it keeps all 341 * 262 dots, and the first frame with a dot
+    /// missing is the second.
     ///
     /// `nesdev_wiki/PPU_power_up_state.xhtml` gives "odd frame: no" at power and
     /// after reset. `Visual_2C02.xhtml` says which line that means: its preset
     /// "Pre-render scanline, even frame" is "the chip is powered on ... and the
     /// chip has been simulated for 260 complete scanlines", so the first
-    /// pre-render line belongs to an even frame. Here the PPU is built on the
-    /// last dot of a pre-render line as frame 0, the wrap makes the first whole
-    /// frame number 1, and the skip tests that number's low bit.
-    ///
-    /// The fix moves the PPU by a dot against the CPU on alternate frames, so
-    /// it moves nearly every recorded cycle count and the `MiSTer` core with
-    /// them. It is approved for v3.8.0 as a change of its own, in both
-    /// repositories (`docs/accuracy-ledger.md`).
+    /// pre-render line belongs to an even frame. Until v3.8.0 the skip tested
+    /// the low bit of the frame number, and the first whole frame is number 1,
+    /// so every skip came a frame early.
     #[test]
-    #[ignore = "T-PPU-POWER-ON-PARITY DEFECT-DEFERRED: the odd-frame skip falls on the wrong frames from power-on"]
     fn the_first_frame_after_power_on_is_an_even_one() {
         let mut ppu = Ppu::new(PpuRegion::Ntsc);
         ppu.mask = PpuMask::SHOW_BG;
@@ -9121,7 +9127,7 @@ mod tests {
             while !(p.scanline() == p.region.prerender_line() && p.dot() == 338) {
                 p.tick(&mut b);
             }
-            let odd = p.frame() & 1 == 1;
+            let odd = p.odd_frame;
             // Step until scanline 0's dot 0 has been processed.
             while !(p.scanline() == 0 && p.dot() == 0) {
                 p.tick(&mut b);
@@ -9697,10 +9703,14 @@ mod tests {
         p.mask_for_skip_check = mask;
         p.status = PpuStatus::empty();
         // Advance ~1 full frame to allow sprite-zero hit to fire if it should.
+        // The flag is sampled on every dot, not after the last one. This frame
+        // begins on an odd frame's pre-render line, which the skip shortens, so
+        // the last tick is dot 1 of the NEXT pre-render line, which clears it.
+        let mut hit = false;
         for _ in 0..(262 * 341) {
             p.tick(&mut b);
+            hit |= p.status.contains(PpuStatus::SPRITE_ZERO_HIT);
         }
-        let hit = p.status.contains(PpuStatus::SPRITE_ZERO_HIT);
         // POST-FIX EXPECTATION: with the cycle-9 reload + post-emit shift
         // BG-pipeline correction landed (see
         // `docs/audit/cascade-a-investigation-2026-05-19.md`), tile $C0's

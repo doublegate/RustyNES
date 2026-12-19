@@ -55,8 +55,9 @@ pub mod instr_trace {
 use rustynes_cpu::Bus;
 use rustynes_mappers::{Cartridge, Mapper, MapperError, MapperFrameEvents, RomError};
 use rustynes_ppu::{
-    BgSplitState as PpuBgSplitState, ExAttribute as PpuExAttribute, PaletteInit, Ppu, PpuBus,
-    PpuPalette, PpuRegion, PpuRevision, PpuSnapshotError,
+    BgSplitState as PpuBgSplitState, ExAttribute as PpuExAttribute, PPU_SNAPSHOT_MIN_VERSION,
+    PPU_SNAPSHOT_VERSION, PaletteInit, Ppu, PpuBus, PpuPalette, PpuRegion, PpuRevision,
+    PpuSnapshotError,
 };
 
 use crate::Cpu2A03Revision;
@@ -3539,12 +3540,7 @@ impl SystemBus {
         } else {
             self.ppu.snapshot()
         };
-        save_state::write_section(
-            out,
-            save_state::tag::PPU,
-            rustynes_ppu::PPU_SNAPSHOT_VERSION,
-            &ppu_body,
-        );
+        save_state::write_section(out, save_state::tag::PPU, PPU_SNAPSHOT_VERSION, &ppu_body);
 
         // APU section.
         let apu_body = self.apu.snapshot();
@@ -3652,11 +3648,12 @@ impl SystemBus {
                     saw_bus = true;
                 }
                 save_state::tag::PPU => {
-                    if s.version != rustynes_ppu::PPU_SNAPSHOT_VERSION {
+                    // v3.8.0 still reads v3.7.6's version 13.
+                    if !(PPU_SNAPSHOT_MIN_VERSION..=PPU_SNAPSHOT_VERSION).contains(&s.version) {
                         return Err(SnapshotError::VersionMismatch {
                             tag: save_state::tag_string(s.tag),
                             file_version: s.version,
-                            chip_supports: rustynes_ppu::PPU_SNAPSHOT_VERSION,
+                            chip_supports: PPU_SNAPSHOT_VERSION,
                         });
                     }
                     self.ppu.restore(s.body).map_err(|e: PpuSnapshotError| {

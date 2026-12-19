@@ -79,6 +79,13 @@ cycle-accurate core later replaced.
   load. (AO-15)
 - **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
   NESdev wiki documents. (T-MMC5-SPLIT)
+- **The first frame after power-on has its full length.** On NTSC every second
+  frame is one dot shorter when the screen is on, and RustyNES shortened the wrong
+  ones: the first, third and fifth, where the chip shortens the second, fourth and
+  sixth. Games look and play the same, but timing that depends on a single dot now
+  falls where it does on the console. Random numbers a game draws from that timing
+  can come out differently. Save states from v3.7.6 load and keep the timing they
+  were made with. (T-PPU-POWER-ON-PARITY)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

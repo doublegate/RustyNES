@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/visual_regression.rs
-assertion_line: 89
 expression: snap
 ---
-rom=assorted/flowing_palette.nes frames=300 fb_bytes=245760 fnv1a64=faf86c3a71a2764d
+rom=assorted/flowing_palette.nes frames=300 fb_bytes=245760 fnv1a64=e515f3e29c366a6d
