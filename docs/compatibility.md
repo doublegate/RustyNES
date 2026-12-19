@@ -153,6 +153,8 @@ bridge carries the cabinet since v2.9.7 (its device rows are T1-T12 of
 Real-cabinet boot stays fixture-limited (maincpu-half dumps). The non-DualSystem games (Excitebike, Clu
 Clu Land, Castlevania, Pinball, Gradius, Goonies, Ice Climber, Golf, Super Mario
 Bros.) boot and render with their correct 2C04 palette.
+The RGB PPUs drop no dot on odd frames, so all their frames are equally long
+(v3.8.0), which keeps a DualSystem's two PPUs on the same dot.
 **PlayChoice-10's second-screen instruction menu and its Z80 coprocessor are out
 of scope** — only the NES-game half runs (with the 2C03 palette). All of the above
 is gated on `ConsoleType::VsSystem`/`Playchoice10`; a stock `Nes` cart is byte-for-

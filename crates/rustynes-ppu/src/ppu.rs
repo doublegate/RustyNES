@@ -7037,11 +7037,14 @@ impl Ppu {
         // detector observes the write up to two PPU clocks earlier than
         // hardware does, mispredicting the skip when the write straddles
         // dot 339.
+        //
+        // The RGB PPUs never skip it (`PpuPalette::skips_odd_frame_dot`).
         if self.scanline == self.region.prerender_line()
             && self.dot == 339
             && self.odd_frame
             && self.skip_gate_mask().rendering_enabled()
             && self.region == PpuRegion::Ntsc
+            && self.active_palette.skips_odd_frame_dot()
         {
             self.dot = 0;
             self.scanline = 0;
@@ -7524,6 +7527,49 @@ mod tests {
         assert!(skips(PpuRegion::Ntsc), "NTSC odd frame skips dot 340");
         assert!(!skips(PpuRegion::Pal), "PAL never skips");
         assert!(!skips(PpuRegion::Dendy), "Dendy never skips");
+    }
+
+    /// v3.8.0: the RGB PPUs have no short frame. `nesdev_wiki/Vs._System` ("The
+    /// RGB PPUs used in the Vs. System never have the missing dot that the 2C02
+    /// does") and `PPU_variants` ("keeps 2C03 timing (no skipped dot)").
+    #[test]
+    fn rgb_ppus_never_skip_the_odd_frame_dot() {
+        use crate::palette::PpuPalette;
+        let frames = |palette, is_2c05| {
+            let mut ppu = Ppu::new(PpuRegion::Ntsc);
+            ppu.set_palette(palette, is_2c05, 0);
+            ppu.mask = PpuMask::SHOW_BG;
+            ppu.mask_skip_pipe1 = PpuMask::SHOW_BG;
+            ppu.mask_for_skip_check = PpuMask::SHOW_BG;
+            let mut lengths = [0u32; 4];
+            for length in &mut lengths {
+                let frame = ppu.frame;
+                while ppu.frame == frame {
+                    ppu.advance_dot();
+                    *length += 1;
+                }
+            }
+            lengths
+        };
+        // Entry 0 is what is left of the line the PPU powers on in.
+        assert_eq!(
+            frames(PpuPalette::Composite2C02, false)[1..],
+            [89_342, 89_341, 89_342]
+        );
+        for (palette, is_2c05) in [
+            (PpuPalette::Rgb2C03, false),
+            (PpuPalette::Rgb2C04_0001, false),
+            (PpuPalette::Rgb2C04_0002, false),
+            (PpuPalette::Rgb2C04_0003, false),
+            (PpuPalette::Rgb2C04_0004, false),
+            (PpuPalette::Rgb2C05, true),
+        ] {
+            assert_eq!(
+                frames(palette, is_2c05)[1..],
+                [89_342; 3],
+                "{palette:?} has a short frame"
+            );
+        }
     }
 
     /// `T-PPU-POWER-ON-PARITY` (v3.8.0): the first frame after power-on is an

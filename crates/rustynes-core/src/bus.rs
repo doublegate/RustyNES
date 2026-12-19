@@ -2904,8 +2904,9 @@ impl SystemBus {
     /// iNES-1.0 dumps carry no NES 2.0 byte-13, so the parser defaults a Vs.
     /// cart to [`rustynes_mappers::VsPpuType::Rp2C03`]; a per-game database (keyed on
     /// the ROM SHA-256) supplies the correct 2C04-000x / 2C05 type, which the
-    /// frontend applies through this setter. No effect on the running game's
-    /// logic — only the colour LUT the PPU emits through. No-op shape on
+    /// frontend applies through this setter. It is emulation state: besides the
+    /// colours it decides the 2C05's registers, whether palette RAM can be read,
+    /// and whether odd frames lose a dot. No-op shape on
     /// non-Vs. carts (the default path never calls this).
     pub const fn set_vs_ppu_type(&mut self, t: rustynes_mappers::VsPpuType) {
         self.cart.vs_ppu_type = t;

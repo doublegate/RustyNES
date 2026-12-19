@@ -172,6 +172,9 @@ cycle-accurate core later replaced.
   screen, where it used to carry on from where it was. With "Famicom console" on,
   Reset reaches only the CPU, as on a Famicom or a top-loading NES.
   (T-PPU-WARM-RESET)
+- **Vs. System and PlayChoice-10 frames are all the same length.** Their RGB video
+  chips do not drop a dot from every second frame as a home console does. The two
+  screens of a Vs. DualSystem now stay exactly in step.
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
