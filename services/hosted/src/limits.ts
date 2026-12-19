@@ -100,6 +100,16 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
   return Math.min(max, Math.max(min, n));
 }
 
+/**
+ * A limit on one IPv6 /48. Only a plain "0" switches it off: a missing or
+ * malformed value gives `def`, so a typo never removes a limit (`intVar` would
+ * read "-1", "0.5" or "0x10" as 0).
+ */
+export function netLimit(raw: string | undefined, def: number, max: number): number {
+  const text = (raw ?? "").trim();
+  return /^(0|[1-9]\d{0,8})$/.test(text) ? Math.min(max, Number(text)) : def;
+}
+
 /** Whom an address counts as, for the limits. */
 export interface Network {
   /** The caller: an IPv4 address, or an IPv6 /64. */

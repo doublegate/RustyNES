@@ -49,7 +49,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CLIENT_IP_HEADER, type Env } from "./env";
-import { TokenBucket, WindowLimiter, freshSalt, intVar, ipKey, netKey, networkOf } from "./limits";
+import { TokenBucket, WindowLimiter, freshSalt, intVar, ipKey, netKey, netLimit, networkOf } from "./limits";
 
 /** Tag bytes of the two frames the relay carries. */
 export const TAG_SYNC = 2;
@@ -186,7 +186,7 @@ export class Spectate extends DurableObject<Env> {
     const role = url.searchParams.get("role");
     const ipRaw = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
     const key = await ipKey(ipRaw, this.salt);
-    const perNet = intVar(this.env.SPECTATE_MAX_VIEWERS_PER_V6_NET, 0, 0, 32000); // 0 is off
+    const perNet = netLimit(this.env.SPECTATE_MAX_VIEWERS_PER_V6_NET, 50, 32000); // "0" is off
     const net = perNet > 0 && networkOf(ipRaw).v6 ? `net-${await netKey(ipRaw, this.salt)}` : undefined;
     const now = Date.now();
     if (!this.connects.hit(key, now)) {

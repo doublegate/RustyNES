@@ -117,7 +117,21 @@ describe("boundary rules", () => {
     for (const c of open) c.ws.close(1000, "");
   });
 
-  it("has no /48 limit while that is switched off, as it ships", async () => {
+  it("caps one /48 at 128 sockets when the setting is missing or malformed", async () => {
+    for (const [i, value] of [undefined, "off", "-1"].entries()) {
+      const stub = env.LOBBY.getByName(`cap-v6-default-${i}`);
+      await runInDurableObject(stub, (obj: Lobby) => {
+        const o = obj as unknown as { env: object };
+        o.env = { ...o.env, LOBBY_MAX_CONNECTIONS_PER_V6_NET: value };
+      });
+      const open = [];
+      for (let n = 0; n < 128; n++) open.push(await connectStub(stub, `2001:db8:1:${n.toString(16)}::1`));
+      await expect(connectStub(stub, "2001:db8:1:ffff::1"), String(value)).rejects.toThrow("429");
+      for (const c of open) c.ws.close(1000, "");
+    }
+  });
+
+  it("has no /48 limit when that is switched off", async () => {
     const stub = env.LOBBY.getByName("cap-v6-off");
     await runInDurableObject(stub, (obj: Lobby) => {
       const o = obj as unknown as { env: object };

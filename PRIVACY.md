@@ -175,12 +175,11 @@ RetroAchievements there, they talk to retroachievements.org directly.
 ### IPv6 addresses (v3.8.0)
 
 For every limit described above, the key is derived from the first 64 bits of an
-IPv6 address, not the whole of it. If one network uses up a service for everyone, the
-maintainer may switch on a second limit. The lobby and the spectate relay then also
-hold a key derived from the first 48 bits while you are connected, and the
-relay-credential, spectating and RetroAchievements services count what that key used
-during the day (deleted within an hour after the day ends, UTC). IPv4 addresses have
-no such second key there.
+IPv6 address, not the whole of it. To stop one network using up a service for
+everyone, the lobby and the spectate relay also hold a key derived from its first 48
+bits while you are connected, and the relay-credential, spectating and
+RetroAchievements services count what that key used during the day (deleted within an
+hour after the day ends, UTC). IPv4 addresses have no such second key there.
 
 ### Logs
 

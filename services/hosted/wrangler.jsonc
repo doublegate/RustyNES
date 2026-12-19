@@ -44,11 +44,11 @@
     "ALLOW_LOCALHOST": "true",
 
     // --- One IPv6 /48 (README.md "Whom a limit counts") ---
-    // Three limits on the older services, each off at "0", as they ship:
-    // the share of a daily cap (TURN, new spectated matches, RetroAchievements)
-    // one /48 may spend, here; and its lobby sockets and viewers, below.
-    // Suggested values: 25, 128 and 50.
-    "V6_NET_DAILY_PERCENT": "0",
+    // Three limits on the older services, each switched off by a plain "0" (a
+    // missing or malformed value keeps the limit): the share of a daily cap
+    // (TURN, new spectated matches, RetroAchievements) one /48 may spend, here;
+    // and its lobby sockets and viewers, below.
+    "V6_NET_DAILY_PERCENT": "25",
 
     // --- TURN spend guards (README.md "Spend guards") ---
     // Kill switch: anything but "true" refuses to mint (clients fall back to
@@ -74,7 +74,7 @@
     // "Per IP" is per IPv4 address or IPv6 /64, here and below (limits.ts,
     // `networkOf`); "per V6 net" is per IPv6 /48.
     "LOBBY_MAX_CONNECTIONS_PER_IP": "8",
-    "LOBBY_MAX_CONNECTIONS_PER_V6_NET": "0",
+    "LOBBY_MAX_CONNECTIONS_PER_V6_NET": "128",
     "LOBBY_CONNECTS_PER_IP_PER_MINUTE": "30",
     "LOBBY_ROOMS_PER_IP_PER_MINUTE": "10",
 
@@ -86,7 +86,7 @@
     // Viewers per match, and per client IP per match.
     "SPECTATE_MAX_VIEWERS": "200",
     "SPECTATE_MAX_VIEWERS_PER_IP": "8",
-    "SPECTATE_MAX_VIEWERS_PER_V6_NET": "0",
+    "SPECTATE_MAX_VIEWERS_PER_V6_NET": "50",
     // Connection attempts per client IP per minute, per match.
     "SPECTATE_CONNECTS_PER_IP_PER_MINUTE": "30",
     // NEW matches one client IP may claim per rolling hour, and all callers

@@ -73,7 +73,8 @@ cycle-accurate core later replaced.
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.
   Players on IPv4 are counted as before.
-  Limits for a whole /48, which one customer is often given, can be switched on.
+  A whole /48, which one customer is often given, is bounded too: 128 lobby
+  connections, 50 viewers of a match and a quarter of each daily allowance.
 - **The relay-credential count of a new day could be lost.** Clean-up that started
   just before midnight UTC deleted the counts of the day that had just begun.
 

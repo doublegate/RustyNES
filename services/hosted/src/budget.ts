@@ -94,7 +94,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type BoardKey, ChallengeBoard, type Refusal, type Reply } from "./challenge";
 import type { Env } from "./env";
-import { WindowLimiter, intVar, ipKey, loadSalt, netKey, networkOf } from "./limits";
+import { WindowLimiter, intVar, ipKey, loadSalt, netKey, netLimit, networkOf } from "./limits";
 import { TURN_API } from "./turn";
 
 const HOUR_MS = 3_600_000;
@@ -289,8 +289,7 @@ export class Budget extends DurableObject<Env> {
    * counter under `dayPrefix` must be under `cap`; then all of them are counted
    * in one storage write (so a refusal counts nothing).
    *
-   * With no `perNet`, an IPv6 /48 may spend V6_NET_DAILY_PERCENT of the cap, if
-   * that is switched on, and an IPv4 address is bounded by its hourly window
+   * With no `perNet`, an IPv6 /48 may spend V6_NET_DAILY_PERCENT of the cap, and an IPv4 address is bounded by its hourly window
    * alone.
    */
   private async admit(
@@ -306,7 +305,7 @@ export class Budget extends DurableObject<Env> {
     // be no other await: a digest between them let concurrent requests read the
     // same count and all be admitted.
     const salt = await loadSalt(this.ctx.storage);
-    const percent = intVar(this.env.V6_NET_DAILY_PERCENT, 0, 0, 100);
+    const percent = netLimit(this.env.V6_NET_DAILY_PERCENT, 25, 100);
     const shares =
       perNet ??
       (percent > 0 && networkOf(ip).v6

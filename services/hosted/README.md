@@ -66,18 +66,32 @@ keys and limits they had. Many people behind one /64 share its limits, as people
 behind one IPv4 address already do.
 
 One customer is often given a whole **/48**, which holds 65,536 /64s. The challenge
-service always limits it. For the older services there are three limits, **off as
-shipped** (`"0"`), so that deploying changes nothing for their callers:
+service limits it, and so do the older services since v3.8.0:
 
-| Var | Suggested | What one /48 may use |
-| --- | --- | --- |
-| `LOBBY_MAX_CONNECTIONS_PER_V6_NET` | 128 | Lobby sockets, of 2,000 |
-| `SPECTATE_MAX_VIEWERS_PER_V6_NET` | 50 | Viewers of one match, of 200 |
-| `V6_NET_DAILY_PERCENT` | 25 | The share of each daily cap: TURN credentials, new spectated matches, RetroAchievements calls |
+| Var | Value | What one /48 may use | Refusal |
+| --- | --- | --- | --- |
+| `LOBBY_MAX_CONNECTIONS_PER_V6_NET` | 128 | Lobby sockets, of 2,000 | 429 `too many connections from this network` |
+| `SPECTATE_MAX_VIEWERS_PER_V6_NET` | 50 | Viewers of one match, of 200 | 429 `too many viewers from this network` |
+| `V6_NET_DAILY_PERCENT` | 25 | The share of each daily cap: 125 of 500 TURN credentials, 125 of 500 new spectated matches, 12,500 of 50,000 RetroAchievements calls | 429 `rate-limited`, with a `Retry-After` that runs to 00:00 UTC |
 
-Some providers give many customers one /48 between them, a /64 each. Those customers
-would share these limits, which is the reason to switch them on only when they are
-needed.
+A plain `0` switches one off. A missing or malformed value keeps the limit at the
+number above, so a typo never removes it.
+
+**If a provider shares one /48 between many customers**, they share these limits.
+Some mobile carriers give each phone only a /64. It would show as players on one
+carrier, over IPv6 only, who are refused while others are not:
+
+- the lobby or a match refuses the connection with the text in the table (`... from
+  this network`; the per-address limit says `... from this address`);
+- TURN credentials are refused with `rate-limited` and a `Retry-After` that runs to
+  00:00 UTC; the hourly limit never asks for more than 3,600 seconds. The counter is the key
+  `net:<day>:day:<hash>` in the `global` instance of `Budget` (`net:<day>:sp-day:` in
+  `budget` for matches, `net:<day>:ra-day:` in `ra`).
+
+Set the one variable concerned to a larger number, or to `0`, in the dashboard
+(**Workers & Pages > rustynes-hosted > Settings > Variables and Secrets**), and in
+`wrangler.jsonc` so the next deploy keeps it. It applies to the next connection; the
+/64 limits stay.
 
 **Counting under concurrency (v3.8.0).** Only storage operations hold a Durable
 Object's input gate shut, so a limit holds under concurrent requests only if nothing
@@ -647,8 +661,11 @@ There is no migration and no secret. The deploy adds the `/challenge` routes, th
 is in a new instance of that class named `challenge`, created on first use.
 
 It ships switched off (`CHALLENGE_ENABLED` is `"false"`). Deployed like that, the
-lobby, TURN, spectate and RetroAchievements routes behave as before, except that:
+lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
+caller. What changes:
 
+- one IPv6 /48 may hold 128 lobby sockets and 50 viewers of a match, and spend a
+  quarter of each daily cap ("Whom a limit counts" above);
 - the hourly clean-up no longer deletes a new day's counts when it runs past
   midnight UTC;
 - the RetroAchievements proxy stops reading an oversized body at its limit even when

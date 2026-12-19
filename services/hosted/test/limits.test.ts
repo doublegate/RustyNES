@@ -6,7 +6,7 @@
 // than two windows after the entry was created.
 
 import { describe, expect, it } from "vitest";
-import { WindowLimiter, hostOf, ipKey, networkOf } from "../src/limits";
+import { WindowLimiter, hostOf, ipKey, netLimit, networkOf } from "../src/limits";
 
 const MIN = 60_000;
 
@@ -110,5 +110,17 @@ describe("hostOf", () => {
     const key = await ipKey("2001:db8:1:2::1", "salt");
     expect(await ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "salt")).toBe(key);
     expect(await ipKey("2001:db8:1:3::1", "salt")).not.toBe(key);
+  });
+});
+
+describe("netLimit", () => {
+  it("is off only for a plain 0, and safe for anything that is not a number", () => {
+    expect(netLimit("0", 128, 1000)).toBe(0);
+    expect(netLimit(" 0 ", 128, 1000)).toBe(0);
+    expect(netLimit("16", 128, 1000)).toBe(16);
+    expect(netLimit("5000", 128, 1000)).toBe(1000);
+    for (const bad of [undefined, "", " ", "off", "false", "-1", "-0", "0x10", "0.5", "00", "1e3", "12abc", "NaN", "99999999999"]) {
+      expect(netLimit(bad, 128, 1000), String(bad)).toBe(128);
+    }
   });
 });

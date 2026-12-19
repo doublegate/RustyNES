@@ -405,6 +405,23 @@ describe("relay", () => {
     for (const c of [publisher, ...viewers]) c.ws.close(1000, "");
   });
 
+  it("caps one /48 at 50 viewers when the setting is missing or malformed, and not at all at 0", async () => {
+    for (const [i, value] of [undefined, "off", "-1", "0"].entries()) {
+      const match = `cap-v6-default-${i}`;
+      const publisher = await connect(match, `role=publish&key=${"ef".repeat(16)}`, `192.0.2.${100 + i}`);
+      await runInDurableObject(env.SPECTATE.getByName(`match:${match}`), (obj: Spectate) => {
+        const o = obj as unknown as { env: object };
+        o.env = { ...o.env, SPECTATE_MAX_VIEWERS_PER_V6_NET: value };
+      });
+      const viewers: Client[] = [];
+      for (let n = 0; n < 50; n++) viewers.push(await connect(match, "role=view", `2001:db8:1:${n.toString(16)}::1`));
+      const next = await open(match, "role=view", "2001:db8:1:ffff::1");
+      expect(next.status, String(value)).toBe(value === "0" ? 101 : 429);
+      if (next.webSocket) viewers.push(wrapBinary(next.webSocket));
+      for (const c of [publisher, ...viewers]) c.ws.close(1000, "");
+    }
+  });
+
   it("limits how many new matches one address may claim", async () => {
     const perHour = Number(env.SPECTATE_MATCHES_PER_IP_PER_HOUR);
     const ip = "198.51.100.200";
