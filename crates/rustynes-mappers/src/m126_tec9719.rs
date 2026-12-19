@@ -511,11 +511,11 @@ mod tests {
         let mut m = board();
         m.cpu_write(0x8000, 6);
         m.cpu_write(0x6003, 0x0D);
-        m.cpu_write(0xFFF0, 5);
-        assert_eq!(m.cpu_read(0x8000), 10);
+        m.cpu_write(0xFFF0, 0x0D);
+        assert_eq!(m.cpu_read(0x8000), 26);
         m.cpu_write(0x6003, 0x09);
         m.cpu_write(0xC000, 7);
-        assert_eq!(m.cpu_read(0x8000), 10);
+        assert_eq!(m.cpu_read(0x8000), 26);
         m.cpu_write(0x8000, 7);
         assert_eq!(m.cpu_read(0x8000), 14);
     }

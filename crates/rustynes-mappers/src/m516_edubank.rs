@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Mapper 516: `EduBank`'s Brilliant Com Cocoma Pack, an MMC3 clone (AX5202P) and
-//! a PAL (v3.8.0).
+//! Mapper 516: `EduBank`'s board, an MMC3 clone (AX5202P) and a PAL (v3.8.0).
 //!
 //! Written from the vendored `NESdev` page `NES_2.0_Mapper_516` (local mirror of 2026-06-15);
 //! no reference-emulator source was read. The MMC3 is the project's own
@@ -41,8 +40,8 @@ const SAVE_STATE_VERSION: u8 = 1;
 /// The save state's version byte and registers, before the RAM and the MMC3.
 const STATE_HEAD: usize = 2;
 
-/// Mapper 516 (Brilliant Com Cocoma Pack).
-pub struct Cocoma516 {
+/// Mapper 516 (`EduBank`, AX5202P).
+pub struct EduBank516 {
     /// The MMC3 clone: register file and IRQ counter.
     core: Mmc3,
     prg_rom: Box<[u8]>,
@@ -53,7 +52,7 @@ pub struct Cocoma516 {
     outer: u8,
 }
 
-impl Cocoma516 {
+impl EduBank516 {
     /// Construct the board.
     ///
     /// # Errors
@@ -108,7 +107,7 @@ impl Cocoma516 {
     }
 }
 
-impl Mapper for Cocoma516 {
+impl Mapper for EduBank516 {
     fn debug_prg_rom_mut(&mut self) -> Option<&mut [u8]> {
         crate::mapper::debug_rom_slice(&mut self.prg_rom, true)
     }
@@ -208,7 +207,7 @@ impl Mapper for Cocoma516 {
     fn debug_info(&self) -> MapperDebugInfo {
         let mut info = self.core.debug_info();
         info.mapper_id = 516;
-        info.name = "Brilliant Com Cocoma Pack (516)".to_string();
+        info.name = "EduBank AX5202P (516)".to_string();
         info.extra
             .push(("outer".to_string(), format!("{:#04x}", self.outer)));
         info
@@ -269,8 +268,8 @@ mod tests {
         v.into_boxed_slice()
     }
 
-    fn board() -> Cocoma516 {
-        Cocoma516::new(
+    fn board() -> EduBank516 {
+        EduBank516::new(
             banked(512 * 1024, PRG_BANK_8K),
             banked(512 * 1024, CHR_BANK_1K),
             Mirroring::Vertical,

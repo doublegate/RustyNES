@@ -50,7 +50,7 @@ const SAVE_STATE_VERSION: u8 = 1;
 const STATE_HEAD: usize = 2;
 
 /// Mapper 512 (a Sachen board with CHR-RAM and cartridge VRAM).
-pub struct SachenDaheng {
+pub struct SachenVram512 {
     /// The MMC3 clone: register file and IRQ counter.
     core: Mmc3,
     prg_rom: Box<[u8]>,
@@ -65,7 +65,7 @@ pub struct SachenDaheng {
     mode: u8,
 }
 
-impl SachenDaheng {
+impl SachenVram512 {
     /// Construct the board.
     ///
     /// # Errors
@@ -127,7 +127,7 @@ impl SachenDaheng {
     }
 }
 
-impl Mapper for SachenDaheng {
+impl Mapper for SachenVram512 {
     fn debug_prg_rom_mut(&mut self) -> Option<&mut [u8]> {
         crate::mapper::debug_rom_slice(&mut self.prg_rom, true)
     }
@@ -325,8 +325,8 @@ mod tests {
         v.into_boxed_slice()
     }
 
-    fn board() -> SachenDaheng {
-        SachenDaheng::new(
+    fn board() -> SachenVram512 {
+        SachenVram512::new(
             banked(256 * 1024, PRG_BANK_8K),
             banked(128 * 1024, CHR_BANK_1K),
             Mirroring::Vertical,
