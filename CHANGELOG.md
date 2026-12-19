@@ -68,6 +68,10 @@ cycle-accurate core later replaced.
 - **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
   RGB PPUs have no such feature, so a read there now returns ordinary video
   memory, as the NESdev wiki documents. (AO-11)
+- **A Bandai game without a save chip no longer gets a save file.** An NES 2.0
+  mapper 16 (submapper 5) image whose header declares no save memory was given a
+  256-byte EEPROM. Save states of such a game from v3.7.5 and earlier no longer
+  load. (AO-15)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
