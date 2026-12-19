@@ -506,6 +506,14 @@ jobs:
       # ~1 s; no network, no token. `bash` for the same fileMode reason.
       - name: pr-merge-ready selftest
         run: bash scripts/ci/pr-merge-ready-selftest.sh
+      # v3.8.0 (`T-HOMEBREW-HAZARDS`): the homebrew CI action's script, against
+      # a stand-in for the emulator: which inputs it refuses, that a value
+      # reaches the program as one argument and is never run, and what it
+      # returns. The test-rom and hazards commands themselves are unit-tested
+      # (`rom_test`, `hazards`); building the action's release binary here
+      # would add about ten minutes to every pull request for no new coverage.
+      - name: Homebrew CI action selftest
+        run: bash scripts/ci/homebrew-ci-selftest.sh
       # The nesdev wiki mirror's `--pages` refresh (v3.7.4, #704) has a
       # stdlib-only, network-free unittest suite (`fetch` is replaced), which
       # nothing ran until the v3.7.4 audit of #704's final Antigravity round.

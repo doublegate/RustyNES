@@ -252,7 +252,9 @@ the frontend's unit tests cannot obtain the real config path at all
   ([`docs/memory-export-interface.md`](docs/memory-export-interface.md)), and
   `rustynes dump-check` to tell whether a ROM file is the dump it claims to be.
 - **Homebrew testing:** `rustynes hazards` finds the first read that depends on
-  how the console powered on ([`docs/hazards.md`](docs/hazards.md)).
+  how the console powered on ([`docs/hazards.md`](docs/hazards.md)), and
+  `rustynes test-rom`, with a GitHub Action, checks a ROM with Lua assertions
+  and picture and audio goldens ([`docs/homebrew-ci.md`](docs/homebrew-ci.md)).
 - **Audio stems and NSF ripping:** `rustynes stems` writes each channel and the
   expansion chip as its own WAV, sample-aligned with the mix they sum to, and
   `rustynes nsf-rip` finds a game's music driver and writes a verified NSF

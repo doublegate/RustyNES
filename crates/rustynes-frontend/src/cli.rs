@@ -395,6 +395,60 @@ pub enum CliCommand {
         #[arg(long)]
         json: bool,
     },
+
+    /// Run a ROM headless and check it: Lua assertions, and golden hashes of
+    /// the picture and the audio.
+    ///
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`). For a homebrew project's CI. Any error
+    /// the script raises fails the run. `--bless` writes the golden file;
+    /// without it the run is compared with the file. See
+    /// `docs/homebrew-ci.md`.
+    ///
+    /// Exit codes: 0 passed, 4 a check failed, 6 another emulation epoch, 1 an
+    /// error.
+    TestRom {
+        /// The ROM or NSF.
+        #[arg(value_name = "ROM", value_hint = clap::ValueHint::FilePath)]
+        rom: PathBuf,
+
+        /// Frames to run (default: the golden's, else 600).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=crate::rom_test::MAX_FRAMES))]
+        frames: Option<u64>,
+
+        /// A `.rnm` movie to replay.
+        #[arg(long, value_name = "MOVIE", value_hint = clap::ValueHint::FilePath)]
+        movie: Option<PathBuf>,
+
+        /// A Lua script whose assertions must hold (a `scripting` build).
+        #[arg(long, value_name = "LUA", value_hint = clap::ValueHint::FilePath)]
+        script: Option<PathBuf>,
+
+        /// The golden file.
+        #[arg(long, value_name = "JSON", value_hint = clap::ValueHint::FilePath)]
+        golden: Option<PathBuf>,
+
+        /// Write the golden file instead of comparing with it.
+        #[arg(long, requires = "golden")]
+        bless: bool,
+
+        /// When blessing: the frames whose picture to record (default: the
+        /// last).
+        #[arg(
+            long,
+            value_name = "N,N,...",
+            value_delimiter = ',',
+            requires = "bless"
+        )]
+        check_at: Vec<u64>,
+
+        /// Write the checked pictures (PNG) and the audio (WAV) here.
+        #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+        out: Option<PathBuf>,
+
+        /// Refuse to run unless this build has this emulation epoch.
+        #[arg(long, value_name = "N")]
+        epoch: Option<u32>,
+    },
 }
 
 /// What the plain windowed run (no subcommand) should open — the decision
@@ -441,7 +495,8 @@ impl Cli {
     ///   (`--splits-json` already `requires = "splits"` at the clap level.)
     ///
     /// The subcommands (`verify`, `speedrun`, `dump-check`, `patch-regress`,
-    /// `stems`, `nsf-rip`, `hazards`) are not decided here: each declares its ROM as a
+    /// `stems`, `nsf-rip`, `hazards`,
+    /// `test-rom`) are not decided here: each declares its ROM as a
     /// REQUIRED clap argument, so clap itself refuses them without one (exit
     /// 2) before this is reached. `cli::tests` pins both halves.
     ///
@@ -842,6 +897,7 @@ mod tests {
             &["rustynes", "stems"][..],
             &["rustynes", "nsf-rip"][..],
             &["rustynes", "hazards"][..],
+            &["rustynes", "test-rom"][..],
         ] {
             let err = Cli::try_parse_from(argv).unwrap_err();
             assert_eq!(
@@ -985,6 +1041,44 @@ mod tests {
             ["--seeds", "65"],
         ] {
             let args = ["rustynes", "hazards", "g.nes"].iter().chain(&bad);
+            assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn test_rom_parses() {
+        let cli = Cli::try_parse_from([
+            "rustynes",
+            "test-rom",
+            "g.nes",
+            "--golden",
+            "g.json",
+            "--bless",
+            "--check-at",
+            "60,120",
+            "--epoch",
+            "12",
+        ])
+        .expect("parses");
+        match cli.command {
+            Some(CliCommand::TestRom {
+                golden,
+                bless,
+                check_at,
+                epoch,
+                ..
+            }) => {
+                assert_eq!(golden, Some(PathBuf::from("g.json")));
+                assert_eq!((bless, check_at, epoch), (true, vec![60, 120], Some(12)));
+            }
+            other => panic!("expected test-rom, got {other:?}"),
+        }
+        for bad in [
+            &["--bless"][..],
+            &["--golden", "g", "--check-at", "1"][..],
+            &["--frames", "0"][..],
+        ] {
+            let args = ["rustynes", "test-rom", "g.nes"].iter().chain(bad);
             assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
         }
     }

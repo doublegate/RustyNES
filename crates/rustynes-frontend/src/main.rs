@@ -155,6 +155,29 @@ fn main() -> ExitCode {
                 json,
             },
         )),
+        Some(CliCommand::TestRom {
+            rom,
+            frames,
+            movie,
+            script,
+            golden,
+            bless,
+            check_at,
+            out,
+            epoch,
+        }) => ExitCode::from(rustynes_frontend::rom_test::run(
+            &rustynes_frontend::rom_test::RomTestArgs {
+                rom,
+                frames,
+                movie,
+                script,
+                golden,
+                bless,
+                check_at,
+                out,
+                epoch,
+            },
+        )),
         None => run_emulator(
             cli.windowed_launch(),
             &rustynes_frontend::speedrun_host::SpeedrunOptions {

@@ -34,6 +34,11 @@ cycle-accurate core later replaced.
   JSON. Reads that come to nothing (dummy reads, masked bits, a byte saved and
   put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
   MiSTer core's RTL is designed there and deferred.
+- **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew
+  projects** (`T-HOMEBREW-HAZARDS`). Lua assertions, and golden hashes of chosen
+  pictures and all the audio, pinned to an emulation epoch. The action
+  (`.github/actions/homebrew-ci`) needs no secrets and builds RustyNES from the
+  commit you name. See `docs/homebrew-ci.md`.
 - **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): one
   clean program and five that each depend on one part of the power-on state.
 - **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).

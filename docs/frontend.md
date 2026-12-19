@@ -48,6 +48,7 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 | `rustynes nsf-rip <ROM> [--out F.nsf] [--frames N \| --movie M] [--name T] [--artist T] [--copyright T]` | v3.6.0: propose a game's music driver and write a verified NSF (`docs/audio-stems.md`); exit 0 done, 4 no driver / not imageable / not verified, 1 error. |
 | `rustynes patch-regress <ROM> <PATCH> <MOVIE> [--pins TOML]` | v3.7.0: replay a movie recorded on the clean ROM on it and on the BPS-patched ROM, and report the first frame after which they differ and why: a RAM address with both values, else a pixel, else the cycle count (`docs/live-patch-recorder.md`); `--pins` checks the RAM-pin sidecar against the patch's metadata and applies it on the patched side, and a patch that names a sidecar is refused without it; exit 0 no divergence, 4 a divergence reported, 1 an error. |
 | `rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M] [--json]` | v3.8.0: the first read whose result depends on the power-on state: uninitialised RAM, open bus or clock alignment (`docs/hazards.md`); exit 0 none, 4 found, 1 error. |
+| `rustynes test-rom <ROM> [--script L] [--golden G [--bless [--check-at N,...]]] [--frames N] [--movie M] [--out DIR] [--epoch N]` | v3.8.0: Lua assertions and picture/audio goldens for a homebrew project's CI (`docs/homebrew-ci.md`); exit 0 passed, 4 a check failed, 6 another emulation epoch, 1 error. |
 
 ### Bare launch and the desktop app_id (v3.7.2)
 
@@ -90,7 +91,7 @@ overlay a command-line ROM would. The window title is plain `RustyNES` with no
 ROM (also after Close ROM) and `RustyNES - <game>` with one.
 
 The subcommands that read a cartridge (`verify`, `speedrun`, `dump-check`,
-`patch-regress`, `stems`, `nsf-rip`, `hazards`) declare it as a
+`patch-regress`, `stems`, `nsf-rip`, `hazards`, `test-rom`) declare it as a
 required clap argument, so clap refuses them without one (exit 2). `cli::tests` pins that and the
 launch decision; `app::tests` builds `App`s from `Config::default()` with no
 data directory (no display, GPU or audio) to pin the bare state, the 0-byte

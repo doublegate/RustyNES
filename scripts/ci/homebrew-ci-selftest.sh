@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Self-test of the homebrew CI action's script
+# (.github/actions/homebrew-ci/run.sh): what it refuses, what it passes on, and
+# what it returns. Uses a stand-in for the `rustynes` binary that records its
+# arguments, so it needs no build. Pass a real binary to also run the action's
+# two commands on a committed test ROM:
+#
+#   scripts/ci/homebrew-ci-selftest.sh [path/to/rustynes]
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+run_sh=$here/.github/actions/homebrew-ci/run.sh
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+work=$tmp/work
+mkdir -p "$work/build"
+printf 'rom' >"$work/build/my game.nes"
+printf 'lua' >"$work/check.lua"
+printf '{}' >"$work/golden.json"
+printf 'secret' >"$tmp/outside.nes"
+ln -s "$tmp/outside.nes" "$work/link.nes"
+
+# The stand-in prints each argument on a line of its own in brackets, and exits
+# with STUB_<command> (test-rom -> STUB_TEST, hazards -> STUB_HAZARDS).
+cat >"$tmp/rustynes" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >>"$STUB_LOG"
+printf '\n' >>"$STUB_LOG"
+echo "::error::from the script"
+case $1 in
+  test-rom) exit "${STUB_TEST:-0}" ;;
+  hazards) exit "${STUB_HAZARDS:-0}" ;;
+esac
+STUB
+chmod +x "$tmp/rustynes"
+
+failures=0
+# expect NAME STATUS TEXT COMMAND [VAR=VALUE...]: run.sh COMMAND in a clean
+# environment must exit STATUS and print (or log) TEXT.
+expect() {
+  local name=$1 want=$2 text=$3 command=$4 got=0 out
+  shift 4
+  : >"$tmp/log"
+  out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" RUSTYNES_BIN="$tmp/rustynes" \
+    STUB_LOG="$tmp/log" "$@" bash "$run_sh" "$command" 2>&1) || got=$?
+  if [[ $got != "$want" || $out$(cat "$tmp/log") != *"$text"* ]]; then
+    echo "FAIL $name: exit $got, wanted $want and \"$text\""
+    printf '%s\n' "$out" | sed 's/^/    /'
+    sed 's/^/    log: /' "$tmp/log"
+    failures=$((failures + 1))
+  else
+    echo "ok   $name"
+  fi
+}
+
+rom=INPUT_ROM="build/my game.nes"
+
+# Refusals.
+expect "no rom" 1 "rom is required" check
+expect "missing rom" 1 "rom: no such file" check INPUT_ROM=nope.nes
+expect "absolute path" 1 "must be relative" check INPUT_ROM="$tmp/outside.nes"
+expect "path that climbs out" 1 "leaves the workspace" check INPUT_ROM=../outside.nes
+expect "symlink that leads out" 1 "leaves the workspace" check INPUT_ROM=link.nes
+expect "line break" 1 "contains a line break" check INPUT_ROM=$'a\n::warning::x'
+expect "output that climbs out" 1 "output leaves" check "$rom" INPUT_OUTPUT=../out
+expect "frames not a number" 1 "frames must be" check "$rom" INPUT_FRAMES='1; id'
+expect "frames zero" 1 "frames must be" check "$rom" INPUT_FRAMES=0
+expect "frames too many" 1 "frames must be" check "$rom" INPUT_FRAMES=216001
+expect "frames octal" 1 "frames must be" check "$rom" INPUT_FRAMES=010
+expect "hazard-frames too many" 1 "hazard-frames must be" check "$rom" INPUT_HAZARD_FRAMES=36001
+expect "epoch an option" 1 "epoch must be" check "$rom" INPUT_EPOCH=--bless
+expect "hazards unknown" 1 "hazards must be" check "$rom" INPUT_HAZARDS=maybe
+expect "nothing to check" 1 "nothing to check" check "$rom" INPUT_HAZARDS=off
+
+# What is passed on, each value one argument.
+expect "defaults run the hazard finder" 0 "[hazards][$work/build/my game.nes]" test "$rom"
+expect "everything is passed on" 0 \
+  "[test-rom][$work/build/my game.nes][--frames][60][--epoch][12][--script][$work/check.lua][--golden][$work/golden.json][--out][$work/out]" \
+  test "$rom" INPUT_FRAMES=60 INPUT_EPOCH=12 INPUT_SCRIPT=check.lua INPUT_GOLDEN=golden.json \
+  INPUT_OUTPUT=out INPUT_HAZARDS=off
+printf 'rom' >"$work/\$(touch pwned).nes"
+# shellcheck disable=SC2016 # the point is that nothing expands it
+expect "a command substitution stays text" 0 '$(touch pwned).nes]' test 'INPUT_ROM=$(touch pwned).nes'
+if [[ -e pwned || -e $work/pwned ]]; then
+  echo "FAIL a value was run as a command"
+  failures=$((failures + 1))
+fi
+printf 'rom' >"$work/--bless"
+expect "a name like an option stays a path" 0 "[hazards][$work/--bless]" test INPUT_ROM=--bless
+
+# What it returns.
+expect "a failed check" 4 "failed a check" test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=4
+expect "another epoch" 6 "another emulation epoch" test "$rom" INPUT_GOLDEN=golden.json STUB_TEST=6
+expect "both run when the first fails" 4 "[hazards]" test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=4
+expect "a hazard fails by default" 4 "::error title=RustyNES::the ROM depends" test "$rom" STUB_HAZARDS=4
+expect "a hazard can be a warning" 0 "::warning title=RustyNES::the ROM depends" \
+  test "$rom" STUB_HAZARDS=4 INPUT_HAZARDS=warn
+expect "a warning does not hide an error" 1 "hazards could not run" \
+  test "$rom" STUB_HAZARDS=1 INPUT_HAZARDS=warn
+
+# The program's output is bracketed by stop-commands with one random token.
+out=$(env -i PATH="$PATH" GITHUB_WORKSPACE="$work" RUSTYNES_BIN="$tmp/rustynes" \
+  STUB_LOG="$tmp/log" "$rom" bash "$run_sh" test)
+token=$(sed -n 's/^::stop-commands::\([0-9a-f]\{32\}\)$/\1/p' <<<"$out")
+if [[ -n $token && $out == *"::stop-commands::$token"*"::error::from the script"*"::$token::"* ]]; then
+  echo "ok   the program cannot issue workflow commands"
+else
+  echo "FAIL the program's output is not bracketed"
+  failures=$((failures + 1))
+fi
+
+# With a real binary: the clean ROM passes, the one with a hazard fails.
+if [[ -n ${1:-} ]]; then
+  real=$(realpath -- "$1")
+  cp "$here/tests/roms/hazards/clean.nes" "$here/tests/roms/hazards/uninit_ram.nes" "$work/"
+  cat >"$work/real.lua" <<'LUA'
+emu.onFrame(function()
+  assert(emu.read(0x11) <= 60, "the NMI handler counts frames")
+end)
+LUA
+  expect "real: a clean ROM passes" 0 "PASS: 60 frames" test RUSTYNES_BIN="$real" \
+    INPUT_ROM=clean.nes INPUT_SCRIPT=real.lua INPUT_FRAMES=60 INPUT_HAZARD_FRAMES=20 INPUT_OUTPUT=o
+  grep -q '"hazards": \[\]' "$work/o/hazards.json" || {
+    echo "FAIL no JSON report"
+    failures=$((failures + 1))
+  }
+  expect "real: a hazard fails" 4 "uninitialised RAM: HAZARD" test RUSTYNES_BIN="$real" \
+    INPUT_ROM=uninit_ram.nes INPUT_HAZARD_FRAMES=20
+fi
+
+if ((failures)); then
+  echo "$failures failed"
+  exit 1
+fi
+echo "homebrew-ci self-test passed"
