@@ -19,7 +19,7 @@
 //! Bank 14 is never mapped at `$C000`, where the RAM is; it stays reachable
 //! through the `$6000` window like the other fifteen.
 //!
-//! "Mirroring is hard-wired (to Vertical)", so it is the header's here. The page
+//! "Mirroring is hard-wired (to Vertical)", whatever the header says. The page
 //! notes that the conversion still writes the FDS sound registers, which the
 //! cartridge does not have; no expansion sound is modelled.
 //!
@@ -54,8 +54,6 @@ pub struct WhirlwindLh32 {
     wram: Box<[u8]>,
     /// The header's battery bit: whether `wram` is a save.
     battery: bool,
-    /// The header's mirroring; no register changes it.
-    mirroring: Mirroring,
     /// The 8 KiB PRG-ROM bank at `$6000`.
     prg_6000: u8,
 }
@@ -67,12 +65,7 @@ impl WhirlwindLh32 {
     ///
     /// [`MapperError::Invalid`] when PRG is not a multiple of 8 KiB of at least
     /// 128 KiB, or the image carries CHR-ROM.
-    pub fn new(
-        prg_rom: Box<[u8]>,
-        chr_rom: &[u8],
-        mirroring: Mirroring,
-        battery: bool,
-    ) -> Result<Self, MapperError> {
+    pub fn new(prg_rom: Box<[u8]>, chr_rom: &[u8], battery: bool) -> Result<Self, MapperError> {
         if prg_rom.len() < 128 * 1024 || !prg_rom.len().is_multiple_of(PRG_BANK_8K) {
             return Err(MapperError::Invalid(format!(
                 "mapper 125 PRG-ROM size {} is not a multiple of 8 KiB of at least 128 KiB",
@@ -91,7 +84,6 @@ impl WhirlwindLh32 {
             vram: vec![0u8; 2 * NAMETABLE_SIZE].into_boxed_slice(),
             wram: vec![0u8; WRAM_SIZE].into_boxed_slice(),
             battery,
-            mirroring,
             prg_6000: 0,
         })
     }
@@ -118,12 +110,21 @@ impl Mapper for WhirlwindLh32 {
         crate::mapper::debug_rom_slice(&mut self.prg_rom, true)
     }
 
-    /// The work RAM, when the header says a battery keeps it.
+    /// The work RAM, with or without a battery: a host's memory map shows it.
     fn sram(&self) -> &[u8] {
-        if self.battery { &self.wram } else { &[] }
+        &self.wram
     }
 
     fn sram_mut(&mut self) -> &mut [u8] {
+        &mut self.wram
+    }
+
+    /// The same RAM, when the header says a battery keeps it.
+    fn save_data(&self) -> &[u8] {
+        if self.battery { &self.wram } else { &[] }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
         if self.battery {
             &mut self.wram
         } else {
@@ -137,11 +138,6 @@ impl Mapper for WhirlwindLh32 {
 
     fn caps(&self) -> MapperCaps {
         MapperCaps::NONE
-    }
-
-    /// "Mirroring is hard-wired (to Vertical)" (`INES_Mapper_125`).
-    fn has_hardwired_mirroring(&self) -> bool {
-        true
     }
 
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
@@ -191,8 +187,9 @@ impl Mapper for WhirlwindLh32 {
         }
     }
 
+    /// "Mirroring is hard-wired (to Vertical)" (`INES_Mapper_125`).
     fn current_mirroring(&self) -> Mirroring {
-        self.mirroring
+        Mirroring::Vertical
     }
 
     fn debug_info(&self) -> MapperDebugInfo {
@@ -264,13 +261,7 @@ mod tests {
     }
 
     fn board() -> WhirlwindLh32 {
-        WhirlwindLh32::new(
-            banked(128 * 1024, PRG_BANK_8K),
-            &[],
-            Mirroring::Vertical,
-            true,
-        )
-        .unwrap()
+        WhirlwindLh32::new(banked(128 * 1024, PRG_BANK_8K), &[], true).unwrap()
     }
 
     #[test]
@@ -297,10 +288,23 @@ mod tests {
         assert_eq!(m.cpu_read(0x8000), 12);
     }
 
+    /// "Mirroring is hard-wired (to Vertical)", whatever the header says.
     #[test]
-    fn m125_mirroring_is_the_headers_and_bad_images_are_refused() {
-        assert_eq!(board().current_mirroring(), Mirroring::Vertical);
-        let new = |prg, chr: &[u8]| WhirlwindLh32::new(prg, chr, Mirroring::Vertical, false);
+    fn m125_mirroring_is_vertical_under_either_header() {
+        for flags6 in [0xD0, 0xD1u8] {
+            let mut img = vec![0u8; 16 + 128 * 1024];
+            img[..8].copy_from_slice(&[0x4E, 0x45, 0x53, 0x1A, 8, 0, flags6, 0x70]);
+            let (_cart, mut m) = crate::parse(&img).unwrap();
+            assert_eq!(m.current_mirroring(), Mirroring::Vertical, "{flags6:#04x}");
+            m.ppu_write(0x2000, 0x77);
+            assert_eq!((m.ppu_read(0x2800), m.ppu_read(0x2400)), (0x77, 0));
+            assert!(!m.has_hardwired_mirroring(), "no header bit to correct");
+        }
+    }
+
+    #[test]
+    fn m125_refuses_bad_images() {
+        let new = |prg, chr: &[u8]| WhirlwindLh32::new(prg, chr, false);
         assert!(new(banked(0x1_E000, PRG_BANK_8K), &[]).is_err());
         assert!(new(banked(0x2_0000, PRG_BANK_8K), &[0; 0x2000]).is_err());
     }

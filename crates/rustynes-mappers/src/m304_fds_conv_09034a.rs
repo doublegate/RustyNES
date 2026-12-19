@@ -18,8 +18,9 @@
 //!
 //! **Address arithmetic.** "On games with only 32 KiB ROM, $6000-$7FFF will (as
 //! usual) wrap to banks #0 and #1", so the bank number is taken modulo the image's
-//! 8 KiB count. A 40 KiB UNIF dump has only bank 4; `unif.rs` repeats it, so bank
-//! 5 reads the same.
+//! 8 KiB count. A 40 KiB image has only bank 4, its own 8 KiB chip, which answers
+//! for bank 5 too: `unif.rs` repeats the chip of a UNIF file, and the read does the
+//! same for a NES 2.0 file of that size.
 //!
 //! **IRQ.** "When enabled, IRQ counter increases on every M2 cycle until it reaches
 //! 5750, upon which an IRQ is fired." The line stays asserted until `$4068` is
@@ -167,7 +168,10 @@ impl Mapper for FdsConv09034a {
         match addr {
             0x4042..=0x4055 => 0xFF,
             0x6000..=0x7FFF => {
-                let bank = (4 | usize::from(self.bank5)) % (self.prg_rom.len() / PRG_BANK_8K);
+                let bank = match self.prg_rom.len() / PRG_BANK_8K {
+                    5 => 4,
+                    count => (4 | usize::from(self.bank5)) % count,
+                };
                 self.prg_rom[bank * PRG_BANK_8K + usize::from(addr - 0x6000)]
             }
             0x8000..=0xFFFF => self.prg_rom[usize::from(addr - 0x8000)],
@@ -347,6 +351,12 @@ mod tests {
         assert_eq!((m.cpu_read(0x6000), m.cpu_read(0x8000)), (5, 0));
         m.cpu_write(0x4027, 0xFE);
         assert_eq!(m.cpu_read(0x6000), 4);
+        // 40 KiB: the 8 KiB chip answers for both banks, whether the image is a
+        // UNIF file (`unif.rs` repeats the chip) or a NES 2.0 file of that size.
+        let mut one_chip = with(40 * 1024);
+        assert_eq!(one_chip.cpu_read(0x6000), 4);
+        one_chip.cpu_write(0x4027, 1);
+        assert_eq!(one_chip.cpu_read(0x6000), 4, "bank 5 repeats bank 4");
         let mut small = with(32 * 1024);
         assert_eq!(small.cpu_read(0x6000), 0, "32 KiB wraps to banks 0 and 1");
         small.cpu_write(0x4027, 1);

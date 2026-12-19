@@ -1775,6 +1775,11 @@ synthesized image repeats it on 55, 283 and 304, as 283's page describes; every
 other board keeps its zero padding. `UNL-SMB2J` names several boards; only
 304's is built, and an image larger than 48 KiB is refused.
 
+**Work RAM.** The eight boards with PRG-RAM (55, 103, 125, 167, 190, 329, 346,
+522) always map it, and always describe it to a host through `sram()`, so the
+libretro memory map has it. It is a battery save (`save_data()`) only when the
+header says so.
+
 **Headers that are wrong rather than boards.** The wiki calls these numbers
 duplicates, so they stay refused: 129 is 58, 160 is 90, 248 is 115, 251 is 45
 and 255 is 225. Re-headered, the local dumps of 160, 248 and 255 run on those

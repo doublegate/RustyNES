@@ -106,12 +106,21 @@ impl Mapper for KaiserKs7012 {
         crate::mapper::debug_rom_slice(&mut self.prg_rom, true)
     }
 
-    /// The work RAM, when the header says a battery keeps it.
+    /// The work RAM, with or without a battery: a host's memory map shows it.
     fn sram(&self) -> &[u8] {
-        if self.battery { &self.wram } else { &[] }
+        &self.wram
     }
 
     fn sram_mut(&mut self) -> &mut [u8] {
+        &mut self.wram
+    }
+
+    /// The same RAM, when the header says a battery keeps it.
+    fn save_data(&self) -> &[u8] {
+        if self.battery { &self.wram } else { &[] }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
         if self.battery {
             &mut self.wram
         } else {

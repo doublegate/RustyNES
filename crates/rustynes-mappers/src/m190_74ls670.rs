@@ -131,12 +131,21 @@ impl Mapper for Ls670M190 {
         crate::mapper::debug_rom_slice(&mut self.chr_rom, true)
     }
 
-    /// The work RAM, when the header says a battery keeps it.
+    /// The work RAM, with or without a battery: a host's memory map shows it.
     fn sram(&self) -> &[u8] {
-        if self.battery { &self.wram } else { &[] }
+        &self.wram
     }
 
     fn sram_mut(&mut self) -> &mut [u8] {
+        &mut self.wram
+    }
+
+    /// The same RAM, when the header says a battery keeps it.
+    fn save_data(&self) -> &[u8] {
+        if self.battery { &self.wram } else { &[] }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
         if self.battery {
             &mut self.wram
         } else {
@@ -312,7 +321,7 @@ mod tests {
         let mut m = board();
         m.cpu_write(0x7FFF, 0x5A);
         assert_eq!(m.cpu_read(0x7FFF), 0x5A);
-        assert!(m.sram().is_empty(), "not battery backed");
+        assert!(m.save_data().is_empty(), "not battery backed");
         assert_eq!(m.current_mirroring(), Mirroring::Vertical);
         let mut img = vec![0u8; 16 + 0x4000 + 0x2000];
         img[..8].copy_from_slice(&[0x4E, 0x45, 0x53, 0x1A, 1, 1, 0xE0, 0xB0]);

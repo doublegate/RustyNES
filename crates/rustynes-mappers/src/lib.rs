@@ -1793,7 +1793,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         125 => Box::new(
-            WhirlwindLh32::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+            WhirlwindLh32::new(prg_rom, &chr_rom, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
