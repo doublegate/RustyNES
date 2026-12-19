@@ -321,7 +321,7 @@ class AudioPacingTest {
         assertTrue(src.contains("val remainingMs = audio.paceDelayNanos(System.nanoTime() - start) / 1_000_000"))
     }
 
-    /** v3.8.0: audio queued before an interruption is dropped at the next write,
+    /** v3.7.6: audio queued before an interruption is dropped at the next write,
      *  even when focus came back first, and only by the thread that owns the queue. */
     @Test
     fun losing_focus_drops_what_was_queued() {

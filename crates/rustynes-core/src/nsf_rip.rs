@@ -435,7 +435,7 @@ fn common_prefix<'a>(mut chains: impl Iterator<Item = &'a [u32]>) -> Vec<u32> {
 /// calls "load a channel" four times), and proposing it as `play` would make an
 /// NSF that plays nothing. What tells them apart is what one call does: a driver
 /// writes several channels, so some call must have written registers of at least
-/// two. A one-channel driver is refused with the helpers, as before v3.8.0.
+/// two. A one-channel driver is refused with the helpers, as before v3.7.6.
 ///
 /// That question reads the whole trace, so `drivers` keeps the answer for each
 /// routine from one frame to the next.

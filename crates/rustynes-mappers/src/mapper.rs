@@ -1552,7 +1552,7 @@ mod caps_tests {
         assert!(checked > 150, "only {checked} boards were checked");
     }
 
-    /// v3.8.0 (`T-DEBUGGER-MMC5-SPLIT-PEEK`): a nametable view must not change
+    /// v3.7.6 (`T-DEBUGGER-MMC5-SPLIT-PEEK`): a nametable view must not change
     /// the machine. For every parsable mapper, after the same register writes as
     /// the CHR check above and with a pattern access last (which is what arms
     /// mapper 163's A9 latch), `nametable_peek` returns what `nametable_fetch`

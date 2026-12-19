@@ -115,11 +115,11 @@ callbacks after every emulated frame. The client sees two threads, `6502`
 | | |
 | --- | --- |
 | Breakpoints | `setBreakpoints` on the script's path: line breakpoints, answered in request order. A line in the script is reported verified as given; a line with no code never stops (breakpoints are not moved, since a script's functions are not all loaded when its breakpoints arrive). Line 0, a non-number or a line past the script's end is answered unverified |
-| Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); a step that leaves the callback (`stepOut` from its outermost frame, `next` past its last line) ends at the next line of the script that runs: the next callback of the same frame, or the next frame's first. Since v3.8.0 a step belongs to its function and coroutine: a tail call is stepped over like any call, resuming a coroutine does not stop inside it, a yield returns to the code that resumed it, and `next` on `emu.frameadvance()` ends on the `emu.run` driver's next line, one frame later. `pause` with `threadId: 2` stops the script at its next line without stopping the machine first, and without ending a step of the 6502 |
+| Stepping | `next` (stays in the function or returns to a caller), `stepIn` (the next line of the script, entering calls), `stepOut` (the next line in a caller); a step that leaves the callback (`stepOut` from its outermost frame, `next` past its last line) ends at the next line of the script that runs: the next callback of the same frame, or the next frame's first. Since v3.7.6 a step belongs to its function and coroutine: a tail call is stepped over like any call, resuming a coroutine does not stop inside it, a yield returns to the code that resumed it, and `next` on `emu.frameadvance()` ends on the `emu.run` driver's next line, one frame later. `pause` with `threadId: 2` stops the script at its next line without stopping the machine first, and without ending a step of the 6502 |
 | Stack | every Lua frame, innermost first (`startFrame` / `levels` page it); frames in the script carry its source and line, the sandbox's own Lua and host functions are shown as `subtle` frames with no source |
-| Variables | Locals and Upvalues per frame (`_ENV` left out); tables expand, array part first, at most 256 entries; a frame shows at most 200 of each. A list that was cut ends in an entry named `...` (v3.8.0) |
+| Variables | Locals and Upvalues per frame (`_ENV` left out); tables expand, array part first, at most 256 entries; a frame shows at most 200 of each. A list that was cut ends in an entry named `...` (v3.7.6) |
 | Evaluate | a name (the innermost local, then an upvalue, then a global in the frame's own `_ENV`) or a dotted path such as `player.pos.x`, in a Lua frame (no `frameId`: the innermost); the 6502's frame is refused |
-| Output | the script's `print` / `emu.log` arrive as `output` events (category `stdout`), and what it printed before a stop arrives before that `stopped` event; a script error arrives as `stderr`, followed by a `thread` event (`exited`, thread 2), after which the thread is gone from `threads` and the program runs on. The thread also exits when the script has nothing left to run: no callback was registered, or its `emu.run` driver returned (v3.8.0) |
+| Output | the script's `print` / `emu.log` arrive as `output` events (category `stdout`), and what it printed before a stop arrives before that `stopped` event; a script error arrives as `stderr`, followed by a `thread` event (`exited`, thread 2), after which the thread is gone from `threads` and the program runs on. The thread also exits when the script has nothing left to run: no callback was registered, or its `emu.run` driver returned (v3.7.6) |
 
 **How a stop works.** A Lua stop is served inside the script, on the Lua
 hook's own stack, because that is the only place the script's frame exists:
@@ -131,7 +131,7 @@ until the script resumes, and 6502 breakpoint requests (`setBreakpoints` on a
 C source, function and instruction breakpoints) are queued and answered when
 it does, in order, before any later stop is reported. Resuming, by `continue`
 or a step, resumes every thread, so a step the 6502 was in the middle of ends
-there without a stop of its own (v3.8.0; before, it went on and stopped later).
+there without a stop of its own (v3.7.6; before, it went on and stopped later).
 Stepping the `Lua` thread while the machine is stopped at
 a 6502 breakpoint arms a step and runs the machine until the script's next
 line (reported with reason `step`). A `disconnect` at a Lua stop ends the session there: requests queued at
@@ -141,7 +141,7 @@ the adapter back rather than letting script output pile up in memory.
 
 A client that counts lines or columns from 0 (`linesStartAt1: false`,
 `columnsStartAt1: false` in `initialize`) is converted for at the connection's
-two ends, for C and Lua sources alike (v3.8.0). Script lines are counted as
+two ends, for C and Lua sources alike (v3.7.6). Script lines are counted as
 Lua's lexer counts them, a lone carriage return included.
 
 **What a debug session costs, and what it leaves alone.** The Lua sandbox
@@ -199,7 +199,7 @@ One client, loopback only (a non-loopback address is refused). Packets:
 `qSupported`, `QStartNoAckMode`, `qXfer:features:read:target.xml`, `?`, `g`,
 `p`, `m`, `Z0`/`Z1`, `z0`/`z1`, `c`, `s`, `vCont`, the `0x03` interrupt,
 `k`, `D`. `vCont` takes a list of actions (`vCont;s:1;c`) and applies the
-leftmost one for thread 1 (v3.8.0). `G`, `P`, `M` and `X` answer `E01`: the stub is read-only.
+leftmost one for thread 1 (v3.7.6). `G`, `P`, `M` and `X` answer `E01`: the stub is read-only.
 
 The target description numbers `a x y p s pc` as registers 0-5, which are
 llvm-mos's DWARF numbers for them. With an llvm-mos ELF it adds the imaginary
@@ -436,7 +436,7 @@ stimulus the fixtures do not have), and the stems writer's directory sync.
   function); disassembly (`disassemble`); data breakpoints and watchpoints;
   conditional and hit-count breakpoints.
 - FDS and NSF images (`launch` takes iNES / NES 2.0 only).
-- Lua, what is left of `T-LUA-DAP-FOLLOWUPS` (v3.8.0): Lua records that a call
+- Lua, what is left of `T-LUA-DAP-FOLLOWUPS` (v3.7.6): Lua records that a call
   was a tail call and no more, so stepping over a tail call from a function that
   was itself tail-called with the same function (a loop written as
   `return loop(n - 1)`, from its second round on) stops in the next round; and

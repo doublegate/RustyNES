@@ -142,7 +142,7 @@ closes it on the native backend:
   | the `comm.*` outbound queue, between host drains | 16 MiB | not queued; `httpGet` / `httpPost` / `ws_open` / `mmfRead` return 0 |
   | the script's memory-mapped files (names plus mapped regions, header and page rounding included; v3.5.0) | 16 MiB and 256 names | write dropped |
   | inbound WebSocket text the frame thread has not drained (v3.5.0) | 4 MiB, then the socket is not read until it drains; one message or frame at most 1 MiB | a larger message closes the socket |
-  | outbound WebSocket text waiting for the socket (v3.8.0) | 4 MiB and 1,024 messages | message dropped, socket kept; the first drop is reported on stderr |
+  | outbound WebSocket text waiting for the socket (v3.7.6) | 4 MiB and 1,024 messages | message dropped, socket kept; the first drop is reported on stderr |
   | a `userdata` key / value | 4 KiB / 1 MiB | Lua error |
   | the `userdata` store | 16 MiB and 65,536 keys | Lua error |
 
@@ -522,7 +522,7 @@ already uses), and the script still never holds the socket:
   message (or frame) is at most 1 MiB; a larger one closes the socket. While
   4 MiB of inbound text waits for the frame thread to drain it, the socket is
   not read at all, so a server that floods it is held back by its own TCP
-  window rather than by this process's memory. Outbound (since v3.8.0), at
+  window rather than by this process's memory. Outbound (since v3.7.6), at
   most 1,024 messages and 4 MiB of text wait for the socket, also while it is
   still connecting. When either is reached `ws_send` drops the new message:
   the socket stays open, the messages already waiting go out in order, and

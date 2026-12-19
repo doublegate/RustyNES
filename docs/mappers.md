@@ -286,7 +286,7 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   inter-block gaps between them. Reads stream this wire image; the controller's
   gap-skip hides the gap + start mark from the CPU (first byte delivered is the
   block's first real byte).
-- **Writing a block (v3.8.0).** A write goes to the wire image wherever the
+- **Writing a block (v3.7.6).** A write goes to the wire image wherever the
   head is, as Brad Taylor's *FDS technical reference* describes the RP2C33:
   - **The gap.** In write mode with `$4025.D6` clear "a stream of 0's is written
     to the disk": the head moves and zeros land, with no transfer flag
@@ -350,7 +350,7 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   `HEAD_RESEEK_CYCLES` not-ready window with a position-dependent seek. **With the
   model disabled (the default) a non-writing `.fds` run is byte-identical** to
   prior releases; the model state round-trips the **v4** save-state tail.
-- **The save state carries the wire (v3.8.0, FDS state version 6)** when it
+- **The save state carries the wire (v3.7.6, FDS state version 6)** when it
   holds written bytes, in a region whose length never changes. v4 and v5 states
   load with the wire rebuilt and the head moved to the same place. Every
   position in a state is cut to the disk, and a wire longer than this disk's
@@ -378,7 +378,7 @@ count that fits must still match the blob's own length exactly. Pinned by
 which is red only when the mapper tests run on a 32-bit target — the host suite
 and the host-run `save_state` fuzz target could not see this.
 
-### FDS registers and audio against hardware (v3.8.0)
+### FDS registers and audio against hardware (v3.7.6)
 
 `T-FDS-WIKI-DIVERGENCE`. Each item names what settles it; the pages and their
 revisions are in `docs/accuracy-ledger.md`, "The FDS batch".

@@ -57,7 +57,7 @@
 //!
 //! - **Byte-stream disk medium with per-block CRC-16 on write**: reads present a
 //!   synthesized wire image (gap / `$80` start mark / block / CRC-16-KERMIT),
-//!   and writes go to that image wherever the head is. Since v3.8.0 the
+//!   and writes go to that image wherever the head is. Since v3.7.6 the
 //!   controller's CRC register is modelled: it sends a block's CRC when the
 //!   program asks for it (`$4025.D4`), zeros fill a gap being written, and the
 //!   raw `.fds` side is read back from the medium when the drive stops.
@@ -359,7 +359,7 @@ const WIRE_TRAILING_GAP: usize = 100;
 /// 61,380 with the gaps below. A side whose image is longer keeps its length.
 const WIRE_CAPACITY: usize = 72_300;
 
-/// The gaps of the wire image before v3.8.0 (lead-in, then between blocks),
+/// The gaps of the wire image before v3.7.6 (lead-in, then between blocks),
 /// needed to place the head of a v4 or v5 save state.
 const LEGACY_WIRE_GAPS: (usize, usize) = (200, 100);
 
@@ -1390,7 +1390,7 @@ impl FdsAudio {
         flags |= u16::from(self.mod_env_disabled) << 5;
         flags |= u16::from(self.mod_env_increase) << 6;
         flags |= u16::from(self.mod_halt) << 7;
-        // Clear in every blob from before v3.8.0, where it did nothing.
+        // Clear in every blob from before v3.7.6, where it did nothing.
         flags |= u16::from(self.mod_force) << 8;
         out.extend_from_slice(&flags.to_le_bytes());
     }
@@ -2946,7 +2946,7 @@ impl Fds {
 ///   run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, i.e.
 ///   no watchdog IRQ until the program next writes `$4023` with D7 set (the
 ///   BIOS writes `$83` on every reset). v3 and older stay refused.
-/// - v6 (v3.8.0, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
+/// - v6 (v3.7.6, `T-FDS-STATE-WIRE-EDITS`): appends the **wire** tail
 ///   ([`FDS_V6_FIXED_LEN`] plus a region): the CRC register, the volume gain the
 ///   output has latched, the wire image's length, or 0 when
 ///   it is exactly what the raw side builds, then the region's length, then
@@ -4676,7 +4676,7 @@ mod tests {
     #[test]
     fn master_volumes_are_exact_ratios() {
         // 2/3, 2/4 and 2/5 of the full level, to the unit of the output scale:
-        // every table value and gain keeps a level of its own. Before v3.8.0
+        // every table value and gain keeps a level of its own. Before v3.7.6
         // the level was rounded down to a whole DAC step first, so a quiet wave
         // lost steps (62 and 61 at gain 1 and 2/5 were both 24).
         let mut a = FdsAudio::default();
@@ -4789,7 +4789,7 @@ mod tests {
             fds.notify_cpu_cycle();
         }
         let blob = fds.save_state();
-        assert_eq!(blob[0], 6, "FDS save version is 6 (v3.8.0 wire tail)");
+        assert_eq!(blob[0], 6, "FDS save version is 6 (v3.7.6 wire tail)");
 
         let mut fresh = make_device(2);
         fresh.load_state(&blob).unwrap();
@@ -5280,7 +5280,7 @@ mod tests {
         let blob = fds.save_state();
         assert_eq!(
             blob[0], 6,
-            "FDS save version bumped to 6 (v3.8.0 wire tail)"
+            "FDS save version bumped to 6 (v3.7.6 wire tail)"
         );
 
         let mut fresh = make_device(2);
@@ -5414,7 +5414,7 @@ mod tests {
         assert_eq!(fds.reseek_window_cycles(), MOTOR_SPIN_UP_CYCLES);
     }
 
-    // --- v3.8.0: blocks written the way the BIOS writes them ---
+    // --- v3.7.6: blocks written the way the BIOS writes them ---
 
     /// A one-side disk holding `files` (each a file header and its data), with
     /// `tail` right after the last block.

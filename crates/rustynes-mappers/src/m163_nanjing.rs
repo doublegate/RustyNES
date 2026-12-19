@@ -250,7 +250,7 @@ impl Mapper for Nanjing163 {
         None
     }
 
-    /// CIRAM, without the A9 latch a real fetch takes: until v3.8.0 the
+    /// CIRAM, without the A9 latch a real fetch takes: until v3.7.6 the
     /// debugger's nametable view took it, and so could change which CHR half
     /// the next pattern fetch read.
     fn nametable_peek(&mut self, _addr: u16) -> Option<u8> {
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(m.ppu_read(0x0010), 0x11, "auto-switch off: PPU A12");
     }
 
-    /// v3.8.0: the debugger peeks nametables while the game runs. With auto-switch
+    /// v3.7.6: the debugger peeks nametables while the game runs. With auto-switch
     /// on and A13 low, a peek must not latch A9 as a fetch does, or opening the
     /// view would change which table the next pattern fetch reads.
     #[test]

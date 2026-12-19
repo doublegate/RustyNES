@@ -25,6 +25,8 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
+
 ### Fixed
 
 - **In-game saves to Famicom Disk System disks failed with ERR 24, and now
@@ -96,6 +98,9 @@ cycle-accurate core later replaced.
   - Clients that number lines or columns from 0 are converted for, and scripts
     with carriage-return line ends take breakpoints on every line.
   - A list of variables that was cut says so.
+- **`nsf-rip` finds more drivers and inits.** A music driver or a setup routine
+  that the game calls several times is found, and one in RAM no longer stops the
+  rip: the no-op init is kept (#774 and this release's own fix).
 
 ### Changed
 

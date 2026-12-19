@@ -873,7 +873,7 @@ const WS_MAX_MESSAGE: usize = 1024 * 1024;
 /// oldest); this bounds the step before it, the channel to the frame thread.
 const WS_INBOUND_BUDGET: usize = 4 * 1024 * 1024;
 
-/// v3.8.0 (`T-SCRIPT-WS-BOUNDS`) — how many outbound messages may wait for the
+/// v3.7.6 (`T-SCRIPT-WS-BOUNDS`) — how many outbound messages may wait for the
 /// socket thread. With [`WS_OUTBOUND_BUDGET`] it bounds what a script that
 /// sends faster than the peer reads can make this process hold; the count is
 /// separate because empty messages cost memory too and never reach the bytes.

@@ -1371,7 +1371,7 @@ fn attr(attrs: &[(String, String)], key: &str) -> Option<String> {
 ///
 /// Linear in the input, which is a user-chosen DAT of up to 64 MiB. An entity
 /// never contains `&`, so the search for its `;` stops at the next `&` as well.
-/// Until v3.8.0 it ran on to the next `;` however far away, so a long run of
+/// Until v3.7.6 it ran on to the next `;` however far away, so a long run of
 /// `&` with the `;` at its end was scanned once per `&` (`T-DUMPCHECK-UNESCAPE`).
 fn unescape(s: &str) -> String {
     if !s.contains('&') {
@@ -1436,7 +1436,7 @@ fn parse_hex_32(s: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
 
-    /// `unescape` as it was before v3.8.0, kept as the oracle for the linear
+    /// `unescape` as it was before v3.7.6, kept as the oracle for the linear
     /// one below.
     fn unescape_quadratic(s: &str) -> String {
         let mut out = String::with_capacity(s.len());

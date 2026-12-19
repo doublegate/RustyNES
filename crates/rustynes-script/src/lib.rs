@@ -283,7 +283,7 @@ impl ScriptEngine {
         self.inner.load_chunk(src, chunk_name)
     }
 
-    /// v3.8.0 — whether [`Self::on_frame`] has anything of the script's to run:
+    /// v3.7.6 — whether [`Self::on_frame`] has anything of the script's to run:
     /// a per-frame, memory, interrupt or breakpoint callback, or an `emu.run`
     /// driver that has not finished. A debugger ends the script's thread when
     /// it has not.

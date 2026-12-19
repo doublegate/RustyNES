@@ -14,7 +14,7 @@
 //!
 //! Presentation-only — nothing here touches emulation or the determinism contract.
 
-// v3.8.0 (`T-HDPACK-REGULAR-FILE`) -- the desktop's bounded, regular-file-only
+// v3.7.6 (`T-HDPACK-REGULAR-FILE`) -- the desktop's bounded, regular-file-only
 // reader, compiled from its own source file rather than copied, as the mobile
 // bridge does with the equalizer. The frontend depends on this crate (and only
 // with its `hd-pack` feature), so the dependency cannot run the other way. Only

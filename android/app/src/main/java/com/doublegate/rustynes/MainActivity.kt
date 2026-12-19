@@ -1257,7 +1257,7 @@ private class AudioPlayer(sampleRate: Int, private val audioManager: AudioManage
      */
     fun writeBytes(bytes: ByteArray) {
         if (queueStale) {
-            // Kept, it played as a stale fragment when focus came back (v3.8.0).
+            // Kept, it played as a stale fragment when focus came back (v3.7.6).
             queueStale = false
             queue.clear()
         }

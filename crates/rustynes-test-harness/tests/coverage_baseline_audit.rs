@@ -4,7 +4,7 @@
 //! `external_coverage.rs` compares each staged commercial ROM with a baseline
 //! named after the ROM's path. The ROMs are private, so CI runs none of them, and
 //! a baseline whose ROM was renamed or never staged is simply never read. In
-//! v3.8.0 that was true of 82 of 926 files. 53 were left behind by a rename: the
+//! v3.7.6 that was true of 82 of 926 files. 53 were left behind by a rename: the
 //! same ROM, by SHA-256, had a baseline under its current name. They were
 //! removed. The other 29 cover ROMs that were not staged on the maintainer's
 //! machine. 11 of those were staged again and refreshed, and 18 are kept as they
