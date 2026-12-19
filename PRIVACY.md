@@ -1,7 +1,7 @@
 # RustyNES privacy policy
 
-Effective from v3.5.0 (the TURN relay switched back on; the previous version
-was effective 2026-10-19, v3.4.1). Published at
+Effective from v3.8.0 (online challenges added; the previous version was
+effective from v3.5.0). Published at
 <https://doublegate.github.io/RustyNES/privacy/>; the source is `PRIVACY.md` in
 the [RustyNES repository](https://github.com/doublegate/RustyNES), and its
 history there is the record of every change.
@@ -11,11 +11,14 @@ history there is the record of every change.
 - RustyNES is an emulator that runs on your device. Playing a game sends
   nothing anywhere. There are no accounts, no analytics, no advertising and no
   tracking.
-- Three **optional** online features use services the maintainer runs on
-  Cloudflare: online netplay (the lobby and a relay), and RetroAchievements in
-  the **web** version. They are used only when you start one of them.
+- Four **optional** online features use services the maintainer runs on
+  Cloudflare: online netplay (the lobby and a relay), RetroAchievements in
+  the **web** version, and online challenges in the desktop app. They are used
+  only when you start one of them.
 - Those services keep no personal data beyond what they need for at most two
-  hours to stop abuse (described below), and they never store or log your
+  hours to stop abuse (described below), except a run you choose to send to an
+  online challenge, with the name you put on it, which is public and is deleted
+  at most two weeks after you send it. They never store or log your
   RetroAchievements password or token.
 - The services are **public**: they run at a `*.workers.dev` address anyone on
   the Internet can reach. Nothing you send them is private from the other
@@ -80,6 +83,29 @@ through the relay, in builds that point at the hosted services.
   (a salted SHA-256 hash) limits connections per address: in memory for one
   minute per match; and, for a host claiming a new match, in the services'
   budget counter for one hour (deleted within two), as for TURN credentials.
+
+### Online challenges (v3.8.0)
+
+Used only in the desktop app, only after you turn on "Use the online challenge
+service" in the Ghost Race window (it is off by default), and only when you press
+one of its buttons.
+
+- **It receives:** your IP address; a fingerprint (SHA-256 hash) of the game file;
+  the goal and limit of the challenge; and, when you send a run, the display name
+  you chose and the run itself: every controller input from power-on to the finish,
+  its length, and the emulation settings it was made with. Never the game file, a
+  save state, video or audio.
+- **It passes on:** the display name, the length and the run, to anyone who asks
+  for that challenge's results. **Treat them as public**, and choose a name that
+  does not identify you if you do not want it to.
+- **It keeps:** a daily challenge closes an hour after its UTC day ends and a shared
+  race after seven days; both, with every run sent to them, are deleted seven days
+  after they close (the deletion runs hourly). Your address is never stored with a
+  run. To limit abuse, a pseudonymous key derived from it (a salted SHA-256 hash)
+  counts what it sent and created in the last hour (deleted within two) and, in
+  memory only, its requests in the last minute; and a single number per day counts
+  all runs and all races, not linked to anyone and deleted within an hour after that
+  day ends (UTC).
 
 ### TURN relay credentials and the relay itself
 

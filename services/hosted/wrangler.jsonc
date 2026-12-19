@@ -87,6 +87,24 @@
     "SPECTATE_MAX_FRAMES": "216000",
     "SPECTATE_IDLE_SECONDS": "3600",
 
+    // --- Same-seed races and the daily challenge (v3.8.0, README.md
+    // "Challenges") ---
+    // Kill switch: anything but "true" refuses every /challenge request at the
+    // Worker, before a Durable Object is touched.
+    "CHALLENGE_ENABLED": "true",
+    // Runs one client IP may submit per rolling hour, and all callers per UTC day.
+    "CHALLENGE_RESULTS_PER_IP_PER_HOUR": "10",
+    "CHALLENGE_DAILY_RESULTS": "1000",
+    // The same for creating a shared race.
+    "CHALLENGE_RACES_PER_IP_PER_HOUR": "5",
+    "CHALLENGE_DAILY_RACES": "200",
+    // Reads (daily, race, board, run) per client IP per minute.
+    "CHALLENGE_READS_PER_IP_PER_MINUTE": "60",
+    // Runs kept in all, MiB. Past it a submission is refused until old ones expire.
+    "CHALLENGE_MAX_STORED_MIB": "64",
+    // Result ids to hide from every board, comma-separated (an offensive name).
+    "CHALLENGE_HIDDEN": "",
+
     // --- RetroAchievements proxy ---
     // "false" from the v3.4.1 deploy (maintainer, 2026-10-18): web RA is held
     // until RetroAchievements answers the integration request (D31), and the

@@ -37,6 +37,11 @@ export default defineConfig({
           // v3.7.0: small spectate limits so the tests reach them.
           SPECTATE_MAX_VIEWERS_PER_IP: "3",
           SPECTATE_MATCHES_PER_IP_PER_HOUR: "3",
+          // v3.8.0: small challenge limits likewise.
+          CHALLENGE_RESULTS_PER_IP_PER_HOUR: "3",
+          CHALLENGE_RACES_PER_IP_PER_HOUR: "2",
+          CHALLENGE_READS_PER_IP_PER_MINUTE: "12",
+          CHALLENGE_MAX_STORED_MIB: "1",
         },
       },
     }),

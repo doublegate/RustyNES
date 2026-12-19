@@ -9,6 +9,7 @@ gives the RustyNES clients three things they cannot get from a static page:
 | `POST /turn-credentials` | Short-lived Cloudflare Realtime TURN credentials, behind the spend guards (GET is refused: see "Spend guards") | `src/turn.ts`, `src/budget.ts` |
 | `POST /ra/dorequest.php` | The browser RetroAchievements proxy (ADR 0015): an allowlisted forward with RustyNES's User-Agent, behind its own abuse guards | `src/ra.ts`, `src/budget.ts` |
 | `GET /spectate/<match>` | The edge spectate relay (v3.7.0): one Durable Object per match fans out the match's confirmed inputs to its viewers, inputs only ([Spectate relay](#spectate-relay-v370)) | `src/spectate.ts` |
+| `/challenge/...` | Same-seed races and the daily challenge (v3.8.0): seeds, shared races and unverified result boards ([Challenges](#challenges-v380)) | `src/challenge.ts`, `src/budget.ts` |
 | `GET /healthz` | Liveness | `src/index.ts` |
 
 **The service is public.** It runs at a `*.workers.dev` address that anyone on
@@ -24,6 +25,7 @@ that, and `PRIVACY.md` at the repository root says so to users.
 - [Verifying the live gates](#verifying-the-live-gates)
 - [Rollback and the kill switches](#rollback-and-the-kill-switches)
 - [Spectate relay (v3.7.0)](#spectate-relay-v370)
+- [Challenges (v3.8.0)](#challenges-v380)
 
 ## Design notes
 
@@ -385,9 +387,12 @@ each needs the deployed service, real browsers or devices, or a real account.
 - **Stop the RA proxy:** the same, with `RA_ENABLED` set to `false`.
 - **Roll back a bad deploy:** `npx wrangler deployments list`, then
   `npx wrangler rollback <version-id>` (or the dashboard's Deployments tab).
-  The Durable Objects keep their storage across versions; the only migration is
-  `v1` (creating the two SQLite-backed classes), so a rollback never needs a
-  storage migration.
+  The Durable Objects keep their storage across versions. Cloudflare refuses a
+  rollback past a deploy that created a Durable Object class
+  ([Rollbacks, "Bindings"](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings),
+  read 2026-12-18), so the earliest version that can be returned to is the first
+  one with migration `v2` (v3.7.0). Going back further means deploying fixed or
+  older code forward, with the migrations and classes kept.
 - **Take the whole service down:** `npx wrangler delete`. Clients built with a
   hosted base then fail to reach the lobby with a clear error, and users can
   enter their own signalling URL; nothing else in RustyNES depends on it.
@@ -520,7 +525,102 @@ Run in this order after the deploy (`<base>` is the hosted base):
 
 ### Rollback
 
-Set `SPECTATE_ENABLED` to `false` (immediate, no code change), or
-`npx wrangler rollback <version-id>`. A rollback to a version before `v2`
-leaves the `Spectate` objects' storage in place, unreachable; nothing else
-reads it.
+Set `SPECTATE_ENABLED` to `false` (immediate, no code change). `npx wrangler
+rollback` cannot return to a version before `v2`, because that deploy created the
+`Spectate` class ("Rollback and the kill switches" above).
+
+## Challenges (v3.8.0)
+
+`T-GHOST-RACE`, `src/challenge.ts`; the client is
+`crates/rustynes-netplay/src/challenge.rs` and
+`crates/rustynes-frontend/src/race/online.rs`. The user documentation is
+`docs/ghost-racing.md`, the design ADR 0053.
+
+| Route | Answer |
+| --- | --- |
+| `GET /challenge/daily` | `{"id":"d-YYYYMMDD","seed","closesAt"}`: one seed per UTC day for everyone, drawn when it is first asked for |
+| `POST /challenge/races` | Body `{"rom","epoch","goal","limit"}`; answers `{"id":"r-XXXXXXXX"}` |
+| `GET /challenge/races/<id>` | The race's rules, seed and closing time |
+| `GET /challenge/results?id&rom&epoch&goal&limit` | `{"verified":false,"closesAt","results":[{"id","name","frames"}]}`, fastest first |
+| `POST /challenge/results?...&name&frames` | Body: the `.rnm`. Answers the result's id |
+| `GET /challenge/movies/<id>` | That result's `.rnm`, as a download |
+
+**It does not verify runs.** It has no ROM. It checks the `.rnm` header (ROM,
+epoch, frame count, a power-on start) and the length, and says `"verified": false`
+on every board. The client replays a run on the player's own ROM before it calls
+it checked.
+
+**Nothing is authenticated**, so a display name can be anyone's and a board can be
+filled with false times. The bounds below limit how fast and for how long.
+
+### Challenge limits
+
+| Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
+| --- | --- | --- | --- |
+| `CHALLENGE_ENABLED` | `true` | The kill switch: anything else refuses every route with 503 `disabled`, before a Durable Object is reached | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
+| `CHALLENGE_DAILY_RESULTS` | 1,000 | Runs sent per UTC day, all callers | `caps runs per UTC day ...` |
+| `CHALLENGE_RACES_PER_IP_PER_HOUR` | 5 | New races per address | `limits new races ...` |
+| `CHALLENGE_DAILY_RACES` | 200 | New races per UTC day, all callers | the same |
+| `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Reads per address (in memory) | `limits reads per address ...` |
+| `CHALLENGE_MAX_STORED_MIB` | 64 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
+| `CHALLENGE_HIDDEN` | empty | Result ids to hide, comma-separated: for an offensive name | `hides a result the operator names ...` |
+| `MAX_MOVIE` | 256 KiB | One run; the body is read only up to it | `refuses an oversized run ...` |
+| `MAX_RACE_BODY` | 1 KiB | A new race's JSON | `refuses a malformed race` |
+| `MAX_LIMIT_FRAMES` | 36,000 | The longest run a board takes (ten minutes) | the same |
+| `BOARD_SIZE` | 50 | Results kept per board; a slower run is refused before it is counted | `keeps the best of a board ...` |
+| (constants) | 1 h grace, 7 days open, 7 days kept | The life of a daily board, a race, and everything after it closes | `takes yesterday's runs ...`, `deletes everything a week after ...` |
+
+A goal is at most 256 printable ASCII characters without spaces; a name is 1-16 of
+`A-Z a-z 0-9 _ -` and inner spaces, so it cannot carry markup, a control character
+or a direction override. Every value reaches SQL as a bound parameter.
+
+### What it costs
+
+Cloudflare's published pricing, read 2026-12-18: on Workers Paid, SQLite storage
+includes 5 GB-months and then costs $0.20 per GB-month, and 50 million rows written
+a month are included. The 64 MiB cap and the daily caps (1,000 runs and 200 races,
+each a handful of rows) stay far inside both. What the limits do not bound is the
+number of *requests* a distributed caller can make, which is billed like any
+Worker and Durable Object request; the kill switch is the stop for that.
+
+### Deploying it
+
+There is no migration and no secret. The deploy adds the `/challenge` routes, the
+`CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
+is in a new instance of that class named `challenge`, created on first use. The
+lobby, TURN, spectate and RetroAchievements routes are unchanged.
+
+```bash
+cd services/hosted
+npm ci && npm run check
+npx wrangler deploy      # CHALLENGE_ENABLED "false" in wrangler.jsonc first, to deploy it dark
+```
+
+Then, in order:
+
+1. `curl https://<base>/healthz` prints `ok`, and the lobby still answers
+   (`hosted_lobby_live`, "Local development and tests" above).
+2. `curl https://<base>/challenge/daily` twice: the same id and seed both times.
+3. The whole path, from creating a race to a checked result (it leaves one race
+   with one result, "Live test", which expires by itself):
+
+   ```bash
+   RUSTYNES_CHALLENGE_BASE=https://<base> \
+     cargo test -p rustynes-frontend --lib a_live_service -- --ignored
+   ```
+
+4. Set `CHALLENGE_ENABLED` to `false` in the dashboard: step 2 answers 503
+   `disabled`. Set it back.
+
+### Rolling it back
+
+- **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
+  the message and carry on with local racing.
+- **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
+  the deploy creates no Durable Object class. While rolled back, stored runs are
+  unreachable but are not deleted: the older code's alarm does not know about them.
+  Nor does it keep their sweep going. If the service is not coming back, deploy this
+  version again, request `/challenge/daily` once (which starts the hourly sweep),
+  set the switch to `false`, and leave it for two weeks: everything is then
+  deleted.

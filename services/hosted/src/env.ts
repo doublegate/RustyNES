@@ -40,6 +40,15 @@ export interface Env {
   SPECTATE_MAX_FRAMES?: string;
   SPECTATE_IDLE_SECONDS?: string;
 
+  CHALLENGE_ENABLED?: string;
+  CHALLENGE_RESULTS_PER_IP_PER_HOUR?: string;
+  CHALLENGE_DAILY_RESULTS?: string;
+  CHALLENGE_RACES_PER_IP_PER_HOUR?: string;
+  CHALLENGE_DAILY_RACES?: string;
+  CHALLENGE_READS_PER_IP_PER_MINUTE?: string;
+  CHALLENGE_MAX_STORED_MIB?: string;
+  CHALLENGE_HIDDEN?: string;
+
   RA_ENABLED?: string;
   RA_UPSTREAM?: string;
   RA_USER_AGENT?: string;

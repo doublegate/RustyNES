@@ -92,8 +92,9 @@
 // after next) and no day's count outlives that day by more than an hour.
 
 import { DurableObject } from "cloudflare:workers";
+import { type BoardKey, ChallengeBoard, type Refusal, type Reply } from "./challenge";
 import type { Env } from "./env";
-import { intVar, ipKey, loadSalt } from "./limits";
+import { WindowLimiter, intVar, ipKey, loadSalt } from "./limits";
 import { TURN_API } from "./turn";
 
 const HOUR_MS = 3_600_000;
@@ -156,9 +157,9 @@ function secondsToMidnight(now: number): number {
 }
 
 /** Storage-key prefixes of the per-IP hourly windows (swept by the alarm). */
-const WINDOW_PREFIXES = ["ip:", "ra-ip:", "ra-login:", "sp-ip:"] as const;
+const WINDOW_PREFIXES = ["ip:", "ra-ip:", "ra-login:", "sp-ip:", "ch-ip:", "ch-new:"] as const;
 /** Storage-key prefixes of the per-day counters (past days swept). */
-const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:"] as const;
+const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:", "ch-day:", "ch-new-day:"] as const;
 
 export class Budget extends DurableObject<Env> {
   /** Count one credential for `ip` if both guards allow it. */
@@ -189,6 +190,70 @@ export class Budget extends DurableObject<Env> {
     const perIp = intVar(this.env.SPECTATE_MATCHES_PER_IP_PER_HOUR, 6, 0, 10_000);
     const cap = intVar(this.env.SPECTATE_DAILY_MATCHES, 500, 0, 10_000_000);
     return this.admit(ip, now, [{ prefix: "sp-ip:", limit: perIp }], "sp-day:", cap);
+  }
+
+  // --- v3.8.0 (T-GHOST-RACE): the instance named "challenge" ---------------
+  //
+  // It holds the challenge tables as well as their limits; challenge.ts,
+  // "Where the data lives", says why they are in this class.
+
+  private challengeReads?: WindowLimiter;
+
+  private board(): ChallengeBoard {
+    return new ChallengeBoard(this.ctx.storage.sql, this.env).open();
+  }
+
+  /**
+   * Count one read by `ip` (in memory, for a minute). Every challenge request
+   * passes here first, so it also keeps the sweep armed.
+   */
+  private async readable(ip: string, now: number): Promise<Refusal | undefined> {
+    this.challengeReads ??= new WindowLimiter(intVar(this.env.CHALLENGE_READS_PER_IP_PER_MINUTE, 60, 0, 100_000), 60_000);
+    const key = await ipKey(ip, await loadSalt(this.ctx.storage));
+    if (!this.challengeReads.hit(key, now)) return { ok: false, status: 429, error: "rate-limited", retryAfter: 60 };
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + HOUR_MS);
+    return undefined;
+  }
+
+  async challengeDaily(ip: string, now: number = Date.now()) {
+    return (await this.readable(ip, now)) ?? this.board().daily(now);
+  }
+
+  async challengeRace(ip: string, id: string, now: number = Date.now()) {
+    return (await this.readable(ip, now)) ?? this.board().race(id, now);
+  }
+
+  async challengeResults(ip: string, key: BoardKey, now: number = Date.now()) {
+    return (await this.readable(ip, now)) ?? this.board().results(key, now);
+  }
+
+  async challengeMovie(ip: string, id: string, now: number = Date.now()) {
+    return (await this.readable(ip, now)) ?? this.board().movie(id, now);
+  }
+
+  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">, now: number = Date.now()): Promise<Reply<{ id: string }>> {
+    const perIp = intVar(this.env.CHALLENGE_RACES_PER_IP_PER_HOUR, 5, 0, 10_000);
+    const cap = intVar(this.env.CHALLENGE_DAILY_RACES, 200, 0, 1_000_000);
+    const admission = await this.admit(ip, now, [{ prefix: "ch-new:", limit: perIp }], "ch-new-day:", cap);
+    return admission.ok ? this.board().create(rules, now) : admission;
+  }
+
+  async challengeSubmit(
+    ip: string,
+    key: BoardKey,
+    name: string,
+    frames: number,
+    movie: Uint8Array,
+    now: number = Date.now(),
+  ): Promise<Reply<{ id: string }>> {
+    // A run that could not be listed is refused before it is counted.
+    const why = (await this.readable(ip, now)) ?? this.board().precheck(key, frames, movie.byteLength, now);
+    if (why) return why;
+    const perIp = intVar(this.env.CHALLENGE_RESULTS_PER_IP_PER_HOUR, 10, 0, 10_000);
+    const cap = intVar(this.env.CHALLENGE_DAILY_RESULTS, 1000, 0, 1_000_000);
+    const admission = await this.admit(ip, now, [{ prefix: "ch-ip:", limit: perIp }], "ch-day:", cap);
+    // `submit` checks again: other requests ran during the awaits above.
+    return admission.ok ? this.board().submit(key, name, frames, movie, now) : admission;
   }
 
   /**
@@ -372,6 +437,8 @@ export class Budget extends DurableObject<Env> {
         else remaining += 1;
       }
     }
+    // v3.8.0 — expired challenges and results, in the one instance with any.
+    if (ChallengeBoard.exists(this.ctx.storage.sql)) remaining += this.board().sweep(now);
     // `delete` takes at most 128 keys per call.
     for (let i = 0; i < stale.length; i += 128) await this.ctx.storage.delete(stale.slice(i, i + 128));
     // Today's counter counts as remaining, so the sweep keeps running until
