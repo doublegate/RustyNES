@@ -830,12 +830,16 @@ pub fn correct_rom(bytes: &mut [u8]) -> Option<u32> {
 /// corrupts its rendering -- Wizards & Warriors' row froze the game (ADR 0031)
 /// -- so the guard is the load-bearing half, not the lookup.
 ///
+/// A Vs. System is left out (v3.8.0): its cabinet has RAM for four screens and
+/// shows them whatever the cartridge's pads say.
+///
 /// Returns `true` when an override was applied. A host running a Vs.
 /// `DualSystem` cabinet calls it on each of the two consoles (v2.9.8; until
 /// then no host corrected a cabinet's consoles at all).
 pub fn correct_console(nes: &mut rustynes_core::Nes, crc: u32) -> bool {
     if let Some(m) = mirroring_for_crc(crc)
         && nes.mapper_has_hardwired_mirroring()
+        && !nes.is_vs_system()
     {
         nes.set_mirroring_override(Some(m));
         return true;
@@ -1584,6 +1588,15 @@ mod tests {
         assert_eq!(nes.mirroring_override(), None, "stage two has not run yet");
         assert!(correct_console(&mut nes, crc));
         assert_eq!(nes.mirroring_override(), Some(Mirroring::Vertical));
+
+        // The same cartridge in a Vs. System is left alone (v3.8.0): the cabinet
+        // has four screens of its own.
+        let mut arcade = bytes.clone();
+        arcade[7] |= 0x01;
+        let mut arcade = Nes::from_rom(&arcade).expect("the same board");
+        assert!(arcade.is_vs_system() && arcade.mapper_has_hardwired_mirroring());
+        assert!(!correct_console(&mut arcade, crc));
+        assert_eq!(arcade.mirroring_override(), None);
 
         // Idempotent: a second pass over corrected bytes changes nothing (the
         // desktop's startup path can reach the correction twice).

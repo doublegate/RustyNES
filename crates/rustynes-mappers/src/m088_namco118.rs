@@ -376,6 +376,16 @@ impl Mapper for Namco118 {
             Some(_) => {}
         }
         let expected = 11 + self.vram.len() + need_chr;
+        // Until v3.8.0 a mapper 88 or 154 image with header bit 3 was built with
+        // four screens, so its one-screen select did nothing: the state cannot say
+        // which page the game had chosen, and what it drew is in the wrong one.
+        if !self.fixed_4screen && data.len() == expected + 2 * NAMETABLE_SIZE {
+            return Err(MapperError::Invalid(
+                "a state of v3.7.6 or earlier, made while this one-screen board was \
+                 taken for a four-screen one"
+                    .into(),
+            ));
+        }
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
@@ -692,5 +702,28 @@ mod tests {
         ));
         m2.load_state(&v2).expect("the current blob loads");
         assert_eq!(m2.cpu_read(0x8000), 3, "bank state round-trips");
+    }
+
+    /// A state of v3.7.6 from a mapper 88 or 154 image with header bit 3 is 2 KiB
+    /// longer: the board had room for four screens. It is refused with a reason,
+    /// and a mapper 206 cartridge with four screens still loads its own.
+    #[test]
+    fn a_state_from_the_four_screen_reading_is_refused() {
+        let build = |mirroring, board| {
+            let chr = vec![0u8; 64 * 1024].into_boxed_slice();
+            Namco118::new(synth_prg(16), chr, mirroring, board).unwrap()
+        };
+        for old in [Namco118Board::M88, Namco118Board::M154] {
+            let state = build(Mirroring::FourScreen, old).save_state();
+            let mut m = build(Mirroring::Vertical, Namco118Board::M154);
+            let before = m.save_state();
+            let refused = m.load_state(&state);
+            assert!(matches!(refused, Err(MapperError::Invalid(_))), "{old:?}");
+            assert_eq!(m.save_state(), before);
+        }
+        let state = build(Mirroring::FourScreen, Namco118Board::Dxrom).save_state();
+        build(Mirroring::FourScreen, Namco118Board::Dxrom)
+            .load_state(&state)
+            .unwrap();
     }
 }

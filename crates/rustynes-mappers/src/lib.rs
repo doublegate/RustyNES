@@ -976,10 +976,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // ConsoleType::VsSystem + the 2C03 RGB PPU above (mapper-driven, so
             // robust against the byte-7 trap). The bus forwards every $4016
             // write to the mapper for the CHR-select bit.
-            // Nametables are "Fixed as four screen" (`INES_Mapper_099`): the
-            // cabinet has 4 KiB of nametable RAM, so the header's bits, which
-            // half the dumps get wrong, do not count (v3.8.0).
-            let m99 = VsSystem::new(prg_rom, chr_rom, Mirroring::FourScreen)
+            let m99 = VsSystem::new(prg_rom, chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m99)
         }
@@ -1179,9 +1176,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // silicon on a Nintendo Vs. System board. Banking is byte-identical
             // to mapper 75 (VRC1); the console type was forced to Vs. System +
             // the 2C03 RGB PPU above (mapper-driven, like mapper 99).
-            // So are its nametables: "Vs. System by definition has 4K of NTRAM"
-            // (`INES_Mapper_151`), whatever the header says (v3.8.0).
-            let m151 = KonamiVs::new(prg_rom, chr_rom, Mirroring::FourScreen)
+            // The VRC1's own mirroring bit is kept working although the cabinet's
+            // four screens hide it (`SystemBus`): it is in the save state, and
+            // tells how an older version showed the game (v3.8.0).
+            let m151 = KonamiVs::new(prg_rom, chr_rom, h.mirroring.two_screen())
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
             Box::new(m151)
         }

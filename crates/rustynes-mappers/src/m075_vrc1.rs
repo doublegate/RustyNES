@@ -284,8 +284,9 @@ impl Mapper for Vrc1 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
-        // Until v3.8.0 `$9000` switched a four-screen board to two screens, and
-        // the state does not hold the other two. Checked before the first
+        // Until v3.8.0 `$9000` switched a mapper 75 cartridge wired for four
+        // screens to two, and the state does not say what the others held. (Mapper
+        // 151 is not built this way; see `crate::parse`.) Checked before the first
         // assignment, so a refused state leaves the board as it was.
         if self.fixed_4screen && mirroring != Mirroring::FourScreen {
             return Err(MapperError::Invalid(format!(

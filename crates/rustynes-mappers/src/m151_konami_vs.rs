@@ -5,9 +5,9 @@
 //! carry this header drive a Namco 108 instead, see `docs/mappers.md`). The bank-switching
 //! behaviour is byte-for-byte VRC1 (mapper 75): three switchable 8 KiB PRG
 //! banks at `$8000`/`$A000`/`$C000` with a fixed last bank, two 4 KiB CHR
-//! windows and a CHR-MSB bit per window. VRC1's mirroring bit (`$9000` bit 0) does
-//! nothing: the cabinet has 4 KiB of nametable RAM, so [`crate::parse`] builds the
-//! board with four screens whatever the header says (v3.8.0).
+//! windows and a CHR-MSB bit per window. VRC1's mirroring bit (`$9000` bit 0) is
+//! kept, but has no effect in a Vs. cabinet, whose nametables are always four
+//! screens; the core sees to that (v3.8.0).
 //!
 //! The only thing that distinguishes mapper 151 from mapper 75 is the *console*
 //! it runs on: the Vs. board replaces the 2C02 composite PPU with a 2C03 RGB

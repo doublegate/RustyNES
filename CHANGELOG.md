@@ -72,13 +72,15 @@ cycle-accurate core later replaced.
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
   a racing game had sea and sky where its road belongs; on mapper 99 the title and
   attract screens overprinted each other; on mapper 151 a title picture was
-  missing; on mapper 206 walls stood in the wrong places.
-  A save state of such a game from v3.7.6 or earlier still loads and looks as it
-  did until the game redraws. The exception is mapper 151, where a state made
-  after the game had set its mirroring is refused.
-- **Mapper 88 images marked with the header's old "alternative nametables" bit** run
-  as the board they come from, mapper 154. Its status panel was repeated in the
-  middle of the playfield.
+  missing; on mapper 206 walls stood in the wrong places. A per-game mirroring
+  override to four screens now works too. Save states of these games from v3.7.6 or
+  earlier load and look as they did until the game redraws, except on a mapper 75
+  cartridge wired for four screens, where a state made after the game had set its
+  mirroring is refused.
+- **Mapper 88 and 154 images marked with the header's old "alternative nametables"
+  bit** run as the board they come from, mapper 154. Its status panel was repeated
+  in the middle of the playfield. Save states of such an image from v3.7.6 or
+  earlier are refused: they do not say which screen the game had selected.
 - **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
   `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
 - **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down
