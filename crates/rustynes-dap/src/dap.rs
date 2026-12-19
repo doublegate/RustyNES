@@ -35,7 +35,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -170,11 +170,13 @@ impl Inbox {
             .unwrap_or_else(|| self.rx.recv().unwrap_or(Incoming::Eof))
     }
 
-    /// The next request, if one is waiting.
-    fn try_recv(&mut self) -> Option<Incoming> {
-        if let Some(m) = self.deferred.pop_front() {
-            return Some(m);
-        }
+    /// Whether a Lua stop set requests aside.
+    fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// The next request from the client, if one is waiting.
+    fn try_recv(&self) -> Option<Incoming> {
         match self.rx.try_recv() {
             Ok(m) => Some(m),
             Err(TryRecvError::Empty) => None,
@@ -255,6 +257,8 @@ pub fn serve<R: Read + Send + 'static>(
     defaults: Defaults,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
+    let numbering = Arc::new(Numbering::default());
+    let reader_numbering = numbering.clone();
     // The writer wakes the server (and a Lua stop) with this if the output
     // fails, so neither waits on a client it can no longer answer.
     let wake = tx.clone();
@@ -264,7 +268,8 @@ pub fn serve<R: Read + Send + 'static>(
             let mut r = BufReader::new(input);
             loop {
                 match read_message(&mut r) {
-                    Ok(Some(v)) => {
+                    Ok(Some(mut v)) => {
+                        reader_numbering.incoming(&mut v);
                         if tx.send(Incoming::Message(v)).is_err() {
                             return;
                         }
@@ -329,6 +334,7 @@ pub fn serve<R: Read + Send + 'static>(
             }
             seq += 1;
             msg["seq"] = json!(seq);
+            numbering.outgoing(&mut msg);
             if let Err(e) = write_message(output, &msg) {
                 // Wake the session (the server's or a Lua stop's read) so it
                 // ends instead of waiting on a client it cannot answer.
@@ -347,6 +353,90 @@ pub fn serve<R: Read + Send + 'static>(
     })
 }
 
+/// How the client numbers lines and columns (`initialize`'s `linesStartAt1` and
+/// `columnsStartAt1`, both true unless it says otherwise).
+///
+/// Everything inside the adapter counts from 1, as the debug information and
+/// Lua do. The conversion sits at the two ends of the connection, the reader
+/// and the writer, so no request handler has to know about it. The reader
+/// applies `initialize` before it reads the next message, and the client sends
+/// nothing with a line in it before that.
+#[derive(Default)]
+struct Numbering {
+    lines_from_0: AtomicBool,
+    columns_from_0: AtomicBool,
+}
+
+impl Numbering {
+    fn incoming(&self, msg: &mut Value) {
+        let command = msg.get("command").and_then(Value::as_str);
+        if command == Some("initialize") {
+            let from_0 = |key: &str| {
+                msg.get("arguments")
+                    .and_then(|a| a.get(key))
+                    .and_then(Value::as_bool)
+                    == Some(false)
+            };
+            self.lines_from_0
+                .store(from_0("linesStartAt1"), Ordering::Release);
+            self.columns_from_0
+                .store(from_0("columnsStartAt1"), Ordering::Release);
+        } else if msg.get("type").and_then(Value::as_str) == Some("request")
+            && command == Some("setBreakpoints")
+            && self.lines_from_0.load(Ordering::Acquire)
+        {
+            let up = |v: &mut Value| {
+                if let Some(n) = v.as_u64().and_then(|n| n.checked_add(1)) {
+                    *v = json!(n);
+                }
+            };
+            let Some(args) = msg.get_mut("arguments") else {
+                return;
+            };
+            if let Some(list) = args.get_mut("breakpoints").and_then(Value::as_array_mut) {
+                list.iter_mut()
+                    .filter_map(|b| b.get_mut("line"))
+                    .for_each(up);
+            }
+            if let Some(list) = args.get_mut("lines").and_then(Value::as_array_mut) {
+                list.iter_mut().for_each(up);
+            }
+        }
+    }
+
+    fn outgoing(&self, msg: &mut Value) {
+        let lines = self.lines_from_0.load(Ordering::Acquire);
+        let columns = self.columns_from_0.load(Ordering::Acquire);
+        if !(lines || columns) || msg.get("type").and_then(Value::as_str) != Some("response") {
+            return;
+        }
+        let Some(body) = msg.get_mut("body") else {
+            return;
+        };
+        // 0 stands for "no source" here and stays 0.
+        let down = |item: &mut Value, key: &str| {
+            if let Some(v) = item.get_mut(key)
+                && let Some(n) = v.as_u64().and_then(|n| n.checked_sub(1))
+            {
+                *v = json!(n);
+            }
+        };
+        for list in ["stackFrames", "breakpoints"] {
+            let Some(items) = body.get_mut(list).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for item in items {
+                if lines {
+                    down(item, "line");
+                }
+                if columns {
+                    down(item, "column");
+                }
+            }
+        }
+    }
+}
+
 /// Sends [`Incoming::Eof`] when dropped during a panic, so the session
 /// thread a panicking writer leaves behind ends and the scope's join returns
 /// (and re-raises the panic). An ordinary exit sends nothing: the writer's
@@ -362,6 +452,13 @@ impl Drop for WakeOnUnwind<'_> {
 }
 
 impl Server {
+    /// Whether a client resumed from a Lua stop since this was last asked.
+    fn take_superseded(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|e| e.supersede_flag().swap(false, Ordering::Relaxed))
+    }
+
     /// Whether a client ended the session from a Lua stop.
     #[cfg(feature = "lua")]
     fn lua_aborted(&self) -> bool {
@@ -383,6 +480,34 @@ fn is_lua_thread(req: &Value) -> bool {
         .and_then(|a| a.get("threadId"))
         .and_then(Value::as_i64)
         == Some(crate::lua::LUA_THREAD)
+}
+
+/// Whether the 6502 stops, and the client is told, when a run has ended with
+/// `stop`. `superseded`: the client resumed every thread from a Lua stop inside
+/// the run. `stepping`: the run was a step, and still is one. `pause`: what ended
+/// the run is a request to pause the 6502.
+///
+/// This is the one place that decides it. A request that arrived during the run
+/// is handled afterwards either way.
+const fn reports_stop(stop: Stop, superseded: bool, stepping: bool, pause: bool) -> bool {
+    match stop {
+        // Reasons of the machine's or the user's own.
+        Stop::Breakpoint | Stop::Jam | Stop::Entry => true,
+        // The step's.
+        Stop::Step | Stop::StepLimit => !superseded,
+        // The engine returned for a request. A `pause` makes its own stop when
+        // it is handled. Any other ends a step, and lets a machine that was
+        // running freely run on.
+        Stop::Pause => stepping && !superseded && !pause,
+    }
+}
+
+/// Whether the client asks to pause the 6502.
+fn is_machine_pause(incoming: &Incoming) -> bool {
+    matches!(incoming, Incoming::Message(req)
+        if req.get("type").and_then(Value::as_str) == Some("request")
+            && req.get("command").and_then(Value::as_str) == Some("pause")
+            && !is_lua_thread(req))
 }
 
 /// Without the `lua` feature there is no Lua thread.
@@ -543,9 +668,34 @@ impl Server {
                 // Running: execute until a stop or until a request arrives.
                 let mut pending: Option<Incoming> = None;
                 let inbox = self.inbox.clone();
+                #[cfg(feature = "lua")]
+                let (lua, out) = (self.lua.as_ref(), &self.out);
                 let mut poll = || {
                     if pending.is_none() {
-                        pending = lock(&inbox).try_recv();
+                        let inbox = lock(&inbox);
+                        // Set aside at a Lua stop inside this run: those come
+                        // before anything the client sent later, and are taken
+                        // together below.
+                        if inbox.has_deferred() {
+                            return true;
+                        }
+                        pending = inbox.try_recv();
+                        drop(inbox);
+                        // A `pause` of the Lua thread is for the script alone:
+                        // answered here, it neither stops the machine nor ends
+                        // a step of it.
+                        #[cfg(feature = "lua")]
+                        if let Some(Incoming::Message(req)) = &pending
+                            && let Some(lua) = lua.filter(|l| l.alive())
+                            && req.get("type").and_then(Value::as_str) == Some("request")
+                            && req.get("command").and_then(Value::as_str) == Some("pause")
+                            && is_lua_thread(req)
+                        {
+                            lua.pause();
+                            // A closed output ends the session on the next send.
+                            let _ = out.send(response(req, Ok(json!({}))));
+                            pending = None;
+                        }
                     }
                     pending.is_some()
                 };
@@ -563,33 +713,27 @@ impl Server {
                 if self.lua_aborted() {
                     return Ok(());
                 }
-                if stop == Stop::Pause && pending.is_some() {
-                    let m = pending.take().unwrap_or_else(|| unreachable!());
-                    // A `pause` of the Lua thread is not a machine pause: it is
-                    // handled below and the machine keeps running.
-                    if let Incoming::Message(req) = &m
-                        && req.get("command").and_then(Value::as_str) == Some("pause")
-                        && !is_lua_thread(req)
-                    {
-                        self.respond(req, Ok(json!({})))?;
-                        self.stopped(Stop::Pause)?;
-                        continue;
-                    }
-                    // Any other request: it is handled below, and the machine
-                    // keeps running afterwards unless the request stops it. A
-                    // step interrupted this way becomes a plain stop.
-                    if self.mode != Mode::Continue {
-                        self.stopped(Stop::Pause)?;
-                    }
-                    m
-                } else {
-                    self.stopped(stop)?;
-                    if let Some(m) = pending {
-                        m
-                    } else {
-                        continue;
-                    }
+                // What a Lua stop inside this run set aside is answered before
+                // this run's own stop is reported, and before `pending`, which
+                // the client sent later.
+                #[cfg(feature = "lua")]
+                if self.drain_deferred()? {
+                    return Ok(());
                 }
+                // The client resumed every thread from that Lua stop, so a step
+                // of the 6502 that was in progress is over and the machine
+                // runs.
+                let superseded = self.take_superseded();
+                if superseded {
+                    self.mode = Mode::Continue;
+                }
+                let stepping = self.mode != Mode::Continue;
+                let pause = pending.as_ref().is_some_and(is_machine_pause);
+                if reports_stop(stop, superseded, stepping, pause) {
+                    self.stopped(stop)?;
+                }
+                let Some(m) = pending else { continue };
+                m
             };
             if matches!(self.handle(incoming)?, Flow::Quit) {
                 return Ok(());
@@ -744,6 +888,8 @@ impl Server {
                 #[cfg(feature = "lua")]
                 if let (Some(lua), Some(engine)) = (self.lua.as_mut(), self.engine.as_mut()) {
                     lua.start(engine, &self.out);
+                    // No step was in progress under a top-level stop.
+                    engine.supersede_flag().store(false, Ordering::Relaxed);
                     if lua.aborted() {
                         return Ok(Flow::Quit);
                     }
@@ -1330,6 +1476,106 @@ impl Server {
             "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
             "unreadableBytes": count - bytes.len(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    /// Every case of [`reports_stop`]: each stop, superseded or not, in a step
+    /// or running freely, with a `pause` waiting or not.
+    #[test]
+    fn which_stops_are_reported() {
+        // Bit 2: superseded. Bit 1: stepping. Bit 0: a `pause` waits.
+        let table = [
+            (Stop::Breakpoint, [true; 8]),
+            (Stop::Jam, [true; 8]),
+            (Stop::Entry, [true; 8]),
+            (
+                Stop::Step,
+                [true, true, true, true, false, false, false, false],
+            ),
+            (
+                Stop::StepLimit,
+                [true, true, true, true, false, false, false, false],
+            ),
+            (
+                Stop::Pause,
+                [false, false, true, false, false, false, false, false],
+            ),
+        ];
+        for (stop, want) in table {
+            for (i, want) in want.into_iter().enumerate() {
+                let (superseded, stepping, pause) = (i & 4 != 0, i & 2 != 0, i & 1 != 0);
+                assert_eq!(
+                    reports_stop(stop, superseded, stepping, pause),
+                    want,
+                    "{stop:?}, superseded {superseded}, stepping {stepping}, pause {pause}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_machine_pause_is_a_request_to_pause_the_6502() {
+        let msg = |m: Value| is_machine_pause(&Incoming::Message(m));
+        assert!(msg(json!({"type": "request", "command": "pause"})));
+        assert!(msg(
+            json!({"type": "request", "command": "pause", "arguments": {"threadId": 1}})
+        ));
+        assert!(!msg(json!({"type": "event", "command": "pause"})));
+        assert!(!msg(json!({"type": "request", "command": "threads"})));
+        #[cfg(feature = "lua")]
+        assert!(!msg(
+            json!({"type": "request", "command": "pause", "arguments": {"threadId": 2}})
+        ));
+        assert!(!is_machine_pause(&Incoming::Eof));
+    }
+}
+
+#[cfg(test)]
+mod numbering_tests {
+    use super::*;
+
+    #[test]
+    fn a_client_that_counts_from_0_is_converted_at_both_ends() {
+        let n = Numbering::default();
+        let request = |line: Value| json!({"type": "request", "command": "setBreakpoints", "arguments": {"breakpoints": [{"line": line}], "lines": [line]}});
+        let reply = json!({"type": "response", "command": "stackTrace", "body": {"stackFrames": [{"line": 8, "column": 1}, {"line": 0, "column": 0}], "breakpoints": [{"line": 3}, {}]}});
+
+        // The default, and an explicit 1: nothing changes.
+        for init in [
+            json!({}),
+            json!({"linesStartAt1": true, "columnsStartAt1": true}),
+        ] {
+            n.incoming(&mut json!({"command": "initialize", "arguments": init}));
+            let (mut q, mut r) = (request(json!(7)), reply.clone());
+            n.incoming(&mut q);
+            n.outgoing(&mut r);
+            assert_eq!((q, r), (request(json!(7)), reply.clone()));
+        }
+
+        n.incoming(&mut json!({"command": "initialize", "arguments": {"linesStartAt1": false}}));
+        let (mut q, mut r) = (request(json!(7)), reply.clone());
+        n.incoming(&mut q);
+        n.outgoing(&mut r);
+        assert_eq!(q, request(json!(8)));
+        assert_eq!(
+            r["body"],
+            json!({"stackFrames": [{"line": 7, "column": 1}, {"line": 0, "column": 0}], "breakpoints": [{"line": 2}, {}]})
+        );
+        // Not a line at all: left for the handler to refuse.
+        for odd in [json!("x"), json!(-1), json!(u64::MAX), Value::Null] {
+            let mut q = request(odd.clone());
+            n.incoming(&mut q);
+            assert_eq!(q, request(odd));
+        }
+
+        n.incoming(&mut json!({"command": "initialize", "arguments": {"columnsStartAt1": false}}));
+        let mut r = reply;
+        n.outgoing(&mut r);
+        assert_eq!(r["body"]["stackFrames"][0], json!({"line": 8, "column": 0}));
     }
 }
 

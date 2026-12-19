@@ -2784,6 +2784,9 @@ impl EmuCore {
             }
         }
         save.frames = 0;
+        if let Some(why) = nes.take_disk_save_refusal() {
+            eprintln!("rustynes: the last FDS disk write was not saved: {why}");
+        }
         if !nes.disk_is_dirty() && !save.retry {
             return None;
         }

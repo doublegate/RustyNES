@@ -369,7 +369,7 @@ alone added up. `rustynes stems` (v3.6.0, [`audio-stems.md`](audio-stems.md))
 renders each channel alone through this mixer and writes the difference as an
 interaction track, so its stems sum to the mix; the APU itself is unchanged.
 
-**Filter model (v2.1.3, corrected in v3.8.0).** The chain above is the **NES
+**Filter model (v2.1.3, corrected in v3.7.6).** The chain above is the **NES
 front-loader** circuit and the default (`FilterModel::NesRf`). `Apu::set_filter_model`
 also offers **`Famicom`** (a ~37 Hz high-pass, the nesdev Famicom figure) and
 **`Clean`** (only a ~10 Hz DC block, the fullest low end). The model is tonal only:

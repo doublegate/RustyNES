@@ -237,6 +237,10 @@ full = [
 [[bin]]
 name = "rustynes"
 path = "src/main.rs"
+# The libretro core's library is named `rustynes` too, so both wrote
+# `target/doc/rustynes/` and one overwrote the other (cargo warned of it). This
+# is a thin shim over the library, which is documented as `rustynes_frontend`.
+doc = false
 
 [lints]
 workspace = true

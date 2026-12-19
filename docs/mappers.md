@@ -286,11 +286,62 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   inter-block gaps between them. Reads stream this wire image; the controller's
   gap-skip hides the gap + start mark from the CPU (first byte delivered is the
   block's first real byte).
-- **Per-block CRC-16 on write**: when the BIOS writes a block payload, the write
-  path mirrors the byte into the raw side **and re-emits that block's CRC-16**
-  over the updated payload (`resynth_block_crc`), modelling the controller's
-  continuous CRC generator so the medium stays self-consistent (a stricter loader
-  checking `$4030.D4`, and the synthetic oracle below, see a valid block).
+- **Writing a block (v3.7.6).** A write goes to the wire image wherever the
+  head is, as Brad Taylor's *FDS technical reference* describes the RP2C33:
+  - **The gap.** In write mode with `$4025.D6` clear "a stream of 0's is written
+    to the disk": the head moves and zeros land, with no transfer flag
+    (`TransferState::WritingGap`). The motor must run and `$4025.D0` must be at
+    "scan".
+  - **The data.** Each byte from `$4024` also goes through the CRC register,
+    which `$4025.D6` = 0 resets.
+  - **The CRC.** While `$4025.D4` is set the controller sends the CRC register,
+    low byte first, then zeros; `$4024` is ignored, even if it was written before
+    D4 rose. The BIOS depends on that: `EndOfBlkWrite` writes `$4024` once more
+    just before it sets D4. (v3.7.4 and v3.7.5 stored that extra byte;
+    disk saves failed before them too, for want of the gap.)
+  - **The gaps are as long as the ones the BIOS writes**, so a block it rewrites
+    lands on the old one: 121 zero bytes between blocks (*FDS disk format*: 976
+    bits, the start mark's byte included) and 4,902 before the first (408 ms).
+    They were 100 and 200. A read that starts in a gap passes it at once, so
+    only a transfer kept running through one sees the difference.
+  - **A file can be appended**, up to the disk's end at 72,300 bytes: one scan
+    "takes about 6 seconds" at 96.4 kHz (Brad Taylor). **BestEffort**, because
+    the wiki gives "about 7 seconds" for "a complete cycle" and, elsewhere, only
+    "more than 64KB". The longest of 40 retail sides needs 61,380.
+  - **A save that could not be kept fails in the game's sight.** A block gets no
+    CRC if the whole blocks on the disk, with it, would be more than the 65,500
+    bytes of the `.fds` format (`Fds::store_byte`). Gaps, marks and CRCs are not
+    in the file and do not count; blocks further on that are still whole do. Both
+    ends raise "end of head" (`$4030.6`, `$4032.1`), which the BIOS reports as a
+    full disk (errors 29 and 30).
+  - **One write can still be refused after the BIOS called it good.** A file that
+    grows over the start of the next one destroys it, as on a real disk. If the
+    program does not write that file again too, the disk has a hole that a `.fds`
+    image cannot show, and the last image stays.
+  - **A disk change ends a write.** A disk put in while the motor runs takes no
+    byte until the motor is stopped and started, which the BIOS does first
+    (`WaitForRdy`). A program that writes on sees the end of the disk.
+  - **The motor must run.** With it off in write mode the byte-transfer flag and
+    its IRQ go on, as the wiki says, and nothing reaches the disk.
+  - **A block is finished by the two bytes of its CRC** (`BlockWrite`), or by a
+    CRC the program sends as data.
+  - **The raw `.fds` side is read back from the wire** (`take_side`) after every
+    written block, and when the motor stops or the side is taken out, not per
+    byte: halfway through a write the medium has no valid block there. A write
+    cut short therefore keeps the blocks finished before it. **Only a whole
+    medium is taken**: every block complete with its CRC, in the documented order, side A with the
+    `*NINTENDO-HVC*` signature without which the saved file would not load, with
+    the files its count promises, and no write stopped inside a block. The packed
+    side must also read back as exactly those blocks. Otherwise the last image
+    stays, because one cut off at the damage would lose every file after it.
+    Leftovers of a longer file under a shorter one are passed over.
+    A refusal when the motor stops or the side comes out is recorded once for the
+    host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
+    do). After a block it is not: a save passes through states that are not whole.
+    A finished write marks the disk dirty again: a host that saved and cleared
+    the mark halfway through has the image from before it.
+  - **A side written with short gaps fits again.** The wire built from an image
+    shortens its gaps in proportion when the usual ones would overrun the disk.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
   the belt-driven head's motor-restart rewind time is proportional to the
   distance it had travelled from the disk-start gap (a constant belt velocity,
@@ -299,30 +350,11 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   `HEAD_RESEEK_CYCLES` not-ready window with a position-dependent seek. **With the
   model disabled (the default) a non-writing `.fds` run is byte-identical** to
   prior releases; the model state round-trips the **v4** save-state tail.
-- **The CRC transfer bit on writes (v3.7.4).** `$4025.D4` is "CRC Transfer
-  Control (1: transfer CRC value)" (`Family_Computer_Disk_System`). While it is
-  set during a write, the controller shifts out its own CRC, not the `$4024`
-  latch, so `store_byte` leaves the CRC that `resynth_block_crc` placed after
-  the payload (and the gap after it) as it is. Before, the stale latch was
-  stored there and a game re-reading its own write found a broken block.
-  Pinned by `crc_transfer_bit_writes_the_crc_not_the_data_latch`.
-  **The rule does not depend on the head position (v3.7.4, sibling ledger
-  3.141).** `$4024` is "the next 8-bit quantity to load into the shift register
-  (next time the byte transfer flag raises)", so a byte written there while D4
-  was clear is data even when the program raises D4 before it loads (a block's
-  last byte handed over just before the CRC transfer): it is stored wherever
-  the head is. A `$4024` write made while D4 is already set only acknowledges
-  the flag, and that transfer stores nothing, over a block payload as well as
-  over a gap (`write_latch_pending`, saved as disk-flags bit 3; an eject, a
-  side swap or `$4023.D0 = 0` abandons a pending byte). Before, a
-  payload position of the synthesized wire always took the latch and a gap
-  never did, so one write sequence read back `$00`, the byte, or the image
-  block's re-synthesized CRC (`$55` / `$5B` in `fdswrite544`) depending only on
-  how it lined up with the wire. Pinned by
-  `crc_transfer_keeps_the_byte_latched_before_d4_wherever_it_lands`. What the
-  controller's own CRC bytes are on a write that does not line up with the
-  image is not modelled: the wire keeps what it held there
-  (`T-MISTER-FDS-RAW-STREAM`).
+- **The save state carries the wire (v3.7.6, FDS state version 6)** when it
+  holds written bytes, in a region whose length never changes. v4 and v5 states
+  load with the wire rebuilt and the head moved to the same place. Every
+  position in a state is cut to the disk, and a wire longer than this disk's
+  region is refused.
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC
@@ -345,6 +377,38 @@ count that fits must still match the blob's own length exactly. Pinned by
 `fds::tests::load_state_rejects_a_side_count_whose_length_wraps_on_32_bit`,
 which is red only when the mapper tests run on a 32-bit target — the host suite
 and the host-run `save_state` fuzz target could not see this.
+
+### FDS registers and audio against hardware (v3.7.6)
+
+`T-FDS-WIKI-DIVERGENCE`. Each item names what settles it; the pages and their
+revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
+
+- **Write-only addresses read open bus.** The device answers reads at
+  `$4030-$4033`, `$4040-$407F` and `$4090-$4097` only.
+- **`$4030.D3` is `$4025.D3`**, the nametable arrangement.
+- **`$4023.D0` = 0 holds `$4025` at `$06` and `$4026` at `$7F`**: the motor stops
+  and the arrangement bit clears. `$4024-$4026` ignore writes until D0 is set,
+  and keep those values then.
+- **The volume gain reaches the output at wave position 0** (`vol_out`), except
+  that writing a gain of 0 mutes at once.
+- **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC
+  step first.
+- **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
+- **`$4089.7` holds the wave's sample** (`wave_out_latch`): the position moves on
+  underneath. A halted wave's sample is held as well. The volume gain and the
+  master volume still apply to it.
+- **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
+  `$4032` (`$42` with a disk in and the motor off).
+- **`$4030.D4` is the CRC register being non-zero.** A block that ends in its own
+  CRC leaves 0. The register is live, so the bit is set inside a block too.
+- **The sound unit's test registers are live**: `$4091` (wave accumulator),
+  `$4093` (mod accumulator), `$4094` (counter times gain) and `$4095` (the next
+  step of the mod counter). **BestEffort**: `$4094` shows the finished product,
+  not the multiplier at work, and the unknown upper bits of `$4095` read 0.
+- **`$4023.D1` = 0 resets the channel** (`FdsAudio::set_enabled`): silent, with
+  the volume gain, the wave position and the mod counter forced to 0. The other
+  sound registers still take writes. **BestEffort**: hardware lets a note
+  survive a pause of up to about 1/20 s; here the volume is always lost.
 
 ### FDS DRAM-refresh watchdog (v3.7.4, ACC-05)
 
@@ -379,8 +443,8 @@ watchdog step consumes the previous cycle's classification: the watchdog runs
 one CPU cycle behind the access stream, uniformly. No documented test resolves
 the IRQ edge to one cycle.
 
-**Save state.** The FDS blob is version 5 (a 4-byte watchdog tail). A v4 blob
-still loads, with the watchdog counters initialised to their reset values (they
+**Save state.** Version 5 of the FDS blob added a 4-byte watchdog tail (v6, the
+wire tail, is above). A v4 blob still loads, with the watchdog counters initialised to their reset values (they
 run from the next cycle if `$4023.D0` was set) and `$4023.D7` clear, so no
 watchdog IRQ until the program next writes `$4023` (the BIOS writes `$83` on
 reset). Values wider than 7 / 12 bits, or unknown flag bits, are refused
@@ -1725,6 +1789,98 @@ changes are:
   256-byte battery save. Pinned by an `#[ignore]`d red test; the fix would
   change that title's save layout, so it waits for the maintainer.
 
+### v3.8.0 batch A: twenty page-written boards (BestEffort), and six more UNIF names
+
+Sprint 3.8-S3, first batch. Each board was written from its page in the local
+NESdev mirror (`nesdev_wiki/`, pages of 2026-06-15); no reference-emulator
+source was read. Each has a unit test per documented rule, a reverting mutant
+those tests catch, a save-state round trip that also refuses bad data, a row in
+`tier.rs` and a place in the BestEffort boot-smoke sweep. Each was also booted
+on the local dumps, named here by checksum prefix, and the frames were looked at.
+
+| iNES | Module | Board | IRQ | Local dumps | Notes |
+|------|--------|-------|-----|-------------|-------|
+| 55 | `m055_malee2.rs` | BTL-MARIO1-MALEE2 | — | 0753e6db, 0d7131ac | NROM-256 plus 2 KiB of PRG-ROM at `$6000` and 2 KiB of RAM at `$7000`. The wiki's UNIF mapping page says 42; 55's own page names the board, and the dumps are 32 + 2 + 8 KiB |
+| 103 | `m103_fds_conv_ram16k.rs` | FDS conversion | — | fb66dcef | 16 KiB of RAM at `$6000` and `$B800`, always written, read unless `$F000` bit 4 is set |
+| 125 | `m125_whirlwind_lh32.rs` | UNL-LH32 | — | 60c4e31e | RAM at `$C000`, the bank register at `$6000` |
+| 144 | `m011_color_dreams.rs` | Color Dreams with a resistor on CPU D0 | — | 02ff199b, 527df638 | Mapper 11, except that the ROM always wins a bus conflict on D0 |
+| 167 | `m167_subor.rs` | Subor | — | 182d5ccb, 75363476, 7ab38eb6, c92007e9 | Two copies of each bank bit, XORed; UNROM, reverse UNROM and NROM-256 modes |
+| 190 | `m190_74ls670.rs` | Two 74LS670s | — | 04063e66, cf51e1b3 | `$C000` is the *first* bank. The page does not cover mirroring; it is vertical whatever the header says, because cf51e1b3, whose header says horizontal, only runs that way |
+| 236 | `m236_realtec_8031.rs` | BMC-70in1, BMC-70in1B | — | 40fc3cbb, 9d1d2e8d | Address latches; the CHR-RAM variant moves the outer PRG bits. Solder pads read 0 |
+| 265 | `m265_bmc_t262.rs` | BMC-T-262 | — | 0b1f1d8f, 279ea80e, 5baadf86, 96cfa09e, f01aa3bd | Address and data latches; the lock holds the address latch only |
+| 283 | `m283_bmc_gs2004.rs` | BMC-GS-2004, BMC-GS-2013 | — | 457f2a98, d081faf2 | 8 KiB of ROM at `$6000`, from its own chip on the GS-2004 |
+| 285 | `m285_bmc_a65as.rs` | BMC-A65AS (sub 0), JY-066 (sub 1) | — | 7267945f, 50c684b8 | See below |
+| 300 | `m300_bmc_190in1.rs` | BMC-190in1 | — | f4960565 | One number selects PRG and CHR |
+| 302 | `m302_kaiser_ks7057.rs` | UNL-KS7057 | — | e81ae8a8 | Eight 2 KiB PRG windows, banks written as nibbles |
+| 304 | `m304_fds_conv_09034a.rs` | UNL-SMB2J | M2 | aa64f488 | IRQ 5,750 cycles after `$4068` bit 0 is set. `$4042-$4055` read `$FF` |
+| 314 | `m314_bmc_64in1_norepeat.rs` | BMC-64in1NoRepeat | — | 50c04111 | Registers at `$5000-$5002` with documented power-on values |
+| 329 | `m329_edu2000.rs` | UNL-EDU2000 | — | 52cb35b4, 6432d2e2 | BNROM-like, 32 KiB of banked RAM |
+| 332 | `m332_bmc_ws.rs` | BMC-WS | — | 04711144 | CHR A14 and A13 each from a register or a CNROM latch; the registers clear on reset. Solder pads open |
+| 346 | `m346_kaiser_ks7012.rs` | UNL-KS7012 | — | 209e645a | The bank is picked by which of two addresses is written |
+| 389 | `m389_caltron.rs` | Caltron | — | 97128790 | Three address latches, NROM-256 or a 64 KiB UNROM |
+| 521 | `m521_dreamtech01.rs` | DREAMTECH01 | — | e712f439, 0ac65c87 | One register at `$5020`; the fixed bank is a chip of its own |
+| 522 | `m522_whirlwind_lh10.rs` | UNL-LH10 | — | 43a791e9 | Registers 6 and 7 of an MMC3 clone, RAM at `$C000` |
+
+**285 reads its page against a dump.** The page names bits 2-1 alone for the
+32 KiB mode, which reaches 128 KiB of a 512 KiB board. The menu of 7267945f
+starts two of its games with the values `$48` and `$D0` and jumps into 32 KiB
+banks 4 and 8, so the outer bank applies in that mode too. Submapper 0 takes its
+horizontal/vertical bit from bit 5, as the page's diagram draws it, not from
+"bit 3" as the line below says. Both PCBs have the UNIF name BMC-A65AS, so a
+UNIF file is built as submapper 0: 50c684b8 is a JY-066, stays on a grey screen
+as UNIF, and runs when the same data carries a NES 2.0 header for 285.1.
+
+**UNIF.** `BMC-D1038` (59), `BMC-Ghostbusters63in1` (226), `BMC-SuperHIK8in1`
+(45), `UNL-8237` (215), `UNL-8237A` (215.1) and `UNL-BB` (108) now resolve to
+families that already existed, and the fifteen boards above that have a UNIF
+name resolve too. A board name can now carry a NES 2.0 submapper, which
+`UNL-8237A` needs, under any vendor prefix the mapper lookup accepts. Where a dump's last ROM chip is smaller than 16 KiB, the
+synthesized image repeats it on 55, 283 and 304, as 283's page describes; every
+other board keeps its zero padding. `UNL-SMB2J` names several boards; only
+304's is built, and an image larger than 48 KiB is refused.
+
+**Work RAM.** The eight boards with PRG-RAM (55, 103, 125, 167, 190, 329, 346,
+522) always map it, and always describe it to a host through `sram()`, so the
+libretro memory map has it. It is a battery save (`save_data()`) only when the
+header says so.
+
+**Headers that are wrong rather than boards.** The wiki calls these numbers
+duplicates, so they stay refused: 129 is 58, 160 is 90, 248 is 115, 251 is 45
+and 255 is 225. Re-headered, the local dumps of 160, 248 and 255 run on those
+families. The one for 129 has no CHR-ROM, which 58 needs, and the one for 251
+draws nothing on 45.
+
+### v3.8.0: mapper 245 against its page, and two dumps that do not run on it
+
+`INES_Mapper_245` (Waixing F003) wires an MMC3 clone in three ways the model did
+not follow, and now does:
+
+- The CHR-RAM is unbanked: `$8000` bit 7 no longer swaps the pattern tables.
+- The 512 KiB PRG half is bit 1 of the *active* CHR register: R0/R1 while
+  `$8000` bit 7 is clear, R2-R5 while it is set. Only R0 was read before. The
+  page requires a set's registers to agree, so the first one stands for it.
+- The MMC3's PPU A12 input is grounded, so the board has no scanline IRQ.
+
+None of this changes a picture: every local dump with this header, twenty-three
+of them, draws the same frames before and after at five points in 1,500 frames.
+A 245 save state from v3.7.5 or earlier is refused (the board's state version is
+4; the other MMC3 clones stay at 3): its CHR-RAM could be stored with the pattern
+tables swapped, and its IRQ line could be up.
+
+The two dumps that led here have causes of their own.
+
+- **18c9f26a is a mapper 192 image with a 245 header.** It carries 256 KiB of
+  CHR-ROM, which the F003 does not have, and it draws garbled text on 245. On
+  192 its first screen is correct.
+- **e7d7b49a contradicts itself.** A helper at `$C78D` loads the `$A000` bank
+  from `$6033`. Three callers put the wanted bank in A first, as if the helper
+  stored it, and the program has just cleared `$6033`, so bank 0 replaces bank 1
+  and the next call runs data. The NMI handler does rely on the load. Two related
+  dumps (16e6a5b7, 482771e0) have the same bytes. Under every mapper number from
+  0 to 255 that loads it, it had drawn no picture by frame 240. In a scratch copy whose three calls go to a stub that stores A
+  first, it reaches its title and name entry on 245. Nothing on the page makes a
+  load store, so nothing was added to the model for it.
+
 ### Mapper accuracy tiering (v1.2.0)
 
 Every supported family is classified `Core` / `Curated` / `BestEffort` by
@@ -1737,8 +1893,8 @@ boards with no redistributable fixture, register-decode unit-tested only) is
 oracle ROM — is enforced at the classifier level (`BestEffort` is structurally
 never accuracy-gated; the three tier id-sets are disjoint) and by the curated
 construction of the byte-oracle corpus. See `docs/adr/0011-mapper-tiering.md`.
-Current split: **222 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
-41 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
+Current split: **242 families** — 51 Core + 130 Curated (**181 accuracy-gated**) +
+61 BestEffort (v2.3.4 added 154 and 243; v2.9.6 added 17 families and promoted
 111; v3.2.0 added 17 families, 230 of them BestEffort, and promoted 47, 121,
 154, 191 and 243 on local-dump evidence, maintainer decision D23; v3.7.2
 adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
@@ -1747,14 +1903,15 @@ adds 319 (HP-898F), 224 (Jncota KT-008), 216 (Bonza) and 222
 conversions), 558 (Yànchéng YC-03-09) and 199 (Waixing FS309), five more
 BestEffort families; v3.7.4 adds 552 (Taito X1-017 in wired PRG order),
 183 (*Shui Guan Pipe*), 487 (AVE NINA-08), 595 (NES-4MROM-512) and 682
-(Broke Studio's Rainbow), all BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
+(Broke Studio's Rainbow), all BestEffort; v3.8.0 adds the twenty page-written
+boards of batch A, all BestEffort; see above). Submapper-level exceptions: 91.1 and 176.2 are
 BestEffort, 4.3 (MC-ACC) is Curated (BestEffort until v2.9.7), and 12.1 is
 unsupported. The **v2.1.0 "Fathom" F3** batch promoted **86** previously-
 BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
-The remaining **41** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
+The remaining **61** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested, with no accuracy gate (a few, such
 as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot
 of a local dump, compared only when that dump is staged) — the 16 NES 2.0 high-id boards
@@ -1778,8 +1935,9 @@ either variant, which needs its own boot-smoke arm because
 it resets into 32 KiB bank #3, so the sweep builds it as four 32 KiB banks
 (8 x 16 KiB); and 199 from v3.7.2, whose NESdev page omits the FS309-specific
 extra bank registers; the four v3.7.4 page-only families, 552, 183, 487
-and 595; and 682 (Rainbow, v3.7.4 wave 5), written from a vendor document
-(16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 = 41). 111 left the list at
+and 595; 682 (Rainbow, v3.7.4 wave 5), written from a vendor document; and
+the twenty boards of v3.8.0 batch A, booted on local dumps only
+(16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 + 20 = 61). 111 left the list at
 v2.9.6 (its "Ninja Ryukenden" dump turned out to be a different board; GTROM is
 Curated). To keep that long tail from silently rotting,
 the **v2.1.0 "Fathom" F3.1 CI boot-smoke sweep**
@@ -1794,7 +1952,10 @@ and adds no oracle claim — accuracy stays defined by the Core/Curated gate. Th
 two NTDEC boards **81**/**174**, the CHR-ROM-only HP-898F **319**, BMC-T3H53
 **59** and AVE NINA-08 **487** (v3.7.4) validate a non-zero-multiple-of-8-KiB CHR-ROM and honestly reject a
 CHR-RAM header with a typed `RomError` (not a panic), so the sweep hands them
-CHR-ROM geometry. **319** also gets a 128 KiB PRG image (a three-bit bank) and
+CHR-ROM geometry, as it does v3.8.0's **55**, **190**, **300**, **332** and
+**389**; **304** gets 32 KiB of PRG, since its board stops at 48, and **103**,
+**125** and **522** run the fixture at `$E000`, since they map RAM at `$C000`.
+**319** also gets a 128 KiB PRG image (a three-bit bank) and
 **59** a 32 KiB one (it powers on in NROM-256 with PRG banks 0/1 at
 `$8000`/`$C000`); **558** gets 8 x 16 KiB because it resets into 32 KiB
 bank #3. Mapper **108** needs no shape change: all four of its PCBs fix the last
@@ -1831,15 +1992,16 @@ gives that window an 8 KiB switchable PRG-ROM bank, selected by bank-select valu
 ROM flag, and it now always serves the bank. KS202 (56) keeps the RAM its own
 page documents. Core ledger F-09.
 
-**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** The eleven
-`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/245/348/366) all route
+**MMC3-clone A12/IRQ timing oracle (Fathom F3.3).** Ten
+`Mmc3CloneMapper` boards (44/49/52/115/134/189/205/238/348/366; the eleventh,
+245, grounds the MMC3's A12 input and has no scanline IRQ) all route
 their `$8000`-`$FFFF` register space — including the IRQ ports
 `$C000`/`$C001`/`$E000`/`$E001` — into a single shared `Mmc3Clone` core, so the
 A12-clocked scanline IRQ is board-independent by construction.
 `crates/rustynes-test-harness/tests/mmc3_clone_a12.rs` is a chip-level oracle
 (no ROM files, deterministic, runs in the default `cargo test`) that pins that
 timing as **additive evidence** — behind the existing `Curated` classification of
-the eight Curated members (44/49/52/115/134/189/205/245) and, since the three
+the seven Curated members (44/49/52/115/134/189/205) and, since the three
 high-id boards 238/348/366 are `BestEffort`, giving those real IRQ-timing
 evidence too. It does **not** move any tier. The centerpiece drives every
 clone board and a reference plain `Mmc3` (Sharp / rev A) through the identical
@@ -1975,6 +2137,6 @@ deleted.
   table in `docs/compatibility.md`).
 - **VRC7 FM audio.** YM2413-derived; only Lagrange Point uses it commercially. Banking + IRQ landed in Track C2 / Phase 2.4 (mapper 85; same `mapper-audio` feature flag as VRC6 / Sunsoft 5B / Namco 163 / MMC5). **The FM synthesizer landed** via a clean-room pure-Rust port of `emu2413 v1.5.9` (MIT) at `crates/rustynes-apu/src/opll.rs`; ADR 0006 (`docs/adr/0006-vrc7-audio-landed.md`) supersedes the ADR 0004 deferral. *Lagrange Point* plays with in-game audio (mixed via the `mapper-audio` slot).
 - **Pirate / multicart mappers.** *Answered by policy:* none were in the initial
-  scope; many are in now (221 families, `docs/STATUS.md`), each admitted under
+  scope; many are in now (242 families, `docs/STATUS.md`), each admitted under
   the long-tail policy in `docs/compatibility.md` (demand, a fixture or a
   specific NESdev page, and NES 2.0 detection).

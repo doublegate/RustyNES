@@ -48,6 +48,10 @@ extern crate alloc;
 // The functions resolved are the same either way, so the output is unchanged.
 #[cfg(feature = "std")]
 extern crate std;
+// Only the `no_std` build calls `libm`; a dependency cannot be conditional on a
+// feature being off, so this names it where it would be reported as unused.
+#[cfg(feature = "std")]
+use libm as _;
 
 mod apu;
 mod blip;

@@ -43,7 +43,7 @@ disposition under the v2.1.0 "Fathom" accuracy-remediation line
 | NTSC composite shader ladder (F2.2) | Display-only GPU post-passes: simplified blur (`Ntsc`) → LMP88959 composite → Bisqwit per-dot (`CompositeRt`) | No pass/fail ROM (visual only); `visual_regression` stays byte-identical with any filter active | **Shipped** (v2.1.2) — three-rung ladder verified end-to-end, live emulator-synced dot-crawl now on both composite passes (`Lmp88959` phase wired), palette↔pass split documented; no separable-kernel rung (LMP covers that tier). See `docs/frontend.md` |
 | Vs. `DualSystem` second screen | Core modeled + `sub_framebuffer()` exposed; desktop frontend now presents both screens (side-by-side / stacked), routes P1-P4 + coin, plays the main console's audio | Synth harness + boot of the 4 DualSystem titles (real-cabinet boot stays fixture-limited — see below) | **Shipped** (v2.1.2 F2.1, desktop) — netplay / TAS scoped out in dual mode per ADR 0032; dual save-state since v2.9.7, rewind and run-ahead since v3.1.0 (the ADR's amendments). Since v2.9.7 the browser's wasm-winit build runs the cabinet and presents both screens (the `wasm-canvas` embed too since v3.5.0, side by side through the same compositor; the browser runs are a manual check), and the mobile bridge carries the cabinet since v2.9.7, with a screen switch rather than two screens; its on-device rows (run sheet T8-T10) are NOT RUN and the Swift half is uncompiled |
 | NSF non-60 Hz playback + NSFe | **Done** (F4.1/F4.2): the play-speed divider (`$6E-$6F`/`$78-$79`) is parsed and a non-standard rate (PAL 50 Hz / custom µs) drives `play` via a mapper cycle-timer IRQ (frame-IRQ-disabled); standard 60 Hz keeps the byte-identical vblank-NMI path. `NSFE` chunked container parsed (INFO/DATA/BANK/auth). | `nsf` unit + core integration tests | **Done** (F4.1/F4.2) |
-| FDS medium model (F4.3) | Byte-stream wire medium: gap / `$80` mark / block / **CRC-16-KERMIT** per block, with **per-block CRC re-emitted on write** (`resynth_block_crc`) and an opt-in **continuous belt-velocity head-seek** model (distance-proportional re-seek, default-off) replacing the fixed-cycle window | **CI-verifiable (synthetic):** `medium_write_verify` BIOS-free oracle — write via the register path, re-walk the wire, assert every block's CRC-16 + gap/mark framing round-trips (`fds::tests::synthetic_write_verify_*`). **Local-only:** the real-BIOS write-CRC path (BIOS recomputes CRC in its own RAM → `$4024`) needs a copyright `disksys.rom`, kept in gitignored `tests/roms/external/` and out of CI | **Shipped (v2.2.0 "Capstone")** — additive: default (model-off, non-writing) `.fds` run is **byte-identical**; new state round-trips the **v4** save-state tail. AccuracyCoin has no FDS ROM, so 141/141 is unaffected |
+| FDS medium model (F4.3) | Byte-stream wire medium: gap / `$80` mark / block / **CRC-16-KERMIT** per block, with the controller's **CRC register sent on write** (v3.7.6; re-emitted by `resynth_block_crc` before) and an opt-in **continuous belt-velocity head-seek** model (distance-proportional re-seek, default-off) replacing the fixed-cycle window | **CI-verifiable (synthetic):** `medium_write_verify` BIOS-free oracle — write via the register path, re-walk the wire, assert every block's CRC-16 + gap/mark framing round-trips (`fds::tests::synthetic_write_verify_*`). **Local-only:** the real-BIOS write-CRC path needs a copyright `disksys.rom`, kept in gitignored `tests/roms/external/` and out of CI | **Shipped (v2.2.0 "Capstone")** — additive: default (model-off, non-writing) `.fds` run is **byte-identical**; new state round-trips the **v4** save-state tail. AccuracyCoin has no FDS ROM, so 141/141 is unaffected |
 | Famicom microphone ($4016.2) | Not modeled | Built-in controller-2 mic bit surfaced on `$4016` D2 (`Nes::set_microphone`); `famicom_microphone_drives_4016_bit2` bus unit test | **Shipped (v2.2.0)** — additive / default-off (mic released ⇒ `$4016` byte-identical); a `$4016`-only signal (never touches `$4017`). No pass/fail mic ROM exists (real-cart local test only) |
 | FDS DRAM-refresh-watchdog IRQ (`$4030.D1`) | **Modeled (v3.7.4, ACC-05).** The 2C33 keeps a 7-bit DRAM refresh counter (increments on CPU cycles that access memory outside PRG-RAM, pauses on cycles that access PRG-RAM `$6000-$DFFF`) and a 12-bit CPU-cycle timer that reloads to 3245 when the refresh counter overflows and otherwise decrements; the IRQ is asserted when the timer underflows **while `$4023.D7 = 1`**, and both counters keep running while it is asserted. **While `$4023.D0 = 0`** (disk registers disabled) the watchdog does not run: the refresh counter is held at 0 and the timer at 4095, and the IRQ source is disabled and acknowledged. Clearing `$4023.D7` also acknowledges it (counters untouched), as does reading `$4030` (`nesdev_wiki/User_TakuikaNinja_FDS_Registers.xhtml`, "DRAM Refresh Watchdog" and "Disk I/O reset"; corrected v3.7.4: this row previously said the IRQs are raised *while* `$4023.D0=0`, which inverts the condition). The device classifies each cycle from its own address decode, so the step runs one CPU cycle behind the access stream (`docs/mappers.md`, "FDS DRAM-refresh watchdog"). The analog DRAM decay when the watchdog is ignored is **not modeled** (it varies by RAM adapter and DRAM part) | `fds::tests::watchdog_*` (reset values, 3245 reload, PRG-RAM pause, D7 gate, the three acknowledge paths, counting while asserted, v5/v4 save state), each run against a mutant reverting its rule; `TakuikaNinja`'s `FDS-4030D1-Addr` probe (gitignored, `tests/roms/external/fds-takuikaninja/`, no permissive license — see `tests/roms/external/README.md`), consumed by the `RUSTYNES_FDS_BIOS`-gated `fds_4030d1_addr_with_real_bios` test and the `fds_takuikaninja_4030d1_addr_fds` coverage snapshot | **Implemented, partly verified** — the unit tests pin the wiki rules; the gated probe test asserts that the probe prints real PRG-RAM return addresses (`$67FF`, `$6E25` at 600 frames) and no `XXXX` (watchdog absent). Those addresses are this core's output, not a hardware capture, so they are recorded, not pinned; the one-cycle lag and the exact IRQ edge are not verified against hardware |
 | Zapper light-timing | Single-pixel per-frame framebuffer sample | **Photodiode aperture** (3x3 field-of-view, >=2 bright pixels — `ZAPPER_APERTURE_*`) vs the PPU per-dot output, plus (v2.2.3 A3) the **beam-relative temporal model**; `zapper_light_detected_for_bright_region` / `zapper_aperture_rejects_lone_bright_pixel` / `zapper_temporal_light_follows_the_beam` / `zapper_frame_model_is_scanline_invariant_but_temporal_is_not` unit tests | **Hardened (v2.2.0), temporal model added opt-in (v2.2.3 A3), PROMOTED TO DEFAULT (v2.3.6).** The ~19-26-scanline photodiode hold is modelled: `ZapperState::light_at_scanline` makes light a function of where the CRT beam is at the moment of the read — dark before the beam paints the aim row, lit for `ZAPPER_LIGHT_HOLD_SCANLINES`, dark once drained — which the frame-granular model structurally cannot express (it returns one answer per frame, sampled at end-of-frame, so every read during frame N reports frame N-1). **v2.3.6 CORRECTION:** this row previously justified `Default OFF` with "the supported titles re-poll every frame and are satisfied by either model". **That was false.** *Duck Hunt* requires the gun to see nothing for one frame and then a bright spot in the next; under the frame model it received that probe inverted (bright on the blanked frame, dark on the target frame) and discarded every shot before hit-testing, so **no duck could ever be hit** — reported by the maintainer, reproduced headlessly from the game's own `$4017` traffic. The claimed absence of an oracle was also wrong: the game itself is one. Also fixed in v2.3.6: the beam-relative sampler read aperture rows the beam had **not finished painting**, so it reported light on an all-black screen (`aperture_is_bright_painted`). Measured A/B, same ROM/aim/inputs — frame model: score 000000, duck flying; beam-relative: score 000500, duck hit. Regression test `duck_hunt_zapper_shot_can_score` asserts the game's own scoreboard, mutation-checked. Deterministic and stateless either way — a pure fn of framebuffer + aim + scanline, so nothing new to serialize and no save-state or rollback impact |
@@ -58,7 +58,7 @@ disposition under the v2.1.0 "Fathom" accuracy-remediation line
 | Expansion-audio level — VRC7 FM (v2.1.6) | OPLL FM synth implemented (emu2413 MIT port); instrument patch ROM byte-for-byte canonical (Nuke.YKT); absolute FM level vs APU square is patch-/TL-/feedback-dependent pseudo-sine, ≈2.7× peak per Mesen2 emu2413 but not a clean square-vs-square oracle | `patch_vrc7` = `vrc7_all_15_melodic_patches_match_nuke_ykt_canonical` unit test (real); `db_vrc7`/`clip_vrc7` snapshot-guarded | **Patch verified; level snapshot-guarded** — the FM synthesis + instrument set are correct; the absolute output level is not oracle-pinned (no square-vs-square reference for a pseudo-sine) |
 | PAL APU frame-counter step positions | **Modeled (v2.1.5):** `frame_counter.rs` now clocks the PAL (2A07) sequencer at 8313/16627/24939/33252-33254 (4-step) and 8313/16627/24939/41565-41566 (5-step), region-gated by `FrameCounter::pal` (true only for `Region::Pal`; NTSC/Dendy keep 7457/14913/22371/29828-30, 37281-82). PAL *scheduler* timing (3.2:1, 50 Hz, PAL DMC/noise tables) was already modeled | `pal_apu_tests` (10 sub-ROMs, forced PAL, on-screen verdict via `run_nes_screen`) | **10/10 pass** — the 3 region-independent checks + the 5 PAL frame-counter-timing checks (clock jitter, mode-0/1 length timing, IRQ-flag/IRQ timing) that flipped to PASS with the PAL step positions, plus `10.len_halt_timing` / `11.len_reload_timing` (see the next row). NTSC byte-identity preserved (AccuracyCoin APU 141/141, `apu_test` 8/8, NTSC `blargg_apu_2005` 11/11 all unchanged). |
 | Length halt/reload write-vs-half-frame-clock ordering | **Modeled (v2.1.5):** the length counter (`length.rs`) now defers a halt change (`new_halt`) and a length reload (`reload_val` + `previous_count` snapshot); the APU promotes both once per CPU cycle in `tick_with_external`, AFTER the half-frame length clock and BEFORE the mixer sample — so a halt/reload write that coincides with the clock is applied *after* it (halt) or dropped when the counter was clocked non-zero (reload). Mirrors `TetaNES` `LengthCounter::reload` + Mesen2 `_newHaltValue`. | `pal_apu_tests` `10.len_halt_timing`, `11.len_reload_timing` (forced PAL, on-screen verdict); NTSC `blargg_apu_2005` 10 & 11 + `f2a_*` (`f2_accuracy_audit.rs`) | **CLOSED (v2.1.5)** — both PAL ROMs now report on-screen `PASSED` (was `FAILED: #3` / `#4`). Region-agnostic ordering fix: byte-identical on NTSC (the reload settles in-cycle on the common non-coincident write, and halt does not affect channel output directly), so AccuracyCoin 141/141, `blargg_apu_2005` 11/11 and `f2_accuracy_audit` 6/6 are all unchanged. |
-| APU analog HPF/LPF chain | First-order 90 Hz high-pass and 14 kHz low-pass, the two corners the nesdev `APU_Mixer` page gives. The 440 Hz high-pass shipped up to v3.7.5 followed that page until it was withdrawn on 2026-10-27 (revision 24528; `docs/apu-2a03.md`) | No pass/fail ROM; `the_filters_match_the_documented_corners` | **FIXED v3.8.0** (ACC-06): within 0.1 dB of the documented corners, 20 Hz to 14 kHz |
+| APU analog HPF/LPF chain | First-order 90 Hz high-pass and 14 kHz low-pass, the two corners the nesdev `APU_Mixer` page gives. The 440 Hz high-pass shipped up to v3.7.5 followed that page until it was withdrawn on 2026-10-27 (revision 24528; `docs/apu-2a03.md`) | No pass/fail ROM; `the_filters_match_the_documented_corners` | **FIXED v3.7.6** (ACC-06): within 0.1 dB of the documented corners, 20 Hz to 14 kHz |
 | PlayChoice-10 Z80 second-screen menu | Not modeled | — | **Out of scope** |
 | MMC1 software WRAM write-protect | **REMEDIATED (v2.2.3 A2).** MMC1 has two software PRG-RAM write-protect layers -- the `$E000` bit-4 disable common to every board, and SNROM's second layer where a CHR-**RAM** board's CHR register bit 4 is wired to the RAM's other enable. Neither was modelled: `$6000-$7FFF` was read and written unconditionally | Holy Mapperel `M1_*` WRAM nibble (`1000` SJROM = `$E000` layer; `5000` SNROM = both) | **Closed** -- both layers modelled; a disabled window reports `cpu_read_unmapped` so the read floats to open bus rather than returning stale RAM, and writes are discarded. The CHR-register layer is gated on `chr_is_ram` so a CHR-ROM board still treats those bits as CHR banking. Holy Mapperel's README calls this a game-compat hazard (FCEUX / PowerPak omit it), so it was validated before landing rather than assumed: commercial oracle **60/60** (incl. 7 battery-backed MMC1 saves -- Zelda, Metroid, Final Fantasy, Mega Man 2, Castlevania II, Ninja Gaiden, Kid Icarus) and the extended corpus **138/138**. Pinned by three new unit tests, incl. a negative control that a CHR-ROM board ignores the SNROM layer |
 | FME-7 open bus on RAM-selected-but-disabled `$6000-$7FFF` | **REMEDIATED (v2.2.3 A2).** FME-7 models the command-`$8` RAM-enable (bit 7) / RAM-select (bit 6) bits; the one unmodelled state was **selected but disabled** (bit 6 = 1, bit 7 = 0), which drives neither the RAM nor the ROM chip, so the databus floats. RustyNES fell through to the PRG-ROM bank and returned its tag byte `1`, failing Holy Mapperel's "read open bus" sub-check (requires `>= 3`) and setting `MAPTEST_WRAMEN` | Holy Mapperel `M69_*` WRAM nibble | **Closed** — routed through `Mapper::cpu_read_unmapped`, the trait's existing "not wired to mapper-resident memory" contract, so the bus preserves whatever value the open-bus latch already holds rather than clobbering it with the ROM tag byte — the disabled window now returns open bus, not a fixed constant. (In the Holy Mapperel `M69_*` run that latch value is observed as `$7F`, which is the test's observation, not a universal result.) `M69_*` detail goes `1000` -> `0000`. Verified by negative control (reverting flips the on-screen digit back `0` -> `1`) and against the commercial oracle, where the FME-7 titles are unaffected |
@@ -475,6 +475,14 @@ retries the write for ever. Two causes were looked for:
   more than the wiki text read so far. Follow-up `T-FDS-TOBIDASE-FILECOUNT`. The mapper 120 conversion of the same
   game still reaches play. The per-CRC drive-timing table in `fds.rs`, a
   declared puNES-derived region, was not read.
+- **REVERSED in v3.7.6; do not restore.** The rule below (#742) stores a byte
+  written to `$4024` just before D4 rises. The BIOS's own `EndOfBlkWrite` makes
+  that write at the end of every block and needs it ignored, so the rule is
+  wrong. It did not break disk saves: they failed before it as well, with error
+  $24 ("The FDS batch", below). A D4-set transfer always sends the
+  CRC register: "The FDS batch (v3.7.6)", item 3, pinned by
+  `a_rewritten_file_amount_block_reads_back_in_place`. The finding as it was
+  recorded:
 - **DEFECT-FIXED (v3.7.4, after #734): the D4 rule depended on WHERE the
   write landed.** The MiSTer sibling's ledger 3.141 found that #734 dropped a
   D4-set byte at a gap position of the synthesized wire but stored it inside an
@@ -501,6 +509,108 @@ retries the write for ever. Two causes were looked for:
   controller shifts out on a write that does not line up with the image
   (`T-MISTER-FDS-RAW-STREAM`). The declared puNES-derived region of `fds.rs`
   was not read.
+
+### The FDS batch (v3.7.6)
+
+Sources: the local wiki mirror of May 2026 and the live pages, read 2026-12-18:
+*Family Computer Disk System* (revision 24640), *User:TakuikaNinja/FDS
+Registers* (24617), *FDS audio* (24639), *FDS disk format* (23575) and *FDS
+BIOS* (24615); Brad Taylor's *FDS technical reference* (nesdev.org); the NESdev
+forum threads 26313, 18668 and 10233 (prose only).
+
+- **`T-FDS-STATE-WIRE-EDITS`: DEFECT-FIXED.** The wire image was rebuilt from
+  the raw `.fds` side on every load, so a byte written to a gap or a CRC was
+  lost. FDS state version 6 carries the wire when it holds written bytes, in a
+  region of constant length (libretro asks for a state's length once). v4 and
+  v5 blobs load as before. Pinned by
+  `a_state_taken_mid_write_keeps_the_bytes_only_the_wire_holds`.
+
+- **In-game disk saves: DEFECT-FIXED.** Every `AppendFile` and `WriteFile` the
+  BIOS made ended in error $24, "File header block expected", and had for as long
+  as it was tried: on 14 disks with v3.7.3 and v3.7.5, and on three with v1.2.0
+  to v3.5.0. Cause 1 below is the reason, so neither #734 nor #742 broke saves.
+  `fds_bios_save.rs` asks the real BIOS to write a file twice in a row on every
+  staged disk, after the last file or over it, then starts the saved image and
+  does it again. All answer 00 (local only: it needs the user's BIOS and disks).
+- **`T-FDS-TOBIDASE-FILECOUNT`: DEFECT-FIXED; the game plays.** Its file-count
+  rewrite goes through the BIOS: read block 1, leave a 10 ms gap, write the
+  block, send the CRC. Three things were wrong, all settled by Brad Taylor's
+  text and its BIOS listing:
+  1. The gap was not written. The head stood still, so the new block landed two
+     bytes into the old gap and the old block still followed it. That was the
+     `$02` where a `$03` should be.
+  2. The CRC was never sent on a write off the image's blocks. That was the
+     `$00 $00`.
+  3. **#742's rule was wrong** ("a byte written before D4 rose is data"). At the
+     end of every block `EndOfBlkWrite` waits for the last byte to load, writes
+     `$4024` again, and then sets D4. Storing that byte puts it where the CRC
+     belongs. With cause 1 fixed and this rule left, the read-back would fail with
+     error 27 instead of $24. The register sends the CRC from the first transfer with D4 set. The
+     sibling's `fdswrite544` sets D4 without waiting for the last byte to load,
+     so on hardware that byte is lost; ledger 3.141 needs revisiting.
+
+  After the fix the disk image differs from the dump (checksum prefix
+  `b988dd65`) in one byte, the count (9 to 8); the game asks for side B and,
+  given it, reaches play. Files appended after the last block now reach the
+  image too. Also fixed: `$4025.D5` and D6 were not decoded on a state load, so
+  a transfer armed before the drive was ready never started in a fresh device.
+- **Row 3 of `T-FDS-WIKI-DIVERGENCE`, a block's CRC as written: DEFECT-FIXED**
+  by the same change.
+
+`T-FDS-WIKI-DIVERGENCE`, the first ten rows of the sibling's ledger 3.137. The
+"dump" is a photograph of TakuikaNinja's FDS-4023-Test running on a Twin
+Famicom, posted in forum thread 26313: the value of every address from `$4020`
+to `$409F`. FDS-Mirroring-Test reports on its own screen; its README says
+hardware passes all three lines.
+
+| Row | Settled by | Before | Now |
+| --- | --- | --- | --- |
+| 1. `$4020-$402F`, `$4034-$403F` read | the dump: `$40`, the open bus, at each, and at `$4080-$408F` and `$4098-$409F` too | `$00` | open bus, at all four ranges |
+| 2. `$4030.D3` | FDS-Mirroring-Test, "$4030.D3 R"; the dump (`$4030` = `$08`) | 0 | `$4025.D3` |
+| 2, the same test's third line: `$4023.D0` = 0 | FDS-Mirroring-Test, "$4023.D0=0"; "`$4025` is set to `$06`" | `$4025` unchanged | reset to `$06` and held |
+| the same bit and `$4024`, `$4026` | a monitor session on a Twin Famicom (thread 26313): with D0 clear, `$4026` = `$55` leaves `$4033` at `$FF` | writable, and `$4026` kept its value | no write taken; `$4026` reset to `$7F` |
+| 3. a block's CRC as written | the file-count item above | the byte in `$4024`, or nothing | the CRC register |
+| 4. the disk IRQ in write mode | *Family Computer Disk System*, "Byte Transfer Flag" | already raised, every 149 cycles | unchanged; now tested |
+| 5. when a gain change is heard | *FDS audio*, `$4080`, from loopy's measurements with a scope (forum thread 10233, 2019) | at once | at wave position 0; a direct write of 0 at once |
+| 6. master volume 2/3, 2/4, 2/5 | the ratios are analog: `$4089` grounds resistors in the DAC, giving 3.33 V, 2.5 V and 2 V of 5 V (decap, forum thread 25226) | rounded down to whole DAC steps, merging levels | exact, to one unit of the output scale |
+| 7. `$4087.6`, the forced carry | *FDS audio*, `$4087`: "Step every clock"; in loopy's post a clock is an M2 clock (thread 10233). No test ROM reaches it | ignored | one step per CPU cycle |
+| 8. `$4089.7`, the hold | *FDS audio*, `$4089`; heard on hardware by rainwarrior (thread 10233, 2013) | the wave stopped | it runs on; only the level is held |
+| 9. `$4023.D1` clear | *FDS audio*, "Audio reset", from two test programs on a Twin Famicom (thread 26313) | the channel played on, and no sound register took a write | reset and silent; the registers the page lists take writes. BestEffort: a short pause loses the volume, where hardware sometimes keeps it |
+| 10. `$4040-$407F` bits 7-6 | the dump: `$42` throughout | `00` | `01` |
+| not listed: `$4032` bits 7-3 | the dump (`$42`); `$46` and `$47` as a disk comes out (thread 26313) | `00000` | `01000`, the open bus |
+| not listed: `$4030.D4`, the CRC error | "clear if the CRC register contains 0" (Brad Taylor; NewRisingSun in thread 18668 says the same); *FDS disk format*, error 27 | never set | the CRC register, over reads as well as writes |
+| not listed: `$4091`, `$4093`, `$4094`, `$4095` | *FDS audio*, from loopy's measurements (thread 10233) | `$00` | the accumulators, the product and the next step. BestEffort: the multiplier's steps and the upper half of `$4095` are not modelled |
+
+What moved, over the 24 staged FDS images (checksum prefixes). The sweep was run
+at seven points of the batch, which separates the rows as given:
+
+- **Frames:** `b988dd65` (the file-count fix); the probes `501bda77` (row 2),
+  `958dfad1` (rows 1, 2 and 10, and `$4032`) and `80ccda54` (row 9 and the test
+  registers), which print registers.
+- **Samples only:** `7f34fdb8`, `567cfbaf`, `6a4fa984`, `c6afbc7c`, `0bf24b1e`
+  (rows 5 and 6, and row 8 for `567cfbaf`); `e700ded6`, `af1c7cc0`, `f65cc381`
+  (row 5); `f3e3a7b8` (row 6). In a longer run with button presses `1cf0fa4b`
+  and `30734a7e` move too.
+- **Nothing:** the rest, `fdsirqtests` included. The CRC error flag moves no image, in
+  a minute of play with button presses either. No staged image reaches row 7:
+  with its bit ignored, every baseline still matches.
+
+Rows 11 and 12 (a read resumed before `$00` bytes, a block overwritten from
+inside) keep their behaviour, as the maintainer decided on 2026-11-12.
+
+FDS-Mirroring-Test now passes all three lines (it passed one).
+`fds_mirroring_test_with_real_bios` and `fds_4023_test_with_real_bios` assert the
+screens.
+
+**Open: `$4083.7` and the envelopes.** The wiki gives three answers on one page:
+the register table says the bit makes the envelopes "run 4x faster", the text
+above it asks "which ones?", and the same section says "The envelopes are not
+ticked while the waveform is halted", under a note asking whether to remove that.
+The 4x comes from loopy's 2019 measurements, the halt from rainwarrior's of 2013,
+and the editor who last touched the section (revision 23770) says it "leaves more
+unanswered questions". No test ROM reaches it. Games set this bit for rests, so a
+wrong choice would be heard widely; the model keeps the halt. A recording of
+`$4090` and `$4092` with the bit set, on hardware, would settle it.
 
 ### EEPROM battery round trip (Datach / 24C02)
 

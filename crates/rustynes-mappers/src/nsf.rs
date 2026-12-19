@@ -1043,6 +1043,41 @@ mod tests {
         assert_eq!(m.current_song(), 2);
     }
 
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn a_restore_leaves_no_fds_sound_behind() {
+        // The expansion chips are not in an NSF state: a load rebuilds them, so
+        // no volume of the running tune (nor the gain its output had latched)
+        // may survive it, and the next register write sounds as it would on a
+        // file just opened.
+        let mut file = synth_nsf();
+        file[0x7B] = 0x04; // FDS
+        let play = |m: &mut NsfMapper| {
+            for (addr, value) in [
+                (0x4089u16, 0x80u8),
+                (0x4040, 0x3F),
+                (0x4089, 0x00),
+                (0x4083, 0x80), // halted at position 0, which holds $4040
+                (0x4080, 0xA0), // gain 32
+            ] {
+                m.cpu_write(addr, value);
+            }
+            for _ in 0..32 {
+                m.notify_cpu_cycle();
+            }
+            m.mix_audio()
+        };
+        let mut nsf = NsfMapper::new(&parse_nsf(&file).expect("the NSF opens"));
+        let blob = nsf.save_state();
+        assert_eq!(nsf.mix_audio(), 0);
+        let loud = play(&mut nsf);
+        assert_ne!(loud, 0);
+        nsf.load_state(&blob).expect("its own state loads");
+        assert_eq!(nsf.mix_audio(), 0, "nothing left over");
+        assert_eq!(nsf.save_state(), blob);
+        assert_eq!(play(&mut nsf), loud, "and the chip plays again");
+    }
+
     #[test]
     fn save_state_round_trips() {
         let nsf = parse_nsf(&synth_nsf()).expect("valid nsf");

@@ -82,6 +82,7 @@ mod m041_caltron41;
 mod m042_fds_conv_bio_miracle;
 mod m048_taito_tc0690;
 mod m050_fds_conv_smb2j;
+mod m055_malee2;
 mod m059_bmc_t3h53;
 mod m064_rambo1;
 mod m065_irem_h3001;
@@ -111,6 +112,7 @@ mod m095_namcot3425;
 mod m096_bandai96;
 mod m097_irem_tam_s1;
 mod m099_vs_system;
+mod m103_fds_conv_ram16k;
 mod m105_nes_event;
 mod m107_magic_dragon107;
 mod m108_fds_conv;
@@ -118,12 +120,14 @@ mod m113_ave_nina006;
 mod m116_somari;
 mod m118_txsrom;
 mod m119_tqrom;
+mod m125_whirlwind_lh32;
 mod m132_txc_22211;
 mod m136_sachen_3011;
 mod m151_konami_vs;
 mod m152_bandai152;
 mod m156_daou156;
 mod m163_nanjing;
+mod m167_subor;
 mod m172_m173_txc;
 mod m176_bmc_fk23c;
 mod m177_hengedianzi;
@@ -132,6 +136,7 @@ mod m180_nichibutsu180;
 mod m183_shui_guan_pipe;
 mod m184_sunsoft1;
 mod m185_cnrom185;
+mod m190_74ls670;
 mod m196_mrcm;
 mod m199_fs309;
 mod m210_namco175;
@@ -142,16 +147,30 @@ mod m228_action52;
 mod m230_reset_multicart;
 mod m232_camerica_bf9096;
 mod m235_golden_game;
+mod m236_realtec_8031;
 mod m240_cne_multicart;
 mod m241_bxrom241;
 mod m244_cne_decathlon;
 mod m246_fong_shen_bang246;
 mod m250_nitra250;
 mod m252_waixing_vrc4;
+mod m265_bmc_t262;
 mod m268_bmc_coolboy;
+mod m283_bmc_gs2004;
+mod m285_bmc_a65as;
+mod m300_bmc_190in1;
+mod m302_kaiser_ks7057;
+mod m304_fds_conv_09034a;
+mod m314_bmc_64in1_norepeat;
 mod m319_hp898f;
+mod m329_edu2000;
+mod m332_bmc_ws;
+mod m346_kaiser_ks7012;
+mod m389_caltron;
 mod m487_ave_nina08;
 mod m513_sachen_9602;
+mod m521_dreamtech01;
+mod m522_whirlwind_lh10;
 mod m558_yc0309;
 mod m595_4mrom;
 mod m682_rainbow;
@@ -216,6 +235,7 @@ pub use m041_caltron41::Caltron41;
 pub use m042_fds_conv_bio_miracle::Mapper42;
 pub use m048_taito_tc0690::TaitoTc0690;
 pub use m050_fds_conv_smb2j::Mapper50;
+pub use m055_malee2::Malee2M55;
 pub use m059_bmc_t3h53::T3h53;
 pub use m064_rambo1::Rambo1;
 pub use m065_irem_h3001::IremH3001;
@@ -245,6 +265,7 @@ pub use m095_namcot3425::Namcot3425M95;
 pub use m096_bandai96::Bandai96;
 pub use m097_irem_tam_s1::Irem97;
 pub use m099_vs_system::VsSystem;
+pub use m103_fds_conv_ram16k::FdsConv103;
 pub use m105_nes_event::{NWC_TOURNAMENT_DIP, NesEvent105};
 pub use m107_magic_dragon107::MagicDragon107;
 pub use m108_fds_conv::{FdsConv108, FdsConvSubmapper};
@@ -252,12 +273,14 @@ pub use m113_ave_nina006::Nina006M113;
 pub use m116_somari::Somari116;
 pub use m118_txsrom::TxSrom;
 pub use m119_tqrom::Tqrom;
+pub use m125_whirlwind_lh32::WhirlwindLh32;
 pub use m132_txc_22211::Txc132;
 pub use m136_sachen_3011::new_m136;
 pub use m151_konami_vs::KonamiVs;
 pub use m152_bandai152::Bandai152;
 pub use m156_daou156::Daou156;
 pub use m163_nanjing::Nanjing163;
+pub use m167_subor::Subor167;
 pub use m172_m173_txc::{Txc172, Txc173};
 pub use m176_bmc_fk23c::new_m176;
 pub use m177_hengedianzi::Hengedianzi177;
@@ -266,6 +289,7 @@ pub use m180_nichibutsu180::Nichibutsu180;
 pub use m183_shui_guan_pipe::ShuiGuanPipe183;
 pub use m184_sunsoft1::Sunsoft1;
 pub use m185_cnrom185::CnRom185;
+pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
 pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
@@ -276,16 +300,30 @@ pub use m228_action52::Action52M228;
 pub use m230_reset_multicart::ResetMulticart230;
 pub use m232_camerica_bf9096::Camerica232;
 pub use m235_golden_game::GoldenGame235;
+pub use m236_realtec_8031::Realtec8031;
 pub use m240_cne_multicart::Cne240;
 pub use m241_bxrom241::Bxrom241;
 pub use m244_cne_decathlon::Decathlon244;
 pub use m246_fong_shen_bang246::FongShenBang246;
 pub use m250_nitra250::Nitra250;
 pub use m252_waixing_vrc4::Waixing252;
+pub use m265_bmc_t262::BmcT262;
 pub use m268_bmc_coolboy::new_m268;
+pub use m283_bmc_gs2004::BmcGs2004;
+pub use m285_bmc_a65as::BmcA65as;
+pub use m300_bmc_190in1::Bmc190in1;
+pub use m302_kaiser_ks7057::KaiserKs7057;
+pub use m304_fds_conv_09034a::FdsConv09034a;
+pub use m314_bmc_64in1_norepeat::Bmc64in1NoRepeat;
 pub use m319_hp898f::Hp898f;
+pub use m329_edu2000::Edu2000;
+pub use m332_bmc_ws::BmcWs;
+pub use m346_kaiser_ks7012::KaiserKs7012;
+pub use m389_caltron::Caltron389;
 pub use m487_ave_nina08::AveNina08;
 pub use m513_sachen_9602::new_m513;
+pub use m521_dreamtech01::Dreamtech01;
+pub use m522_whirlwind_lh10::WhirlwindLh10;
 pub use m558_yc0309::Yc0309;
 pub use m595_4mrom::Nes4mrom512;
 pub use m682_rainbow::Rainbow;
@@ -1741,6 +1779,91 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         301 => Box::new(
             new_m301(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // --- v3.8.0 (3.8-S3, batch A): boards written from their `NESdev`
+        // pages, all BestEffort (`tier.rs`). Each module's docs give its page,
+        // its register diagram and the choices the page leaves open.
+        55 => Box::new(
+            Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        103 => Box::new(
+            FdsConv103::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        125 => Box::new(
+            WhirlwindLh32::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        // 144 is mapper 11 with a resistor on CPU D0 (`m011_color_dreams.rs`).
+        144 => Box::new(
+            ColorDreams::new_m144(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        167 => Box::new(
+            Subor167::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        190 => Box::new(
+            Ls670M190::new(prg_rom, chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        236 => Box::new(
+            Realtec8031::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        265 => Box::new(
+            BmcT262::new(prg_rom, &chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        283 => Box::new(
+            BmcGs2004::new(prg_rom, &chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        285 => {
+            // Submapper 1 is the JY-066; the UNIF name cannot say which.
+            let jy066 = h.is_nes2 && h.submapper == 1;
+            Box::new(
+                BmcA65as::new(prg_rom, &chr_rom, jy066)
+                    .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+            )
+        }
+        300 => Box::new(
+            Bmc190in1::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        302 => Box::new(
+            KaiserKs7057::new(prg_rom, &chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        304 => Box::new(
+            FdsConv09034a::new(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        314 => Box::new(
+            Bmc64in1NoRepeat::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        329 => Box::new(
+            Edu2000::new(prg_rom, &chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        332 => Box::new(
+            BmcWs::new(prg_rom, chr_rom).map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        346 => Box::new(
+            KaiserKs7012::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        389 => Box::new(
+            Caltron389::new(prg_rom, chr_rom)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        521 => Box::new(
+            Dreamtech01::new(prg_rom, &chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        522 => Box::new(
+            WhirlwindLh10::new(prg_rom, &chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         // --- v1.7.0 "Forge" Workstream G1, best-effort (Tier-2) reusable-ASIC

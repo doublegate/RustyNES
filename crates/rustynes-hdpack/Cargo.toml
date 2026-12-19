@@ -26,3 +26,5 @@ lewton = "0.10"
 
 [dev-dependencies]
 pretty_assertions.workspace = true
+# For the tests of the shared `bounded_read` source file.
+tempfile = "3"

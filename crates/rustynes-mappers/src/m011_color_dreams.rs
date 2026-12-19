@@ -6,6 +6,15 @@
 //! conflicts* -- the value written is `AND`ed with the byte the PRG ROM is
 //! simultaneously driving onto the data bus at that address.
 //!
+//! **Mapper 144** (v3.8.0) is the same board with one part added. The vendored
+//! `NESdev` page `INES_Mapper_144` (local mirror of 2026-06-15) describes "an
+//! intentionally defective variant of the Color Dreams board": a 300 ohm
+//! resistor between CPU D0 and "the combination of mapper hardware and ROM",
+//! so "_only_ the ROM's _least significant bit_ always wins bus conflicts".
+//! The page's formula is `EffectiveData = (ROM[address] & (WrittenData|1))`,
+//! against mapper 11's plain `ROM & WrittenData`; [`BusConflict`] is the only
+//! difference in the model. No reference-emulator source was read for it.
+//!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 
 #![allow(
@@ -48,7 +57,17 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
     physical * NAMETABLE_SIZE + local
 }
 
-/// Color Dreams (Mapper 11).
+/// How the PRG-ROM and the CPU settle a register write they both drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BusConflict {
+    /// Mapper 11: a 0 from either side wins on every data line.
+    And,
+    /// Mapper 144: as mapper 11 on D7-D1; on D0 the ROM always wins, because
+    /// the CPU drives it through a resistor.
+    RomWinsD0,
+}
+
+/// Color Dreams (Mapper 11), and its resistor variant (Mapper 144).
 pub struct ColorDreams {
     prg_rom: Box<[u8]>,
     chr_rom: Box<[u8]>,
@@ -57,6 +76,7 @@ pub struct ColorDreams {
     prg_bank: u8,
     chr_bank: u8,
     mirroring: Mirroring,
+    conflict: BusConflict,
 }
 
 impl ColorDreams {
@@ -95,7 +115,23 @@ impl ColorDreams {
             prg_bank: 0,
             chr_bank: 0,
             mirroring,
+            conflict: BusConflict::And,
         })
+    }
+
+    /// Construct mapper 144, the variant with a resistor on CPU D0.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_m144(
+        prg_rom: Box<[u8]>,
+        chr_rom: Box<[u8]>,
+        mirroring: Mirroring,
+    ) -> Result<Self, MapperError> {
+        let mut board = Self::new(prg_rom, chr_rom, mirroring)?;
+        board.conflict = BusConflict::RomWinsD0;
+        Ok(board)
     }
 }
 
@@ -132,9 +168,13 @@ impl Mapper for ColorDreams {
 
     fn cpu_write(&mut self, addr: u16, value: u8) {
         if addr >= 0x8000 {
-            // Bus conflict: AND with the current PRG byte at this address.
+            // Bus conflict: AND with the current PRG byte at this address
+            // (on mapper 144 the CPU's D0 never pulls the ROM's down).
             let conflict = self.cpu_read(addr);
-            let v = value & conflict;
+            let v = match self.conflict {
+                BusConflict::And => value,
+                BusConflict::RomWinsD0 => value | 0x01,
+            } & conflict;
             self.prg_bank = v & 0x03;
             self.chr_bank = (v >> 4) & 0x0F;
         }
@@ -252,6 +292,42 @@ mod tests {
         m.cpu_write(0x8000, 0xFF);
         // Effective value = 0xFF & 0x55 = 0x55. PRG bank = 0x55 & 0x03 = 1.
         assert_eq!(m.prg_bank, 1);
+    }
+
+    /// `INES_Mapper_144`: `EffectiveData = (ROM[address] & (WrittenData|1))`.
+    /// Every D0 and D1 pairing, against mapper 11's on the same ROM byte.
+    #[test]
+    fn m144_the_rom_wins_the_conflict_on_d0_only() {
+        let prg = || {
+            let mut p = vec![0u8; 128 * 1024];
+            for (i, b) in [0xF1u8, 0xF0, 0xF3, 0xF2].into_iter().enumerate() {
+                p[i] = b;
+            }
+            p.into_boxed_slice()
+        };
+        let chr = || vec![0u8; 128 * 1024].into_boxed_slice();
+        for (offset, value, m144, m11) in [
+            (0u16, 0x00u8, 1u8, 0u8), // ROM D0 = 1, written 0: the ROM wins
+            (0, 0x01, 1, 1),
+            (1, 0x01, 0, 0), // ROM D0 = 0: the ROM still wins
+            (2, 0x00, 1, 0), // D1 is an ordinary AND
+            (2, 0x02, 3, 2),
+            (3, 0x03, 2, 2),
+        ] {
+            let mut v = ColorDreams::new_m144(prg(), chr(), Mirroring::Vertical).unwrap();
+            let mut o = ColorDreams::new(prg(), chr(), Mirroring::Vertical).unwrap();
+            for m in [&mut v, &mut o] {
+                m.cpu_write(0x8000 + offset, 0x50 | value);
+            }
+            assert_eq!(v.prg_bank, m144, "144: ROM[{offset}], {value:#04x}");
+            assert_eq!(o.prg_bank, m11, "11: ROM[{offset}], {value:#04x}");
+            assert_eq!((v.chr_bank, o.chr_bank), (5, 5), "D7-D4 are ANDed");
+        }
+        let mut v = ColorDreams::new_m144(prg(), chr(), Mirroring::Vertical).unwrap();
+        v.cpu_write(0x8000, 0x30);
+        let mut w = ColorDreams::new_m144(prg(), chr(), Mirroring::Vertical).unwrap();
+        w.load_state(&v.save_state()).unwrap();
+        assert_eq!((w.prg_bank, w.chr_bank), (1, 3), "the state round-trips");
     }
 
     /// v2.9.2 cartridge-RAM sweep: the section carries the 8 KiB CHR-RAM of

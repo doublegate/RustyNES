@@ -362,6 +362,9 @@ jobs:
               - 'crates/rustynes-gamedb/Cargo.toml'
               - 'crates/rustynes-gfx-shaders/Cargo.toml'
               - 'crates/rustynes-hdpack/Cargo.toml'
+              # v3.7.6: their FIFO tests are `cfg(unix)`.
+              - 'crates/rustynes-hdpack/src/hd_audio.rs'
+              - 'crates/rustynes-hdpack/src/hdpack.rs'
               - 'crates/rustynes-mappers/Cargo.toml'
               - 'crates/rustynes-netplay/Cargo.toml'
               - 'crates/rustynes-ppu/Cargo.toml'
@@ -513,6 +516,10 @@ jobs:
       # `sys.path` explicitly.
       - name: nesdev wiki refresh script tests
         run: python3 -I scripts/test_download_missing_nesdev_pages.py
+      # v3.8.0 (#775): the coverage tool's UNIF board-name lookup must accept
+      # the names dumps carry. Stdlib-only, no ROMs, ~0.1 s.
+      - name: coverage tool tests
+        run: python3 -I scripts/coverage/test_coverage.py
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # `rustynes-cosim` is EXCLUDED from the workspace, so `--workspace` above
@@ -1423,7 +1430,10 @@ jobs:
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # Usually 15 to 23 minutes. The same commit hit a 45-minute limit three times
+    # on 2026-12-19 with every test group 2 to 3 times slower, crates the change
+    # cannot reach included, and no failure.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:

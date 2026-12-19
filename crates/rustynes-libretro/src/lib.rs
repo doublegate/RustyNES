@@ -1909,6 +1909,13 @@ impl RustyNesLibretro {
         if self.fds_save_path.is_none() {
             return;
         }
+        let refusal = self.nes.as_mut().and_then(Nes::take_disk_save_refusal);
+        if let Some(why) = refusal {
+            self.log(
+                retro_log_level::RETRO_LOG_WARN,
+                &format!("the last disk write was not saved: {why}"),
+            );
+        }
         let dirty = self.nes.as_ref().is_some_and(Nes::disk_is_dirty);
         if !dirty {
             self.fds_flush_countdown = 0;

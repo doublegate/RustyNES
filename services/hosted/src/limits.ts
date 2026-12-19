@@ -133,8 +133,8 @@ function ipv6Groups(text: string): number[] | undefined {
 
 /**
  * Whom `ip` counts as. An IPv6 customer is given at least a /64, 2^64
- * addresses, so a limit on the full address is no limit: until v3.8.0 every
- * limiter here keyed on it. An IPv4-mapped address is the IPv4 one. Anything
+ * addresses, so a limit on the full address is no limit: until #779 (after
+ * v3.7.6) every limiter here keyed on it. An IPv4-mapped address is the IPv4 one. Anything
  * that is not an address is kept whole.
  */
 export function networkOf(ip: string): Network {
@@ -148,6 +148,11 @@ export function networkOf(ip: string): Network {
   return { host: `${prefix(4)}::/64`, net: `${prefix(3)}::/48`, v6: true };
 }
 
+/** The caller `ip` counts as ({@link Network.host}). */
+export function hostOf(ip: string): string {
+  return networkOf(ip).host;
+}
+
 /**
  * A salted SHA-256 of the client's address (an IPv6 one cut to its /64), hex, truncated to 128 bits.
  *
@@ -159,7 +164,7 @@ export function networkOf(ip: string): Network {
  * PRIVACY.md calls it pseudonymous and states how long it lives.
  */
 export function ipKey(ip: string, salt: string): Promise<string> {
-  return saltedKey(networkOf(ip).host, salt);
+  return saltedKey(hostOf(ip), salt);
 }
 
 /** The same for the wider network ({@link Network.net}). */
