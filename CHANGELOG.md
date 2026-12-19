@@ -178,6 +178,9 @@ cycle-accurate core later replaced.
 - **The Vs. System board with 40 KiB of program ROM works.** One register bit also
   switches the first 8 KiB of the program, which RustyNES ignored, so the last bank
   was never seen.
+- **A Vs. System game with 8 KiB of tiles shows none from the empty socket.** A
+  game that selects the second tile ROM where the board has none gets open bus, as
+  on the machine, and not the first ROM again.
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

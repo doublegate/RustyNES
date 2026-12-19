@@ -12,7 +12,7 @@
 //! that the CHR bank select is **bit 2 of the value written to `$4016`** (the
 //! Vs. coin/CHR register) — not a `$8000-$FFFF` write like most CHR-banked
 //! boards. The single CHR-select bit picks between the first two 8 KiB CHR
-//! banks; a cart with only 8 KiB of CHR ignores it.
+//! banks; with only 8 KiB of CHR the second socket is empty and reads open bus.
 //!
 //! The `$4016` write is shared with controller strobing (the standard NES
 //! `OUT0` line), so the bus forwards every `$4016` write to the mapper *in
@@ -170,16 +170,35 @@ impl VsSystem {
         self.chr_bank != 0 && matches!(self.prg_rom.len() / CHR_BANK_8K, 5 | 6)
     }
 
-    fn chr_offset(&self, addr: u16) -> usize {
-        let bank_count = (self.chr.len() / CHR_BANK_8K).max(1);
+    /// Where a pattern-table address lands in CHR, or `None` when the select bit
+    /// points at a socket the image has no ROM for (v3.8.0): "if any of them are
+    /// not populated, the corresponding area isn't driven"
+    /// (`INES_Mapper_099`). Only CHR: an image with less than 32 KiB of PRG does
+    /// not say which of the four PRG sockets it fills, so PRG still mirrors.
+    fn chr_offset(&self, addr: u16) -> Option<usize> {
+        let bank_count = self.chr.len() / CHR_BANK_8K;
         // v2.0.0 beta.5: the DualSystem SUB console banks the second CHR
         // half (Mesen2 `VsSystem.h`: `chrOuter = IsVsMainConsole() ? 0 : 2`,
-        // OR'd with the `$4016`-bit-2 select). Wraps modulo the bank count,
-        // so a 16 KiB (or smaller) CHR — where main and sub share tiles —
-        // resolves to the same banks either way.
-        let outer = if self.dual_sub { 2 } else { 0 };
-        let bank = ((self.chr_bank as usize) | outer) % bank_count;
-        bank * CHR_BANK_8K + (addr as usize & (CHR_BANK_8K - 1))
+        // OR'd with the `$4016`-bit-2 select). An image of 16 KiB or less has
+        // one set of tiles, which main and sub share.
+        let outer = if self.dual_sub && bank_count > 2 {
+            2
+        } else {
+            0
+        };
+        let bank = if self.chr_is_ram {
+            0
+        } else {
+            (self.chr_bank as usize) | outer
+        };
+        (bank < bank_count).then(|| bank * CHR_BANK_8K + (addr as usize & (CHR_BANK_8K - 1)))
+    }
+
+    /// A pattern-table read. Nothing drives an empty socket, so the PPU reads
+    /// back the low address byte it put on the same pins (nesdev `CNROM`, of its
+    /// disabled CHR: what open bus "should" return; BestEffort).
+    fn chr_read(&self, addr: u16) -> u8 {
+        self.chr_offset(addr).map_or(addr as u8, |at| self.chr[at])
     }
 }
 
@@ -319,7 +338,7 @@ impl Mapper for VsSystem {
     fn ppu_read(&mut self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
-            0x0000..=0x1FFF => self.chr[self.chr_offset(addr)],
+            0x0000..=0x1FFF => self.chr_read(addr),
             0x2000..=0x3EFF => self.vram[self.nametable_offset(addr)],
             _ => 0,
         }
@@ -328,7 +347,7 @@ impl Mapper for VsSystem {
     fn ppu_peek(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         match addr {
-            0x0000..=0x1FFF => self.chr[self.chr_offset(addr)],
+            0x0000..=0x1FFF => self.chr_read(addr),
             0x2000..=0x3EFF => self.vram[self.nametable_offset(addr)],
             _ => 0,
         }
@@ -338,8 +357,9 @@ impl Mapper for VsSystem {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => {
-                if self.chr_is_ram {
-                    let off = self.chr_offset(addr);
+                if self.chr_is_ram
+                    && let Some(off) = self.chr_offset(addr)
+                {
                     self.chr[off] = value;
                 }
             }
@@ -555,11 +575,48 @@ mod tests {
     }
 
     #[test]
-    fn single_chr_bank_ignores_select() {
-        // A cart with only 8 KiB CHR wraps the bank to 0 regardless of bit 2.
+    fn an_empty_chr_socket_reads_open_bus() {
+        // "for games with only 8 KiB of CHR, when the bank select bit is high the
+        // PPU will have no tile data to render!" (INES_Mapper_099)
         let mut m = VsSystem::new(synth_prg(2), synth_chr(1), Mirroring::Horizontal).unwrap();
-        m.cpu_write(0x4016, 0b0000_0100);
         assert_eq!(m.ppu_read(0x0000), 0xA0);
+        m.cpu_write(0x4016, 0b0000_0100);
+        for addr in [0x0000, 0x0001, 0x00FF, 0x1234, 0x1FFF] {
+            let low = addr as u8;
+            assert_eq!(
+                (m.ppu_read(addr), m.ppu_peek(addr)),
+                (low, low),
+                "{addr:04X}"
+            );
+        }
+        m.cpu_write(0x4016, 0);
+        assert_eq!(m.ppu_read(0x0000), 0xA0);
+        // CHR-RAM is no socket of this board: it fills the window as before.
+        let mut ram = VsSystem::new(synth_prg(2), synth_chr(0), Mirroring::Horizontal).unwrap();
+        ram.ppu_write(0x0000, 0x77);
+        ram.cpu_write(0x4016, 0b0000_0100);
+        assert_eq!(ram.ppu_read(0x0000), 0x77);
+    }
+
+    #[test]
+    fn a_dual_system_sub_shares_the_tiles_of_a_16k_image() {
+        // 32 KiB holds both sides' sockets. 16 KiB holds one set, and both
+        // screens draw from it.
+        let mut sub32 = VsSystem::new(synth_prg(8), synth_chr(4), Mirroring::Vertical).unwrap();
+        let mut sub16 = VsSystem::new(synth_prg(8), synth_chr(2), Mirroring::Vertical).unwrap();
+        let mut sub24 = VsSystem::new(synth_prg(8), synth_chr(3), Mirroring::Vertical).unwrap();
+        for m in [&mut sub32, &mut sub16, &mut sub24] {
+            m.set_vs_dual_sub();
+        }
+        let both = |m: &mut VsSystem| {
+            [0b000, 0b100].map(|v| {
+                m.cpu_write(0x4016, v);
+                m.ppu_read(0x0000)
+            })
+        };
+        assert_eq!(both(&mut sub32), [0xA2, 0xA3]);
+        assert_eq!(both(&mut sub16), [0xA0, 0xA1]);
+        assert_eq!(both(&mut sub24), [0xA2, 0x00], "its second socket is empty");
     }
 
     #[test]
