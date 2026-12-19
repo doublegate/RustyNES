@@ -244,13 +244,15 @@ the frontend's unit tests cannot obtain the real config path at all
 ### Creating and debugging *(opt-in features)*
 
 - **TAStudio:** a piano-roll editor with a save-state greenzone, lag log,
-  markers and branches, and movie import from FCEUX, BizHawk and others.
+  markers and a branch tree with diff and merge, and movie import from FCEUX, BizHawk and others.
   Movies record every input the core takes, expansion devices, the microphone,
   Vs. coins, disk swaps and barcode scans included.
 - **Speedrun timing:** splits from RAM conditions, timed in master-clock cycles,
   with a fixed-layout memory interface for splitters
   ([`docs/memory-export-interface.md`](docs/memory-export-interface.md)), and
   `rustynes dump-check` to tell whether a ROM file is the dump it claims to be.
+- **Homebrew testing:** `rustynes hazards` finds the first read that depends on
+  how the console powered on ([`docs/hazards.md`](docs/hazards.md)).
 - **Audio stems and NSF ripping:** `rustynes stems` writes each channel and the
   expansion chip as its own WAV, sample-aligned with the mix they sum to, and
   `rustynes nsf-rip` finds a game's music driver and writes a verified NSF

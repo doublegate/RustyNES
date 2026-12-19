@@ -160,6 +160,7 @@ nav:
       - RAM Atlas: ram-atlas.md
       - Divergence Lens: divergence-lens.md
       - Dump Check: dump-check.md
+      - Power-on Hazard Finder: hazards.md
       - Live-Patch Recorder: live-patch-recorder.md
       - Source-Level Debugger (DAP): dap-debugger.md
       - Memory Export Interface: memory-export-interface.md

@@ -47,6 +47,7 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 | `rustynes stems <ROM> [--out DIR] [--frames N \| --movie M] [--rate HZ] [--filter M] [--bios F]` | v3.6.0: one WAV per channel, the expansion chip and the mixer's interaction term, beside the mix they sum to (`docs/audio-stems.md`); exit 0 written, 4 the mix check failed, 1 error. |
 | `rustynes nsf-rip <ROM> [--out F.nsf] [--frames N \| --movie M] [--name T] [--artist T] [--copyright T]` | v3.6.0: propose a game's music driver and write a verified NSF (`docs/audio-stems.md`); exit 0 done, 4 no driver / not imageable / not verified, 1 error. |
 | `rustynes patch-regress <ROM> <PATCH> <MOVIE> [--pins TOML]` | v3.7.0: replay a movie recorded on the clean ROM on it and on the BPS-patched ROM, and report the first frame after which they differ and why: a RAM address with both values, else a pixel, else the cycle count (`docs/live-patch-recorder.md`); `--pins` checks the RAM-pin sidecar against the patch's metadata and applies it on the patched side, and a patch that names a sidecar is refused without it; exit 0 no divergence, 4 a divergence reported, 1 an error. |
+| `rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M] [--json]` | v3.8.0: the first read whose result depends on the power-on state: uninitialised RAM, open bus or clock alignment (`docs/hazards.md`); exit 0 none, 4 found, 1 error. |
 
 ### Bare launch and the desktop app_id (v3.7.2)
 
@@ -89,8 +90,8 @@ overlay a command-line ROM would. The window title is plain `RustyNES` with no
 ROM (also after Close ROM) and `RustyNES - <game>` with one.
 
 The subcommands that read a cartridge (`verify`, `speedrun`, `dump-check`,
-`patch-regress`, `stems`, `nsf-rip`) declare it as a required clap argument, so
-clap refuses them without one (exit 2). `cli::tests` pins that and the
+`patch-regress`, `stems`, `nsf-rip`, `hazards`) declare it as a
+required clap argument, so clap refuses them without one (exit 2). `cli::tests` pins that and the
 launch decision; `app::tests` builds `App`s from `Config::default()` with no
 data directory (no display, GPU or audio) to pin the bare state, the 0-byte
 startup ROM, first-load pacing and Close ROM.

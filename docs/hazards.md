@@ -1,0 +1,177 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# The power-on hazard finder
+
+> **Status:** implemented in v3.8.0 (`T-HOMEBREW-HAZARDS`, D33). This document
+> is the spec of `rustynes hazards`; it changes in the same commit as
+> `crates/rustynes-frontend/src/hazards.rs`. The check through the MiSTer RTL is
+> designed here and deferred.
+
+```text
+rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M.rnm] [--json]
+```
+
+An emulator starts every program from the same state. A console does not: its
+RAM holds whatever it holds, and its clocks can lie in several positions against
+each other. A program that leans on the emulator's state works there and fails
+on some consoles, some of the time. This command runs a ROM from several
+power-on states and reports, for each cause, the first read at fault: its
+address, its program counter, its frame and its cycle.
+
+```text
+game.nes: 300 frames
+  uninitialised RAM: HAZARD
+    $0345 read at PC $806F, frame 3, cycle 87777
+    $00 in the reference run and $FF with RAM filled with $FF
+    first showed at PC $8077, frame 3, cycle 87787
+  CPU/PPU/APU clock alignment: no dependence found (7 compared)
+  open bus: no dependence found (3 compared)
+```
+
+Exit codes: **0** no hazard, **4** at least one, **1** an error (a file, the ROM,
+the movie); 2 stays clap's usage error.
+
+**A clean report is not a certificate.** It says that these runs, for these
+frames and this input, did not depend on these causes. Use `--movie` to reach
+more of the program, and a console to be sure.
+
+## What counts as a fault
+
+Each cause is varied alone, against a reference run that is the emulator's
+normal one.
+
+### Uninitialised RAM
+
+Work RAM (`$0000-$07FF`) is zero in the reference run. The others, `--seeds` of
+them (4 by default), start with it filled with `$FF` and then with seeded noise.
+
+Reading a byte nobody wrote is not a fault in itself. The 6502 makes dummy
+reads: `STA $0200,X`, the instruction every clear loop is made of, reads each
+byte before writing it. An interrupt handler may save such a byte and put it
+back. **The fault is the byte that reaches something**: a branch, an address, or
+a write to anything but RAM. It is found by replaying with only some of the
+candidate bytes changed, until the smallest set that still parts the runs at the
+same instruction is known; its last byte, and the last read of it, are reported.
+
+With no fault, a read of unwritten RAM that came to nothing is mentioned in a
+note (`harmless` in the JSON). It does not change the exit code.
+
+An OAM DMA from a page with such bytes is a fault when one belongs to a sprite
+that could be seen. The bytes of a sprite whose `Y` is `$EF` or more in both
+runs, the usual way to switch a sprite off, are not.
+
+### Open bus
+
+Where nothing drives a data line, the CPU reads what was left on it. Each of
+three runs flips the undriven bits of every CPU read (by `$FF`, `$55` and `$AA`):
+
+| Address | Undriven bits |
+| --- | --- |
+| `$2000`, `$2001`, `$2003`, `$2005`, `$2006` | all |
+| `$2002` | 0-4 (none on a 2C05 PPU) |
+| `$2007`, reading the palette | 6-7 |
+| `$4000-$4014`, `$4018-$401F` | all, unless the board drives them |
+| `$4015` | 5 |
+| `$4016`, `$4017` | 5-7 (none on a Vs. System) |
+| cartridge space | what the mapper says it leaves undriven |
+
+Again only a read whose bits reach something is a fault: part of every
+controller read is undriven, and a correct program masks it. Which read it was
+is found by starting the flip later and later, until the runs no longer part.
+
+### Clock alignment
+
+The PPU divides the master clock by 4 (5 on PAL) and the CPU by 12 (16), so the
+CPU's clock can start in 4 (5) positions against the PPU's (nesdev wiki, "PPU
+frame timing"). Independently, the APU's get and put cycles can fall either way
+round, which makes an OAM DMA take 513 or 514 cycles ("DMA"). Every combination
+is compared with the emulator's: 7 others on NTSC.
+
+Two alignments disagree about timing from the first frame, so these runs cannot
+be compared instruction by instruction. What is compared is **what the program
+writes, in order**, with the main program and each level of interrupt handler
+followed apart. Waiting one loop longer for vblank, or being interrupted an
+instruction later, changes neither. Writes that depend on timing in every
+correct program are left out: pushes, a register saved by a handler before it
+has loaded it, and a RAM byte stored again with the same value.
+
+The read reported is the last one that returned something else before the two
+programs' writes differed; or, when a program measures how long it waited, the
+read it waited on, with how many times each run made it. This is **the likeliest
+read, not a proven one**: what a register was computed from is not followed. If
+no read explains the difference, the write is reported instead and marked so.
+
+## JSON
+
+`--json` prints one object. Addresses and program counters are strings
+(`"$0345"`). `schema` rises when a field changes meaning; new fields may be
+added without that.
+
+| Field | |
+| --- | --- |
+| `schema` | 1 |
+| `rom`, `frames`, `emulation_epoch` | the path as given, frames per run, and the epoch the result was made under |
+| `configurations_compared` | power-on states tried, by cause: `ram`, `alignment`, `open-bus` |
+| `hazards` | the first of each cause, earliest first |
+| `harmless` | a read of unwritten RAM that nothing came of, or null |
+| `jammed` | where the CPU jammed, so nothing later was checked, or null |
+
+Each hazard has `kind`, `address`, `read` (`pc`, `frame`, `cycle`), `value` and
+`other_value` (the byte in the reference run and in the other),
+`other_configuration`, `oam_dma`, `written` (no read explains it: `address` is
+the write that differed), `waited` (the two read counts, or null) and `shown`
+(where the dependence first had an effect, or null if at the read itself).
+Frames count from 0 and are the frames completed before the instruction.
+
+## Limits
+
+- Cartridges only: no FDS disks and no NSF files.
+- Not varied: cartridge RAM, CHR-RAM, OAM, the palette and the registers at
+  power-on, and whether the PPU ignores writes while it warms up.
+- A value that depends on the power-on state and only changes what is *drawn*
+  later, such as a raster split a few dots off, is not a read and is not found.
+- A DMA is judged as if sprites were on.
+- `--frames` is at most 36,000 and `--seeds` at most 64.
+- Time: about 16 consoles run for the length given, more when a fault has to be
+  located. Three hundred frames take a few seconds.
+
+The finder steps its own consoles through hooks the running game never uses:
+`Nes::power_cycle_aligned`, `set_open_bus_flip`, `undriven_read_bits`,
+`drain_accesses` and `take_frame_complete`, all behind `debug-hooks`. None is
+configuration: no movie, save-state or netplay session records them.
+
+## The test ROMs
+
+`tests/roms/hazards/` (CC0-1.0, rebuilt by `build.py`) holds a clean program and
+five that each plant one fault. `expected.txt`, written by the build from the
+linker's labels, says which read of each is at fault. The clean one is not
+trivial: it makes dummy reads of unwritten RAM, saves an unwritten byte in its
+NMI handler, leaves bytes of a hidden sprite unwritten, reads the controllers,
+and waits in a loop that calls a subroutine and stores a byte.
+
+## Through the MiSTer RTL: designed, deferred
+
+The ticket also asks for a check that runs the ROM through the co-simulated
+MiSTer core and reports divergence. It is not implemented
+(`T-HOMEBREW-HAZARDS-RTL`): it needs the RTL and its Verilator testbench, which
+are in the sibling repository, which is private. This repository has only the oracle's
+half.
+
+What exists: `nes_golden_export` (`crates/rustynes-cosim`) runs any ROM and
+writes the emulator's bus trace, rolling checkpoints, frames and manifest. The
+sibling's testbench runs the same ROM on the RTL and writes the same formats,
+and `checkpoint_diff` finds the first cycle at which two of them part. No new
+RTL is needed for a ROM whose mapper the core implements.
+
+The design, for when the sibling can be used:
+
+1. `nes_golden_export --rom game.nes --out gold --frames N`, here.
+2. The sibling's testbench on the same image for the same `N`, writing to `dut`.
+3. `checkpoint_diff` on the two; on a difference, the bus trace around the first
+   differing checkpoint gives the program counter, the address and both bytes,
+   in the report format above with a fourth kind, `rtl`.
+4. A mapper the core does not implement is reported as *not checked*, never as
+   clean.
+
+Whatever it reports, it compares two models written from the same documents. It
+can show that they disagree about a program. It cannot certify hardware, and no
+hardware has run any MiSTer bitstream (ADR 0043).

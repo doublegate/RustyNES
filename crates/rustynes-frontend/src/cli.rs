@@ -363,6 +363,38 @@ pub enum CliCommand {
         #[arg(long, value_name = "TEXT", default_value = "")]
         copyright: String,
     },
+
+    /// Find the first read whose result depends on how the console powered on:
+    /// uninitialised RAM, open bus, or the CPU/PPU/APU clock alignment.
+    ///
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`). Headless. Runs the ROM from several
+    /// power-on states and reports, for each cause, the first read at fault:
+    /// its address, program counter, frame and cycle. A clean report covers
+    /// these frames and this input only. See `docs/hazards.md`.
+    ///
+    /// Exit codes: 0 nothing found, 4 hazards reported, 1 an error.
+    Hazards {
+        /// The cartridge ROM.
+        #[arg(value_name = "ROM", value_hint = clap::ValueHint::FilePath)]
+        rom: PathBuf,
+
+        /// Frames per run (default 300, or the movie's length).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..=crate::hazards::MAX_FRAMES))]
+        frames: Option<u64>,
+
+        /// RAM patterns to compare with zeroed RAM.
+        #[arg(long, value_name = "K", default_value_t = crate::hazards::DEFAULT_SEEDS, value_parser = clap::value_parser!(u32).range(1..=i64::from(crate::hazards::MAX_SEEDS)))]
+        seeds: u32,
+
+        /// A `.rnm` movie recorded on this ROM from power-on, whose input to
+        /// play (to reach more of the program).
+        #[arg(long, value_name = "MOVIE", value_hint = clap::ValueHint::FilePath)]
+        movie: Option<PathBuf>,
+
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// What the plain windowed run (no subcommand) should open — the decision
@@ -409,7 +441,7 @@ impl Cli {
     ///   (`--splits-json` already `requires = "splits"` at the clap level.)
     ///
     /// The subcommands (`verify`, `speedrun`, `dump-check`, `patch-regress`,
-    /// `stems`, `nsf-rip`) are not decided here: each declares its ROM as a
+    /// `stems`, `nsf-rip`, `hazards`) are not decided here: each declares its ROM as a
     /// REQUIRED clap argument, so clap itself refuses them without one (exit
     /// 2) before this is reached. `cli::tests` pins both halves.
     ///
@@ -809,6 +841,7 @@ mod tests {
             &["rustynes", "patch-regress"][..],
             &["rustynes", "stems"][..],
             &["rustynes", "nsf-rip"][..],
+            &["rustynes", "hazards"][..],
         ] {
             let err = Cli::try_parse_from(argv).unwrap_err();
             assert_eq!(
@@ -924,6 +957,36 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn hazards_parses_and_bounds_its_numbers() {
+        let cli = Cli::try_parse_from([
+            "rustynes", "hazards", "g.nes", "--frames", "60", "--seeds", "2", "--json",
+        ])
+        .expect("parses");
+        match cli.command {
+            Some(CliCommand::Hazards {
+                rom,
+                frames,
+                seeds,
+                movie,
+                json,
+            }) => {
+                assert_eq!(rom, PathBuf::from("g.nes"));
+                assert_eq!((frames, seeds, movie, json), (Some(60), 2, None, true));
+            }
+            other => panic!("expected hazards, got {other:?}"),
+        }
+        for bad in [
+            ["--frames", "0"],
+            ["--frames", "36001"],
+            ["--seeds", "0"],
+            ["--seeds", "65"],
+        ] {
+            let args = ["rustynes", "hazards", "g.nes"].iter().chain(&bad);
+            assert!(Cli::try_parse_from(args).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

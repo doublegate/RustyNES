@@ -383,6 +383,10 @@ pub mod speedrun_cli;
 pub mod speedrun_host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stems_cli;
+// v3.8.0 (`T-HOMEBREW-HAZARDS`): `rustynes hazards`, which finds what a program
+// leaves to the power-on state.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hazards;
 // v1.4.0 Workstream D (D1) — debugger symbol/label file loading
 // (`.sym` / Mesen `.mlb` / FCEUX `.nl`). Frontend display aid only; the parsed
 // `address -> label` map annotates the disassembler / breakpoint / trace views

@@ -34,6 +34,7 @@ use rustynes_frontend::app;
 use rustynes_frontend::cli::{self, Cli, CliCommand};
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_lines)] // one arm per subcommand
 fn main() -> ExitCode {
     // v3.7.2 — the launcher's startup-notification token is read and cleared
     // here; this MUST stay the first statement of `main`.
@@ -136,6 +137,22 @@ fn main() -> ExitCode {
                     artist,
                     copyright,
                 },
+            },
+        )),
+        // v3.8.0 (`T-HOMEBREW-HAZARDS`) — what a program leaves to chance.
+        Some(CliCommand::Hazards {
+            rom,
+            frames,
+            seeds,
+            movie,
+            json,
+        }) => ExitCode::from(rustynes_frontend::hazards::run(
+            &rustynes_frontend::hazards::HazardArgs {
+                rom,
+                frames,
+                seeds,
+                movie,
+                json,
             },
         )),
         None => run_emulator(

@@ -27,6 +27,15 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
+  runs a ROM from several power-on states and reports the first read whose
+  result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
+  alignment, with its address, program counter, frame and cycle, as text or
+  JSON. Reads that come to nothing (dummy reads, masked bits, a byte saved and
+  put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
+  MiSTer core's RTL is designed there and deferred.
+- **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): one
+  clean program and five that each depend on one part of the power-on state.
 - **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).
   Each branch knows the one it was forked from and can carry a name. Two
   timelines can be compared frame by frame, and a range of input frames copied

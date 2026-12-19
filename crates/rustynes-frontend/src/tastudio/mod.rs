@@ -396,7 +396,7 @@ pub struct Branch {
     /// The emulator save-state at [`Self::frame`], or empty when it has to be
     /// re-derived: a merge into this branch changed the input before that
     /// frame, so loading the branch replays to it
-    /// ([`TasEditor::merge_into_branch`]).
+    /// ([`TasEditor::merge_timelines`]).
     pub state: Vec<u8>,
     /// The branch this one was forked from, or `None` for a root. Always a
     /// lower number than this branch's own: a branch is appended after its
