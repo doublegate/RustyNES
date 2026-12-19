@@ -63,6 +63,23 @@ pub enum RaceRequest {
     Online(OnlineRequest),
 }
 
+impl RaceRequest {
+    /// Whether this starts a race at once, with no worker thread.
+    #[must_use]
+    pub const fn starts_a_race(&self) -> bool {
+        matches!(
+            self,
+            Self::Record
+                | Self::RaceBest
+                | Self::RaceLast
+                | Self::RaceKept(_)
+                | Self::RaceFile
+                | Self::AcceptUnchecked
+                | Self::Restart
+        )
+    }
+}
+
 /// What the player asked of the online service.
 #[cfg(feature = "race-online")]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,31 +277,40 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
     status(ui, &view);
     if view.unchecked_notice {
         ui.colored_label(ui.visuals().warn_fg_color, crate::race::UNCHECKED_NOTICE);
-        button(ui, true, "Race it anyway", RaceRequest::AcceptUnchecked);
+        button(
+            ui,
+            !view.busy,
+            "Race it anyway",
+            RaceRequest::AcceptUnchecked,
+        );
     }
     if !view.message.is_empty() {
         ui.label(&view.message);
     }
     let active = view.status.active;
     ui.horizontal_wrapped(|ui| {
-        button(ui, true, "Record a run", RaceRequest::Record);
+        button(ui, !view.busy, "Record a run", RaceRequest::Record);
         button(
             ui,
-            view.has_best,
+            view.has_best && !view.busy,
             "Race personal best",
             RaceRequest::RaceBest,
         );
         button(
             ui,
-            view.status.last.is_some(),
+            view.status.last.is_some() && !view.busy,
             "Race last run",
             RaceRequest::RaceLast,
         );
-        button(ui, true, "Race a file...", RaceRequest::RaceFile);
+        button(ui, !view.busy, "Race a file...", RaceRequest::RaceFile);
     });
     ui.horizontal_wrapped(|ui| {
-        button(ui, view.status.can_restart, "Restart", RaceRequest::Restart);
-        let has_ghost = view.status.ghost_frames.is_some();
+        let can_restart = view.status.can_restart && !view.busy;
+        button(ui, can_restart, "Restart", RaceRequest::Restart);
+        let has_ghost = matches!(
+            view.status.ghost,
+            GhostState::Racing | GhostState::Unchecked
+        );
         button(ui, has_ghost, "Turn ghost off", RaceRequest::GhostOff);
         button(ui, active, "End run", RaceRequest::End);
         let has_last = view.status.last.is_some();
@@ -315,7 +341,12 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
                     if row.retired {
                         ui.weak("no longer plays back here");
                     } else {
-                        button(ui, true, "Race", RaceRequest::RaceKept(row.file.clone()));
+                        button(
+                            ui,
+                            !view.busy,
+                            "Race",
+                            RaceRequest::RaceKept(row.file.clone()),
+                        );
                     }
                 });
             }
@@ -496,7 +527,7 @@ fn online(
         button(ui, o.has_board, "Show results", OnlineRequest::Board);
         button(ui, o.can_submit, "Send my last run", OnlineRequest::Submit);
     });
-    if !o.board.is_empty() {
+    if o.has_board && !o.board.is_empty() {
         ui.weak(
             "These times are claims: the service lists what it is sent and cannot check it. \
              \"Check\" replays the run on your own copy of the game.",
@@ -636,6 +667,7 @@ mod tests {
         v.online = OnlineView {
             on: true,
             has_base: true,
+            has_board: true,
             board: vec![BoardRow {
                 name: "Ada".into(),
                 time: "0:04.00".into(),
@@ -648,6 +680,11 @@ mod tests {
             assert!(t.contains(want), "{want:?} not in {t}");
         }
         v.online.board[0].check = Some(Err("no".into()));
-        assert!(drawn(v).contains("rejected"));
+        assert!(drawn(v.clone()).contains("rejected"));
+        v.online.has_board = false;
+        assert!(
+            !drawn(v).contains("Ada"),
+            "the race is of another challenge"
+        );
     }
 }

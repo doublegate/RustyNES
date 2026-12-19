@@ -76,18 +76,13 @@ impl RunName {
     /// Only a name this module writes parses; anything else is not ours.
     fn parse(name: &str) -> Option<Self> {
         let digits = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
-        let hex = |s: &str, n| {
-            s.len() == n
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
         let (rest, number) = name.strip_suffix(".rnm")?.rsplit_once('-')?;
         let (group, epoch) = rest.rsplit_once("-e")?;
         let ours = group
             .strip_prefix("pb-")
             .and_then(|r| r.split_once('-'))
-            .is_some_and(|(s, g)| hex(s, 16) && hex(g, 8))
-            || group.strip_prefix("run-").is_some_and(|s| hex(s, 16));
+            .is_some_and(|(s, g)| is_hex(s, 16) && is_hex(g, 8))
+            || group.strip_prefix("run-").is_some_and(|s| is_hex(s, 16));
         (ours && digits(number, 10) && digits(epoch, 5)).then(|| Self {
             group: group.to_string(),
             epoch: epoch.parse().unwrap_or_default(),
@@ -139,6 +134,11 @@ impl KeptRun {
     }
 }
 
+/// `n` lower-case hex digits, as this module writes them.
+fn is_hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn goal_key(goal: &str) -> String {
     hex::encode(&Sha256::digest(goal.as_bytes())[..4])
 }
@@ -186,6 +186,10 @@ impl RaceStore {
         if goal.is_some() && result.end != RaceEnd::Finished {
             return Err("only a run that reaches its goal has a time to keep".to_string());
         }
+        // Before anything is written or dropped: what would not read back must
+        // not take a place.
+        let bytes = result.movie.serialize();
+        let record = run_text(result, &bytes)?;
         let dir = self.rom_dir(&result.movie.rom_sha256);
         let group = group_of(&result.movie, goal);
         let epoch = result.movie.epoch;
@@ -233,10 +237,9 @@ impl RaceStore {
         };
         let path = dir.join(name.file());
         // The recording first: without its record it is still a run.
-        crate::atomic_write::write_atomic(&path, &result.movie.serialize())
+        crate::atomic_write::write_atomic(&path, &bytes)
             .and_then(|()| {
-                let text = result.record.to_toml();
-                crate::atomic_write::write_atomic(&record_path(&path), text.as_bytes())
+                crate::atomic_write::write_atomic(&record_path(&path), record.as_bytes())
             })
             .map_err(|e| format!("cannot keep the run: {e}"))?;
         // Written before anything is dropped, so a failed write never costs an
@@ -266,10 +269,12 @@ impl RaceStore {
                 let record = text(&record_path(&path), MAX_RECORD_BYTES)
                     .and_then(|t| RunRecord::from_toml(&t))
                     .ok();
-                let timed = name.is_timed().then_some(name.number as u32);
+                let timed = name.is_timed().then(|| u32::try_from(name.number).ok());
                 KeptRun {
                     file: name.file(),
-                    frames: timed.or_else(|| record.as_ref().map(|r| r.frames)),
+                    frames: timed
+                        .flatten()
+                        .or_else(|| record.as_ref().map(|r| r.frames)),
                     goal: record.as_ref().and_then(|r| r.goal.clone()),
                     version: record.map(|r| r.version),
                     epoch: name.epoch,
@@ -316,7 +321,7 @@ impl RaceStore {
         let goal = goal_key(challenge.goal.as_deref().unwrap_or_default());
         let path = dir.join(format!("challenge-{id}-{goal}.toml"));
         if !path.exists() {
-            crate::atomic_write::write_atomic(&path, challenge.to_toml().as_bytes())
+            crate::atomic_write::write_atomic(&path, challenge.to_file()?.as_bytes())
                 .map_err(|e| format!("cannot keep the challenge: {e}"))?;
         }
         let mut kept: Vec<(std::time::SystemTime, PathBuf)> = challenge_files(&dir)
@@ -386,7 +391,7 @@ fn challenge_files(dir: &Path) -> Vec<PathBuf> {
             n.strip_prefix("challenge-")
                 .and_then(|r| r.strip_suffix(".toml"))
                 .and_then(|r| r.rsplit_once('-'))
-                .is_some_and(|(id, goal)| valid_id(id) && goal.len() == 8)
+                .is_some_and(|(id, goal)| valid_id(id) && is_hex(goal, 8))
         })
         .map(|n| dir.join(n))
         .collect()
@@ -417,11 +422,26 @@ pub fn load_run(path: &Path) -> Result<GhostRun, String> {
     let record = text(&record_path(path), MAX_RECORD_BYTES)
         .and_then(|t| RunRecord::from_toml(&t))
         .ok()
-        .filter(|r| r.describes(&bytes));
+        .filter(|r| r.is_of(&movie, &bytes));
     Ok(GhostRun {
         movie: Arc::new(movie),
         record: record.map(Arc::new),
     })
+}
+
+/// The record to write beside `result`, whose recording is `bytes`.
+///
+/// # Errors
+///
+/// The run has no frames, or its record would not read back.
+fn run_text(result: &RaceResult, bytes: &[u8]) -> Result<String, String> {
+    if result.movie.is_empty() {
+        return Err("that run has no frames".to_string());
+    }
+    result
+        .record
+        .to_file(&result.movie, bytes)
+        .map_err(|e| format!("the run cannot be kept: {e}"))
 }
 
 /// Save a run to the path the player chose, and its record beside it so it can
@@ -429,8 +449,10 @@ pub fn load_run(path: &Path) -> Result<GhostRun, String> {
 ///
 /// # Errors
 ///
-/// A write failed, or a file that is not a run record is in the record's place.
+/// The run has no frames, a write failed, or a file that is not a run record is in the record's place.
 pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
+    let bytes = result.movie.serialize();
+    let record = run_text(result, &bytes)?;
     let beside = record_path(path);
     // The player agreed to replace the run they named, not this file.
     if beside.exists()
@@ -440,10 +462,8 @@ pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
     {
         return Err(format!("{} is in the way", beside.display()));
     }
-    crate::atomic_write::write_atomic(path, &result.movie.serialize())
-        .and_then(|()| {
-            crate::atomic_write::write_atomic(&beside, result.record.to_toml().as_bytes())
-        })
+    crate::atomic_write::write_atomic(path, &bytes)
+        .and_then(|()| crate::atomic_write::write_atomic(&beside, record.as_bytes()))
         .map_err(|e| format!("cannot save the run: {e}"))
 }
 

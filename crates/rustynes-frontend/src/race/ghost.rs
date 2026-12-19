@@ -73,13 +73,7 @@ impl Overlay {
                     if p.layer != PixelLayer::Sprite || p.spr_pal != attr & 3 {
                         continue;
                     }
-                    let drawn = (p.pattern_addr >> 4) as u8;
-                    let ours = if tall {
-                        drawn & 0xFE == tile & 0xFE
-                    } else {
-                        drawn == tile
-                    };
-                    if ours {
+                    if is_tile(p.pattern_addr, tile, tall) {
                         let i = (py * WIDTH as usize + px) * 4;
                         self.pixels
                             .push((px as u8, py as u8, [fb[i], fb[i + 1], fb[i + 2]]));
@@ -108,6 +102,18 @@ impl Overlay {
                 }
             }
         }
+    }
+}
+
+/// Whether a sprite pixel fetched from `pattern_addr` belongs to a sprite whose
+/// OAM tile byte is `tile`. A tall sprite is two tiles, and bit 0 of its byte
+/// names the pattern table; short sprites all use the one table.
+const fn is_tile(pattern_addr: u16, tile: u8, tall: bool) -> bool {
+    let drawn = (pattern_addr >> 4) as u8;
+    if tall {
+        drawn & 0xFE == tile & 0xFE && pattern_addr >> 12 & 1 == (tile & 1) as u16
+    } else {
+        drawn == tile
     }
 }
 
@@ -276,6 +282,16 @@ impl Ghost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tall_sprite_is_known_by_its_pattern_table_too() {
+        assert!(is_tile(0x1040, 0x05, true) && is_tile(0x1057, 0x05, true));
+        assert!(is_tile(0x0040, 0x04, true));
+        assert!(!is_tile(0x0040, 0x05, true), "the other table");
+        assert!(!is_tile(0x1040, 0x04, true), "the other table");
+        assert!(is_tile(0x1040, 0x04, false) && is_tile(0x0040, 0x04, false));
+        assert!(!is_tile(0x0040, 0x05, false));
+    }
 
     #[test]
     fn blending_is_half_strength_and_clips_at_the_edges() {

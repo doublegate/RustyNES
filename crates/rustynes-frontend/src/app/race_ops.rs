@@ -51,8 +51,9 @@ pub(super) struct RaceUi {
     retired: HashSet<String>,
     /// The kept run being raced.
     racing: Option<String>,
-    /// A race waiting for the player to accept an uncheckable ghost.
-    waiting: Option<RaceSetup>,
+    /// A race waiting for the player to accept an uncheckable ghost, with the
+    /// kept run it is against.
+    waiting: Option<(RaceSetup, Option<String>)>,
     job: Option<Receiver<Result<Done, String>>>,
     message: String,
     #[cfg(feature = "race-online")]
@@ -178,40 +179,59 @@ impl App {
         1.0 / frame.as_secs_f64()
     }
 
-    /// Start `setup`, after the checks every recording and playback makes.
-    fn start_race(&mut self, setup: RaceSetup) {
-        self.race_ui.waiting = None;
+    /// The checks every recording and playback makes, with the reason said if
+    /// one refuses.
+    fn race_allowed(&mut self) -> bool {
         if self.netplay.is_active() {
             self.race_say("Leave netplay before racing");
-            return;
+            return false;
         }
         // A ghost is a recording played beside the game, and a challenge may
         // start from a save state.
         if self.refuse_hardcore(HardcoreFeature::MoviePlayback) {
+            return false;
+        }
+        let refused = {
+            let emu = self.emu.lock();
+            if emu.tas_session_active {
+                Some("Close TAStudio before racing".to_string())
+            } else {
+                emu.recording_refusal()
+                    .or_else(|| emu.session_refusal())
+                    .map(|why| format!("Race refused: {why}"))
+            }
+        };
+        let allowed = refused.is_none();
+        if let Some(why) = refused {
+            self.race_say(why);
+        }
+        allowed
+    }
+
+    /// Start `setup`, which is against the kept run `kept` if it is. A race
+    /// under way goes on if this one is refused.
+    fn start_race(&mut self, setup: RaceSetup, kept: Option<String>) {
+        self.race_ui.waiting = None;
+        if !self.race_allowed() {
             return;
         }
         if setup.ghost.as_ref().is_some_and(GhostRun::is_uncheckable) && !setup.accept_unchecked {
-            self.race_ui.waiting = Some(setup);
+            self.race_ui.waiting = Some((setup, kept));
             self.race_ui.message.clear();
             if let Some(d) = self.debugger.as_mut() {
                 d.open_panel(crate::debugger::ToolPanel::GhostRace);
             }
             return;
         }
-        if self.emu.lock().tas_session_active {
-            self.race_say("Close TAStudio before racing");
-            return;
-        }
         let challenge = setup.challenge.is_some();
+        #[cfg(feature = "race-online")]
+        let id = setup.challenge.as_ref().and_then(|c| c.id.clone());
         let mut guard = self.emu.lock();
-        if let Some(why) = guard
-            .recording_refusal()
-            .or_else(|| guard.session_refusal())
-        {
-            drop(guard);
-            self.race_say(format!("Race refused: {why}"));
-            return;
-        }
+        #[cfg(feature = "race-online")]
+        let same_board = guard
+            .race
+            .setup()
+            .is_some_and(|s| s.challenge.as_ref().and_then(|c| c.id.clone()) == id);
         let mut refused = None;
         // The run starts from cleared save RAM, which must not reach the
         // `.sav` (`EmuCore::start_sandboxed_session`).
@@ -226,6 +246,14 @@ impl App {
         });
         guard.next_frame_time = Some(Instant::now());
         drop(guard);
+        if refused.is_none() {
+            self.race_ui.racing = kept;
+            // The board shown is of the challenge raced before.
+            #[cfg(feature = "race-online")]
+            if !same_board {
+                self.race_ui.board.clear();
+            }
+        }
         match refused {
             Some(why) => self.race_say(format!("Race refused: {why}")),
             None if challenge => self.race_say("Challenge started"),
@@ -237,13 +265,15 @@ impl App {
     fn race_from_power_on(&self) -> Option<RaceSetup> {
         let map = self.race_map();
         let rom: Arc<[u8]> = self.rom_bytes.as_slice().into();
-        let mut guard = self.emu.lock();
-        let emu = &mut *guard;
-        // A race under way holds the console to its own options; put the
-        // player's back before reading them.
-        emu.race.abandon(emu.nes.as_mut(), &mut emu.movie, "");
+        let mut emu = self.emu.lock();
         emu.sync_idle_player_options();
-        Some(RaceSetup::from_console(rom, emu.nes.as_ref()?, map))
+        let setup = RaceSetup::from_console(rom, emu.nes.as_ref()?, map);
+        // A race under way holds the console to its own options, and goes on
+        // until the new one starts.
+        Some(match emu.race.player_options() {
+            Some(player) => setup.with_options(player),
+            None => setup,
+        })
     }
 
     /// Run `work` on a thread, unless one is already at it.
@@ -287,10 +317,8 @@ impl App {
                 {
                     eprintln!("rustynes: {e}");
                 }
-                #[cfg(feature = "race-online")]
-                self.race_ui.board.clear();
                 self.race_reload();
-                self.start_race(*setup);
+                self.start_race(*setup, None);
             }
             #[cfg(feature = "race-online")]
             Ok(Done::Board(list)) => {
@@ -356,12 +384,17 @@ impl App {
             self.race_say("Ghost racing needs a cartridge game");
             return;
         };
+        // What the worker is at ends in a race of its own, or in a board of the
+        // challenge being raced now.
+        if self.race_ui.job.is_some() && req.starts_a_race() {
+            self.race_say("Still working; try again in a moment");
+            return;
+        }
         match req {
             RaceRequest::Open => {}
             RaceRequest::Record => {
                 if let Some(setup) = self.race_from_power_on() {
-                    self.race_ui.racing = None;
-                    self.start_race(setup);
+                    self.start_race(setup, None);
                 }
             }
             RaceRequest::RaceBest => {
@@ -378,9 +411,8 @@ impl App {
             RaceRequest::RaceLast => {
                 let last = self.emu.lock().race.last().cloned();
                 if let Some(r) = last {
-                    self.race_ui.racing = None;
                     match (*r.setup).clone().with_ghost(r.as_ghost()) {
-                        Ok(setup) => self.start_race(setup),
+                        Ok(setup) => self.start_race(setup, None),
                         Err(e) => self.race_say(e),
                     }
                 }
@@ -389,22 +421,21 @@ impl App {
                 let Some(path) = self.race_dialog(RUN, "movies").pick_file() else {
                     return;
                 };
-                self.race_ui.racing = None;
                 match store::load_run(&path) {
-                    Ok(run) => self.race_against(run),
+                    Ok(run) => self.race_against(run, None),
                     Err(e) => self.race_say(format!("That run was refused: {e}")),
                 }
             }
             RaceRequest::AcceptUnchecked => {
-                if let Some(mut setup) = self.race_ui.waiting.take() {
+                if let Some((mut setup, kept)) = self.race_ui.waiting.take() {
                     setup.accept_unchecked = true;
-                    self.start_race(setup);
+                    self.start_race(setup, kept);
                 }
             }
             RaceRequest::Restart => {
                 let setup = self.emu.lock().race.setup();
                 match setup {
-                    Some(s) => self.start_race((*s).clone()),
+                    Some(s) => self.start_race((*s).clone(), self.race_ui.racing.clone()),
                     None => self.race_say("There is no race to restart"),
                 }
             }
@@ -501,7 +532,10 @@ impl App {
                     .race_dialog(CHALLENGE, "movies")
                     .set_file_name("challenge.rnchallenge");
                 if let Some(path) = dialog.save_file() {
-                    let saved = crate::atomic_write::write_atomic(&path, c.to_toml().as_bytes());
+                    let saved = c.to_file().and_then(|text| {
+                        crate::atomic_write::write_atomic(&path, text.as_bytes())
+                            .map_err(|e| e.to_string())
+                    });
                     self.race_say(match saved {
                         Ok(()) => "Challenge saved".to_string(),
                         Err(e) => format!("Cannot save the challenge: {e}"),
@@ -536,10 +570,7 @@ impl App {
             return;
         };
         match kept.load() {
-            Ok(run) => {
-                self.race_against(run);
-                self.race_ui.racing = Some(kept.file);
-            }
+            Ok(run) => self.race_against(run, Some(kept.file)),
             Err(e) => {
                 self.race_ui.retired.insert(kept.file);
                 self.race_say(format!(
@@ -549,9 +580,9 @@ impl App {
         }
     }
 
-    fn race_against(&mut self, run: GhostRun) {
+    fn race_against(&mut self, run: GhostRun, kept: Option<String>) {
         let rom = Arc::from(self.rom_bytes.as_slice());
-        self.start_race(RaceSetup::against(rom, run, self.race_map()));
+        self.start_race(RaceSetup::against(rom, run, self.race_map()), kept);
     }
 
     /// What the window shows.
@@ -625,12 +656,11 @@ impl App {
     /// Race a checked result of the current challenge.
     #[cfg(feature = "race-online")]
     fn race_against_result(&mut self, ghost: GhostRun) {
-        self.race_ui.racing = None;
         let Some(setup) = self.emu.lock().race.setup() else {
             return;
         };
         match (*setup).clone().with_ghost(ghost) {
-            Ok(setup) => self.start_race(setup),
+            Ok(setup) => self.start_race(setup, None),
             Err(e) => self.race_say(e),
         }
     }

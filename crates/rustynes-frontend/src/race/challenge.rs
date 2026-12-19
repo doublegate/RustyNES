@@ -111,16 +111,17 @@ struct RawChallenge {
     state: Option<String>,
 }
 
-/// A service id: `d-` or `r-` and 8 characters of `[A-Z0-9]`.
+/// A service id, as the service makes them: `d-` and 8 digits, or `r-` and 8
+/// of `[A-Z2-9]`. (The client's own check is in `rustynes_netplay::challenge`,
+/// which an offline build does not have.)
 #[must_use]
 pub fn valid_id(id: &str) -> bool {
+    let all = |s: &str, f: fn(u8) -> bool| s.len() == 8 && s.bytes().all(f);
     id.strip_prefix("d-")
-        .or_else(|| id.strip_prefix("r-"))
-        .is_some_and(|r| {
-            r.len() == 8
-                && r.bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        })
+        .is_some_and(|d| all(d, |b| b.is_ascii_digit()))
+        || id
+            .strip_prefix("r-")
+            .is_some_and(|r| all(r, |b| b.is_ascii_uppercase() || (b'2'..=b'9').contains(&b)))
 }
 
 /// Parse a seed (or a hash) as 16 hex digits.
@@ -230,6 +231,20 @@ impl Challenge {
             limit_frames: raw.limit_frames,
             closes_at: raw.closes_at,
         })
+    }
+
+    /// The text of a challenge file, read back first, so that no file is
+    /// written that [`Self::from_toml`] or the size limit would refuse.
+    ///
+    /// # Errors
+    ///
+    /// Why it would not read back.
+    pub fn to_file(&self) -> Result<String, String> {
+        let text = self.to_toml();
+        if text.len() as u64 > MAX_CHALLENGE_BYTES {
+            return Err("the challenge is too large for a file".to_string());
+        }
+        Self::from_toml(&text).map(|_| text)
     }
 
     /// The challenge as a file.
@@ -438,6 +453,14 @@ mod tests {
     fn a_challenge_round_trips_through_its_file() {
         let seed = seed_challenge();
         assert_eq!(Challenge::from_toml(&seed.to_toml()), Ok(seed.clone()));
+        // Whatever time a service sends, the file can be written and read.
+        let mut late = seed.clone();
+        late.closes_at = Some(u64::MAX);
+        let text = late.to_file().expect("written");
+        assert_eq!(Challenge::from_toml(&text), Ok(late));
+        let mut bad = seed.clone();
+        bad.goal = Some("junk".to_string());
+        assert!(bad.to_file().is_err(), "never a file the reader refuses");
         let state = Challenge {
             id: None,
             start: ChallengeStart::State(vec![0, 1, 0xFE, 0xFF]),

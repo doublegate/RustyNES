@@ -3666,7 +3666,7 @@ impl App {
         if self.emu.lock().movie.is_recording() {
             // Finish under a short lock; the (blocking) rfd save dialog runs
             // with the guard dropped.
-            let finished = self.emu.lock().movie.finish_recording();
+            let finished = self.emu.lock().finish_recording();
             let Some(movie) = finished else {
                 return;
             };
@@ -3806,7 +3806,7 @@ impl App {
             // Review round 9 on #640: the player's options are captured
             // below and put back when playback stops, so take the
             // configured ones, as every other paused capture does.
-            emu.sync_idle_player_options();
+            emu.begin_other_session();
             let Some(nes) = emu.nes.as_mut() else {
                 return false;
             };
@@ -3860,8 +3860,8 @@ impl App {
         }
         let emu = &mut *guard;
         // v3.6.2 (Antigravity on #640) — from idle, the options configured
-        // now; under playback the movie's own (`sync_idle_player_options`).
-        emu.sync_idle_player_options();
+        // now; under playback the movie's own (`begin_other_session`).
+        emu.begin_other_session();
         let Some(nes) = emu.nes.as_mut() else {
             eprintln!("rustynes: movie branch: no ROM loaded");
             return;
@@ -4018,7 +4018,7 @@ impl App {
             let mut seek_error = None;
             let began = guard.start_sandboxed_session(|emu| {
                 // Review round 9 on #640: see `handle_movie_play_toggle`.
-                emu.sync_idle_player_options();
+                emu.begin_other_session();
                 let Some(nes) = emu.nes.as_mut() else {
                     return false;
                 };
@@ -4912,7 +4912,7 @@ impl App {
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
         if emu.movie.is_recording() {
-            let Some(movie) = emu.movie.finish_recording() else {
+            let Some(movie) = emu.finish_recording() else {
                 return;
             };
             let bytes = movie.serialize();
@@ -5016,8 +5016,8 @@ impl App {
             return;
         }
         // v3.6.2 (Antigravity on #640) — from idle, the options configured
-        // now; under playback the movie's own (`sync_idle_player_options`).
-        emu.sync_idle_player_options();
+        // now; under playback the movie's own (`begin_other_session`).
+        emu.begin_other_session();
         let Some(nes) = emu.nes.as_mut() else {
             crate::wasm_io::log("movie branch: no ROM loaded");
             return;
@@ -5048,7 +5048,7 @@ impl App {
             return;
         }
         // Review round 9 on #640: see `handle_movie_play_toggle`.
-        emu.sync_idle_player_options();
+        emu.begin_other_session();
         let Some(nes) = emu.nes.as_mut() else {
             crate::wasm_io::log("movie play: no ROM loaded");
             return;

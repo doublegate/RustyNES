@@ -124,7 +124,7 @@ impl RunRecord {
 
     /// The expected hash after frame `frames`, if there is a checkpoint there.
     pub(super) fn at(&self, frames: usize) -> Option<u64> {
-        if frames == 0 {
+        if frames == 0 || frames > self.frames as usize {
             None
         } else if frames.is_multiple_of(INTERVAL) {
             self.checkpoints.get(frames / INTERVAL - 1).copied()
@@ -172,6 +172,30 @@ impl RunRecord {
         })
     }
 
+    /// Whether this is the record of `movie`, whose file is `bytes`.
+    pub(super) fn is_of(&self, movie: &Movie, bytes: &[u8]) -> bool {
+        self.describes(bytes) && self.frames as usize == movie.len() && self.epoch == movie.epoch
+    }
+
+    /// The text to write beside `movie`, read back first: nothing
+    /// [`Self::from_toml`] or the size limit would refuse is ever written.
+    ///
+    /// # Errors
+    ///
+    /// Why it would not read back.
+    pub(super) fn to_file(&self, movie: &Movie, bytes: &[u8]) -> Result<String, String> {
+        let text = self.to_toml();
+        if text.len() as u64 > MAX_RECORD_BYTES {
+            return Err("the run is too long for its checkpoints".to_string());
+        }
+        let back = Self::from_toml(&text)?;
+        if back == *self && back.is_of(movie, bytes) {
+            Ok(text)
+        } else {
+            Err("its checkpoints are of another run".to_string())
+        }
+    }
+
     /// The record as a file.
     ///
     /// # Panics
@@ -197,6 +221,20 @@ impl RunRecord {
     }
 
     /// Pretend another version made this run, for the tests.
+    /// A record of `movie` with made-up hashes.
+    #[cfg(test)]
+    pub(super) fn made_up(movie: &Movie) -> Self {
+        let frames = u32::try_from(movie.len()).expect("short");
+        Self {
+            frames,
+            goal: None,
+            epoch: movie.epoch,
+            version: "3.7.5".to_string(),
+            movie_sha256: Sha256::digest(movie.serialize()).into(),
+            checkpoints: vec![7; movie.len().div_ceil(INTERVAL)],
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn of_epoch(mut self, epoch: u32, movie: &Movie) -> Self {
         self.epoch = epoch;
@@ -233,6 +271,7 @@ mod tests {
         let r = record(75);
         let at: Vec<_> = (0..=80).filter_map(|f| r.at(f).map(|h| (f, h))).collect();
         assert_eq!(at, [(30, 0), (60, 1), (75, 2)]);
+        assert_eq!(r.at(90), None, "past the end there is nothing to compare");
         let r = record(60);
         let at: Vec<_> = (0..=80).filter_map(|f| r.at(f).map(|h| (f, h))).collect();
         assert_eq!(at, [(30, 0), (60, 1)], "an exact multiple has no extra one");

@@ -1969,6 +1969,37 @@ impl EmuCore {
         }
     }
 
+    /// v3.8.0 — ready the console for a session that is not a race: a movie
+    /// played, a recording or branch begun, netplay. A ghost race is ended
+    /// first, which puts the player's own options back; a session begun without
+    /// that would take the race's options for the player's, and keep them.
+    /// Then [`Self::sync_idle_player_options`].
+    ///
+    /// It is a call and not a guard that restores on drop, because giving the
+    /// options back needs the console, which the race only borrows.
+    pub fn begin_other_session(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.race.abandon(
+            self.nes.as_mut(),
+            &mut self.movie,
+            "The race ended: something else was started",
+        );
+        self.sync_idle_player_options();
+    }
+
+    /// v3.8.0 — end the recording under way and hand it over for saving. If it
+    /// was a race's, the race ends with it, at once: the game may be paused.
+    pub fn finish_recording(&mut self) -> Option<rustynes_core::Movie> {
+        let movie = self.movie.finish_recording();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.race.abandon(
+            self.nes.as_mut(),
+            &mut self.movie,
+            crate::race::RECORDING_ENDED,
+        );
+        movie
+    }
+
     /// v3.6.2 (`CodeRabbit` on #640) — ready the console for a power-on
     /// recording: end any playback, which puts back the options the player had
     /// when it began, then apply the options configured NOW
@@ -1983,7 +2014,7 @@ impl EmuCore {
             return;
         };
         self.movie.stop_playback(Some(nes));
-        self.sync_idle_player_options();
+        self.begin_other_session();
     }
 
     /// v3.6.2 (Antigravity on #640, round 6) — apply the player's configured
@@ -2018,7 +2049,7 @@ impl EmuCore {
     /// changed while paused reached the peer (and the whole session) as the
     /// previous one. `None` with no single console loaded.
     pub fn netplay_identity(&mut self) -> Option<rustynes_netplay::SessionIdentity> {
-        self.sync_idle_player_options();
+        self.begin_other_session();
         self.nes.as_ref().map(rustynes_netplay::SessionIdentity::of)
     }
 
