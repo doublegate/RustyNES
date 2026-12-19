@@ -175,6 +175,9 @@ cycle-accurate core later replaced.
 - **Vs. System and PlayChoice-10 frames are all the same length.** Their RGB video
   chips do not drop a dot from every second frame as a home console does. The two
   screens of a Vs. DualSystem now stay exactly in step.
+- **The Vs. System board with 40 KiB of program ROM works.** One register bit also
+  switches the first 8 KiB of the program, which RustyNES ignored, so the last bank
+  was never seen.
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

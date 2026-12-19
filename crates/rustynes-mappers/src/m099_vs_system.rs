@@ -5,8 +5,9 @@
 
 //! Nintendo Vs. System (iNES mapper 99) implementation.
 //!
-//! The Vs. `UniSystem` cartridge board is electrically a fixed-PRG board (8 KiB,
-//! 16 KiB, or 2x16 KiB = 32 KiB of PRG-ROM mapped straight into `$8000-$FFFF`)
+//! The Vs. `UniSystem` cartridge board is electrically a fixed-PRG board (8 to
+//! 32 KiB of PRG-ROM mapped straight into `$8000-$FFFF`; a 40 KiB one has a
+//! second bank for `$8000-$9FFF`, on the same select bit as CHR)
 //! with an 8 KiB switchable CHR-ROM bank. The defining quirk of the board is
 //! that the CHR bank select is **bit 2 of the value written to `$4016`** (the
 //! Vs. coin/CHR register) — not a `$8000-$FFFF` write like most CHR-banked
@@ -66,7 +67,8 @@ pub struct VsSystem {
     chr: Box<[u8]>,
     vram: Box<[u8]>,
     chr_is_ram: bool,
-    /// 8 KiB CHR bank index (only bit 0 is meaningful — `$4016` bit 2).
+    /// 8 KiB CHR bank index (only bit 0 is meaningful — `$4016` bit 2). On a
+    /// 40 KiB image it also selects the PRG bank at `$8000-$9FFF`.
     chr_bank: u8,
     mirroring: Mirroring,
     /// v2.0.0 beta.5 (Vs. `DualSystem`): this console's COPY of the cabinet's
@@ -159,6 +161,15 @@ impl VsSystem {
         physical * NAMETABLE_SIZE + local
     }
 
+    /// Whether `$8000-$9FFF` shows the fifth 8 KiB bank. On a 40 KiB image
+    /// "the above bit additionally changes 8KiB PRG-ROM at $8000-$9FFF" (nesdev
+    /// "Vs. System", `$4016` bit 2): the EPROM there is a 16 KiB one whose A13 is
+    /// OUT2. iNES counts PRG in 16 KiB, so the image is padded to 48. No other
+    /// size has it; a 64 KiB image's fifth bank is the `DualSystem` sub CPU's.
+    fn alternate_prg(&self) -> bool {
+        self.chr_bank != 0 && matches!(self.prg_rom.len() / CHR_BANK_8K, 5 | 6)
+    }
+
     fn chr_offset(&self, addr: u16) -> usize {
         let bank_count = (self.chr.len() / CHR_BANK_8K).max(1);
         // v2.0.0 beta.5: the DualSystem SUB console banks the second CHR
@@ -189,8 +200,9 @@ impl Mapper for VsSystem {
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
         if (0x8000..=0xFFFF).contains(&addr) {
-            // Fixed PRG: the cart's PRG-ROM is mapped straight into
-            // `$8000-$FFFF`, mirrored down for 8/16 KiB carts.
+            // The cart's PRG-ROM is mapped straight into `$8000-$FFFF`,
+            // mirrored down for 8/16 KiB carts; `alternate_prg` is the one bank
+            // that switches.
             //
             // v2.0.0 beta.5: the DualSystem SUB console runs the SECOND
             // 32 KiB PRG half — the two CPUs execute DIFFERENT programs
@@ -199,7 +211,12 @@ impl Mapper for VsSystem {
             // `prgOuter = IsVsMainConsole() ? 0 : 4` in 8 KiB pages). The
             // modulo keeps a 32 KiB (main-half-only) dump wrapping onto
             // the same program either way.
-            let off = (addr - 0x8000) as usize + if self.dual_sub { 0x8000 } else { 0 };
+            let outer = if self.dual_sub || (addr < 0xA000 && self.alternate_prg()) {
+                0x8000
+            } else {
+                0
+            };
+            let off = (addr - 0x8000) as usize + outer;
             self.prg_rom[off % self.prg_rom.len()]
         } else if (0x6000..=0x7FFF).contains(&addr) {
             // v2.0.0 beta.5: the DualSystem's shared 2 KiB WRAM, mirrored
@@ -221,8 +238,8 @@ impl Mapper for VsSystem {
         // The CHR bank select is bit 2 of the `$4016` write (the Vs.
         // coin/CHR register). The bus forwards every `$4016` write to the
         // mapper alongside the standard controller strobe; we consume only
-        // bit 2 here. Writes to `$8000-$FFFF` have no banking effect on this
-        // board (PRG is fixed).
+        // bit 2 here, which a 40 KiB image banks PRG with as well. Writes to
+        // `$8000-$FFFF` have no banking effect on this board.
         if addr == 0x4016 {
             self.chr_bank = (value >> 2) & 0x01;
             // v2.9.8: bit 1 (`OUT1`) arbitrates the work RAM.
@@ -478,6 +495,41 @@ mod tests {
         assert_eq!(m.cpu_read(0xA000), 1);
         assert_eq!(m.cpu_read(0xC000), 2);
         assert_eq!(m.cpu_read(0xE000), 3);
+    }
+
+    #[test]
+    fn prg_40k_switches_8000_with_4016_bit2() {
+        // "in the iNES encapsulation, the 8KiB banks are arranged as 0, 1, 2, 3,
+        // 0alternate, empty" (INES_Mapper_099): 48 KiB in an iNES image, 40 KiB
+        // where the header can say so.
+        for banks in [5, 6] {
+            let board =
+                || VsSystem::new(synth_prg(banks), synth_chr(2), Mirroring::Vertical).unwrap();
+            let seen = |m: &mut VsSystem| [0x8000, 0xA000, 0xC000, 0xE000].map(|a| m.cpu_read(a));
+            let mut m = board();
+            assert_eq!(seen(&mut m), [0, 1, 2, 3]);
+            // The strobe and OUT1 bits have no say.
+            m.cpu_write(0x4016, 0b0000_0011);
+            assert_eq!(seen(&mut m), [0, 1, 2, 3]);
+            m.cpu_write(0x4016, 0b0000_0100);
+            assert_eq!(seen(&mut m), [4, 1, 2, 3], "{banks} banks");
+            // The same bit switches CHR, and both come back from a save state.
+            assert_eq!(m.ppu_read(0x0000), 0xA1);
+            let mut back = board();
+            back.load_state(&m.save_state()).unwrap();
+            assert_eq!(seen(&mut back), [4, 1, 2, 3]);
+            m.cpu_write(0x4016, 0);
+            assert_eq!(seen(&mut m), [0, 1, 2, 3]);
+        }
+        // Every other size has no second bank there: 32 KiB, and the 64 KiB of a
+        // DualSystem image, whose bank 4 is the other CPU's.
+        for banks in [4, 8] {
+            let mut m = VsSystem::new(synth_prg(banks), synth_chr(2), Mirroring::Vertical).unwrap();
+            m.cpu_write(0x4016, 0b0000_0100);
+            assert_eq!(m.cpu_read(0x8000), 0, "{banks} banks");
+            m.set_vs_dual_sub();
+            assert_eq!(m.cpu_read(0x8000), if banks == 8 { 4 } else { 0 });
+        }
     }
 
     #[test]
