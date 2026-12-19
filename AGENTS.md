@@ -47,7 +47,7 @@ Platform builds (Android sideload, iOS TestFlight, the libretro core), the 265-f
 
 **Format epochs.** The `.rns` / `.rnm` / netplay format breaks (v2.0.0, v2.9.8, v3.0.0) are recorded in `docs/agents/release-line.md`. The rule that applies to every change:
 
-- **Movies and netplay carry `EMULATION_EPOCH`** (ADR 0045): `.rnm` format 9, netplay protocol 10 (`"RN10"`). A different epoch, or an older RustyNES peer, is refused with a reason. **The epoch must rise in the same change as anything that alters a frame, a sample or a bus cycle against the last release** (a re-blessed golden or moved snapshot is the trigger; `docs/agents/ci-and-release.md`).
+- **Movies and netplay carry `EMULATION_EPOCH`** (ADR 0045): `.rnm` format 10, netplay protocol 10 (`"RN10"`). A different epoch, or an older RustyNES peer, is refused with a reason. **The epoch must rise in the same change as anything that alters a frame, a sample or a bus cycle against the last release** (a re-blessed golden or moved snapshot is the trigger; `docs/agents/ci-and-release.md`).
 
 ---
 

@@ -854,7 +854,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             // counter latching + EEPROM (nesdev INES_Mapper_016 §submappers):
             //   0 — unspecified (emulate both windows; LZ93D50 behaviour).
             //   4 — FCG-1/2 ($6000-$7FFF window, direct counter, no EEPROM).
-            //   5 — LZ93D50 ($8000-$FFFF window, latched counter, 24C02).
+            //   5 — LZ93D50 ($8000-$FFFF window, latched counter, 24C02 or none).
             // Submappers 1/2/3 are deprecated aliases of mappers 159/157/153;
             // a mapper-16 cart carrying them is treated as the closest FCG
             // behaviour (LZ93D50 + 24C02) here.
@@ -865,7 +865,13 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
             };
             let fcg = BandaiFcg::new(prg_rom, chr_rom, h.mirroring, variant)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?;
-            Box::new(fcg)
+            // v3.8.0 (AO-15): an NES 2.0 submapper-5 header that declares no
+            // save memory at all is the board without the EEPROM.
+            if h.is_nes2 && h.submapper == 5 && h.prg_nvram_size == 0 && !h.has_battery {
+                Box::new(fcg.without_eeprom())
+            } else {
+                Box::new(fcg)
+            }
         }
         153 => {
             // v2.9.6: Bandai LZ93D50 with 8 KiB WRAM and an outer PRG bank

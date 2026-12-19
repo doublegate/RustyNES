@@ -1066,6 +1066,12 @@ fn apply_console_options(
     if nes.open_bus_decay_cycles() != decay {
         nes.set_open_bus_decay_cycles(decay);
     }
+    if nes.dmc_unexpected_reload() != options.dmc_unexpected_reload {
+        nes.set_dmc_unexpected_reload(options.dmc_unexpected_reload);
+    }
+    if nes.mmc5_revision() != options.mmc5_revision() {
+        nes.set_mmc5_revision(options.mmc5_revision());
+    }
     if nes.is_vs_system() {
         let dip = options.dip_for(dip_base);
         if nes.vs_dip() != dip {
@@ -1086,9 +1092,9 @@ fn apply_cabinet_options(
     apply_console_options(dual.sub_mut(), options, dip_base[1], false);
 }
 
-/// Restore `state` into `nes` under the CPU overclock `overclock` and the
-/// per-game correction setting `correction` (both from the state's record),
-/// or under the running ones when the state has none.
+/// Restore `state` into `nes` under the CPU overclock `overclock`, the
+/// per-game correction setting `correction` and the MMC5 die `mmc5` (all from
+/// the state's record), or under the running ones when the state has none.
 ///
 /// The multiplier goes in first because the restore keeps the state's
 /// position in the overclocked cycle pattern only under a multiplier that
@@ -1097,7 +1103,9 @@ fn apply_cabinet_options(
 /// the coherent mid-line copy correction is holding only while the
 /// correction is on, and lands it at once otherwise, so restoring under the
 /// menu's setting and applying the state's afterwards would replay that
-/// frame differently from the run that saved it. When either changes and the
+/// frame differently from the run that saved it. So does the MMC5 die (v3.8.0):
+/// restoring onto the letterless chip drops a running MMC5A timer. When any
+/// changes and the
 /// restore is refused, all are put back from a backup of the running
 /// machine, taken only in that case (a different setting is a user's load,
 /// not run-ahead's per-frame restore, so the copy is not on a hot path).
@@ -1106,12 +1114,15 @@ fn restore_console(
     state: &[u8],
     overclock: Option<u8>,
     correction: Option<bool>,
+    mmc5: Option<rustynes_core::rustynes_mappers::Mmc5Revision>,
 ) -> Result<(), rustynes_core::save_state::SnapshotError> {
     let running = nes.cpu_overclock();
     let running_correction = nes.coherent_midline_copy();
     let k = overclock.filter(|&k| k != running);
+    let running_mmc5 = nes.mmc5_revision();
     let c = correction.filter(|&c| c != running_correction);
-    if k.is_none() && c.is_none() {
+    let m = mmc5.filter(|&m| m != running_mmc5);
+    if k.is_none() && c.is_none() && m.is_none() {
         return nes.restore_quiet(state);
     }
     let mut backup = Vec::new();
@@ -1122,10 +1133,14 @@ fn restore_console(
     if let Some(c) = c {
         nes.set_coherent_midline_copy(c);
     }
+    if let Some(m) = m {
+        nes.set_mmc5_revision(m);
+    }
     let result = nes.restore_quiet(state);
     if result.is_err() {
         nes.set_cpu_overclock(running);
         nes.set_coherent_midline_copy(running_correction);
+        nes.set_mmc5_revision(running_mmc5);
         let rolled_back = nes.restore_quiet(&backup);
         debug_assert!(rolled_back.is_ok(), "own snapshot refused: {rolled_back:?}");
     }
@@ -1645,7 +1660,8 @@ impl RustyNesLibretro {
         let correction_base = self.correction_base;
         let correction = recorded.map(|r| correction_base && !r.game_corrections_off);
         let result = if let Some(nes) = self.nes.as_mut() {
-            restore_console(nes, state, overclock, correction)
+            let mmc5 = recorded.map(options::OptionValues::mmc5_revision);
+            restore_console(nes, state, overclock, correction, mmc5)
         } else if let Some(dual) = self.dual.as_mut() {
             restore_cabinet(dual, state, overclock)
         } else {
@@ -3939,7 +3955,7 @@ mod tests {
             nes.run_frame();
             let mut before = Vec::new();
             nes.snapshot_core_into(&mut before);
-            assert!(restore_console(&mut nes, &damaged, Some(2), None).is_err());
+            assert!(restore_console(&mut nes, &damaged, Some(2), None, None).is_err());
             assert_eq!(
                 nes.cpu_overclock(),
                 3,
@@ -3949,7 +3965,7 @@ mod tests {
             nes.snapshot_core_into(&mut after);
             assert!(after == before, "frame {frame}: the machine is put back");
         }
-        assert!(restore_console(&mut nes, &x2, Some(2), None).is_ok());
+        assert!(restore_console(&mut nes, &x2, Some(2), None, None).is_ok());
         assert_eq!(
             nes.cpu_overclock(),
             2,
@@ -3985,7 +4001,7 @@ mod tests {
         nes.run_frame();
         let mut before = Vec::new();
         nes.snapshot_core_into(&mut before);
-        assert!(restore_console(&mut nes, &damaged, None, Some(true)).is_err());
+        assert!(restore_console(&mut nes, &damaged, None, Some(true), None).is_err());
         assert!(
             !nes.coherent_midline_copy(),
             "a refused restore puts the setting back"
@@ -3993,16 +4009,92 @@ mod tests {
         let mut after = Vec::new();
         nes.snapshot_core_into(&mut after);
         assert!(after == before, "a refused restore puts the machine back");
-        assert!(restore_console(&mut nes, &state, None, Some(true)).is_ok());
+        assert!(restore_console(&mut nes, &state, None, Some(true), None).is_ok());
         assert!(
             nes.coherent_midline_copy(),
             "an accepted restore runs under the state's setting"
         );
-        assert!(restore_console(&mut nes, &state, None, Some(false)).is_ok());
+        assert!(restore_console(&mut nes, &state, None, Some(false), None).is_ok());
         assert!(
             !nes.coherent_midline_copy(),
             "and under the state's setting when it is off"
         );
+    }
+
+    /// v3.8.0 (AO-12) — the state's MMC5 die is in force during the restore.
+    /// The letterless chip has no timer and drops a running one, so a state
+    /// restored before the die is set would not come back as it was saved. A
+    /// refused restore puts the running die and the machine back.
+    #[test]
+    fn a_restore_applies_the_state_mmc5_die_first_and_puts_it_back_if_refused() {
+        use rustynes_core::rustynes_mappers::Mmc5Revision;
+        // Mapper 5, 128 KiB PRG; $E000 is the last 8 KiB at power-on.
+        let mut rom = vec![0xFFu8; 16 + 128 * 1024 + 8 * 1024];
+        rom[..16].copy_from_slice(b"NES\x1A\x08\x01\x50\0\0\0\0\0\0\0\0\0");
+        let end = 16 + 128 * 1024;
+        let at = end - 8 * 1024;
+        // SEI; LDA #$FF; STA $520A; STA $5209 (starts the timer); JMP *
+        let program = [
+            0x78, 0xA9, 0xFF, 0x8D, 0x0A, 0x52, 0x8D, 0x09, 0x52, 0x4C, 0x09, 0xE0,
+        ];
+        rom[at..at + program.len()].copy_from_slice(&program);
+        rom[end - 4..end - 2].copy_from_slice(&[0x00, 0xE0]);
+
+        let mut donor = Nes::from_rom(&rom).expect("parses");
+        donor.set_mmc5_revision(Mmc5Revision::Mmc5A);
+        // The first call ends within a dot of power-on; the timer counts for
+        // 65,535 cycles, a little over two frames.
+        donor.run_frame();
+        donor.run_frame();
+        let mut state = Vec::new();
+        donor.snapshot_core_into(&mut state);
+        // Fixture: the donor's timer is running, so passing through the
+        // letterless die changes its image.
+        donor.set_mmc5_revision(Mmc5Revision::Mmc5);
+        donor.set_mmc5_revision(Mmc5Revision::Mmc5A);
+        let mut stopped = Vec::new();
+        donor.snapshot_core_into(&mut stopped);
+        assert!(stopped != state, "fixture: the timer is running");
+        let mut damaged = state.clone();
+        damage_cpu_section(&mut damaged);
+
+        let mut nes = Nes::from_rom(&rom).expect("parses");
+        nes.run_frame();
+        let image = |nes: &Nes| {
+            let mut out = Vec::new();
+            nes.snapshot_core_into(&mut out);
+            out
+        };
+        let before = image(&nes);
+        let a = Some(Mmc5Revision::Mmc5A);
+        assert!(restore_console(&mut nes, &damaged, None, None, a).is_err());
+        assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5, "put back");
+        assert!(
+            image(&nes) == before,
+            "a refused restore puts the machine back"
+        );
+        assert!(restore_console(&mut nes, &state, None, None, a).is_ok());
+        assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5A);
+        assert!(image(&nes) == state, "the running timer came back too");
+    }
+
+    /// v3.8.0 — the chip-revision options reach the console, and leave it again.
+    #[test]
+    fn the_chip_revision_options_are_applied_and_taken_back() {
+        use rustynes_core::rustynes_mappers::Mmc5Revision;
+        let rom = include_bytes!("../../../tests/roms/nestest/nestest.nes");
+        let mut nes = Nes::from_rom(rom).expect("parses");
+        let on = options::OptionValues {
+            dmc_unexpected_reload: true,
+            mmc5a: true,
+            ..options::OptionValues::STOCK
+        };
+        apply_console_options(&mut nes, on, 0, false);
+        assert!(nes.dmc_unexpected_reload());
+        assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5A);
+        apply_console_options(&mut nes, options::OptionValues::STOCK, 0, false);
+        assert!(!nes.dmc_unexpected_reload());
+        assert_eq!(nes.mmc5_revision(), Mmc5Revision::Mmc5);
     }
 
     /// The cabinet half: both consoles take the state's multiplier before

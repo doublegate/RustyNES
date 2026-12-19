@@ -128,6 +128,42 @@ opcode read), never a `$2002`/`$2007`/`$4015`/`$4016`/`$4017` register. So
 re-applied on load, **not** part of the save-state (determinism is preserved for
 a fixed revision). See ADR 0033 and the `cpu_2a03_revision` test suite.
 
+#### Unexpected reload DMA (RP2A03H and late RP2A03G, v3.8.0, ACC-10)
+
+A different bug, with a documented timeline (NESdev wiki, *DMA*, "Bugs"). A
+non-looping one-byte sample that starts with the sample buffer empty ends the
+moment its only byte is fetched (an *implicit stop*). Whether a reload DMA
+follows depends on when the DMC's output cycle ends and empties the buffer:
+
+| Playback ends, relative to the reload's halt attempt | What happens |
+| --- | --- |
+| 2 or 3 CPU cycles before | The reload halts the CPU for one cycle and is aborted. Every 2A03; always modelled |
+| 1 CPU cycle before | RP2A03H, and RP2A03G from some time in 1990: a whole reload DMA runs from the same address, and the byte plays twice. Earlier chips: nothing |
+
+`Nes::set_dmc_unexpected_reload` adds the second row. It is off by default, and
+then the core is byte-identical to one without it. It is separate from
+`Cpu2A03Revision`, because "RP2A03G" names chips from both sides of the change.
+`Apu::dmc_tick_end` arms the reload at the consume edge that falls in the load's
+own get cycle, so it halts on the next put and takes the usual four cycles.
+
+AccuracyCoin's *Implicit DMA Abort* test covers both chips: it accepts two sets
+of answers and reports which it saw, code 2 for a "pre-1990 CPU" and code 1 for
+a "post-1990 CPU". The default core gives the first, and the option the second;
+no other result moves. Its third part adds something the wiki does not say: a
+*looping* one-byte sample in that position also has its reload at once on the
+later chips, where the earlier ones wait a whole output cycle. The option does
+both. That a longer sample does the same is an inference (BestEffort).
+
+The page leaves two things open, so the option acts on NTSC consoles only: it
+says it is not known whether the 2A07 has either bug, and that UA6527P clones
+have both one APU cycle earlier. It also does not say whether the second fetch
+raises a second DMC IRQ; here it does not (BestEffort). The flag is already set
+by the first fetch, one DMA earlier, so a program cannot tell.
+
+The page's three example timelines, the explicit and implicit aborts included,
+are tests over every alignment of an output cycle (`dmc_stop_bug_tests` in
+`crates/rustynes-core/src/nes.rs`).
+
 ### Region cadence
 
 NTSC and Dendy can use a simple 3 PPU dots per CPU cycle cadence. PAL needs a
