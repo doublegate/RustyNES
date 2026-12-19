@@ -299,6 +299,7 @@ fn lookup_board(b: &str) -> Option<u16> {
         // on its own page; the mapping page's 42 is a banked board that its
         // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
         // share the name are refused by that board's size check.
+        "SL1632" => 14,
         "MARIO1-MALEE2" => 55,
         "H2288" => 123,
         "LH32" => 125,
@@ -637,6 +638,7 @@ mod tests {
             ("UNL-BB", 108),
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
+            ("UNL-SL1632", 14),
             ("UNL-H2288", 123),
             ("UNL-LH32", 125),
             ("BMC-70in1", 236),

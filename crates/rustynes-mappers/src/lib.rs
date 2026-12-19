@@ -1804,6 +1804,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         // --- v3.8.0 (3.8-S3, batch A): boards written from their `NESdev`
         // pages, all BestEffort (`tier.rs`). Each module's docs give its page,
         // its register diagram and the choices the page leaves open.
+        14 => Box::new(
+            Somari116::new_sl1632(prg_rom, chr_rom, h.mirroring)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
         55 => Box::new(
             Malee2M55::new(prg_rom, chr_rom, h.mirroring, h.has_battery)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
