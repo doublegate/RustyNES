@@ -66,6 +66,24 @@ pub enum TasRequest {
     LoadBranch(usize),
     /// Delete branch `idx`.
     DeleteBranch(usize),
+    /// v3.8.0 — overwrite branch `idx` with the working timeline.
+    SaveBranch(usize),
+    /// v3.8.0 — set branch `idx`'s annotation.
+    SetBranchText {
+        /// The branch.
+        idx: usize,
+        /// Its new text.
+        text: String,
+    },
+    /// v3.8.0 — copy a range of a branch's input into the working timeline.
+    MergeBranch {
+        /// The branch to copy from.
+        from: usize,
+        /// The first frame copied.
+        first: usize,
+        /// The last frame copied (inclusive).
+        last: usize,
+    },
     /// Write the project to a `.rnmproj` file (app opens the save dialog).
     SaveProject,
     /// Load a project from a `.rnmproj` file (app opens the open dialog).
@@ -120,6 +138,45 @@ pub struct TasStudioPanelState {
     macros: crate::input_macros::MacroBank,
     /// v1.8.9 — number of frames to capture when recording a new macro.
     macro_len: usize,
+    /// v3.8.0 — the branch compared with the working timeline, if any.
+    compare: Option<Compare>,
+    /// v3.8.0 — the inclusive frame range the branches' Merge button copies.
+    merge_range: (usize, usize),
+}
+
+/// v3.8.0 (`T-TAS-BRANCH-TREE`) — a branch compared with the working timeline.
+struct Compare {
+    /// The branch.
+    branch: usize,
+    /// The editor's branch numbering it was opened under.
+    numbering: u64,
+    /// The editor revision `runs` was computed at, so the compare runs once
+    /// per edit rather than once per drawn frame.
+    revision: u64,
+    /// The runs of frames that differ (inclusive).
+    runs: Vec<(usize, usize)>,
+}
+
+impl Compare {
+    /// Compare `branch` with `editor`'s working timeline, or `None` if there
+    /// is no such branch.
+    fn new(editor: &TasEditor, branch: usize) -> Option<Self> {
+        Some(Self {
+            branch,
+            numbering: editor.branch_numbering(),
+            revision: editor.revision(),
+            runs: editor.diff_timelines(Some(branch), None, None)?,
+        })
+    }
+
+    /// The same compare after an edit, or `None` if the branches have been
+    /// renumbered since: its number may now name another branch, and Merge
+    /// would copy from that one.
+    fn refresh(&self, editor: &TasEditor) -> Option<Self> {
+        (self.numbering == editor.branch_numbering())
+            .then(|| Self::new(editor, self.branch))
+            .flatten()
+    }
 }
 
 impl Default for TasStudioPanelState {
@@ -133,6 +190,8 @@ impl Default for TasStudioPanelState {
             last_cursor: None,
             macros: crate::input_macros::MacroBank::default(),
             macro_len: 8,
+            compare: None,
+            merge_range: (0, 0),
         }
     }
 }
@@ -328,21 +387,21 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
     });
     ui.horizontal(|ui| {
         if ui
-            .button("⑂ Branch")
+            .button(format!("{} Branch", crate::icons::glyph::CODE_BRANCH))
             .on_hover_text("Fork the current timeline into a new branch")
             .clicked()
         {
             state.emit(TasRequest::CreateBranch);
         }
         if ui
-            .button("＋ Frame")
+            .button("+ Frame")
             .on_hover_text("Insert a blank frame at the cursor")
             .clicked()
         {
             state.emit(TasRequest::InsertFrame(editor.cursor()));
         }
         if ui
-            .button("－ Frame")
+            .button("- Frame")
             .on_hover_text("Delete the frame at the cursor")
             .clicked()
         {
@@ -408,20 +467,62 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
 fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) {
     let count = editor.branch_count();
     if count == 0 {
-        ui.weak("No branches. Use ⑂ Branch to fork a timeline.");
+        ui.weak("No branches. Use Branch to fork a timeline.");
         return;
     }
     ui.strong(format!("Branches ({count})"));
+    // An edit may have changed the compare, or renumbered the branches.
+    if let Some(c) = &state.compare
+        && c.revision != editor.revision()
+    {
+        state.compare = c.refresh(editor);
+    }
     egui::ScrollArea::vertical()
         .id_salt("tas_branches")
-        .max_height(80.0)
+        .max_height(110.0)
         .show(ui, |ui| {
-            for idx in 0..count {
-                let frame = editor.branch(idx).map_or(0, |b| b.frame);
+            for (idx, depth) in editor.branch_tree() {
+                let Some(branch) = editor.branch(idx) else {
+                    continue;
+                };
                 ui.horizontal(|ui| {
-                    ui.monospace(format!("#{idx} @ frame {frame}"));
+                    // Numbered from 1, as the Lua API counts them. The indent
+                    // stops growing, so a long chain stays on screen.
+                    #[allow(clippy::cast_precision_loss)] // at most 16
+                    ui.add_space(12.0 * depth.min(16) as f32);
+                    let here = editor.current_branch() == Some(idx);
+                    let label = format!("#{} @ frame {}", idx + 1, branch.frame);
+                    let mut label = egui::RichText::new(label).monospace();
+                    if here {
+                        label = label.strong().underline();
+                    }
+                    let label = ui.label(label);
+                    if here {
+                        label.on_hover_text("The current branch: a new one is forked from it");
+                    }
+                    let mut text = branch.text.clone();
+                    let edit = egui::TextEdit::singleline(&mut text)
+                        .hint_text("name")
+                        .desired_width(90.0);
+                    if ui.add(edit).changed() {
+                        state.emit(TasRequest::SetBranchText { idx, text });
+                    }
                     if ui.small_button("Load").clicked() {
                         state.emit(TasRequest::LoadBranch(idx));
+                    }
+                    if ui
+                        .small_button("Save")
+                        .on_hover_text("Overwrite this branch with the working timeline")
+                        .clicked()
+                    {
+                        state.emit(TasRequest::SaveBranch(idx));
+                    }
+                    if ui
+                        .small_button("Diff")
+                        .on_hover_text("Compare this branch's input with the working timeline")
+                        .clicked()
+                    {
+                        state.compare = Compare::new(editor, idx);
                     }
                     if ui
                         .small_button("🗑")
@@ -433,6 +534,58 @@ fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEdit
                 });
             }
         });
+    compare_row(ui, state, editor);
+}
+
+/// v3.8.0 — the open compare: each run of differing frames as a button that
+/// selects it, and the merge of the selected range into the working timeline.
+fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) {
+    /// Runs listed; a compare of unrelated timelines can have thousands.
+    const LISTED: usize = 12;
+    let Some(compare) = &state.compare else {
+        return;
+    };
+    let from = compare.branch;
+    let mut select = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "#{} differs from the working timeline in {} range(s):",
+            from + 1,
+            compare.runs.len()
+        ));
+        for &(first, last) in compare.runs.iter().take(LISTED) {
+            if ui.small_button(format!("{first}-{last}")).clicked() {
+                select = Some((first, last));
+            }
+        }
+        if compare.runs.len() > LISTED {
+            ui.weak("...");
+        }
+    });
+    if let Some(run) = select {
+        state.merge_range = run;
+        state.scroll_to = Some(run.0);
+    }
+    let end = editor
+        .branch(from)
+        .map_or(0, |b| b.input_log.len().saturating_sub(1));
+    ui.horizontal(|ui| {
+        ui.label("Merge frames");
+        ui.add(egui::DragValue::new(&mut state.merge_range.0).range(0..=end));
+        ui.label("to");
+        ui.add(egui::DragValue::new(&mut state.merge_range.1).range(0..=end));
+        let (first, last) = state.merge_range;
+        if ui
+            .add_enabled(first <= last, egui::Button::new("Merge"))
+            .on_hover_text("Copy these input frames from the branch into the working timeline")
+            .clicked()
+        {
+            state.emit(TasRequest::MergeBranch { from, first, last });
+        }
+        if ui.small_button("Close").clicked() {
+            state.compare = None;
+        }
+    });
 }
 
 #[allow(clippy::too_many_lines)]
@@ -628,6 +781,31 @@ mod tests {
         assert_eq!(row_kind(&ed, 1), RowKind::Marker);
         // A frame past the log is Future.
         assert_eq!(row_kind(&ed, 999), RowKind::Future);
+    }
+
+    /// A compare follows the working timeline's edits, and closes when the
+    /// branch numbers change: the number it holds may now be another branch's,
+    /// and Merge copies from that number.
+    #[test]
+    fn a_compare_never_moves_to_another_branch() {
+        let nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut ed = TasEditor::new(&nes, 1 << 20, 8);
+        for button in [Buttons::A, Buttons::B, Buttons::START] {
+            ed.set_input(0, pad(button));
+            ed.create_branch(&nes);
+        }
+        let compare = Compare::new(&ed, 1).unwrap();
+        assert_eq!(compare.runs, [(0, 0)]);
+        ed.set_input(0, pad(Buttons::B));
+        let compare = compare.refresh(&ed).expect("an edit keeps it open");
+        assert_eq!((compare.branch, compare.runs.len()), (1, 0));
+        ed.delete_branch(0);
+        assert!(compare.refresh(&ed).is_none(), "1 is now the third branch");
+
+        let compare = Compare::new(&ed, 0).unwrap();
+        let project = ed.to_rnmproj();
+        ed.load_rnmproj(&project).unwrap();
+        assert!(compare.refresh(&ed).is_none(), "another project's branch");
     }
 
     #[test]

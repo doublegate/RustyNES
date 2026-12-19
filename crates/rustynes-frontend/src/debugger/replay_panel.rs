@@ -220,7 +220,7 @@ pub fn show(
                 if ui
                     .add_enabled(
                         status.mode != MovieMode::Idle,
-                        egui::Button::new("⑂ Branch"),
+                        egui::Button::new(format!("{} Branch", crate::icons::glyph::CODE_BRANCH)),
                     )
                     .on_hover_text("Branch the current state into a new recording (F8)")
                     .clicked()

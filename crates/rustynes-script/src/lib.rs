@@ -1999,6 +1999,15 @@ mod tests {
     // ===== v1.7.0 "Forge" Workstream B — scriptable TAStudio + Lua parity =====
     // All native-only (mlua), the same carve-out as the dev/TAS surface above.
 
+    /// An input log holding these `(p1, p2)` button bitmasks.
+    #[cfg(not(feature = "script-wasm"))]
+    fn two_pads(frames: &[(u8, u8)]) -> std::sync::Arc<Vec<rustynes_core::FrameInput>> {
+        use rustynes_core::Buttons;
+        let pad = Buttons::from_bits_truncate;
+        let frame = |&(p1, p2): &(u8, u8)| rustynes_core::FrameInput::new(pad(p1), pad(p2));
+        std::sync::Arc::new(frames.iter().map(frame).collect())
+    }
+
     /// B1 — the `tastudio.*` query API reads the host-pushed [`TasSnapshot`].
     #[cfg(not(feature = "script-wasm"))]
     #[test]
@@ -2016,8 +2025,11 @@ mod tests {
             branches: vec![TasBranchInfo {
                 frame: 30,
                 text: "alt route".to_owned(),
-                input: vec![(0x01, 0x00), (0x02, 0x80)],
+                parent: None,
+                input: two_pads(&[(0x01, 0x00), (0x02, 0x80)]),
             }],
+            current_branch: Some(0),
+            input: two_pads(&[(0x01, 0x00)]),
             input_len: 100,
         });
         eng.load(
@@ -2074,6 +2086,11 @@ mod tests {
                 tastudio:applyinputchanges()
                 tastudio:loadbranch(2)
                 tastudio:setbranchtext(2, 'alt')
+                tastudio:addbranch('new')
+                tastudio:addbranch()
+                tastudio:savebranch(3)
+                tastudio:removebranch(4)
+                tastudio:mergebranch(1, 0, 10, 20)
             end)
             ",
         )
@@ -2111,6 +2128,23 @@ mod tests {
             index: 2,
             text: "alt".to_owned()
         }));
+        // v3.8.0 (`T-TAS-BRANCH-TREE`), in the order the script called them.
+        assert!(cmds.ends_with(&[
+            TasCmd::AddBranch {
+                text: "new".to_owned()
+            },
+            TasCmd::AddBranch {
+                text: String::new()
+            },
+            TasCmd::SaveBranch(3),
+            TasCmd::RemoveBranch(4),
+            TasCmd::MergeBranch {
+                from: 1,
+                into: 0,
+                first: 10,
+                last: 20
+            },
+        ]));
 
         // Locked: NOTHING queues (every mutator is gated like emu.write).
         eng.set_writes_locked(true);

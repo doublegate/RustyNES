@@ -43,6 +43,8 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [memory-export-interface.md](memory-export-interface.md) | Speedrun auto-timing (RetroAchievements-grammar RAM predicates, master-clock times, `rustynes speedrun`) and the memory-export shared-memory block's layout v1 (`memif` feature) |
 | [mcp-server.md](mcp-server.md) | `rustynes-mcp`: the MCP server over the headless core (tools, forks and replay, security posture; ADR 0048) |
 | [dap-debugger.md](dap-debugger.md) | `rustynes-dap`: source-level debugging of cc65 / llvm-mos homebrew over DAP and a GDB stub (ADR 0049) |
+| [hazards.md](hazards.md) | `rustynes hazards`: the first read that depends on the power-on state (uninitialised RAM, open bus, clock alignment) |
+| [homebrew-ci.md](homebrew-ci.md) | `rustynes test-rom` and the homebrew CI GitHub Action: Lua assertions and goldens pinned to an emulation epoch |
 | [ppu-trace-tooling.md](ppu-trace-tooling.md) | PPU state-trace diagnostic tooling |
 | [ra-integration-request.md](ra-integration-request.md) | RetroAchievements allowlisting request template |
 | [cheevos-browser.md](cheevos-browser.md) | Casual-mode browser RetroAchievements scaffolding (the off-by-default `browser-cheevos` feature, ADR 0015) |

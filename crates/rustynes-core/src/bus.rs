@@ -160,7 +160,7 @@ const EVENT_CAP: usize = 20_000;
 /// only and gated behind `access_logging`; the host (Lua engine) enables it
 /// only while `onRead`/`onWrite` callbacks are registered.
 #[cfg(feature = "debug-hooks")]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessRec {
     /// `true` for a CPU write, `false` for a CPU read.
     pub write: bool,
@@ -551,6 +551,10 @@ pub struct SystemBus {
     /// Whether the bus-access log is recording. Default `false`.
     #[cfg(feature = "debug-hooks")]
     access_logging: bool,
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — bits flipped in the undriven lines of
+    /// every CPU read; `0` (always, outside the hazard finder) leaves them.
+    #[cfg(feature = "debug-hooks")]
+    open_bus_flip: u8,
     /// v1.2.0 (T-110-E1) — per-frame interrupt-service log (this frame's
     /// committed NMI / IRQ / BRK service entries) for the Lua `onNmi`/`onIrq`
     /// callbacks. Output-only; populated only while `interrupt_logging`, cleared
@@ -1089,6 +1093,8 @@ impl SystemBus {
             accesses: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
             access_logging: false,
+            #[cfg(feature = "debug-hooks")]
+            open_bus_flip: 0,
             #[cfg(feature = "debug-hooks")]
             interrupts: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
@@ -2552,6 +2558,80 @@ impl SystemBus {
     #[cfg(feature = "debug-hooks")]
     pub fn clear_accesses(&mut self) {
         self.accesses.clear();
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — move the accesses logged so far into
+    /// `into`, replacing what it held and leaving the log empty.
+    #[cfg(feature = "debug-hooks")]
+    pub fn drain_accesses(&mut self, into: &mut alloc::vec::Vec<AccessRec>) {
+        into.clear();
+        into.append(&mut self.accesses);
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — flip these bits in the undriven lines of
+    /// every later CPU read. See [`crate::Nes::set_open_bus_flip`].
+    #[cfg(feature = "debug-hooks")]
+    pub const fn set_open_bus_flip(&mut self, bits: u8) {
+        self.open_bus_flip = bits;
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — the bits of a CPU read of `addr` that
+    /// nothing would drive now. Read-only; the cases are those of
+    /// `raw_cpu_read`.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub fn undriven_read_bits(&self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x1FFF => 0,
+            0x2000..=0x3FFF => self.ppu.undriven_read_bits((addr & 7) as u8),
+            0x4015 => 0x20,
+            // A Vs. board drives the whole byte from its panel.
+            0x4016 | 0x4017 if self.is_vs_system() => 0,
+            0x4016 | 0x4017 => 0xE0,
+            0x4000..=0x401F => {
+                if self.apu_window_reads && self.mapper.apu_window_peek(addr).is_some() {
+                    0
+                } else {
+                    0xFF
+                }
+            }
+            _ if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) => {
+                0xFF
+            }
+            _ if addr < 0x6000 || self.prg_partial_mask => !self.mapper.cpu_read_driven_mask(addr),
+            _ => 0,
+        }
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — [`Self::raw_cpu_read`] with the undriven
+    /// bits flipped in the result. The bus latches keep the unflipped byte: an
+    /// instruction can read an undriven address twice running (a dummy read,
+    /// then the real one), and flipping what the first left behind would give
+    /// the second its original value back.
+    #[cfg(feature = "debug-hooks")]
+    #[cold]
+    fn raw_cpu_read_flipped(&mut self, addr: u16) -> u8 {
+        // Before the read: it can move `$2007`'s address or a bank.
+        let flip = self.undriven_read_bits(addr) & self.open_bus_flip;
+        self.raw_cpu_read(addr) ^ flip
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — place the PPU `ppu` master clocks behind
+    /// the CPU and start the APU on the other half of its cycle if `apu` is
+    /// odd. Only meaningful between [`Self::power_cycle`] and the CPU's reset
+    /// sequence; see [`crate::Nes::power_cycle_aligned`].
+    #[cfg(feature = "debug-hooks")]
+    pub(crate) const fn align_clocks(&mut self, ppu: u8, apu: u8) {
+        self.ppu_clock = ppu as u64;
+        self.apu.seed_apu_alignment(apu);
+    }
+
+    /// v3.8.0 — how many positions the CPU's clock can take against the PPU's:
+    /// the PPU's divider of the master clock.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn ppu_alignments(&self) -> u8 {
+        self.ppu_div_cached
     }
 
     /// v1.2.0 (T-110-E1) — start/stop the Lua interrupt-service log.
@@ -4627,6 +4707,13 @@ impl Bus for SystemBus {
             }
             self.deferred_dma_replay_addr = 0;
         }
+        #[cfg(feature = "debug-hooks")]
+        let value = if self.open_bus_flip == 0 {
+            self.raw_cpu_read(addr)
+        } else {
+            self.raw_cpu_read_flipped(addr)
+        };
+        #[cfg(not(feature = "debug-hooks"))]
         let value = self.raw_cpu_read(addr);
         // v1.1.0 beta.3 (T-110-E2) — Lua onRead access tap. Output-only, gated.
         #[cfg(feature = "debug-hooks")]

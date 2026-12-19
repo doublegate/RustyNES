@@ -699,6 +699,10 @@ const CHIPS: &[Chip] = &[
             ),
             ("access_logging", "config: the Lua access log's enable flag"),
             (
+                "open_bus_flip",
+                "analysis: zero outside the hazard finder's own consoles, which are never saved",
+            ),
+            (
                 "interrupts",
                 "output-only: the Lua interrupt log, cleared every frame",
             ),

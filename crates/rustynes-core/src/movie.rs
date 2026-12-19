@@ -253,6 +253,39 @@ pub struct FrameInput {
     pub extra: Option<ExtraInput>,
 }
 
+/// v3.8.0 (`T-TAS-BRANCH-TREE`) — the runs of frames in which two input logs
+/// differ, as inclusive `(first, last)` pairs in ascending order.
+///
+/// Whole frames are compared: all four controllers, the expansion byte and
+/// the non-controller input ([`FrameInput::extra`]). A frame only the longer
+/// log has is a difference even when it holds no buttons, because the two
+/// movies have different lengths there. `window` limits the comparison to the
+/// frames it names (inclusive); an inverted window compares nothing.
+///
+/// Here rather than in a front end so that the `TAStudio` editor and the Lua
+/// `tastudio:diffbranches` query give one answer.
+#[must_use]
+pub fn diff_input_ranges(
+    a: &[FrameInput],
+    b: &[FrameInput],
+    window: Option<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    let longest = a.len().max(b.len());
+    let (first, last) = window.unwrap_or((0, usize::MAX));
+    let end = last.saturating_add(1).min(longest);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for f in first..end {
+        if a.get(f) == b.get(f) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(run) if run.1 + 1 == f => run.1 = f,
+            _ => out.push((f, f)),
+        }
+    }
+    out
+}
+
 impl FrameInput {
     /// Build a two-controller frame (players 3/4 released, no expansion byte).
     #[must_use]

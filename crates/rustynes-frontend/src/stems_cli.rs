@@ -226,7 +226,7 @@ const HEADER_LEN: u32 = 58;
 
 /// Load an image the way the desktop does: NSF and NSFE by magic, an FDS disk
 /// with its BIOS, otherwise an iNES / NES 2.0 cartridge.
-fn load(rom: &Path, bios: Option<&Path>, rate: u32) -> Result<Nes, String> {
+pub(crate) fn load(rom: &Path, bios: Option<&Path>, rate: u32) -> Result<Nes, String> {
     let bytes = crate::dump_check::read_capped(rom)?;
     let what = rom.display();
     if bytes.starts_with(b"NESM\x1A") || bytes.starts_with(b"NSFE") {
@@ -245,7 +245,7 @@ fn load(rom: &Path, bios: Option<&Path>, rate: u32) -> Result<Nes, String> {
 /// first frame: after a movie's seek), then call `frame` once per frame: the
 /// movie's frames, or `frames` input-free ones. `frame` returns `false` to
 /// stop early. Returns the frames run and the state.
-fn drive<T>(
+pub(crate) fn drive<T>(
     nes: &mut Nes,
     movie: Option<&Path>,
     frames: u64,

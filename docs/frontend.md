@@ -47,6 +47,8 @@ appends a colored "Examples" + "Keyboard" footer (`color-print`'s `cstr!`).
 | `rustynes stems <ROM> [--out DIR] [--frames N \| --movie M] [--rate HZ] [--filter M] [--bios F]` | v3.6.0: one WAV per channel, the expansion chip and the mixer's interaction term, beside the mix they sum to (`docs/audio-stems.md`); exit 0 written, 4 the mix check failed, 1 error. |
 | `rustynes nsf-rip <ROM> [--out F.nsf] [--frames N \| --movie M] [--name T] [--artist T] [--copyright T]` | v3.6.0: propose a game's music driver and write a verified NSF (`docs/audio-stems.md`); exit 0 done, 4 no driver / not imageable / not verified, 1 error. |
 | `rustynes patch-regress <ROM> <PATCH> <MOVIE> [--pins TOML]` | v3.7.0: replay a movie recorded on the clean ROM on it and on the BPS-patched ROM, and report the first frame after which they differ and why: a RAM address with both values, else a pixel, else the cycle count (`docs/live-patch-recorder.md`); `--pins` checks the RAM-pin sidecar against the patch's metadata and applies it on the patched side, and a patch that names a sidecar is refused without it; exit 0 no divergence, 4 a divergence reported, 1 an error. |
+| `rustynes hazards <ROM> [--frames N] [--seeds K] [--movie M] [--json]` | v3.8.0: the first read whose result depends on the power-on state: uninitialised RAM, open bus or clock alignment (`docs/hazards.md`); exit 0 none, 4 found, 1 error. |
+| `rustynes test-rom <ROM> [--script L] [--golden G [--bless [--check-at N,...]]] [--frames N] [--movie M] [--out DIR] [--epoch N]` | v3.8.0: Lua assertions and picture/audio goldens for a homebrew project's CI (`docs/homebrew-ci.md`); exit 0 passed, 4 a check failed, 6 another emulation epoch, 1 error. |
 
 ### Bare launch and the desktop app_id (v3.7.2)
 
@@ -89,8 +91,8 @@ overlay a command-line ROM would. The window title is plain `RustyNES` with no
 ROM (also after Close ROM) and `RustyNES - <game>` with one.
 
 The subcommands that read a cartridge (`verify`, `speedrun`, `dump-check`,
-`patch-regress`, `stems`, `nsf-rip`) declare it as a required clap argument, so
-clap refuses them without one (exit 2). `cli::tests` pins that and the
+`patch-regress`, `stems`, `nsf-rip`, `hazards`, `test-rom`) declare it as a
+required clap argument, so clap refuses them without one (exit 2). `cli::tests` pins that and the
 launch decision; `app::tests` builds `App`s from `Config::default()` with no
 data directory (no display, GPU or audio) to pin the bare state, the 0-byte
 startup ROM, first-load pacing and Close ROM.
@@ -2473,6 +2475,37 @@ byte-identical (the HistoryViewer only *observes*; compression is lossless).
   real `Nes` snapshots through store → compress → decompress → restore and
   assert byte-equality. LZ4 (`lz4_flex`, already a core dep + no_std-wired) is
   reused as the deflate codec; the round-trip gate is codec-agnostic.
+
+#### v3.8.0 — the branch tree
+
+`T-TAS-BRANCH-TREE`. `TAStudio`'s branches form a tree: each knows the branch it
+was forked from, and any two timelines can be compared and merged
+(`src/tastudio/branches.rs`; the Lua calls are in
+[scripting.md](scripting.md#tastudio--control-the-piano-roll-editor-b1)).
+
+- **The current branch** is the last one created, saved or loaded. A new branch
+  is its child. Deleting a branch moves its children up to its parent, so a
+  delete never takes another branch with it.
+- **Save** overwrites a branch with the working timeline (input, markers, cursor
+  and console state) and keeps its place and its text.
+- **Diff** lists the runs of frames whose input differs. Whole frames are
+  compared: four controllers, the expansion byte and the non-controller input.
+  Frames only the longer timeline has are differences, blank or not.
+- **Merge** copies a range of input frames from one timeline into another,
+  replacing each frame whole. A range past the source's end is cut there; a
+  target that ends sooner is extended with blank frames. Markers are not merged.
+  Merging into the working timeline is an ordinary input edit and counts
+  re-records. Merging into a branch before the frame its save-state was taken at
+  drops that state, and loading the branch then replays its input from power-on.
+- **The panel** indents the branches as a tree, underlines the current one, and
+  numbers them from 1 as Lua does. *Diff* compares a branch with the working
+  timeline; a click on a run selects it for *Merge*, which copies it from the
+  branch into the working timeline. The compare closes when a delete or another
+  project renumbers the branches.
+- **The project file** (`.rnmproj`) is version 3: each branch adds its parent and
+  text, and the file ends with the current branch. Versions 1 and 2 still load,
+  with every branch a root. A parent must come before its child, so a file
+  cannot describe a cycle, and texts are charged to the 1 GiB decode budget.
 
 #### v2.1.10 "Creator Tools" (B8) — force-greenzone
 

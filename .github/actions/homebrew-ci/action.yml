@@ -1,0 +1,98 @@
+name: RustyNES homebrew CI
+description: >-
+  Run an NES ROM headless in RustyNES: Lua assertions, golden picture and audio
+  hashes pinned to an emulation epoch, and the power-on hazard finder. Linux
+  runners. Needs no secrets and no token. See docs/homebrew-ci.md.
+
+# What this installs, and what pins it:
+#
+# - RustyNES itself is built from THIS action's own checkout, so the commit in
+#   your `uses:` line is the commit that runs. Pin it to a full SHA.
+# - The Rust toolchain is the exact version in this checkout's
+#   `rust-toolchain.toml`, and every crate the exact version in its
+#   `Cargo.lock` (`--locked`).
+# - The system libraries the desktop binary links against come from the runner
+#   image's Ubuntu archive, at that archive's version. Name the image
+#   (`runs-on: ubuntu-24.04`, not `ubuntu-latest`) to hold them to one release.
+#
+# Every input reaches the script through an environment variable. None is ever
+# written into a command line by `${{ }}`, so a value cannot become shell text,
+# and `run.sh` checks each before use.
+
+inputs:
+  rom:
+    description: "The ROM to run, relative to the workspace."
+    required: true
+  epoch:
+    description: >-
+      The emulation epoch your goldens were made under. The run is refused if
+      this version of RustyNES is another epoch. Recommended with `golden`.
+    default: ""
+  frames:
+    description: "Frames to run, 1 to 216000 (default: the golden's, else 600)."
+    default: ""
+  script:
+    description: "A Lua script whose assertions must hold, relative to the workspace."
+    default: ""
+  golden:
+    description: "A golden file written by `rustynes test-rom --bless`, relative to the workspace."
+    default: ""
+  movie:
+    description: "A `.rnm` movie to replay, relative to the workspace."
+    default: ""
+  hazards:
+    description: 'Run the power-on hazard finder: "fail", "warn" or "off".'
+    default: "fail"
+  hazard-frames:
+    description: "Frames per hazard run, 1 to 36000 (default: 300, or the movie's length)."
+    default: ""
+  output:
+    description: >-
+      A directory, relative to the workspace, for the checked pictures (PNG),
+      the audio (WAV) and the hazard report (JSON), for you to upload. It must
+      be new or empty, with no symbolic link in its path.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Before the build, which takes minutes.
+    - name: Check the inputs
+      shell: bash
+      env:
+        INPUT_ROM: ${{ inputs.rom }}
+        INPUT_EPOCH: ${{ inputs.epoch }}
+        INPUT_FRAMES: ${{ inputs.frames }}
+        INPUT_SCRIPT: ${{ inputs.script }}
+        INPUT_GOLDEN: ${{ inputs.golden }}
+        INPUT_MOVIE: ${{ inputs.movie }}
+        INPUT_HAZARDS: ${{ inputs.hazards }}
+        INPUT_HAZARD_FRAMES: ${{ inputs.hazard-frames }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh" check
+
+    # The list in .github/actions/rust-setup, which a remote caller cannot use.
+    - name: Install the libraries RustyNES links against
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libasound2-dev libudev-dev
+
+    - name: Build RustyNES
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/run.sh" build
+
+    - name: Test the ROM
+      shell: bash
+      env:
+        INPUT_ROM: ${{ inputs.rom }}
+        INPUT_EPOCH: ${{ inputs.epoch }}
+        INPUT_FRAMES: ${{ inputs.frames }}
+        INPUT_SCRIPT: ${{ inputs.script }}
+        INPUT_GOLDEN: ${{ inputs.golden }}
+        INPUT_MOVIE: ${{ inputs.movie }}
+        INPUT_HAZARDS: ${{ inputs.hazards }}
+        INPUT_HAZARD_FRAMES: ${{ inputs.hazard-frames }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh" test

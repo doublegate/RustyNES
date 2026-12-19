@@ -9,6 +9,10 @@
 //! is what lets `app.rs` use `rustynes_script::DrawCmd` etc. with no `#[cfg]`
 //! on the backend.
 
+use std::sync::Arc;
+
+use rustynes_core::FrameInput;
+
 /// Default per-frame VM-instruction budget (a runaway-loop backstop).
 ///
 /// A callback that exceeds this is aborted — surfaced as [`ScriptError::Budget`]
@@ -221,8 +225,35 @@ pub enum TasCmd {
         /// Standard NES button bitmask for that frame.
         buttons: u8,
     },
-    /// `tastudio.loadbranch(index)` — restore a saved branch.
+    /// `tastudio.loadbranch(index)` — restore a saved branch. Branch numbers
+    /// in every command are the script's own: from 1, as `getbranches`
+    /// returns them.
     LoadBranch(usize),
+    /// v3.8.0 — `tastudio.addbranch([text])`: fork the working timeline into
+    /// a new branch, a child of the current one.
+    AddBranch {
+        /// The new branch's annotation (empty when not given).
+        text: String,
+    },
+    /// v3.8.0 — `tastudio.savebranch(index)`: overwrite a branch with the
+    /// working timeline.
+    SaveBranch(usize),
+    /// v3.8.0 — `tastudio.removebranch(index)`: delete a branch; its children
+    /// move up to its parent.
+    RemoveBranch(usize),
+    /// v3.8.0 — `tastudio.mergebranch(from, into, first, last)`: copy a range
+    /// of input frames from one timeline into another. Timeline `0` is the
+    /// working one.
+    MergeBranch {
+        /// The timeline to copy from.
+        from: usize,
+        /// The timeline to copy into.
+        into: usize,
+        /// The first frame copied.
+        first: usize,
+        /// The last frame copied (inclusive).
+        last: usize,
+    },
     /// `tastudio.setbranchtext(index, text)` — set a branch's annotation.
     SetBranchText {
         /// The branch index.
@@ -269,6 +300,12 @@ pub struct TasSnapshot {
     /// Per-branch `(frame, text)` metadata (`tastudio.getbranches` /
     /// `getbranchtext`).
     pub branches: Vec<TasBranchInfo>,
+    /// v3.8.0 — the branch the working timeline descends from, counted from 0
+    /// (`tastudio.getcurrentbranch`, which counts from 1).
+    pub current_branch: Option<usize>,
+    /// v3.8.0 — the working timeline's input (timeline `0` of
+    /// `tastudio.diffbranches`). Shared with the editor, not copied.
+    pub input: Arc<Vec<FrameInput>>,
     /// The input log length, so `getbranchinput` / cursor math can bound-check.
     pub input_len: usize,
 }
@@ -280,9 +317,14 @@ pub struct TasBranchInfo {
     pub frame: usize,
     /// The branch's annotation text (`tastudio.getbranchtext`).
     pub text: String,
-    /// The branch's input log as `(p1, p2)` button bitmasks per frame, so
-    /// `tastudio.getbranchinput(index, frame)` resolves without a re-push.
-    pub input: Vec<(u8, u8)>,
+    /// v3.8.0 — the branch this one was forked from, counted from 0, or
+    /// `None` for a root.
+    pub parent: Option<usize>,
+    /// The branch's input log, so `tastudio.getbranchinput(index, frame)` and
+    /// `diffbranches` resolve without a re-push. Shared with the editor, not
+    /// copied. Whole frames since v3.8.0 (it was the two controllers), so a
+    /// diff sees the input `getbranchinput` does not return.
+    pub input: Arc<Vec<FrameInput>>,
 }
 
 /// v1.7.0 "Forge" Workstream B (B2) — what a `tastudio.onqueryitem*` callback
