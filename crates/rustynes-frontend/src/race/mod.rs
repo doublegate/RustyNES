@@ -33,6 +33,29 @@
 //! taken, after the frame has been folded into the recording's attestation. So
 //! the ghost can only change what is shown.
 //!
+//! # What ends a race
+//!
+//! While a race runs the console, its options and the recorder are the race's.
+//! Faults came from each other part of the program taking them back in its own
+//! way, so one place decides for every event from outside, in one of four ways:
+//!
+//! | Event while racing | Outcome | Where |
+//! |---|---|---|
+//! | Movie played or imported, branch, netplay, `TAStudio` | Refused; the race goes on | `EmuCore::session_refusal`, `EmuCore::recording_refusal` |
+//! | Another race that cannot start, or a save that cannot be written | Refused; the race goes on | [`RaceHost::start`], `EmuCore::start_race` |
+//! | Another race that starts (Restart included) | Replaced: the unfinished run is dropped, as asked | [`RaceHost::start`] |
+//! | End run, the goal, the limit, hardcore mode | Kept as the last run | [`RaceHost::stop`], [`RaceHost::cut_short`] |
+//! | Reset, power cycle, loaded state, breakpoint in a frame | Kept up to the last checkpoint | `RaceHost::leave` |
+//! | The recording stopped from the Movie menu | Handed over, to be saved as a movie | `EmuCore::finish_recording` |
+//! | Another game, the same one reloaded, Close ROM | Handed over the same way; a run already finished is still kept | `EmuCore::end_movie_session`, [`RaceHost::unload`] |
+//! | Quit | A run already finished is still kept; an unfinished one is not | `App::race_collect_result` |
+//!
+//! In every case the player's options are back before anything else runs, their
+//! save file holds their own progress, and nothing of the race stays on show.
+//! The test `every_event_from_outside_leaves_nothing_behind` walks each event in
+//! each state of a race. A new way to start or end something belongs in the
+//! table and in that test.
+//!
 //! # Native only
 //!
 //! The browser and mobile builds have no ghost racing; `docs/ghost-racing.md`
@@ -43,6 +66,7 @@
     clippy::cast_possible_wrap
 )]
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use rustynes_core::{EMULATION_EPOCH, HardwareOptions, Movie, Nes, StartPoint};
@@ -60,7 +84,7 @@ pub mod store;
 use challenge::{Challenge, GoalClock, start_of};
 use ghost::{Ghost, Step};
 use map::{GhostMap, RamSampler};
-use record::{Checkpoints, RunRecord};
+use record::{Checkpoints, INTERVAL, RunRecord};
 
 /// Throw away the samples `nes` has buffered, reusing `sink`.
 /// (`drain_audio_into` keeps what does not fit, hence the loop.)
@@ -92,7 +116,9 @@ pub const UNCHECKED_NOTICE: &str = "This run was recorded by a version of RustyN
      differently, and it has no checkpoints, so nothing can tell whether its ghost still plays \
      back as it was. It may go wrong without a warning.";
 
-const LEFT_TIMELINE: &str = "The race was abandoned: the game left its recorded timeline";
+/// Why nothing else may start while a race runs (`EmuCore::session_refusal`).
+pub const RACE_RUNS: &str = "a ghost race is running; end the run first";
+const LEFT_TIMELINE: &str = "The race ended: the game left its recorded timeline";
 /// The player stopped the recording itself, from the Movie menu.
 pub const RECORDING_ENDED: &str = "The race ended with its recording";
 
@@ -301,8 +327,9 @@ pub struct RaceHost {
     /// The last race started, for Restart.
     setup: Option<Arc<RaceSetup>>,
     last: Option<RaceResult>,
-    /// The last result has not been collected yet ([`Self::take_result`]).
-    fresh: bool,
+    /// A result the app has not collected yet ([`Self::take_result`]). It
+    /// outlives the game it is of, so that no finished run is lost with it.
+    pending: Option<RaceResult>,
     note: String,
 }
 
@@ -327,8 +354,8 @@ impl RaceHost {
 
     /// The last result, the first time it is asked for: so the app can keep a
     /// personal best once.
-    pub fn take_result(&mut self) -> Option<RaceResult> {
-        std::mem::take(&mut self.fresh).then(|| self.last.clone())?
+    pub const fn take_result(&mut self) -> Option<RaceResult> {
+        self.pending.take()
     }
 
     /// What the panel shows.
@@ -441,16 +468,62 @@ impl RaceHost {
             .as_ref()
             .is_some_and(|s| s.generation != nes.timeline_generation())
         {
-            self.abandon(Some(nes), movie, LEFT_TIMELINE);
+            self.leave(nes, movie);
             return;
         }
         self.finish(nes, movie, RaceEnd::Stopped);
     }
 
-    /// Forget everything about the game being unloaded. The unfinished
-    /// recording is left for `EmuCore::end_movie_session` to offer for saving.
+    /// End the run for `why`, which the player did not choose: kept as
+    /// [`Self::stop`] keeps it.
+    pub fn cut_short(&mut self, nes: &mut Nes, movie: &mut MovieUi, why: &str) {
+        self.stop(nes, movie);
+        self.note = why.to_string();
+    }
+
+    /// The console is no longer where the run was: a reset, a power cycle, a
+    /// loaded state, a breakpoint part-way through a frame. What was recorded up
+    /// to the last checkpoint is still a run, and is kept as the last one.
+    fn leave(&mut self, nes: &mut Nes, movie: &mut MovieUi) {
+        let Some(s) = self.session.take() else {
+            return;
+        };
+        let run = movie.finish_recording();
+        Self::give_back_options(&s.player_options, nes);
+        self.note = LEFT_TIMELINE.to_string();
+        let whole = s.frames as usize / INTERVAL * INTERVAL;
+        let Some(mut run) = run.filter(|m| whole > 0 && m.len() >= whole) else {
+            return;
+        };
+        run.frames.truncate(whole);
+        run.attestation = None;
+        run.start = s.setup.start.start.clone();
+        let _ = write!(
+            self.note,
+            ". The {whole} frames before that are the last run"
+        );
+        // A whole number of checkpoints, so the console is not asked for one.
+        let record = s.checkpoints.finish(nes, &run, None);
+        let result = RaceResult {
+            end: RaceEnd::Stopped,
+            movie: Arc::new(run),
+            record: Arc::new(record),
+            ghost_frames: s.setup.ghost.as_ref().map(|g| g.movie.len()),
+            ghost: s.ghost_state,
+            setup: s.setup,
+        };
+        self.pending = Some(result.clone());
+        self.last = Some(result);
+    }
+
+    /// Forget everything about the game being unloaded, except a result the app
+    /// has yet to collect. The unfinished recording is left for
+    /// `EmuCore::end_movie_session` to offer for saving.
     pub fn unload(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            pending: self.pending.take(),
+            ..Self::default()
+        };
     }
 
     /// The ghost is taking its head start, so the race has not begun.
@@ -507,14 +580,18 @@ impl RaceHost {
             return;
         }
         if interrupted || nes.timeline_generation() != s.generation {
-            self.abandon(Some(nes), movie, LEFT_TIMELINE);
+            self.leave(nes, movie);
             return;
         }
         s.frames += 1;
         s.checkpoints.frame(nes, s.frames);
         if let Some(ghost) = s.ghost.as_mut() {
             match ghost.step(&s.setup.map) {
-                Step::Shown => ghost.draw(s.ram.shown(&s.setup.map), picture),
+                Step::Shown => {
+                    if let Some(player) = s.ram.shown(&s.setup.map) {
+                        ghost.draw(player, picture);
+                    }
+                }
                 Step::Over => s.ghost_state = GhostState::Done,
                 Step::Diverged => {
                     s.ghost_state = GhostState::Diverged(ghost.diverged().unwrap_or_default());
@@ -556,20 +633,27 @@ impl RaceHost {
         // but the record is of the run as it ended.
         let record = s.checkpoints.finish(nes, &run, goal);
         Self::give_back_options(&s.player_options, nes);
+        // Why the ghost went, if it did, is news whenever the run ends.
+        let ghost = matches!(s.ghost_state, GhostState::Diverged(_))
+            .then(|| std::mem::take(&mut self.note));
         self.note = match end {
             RaceEnd::Finished => format!("Finished in {} frames", run.len()),
             RaceEnd::OutOfTime => "Out of time".to_string(),
             RaceEnd::Stopped => format!("Run ended after {} frames", run.len()),
         };
-        self.last = Some(RaceResult {
+        if let Some(ghost) = ghost {
+            let _ = write!(self.note, ". {ghost}");
+        }
+        let result = RaceResult {
             end,
             movie: Arc::new(run),
             record: Arc::new(record),
             setup: s.setup,
             ghost_frames,
             ghost: s.ghost_state,
-        });
-        self.fresh = true;
+        };
+        self.pending = Some(result.clone());
+        self.last = Some(result);
     }
 
     /// Drop the running race without a result.
@@ -1134,7 +1218,12 @@ mod tests {
         frame(&mut core, Buttons::empty());
         assert!(!core.race.is_active());
         assert!(!core.movie.is_recording());
-        assert!(core.race.status().note.contains("abandoned"));
+        assert!(
+            core.race
+                .status()
+                .note
+                .contains("left its recorded timeline")
+        );
         assert!(core.race.take_result().is_none());
 
         // Hardcore ends it too.
@@ -1207,7 +1296,7 @@ mod tests {
     #[test]
     fn the_players_options_return_whatever_ends_the_race() {
         type Leave = fn(&mut EmuCore);
-        let ways: [(&str, Leave); 6] = [
+        let ways: [(&str, Leave); 3] = [
             ("the movie menu, then End run", |c| {
                 assert!(c.movie.finish_recording().is_some());
                 stop(c);
@@ -1215,15 +1304,11 @@ mod tests {
             ("the movie menu alone", |c| {
                 assert!(c.finish_recording().is_some(), "offered for saving");
             }),
-            ("a power-on recording", EmuCore::prepare_power_on_recording),
-            ("netplay", |c| {
-                assert!(c.netplay_identity().is_some());
-            }),
-            ("a branch or a movie", EmuCore::begin_other_session),
             ("a power cycle, then End run", |c| {
                 c.nes.as_mut().expect("loaded").power_cycle();
                 stop(c);
-                assert!(c.race.last().is_none(), "not a run of that start");
+                // 40 frames ran: the part up to a checkpoint is a run.
+                assert_eq!(c.race.last().map(|r| r.movie.len()), Some(30));
             }),
         ];
         for (way, leave) in ways {
@@ -1263,6 +1348,361 @@ mod tests {
         assert_ne!(during.start, own.start);
         let player = core.race.player_options().expect("racing");
         assert_eq!(during.with_options(player).start, own.start);
+    }
+
+    /// Every event from outside, in every state of a race (the module's table).
+    /// After each: no save lost, no run lost, the player's options back, nothing
+    /// of the race left on show.
+    #[test]
+    #[allow(clippy::too_many_lines)] // two tables and one check
+    fn every_event_from_outside_leaves_nothing_behind() {
+        /// What becomes of a race under way.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Outcome {
+            GoesOn,
+            Replaced,
+            /// The result has all of it, or all but the part after the last
+            /// checkpoint.
+            Kept,
+            HandedOver,
+        }
+        use Outcome::{GoesOn, HandedOver, Kept as KeptRun, Replaced};
+        /// Does what the app's handler does, and returns a recording it would
+        /// offer for saving.
+        type Event = fn(&mut EmuCore) -> Option<Movie>;
+        const MINE: u8 = 0x5A;
+
+        fn battery_rom() -> Vec<u8> {
+            let mut rom = rom().to_vec();
+            rom[6] |= 2;
+            rom
+        }
+        fn own_movie(core: &EmuCore) -> Movie {
+            let mut m = (*plain_setup(core).start).clone();
+            m.frames = vec![rustynes_core::FrameInput::default(); 5];
+            m
+        }
+        fn play(core: &mut EmuCore, movie: Movie) {
+            if core.session_refusal().is_none() {
+                core.start_sandboxed_session(|c| {
+                    let nes = c.nes.as_mut().expect("loaded");
+                    c.movie.start_playback(nes, movie).is_ok()
+                });
+            }
+        }
+        fn install(core: &mut EmuCore, rom: &[u8]) -> Option<Movie> {
+            core.detach_battery();
+            core.set_nes(Nes::from_rom(rom).expect("loads"));
+            core.take_interrupted_recording()
+        }
+        let events: [(&str, Outcome, Event); 20] = [
+            ("a frame", GoesOn, |_| None),
+            ("a frame advance", GoesOn, |c| {
+                c.finish_getting_ready();
+                None
+            }),
+            ("play a movie", GoesOn, |c| {
+                let movie = own_movie(c);
+                play(c, movie);
+                None
+            }),
+            ("play another game's movie", GoesOn, |c| {
+                let mut movie = own_movie(c);
+                movie.rom_sha256 = [1; 32];
+                play(c, movie);
+                None
+            }),
+            ("branch", GoesOn, |c| {
+                if c.recording_refusal().is_none() {
+                    c.sync_idle_player_options();
+                    let nes = c.nes.as_mut().expect("loaded");
+                    c.movie.start_recording_branch(nes, false);
+                }
+                None
+            }),
+            ("netplay", GoesOn, |c| {
+                if c.session_refusal().is_none() {
+                    assert!(c.netplay_identity().is_some());
+                }
+                None
+            }),
+            ("TAStudio", GoesOn, |c| {
+                assert_eq!(c.recording_refusal().is_some(), c.race.is_active());
+                None
+            }),
+            ("a race that is refused", GoesOn, |c| {
+                let mut movie = own_movie(c);
+                movie.frames.clear();
+                let run = GhostRun {
+                    movie: Arc::new(movie),
+                    record: None,
+                };
+                let setup = RaceSetup::against(battery_rom().into(), run, demo_map());
+                c.start_race(setup).expect_err("no frames");
+                None
+            }),
+            ("ghost off", GoesOn, |c| {
+                c.race.ghost_off();
+                None
+            }),
+            ("another race", Replaced, |c| {
+                let setup = plain_setup(c);
+                c.start_race(setup).expect("starts");
+                None
+            }),
+            ("End run", KeptRun, |c| {
+                stop(c);
+                None
+            }),
+            ("reset", KeptRun, |c| {
+                c.nes.as_mut().expect("loaded").reset();
+                None
+            }),
+            ("reset, then End run", KeptRun, |c| {
+                c.nes.as_mut().expect("loaded").reset();
+                stop(c);
+                None
+            }),
+            ("power cycle", KeptRun, |c| {
+                c.nes.as_mut().expect("loaded").power_cycle();
+                None
+            }),
+            ("load a state", KeptRun, |c| {
+                let nes = c.nes.as_mut().expect("loaded");
+                let state = nes.snapshot();
+                nes.restore(&state).expect("its own");
+                None
+            }),
+            ("a breakpoint", KeptRun, |c| {
+                let nes = c.nes.as_mut().expect("loaded");
+                c.race.after_frame(nes, &mut c.movie, &mut [], true);
+                None
+            }),
+            ("hardcore mode", KeptRun, |c| {
+                c.finish_getting_ready();
+                let hardcore = FrameInputs {
+                    hardcore_blocked: true,
+                    ..inputs(Buttons::RIGHT)
+                };
+                frame_with(c, &hardcore, &mut Speakers::default());
+                None
+            }),
+            ("stop the recording", HandedOver, EmuCore::finish_recording),
+            ("reload the game", HandedOver, |c| {
+                install(c, &battery_rom())
+            }),
+            ("close the game", HandedOver, |c| {
+                c.detach_battery();
+                c.clear_rom();
+                c.take_interrupted_recording()
+            }),
+        ];
+
+        // A run to race against, and a goal run to finish with.
+        let best = {
+            let mut core = EmuCore::new();
+            core.set_nes(Nes::from_rom(&battery_rom()).expect("loads"));
+            let mut setup = plain_setup(&core);
+            // The camera has begun to move: a short way, as this is run often.
+            setup.goal = Some("0xH0013>=80".to_string());
+            setup.rom = battery_rom().into();
+            core.start_race(setup).expect("starts");
+            run_to_goal(&mut core, 0)
+        };
+        let length = best.movie.len();
+        assert!((80..250).contains(&length), "{length}");
+        for state in [
+            "no race",
+            "getting ready",
+            "racing",
+            "ghost off",
+            "finished",
+        ] {
+            for (event, outcome, act) in events {
+                let what = format!("{event}, {state}");
+                let dir = tempfile::tempdir().expect("tempdir");
+                let mut core = EmuCore::new();
+                core.set_nes(Nes::from_rom(&battery_rom()).expect("loads"));
+                assert!(core.attach_battery(Some(dir.path())).is_none());
+                let save = core.battery.as_ref().expect("bound").path().to_path_buf();
+                let nes = core.nes.as_mut().expect("loaded");
+                // The player's progress, not yet in the file, and an option that
+                // the race's start does not have.
+                nes.sram_mut()[0] = MINE;
+                nes.set_four_score(true);
+                let own = options(&core);
+                if state != "no race" {
+                    let mut setup =
+                        RaceSetup::against(battery_rom().into(), best.as_ghost(), demo_map());
+                    setup.limit_frames = None;
+                    core.start_race(setup).expect("starts");
+                    assert_ne!(options(&core), own, "{what}");
+                }
+                let ran = match state {
+                    "racing" | "ghost off" => 70,
+                    "finished" => length,
+                    _ => 0,
+                };
+                if ran > 0 {
+                    core.finish_getting_ready();
+                }
+                for _ in 0..ran {
+                    frame(&mut core, Buttons::RIGHT | Buttons::A);
+                }
+                if state == "ghost off" {
+                    core.race.ghost_off();
+                }
+                let racing = core.race.is_active();
+                assert_eq!(racing, !matches!(state, "no race" | "finished"), "{what}");
+
+                let handed = act(&mut core);
+                // The game may be paused: what is decided at once is decided now.
+                let mut at_once = core.race.is_active();
+                if core.nes.is_some() {
+                    frame(&mut core, Buttons::RIGHT | Buttons::A);
+                    if matches!(event, "reset" | "power cycle" | "load a state") {
+                        // These the race finds out by itself, with the next frame.
+                        core.finish_getting_ready();
+                        frame(&mut core, Buttons::RIGHT | Buttons::A);
+                        at_once = core.race.is_active();
+                    }
+                }
+                let still = core.race.is_active();
+                if racing {
+                    assert_eq!(at_once, still, "{what}");
+                    assert_eq!(still, matches!(outcome, GoesOn | Replaced), "{what}");
+                } else {
+                    assert_eq!(still, outcome == Replaced, "{what}");
+                }
+
+                // No run lost.
+                let result = core.race.take_result();
+                if state == "finished" {
+                    let r = result.unwrap_or_else(|| panic!("{what}: the finished run is lost"));
+                    assert_eq!(
+                        (r.end, r.movie.len()),
+                        (RaceEnd::Finished, length),
+                        "{what}"
+                    );
+                } else if racing && ran > 0 {
+                    match outcome {
+                        GoesOn => assert!(core.race.status().frames as usize > ran, "{what}"),
+                        Replaced => {}
+                        KeptRun => {
+                            let r = result.unwrap_or_else(|| panic!("{what}: the run is lost"));
+                            assert!(r.movie.len() >= ran / INTERVAL * INTERVAL, "{what}");
+                            let bytes = r.movie.serialize();
+                            r.record.to_file(&r.movie, &bytes).expect("reads back");
+                            let mut again = EmuCore::new();
+                            again.set_nes(Nes::from_rom(&battery_rom()).expect("loads"));
+                            let run = r.as_ghost();
+                            let len = r.movie.len();
+                            let map = demo_map();
+                            let setup = RaceSetup::against(battery_rom().into(), run, map);
+                            again.start_race(setup).expect("can be raced");
+                            again.finish_getting_ready();
+                            for _ in 0..len {
+                                frame(&mut again, Buttons::empty());
+                                assert_eq!(again.race.status().ghost, GhostState::Racing, "{what}");
+                            }
+                        }
+                        HandedOver => {
+                            let m = handed.unwrap_or_else(|| panic!("{what}: the run is lost"));
+                            assert_eq!(m.len(), ran, "{what}");
+                        }
+                    }
+                } else if racing {
+                    assert!(handed.is_none_or(|m| m.is_empty()), "{what}: nothing ran");
+                }
+
+                // The player's options, unless the console is another one.
+                let idle = !still && !core.movie.is_playing();
+                if idle && core.nes.is_some() && event != "reload the game" {
+                    assert_eq!(options(&core), own, "{what}");
+                }
+                // Nothing of the race on show.
+                let status = core.race.status();
+                if !still {
+                    assert_eq!(status.ghost, GhostState::Off, "{what}");
+                    assert!(
+                        !status.getting_ready && status.ghost_frames.is_none(),
+                        "{what}"
+                    );
+                }
+                if outcome == HandedOver && event != "stop the recording" {
+                    assert!(
+                        core.race.setup().is_none() && status.last.is_none(),
+                        "{what}"
+                    );
+                }
+                // The save, as quitting would leave it.
+                core.detach_battery();
+                assert_eq!(std::fs::read(&save).expect("written")[0], MINE, "{what}");
+            }
+        }
+    }
+
+    /// The player's progress is only in memory while its file cannot be written,
+    /// so a race, which clears that memory, does not start; nor does a movie.
+    #[test]
+    fn a_race_does_not_start_over_a_save_that_cannot_be_written() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).expect("made");
+        let mut rom = rom().to_vec();
+        rom[6] |= 2;
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&rom).expect("loads"));
+        assert!(core.attach_battery(Some(&data)).is_none());
+        let save = core.battery.as_ref().expect("bound").path().to_path_buf();
+        core.nes.as_mut().expect("loaded").sram_mut()[0] = 0x5A;
+        // A file where the folder was: nothing can be written into it.
+        let away = dir.path().join("away");
+        std::fs::rename(&data, &away).expect("moved");
+        std::fs::write(&data, b"in the way").expect("write");
+        let why = core.start_race(plain_setup(&core)).expect_err("refused");
+        assert_eq!(why, crate::emu::SAVE_UNWRITTEN);
+        assert!(core.save_is_unwritten());
+        assert!(!core.start_sandboxed_session(|_| panic!("nothing starts")));
+        assert!(!core.race.is_active() && !core.movie.is_recording());
+        assert_eq!(core.nes.as_ref().expect("loaded").sram()[0], 0x5A);
+        // It is still bound, so the next chance is taken.
+        std::fs::remove_file(&data).expect("removed");
+        std::fs::rename(&away, &data).expect("back");
+        core.start_race(plain_setup(&core)).expect("starts");
+        assert_eq!(std::fs::read(&save).expect("written")[0], 0x5A);
+    }
+
+    /// One frame advance is one frame of the game, the head start included.
+    #[test]
+    fn a_frame_advance_is_not_spent_on_the_head_start() {
+        let mut core = core();
+        let setup = plain_setup(&core);
+        let raced = setup
+            .with_ghost(first_run(0).as_ghost())
+            .expect("same start");
+        core.start_race(raced).expect("starts");
+        core.finish_getting_ready();
+        frame(&mut core, Buttons::empty());
+        assert_eq!(core.race.status().frames, 1);
+        assert_eq!(core.race.status().ghost, GhostState::Racing);
+    }
+
+    /// With `ram_delay = 1` the first frame has no RAM before it, so nothing says
+    /// which sprites are the player's. All 64 from slot zero is not an answer.
+    #[test]
+    fn a_ghost_is_not_drawn_before_there_is_ram_to_go_by() {
+        let map = demo_map();
+        let mut nes = Nes::from_rom(&rom()).expect("loads");
+        let mut ram = RamSampler::default();
+        assert!(ram.shown(&map).is_none());
+        ram.sample(&map, &mut nes);
+        assert!(ram.shown(&map).is_none());
+        ram.sample(&map, &mut nes);
+        assert!(ram.shown(&map).is_some());
+        let mut now = RamSampler::default();
+        now.sample(&GhostMap::fallback(), &mut nes);
+        assert!(now.shown(&GhostMap::fallback()).is_some());
     }
 
     /// A run ended before its first frame (paused, or while the ghost takes its
@@ -1502,7 +1942,7 @@ mod tests {
         let lead_in = c.movie.recording_snapshot().expect("recording");
         let here = state(&c);
         let mut by_inputs = Challenge::from_here(
-            c.nes.as_ref().expect("loaded"),
+            c.nes.as_mut().expect("loaded"),
             Some(&lead_in),
             demo_map().goal.clone(),
             900,
@@ -1510,7 +1950,7 @@ mod tests {
         assert!(matches!(by_inputs.start, ChallengeStart::Inputs { .. }));
         by_inputs.epoch -= 1;
         std::fs::write(&path, by_inputs.to_toml()).expect("write");
-        let (d, e) = (enter(&path, &plain), enter(&path, &busy));
+        let (mut d, e) = (enter(&path, &plain), enter(&path, &busy));
         assert!(state(&d) == state(&e), "a lead-in start");
         assert!(state(&d) == here, "and it is where the recording was");
         frame(&mut c, Buttons::empty());
@@ -1530,7 +1970,7 @@ mod tests {
         unloadable.start = ChallengeStart::State(old);
         assert!(refused(&unloadable).contains("starts from a seed"));
         // With no recording from power-on, the state itself is embedded.
-        let nes = d.nes.as_ref().expect("loaded");
+        let nes = d.nes.as_mut().expect("loaded");
         let embedded = Challenge::from_here(nes, None, None, 900);
         assert!(matches!(embedded.start, ChallengeStart::State(_)));
 
@@ -1789,6 +2229,8 @@ mod tests {
         stop(&mut core);
         let last = core.race.last().expect("a result");
         assert_eq!(last.ghost, GhostState::Diverged(90));
+        let note = core.race.status().note;
+        assert!(note.contains("61 frames") && note.contains("The ghost was stopped"));
     }
 
     /// A real divergence, not a spoiled record: a ROM whose program differs plays
@@ -1942,7 +2384,7 @@ mod tests {
 
             // A challenge from where this game is, sent to someone with neither.
             let c = Challenge::from_here(
-                theirs.nes.as_ref().expect("loaded"),
+                theirs.nes.as_mut().expect("loaded"),
                 Some(&run.movie),
                 None,
                 3600,
@@ -2018,6 +2460,92 @@ mod tests {
             }
         }
         assert!(seen > 200, "the sweep found the workspace");
+    }
+
+    /// A run and its record are written together or not at all.
+    #[test]
+    fn a_failed_record_write_leaves_what_was_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("run.rnm");
+        let beside = path.with_extension("race.toml");
+        let (old, new) = (first_run(30), first_run(0));
+        // A folder in the record's place: the second write fails.
+        let block = |on: bool| {
+            if on {
+                let _ = std::fs::remove_file(&beside);
+                std::fs::create_dir_all(beside.join("x")).expect("made");
+            } else {
+                std::fs::remove_dir_all(&beside).expect("removed");
+            }
+        };
+        block(true);
+        let write = |r: &RaceResult| {
+            let bytes = r.movie.serialize();
+            let text = r.record.to_file(&r.movie, &bytes).expect("good");
+            store::write_pair(&path, &bytes, &text)
+        };
+        assert!(write(&new).is_err());
+        assert!(!path.exists(), "no half of a pair");
+        block(false);
+        save_run(&path, &old).expect("saves");
+        block(true);
+        assert!(write(&new).is_err());
+        assert_eq!(load_run(&path).expect("loads").movie, old.movie);
+    }
+
+    /// A kept run whose record was lost gets it back when the same run is kept
+    /// again; another run of the same time does not touch it.
+    #[test]
+    fn keeping_a_run_again_repairs_its_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let run = first_run(0);
+        store.keep(&run).expect("kept");
+        let kept = store.runs(&run.movie.rom_sha256);
+        let folder = dir
+            .path()
+            .join("races")
+            .join(hex::encode(run.movie.rom_sha256));
+        let beside = folder.join(&kept[0].file).with_extension("race.toml");
+        std::fs::remove_file(&beside).expect("removed");
+        let mut tie = run.clone();
+        let mut m = (*run.movie).clone();
+        m.frames[3].p2 = Buttons::A;
+        pad(&mut tie, m);
+        assert_eq!(store.keep(&tie), Ok(Kept::Slower));
+        assert!(!beside.exists());
+        assert_eq!(store.keep(&run), Ok(Kept::Kept));
+        assert_eq!(store.runs(&run.movie.rom_sha256), kept);
+        assert_eq!(store.keep(&run), Ok(Kept::Slower), "nothing to repair");
+    }
+
+    /// Runs with no goal are listed newest first, and a later version's run is
+    /// newer than any of an earlier one.
+    #[test]
+    fn untimed_runs_of_a_later_version_come_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let mut now = first_run(0);
+        now.setup = Arc::new(RaceSetup {
+            goal: None,
+            ..(*now.setup).clone()
+        });
+        let mut old = now.clone();
+        let mut m = (*now.movie).clone();
+        m.epoch -= 1;
+        pad(&mut old, m);
+        for r in [&old, &old, &now] {
+            store.keep(r).expect("kept");
+        }
+        let epochs: Vec<u32> = store
+            .runs(&now.movie.rom_sha256)
+            .iter()
+            .map(|r| r.epoch)
+            .collect();
+        assert_eq!(
+            epochs,
+            [EMULATION_EPOCH, EMULATION_EPOCH - 1, EMULATION_EPOCH - 1]
+        );
     }
 
     #[test]
@@ -2172,6 +2700,19 @@ mod tests {
         c.limit_frames = 901;
         store.keep_challenge(&c).expect("writes");
         assert_eq!(store.challenges(&sha)[0].limit_frames, 901);
+        // A damaged copy is replaced, not taken for one already kept.
+        let ours = folder.join(format!(
+            "challenge-{}-{}.toml",
+            c.id.as_deref().expect("set"),
+            &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+                c.goal.as_deref().expect("set")
+            ))[..8]
+        ));
+        for damage in [&b"not toml"[..], &[0xFF, 0xFE]] {
+            std::fs::write(&ours, damage).expect("write");
+            store.keep_challenge(&c).expect("writes");
+            assert_eq!(store.challenges(&sha)[0].limit_frames, 901);
+        }
         c.limit_frames = limit;
         store.keep_challenge(&c).expect("writes");
         let kept = store.challenges(&sha);

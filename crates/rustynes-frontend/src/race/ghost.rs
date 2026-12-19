@@ -257,9 +257,12 @@ impl Ghost {
         self.nes.run_frame();
         // Never played; drained so the buffer does not grow.
         super::discard_audio(&mut self.nes, &mut self.audio);
-        let ram = *self.ram.shown(map);
         let mut overlay = Overlay::default();
-        overlay.cut(&self.nes, &oam, map.slots(&ram));
+        // With `ram_delay = 1` the first frame has no RAM to go by: no picture.
+        let ram = self.ram.shown(map).copied().unwrap_or_default();
+        if self.ram.shown(map).is_some() {
+            overlay.cut(&self.nes, &oam, map.slots(&ram));
+        }
         self.ahead.push_back((overlay, ram));
         self.cursor += 1;
         match &self.record {

@@ -164,7 +164,7 @@ impl Challenge {
     /// otherwise the state itself is embedded.
     #[must_use]
     pub fn from_here(
-        nes: &Nes,
+        nes: &mut Nes,
         recording: Option<&Movie>,
         goal: Option<String>,
         limit_frames: u32,
@@ -173,7 +173,7 @@ impl Challenge {
             Some(m) if m.start == StartPoint::PowerOn && (1..=MAX_LEAD_IN).contains(&m.len()) => {
                 ChallengeStart::Inputs {
                     lead_in: m.serialize(),
-                    check: state_hash(nes),
+                    check: start_hash(nes),
                 }
             }
             _ => ChallengeStart::State(nes.snapshot()),
@@ -327,6 +327,32 @@ impl Challenge {
     }
 }
 
+/// Everything the game goes on from, as far as a peek shows it: RAM, the CPU's
+/// registers, sprites, video memory and palette, and what the mapper has
+/// switched in. A ghost's checkpoints are of RAM alone, which is enough to tell
+/// that a run has gone another way; two players must start from the same.
+fn start_hash(nes: &mut Nes) -> u64 {
+    let oam = nes.oam();
+    start_hash_with(nes, &oam)
+}
+
+fn start_hash_with(nes: &mut Nes, oam: &[u8; 256]) -> u64 {
+    let mut h = Sha256::new();
+    h.update(state_hash(nes).to_le_bytes());
+    let cpu = nes.cpu();
+    h.update([cpu.a, cpu.x, cpu.y, cpu.s, cpu.p.bits()]);
+    h.update(cpu.pc.to_le_bytes());
+    h.update(oam);
+    for addr in (0..0x3000).chain(0x3F00..0x3F20) {
+        h.update([nes.ppu_bus_peek(addr)]);
+    }
+    for addr in 0x8000..=0xFFFF {
+        h.update([nes.peek(addr)]);
+    }
+    let d = h.finalize();
+    u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]])
+}
+
 /// Play a recorded lead-in on `nes` and confirm where it arrives.
 fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOptions, String> {
     let movie = Movie::deserialize_any_epoch(lead_in)
@@ -345,7 +371,7 @@ fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOpt
         nes.run_frame();
         super::discard_audio(nes, &mut sink);
     }
-    if state_hash(nes) != check {
+    if start_hash(nes) != check {
         return Err(
             "the challenge's start cannot be rebuilt exactly on this version of RustyNES; \
              use the version it was made with, or ask for one that starts from a seed"
@@ -453,6 +479,33 @@ mod tests {
         c.id = Some("r-ABCD2345".into());
         c.closes_at = Some(1_800_000_000);
         c
+    }
+
+    /// The same RAM is not the same start: anything the game goes on from tells
+    /// two starts apart.
+    #[test]
+    fn a_start_is_more_than_its_ram() {
+        let rom = super::super::tests::rom();
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        for _ in 0..30 {
+            nes.run_frame();
+        }
+        let (ram, start) = (state_hash(&nes), start_hash(&mut nes));
+        assert_eq!(start_hash(&mut nes), start, "looking changes nothing");
+        let mut oam = nes.oam();
+        oam[17] ^= 1;
+        assert_ne!(start_hash_with(&mut nes, &oam), start, "sprites");
+        for addr in [0x2123, 0x3F05] {
+            let was = nes.ppu_bus_peek(addr);
+            nes.debug_poke_ppu(addr, was ^ 1);
+            assert_ne!(start_hash(&mut nes), start, "{addr:#06x}");
+            nes.debug_poke_ppu(addr, was);
+            assert_eq!(start_hash(&mut nes), start);
+        }
+        let cpu = nes.cpu().clone();
+        nes.debug_set_cpu_state(cpu.a ^ 1, cpu.x, cpu.y, cpu.s, cpu.p.bits(), cpu.pc);
+        assert_ne!(start_hash(&mut nes), start, "registers");
+        assert_eq!(state_hash(&nes), ram, "and the RAM is the same throughout");
     }
 
     #[test]

@@ -900,6 +900,7 @@ fn drive_frame_advance(
         return false;
     }
     let core = &mut *guard;
+    core.finish_getting_ready();
     core.latch(&inputs);
     let _ = core.produce_one_frame(&inputs, &mut sinks);
     core.perf.record_produce_cost(t0.elapsed());

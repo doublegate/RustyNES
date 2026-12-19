@@ -218,7 +218,14 @@ impl RaceStore {
             }
         }
         let (number, kept) = if goal.is_some() {
-            if ours.iter().any(|r| r.number == frames) {
+            if let Some(tie) = ours.iter().find(|r| r.number == frames) {
+                let path = dir.join(tie.file());
+                // This very run, kept without its record by a write that failed.
+                let same = crate::bounded_read::read(&path).is_ok_and(|b| b == bytes);
+                if same && load_run(&path).is_ok_and(|r| r.record.is_none()) {
+                    write_pair(&path, &bytes, &record)?;
+                    return Ok(Kept::Kept);
+                }
                 // A tie: the earlier run stands.
                 return Ok(Kept::Slower);
             }
@@ -236,12 +243,7 @@ impl RaceStore {
             number,
         };
         let path = dir.join(name.file());
-        // The recording first: without its record it is still a run.
-        crate::atomic_write::write_atomic(&path, &bytes)
-            .and_then(|()| {
-                crate::atomic_write::write_atomic(&record_path(&path), record.as_bytes())
-            })
-            .map_err(|e| format!("cannot keep the run: {e}"))?;
+        write_pair(&path, &bytes, &record)?;
         // Written before anything is dropped, so a failed write never costs an
         // older run.
         ours.push(name);
@@ -285,12 +287,14 @@ impl RaceStore {
             .collect();
         found.sort_by_key(|r| {
             let n = r.name.number;
-            let (untimed, order) = if r.name.is_timed() {
-                (false, n)
+            let newest = u64::from(u32::MAX - r.epoch);
+            if r.name.is_timed() {
+                (false, n, newest)
             } else {
-                (true, u64::MAX - n)
-            };
-            (untimed, order, u32::MAX - r.epoch)
+                // The number counts within one epoch, and a later version's run
+                // is the newer one.
+                (true, newest, u64::MAX - n)
+            }
         });
         found
     }
@@ -322,7 +326,7 @@ impl RaceStore {
         let path = dir.join(format!("challenge-{id}-{goal}.toml"));
         // The day's id and the goal name the file; the limit can change under them.
         let file = challenge.to_file()?;
-        if text(&path, MAX_CHALLENGE_BYTES).is_ok_and(|t| t != file) || !path.exists() {
+        if text(&path, MAX_CHALLENGE_BYTES).ok().as_ref() != Some(&file) {
             crate::atomic_write::write_atomic(&path, file.as_bytes())
                 .map_err(|e| format!("cannot keep the challenge: {e}"))?;
         }
@@ -464,9 +468,30 @@ pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
     {
         return Err(format!("{} is in the way", beside.display()));
     }
-    crate::atomic_write::write_atomic(path, &bytes)
-        .and_then(|()| crate::atomic_write::write_atomic(&beside, record.as_bytes()))
-        .map_err(|e| format!("cannot save the run: {e}"))
+    write_pair(path, &bytes, &record)
+}
+
+/// Write a recording and the record beside it: both, or neither. If the second
+/// write fails, what was at `path` before is put back.
+pub(super) fn write_pair(path: &Path, movie: &[u8], record: &str) -> Result<(), String> {
+    let say = |e: std::io::Error| format!("cannot save the run: {e}");
+    let old = match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        // One that cannot be read could not be put back.
+        _ => Some(crate::bounded_read::read(path).map_err(say)?),
+    };
+    crate::atomic_write::write_atomic(path, movie).map_err(say)?;
+    crate::atomic_write::write_atomic(&record_path(path), record.as_bytes()).map_err(|e| {
+        let back = old.as_ref().map_or_else(
+            || std::fs::remove_file(path),
+            |old| crate::atomic_write::write_atomic(path, old),
+        );
+        let kept = back.map_or_else(
+            |b| format!("; and {} could not be put back: {b}", path.display()),
+            |()| String::new(),
+        );
+        say(e) + &kept
+    })
 }
 
 /// Read a challenge file.

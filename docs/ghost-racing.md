@@ -27,7 +27,7 @@ them.
 | Command | What it does |
 | --- | --- |
 | Record a Run | Restarts the game from power-on and records. This is the first run |
-| Race Personal Best | Restarts and races the best run kept for this start and goal |
+| Race Personal Best | Restarts from power-on and races the best run kept for that start and the ghost map's goal. During a challenge it leaves the challenge; a run of the challenge is under **Kept runs** |
 | Race a Movie File... | Races any `.rnm` of this game: yours, or one someone gave you |
 | Restart Race | Starts the same race again |
 | Turn Ghost Off | Hides the ghost; your run goes on |
@@ -78,6 +78,22 @@ do not: a ghost cannot affect your run, so it is raced and checked instead.
   set to. The time of a kept run stays listed all the same.
 
 To give someone a run, use **Save last run...** and send both files.
+
+### What ends a race
+
+| While you race | What happens |
+| --- | --- |
+| You play or import a movie, branch, or open netplay or TAStudio | It is refused and the race goes on. End the run first |
+| You start another race, or restart this one | The unfinished run is dropped. If the new one cannot start, this one goes on |
+| You reach the goal or the limit, choose **End Run**, or hardcore mode comes on | The run is kept as the last run; one that reached its goal is also kept as a best time if it is one |
+| You reset, power-cycle or load a state, or a breakpoint stops inside a frame | The run is kept as the last run up to its last checkpoint, at most 29 frames earlier |
+| You stop the recording from the Movie menu | It is yours to save as a movie |
+| You load a game, reload this one, or close it | The unfinished recording is offered for saving as a movie. A run that had finished is still kept |
+| You quit | A run that had finished is still kept |
+
+Your own settings are back as soon as the race is over. Before a race starts your
+game's save is written, and the race never touches the file; if the save cannot be
+written, the race does not start.
 
 ### What it costs
 
@@ -147,8 +163,9 @@ machine state, byte for byte, whatever their settings.
 - **Start from seed**: power-on, with the RAM a real console leaves undefined
   filled from a 64-bit seed. Leave the seed empty for a random one.
 - **Start from here**: where the game is now. If the game has been recorded since
-  power-on (a race, or a movie), the challenge holds that recording and rebuilds
-  the start by replaying it; otherwise it holds a save state.
+  power-on (a race, or a movie) and the recording is 1 to 36,000 frames long (ten
+  minutes), the challenge holds that recording and rebuilds the start by replaying
+  it. Otherwise, after a longer recording too, it holds a save state.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 

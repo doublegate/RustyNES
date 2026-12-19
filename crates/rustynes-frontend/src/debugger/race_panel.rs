@@ -134,7 +134,7 @@ pub enum OnlineRequest {
 }
 
 /// A kept run, as a line.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptRow {
     /// The file name, to ask for it by.
     pub file: String,
@@ -150,7 +150,7 @@ pub struct KeptRow {
 
 /// One line of a result board.
 #[cfg(feature = "race-online")]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoardRow {
     /// The sender's chosen name.
     pub name: String,
@@ -162,7 +162,7 @@ pub struct BoardRow {
 
 /// The online part of the view.
 #[cfg(feature = "race-online")]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OnlineView {
     /// The player has turned it on.
     pub on: bool,
@@ -179,8 +179,10 @@ pub struct OnlineView {
 }
 
 /// Everything the window shows.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RaceView {
+    /// The game it is about.
+    pub rom: Option<[u8; 32]>,
     /// A cartridge game is loaded.
     pub ready: bool,
     /// The running race.
@@ -226,13 +228,16 @@ pub struct RacePanelState {
 }
 
 impl RacePanelState {
-    /// Show `view` from the next frame on.
-    pub fn set(&mut self, view: RaceView) {
-        if view.goal != self.offered {
+    /// Show `view` from the next frame on. Returns whether it is a new one.
+    pub fn set(&mut self, view: RaceView) -> bool {
+        // A goal typed for one game is not another's, though neither has a map.
+        if view.goal != self.offered || view.rom != self.view.rom {
             self.goal.clone_from(&view.goal);
             self.offered.clone_from(&view.goal);
         }
+        let new = view != self.view;
         self.view = view;
+        new
     }
 
     /// The pending request, once.
@@ -638,6 +643,23 @@ mod tests {
             hz: 60.0,
             ..RaceView::default()
         }
+    }
+
+    /// Two games with no map both offer no goal: what was typed for the first is
+    /// not the second's. The same game's view coming again changes nothing.
+    #[test]
+    fn a_typed_goal_stays_with_its_game() {
+        let view = |rom: u8| RaceView {
+            rom: Some([rom; 32]),
+            ..ready()
+        };
+        let mut state = RacePanelState::default();
+        assert!(state.set(view(1)), "a new view");
+        state.goal = "0xH0000=1".to_string();
+        assert!(!state.set(view(1)), "the same one");
+        assert_eq!(state.goal, "0xH0000=1");
+        assert!(state.set(view(2)));
+        assert_eq!(state.goal, "");
     }
 
     #[test]

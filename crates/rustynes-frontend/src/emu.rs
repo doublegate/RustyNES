@@ -94,6 +94,9 @@ pub const RECORDING_REFUSED_FOR_ROM_EDITS: &str = "the ROM has live debugger edi
      patch and load the patched ROM, or reset the edits (Memory panel, PRG-ROM / CHR-ROM, \
      Reset edits), before recording a movie";
 
+/// Why a session that replaces the game's save RAM did not start.
+pub const SAVE_UNWRITTEN: &str = "the game's save could not be written, and this would lose it";
+
 /// v3.7.0 (#646 review) — why playback and netplay refuse live ROM edits.
 ///
 /// Both run the console as it stands, while the movie
@@ -754,6 +757,12 @@ pub struct EmuCore {
     /// (see [`Self::set_nes`]), held for the app to offer for saving through
     /// its usual save path. Taken with [`Self::take_interrupted_recording`].
     interrupted_recording: Option<rustynes_core::Movie>,
+    /// v3.8.0 — counts the consoles installed and closed, so a request made for
+    /// one is not carried out on the next, the same ROM reloaded included.
+    installs: u32,
+    /// v3.8.0 — the last attempt to write the game's save failed
+    /// ([`Self::save_is_unwritten`]).
+    save_unwritten: bool,
     /// Frame-pacing / audio instrumentation (Phase 0).
     pub perf: PerfStats,
     /// The framebuffer the renderer presents (with run-ahead active it is
@@ -1214,8 +1223,33 @@ impl EmuCore {
     /// `every_recording_entry_point_refuses_live_rom_edits` checks that.
     #[must_use]
     pub fn recording_refusal(&self) -> Option<&'static str> {
+        self.race_refusal().or_else(|| {
+            self.has_rom_edits()
+                .then_some(RECORDING_REFUSED_FOR_ROM_EDITS)
+        })
+    }
+
+    /// v3.8.0 — why a race may not start over live ROM edits, or `None`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn rom_edit_refusal(&self) -> Option<&'static str> {
         self.has_rom_edits()
-            .then_some(RECORDING_REFUSED_FOR_ROM_EDITS)
+            .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`) — nothing else starts while a ghost race runs: it
+    /// would take the race's options for the player's and end a run nobody
+    /// asked to end. Every entry point asks [`Self::recording_refusal`] or
+    /// [`Self::session_refusal`] first, so this is the one place that decides
+    /// (`race`, "What ends a race"). Another race is not "something else":
+    /// [`Self::start_race`] does not ask.
+    #[allow(clippy::unused_self, clippy::missing_const_for_fn)] // wasm has no race
+    fn race_refusal(&self) -> Option<&'static str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.race.is_active() {
+            return Some(crate::race::RACE_RUNS);
+        }
+        None
     }
 
     /// v3.7.0 (#646 review) — why movie playback or a netplay session
@@ -1226,8 +1260,10 @@ impl EmuCore {
     /// every entry point asks it.
     #[must_use]
     pub fn session_refusal(&self) -> Option<&'static str> {
-        self.has_rom_edits()
-            .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
+        self.race_refusal().or_else(|| {
+            self.has_rom_edits()
+                .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
+        })
     }
 
     /// v3.7.0 — start a live-patch recorder against `image`, the bytes the
@@ -1439,7 +1475,9 @@ impl EmuCore {
         #[cfg(not(target_arch = "wasm32"))]
         self.race.unload();
         self.movie.stop_playback(None);
-        if let Some(movie) = self.movie.finish_recording() {
+        self.installs = self.installs.wrapping_add(1);
+        // A recording begun and not one frame long is nothing to offer.
+        if let Some(movie) = self.movie.finish_recording().filter(|m| !m.is_empty()) {
             self.interrupted_recording = Some(movie);
         }
     }
@@ -1460,6 +1498,8 @@ impl EmuCore {
             dual: None,
             movie: MovieUi::default(),
             interrupted_recording: None,
+            installs: 0,
+            save_unwritten: false,
             perf: PerfStats::default(),
             present_fb: Vec::new(),
             present_fb_sub: Vec::new(),
@@ -1969,22 +2009,15 @@ impl EmuCore {
         }
     }
 
-    /// v3.8.0 — ready the console for a session that is not a race: a movie
-    /// played, a recording or branch begun, netplay. A ghost race is ended
-    /// first, which puts the player's own options back; a session begun without
-    /// that would take the race's options for the player's, and keep them.
-    /// Then [`Self::sync_idle_player_options`].
-    ///
-    /// It is a call and not a guard that restores on drop, because giving the
-    /// options back needs the console, which the race only borrows.
-    pub fn begin_other_session(&mut self) {
+    /// v3.8.0 — for a frame advance, which is one frame of the game: a ghost's
+    /// head start is run first, all of it, rather than a step of it in its place.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(clippy::missing_const_for_fn, clippy::unused_self)
+    )]
+    pub fn finish_getting_ready(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.race.abandon(
-            self.nes.as_mut(),
-            &mut self.movie,
-            "The race ended: something else was started",
-        );
-        self.sync_idle_player_options();
+        while self.race.get_ready(&mut self.present_fb) {}
     }
 
     /// v3.8.0 — end the recording under way and hand it over for saving. If it
@@ -2014,7 +2047,7 @@ impl EmuCore {
             return;
         };
         self.movie.stop_playback(Some(nes));
-        self.begin_other_session();
+        self.sync_idle_player_options();
     }
 
     /// v3.6.2 (Antigravity on #640, round 6) — apply the player's configured
@@ -2049,7 +2082,7 @@ impl EmuCore {
     /// changed while paused reached the peer (and the whole session) as the
     /// previous one. `None` with no single console loaded.
     pub fn netplay_identity(&mut self) -> Option<rustynes_netplay::SessionIdentity> {
-        self.begin_other_session();
+        self.sync_idle_player_options();
         self.nes.as_ref().map(rustynes_netplay::SessionIdentity::of)
     }
 
@@ -2167,8 +2200,8 @@ impl EmuCore {
                 hardcore_blocked,
             )
         {
-            self.race.abandon(
-                Some(nes),
+            self.race.cut_short(
+                nes,
                 &mut self.movie,
                 "The race ended: hardcore mode does not allow ghosts",
             );
@@ -2857,11 +2890,13 @@ impl EmuCore {
     /// ([`Self::flush_battery_now`]). One-off sites, so the lock-held `fsync`
     /// the periodic path avoids is acceptable here, as it is for the battery.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_fds_now(&mut self) {
-        if let Some(write) = self.fds_due_write(true) {
-            let result = write.write();
-            self.fds_written(&write, &result);
-        }
+    fn flush_fds_now(&mut self) -> bool {
+        let Some(write) = self.fds_due_write(true) else {
+            return true;
+        };
+        let result = write.write();
+        self.fds_written(&write, &result);
+        result.is_ok()
     }
 
     /// v2.7.3 (FE-01) — bind the just-installed cartridge's battery RAM to its
@@ -2952,11 +2987,17 @@ impl EmuCore {
     /// `start` reports failure (a movie for another ROM, a refused save
     /// state), the console is unchanged and saving continues.
     ///
-    /// Returns what `start` returned. On wasm32 the same two steps drive the
+    /// Returns what `start` returned, or false without calling it when the
+    /// pending change could not be written ([`Self::save_is_unwritten`]): the
+    /// session does not start, and saving goes on being tried. On wasm32 the same two steps drive the
     /// `IndexedDB` battery record (v2.9.7): the pending change is handed to the
     /// browser store, and the record is released.
     pub fn start_sandboxed_session(&mut self, start: impl FnOnce(&mut Self) -> bool) -> bool {
-        self.flush_battery_now();
+        // v3.8.0 (CodeRabbit on #783) — if the player's progress cannot be
+        // written, the session would replace the only copy of it.
+        if !self.flush_battery_now() {
+            return false;
+        }
         let began = start(self);
         if began {
             self.release_battery_for_session();
@@ -2973,16 +3014,55 @@ impl EmuCore {
     /// v2.9.7 "Tandem" — on wasm32 this hands the change to the `IndexedDB`
     /// store (asynchronously; the bytes are copied now, so the session that
     /// follows cannot change what is written).
-    pub fn flush_battery_now(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.flush_battery(true);
+    ///
+    /// Returns whether the save is safe: written, or nothing to write.
+    pub fn flush_battery_now(&mut self) -> bool {
         // v2.9.9 (NF-16) — the FDS disk is the game's save too.
         #[cfg(not(target_arch = "wasm32"))]
-        self.flush_fds_now();
+        {
+            self.save_unwritten = !(self.flush_battery(true) & self.flush_fds_now());
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some(write) = self.web_battery_due(true) {
             crate::wasm_idb::spawn_battery_write(write);
         }
+        !self.save_unwritten
+    }
+
+    /// v3.8.0 — the last [`Self::flush_battery_now`] could not write the
+    /// game's save, so the session asked for did not start.
+    #[must_use]
+    pub const fn save_is_unwritten(&self) -> bool {
+        self.save_unwritten
+    }
+
+    /// v3.8.0 — how many consoles have been installed or closed.
+    #[must_use]
+    pub const fn installs(&self) -> u32 {
+        self.installs
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`) — start a ghost race. The game's save is written
+    /// first, and then left alone: the run starts from cleared save RAM.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not start. The game, its save and a race already running are
+    /// then as they were.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_race(&mut self, setup: crate::race::RaceSetup) -> Result<(), String> {
+        let mut result = Err(SAVE_UNWRITTEN.to_string());
+        self.start_sandboxed_session(|emu| {
+            emu.sync_idle_player_options();
+            result = match emu.nes.as_mut() {
+                Some(nes) => emu
+                    .race
+                    .start(nes, &mut emu.movie, std::sync::Arc::new(setup)),
+                None => Err("no cartridge game is loaded".to_string()),
+            };
+            result.is_ok()
+        });
+        result
     }
 
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of
@@ -3013,15 +3093,19 @@ impl EmuCore {
     /// land before the `Nes` it copies from is replaced, and by
     /// [`Self::start_sandboxed_session`], before a movie replaces it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn flush_battery(&mut self, force: bool) {
+    fn flush_battery(&mut self, force: bool) -> bool {
         let (Some(save), Some(nes)) = (self.battery.as_mut(), self.nes.as_mut()) else {
-            return;
+            return true;
         };
-        if let Err(e) = save.flush(nes, force) {
-            eprintln!(
-                "rustynes: battery save failed {}: {e}",
-                save.path().display()
-            );
+        match save.flush(nes, force) {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!(
+                    "rustynes: battery save failed {}: {e}",
+                    save.path().display()
+                );
+                false
+            }
         }
     }
 

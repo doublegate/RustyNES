@@ -146,6 +146,20 @@ pub fn check_goal(goal: &str) -> Result<(), String> {
         .map_err(|e| format!("the goal does not parse: {e}"))
 }
 
+/// A goal as a player writes it, checked.
+///
+/// The condition grammar lets a 16-bit
+/// operand have a space for its size (`0x 0015`); a goal is stored and sent
+/// without spaces, so it becomes the other spelling of the same, `0x0015`.
+///
+/// # Errors
+///
+/// The reason it cannot be used.
+pub fn clean_goal(goal: &str) -> Result<String, String> {
+    let goal = goal.trim().replace("0x ", "0x").replace("0X ", "0X");
+    check_goal(&goal).map(|()| goal)
+}
+
 /// Check a run limit.
 ///
 /// # Errors
@@ -274,11 +288,11 @@ impl GhostMap {
         let (goal, limit_frames) = match raw.run {
             None => (None, None),
             Some(r) => {
-                check_goal(&r.goal)?;
+                let goal = clean_goal(&r.goal)?;
                 if let Some(l) = r.limit_frames {
                     check_limit(l)?;
                 }
-                (Some(r.goal), r.limit_frames)
+                (Some(goal), r.limit_frames)
             }
         };
         Ok(Self {
@@ -381,23 +395,23 @@ impl RamSample {
 /// (`ram_delay = 1`).
 #[derive(Clone, Debug, Default)]
 pub(super) struct RamSampler {
-    now: RamSample,
-    before: RamSample,
+    now: Option<RamSample>,
+    before: Option<RamSample>,
 }
 
 impl RamSampler {
     /// Sample `nes` as a frame is about to run.
     pub(super) fn sample(&mut self, map: &GhostMap, nes: &mut Nes) {
         self.before = self.now;
-        self.now = RamSample::read(map, nes);
+        self.now = Some(RamSample::read(map, nes));
     }
 
-    /// The sample describing the frame that just ran.
-    pub(super) const fn shown(&self, map: &GhostMap) -> &RamSample {
+    /// The sample describing the frame that just ran, if there is one yet.
+    pub(super) const fn shown(&self, map: &GhostMap) -> Option<&RamSample> {
         if map.ram_delay == 0 {
-            &self.now
+            self.now.as_ref()
         } else {
-            &self.before
+            self.before.as_ref()
         }
     }
 }
@@ -410,6 +424,17 @@ mod tests {
 
     fn map(body: &str) -> Result<GhostMap, String> {
         GhostMap::parse(&format!("format = 1\nrom_sha256 = \"{HASH}\"\n{body}"))
+    }
+
+    /// `0x 0015` and `0x0015` are one 16-bit operand, and a goal has no spaces.
+    #[test]
+    fn a_goal_may_spell_out_a_sixteen_bit_operand() {
+        assert_eq!(clean_goal("0x 0015=1"), Ok("0x0015=1".to_string()));
+        assert_eq!(clean_goal(" 0xH0015=1 "), Ok("0xH0015=1".to_string()));
+        assert!(clean_goal("0xH0015 = 1").is_err());
+        let m = map("[sprites]\nslots = [4]\n[run]\ngoal = \"0x 0015=1_d0x 0015!=1\"\n")
+            .expect("valid");
+        assert_eq!(m.goal.as_deref(), Some("0x0015=1_d0x0015!=1"));
     }
 
     #[test]

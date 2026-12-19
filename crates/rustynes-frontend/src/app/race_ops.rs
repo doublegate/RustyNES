@@ -15,7 +15,7 @@ use super::{App, HardcoreFeature, is_fds_image, is_nsf_image};
 use crate::debugger::race_panel::{BoardRow, OnlineRequest, OnlineView};
 use crate::debugger::race_panel::{KeptRow, RaceRequest, RaceView, fmt_time};
 use crate::race::challenge::{Challenge, ChallengeStart, DEFAULT_LIMIT_FRAMES, parse_hex64};
-use crate::race::map::{GhostMap, check_goal};
+use crate::race::map::{GhostMap, clean_goal};
 use crate::race::store::{self, Kept, KeptRun, RaceStore};
 use crate::race::{GhostRun, GhostState, RaceEnd, RaceResult, RaceSetup};
 use crate::ui_shell::StatusMessage;
@@ -45,6 +45,8 @@ enum Done {
 pub(super) struct RaceUi {
     /// The game the rest describes.
     rom: Option<[u8; 32]>,
+    /// The console it was installed on ([`crate::emu::EmuCore::installs`]).
+    install: u32,
     map: Option<Arc<GhostMap>>,
     kept: Vec<KeptRun>,
     challenges: Vec<Arc<Challenge>>,
@@ -65,8 +67,9 @@ impl App {
     /// Once a redraw: collect a finished run and a finished job, act on the
     /// window, and refresh what it shows.
     pub(super) fn race_tick(&mut self) {
-        self.race_follow_rom();
+        // The result first: it may be of the game that has just gone.
         self.race_collect_result();
+        self.race_follow_rom();
         self.race_collect_job();
         if let Some(r) = self
             .debugger
@@ -81,8 +84,12 @@ impl App {
             .is_some_and(crate::debugger::DebuggerOverlay::race_open);
         if open {
             let view = self.race_view();
-            if let Some(d) = self.debugger.as_mut() {
-                d.race_ui.set(view);
+            if let Some(d) = self.debugger.as_mut()
+                && d.race_ui.set(view)
+            {
+                // In a window of its own nothing else redraws it while the game
+                // is paused.
+                self.detached.request_redraw_panel("ghost_race");
             }
         }
     }
@@ -93,18 +100,26 @@ impl App {
 
     /// Forget the last game's map, runs and challenges when the game changes.
     fn race_follow_rom(&mut self) {
-        let rom = self
-            .emu
-            .lock()
-            .nes
-            .as_ref()
-            .map(|n| *n.rom_sha256())
-            .filter(|_| !is_fds_image(&self.rom_bytes) && !is_nsf_image(&self.rom_bytes));
+        let (rom, install) = {
+            let emu = self.emu.lock();
+            (emu.nes.as_ref().map(|n| *n.rom_sha256()), emu.installs())
+        };
+        let rom = rom.filter(|_| !is_fds_image(&self.rom_bytes) && !is_nsf_image(&self.rom_bytes));
         if rom == self.race_ui.rom {
+            if install != self.race_ui.install {
+                // The same game on a new console: what was about to start was
+                // asked for on the old one.
+                self.race_ui.install = install;
+                self.race_ui.job = None;
+                self.race_ui.waiting = None;
+                self.race_ui.racing = None;
+                self.race_ui.message.clear();
+            }
             return;
         }
         self.race_ui = RaceUi {
             rom,
+            install,
             ..RaceUi::default()
         };
         let (Some(rom), Some(store)) = (rom, self.race_store()) else {
@@ -139,7 +154,7 @@ impl App {
     }
 
     /// Keep a finished run, and remember a ghost that diverged.
-    fn race_collect_result(&mut self) {
+    pub(super) fn race_collect_result(&mut self) {
         let (result, ghost) = {
             let mut emu = self.emu.lock();
             let result = emu.race.take_result();
@@ -199,8 +214,7 @@ impl App {
             if emu.tas_session_active {
                 Some("Close TAStudio before racing".to_string())
             } else {
-                emu.recording_refusal()
-                    .or_else(|| emu.session_refusal())
+                emu.rom_edit_refusal()
                     .map(|why| format!("Race refused: {why}"))
             }
         };
@@ -226,20 +240,11 @@ impl App {
             }
             return;
         }
+        // A run that has just ended is kept before another takes its place.
+        self.race_collect_result();
         let challenge = setup.challenge.is_some();
         let mut guard = self.emu.lock();
-        let mut refused = None;
-        // The run starts from cleared save RAM, which must not reach the
-        // `.sav` (`EmuCore::start_sandboxed_session`).
-        guard.start_sandboxed_session(|emu| {
-            emu.sync_idle_player_options();
-            let Some(nes) = emu.nes.as_mut() else {
-                refused = Some("no cartridge game is loaded".to_string());
-                return false;
-            };
-            refused = emu.race.start(nes, &mut emu.movie, Arc::new(setup)).err();
-            refused.is_none()
-        });
+        let refused = guard.start_race(setup).err();
         guard.next_frame_time = Some(Instant::now());
         drop(guard);
         if refused.is_none() {
@@ -504,10 +509,10 @@ impl App {
                 Ok(goal) => {
                     let limit = self.race_limit();
                     let challenge = {
-                        let emu = self.emu.lock();
+                        let mut emu = self.emu.lock();
                         let recording = emu.movie.recording_snapshot();
                         emu.nes
-                            .as_ref()
+                            .as_mut()
                             .map(|n| Challenge::from_here(n, recording.as_ref(), goal, limit))
                     };
                     if let Some(c) = challenge {
@@ -605,6 +610,7 @@ impl App {
         });
         drop(emu);
         RaceView {
+            rom: u.rom,
             ready: u.rom.is_some(),
             status,
             hz,
@@ -708,17 +714,17 @@ impl App {
         match req {
             OnlineRequest::Enable(_) | OnlineRequest::Name(_) => {}
             OnlineRequest::Daily { goal } => {
-                if let Err(e) = check_goal(&goal) {
-                    self.race_say(e);
-                    return;
-                }
+                let goal = match clean_goal(&goal) {
+                    Ok(goal) => goal,
+                    Err(e) => return self.race_say(e),
+                };
                 self.race_job(move || run(online::daily(&base, &rom_sha, &goal, limit)?, rom, map));
             }
             OnlineRequest::Create { goal } => {
-                if let Err(e) = check_goal(&goal) {
-                    self.race_say(e);
-                    return;
-                }
+                let goal = match clean_goal(&goal) {
+                    Ok(goal) => goal,
+                    Err(e) => return self.race_say(e),
+                };
                 self.race_job(move || {
                     run(online::create(&base, &rom_sha, &goal, limit)?, rom, map)
                 });
@@ -769,7 +775,7 @@ fn parse_goal(goal: &str) -> Result<Option<String>, String> {
     if goal.is_empty() {
         return Ok(None);
     }
-    check_goal(goal).map(|()| Some(goal.to_string()))
+    clean_goal(goal).map(Some)
 }
 
 /// A challenge, as a line.

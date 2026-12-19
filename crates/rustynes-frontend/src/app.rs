@@ -3728,7 +3728,7 @@ impl App {
             );
             // v2.9.0 — the recording starts from cleared save RAM, which must
             // not reach the `.sav` (`EmuCore::start_sandboxed_session`).
-            guard.start_sandboxed_session(|emu| {
+            let began = guard.start_sandboxed_session(|emu| {
                 // v3.6.2 — the options configured now, not the ones the last
                 // produced frame applied (`EmuCore::prepare_power_on_recording`).
                 emu.prepare_power_on_recording();
@@ -3741,6 +3741,11 @@ impl App {
                 emu.movie.start_recording_power_on(nes, attest);
                 true
             });
+            if !began {
+                drop(guard);
+                self.refuse_for_unwritten_save();
+                return;
+            }
             if !attest {
                 eprintln!(
                     "rustynes: movie attestation skipped (run-ahead is enabled; \
@@ -3824,7 +3829,7 @@ impl App {
             // Review round 9 on #640: the player's options are captured
             // below and put back when playback stops, so take the
             // configured ones, as every other paused capture does.
-            emu.begin_other_session();
+            emu.sync_idle_player_options();
             let Some(nes) = emu.nes.as_mut() else {
                 return false;
             };
@@ -3840,6 +3845,8 @@ impl App {
             if let Some(e) = seek_error {
                 self.ui
                     .set_status(StatusMessage::error(format!("Movie refused: {e}")));
+            } else {
+                self.refuse_for_unwritten_save();
             }
             return;
         }
@@ -3878,8 +3885,8 @@ impl App {
         }
         let emu = &mut *guard;
         // v3.6.2 (Antigravity on #640) — from idle, the options configured
-        // now; under playback the movie's own (`begin_other_session`).
-        emu.begin_other_session();
+        // now; under playback the movie's own (`sync_idle_player_options`).
+        emu.sync_idle_player_options();
         let Some(nes) = emu.nes.as_mut() else {
             eprintln!("rustynes: movie branch: no ROM loaded");
             return;
@@ -3896,6 +3903,30 @@ impl App {
         }
         emu.movie.start_recording_branch(nes, attest);
         eprintln!("rustynes: movie branch — recording from current state");
+    }
+
+    /// v3.8.0 — say that a session did not start because the game's save could
+    /// not be written, if that is why ([`EmuCore::start_sandboxed_session`]).
+    fn refuse_for_unwritten_save(&mut self) {
+        if self.emu.lock().save_is_unwritten() {
+            let why = format!("Not started: {}", crate::emu::SAVE_UNWRITTEN);
+            eprintln!("rustynes: {why}");
+            self.ui.set_status(StatusMessage::error(why));
+        }
+    }
+
+    /// v3.8.0 — who we are to a netplay peer, or `None` with the reason said. The
+    /// session will replace the save RAM, so the game's save is written first.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn netplay_identity(&mut self) -> Option<rustynes_netplay::SessionIdentity> {
+        let identity = {
+            let mut emu = self.emu.lock();
+            emu.flush_battery_now().then(|| emu.netplay_identity())
+        };
+        if identity.is_none() {
+            self.refuse_for_unwritten_save();
+        }
+        identity.flatten()
     }
 
     /// v2.9.9 (NF-12) — save a recording that a ROM install or Close ROM
@@ -4036,7 +4067,7 @@ impl App {
             let mut seek_error = None;
             let began = guard.start_sandboxed_session(|emu| {
                 // Review round 9 on #640: see `handle_movie_play_toggle`.
-                emu.begin_other_session();
+                emu.sync_idle_player_options();
                 let Some(nes) = emu.nes.as_mut() else {
                     return false;
                 };
@@ -4052,6 +4083,8 @@ impl App {
                     self.ui.set_status(StatusMessage::info(format!(
                         "Movie import failed (wrong ROM?): {e}"
                     )));
+                } else {
+                    self.refuse_for_unwritten_save();
                 }
                 return;
             }
@@ -4532,10 +4565,11 @@ impl App {
                 emu.next_frame_time = Some(Instant::now());
                 true
             });
-            let Some(editor) = editor else {
-                return;
-            };
             editor
+        };
+        let Some(editor) = editor else {
+            self.refuse_for_unwritten_save();
+            return;
         };
         eprintln!("rustynes: TAStudio opened -- the console restarted from power-on (frame 0)");
         #[cfg(all(not(target_arch = "wasm32"), feature = "retroachievements"))]
@@ -5034,8 +5068,8 @@ impl App {
             return;
         }
         // v3.6.2 (Antigravity on #640) — from idle, the options configured
-        // now; under playback the movie's own (`begin_other_session`).
-        emu.begin_other_session();
+        // now; under playback the movie's own (`sync_idle_player_options`).
+        emu.sync_idle_player_options();
         let Some(nes) = emu.nes.as_mut() else {
             crate::wasm_io::log("movie branch: no ROM loaded");
             return;
@@ -5066,7 +5100,7 @@ impl App {
             return;
         }
         // Review round 9 on #640: see `handle_movie_play_toggle`.
-        emu.begin_other_session();
+        emu.sync_idle_player_options();
         let Some(nes) = emu.nes.as_mut() else {
             crate::wasm_io::log("movie play: no ROM loaded");
             return;
@@ -8386,6 +8420,7 @@ impl App {
     /// frame-advance step). Shared by the non-emu-thread paths.
     fn frame_advance_inline(&mut self) {
         let now = Instant::now();
+        self.emu.lock().finish_getting_ready();
         self.produce_one_frame();
         {
             let mut guard = self.emu.lock();
@@ -8779,7 +8814,7 @@ impl App {
     /// emu-thread and cold-boot plumbing as a direct spectate.
     #[cfg(not(target_arch = "wasm32"))]
     fn start_edge_spectate(&mut self, match_id: &str) {
-        let Some(identity) = self.emu.lock().netplay_identity() else {
+        let Some(identity) = self.netplay_identity() else {
             return;
         };
         let Some(url) = self
@@ -8865,7 +8900,7 @@ impl App {
                 );
             }
             NetplayRequest::Host { port, num_players } => {
-                let Some(identity) = self.emu.lock().netplay_identity() else {
+                let Some(identity) = self.netplay_identity() else {
                     return;
                 };
                 // v2.8.0 Phase 5 increment 3 — pause the emulation thread
@@ -8884,7 +8919,7 @@ impl App {
                 self.netplay.start_host(port, num_players, identity);
             }
             NetplayRequest::Join { remote } => {
-                let Some(identity) = self.emu.lock().netplay_identity() else {
+                let Some(identity) = self.netplay_identity() else {
                     return;
                 };
                 match remote.parse::<std::net::SocketAddr>() {
@@ -8905,7 +8940,7 @@ impl App {
             // v1.7.0 H8 — read-only spectator: same ROM + emu-thread plumbing as
             // Join, but the spectator never authors input (see `start_spectate`).
             NetplayRequest::Spectate { remote } => {
-                let Some(identity) = self.emu.lock().netplay_identity() else {
+                let Some(identity) = self.netplay_identity() else {
                     return;
                 };
                 match remote.parse::<std::net::SocketAddr>() {
@@ -13502,6 +13537,9 @@ impl ApplicationHandler<AppEvent> for App {
             // v2.7.3 (FE-01) — the final battery write on quit.
             #[cfg(not(target_arch = "wasm32"))]
             self.emu.lock().detach_battery();
+            // v3.8.0 — a race finished since the last redraw is still kept.
+            #[cfg(not(target_arch = "wasm32"))]
+            self.race_collect_result();
             // v2.7.3 (SEC-05) — let a finishing A/V recording complete.
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
             self.poll_av_finalize(true);

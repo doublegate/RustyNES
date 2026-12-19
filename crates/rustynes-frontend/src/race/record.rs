@@ -76,6 +76,12 @@ struct RawRecord {
 }
 
 /// The state that decides a run, hashed; see the module docs.
+///
+/// Bytes below the stack pointer are left out, because a push there by an
+/// interrupt changes nothing. A game may keep variables there all the same, a
+/// map's camera among them. If such a byte decides anything, what it decides is
+/// in the bytes that are hashed; if it does not, the worst is a ghost drawn at
+/// the wrong place.
 pub(super) fn state_hash(nes: &Nes) -> u64 {
     let wram = nes.wram();
     let live_stack = 0x101 + usize::from(nes.cpu().s);
