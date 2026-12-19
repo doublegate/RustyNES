@@ -284,6 +284,21 @@ pub fn diff_input_ranges(
     b: &[FrameInput],
     window: Option<(usize, usize)>,
 ) -> Vec<(usize, usize)> {
+    diff_input_ranges_up_to(a, b, window, usize::MAX).0
+}
+
+/// v3.8.0 — [`diff_input_ranges`], stopping after `limit` runs.
+///
+/// Also returns the frame the next run starts at, if there is one: another
+/// compare from that frame gives the rest. For a caller that must bound what it
+/// keeps, because two long logs can differ in every other frame.
+#[must_use]
+pub fn diff_input_ranges_up_to(
+    a: &[FrameInput],
+    b: &[FrameInput],
+    window: Option<(usize, usize)>,
+    limit: usize,
+) -> (Vec<(usize, usize)>, Option<usize>) {
     let longest = a.len().max(b.len());
     let (first, last) = window.unwrap_or((0, usize::MAX));
     let end = last.saturating_add(1).min(longest);
@@ -292,12 +307,14 @@ pub fn diff_input_ranges(
         if a.get(f) == b.get(f) {
             continue;
         }
+        let held = out.len();
         match out.last_mut() {
             Some(run) if run.1 + 1 == f => run.1 = f,
+            _ if held == limit => return (out, Some(f)),
             _ => out.push((f, f)),
         }
     }
-    out
+    (out, None)
 }
 
 impl FrameInput {
@@ -1841,6 +1858,57 @@ mod tests {
     use super::*;
     use crate::nes::PowerOnRam;
     use alloc::vec;
+
+    /// A log of these frames, where `x` holds A and anything else nothing.
+    fn marked(frames: &str) -> Vec<FrameInput> {
+        let pad = |c| {
+            if c == 'x' {
+                Buttons::A
+            } else {
+                Buttons::empty()
+            }
+        };
+        let frame = |c| FrameInput::new(pad(c), Buttons::empty());
+        frames.chars().map(frame).collect()
+    }
+
+    /// A bounded compare stops where the next run starts, and not inside the
+    /// last one it gives; going on from there gives the rest.
+    #[test]
+    fn a_bounded_compare_stops_between_runs() {
+        let (a, b) = (marked("xx.xxx..x."), marked(".........."));
+        let runs = [(0, 1), (3, 5), (8, 8)];
+        let up_to = |limit| diff_input_ranges_up_to(&a, &b, None, limit);
+        assert_eq!(diff_input_ranges(&a, &b, None), runs);
+        assert_eq!(up_to(0), (vec![], Some(0)));
+        assert_eq!(up_to(1), (runs[..1].to_vec(), Some(3)));
+        assert_eq!(up_to(2), (runs[..2].to_vec(), Some(8)));
+        assert_eq!(up_to(3), (runs.to_vec(), None), "exactly as many");
+        assert_eq!(up_to(4), (runs.to_vec(), None));
+        assert_eq!(diff_input_ranges_up_to(&a, &a, None, 0), (vec![], None));
+
+        let mut given = Vec::new();
+        let mut from = Some(0);
+        while let Some(first) = from {
+            let window = Some((first, usize::MAX));
+            let (mut runs, next) = diff_input_ranges_up_to(&a, &b, window, 1);
+            given.append(&mut runs);
+            from = next;
+        }
+        assert_eq!(given, runs);
+    }
+
+    /// A run past the window's last frame is neither given nor announced, and
+    /// one across it is cut there.
+    #[test]
+    fn a_bounded_compare_ends_with_its_window() {
+        let (a, b) = (marked("xx.xxx..x."), marked(".........."));
+        let within = |last| diff_input_ranges_up_to(&a, &b, Some((1, last)), 1);
+        assert_eq!(within(2), (vec![(1, 1)], None));
+        assert_eq!(within(3), (vec![(1, 1)], Some(3)));
+        let cut = diff_input_ranges_up_to(&a, &b, Some((1, 4)), 2);
+        assert_eq!(cut, (vec![(1, 1), (3, 4)], None));
+    }
 
     // ----------------------------------------------------------------- v2.3.2
     // Replay attestation ("Lucid" phase 4)

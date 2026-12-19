@@ -62,8 +62,8 @@ pub mod userdata_sqlite;
 
 pub use backend::VmBackend;
 pub use types::{
-    ClientCmd, ControlCmd, DEFAULT_INSTRUCTION_BUDGET, DrawCmd, ScriptError, TasBranchInfo,
-    TasCellDecor, TasCmd, TasSnapshot,
+    ClientCmd, ControlCmd, DEFAULT_INSTRUCTION_BUDGET, DrawCmd, MAX_DIFF_RUNS, ScriptError,
+    TasBranchInfo, TasCellDecor, TasCmd, TasSnapshot,
 };
 #[cfg(feature = "script-ipc")]
 pub use types::{CommCmd, CommResult};

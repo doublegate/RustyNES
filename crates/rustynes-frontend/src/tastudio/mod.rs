@@ -340,6 +340,9 @@ impl<'a> Reader<'a> {
                 self.take(text)?;
             }
         }
+        if version >= 3 {
+            let _current = self.link(branches)?;
+        }
         Ok(self.cost.charged())
     }
 }
@@ -759,12 +762,23 @@ impl TasEditor {
     /// v3.8.0: the new branch is a child of the current one, and becomes the
     /// current one.
     pub fn create_branch(&mut self, nes: &mut Nes) -> usize {
+        let state = self.state_at_cursor(nes);
+        self.fork_at_cursor(state)
+    }
+
+    /// Bring `nes` to the cursor, pending edits included, and take its state.
+    fn state_at_cursor(&mut self, nes: &mut Nes) -> Vec<u8> {
         self.seek(nes, self.cursor);
+        nes.snapshot()
+    }
+
+    /// [`Self::create_branch`] with the state [`Self::state_at_cursor`] took.
+    fn fork_at_cursor(&mut self, state: Vec<u8>) -> usize {
         self.branches.push(Branch {
             frame: self.cursor,
             input_log: Arc::clone(&self.input_log),
             markers: self.markers.clone(),
-            state: nes.snapshot(),
+            state,
             parent: self.current_branch,
             text: String::new(),
         });

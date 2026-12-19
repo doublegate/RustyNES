@@ -101,13 +101,6 @@ impl Room {
     }
 }
 
-/// Bring `nes` to the cursor, pending edits included, and answer how many
-/// bytes its state there takes.
-fn state_at_cursor(editor: &mut TasEditor, nes: &mut Nes) -> usize {
-    editor.seek(nes, editor.cursor());
-    nes.snapshot().len()
-}
-
 /// [`apply`] against an explicit budget (the tests use a small one).
 fn apply_within(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd], budget: u64) {
     let mut room = Room {
@@ -220,9 +213,9 @@ fn apply_to_branches(
         // here first, because the state they would keep is part of the cost.
         TasCmd::AddBranch { text } => {
             *input_dirty = false;
-            let state = state_at_cursor(editor, nes);
-            if room.allows(editor, 0, editor.fork_cost(state, text.len())) {
-                let i = editor.create_branch(nes);
+            let state = editor.state_at_cursor(nes);
+            if room.allows(editor, 0, editor.fork_cost(state.len(), text.len())) {
+                let i = editor.fork_at_cursor(state);
                 editor.set_branch_text(i, text.clone());
             }
         }
@@ -231,13 +224,13 @@ fn apply_to_branches(
                 && editor.branch(i).is_some()
             {
                 *input_dirty = false;
-                let state = state_at_cursor(editor, nes);
+                let state = editor.state_at_cursor(nes);
                 // The branch keeps its text, so only the rest moves.
                 let held = editor.branch(i).map_or(0, |b| b.state.len());
                 let old = editor.timeline_cost(Some(i)) + held as u64;
-                let new = editor.timeline_cost(None) + state as u64;
+                let new = editor.timeline_cost(None) + state.len() as u64;
                 if room.allows(editor, old, new) {
-                    editor.save_branch(i, nes);
+                    editor.save_at_cursor(i, state);
                 }
             }
         }
@@ -377,6 +370,40 @@ mod tests {
         assert_eq!(ed.branch_count(), 1);
         let left = ed.branch(0).unwrap();
         assert_eq!((left.text.as_str(), left.parent), ("route b", None));
+    }
+
+    /// A compare returns so many runs and says where the next one starts; going
+    /// on from there gives every run once. Exactly as many is not more.
+    #[test]
+    fn a_long_compare_is_given_in_parts() {
+        const MOST: usize = rustynes_script::MAX_DIFF_RUNS;
+        let (mut nes, mut ed) = session();
+        ed.create_branch(&mut nes);
+        // The branch has 20 frames and the working timeline runs in between.
+        let differ = |ed: &mut TasEditor, runs: usize| {
+            for n in 0..runs {
+                let b = FrameInput::new(Buttons::B, Buttons::empty());
+                ed.set_input(2 * n, b);
+            }
+        };
+        // Give the branch a long log of the same input first.
+        for f in 20..2 * (MOST + 10) {
+            ed.set_input(f, FrameInput::default());
+        }
+        ed.save_branch(0, &mut nes);
+        let body = "local total, from, calls = 0, 0, 0
+             while from do
+               local runs, more = tastudio:diffbranches(0, 1, from)
+               total, from, calls = total + #runs, more, calls + 1
+             end
+             local runs, more = tastudio:diffbranches(0, 1)
+             emu.log(#runs .. ' ' .. tostring(more) .. ' ' .. total .. ' ' .. calls)";
+        differ(&mut ed, MOST);
+        let log = run(&mut nes, &mut ed, body);
+        assert_eq!(log, [format!("{MOST} nil {MOST} 1")]);
+        differ(&mut ed, MOST + 3);
+        let log = run(&mut nes, &mut ed, body);
+        assert_eq!(log, [format!("{MOST} {} {} 2", 2 * MOST, MOST + 3)]);
     }
 
     /// `loadbranch(n)` loads the branch `getbranches()[n]` describes. Until
