@@ -125,6 +125,17 @@ impl OnePole {
         }
     }
 
+    /// The unused second stage of a [`FilterChain`]: no history, and a coefficient
+    /// of 1, which is a high-pass at 0 Hz.
+    pub(crate) const fn unused_high_pass() -> Self {
+        Self {
+            coeff: 1.0,
+            prev_in: 0.0,
+            prev_out: 0.0,
+            is_hpf: true,
+        }
+    }
+
     /// One sample through the filter as a high-pass:
     /// `y = coeff * (prev_out + x - prev_in)`. [`Self::process`] picks this or
     /// [`Self::process_lpf`] from `is_hpf` per call; [`FilterChain`] knows each
@@ -220,21 +231,21 @@ impl FilterChain {
     pub fn for_model(sample_rate: u32, model: FilterModel) -> Self {
         #[allow(clippy::cast_precision_loss)]
         let fs = sample_rate as f32;
-        let bypassed = OnePole::high_pass(0.0, fs);
+        let unused = OnePole::unused_high_pass();
         match model {
             FilterModel::NesRf => Self {
                 hp1: OnePole::high_pass(90.0, fs),
-                hp2: bypassed,
+                hp2: unused,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
             FilterModel::Famicom => Self {
                 hp1: OnePole::high_pass(37.0, fs),
-                hp2: bypassed,
+                hp2: unused,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
             FilterModel::Clean => Self {
                 hp1: OnePole::high_pass(10.0, fs),
-                hp2: bypassed,
+                hp2: unused,
                 lp: OnePole::low_pass(14_000.0, fs),
             },
         }
@@ -356,17 +367,24 @@ mod tests {
         }
     }
 
-    /// A step dies away at the 90 Hz stage's rate: gone in a tenth of a second. A
-    /// 1 Hz stage behind it would still hold about 0.006 then. The bound is above
-    /// the 0.000005 or so where `f32` rounding stops the decay.
+    /// A step dies away at the one high-pass's rate. `Famicom` and `Clean` had a
+    /// 1 Hz stage behind theirs up to v3.7.5, which still held about 0.015 and
+    /// 0.023 at these times. The bound is above the 0.00005 or so where `f32`
+    /// rounding stops the slowest decay.
     #[test]
-    fn the_nes_filter_has_no_slow_tail() {
-        let mut chain = FilterChain::new(44_100);
-        let mut last = 0.0;
-        for _ in 0..4_410 {
-            last = chain.process(1.0);
+    fn no_filter_has_a_slow_tail() {
+        for (model, samples) in [
+            (FilterModel::NesRf, 4_410),
+            (FilterModel::Famicom, 4_410),
+            (FilterModel::Clean, 11_025),
+        ] {
+            let mut chain = FilterChain::for_model(44_100, model);
+            let mut last = 0.0;
+            for _ in 0..samples {
+                last = chain.process(1.0);
+            }
+            assert!(last.abs() < 2e-4, "{model:?}: {last}");
         }
-        assert!(last.abs() < 1e-4, "{last}");
     }
 
     #[test]

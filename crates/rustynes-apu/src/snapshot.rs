@@ -650,16 +650,11 @@ fn write_filter(w: &mut W, f: &FilterChain) {
 }
 fn read_filter(r: &mut R<'_>) -> Result<FilterChain, ApuSnapshotError> {
     let hp1 = read_onepole(r, 0)?;
-    let mut hp2 = read_onepole(r, 1)?;
-    // The coefficients travel in the state, so one saved up to v3.7.5 would bring
-    // its second high-pass back: 440 Hz on the NES model (see
-    // `FilterModel::NesRf`), 1 Hz on the others. No model has one now. Retire it
-    // with its history, as `FilterChain::for_model` builds it.
-    if hp2.coeff < 1.0 {
-        hp2.coeff = 1.0;
-        hp2.prev_in = 0.0;
-        hp2.prev_out = 0.0;
-    }
+    read_onepole(r, 1)?;
+    // Checked like the others, then dropped. The slot is unused since v3.8.0 (see
+    // `FilterChain::process`), and a state from v3.7.5 or earlier has a 440 Hz or
+    // 1 Hz stage in it that must not travel on into the next state.
+    let hp2 = OnePole::unused_high_pass();
     let lp = read_onepole(r, 2)?;
     Ok(FilterChain { hp1, hp2, lp })
 }
