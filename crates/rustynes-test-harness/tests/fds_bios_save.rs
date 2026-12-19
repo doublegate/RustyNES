@@ -46,7 +46,7 @@ fn patched(disk: &[u8], over: bool) -> Option<(Vec<u8>, bool)> {
             code = Some((load, at + 17, files));
         }
         last = len;
-        files += 1;
+        files = files.checked_add(1)?;
         at += 17 + len;
     }
     if at > d.len() {

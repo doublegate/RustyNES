@@ -629,7 +629,9 @@ fn translate_legacy_head(side: &[u8], head: usize) -> usize {
         // The block with its mark and CRC, after its gap.
         let (old_end, new_end) = (old + old_gap + len + 3, new + new_gap + len + 3);
         if head < old + old_gap {
-            break;
+            // Today's gap can be the shorter one, on a side with no room for the
+            // usual gaps. The head stays before the mark.
+            return new + (head - old).min(new_gap);
         }
         if head < old_end {
             return new_end - (old_end - head);
@@ -1841,6 +1843,11 @@ impl Fds {
             if writes(desired) && !writes(self.transfer) {
                 self.write_end = self.write_limit();
             }
+            if writes(self.transfer) && !writes(desired) && self.wire_uncommitted {
+                // A host that saved during the write got the old image and
+                // cleared the mark; the new one can be had from here on.
+                self.disk_dirty = true;
+            }
             self.transfer = desired;
             if desired != TransferState::Idle {
                 // Begin transferring from the current head position. The timer
@@ -1921,6 +1928,9 @@ impl Fds {
         match self.inserted_side {
             Some(idx) if idx < self.disk.side_count() => {
                 self.wire = build_side_wire(self.disk.side(idx));
+                // Only a side from another disk's state can be longer, and then
+                // only by far more blocks than a disk holds.
+                self.wire.truncate(self.wire_state_len);
             }
             _ => self.wire.clear(),
         }
@@ -2006,7 +2016,9 @@ impl Fds {
             .iter()
             .map(|b| b.1)
             .sum();
-        (self.head + FDS_SIDE_LEN - before).min(self.wire.len().max(WIRE_CAPACITY))
+        self.head
+            .saturating_add(FDS_SIDE_LEN - before)
+            .min(self.wire.len().max(WIRE_CAPACITY))
     }
 
     /// Read the raw `.fds` side back from the wire if it has been written to.
@@ -2318,7 +2330,15 @@ impl Fds {
     /// Check a blob's exact length and the ranges of its v5 and v6 tails,
     /// before [`Mapper::load_state`] mutates anything, so a refused blob
     /// leaves the device untouched.
-    fn validate_blob(data: &[u8], base: usize, version: u8) -> Result<(), MapperError> {
+    /// `wire_max` is the longest wire this device reserves room for: a longer one
+    /// is another disk's, and would make this one's states outgrow the buffer
+    /// libretro sized at load.
+    fn validate_blob(
+        data: &[u8],
+        base: usize,
+        version: u8,
+        wire_max: usize,
+    ) -> Result<(), MapperError> {
         let v4_end = Self::v4_blob_len(data, base)?;
         let overflow = || MapperError::Invalid(String::from("FDS save-state length overflows"));
         let fixed = match version {
@@ -2366,7 +2386,7 @@ impl Fds {
             }
             let wire_len =
                 u32::from_le_bytes(data[len_at..len_at + 4].try_into().unwrap()) as usize;
-            if wire_len > region || (ejected && wire_len != 0) {
+            if wire_len > region.min(wire_max) || (ejected && wire_len != 0) {
                 return Err(MapperError::Invalid(format!(
                     "FDS save-state wire length {wire_len} does not fit \
                      (region {region}, ejected {ejected})"
@@ -2795,7 +2815,9 @@ impl Fds {
                 };
             }
             off += region;
-            // A write cannot run past what this device would let it.
+            // Positions are untrusted: keep the head on the wire, and a write
+            // within what this device would let it.
+            self.head = self.head.min(self.wire.len());
             self.write_end = self.write_end.min(self.wire.len().max(WIRE_CAPACITY));
         } else {
             // The older layouts saved positions in a wire with shorter gaps, and
@@ -2804,7 +2826,7 @@ impl Fds {
             let reading = self.transfer == TransferState::Reading && !self.read_skipping_gap;
             if let Some(idx) = self.inserted_side {
                 let side = self.disk.side(idx);
-                self.head = translate_legacy_head(side, self.head);
+                self.head = translate_legacy_head(side, self.head).min(self.wire.len());
                 self.pre_rewind_head = translate_legacy_head(side, self.pre_rewind_head);
                 // A read in progress has its block's bytes so far in the register,
                 // or the block would end in a CRC error (BIOS error 27).
@@ -2814,8 +2836,13 @@ impl Fds {
                 if let (true, Some((start, _))) = (reading, block) {
                     self.crc = fds_block_crc(WIRE_START_MARK, &self.wire[start..self.head]);
                 }
+            } else {
+                self.head = 0; // no disk, so no wire
             }
+            self.write_end = self.write_limit();
         }
+        // Where the head last turned back, on whichever side that was.
+        self.pre_rewind_head = self.pre_rewind_head.min(self.wire_state_len);
         // The decode must have consumed exactly the blob the length check at the
         // top validated (`expected == data.len()`); assert the invariant and, in
         // doing so, read `off` on every path (no `unused_assignments`).
@@ -3372,7 +3399,7 @@ impl Mapper for Fds {
         // The full length depends on the side count the disk tail carries;
         // check it and the later tails' ranges here, before anything is
         // written, so a refused blob leaves the device untouched.
-        Self::validate_blob(data, base, version)?;
+        Self::validate_blob(data, base, version, self.wire_state_len)?;
         let mut off = 1;
         let pl = self.prg_ram.len();
         self.prg_ram.copy_from_slice(&data[off..off + pl]);
@@ -3389,8 +3416,8 @@ impl Mapper for Fds {
         // not be able to drive an out-of-range index into `side()`). The disk
         // tail below overwrites it with the authoritative inserted side.
         self.inserted_side = Some(legacy_inserted.min(self.disk.side_count().saturating_sub(1)));
-        // `head` is a wire-image offset; clamp it after the wire image is rebuilt
-        // at the end of restore (the disk tail may change the inserted side).
+        // `head` is a wire-image offset; `load_disk_tail` clamps it once the wire
+        // is there (the disk tail may change the inserted side).
         self.head = head;
 
         self.timer_reload = u16::from_le_bytes(data[off..off + 2].try_into().unwrap());
@@ -3446,17 +3473,15 @@ impl Mapper for Fds {
         off += FdsAudio::TAIL_LEN;
         // v3 disk tail (mutable disk contents + insert / write-path state) and
         // the v4 head-seek tail, then the v5 watchdog and v6 wire tails when
-        // present. It leaves the wire image restored or rebuilt; clamp the
-        // head into it.
+        // present. It leaves the wire image restored or rebuilt, and the head on
+        // it.
         self.load_disk_tail(data, off, version);
-        if version < FDS_SAVE_VERSION {
-            self.write_end = self.write_limit();
-        }
+        // A refusal belongs to the run this state replaces.
+        self.refusal = None;
         if version < FDS_SAVE_VERSION {
             // A gap being written was not a transfer before v6: start it.
             self.update_transfer_state();
         }
-        self.head = self.head.min(self.wire.len());
         Ok(())
     }
 
@@ -6659,6 +6684,118 @@ mod tests {
         fds.cpu_write(0x4025, 0x26);
         assert_eq!(fds.take_disk_save_refusal(), None);
         assert_eq!(fds.disk.side(0)[57], 0x00);
+    }
+
+    #[test]
+    fn positions_from_a_state_stay_on_the_disk() {
+        // Every position a state carries, at the u32's end: all of `usize` on a
+        // 32-bit target, where adding to one overflows. The drive must go on
+        // from there, reading and writing.
+        let source = make_files_device(&[&[0xA1; 20]], &[]);
+        let head_at = 1 + PRG_RAM_LEN + CHR_RAM_LEN + 4;
+        let v6 = source.save_state();
+        let write_end_at = v6.len() - source.wire_state_len - 12;
+        let base = head_at + 4 + 2 + 2 + 4 + 4 + 2;
+        let rewind_at = Fds::v4_blob_len(&v6, base).unwrap() - 4;
+        for mut blob in [v6, legacy_blob(&source, 5), legacy_blob(&source, 4)] {
+            let is_v6 = blob[0] == FDS_SAVE_VERSION;
+            let write_end_at = is_v6.then_some(write_end_at);
+            for at in [head_at, rewind_at].into_iter().chain(write_end_at) {
+                blob[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            }
+            for control in [0x65u8, 0x61, 0x21] {
+                let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+                fds.load_state(&blob).expect("the blob loads");
+                let wire = fds.wire.len();
+                assert!(fds.head <= wire && fds.write_end <= wire.max(WIRE_CAPACITY));
+                assert!(fds.pre_rewind_head <= fds.wire_state_len);
+                fds.set_analog_head_seek(true);
+                fds.cpu_write(0x4023, 0x83);
+                fds.cpu_write(0x4025, control);
+                settle_drive(&mut fds);
+                run_cycles(&mut fds, 400 * DISK_BYTE_CYCLES);
+                fds.cpu_write(0x4025, 0x26);
+                fds.cpu_write(0x4025, 0x25);
+                let again = fds.save_state();
+                fds.load_state(&again).expect("its own state loads");
+            }
+        }
+        // The arithmetic itself, at the value a 32-bit target would hold.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        fds.head = usize::MAX;
+        assert_eq!(fds.write_limit(), WIRE_CAPACITY);
+    }
+
+    #[test]
+    fn a_legacy_head_stays_in_a_gap_that_got_shorter() {
+        // So many files that the usual gaps do not fit: today's are shorter than
+        // the 100 bytes of v5.
+        let data = [0xA1u8; 60];
+        let fds = make_files_device(&vec![&data[..]; 255], &[]);
+        let side = fds.disk.side(0);
+        let blocks = parse_wire_blocks(&fds.wire);
+        let gap = WireGaps::of(&parse_side_blocks(side)).between;
+        assert!(gap < LEGACY_WIRE_GAPS.1, "fixture: {gap}");
+        // The v5 gap after block 1 began at 200 + 1 + 56 + 2.
+        for into in [0, gap, gap + 1, 99] {
+            let head = translate_legacy_head(side, 259 + into);
+            assert_eq!(head, blocks[0].0 + 58 + into.min(gap), "{into} bytes in");
+            assert!(head < blocks[1].0, "before the mark's block");
+        }
+    }
+
+    #[test]
+    fn a_loaded_state_brings_no_refusal_and_no_longer_wire() {
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        let clean = fds.save_state();
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        send_block(&mut fds, &[0x02]);
+        fds.cpu_write(0x4025, 0x26);
+        assert!(fds.refusal.is_some());
+        fds.load_state(&clean).unwrap();
+        assert_eq!(fds.take_disk_save_refusal(), None, "from the other run");
+        // A wire longer than this device makes room for.
+        let mut long = make_files_device(&[&[0xA1; 20]], &[]);
+        long.wire.resize(fds.wire_state_len + 1, 0x00);
+        long.wire_edited = true;
+        let blob = long.save_state();
+        assert!(matches!(
+            fds.load_state(&blob),
+            Err(MapperError::Invalid(_))
+        ));
+        assert_eq!(fds.save_state(), clean, "refused untouched");
+        // Nor sides that would build one: the state then outgrows the device's as
+        // soon as the drive writes.
+        let many = make_files_device(&[], &[0x02, 0x00].repeat(30_000));
+        assert!(many.wire.len() > fds.wire_state_len, "fixture");
+        fds.load_state(&legacy_blob(&many, 5)).unwrap();
+        fds.cpu_write(0x4023, 0x83);
+        fds.cpu_write(0x4025, 0x26);
+        fds.cpu_write(0x4025, 0x61);
+        settle_drive(&mut fds);
+        run_cycles(&mut fds, 10 * DISK_BYTE_CYCLES);
+        assert!(fds.wire_edited, "fixture");
+        assert_eq!(fds.save_state().len(), clean.len());
+    }
+
+    #[test]
+    fn a_finished_write_marks_the_disk_again() {
+        // See `fds_autosave.rs` in `rustynes-core` for the whole path.
+        let mut fds = make_files_device(&[&[0xA1; 20]], &[]);
+        bios_start(&mut fds);
+        bios_read_block(&mut fds, 56);
+        send_block(&mut fds, &[0x02, 0x00]);
+        fds.cpu_write(0x4025, 0x71);
+        run_cycles(&mut fds, 890);
+        fds.clear_disk_dirty();
+        fds.cpu_write(0x4025, 0x25);
+        assert!(fds.disk_is_dirty());
+        assert_eq!(fds.disk_image_bytes()[57], 0x00);
+        // Saved now, it stays clean while the drive reads on.
+        fds.clear_disk_dirty();
+        bios_read_block(&mut fds, 16);
+        assert!(!fds.disk_is_dirty());
     }
 
     /// Read `n` disk bytes through `$4031`, one byte time each.

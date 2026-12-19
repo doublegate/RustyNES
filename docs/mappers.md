@@ -325,6 +325,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     it. Leftovers of a longer file under a shorter one are passed over.
     A refusal is recorded once for the host to log
     (`Nes::take_disk_save_refusal`; the desktop and libretro builds do).
+    A finished write marks the disk dirty again: a host that saved and cleared
+    the mark halfway through has the image from before it.
   - **A side written with short gaps fits again.** The wire built from an image
     shortens its gaps in proportion when the usual ones would overrun the disk.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
@@ -337,7 +339,9 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   prior releases; the model state round-trips the **v4** save-state tail.
 - **The save state carries the wire (v3.8.0, FDS state version 6)** when it
   holds written bytes, in a region whose length never changes. v4 and v5 states
-  load with the wire rebuilt and the head moved to the same place.
+  load with the wire rebuilt and the head moved to the same place. Every
+  position in a state is cut to the disk, and a wire longer than this disk's
+  region is refused.
 - **Synthetic write-verify oracle** (`medium_write_verify`): a BIOS-free walk of
   the wire image asserting every block's CRC-16 and gap/mark framing round-trips.
   This is the **CI-verifiable** half of the medium model; the real-BIOS write-CRC
