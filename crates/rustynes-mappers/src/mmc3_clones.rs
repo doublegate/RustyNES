@@ -55,6 +55,10 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// v2.9.8 (ADR 0042); v1 used to load with the WRAM zeroed and v1/v2 with a
 /// bare A12 level.
 const SAVE_STATE_VERSION: u8 = 3;
+/// Mapper 245's own version (v3.8.0). Its CHR-RAM is stored unbanked since then;
+/// a v3 state could hold it with the pattern tables swapped, and an IRQ the board
+/// cannot raise, so those are refused.
+const SAVE_STATE_VERSION_M245: u8 = 4;
 
 // ---------------------------------------------------------------------------
 // Shared nametable helper (mirrors the one in the other simple-mapper modules).
@@ -374,6 +378,14 @@ impl Mmc3CloneMapper {
         })
     }
 
+    /// The save-state version this board writes and reads.
+    const fn state_version(&self) -> u8 {
+        match self.board {
+            CloneBoard::M245 => SAVE_STATE_VERSION_M245,
+            _ => SAVE_STATE_VERSION,
+        }
+    }
+
     /// Resolve the final 8 KiB PRG bank for a CPU slot after the board outer
     /// transform.
     fn resolve_prg(&self, slot: usize) -> usize {
@@ -504,6 +516,11 @@ impl Mapper for Mmc3CloneMapper {
     }
 
     fn caps(&self) -> MapperCaps {
+        // 245's A12 input is grounded (see `notify_a12`): nothing to clock and
+        // no IRQ to poll.
+        if matches!(self.board, CloneBoard::M245) {
+            return MapperCaps::NONE;
+        }
         MapperCaps {
             // v2.9.7: the A12 filter's clock (`notify_cpu_cycle`); the bus
             // calls it only on boards that declare this.
@@ -711,7 +728,7 @@ impl Mapper for Mmc3CloneMapper {
     fn save_state(&self) -> Vec<u8> {
         let chr_ram = if self.chr_is_ram { self.chr.len() } else { 0 };
         let mut out = Vec::with_capacity(3 + Mmc3Clone::SAVE_LEN + self.vram.len() + chr_ram);
-        out.push(SAVE_STATE_VERSION);
+        out.push(self.state_version());
         out.push(self.outer);
         out.push(self.outer2);
         self.core.save(&mut out);
@@ -729,7 +746,7 @@ impl Mapper for Mmc3CloneMapper {
             expected: 1,
             got: 0,
         })?;
-        if version != SAVE_STATE_VERSION {
+        if version != self.state_version() {
             return Err(MapperError::UnsupportedVersion(version));
         }
         let wram_len = self.wram.len();
@@ -978,10 +995,55 @@ mod tests {
     }
 
     /// "The MMC3's PPU A12 input is connected to GND": no scanline IRQ.
+    ///
+    /// Driven by hand, clock included: `irqs_over_scanlines` is for boards that
+    /// declare the filter's clock, and 245 does not.
     #[test]
     fn m245_has_no_scanline_irq() {
         let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
-        assert_eq!(crate::a12_filter::irqs_over_scanlines(&mut m, 64), 0);
+        m.cpu_write(0xC000, 7);
+        m.cpu_write(0xC001, 0);
+        m.cpu_write(0xE001, 0);
+        for _ in 0..64 {
+            for _ in 0..85 {
+                m.notify_cpu_cycle();
+            }
+            m.notify_a12(true);
+            m.notify_cpu_cycle();
+            m.notify_a12(false);
+            assert!(!m.irq_pending());
+        }
+    }
+
+    /// The bus polls `irq_pending` and clocks the A12 filter only on boards that
+    /// declare them; 245 has neither, the other clones have both.
+    #[test]
+    fn m245_declares_no_irq() {
+        let m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        assert_eq!(m.caps(), MapperCaps::NONE);
+        let m = new_m115(synth_prg_8k(32), synth_chr_1k(256), Mirroring::Vertical).unwrap();
+        assert!(m.caps().irq_source && m.caps().cpu_cycle_hook);
+    }
+
+    /// Through v3.7.5 the CHR-RAM in a 245 state was laid out through the
+    /// `$8000` bit 7 swap and the IRQ line could be up, so such a state (version
+    /// 3) is refused; the other clones still read theirs.
+    #[test]
+    fn m245_refuses_a_state_from_before_its_chr_ram_was_unbanked() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        m.ppu_write(0x0010, 0x42);
+        let before = m.save_state();
+        let mut old = before.clone();
+        old[0] = 3;
+        assert!(matches!(
+            m.load_state(&old),
+            Err(MapperError::UnsupportedVersion(3))
+        ));
+        assert_eq!(m.save_state(), before, "a refused state changes nothing");
+        let mut m = new_m115(synth_prg_8k(32), synth_chr_1k(256), Mirroring::Vertical).unwrap();
+        let blob = m.save_state();
+        assert_eq!(blob[0], 3, "unaffected clones keep their version");
+        m.load_state(&blob).unwrap();
     }
 
     #[test]

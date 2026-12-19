@@ -44,8 +44,12 @@ cycle-accurate core later replaced.
 
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
   register picks the 512 KiB PRG half, and it has no scanline IRQ. No dump that
-  was tried looks different. Two dumps that do not run with this header are
+  was tried looks different. A save state of a 245 game from v3.7.5 or earlier is
+  refused, because it can hold the pattern tables the other way round. Two dumps that do not run with this header are
   explained in `docs/mappers.md`: one is a mapper 192 image.
+- **The coverage tool knows prefixed UNIF names.** `scripts/coverage/coverage.py`
+  looked a dump's board name up exactly as written, so `BMC-T-262` was reported
+  as unknown while the table had `T-262`.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It

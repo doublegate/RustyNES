@@ -1794,6 +1794,10 @@ not follow, and now does:
 
 None of this changes a picture: every local dump with this header, twenty-three
 of them, draws the same frames before and after at five points in 1,500 frames.
+A 245 save state from v3.7.5 or earlier is refused (the board's state version is
+4; the other MMC3 clones stay at 3): its CHR-RAM could be stored with the pattern
+tables swapped, and its IRQ line could be up.
+
 The two dumps that led here have causes of their own.
 
 - **18c9f26a is a mapper 192 image with a 245 header.** It carries 256 KiB of
