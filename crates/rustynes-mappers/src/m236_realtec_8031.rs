@@ -255,7 +255,7 @@ impl Mapper for Realtec8031 {
         }
         // Checked before the first assignment, so a refused state leaves the
         // board as it was.
-        if data[1] > 0x2F || data[2] > 0x3F {
+        if data[1] & !0x2F != 0 || data[2] & !0x3F != 0 {
             return Err(MapperError::Invalid(format!(
                 "mapper 236 register state {:02x?} is not one the board holds",
                 &data[1..STATE_HEAD]
@@ -385,13 +385,17 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m2.load_state(&bad).is_err(), "another version");
         assert!(m2.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[2] = 0x40;
         let before = m2.save_state();
-        assert!(
-            m2.load_state(&bad).is_err(),
-            "a value the latch cannot hold"
-        );
-        assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        // 0x10 is the undecoded A4 of the `$8000` latch, below its largest
+        // value, 0x2F.
+        for (byte, value) in [(1, 0x10), (2, 0x40)] {
+            let mut bad = blob.clone();
+            bad[byte] = value;
+            assert!(
+                m2.load_state(&bad).is_err(),
+                "byte {byte} = {value:#04x}: a value the latch cannot hold"
+            );
+            assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        }
     }
 }

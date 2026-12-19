@@ -100,8 +100,45 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
   return Math.min(max, Math.max(min, n));
 }
 
+/** The eight groups of an IPv6 address, or undefined if it is not one. */
+function ipv6Groups(text: string): number[] | undefined {
+  let s = text;
+  // A dotted tail (::ffff:192.0.2.1) is the last two groups.
+  const dotted = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(2).map(Number);
+    if (Math.max(a, b, c, d) > 255) return undefined;
+    s = `${dotted[1]}${(a * 256 + b).toString(16)}:${(c * 256 + d).toString(16)}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return undefined;
+  const parse = (h: string) => (h === "" ? [] : h.split(":"));
+  const head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return undefined;
+  const all = [...head, ...Array<string>(missing).fill("0"), ...tail];
+  if (!all.every((g) => /^[0-9A-Fa-f]{1,4}$/.test(g))) return undefined;
+  return all.map((g) => Number.parseInt(g, 16));
+}
+
 /**
- * A salted SHA-256 of the client IP, hex, truncated to 128 bits.
+ * Whom `ip` counts as: an IPv4 address, or the /64 of an IPv6 one. An IPv6
+ * customer is given at least a /64, 2^64 addresses, so a limit on the full
+ * address is no limit. An IPv4-mapped address is the IPv4 one. Anything that is
+ * not an address is kept whole.
+ */
+export function hostOf(ip: string): string {
+  const g = ip.includes(":") ? ipv6Groups(ip) : undefined;
+  if (!g) return ip;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join(".");
+  }
+  return `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
+}
+
+/**
+ * A salted SHA-256 of the client's address ({@link hostOf}), hex, truncated to 128 bits.
  *
  * The services never need the IP itself, only "is this the same caller", so
  * the Durable Objects keep this key and not the address. The salt is random
@@ -111,7 +148,7 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
  * PRIVACY.md calls it pseudonymous and states how long it lives.
  */
 export async function ipKey(ip: string, salt: string): Promise<string> {
-  const data = new TextEncoder().encode(`${salt}|${ip}`);
+  const data = new TextEncoder().encode(`${salt}|${hostOf(ip)}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   let hex = "";
   for (let i = 0; i < 16; i++) hex += digest[i].toString(16).padStart(2, "0");

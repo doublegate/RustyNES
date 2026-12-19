@@ -83,10 +83,15 @@ pub fn sentinel_prg(prg_size: usize) -> Vec<u8> {
 ///
 /// # Panics
 ///
-/// If `prg_size` is not a non-zero multiple of 4 KiB: every iNES PRG size is
-/// a multiple of 16 KiB, so that is a bug in the caller.
+/// If `prg_size` is not a non-zero multiple of 4 KiB (every iNES PRG size is
+/// a multiple of 16 KiB), or `entry` is not the base of a page: either is a bug
+/// in the caller.
 #[must_use]
 pub fn sentinel_prg_at(prg_size: usize, entry: u16) -> Vec<u8> {
+    assert!(
+        usize::from(entry).is_multiple_of(BLOCK),
+        "entry {entry:#06x} is not the base of a 4 KiB page"
+    );
     let [lo, hi] = entry.to_le_bytes();
     assert!(
         prg_size != 0 && prg_size.is_multiple_of(BLOCK),

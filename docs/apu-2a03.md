@@ -362,24 +362,32 @@ output = pulse_table[(pulse1 + pulse2) as usize]
        + tnd_table[(3 * triangle + 2 * noise + dmc) as usize];
 ```
 
-After mixing, apply: 90 Hz first-order high-pass, 440 Hz first-order high-pass, 14 kHz first-order low-pass.
+After mixing, apply: 90 Hz first-order high-pass, 14 kHz first-order low-pass.
 
 Because the tables are concave, two channels together are quieter than the two
 alone added up. `rustynes stems` (v3.6.0, [`audio-stems.md`](audio-stems.md))
 renders each channel alone through this mixer and writes the difference as an
 interaction track, so its stems sum to the mix; the APU itself is unchanged.
 
-**Filter model (v2.1.3).** The three-stage chain above is the **NES front-loader**
-(RF/composite) circuit and is the default (`FilterModel::NesRf`, byte-identical to
-earlier builds — it matches ares/tetanes). Because that 440 Hz high-pass rolls off
-the bass/triangle register hard (an authentic but *thin* sound), `Apu::set_filter_model`
-also offers two softer, hardware-grounded models: **`Famicom`** (a single ~37 Hz
-high-pass — the nesdev Famicom spec, fuller low end) and **`Clean`** (only a ~10 Hz
-DC-block — fullest, the character Mesen2 / FCEUX / Nestopia produce by omitting the
-high-pass cascade). The model is tonal only — channel content is identical, it is
-never written into the save state, and the frontend re-applies it at ROM load — so
-determinism and the audio oracle hold on the default. Frontend selector: **Settings
-→ Audio → Filter model** (`[audio] filter_model` = `nes` / `famicom` / `clean`).
+**Filter model (v2.1.3, corrected in v3.7.6).** The chain above is the **NES
+front-loader** circuit and the default (`FilterModel::NesRf`). `Apu::set_filter_model`
+also offers **`Famicom`** (a ~37 Hz high-pass, the nesdev Famicom figure) and
+**`Clean`** (only a ~10 Hz DC block, the fullest low end). The model is tonal only:
+channel content is identical. The selection itself is not saved, but a save state
+carries the built chain's coefficients, so a loaded state keeps the filter it was
+saved with until the selector is used or the ROM is reloaded. Frontend selector: **Settings → Audio → Filter
+model** (`[audio] filter_model` = `nes` / `famicom` / `clean`).
+
+Up to v3.7.5 the NES model had a second high-pass at 440 Hz. It came from the
+nesdev "APU Mixer" page, which withdrew it on 2026-10-27 (revision 24528: "the 440hz
+filter is wrong"). The 2009 forum measurement behind it does not support the figure
+either, by our arithmetic: its two high-pass constants give corners of 1.2 Hz and
+28 Hz at the 44.1 kHz rate the post states. The stage stays in the struct, bypassed,
+so the save-state layout is unchanged; loading a state from v3.7.5 or earlier
+retires it. `Famicom` and `Clean` had a 1 Hz stage there, which is bypassed too.
+`the_filters_match_the_documented_corners` holds all three models within 0.1 dB of
+their first-order corners from 20 Hz to 14 kHz, at a 192 kHz sample rate. The
+MiSTer core never had the 440 Hz stage.
 
 **Per-channel gain.** `Apu::set_channel_gain` scales each channel's integer
 output before the lookup mixer. Each gain is clamped to `0.0..=2.0`, and since
@@ -558,7 +566,7 @@ Each chip's `mix_audio()` is scaled so its full-volume square sits at the **rela
 
 | Chip (ROM)        | Target ratio vs APU square | RustyNES scale (`mix_audio`)         | Status |
 |-------------------|----------------------------|--------------------------------------|--------|
-| APU triangle (`db_apu`) | ≈ 0.524 (fixed 2A03 DAC balance) | `pulse_table` / `tnd_table` LUT   | **Asserted** |
+| APU triangle (`db_apu`) | ≈ 1.352, a peak ratio computed from the wiki's DAC formulas and filters; it was 0.524 through the withdrawn 440 Hz stage | `pulse_table` / `tnd_table` LUT   | **Asserted** |
 | VRC6 (`db_vrc6a/b`)     | ≈ 1.000                   | `VRC6_MIX_SCALE = 650` (`m024_vrc6.rs`; was 979) | **Asserted** (recalibrated v2.2.7) |
 | MMC5 (`db_mmc5`)        | ≈ 1.000 ("equivalent to APU") | pulse `×650` / PCM `×40` (`m005_mmc5.rs`; was 256/16) | **Asserted** (v2.1.6) |
 | Namco 163 1-ch (`db_n163`) | ≈ 6.02                | `NAMCO163_MIX_SCALE = 261` (`m019_namco163.rs`; was 64) | **Asserted** (v2.1.6) |

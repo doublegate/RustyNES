@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-074-Waixing43-393/Young Chivalry (Ch) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949773
 audio_samples=836505
-audio_fnv1a64=07db5fb327906057
+audio_fnv1a64=dd922bfe04b03c67
 checkpoint f900 fb_fnv1a64=c5b2ddd238e991ad
 checkpoint f1100 fb_fnv1a64=c5b2ddd238e991ad

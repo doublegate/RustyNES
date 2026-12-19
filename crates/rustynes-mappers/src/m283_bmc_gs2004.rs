@@ -66,16 +66,22 @@ impl BmcGs2004 {
     ///
     /// # Errors
     ///
-    /// [`MapperError::Invalid`] when PRG is not a multiple of 16 KiB of at least
-    /// 32 KiB, or the image carries CHR-ROM.
+    /// [`MapperError::Invalid`] when PRG is not a non-zero number of 32 KiB banks,
+    /// with or without the doubled chip after them, or the image carries CHR-ROM.
     pub fn new(
         prg_rom: Box<[u8]>,
         chr_rom: &[u8],
         mirroring: Mirroring,
     ) -> Result<Self, MapperError> {
-        if prg_rom.len() < PRG_BANK_32K || !prg_rom.len().is_multiple_of(PRG_BANK_16K) {
+        // An odd number of 16 KiB banks that is not "a power of two plus one"
+        // has no chip to set apart and would leave 16 KiB no bank number reaches.
+        if prg_rom.len() < PRG_BANK_32K
+            || !prg_rom.len().is_multiple_of(PRG_BANK_16K)
+            || !Self::switchable_len(prg_rom.len()).is_multiple_of(PRG_BANK_32K)
+        {
             return Err(MapperError::Invalid(format!(
-                "mapper 283 PRG-ROM size {} is not a multiple of 16 KiB of at least 32 KiB",
+                "mapper 283 PRG-ROM size {} is not a number of 32 KiB banks, \
+                 with or without a 16 KiB chip bank after a power of two of 16 KiB",
                 prg_rom.len()
             )));
         }
@@ -94,19 +100,20 @@ impl BmcGs2004 {
         })
     }
 
-    /// Bytes of switchable PRG-ROM: the image less the doubled 8 KiB chip.
-    const fn switchable_len(&self) -> usize {
-        let banks = self.prg_rom.len() / PRG_BANK_16K;
+    /// Bytes of switchable PRG-ROM in an image of `len`: all of it, less the
+    /// doubled 8 KiB chip.
+    const fn switchable_len(len: usize) -> usize {
+        let banks = len / PRG_BANK_16K;
         if banks > 2 && (banks - 1).is_power_of_two() {
-            self.prg_rom.len() - PRG_BANK_16K
+            len - PRG_BANK_16K
         } else {
-            self.prg_rom.len()
+            len
         }
     }
 
     /// Image offset of the 8 KiB at `$6000`.
     fn low_window(&self) -> usize {
-        let main = self.switchable_len();
+        let main = Self::switchable_len(self.prg_rom.len());
         if main < self.prg_rom.len() {
             main
         } else {
@@ -144,7 +151,8 @@ impl Mapper for BmcGs2004 {
         match addr {
             0x6000..=0x7FFF => self.prg_rom[self.low_window() + usize::from(addr - 0x6000)],
             0x8000..=0xFFFF => {
-                let bank = usize::from(self.bank) % (self.switchable_len() / PRG_BANK_32K);
+                let banks = Self::switchable_len(self.prg_rom.len()) / PRG_BANK_32K;
+                let bank = usize::from(self.bank) % banks;
                 self.prg_rom[bank * PRG_BANK_32K + usize::from(addr - 0x8000)]
             }
             _ => 0,
@@ -290,6 +298,9 @@ mod tests {
         let new = |prg, chr: &[u8]| BmcGs2004::new(prg, chr, Mirroring::Vertical);
         assert!(new(banked(0x4000, 0x2000), &[]).is_err());
         assert!(new(banked(0x8000, 0x2000), &[0; 0x2000]).is_err());
+        // Seven 16 KiB banks: no chip to set apart, and half a 32 KiB bank left
+        // that no register value could reach.
+        assert!(new(banked(7 * 0x4000, 0x2000), &[]).is_err());
     }
 
     #[test]

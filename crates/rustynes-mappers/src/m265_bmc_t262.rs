@@ -183,7 +183,7 @@ impl Mapper for BmcT262 {
             ..Default::default()
         };
         info.prg_banks
-            .push(("latch".into(), format!("{}", self.latch)));
+            .push(("latch".into(), format!("{:#06x}", self.latch)));
         info.prg_banks
             .push(("inner".into(), format!("{:#04x}", self.inner)));
         info

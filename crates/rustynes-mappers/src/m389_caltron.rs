@@ -2,9 +2,8 @@
 //! Mapper 389: a Caltron multicart with three address latches (v3.8.0).
 //!
 //! Written from the vendored `NESdev` page `NES_2.0_Mapper_389` (local mirror
-//! of 2026-06-15); no reference-emulator source was read.
-//! and its talk page, which gives the order of the bank
-//! bits. No relation to the 6-in-1 of `m041_caltron41.rs`, whose registers are
+//! of 2026-06-15) and its talk page, which gives the order of the bank bits; no
+//! reference-emulator source was read. No relation to the 6-in-1 of `m041_caltron41.rs`, whose registers are
 //! different.
 //!
 //! ```text
@@ -225,7 +224,7 @@ impl Mapper for Caltron389 {
         }
         // Checked before the first assignment, so a refused state leaves the
         // board as it was.
-        if data[1] > 0x79 || data[2] > 0x3A || data[3] > 0x0F {
+        if data[1] & !0x79 != 0 || data[2] & !0x3A != 0 || data[3] & !0x0F != 0 {
             return Err(MapperError::Invalid(format!(
                 "mapper 389 register state {:02x?} is not one the board holds",
                 &data[1..STATE_HEAD]
@@ -323,13 +322,17 @@ mod tests {
         bad[0] = SAVE_STATE_VERSION + 1;
         assert!(m2.load_state(&bad).is_err(), "another version");
         assert!(m2.load_state(&blob[..blob.len() - 1]).is_err(), "short");
-        let mut bad = blob.clone();
-        bad[3] = 0x10;
         let before = m2.save_state();
-        assert!(
-            m2.load_state(&bad).is_err(),
-            "a value the latch cannot hold"
-        );
-        assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        // One undecoded address bit in each latch: 0x04 and 0x01 are below the
+        // largest value the masks allow.
+        for (byte, value) in [(1, 0x04), (2, 0x01), (2, 0x04), (3, 0x10)] {
+            let mut bad = blob.clone();
+            bad[byte] = value;
+            assert!(
+                m2.load_state(&bad).is_err(),
+                "byte {byte} = {value:#04x}: a value the latch cannot hold"
+            );
+            assert_eq!(m2.save_state(), before, "a refused state changes nothing");
+        }
     }
 }

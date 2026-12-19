@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use common::{CC65, Fixture, LLVM_MOS};
 use rustynes_core::Nes;
 use rustynes_dap::debuginfo::DebugInfo;
@@ -235,6 +237,53 @@ fn llvm_mos_step_in_and_out() {
     step_in_and_out(LLVM_MOS);
 }
 
+/// A frame hook that served a stop of its own raises the supersede flag: the
+/// step in progress returns at once. Stepping out of `main`, which never
+/// returns, would otherwise run until the poll gives up.
+#[test]
+fn a_superseded_step_returns_to_the_caller() {
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let f = file(&e);
+        e.set_source_breakpoints(f, &[common::line("main-call")])
+            .expect("armed");
+        assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+        e.set_source_breakpoints(f, &[]).expect("cleared");
+        let flag = e.supersede_flag();
+        let raise = flag.clone();
+        let frames = std::sync::Arc::new(AtomicU32::new(0));
+        let counted = frames.clone();
+        e.set_frame_hook(Some(Box::new(move |_| {
+            let n = counted.fetch_add(1, Ordering::Relaxed) + 1;
+            raise.store(n >= 3, Ordering::Relaxed);
+        })));
+        // Gives up after 20 frames, for a step that ignores the flag.
+        let stop = e.step_line(StepKind::Out, &mut || frames.load(Ordering::Relaxed) > 20);
+        assert_eq!(stop, Stop::Pause, "{}", fx.name);
+        assert_eq!(frames.load(Ordering::Relaxed), 3, "{}", fx.name);
+        assert!(flag.load(Ordering::Relaxed));
+    }
+}
+
+/// A rebuilt `.dbg` differs from the committed one only where the program or
+/// the toolchain did: `build.py` removes cl65's process id and the modification
+/// times, which changed the file on every build.
+#[test]
+fn the_cc65_debug_file_records_no_build_residue() {
+    let text = std::fs::read_to_string(CC65.debug_path()).expect("the debug file");
+    let files: Vec<&str> = text.lines().filter(|l| l.starts_with("file\t")).collect();
+    assert!(files.len() > 10, "{} file records", files.len());
+    assert!(files.iter().any(|l| l.contains("name=\"dapdemo.c.s\"")));
+    for l in files {
+        assert!(l.contains("mtime=0x00000000"), "{l}");
+    }
+    for l in text.lines() {
+        if let Some((_, rest)) = l.split_once("name=\"dapdemo.c.") {
+            assert!(rest.starts_with("s\"") || rest.starts_with("o\""), "{l}");
+        }
+    }
+}
+
 #[test]
 fn a_breakpoint_on_a_line_without_code_moves_forward() {
     for fx in [CC65, LLVM_MOS] {
@@ -381,4 +430,82 @@ fn the_profiler_counts_add3_and_attributes_every_cycle() {
         e.profiler_stop();
         assert!(e.profiler_report().is_none());
     }
+}
+
+/// The same for stepping into a function, whose target is its first body line.
+/// A frame has to end inside the prologue, so this steps in again and again
+/// until one does, and then puts the machine on the target as a hook may.
+#[test]
+fn a_superseded_step_in_stops_on_a_breakpoint_at_its_target() {
+    for fx in [CC65, LLVM_MOS] {
+        let mut e = engine(fx);
+        let f = file(&e);
+        let call = common::line("main-call");
+        let body = common::line("add3-body");
+        e.set_source_breakpoints(f, &[call, body]).expect("armed");
+        let target = {
+            let info = e.info().expect("debug info");
+            info.function_named("add3").expect("add3").frame_hook
+        };
+        e.set_address_breakpoints(&[target]).expect("armed");
+        let flag = e.supersede_flag();
+        let raise = flag.clone();
+        let stepping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = stepping.clone();
+        e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+            if armed.load(Ordering::Relaxed) {
+                let cpu = nes.cpu();
+                let (sp, flags) = (cpu.s, cpu.p.bits());
+                nes.debug_set_cpu_state(0, 0, 0, sp, flags, target);
+                raise.store(true, Ordering::Relaxed);
+            }
+        })));
+        let mut met = false;
+        for _ in 0..200_000 {
+            assert_eq!(e.resume(&mut never()), Stop::Breakpoint, "{}", fx.name);
+            if line_now(&mut e) != call {
+                continue;
+            }
+            stepping.store(true, Ordering::Relaxed);
+            let stop = e.step_line(StepKind::In, &mut never());
+            stepping.store(false, Ordering::Relaxed);
+            if flag.load(Ordering::Relaxed) {
+                assert_eq!(e.nes().cpu().pc, target, "{}", fx.name);
+                assert_eq!(stop, Stop::Breakpoint, "{}", fx.name);
+                met = true;
+                break;
+            }
+        }
+        assert!(met, "{}: no frame ended inside a step", fx.name);
+    }
+}
+
+/// A step into a function that is superseded by the `JSR` itself runs nothing of
+/// the callee. A frame has to end on that instruction, so this steps in until
+/// one does.
+#[test]
+fn a_step_in_superseded_on_the_call_runs_nothing_more() {
+    let mut e = engine(CC65);
+    let f = file(&e);
+    e.set_source_breakpoints(f, &[common::line("main-call")])
+        .expect("armed");
+    let entry = {
+        let info = e.info().expect("debug info");
+        info.function_named("add3").expect("add3").low
+    };
+    let flag = e.supersede_flag();
+    let raise = flag.clone();
+    e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+        raise.store(nes.cpu().pc == entry, Ordering::Relaxed);
+    })));
+    for _ in 0..200_000 {
+        assert_eq!(e.resume(&mut never()), Stop::Breakpoint);
+        flag.store(false, Ordering::Relaxed);
+        let stop = e.step_line(StepKind::In, &mut never());
+        if flag.load(Ordering::Relaxed) {
+            assert_eq!((stop, e.nes().cpu().pc), (Stop::Pause, entry));
+            return;
+        }
+    }
+    panic!("no frame ended on the call");
 }
