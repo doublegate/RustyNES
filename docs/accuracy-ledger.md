@@ -529,9 +529,9 @@ forum threads 26313, 18668 and 10233 (prose only).
   BIOS made ended in error $24, "File header block expected", and had for as long
   as it was tried: on 14 disks with v3.7.3 and v3.7.5, and on three with v1.2.0
   to v3.5.0. Cause 1 below is the reason, so neither #734 nor #742 broke saves.
-  `fds_bios_save.rs` asks the real BIOS to write a file on every staged disk,
-  after the last file or over it, and all answer 00 (local only: it needs the
-  user's BIOS and disks).
+  `fds_bios_save.rs` asks the real BIOS to write a file twice in a row on every
+  staged disk, after the last file or over it, then starts the saved image and
+  does it again. All answer 00 (local only: it needs the user's BIOS and disks).
 - **`T-FDS-TOBIDASE-FILECOUNT`: DEFECT-FIXED; the game plays.** Its file-count
   rewrite goes through the BIOS: read block 1, leave a 10 ms gap, write the
   block, send the CRC. Three things were wrong, all settled by Brad Taylor's
