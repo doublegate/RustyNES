@@ -387,21 +387,21 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
     });
     ui.horizontal(|ui| {
         if ui
-            .button("⑂ Branch")
+            .button(format!("{} Branch", crate::icons::glyph::CODE_BRANCH))
             .on_hover_text("Fork the current timeline into a new branch")
             .clicked()
         {
             state.emit(TasRequest::CreateBranch);
         }
         if ui
-            .button("＋ Frame")
+            .button("+ Frame")
             .on_hover_text("Insert a blank frame at the cursor")
             .clicked()
         {
             state.emit(TasRequest::InsertFrame(editor.cursor()));
         }
         if ui
-            .button("－ Frame")
+            .button("- Frame")
             .on_hover_text("Delete the frame at the cursor")
             .clicked()
         {
@@ -467,7 +467,7 @@ fn header(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor
 fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEditor) {
     let count = editor.branch_count();
     if count == 0 {
-        ui.weak("No branches. Use ⑂ Branch to fork a timeline.");
+        ui.weak("No branches. Use Branch to fork a timeline.");
         return;
     }
     ui.strong(format!("Branches ({count})"));

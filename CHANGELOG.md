@@ -64,6 +64,8 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
+  and the two frame buttons, had characters the app's fonts do not hold.
 - **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
   while `getbranches` and `getbranchtext` count from 1, so it loaded the branch
   after the one named. It now counts from 1. A script that passed `n - 1` to
