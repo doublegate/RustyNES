@@ -1518,11 +1518,9 @@ pub fn audio_section(ui: &mut egui::Ui, state: &mut SettingsPanelState, config: 
             state.apply.audio_gain = true;
         }
     });
-    // v2.1.3 — APU analog output-filter model. Default "nes" (the authentic NES
-    // front-loader 90+440 Hz high-pass + 14 kHz low-pass) is byte-identical to
-    // earlier builds but sounds thin (the aggressive 440 Hz HPF rolls off the
-    // bass/triangle); "famicom"/"clean" drop that high-pass for a fuller low end
-    // (closer to Mesen2/FCEUX). Pushed to the core on change via `apu_filter_model`.
+    // v2.1.3 — APU analog output-filter model. Default "nes" (the NES
+    // front-loader's 90 Hz high-pass + 14 kHz low-pass); "famicom"/"clean"
+    // high-pass lower, for a fuller low end. Pushed to the core on change via `apu_filter_model`.
     ui.horizontal(|ui| {
         ui.label(crate::t!(SetFilterModel))
             .on_hover_text(crate::t!(SetFilterModelHover));

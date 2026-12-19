@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-074-Waixing43-393/Feng Yun (Ch).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949779
 audio_samples=836505
-audio_fnv1a64=4afa5223e3882e7e
+audio_fnv1a64=ccbd12162ed00f31
 checkpoint f900 fb_fnv1a64=b237213e81982de8
 checkpoint f1100 fb_fnv1a64=b237213e81982de8

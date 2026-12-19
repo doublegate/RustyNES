@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-121-KashengA9711/Yuu Yuu Hakusho 97 V (Eng) (Ch).nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949776
 audio_samples=836505
-audio_fnv1a64=33d9e3087d530a60
+audio_fnv1a64=15edfcdfb34c8d6e
 checkpoint f900 fb_fnv1a64=57d4abb7a68357ca
 checkpoint f1100 fb_fnv1a64=57d4abb7a68357ca

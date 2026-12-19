@@ -136,8 +136,8 @@ const SUNSOFT5B_LOG_VOL32: [i32; 32] = [
 
 /// Mixed centering bias: subtracted from the scaled linear sum before emitting
 /// the i32 sample.  We use a *constant zero* — the APU mixer's chained
-/// high-pass filters (90 Hz / 440 Hz, see `rustynes-apu::mixer::OnePole`)
-/// remove any steady DC component downstream, and the 5B's linear sum
+/// high-pass filter (90 Hz, see `rustynes-apu::mixer::OnePole`)
+/// removes any steady DC component downstream, and the 5B's linear sum
 /// can swing from 0 (all channels muted) up to ~104 k (three channels at
 /// peak volume + tone high, post-[`SUNSOFT5B_MIX_SCALE_NUM`]).  Keeping the
 /// constant named here makes a future numerical bias easy to add if

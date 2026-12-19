@@ -573,8 +573,8 @@ the YM2608's stays open (question 2), so the rhythm unit is BestEffort.
   channel enabled on one side only enters at half the level of one enabled on
   both.
   - **After the console's filters.** The EPSM has its own output stage, so its
-    sound does not pass through the NES's 90 Hz and 440 Hz high-pass and 14 kHz
-    low-pass filters. It is a second input to the APU's resampler that joins the
+    sound does not pass through the NES's 90 Hz high-pass and 14 kHz low-pass
+    filters. It is a second input to the APU's resampler that joins the
     finished samples, with the same clock, so the two cannot drift. Only a 10 Hz
     high-pass takes out the SSG's steady part; that cutoff is our choice.
   - **Level (BestEffort).** A full-scale chip sample is 1.0 in the mixer's units

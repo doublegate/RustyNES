@@ -40,6 +40,17 @@ cycle-accurate core later replaced.
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
 
+||||||| 9ca7595b
+
+### Changed
+
+- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
+  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
+  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
+  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
+  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
+  and netplay peers from v3.7.5 and earlier are refused.
+
 ### Fixed
 
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR

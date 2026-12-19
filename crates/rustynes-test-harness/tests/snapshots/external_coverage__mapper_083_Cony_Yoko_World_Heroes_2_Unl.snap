@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 673
 expression: text
 ---
 rom=mapper-083-Cony-Yoko/World Heroes 2 (Unl) [!].nes
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949774
 audio_samples=836505
-audio_fnv1a64=353a379599709bf5
+audio_fnv1a64=9e65d0b758a27b5c
 checkpoint f900 fb_fnv1a64=d918bf6401f853ef
 checkpoint f1100 fb_fnv1a64=afd4b481eeab502e

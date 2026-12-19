@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 908
 expression: text
 ---
 rom=fds/Gall Force - Eternal Story (Japan).fds
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949822
 audio_samples=836506
-audio_fnv1a64=d4869cfe720b441b
+audio_fnv1a64=4f95e8bb80b2b0e0
 checkpoint f900 fb_fnv1a64=fed43cfb5c4ae38d
 checkpoint f1100 fb_fnv1a64=fed43cfb5c4ae38d

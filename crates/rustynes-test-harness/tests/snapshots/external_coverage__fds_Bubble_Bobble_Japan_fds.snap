@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_coverage.rs
-assertion_line: 908
 expression: text
 ---
 rom=fds/Bubble Bobble (Japan).fds
@@ -9,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949817
 audio_samples=836506
-audio_fnv1a64=3310dbf52d6d5a2f
+audio_fnv1a64=4f5c8440603ed9e2
 checkpoint f900 fb_fnv1a64=130d3118b112829f
 checkpoint f1100 fb_fnv1a64=a53d411824bcd298

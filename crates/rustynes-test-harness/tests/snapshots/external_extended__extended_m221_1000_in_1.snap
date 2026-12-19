@@ -1,6 +1,5 @@
 ---
 source: crates/rustynes-test-harness/tests/external_extended.rs
-assertion_line: 74
 expression: text
 ---
 rom=mapper-221-NTDEC-N625092/1000-in-1 (JPx72) [p1][!].zip
@@ -9,5 +8,5 @@ frames=600
 fb_bytes=245760
 cycles=17838523
 audio_samples=439524
-audio_fnv1a64=d3f715e2e232b87a
+audio_fnv1a64=2ac6d6b33d076515
 checkpoint f600 fb_fnv1a64=26d46d1c14244470
