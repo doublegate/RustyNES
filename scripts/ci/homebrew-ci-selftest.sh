@@ -98,6 +98,13 @@ expect "a name like an option stays a path" 0 "[hazards][$work/--bless]" test IN
 expect "a failed check" 4 "failed a check" test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=4
 expect "another epoch" 6 "another emulation epoch" test "$rom" INPUT_GOLDEN=golden.json STUB_TEST=6
 expect "both run when the first fails" 4 "[hazards]" test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=4
+expect "an error is not hidden by a failed check" 1 "hazards could not run" \
+  test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=4 STUB_HAZARDS=1
+expect "nor by a hazard" 1 "test-rom could not run" \
+  test "$rom" INPUT_SCRIPT=check.lua STUB_TEST=1 STUB_HAZARDS=4
+mkdir "$work/newline" && : >"$work/newline/"$'\n'
+expect "an output that holds a file named by a line break" 1 "new or empty directory" \
+  check "$rom" INPUT_OUTPUT=newline
 expect "a hazard fails by default" 4 "::error title=RustyNES::the ROM depends" test "$rom" STUB_HAZARDS=4
 expect "a hazard can be a warning" 0 "::warning title=RustyNES::the ROM depends" \
   test "$rom" STUB_HAZARDS=4 INPUT_HAZARDS=warn

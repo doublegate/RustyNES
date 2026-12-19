@@ -1103,6 +1103,11 @@ mod tests {
         for held in 0..6 {
             for first in 0..6 {
                 for last in 0..6 {
+                    // Picking a run never leaves Merge disabled, one that goes
+                    // past the branch's end included.
+                    if let Some(picked) = mergeable((first, last.max(first)), held) {
+                        assert!(can_merge(picked, held), "{first}-{last} of {held}");
+                    }
                     let frames = (first..=last).count();
                     let copied = (first..=last).filter(|&f| f < held).count();
                     let whole = frames > 0 && copied == frames;

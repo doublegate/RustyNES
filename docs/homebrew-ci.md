@@ -141,7 +141,9 @@ jobs:
 | `output` | | a directory for the pictures, the audio and `hazards.json` |
 
 Paths are relative to the workspace and must stay inside it, symbolic links
-included; `output` follows the rule [above](#where-output-goes). Both commands run even if the first fails.
+included; `output` follows the rule [above](#where-output-goes). Both commands run even if the
+first fails, and the step's exit code is the one of a command that could not run
+before that of a check that failed.
 
 **What it installs.** RustyNES is built from the action's own commit, so the SHA
 in your `uses:` line pins it, together with the Rust toolchain

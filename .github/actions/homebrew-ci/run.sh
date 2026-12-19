@@ -63,7 +63,7 @@ fresh() {
   local at=$resolved
   while [[ ! -e $at ]]; do at=${at%/*}; done
   [[ -d $at ]] || fail "$1 must be a new or empty directory"
-  [[ ! -e $resolved || (-d $resolved && -z $(ls -A -- "$resolved")) ]] ||
+  [[ ! -e $resolved || (-d $resolved && -z $(find "$resolved" -mindepth 1 -maxdepth 1 -printf x -quit)) ]] ||
     fail "$1 must be a new or empty directory"
 }
 
@@ -180,7 +180,11 @@ run_tests() {
   if [[ $hazards != off ]]; then
     find_hazards || second=$?
   fi
-  return $((first != 0 ? first : second))
+  # 4 is a check that failed; anything else means one did not run, and says more.
+  if [[ $first == 0 || ($first == 4 && $second != 0) ]]; then
+    first=$second
+  fi
+  return "$first"
 }
 
 case ${1:-} in

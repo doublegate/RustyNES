@@ -125,13 +125,36 @@ impl Event {
     }
 }
 
-/// Something only one of two runs did.
+/// Which of two runs did something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The reference run.
+    Reference,
+    /// The other run.
+    Other,
+    /// Both, but not the same thing: they jammed at different instructions.
+    Both,
+}
+
+impl By {
+    /// The name in the JSON report.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Reference => "reference",
+            Self::Other => "other",
+            Self::Both => "both",
+        }
+    }
+}
+
+/// Something two runs did not both do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OneSided {
     /// What it was.
     pub event: Event,
-    /// The reference run did it; otherwise, the other run.
-    pub reference: bool,
+    /// Who did it.
+    pub by: By,
 }
 
 /// One reported read.
@@ -378,8 +401,7 @@ impl<'a> Run<'a> {
     }
 
     /// The bytes that differ from `other`'s in a RAM page an OAM DMA is about
-    /// to copy, if one of them belongs to a sprite that could be seen; else
-    /// none. A sprite hidden below the screen in both runs (`Y` of `$EF` or
+    /// to copy, of the sprites that could be seen. A sprite hidden below the screen in both runs (`Y` of `$EF` or
     /// more, the usual way to switch one off) may hold anything.
     fn dma_differences(&mut self, other: &mut Run<'_>) -> Vec<(u16, u8, u8)> {
         let Some(page) = self.step.dma_page().filter(|&p| p < 0x20) else {
@@ -389,20 +411,17 @@ impl<'a> Run<'a> {
             let addr = u16::from_be_bytes([page, low]);
             (self.nes.cpu_bus_peek(addr), other.nes.cpu_bus_peek(addr))
         };
-        let mut seen = false;
-        let mut bytes = Vec::new();
-        for low in 0..=0xFF {
-            let (a, b) = peek(low);
-            if a != b {
+        (0..=0xFF)
+            .filter_map(|low| {
+                let (a, b) = peek(low);
                 let (y, other_y) = peek(low & 0xFC);
-                seen |= y < 0xEF || other_y < 0xEF;
-                bytes.push((u16::from_be_bytes([page, low]), a, b));
-            }
-        }
-        if !seen {
-            bytes.clear();
-        }
-        bytes
+                (a != b && (y < 0xEF || other_y < 0xEF)).then_some((
+                    u16::from_be_bytes([page, low]),
+                    a,
+                    b,
+                ))
+            })
+            .collect()
     }
 }
 
@@ -1110,47 +1129,99 @@ struct Aligned<'a> {
     matched: [usize; LEVELS],
     /// Per level, the latest reads of the reference and of this run.
     reads: [[Vec<Read>; 2]; LEVELS],
+    /// Per level: a write differed, so what follows it says nothing more. A
+    /// level whose first difference came too late to be judged is done, and
+    /// must not stand in for the others.
+    closed: [bool; LEVELS],
+}
+
+/// Something one run did that the other has not, for too long.
+struct Overdue {
+    level: usize,
+    place: Place,
+    addr: u16,
+    value: u8,
+    event: Event,
+    by: By,
 }
 
 impl Aligned<'_> {
-    /// Compare what both runs have done by the end of frame `now`.
-    fn check(&mut self, base: &Run<'_>, effects: &Effects, now: u64) -> Option<Hazard> {
-        if let Some((ours, theirs, level)) = self.compare(effects) {
-            return Some(self.hazard(level, &ours, &theirs));
+    /// Compare what both runs have done by the end of frame `now`: the earliest
+    /// difference that either of them made before frame `limit`. Every level is
+    /// looked at, and both for writes that differ and for what only one did.
+    fn check(&mut self, base: &Run<'_>, effects: &Effects, now: u64, limit: u64) -> Option<Hazard> {
+        let differs = self.compare(effects, limit);
+        let overdue = self.overdue(base, effects, now, limit);
+        match (differs, overdue) {
+            (Some(a), Some(b)) => Some(earlier(Some(a), b)),
+            (a, b) => a.or(b),
         }
-        self.overdue(base, effects, now)
     }
 
     /// Something one run did more than [`GRACE`] frames ago that the other still
     /// has not: an [`Event`]. Without this, two runs of which one goes
     /// quiet would have nothing left to compare and look the same.
-    fn overdue(&self, base: &Run<'_>, effects: &Effects, now: u64) -> Option<Hazard> {
-        let late = |place: Place| place.frame + GRACE < now;
-        let writes = (0..LEVELS).find_map(|level| {
+    fn overdue(&self, base: &Run<'_>, effects: &Effects, now: u64, limit: u64) -> Option<Hazard> {
+        let late = |place: Place| place.frame < limit && place.frame + GRACE < now;
+        let open = (0..LEVELS).filter(|&level| !self.closed[level]);
+        let writes = open.filter_map(|level| {
             let ours = effects.writes[level].get(self.matched[level]);
             let theirs = self.effects.writes[level].front();
-            let waiting = |e: Option<&Effect>, reference: bool| {
+            let waiting = |e: Option<&Effect>, by: By| {
                 let e = e.filter(|e| late(e.place))?;
-                Some(if e.cut {
-                    (level, e.place, e.place.pc, 0, Event::Restart, reference)
+                let (addr, value, event) = if e.cut {
+                    (e.place.pc, 0, Event::Restart)
                 } else {
-                    (level, e.place, e.addr, e.value, Event::Write, reference)
+                    (e.addr, e.value, Event::Write)
+                };
+                Some(Overdue {
+                    level,
+                    place: e.place,
+                    addr,
+                    value,
+                    event,
+                    by,
                 })
             };
             // With both present, one is a cut the other has not come to.
-            let (ours, theirs) = (waiting(ours, true), waiting(theirs, false));
-            match theirs {
-                Some((.., Event::Restart, _)) => theirs,
+            let ours = waiting(ours, By::Reference);
+            let theirs = waiting(theirs, By::Other);
+            match &theirs {
+                Some(e) if e.event == Event::Restart => theirs,
                 _ => ours.or(theirs),
             }
         });
-        let jams = || match (base.jammed, self.run.jammed) {
+        let jam = |level: usize, place: Place, by: By| Overdue {
+            level,
+            place,
+            addr: place.pc,
+            value: 0,
+            event: Event::Jam,
+            by,
+        };
+        let jams = match (base.jammed, self.run.jammed) {
             (Some(a), Some(b)) if a.pc == b.pc => None,
-            (Some(a), _) if late(a) => Some((effects.slot(), a, a.pc, 0, Event::Jam, true)),
-            (_, Some(b)) if late(b) => Some((self.effects.slot(), b, b.pc, 0, Event::Jam, false)),
+            (Some(a), Some(b)) if late(a) || late(b) => Some(jam(effects.slot(), a, By::Both)),
+            (Some(a), None) if late(a) => Some(jam(effects.slot(), a, By::Reference)),
+            (None, Some(b)) if late(b) => Some(jam(self.effects.slot(), b, By::Other)),
             _ => None,
         };
-        let (level, at, addr, value, event, reference) = writes.or_else(jams)?;
+        writes
+            .chain(jams)
+            .map(|e| self.overdue_hazard(effects, &e))
+            .reduce(|a, b| earlier(Some(a), b))
+    }
+
+    /// The hazard behind something only one run did.
+    fn overdue_hazard(&self, effects: &Effects, what: &Overdue) -> Hazard {
+        let &Overdue {
+            level,
+            place: at,
+            addr,
+            value,
+            event,
+            by,
+        } = what;
         // Each run's latest reads: those its writes used, then those since.
         let mut reads = self.reads[level].clone();
         let mut add = |side: usize, more: &[Read]| {
@@ -1168,17 +1239,17 @@ impl Aligned<'_> {
         for e in self.effects.writes[level].iter().take(1) {
             add(1, &e.reads);
         }
-        if reference || event != Event::Write {
+        if by == By::Reference || event != Event::Write {
             add(1, &self.effects.pending[level]);
         }
-        if !reference || event != Event::Write {
+        if by == By::Other || event != Event::Write {
             add(0, &effects.pending[level]);
         }
         let named = blame(&reads[0], &reads[1]);
         let (address, place, value, other) = named.map_or((addr, at, value, value), |(x, y)| {
             (x.addr, x.place, x.value, y.value)
         });
-        Some(Hazard {
+        Hazard {
             kind: Kind::Alignment,
             located: true,
             address,
@@ -1191,16 +1262,21 @@ impl Aligned<'_> {
             waited: named
                 .filter(|(x, y)| x.value == y.value)
                 .map(|(x, y)| (x.count, y.count)),
-            one_sided: Some(OneSided { event, reference }),
+            one_sided: Some(OneSided { event, by }),
             shown: Some(at).filter(|&p| p != place),
-        })
+        }
     }
 
     /// Match this run's new writes against the reference's, up to the first
     /// that differs.
-    fn compare(&mut self, base: &Effects) -> Option<(Effect, Effect, usize)> {
+    ///
+    /// A level is followed to its own first difference, whatever the others
+    /// have. One that both runs made at `limit` or later is not reported.
+    fn compare(&mut self, base: &Effects, limit: u64) -> Option<Hazard> {
+        let mut first = None;
         for level in 0..LEVELS {
-            while let Some(ours) = base.writes[level].get(self.matched[level])
+            while !self.closed[level]
+                && let Some(ours) = base.writes[level].get(self.matched[level])
                 && let Some(theirs) = self.effects.writes[level].front()
             {
                 // One run was cut off here and the other did more first: skip
@@ -1227,15 +1303,21 @@ impl Aligned<'_> {
                 let [a, b] = &mut self.reads[level];
                 ours.reads.iter().for_each(|r| remember(a, *r));
                 theirs.reads.iter().for_each(|r| remember(b, *r));
-                if (ours.place.pc, ours.addr, ours.value)
-                    != (theirs.place.pc, theirs.addr, theirs.value)
+                // Two cuts are the same event, wherever each handler let go.
+                if !ours.cut
+                    && (ours.place.pc, ours.addr, ours.value)
+                        != (theirs.place.pc, theirs.addr, theirs.value)
                 {
-                    return Some((ours.clone(), theirs, level));
+                    self.closed[level] = true;
+                    if ours.place.frame.min(theirs.place.frame) < limit {
+                        first = Some(earlier(first, self.hazard(level, ours, &theirs)));
+                    }
+                    break;
                 }
                 self.matched[level] += 1;
             }
         }
-        None
+        first
     }
 
     /// The hazard behind two writes that differ.
@@ -1288,6 +1370,7 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
                 effects: Effects::default(),
                 matched: [0; LEVELS],
                 reads: Default::default(),
+                closed: [false; LEVELS],
             });
         }
     }
@@ -1302,9 +1385,7 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
                 other.effects.record(&other.run.step);
             }
             // They were only run on to match those: what is new is not judged.
-            if let Some(hazard) = other.check(&base, &base_effects, now)
-                && hazard.shown.unwrap_or(hazard.place).frame < opts.frames
-            {
+            if let Some(hazard) = other.check(&base, &base_effects, now, opts.frames) {
                 first = Some(earlier(first, hazard));
             }
         }
@@ -1401,7 +1482,8 @@ pub fn render(name: &str, report: &Report) -> String {
                     ..
                 } if h.address == h.place.pc => match event {
                     Event::Restart => ", where a handler drops what it interrupted,",
-                    _ => ", an instruction that jams the CPU,",
+                    Event::Jam => ", an instruction that jams the CPU,",
+                    Event::Write => " read",
                 },
                 _ => " read",
             },
@@ -1431,8 +1513,11 @@ pub fn render(name: &str, report: &Report) -> String {
                 (Event::Write, true) => "it was written",
                 (Event::Write, false) => "the write it led to was made",
             };
-            let whose = if one.reference { "reference" } else { "other" };
-            let _ = writeln!(out, "    {what} in the {whose} run only");
+            let whose = match one.by {
+                By::Both => "in both runs, at different instructions".to_owned(),
+                by => format!("in the {} run only", by.id()),
+            };
+            let _ = writeln!(out, "    {what} {whose}");
         }
         if let Some(p) = h.shown {
             let _ = writeln!(
@@ -1485,7 +1570,7 @@ pub fn to_json(name: &str, report: &Report) -> String {
             "waited": h.waited.map(<[u64; 2]>::from),
             "one_sided": h.one_sided.map(|o| serde_json::json!({
                 "event": o.event.id(),
-                "run": if o.reference { "reference" } else { "other" },
+                "run": o.by.id(),
             })),
             "shown": h.shown.or_else(|| (!h.located).then_some(h.place)).map(place),
         })
@@ -2038,6 +2123,24 @@ mod tests {
         assert_eq!(h.shown.unwrap().pc, 0x8010);
     }
 
+    /// The bytes of sprites that cannot be seen are not looked into when
+    /// another sprite of the page can.
+    #[test]
+    fn hidden_sprites_are_no_candidates() {
+        // Y of every sprite $FE, then sprite 1's $20, and an OAM DMA. The other
+        // three bytes of each are left as they were.
+        let code = [
+            0xA9, 0xFE, 0xA2, 0x00, 0x9D, 0x00, 0x02, 0xE8, 0xE8, 0xE8, 0xE8, 0xD0, 0xF7, 0xA9,
+            0x20, 0x8D, 0x04, 0x02, 0xA9, 0x02, 0x8D, 0x14, 0x40, 0x4C, 0x17, 0x80,
+        ];
+        let filled: Vec<_> = (0..0x0800).map(|a| (a, 0xFF)).collect();
+        let pair = run_pair(&program(&code), &short(), Change::Ram(&filled), u64::MAX).unwrap();
+        let candidates: Vec<u16> = pair.touched.iter().map(|t| t.addr).collect();
+        assert_eq!(candidates, [0x0205, 0x0206, 0x0207]);
+        let h = located_in(&code);
+        assert_eq!((h.address, h.dma), (0x0205, true));
+    }
+
     /// An instruction's floating reads are flipped together, so its first is
     /// the one named.
     #[test]
@@ -2064,9 +2167,13 @@ mod tests {
         let mut cut = Effects::default();
         cut.record(&entry(0xF0));
         cut.record(&step(0xFF, &[(false, 0x8000, 0x9A)])); // TXS
-        for reference in [true, false] {
+        for by in [By::Reference, By::Other] {
             let (mut ours, mut theirs) = (Effects::default(), Effects::default());
-            let side = if reference { &mut ours } else { &mut theirs };
+            let side = if by == By::Reference {
+                &mut ours
+            } else {
+                &mut theirs
+            };
             side.writes[0].clone_from(&cut.writes[0]);
             let aligned = Aligned {
                 name: "another".to_owned(),
@@ -2074,12 +2181,15 @@ mod tests {
                 effects: theirs,
                 matched: [0; LEVELS],
                 reads: Default::default(),
+                closed: [false; LEVELS],
             };
             let base = Run::new(nes(), &[]);
-            assert_eq!(aligned.overdue(&base, &ours, GRACE), None);
-            let h = aligned.overdue(&base, &ours, GRACE + 1).expect("overdue");
+            assert_eq!(aligned.overdue(&base, &ours, GRACE, 1), None);
+            let h = aligned
+                .overdue(&base, &ours, GRACE + 1, 1)
+                .expect("overdue");
             let event = Event::Restart;
-            assert_eq!(h.one_sided, Some(OneSided { event, reference }));
+            assert_eq!(h.one_sided, Some(OneSided { event, by }));
             assert!(!h.written && h.address == h.place.pc);
             let report = Report {
                 frames: 1,
@@ -2091,6 +2201,141 @@ mod tests {
             assert!(render("x", &report).contains("drops what it interrupted"));
             assert!(to_json("x", &report).contains("\"event\": \"restart\""));
         }
+    }
+
+    /// Both runs drop the main program, from different instructions: that is
+    /// timing, and not a write of $00 to $0000. What they do next is compared.
+    #[test]
+    fn two_restarts_are_the_same_event() {
+        let image = rom("clean");
+        let nes = || console(&image, PowerOnRam::Zeroed).unwrap();
+        let cut = |pc: u16, next: u8| {
+            let mut effects = Effects::default();
+            effects.record(&entry(0xF0));
+            let mut txs = step(0xFF, &[(false, pc, 0x9A)]);
+            txs.place.pc = pc;
+            effects.record(&txs);
+            let store = [(false, 0x8000, 0x8D), (true, 0x2000, next)];
+            effects.record(&step(0xFF, &[(false, 0x8000, 0xA9)]));
+            effects.record(&step(0xFF, &store));
+            effects
+        };
+        let compared = |next: u8| {
+            let mut aligned = Aligned {
+                name: "another".to_owned(),
+                run: Run::new(nes(), &[]),
+                effects: cut(0x9000, next),
+                matched: [0; LEVELS],
+                reads: Default::default(),
+                closed: [false; LEVELS],
+            };
+            aligned.check(&Run::new(nes(), &[]), &cut(0x8000, 1), 1, 1)
+        };
+        assert_eq!(compared(1), None);
+        let h = compared(2).expect("what followed differs");
+        assert_eq!((h.address, h.value, h.other), (0x2000, 1, 2));
+    }
+
+    /// Two runs that jam at different instructions both jammed.
+    #[test]
+    fn two_different_jams_are_both_reported() {
+        // BPL +1, JAM, JAM.
+        let image = after_the_race(&[0x10, 0x01, 0x02, 0x02]);
+        let options = short();
+        let h = find_alignment(&image, &options)
+            .unwrap()
+            .0
+            .expect("a hazard");
+        let by = By::Both;
+        let event = Event::Jam;
+        assert_eq!(h.one_sided, Some(OneSided { event, by }));
+        assert_eq!((h.address, h.place.pc), (0x2002, 0x801E));
+        let report = find(&image, &options).unwrap();
+        let text = render("x", &report);
+        assert!(
+            text.contains("the CPU jammed in both runs, at different instructions"),
+            "{text}"
+        );
+        assert!(to_json("x", &report).contains("\"run\": \"both\""));
+    }
+
+    /// What the frames after the last one asked for find, as `find_alignment`
+    /// runs them, in two runs that did `ours` and `theirs`: a write per entry,
+    /// as its level, frame and value.
+    fn found_in_the_grace(
+        limit: u64,
+        ours: &[(usize, u64, u8)],
+        theirs: &[(usize, u64, u8)],
+    ) -> Option<Hazard> {
+        let image = rom("clean");
+        let run = || Run::new(console(&image, PowerOnRam::Zeroed).unwrap(), &[]);
+        let effects = |writes: &[(usize, u64, u8)]| {
+            let mut effects = Effects::default();
+            for (i, &(level, frame, value)) in writes.iter().enumerate() {
+                effects.writes[level].push_back(Effect {
+                    place: Place {
+                        pc: 0x8000,
+                        frame,
+                        cycle: frame * 100 + i as u64,
+                    },
+                    addr: 0x0010 + u16::try_from(level).unwrap(),
+                    value,
+                    reads: Vec::new(),
+                    cut: false,
+                });
+            }
+            effects
+        };
+        let (base, ours) = (run(), effects(ours));
+        let mut aligned = Aligned {
+            name: "another".to_owned(),
+            run: run(),
+            effects: effects(theirs),
+            matched: [0; LEVELS],
+            reads: Default::default(),
+            closed: [false; LEVELS],
+        };
+        (limit + 1..=limit + GRACE + 1).find_map(|now| aligned.check(&base, &ours, now, limit))
+    }
+
+    /// A mismatch that is too late to judge must not keep the other streams
+    /// from being looked at: nor one level another, nor a write that differs
+    /// one that only one run made.
+    #[test]
+    fn a_late_mismatch_hides_nothing() {
+        let late = |value: u8| (0..20).map(move |i| (0, 10 + u64::from(i), value + i));
+        let with = |value: u8, more: &[(usize, u64, u8)]| {
+            let mut all: Vec<_> = late(value).collect();
+            all.extend(more);
+            all
+        };
+        assert_eq!(found_in_the_grace(10, &with(1, &[]), &with(2, &[])), None);
+        let address = |level: usize| 0x0010 + u16::try_from(level).unwrap();
+        for level in 1..LEVELS {
+            // An interrupt's write that differs, the last frame asked for.
+            let (a, b) = (with(1, &[(level, 9, 5)]), with(2, &[(level, 9, 6)]));
+            let h = found_in_the_grace(10, &a, &b).expect("a write differs");
+            assert_eq!((h.address, h.place.frame), (address(level), 9));
+            assert_eq!((h.value, h.other, h.one_sided), (5, 6, None));
+            // One that only one of the runs made.
+            let only = with(1, &[(level, 9, 5)]);
+            let none = with(2, &[]);
+            for (a, b, by) in [(&only, &none, By::Reference), (&none, &only, By::Other)] {
+                let h = found_in_the_grace(10, a, b).expect("only one run made it");
+                assert_eq!((h.address, h.place.frame), (address(level), 9));
+                assert_eq!(h.one_sided.unwrap().by, by);
+            }
+        }
+        // Of two in range, the earlier, whichever level or kind it is of.
+        let (a, b) = ([(0, 9, 1), (1, 8, 5)], [(0, 9, 2), (1, 8, 6)]);
+        let h = found_in_the_grace(10, &a, &b).unwrap();
+        assert_eq!((h.address, h.place.frame), (0x0011, 8));
+        let h = found_in_the_grace(10, &[(0, 9, 1), (1, 1, 5)], &[(0, 9, 2)]).unwrap();
+        assert_eq!((h.address, h.place.frame), (0x0011, 1));
+        // What only one run did is judged by the same limit.
+        assert_eq!(found_in_the_grace(10, &[(1, 10, 5)], &[]), None);
+        // A write in range is judged, also if the other run made its own later.
+        assert!(found_in_the_grace(10, &[(0, 10, 1)], &[(0, 9, 2)]).is_some());
     }
 
     /// The frames run after the last one asked for are there to match what was

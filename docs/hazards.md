@@ -160,8 +160,10 @@ that a program depends on the alignment, not whether its author meant it to.
 Doing nothing is compared too. Something one run did, a write, a CPU jam or a
 handler that dropped what it interrupted, that the other still has not done
 **8 frames** later is reported as done by one run only. The runs go on for that
-long after the frames asked for, so that the last of those get the same chance;
-what a run first does in that time is not judged. Two runs that never differ in a write, and neither
+long after the frames asked for, so that the last of those get the same chance.
+A difference that both runs made in that time is not judged, and ends only its
+own stream: the others are still followed. Of several found, the earliest is
+reported. Two runs that never differ in a write, and neither
 of which jams, are the same to this tool even if they end in different loops.
 
 ## JSON
@@ -184,7 +186,7 @@ Each hazard has `kind`, `located` (if false, `address`, `read`, `value` and
 `other_value` (the byte in the reference run and in the other),
 `other_configuration`, `oam_dma`, `written` (no read explains it: `address` is
 the write that differed), `waited` (the two read counts, or null), `one_sided` (null, or the
-`event`, `write`, `jam` or `restart`, that only one `run`, `reference` or `other`, did) and `shown`
+`event`, `write`, `jam` or `restart`, that only one `run`, `reference` or `other`, did; `both` if they jammed at different instructions) and `shown`
 (where the dependence first had an effect, or null if at the read itself).
 Frames count from 0 and are the frames completed before the instruction.
 
