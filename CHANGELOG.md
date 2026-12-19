@@ -86,6 +86,11 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **A movie, TAStudio or netplay could cost you a cartridge save.** Each of them
+  replaces the game's save memory. If the save file could not be written first
+  (a full disk, a read-only folder), it started anyway, and the progress since
+  the last save was gone. It is now refused, with the reason, and the save is
+  kept in memory until it can be written. Earlier releases are affected.
 - **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
   `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
 - **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down
