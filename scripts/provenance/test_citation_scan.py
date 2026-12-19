@@ -25,6 +25,15 @@ RECORD = """## 1. Derived
 | --- | --- | --- |
 | `crates/x/src/row.rs`, `src/second.rs` | FCEUX | a table |
 | `bare.rs` (a board) | GeraNES | consulted |
+|`crates/x/src/tight.rs`|FCEUX|no spaces round the pipes|
+
+## 7. Test ROMs
+
+| File | Emulator |
+| --- | --- |
+| `crates/x/src/elsewhere.rs` | FCEUX, in a table that records no provenance |
+
+## 9. Open attribution questions
 
 ### Found by the wider scan (a question, last in the document)
 
@@ -70,6 +79,38 @@ class Scan(unittest.TestCase):
             self.found(), {("crates/x/src/a.rs", "unnamed"), ("crates/x/src/b.rs", "unnamed")}
         )
 
+    def test_a_trailing_comment_is_found_however_it_is_spaced(self) -> None:
+        for n, tail in enumerate((" // ", "\t// ", "\t//", " //", " /// ")):
+            name = f"crates/x/src/t{n}.rs"
+            self.put(name, f"let x = 1;{tail}ported from puNES\n")
+            self.assertIn((name, "puNES"), self.found(), repr(tail))
+        self.put("scripts/t.lua", "x = 1 --ported from puNES\n")
+        self.put("scripts/u.lua", "--[[ The order\nis ported from puNES\n]]\n")
+        self.assertLessEqual({("scripts/t.lua", "puNES"), ("scripts/u.lua", "puNES")}, self.found())
+
+    def test_a_marker_inside_a_word_or_a_url_is_not_a_comment(self) -> None:
+        self.put("crates/x/src/a.rs", 'let u = "https://x.example/ ported from puNES";\n')
+        self.put("scripts/a.sh", "echo a#ported from puNES\n")
+        self.assertEqual(self.found(), set())
+
+    def test_a_name_is_found_at_the_start_of_a_sentence(self) -> None:
+        for n, (word, emu) in enumerate(
+            {"Ares": "higan/ares", "Higan": "higan/ares", "Bsnes": "higan/ares", "Punes": "puNES",
+             "MESEN2": "Mesen", "Nestopia": "Nestopia"}.items()
+        ):  # fmt: skip
+            self.put(f"docs/n{n}.md", f"{word} is what `Core/Foo.cpp` follows.\n")
+            self.assertIn((f"docs/n{n}.md", emu), self.found(), word)
+        self.put(
+            "docs/z.md", "The squares, flares and mame-like fares, ported from a shares list.\n"
+        )
+        self.assertNotIn("docs/z.md", {f for f, _ in self.found()})
+
+    def test_a_provenance_line_settles_code_but_never_a_document(self) -> None:
+        self.put(
+            "docs/a.md", "# A\n\nProvenance: the idea is from Mesen2.\n\nPorted from Mesen2.\n"
+        )
+        self.assertIn(("docs/a.md", "Mesen"), self.found())
+
     def test_the_docs_tree_is_scanned_by_paragraph_and_row(self) -> None:
         self.put("docs/deep/a.md", "It follows the\n`FooBar::DoIt` of Mesen2.\n")
         self.put("docs/b.md", "| ported from | x |\n| Mesen2 | y |\n")
@@ -111,6 +152,15 @@ class Scan(unittest.TestCase):
         self.put("crates/x/src/bare.rs", "// ported from GeraNES\n\n// ported from FCEUX\n")
         self.assertEqual(self.found(), {("crates/x/src/bare.rs", "FCEUX")})
 
+    def test_only_a_provenance_table_settles_and_its_spacing_does_not_matter(self) -> None:
+        for name in ("tight", "elsewhere"):
+            self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
+        self.assertEqual(self.found(), {("crates/x/src/elsewhere.rs", "FCEUX")})
+
+    def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
+        self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "Mesen")})
+
     def test_a_row_that_only_asks_settles_nothing(self) -> None:
         self.put("crates/x/src/asked.rs", "// ported from puNES\n")
         self.assertEqual(self.found(), {("crates/x/src/asked.rs", "puNES")})
@@ -136,10 +186,16 @@ class Scan(unittest.TestCase):
 
     def test_every_open_line_is_in_section_9(self) -> None:
         record = (cs.ROOT / cs.RECORD).read_text(encoding="utf-8")
-        section = record.split(f"\n{cs.OPEN_HEADING}", 1)[1].split("\n### ", 1)[0]
-        for (name, _), kind in cs.read_reviewed(cs.REVIEWED).items():
+        asked = cs.open_rows(record)
+        for (name, emu), kind in cs.read_reviewed(cs.REVIEWED).items():
             if kind == "open":
-                self.assertIn(f"`{name}`", section)
+                self.assertIn((name, emu), asked)
+
+    def test_an_open_row_names_both_the_file_and_the_emulator(self) -> None:
+        self.assertEqual(
+            cs.open_rows(RECORD + "\n## 10. Later\n\n| `b.rs` | FCEUX | not a question |\n"),
+            {("crates/x/src/asked.rs", "puNES")},
+        )
 
 
 if __name__ == "__main__":

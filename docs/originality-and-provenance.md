@@ -686,7 +686,7 @@ under `docs/`. It reads only files tracked here, and no emulator source was
 opened for it.
 
 It leaves out what a `// Provenance:` header or a table row in this document
-already names. What remained (120 pairs of a file and an emulator) was triaged
+already names. What remained (135 pairs of a file and an emulator) was triaged
 from our own comments into `scripts/provenance/citation_reviewed.tsv`, one line
 and one reason each, for human review. CI runs the scan on every change and
 fails on a citation that is in neither place, and on a listed one that
