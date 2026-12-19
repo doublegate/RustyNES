@@ -543,11 +543,14 @@ It is a **derivative work** of GPL-licensed NES emulators: it incorporates code
 derived from **Mesen2** (GPL-3.0-or-later), for 25 mapper files from **GeraNES**
 (GPL-3.0-only), and, for a few subsystems, from
 **puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). The GeraNES-derived
-files are why the whole is version 3 without "or later", as it was called from
-v2.2.9 to v3.7.6; the project's other files stay GPL-3.0-or-later
-([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)). An earlier version
-described that code as "oracle cross-checks" and licensed it MIT/Apache-2.0,
-which was wrong; after a NESdev community review the project was relicensed and
+files are why the whole is version 3 without the "or later" it had from v2.2.9 to
+v3.7.6 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+Every other file keeps its own terms: most of the project's own are
+GPL-3.0-or-later, some add another licence or have a different one. To reuse a
+single file, read its header or its entry in [`REUSE.toml`](REUSE.toml).
+
+An earlier version described the derived code as "oracle cross-checks" and
+licensed the project MIT/Apache-2.0, which was wrong; after a NESdev community review the project was relicensed and
 every derivation credited in
 [`docs/originality-and-provenance.md`](docs/originality-and-provenance.md) and
 [`NOTICE`](NOTICE) ([ADR 0036](docs/adr/0036-relicense-gplv3-derivative-work.md)).

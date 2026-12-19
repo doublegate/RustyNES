@@ -518,36 +518,39 @@ fn every_exact_reuse_path_exists() {
 }
 
 /// The SPDX line of a source file's header, if its first line is one.
-fn spdx_line(root: &Path, file: &str) -> Option<String> {
+fn spdx_line(text: &str) -> Option<&str> {
     // In two pieces, so that `reuse lint` does not read this line as a licence.
-    let tag = concat!("// SPDX-License", "-Identifier: ");
-    let text = fs::read_to_string(root.join(file)).expect("read source");
     text.lines()
-        .next()
-        .and_then(|l| l.strip_prefix(tag))
-        .map(str::to_owned)
+        .next()?
+        .strip_prefix(concat!("// SPDX-License", "-Identifier: "))
 }
 
-/// The `// Provenance:` comment of a source file, unwrapped to one line, or
-/// nothing. The module doc (`//!`) right under it is a different text.
+/// The text of a source file's `// Provenance:` header, or nothing.
+///
+/// The rule is the one `header_text` in `scripts/provenance/citation_scan.py`
+/// follows, and `header_cases.toml` beside it holds the cases both are tested on.
 fn header_block(text: &str) -> String {
-    let from_header = text
-        .lines()
-        .enumerate()
-        .skip_while(|(_, l)| !l.starts_with("// Provenance:"));
-    let mut out = String::new();
-    for (n, line) in from_header {
-        // The header starts in the first comment block, as `files_with_header` reads it.
-        if out.is_empty() && n >= 8 {
-            break;
-        }
-        let Some(rest) = line.strip_prefix("// ") else {
-            break;
-        };
-        out.push_str(rest.trim());
-        out.push(' ');
-    }
-    out
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(start) = lines
+        .iter()
+        .take(8)
+        .position(|l| l.starts_with("// Provenance:"))
+    else {
+        return String::new();
+    };
+    lines[start..]
+        .iter()
+        .map_while(|l| {
+            if *l == "//" {
+                Some("")
+            } else {
+                l.strip_prefix("// ")
+            }
+        })
+        .map(|l| l.trim().trim_start_matches(['/', '#', '-', '!']).trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Whether an SPDX expression lets its file or crate be used under GPL version
@@ -575,11 +578,15 @@ fn binds_to_v3_only(expr: &str) -> bool {
                 assert_eq!(t.next(), Some(")"), "an unclosed parenthesis");
                 v
             }
-            Some(id) => id == "GPL-3.0-only",
-            None => panic!("an SPDX expression ends where a licence belongs"),
+            Some(id) if !["AND", "OR", "WITH", ")"].contains(&id) => id == "GPL-3.0-only",
+            _ => panic!("an SPDX expression ends where a licence belongs"),
         };
         if t.next_if_eq(&"WITH").is_some() {
-            t.next();
+            let exception = t.next();
+            assert!(
+                exception.is_some_and(|e| !["AND", "OR", "WITH", "(", ")"].contains(&e)),
+                "WITH is not followed by an exception"
+            );
         }
         inner
     }
@@ -612,13 +619,39 @@ fn spdx_expressions_bind_as_and_and_or_say() {
 }
 
 #[test]
-fn a_wrapped_header_is_read_whole_and_the_module_doc_is_not_part_of_it() {
-    let text = "// X\n//\n// Provenance: from GeraNES\n// (GPL-3.0-only).\n//! Not FCEUX.\n";
-    assert_eq!(
-        header_block(text),
-        "Provenance: from GeraNES (GPL-3.0-only). "
-    );
-    assert_eq!(header_block("//! See the `// Provenance:` headers.\n"), "");
+fn a_malformed_spdx_expression_is_refused() {
+    for expr in [
+        "",
+        "GPL-3.0-only WITH",
+        "GPL-3.0-only WITH AND MIT",
+        "GPL-3.0-only AND",
+        "AND MIT",
+        "(GPL-3.0-only",
+        "GPL-3.0-only MIT",
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| binds_to_v3_only(expr)).is_err(),
+            "{expr:?} was read"
+        );
+    }
+}
+
+#[test]
+fn the_text_of_a_header() {
+    let cases = fs::read_to_string(workspace_root().join("scripts/provenance/header_cases.toml"))
+        .expect("read header_cases.toml");
+    let cases: toml::Table = toml::from_str(&cases).expect("header_cases.toml parses");
+    let cases = cases["case"].as_array().expect("[[case]] tables");
+    assert!(cases.len() >= 11, "found only {} cases", cases.len());
+    for case in cases {
+        let field = |k: &str| case[k].as_str().expect("a string");
+        assert_eq!(
+            header_block(field("source")),
+            field("header"),
+            "{}",
+            field("name")
+        );
+    }
 }
 
 /// ADR 0054 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
@@ -641,7 +674,7 @@ fn every_geranes_derived_file_is_gpl_3_only() {
             .replace('\\', "/");
         let text = fs::read_to_string(path).expect("read source");
         let credit = header_block(&text).contains("GeraNES (GPL-3.0-only)");
-        let spdx = spdx_line(&root, &file);
+        let spdx = spdx_line(&text);
         let recorded = annotations
             .iter()
             .rev()
@@ -651,7 +684,7 @@ fn every_geranes_derived_file_is_gpl_3_only() {
         if credit {
             credited += 1;
         }
-        if only(spdx.as_deref()) != credit || only(recorded) != credit {
+        if only(spdx) != credit || only(recorded) != credit {
             problems.push(format!(
                 "{file}: credits GeraNES: {credit}; SPDX line {spdx:?}; REUSE.toml {recorded:?}"
             ));
@@ -673,6 +706,8 @@ struct Crate {
     name: String,
     licence: String,
     deps: BTreeSet<String>,
+    /// Its own files that are version 3 only.
+    v3_only_files: Vec<String>,
 }
 
 /// Reads one manifest. `workspace` is the root manifest, which a crate inherits
@@ -721,102 +756,213 @@ fn read_crate(m: &toml::Table, workspace: &toml::Table) -> Crate {
         name,
         licence,
         deps,
+        v3_only_files: Vec::new(),
     }
 }
 
-/// (crate, dependency) pairs where the dependency is version 3 only and the
-/// crate does not say so.
-fn claims_more_than_its_dependencies(crates: &[Crate]) -> Vec<(&str, &str)> {
+/// (crate, what it holds or links) pairs where a version-3-only file or
+/// dependency sits in or under a crate that does not say so.
+fn claims_too_much(crates: &[Crate]) -> Vec<(&str, &str)> {
+    let v3_only = |name: &str| {
+        crates
+            .iter()
+            .any(|c| c.name == name && binds_to_v3_only(&c.licence))
+    };
     crates
         .iter()
         .filter(|c| !binds_to_v3_only(&c.licence))
-        .flat_map(|c| c.deps.iter().map(move |d| (c, d)))
-        .filter_map(|(c, d)| {
-            let dep = crates.iter().find(|x| x.name == *d)?;
-            binds_to_v3_only(&dep.licence).then_some((c.name.as_str(), dep.name.as_str()))
+        .flat_map(|c| {
+            let linked = c.deps.iter().filter(|d| v3_only(d));
+            c.v3_only_files
+                .iter()
+                .chain(linked)
+                .map(move |what| (c.name.as_str(), what.as_str()))
         })
         .collect()
 }
 
-/// The audit below, on planted manifests: the comparison in its first form
-/// missed each of these: it compared whole licence strings, read only `cfg(..)` targets and knew a
-/// crate by its directory (PR #788 review).
+/// The audit below on planted manifests, one row a case. A gap found later is a
+/// new row here. Every row has a crate `mappers` with the licence in the second
+/// column, and a crate `over` with the manifest in the third.
 #[test]
-fn the_crate_licence_audit_catches_planted_cases() {
+#[allow(clippy::too_many_lines)] // A table, meant to grow a row at a time.
+fn every_way_a_crate_can_claim_too_much() {
+    const V3: &str = "\"GPL-3.0-only\"";
+    const LATER: &str = "license = \"GPL-3.0-or-later\"\n";
+    const LINK: &str = "[dependencies]\nmappers = \"1\"";
     let workspace: toml::Table = toml::from_str(
         "[workspace.package]\nlicense = \"GPL-3.0-only\"\n\
          [workspace.dependencies]\nalias = { path = \"m\", package = \"mappers\" }\n",
     )
     .expect("a workspace");
-    let parse = |text: &str| read_crate(&toml::from_str(text).expect("a manifest"), &workspace);
-    let mappers = |licence: &str| {
-        parse(&format!(
-            "[package]\nname = \"mappers\"\nlicense = {licence}\n"
-        ))
-    };
-    let over = |table: &str| {
-        parse(&format!(
-            "[package]\nname = \"over\"\nlicense = \"GPL-3.0-or-later\"\n{table}\n"
-        ))
-    };
-    let path = "[dependencies]\nmappers = { path = \"../elsewhere\" }";
-    for licence in [
-        "\"GPL-3.0-only\"",
-        "\"GPL-3.0-only AND MIT\"",
-        "{ workspace = true }",
+    let linked = ["mappers"].as_slice();
+    let fine: &[&str] = &[];
+    for (case, mappers, over, files, reported) in [
+        ("present", V3, format!("{LATER}{LINK}"), fine, linked),
+        ("not linked", V3, LATER.to_owned(), fine, fine),
+        (
+            "says so itself",
+            V3,
+            format!("license = {V3}\n{LINK}"),
+            fine,
+            fine,
+        ),
+        (
+            "inherits the licence of the whole",
+            V3,
+            format!("license = {{ workspace = true }}\n{LINK}"),
+            fine,
+            fine,
+        ),
+        (
+            "the dependency inherits it",
+            "{ workspace = true }",
+            format!("{LATER}{LINK}"),
+            fine,
+            linked,
+        ),
+        (
+            "compound licence below",
+            "\"GPL-3.0-only AND MIT\"",
+            format!("{LATER}{LINK}"),
+            fine,
+            linked,
+        ),
+        (
+            "compound licence above",
+            V3,
+            format!("license = \"GPL-3.0-only AND MIT\"\n{LINK}"),
+            fine,
+            fine,
+        ),
+        (
+            "a choice that includes or later",
+            V3,
+            format!("license = \"GPL-3.0-only OR GPL-3.0-or-later\"\n{LINK}"),
+            fine,
+            linked,
+        ),
+        (
+            "permissive above",
+            V3,
+            format!("license = \"MIT\"\n{LINK}"),
+            fine,
+            linked,
+        ),
+        (
+            "a target triple",
+            V3,
+            format!("{LATER}[target.wasm32-unknown-unknown.dependencies]\nmappers = \"1\""),
+            fine,
+            linked,
+        ),
+        (
+            "a target cfg, build dependency",
+            V3,
+            format!("{LATER}[target.'cfg(unix)'.build-dependencies]\nmappers = \"1\""),
+            fine,
+            linked,
+        ),
+        (
+            "renamed in the crate",
+            V3,
+            format!("{LATER}[dependencies]\nm = {{ path = \"../m\", package = \"mappers\" }}"),
+            fine,
+            linked,
+        ),
+        (
+            "renamed in the workspace",
+            V3,
+            format!("{LATER}[dependencies]\nalias = {{ workspace = true }}"),
+            fine,
+            linked,
+        ),
+        (
+            "a version 3 only file of its own",
+            V3,
+            LATER.to_owned(),
+            &["src/a.rs"],
+            &["src/a.rs"],
+        ),
+        (
+            "such a file in a crate that says so",
+            V3,
+            format!("license = {V3}"),
+            &["src/a.rs"],
+            fine,
+        ),
     ] {
-        assert_eq!(
-            claims_more_than_its_dependencies(&[mappers(licence), over(path)]),
-            [("over", "mappers")],
-            "{licence}"
-        );
+        let read = |name: &str, body: &str| {
+            let text = format!("[package]\nname = \"{name}\"\n{body}\n");
+            read_crate(&toml::from_str(&text).expect("a manifest"), &workspace)
+        };
+        let mut over = read("over", &over);
+        over.v3_only_files = files.iter().map(|f| (*f).to_owned()).collect();
+        let crates = [read("mappers", &format!("license = {mappers}")), over];
+        let want: Vec<_> = reported.iter().map(|r| ("over", *r)).collect();
+        assert_eq!(claims_too_much(&crates), want, "{case}");
     }
-    for table in [
-        "[target.wasm32-unknown-unknown.dependencies]\nmappers = \"1\"",
-        "[target.'cfg(unix)'.build-dependencies]\nmappers = \"1\"",
-        "[dependencies]\nm = { path = \"../m\", package = \"mappers\" }",
-        "[dependencies]\nalias = { workspace = true }",
-    ] {
-        assert_eq!(
-            claims_more_than_its_dependencies(&[mappers("\"GPL-3.0-only\""), over(table)]),
-            [("over", "mappers")],
-            "{table}"
-        );
-    }
-    // A compound licence that is version 3 only claims nothing too much.
-    let both = parse(&format!(
-        "[package]\nname = \"both\"\nlicense = \"GPL-3.0-only AND MIT\"\n{path}\n"
-    ));
-    let none: [(&str, &str); 0] = [];
-    assert_eq!(
-        claims_more_than_its_dependencies(&[mappers("\"GPL-3.0-only\""), both]),
-        none
-    );
+}
+
+/// Paths git tracks, as `git ls-files` prints them.
+fn tracked(root: &Path, pattern: &str) -> Vec<String> {
+    let out = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["ls-files", "--", pattern])
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git ls-files {pattern}: {out:?}");
+    let list = String::from_utf8(out.stdout).expect("UTF-8 paths");
+    list.lines().map(str::to_owned).collect()
 }
 
 /// A crate that says "or later" neither contains nor links a GPL-3.0-only
-/// file. Reads each manifest's own dependency tables, so a chain of crates is
-/// covered link by link.
+/// file. Reads every manifest we track, in and out of the workspace, so a chain
+/// of crates is covered link by link, and puts each such source file in the
+/// crate whose directory is nearest above it.
 #[test]
 fn no_crate_over_the_mappers_claims_or_later() {
     let root = workspace_root();
-    let manifest = |path: &Path| -> toml::Table {
-        let text = fs::read_to_string(path).expect("read a manifest");
+    let manifest = |path: &str| -> toml::Table {
+        let text = fs::read_to_string(root.join(path)).expect("read a manifest");
         toml::from_str(&text).expect("a manifest parses")
     };
-    let workspace = manifest(&root.join("Cargo.toml"));
-    let crates: Vec<Crate> = fs::read_dir(root.join("crates"))
-        .expect("crates/")
-        .map(|e| e.expect("an entry").path().join("Cargo.toml"))
-        .filter(|p| p.is_file())
-        .map(|p| read_crate(&manifest(&p), &workspace))
-        .collect();
+    let workspace = manifest("Cargo.toml");
+    let (dirs, mut crates): (Vec<String>, Vec<Crate>) = tracked(&root, "*Cargo.toml")
+        .into_iter()
+        // The root manifest has no package; `vendor/` is other people's, under their licences.
+        .filter(|p| p != "Cargo.toml" && !p.starts_with("vendor/"))
+        .map(|p| {
+            let dir = p
+                .strip_suffix("Cargo.toml")
+                .expect("the pattern")
+                .to_owned();
+            let read = read_crate(&manifest(&p), &workspace);
+            (dir, read)
+        })
+        .unzip();
+    let mut placed = 0;
+    for file in tracked(&root, "*.rs") {
+        let text = fs::read_to_string(root.join(&file)).expect("read source");
+        if !spdx_line(&text).is_some_and(binds_to_v3_only) {
+            continue;
+        }
+        let (at, _) = dirs
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| file.starts_with(d.as_str()))
+            .max_by_key(|(_, d)| d.len())
+            .unwrap_or_else(|| panic!("{file} is in no crate"));
+        crates[at].v3_only_files.push(file);
+        placed += 1;
+    }
+    assert_eq!(placed, 25, "the files ADR 0054 names");
     let whole = workspace["workspace"]["package"]["license"].as_str();
     assert_eq!(whole, Some("GPL-3.0-only"), "the whole is version 3 only");
-    let bad = claims_more_than_its_dependencies(&crates);
+    let bad = claims_too_much(&crates);
     assert!(
         bad.is_empty(),
-        "\"or later\" crates over GPL-3.0-only ones: {bad:?}"
+        "\"or later\" crates over GPL-3.0-only code: {bad:?}"
     );
     // The seven ADR 0054 names, and no other.
     let later: BTreeSet<&str> = crates

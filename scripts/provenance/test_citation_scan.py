@@ -12,6 +12,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -171,57 +172,90 @@ class Scan(unittest.TestCase):
             self.found(), {("crates/x/src/a.rs", "puNES"), ("crates/x/src/b.rs", "puNES")}
         )
 
-    def test_a_credit_missing_from_the_header_or_from_section_1_is_reported(self) -> None:
-        header = "// Provenance: the table is derived from FCEUX (GPL-2.0-or-later).\nfn a() {}\n"
-        for name in ("row", "second", "tight"):
-            self.put(f"crates/x/src/{name}.rs", header)
-        rc, out = self.check("# nothing\n")
-        self.assertEqual((rc, cs.miscredited(self.root)), (0, []), out)
-        # The header credit is removed.
-        self.put("crates/x/src/row.rs", "fn a() {}\n")
-        rc, out = self.check("# nothing\n")
-        self.assertEqual(rc, 1)
-        self.assertIn("crates/x/src/row.rs: section 1 credits FCEUX, its header does not", out)
-        self.put("crates/x/src/row.rs", header)
-        # The section 1 credit is removed.
-        self.put(cs.RECORD, RECORD.replace("| FCEUX | a table |", "| puNES | a table |"))
-        self.assertIn(
-            "crates/x/src/row.rs: its header credits FCEUX, section 1 does not",
-            self.check("# nothing\n")[1],
+    def test_the_text_of_a_header(self) -> None:
+        cases = tomllib.loads(
+            Path(__file__).with_name("header_cases.toml").read_text(encoding="utf-8")
         )
+        for case in cases["case"]:
+            with self.subTest(case["name"]):
+                self.assertEqual(cs.header_text("a.rs", case["source"]), case["header"])
+                hashed = case["source"].replace("//", "#")
+                self.assertEqual(cs.header_text("a.sh", hashed), case["header"].replace("//", "#"))
 
-    def test_a_credit_of_two_words_or_of_two_emulators_is_read_whole(self) -> None:
-        for n, (credit, missing) in enumerate(
-            {
-                "Nestopia UE (GPL-2.0-or-later)": ["Nestopia"],
-                "Mesen2 / puNES (GPL-2.0-or-later)": ["Mesen", "puNES"],
-                "Mesen2, puNES and Nestopia UE (GPL)": ["Mesen", "Nestopia", "puNES"],
-                "Mesen2 (MIT), unlike puNES": ["Mesen"],
-            }.items()
-        ):
-            name = f"crates/x/src/c{n}.rs"
-            self.put(name, f"// Provenance: the table is derived from {credit}.\nfn a() {{}}\n")
-            self.assertEqual(
-                [x for x in cs.miscredited(self.root) if x.startswith(f"{name}:")],
-                [f"{name}: its header credits {e}, section 1 does not" for e in missing],
-            )
+    def test_every_way_a_credit_can_be_written_or_lost(self) -> None:
+        """The credit check, one row a case. A gap found later is a new row here.
 
-    def test_a_disclaimer_in_the_header_is_not_the_credit_of_section_1(self) -> None:
-        self.put(
-            "crates/x/src/row.rs",
-            "// Provenance: derived from puNES (GPL-2.0-or-later), not from FCEUX.\nfn a() {}\n",
-        )
-        self.assertIn(
-            "crates/x/src/row.rs: section 1 credits FCEUX, its header does not",
-            cs.miscredited(self.root),
-        )
+        (case, the header after "// Provenance: ", what section 1 credits, what is reported:
+        "-X" where section 1 credits X and the header does not, "+X" the other way round)
+        """
+        gpl2, gpl3 = "(GPL-2.0-or-later)", "(GPL-3.0-or-later)"
+        for case, header, credited, reported in [
+            ("present", f"derived from FCEUX {gpl2}.", "FCEUX", []),
+            ("present, licence elsewhere", "FCEUX's `a.cpp` (GPL).", "FCEUX", []),
+            ("missing from the header", "our own.", "FCEUX", ["-FCEUX"]),
+            ("missing from section 1", f"derived from FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("another one credited", f"from puNES {gpl2}.", "FCEUX", ["-FCEUX", "+puNES"]),
+            ("two words", f"from Nestopia UE {gpl2}.", "", ["+Nestopia"]),
+            ("possessive", "Mesen2's (GPL) table.", "", ["+Mesen"]),
+            ("list with a slash", f"from Mesen2 / puNES {gpl2}.", "", ["+Mesen", "+puNES"]),
+            ("list with and", f"from Mesen2, puNES and FCEUX {gpl2}.", "Mesen2; FCEUX", ["+puNES"]),
+            ("wrapped before the licence", f"from FCEUX\n// {gpl2}.", "", ["+FCEUX"]),
+            ("wrapped in the list", f"from Mesen2 and\n// FCEUX {gpl2}.", "", ["+FCEUX", "+Mesen"]),
+            ("wrapped at the comma", f"from Mesen2,\n// FCEUX {gpl2}.", "", ["+FCEUX", "+Mesen"]),
+            ("wrapped in the name", f"from Nestopia\n// UE {gpl2}.", "", ["+Nestopia"]),
+            ("after a bare marker", f"see below.\n//\n// From FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("disclaimed", "our own, not from FCEUX.", "FCEUX", ["-FCEUX"]),
+            ("disclaimed with a licence", f"not from FCEUX {gpl2}.", "FCEUX", ["-FCEUX"]),
+            ("disclaimed, and rightly unrecorded", f"not from FCEUX {gpl2}.", "", []),
+            ("disclaimed list", f"not derived from FCEUX or Mesen2 {gpl2}.", "Mesen2", ["-Mesen"]),
+            ("neither and nor", "neither FCEUX nor Mesen2.", "FCEUX; Mesen2", ["-FCEUX", "-Mesen"]),
+            ("wrapped disclaimer", f"not\n// from FCEUX\n// {gpl2}.", "FCEUX", ["-FCEUX"]),
+            ("not this but that", f"not from FCEUX {gpl2} but from Mesen2 {gpl3}.", "", ["+Mesen"]),
+            ("a not about something else", f"not recorded which. From FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("disclaimed and credited", f"not from FCEUX. The rest from FCEUX {gpl2}.", "FCEUX", []),
+            ("compound licence", "from TriCNES (MIT) and Mesen2 (GPL).", "TriCNES", ["+Mesen"]),
+        ]:  # fmt: skip
+            with self.subTest(case):
+                self.put("crates/x/src/a.rs", f"// Provenance: {header}\nfn a() {{}}\n")
+                self.put(
+                    cs.RECORD, f"## 1. Derived\n\n| `crates/x/src/a.rs` | {credited} | a table |\n"
+                )
+                want = [
+                    f"crates/x/src/a.rs: section 1 credits {e[1:]}, its header does not"
+                    if e[0] == "-"
+                    else f"crates/x/src/a.rs: its header credits {e[1:]}, section 1 does not"
+                    for e in reported
+                ]
+                self.assertEqual(sorted(cs.miscredited(self.root)), sorted(want))
+                self.assertEqual(self.check("# nothing\n")[0], 1 if want else 0)
 
-    def test_a_section_1_row_for_a_file_that_is_gone_is_reported(self) -> None:
-        self.put("crates/x/src/row.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
-        self.assertIn(
-            "crates/x/src/second.rs: section 1 names it, and there is no such file",
-            cs.miscredited(self.root),
-        )
+    def test_every_way_section_1_can_name_a_file(self) -> None:
+        """(case, the first cell, a heading above the table, what is reported)"""
+        here = "crates/x/src/a.rs"
+        lost = "section 1 credits FCEUX, its header does not"
+        gone = "section 1 names it, and no one file has that name"
+        self.put(here, "fn a() {}\n")
+        self.put("tests/tool.py", "x = 1\n")
+        for name in ("one", "two"):
+            self.put(f"crates/{name}/src/same.rs", "fn a() {}\n")
+        for case, cell, heading, reported in [
+            ("whole path", f"`{here}`", "", [f"{here}: {lost}"]),
+            ("base name", "`a.rs`", "", [f"{here}: {lost}"]),
+            ("under a subheading", f"`{here}`", "### A part\n\n", [f"{here}: {lost}"]),
+            ("renamed, whole path", "`crates/x/src/b.rs`", "", [f"crates/x/src/b.rs: {gone}"]),
+            ("renamed, base name", "`b.rs`", "", [f"b.rs: {gone}"]),
+            ("a base name two files have", "`same.rs`", "", [f"same.rs: {gone}"]),
+            ("a file the scan does not walk", "`tests/tool.py`", "", [f"tests/tool.py: {lost}"]),
+            ("a document", f"`{cs.RECORD}`", "", []),
+            ("a label", "the `JV001` chip", "", []),
+        ]:
+            with self.subTest(case):
+                self.put(cs.RECORD, f"## 1. Derived\n\n{heading}| {cell} | FCEUX | a table |\n")
+                self.assertEqual(cs.miscredited(self.root), reported)
+
+    def test_a_data_row_with_a_hash_is_not_a_comment(self) -> None:
+        self.put("crates/x/src/t.txt", "1, Game #2 ported from Mesen2\n# Vendored from puNES\n")
+        self.assertEqual(self.found(), {("crates/x/src/t.txt", "puNES")})
 
     def test_an_open_row_may_name_its_file_by_base_name(self) -> None:
         self.put("crates/x/src/bare.rs", "// ported from GeraNES\n")
@@ -240,6 +274,13 @@ class Scan(unittest.TestCase):
             self.assertIn((f"docs/w{n}.md", emu), self.found(), word)
         self.put("docs/x.md", "Ported from `scripts/mesen2_irq_trace.lua`, with softwares.\n")
         self.assertNotIn("docs/x.md", {f for f, _ in self.found()})
+
+    def test_a_disclaimer_in_the_header_settles_nothing(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "// Provenance: our own, not from FCEUX (GPL).\n\n// Ported from FCEUX.\nfn a() {}\n",
+        )
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "FCEUX")})
 
     def test_a_record_row_settles_by_path_crate_path_and_base_name(self) -> None:
         for name in ("row", "second"):
@@ -282,6 +323,7 @@ class Scan(unittest.TestCase):
     def test_check_fails_on_a_new_citation_and_says_not_to_delete_it(self) -> None:
         for name in ("row", "second", "tight"):  # the files section 1 names
             self.put(f"crates/x/src/{name}.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
+        self.put("crates/x/src/bare.rs", "// Provenance: from GeraNES (GPL).\nfn a() {}\n")
         self.put("crates/x/src/a.rs", "// ported from puNES\n")
         rc, out = self.check("# nothing\n")
         self.assertEqual(rc, 1)

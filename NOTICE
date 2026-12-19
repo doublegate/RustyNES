@@ -16,8 +16,8 @@ it is a DERIVATIVE WORK of GPL-licensed NES emulators: it incorporates code
 derived from Mesen2 (GPL-3.0-or-later), for 25 mapper files from GeraNES
 (GPL-3.0-only), and, for several mappers and the FDS drive model, from puNES,
 FCEUX, and Nestopia UE (all GPL-2.0-or-later). The GeraNES-derived files are why
-the whole is not "or later"; every other GPL file stays GPL-3.0-or-later, as its
-header or REUSE.toml says. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for
+the whole is not "or later". Every other file keeps its own terms, which its
+header or REUSE.toml states. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for
 the whole (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md). The
 complete per-file derivation record is in docs/originality-and-provenance.md
 (Section 1). An earlier version of this file incorrectly stated that no GPL
@@ -375,9 +375,10 @@ generated copy of the Bisqwit pass in crates/rustynes-gfx-shaders/src/bisqwit.wg
 * The CRT shaders (CRT-Royale -- TroggleMonkey, GPL-2.0-or-later;
   crt-guest-advanced -- guest.r; Sony Megatron -- MajorPainInTheCactus) are
   single-pass WGSL reimplementations of the upstream multi-pass looks. Whether or
-  not that reimplementation is a derivative work of the shader code, the whole
-  project is GPL-3.0-or-later, so these are covered; they are credited as the
-  looks they reproduce.
+  not that reimplementation is a derivative work of the shader code, RustyNES as
+  a whole is distributed under GPL version 3 only (GPL-3.0-only), which the
+  GPL-2.0-or-later of CRT-Royale allows; the file itself stays GPL-3.0-or-later.
+  They are credited as the looks they reproduce.
 * NTSC-CRT -- EMMIR (LMP88959) -- https://github.com/LMP88959/NTSC-CRT --
   free use, credit appreciated.
 

@@ -2,6 +2,8 @@
 name = "enhanced-rom-validator"
 version = "0.1.0"
 edition = "2021"
+# It links rustynes-mappers (ADR 0054).
+license = "GPL-3.0-only"
 
 [dependencies]
 rustynes-core = { path = "../../../crates/rustynes-core" }
