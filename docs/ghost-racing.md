@@ -83,10 +83,10 @@ To give someone a run, use **Save last run...** and send both files.
 
 | While you race | What happens |
 | --- | --- |
-| You play or import a movie, branch, or open netplay or TAStudio | It is refused and the race goes on. End the run first |
+| You try to play or import a movie, branch, or open netplay or TAStudio | It is greyed out or refused, and the race goes on. End the run first |
 | You start another race, or restart this one | The unfinished run is dropped. If the new one cannot start, this one goes on |
 | You reach the goal or the limit, choose **End Run**, or hardcore mode comes on | The run is kept as the last run; one that reached its goal is also kept as a best time if it is one |
-| You reset, power-cycle or load a state, or a breakpoint stops inside a frame | The run is kept as the last run up to its last checkpoint, at most 29 frames earlier |
+| The game is reset, power-cycled or put in another state (the menus have these off while you race), or a breakpoint stops inside a frame | The run is kept as the last run up to its last checkpoint, at most 29 frames earlier |
 | You stop the recording from the Movie menu | It is yours to save as a movie |
 | You load a game, reload this one, or close it | The unfinished recording is offered for saving as a movie. A run that had finished is still kept |
 | You quit | A run that had finished is still kept |
