@@ -65,7 +65,7 @@ struct AboutView: View {
             Section("Credits") {
                 LabeledContent("Emulation core", value: "Pure Rust (RustyNES)")
                 LabeledContent("Label font", value: "Press Start 2P (OFL-1.1)")
-                Text("Made by DoubleGate. Licensed GPL-3.0-or-later.")
+                Text("Made by DoubleGate. Licensed GPL-3.0-only.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -78,7 +78,7 @@ struct AboutView: View {
                 NavigationLink {
                     BundledTextView(resource: "LICENSE", title: "License")
                 } label: {
-                    Label("License (GPL-3.0-or-later)", systemImage: "doc.text")
+                    Label("License (GPL-3.0-only)", systemImage: "doc.text")
                 }
                 NavigationLink {
                     BundledTextView(resource: "NOTICE", title: "Notices")

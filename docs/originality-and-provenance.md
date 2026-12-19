@@ -12,13 +12,15 @@ correction.
 The short version:
 
 - **RustyNES incorporates and is derived from code from GPL-licensed emulators**,
-  principally **Mesen2** (GPL-3.0-or-later) and, for several mappers and the FDS
+  principally **Mesen2** (GPL-3.0-or-later), for a group of mapper files
+  **GeraNES** (GPL-3.0-only), and, for several mappers and the FDS
   drive model, **puNES** / **FCEUX** / **Nestopia** (GPL-2.0-or-later). This is not
   oracle use; it is derivation. The original source comments said so ("Faithful
   port of Mesen2's `ProcessSpriteEvaluation`", "Ported bit-for-bit from puNES
   `JV001.c`", etc.) before a v2.2.5 edit reworded them.
-- **RustyNES is therefore a derivative work and is licensed
-  [GPL-3.0-or-later](../LICENSE).** The earlier "MIT OR Apache-2.0" dual license
+- **RustyNES is therefore a derivative work, and as a whole it is distributed
+  under [GPL version 3](../LICENSE) (GPL-3.0-only).** From v2.2.9 to v3.7.6 it said
+  GPL-3.0-or-later, which the GeraNES-derived files do not allow (section 2). The earlier "MIT OR Apache-2.0" dual license
   and the "no GPL code is incorporated" claim were incorrect and are withdrawn.
 - **Credit is given below and in `NOTICE`**, per subsystem, to the projects the
   code was derived from.
@@ -55,14 +57,17 @@ upstreams here are GPL emulators; some are permissively licensed (emu2413,
 TriCNES and BizHawk under MIT, TetaNES under MIT OR Apache-2.0, taken under
 MIT (the election the maintainer confirmed on 2026-12-13), ares under ISC) and one is LGPL
 (blip_buf). "Upstream license" is the license the upstream file carries. Every one
-is compatible with distributing the combined work under GPL-3.0-or-later: the GPL
-upstreams are GPL-2.0-**or-later** or GPL-3.0-**or-later**, and the permissive and
-LGPL-2.1-or-later ones may be incorporated into a GPL-3.0-or-later work.
+is compatible with distributing the combined work under GPL version 3: the GPL
+upstreams are GPL-2.0-**or-later**, GPL-3.0-**or-later** or, for GeraNES since the
+2026-12-19 correction (section 3, [ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)),
+GPL-3.0-**only**, and the permissive and LGPL-2.1-or-later ones may be incorporated
+into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
+"or later".
 
 | RustyNES file | Derived from | Upstream source | Upstream license |
 | --- | --- | --- | --- |
 | `crates/rustynes-cpu/src/cpu.rs` | Mesen2 | `SyaSxaAxa` unstable-store opcodes, `Core/NES/NesCpu.h` | GPL-3.0-or-later |
-| `crates/rustynes-ppu/src/ppu.rs` | Mesen2 | `ProcessSpriteEvaluation` (`NesPpu.cpp:1015-1141`), `ReadSpriteRam`, the OAM-data-bus / sprite-evaluation read paths; the optional OAM-decay model (`ReadSpriteRam` / `WriteSpriteRam`, `OamDecayCycleCount`), written at v2.1.4 and recorded here only at v2.9.4; attributed on uncertainty, the extra-scanline overclock (`extra_scanlines`) described as following `UpdateTimings` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS) | GPL-3.0-or-later |
+| `crates/rustynes-ppu/src/ppu.rs` | Mesen2; TriCNES | `ProcessSpriteEvaluation` (`NesPpu.cpp:1015-1141`), `ReadSpriteRam`, the OAM-data-bus / sprite-evaluation read paths; the optional OAM-decay model (`ReadSpriteRam` / `WriteSpriteRam`, `OamDecayCycleCount`), written at v2.1.4 and recorded here only at v2.9.4; attributed on uncertainty, the extra-scanline overclock (`extra_scanlines`) described as following `UpdateTimings` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS); from TriCNES, the ALE / octal-latch address multiplex and the OAM-corruption behaviour, which the header and `REUSE.toml` already credited and this row did not (completed v3.8.0) | GPL-3.0-or-later (Mesen2) / MIT (TriCNES) |
 | `crates/rustynes-core/src/bus.rs` | TriCNES; Mesen2 | the `Fetch` address-bus-window block (`oam_dma_read_reg_active`, a direct port); the DMA flags the unified DMA engine models (`dmc_halt`, `uni_oam_*`); from Mesen2, the deferred controller-strobe commit (`controller_write_pending` / `controller_write_value`), mirroring `NesControlManager::WriteRam` (`Core/NES/NesControlManager.cpp` lines 252-273, `_writeAddr` / `_writeValue` / `_writePending`) with the get/put parity rule quoted from `NesCpu.cpp`, and the bus half of the Vs. DualSystem port (`vs_is_sub`, `vs_external_irq`, `vs_4016_bit1` / `vs_4016_bit1_dirty`, bit 7 of `vs_overlay_4016`) after `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`; attributed on uncertainty, the cycle-start DMC tick (`cpu_clock_apu_dmc`, `ProcessCpuClock` / `StartCpuCycle`) and the `cycle_count` hook the `SyaSxaAxa` port reads (Mesen2 part recorded v3.7.4, T-PROV-BUS-MESEN2; the in-source citations are kept as written) | MIT / GPL-3.0-or-later |
 | `crates/rustynes-ppu/src/raw_signal.rs` | Bisqwit; Mesen2 | The raw composite-signal model, which `docs/ppu-2c02.md` has called "the canonical Bisqwit `nes_ntsc` / Mesen2 'raw palette' generator" since v2.1.9 (recorded v2.9.8 at the maintainer's direction; found while the v2.9.8 emphasis model was written, which does not use it) | Bisqwit (see §6); GPL-3.0-or-later (Mesen2) |
 | `crates/rustynes-ppu/src/palette_gen.rs` | Bisqwit; ares | Bisqwit NES palette method; ares `fc/ppu/color.cpp` integration | Bisqwit (see §6); ares ISC (until 2026-11-15 this said BSD-2/Apache-2.0, a misreading of ares's LICENSE, whose BSD-2 and Apache-2.0 sections cover bundled third-party components) |
@@ -82,14 +87,21 @@ LGPL-2.1-or-later ones may be incorporated into a GPL-3.0-or-later work.
 | `crates/rustynes-mappers/src/m085_vrc7.rs` | Mesen2 | `Vrc7Audio.h`: the `$9010`/`$9030` register-write path and the `$E000` silence flag (classified v2.7.1, core audit §6.2) | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m099_vs_system.rs` | Mesen2 | `VsSystem.h`: DualSystem sub-console `chrOuter` / `prgOuter` banking (classified v2.7.1, core audit §6.2) | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m176_bmc_fk23c.rs` | Mesen2 | `Waixing/Fk23C.h`, `Mmc3Variants/MMC3_Coolboy.h` | GPL-3.0-or-later |
-| `crates/rustynes-mappers/src/m244_cne_decathlon.rs` | Mesen2; puNES | `Mapper244` / `mapper_244`: the PRG and CHR data-byte scramble tables (classified v2.7.1, core audit §6.2) | GPL-3.0-or-later / GPL-2.0-or-later |
-| `crates/rustynes-mappers/src/m250_nitra250.rs` | Mesen2 | `MMC3_250`: the address decode, register data from A0-A7 and the MMC3 even/odd line from A10, quoted at the `cpu_write` site (recorded v2.9.7 at the maintainer's direction, 2026-09-30; the module doc's `GeraNES` cross-check is not a derivation) | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/m244_cne_decathlon.rs` | GeraNES; Mesen2; puNES | `Mapper244` / `mapper_244`: the PRG and CHR data-byte scramble tables (classified v2.7.1, core audit §6.2); the board, from the v1.5.0 sweep that names all three (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
+| `crates/rustynes-mappers/src/m250_nitra250.rs` | GeraNES; Mesen2; puNES | `MMC3_250`: the address decode, register data from A0-A7 and the MMC3 even/odd line from A10, quoted at the `cpu_write` site (recorded v2.9.7 at the maintainer's direction, 2026-09-30; the module doc's `GeraNES` cross-check is not a derivation); the board, from the v1.5.0 sweep that names all three, which replaces the last remark (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
 | `crates/rustynes-mappers/src/m268_bmc_coolboy.rs` | Mesen2 / FCEUX | `Mmc3Variants/MMC3_Coolboy.h` banking | GPL-3.0-or-later / GPL-2.0-or-later |
 | `crates/rustynes-mappers/src/m513_sachen_9602.rs` | Mesen2 | `Sachen/Sachen9602.h`, `Txc/TxcChip.h` | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/mmc3_clones.rs` | Mesen2 | `Waixing/Mapper253.h`, `Sachen/Sachen8259.h`, `InvertPrgBits`, MMC3 variants | GPL-3.0-or-later |
-| `crates/rustynes-mappers/src/multicart_discrete.rs` | Mesen2 | `Ntdec/Mapper221.h`, `Txc/Bmc11160.h` | GPL-3.0-or-later |
-| `crates/rustynes-mappers/src/ntdec.rs` | Mesen2 | NTDEC boards, `Txc/Bmc11160.h`; also `Ntdec/NtdecTc112.h` (mapper 193) and `Unlicensed/Mapper204.h` (mapper 204), named by this file's own pre-v2.2.5 "Ported from" comments (recorded v3.0.1) | GPL-3.0-or-later |
-| `crates/rustynes-mappers/src/sachen_discrete.rs` | Mesen2 | `Sachen/Sachen8259.h`, `Txc/TxcChip.h` | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/multicart_discrete.rs` | GeraNES; Mesen2 | `Ntdec/Mapper221.h`, `Txc/Bmc11160.h`; mappers 15, 61, 62, 200-203 and 212-214 (v1.2.0, both named), 58, 60, 231 and 234 (v1.3.0, GeraNES) and 225-227, 229 and 233 (v1.4.0, both named) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) |
+| `crates/rustynes-mappers/src/ntdec.rs` | GeraNES; Mesen2; puNES | NTDEC boards, `Txc/Bmc11160.h`; also `Ntdec/NtdecTc112.h` (mapper 193) and `Unlicensed/Mapper204.h` (mapper 204), named by this file's own pre-v2.2.5 "Ported from" comments (recorded v3.0.1); mappers 63 and 174 (v1.4.0) and 40, 81 and 112 (v1.5.0) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
+| `crates/rustynes-mappers/src/sachen_discrete.rs` | GeraNES; Mesen2; puNES | `Sachen/Sachen8259.h`, `Txc/TxcChip.h`; mappers 133 and 145-150 (v1.2.0, GeraNES / Mesen2) and 143 (v1.3.0, GeraNES); the JV001 chip of mapper 147 from puNES `JV001.c` / `mapper_147.c`, as its own comment says: the code the `lib.rs` row below describes (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
+| `crates/rustynes-mappers/src/m036_txc_policeman.rs`, `crates/rustynes-mappers/src/m039_subor39.rs`, `crates/rustynes-mappers/src/m077_irem_napoleon.rs`, `crates/rustynes-mappers/src/m096_bandai96.rs`, `crates/rustynes-mappers/src/m097_irem_tam_s1.rs`, `crates/rustynes-mappers/src/m132_txc_22211.rs`, `crates/rustynes-mappers/src/m180_nichibutsu180.rs`, `crates/rustynes-mappers/src/m185_cnrom185.rs` | GeraNES; Mesen2 | mappers 36, 39, 77, 96, 97, 132, 180 and 185: the v1.2.0 sweep, "ported from the GeraNES / Mesen2 references" (`docs/mappers.md`, `CHANGELOG-FULL.md`); which board came from which is not recorded. Of 132 the read decode and of 185 the CHR enable were re-derived from the wiki in v3.7.4 (section 3), the rest of each was not (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) |
+| `crates/rustynes-mappers/src/m094_un1rom.rs`, `crates/rustynes-mappers/src/m107_magic_dragon107.rs`, `crates/rustynes-mappers/src/m177_hengedianzi.rs`, `crates/rustynes-mappers/src/m179_hengedianzi.rs` | GeraNES | mappers 94, 107, 177 and 179: the v1.3.0 sweep, "ported from the `GeraNES` reference (`Mapper0NN.h`)" (the original `sprint8.rs`, commit `8df2d8f7`) (recorded v3.8.0, ADR 0054) | GPL-3.0-only |
+| `crates/rustynes-mappers/src/m076_namcot3446.rs`, `crates/rustynes-mappers/src/m246_fong_shen_bang246.rs` | GeraNES; Mesen2 | mappers 76 and 246: the v1.4.0 sweep, "ported from the concretely-documented nesdev decode tables (and the `Mesen2` / `GeraNES` reference implementations)" (`docs/mappers.md`) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) |
+| `crates/rustynes-mappers/src/m095_namcot3425.rs`, `crates/rustynes-mappers/src/m156_daou156.rs`, `crates/rustynes-mappers/src/sachen_8259.rs` | GeraNES; Mesen2; puNES | mappers 95, 156 and 137: the v1.5.0 sweep, ported from the nesdev tables "(and the `Mesen2` / `GeraNES` / `puNES` reference implementations)" (`docs/mappers.md`) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
+| `crates/rustynes-mappers/src/homebrew_boards.rs` | GeraNES; Mesen2 | mappers 29, 31, 111 and 218 (v1.3.0, GeraNES) and 28 and 30 (v1.4.0, both named). 28 was rewritten against the wiki in v2.9.3 and 111 in v2.9.6; the file keeps the credit for the others (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) |
+| `crates/rustynes-mappers/src/jaleco_discrete.rs` | GeraNES; Mesen2 | mappers 72 and 92 (v1.2.0, both named) and 101 (v1.3.0, GeraNES) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) |
+| `crates/rustynes-mappers/src/waixing.rs` | GeraNES; Mesen2; puNES | mappers 242 (v1.4.0) and 162 and 178 (v1.5.0) (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
 | `crates/rustynes-mappers/src/kaiser.rs` | Mesen2 | Kaiser boards, `Waixing/Mapper253.h` | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/fds.rs` | puNES | `fds.c` per-CRC drive-timing table | GPL-2.0-or-later |
 | `crates/rustynes-mappers/src/lib.rs` (mapper 147 / JV001, UNIF dispatch) | puNES; FCEUX | `JV001.c` / `mapper_147.c` (**ported bit-for-bit**); UNIF board handling | GPL-2.0-or-later |
@@ -113,35 +125,54 @@ GPL-derived code is found, it is added here and in `NOTICE` rather than reworded
 away. Beyond the files above, the reviewer specifically noted that bugs, constants,
 variable names, and code ordering can carry provenance even without a comment —
 where that is true of any code in this tree, it is GPL-derived and covered by the
-GPL-3.0-or-later license of the whole.
+GPL version 3 license of the whole.
 
 ---
 
-## 2. License: GPL-3.0-or-later, because RustyNES is a derivative work
+## 2. License: GPL version 3, because RustyNES is a derivative work
 
-RustyNES is licensed **GPL-3.0-or-later** ([`LICENSE`](../LICENSE)). This is not a
-preference; it is a requirement that follows from §1. Incorporating GPL-3.0
-(Mesen2) and GPL-2.0-or-later (puNES/FCEUX/Nestopia, all granting "or any later
-version") code makes the combined work a derivative that can only be distributed
-under the GPL. GPL-3.0-or-later is the correct expression: the GPL-2.0-or-later
-material upgrades to v3, and Mesen2/higan are GPL-3.0-or-later.
+RustyNES as a whole is distributed under **GPL version 3, without "or later"**
+(SPDX `GPL-3.0-only`; [`LICENSE`](../LICENSE)). This is not a preference; it is a
+requirement that follows from §1:
+
+- incorporating GPL code makes the combined work a derivative that can only be
+  distributed under the GPL;
+- most of it (Mesen2 under GPL-3.0-or-later, puNES, FCEUX and Nestopia under
+  GPL-2.0-or-later) would allow GPL-3.0-or-later for the whole;
+- the 25 mapper files ported from GeraNES are GPL-3.0-only, so the whole can be
+  offered under version 3 and no other.
+
+**Per file.** Those 25 files say `GPL-3.0-only`. Every other file that was
+GPL-3.0-or-later still is, and may be reused on those terms apart from the 25. In
+`Cargo.toml`, a crate that contains or links the 25 says `GPL-3.0-only`; the crates
+that do not (`rustynes-cpu`, `-ppu`, `-apu`, `-hdpack`, `-gfx-shaders`, `-cheevos`
+and `-ra`) keep `GPL-3.0-or-later`.
+
+**The way back** is to rewrite the 25 files' boards from public documentation, one
+file at a time, and the maintainer's word on each
+([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+
+This section said "GPL-3.0-or-later is the correct expression" from v2.2.9 to
+v3.7.6. With respect to the GeraNES-derived files that was wrong.
 
 The earlier **MIT OR Apache-2.0** dual license was wrong for this codebase and is
 withdrawn. The `LICENSE-MIT` and `LICENSE-APACHE` files are removed. Source
 released under the old license in prior tagged releases remains under whatever
 terms accompanied it at the time — that history cannot be retroactively changed —
-but the current tree, and every release from v2.2.9 onward, is GPL-3.0-or-later.
+but the releases from v2.2.9 to v3.7.6 were offered under GPL-3.0-or-later, and
+the current tree and every release after them is GPL version 3. What the earlier
+offer was worth for the GeraNES-derived files is a legal question this document
+does not decide.
 
 Permissively-licensed components that RustyNES genuinely incorporates
 (emu2413/MIT, TriCNES/MIT, TetaNES/MIT (dual MIT OR Apache-2.0; MIT
 elected, confirmed by the maintainer 2026-12-13), BizHawk/MIT (attributed
 on uncertainty), ares/ISC (`palette_gen.rs`; on uncertainty, `resampler.rs`), rcheevos/MIT, blip_buf/LGPL-2.1-or-later, bundled
 fonts) keep their own licenses; each is GPL-compatible and is attributed in
-`NOTICE`. Combining them under the project's GPL-3.0-or-later umbrella is what
-those licenses permit.
+`NOTICE`. Combining them in a GPLv3 work is what those licenses permit.
 
-The `cargo-deny` license gate (`deny.toml`) allows `GPL-3.0-or-later` for the
-project's own crates alongside the permissive licenses of the dependency graph.
+The `cargo-deny` license gate (`deny.toml`) allows `GPL-3.0-only` and
+`GPL-3.0-or-later` for the project's own crates alongside the permissive licenses of the dependency graph.
 
 ---
 
@@ -160,11 +191,36 @@ this project previously mislabeled the second as the first.
 | puNES | GPL-2.0-or-later | Derivation (§1) **and** oracle |
 | FCEUX | GPL-2.0-or-later | Derivation (§1) **and** oracle |
 | Nestopia UE | GPL-2.0-or-later | Derivation (§1, FME-7/5B) **and** oracle |
-| GeraNES | GPL-3.0-only | Reference / cross-check: source consulted to confirm publicly-documented behavior; no code copied (see note) |
+| GeraNES | GPL-3.0-only | Derivation (§1, since the 2026-12-19 correction below) **and** reference / cross-check |
 | higan | GPL-3.0-or-later | Scheduler-structure reference / oracle |
 | ares | ISC (corrected 2026-11-15 from BSD-2-Clause / Apache-2.0) | Palette-integration reference (§1) / oracle |
 | TriCNES | MIT | Incorporated (§5) **and** timing-calibration reference (§4) |
 | MAME 0.289 (binary) | GPL-2.0-or-later (the build used) | Oracle only, v3.7.5 EPSM: the released binary was run on register scripts and sample data this project wrote, and its audio output recorded; no source read |
+
+**Correction (2026-12-19, v3.8.0): GeraNES is a source of 25 mapper files.** The
+note below, written for v2.2.9, says that no GeraNES code is incorporated. At the
+same time `docs/mappers.md`, `tier.rs` and `CHANGELOG-FULL.md` said that four
+batches of mappers were *ported from* GeraNES, or from GeraNES beside Mesen2 and
+puNES. Both cannot be right, and the v3.8.0 citation scan put them side by side.
+
+The maintainer decided to take our own words at face value
+([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)). The files are in
+section 1, each says GPL-3.0-only, and the whole is GPL version 3.
+
+**The note below was this project's own assessment, and it claimed more than its
+evidence supported.** It compared two boards, mappers 89 and 93, with GeraNES's
+source. Neither is in any of the four batches. It then concluded that no
+GPL-3.0-only code was incorporated anywhere, without looking at the 63 boards our
+own documents called ports. It is kept as written, **superseded** in that
+conclusion, as the record of what we said.
+
+What this correction does not say: which of the 63 boards really carries GeraNES's
+expression. No GeraNES source was opened to make it, and where a batch names
+several sources nothing records which board came from which. All are credited. It
+is an attribution on our own record, not a finding of copying, and not a
+certification of the rest.
+
+*Superseded in its conclusion on 2026-12-19, as explained above:*
 
 **GeraNES specifically (honest note).** Some in-source comments previously cited
 GeraNES *source* files, functions, and even quoted a line (e.g. a mapper
@@ -483,8 +539,10 @@ in-file copyright line, so the annotation is the only record of either). Its
 `SPDX-License-Identifier` names every licence whose terms still bind the file:
 
 - an upstream under GPL-2.0-or-later or GPL-3.0-or-later (Mesen2, puNES,
-  FCEUX, Nestopia UE, CRT-Royale) is carried under the project's
-  GPL-3.0-or-later, so the expression is `GPL-3.0-or-later`;
+  FCEUX, Nestopia UE, CRT-Royale) is carried under GPL-3.0-or-later, so the
+  expression is `GPL-3.0-or-later`;
+- a file with any GeraNES-derived board is `GPL-3.0-only` as a whole, in its own
+  header and in `REUSE.toml` (ADR 0054);
 - an upstream under any other licence keeps its terms beside the GPL, so the
   expression is `GPL-3.0-or-later AND <upstream>`: `AND ISC` (ares, in
   `palette_gen.rs` and `resampler.rs`), `AND MIT` (TriCNES in `apu.rs`, `ppu.rs` and `bus.rs`; TetaNES in
@@ -493,7 +551,8 @@ in-file copyright line, so the annotation is the only record of either). Its
   (blip_buf in `blip.rs`, whose option to convert to the GPL has never been
   exercised by any recorded act, so it is not assumed).
 
-`provenance_record_audit.rs` enforces both halves: every derived file's
+`provenance_record_audit.rs` enforces this: a file whose header names GeraNES as a
+source must be GPL-3.0-only in both places, and every derived file's
 annotation must list a `DoubleGate` holder and an upstream holder, and a
 non-GPL licence named in parentheses after the upstream in its
 `SPDX-FileComment` must also appear in the expression.
@@ -686,31 +745,45 @@ under `docs/`. It reads only files tracked here, and no emulator source was
 opened for it.
 
 It leaves out what a `// Provenance:` header or a table row in this document
-already names. What remained (135 pairs of a file and an emulator) was triaged
+already names. What remained (153 pairs of a file and an emulator) was triaged
 from our own comments into `scripts/provenance/citation_reviewed.tsv`, one line
 and one reason each, for human review. CI runs the scan on every change and
 fails on a citation that is in neither place, and on a listed one that
 disappears, because a deleted citation is the failure this document exists to
 prevent.
 
-These are the questions it raised. **Nothing was attributed, reworded or
-removed for them: each is the maintainer's decision.**
+It raised 16 questions. **The maintainer settled three on 2026-12-19**
+([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)): the mappers our
+documents called ported from GeraNES are credited to it and their files are
+GPL-3.0-only (sections 1 to 3); the JV001 chip in `sachen_discrete.rs` is credited
+to puNES; and `blip_kernel.rs` names blip_buf's licence correctly.
+
+These are still open. **Nothing was attributed, reworded or removed for them: each
+is the maintainer's decision.**
 
 | File | Emulator | What our text says, and the question |
 | --- | --- | --- |
-| `crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md` | GeraNES; Mesen2 | The BestEffort families were "ported from reference emulators (`GeraNES` / `Mesen2`)", and the Tier-2 sweep "ported from the GeraNES / Mesen2 references (14 + 13 boards)". Section 3 says GeraNES (GPL-3.0-only) was consulted and that no code of it is incorporated. Both cannot be right as written, and the licence differs from this project's grant. **The one to settle first** |
-| `crates/rustynes-mappers/src/sachen_discrete.rs` | puNES | The JV001 chip is "derived from puNES's `JV001.c` / `mapper_147.c`". The file's header, its section 1 row and `REUSE.toml` name Mesen2 only; the section 1 row for JV001 names `lib.rs`, where the code used to be |
-| `crates/rustynes-apu/src/blip_kernel.rs` | blip_buf (a library) | Calls `blip_buf.c` "BSD/MIT"; this document and `NOTICE` have it as LGPL-2.1-or-later |
+| `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | The per-game correction table is "vendored from TetaNES (MIT OR Apache-2.0, (c) 2021 Luke Petherbridge)", as the file itself says. `NOTICE` and section 1 credit TetaNES for the length counter only, and `REUSE.toml` labels the table DoubleGate's, GPL-3.0-or-later |
+| `crates/rustynes-frontend/src/genie_database_full.tsv`, `crates/rustynes-frontend/src/genie_database_headerless.tsv` | libretro-database (not an emulator) | The Game Genie codes are "ingested from the openly-licensed libretro-database cheat files"; neither `NOTICE` nor `REUSE.toml` names it, and the licence is not stated |
+| `crates/rustynes-mappers/src/bmc_simple.rs`, `crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs`, `crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs`, `crates/rustynes-mappers/src/m136_sachen_3011.rs` | Mesen2 | The v1.6.0 and v1.7.0 batch files these boards came from were "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki". The files say "verified against" and have no header |
 | `crates/rustynes-cpu/src/cpu.rs` | TriCNES | The second interrupt poll of a page-crossing branch is cited to `Emulator.cs` at a commit; the header names Mesen2 only |
 | `crates/rustynes-ppu/src/ppu.rs` | ares | The palette backdrop override "mirrors" Mesen2 and the ares output stage; the header does not name ares |
 | `crates/rustynes-mappers/src/mapper.rs` | MAME | Quotes one line of the `vsnes.cpp` memory map; the file has no header. The licence question is the one `vs_db.rs` has above |
 | `crates/rustynes-mappers/src/m099_vs_system.rs`, `crates/rustynes-core/src/vs_dualsystem.rs` | MAME | Cite MAME's `balonfgt` region layout and `vsnes.cpp` beside Mesen2; the headers name Mesen2 only |
 | `crates/rustynes-frontend/src/tastudio/greenzone.rs` | BizHawk; FCEUX | "Mirrors" TAStudio's `PagedStateManager` and TASEditor's greenzone. The same research report proposed `zwinder.rs`, which is attributed on uncertainty |
-| `crates/rustynes-frontend/src/ui_shell.rs` | GeraNES | The menu-gating rules quote GeraNES identifiers |
+| `crates/rustynes-frontend/src/ui_shell.rs`, `crates/rustynes-frontend/src/debugger/replay_panel.rs` | GeraNES | The menu-gating rules quote GeraNES identifiers; the replay window is "modelled on `GeraNES`'s `ReplayWindowUI`" |
 | `scripts/pgo/run.sh` | Mesen2 | "Adapted from" `buildPGO.sh` / `PGOHelper`; only `pgo_trainer.rs` is in section 1 |
 | `docs/adr/0002-irq-timing-coordination.md` | Mesen2 | Carries an excerpt of `NesCpu::MemoryRead` (named, but not recorded here; the session-24 excerpt above is the precedent) |
 | `docs/adr/0008-tas-movie-format.md` | Mesen2 | Says the movie format's `StartPoint` follows a Mesen2 type, "structural reference only"; `movie.rs` is not recorded |
 | `docs/adr/0016-host-mediated-script-ipc.md` | BizHawk | Says the script IPC is "modelled on" `CommLuaLibrary.cs`; its code is not recorded |
+
+**Why it did not list `vs_db.rs` at first.** That file says its DIP defaults and PPU
+types come from MAME's `vsnes.cpp`. The scan matched it, then called it settled,
+because a row under "Resolved" names it too. An open row now wins over a resolved
+one. The same correction reads a table's source when it is named in prose ("taken
+from", "vendored from", "modelled on"), reads data tables (`.txt`, `.tsv`), and takes
+only the `// Provenance:` comment itself for a header, not the module doc under it.
+`--check` also fails when a header and section 1 disagree about whom a file credits.
 
 **What it still misses.** A citation in wording none of its patterns match, a
 second citation of an emulator already listed for the same file, text inside

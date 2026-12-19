@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: mappers 29, 31, 111 and 218 (v1.3.0) and 28 and 30 (v1.4.0) are recorded as ported from GeraNES (GPL-3.0-only) and Mesen2 (GPL-3.0-or-later), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). Which board came from which is not recorded. This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Modern homebrew flash boards: `INL`-NSF (mapper 31), Magic Floor
 //! (mapper 218), `RET-CUFROM` (mapper 29), and `GTROM` (mapper 111).
 //!

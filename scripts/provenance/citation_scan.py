@@ -48,7 +48,9 @@ RECORD = "docs/originality-and-provenance.md"
 # `comparison`: output or documented behaviour compared, nothing said to come from the source.
 # `record`: prose about a derivation or a consultation that is attributed where the code lives.
 # `statement`: a firewall statement, or an upstream that is not an emulator.
-OPEN_HEADING = "### Found by the wider scan"
+# The headings of section 9 whose rows are questions. A file can be in a resolved table for some
+# of its values and in an open one for the rest (`vs_db.rs`); the open row wins.
+OPEN_HEADINGS = ("### Still open", "### Found by the wider scan")
 CLASSES = ("open", "comparison", "record", "statement")
 
 # Canonical name -> how our text spells it. A name may open a sentence or sit in capitals, so each
@@ -89,9 +91,12 @@ SYMBOL_RE = re.compile(r"\b[A-Z]\w+(?:<\w+>)?::~?\w+")
 # "mirroring" alone is nametable mirroring, so only the verb forms count.
 CLAIM_RE = re.compile(
     r"\b(?:port(?:ed)?\s+(?:of|from)|mirrors|mirrored\s+from|derived\s+from|transcribed"
-    r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit)\b",
+    r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit"
+    r"|(?:taken|sourced|vendored|lifted|mined|extracted)\s+from|comes?\s+from|derives?\s+from"
+    r"|based\s+on|modelled\s+(?:on|after))\b",
     re.IGNORECASE,
 )
+CREDIT_RE = re.compile(r"[\w/]+(?='?s? \((?:L?GPL|MIT|ISC|BSD|Apache))")
 CLAIM_REACH = 60  # characters between a claim and the emulator it is about
 
 # C files that are cited often and belong to no emulator: the libretro API and RetroArch, the
@@ -104,7 +109,7 @@ NOT_EMULATOR = re.compile(
 )
 
 CODE_DIRS = ("crates/", "scripts/", "android/", "ios/")
-CODE_EXT = (".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift")
+CODE_EXT = (".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift", ".txt", ".tsv")
 SKIP = ("/vendor/", "/target/")
 SELF = ("scripts/provenance/", RECORD)
 
@@ -113,7 +118,7 @@ RECORD_SECTIONS = ("## 1. ", "## 3. ", "## 9. ")
 
 LINE_COMMENT = {
     ".rs": "//", ".wgsl": "//", ".kt": "//", ".swift": "//",
-    ".py": "#", ".sh": "#", ".lua": "--",
+    ".py": "#", ".sh": "#", ".lua": "--", ".txt": "#", ".tsv": "#",
 }  # fmt: skip
 
 
@@ -276,11 +281,14 @@ def settled(root: Path, files: list[str]) -> dict[str, set[str]]:
     by_name: dict[str, list[str]] = defaultdict(list)
     for f in files:
         by_name[f.rsplit("/", 1)[-1]].append(f)
-    for heading, cells in rows((root / RECORD).read_text(encoding="utf-8")):
-        if heading.startswith(OPEN_HEADING):
+    record = (root / RECORD).read_text(encoding="utf-8")
+    for heading, cells in rows(record):
+        if heading.startswith(OPEN_HEADINGS):
             continue  # a question is not an answer: those rows settle nothing
         for path in paths(cells[0], by_name):
             out[path] |= names(" ".join(cells)) | {"unnamed"}
+    for path, emu in open_rows(record):
+        out[path].discard(emu)
     return out
 
 
@@ -288,20 +296,59 @@ def open_rows(record: str) -> set[tuple[str, str]]:
     """(file, emulator) of each question; `unnamed` where the second cell names no emulator."""
     out = set()
     for heading, cells in rows(record):
-        if heading.startswith(OPEN_HEADING) and len(cells) > 1:
+        if heading.startswith(OPEN_HEADINGS) and len(cells) > 1:
             for path in paths(cells[0], {}):
                 out |= {(path, emu) for emu in names(cells[1]) or {"unnamed"}}
     return out
 
 
-def header_names(path: str, text: str) -> set[str]:
-    """What a code file's own header settles. A document has no header: it only talks about code."""
+def header_text(path: str, text: str) -> str:
+    """The `Provenance:` header of a code file, or nothing. A document has none: it only talks
+    about code."""
     if path.endswith(".md"):
-        return set()
-    for start, block in blocks(path, text)[:6]:
-        if start <= 12 and "Provenance:" in block:
-            return names(block) | {"unnamed"}
-    return set()
+        return ""
+    # Only the header comment itself. A module doc (`//!`) right under it is a different text: it
+    # compares the file with emulators it does not come from.
+    lines = text.splitlines()
+    for n, line in enumerate(lines[:12]):
+        if not re.match(r"(?://|#|--) Provenance:", line):
+            continue
+        mark = line.split(" ", 1)[0]
+        end = n
+        while end < len(lines) and re.match(rf"{mark}(?: |$)", lines[end]):
+            end += 1
+        return " ".join(lines[n:end])
+    return ""
+
+
+def header_names(path: str, text: str) -> set[str]:
+    head = header_text(path, text)
+    return names(head) | {"unnamed"} if head else set()
+
+
+def miscredited(root: Path) -> list[str]:
+    """Where a code file's header and its section 1 row do not credit the same emulators.
+
+    A header also names emulators it only compares with, so from it only those count that carry
+    a licence in parentheses, `Mesen2 (GPL-3.0-or-later)`, the form every credit uses.
+    """
+    rowed: dict[str, set[str]] = defaultdict(set)
+    files = tracked_files(root)
+    for heading, cells in rows((root / RECORD).read_text(encoding="utf-8")):
+        if heading.startswith("## 1. ") and len(cells) > 1:
+            for path in paths(cells[0], {}):
+                rowed[path] |= names(re.sub(r"\([^)]*\)", "", cells[1]))
+    out = []
+    for f in files:
+        if f.endswith(".md"):
+            continue
+        head = header_text(f, (root / f).read_text(encoding="utf-8"))
+        header = names(head)
+        credited = names(" ".join(CREDIT_RE.findall(head)))
+        row = rowed.get(f, set())
+        out += [f"{f}: section 1 credits {e}, its header does not" for e in sorted(row - header)]
+        out += [f"{f}: its header credits {e}, section 1 does not" for e in sorted(credited - row)]
+    return out
 
 
 def scan(root: Path) -> list[tuple[str, int, str, list[str], str]]:
@@ -339,6 +386,14 @@ def read_reviewed(path: Path) -> dict[tuple[str, str], str]:
 def check(root: Path, reviewed_path: Path) -> int:
     reviewed = read_reviewed(reviewed_path)
     found = scan(root)
+    wrong = miscredited(root)
+    for line in wrong:
+        print(line)
+    if wrong:
+        print(
+            "\nA credit is missing from one of the two places. Add it there; never remove it from\n"
+            "the other to make them agree.\n"
+        )
     new = [x for x in found if (x[0], x[2]) not in reviewed]
     stale = sorted(set(reviewed) - {(f, emu) for f, _, emu, _, _ in found})
     for f, line, emu, sig, block in new:
@@ -360,7 +415,7 @@ def check(root: Path, reviewed_path: Path) -> int:
         )
     n_open = sum(c == "open" for c in reviewed.values())
     print(f"{len(found)} citation(s), {len(reviewed)} reviewed, {n_open} of those open")
-    return 1 if new or stale else 0
+    return 1 if new or stale or wrong else 0
 
 
 def main() -> int:

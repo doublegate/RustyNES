@@ -66,7 +66,7 @@ Given that RustyNES's license is itself the outcome of a corrected provenance fa
    - `supported_extensions` — against the **core's own** `retro_get_system_info` declaration in `crates/rustynes-libretro/src/lib.rs`, not the manifest, because that is where the list the core will actually load is defined. A literal repeated in the test would be a second copy of the fact rather than an audit of it.
 
    The audit cannot see the upstream repo — no test can — so the sync itself is still a human step.
-3. **libretro `.info` files do not use SPDX.** They use short tokens and mark "or later" with a trailing `+`. Verified across all 316 core info files in `libretro-super`: `GPLv2` (100), `GPLv3` (64), `GPLv2+` (19), `GPLv3+` (5). RustyNES is GPL-3.0-**or-later**, so the correct token is **`GPLv3+`** — a bare `GPLv3` understates it as GPL-3.0-only. The audit encodes this mapping and fails with instructions if the license moves to something it has not been taught.
+3. **libretro `.info` files do not use SPDX.** They use short tokens and mark "or later" with a trailing `+`. Verified across all 316 core info files in `libretro-super`: `GPLv2` (100), `GPLv3` (64), `GPLv2+` (19), `GPLv3+` (5). RustyNES was GPL-3.0-**or-later** until v3.7.6, token **`GPLv3+`**. **Since v3.8.0 it is GPL-3.0-only (ADR 0054), token `GPLv3`**, so the v3.8.0 sync must change that field upstream. The audit encodes this mapping and fails with instructions if the license moves to something it has not been taught.
 
 **Surfaces that must all be updated together:**
 

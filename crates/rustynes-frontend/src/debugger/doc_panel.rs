@@ -1186,7 +1186,7 @@ const ABOUT_GUI_BODY: &str = "\
 RustyNES - a cycle-accurate Nintendo Entertainment System emulator
 written in pure Rust (winit + wgpu + cpal + egui).
 
-  License ...... GPL-3.0-or-later
+  License ...... GPL-3.0-only
   Author ....... DoubleGate
   Accuracy ..... AccuracyCoin 100% (141/141); nestest 0-diff;
                  blargg / kevtris suites green.

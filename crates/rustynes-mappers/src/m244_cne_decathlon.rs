@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //
-// Provenance: the two data-byte scramble tables (`LUT_PRG`, `LUT_CHR`) match Mesen2 (GPL-3.0-or-later) `Mapper244` and puNES (GPL-2.0-or-later) `mapper_244`, per the in-file comment, and are treated as derived from them. Classified as derived in v2.7.1 (core audit section 6.2). See docs/originality-and-provenance.md (Section 1)
+// Provenance: mapper 244 (v1.5.0) is recorded as ported from GeraNES (GPL-3.0-only), Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). Which board came from which is not recorded. This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. Also: the two data-byte scramble tables (`LUT_PRG`, `LUT_CHR`) match Mesen2 (GPL-3.0-or-later) `Mapper244` and puNES (GPL-2.0-or-later) `mapper_244`, per the in-file comment, and are treated as derived from them. Classified as derived in v2.7.1 (core audit section 6.2). See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 
 //! C&E Decathlon (mapper 244).

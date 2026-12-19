@@ -233,7 +233,7 @@ flamegraph.svg
 # --- REFERENCE FIREWALL ---
 # ref-proj/ held local clones of reference emulators used ONLY as black-box
 # behavioural oracles. Mesen2, puNES, FCEUX and GeraNES are GPL; reproducing
-# their source is what made RustyNES a derivative work (now GPL-3.0-or-later).
+# their source is what made RustyNES a derivative work (now under the GPL).
 # The directory was REMOVED from disk and stays ignored as a guard so that
 # source can never re-enter the working tree. Do NOT re-clone reference-emulator
 # source into the repo; implement hardware behaviour from docs and test ROMs.

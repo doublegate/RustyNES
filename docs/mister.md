@@ -55,8 +55,9 @@ before any submission is sent (the sibling's `docs/bringup-log.md` row F1, and
 `docs/submission-case.md`). Public release metadata about a black-boxed core is
 outside the firewall; its source is inside it (ADR 0040).
 
-**Licence.** The combined bitstream is **GPL-3.0-or-later**, which is already
-this project's licence. The framework's `sys/` carries GPL-3.0-or-later files
+**Licence.** The combined bitstream is **GPL-3.0-or-later**, as this project was
+until [ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md) (v3.8.0); the
+core is written independently and holds none of the files that ADR names. The framework's `sys/` carries GPL-3.0-or-later files
 that no core functions without (`hps_io.sv` among them) and no GPL-2.0-only file;
 GPL-2.0-or-later combines upward and GPL-3.0-or-later does not reduce. The audit
 and its re-verification against the vendored tree are the sibling's

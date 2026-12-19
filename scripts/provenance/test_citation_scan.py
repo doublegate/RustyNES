@@ -35,6 +35,18 @@ RECORD = """## 1. Derived
 
 ## 9. Open attribution questions
 
+### Resolved earlier
+
+| File | Emulator | Decision |
+| --- | --- | --- |
+| `crates/x/src/half.rs` | MAME; FCEUX | re-derived in part |
+
+### Still open
+
+| File | Emulator | Why |
+| --- | --- | --- |
+| `crates/x/src/half.rs` (the other values) | MAME | no licence is established |
+
 ### Found by the wider scan (a question, last in the document)
 
 | `crates/x/src/asked.rs` | puNES | a question |
@@ -146,6 +158,38 @@ class Scan(unittest.TestCase):
         )
         self.assertEqual(self.found(), {("crates/x/src/a.rs", "puNES")})
 
+    def test_a_module_doc_under_the_header_is_not_the_header(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "// Provenance: the table is derived from Mesen2.\n//! Not like puNES.\n\n"
+            "// Ported from puNES.\nfn b() {}\n",
+        )
+        self.put(
+            "crates/x/src/b.rs", "//! See the `Provenance:` headers.\n\n// ported from puNES\n"
+        )
+        self.assertEqual(
+            self.found(), {("crates/x/src/a.rs", "puNES"), ("crates/x/src/b.rs", "puNES")}
+        )
+
+    def test_a_credit_missing_from_the_header_or_from_section_1_is_reported(self) -> None:
+        header = "// Provenance: the table is derived from FCEUX (GPL-2.0-or-later).\nfn a() {}\n"
+        for name in ("row", "second", "tight"):
+            self.put(f"crates/x/src/{name}.rs", header)
+        rc, out = self.check("# nothing\n")
+        self.assertEqual((rc, cs.miscredited(self.root)), (0, []), out)
+        # The header credit is removed.
+        self.put("crates/x/src/row.rs", "fn a() {}\n")
+        rc, out = self.check("# nothing\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("crates/x/src/row.rs: section 1 credits FCEUX, its header does not", out)
+        self.put("crates/x/src/row.rs", header)
+        # The section 1 credit is removed.
+        self.put(cs.RECORD, RECORD.replace("| FCEUX | a table |", "| puNES | a table |"))
+        self.assertIn(
+            "crates/x/src/row.rs: its header credits FCEUX, section 1 does not",
+            self.check("# nothing\n")[1],
+        )
+
     def test_a_record_row_settles_by_path_crate_path_and_base_name(self) -> None:
         for name in ("row", "second"):
             self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
@@ -156,6 +200,25 @@ class Scan(unittest.TestCase):
         for name in ("tight", "elsewhere"):
             self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
         self.assertEqual(self.found(), {("crates/x/src/elsewhere.rs", "FCEUX")})
+
+    def test_an_open_row_wins_over_a_resolved_one(self) -> None:
+        # vs_db.rs: section 9 had both, so the scan called its MAME values settled.
+        self.put("crates/x/src/half.rs", "//! Defaults: MAME `a/vsnes.cpp`, FCEUX `vsuni.cpp`.\n")
+        self.assertEqual(self.found(), {("crates/x/src/half.rs", "MAME")})
+
+    def test_a_table_whose_source_is_named_in_prose_is_found(self) -> None:
+        for n, words in enumerate(
+            ("values are taken from", "Vendored from", "defaults come from", "modelled on",
+             "sourced from", "derives from", "based on")
+        ):  # fmt: skip
+            name = f"crates/x/src/w{n}.rs"
+            self.put(name, f"/// The {words} `TetaNES`.\nconst T: [u8; 1] = [0];\n")
+            self.assertIn((name, "TetaNES"), self.found(), words)
+        self.put("crates/x/src/table.txt", "# Vendored from TetaNES\n00 mirrors\n")
+        self.put("crates/x/src/table.tsv", "# Vendored from TetaNES\n00\tmirrors\n")
+        self.assertLessEqual(
+            {(f"crates/x/src/table.{e}", "TetaNES") for e in ("txt", "tsv")}, self.found()
+        )
 
     def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
         self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")
@@ -194,7 +257,7 @@ class Scan(unittest.TestCase):
     def test_an_open_row_names_both_the_file_and_the_emulator(self) -> None:
         self.assertEqual(
             cs.open_rows(RECORD + "\n## 10. Later\n\n| `b.rs` | FCEUX | not a question |\n"),
-            {("crates/x/src/asked.rs", "puNES")},
+            {("crates/x/src/asked.rs", "puNES"), ("crates/x/src/half.rs", "MAME")},
         )
 
 
