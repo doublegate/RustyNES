@@ -46,6 +46,30 @@ cycle-accurate core later replaced.
 - **Daily challenges and shared races** through the hosted service, off until you
   turn them on. The service cannot check a run, so a listed time is a claim until
   **Check** has replayed it on your own copy of the game.
+- **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
+  runs a ROM from several power-on states and reports the first read whose
+  result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
+  alignment, with its address, program counter, frame and cycle, as text, JSON
+  or both. Reads that come to nothing (dummy reads, masked bits, a byte saved
+  and put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
+  MiSTer core's RTL is designed there and deferred.
+- **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew
+  projects** (`T-HOMEBREW-HAZARDS`). Lua assertions, and golden hashes of chosen
+  pictures and all the audio, pinned to an emulation epoch. The action
+  (`.github/actions/homebrew-ci`) needs no secrets and builds RustyNES from the
+  commit you name. See `docs/homebrew-ci.md`.
+- **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): two
+  clean programs and five that each depend on one part of the power-on state.
+- **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).
+  Each branch knows the one it was forked from and can carry a name. Two
+  timelines can be compared frame by frame, and a range of input frames copied
+  from one into another, in the panel and from Lua: `tastudio:addbranch`,
+  `savebranch`, `removebranch`, `diffbranches`, `mergebranch` and
+  `getcurrentbranch`. `setbranchtext`, accepted but ignored until now, works.
+  Projects are saved as `.rnmproj` version 3; older projects still load, but an
+  older RustyNES cannot open a version-3 file.
+  A script cannot grow a project past what can be opened again (1 GiB in
+  memory): the edit that would is refused.
 - **Twenty more mapper families, 222 to 242, all BestEffort** (v3.8.0,
   3.8-S3 batch A): 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
   304, 314, 329, 332, 346, 389, 521 and 522. They are multicarts,
@@ -91,6 +115,12 @@ cycle-accurate core later replaced.
   (a full disk, a read-only folder), it started anyway, and the progress since
   the last save was gone. It is now refused, with the reason, and the save is
   kept in memory until it can be written. Earlier releases are affected.
+- **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
+  and the two frame buttons, had characters the app's fonts do not hold.
+- **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0
+  while `getbranches` and `getbranchtext` count from 1, so it loaded the branch
+  after the one named. It now counts from 1. A script that passed `n - 1` to
+  work around this must stop doing so.
 - **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
   `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
 - **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down

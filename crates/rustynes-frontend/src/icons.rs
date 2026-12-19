@@ -146,6 +146,8 @@ pub mod glyph {
     /// resolve to "fi" instead of the icon. U+F025 (`headphones`) is above that
     /// collision range and renders from the FA font as intended.
     pub const HEADPHONES: char = '\u{f025}';
+    /// `code-branch` — fork a timeline (`TAStudio`, replay takeover).
+    pub const CODE_BRANCH: char = '\u{f126}';
     /// `code` — Lua scripting.
     pub const CODE: char = '\u{f121}';
     /// `circle-question` — top-level Help menu.
@@ -270,5 +272,41 @@ mod tests {
                 id.family
             );
         }
+    }
+
+    /// Every character the panels draw has a glyph. The list above is written by
+    /// hand, and three `TAStudio` buttons were not on it: they showed empty boxes.
+    /// This reads the panels' own source: the text of each string literal outside
+    /// comments and tests.
+    #[test]
+    fn the_panels_draw_no_character_without_a_glyph() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("ui_shell.rs"), src.join("i18n.rs")];
+        for entry in std::fs::read_dir(src.join("debugger")).expect("src/debugger") {
+            files.push(entry.expect("an entry").path());
+        }
+        files.retain(|f| f.extension().is_some_and(|e| e == "rs"));
+        assert!(files.len() > 10, "only {} files read", files.len());
+
+        let mut fonts = Fonts::new(TextOptions::default(), definitions());
+        let id = FontId::new(14.0, FontFamily::Proportional);
+        let mut missing = std::collections::BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("a readable source");
+            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for (n, line) in code.lines().enumerate() {
+                let line = line.split("//").next().unwrap_or_default();
+                // Odd parts of a split at the quotes are inside a literal.
+                for literal in line.split('"').skip(1).step_by(2) {
+                    for c in literal.chars().filter(|c| !c.is_ascii()) {
+                        if !fonts.has_glyph(&id, c) {
+                            let name = file.file_name().and_then(|f| f.to_str()).unwrap_or("?");
+                            missing.insert(format!("{name}:{} U+{:04X} {c}", n + 1, u32::from(c)));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "drawn as empty boxes: {missing:#?}");
     }
 }

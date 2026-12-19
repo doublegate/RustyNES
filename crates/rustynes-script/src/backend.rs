@@ -106,6 +106,12 @@ pub trait VmBackend: Sized {
     /// Number of registered `onFrame` callbacks (for the host UI / tests).
     fn frame_callback_count(&self) -> usize;
 
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — whether a frame would run any of the
+    /// script: see [`crate::ScriptEngine::has_frame_work`].
+    fn has_frame_work(&self) -> bool {
+        self.frame_callback_count() > 0
+    }
+
     // ---- v1.7.0 "Forge" Workstream B — scriptable TAStudio + Lua parity ----
     //
     // These extend the contract with the `tastudio.*` namespace (B1/B2) and the

@@ -1,0 +1,5 @@
+uninit_ram ram 806F 0345
+uninit_oam ram 8053 02FC
+open_bus open-bus 806F 5000
+alignment alignment 801E 2002
+dma_phase alignment 8025 2002
