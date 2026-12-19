@@ -116,14 +116,14 @@ followed in an instruction trace of both runs (2026-12-19).
 - **Uninitialised RAM (2 traced).** Changing only the named byte at power-on
   parts the runs at the same instruction; changing every other byte and not that
   one does not. One program sends a sprite buffer it has not filled yet to the
-  PPU. The other branches on a byte that a loop was meant to clear.
+  PPU. The other branches on a byte it never wrote.
 - **Open bus (2 traced).** Flipping the bits of the named read alone parts the
   runs at the same instruction; flipping them in every later read does not. One
   program compares a whole controller byte with `$40`. The other tests two bits
   of `$5000`, where nothing answers.
 - **Clock alignment (5 traced).** All five programs do depend on the alignment.
-  Four draw random numbers from a loop that runs until the NMI, so how often it
-  ran, or where in a pass it was interrupted, decides the number. In the fifth,
+  Four mix a number in a loop that the NMI interrupts, so how often it ran, or
+  where in a pass it was interrupted, decides the number. In the fifth,
   the NMI handler does not restore A, and it lands between an `AND` and the `STA`
   that stores the result.
 
@@ -176,10 +176,11 @@ configuration: no movie, save-state or netplay session records them.
 
 `tests/roms/hazards/` (CC0-1.0, rebuilt by `build.py`) holds two clean programs
 and five that each plant one fault. `expected.txt`, written by the build from the
-linker's labels, says which read of each is at fault. The clean ones are
-not trivial. One never returns from its first NMI handlers. The other makes dummy reads of unwritten RAM, saves an unwritten byte in its
-NMI handler, leaves bytes of a hidden sprite unwritten, reads the controllers,
-and waits in a loop that calls a subroutine and stores a byte.
+linker's labels, says which read of each is at fault. The clean ones are not
+trivial. One never returns from its first NMI handlers. The other makes dummy
+reads of unwritten RAM, saves an unwritten byte in its NMI handler, leaves bytes
+of a hidden sprite unwritten, reads the controllers, and waits in a loop that
+calls a subroutine and stores a byte.
 
 ## Through the MiSTer RTL: designed, deferred
 

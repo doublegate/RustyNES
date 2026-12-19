@@ -436,6 +436,9 @@ pub struct TasEditor {
     /// The branch the working timeline descends from: the last one created,
     /// saved or loaded. It becomes the next branch's parent.
     current_branch: Option<usize>,
+    /// Changes whenever a branch number may come to name another branch (a
+    /// delete, or another project): see [`Self::branch_numbering`].
+    branch_numbering: u64,
     /// Monotonic edit counter bumped on every mutation that changes a field a
     /// [`crate::app`]-built `TasSnapshot` reads (input log, lag log, greenzone,
     /// cursor, markers, branches). The script-host snapshot push reads it via
@@ -479,6 +482,7 @@ impl TasEditor {
             markers: BTreeMap::new(),
             branches: Vec::new(),
             current_branch: None,
+            branch_numbering: 0,
             revision: 0,
             rerecord_count: 0,
             start_options: rustynes_core::HardwareOptions::capture(nes),
@@ -796,6 +800,7 @@ impl TasEditor {
             b.parent = relink(b.parent);
         }
         self.current_branch = relink(self.current_branch);
+        self.branch_numbering += 1;
         self.bump();
     }
 
@@ -932,6 +937,7 @@ impl TasEditor {
         self.markers = markers;
         self.branches = branches;
         self.current_branch = current_branch;
+        self.branch_numbering += 1;
         // Drop stale marker anchors before re-pinning the loaded set.
         self.greenzone.clear_non_default_anchors();
         self.greenzone.invalidate_after(0);

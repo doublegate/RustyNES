@@ -148,6 +148,8 @@ pub struct TasStudioPanelState {
 struct Compare {
     /// The branch.
     branch: usize,
+    /// The editor's branch numbering it was opened under.
+    numbering: u64,
     /// The editor revision `runs` was computed at, so the compare runs once
     /// per edit rather than once per drawn frame.
     revision: u64,
@@ -161,9 +163,19 @@ impl Compare {
     fn new(editor: &TasEditor, branch: usize) -> Option<Self> {
         Some(Self {
             branch,
+            numbering: editor.branch_numbering(),
             revision: editor.revision(),
             runs: editor.diff_timelines(Some(branch), None, None)?,
         })
+    }
+
+    /// The same compare after an edit, or `None` if the branches have been
+    /// renumbered since: its number may now name another branch, and Merge
+    /// would copy from that one.
+    fn refresh(&self, editor: &TasEditor) -> Option<Self> {
+        (self.numbering == editor.branch_numbering())
+            .then(|| Self::new(editor, self.branch))
+            .flatten()
     }
 }
 
@@ -459,11 +471,11 @@ fn branches(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEdit
         return;
     }
     ui.strong(format!("Branches ({count})"));
-    // An edit may have renumbered the branches or changed the compare.
+    // An edit may have changed the compare, or renumbered the branches.
     if let Some(c) = &state.compare
         && c.revision != editor.revision()
     {
-        state.compare = Compare::new(editor, c.branch);
+        state.compare = c.refresh(editor);
     }
     egui::ScrollArea::vertical()
         .id_salt("tas_branches")
@@ -769,6 +781,31 @@ mod tests {
         assert_eq!(row_kind(&ed, 1), RowKind::Marker);
         // A frame past the log is Future.
         assert_eq!(row_kind(&ed, 999), RowKind::Future);
+    }
+
+    /// A compare follows the working timeline's edits, and closes when the
+    /// branch numbers change: the number it holds may now be another branch's,
+    /// and Merge copies from that number.
+    #[test]
+    fn a_compare_never_moves_to_another_branch() {
+        let nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut ed = TasEditor::new(&nes, 1 << 20, 8);
+        for button in [Buttons::A, Buttons::B, Buttons::START] {
+            ed.set_input(0, pad(button));
+            ed.create_branch(&nes);
+        }
+        let compare = Compare::new(&ed, 1).unwrap();
+        assert_eq!(compare.runs, [(0, 0)]);
+        ed.set_input(0, pad(Buttons::B));
+        let compare = compare.refresh(&ed).expect("an edit keeps it open");
+        assert_eq!((compare.branch, compare.runs.len()), (1, 0));
+        ed.delete_branch(0);
+        assert!(compare.refresh(&ed).is_none(), "1 is now the third branch");
+
+        let compare = Compare::new(&ed, 0).unwrap();
+        let project = ed.to_rnmproj();
+        ed.load_rnmproj(&project).unwrap();
+        assert!(compare.refresh(&ed).is_none(), "another project's branch");
     }
 
     #[test]

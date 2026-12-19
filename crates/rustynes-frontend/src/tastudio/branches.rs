@@ -31,6 +31,14 @@ impl TasEditor {
         self.current_branch
     }
 
+    /// A value that changes whenever branch numbers do: after a delete and after
+    /// loading a project. Whoever keeps a branch number across edits compares
+    /// this too, or it may end up holding another branch's.
+    #[must_use]
+    pub const fn branch_numbering(&self) -> u64 {
+        self.branch_numbering
+    }
+
     /// How many ancestors branch `idx` has: `0` for a root.
     #[must_use]
     pub fn branch_depth(&self, idx: usize) -> usize {
