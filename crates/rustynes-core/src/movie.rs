@@ -407,15 +407,12 @@ impl FrameInput {
             return 0;
         };
         let frames = u64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
-        let per_frame =
-            (core::mem::size_of::<Self>() + core::mem::size_of::<Option<ExtraInput>>()) as u64;
-        let mut cost = frames.saturating_mul(per_frame);
         // The INPUT EVENTS block follows the records, length-prefixed.
         let records = usize::try_from(frames)
             .ok()
             .and_then(|f| f.checked_mul(usize::from(BYTES_PER_FRAME)))
             .and_then(|n| n.checked_add(4));
-        if let Some(block_at) = records
+        let block = if let Some(block_at) = records
             && let Some(len) = bytes.get(block_at..block_at + 4)
         {
             let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
@@ -423,10 +420,41 @@ impl FrameInput {
             // A truncated block is charged on what is there; `decode_log`
             // refuses it. `start` is in range: the length was read below it.
             let end = start.saturating_add(len).min(bytes.len());
-            let block = &bytes[start..end];
-            cost = cost.saturating_add(movie_extra::decoded_events_bytes(block));
-        }
-        cost
+            &bytes[start..end]
+        } else {
+            &[]
+        };
+        Self::decoded_log_bytes(frames, block)
+    }
+
+    /// v3.8.0 — what [`Self::decode_log_cost`] answers for the log these
+    /// frames encode to, without encoding the records. A host that lets a log
+    /// grow asks this before it does, so the log it holds is one it can read
+    /// back. The frames come as an iterator, so the cost of an edit can be
+    /// asked before the edited log exists.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `frames` yields more than `u32::MAX` frames.
+    #[must_use]
+    pub fn log_cost<'a>(frames: impl Iterator<Item = &'a Self>) -> u64 {
+        let mut count = 0u64;
+        let events = movie_extra::encode_events(
+            frames
+                .inspect(|_| count += 1)
+                .map(|frame| frame.extra.as_ref()),
+        );
+        Self::decoded_log_bytes(count, &events)
+    }
+
+    /// The memory `frames` decoded frames and the events of `block` take: the
+    /// one sum behind [`Self::decode_log_cost`] and [`Self::log_cost`].
+    fn decoded_log_bytes(frames: u64, block: &[u8]) -> u64 {
+        let per_frame =
+            (core::mem::size_of::<Self>() + core::mem::size_of::<Option<ExtraInput>>()) as u64;
+        frames
+            .saturating_mul(per_frame)
+            .saturating_add(movie_extra::decoded_events_bytes(block))
     }
 
     /// v3.5.0 — decode what [`Self::encode_log`] wrote, exactly (trailing

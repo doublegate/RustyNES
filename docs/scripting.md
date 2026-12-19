@@ -396,7 +396,7 @@ under netplay / TAS replay / RA-hardcore). When no `TAStudio` session is open,
 | `tastudio:setmarker(frame, text)` / `:removemarker(frame)` | Set/rename or clear a marker. **Gated.** |
 | `tastudio:submitinputchange(frame, port, buttons)` | **Stage** one input edit (does not apply yet). **Gated.** |
 | `tastudio:applyinputchanges()` | Flush the staged edits as one atomic batch (the host re-seeks at most once). **Gated.** |
-| `tastudio:addbranch([text])` | Fork the working timeline into a new branch, a child of the current one. Refused, with a message on the terminal, once the branches hold 1 GiB of save-states. **Gated.** v3.8.0. |
+| `tastudio:addbranch([text])` | Fork the working timeline into a new branch, a child of the current one. Refused when the project is full (below). **Gated.** v3.8.0. |
 | `tastudio:savebranch(index)` | Overwrite a branch with the working timeline; its parent and text stay. **Gated.** v3.8.0. |
 | `tastudio:removebranch(index)` | Delete a branch; its children move up to its parent. Later branches are renumbered. **Gated.** v3.8.0. |
 | `tastudio:mergebranch(from, into, first, last)` | Copy input frames `first` to `last` (inclusive) of one timeline into another. `0` is the working timeline. **Gated.** v3.8.0. |
@@ -408,6 +408,14 @@ stage any number of per-frame edits, then apply them all in one shot so the
 editor re-derives state once. (`setrecording` and `setlag` are accepted but the
 editor model has no target for them, so they are documented host stubs;
 `setbranchtext` was one until v3.8.0.)
+
+A script can fill a project only as far as it can be opened again: 1 GiB, counted
+as the load counts it. Every branch is charged its whole input log, markers,
+save-state and text, and the working timeline its log and markers. From v3.8.0 an
+`addbranch`, `savebranch`, `loadbranch`, `mergebranch`, `setbranchtext`,
+`setmarker` or input edit that would pass it is refused and changes nothing; the
+terminal says so once per frame. There is no separate limit on the number of
+branches.
 
 Branches are numbered from 1 everywhere, in the order `getbranches` returns
 them. (Until v3.8.0 the host read `loadbranch`'s number from 0, so it loaded the

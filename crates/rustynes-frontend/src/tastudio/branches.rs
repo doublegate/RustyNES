@@ -40,22 +40,6 @@ impl TasEditor {
         self.branch_numbering
     }
 
-    /// Whether the branches' save-states take up the room a project may: one
-    /// more could not be saved. Each is a whole console, and a script can add
-    /// one every frame.
-    #[must_use]
-    pub fn branches_are_full(&self) -> bool {
-        self.states_reach(super::RNMPROJ_DECODE_BUDGET)
-    }
-
-    fn states_reach(&self, budget: u64) -> bool {
-        self.branches
-            .iter()
-            .map(|b| b.state.len() as u64)
-            .sum::<u64>()
-            >= budget
-    }
-
     /// How many ancestors branch `idx` has: `0` for a root.
     #[must_use]
     pub fn branch_depth(&self, idx: usize) -> usize {
@@ -158,8 +142,7 @@ impl TasEditor {
         let source = Arc::clone(self.timeline(from)?);
         self.timeline(into)?;
         let first = *frames.start();
-        let end = frames.end().saturating_add(1).min(source.len());
-        let merged = source.get(first..end).unwrap_or_default();
+        let merged = run_of(&source, &frames);
         Some(match into {
             None => merged
                 .iter()
@@ -175,6 +158,15 @@ impl TasEditor {
             }
         })
     }
+}
+
+/// The frames of `log` in `frames` (inclusive), as far as it goes.
+pub(super) fn run_of<'a>(
+    log: &'a [FrameInput],
+    frames: &RangeInclusive<usize>,
+) -> &'a [FrameInput] {
+    let end = frames.end().saturating_add(1).min(log.len());
+    log.get(*frames.start()..end).unwrap_or_default()
 }
 
 /// Write `merged` into `branch` from frame `first`, growing its log if it ends
@@ -410,17 +402,6 @@ mod tests {
         let now = short.revision();
         assert_eq!(short.merge_timelines(Some(0), None, 0..=0), Some(0));
         assert_eq!(short.revision(), now, "an identical frame is no change");
-    }
-
-    #[test]
-    fn the_branches_states_are_counted_against_a_budget() {
-        let (_, mut ed) = two_routes();
-        let one = ed.branch(0).unwrap().state.len() as u64;
-        let both = one + ed.branch(1).unwrap().state.len() as u64;
-        assert!(ed.states_reach(both) && !ed.states_reach(both + 1));
-        assert!(!ed.branches_are_full());
-        ed.delete_branch(1);
-        assert!(!ed.states_reach(both), "a delete gives its share back");
     }
 
     /// A branch records the console at the cursor, wherever the console is:

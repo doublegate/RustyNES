@@ -49,6 +49,8 @@ cycle-accurate core later replaced.
   `getcurrentbranch`. `setbranchtext`, accepted but ignored until now, works.
   Projects are saved as `.rnmproj` version 3; older projects still load, but an
   older RustyNES cannot open a version-3 file.
+  A script cannot grow a project past what can be opened again (1 GiB in
+  memory): the edit that would is refused.
 - **Twenty more mapper families, 222 to 242, all BestEffort** (v3.8.0,
   3.8-S3 batch A): 55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302,
   304, 314, 329, 332, 346, 389, 521 and 522. They are multicarts,

@@ -12,7 +12,8 @@ use std::sync::Arc;
 use rustynes_core::{Buttons, Nes};
 use rustynes_script::{TasBranchInfo, TasCmd, TasSnapshot};
 
-use super::TasEditor;
+use super::cost::label_cost;
+use super::{RNMPROJ_DECODE_BUDGET, TasEditor};
 
 /// The read-only view a script's `tastudio` queries resolve against.
 #[must_use]
@@ -52,8 +53,68 @@ pub fn snapshot(editor: &TasEditor) -> TasSnapshot {
 ///
 /// Edits re-seek the editor so `nes` tracks the change, by the same
 /// deterministic replay the panel uses. Commands the editor model has no place
-/// for (`SetRecording`, `SetLag`) do nothing.
+/// for (`SetRecording`, `SetLag`) do nothing, and one that would grow the
+/// project past what can be opened again is refused, changing nothing.
 pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
+    apply_within(editor, nes, cmds, RNMPROJ_DECODE_BUDGET);
+}
+
+/// The room a batch of commands has left in the project.
+///
+/// The project is measured once per batch, at the first command that grows
+/// it; each command after that adds only its own difference, so a script
+/// that fills a long log does not walk it again for every frame.
+struct Room {
+    budget: u64,
+    /// The project's cost, or `None` until it is needed (again).
+    used: Option<u64>,
+    /// Whether a refusal has been reported: once per batch is enough.
+    reported: bool,
+}
+
+impl Room {
+    /// Whether replacing a part that costs `old` with one that costs `new`
+    /// leaves a project that can be opened again. Asked before the change.
+    ///
+    /// A change that grows nothing is always allowed, also in a project that
+    /// is past the budget already: the panel may have made it so.
+    fn allows(&mut self, editor: &TasEditor, old: u64, new: u64) -> bool {
+        if new == old {
+            return true;
+        }
+        let used = self.used.unwrap_or_else(|| editor.project_cost());
+        let after = used.saturating_sub(old).saturating_add(new);
+        if new > old && after > self.budget {
+            self.used = Some(used);
+            if !self.reported {
+                self.reported = true;
+                eprintln!(
+                    "rustynes: tastudio: a script's edit was refused: the project would be too \
+                     large to open again ({after} bytes in memory, of {} allowed)",
+                    self.budget
+                );
+            }
+            return false;
+        }
+        self.used = Some(after);
+        true
+    }
+}
+
+/// Bring `nes` to the cursor, pending edits included, and answer how many
+/// bytes its state there takes.
+fn state_at_cursor(editor: &mut TasEditor, nes: &mut Nes) -> usize {
+    editor.seek(nes, editor.cursor());
+    nes.snapshot().len()
+}
+
+/// [`apply`] against an explicit budget (the tests use a small one).
+fn apply_within(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd], budget: u64) {
+    let mut room = Room {
+        budget,
+        used: None,
+        reported: false,
+    };
     // Named markers resolve to the frames they had when the batch began.
     let by_name = |c: &TasCmd| matches!(c, TasCmd::SetPlaybackMarker(_));
     let markers: HashMap<String, usize> = if cmds.iter().any(by_name) {
@@ -77,8 +138,18 @@ pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
                     editor.seek(nes, f);
                 }
             }
-            TasCmd::SetMarker { frame, text } => editor.set_marker(*frame, text.clone()),
-            TasCmd::RemoveMarker(frame) => editor.remove_marker(*frame),
+            TasCmd::SetMarker { frame, text } => {
+                let old = editor.marker_cost(*frame);
+                // A project file holds a frame number in 32 bits.
+                if u32::try_from(*frame).is_ok() && room.allows(editor, old, label_cost(text.len()))
+                {
+                    editor.set_marker(*frame, text.clone());
+                }
+            }
+            TasCmd::RemoveMarker(frame) => {
+                editor.remove_marker(*frame);
+                room.used = None;
+            }
             TasCmd::SetInput {
                 frame,
                 port,
@@ -94,64 +165,107 @@ pub fn apply(editor: &mut TasEditor, nes: &mut Nes, cmds: &[TasCmd]) {
                     1 => input.p2 = pad,
                     _ => continue,
                 }
-                input_dirty |= editor.set_input(*frame, input);
-            }
-            // Scripts count branches from 1, the editor from 0.
-            TasCmd::LoadBranch(n) => {
-                if let Some(i) = n.checked_sub(1)
-                    && editor.load_branch(i, nes)
-                {
-                    input_dirty = false; // the whole timeline was replaced.
+                if room.allows(editor, 0, editor.growth_cost(*frame)) {
+                    input_dirty |= editor.set_input(*frame, input);
                 }
             }
-            TasCmd::SetBranchText { index, text } => {
-                if let Some(i) = index.checked_sub(1) {
-                    editor.set_branch_text(i, text.clone());
-                }
-            }
-            // Both seek to the cursor, pending edits included.
-            TasCmd::AddBranch { text } => {
-                if editor.branches_are_full() {
-                    eprintln!(
-                        "rustynes: tastudio:addbranch refused: the branches already hold as much \
-                         as a project can"
-                    );
-                    continue;
-                }
-                let i = editor.create_branch(nes);
-                editor.set_branch_text(i, text.clone());
-                input_dirty = false;
-            }
-            TasCmd::SaveBranch(n) => {
-                if let Some(i) = n.checked_sub(1)
-                    && editor.save_branch(i, nes)
-                {
-                    input_dirty = false;
-                }
-            }
-            TasCmd::RemoveBranch(n) => {
-                if let Some(i) = n.checked_sub(1) {
-                    editor.delete_branch(i);
-                }
-            }
-            TasCmd::MergeBranch {
-                from,
-                into,
-                first,
-                last,
-            } => {
-                let into = into.checked_sub(1);
-                let changed = editor.merge_timelines(from.checked_sub(1), into, *first..=*last);
-                input_dirty |= into.is_none() && changed.is_some_and(|n| n > 0);
-            }
-            // `SetRecording` and `SetLag`, and any variant added script-side
-            // later (`TasCmd` is `#[non_exhaustive]`).
-            _ => {}
+            _ => apply_to_branches(editor, nes, cmd, &mut room, &mut input_dirty),
         }
     }
     if input_dirty {
         let cursor = editor.cursor();
         editor.seek(nes, cursor);
+    }
+    debug_assert!(
+        room.used.is_none_or(|used| used == editor.project_cost()),
+        "the running total is the project's cost"
+    );
+}
+
+/// The branch commands of [`apply_within`]. Scripts count branches from 1, the
+/// editor from 0. `input_dirty` is whether an edit is waiting for its re-seek.
+fn apply_to_branches(
+    editor: &mut TasEditor,
+    nes: &mut Nes,
+    cmd: &TasCmd,
+    room: &mut Room,
+    input_dirty: &mut bool,
+) {
+    match cmd {
+        TasCmd::LoadBranch(n) => {
+            if let Some(i) = n.checked_sub(1)
+                && editor.branch(i).is_some()
+                && room.allows(
+                    editor,
+                    editor.timeline_cost(None),
+                    editor.timeline_cost(Some(i)),
+                )
+            {
+                if editor.load_branch(i, nes) {
+                    *input_dirty = false; // the whole timeline was replaced.
+                } else {
+                    room.used = None;
+                }
+            }
+        }
+        TasCmd::SetBranchText { index, text } => {
+            if let Some(i) = index.checked_sub(1)
+                && let Some(b) = editor.branch(i)
+                && room.allows(editor, b.text.len() as u64, text.len() as u64)
+            {
+                editor.set_branch_text(i, text.clone());
+            }
+        }
+        // Both seek to the cursor, pending edits included. They are sought
+        // here first, because the state they would keep is part of the cost.
+        TasCmd::AddBranch { text } => {
+            *input_dirty = false;
+            let state = state_at_cursor(editor, nes);
+            if room.allows(editor, 0, editor.fork_cost(state, text.len())) {
+                let i = editor.create_branch(nes);
+                editor.set_branch_text(i, text.clone());
+            }
+        }
+        TasCmd::SaveBranch(n) => {
+            if let Some(i) = n.checked_sub(1)
+                && editor.branch(i).is_some()
+            {
+                *input_dirty = false;
+                let state = state_at_cursor(editor, nes);
+                // The branch keeps its text, so only the rest moves.
+                let held = editor.branch(i).map_or(0, |b| b.state.len());
+                let old = editor.timeline_cost(Some(i)) + held as u64;
+                let new = editor.timeline_cost(None) + state as u64;
+                if room.allows(editor, old, new) {
+                    editor.save_branch(i, nes);
+                }
+            }
+        }
+        TasCmd::RemoveBranch(n) => {
+            if let Some(i) = n.checked_sub(1) {
+                editor.delete_branch(i);
+                room.used = None;
+            }
+        }
+        TasCmd::MergeBranch {
+            from,
+            into,
+            first,
+            last,
+        } => {
+            let (from, into) = (from.checked_sub(1), into.checked_sub(1));
+            if let Some((old, new)) = editor.merge_cost(from, into, &(*first..=*last))
+                && room.allows(editor, old, new)
+            {
+                let changed = editor.merge_timelines(from, into, *first..=*last);
+                *input_dirty |= into.is_none() && changed.is_some_and(|n| n > 0);
+                // A merge may also drop the branch's state.
+                room.used = None;
+            }
+        }
+        // `SetRecording` and `SetLag`, and any variant added script-side
+        // later (`TasCmd` is `#[non_exhaustive]`).
+        _ => {}
     }
 }
 
@@ -160,6 +274,8 @@ mod tests {
     use super::*;
     use rustynes_core::FrameInput;
     use rustynes_script::ScriptEngine;
+
+    use crate::tastudio::rnmproj_decoded_cost_within;
 
     /// An editor over `nestest` whose working timeline holds A for 20 frames,
     /// with the cursor at frame 10.
@@ -284,5 +400,203 @@ mod tests {
         );
         assert_eq!((ed.branch_count(), ed.current_branch()), (2, Some(0)));
         assert_eq!(ed.branch(0).unwrap().text, "first");
+    }
+
+    /// A session with a root branch, a second one whose log is longer than the
+    /// working timeline, and a marker: something for every call to grow.
+    fn growable() -> (Nes, TasEditor) {
+        let (mut nes, mut ed) = session();
+        ed.set_marker(3, "m");
+        ed.create_branch(&mut nes);
+        for f in 20..60 {
+            ed.set_input(f, FrameInput::new(Buttons::B, Buttons::empty()));
+        }
+        ed.create_branch(&mut nes);
+        assert!(ed.load_branch(0, &mut nes));
+        (nes, ed)
+    }
+
+    /// Every call that can grow a project is refused one byte short of what
+    /// the project would then cost, changing nothing, and allowed at exactly
+    /// that. The cost is the loader's own, so what is allowed opens again.
+    #[test]
+    fn no_call_grows_a_project_past_what_can_be_opened() {
+        let text = || "a longer text".to_owned();
+        let merge = |from, into| TasCmd::MergeBranch {
+            from,
+            into,
+            first: 10,
+            last: 59,
+        };
+        let calls = [
+            TasCmd::SetMarker {
+                frame: 7,
+                text: String::new(),
+            },
+            TasCmd::SetMarker {
+                frame: 3,
+                text: text(),
+            },
+            TasCmd::SetInput {
+                frame: 90,
+                port: 0,
+                buttons: 1,
+            },
+            TasCmd::AddBranch { text: text() },
+            TasCmd::SetBranchText {
+                index: 1,
+                text: text(),
+            },
+            TasCmd::LoadBranch(2),
+            merge(2, 1),
+            merge(2, 0),
+        ];
+        for call in calls {
+            let grown = {
+                let (mut nes, mut ed) = growable();
+                let before = ed.project_cost();
+                apply_within(&mut ed, &mut nes, std::slice::from_ref(&call), u64::MAX);
+                assert!(ed.project_cost() > before, "{call:?} grows the project");
+                rnmproj_decoded_cost_within(&ed.to_rnmproj(), u64::MAX).unwrap()
+            };
+            for (budget, allowed) in [(grown - 1, false), (grown, true)] {
+                let (mut nes, mut ed) = growable();
+                let before = ed.to_rnmproj();
+                apply_within(&mut ed, &mut nes, std::slice::from_ref(&call), budget);
+                assert_eq!(ed.to_rnmproj() != before, allowed, "{call:?} at {budget}");
+            }
+        }
+    }
+
+    /// Saving over a branch counts only the difference, so it is possible in a
+    /// project with no room for another branch.
+    #[test]
+    fn a_save_is_charged_the_difference() {
+        let grown = |budget| {
+            let (mut nes, mut ed) = growable();
+            let add = TasCmd::SetInput {
+                frame: 90,
+                port: 0,
+                buttons: 1,
+            };
+            apply_within(&mut ed, &mut nes, &[add], u64::MAX);
+            let before = (ed.project_cost(), ed.to_rnmproj());
+            apply_within(&mut ed, &mut nes, &[TasCmd::SaveBranch(1)], budget);
+            (before.0, ed.project_cost(), ed.to_rnmproj() != before.1)
+        };
+        let (before, after, changed) = grown(u64::MAX);
+        assert!(changed && after > before);
+        assert!(!grown(after - 1).2);
+        assert_eq!(grown(after), (before, after, true));
+    }
+
+    /// A project past the limit (the panel can make one) can still be edited
+    /// and made smaller.
+    #[test]
+    fn a_project_past_the_limit_can_shrink() {
+        let (mut nes, mut ed) = growable();
+        let over = ed.project_cost();
+        let shrink = [
+            TasCmd::SetInput {
+                frame: 2,
+                port: 0,
+                buttons: 2,
+            },
+            TasCmd::SetBranchText {
+                index: 1,
+                text: String::new(),
+            },
+            TasCmd::SetMarker {
+                frame: 3,
+                text: String::new(),
+            },
+            TasCmd::SaveBranch(2),
+            TasCmd::RemoveBranch(1),
+        ];
+        apply_within(&mut ed, &mut nes, &shrink, 1);
+        assert_eq!(ed.input_at(2).unwrap().p1, Buttons::B);
+        assert_eq!(ed.marker_at(3), Some(""));
+        assert_eq!(ed.branch_count(), 1);
+        assert_eq!(ed.branch(0).unwrap().input_log.len(), 20);
+        assert!(ed.project_cost() < over);
+    }
+
+    /// Branches whose state a merge dropped still hold their whole log. A
+    /// script that adds them without end, in one batch or over many, stops at
+    /// the limit, and the project it built saves and opens under it.
+    #[test]
+    fn a_project_filled_by_a_script_opens_again() {
+        let fill = |batch: usize| {
+            let (mut nes, mut ed) = session();
+            let each = ed.timeline_cost(None);
+            // A fork needs room for its state until the merge drops it.
+            let state = nes.snapshot().len() as u64;
+            let budget = ed.project_cost() + state + 8 * each;
+            for _ in 0..40 / batch {
+                let mut cmds = Vec::new();
+                for _ in 0..batch {
+                    let n = ed.branch_count() + 1 + cmds.len() / 4;
+                    cmds.push(TasCmd::SetInput {
+                        frame: 0,
+                        port: 0,
+                        buttons: 1,
+                    });
+                    cmds.push(TasCmd::AddBranch {
+                        text: "filled".to_owned(),
+                    });
+                    cmds.push(TasCmd::SetInput {
+                        frame: 0,
+                        port: 0,
+                        buttons: 2,
+                    });
+                    cmds.push(TasCmd::MergeBranch {
+                        from: 0,
+                        into: n,
+                        first: 0,
+                        last: 0,
+                    });
+                }
+                apply_within(&mut ed, &mut nes, &cmds, budget);
+            }
+            let count = ed.branch_count();
+            assert!((5..40).contains(&count), "stopped at the limit: {count}");
+            assert!((0..count).all(|i| ed.branch(i).unwrap().state.is_empty()));
+            let file = ed.to_rnmproj();
+            assert_eq!(
+                rnmproj_decoded_cost_within(&file, budget),
+                Ok(ed.project_cost())
+            );
+            let (_, mut opened) = session();
+            opened.load_rnmproj_within(&file, budget).expect("opens");
+            assert_eq!(opened.to_rnmproj(), file);
+            count
+        };
+        assert_eq!(fill(1), fill(20), "one batch or many, the same limit");
+    }
+
+    /// A frame number from a script is any number: one past the limit is
+    /// refused without walking there, and a marker the file could not name is
+    /// not kept.
+    #[test]
+    fn a_frame_out_of_reach_is_refused() {
+        let (mut nes, mut ed) = growable();
+        let before = ed.to_rnmproj();
+        for frame in [1 << 31, 1 << 32, usize::MAX] {
+            let input = TasCmd::SetInput {
+                frame,
+                port: 0,
+                buttons: 1,
+            };
+            apply(&mut ed, &mut nes, &[input]);
+        }
+        for frame in [1 << 32, usize::MAX] {
+            let text = String::new();
+            apply(&mut ed, &mut nes, &[TasCmd::SetMarker { frame, text }]);
+        }
+        assert_eq!(ed.to_rnmproj(), before);
+        let text = String::new();
+        let frame = u32::MAX as usize;
+        apply(&mut ed, &mut nes, &[TasCmd::SetMarker { frame, text }]);
+        assert_eq!(ed.marker_at(frame), Some(""));
     }
 }

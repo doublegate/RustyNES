@@ -2506,6 +2506,9 @@ was forked from, and any two timelines can be compared and merged
   text, and the file ends with the current branch. Versions 1 and 2 still load,
   with every branch a root. A parent must come before its child, so a file
   cannot describe a cycle, and texts are charged to the 1 GiB decode budget.
+- **A script cannot outgrow the loader.** `tastudio/cost.rs` counts a live
+  project exactly as the load's pre-pass counts a file, and every script command
+  that would pass the budget is refused before it changes anything.
 
 #### v2.1.10 "Creator Tools" (B8) — force-greenzone
 

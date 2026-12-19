@@ -24,6 +24,7 @@
 //! the determinism contract is unchanged (proven by the seek round-trip test).
 
 mod branches;
+mod cost;
 mod greenzone;
 #[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
 pub mod script;
@@ -36,6 +37,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustynes_core::{Buttons, FrameInput, Movie, Nes, StartPoint};
 use thiserror::Error;
+
+use cost::Cost;
 
 /// Magic prefix of a `.rnmproj` `TAStudio` project file.
 pub const RNMPROJ_MAGIC: &[u8; 8] = b"RNMPROJ1";
@@ -134,10 +137,6 @@ pub enum RnmProjError {
 /// branch), which no real project approaches.
 pub const RNMPROJ_DECODE_BUDGET: u64 = 1024 * 1024 * 1024;
 
-/// Bytes one decoded marker costs at least: its `BTreeMap` key and `String`
-/// header (the label's own bytes are charged separately, from its length).
-const MARKER_DECODED_BYTES: u64 = (size_of::<usize>() + size_of::<String>()) as u64;
-
 // --- `.rnmproj` binary codec helpers ------------------------------------- #
 
 /// Write a length / frame index as a `u32` LE. Frame counts and lengths are far
@@ -178,13 +177,11 @@ fn write_link(w: &mut Vec<u8>, link: Option<usize>) {
 struct Reader<'a> {
     b: &'a [u8],
     pos: usize,
-    /// Decoded bytes the counts read so far commit the load to. Used by the
-    /// cost pre-pass (`cost_*`) only; the decoders run after it has passed and
-    /// charge nothing.
-    charged: u64,
-    /// The most [`Self::charged`] may reach ([`RNMPROJ_DECODE_BUDGET`]).
-    /// Pre-pass only, like `charged`.
-    budget: u64,
+    /// Decoded bytes the counts read so far commit the load to, and the most
+    /// they may ([`RNMPROJ_DECODE_BUDGET`]). Used by the cost pre-pass
+    /// (`cost_*`) only; the decoders run after it has passed and charge
+    /// nothing.
+    cost: Cost,
 }
 
 impl<'a> Reader<'a> {
@@ -192,26 +189,8 @@ impl<'a> Reader<'a> {
         Self {
             b,
             pos: 0,
-            charged: 0,
-            budget,
+            cost: Cost::new(budget),
         }
-    }
-
-    /// Charge `count` decoded items of `each` bytes against the budget,
-    /// refusing (before anything is decoded) once it would be exceeded.
-    fn charge(&mut self, count: u64, each: u64) -> Result<(), RnmProjError> {
-        let needed = count
-            .checked_mul(each)
-            .and_then(|n| n.checked_add(self.charged))
-            .unwrap_or(u64::MAX);
-        if needed > self.budget {
-            return Err(RnmProjError::DecodeBudget {
-                needed,
-                budget: self.budget,
-            });
-        }
-        self.charged = needed;
-        Ok(())
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], RnmProjError> {
@@ -307,9 +286,9 @@ impl<'a> Reader<'a> {
         let n = self.len()?;
         if version >= 2 {
             let blob = self.take(n)?;
-            return self.charge(FrameInput::decode_log_cost(blob), 1);
+            return self.cost.charge(FrameInput::decode_log_cost(blob), 1);
         }
-        self.charge(n as u64, size_of::<FrameInput>() as u64)?;
+        self.cost.charge(n as u64, size_of::<FrameInput>() as u64)?;
         let records = n.checked_mul(3).ok_or(RnmProjError::Truncated(self.pos))?;
         self.take(records).map(|_| ())
     }
@@ -318,13 +297,13 @@ impl<'a> Reader<'a> {
     /// label's bytes.
     fn cost_markers(&mut self) -> Result<(), RnmProjError> {
         let n = self.len()?;
-        self.charge(n as u64, MARKER_DECODED_BYTES)?;
+        self.cost.markers(n)?;
         for _ in 0..n {
             let _frame = self.len()?;
             let len = self.len()?;
             // Charged before the slice, so an oversized declared label is
             // refused for the budget rather than as truncated.
-            self.charge(len as u64, 1)?;
+            self.cost.bytes(len)?;
             self.take(len)?;
         }
         Ok(())
@@ -346,22 +325,22 @@ impl<'a> Reader<'a> {
         self.cost_input_log(version)?;
         self.cost_markers()?;
         let branches = self.len()?;
-        self.charge(branches as u64, size_of::<Branch>() as u64)?;
+        self.cost.branches(branches)?;
         for _ in 0..branches {
             let _frame = self.len()?;
             self.cost_input_log(version)?;
             self.cost_markers()?;
             let state = self.len()?;
-            self.charge(state as u64, 1)?;
+            self.cost.bytes(state)?;
             self.take(state)?;
             if version >= 3 {
                 let _parent = self.len()?;
                 let text = self.len()?;
-                self.charge(text as u64, 1)?;
+                self.cost.bytes(text)?;
                 self.take(text)?;
             }
         }
-        Ok(self.charged)
+        Ok(self.cost.charged())
     }
 }
 
@@ -1133,6 +1112,7 @@ impl TasEditor {
 
 #[cfg(test)]
 mod tests {
+    use super::cost::MARKER_DECODED_BYTES;
     use super::*;
     use rustynes_core::Buttons;
 
