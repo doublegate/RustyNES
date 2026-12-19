@@ -20,10 +20,20 @@ const stub = () => env.BUDGET.getByName("challenge");
 let ipSeq = 0;
 const freshIp = () => `198.51.${100 + Math.floor(++ipSeq / 250)}.${ipSeq % 250}`;
 
-/** A well-shaped power-on movie of `frames` frames (its input is all zeros). */
-function movie(frames: number, o: { rom?: string; epoch?: number; flags?: number; extra?: number } = {}): Uint8Array {
-  const b = new Uint8Array(53 + 4 + frames * 5 + 4 + (o.extra ?? 0));
+/**
+ * A well-shaped power-on movie of `frames` frames (its input is all zeros):
+ * header, options, input, events and re-record count, and nothing after.
+ */
+function movie(
+  frames: number,
+  o: { rom?: string; epoch?: number; flags?: number; options?: number; events?: number; extra?: number } = {},
+): Uint8Array {
+  const options = o.options ?? 60;
+  const events = o.events ?? 4;
+  const b = new Uint8Array(53 + 4 + options + frames * 5 + 4 + events + 4 + (o.extra ?? 0));
   const v = new DataView(b.buffer);
+  v.setUint32(53, options, true);
+  v.setUint32(53 + 4 + options + frames * 5, events, true);
   b.set(new TextEncoder().encode("RNESMOV1"));
   v.setUint16(8, 9, true);
   v.setUint32(10, o.epoch ?? RULES.epoch, true);
@@ -62,6 +72,20 @@ const at = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
 const inStore = <T>(f: (b: Budget, s: DurableObjectState) => Promise<T> | T) => runInDurableObject(stub(), f);
 const count = (table: string) =>
   inStore((_b, s) => s.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n);
+
+/** Run `f` with some of the object's vars changed. */
+async function withEnv(vars: Partial<Env>, f: () => Promise<void>): Promise<void> {
+  const set = (e: Env) =>
+    inStore((b) => {
+      (b as unknown as { env: Env }).env = e;
+    });
+  await set({ ...(env as unknown as Env), ...vars });
+  try {
+    await f();
+  } finally {
+    await set(env as unknown as Env);
+  }
+}
 
 beforeEach(async () => {
   await inStore(async (b, s) => {
@@ -216,6 +240,7 @@ describe("results", () => {
   it("refuses a body that is not a run of the stated ROM, epoch and length", async () => {
     const good = movie(100);
     expect(checkMovie(good, ROM, RULES.epoch, 100)).toBe(true);
+    expect(checkMovie(movie(100, { options: 4096, events: 32 * 1024 }), ROM, RULES.epoch, 100)).toBe(true);
     const poke = (i: number, v: number) => {
       const b = movie(100);
       b[i] = v;
@@ -231,6 +256,11 @@ describe("results", () => {
       ["length", movie(99, { extra: 5 })],
       ["frame width", poke(52, 3)],
       ["truncated", good.slice(0, -1)],
+      ["one byte over", movie(100, { extra: 1 })],
+      ["a passenger", movie(100, { extra: 5000 })],
+      ["oversized options", movie(100, { options: 4097 })],
+      ["oversized events", movie(100, { events: 32 * 1024 + 1 })],
+      ["options past the end", movie(100, { options: 0 }).map((x, i) => (i === 53 ? 255 : x))],
     ];
     const id = await daily();
     for (const [what, b] of bad) {
@@ -338,7 +368,7 @@ describe("bounds", () => {
       const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
       for (let i = 0; i < BOARD_SIZE; i++) {
         const frames = 200 + i;
-        expect(store.submit(key, "Bot", frames, movie(frames), Date.now()).ok).toBe(true);
+        expect(store.submit(key, "Bot", frames, movie(frames), `who-${i}`, Date.now()).ok).toBe(true);
       }
     });
     const slow = await submit(id, 200 + BOARD_SIZE - 1);
@@ -353,14 +383,134 @@ describe("bounds", () => {
     expect(b.results.at(-1).frames).toBe(200 + BOARD_SIZE - 2);
   });
 
+  it("one source cannot fill a board with invented times, whatever address it sends from", async () => {
+    const id = await daily();
+    const limits = { CHALLENGE_RESULTS_PER_IP_PER_HOUR: "1000", CHALLENGE_RESULTS_PER_NET_PER_DAY: "1000" };
+    await withEnv(limits, async () => {
+      for (let i = 0; i < BOARD_SIZE + 5; i++) {
+        // A new /64 of the same /48 each time, and an impossible time.
+        await submit(id, 1 + (i % 3), { name: "Bot", ip: `2001:db8:1:${i.toString(16)}::1` });
+      }
+      expect((await board(id)).results).toHaveLength(3);
+      expect((await submit(id, 3000, { name: "Ada" })).status).toBe(200);
+      expect((await board(id)).results.at(-1).name).toBe("Ada");
+      // Its own places it may still improve, and only those.
+      const worse = await submit(id, 3, { ip: "2001:db8:1:ffff::1" });
+      expect([worse.status, (await body(worse)).error]).toEqual([409, "not-faster"]);
+    });
+  });
+
+  it("a better run takes the submitter's own slowest place", async () => {
+    const id = await daily();
+    const ip = freshIp();
+    for (const n of [300, 310, 320]) expect((await submit(id, n, { ip })).status).toBe(200);
+    await withEnv({ CHALLENGE_RESULTS_PER_IP_PER_HOUR: "100" }, async () => {
+      expect((await submit(id, 305, { ip })).status).toBe(200);
+    });
+    expect((await board(id)).results.map((r: { frames: number }) => r.frames)).toEqual([300, 305, 310]);
+  });
+
+  it("a full board makes room from whoever holds the most, not from the slowest", async () => {
+    const id = await daily();
+    const key = { id, ...RULES };
+    await inStore((b) => {
+      const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      // 24 sources with two invented times each, and two honest single runs.
+      for (let i = 0; i < 24; i++) for (const f of [1, 2]) store.submit(key, "Bot", f, movie(f), `bot-${i}`, Date.now());
+      for (const f of [2000, 2001]) store.submit(key, "Honest", f, movie(f), `honest-${f}`, Date.now());
+    });
+    expect((await submit(id, 3000, { name: "Late" })).status).toBe(200);
+    const names = (await board(id)).results.map((r: { name: string }) => r.name);
+    expect(names).toHaveLength(BOARD_SIZE);
+    expect(names.filter((n: string) => n === "Honest")).toHaveLength(2);
+    expect(names).toContain("Late");
+  });
+
+  it("bounds the bytes of one board, by the same rule", async () => {
+    const id = await daily();
+    const rules = { limit: 36_000 };
+    const key = { id, ...RULES, ...rules };
+    await inStore((b) => {
+      const big = movie(35_000);
+      // Stored directly, with room in the global cap, until the board is full.
+      const o = b as unknown as { env: Env };
+      o.env = { ...o.env, CHALLENGE_MAX_STORED_MIB: "64" };
+      const roomy = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      for (let i = 0; i < 40; i++) roomy.submit(key, "Bot", 35_000, big, `bot-${i}`, Date.now());
+      o.env = env as unknown as Env;
+    });
+    const bytes = await inStore((_b, s) => s.storage.sql.exec<{ n: number }>("SELECT SUM(size) AS n FROM results").one().n);
+    expect(bytes).toBeLessThanOrEqual(4096 * 1024);
+    expect(bytes).toBeGreaterThan(3500 * 1024);
+  });
+
+  it("limits one wider network per day, in runs, bytes and races", async () => {
+    const id = await daily();
+    const limits = { CHALLENGE_RESULTS_PER_IP_PER_HOUR: "100", CHALLENGE_RACES_PER_IP_PER_HOUR: "100" };
+    const from = (i: number) => `2001:db8:7:${i.toString(16)}::1`;
+    await withEnv({ ...limits, CHALLENGE_RESULTS_PER_NET_PER_DAY: "4", CHALLENGE_RACES_PER_NET_PER_DAY: "2" }, async () => {
+      for (let i = 0; i < 4; i++) {
+        const rules = { goal: `0xH000${i}=1` };
+        expect((await submit(id, 100, { ip: from(i), rules })).status).toBe(200);
+      }
+      const over = await submit(id, 99, { ip: from(9) });
+      expect([over.status, (await body(over)).error]).toEqual([429, "rate-limited"]);
+      expect(Number(over.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect((await submit(id, 99, { ip: "2001:db8:8::1" })).status).toBe(200);
+      for (let i = 0; i < 2; i++) expect((await create(RULES, from(i))).status).toBe(200);
+      expect((await create(RULES, from(9))).status).toBe(429);
+    });
+    await withEnv({ ...limits, CHALLENGE_KIB_PER_NET_PER_DAY: "1" }, async () => {
+      const rules = { goal: "0xH0009=1" };
+      const ip = "192.0.2.77";
+      expect((await submit(id, 100, { ip, rules })).status).toBe(200);
+      const over = await submit(id, 99, { ip, rules });
+      expect([over.status, (await body(over)).error]).toEqual([429, "rate-limited"]);
+    });
+  });
+
+  it("keeps who holds a place apart from the results, tells nobody, and forgets it when the board closes", async () => {
+    const t0 = Date.UTC(2026, 11, 18, 3);
+    const clock = at(t0);
+    const id = await daily();
+    const ip = "198.51.100.252";
+    const sent = await body(await submit(id, 100, { ip }));
+    const { id: race } = await body(await create(RULES));
+    await submit(race, 100, { ip });
+    const holders = () => inStore((_b, s) => s.storage.sql.exec<{ who: string }>("SELECT who FROM holders").toArray());
+    const held = await holders();
+    expect(held).toHaveLength(2);
+    // Not linkable from one challenge to another, and not any key used elsewhere.
+    expect(held[0].who).not.toBe(held[1].who);
+    const stored = await inStore(async (_b, s) => JSON.stringify([...(await s.storage.list())]));
+    for (const { who } of held) expect(stored).not.toContain(who);
+    const answers = [
+      JSON.stringify(sent),
+      JSON.stringify(await board(id)),
+      JSON.stringify(await body(await get(`races/${race}`))),
+      JSON.stringify(await body(await get("daily"))),
+      await (await get(`movies/${sent.id}`)).text(),
+    ].join();
+    for (const { who } of held) expect(answers).not.toContain(who);
+    expect(answers).not.toContain("salt");
+    clock.mockReturnValue(Date.UTC(2026, 11, 19, 1));
+    await runDurableObjectAlarm(stub());
+    expect(await holders()).toHaveLength(1);
+    const salts = await inStore((_b, s) =>
+      s.storage.sql.exec<{ salt: string | null }>("SELECT salt FROM challenges WHERE id = ?", id).one().salt,
+    );
+    expect(salts).toBeNull();
+    expect((await board(id)).results).toHaveLength(1);
+  });
+
   it("caps the bytes stored in all", async () => {
     const id = await daily();
-    // 1 MiB in the tests: four runs of a quarter MiB less a little, then no more.
-    const size = { extra: 250_000 };
-    for (let i = 0; i < 4; i++) expect((await submit(id, 100 + i, { body: movie(100 + i, size) as BodyInit })).status).toBe(200);
-    const over = await submit(id, 50, { body: movie(50, size) as BodyInit });
+    // 1 MiB in the tests: five runs of 175 kB, then no more.
+    const rules = { limit: 36_000 };
+    for (let i = 0; i < 5; i++) expect((await submit(id, 35_000 + i, { rules })).status).toBe(200);
+    const over = await submit(id, 34_999, { rules });
     expect([over.status, (await body(over)).error]).toEqual([503, "full"]);
-    expect((await submit(id, 50)).status).toBe(200);
+    expect((await submit(id, 50, { rules })).status).toBe(200);
   });
 
   it("deletes everything a week after the board closes, then stops its alarm", async () => {
@@ -423,19 +573,26 @@ describe("operation", () => {
     expect(reached).not.toHaveBeenCalled();
   });
 
-  it("hides a result the operator names, from its board and from download", async () => {
+  it("removes a result the operator names, which frees its place", async () => {
     const id = await daily();
-    const { id: run } = await body(await submit(id, 100));
-    await submit(id, 101, { name: "Other" });
-    await inStore((b) => {
-      const o = b as unknown as { env: Env };
-      o.env = { ...o.env, CHALLENGE_HIDDEN: `x, ${run}` };
+    const key = { id, ...RULES };
+    const ids = await inStore((b) => {
+      const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      return Array.from({ length: BOARD_SIZE }, (_, i) => {
+        const r = store.submit(key, "Bot", 1 + i, movie(1 + i), `who-${i}`, Date.now());
+        return r.ok ? r.id : "";
+      });
     });
-    expect((await board(id)).results.map((r: { name: string }) => r.name)).toEqual(["Other"]);
-    expect((await get(`movies/${run}`)).status).toBe(404);
-    await inStore((b) => {
-      (b as unknown as { env: Env }).env = env as unknown as Env;
+    const shut = await submit(id, 2000, { name: "Ada" });
+    expect((await body(shut)).error).toBe("not-faster");
+    await withEnv({ CHALLENGE_HIDDEN: `x, ${ids[0]},${ids[7]}` }, async () => {
+      expect((await submit(id, 2000, { name: "Ada" })).status).toBe(200);
+      const b = await board(id);
+      expect(b.results).toHaveLength(BOARD_SIZE - 1);
+      expect(b.results.at(-1).name).toBe("Ada");
+      expect((await get(`movies/${ids[0]}`)).status).toBe(404);
     });
+    expect(await count("holders")).toBe(BOARD_SIZE - 1);
   });
 
   it("refuses other pages and unknown routes, and answers the site's preflight", async () => {

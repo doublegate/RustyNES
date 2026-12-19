@@ -45,6 +45,27 @@ function mockUpstream(impl: (url: string, init: RequestInit) => Promise<Response
 // nothing" below for why).
 const call = (ip: string, headers: Record<string, string> = {}) =>
   exports.default.fetch("https://hosted.test/turn-credentials", { method: "POST", headers: { "CF-Connecting-IP": ip, ...headers } });
+
+describe("one IPv6 network", () => {
+  it("shares a /64's window and cannot spend the whole daily cap", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const errors: Array<string | undefined> = [];
+    // The test cap is 5 a day; a /48 may spend a quarter of it, rounded up.
+    for (const ip of ["2001:db8:5:1::1", "2001:db8:5:2::1", "2001:db8:5:3::1", "2001:db8:5:4::1"]) {
+      const r = await call(ip);
+      errors.push(r.status === 200 ? undefined : ((await r.json()) as { error: string }).error);
+    }
+    expect(errors).toEqual([undefined, undefined, "rate-limited", "rate-limited"]);
+    expect((await call("198.51.100.9")).status).toBe(200);
+    expect((await call("2001:db8:6::1")).status).toBe(200);
+  });
+
+  it("gets its share back when the mint fails", async () => {
+    mockUpstream(() => new Response("", { status: 500 }));
+    for (let i = 0; i < 4; i++) expect((await call(`2001:db8:5:${i}::1`)).status).toBe(502);
+  });
+});
+
 const mintRequest = () => new Request("https://h/turn-credentials", { method: "POST" });
 
 // Each test starts with an empty global budget, so the daily cap one test

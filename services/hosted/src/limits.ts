@@ -100,8 +100,56 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
   return Math.min(max, Math.max(min, n));
 }
 
+/** Whom an address counts as, for the limits. */
+export interface Network {
+  /** The caller: an IPv4 address, or an IPv6 /64. */
+  host: string;
+  /** The wider network it can move about in: the same IPv4 address, or the /48. */
+  net: string;
+  v6: boolean;
+}
+
+/** The eight groups of an IPv6 address, or undefined if it is not one. */
+function ipv6Groups(text: string): number[] | undefined {
+  let s = text;
+  // A dotted tail (::ffff:192.0.2.1) is the last two groups.
+  const dotted = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(2).map(Number);
+    if (Math.max(a, b, c, d) > 255) return undefined;
+    s = `${dotted[1]}${(a * 256 + b).toString(16)}:${(c * 256 + d).toString(16)}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return undefined;
+  const parse = (h: string) => (h === "" ? [] : h.split(":"));
+  const head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return undefined;
+  const all = [...head, ...Array<string>(missing).fill("0"), ...tail];
+  if (!all.every((g) => /^[0-9A-Fa-f]{1,4}$/.test(g))) return undefined;
+  return all.map((g) => Number.parseInt(g, 16));
+}
+
 /**
- * A salted SHA-256 of the client IP, hex, truncated to 128 bits.
+ * Whom `ip` counts as. An IPv6 customer is given at least a /64, 2^64
+ * addresses, so a limit on the full address is no limit: until v3.8.0 every
+ * limiter here keyed on it. An IPv4-mapped address is the IPv4 one. Anything
+ * that is not an address is kept whole.
+ */
+export function networkOf(ip: string): Network {
+  const g = ip.includes(":") ? ipv6Groups(ip) : undefined;
+  if (!g) return { host: ip, net: ip, v6: false };
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    const v4 = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join(".");
+    return { host: v4, net: v4, v6: false };
+  }
+  const prefix = (n: number) => g.slice(0, n).map((x) => x.toString(16)).join(":");
+  return { host: `${prefix(4)}::/64`, net: `${prefix(3)}::/48`, v6: true };
+}
+
+/**
+ * A salted SHA-256 of the client's address (an IPv6 one cut to its /64), hex, truncated to 128 bits.
  *
  * The services never need the IP itself, only "is this the same caller", so
  * the Durable Objects keep this key and not the address. The salt is random
@@ -110,12 +158,50 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
  * (the key still singles one caller out while the salt exists), which is why
  * PRIVACY.md calls it pseudonymous and states how long it lives.
  */
-export async function ipKey(ip: string, salt: string): Promise<string> {
-  const data = new TextEncoder().encode(`${salt}|${ip}`);
+export function ipKey(ip: string, salt: string): Promise<string> {
+  return saltedKey(networkOf(ip).host, salt);
+}
+
+/** The same for the wider network ({@link Network.net}). */
+export function netKey(ip: string, salt: string): Promise<string> {
+  return saltedKey(`net ${networkOf(ip).net}`, salt);
+}
+
+async function saltedKey(text: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}|${text}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   let hex = "";
   for (let i = 0; i < 16; i++) hex += digest[i].toString(16).padStart(2, "0");
   return hex;
+}
+
+/**
+ * A request's body, or undefined as soon as it passes `max` bytes. Read by
+ * hand: `arrayBuffer()` would hold all of a chunked body, which declares no
+ * length, before its size could be checked.
+ */
+export async function readBounded(request: Request, max: number): Promise<Uint8Array | undefined> {
+  if (!request.body) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = request.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
 }
 
 /** Load (or create once) a Durable Object's random salt. */

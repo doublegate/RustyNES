@@ -57,6 +57,18 @@ room-creation rate; a global socket cap; browsers from any origin other than
 the Pages site (and localhost) refused. A refusal is the reference's own shape:
 an `error` frame, then the socket is closed.
 
+**Whom a limit counts (v3.8.0).** "Per address" means per IPv4 address or per
+IPv6 **/64**, everywhere: `networkOf` in `src/limits.ts` normalises before the key
+is made, and an IPv4-mapped IPv6 address is its IPv4 one. Until v3.8.0 the key was
+the full address, so an IPv6 customer, who is given at least 2^64 of them, had no
+per-address limit at all and could spend a daily cap alone. Because one customer is
+often given a whole **/48**, that is bounded too: 128 lobby sockets
+(`LOBBY_MAX_CONNECTIONS_PER_V6_NET`), 50 viewers of one match
+(`SPECTATE_MAX_VIEWERS_PER_V6_NET`), and a quarter of each daily cap (TURN
+credentials, new spectated matches, RetroAchievements calls). IPv4 callers keep the
+keys and limits they had. Many people behind one /64 share its limits, as people
+behind one IPv4 address already do.
+
 **Privacy by construction.** The Worker never stores an IP address: the Durable
 Objects keep a salted SHA-256 key (`src/limits.ts`) and only for as long as a
 limit needs it. Nothing logs a request body, and Workers Logs are off in
@@ -550,8 +562,23 @@ epoch, frame count, a power-on start) and the length, and says `"verified": fals
 on every board. The client replays a run on the player's own ROM before it calls
 it checked.
 
-**Nothing is authenticated**, so a display name can be anyone's and a board can be
-filled with false times. The bounds below limit how fast and for how long.
+**Nothing is authenticated**, so a display name can be anyone's and a listed time
+can be invented. A time alone therefore never takes a place from anyone else:
+
+- One source (an IPv4 address, or an IPv6 /48) holds at most 3 of a board's 50
+  places. A better run replaces its own slowest.
+- A full board makes room from the source that holds the most places. Only when
+  every source holds one does the slowest run go.
+- A result named in `CHALLENGE_HIDDEN` is deleted, so its place and bytes are free.
+
+Who holds a place is a hash of the network made with a random salt of that one
+challenge. It is in a table of its own (`holders`), is returned by no route, cannot
+be matched to another challenge or to the keys of the other limits, and is deleted
+with the salt within an hour of the board closing.
+
+Places for runs "checked by another client" were considered and left out. A report
+that a run checks out is as unauthenticated as the run, so anyone with a second
+address could vouch for their own.
 
 ### Challenge limits
 
@@ -559,13 +586,18 @@ filled with false times. The bounds below limit how fast and for how long.
 | --- | --- | --- | --- |
 | `CHALLENGE_ENABLED` | `true` | The kill switch: anything else refuses every route with 503 `disabled`, before a Durable Object is reached | `the kill switch refuses every route and method ...` |
 | `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
+| `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
+| `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
+| `PLACES_PER_SOURCE` | 3 | Places one source holds on a board | `one source cannot fill a board ...` |
 | `CHALLENGE_DAILY_RESULTS` | 1,000 | Runs sent per UTC day, all callers | `caps runs per UTC day ...` |
 | `CHALLENGE_RACES_PER_IP_PER_HOUR` | 5 | New races per address | `limits new races ...` |
+| `CHALLENGE_RACES_PER_NET_PER_DAY` | 20 | New races per source per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_DAILY_RACES` | 200 | New races per UTC day, all callers | the same |
 | `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Reads per address (in memory) | `limits reads per address ...` |
-| `CHALLENGE_MAX_STORED_MIB` | 64 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
-| `CHALLENGE_HIDDEN` | empty | Result ids to hide, comma-separated: for an offensive name | `hides a result the operator names ...` |
-| `MAX_MOVIE` | 256 KiB | One run; the body is read only up to it | `refuses an oversized run ...` |
+| `CHALLENGE_MAX_STORED_MIB` | 256 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
+| `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
+| `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |
+| `MAX_MOVIE` | 216,929 B | One run; the body is read only up to it, and must end exactly where its own lengths say (options at most 4 KiB, input events at most 32 KiB) | `refuses an oversized run ...`, `refuses a body that is not a run ...` |
 | `MAX_RACE_BODY` | 1 KiB | A new race's JSON | `refuses a malformed race` |
 | `MAX_LIMIT_FRAMES` | 36,000 | The longest run a board takes (ten minutes) | the same |
 | `BOARD_SIZE` | 50 | Results kept per board; a slower run is refused before it is counted | `keeps the best of a board ...` |
@@ -579,17 +611,23 @@ or a direction override. Every value reaches SQL as a bound parameter.
 
 Cloudflare's published pricing, read 2026-12-18: on Workers Paid, SQLite storage
 includes 5 GB-months and then costs $0.20 per GB-month, and 50 million rows written
-a month are included. The 64 MiB cap and the daily caps (1,000 runs and 200 races,
+a month are included. The 256 MiB cap and the daily caps (1,000 runs and 200 races,
 each a handful of rows) stay far inside both. What the limits do not bound is the
-number of *requests* a distributed caller can make, which is billed like any
-Worker and Durable Object request; the kill switch is the stop for that.
+number of *requests* a caller can make, refused ones included, which is billed like
+any Worker and Durable Object request; the kill switch is the stop for that.
 
 ### Deploying it
 
 There is no migration and no secret. The deploy adds the `/challenge` routes, the
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
-is in a new instance of that class named `challenge`, created on first use. The
-lobby, TURN, spectate and RetroAchievements routes are unchanged.
+is in a new instance of that class named `challenge`, created on first use.
+
+It also changes whom the existing limits count ("Whom a limit counts" above). An
+IPv4 caller keeps its key, so no window is reset. An IPv6 caller is counted by /64
+from then on and, in the lobby, the relay and the daily caps, by /48 too. The
+protocols and answers of the lobby, TURN, spectate and RetroAchievements routes are
+unchanged; the RetroAchievements proxy now stops reading an oversized body at its
+limit even when the body declares no length.
 
 ```bash
 cd services/hosted

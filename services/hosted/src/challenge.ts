@@ -39,19 +39,37 @@
 // bytes kept in all, and the life of every row. README.md, "Challenges", has
 // the numbers. Addresses are only ever held as the salted key the other
 // limits use, and never beside a result.
+//
+// # A claimed time buys nothing
+//
+// The service cannot tell a real time from an invented one, so a time alone
+// never takes a place from anyone else. One source (an IPv4 address, or an
+// IPv6 /48) holds at most PLACES_PER_SOURCE places on a board, and a better
+// run replaces its own slowest. When a board is full, room comes first from
+// the source holding the most places. Only when every source holds one does
+// the slowest run go. Who holds a place is a key made with a salt of that one
+// challenge, kept in a table apart from the results, returned by no route, and
+// deleted with its salt when the board closes ("holders").
 
 import { corsHeaders, json } from "./cors";
 import type { Env } from "./env";
-import { intVar } from "./limits";
+import { intVar, readBounded } from "./limits";
 
-/** Largest accepted run, in bytes: ten minutes is 180,000 bytes of input. */
-export const MAX_MOVIE = 256 * 1024;
 /** Largest accepted JSON body of a new race. */
 export const MAX_RACE_BODY = 1024;
 /** Longest run a board may allow, in frames (ten minutes at 60 Hz). */
 export const MAX_LIMIT_FRAMES = 36_000;
+/** Largest OPTIONS and INPUT EVENTS blocks of a run. Real ones are under 100 B. */
+const MAX_OPTIONS = 4 * 1024;
+const MAX_EVENTS = 32 * 1024;
+/** Largest accepted run: ten minutes of input and the blocks around it. */
+export const MAX_MOVIE = 53 + 4 + MAX_OPTIONS + MAX_LIMIT_FRAMES * 5 + 4 + MAX_EVENTS + 4;
 /** Results kept and listed per board. */
 export const BOARD_SIZE = 50;
+/** Places one source may hold on a board. */
+export const PLACES_PER_SOURCE = 3;
+/** Bytes of runs kept per board. */
+const BOARD_BYTES = 4 * 1024 * 1024;
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -110,13 +128,15 @@ function parseRules(get: (k: string) => unknown): Omit<BoardKey, "id"> | undefin
 
 /**
  * Whether `bytes` has the shape of a power-on `.rnm` of `frames` frames for
- * this ROM and epoch: the fixed header of the movie format
- * (crates/rustynes-core/src/movie.rs, "On-wire layout") and a body long enough
- * to hold the input it declares. Not whether it replays.
+ * this ROM and epoch: the header of the movie format
+ * (crates/rustynes-core/src/movie.rs, "On-wire layout"), the two
+ * length-prefixed blocks within their limits, and a body that ends exactly
+ * where those lengths say, so nothing can ride along after the run. Not
+ * whether it replays.
  */
 export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames: number): boolean {
   const HEADER = 53;
-  if (bytes.byteLength < HEADER + 4 + frames * 5 + 4) return false;
+  if (bytes.byteLength < HEADER + 4) return false;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = "RNESMOV1";
   for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic.charCodeAt(i)) return false;
@@ -126,34 +146,14 @@ export function checkMovie(bytes: Uint8Array, rom: string, epoch: number, frames
   if ((bytes[15] & ~0x02) !== 0) return false;
   let sha = "";
   for (let i = 16; i < 48; i++) sha += bytes[i].toString(16).padStart(2, "0");
-  return sha === rom && v.getUint32(48, true) === frames && bytes[52] === 5;
-}
-
-/** The body, or undefined as soon as it passes `max` bytes. */
-async function readBounded(request: Request, max: number): Promise<Uint8Array | undefined> {
-  if (!request.body) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  // Read by hand: `arrayBuffer()` would hold all of a chunked body, which
-  // declares no length, before its size could be checked.
-  const reader = request.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
+  if (sha !== rom || v.getUint32(48, true) !== frames || bytes[52] !== 5) return false;
+  const options = v.getUint32(HEADER, true);
+  const events = HEADER + 4 + options + frames * 5;
+  if (options > MAX_OPTIONS || events + 4 > bytes.byteLength) return false;
+  const length = v.getUint32(events, true);
+  // After the events, only the re-record count. The optional attestation is
+  // not sent: a run is checked by replaying it.
+  return length <= MAX_EVENTS && events + 4 + length + 4 === bytes.byteLength;
 }
 
 const MESSAGES: Record<string, string> = {
@@ -164,7 +164,7 @@ const MESSAGES: Record<string, string> = {
   "too-large": "The run is too large.",
   unknown: "That challenge or run does not exist, or has expired.",
   closed: "This challenge is closed.",
-  "not-faster": "The board is full of faster runs.",
+  "not-faster": "That run would not take a place: yours there are faster, or the board is full.",
   full: "The challenge service is full; try again later.",
   "rate-limited": "Too many requests from this address; try again later.",
   "daily-cap": "Today's limit is used up; try again after 00:00 UTC.",
@@ -270,6 +270,14 @@ interface ChallengeRow extends Record<string, SqlStorageValue> {
   goal: string | null;
   frames: number | null;
   closes: number;
+  salt: string | null;
+}
+
+interface Place extends Record<string, SqlStorageValue> {
+  id: string;
+  frames: number;
+  size: number;
+  who: string | null;
 }
 
 /**
@@ -288,24 +296,35 @@ export class ChallengeBoard {
     return sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'challenges'").toArray().length > 0;
   }
 
-  /** Create the tables on first use. */
+  /** Create the tables on first use, and drop what the operator has hidden. */
   open(): this {
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS challenges (
          id TEXT PRIMARY KEY, seed TEXT NOT NULL, rom TEXT, epoch INTEGER, goal TEXT, frames INTEGER,
-         closes INTEGER NOT NULL, expires INTEGER NOT NULL);
+         closes INTEGER NOT NULL, expires INTEGER NOT NULL, salt TEXT);
        CREATE TABLE IF NOT EXISTS results (
          id TEXT PRIMARY KEY, board TEXT NOT NULL, name TEXT NOT NULL, frames INTEGER NOT NULL,
          at INTEGER NOT NULL, size INTEGER NOT NULL, expires INTEGER NOT NULL, movie BLOB NOT NULL);
+       CREATE TABLE IF NOT EXISTS holders (result TEXT PRIMARY KEY, challenge TEXT NOT NULL, who TEXT NOT NULL);
        CREATE INDEX IF NOT EXISTS results_board ON results (board, frames, at);`,
     );
+    // CHALLENGE_HIDDEN: result ids, comma-separated. Deleted, not filtered, so
+    // that hiding a run also frees its place and its bytes.
+    for (const id of (this.env.CHALLENGE_HIDDEN ?? "").split(",").map((h) => h.trim())) {
+      if (RESULT_ID.test(id)) this.drop(id);
+    }
     return this;
+  }
+
+  private drop(id: string): void {
+    this.sql.exec("DELETE FROM results WHERE id = ?", id);
+    this.sql.exec("DELETE FROM holders WHERE result = ?", id);
   }
 
   private find(id: string, now: number): ChallengeRow | undefined {
     return this.sql
       .exec<ChallengeRow>(
-        "SELECT id, seed, rom, epoch, goal, frames, closes FROM challenges WHERE id = ? AND expires > ?",
+        "SELECT id, seed, rom, epoch, goal, frames, closes, salt FROM challenges WHERE id = ? AND expires > ?",
         id,
         now,
       )
@@ -314,7 +333,7 @@ export class ChallengeBoard {
 
   private insert(id: string, rules: Omit<BoardKey, "id"> | undefined, closes: number): void {
     this.sql.exec(
-      "INSERT INTO challenges (id, seed, rom, epoch, goal, frames, closes, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO challenges (id, seed, rom, epoch, goal, frames, closes, expires, salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       randomHex(8),
       rules?.rom ?? null,
@@ -323,7 +342,14 @@ export class ChallengeBoard {
       rules?.limit ?? null,
       closes,
       closes + KEEP_MS,
+      randomHex(16),
     );
+  }
+
+  /** The salt that names the holders of one challenge's places, while it is open. */
+  salt(id: string, now: number): string | undefined {
+    const c = this.find(id, now);
+    return c && now < c.closes ? (c.salt ?? undefined) : undefined;
   }
 
   /** Today's challenge; its seed is drawn when the first player asks for it. */
@@ -362,11 +388,6 @@ export class ChallengeBoard {
     return open || same ? r : undefined;
   }
 
-  /** Results an operator has hidden (CHALLENGE_HIDDEN: ids, comma-separated). */
-  private hidden(id: string): boolean {
-    return (this.env.CHALLENGE_HIDDEN ?? "").split(",").some((h) => h.trim() === id);
-  }
-
   results(
     key: BoardKey,
     now: number,
@@ -382,38 +403,79 @@ export class ChallengeBoard {
       )
       .toArray();
     const closesAt = Math.floor(c.closes / 1000);
-    return { ok: true, verified: false, closesAt, results: rows.filter((r) => !this.hidden(r.id)) };
+    return { ok: true, verified: false, closesAt, results: rows };
+  }
+
+  /**
+   * The places to clear so that `who` can add a run of `frames` frames and
+   * `size` bytes, or undefined when there is no place for it ("A claimed time
+   * buys nothing", above).
+   */
+  private makeRoom(board: string, who: string, frames: number, size: number): string[] | undefined {
+    let places = this.sql
+      .exec<Place>(
+        `SELECT r.id, r.frames, r.size, h.who FROM results r LEFT JOIN holders h ON h.result = r.id
+         WHERE r.board = ? ORDER BY r.frames, r.at`,
+        board,
+      )
+      .toArray();
+    const cleared: string[] = [];
+    const clear = (p: Place) => {
+      cleared.push(p.id);
+      places = places.filter((q) => q !== p);
+    };
+    const slowestOf = (w: string | null) => places.filter((p) => p.who === w).at(-1);
+    if (places.filter((p) => p.who === who).length >= PLACES_PER_SOURCE) {
+      const own = slowestOf(who);
+      if (!own || frames >= own.frames) return undefined;
+      clear(own);
+    }
+    const bytes = () => places.reduce((n, p) => n + p.size, 0);
+    while (places.length >= BOARD_SIZE || bytes() + size > BOARD_BYTES) {
+      const held = new Map<string | null, number>();
+      for (const p of places) held.set(p.who, (held.get(p.who) ?? 0) + 1);
+      const [most, n] = [...held].reduce((a, b) => (b[1] > a[1] ? b : a));
+      if (n > 1 && n > (held.get(who) ?? 0)) {
+        clear(slowestOf(most) as Place);
+        continue;
+      }
+      // Everyone holds as little as this sender would: now the times decide.
+      const last = places[places.length - 1];
+      if (frames >= last.frames) return undefined;
+      clear(last);
+    }
+    return cleared;
   }
 
   /** Why a submission would be refused now, if it would. */
-  precheck(key: BoardKey, frames: number, size: number, now: number): Refusal | undefined {
+  precheck(key: BoardKey, frames: number, size: number, who: string, now: number): Refusal | undefined {
     const c = this.board(key, now);
     if (!c) return refuse(404, "unknown");
     if (now >= c.closes) return refuse(403, "closed");
-    const slowest = this.sql
-      .exec<{ frames: number }>(
-        "SELECT frames FROM results WHERE board = ? ORDER BY frames, at LIMIT 1 OFFSET ?",
-        boardOf(key),
-        BOARD_SIZE - 1,
-      )
-      .toArray()[0];
-    if (slowest && frames >= slowest.frames) return refuse(409, "not-faster");
+    if (!this.makeRoom(boardOf(key), who, frames, size)) return refuse(409, "not-faster");
     const used = this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n;
-    const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 64, 0, 4096) * 1024 * 1024;
+    const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 256, 0, 4096) * 1024 * 1024;
     if (used + size > cap) return refuse(503, "full");
     return undefined;
   }
 
-  submit(key: BoardKey, name: string, frames: number, movie: Uint8Array, now: number): Reply<{ id: string }> {
-    const why = this.precheck(key, frames, movie.byteLength, now);
+  submit(
+    key: BoardKey,
+    name: string,
+    frames: number,
+    movie: Uint8Array,
+    who: string,
+    now: number,
+  ): Reply<{ id: string }> {
+    const why = this.precheck(key, frames, movie.byteLength, who, now);
     if (why) return why;
+    for (const old of this.makeRoom(boardOf(key), who, frames, movie.byteLength) ?? []) this.drop(old);
     const closes = this.board(key, now)?.closes ?? now;
     const id = randomHex(16);
-    const board = boardOf(key);
     this.sql.exec(
       "INSERT INTO results (id, board, name, frames, at, size, expires, movie) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id,
-      board,
+      boardOf(key),
       name,
       frames,
       now,
@@ -421,11 +483,7 @@ export class ChallengeBoard {
       closes + KEEP_MS,
       movie,
     );
-    this.sql.exec(
-      "DELETE FROM results WHERE id IN (SELECT id FROM results WHERE board = ? ORDER BY frames, at LIMIT -1 OFFSET ?)",
-      board,
-      BOARD_SIZE,
-    );
+    this.sql.exec("INSERT INTO holders (result, challenge, who) VALUES (?, ?, ?)", id, key.id, who);
     return { ok: true, id };
   }
 
@@ -433,11 +491,16 @@ export class ChallengeBoard {
     const row = this.sql
       .exec<{ movie: ArrayBuffer }>("SELECT movie FROM results WHERE id = ? AND expires > ?", id, now)
       .toArray()[0];
-    return row && !this.hidden(id) ? { ok: true, movie: row.movie } : refuse(404, "unknown");
+    return row ? { ok: true, movie: row.movie } : refuse(404, "unknown");
   }
 
-  /** Delete what has expired; returns how many rows are left. */
+  /**
+   * Forget who holds the places of every closed board, with the salt that
+   * named them, and delete what has expired. Returns how many rows are left.
+   */
   sweep(now: number): number {
+    this.sql.exec("DELETE FROM holders WHERE challenge IN (SELECT id FROM challenges WHERE closes <= ?)", now);
+    this.sql.exec("UPDATE challenges SET salt = NULL WHERE closes <= ? AND salt IS NOT NULL", now);
     this.sql.exec("DELETE FROM results WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM challenges WHERE expires <= ?", now);
     return this.sql

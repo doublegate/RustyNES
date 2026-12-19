@@ -64,7 +64,10 @@
 
     // --- Lobby limits ---
     "LOBBY_MAX_CONNECTIONS": "2000",
+    // "Per IP" is per IPv4 address or IPv6 /64, here and below (limits.ts,
+    // `networkOf`); "per V6 net" is per IPv6 /48.
     "LOBBY_MAX_CONNECTIONS_PER_IP": "8",
+    "LOBBY_MAX_CONNECTIONS_PER_V6_NET": "128",
     "LOBBY_CONNECTS_PER_IP_PER_MINUTE": "30",
     "LOBBY_ROOMS_PER_IP_PER_MINUTE": "10",
 
@@ -76,6 +79,7 @@
     // Viewers per match, and per client IP per match.
     "SPECTATE_MAX_VIEWERS": "200",
     "SPECTATE_MAX_VIEWERS_PER_IP": "8",
+    "SPECTATE_MAX_VIEWERS_PER_V6_NET": "50",
     // Connection attempts per client IP per minute, per match.
     "SPECTATE_CONNECTS_PER_IP_PER_MINUTE": "30",
     // NEW matches one client IP may claim per rolling hour, and all callers
@@ -92,17 +96,22 @@
     // Kill switch: anything but "true" refuses every /challenge request at the
     // Worker, before a Durable Object is touched.
     "CHALLENGE_ENABLED": "true",
-    // Runs one client IP may submit per rolling hour, and all callers per UTC day.
+    // Runs one client IP may submit per rolling hour; runs, and KiB of runs,
+    // one source (IPv4 address or IPv6 /48) may submit per UTC day; and runs
+    // from all callers per UTC day.
     "CHALLENGE_RESULTS_PER_IP_PER_HOUR": "10",
+    "CHALLENGE_RESULTS_PER_NET_PER_DAY": "60",
+    "CHALLENGE_KIB_PER_NET_PER_DAY": "1024",
     "CHALLENGE_DAILY_RESULTS": "1000",
     // The same for creating a shared race.
     "CHALLENGE_RACES_PER_IP_PER_HOUR": "5",
+    "CHALLENGE_RACES_PER_NET_PER_DAY": "20",
     "CHALLENGE_DAILY_RACES": "200",
     // Reads (daily, race, board, run) per client IP per minute.
     "CHALLENGE_READS_PER_IP_PER_MINUTE": "60",
     // Runs kept in all, MiB. Past it a submission is refused until old ones expire.
-    "CHALLENGE_MAX_STORED_MIB": "64",
-    // Result ids to hide from every board, comma-separated (an offensive name).
+    "CHALLENGE_MAX_STORED_MIB": "256",
+    // Result ids to delete, comma-separated (an offensive name, a false time).
     "CHALLENGE_HIDDEN": "",
 
     // --- RetroAchievements proxy ---

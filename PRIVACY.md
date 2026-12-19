@@ -15,10 +15,11 @@ history there is the record of every change.
   Cloudflare: online netplay (the lobby and a relay), RetroAchievements in
   the **web** version, and online challenges in the desktop app. They are used
   only when you start one of them.
-- Those services keep no personal data beyond what they need for at most two
-  hours to stop abuse (described below), except a run you choose to send to an
+- Those services keep no personal data beyond what they need for at most a
+  day, and mostly two hours, to stop abuse (described below), except a run you choose to send to an
   online challenge, with the name you put on it, which is public and is deleted
-  at most two weeks after you send it. They never store or log your
+  about two weeks after you send it at the latest, and a key that marks your places
+  in that challenge until it closes (at most a week). They never store or log your
   RetroAchievements password or token.
 - The services are **public**: they run at a `*.workers.dev` address anyone on
   the Internet can reach. Nothing you send them is private from the other
@@ -103,9 +104,15 @@ one of its buttons.
   after they close (the deletion runs hourly). Your address is never stored with a
   run. To limit abuse, a pseudonymous key derived from it (a salted SHA-256 hash)
   counts what it sent and created in the last hour (deleted within two) and, in
-  memory only, its requests in the last minute; and a single number per day counts
-  all runs and all races, not linked to anyone and deleted within an hour after that
-  day ends (UTC).
+  memory only, its requests in the last minute. A second key, derived from your
+  IPv4 address or the first 48 bits of your IPv6 one, counts what your network sent
+  that day (deleted within an hour after the day ends, UTC). A third, made with a
+  random value belonging to that one challenge, records which places on its boards
+  your network holds, so that no one can fill a board; it is kept apart from the
+  results, is never shown to anyone, cannot be matched to the other keys or to
+  another challenge, and is deleted within an hour after the challenge closes. A
+  single number per day counts all runs and all races, not linked to anyone and
+  deleted within an hour after that day ends.
 
 ### TURN relay credentials and the relay itself
 
@@ -164,6 +171,15 @@ them to [retroachievements.org](https://retroachievements.org).
 
 The desktop and mobile apps do not use this proxy; when you enable
 RetroAchievements there, they talk to retroachievements.org directly.
+
+### IPv6 addresses (v3.8.0)
+
+For every limit described above, the key is derived from the first 64 bits of an
+IPv6 address, not the whole of it. To stop one network using up a service for
+everyone, the lobby and the spectate relay also hold a key derived from its first 48
+bits while you are connected, and the relay-credential, spectating and
+RetroAchievements services count what that key used during the day (deleted within an
+hour after the day ends, UTC). IPv4 addresses have no such second key there.
 
 ### Logs
 

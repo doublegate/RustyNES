@@ -378,6 +378,18 @@ describe("relay", () => {
     pub.ws.close(1000, "");
   });
 
+  it("counts an IPv6 /64 as one viewer address, and caps the viewers of one /48", async () => {
+    const match = "cap-v6";
+    const publisher = await connect(match, `role=publish&key=${"ab".repeat(16)}`);
+    const viewers: Client[] = [];
+    for (let i = 0; i < 3; i++) viewers.push(await connect(match, "role=view", `2001:db8:1:1::${i + 1}`));
+    expect((await open(match, "role=view", "2001:db8:1:1::ffff")).status).toBe(429);
+    for (let i = 0; i < 2; i++) viewers.push(await connect(match, "role=view", `2001:db8:1:${i + 2}::1`));
+    expect((await open(match, "role=view", "2001:db8:1:9::1")).status).toBe(429);
+    viewers.push(await connect(match, "role=view", "2001:db8:2::1"));
+    for (const c of [publisher, ...viewers]) c.ws.close(1000, "");
+  });
+
   it("limits how many new matches one address may claim", async () => {
     const perHour = Number(env.SPECTATE_MATCHES_PER_IP_PER_HOUR);
     const ip = "198.51.100.200";

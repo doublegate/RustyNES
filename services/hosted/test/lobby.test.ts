@@ -93,6 +93,20 @@ describe("boundary rules", () => {
     for (const c of open) c.ws.close(1000, "");
   });
 
+  it("counts an IPv6 /64 as one address, and caps the sockets of one /48", async () => {
+    const stub = env.LOBBY.getByName("cap-v6");
+    const cap = Number(env.LOBBY_MAX_CONNECTIONS_PER_IP);
+    const open = [];
+    for (let i = 0; i < cap; i++) open.push(await connectStub(stub, `2001:db8:1:1::${i + 1}`));
+    await expect(connectStub(stub, "2001:db8:1:1:abcd::1")).rejects.toThrow("429");
+    // The next household along is not affected, up to the wider cap (16 here).
+    const net = Number(env.LOBBY_MAX_CONNECTIONS_PER_V6_NET);
+    for (let i = cap; i < net; i++) open.push(await connectStub(stub, `2001:db8:1:${(i + 16).toString(16)}::1`));
+    await expect(connectStub(stub, "2001:db8:1:eeee::1")).rejects.toThrow("429");
+    open.push(await connectStub(stub, "2001:db8:2::1"), await connectStub(stub, "198.51.100.200"));
+    for (const c of open) c.ws.close(1000, "");
+  });
+
   it("refuses an oversized frame with the reference's error-then-close", async () => {
     const stub = env.LOBBY.getByName("big-frame");
     const c = await connectStub(stub, "198.51.100.3");
