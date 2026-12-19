@@ -3142,6 +3142,12 @@ impl SystemBus {
         self.mapper.disk_is_dirty()
     }
 
+    /// Why the FDS disk image lacks the last write, once
+    /// ([`rustynes_mappers::Mapper::take_disk_save_refusal`]).
+    pub fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
+        self.mapper.take_disk_save_refusal()
+    }
+
     /// Clear the FDS disk dirty flag (after the host persists the image).
     pub fn clear_disk_dirty(&mut self) {
         self.mapper.clear_disk_dirty();

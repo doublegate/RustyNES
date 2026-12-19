@@ -2047,6 +2047,14 @@ impl Nes {
         self.bus.disk_is_dirty()
     }
 
+    /// Why [`Self::disk_image_bytes`] does not hold the last thing the game wrote
+    /// to its FDS disk, if that has happened since the last call. A host should
+    /// log it: the game left the disk damaged, so the image from before that
+    /// write was kept.
+    pub fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
+        self.bus.take_disk_save_refusal()
+    }
+
     /// Clear the FDS disk dirty flag after persisting the image.
     pub fn clear_disk_dirty(&mut self) {
         self.bus.clear_disk_dirty();
