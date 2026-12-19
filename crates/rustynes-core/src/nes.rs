@@ -813,6 +813,38 @@ impl Nes {
     /// host re-attaches. Until v2.9.8 the PPU and APU settings reverted to
     /// their defaults, and each host had to re-push them.
     pub fn power_cycle(&mut self) {
+        self.power_cycle_with(|_| {});
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — a power cycle that leaves the clocks in
+    /// another position than the default: the PPU `ppu` master clocks later
+    /// against the CPU (`0` to [`Self::ppu_alignments`] - 1), and the APU's
+    /// get/put phase swapped when `apu` is odd. `(0, 0)` is
+    /// [`Self::power_cycle`].
+    ///
+    /// A console takes one of these positions each time it is switched on
+    /// (nesdev wiki, "PPU frame timing", CPU-PPU clock alignment; "DMA", get
+    /// and put cycles). The emulator always takes the first, which every test
+    /// ROM, movie and save-state assumes. The position is not configuration:
+    /// the next plain power cycle goes back to the default, and no movie or
+    /// netplay session records it, so this is for analysis on a console of its
+    /// own, never the running game's.
+    #[cfg(feature = "debug-hooks")]
+    pub fn power_cycle_aligned(&mut self, ppu: u8, apu: u8) {
+        let ppu = ppu % self.bus.ppu_alignments();
+        self.power_cycle_with(|bus| bus.align_clocks(ppu, apu));
+    }
+
+    /// v3.8.0 — how many CPU/PPU clock positions
+    /// [`Self::power_cycle_aligned`] can choose from.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub const fn ppu_alignments(&self) -> u8 {
+        self.bus.ppu_alignments()
+    }
+
+    /// The power cycle, with `place` run between the bus's and the CPU's.
+    fn power_cycle_with(&mut self, place: impl FnOnce(&mut SystemBus)) {
         // v2.4.0 item B — see `reset`; a cold boot is the larger discontinuity.
         self.timeline_generation = self.timeline_generation.wrapping_add(1);
         // v3.7.4 DB-4 — a jump on the timeline abandons any frame a debugger
@@ -822,6 +854,11 @@ impl Nes {
             self.logs_mid_frame = false;
         }
         self.bus.power_cycle();
+        // What the old run did is not this one's history. The accesses of the
+        // reset below are, and stay.
+        #[cfg(feature = "debug-hooks")]
+        self.bus.clear_accesses();
+        place(&mut self.bus);
         // Cold-boot path: see comment in `from_rom`.
         self.cpu = Cpu::power_on();
         self.cpu.reset(&mut self.bus);
@@ -1461,6 +1498,48 @@ impl Nes {
     #[allow(clippy::missing_const_for_fn)] // slice deref is not const.
     pub fn accesses(&self) -> &[crate::bus::AccessRec] {
         self.bus.accesses()
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — move the accesses logged so far into
+    /// `into`, replacing what it held. A caller that steps one instruction at a
+    /// time drains after each and so gets exactly that instruction's accesses,
+    /// which the per-frame log's clearing would otherwise cut across.
+    #[cfg(feature = "debug-hooks")]
+    pub fn drain_accesses(&mut self, into: &mut alloc::vec::Vec<crate::bus::AccessRec>) {
+        self.bus.drain_accesses(into);
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — take the "frame finished" latch
+    /// [`Self::run_frame`] stops on, so a caller that steps instructions can
+    /// divide the run into the same frames.
+    ///
+    /// Poll it before each step, not only after: `run_frame` does, and a console
+    /// powers on with the latch set, so the first frame executes nothing.
+    #[cfg(feature = "debug-hooks")]
+    pub const fn take_frame_complete(&mut self) -> bool {
+        self.bus.take_frame_complete()
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — flip these bits in the undriven data
+    /// lines of every later CPU read (`0` stops). Which bits a read leaves
+    /// undriven is [`Self::undriven_read_bits`].
+    ///
+    /// This models no console: it stands in for "some other value was left on
+    /// the bus", so that a program that uses undriven bits behaves differently
+    /// and one that masks them does not. Like the alignment, it is for a
+    /// console of its own, never the running game's: nothing records it, and a
+    /// power cycle ends it.
+    #[cfg(feature = "debug-hooks")]
+    pub const fn set_open_bus_flip(&mut self, bits: u8) {
+        self.bus.set_open_bus_flip(bits);
+    }
+
+    /// v3.8.0 (`T-HOMEBREW-HAZARDS`) — the bits of a CPU read of `addr` that
+    /// nothing would drive now. Read-only.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub fn undriven_read_bits(&self, addr: u16) -> u8 {
+        self.bus.undriven_read_bits(addr)
     }
 
     /// v1.1.0 beta.3 (T-110-E2) — start/stop the per-frame exec-PC log for the
