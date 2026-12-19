@@ -297,7 +297,8 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
   - **The CRC.** While `$4025.D4` is set the controller sends the CRC register,
     low byte first, then zeros; `$4024` is ignored, even if it was written before
     D4 rose. The BIOS depends on that: `EndOfBlkWrite` writes `$4024` once more
-    just before it sets D4. (v3.7.4 and v3.7.5 stored that extra byte.)
+    just before it sets D4. (v3.7.4 and v3.7.5 stored that extra byte;
+    disk saves failed before them too, for want of the gap.)
   - **The gaps are as long as the ones the BIOS writes**, so a block it rewrites
     lands on the old one: 121 zero bytes between blocks (*FDS disk format*: 976
     bits, the start mark's byte included) and 4,902 before the first (408 ms).

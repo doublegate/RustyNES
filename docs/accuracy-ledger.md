@@ -477,8 +477,9 @@ retries the write for ever. Two causes were looked for:
   declared puNES-derived region, was not read.
 - **REVERSED in v3.8.0; do not restore.** The rule below (#742) stores a byte
   written to `$4024` just before D4 rises. The BIOS's own `EndOfBlkWrite` makes
-  that write at the end of every block and needs it ignored, or each block it
-  saves would fail its read-back (error 27). A D4-set transfer always sends the
+  that write at the end of every block and needs it ignored, so the rule is
+  wrong. It did not break disk saves: they failed before it as well, with error
+  $24 ("The FDS batch", below). A D4-set transfer always sends the
   CRC register: "The FDS batch (v3.8.0)", item 3, pinned by
   `a_rewritten_file_amount_block_reads_back_in_place`. The finding as it was
   recorded:
@@ -524,6 +525,13 @@ forum threads 26313, 18668 and 10233 (prose only).
   v5 blobs load as before. Pinned by
   `a_state_taken_mid_write_keeps_the_bytes_only_the_wire_holds`.
 
+- **In-game disk saves: DEFECT-FIXED.** Every `AppendFile` and `WriteFile` the
+  BIOS made ended in error $24, "File header block expected", and had for as long
+  as it was tried: on 14 disks with v3.7.3 and v3.7.5, and on three with v1.2.0
+  to v3.5.0. Cause 1 below is the reason, so neither #734 nor #742 broke saves.
+  `fds_bios_save.rs` asks the real BIOS to write a file on every staged disk,
+  after the last file or over it, and all answer 00 (local only: it needs the
+  user's BIOS and disks).
 - **`T-FDS-TOBIDASE-FILECOUNT`: DEFECT-FIXED; the game plays.** Its file-count
   rewrite goes through the BIOS: read block 1, leave a 10 ms gap, write the
   block, send the CRC. Three things were wrong, all settled by Brad Taylor's
@@ -536,8 +544,8 @@ forum threads 26313, 18668 and 10233 (prose only).
   3. **#742's rule was wrong** ("a byte written before D4 rose is data"). At the
      end of every block `EndOfBlkWrite` waits for the last byte to load, writes
      `$4024` again, and then sets D4. Storing that byte puts it where the CRC
-     belongs, and the BIOS's own read-back would fail with error 27 on every
-     save. The register sends the CRC from the first transfer with D4 set. The
+     belongs. With cause 1 fixed and this rule left, the read-back would fail with
+     error 27 instead of $24. The register sends the CRC from the first transfer with D4 set. The
      sibling's `fdswrite544` sets D4 without waiting for the last byte to load,
      so on hardware that byte is lost; ledger 3.141 needs revisiting.
 

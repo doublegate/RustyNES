@@ -25,17 +25,15 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
-### Changed
-
-- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
-  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
-  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
-  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
-  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
-  and netplay peers from v3.7.5 and earlier are refused.
-
 ### Fixed
 
+- **In-game saves to Famicom Disk System disks failed with ERR 24, and now
+  work.** Every older release we tried, from v1.2.0 to v3.7.5, failed. The drive
+  wrote a saved block in the wrong place, so the game read the old one back. It
+  now writes real gaps and the controller's own checksum, a rewritten block
+  replaces the old one, and a file added after the last one is kept in the saved
+  disk. A write cut off halfway leaves the saved disk as it was. One game that
+  stopped at "PLEASE WAIT" for ever now asks for side B and plays.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
@@ -49,15 +47,19 @@ cycle-accurate core later replaced.
   bit works, and the wave runs on while a game rewrites it. Disabling the sound
   registers now silences the channel. The drive reports a block that fails its
   checksum, and the sound chip's test registers are live.
-- **Disk System games that rewrite their disk read it back correctly.** One game
-  stopped at "PLEASE WAIT" for ever; it now asks for side B and plays. The drive
-  writes real gaps and the controller's own checksum, a rewritten block replaces
-  the old one, and a file added after the last one is kept in the saved disk. A
-  write cut off halfway leaves the saved disk as it was.
 - **A save state taken while a Disk System game is writing keeps every byte.**
   Bytes written outside the blocks of the `.fds` image, to a gap or a checksum,
   were lost across a save and restore. The state now carries the disk surface
   itself (FDS state version 6); states from versions 4 and 5 still load.
+
+### Changed
+
+- **Games have their bass back: the default sound no longer cuts below 440 Hz.**
+  RustyNES followed a 440 Hz high-pass that the NESdev wiki has since withdrawn as
+  wrong. The NES filter is now the documented pair, a 90 Hz high-pass and a 14 kHz
+  low-pass; 100 Hz is 13 dB louder than before. The "Famicom" and "Clean" filters
+  lose only an inaudible tail. Every sample moves, so the emulation epoch rises to 13: movies
+  and netplay peers from v3.7.5 and earlier are refused.
 
 ## [3.7.5] - 2026-12-18 - "Sideband" (the EPSM: a pure-Rust YMF288 with six FM channels, three SSG channels and six drums from the user's rhythm ROM, a faster-aligned Linux binary, and emulation epoch 12)
 
