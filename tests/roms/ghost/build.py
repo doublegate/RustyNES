@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
 # SPDX-License-Identifier: CC0-1.0
 """Build ghost_demo.nes, the ghost-racing example and test ROM (T-GHOST-RACE).
 
