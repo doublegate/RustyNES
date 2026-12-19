@@ -341,9 +341,12 @@ fn duck_hunt_zapper_shot_can_score() {
             nes.set_zapper(1, aim.0, aim.1, f % 40 < 6);
             nes.run_frame();
             let _ = nes.drain_audio_into(&mut discard);
+            if target.is_some() {
+                continue;
+            }
             let fb = nes.framebuffer();
             let lit: Vec<usize> = (0..256 * 240).filter(|&p| luma(fb, p) > 0x10).collect();
-            if target.is_none() && lit.len() == 32 * 32 {
+            if lit.len() == 32 * 32 {
                 let centre = |coord: fn(usize) -> usize| {
                     let sum: usize = lit.iter().map(|&p| coord(p)).sum();
                     u16::try_from(sum / lit.len()).expect("on screen")

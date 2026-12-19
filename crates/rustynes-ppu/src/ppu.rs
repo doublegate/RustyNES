@@ -2430,8 +2430,10 @@ impl Ppu {
     ///
     /// The clock divider is the caller's: the core owns both chips' clocks.
     ///
-    /// The frame in progress starts over under its own number, so the count
-    /// agrees with the number of frames a host has run.
+    /// The next dot is a frame end and counts as one. A host that wants the
+    /// frame in progress to start over under its own number calls
+    /// [`Self::drop_frame_end`] after it. The frame number is not touched here,
+    /// so calling this twice is calling it once.
     pub const fn reset(&mut self) {
         self.ctrl = PpuCtrl::empty();
         self.mask = PpuMask::empty();
@@ -2451,16 +2453,17 @@ impl Ppu {
         self.suppress_vbl_this_frame = false;
 
         // The picture, where `Ppu::new` starts it: the next dot is (0, 0), and
-        // it ends a frame, hence the number and the toggle before that dot.
+        // it ends a frame, hence the toggle.
         self.dot = 340;
         self.scanline = self.region.prerender_line();
-        self.frame = self.frame.saturating_sub(1);
         self.odd_frame = true;
         self.frame_complete = false;
         self.extra_lines_remaining = 0;
         // The colour phase is this count modulo 3. The count itself runs on: the
-        // OAM-decay ages are read against it.
+        // OAM-decay ages are read against it. The decay clock restarts on the
+        // same phase: the shift a restore left belongs to the old one.
         self.dot_counter = self.dot_counter.next_multiple_of(3);
+        self.oam_decay_phase_shift = 0;
 
         // Work that would otherwise land some dots from now.
         self.dot0_replaced = false;
@@ -2501,6 +2504,15 @@ impl Ppu {
         let r = self.frame_complete;
         self.frame_complete = false;
         r
+    }
+
+    /// Undo a frame end that nobody has taken yet: the latch and the count.
+    /// For the console's reset, whose own CPU cycles run the restarted picture
+    /// across the line into its first frame. Does nothing without one.
+    pub const fn drop_frame_end(&mut self) {
+        if self.take_frame_complete() {
+            self.frame -= 1;
+        }
     }
 
     /// Install a state-trace buffer. Subsequent calls to
@@ -7537,6 +7549,10 @@ mod tests {
                     (ppu.scanline, ppu.dot) = (scanline, dot);
                     ppu.dot_counter = 1_000;
                     ppu.reset();
+                    assert_eq!(ppu.frame, 7, "the reset itself ends no frame");
+                    let once = ppu.snapshot();
+                    ppu.reset();
+                    assert!(ppu.snapshot() == once, "a second reset adds nothing");
                     let fresh = Ppu::new(region);
                     assert_eq!(
                         (ppu.scanline, ppu.dot, ppu.odd_frame),
@@ -7545,7 +7561,10 @@ mod tests {
                     assert_eq!(ppu.dot_counter % 3, 0, "the video phase restarts");
                     ppu.advance_dot();
                     assert_eq!((ppu.scanline, ppu.dot), (0, 0));
+                    ppu.drop_frame_end();
                     assert_eq!(ppu.frame, 7, "the frame starts over under its number");
+                    ppu.drop_frame_end();
+                    assert_eq!(ppu.frame, 7, "and only one frame end is dropped");
                     assert!(!ppu.odd_frame, "\"odd frame: no\" after reset");
                 }
             }

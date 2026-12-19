@@ -1232,7 +1232,7 @@ impl SystemBus {
         // button reaches only the CPU (NESdev "PPU power up state", §Famicom):
         // the PPU keeps PPUCTRL/PPUMASK, its latches and its frame position,
         // and no warm-up window is re-armed. The NES (default) resets both.
-        if matches!(self.console_model, crate::nes::ConsoleModel::Nes) {
+        if self.console_model.resets_ppu() {
             self.ppu.reset();
         }
         self.apu.reset();
@@ -1255,6 +1255,12 @@ impl SystemBus {
     /// stand as they do at power-on, where both start from 0
     /// (`T-PPU-WARM-RESET`). `cpu_master_clock` is the CPU's clock as its reset
     /// begins.
+    ///
+    /// This only moves the clock forward: the PPU is caught up to a point before
+    /// the CPU's clock, never to it. The restart drops what it still owed, up to
+    /// one dot on NTSC and Dendy and a part of one or a whole one on PAL. Only
+    /// the catch-up loop ([`Bus::run_ppu_to`]) and the save-state code read this
+    /// clock; the APU, the mappers and the traces count CPU cycles or dots.
     pub(crate) const fn restart_ppu_clock(&mut self, cpu_master_clock: u64) {
         self.ppu_clock = cpu_master_clock;
     }
@@ -2716,6 +2722,11 @@ impl SystemBus {
     /// Has the PPU completed a frame? Drains the latch.
     pub const fn take_frame_complete(&mut self) -> bool {
         self.ppu.take_frame_complete()
+    }
+
+    /// Undo a frame end nobody has taken ([`rustynes_ppu::Ppu::drop_frame_end`]).
+    pub(crate) const fn drop_frame_end(&mut self) {
+        self.ppu.drop_frame_end();
     }
 
     /// Drain finalized audio samples (host sample rate, normalized `[0, ~1]`).

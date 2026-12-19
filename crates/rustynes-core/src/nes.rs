@@ -130,6 +130,17 @@ pub enum ConsoleModel {
     Famicom,
 }
 
+impl ConsoleModel {
+    /// Whether the Reset button resets the PPU with the CPU.
+    #[must_use]
+    pub const fn resets_ppu(self) -> bool {
+        match self {
+            Self::Nes => true,
+            Self::Famicom => false,
+        }
+    }
+}
+
 /// v1.1.0 beta.2 (Workstream C, T-110-C2) — one cycle-trace record.
 ///
 /// The CPU register file + cycle count captured just before an instruction
@@ -786,7 +797,7 @@ impl Nes {
         {
             self.logs_mid_frame = false;
         }
-        let resets_ppu = matches!(self.console_model(), ConsoleModel::Nes);
+        let resets_ppu = self.console_model().resets_ppu();
         self.bus.reset();
         if resets_ppu {
             self.bus.restart_ppu_clock(self.cpu.master_clock());
@@ -796,7 +807,7 @@ impl Nes {
         // it across the line into the first frame. That is not a frame end, so
         // the next `run_frame` runs a whole one.
         if resets_ppu {
-            let _ = self.bus.take_frame_complete();
+            self.bus.drop_frame_end();
         }
     }
 
@@ -4998,6 +5009,90 @@ mod tests {
                 assert_eq!(nes.frame(), frame + 1);
                 let ran = i64::try_from((nes.cycle() - before) * 3).unwrap();
                 assert!((ran - left).abs() < 60, "{model:?}: {ran} of {left} dots");
+            }
+        }
+    }
+
+    /// An FME-7 image (CPU-cycle IRQ counter running, frame IRQ on, PPU left
+    /// alone) for `region`, NES 2.0 byte 12.
+    fn cycle_counting_rom(region: u8) -> Vec<u8> {
+        let mut rom = vec![0xEA_u8; 16 + 32 * 1024 + 8 * 1024];
+        rom[..16].copy_from_slice(b"NES\x1A\x02\x01\x50\x48\0\0\0\0\0\0\0\0");
+        rom[12] = region;
+        let last = 16 + 24 * 1024;
+        // SEI; registers $E, $F = $FF (counter), $D = $81 (count, IRQ on);
+        // $4015 = $0F, $4000 = $BF, $4003 = $08 (a pulse); JMP *
+        let mut code = vec![0x78_u8];
+        for (register, value) in [(0x0E, 0xFF), (0x0F, 0xFF), (0x0D, 0x81)] {
+            code.extend([0xA9, register, 0x8D, 0x00, 0x80]);
+            code.extend([0xA9, value, 0x8D, 0x00, 0xA0]);
+        }
+        for (port, value) in [(0x15, 0x0F), (0x00, 0xBF), (0x03, 0x08)] {
+            code.extend([0xA9, value, 0x8D, port, 0x40]);
+        }
+        let here = 0xE000 + u16::try_from(code.len()).unwrap();
+        code.push(0x4C);
+        code.extend(here.to_le_bytes());
+        rom[last..last + code.len()].copy_from_slice(&code);
+        rom[last + 0x1FFC..last + 0x1FFE].copy_from_slice(&[0x00, 0xE0]);
+        rom
+    }
+
+    /// v3.8.0 (`T-PPU-WARM-RESET`): restarting the PPU's clock. PAL is the
+    /// region with a part of a dot to lose (16 master clocks to a CPU cycle, 5
+    /// to a dot), so each reset there meets another one.
+    ///
+    /// 1. The clock moves forward, and by one dot at most.
+    /// 2. The two clocks and the picture then stand as after power-on.
+    /// 3. Nothing but the PPU notices. The same run on a Famicom, where the PPU
+    ///    clock is left alone, has the same APU, the same mapper IRQ counter and
+    ///    the same cycle count, frame after frame.
+    #[test]
+    fn restarting_the_ppu_clock_moves_nothing_but_the_ppu() {
+        let section = |nes: &Nes, tag: [u8; 4]| {
+            let state = nes.snapshot();
+            let (_h, body_off) = save_state::parse_header(&state).unwrap();
+            save_state::SectionIter::new(&state[body_off..])
+                .map(Result::unwrap)
+                .find(|s| s.tag == tag)
+                .map(|s| s.body.to_vec())
+                .expect("the section")
+        };
+        for (region, dot) in [(0_u8, 4_u64), (1, 5), (3, 5)] {
+            let rom = cycle_counting_rom(region);
+            let mut nes = Nes::from_rom(&rom).expect("boot");
+            let mut famicom = Nes::from_rom(&rom).expect("boot");
+            famicom.set_console_model(ConsoleModel::Famicom);
+            let stand = |nes: &Nes| {
+                let ppu = nes.bus().ppu();
+                let owed = nes.cpu.master_clock() - nes.bus().ppu_clock_for_test();
+                (owed, ppu.scanline(), ppu.dot())
+            };
+            let at_power_on = stand(&nes);
+            let mut lost = alloc::collections::BTreeSet::new();
+            for round in 0..40_u32 {
+                for _ in 0..500 + round {
+                    nes.step_instruction();
+                    famicom.step_instruction();
+                }
+                let owed = stand(&nes).0;
+                assert!((1..=dot).contains(&owed), "region {region}: {owed}");
+                lost.insert(owed);
+                nes.reset();
+                famicom.reset();
+                assert_eq!(stand(&nes), at_power_on, "region {region}");
+                assert_eq!(nes.cycle(), famicom.cycle());
+                for tag in [save_state::tag::APU, save_state::tag::MAP] {
+                    assert_eq!(section(&nes, tag), section(&famicom, tag));
+                }
+            }
+            assert_ne!(
+                section(&nes, save_state::tag::PPU),
+                section(&famicom, save_state::tag::PPU),
+                "control: the PPUs do stand apart"
+            );
+            if region == 1 {
+                assert!(lost.len() > 1, "PAL: several parts of a dot: {lost:?}");
             }
         }
     }

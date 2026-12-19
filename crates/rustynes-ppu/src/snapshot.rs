@@ -1256,6 +1256,36 @@ mod tests {
         ));
     }
 
+    /// A reset after a restore: the decay clock runs on as in a run that was
+    /// never restored, whatever counter the live PPU stood on. Until the reset
+    /// cleared the shift, the two disagreed by up to a cycle (#785).
+    #[test]
+    fn decay_ages_agree_after_a_restore_and_a_reset() {
+        for saved_at in [3_000_u64, 3_001, 3_002] {
+            for live_at in [9_000_u64, 9_001, 9_002] {
+                let mut straight = Ppu::new(PpuRegion::Ntsc);
+                straight.dot_counter = saved_at;
+                let mut restored = Ppu::new(PpuRegion::Ntsc);
+                restored.dot_counter = live_at;
+                restored.restore(&straight.snapshot()).unwrap();
+                straight.reset();
+                restored.reset();
+                assert_eq!(restored.oam_decay_phase_shift, 0);
+                let age = |p: &Ppu| p.oam_decay_now() - p.oam_decay_cycles[0];
+                for dot in 0..9_100 {
+                    assert_eq!(
+                        age(&restored),
+                        age(&straight),
+                        "saved at {saved_at}, restored at {live_at}, dot {dot} after Reset"
+                    );
+                    straight.dot_counter += 1;
+                    restored.dot_counter += 1;
+                }
+                assert!(restored.snapshot() == straight.snapshot(), "the state");
+            }
+        }
+    }
+
     /// v14 (`T-PPU-POWER-ON-PARITY`): the toggle round-trips, whatever the
     /// frame number says.
     #[test]

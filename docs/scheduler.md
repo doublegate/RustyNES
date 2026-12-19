@@ -41,7 +41,7 @@ fn tick_one_dot(&mut self) {
 
 `cpu_phase` is a per-power-on offset (0, 1, or 2) representing the random initial CPU/PPU alignment per real hardware. Reset does not change it. Cold power-cycle re-rolls it from a deterministic PRNG seeded by the user (default 0).
 
-*As built (v2.0.0 and later):* there is no random alignment. `Cpu::master_clock` and `SystemBus::ppu_clock` both start from 0 at power-on, and a power-on seed fills RAM only. The Reset button keeps that alignment on every console model. On the front-loading NES model the PPU is reset with the CPU, so its clock divider restarts from the CPU's clock (`SystemBus::restart_ppu_clock`) and its picture position and even/odd toggle start over; on the Famicom model the PPU runs on (`docs/ppu-2c02.md`, "Power-up and reset state").
+*As built (v2.0.0 and later):* there is no random alignment. `Cpu::master_clock` and `SystemBus::ppu_clock` both start from 0 at power-on, and a power-on seed fills RAM only. On the front-loading NES model the Reset button resets the PPU with the CPU: its clock divider restarts from the CPU's clock (`SystemBus::restart_ppu_clock`), which puts the two back in the power-on alignment, and its picture position and even/odd toggle start over. On the Famicom model the PPU runs on and keeps the alignment it has (`docs/ppu-2c02.md`, "Power-up and reset state").
 
 ### CPU tick (historical — see the v2.0.0 note above)
 
