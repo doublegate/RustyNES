@@ -89,7 +89,7 @@ fn patched(disk: &[u8], over: bool) -> Option<(Vec<u8>, bool)> {
     head.extend_from_slice(&le(from));
     head.push(0); // from CPU memory
     d[at + 0x50..at + 0x50 + head.len()].copy_from_slice(&head);
-    for (byte, value) in d[at + 0x80..at + 0x180].iter_mut().zip(0u8..) {
+    for (byte, value) in d[at + 0x80..at + 0x180].iter_mut().zip(0..=u8::MAX) {
         *byte = value ^ 0x3C;
     }
     let vector = data + 0xDFFC - load;
@@ -119,7 +119,7 @@ fn run(disk: &[u8], bios: &[u8], files_before: usize) -> Result<Vec<u8>, String>
     }
     let answers = ANSWERS.map(|at| nes.peek(at));
     let image = nes.disk_image_bytes();
-    let kept = headers(&image) - files_before;
+    let kept = headers(&image).saturating_sub(files_before);
     let refusal = nes.take_disk_save_refusal();
     if answers == [0x00, 0x00] && kept == 1 && refusal.is_none() {
         Ok(image)
