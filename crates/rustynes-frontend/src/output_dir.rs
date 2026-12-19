@@ -6,10 +6,11 @@
 //! among it must never decide where this writes.
 //!
 //! **The rule.** No component of the path may be `..`. From the point where the
-//! path enters the working directory, no component may be a symbolic link, and
-//! neither may the last one wherever it is. Links above the working directory,
-//! or in a path that never enters it, are the user's own (`/tmp` is one on
-//! macOS) and are followed. Missing directories are created one at a time with a
+//! path enters the working directory, no component may be a symbolic link.
+//! Links above the working directory, or in a path that never enters it, are the
+//! user's own (`/tmp` is one on macOS) and are followed. A directory claimed
+//! for output may not be a link wherever it is, and neither may a new file; the
+//! directory a new file goes in is not claimed, so `/tmp/report.json` is fine. Missing directories are created one at a time with a
 //! call that fails if the name exists. The output directory must be new or
 //! empty, and every file in it is created with a call that fails if the name
 //! exists, which a link, dangling or not, does.
@@ -103,11 +104,19 @@ fn write_new_file_from(cwd: &Path, path: &Path, bytes: &[u8]) -> Result<(), Stri
 /// Where a new file at `path` goes, with its directory checked.
 fn new_file(cwd: &Path, path: &Path) -> Result<PathBuf, String> {
     let shown = path.display();
-    let Some(Component::Normal(name)) = path.components().next_back() else {
-        return Err(format!("{shown} names no file"));
+    let name = match path.components().next_back() {
+        Some(Component::Normal(name)) if !names_a_directory(path) => name,
+        _ => return Err(format!("{shown} names no file")),
     };
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     Ok(walk(cwd, parent, false)?.join(name))
+}
+
+/// Whether `path` ends in a separator or `.`, which `components` drops.
+fn names_a_directory(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let text = text.strip_suffix('.').unwrap_or(&text);
+    text.is_empty() || text.ends_with(std::path::is_separator)
 }
 
 fn working_directory() -> Result<PathBuf, String> {
@@ -126,11 +135,12 @@ fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// Follow `path` to a directory, one component at a time, under the rule;
-/// with `create`, make the ones that are missing.
-fn walk(cwd: &Path, path: &Path, create: bool) -> Result<PathBuf, String> {
+/// Follow `path` to a directory, one component at a time, under the rule.
+/// With `claim` it is to be this run's own: the missing ones are made, and it
+/// may not be a link itself, wherever it is.
+fn walk(cwd: &Path, path: &Path, claim: bool) -> Result<PathBuf, String> {
     let shown = path.display();
-    if path.as_os_str().is_empty() && create {
+    if path.as_os_str().is_empty() && claim {
         return Err("the output path is empty".to_owned());
     }
     let cwd = cwd
@@ -160,7 +170,7 @@ fn walk(cwd: &Path, path: &Path, create: bool) -> Result<PathBuf, String> {
         }
         let last = i + 1 == parts.len();
         match std::fs::symlink_metadata(&at) {
-            Ok(m) if m.file_type().is_symlink() && (inside || last) => {
+            Ok(m) if m.file_type().is_symlink() && (inside || (last && claim)) => {
                 return Err(format!(
                     "{shown} goes through a symbolic link, {}; name a real directory",
                     at.display()
@@ -169,7 +179,7 @@ fn walk(cwd: &Path, path: &Path, create: bool) -> Result<PathBuf, String> {
             // A link outside the working directory is the user's own.
             Ok(_) if at.is_dir() => {}
             Ok(_) => return Err(format!("{shown}: {} is not a directory", at.display())),
-            Err(e) if e.kind() == ErrorKind::NotFound && create => {
+            Err(e) if e.kind() == ErrorKind::NotFound && claim => {
                 std::fs::create_dir(&at).map_err(|e| format!("cannot create {shown}: {e}"))?;
             }
             Err(e) => return Err(format!("cannot read {}: {e}", at.display())),
@@ -309,8 +319,46 @@ mod tests {
             assert!(write(path).is_err(), "{path}");
         }
         assert!(is_empty(&c.outside));
+        for path in ["r/", "r/.", "real/r//", "file/"] {
+            assert!(write(path).unwrap_err().contains("names no file"), "{path}");
+        }
         write("real/r").unwrap();
         write("r").unwrap();
         assert!(write("r").unwrap_err().contains("exists already"));
+    }
+
+    /// `/tmp` on macOS: the directory a report goes in may be a link of the
+    /// user's, outside the working directory. One inside may not, however the
+    /// path gets there, and the file may be one nowhere.
+    #[test]
+    fn a_report_may_go_through_the_users_own_link() {
+        let c = checkout();
+        let tmp = c.outside.parent().unwrap().join("tmp");
+        symlink(&c.outside, &tmp).unwrap();
+        let write = |path: &Path| write_new_file_from(&c.work, path, b"{}");
+        write(&tmp.join("r.json")).unwrap();
+        assert_eq!(std::fs::read(c.outside.join("r.json")).unwrap(), b"{}");
+        // It is still not a directory to claim.
+        assert!(OutputDir::claim_from(&c.work, &tmp).is_err());
+
+        symlink(c.outside.join("victim"), c.outside.join("link.json")).unwrap();
+        for file in [tmp.join("link.json"), c.outside.join("link.json")] {
+            let error = write(&file).unwrap_err();
+            assert!(error.contains("exists already"), "{error}");
+        }
+        assert!(!c.outside.join("victim").exists());
+
+        // Into the working directory through the user's link, then through one
+        // of the checkout's.
+        let alias = c.outside.parent().unwrap().join("alias");
+        symlink(&c.work, &alias).unwrap();
+        write(&alias.join("r.json")).unwrap();
+        for parent in ["in", "out", "real/hop"] {
+            for from in [&c.work, &alias] {
+                let error = write(&from.join(parent).join("r")).unwrap_err();
+                assert!(error.contains("symbolic link"), "{parent}: {error}");
+            }
+        }
+        assert!(!c.outside.join("r").exists() && !c.work.join("real/r").exists());
     }
 }

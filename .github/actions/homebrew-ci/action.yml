@@ -29,7 +29,7 @@ inputs:
       this version of RustyNES is another epoch. Recommended with `golden`.
     default: ""
   frames:
-    description: "Frames to run, 1 to 216000 (default: the golden's, else 600)."
+    description: "Frames to run, 1 to 216000 (default: the golden's, else the movie's, else 600)."
     default: ""
   script:
     description: "A Lua script whose assertions must hold, relative to the workspace."

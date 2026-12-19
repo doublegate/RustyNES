@@ -81,10 +81,11 @@ one rule, because in CI everything below the working directory is whatever a pul
 request's author put there, symbolic links included:
 
 - The path has no `..`.
-- From where it enters the working directory, no part of it is a symbolic link,
-  and the last part never is. Links above the working directory are yours and
-  are followed.
-- The directory is new or empty. Missing directories are created one by one, and
+- From where it enters the working directory, no part of it is a symbolic link.
+  Links outside the working directory are yours and are followed, so
+  `--json-out /tmp/report.json` works where `/tmp` is one. The output directory
+  itself, or the new file, is never a link.
+- The output directory is new or empty. Missing directories are created one by one, and
   every file is created new; neither succeeds on a name that exists.
 
 The rule does not cover another process of the same user that changes the
@@ -133,7 +134,7 @@ jobs:
 | --- | --- | --- |
 | `rom` | required | the ROM |
 | `epoch` | | the emulation epoch to insist on, for either command |
-| `frames` | the golden's, else 600 | frames to run |
+| `frames` | the golden's, else the movie's, else 600 | frames to run |
 | `script`, `golden`, `movie` | | as the options above |
 | `hazards` | `fail` | `fail`, `warn` (a warning on the run) or `off` |
 | `hazard-frames` | 300, or the movie's length | frames per hazard run |

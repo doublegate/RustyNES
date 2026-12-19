@@ -38,6 +38,14 @@ exist yet ([homebrew-ci.md](homebrew-ci.md#where-output-goes)).
 frames and this input, did not depend on these causes. Use `--movie` to reach
 more of the program, and a console to be sure.
 
+## What a report guarantees
+
+- **RAM and open bus: shown.** With the named read changed, and those tried with it, the runs part; without it they do not. Both were run.
+- **Not that it is the first, or enough alone.** Two bytes may matter only together. Of one instruction's floating reads the first is named.
+- **Otherwise it says *not located*,** with the place where the runs part, and names no address.
+- **Alignment: the dependence is shown, the read is not.** It is the likeliest one.
+- **Nothing about other frames, input or causes,** in a clean report or beside a hazard.
+
 ## What counts as a fault
 
 Each cause is varied alone, against a reference run that is the emulator's
@@ -56,18 +64,21 @@ a write to anything but RAM. A write to `$6000-$7FFF` is to RAM if the byte read
 back there; a board's register, or nothing at all, is not RAM.
 
 Which byte it was is found by replaying with only the first so many of the
-candidate bytes changed, in the order they were first read. The one reported is a
-byte with which the runs part at the same instruction and without which they do
-not, both tested; the read named is the last one of it. When bytes undo each
-other's effect there can be more than one such byte, and this is not always the
-first.
+candidate bytes changed, in the order they were first read. The candidates are
+every byte read before anything wrote it, all those of one instruction included
+(an `RTI` reads three). The one reported is a byte with which the runs part, no
+later than with all of them changed, and without which they do not. Both are run,
+also when there is only one candidate. The read named is the last one of that
+byte before the program wrote it. When bytes undo each other's effect there can be
+more than one such byte, and this is not always the first.
 
 With no fault, a read of unwritten RAM that came to nothing is mentioned in a
 note (`harmless` in the JSON). It does not change the exit code.
 
 An OAM DMA from a page with such bytes is a fault when one belongs to a sprite
 that could be seen. The bytes of a sprite whose `Y` is `$EF` or more in both
-runs, the usual way to switch a sprite off, are not.
+runs, the usual way to switch a sprite off, are not. If the program wrote the
+page itself, from a byte nobody had written, that byte is the one named.
 
 ### Open bus
 
@@ -86,9 +97,10 @@ three runs flips the undriven bits of every CPU read (by `$FF`, `$55` and `$AA`)
 
 Again only a read whose bits reach something is a fault: part of every
 controller read is undriven, and a correct program masks it. Which read it was
-is found by starting the flip later and later. With the one reported the runs
-part at the same instruction; starting just after it they do not. Both are
-tested.
+is found by starting the flip later and later. Starting at the instruction
+reported, the runs part; starting just after it they do not. Both are run. What
+is flipped is an instruction's reads together: if it makes two from open bus, the
+first that counts is named.
 
 ### Clock alignment
 
@@ -145,10 +157,11 @@ order is only timing, and in one case the address named was not the read at
 fault. The four random-number reports also show the limit of the tool: it finds
 that a program depends on the alignment, not whether its author meant it to.
 
-Doing nothing is compared too. Something one run did, a write or a CPU jam, that
-the other still has not done **8 frames** later is reported as done by one run
-only. The runs go on for that long after the frames asked for, so that the last
-of those get the same chance. Two runs that never differ in a write, and neither
+Doing nothing is compared too. Something one run did, a write, a CPU jam or a
+handler that dropped what it interrupted, that the other still has not done
+**8 frames** later is reported as done by one run only. The runs go on for that
+long after the frames asked for, so that the last of those get the same chance;
+what a run first does in that time is not judged. Two runs that never differ in a write, and neither
 of which jams, are the same to this tool even if they end in different loops.
 
 ## JSON
@@ -166,17 +179,20 @@ added without that.
 | `harmless` | a read of unwritten RAM that nothing came of, or null |
 | `jammed` | where the CPU jammed, so nothing later was checked, or null |
 
-Each hazard has `kind`, `address`, `read` (`pc`, `frame`, `cycle`), `value` and
+Each hazard has `kind`, `located` (if false, `address`, `read`, `value` and
+`other_value` are null and `shown` is where the runs part), `address`, `read` (`pc`, `frame`, `cycle`), `value` and
 `other_value` (the byte in the reference run and in the other),
 `other_configuration`, `oam_dma`, `written` (no read explains it: `address` is
 the write that differed), `waited` (the two read counts, or null), `one_sided` (null, or the
-`event`, `write` or `jam`, that only one `run`, `reference` or `other`, did) and `shown`
+`event`, `write`, `jam` or `restart`, that only one `run`, `reference` or `other`, did) and `shown`
 (where the dependence first had an effect, or null if at the read itself).
 Frames count from 0 and are the frames completed before the instruction.
 
 ## Limits
 
 - Cartridges only: no FDS disks and no NSF files.
+- A movie is played under the hardware options it was recorded with, except the
+  power-on RAM, which is what is varied.
 - Not varied: cartridge RAM, CHR-RAM, OAM, the palette and the registers at
   power-on, and whether the PPU ignores writes while it warms up.
 - A value that depends on the power-on state and only changes what is *drawn*

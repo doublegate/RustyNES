@@ -227,6 +227,19 @@ struct Script {
     held: [u8; 2],
 }
 
+/// Load a script; if it fails, `print` what it logged on the way there first.
+#[cfg(feature = "scripting")]
+fn load_source(
+    engine: &mut rustynes_script::ScriptEngine,
+    source: &str,
+    print: impl FnMut(String),
+) -> Result<(), Failure> {
+    engine.load(source).map_err(|e| {
+        engine.drain_log().into_iter().for_each(print);
+        Failure::Check(format!("the script did not load: {e}"))
+    })
+}
+
 #[cfg(feature = "scripting")]
 impl Script {
     fn load(path: &Path) -> Result<Self, Failure> {
@@ -234,9 +247,7 @@ impl Script {
         let source = String::from_utf8(crate::dump_check::read_capped(path)?)
             .map_err(|e| format!("{what} is not UTF-8 text: {e}"))?;
         let mut engine = rustynes_script::ScriptEngine::new().map_err(|e| e.to_string())?;
-        engine
-            .load(&source)
-            .map_err(|e| Failure::Check(format!("the script did not load: {e}")))?;
+        load_source(&mut engine, &source, |line| println!("{line}"))?;
         if !engine.has_frame_work() {
             return Err(format!("{what} registers no callback, so it would check nothing").into());
         }
@@ -593,6 +604,19 @@ mod tests {
         let (code, message) = with_script("local x = 1");
         assert_eq!(code, EXIT_ERROR);
         assert!(message.contains("registers no callback"), "{message}");
+    }
+
+    /// What a script printed before it failed to load is how its author finds
+    /// out why.
+    #[cfg(feature = "scripting")]
+    #[test]
+    fn a_script_that_fails_to_load_is_heard() {
+        let mut engine = rustynes_script::ScriptEngine::new().unwrap();
+        let mut heard = Vec::new();
+        let source = "emu.log('got this far') error('no further')";
+        let failed = load_source(&mut engine, source, |line| heard.push(line));
+        assert!(matches!(failed, Err(Failure::Check(_))));
+        assert_eq!(heard, ["got this far"]);
     }
 
     /// A movie of `frames` frames of no input on the clean ROM, in `dir`.

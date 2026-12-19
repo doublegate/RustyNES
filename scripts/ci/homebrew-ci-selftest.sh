@@ -143,8 +143,11 @@ expect "an output that climbs through a link" 1 "output contains '..'" \
   test "$rom" INPUT_OUTPUT=link-in/../fresh
 expect "an output that is a file" 1 "output must be a new or empty directory" \
   test "$rom" INPUT_OUTPUT=check.lua
-expect "an output under a file" 1 "output: cannot create a directory" \
-  test "$rom" INPUT_OUTPUT=check.lua/sub
+# Refused by `check`, before anything is built.
+for path in check.lua/sub check.lua/a/b; do
+  expect "an output under a file ($path)" 1 "output must be a new or empty directory" \
+    check "$rom" INPUT_OUTPUT="$path"
+done
 expect "the workspace as output" 1 "output leaves the workspace" test "$rom" INPUT_OUTPUT=.
 for path in new1/ ./new2 new3/a/b; do
   expect "a new output ($path)" 0 "[--json-out]" test "$rom" INPUT_OUTPUT="$path"

@@ -502,7 +502,8 @@ fn name_field(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasEd
             text: text.clone(),
         });
     }
-    if field.lost_focus() && state.naming.take().is_some() && text != saved {
+    let ours = |n: &mut Naming| (n.numbering, n.branch) == (numbering, idx);
+    if field.lost_focus() && state.naming.take_if(ours).is_some() && text != saved {
         // Before whatever the click that left the field asked for: a delete
         // would renumber the branches first.
         state
@@ -590,6 +591,7 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
         return;
     };
     let from = compare.branch;
+    let held = editor.branch(from).map_or(0, |b| b.input_log.len());
     let mut select = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(format!(
@@ -598,7 +600,13 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
             compare.runs.len()
         ));
         for &(first, last) in compare.runs.iter().take(LISTED) {
-            if ui.small_button(format!("{first}-{last}")).clicked() {
+            // The branch ends before this run: there is nothing to merge.
+            let button = egui::Button::new(format!("{first}-{last}")).small();
+            if ui
+                .add_enabled(first < held, button)
+                .on_disabled_hover_text("The branch has no input there")
+                .clicked()
+            {
                 select = Some((first, last));
             }
         }
@@ -610,9 +618,7 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
         state.merge_range = run;
         state.scroll_to = Some(run.0);
     }
-    let end = editor
-        .branch(from)
-        .map_or(0, |b| b.input_log.len().saturating_sub(1));
+    let end = held.saturating_sub(1);
     ui.horizontal(|ui| {
         ui.label("Merge frames");
         ui.add(egui::DragValue::new(&mut state.merge_range.0).range(0..=end));
@@ -620,7 +626,7 @@ fn compare_row(ui: &mut egui::Ui, state: &mut TasStudioPanelState, editor: &TasE
         ui.add(egui::DragValue::new(&mut state.merge_range.1).range(0..=end));
         let (first, last) = state.merge_range;
         if ui
-            .add_enabled(first <= last, egui::Button::new("Merge"))
+            .add_enabled(first <= last && last < held, egui::Button::new("Merge"))
             .on_hover_text("Copy these input frames from the branch into the working timeline")
             .clicked()
         {

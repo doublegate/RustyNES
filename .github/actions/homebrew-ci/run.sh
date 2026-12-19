@@ -60,6 +60,9 @@ fresh() {
   inside "$1" "$2"
   [[ $(realpath -ms -- "$workspace/$2") == "$resolved" ]] ||
     fail "$1 goes through a symbolic link"
+  local at=$resolved
+  while [[ ! -e $at ]]; do at=${at%/*}; done
+  [[ -d $at ]] || fail "$1 must be a new or empty directory"
   [[ ! -e $resolved || (-d $resolved && -z $(ls -A -- "$resolved")) ]] ||
     fail "$1 must be a new or empty directory"
 }

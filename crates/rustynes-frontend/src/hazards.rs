@@ -12,7 +12,7 @@
 //!   handler may save such a byte and put it back. The fault is the byte that
 //!   reaches something: a branch, an address, or a write to anything but RAM.
 //!   Which byte that was is found by replaying with fewer and fewer of them
-//!   changed.
+//!   changed; if no such byte can be shown, the report says so.
 //! - **Open bus.** Where nothing drives a data line the CPU reads what was left
 //!   on it. Each run flips the undriven bits of every read. Again only a read
 //!   whose bits reach something is a fault: part of every controller read is
@@ -34,7 +34,9 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use rustynes_core::{AccessRec, FrameInput, Movie, Nes, PowerOnConfig, PowerOnRam, StartPoint};
+use rustynes_core::{
+    AccessRec, FrameInput, HardwareOptions, Movie, Nes, PowerOnConfig, PowerOnRam, StartPoint,
+};
 
 /// Exit status: no hazard found.
 pub const EXIT_CLEAN: u8 = 0;
@@ -99,11 +101,35 @@ pub struct Place {
     pub cycle: u64,
 }
 
+/// What only one of two runs did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// It made a write.
+    Write,
+    /// Its CPU jammed.
+    Jam,
+    /// An interrupt handler dropped the program it had interrupted, and went on
+    /// as the main program.
+    Restart,
+}
+
+impl Event {
+    /// The name in the JSON report.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Jam => "jam",
+            Self::Restart => "restart",
+        }
+    }
+}
+
 /// Something only one of two runs did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OneSided {
-    /// The CPU jammed; otherwise, a write was made.
-    pub jam: bool,
+    /// What it was.
+    pub event: Event,
     /// The reference run did it; otherwise, the other run.
     pub reference: bool,
 }
@@ -113,6 +139,9 @@ pub struct OneSided {
 pub struct Hazard {
     /// What the read depends on.
     pub kind: Kind,
+    /// Whether the read at fault was found. If not, `place` is where the runs
+    /// parted, and the address and both bytes mean nothing.
+    pub located: bool,
     /// The address read.
     pub address: u16,
     /// Where, in the reference run; in the other one if only it made the
@@ -149,6 +178,24 @@ pub struct Options {
     pub seeds: u32,
     /// Controller input, one entry per frame from power-on; released after it.
     pub inputs: Vec<FrameInput>,
+    /// The hardware options `inputs` was recorded under, if not the stock
+    /// ones. The power-on RAM among them is not used: that is what is varied.
+    pub hardware: Option<HardwareOptions>,
+}
+
+impl Options {
+    /// A console to compare, with its RAM filled as `ram` says, at the start a
+    /// movie with these options plays from.
+    fn console(&self, rom: &[u8], ram: PowerOnRam) -> Result<Nes, String> {
+        let mut nes = console(rom, ram)?;
+        if let Some(hardware) = &self.hardware {
+            let mut hardware = hardware.clone();
+            hardware.power_on_ram = ram;
+            hardware.apply(&mut nes)?;
+            nes.power_cycle();
+        }
+        Ok(nes)
+    }
 }
 
 impl Default for Options {
@@ -157,6 +204,7 @@ impl Default for Options {
             frames: DEFAULT_FRAMES,
             seeds: DEFAULT_SEEDS,
             inputs: Vec::new(),
+            hardware: None,
         }
     }
 }
@@ -329,24 +377,32 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The first byte that differs from `other`'s in a RAM page an OAM DMA is
-    /// about to copy. A sprite hidden below the screen in both runs (`Y` of
-    /// `$EF` or more, the usual way to switch one off) may hold anything.
-    fn dma_difference(&mut self, other: &mut Run<'_>) -> Option<(u16, u8, u8)> {
-        let page = self.step.dma_page().filter(|&p| p < 0x20)?;
+    /// The bytes that differ from `other`'s in a RAM page an OAM DMA is about
+    /// to copy, if one of them belongs to a sprite that could be seen; else
+    /// none. A sprite hidden below the screen in both runs (`Y` of `$EF` or
+    /// more, the usual way to switch one off) may hold anything.
+    fn dma_differences(&mut self, other: &mut Run<'_>) -> Vec<(u16, u8, u8)> {
+        let Some(page) = self.step.dma_page().filter(|&p| p < 0x20) else {
+            return Vec::new();
+        };
         let mut peek = |low: u8| {
             let addr = u16::from_be_bytes([page, low]);
             (self.nes.cpu_bus_peek(addr), other.nes.cpu_bus_peek(addr))
         };
-        (0..=0xFF).find_map(|low| {
+        let mut seen = false;
+        let mut bytes = Vec::new();
+        for low in 0..=0xFF {
             let (a, b) = peek(low);
-            let (y, other_y) = peek(low & 0xFC);
-            (a != b && (y < 0xEF || other_y < 0xEF)).then_some((
-                u16::from_be_bytes([page, low]),
-                a,
-                b,
-            ))
-        })
+            if a != b {
+                let (y, other_y) = peek(low & 0xFC);
+                seen |= y < 0xEF || other_y < 0xEF;
+                bytes.push((u16::from_be_bytes([page, low]), a, b));
+            }
+        }
+        if !seen {
+            bytes.clear();
+        }
+        bytes
     }
 }
 
@@ -394,17 +450,20 @@ pub const fn is_dummy_read(opcode: u8, i: usize, accesses: usize) -> bool {
     }
 }
 
-/// The first read of `a` that returned something else in `b` and whose byte the
-/// instruction used: its index. `None` too if the steps part before one.
-fn first_changed_read(a: &Step, b: &Step) -> Option<usize> {
-    let opcode = a.opcode()?;
+/// The reads of `a` that returned something else in `b` and whose byte the
+/// instruction used, by index: an `RTI` can have three. Those after the point
+/// where the steps access different addresses are not compared.
+fn changed_reads<'a>(a: &'a Step, b: &'a Step) -> impl Iterator<Item = usize> + 'a {
+    let opcode = a.opcode();
     a.accesses
         .iter()
         .zip(&b.accesses)
         .take_while(|(x, y)| (x.write, x.addr) == (y.write, y.addr))
         .enumerate()
-        .find(|(i, (x, y))| {
-            !x.write && x.value != y.value && !is_dummy_read(opcode, *i, a.accesses.len())
+        .filter(move |(i, (x, y))| {
+            !x.write
+                && x.value != y.value
+                && opcode.is_some_and(|op| !is_dummy_read(op, *i, a.accesses.len()))
         })
         .map(|(i, _)| i)
 }
@@ -454,6 +513,15 @@ struct Touch {
     addr: u16,
     value: u8,
     other: u8,
+    /// Copied by an OAM DMA rather than read by the CPU.
+    dma: bool,
+}
+
+impl Touch {
+    /// The byte of work RAM, whichever mirror was read.
+    const fn byte(&self) -> u16 {
+        self.addr & 0x07FF
+    }
 }
 
 /// What running a pair showed.
@@ -461,10 +529,9 @@ struct Touch {
 struct Pair {
     /// The step the runs parted at.
     parted: Option<(u64, Place)>,
-    /// They parted at an OAM DMA, over this byte.
-    dma: Option<(u16, u8, u8)>,
-    /// For RAM: one entry per byte nobody had written when it was first read,
-    /// in that order, each holding its latest read.
+    /// For RAM: one entry per byte that was read before anything wrote it, in
+    /// the order they were first read, each holding its last such read. Where
+    /// the runs parted at an OAM DMA, the unwritten bytes it copied too.
     touched: Vec<Touch>,
     /// For RAM, the first of them as it was first made. For open bus, the read
     /// made in the step the flip started at, if that step read a flipped bit.
@@ -473,11 +540,24 @@ struct Pair {
     jammed: Option<Place>,
 }
 
+impl Pair {
+    /// Note a read of a byte of RAM nothing has written.
+    fn touch(&mut self, read: Touch) {
+        let known = self.touched.iter_mut().find(|t| t.byte() == read.byte());
+        if let Some(known) = known {
+            *known = read;
+        } else {
+            self.touched.push(read);
+            self.first = self.first.or(Some(read));
+        }
+    }
+}
+
 /// Run the default console beside a changed one, in step, until they part,
 /// `until` steps have run, the CPU jams or the frames are done.
 fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Result<Pair, String> {
-    let mut base = Run::new(console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
-    let mut other = Run::new(console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
+    let mut base = Run::new(opts.console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
+    let mut other = Run::new(opts.console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
     let mut pair = Pair::default();
     let mut written = [false; 0x0800];
     if let Change::Ram(bytes) = change {
@@ -503,20 +583,14 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
                 addr: a.addr,
                 value: a.value,
                 other: b.value,
+                dma: false,
             }
         };
         match change {
             Change::Ram(_) => {
-                if let Some(read) = first_changed_read(&base.step, &other.step).map(touch)
-                    && read.addr < 0x2000
-                {
-                    let byte = read.addr & 0x07FF;
-                    let known = pair.touched.iter_mut().find(|t| t.addr & 0x07FF == byte);
-                    if let Some(known) = known {
-                        *known = read;
-                    } else if !written[usize::from(byte)] {
-                        pair.touched.push(read);
-                        pair.first = pair.first.or(Some(read));
+                for read in changed_reads(&base.step, &other.step).map(touch) {
+                    if read.addr < 0x2000 && !written[usize::from(read.byte())] {
+                        pair.touch(read);
                     }
                 }
             }
@@ -524,7 +598,8 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
             // it is the flip. A dummy read counts if nothing else does: a board
             // can act on what floats there.
             Change::OpenBus { from, .. } if at == from => {
-                pair.first = first_changed_read(&base.step, &other.step)
+                pair.first = changed_reads(&base.step, &other.step)
+                    .next()
                     .or_else(|| {
                         let both = base.step.accesses.iter().zip(&other.step.accesses);
                         both.into_iter().position(|(x, y)| x.value != y.value)
@@ -541,8 +616,21 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
         {
             written[usize::from(a.addr & 0x07FF)] = true;
         }
-        pair.dma = base.dma_difference(&mut other);
-        if pair.dma.is_some() || parted(&base.step, &other.step) {
+        let copied = base.dma_differences(&mut other);
+        if matches!(change, Change::Ram(_)) {
+            for &(addr, value, other) in &copied {
+                if !written[usize::from(addr & 0x07FF)] {
+                    pair.touch(Touch {
+                        place: base.step.place,
+                        addr,
+                        value,
+                        other,
+                        dma: true,
+                    });
+                }
+            }
+        }
+        if !copied.is_empty() || parted(&base.step, &other.step) {
             pair.parted = Some((at, base.step.place));
             break;
         }
@@ -551,11 +639,80 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
     Ok(pair)
 }
 
-/// The earlier of two hazards.
+/// The hazard to report of two: one whose read was located, then the earlier.
 fn earlier(a: Option<Hazard>, b: Hazard) -> Hazard {
+    let order = |h: &Hazard| (!h.located, h.place.cycle);
     match a {
-        Some(a) if a.place.cycle <= b.place.cycle => a,
+        Some(a) if order(&a) <= order(&b) => a,
         _ => b,
+    }
+}
+
+/// Narrow down how much has to be changed for two runs to part.
+///
+/// `parts(n)` changes the first `n` things and answers what it saw if the runs
+/// parted. The caller has run both ends: with `low` they do not part, and with
+/// `high` they did, which is `found`. The answer is the last thing of the
+/// smallest such set this reaches, by index, and what that run saw: with it and
+/// those before it the runs part, and without it they do not. Both were run.
+/// Where more of a change can undo less of it there are several such points,
+/// and this is one of them.
+fn narrow<T>(
+    mut low: u64,
+    mut high: u64,
+    mut found: T,
+    mut parts: impl FnMut(u64) -> Result<Option<T>, String>,
+) -> Result<(u64, T), String> {
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if let Some(seen) = parts(middle)? {
+            (high, found) = (middle, seen);
+        } else {
+            low = middle;
+        }
+    }
+    Ok((low, found))
+}
+
+/// The one of `count` things that makes the runs part, and what the run that
+/// showed it saw: see [`narrow`]. `None` if changing all of them does not part
+/// the runs, or changing none does, so that nothing can be said of any.
+fn locate<T>(
+    count: u64,
+    mut parts: impl FnMut(u64) -> Result<Option<T>, String>,
+) -> Result<Option<(u64, T)>, String> {
+    let Some(found) = parts(count)? else {
+        return Ok(None);
+    };
+    if parts(0)?.is_some() {
+        return Ok(None);
+    }
+    narrow(0, count, found, parts).map(Some)
+}
+
+/// What a comparison of `kind` found: the read at fault and where the runs
+/// parted over it, or only where they parted if no read could be shown to be.
+fn pair_hazard(kind: Kind, configuration: String, named: Option<Touch>, parted: Place) -> Hazard {
+    let read = named.unwrap_or(Touch {
+        place: parted,
+        addr: 0,
+        value: 0,
+        other: 0,
+        dma: false,
+    });
+    Hazard {
+        kind,
+        located: named.is_some(),
+        address: read.addr,
+        place: read.place,
+        value: read.value,
+        other: read.other,
+        configuration,
+        dma: read.dma,
+        written: false,
+        waited: None,
+        one_sided: None,
+        shown: Some(parted).filter(|&p| p != read.place),
     }
 }
 
@@ -579,67 +736,33 @@ fn find_ram(rom: &[u8], opts: &Options) -> Result<RamResult, String> {
         let bytes: Vec<(u16, u8)> = (0..0x0800).map(|a| (a, filled.cpu_bus_peek(a))).collect();
         let pair = run_pair(rom, opts, Change::Ram(&bytes), u64::MAX)?;
         out.jammed = out.jammed.or(pair.jammed);
-        let report = |t: Touch, dma, shown: Option<Place>| Hazard {
-            kind: Kind::Ram,
-            address: t.addr,
-            place: t.place,
-            value: t.value,
-            other: t.other,
-            configuration: configuration.clone(),
-            dma,
-            written: false,
-            waited: None,
-            one_sided: None,
-            shown: shown.filter(|&p| p != t.place),
-        };
         let Some((at, place)) = pair.parted else {
-            if let Some(t) = pair.first {
-                out.harmless = Some(earlier(out.harmless, report(t, false, None)));
+            if let Some(read) = pair.first {
+                let harmless = pair_hazard(Kind::Ram, configuration, Some(read), read.place);
+                out.harmless = Some(earlier(out.harmless, harmless));
             }
             continue;
         };
-        let touch = if let Some((addr, value, other)) = pair.dma {
-            Touch {
-                place,
-                addr,
-                value,
-                other,
-            }
-        } else {
-            // Change only the first `n` bytes, in the order they were first
-            // read. With none the runs do not part, and with all they do. The
-            // byte at fault is one at which that turns: with it, and the ones
-            // before it, they part at the same step, and without it they do
-            // not. Both were run. There can be more than one such byte (one can
-            // undo what another did), and this is not always the first.
-            let parts_with = |count: usize| -> Result<bool, String> {
-                let some: Vec<(u16, u8)> = pair.touched[..count]
-                    .iter()
-                    .map(|t| (t.addr, bytes[usize::from(t.addr & 0x07FF)].1))
-                    .collect();
-                let again = run_pair(rom, opts, Change::Ram(&some), at + 1)?;
-                Ok(again.parted.is_some_and(|p| p.0 == at))
-            };
-            let (mut low, mut high) = (0, pair.touched.len());
-            while high - low > 1 {
-                let middle = low + (high - low) / 2;
-                if parts_with(middle)? {
-                    high = middle;
-                } else {
-                    low = middle;
-                }
-            }
-            match pair.touched.get(low) {
-                Some(&t) => t,
-                None => {
-                    return Err(format!(
-                        "the RAM comparison parted at ${:04X} with no uninitialised read",
-                        place.pc
-                    ));
-                }
-            }
-        };
-        let hazard = report(touch, pair.dma.is_some(), Some(place));
+        // Change only the first `n` of the bytes that were read, in the order
+        // they first were. Fewer may part the runs sooner, never later: what is
+        // reported is what the run that showed it saw.
+        let candidates: Vec<(u16, u8)> = pair
+            .touched
+            .iter()
+            .map(|t| bytes[usize::from(t.byte())])
+            .collect();
+        let found = locate(candidates.len() as u64, |count| {
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            let again = run_pair(rom, opts, Change::Ram(&candidates[..count]), at + 1)?;
+            Ok(again.parted.map(|(_, place)| (again.touched, place)))
+        })?;
+        let named = found.and_then(|(index, (touched, place))| {
+            let (byte, _) = candidates[usize::try_from(index).ok()?];
+            let read = touched.into_iter().find(|t| t.byte() == byte)?;
+            Some((read, place))
+        });
+        let (read, shown) = named.map_or((None, place), |(read, at)| (Some(read), at));
+        let hazard = pair_hazard(Kind::Ram, configuration, read, shown);
         out.hazard = Some(earlier(out.hazard, hazard));
     }
     if out.hazard.is_some() {
@@ -656,50 +779,33 @@ fn find_open_bus(rom: &[u8], opts: &Options) -> Result<Option<Hazard>, String> {
         let Some((at, place)) = pair.parted else {
             continue;
         };
-        // Start the flip later and later. From step 0 the runs part here, and
-        // from after it they do not, so there is a step with which they do and
+        // Flip only in the last `n` steps. With all of them the runs part, and
+        // with none they do not, so there is a step with which they do and
         // without which they do not: its read is at fault. It is usually a
-        // recent one, so double back from the end, then bisect. Every answer
-        // is a run, and only a read that was tested this way is named.
-        let parts_from = |from: u64| -> Result<Option<Option<Touch>>, String> {
-            let again = run_pair(rom, opts, Change::OpenBus { flip, from }, at + 1)?;
-            let same = again.parted.is_some_and(|p| p.0 == at);
-            Ok(same.then_some(again.first))
+        // recent one, so double back from the end, then narrow it down.
+        let steps = at + 1;
+        let parts_in_last = |n: u64| -> Result<Option<(Option<Touch>, Place)>, String> {
+            let flip = Change::OpenBus {
+                flip,
+                from: steps - n,
+            };
+            let again = run_pair(rom, opts, flip, steps)?;
+            Ok(again.parted.map(|(_, place)| (again.first, place)))
         };
-        let (mut low, mut high, mut back) = (at, at + 1, 1);
-        let mut found = loop {
-            if let Some(read) = parts_from(low)? {
-                break read;
-            }
-            if low == 0 {
-                return Err("the open-bus comparison did not repeat itself".to_owned());
-            }
-            high = low;
-            low = low.saturating_sub(back);
-            back *= 2;
-        };
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if let Some(read) = parts_from(middle)? {
-                (low, found) = (middle, read);
-            } else {
-                high = middle;
+        let mut found = None;
+        if parts_in_last(0)?.is_none() {
+            let (mut low, mut high) = (0, 1);
+            while found.is_none() && low < steps {
+                high = high.min(steps);
+                if let Some(seen) = parts_in_last(high)? {
+                    found = Some(narrow(low, high, seen, parts_in_last)?.1);
+                }
+                (low, high) = (high, high * 2);
             }
         }
-        let touch = found.ok_or("the open-bus comparison parted without a floating read")?;
-        let hazard = Hazard {
-            kind: Kind::OpenBus,
-            address: touch.addr,
-            place: touch.place,
-            value: touch.value,
-            other: touch.other,
-            configuration: format!("undriven bits flipped by ${flip:02X}"),
-            dma: false,
-            written: false,
-            waited: None,
-            one_sided: None,
-            shown: Some(place).filter(|&p| p != touch.place),
-        };
+        let (read, shown) = found.unwrap_or((None, place));
+        let configuration = format!("undriven bits flipped by ${flip:02X}");
+        let hazard = pair_hazard(Kind::OpenBus, configuration, read, shown);
         first = Some(earlier(first, hazard));
     }
     Ok(first)
@@ -1016,30 +1122,35 @@ impl Aligned<'_> {
     }
 
     /// Something one run did more than [`GRACE`] frames ago that the other still
-    /// has not: a write, or a JAM. Without this, two runs of which one goes
+    /// has not: an [`Event`]. Without this, two runs of which one goes
     /// quiet would have nothing left to compare and look the same.
     fn overdue(&self, base: &Run<'_>, effects: &Effects, now: u64) -> Option<Hazard> {
         let late = |place: Place| place.frame + GRACE < now;
         let writes = (0..LEVELS).find_map(|level| {
             let ours = effects.writes[level].get(self.matched[level]);
             let theirs = self.effects.writes[level].front();
+            let waiting = |e: Option<&Effect>, reference: bool| {
+                let e = e.filter(|e| late(e.place))?;
+                Some(if e.cut {
+                    (level, e.place, e.place.pc, 0, Event::Restart, reference)
+                } else {
+                    (level, e.place, e.addr, e.value, Event::Write, reference)
+                })
+            };
             // With both present, one is a cut the other has not come to.
-            match (
-                ours.filter(|e| late(e.place)),
-                theirs.filter(|e| late(e.place)),
-            ) {
-                (Some(e), _) => Some((level, e.place, e.addr, e.value, false, true)),
-                (None, Some(e)) => Some((level, e.place, e.addr, e.value, false, false)),
-                (None, None) => None,
+            let (ours, theirs) = (waiting(ours, true), waiting(theirs, false));
+            match theirs {
+                Some((.., Event::Restart, _)) => theirs,
+                _ => ours.or(theirs),
             }
         });
         let jams = || match (base.jammed, self.run.jammed) {
             (Some(a), Some(b)) if a.pc == b.pc => None,
-            (Some(a), _) if late(a) => Some((effects.slot(), a, a.pc, 0, true, true)),
-            (_, Some(b)) if late(b) => Some((self.effects.slot(), b, b.pc, 0, true, false)),
+            (Some(a), _) if late(a) => Some((effects.slot(), a, a.pc, 0, Event::Jam, true)),
+            (_, Some(b)) if late(b) => Some((self.effects.slot(), b, b.pc, 0, Event::Jam, false)),
             _ => None,
         };
-        let (level, at, addr, value, jam, reference) = writes.or_else(jams)?;
+        let (level, at, addr, value, event, reference) = writes.or_else(jams)?;
         // Each run's latest reads: those its writes used, then those since.
         let mut reads = self.reads[level].clone();
         let mut add = |side: usize, more: &[Read]| {
@@ -1057,10 +1168,10 @@ impl Aligned<'_> {
         for e in self.effects.writes[level].iter().take(1) {
             add(1, &e.reads);
         }
-        if reference || jam {
+        if reference || event != Event::Write {
             add(1, &self.effects.pending[level]);
         }
-        if !reference || jam {
+        if !reference || event != Event::Write {
             add(0, &effects.pending[level]);
         }
         let named = blame(&reads[0], &reads[1]);
@@ -1069,17 +1180,18 @@ impl Aligned<'_> {
         });
         Some(Hazard {
             kind: Kind::Alignment,
+            located: true,
             address,
             place,
             value,
             other,
             configuration: self.name.clone(),
             dma: false,
-            written: named.is_none() && !jam,
+            written: named.is_none() && event == Event::Write,
             waited: named
                 .filter(|(x, y)| x.value == y.value)
                 .map(|(x, y)| (x.count, y.count)),
-            one_sided: Some(OneSided { jam, reference }),
+            one_sided: Some(OneSided { event, reference }),
             shown: Some(at).filter(|&p| p != place),
         })
     }
@@ -1143,6 +1255,7 @@ impl Aligned<'_> {
             });
         Hazard {
             kind: Kind::Alignment,
+            located: true,
             address,
             place,
             value,
@@ -1159,7 +1272,7 @@ impl Aligned<'_> {
 
 /// Compare the default alignment with every other one.
 fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize), String> {
-    let mut base = Run::new(console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
+    let mut base = Run::new(opts.console(rom, PowerOnRam::Zeroed)?, &opts.inputs);
     let mut base_effects = Effects::default();
     let mut others = Vec::new();
     for ppu in 0..base.nes.ppu_alignments() {
@@ -1167,7 +1280,7 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
             if (ppu, apu) == (0, 0) {
                 continue;
             }
-            let mut nes = console(rom, PowerOnRam::Zeroed)?;
+            let mut nes = opts.console(rom, PowerOnRam::Zeroed)?;
             nes.power_cycle_aligned(ppu, apu);
             others.push(Aligned {
                 name: format!("PPU clock offset {ppu}, APU phase {apu}"),
@@ -1180,7 +1293,7 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
     }
     let mut first: Option<Hazard> = None;
     // The last frames asked for get as long as any other to be matched.
-    for now in 1..=opts.frames + GRACE + 1 {
+    for now in 1..=opts.frames.saturating_add(GRACE + 1) {
         while base.frame < now && base.advance() {
             base_effects.record(&base.step);
         }
@@ -1188,7 +1301,10 @@ fn find_alignment(rom: &[u8], opts: &Options) -> Result<(Option<Hazard>, usize),
             while other.run.frame < now && other.run.advance() {
                 other.effects.record(&other.run.step);
             }
-            if let Some(hazard) = other.check(&base, &base_effects, now) {
+            // They were only run on to match those: what is new is not judged.
+            if let Some(hazard) = other.check(&base, &base_effects, now)
+                && hazard.shown.unwrap_or(hazard.place).frame < opts.frames
+            {
                 first = Some(earlier(first, hazard));
             }
         }
@@ -1259,6 +1375,19 @@ pub fn render(name: &str, report: &Report) -> String {
             );
             continue;
         };
+        if !h.located {
+            let _ = writeln!(
+                out,
+                "  {}: HAZARD, the read at fault was not located\n    \
+                 the runs part at PC ${:04X}, frame {}, cycle {}\n    compared with {}",
+                kind.title(),
+                h.place.pc,
+                h.place.frame,
+                h.place.cycle,
+                h.configuration
+            );
+            continue;
+        }
         let _ = writeln!(
             out,
             "  {}: HAZARD\n    ${:04X}{} at PC ${:04X}, frame {}, cycle {}",
@@ -1268,11 +1397,12 @@ pub fn render(name: &str, report: &Report) -> String {
                 Hazard { dma: true, .. } => " copied by OAM DMA",
                 Hazard { written: true, .. } => " written",
                 Hazard {
-                    one_sided: Some(OneSided { jam: true, .. }),
+                    one_sided: Some(OneSided { event, .. }),
                     ..
-                } if h.address == h.place.pc => {
-                    ", an instruction that jams the CPU,"
-                }
+                } if h.address == h.place.pc => match event {
+                    Event::Restart => ", where a handler drops what it interrupted,",
+                    _ => ", an instruction that jams the CPU,",
+                },
                 _ => " read",
             },
             h.place.pc,
@@ -1295,10 +1425,11 @@ pub fn render(name: &str, report: &Report) -> String {
             ),
         };
         if let Some(one) = h.one_sided {
-            let what = match (one.jam, h.written) {
-                (true, _) => "the CPU jammed",
-                (false, true) => "it was written",
-                (false, false) => "the write it led to was made",
+            let what = match (one.event, h.written) {
+                (Event::Jam, _) => "the CPU jammed",
+                (Event::Restart, _) => "an interrupt handler went on as the main program",
+                (Event::Write, true) => "it was written",
+                (Event::Write, false) => "the write it led to was made",
             };
             let whose = if one.reference { "reference" } else { "other" };
             let _ = writeln!(out, "    {what} in the {whose} run only");
@@ -1343,19 +1474,20 @@ pub fn to_json(name: &str, report: &Report) -> String {
     let hazard = |h: &Hazard| {
         serde_json::json!({
             "kind": h.kind.id(),
-            "address": format!("${:04X}", h.address),
-            "read": place(h.place),
+            "located": h.located,
+            "address": h.located.then(|| format!("${:04X}", h.address)),
+            "read": h.located.then(|| place(h.place)),
             "oam_dma": h.dma,
             "written": h.written,
-            "value": h.value,
-            "other_value": h.other,
+            "value": h.located.then_some(h.value),
+            "other_value": h.located.then_some(h.other),
             "other_configuration": h.configuration,
             "waited": h.waited.map(<[u64; 2]>::from),
             "one_sided": h.one_sided.map(|o| serde_json::json!({
-                "event": if o.jam { "jam" } else { "write" },
+                "event": o.event.id(),
                 "run": if o.reference { "reference" } else { "other" },
             })),
-            "shown": h.shown.map(place),
+            "shown": h.shown.or_else(|| (!h.located).then_some(h.place)).map(place),
         })
     };
     let hazards: Vec<_> = report.hazards.iter().map(hazard).collect();
@@ -1396,19 +1528,24 @@ pub struct HazardArgs {
     pub epoch: Option<u32>,
 }
 
-/// The input of a movie recorded on this ROM from power-on.
-fn movie_input(path: &Path, rom: &[u8]) -> Result<Vec<FrameInput>, String> {
+/// The input of a movie recorded on this ROM from power-on, and the hardware
+/// options it was recorded under.
+fn movie_input(path: &Path, rom: &[u8]) -> Result<(Vec<FrameInput>, HardwareOptions), String> {
     let what = path.display();
     let movie = Movie::deserialize(&crate::dump_check::read_capped(path)?)
         .map_err(|e| format!("{what} is not a valid movie: {e}"))?;
     if !matches!(movie.start, StartPoint::PowerOn) {
         return Err(format!("{what} starts from a save-state, not power-on"));
     }
-    let nes = console(rom, PowerOnRam::Zeroed)?;
+    let mut nes = console(rom, PowerOnRam::Zeroed)?;
     if movie.rom_sha256 != *nes.rom_sha256() {
         return Err(format!("{what} was recorded on another ROM"));
     }
-    Ok(movie.frames)
+    // The player's own checks: the region, the board and the epoch.
+    movie
+        .seek_to_start(&mut nes)
+        .map_err(|e| format!("{what}: {e}"))?;
+    Ok((movie.frames, movie.options))
 }
 
 /// Run `rustynes hazards`; returns the exit status.
@@ -1427,9 +1564,9 @@ pub fn run(args: &HazardArgs) -> u8 {
             crate::output_dir::check_new_file(path)?;
         }
         let rom = crate::dump_check::read_capped(&args.rom)?;
-        let inputs = match &args.movie {
-            Some(path) => movie_input(path, &rom)?,
-            None => Vec::new(),
+        let (inputs, hardware) = match &args.movie {
+            Some(path) => movie_input(path, &rom).map(|(i, h)| (i, Some(h)))?,
+            None => (Vec::new(), None),
         };
         let whole_movie = match inputs.len() as u64 {
             0 => DEFAULT_FRAMES,
@@ -1442,6 +1579,7 @@ pub fn run(args: &HazardArgs) -> u8 {
                 frames,
                 seeds: args.seeds,
                 inputs,
+                hardware,
             },
         )
         .map_err(|e| format!("{name}: {e}"))?;
@@ -1698,7 +1836,7 @@ mod tests {
         let h = found.expect("a write without a partner is not clean");
         assert_eq!((h.address, h.place.pc), (0x2002, 0x801E));
         let one_sided = h.one_sided.expect("only one run made it");
-        assert!(!one_sided.jam);
+        assert_eq!(one_sided.event, Event::Write);
         let report = find(&image, &short()).unwrap();
         let text = render("x", &report);
         assert!(
@@ -1761,6 +1899,245 @@ mod tests {
         nes.step_instruction();
         assert_eq!((h.address, h.place.pc), (0x5000, 0x8010));
         assert_eq!(h.place.cycle, nes.cycle(), "the first call");
+    }
+
+    /// What the RAM comparison finds in a program, and that its report is true:
+    /// with only the bytes it was found among changed the runs part, and
+    /// without the named one they do not.
+    fn located_in(code: &[u8]) -> Hazard {
+        let found = find_ram(&program(code), &short()).unwrap().hazard;
+        let h = found.expect("a hazard");
+        assert!(h.located, "{h:?}");
+        assert!(parts_by(code, &(0..0x0800).collect::<Vec<_>>()));
+        h
+    }
+
+    /// Whether the runs part when only these bytes of RAM are changed.
+    fn parts_by(code: &[u8], changed: &[u16]) -> bool {
+        let bytes: Vec<_> = changed.iter().map(|&a| (a, 0xFF)).collect();
+        let pair = run_pair(&program(code), &short(), Change::Ram(&bytes), u64::MAX);
+        pair.unwrap().parted.is_some()
+    }
+
+    /// An `RTI` from a stack nothing pushed on reads three unwritten bytes. The
+    /// flags alone change nothing yet; the return address does. Recording one
+    /// read per instruction named the flags.
+    #[test]
+    fn every_read_of_an_instruction_is_a_candidate() {
+        // LDX #$F0, TXS, RTI.
+        let rti = [0xA2, 0xF0, 0x9A, 0x40];
+        let h = located_in(&rti);
+        assert_eq!((h.address, h.place.pc), (0x01F2, 0x8003));
+        assert_eq!((h.value, h.other, h.shown), (0x00, 0xFF, None));
+        assert!(parts_by(&rti, &[0x01F2]));
+        // LDX #$F0, TXS, RTS: the low byte of the address is read first.
+        let h = located_in(&[0xA2, 0xF0, 0x9A, 0x60]);
+        assert_eq!(h.address, 0x01F1);
+        // LDY #0, STY $20, LDA ($20),Y: only the pointer's high byte is unwritten.
+        let h = located_in(&[0xA0, 0x00, 0x84, 0x20, 0xB1, 0x20]);
+        assert_eq!((h.address, h.place.pc), (0x0021, 0x8004));
+    }
+
+    /// Two bytes that matter only together: the one named is the one that
+    /// completes the pair, and either alone leaves the runs in step.
+    #[test]
+    fn a_pair_of_bytes_is_named_by_the_one_that_completes_it() {
+        // LDA $10, AND $11, BNE to itself, JMP to itself.
+        let code = [0xA5, 0x10, 0x25, 0x11, 0xD0, 0xFE, 0x4C, 0x06, 0x80];
+        let h = located_in(&code);
+        assert_eq!((h.address, h.place.pc), (0x0011, 0x8002));
+        assert!(!parts_by(&code, &[0x10]) && !parts_by(&code, &[0x11]));
+        assert!(parts_by(&code, &[0x10, 0x11]));
+    }
+
+    /// One byte is enough to part the runs sooner than all of them do: the
+    /// report is of the run that showed it, and not of a later one.
+    #[test]
+    fn bytes_that_undo_each_other_are_still_shown_apart() {
+        // LDA $10, EOR $11, BNE to itself, LDA $12, BNE to itself, JMP to itself.
+        let code = [
+            0xA5, 0x10, 0x45, 0x11, 0xD0, 0xFE, 0xA5, 0x12, 0xD0, 0xFE, 0x4C, 0x0A, 0x80,
+        ];
+        let h = located_in(&code);
+        let named = h.address;
+        let shown = h.shown.unwrap().pc;
+        match named {
+            0x0010 => assert_eq!(shown, 0x8004),
+            0x0012 => assert_eq!(shown, 0x8008),
+            other => panic!("${other:04X} does not part the runs"),
+        }
+        let before: Vec<u16> = (0x0010..named).collect();
+        assert!(!parts_by(&code, &before), "without it they stay in step");
+        assert!(parts_by(&code, &(0x0010..=named).collect::<Vec<_>>()));
+    }
+
+    /// The last thing is named only if all of them part the runs and none of
+    /// them does not. Both ends are run, with one candidate too.
+    #[test]
+    fn nothing_is_named_that_was_not_shown() {
+        for count in [0, 1, 2, 9] {
+            assert_eq!(locate(count, |_| Ok(None::<()>)), Ok(None));
+            assert_eq!(locate(count, |_| Ok(Some(()))), Ok(None));
+            for first in 1..=count {
+                let mut ran = Vec::new();
+                let found = locate(count, |n| {
+                    ran.push(n);
+                    Ok((n >= first).then_some(n))
+                });
+                assert_eq!(found, Ok(Some((first - 1, first))));
+                assert!(ran.contains(&first) && ran.contains(&(first - 1)));
+            }
+        }
+        let place = Place {
+            pc: 0x8123,
+            frame: 2,
+            cycle: 60_000,
+        };
+        let hazard = pair_hazard(Kind::Ram, "RAM filled with $FF".into(), None, place);
+        let report = Report {
+            frames: 5,
+            configurations: [(Kind::Ram, 4), (Kind::Alignment, 7), (Kind::OpenBus, 3)],
+            hazards: vec![hazard],
+            harmless: None,
+            jammed: None,
+        };
+        let text = render("x", &report);
+        assert!(text.contains("not located\n    the runs part at PC $8123"));
+        assert!(!text.contains("$0000"), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(&to_json("x", &report)).unwrap();
+        let h = &doc["hazards"][0];
+        assert_eq!(h["located"], false);
+        assert!(h["address"].is_null() && h["read"].is_null() && h["value"].is_null());
+        assert_eq!(h["shown"]["pc"], "$8123");
+    }
+
+    /// The read named is of the byte as it was at power-on. Once the program
+    /// has written it, what it holds came from somewhere else.
+    #[test]
+    fn a_read_after_a_write_is_not_the_one_named() {
+        // LDA $10, STA $10, LDA $10, BNE to itself, JMP to itself.
+        let code = [
+            0xA5, 0x10, 0x85, 0x10, 0xA5, 0x10, 0xD0, 0xFE, 0x4C, 0x08, 0x80,
+        ];
+        let h = located_in(&code);
+        assert_eq!((h.address, h.place.pc), (0x0010, 0x8000));
+    }
+
+    /// A sprite page filled from an unwritten byte is not at fault: that byte
+    /// is, though it is the DMA that shows it.
+    #[test]
+    fn a_dma_of_written_bytes_names_where_they_came_from() {
+        // LDA $10, STA $0200, LDA #$02, STA $4014, JMP to itself. The rest of
+        // the page is cleared first: LDX #0, TXA, STA $0200,X, INX, BNE.
+        let code = [
+            0xA2, 0x00, 0x8A, 0x9D, 0x00, 0x02, 0xE8, 0xD0, 0xFA, 0xA5, 0x10, 0x8D, 0x00, 0x02,
+            0xA9, 0x02, 0x8D, 0x14, 0x40, 0x4C, 0x13, 0x80,
+        ];
+        let h = located_in(&code);
+        assert_eq!((h.address, h.place.pc, h.dma), (0x0010, 0x8009, false));
+        assert_eq!(h.shown.unwrap().pc, 0x8010);
+    }
+
+    /// An instruction's floating reads are flipped together, so its first is
+    /// the one named.
+    #[test]
+    fn the_first_floating_read_of_an_instruction_is_named() {
+        let found = find_open_bus(&program(&[0x6C, 0x00, 0x50]), &short()).unwrap();
+        let h = found.expect("JMP ($5000)");
+        assert_eq!((h.located, h.address, h.place.pc), (true, 0x5000, 0x8000));
+    }
+
+    /// A mirror of work RAM is named as it was read.
+    #[test]
+    fn a_hazard_in_a_mirror_is_located() {
+        // LDA $0810, BNE to itself, JMP to itself.
+        let h = located_in(&[0xAD, 0x10, 0x08, 0xD0, 0xFE, 0x4C, 0x05, 0x80]);
+        assert_eq!((h.address, h.other), (0x0810, 0xFF));
+    }
+
+    /// One run's handler drops the main program and the other's does not: that
+    /// is said as it is, not as a write of $00 to $0000.
+    #[test]
+    fn a_restart_in_only_one_alignment_is_named_as_one() {
+        let image = rom("clean");
+        let nes = || console(&image, PowerOnRam::Zeroed).unwrap();
+        let mut cut = Effects::default();
+        cut.record(&entry(0xF0));
+        cut.record(&step(0xFF, &[(false, 0x8000, 0x9A)])); // TXS
+        for reference in [true, false] {
+            let (mut ours, mut theirs) = (Effects::default(), Effects::default());
+            let side = if reference { &mut ours } else { &mut theirs };
+            side.writes[0].clone_from(&cut.writes[0]);
+            let aligned = Aligned {
+                name: "another".to_owned(),
+                run: Run::new(nes(), &[]),
+                effects: theirs,
+                matched: [0; LEVELS],
+                reads: Default::default(),
+            };
+            let base = Run::new(nes(), &[]);
+            assert_eq!(aligned.overdue(&base, &ours, GRACE), None);
+            let h = aligned.overdue(&base, &ours, GRACE + 1).expect("overdue");
+            let event = Event::Restart;
+            assert_eq!(h.one_sided, Some(OneSided { event, reference }));
+            assert!(!h.written && h.address == h.place.pc);
+            let report = Report {
+                frames: 1,
+                configurations: [(Kind::Ram, 0), (Kind::Alignment, 1), (Kind::OpenBus, 0)],
+                hazards: vec![h],
+                harmless: None,
+                jammed: None,
+            };
+            assert!(render("x", &report).contains("drops what it interrupted"));
+            assert!(to_json("x", &report).contains("\"event\": \"restart\""));
+        }
+    }
+
+    /// The frames run after the last one asked for are there to match what was
+    /// done before it, not to be judged.
+    #[test]
+    fn what_happens_after_the_last_frame_is_not_reported() {
+        let image = rom("alignment");
+        let last = find(&image, &short()).unwrap().hazards[0]
+            .shown
+            .unwrap()
+            .frame;
+        let up_to = |frames| {
+            let options = Options { frames, ..short() };
+            find_alignment(&image, &options).unwrap().0.is_some()
+        };
+        assert!(up_to(last + 1));
+        assert!(!up_to(last), "frame {last} was not asked for");
+    }
+
+    /// A movie plays on the console it was recorded on, in every comparison.
+    #[test]
+    fn a_movies_hardware_options_are_applied() {
+        let image = rom("clean");
+        let mut recorded = console(&image, PowerOnRam::Zeroed).unwrap();
+        recorded.set_extra_scanlines(10);
+        recorded.set_four_score(true);
+        let mut editor = crate::tastudio::TasEditor::new_from_power_on(&mut recorded, 1 << 20, 60);
+        editor.set_input(4, FrameInput::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.rnm");
+        std::fs::write(&path, editor.to_movie(&recorded).serialize()).unwrap();
+        let (inputs, hardware) = movie_input(&path, &image).unwrap();
+        let opts = Options {
+            inputs,
+            hardware: Some(hardware.clone()),
+            ..short()
+        };
+        let mut nes = opts.console(&image, PowerOnRam::Filled(0xFF)).unwrap();
+        assert_eq!(nes.cpu_bus_peek(0x10), 0xFF, "the RAM is still the test's");
+        for aligned in [false, true] {
+            if aligned {
+                nes.power_cycle_aligned(1, 1);
+            }
+            let now = HardwareOptions::capture(&nes);
+            assert_eq!(hardware.differences(&now), ["power-on RAM"]);
+        }
+        assert_eq!(find(&image, &opts).unwrap().hazards, []);
     }
 
     /// The mirrors of work RAM are one byte, not two candidates.
