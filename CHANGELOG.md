@@ -65,6 +65,9 @@ cycle-accurate core later replaced.
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.
   Players on IPv4 are counted as before.
+- **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
+  RGB PPUs have no such feature, so a read there now returns ordinary video
+  memory, as the NESdev wiki documents. (AO-11)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
