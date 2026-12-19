@@ -325,16 +325,19 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     its IRQ go on, as the wiki says, and nothing reaches the disk.
   - **A block is finished by the two bytes of its CRC** (`BlockWrite`), or by a
     CRC the program sends as data.
-  - **The raw `.fds` side is read back from the wire** (`commit_wire`) when the
-    motor stops or the side is taken out, not per byte: halfway through a write
-    the medium has no valid block there. **Only a whole medium is taken**: every
-    block complete with its CRC, in the documented order, side A with the
-    `*NINTENDO-HVC*` signature without which the saved file would not load, with the files its
-    count promises, and no write stopped inside a block. Otherwise the last
-    image stays, because one cut off at the damage would lose every file after
-    it. Leftovers of a longer file under a shorter one are passed over.
-    A refusal is recorded once for the host to log
-    (`Nes::take_disk_save_refusal`; the desktop and libretro builds do).
+  - **The raw `.fds` side is read back from the wire** (`take_side`) after every
+    written block, and when the motor stops or the side is taken out, not per
+    byte: halfway through a write the medium has no valid block there. A write
+    cut short therefore keeps the blocks finished before it. **Only a whole
+    medium is taken**: every block complete with its CRC, in the documented order, side A with the
+    `*NINTENDO-HVC*` signature without which the saved file would not load, with
+    the files its count promises, and no write stopped inside a block. The packed
+    side must also read back as exactly those blocks. Otherwise the last image
+    stays, because one cut off at the damage would lose every file after it.
+    Leftovers of a longer file under a shorter one are passed over.
+    A refusal when the motor stops or the side comes out is recorded once for the
+    host to log (`Nes::take_disk_save_refusal`; the desktop and libretro builds
+    do). After a block it is not: a save passes through states that are not whole.
     A finished write marks the disk dirty again: a host that saved and cleared
     the mark halfway through has the image from before it.
   - **A side written with short gaps fits again.** The wire built from an image
@@ -391,8 +394,9 @@ revisions are in `docs/accuracy-ledger.md`, "The FDS batch".
 - **The master volume is an exact 2/3, 2/4 or 2/5**, with no rounding to a DAC
   step first.
 - **`$4087.6` steps the mod table every CPU cycle**, with or without a mod pitch.
-- **`$4089.7` holds the output level, not the wave**: the position moves on
-  underneath. It holds a halted wave's level as well.
+- **`$4089.7` holds the wave's sample** (`wave_out_latch`): the position moves on
+  underneath. A halted wave's sample is held as well. The volume gain and the
+  master volume still apply to it.
 - **`$4040-$407F` read with bits 7-6 = 01**, the open bus; so do bits 7-3 of
   `$4032` (`$42` with a disk in and the motor off).
 - **`$4030.D4` is the CRC register being non-zero.** A block that ends in its own

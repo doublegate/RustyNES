@@ -32,11 +32,11 @@ cycle-accurate core later replaced.
   wrote a saved block in the wrong place, so the game read the old one back. It
   now writes real gaps and the controller's own checksum, a rewritten block
   replaces the old one, and a file added after the last one is kept in the saved
-  disk. A write cut off halfway leaves the saved disk as it was, and a save that
-  does not fit fails as on a full disk instead of being lost later. An automatic
-  save that lands in the middle of a write is followed by another, and a write
-  under way when the disk is changed does not go on over the new one. One game that
-  stopped at "PLEASE WAIT" for ever now asks for side B and plays.
+  disk. A write cut off halfway leaves the rest of the saved disk as it was, and
+  a save that does not fit fails as on a full disk instead of being lost later.
+  An automatic save that lands in the middle of a write is followed by another,
+  and a write under way when the disk is changed does not go on over the new one.
+  One game that stopped at "PLEASE WAIT" for ever now asks for side B and plays.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
   let go of it for long, and sometimes ran until the job's 45-minute limit. It
