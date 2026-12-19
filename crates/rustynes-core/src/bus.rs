@@ -345,7 +345,7 @@ pub struct SystemBus {
     /// virtual dispatches (`notify_cpu_cycle` / `mix_audio` /
     /// `notify_frame_event` / `irq_pending`) on boards that don't use
     /// them. Constant per mapper type; NOT part of the save-state.
-    mapper_caps: rustynes_mappers::MapperCaps,
+    pub(crate) mapper_caps: rustynes_mappers::MapperCaps,
     /// v3.2.0 — [`Mapper::may_unmap_prg_rom`], cached beside
     /// [`Self::mapper_caps`] with the same refresh points. When `false` the
     /// `$8000-$FFFF` read path skips the per-read `cpu_read_unmapped`
@@ -1752,6 +1752,18 @@ impl SystemBus {
     /// [`Cpu2A03Revision`] docs + ADR 0033.
     pub const fn set_cpu_2a03_revision(&mut self, revision: Cpu2A03Revision) {
         self.cpu_2a03_revision = revision;
+    }
+
+    /// v3.8.0 (ACC-10) -- the 2A03's unexpected reload DMA; held by the APU.
+    /// See [`rustynes_apu::Apu::set_dmc_unexpected_reload`].
+    pub const fn set_dmc_unexpected_reload(&mut self, on: bool) {
+        self.apu.set_dmc_unexpected_reload(on);
+    }
+
+    /// v3.8.0 (ACC-10) -- see [`Self::set_dmc_unexpected_reload`].
+    #[must_use]
+    pub const fn dmc_unexpected_reload(&self) -> bool {
+        self.apu.dmc_unexpected_reload()
     }
 
     /// v2.1.7 — the configured 2A03 die revision (default

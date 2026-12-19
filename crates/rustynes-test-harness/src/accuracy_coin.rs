@@ -308,7 +308,7 @@ pub struct BatteryRun {
 /// Panics if the ROM cannot be read or does not parse.
 #[must_use]
 pub fn run_battery_rom(rom: &std::path::Path, max_frames: u64) -> BatteryRun {
-    run_battery_rom_inner(rom, max_frames, None)
+    run_battery_rom_configured(rom, max_frames, |_| {})
 }
 
 /// Run the `AccuracyCoin` battery with the 2A03 die revision forced to
@@ -328,13 +328,20 @@ pub fn run_battery_rom_with_revision(
     max_frames: u64,
     revision: Cpu2A03Revision,
 ) -> BatteryRun {
-    run_battery_rom_inner(rom, max_frames, Some(revision))
+    run_battery_rom_configured(rom, max_frames, |nes| nes.set_cpu_2a03_revision(revision))
 }
 
-fn run_battery_rom_inner(
+/// Run the `AccuracyCoin` battery after `configure` has set the console's
+/// options, straight after the ROM is parsed (v3.8.0, ACC-10).
+///
+/// # Panics
+///
+/// Panics if the ROM cannot be read or does not parse.
+#[must_use]
+pub fn run_battery_rom_configured(
     rom: &std::path::Path,
     max_frames: u64,
-    revision: Option<Cpu2A03Revision>,
+    configure: impl FnOnce(&mut Nes),
 ) -> BatteryRun {
     // v2.0 Phase 6 (mc-ppu-subpos): allow sweeping the analog `$2001` write
     // delay + the `$2007` fetch-buffer per-phase offsets at runtime (no
@@ -349,9 +356,7 @@ fn run_battery_rom_inner(
     let bytes = fs::read(rom)
         .unwrap_or_else(|e| panic!("read AccuracyCoin.nes: {e} (path={})", rom.display()));
     let mut nes = Nes::from_rom(&bytes).expect("parse AccuracyCoin.nes (NROM)");
-    if let Some(revision) = revision {
-        nes.set_cpu_2a03_revision(revision);
-    }
+    configure(&mut nes);
 
     // 1) Wait for the title splash + menu to render.
     for _ in 0..300 {
