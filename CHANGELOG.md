@@ -40,8 +40,6 @@ cycle-accurate core later replaced.
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
 
-||||||| 9ca7595b
-
 ### Changed
 
 - **Games have their bass back: the default sound no longer cuts below 440 Hz.**
