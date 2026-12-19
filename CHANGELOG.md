@@ -115,6 +115,9 @@ cycle-accurate core later replaced.
   (a full disk, a read-only folder), it started anyway, and the progress since
   the last save was gone. It is now refused, with the reason, and the save is
   kept in memory until it can be written. Earlier releases are affected.
+- **Netplay in the browser no longer writes over your save.** The session starts
+  from empty save memory, and the browser went on storing that as your game's
+  save. Earlier releases are affected.
 - **Three buttons show their icons.** Branch in TAStudio and in the replay panel,
   and the two frame buttons, had characters the app's fonts do not hold.
 - **Lua's `tastudio:loadbranch(n)` loaded the wrong branch.** It counted from 0

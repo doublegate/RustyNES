@@ -1155,6 +1155,179 @@ fn elevate_thread_priority() {}
 mod tests {
     use super::*;
 
+    /// A cartridge that changes its save RAM all the time, its console, its
+    /// `.sav`, and the emulation thread's own step running on it without pause.
+    struct Game {
+        emu: EmuHandle,
+        control: Arc<EmuControl>,
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+        data: std::path::PathBuf,
+        save: std::path::PathBuf,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Game {
+        fn start() -> Self {
+            let mut rom = b"NES\x1A".to_vec();
+            rom.extend_from_slice(&[1, 1, 0x02, 0]);
+            rom.resize(16, 0);
+            let mut prg = vec![0xEAu8; 0x4000];
+            // C000: INC $6000, BNE +3, INC $6001, JMP $C000
+            prg[..11].copy_from_slice(&[
+                0xEE, 0x00, 0x60, 0xD0, 0x03, 0xEE, 0x01, 0x60, 0x4C, 0x00, 0xC0,
+            ]);
+            prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+            rom.extend_from_slice(&prg);
+            rom.resize(rom.len() + 0x2000, 0);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let data = dir.path().join("data");
+            std::fs::create_dir(&data).expect("made");
+            let mut core = crate::emu::EmuCore::new();
+            core.set_nes(rustynes_core::Nes::from_rom(&rom).expect("loads"));
+            assert!(core.attach_battery(Some(&data)).is_none());
+            let save = core.battery.as_ref().expect("bound").path().to_path_buf();
+            let emu = EmuHandle::new(core);
+            let (control, stop) = (
+                Arc::new(EmuControl::new()),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let thread = {
+                let (emu, control, stop) = (emu.clone(), control.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    let input = SharedInput::default();
+                    let present = crate::present_buffer::PresentBuffer::new();
+                    while !stop.load(Ordering::Acquire) {
+                        if !drive_frame_advance(&emu, None, &input, &control, &present) {
+                            std::thread::yield_now();
+                        }
+                    }
+                })
+            };
+            let game = Self {
+                emu,
+                control,
+                stop,
+                thread: Some(thread),
+                data,
+                save,
+                _dir: dir,
+            };
+            game.runs_on();
+            game
+        }
+
+        fn ram(&self) -> Vec<u8> {
+            let core = self.emu.lock();
+            core.nes.as_ref().expect("loaded").sram().to_vec()
+        }
+
+        fn claim(&self) -> Result<rustynes_netplay::SessionIdentity, &'static str> {
+            crate::emu::claim_for_netplay(&self.emu, &|on| self.control.set_netplay_paused(on))
+        }
+
+        /// The thread is running frames.
+        fn runs_on(&self) {
+            let (before, start) = (self.ram(), Instant::now());
+            while self.ram() == before {
+                assert!(start.elapsed().as_secs() < 20, "no frame runs");
+                std::thread::yield_now();
+            }
+        }
+
+        /// Put a file where the save's folder is, or the folder back.
+        fn block_saving(&self, on: bool) {
+            let away = self.data.with_extension("away");
+            if on {
+                std::fs::rename(&self.data, &away).expect("moved");
+                std::fs::write(&self.data, b"in the way").expect("write");
+            } else {
+                std::fs::remove_file(&self.data).expect("removed");
+                std::fs::rename(&away, &self.data).expect("back");
+            }
+        }
+    }
+
+    impl Drop for Game {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+
+    /// The save on disk when a netplay session begins is the game's very last
+    /// one: no frame runs between writing it and the session, which clears the
+    /// save RAM. Many times over, because what it guards against is a race.
+    #[test]
+    fn no_frame_comes_between_the_save_and_a_netplay_session() {
+        let game = Game::start();
+        for round in 0..15 {
+            game.claim().expect("claimed");
+            let last = game.ram();
+            assert_eq!(std::fs::read(&game.save).expect("written"), last, "{round}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert_eq!(game.ram(), last, "{round}: the thread ran on");
+            game.control.set_netplay_paused(false);
+            game.runs_on();
+        }
+        // And a spectator's, whose RAM is cleared at once.
+        game.claim().expect("claimed");
+        let last = game.ram();
+        assert!(game.emu.lock().start_spectating());
+        assert!(game.ram().iter().all(|&b| b == 0), "as the players' began");
+        assert!(game.emu.lock().battery.is_none(), "and off the save");
+        assert_eq!(std::fs::read(&game.save).expect("written"), last);
+    }
+
+    /// A save that cannot be written stops a session at whichever step finds
+    /// out, with the game, its save and the thread as they were.
+    #[test]
+    fn a_save_that_cannot_be_written_stops_a_netplay_session() {
+        let game = Game::start();
+        game.block_saving(true);
+        assert_eq!(game.claim(), Err(crate::emu::SAVE_UNWRITTEN));
+        assert!(!game.control.is_netplay_paused());
+        assert!(game.emu.lock().battery.is_some(), "still bound");
+        game.runs_on();
+        game.block_saving(false);
+
+        // Claimed, and then something changes the RAM after all.
+        game.claim().expect("claimed");
+        game.block_saving(true);
+        game.emu.lock().nes.as_mut().expect("loaded").sram_mut()[9] = 0x5A;
+        let before = game.ram();
+        assert!(!game.emu.lock().start_spectating());
+        assert!(
+            !game.emu.lock().flush_battery_now(),
+            "as a connecting tick asks"
+        );
+        assert_eq!(game.ram(), before, "nothing was cleared");
+        assert!(game.emu.lock().battery.is_some(), "still bound");
+        game.block_saving(false);
+        game.emu.lock().detach_battery();
+        assert_eq!(std::fs::read(&game.save).expect("written"), before);
+    }
+
+    /// The same for the sessions that write and replace the RAM in one go.
+    #[test]
+    fn no_frame_comes_between_the_save_and_any_other_session() {
+        for _ in 0..15 {
+            let game = Game::start();
+            let mut last = Vec::new();
+            let began = game.emu.lock().start_sandboxed_session(|core| {
+                let nes = core.nes.as_mut().expect("loaded");
+                last = nes.sram().to_vec();
+                rustynes_core::power_on_for_movie(nes);
+                true
+            });
+            assert!(began);
+            game.runs_on();
+            assert_eq!(std::fs::read(&game.save).expect("written"), last);
+        }
+    }
+
     /// DESK-03 (v2.7.3): while fast-forwarding, at most one `EmuFrame`
     /// wakeup is pending; at normal speed every frame still gets one, since
     /// `RetroAchievements` is driven once per wakeup.

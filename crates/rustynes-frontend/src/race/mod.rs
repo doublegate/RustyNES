@@ -219,6 +219,8 @@ pub struct RaceSetup {
     pub limit_frames: Option<u32>,
     /// The challenge being run, if it is one.
     pub challenge: Option<Arc<Challenge>>,
+    /// The file name of `ghost` among the kept runs, if it is one of them.
+    pub kept: Option<String>,
 }
 
 impl RaceSetup {
@@ -237,6 +239,7 @@ impl RaceSetup {
             limit_frames: map.limit_frames,
             map,
             challenge: None,
+            kept: None,
         }
     }
 
@@ -252,8 +255,10 @@ impl RaceSetup {
     /// A race against `run`, from the point it starts at.
     #[must_use]
     pub fn against(rom: Arc<[u8]>, run: GhostRun, map: Arc<GhostMap>) -> Self {
-        // A kept run's own goal, which a challenge may have set, else the map's.
-        let goal = run.record.as_ref().and_then(|r| r.goal.clone());
+        // A run's own goal, which a challenge may have set, or that it had none;
+        // the map's only for a recording that says nothing about it.
+        let record = run.record.as_ref();
+        let goal = record.map_or_else(|| map.goal.clone(), |r| r.goal.clone());
         // What the recording of this race will say, so that it can be raced too.
         let mut start = start_of(&run.movie);
         if start.board.is_none() {
@@ -266,10 +271,11 @@ impl RaceSetup {
             start: Arc::new(start),
             ghost: Some(run),
             accept_unchecked: false,
-            goal: goal.or_else(|| map.goal.clone()),
+            goal,
             limit_frames: map.limit_frames,
             map,
             challenge: None,
+            kept: None,
         }
     }
 
@@ -293,6 +299,7 @@ impl RaceSetup {
             limit_frames: Some(challenge.limit_frames),
             map,
             challenge: Some(challenge),
+            kept: None,
         })
     }
 
@@ -306,6 +313,7 @@ impl RaceSetup {
             return Err("that run starts somewhere else, so it cannot race this one".to_string());
         }
         self.ghost = Some(run);
+        self.kept = None;
         // What the player accepted was the last one.
         self.accept_unchecked = false;
         Ok(self)
@@ -349,6 +357,17 @@ impl RaceResult {
             record: Some(Arc::clone(&self.record)),
         }
     }
+
+    /// The kept run this one was against, if it did not play back exactly.
+    #[must_use]
+    pub fn diverged_run(&self) -> Option<String> {
+        diverged_run(self.ghost, &self.setup)
+    }
+}
+
+fn diverged_run(ghost: GhostState, setup: &RaceSetup) -> Option<String> {
+    let diverged = matches!(ghost, GhostState::Diverged(_));
+    setup.kept.clone().filter(|_| diverged)
 }
 
 /// How the ghost is doing.
@@ -414,9 +433,11 @@ pub struct RaceHost {
     /// The last race started, for Restart.
     setup: Option<Arc<RaceSetup>>,
     last: Option<RaceResult>,
-    /// A result the app has not collected yet ([`Self::take_result`]). It
-    /// outlives the game it is of, so that no finished run is lost with it.
-    pending: Option<RaceResult>,
+    /// The results the app has not collected yet ([`Self::take_result`]), oldest
+    /// first: more than one when a short race follows another between two
+    /// redraws. They outlive the game they are of, so that no finished run is
+    /// lost with it.
+    pending: Vec<RaceResult>,
     note: String,
 }
 
@@ -439,10 +460,17 @@ impl RaceHost {
         self.last.as_ref()
     }
 
-    /// The last result, the first time it is asked for: so the app can keep a
-    /// personal best once.
-    pub const fn take_result(&mut self) -> Option<RaceResult> {
-        self.pending.take()
+    /// The oldest result not handed over yet: so the app can keep each personal
+    /// best once.
+    pub fn take_result(&mut self) -> Option<RaceResult> {
+        (!self.pending.is_empty()).then(|| self.pending.remove(0))
+    }
+
+    /// The kept run being raced, if it has turned out not to play back exactly.
+    #[must_use]
+    pub fn diverged_run(&self) -> Option<String> {
+        let s = self.session.as_ref()?;
+        diverged_run(s.ghost_state, &s.setup)
     }
 
     /// What the panel shows.
@@ -610,7 +638,7 @@ impl RaceHost {
             ghost: s.ghost_state,
             setup: s.setup,
         };
-        self.pending = Some(result.clone());
+        self.pending.push(result.clone());
         self.last = Some(result);
     }
 
@@ -619,7 +647,7 @@ impl RaceHost {
     /// `EmuCore::end_movie_session` to offer for saving.
     pub fn unload(&mut self) {
         *self = Self {
-            pending: self.pending.take(),
+            pending: std::mem::take(&mut self.pending),
             ..Self::default()
         };
     }
@@ -691,6 +719,14 @@ impl RaceHost {
                     }
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
+                Step::Crashed => {
+                    s.ghost_state = GhostState::Off;
+                    s.ghost = None;
+                    self.note = format!(
+                        "The ghost was stopped: the game crashed at frame {} of its recording",
+                        s.frames
+                    );
+                }
                 Step::Diverged => {
                     s.ghost_state = GhostState::Diverged(ghost.diverged().unwrap_or_default());
                     s.ghost = None;
@@ -750,7 +786,7 @@ impl RaceHost {
             ghost_frames,
             ghost: s.ghost_state,
         };
-        self.pending = Some(result.clone());
+        self.pending.push(result.clone());
         self.last = Some(result);
     }
 
@@ -1999,6 +2035,163 @@ mod tests {
         core.start_race(again).expect("starts");
     }
 
+    /// "Start from here" while a movie is being recorded: the recording becomes
+    /// the way to the start, and is handed over whole when the race begins.
+    #[test]
+    fn a_recording_becomes_the_way_to_the_start() {
+        let mut core = core();
+        core.prepare_power_on_recording();
+        let nes = core.nes.as_mut().expect("loaded");
+        core.movie.start_recording_power_on(nes, true);
+        for _ in 0..40 {
+            frame(&mut core, Buttons::RIGHT);
+        }
+        let so_far = core.movie.recording_snapshot();
+        let nes = core.nes.as_mut().expect("loaded");
+        let here = Challenge::from_here(nes, so_far.as_ref(), None, 600);
+        assert!(matches!(here.start, ChallengeStart::Inputs { .. }));
+        // The worker replays it while the recording goes on.
+        for _ in 0..5 {
+            frame(&mut core, Buttons::empty());
+        }
+        let setup = RaceSetup::for_challenge(rom(), Arc::new(here), demo_map()).expect("rebuilt");
+        let why = core.start_race(setup.clone()).expect_err("still recording");
+        assert!(why.contains("recording"), "{why}");
+        assert!(core.movie.is_recording(), "and it still is");
+        let movie = core.finish_recording().expect("handed over");
+        assert_eq!(movie.len(), 45, "all of it");
+        core.start_race(setup).expect("starts");
+        frame(&mut core, Buttons::RIGHT);
+        assert!(core.race.is_active());
+    }
+
+    /// What owns the console's timeline keeps a race off it, and a race does not
+    /// keep off another.
+    #[test]
+    fn a_race_starts_only_on_a_free_console() {
+        let mut core = core();
+        assert_eq!(core.race_start_refusal(), None);
+        let movie = (*first_run(0).movie).clone();
+        let nes = core.nes.as_mut().expect("loaded");
+        core.movie.start_playback(nes, movie).expect("plays");
+        let why = core.start_race(plain_setup(&core)).expect_err("playing");
+        assert!(why.contains("movie") && core.movie.is_playing(), "{why}");
+        core.movie.stop_playback(core.nes.as_mut());
+        core.start_race(plain_setup(&core)).expect("starts");
+        assert_eq!(core.race_start_refusal(), None);
+    }
+
+    /// The ghost and the dimming are only in the picture, so they go with it, and
+    /// do not wait for a frame the paused game will not run.
+    #[test]
+    fn a_ghost_turned_off_while_paused_leaves_the_picture() {
+        let run = first_run(0);
+        let own = |core: &EmuCore| core.nes.as_ref().expect("loaded").framebuffer().to_vec();
+        for (what, end) in [("off", false), ("end", true)] {
+            let mut core = core();
+            let setup = RaceSetup::against(rom(), run.as_ghost(), demo_map());
+            start(&mut core, setup).expect("starts");
+            for _ in 0..90 {
+                frame(&mut core, Buttons::empty());
+            }
+            assert_ne!(core.present_fb, own(&core), "{what}: a ghost is drawn");
+            if end {
+                core.race_end();
+            } else {
+                core.race_ghost_off();
+            }
+            assert_eq!(core.present_fb, own(&core), "{what}");
+            assert_eq!(core.race.is_active(), !end);
+        }
+        // During the head start the picture is dimmed, and no frame is counted.
+        let mut core = core();
+        frame(&mut core, Buttons::empty());
+        core.start_race(RaceSetup::against(rom(), run.as_ghost(), demo_map()))
+            .expect("starts");
+        frame(&mut core, Buttons::empty());
+        assert!(core.race_held_frame && core.race.is_getting_ready());
+        core.race_end();
+        assert_eq!(core.present_fb, own(&core));
+        frame(&mut core, Buttons::empty());
+        assert!(!core.race_held_frame);
+    }
+
+    /// A record beside the file being replaced is replaced with it only if it is
+    /// that file's own; and a folder is no run, whatever its name.
+    #[test]
+    fn saving_a_run_leaves_the_record_of_another_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let at = |name: &str| dir.path().join(name);
+        let (a, b) = (first_run(0), first_run(30));
+        save_run(&at("a.rnm"), &a).expect("saves");
+        save_run(&at("a.rnm"), &b).expect("its own pair is replaced");
+        // The record of `a` next to another recording, and next to none.
+        let record = std::fs::read(at("a.race.toml")).expect("there");
+        save_run(&at("b.rnm"), &a).expect("saves");
+        for name in ["b", "c"] {
+            let beside = at(&format!("{name}.race.toml"));
+            std::fs::write(&beside, &record).expect("copied");
+            let e = save_run(&at(&format!("{name}.rnm")), &a).expect_err("refused");
+            assert!(e.contains("in the way"), "{e}");
+            assert_eq!(std::fs::read(&beside).expect("there"), record);
+        }
+        assert!(!at("c.rnm").exists());
+
+        let store = RaceStore::new(dir.path().join("data"));
+        assert_eq!(store.keep(&b), Ok(Kept::Best));
+        let sha = b.movie.rom_sha256;
+        let [kept] = &store.runs(&sha)[..] else {
+            panic!("one run");
+        };
+        let path = kept.path.clone();
+        std::fs::remove_file(&path).expect("removed");
+        std::fs::create_dir(&path).expect("a folder in its place");
+        assert_eq!(store.runs(&sha).len(), 0);
+    }
+
+    /// Two races can end between two looks at the results. Both are handed over,
+    /// each with the kept run it was against.
+    #[test]
+    fn a_result_waits_behind_the_one_before_it() {
+        let mut core = core();
+        let mut lengths = Vec::new();
+        for kept in ["a.rnm", "b.rnm"] {
+            let mut setup = plain_setup(&core);
+            setup.limit_frames = Some(20 + lengths.len() as u32);
+            setup.kept = Some(kept.to_string());
+            start(&mut core, setup).expect("starts");
+            while core.race.is_active() {
+                frame(&mut core, Buttons::empty());
+            }
+            lengths.push(core.race.last().expect("ended").movie.len());
+        }
+        for (kept, length) in ["a.rnm", "b.rnm"].iter().zip(lengths) {
+            let mut r = core.race.take_result().expect("kept");
+            assert_eq!(r.movie.len(), length);
+            assert_eq!(r.diverged_run(), None);
+            r.ghost = GhostState::Diverged(30);
+            assert_eq!(r.diverged_run().as_deref(), Some(*kept));
+        }
+        assert!(core.race.take_result().is_none());
+    }
+
+    /// A run ended by hand had no goal, and racing it has none, whatever the map
+    /// installed since says. A bare recording goes by the map.
+    #[test]
+    fn a_run_without_a_goal_is_raced_without_one() {
+        let map = demo_map();
+        assert!(map.goal.is_some());
+        let mut run = first_run(0).as_ghost();
+        let goal = |run: &GhostRun| RaceSetup::against(rom(), run.clone(), demo_map()).goal;
+        assert_eq!(goal(&run), map.goal);
+        let mut record = (**run.record.as_ref().expect("recorded")).clone();
+        record.goal = None;
+        run.record = Some(Arc::new(record));
+        assert_eq!(goal(&run), None);
+        run.record = None;
+        assert_eq!(goal(&run), map.goal);
+    }
+
     /// A race and a `TAStudio` project both own the console's timeline.
     #[test]
     fn a_race_does_not_start_under_tastudio() {
@@ -2961,6 +3154,17 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("run.rnm");
         let beside = path.with_extension("race.toml");
+        // A name with a dot in it and no ending of ours has a record of its own.
+        let (dotted, other) = (dir.path().join("v3.7.5"), dir.path().join("v3.7.rnm"));
+        save_run(&other, &first_run(30)).expect("saves");
+        save_run(&dotted, &first_run(0)).expect("saves");
+        for p in [&dotted, &other] {
+            assert!(
+                load_run(p).expect("loads").record.is_some(),
+                "{}",
+                p.display()
+            );
+        }
         let (old, new) = (first_run(30), first_run(0));
         // A folder in the record's place: the second write fails.
         let block = |on: bool| {

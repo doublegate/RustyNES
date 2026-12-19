@@ -113,7 +113,7 @@ pub struct KeptRun {
     /// The emulation epoch it was made under.
     pub epoch: u32,
     name: RunName,
-    path: PathBuf,
+    pub(super) path: PathBuf,
 }
 
 impl KeptRun {
@@ -389,13 +389,16 @@ impl RaceStore {
     }
 }
 
-/// The file names in `dir`; none when it does not exist.
+/// The names of the files in `dir`, but not of any folder; none when it does not
+/// exist.
 fn names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir).map_or_else(
         |_| Vec::new(),
         |entries| {
             entries
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter_map(Result::ok)
+                .filter(|e| e.path().is_file())
+                .filter_map(|e| e.file_name().into_string().ok())
                 .collect()
         },
     )
@@ -421,8 +424,18 @@ fn text(path: &Path, limit: u64) -> Result<String, String> {
 }
 
 /// Where the run record of the recording at `path` is: beside it.
+/// Only `.rnm` gives way to the new ending, so that a run saved as `v3.7.5` does
+/// not share a record with `v3.7.rnm`.
 fn record_path(path: &Path) -> PathBuf {
-    path.with_extension("race.toml")
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("rnm"))
+    {
+        return path.with_extension("race.toml");
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".race.toml");
+    name.into()
 }
 
 /// Read a run to race against, with its record if there is one beside it.
@@ -467,16 +480,15 @@ fn run_text(result: &RaceResult, bytes: &[u8]) -> Result<String, String> {
 ///
 /// # Errors
 ///
-/// The run has no frames, a write failed, or a file that is not a run record is in the record's place.
+/// The run has no frames, a write failed, or the file in the record's place is
+/// not the record of the recording being replaced.
 pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
     let bytes = result.movie.serialize();
     let record = run_text(result, &bytes)?;
     let beside = record_path(path);
     // The player agreed to replace the run they named, not this file.
     if std::fs::symlink_metadata(&beside).is_ok()
-        && text(&beside, MAX_RECORD_BYTES)
-            .and_then(|t| RunRecord::from_toml(&t))
-            .is_err()
+        && load_run(path).map_or(true, |old| old.record.is_none())
     {
         return Err(format!("{} is in the way", beside.display()));
     }

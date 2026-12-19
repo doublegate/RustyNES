@@ -94,6 +94,41 @@ pub const RECORDING_REFUSED_FOR_ROM_EDITS: &str = "the ROM has live debugger edi
      patch and load the patched ROM, or reset the edits (Memory panel, PRG-ROM / CHR-ROM, \
      Reset edits), before recording a movie";
 
+/// v3.8.0 — take the console for a netplay session.
+///
+/// In the one order that cannot lose the player's save: stop the emulation
+/// thread, then, under the lock, write the save and read off who we are. `pause` sets or clears the thread's
+/// netplay pause.
+///
+/// The save has to be written with the thread stopped. The session clears the
+/// save RAM some ticks later, and a frame run between the write and the stop
+/// could have saved the game once more (Antigravity on #783, round 5). The other
+/// sessions (a movie, `TAStudio`, a race) write and replace it in one go under
+/// the lock, so no frame comes between ([`EmuCore::start_sandboxed_session`]).
+///
+/// # Errors
+///
+/// Why there is no session. Nothing has changed, and the thread runs on.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn claim_for_netplay(
+    emu: &EmuHandle,
+    pause: &dyn Fn(bool),
+) -> Result<rustynes_netplay::SessionIdentity, &'static str> {
+    pause(true);
+    let mut core = emu.lock();
+    let claimed = match core.session_refusal() {
+        Some(why) => Err(why),
+        None if core.flush_battery_now() => core.netplay_identity().ok_or("no game is loaded"),
+        None => Err(SAVE_UNWRITTEN),
+    };
+    if claimed.is_err() {
+        core.next_frame_time = Some(Instant::now());
+        drop(core);
+        pause(false);
+    }
+    claimed
+}
+
 /// Why a session that replaces the game's save RAM did not start.
 pub const SAVE_UNWRITTEN: &str = "the game's save could not be written, and this would lose it";
 
@@ -771,6 +806,11 @@ pub struct EmuCore {
     /// [`Self::present_fb_sub`]); the present path composes the two per the
     /// configured layout.
     pub present_fb: Vec<u8>,
+    /// v3.8.0 — the last [`Self::produce_one_frame`] ran no frame of the game: a
+    /// race was waiting for its ghost's head start. `RetroAchievements` counts
+    /// frames, and must not count this one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub race_held_frame: bool,
     /// v2.1.2 F2.1 — the SUB console's framebuffer in Vs. `DualSystem` mode
     /// (empty otherwise). Harvested each produced frame alongside [`Self::present_fb`]
     /// so the present path can compose the two-screen image from these two owned
@@ -1229,14 +1269,6 @@ impl EmuCore {
         })
     }
 
-    /// v3.8.0 — why a race may not start over live ROM edits, or `None`.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn rom_edit_refusal(&self) -> Option<&'static str> {
-        self.has_rom_edits()
-            .then_some(SESSION_REFUSED_FOR_ROM_EDITS)
-    }
-
     /// v3.8.0 (`T-GHOST-RACE`) — nothing else starts while a ghost race runs: it
     /// would take the race's options for the player's and end a run nobody
     /// asked to end. Every entry point asks [`Self::recording_refusal`] or
@@ -1501,6 +1533,8 @@ impl EmuCore {
             installs: 0,
             save_unwritten: false,
             perf: PerfStats::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            race_held_frame: false,
             present_fb: Vec::new(),
             present_fb_sub: Vec::new(),
             #[cfg(all(feature = "hd-pack", not(target_arch = "wasm32")))]
@@ -2020,6 +2054,31 @@ impl EmuCore {
         while self.race.get_ready(&mut self.present_fb) {}
     }
 
+    /// v3.8.0 — turn the ghost off; the run goes on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn race_ghost_off(&mut self) {
+        self.race.ghost_off();
+        self.show_player_picture();
+    }
+
+    /// v3.8.0 — end the run by hand.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn race_end(&mut self) {
+        if let Some(nes) = self.nes.as_mut() {
+            self.race.stop(nes, &mut self.movie);
+        }
+        self.show_player_picture();
+    }
+
+    /// Put the player's own picture on show, with no ghost and not dimmed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn show_player_picture(&mut self) {
+        if let Some(nes) = self.nes.as_ref() {
+            self.present_fb.clear();
+            self.present_fb.extend_from_slice(nes.framebuffer());
+        }
+    }
+
     /// v3.8.0 — end the recording under way and hand it over for saving. If it
     /// was a race's, the race ends with it, at once: the game may be paused.
     pub fn finish_recording(&mut self) -> Option<rustynes_core::Movie> {
@@ -2117,8 +2176,11 @@ impl EmuCore {
         // T-GHOST-RACE — a ghost with checkpoints runs 30 frames ahead first. The
         // race waits for it here, a few frames at a time.
         #[cfg(not(target_arch = "wasm32"))]
-        if self.race.get_ready(&mut self.present_fb) {
-            return fx;
+        {
+            self.race_held_frame = self.race.get_ready(&mut self.present_fb);
+            if self.race_held_frame {
+                return fx;
+            }
         }
         // v2.1.2 F2.1 — a loaded Vs. `DualSystem` cabinet takes a parallel, much
         // simpler produce path: step both consoles, harvest both framebuffers,
@@ -3053,14 +3115,11 @@ impl EmuCore {
     /// then as they were.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_race(&mut self, setup: crate::race::RaceSetup) -> Result<(), String> {
-        // A `TAStudio` project seeks, edits and loads branches on this console,
-        // from its panel and from Lua. Its own start asks `recording_refusal`.
-        if self.tas_session_active {
-            return Err("close TAStudio before racing".to_string());
+        if let Some(why) = self.race_start_refusal() {
+            return Err(why.to_string());
         }
         let mut result = Err(SAVE_UNWRITTEN.to_string());
-        // Refused or not, `result` says.
-        let _ = self.start_sandboxed_session(|emu| {
+        let began = self.start_sandboxed_session(|emu| {
             emu.sync_idle_player_options();
             result = match emu.nes.as_mut() {
                 Some(nes) => emu
@@ -3070,7 +3129,44 @@ impl EmuCore {
             };
             result.is_ok()
         });
+        debug_assert_eq!(began, result.is_ok());
         result
+    }
+
+    /// v3.8.0 — why no race may start on this console now, or `None`: something
+    /// else owns its timeline. A race under way does not count, because another
+    /// one takes its place.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn race_start_refusal(&self) -> Option<&'static str> {
+        use crate::movie_ui::MovieMode;
+        if self.tas_session_active {
+            // A project seeks, edits and loads branches on this console, from
+            // its panel and from Lua. Its own start asks `recording_refusal`.
+            return Some("close TAStudio before racing");
+        }
+        match self.movie.mode() {
+            MovieMode::Playing => Some("stop the movie before racing"),
+            MovieMode::Recording if !self.race.is_active() => {
+                Some("stop the recording before racing")
+            }
+            MovieMode::Recording | MovieMode::Idle => self
+                .has_rom_edits()
+                .then_some(SESSION_REFUSED_FOR_ROM_EDITS),
+        }
+    }
+
+    /// v3.8.0 — begin watching a match: cold-boot the console as the players'
+    /// was, off the player's save ([`Self::start_sandboxed_session`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use = "false means nothing was done, to save the game"]
+    pub fn start_spectating(&mut self) -> bool {
+        self.start_sandboxed_session(|emu| {
+            emu.nes.as_mut().is_some_and(|nes| {
+                rustynes_core::power_on_for_movie(nes);
+                true
+            })
+        })
     }
 
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of

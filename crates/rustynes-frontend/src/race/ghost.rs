@@ -136,6 +136,8 @@ pub(super) struct Ghost {
     good: usize,
     /// The frame of the checkpoint that did not match.
     diverged: Option<usize>,
+    /// The CPU has run into an instruction that stops it ([`Nes::is_jammed`]).
+    jammed: bool,
     ram: RamSampler,
     /// Frames run and not yet shown, oldest first, with the RAM that goes
     /// with each.
@@ -154,6 +156,8 @@ pub(super) enum Step {
     Over,
     /// The next frame could not be confirmed: the run does not play back.
     Diverged,
+    /// The ghost's CPU has stopped for good, part-way through the next frame.
+    Crashed,
 }
 
 impl Ghost {
@@ -190,6 +194,7 @@ impl Ghost {
             shown: 0,
             good: 0,
             diverged: None,
+            jammed: false,
             ram: RamSampler::default(),
             ahead: VecDeque::new(),
             now: None,
@@ -234,7 +239,11 @@ impl Ghost {
             return Step::Over;
         }
         if self.shown == self.good {
-            return Step::Diverged;
+            return if self.jammed {
+                Step::Crashed
+            } else {
+                Step::Diverged
+            };
         }
         self.shown += 1;
         self.now = self.ahead.pop_front();
@@ -243,7 +252,7 @@ impl Ghost {
 
     /// Run the console one recorded frame, and check it if it is a checkpoint.
     fn run_one(&mut self, map: &GhostMap) {
-        if self.diverged.is_some() {
+        if self.diverged.is_some() || self.jammed {
             return;
         }
         let Some(input) = self.movie.frames.get(self.cursor) else {
@@ -254,6 +263,11 @@ impl Ghost {
         let tall = self.nes.ppu_snapshot().sprite_size_16;
         input.apply_to(&mut self.nes);
         self.nes.run_frame();
+        if self.nes.is_jammed() {
+            // `run_frame` came back early, so there is no frame to count or show.
+            self.jammed = true;
+            return;
+        }
         // Never played; drained so the buffer does not grow.
         super::discard_audio(&mut self.nes, &mut self.audio);
         let mut overlay = Overlay::default();
@@ -288,6 +302,38 @@ impl Ghost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame the CPU stopped in is not one: the ghost ends before it.
+    #[test]
+    fn a_ghost_whose_game_crashes_stops_there() {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        // Count X and Y down for about eleven frames, then JAM ($02).
+        prg[..7].copy_from_slice(&[0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA, 0x02]);
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        let mut good = 0;
+        loop {
+            nes.run_frame();
+            if nes.is_jammed() {
+                break;
+            }
+            good += 1;
+            assert!(good < 60, "it jams");
+        }
+        let mut movie =
+            rustynes_core::MovieRecorder::power_on(&Nes::from_rom(&rom).expect("loads")).finish();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 60];
+        let mut ghost = Ghost::new(&rom, Arc::new(movie), None).expect("stands");
+        let map = GhostMap::fallback();
+        for n in 0..good {
+            assert_eq!(ghost.step(&map), Step::Shown, "{n} of {good}");
+        }
+        assert_eq!(ghost.step(&map), Step::Crashed);
+        assert_eq!((ghost.cursor(), ghost.diverged()), (good, None));
+    }
 
     #[test]
     fn a_tall_sprite_is_known_by_its_pattern_table_too() {

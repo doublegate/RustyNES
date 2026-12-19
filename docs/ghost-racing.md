@@ -41,7 +41,9 @@ a state, Reset, RAM cheats and debugger writes. It also turns off run-ahead and
 rewind until it ends. RetroAchievements hardcore does not allow ghosts.
 
 With a goal (from a ghost map or a challenge) a run ends on the frame the goal is
-reached and its time is its length. Without one, you end it yourself.
+reached and its time is its length. Without one, you end it yourself. A kept run
+is raced to the goal it was made with, or to none if it had none; only a bare
+`.rnm` takes the map's.
 
 Recording a video during a race records the ghost too. The composite NTSC filters
 and HD packs draw from the console's own picture data, so the ghost does not
@@ -167,7 +169,8 @@ machine state, byte for byte, whatever their settings.
 - **Start from here**: where the game is now. If the game has been recorded since
   power-on (a race, or a movie) and the recording is 1 to 36,000 frames long (ten
   minutes), the challenge holds that recording and rebuilds the start by replaying
-  it. Otherwise, after a longer recording too, it holds a save state.
+  it. Otherwise, after a longer recording too, it holds a save state. A movie you
+  were recording ends when the challenge starts, and is offered for saving first.
 - **Save challenge...** and **Open challenge...** exchange it as a file
   (`.rnchallenge`).
 
@@ -199,7 +202,7 @@ configuration that knows a hosted service (`[netplay] hosted_base_url`).
 | --- | --- |
 | The service | Checks that a file has the shape of a run of that ROM, epoch and length. It has no ROM and **cannot replay a run**, so every time it lists is a claim |
 | **Check** and **Race** | Download the run and replay it on your own ROM. "Checked" means the input reaches the goal in exactly that time |
-| Your own run | Is checked the same way before it is sent |
+| Your own run | Is checked the same way before it is sent, and against the seed the service has for that challenge. A run with more than 32 KiB of input beyond the controllers (a light gun's aim, for one) is too large to send |
 | Never checked | Whether a person played it. A tool-assisted run passes |
 | Never checked | Who sent it. A display name is whatever its sender typed |
 

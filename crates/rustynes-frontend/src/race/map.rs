@@ -113,7 +113,7 @@ struct RawCamera {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRun {
-    goal: String,
+    goal: Option<String>,
     limit_frames: Option<u32>,
 }
 
@@ -288,11 +288,11 @@ impl GhostMap {
         let (goal, limit_frames) = match raw.run {
             None => (None, None),
             Some(r) => {
-                let goal = clean_goal(&r.goal)?;
+                let goal = r.goal.as_deref().map(clean_goal).transpose()?;
                 if let Some(l) = r.limit_frames {
                     check_limit(l)?;
                 }
-                (Some(goal), r.limit_frames)
+                (goal, r.limit_frames)
             }
         };
         Ok(Self {
@@ -424,6 +424,13 @@ mod tests {
 
     fn map(body: &str) -> Result<GhostMap, String> {
         GhostMap::parse(&format!("format = 1\nrom_sha256 = \"{HASH}\"\n{body}"))
+    }
+
+    /// A limit is of use to a run that is ended by hand too.
+    #[test]
+    fn a_limit_needs_no_goal() {
+        let m = map("[sprites]\nslots = [4]\n[run]\nlimit_frames = 900\n").expect("valid");
+        assert_eq!((m.goal.as_deref(), m.limit_frames), (None, Some(900)));
     }
 
     /// `0x 0015` and `0x0015` are one 16-bit operand, and a goal has no spaces.

@@ -391,8 +391,8 @@ impl BrowserNetplay {
         //
         // v2.9.0: with cleared save RAM as well. A power cycle keeps battery
         // RAM since v2.9.0, and each peer's own save would differ (CodeRabbit
-        // on #561). The browser build keeps no `.sav`, so there is nothing
-        // else to protect here.
+        // on #561). The app keeps that cleared RAM off the browser's save record
+        // (`EmuCore::release_battery_for_session`).
         rustynes_core::power_on_for_movie(nes);
         let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;

@@ -160,6 +160,9 @@ pub enum AppEvent {
     /// Native-only + behind the `emu-thread` feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
     EmuFrame,
+    /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    RaceJobDone,
 }
 
 /// Default window scale (each NES pixel becomes Nx host pixels at startup).
@@ -1332,10 +1335,11 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     race_ui: race_ops::RaceUi,
     /// v2.8.0 Phase 5 increment 3 — the `EventLoopProxy` the emu thread uses
-    /// to deliver [`AppEvent::EmuFrame`]. Captured by `run` before
-    /// `run_app`. Native-only + `emu-thread` (wasm uses its own `proxy`).
-    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    emu_proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
+    /// to deliver [`AppEvent::EmuFrame`], and a racing worker
+    /// [`AppEvent::RaceJobDone`]. Captured by `run` before `run_app`.
+    /// Native-only (wasm uses its own `proxy`).
+    #[cfg(not(target_arch = "wasm32"))]
+    event_proxy: Option<winit::event_loop::EventLoopProxy<AppEvent>>,
     /// v2.3.0 — netplay (rollback netcode) state machine. Native-only: it
     /// drives a `std::net::UdpSocket` (absent on wasm32). When active it
     /// REPLACES the single-player `run_frame` in `produce_one_frame`; when
@@ -1694,8 +1698,8 @@ impl App {
             present_buffer: crate::present_buffer::PresentBuffer::new(),
             #[cfg(not(target_arch = "wasm32"))]
             race_ui: race_ops::RaceUi::default(),
-            #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            emu_proxy: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            event_proxy: None,
             netplay: crate::netplay_ui::NetplayUi::default(),
             cursor_pos: None,
             window_size: (NES_W * INITIAL_SCALE, NES_H * INITIAL_SCALE),
@@ -3915,18 +3919,47 @@ impl App {
         }
     }
 
-    /// v3.8.0 — who we are to a netplay peer, or `None` with the reason said. The
-    /// session will replace the save RAM, so the game's save is written first.
+    /// v3.8.0 — take the console for a netplay session: every one begins here
+    /// ([`crate::emu::claim_for_netplay`]). `None` with the reason said, and the
+    /// game running on, when it cannot be had.
     #[cfg(not(target_arch = "wasm32"))]
-    fn netplay_identity(&mut self) -> Option<rustynes_netplay::SessionIdentity> {
-        let identity = {
-            let mut emu = self.emu.lock();
-            emu.flush_battery_now().then(|| emu.netplay_identity())
-        };
-        if identity.is_none() {
-            self.refuse_for_unwritten_save();
+    fn claim_for_netplay(&mut self) -> Option<rustynes_netplay::SessionIdentity> {
+        // A session this would have replaced goes on, and keeps its pause.
+        let in_session = self.netplay.is_active();
+        let claimed = crate::emu::claim_for_netplay(&self.emu, &|on| {
+            self.pause_emu_thread_for_netplay(on || in_session);
+        });
+        match claimed {
+            Ok(identity) => Some(identity),
+            Err(why) => {
+                eprintln!("rustynes: netplay refused: {why}");
+                self.ui
+                    .set_status(StatusMessage::error(format!("Netplay refused: {why}")));
+                None
+            }
         }
-        identity.flatten()
+    }
+
+    /// v3.8.0 — leave a netplay session that cannot go on because the game's
+    /// save could not be written, before it replaces the save RAM.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn leave_netplay_for_unwritten_save(&mut self) {
+        self.handle_netplay_request(crate::debugger::NetplayRequest::Leave);
+        self.refuse_for_unwritten_save();
+    }
+
+    /// v2.9.0 — the cold boot a spectator needs: the players' timeline starts at
+    /// a power-on with cleared save RAM, and a spectator running mid-game from
+    /// its own save would replay their inputs against a different console (found
+    /// following `CodeRabbit` on #561). Kept off the `.sav` like every other such
+    /// session; if it cannot be, the session is left.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cold_boot_spectator(&mut self) {
+        if self.netplay.phase() == crate::netplay_ui::NetplayPhase::Spectating
+            && !self.emu.lock().start_spectating()
+        {
+            self.leave_netplay_for_unwritten_save();
+        }
     }
 
     /// v2.9.9 (NF-12) — save a recording that a ROM install or Close ROM
@@ -4529,8 +4562,7 @@ impl App {
             let mut editor = None;
             // v2.9.0 — the power-on clears the save RAM, which must not reach
             // the `.sav` (`EmuCore::start_sandboxed_session`).
-            // Refused or not, `editor` says.
-            let _ = guard.start_sandboxed_session(|emu| {
+            let began = guard.start_sandboxed_session(|emu| {
                 let Some(nes) = emu.nes.as_mut() else {
                     return false; // no ROM loaded — nothing to anchor on
                 };
@@ -4566,7 +4598,7 @@ impl App {
                 emu.next_frame_time = Some(Instant::now());
                 true
             });
-            editor
+            editor.filter(|_| began)
         };
         let Some(editor) = editor else {
             self.refuse_for_unwritten_save();
@@ -5725,7 +5757,7 @@ impl App {
         if self.emu_thread.is_some() {
             return;
         }
-        let Some(proxy) = self.emu_proxy.clone() else {
+        let Some(proxy) = self.event_proxy.clone() else {
             eprintln!("rustynes: emu thread not spawned (no event-loop proxy)");
             return;
         };
@@ -5773,7 +5805,9 @@ impl App {
             let (status, just_logged_in) = {
                 let mut guard = self.emu.lock();
                 self.ra.as_mut().map_or((None, false), |ra| {
-                    let s = crate::emu::drive_ra(guard.nes.as_mut(), ra, true);
+                    // Not a frame of the game while a race waits for its ghost.
+                    let ran = !guard.race_held_frame;
+                    let s = crate::emu::drive_ra(guard.nes.as_mut(), ra, ran);
                     let jl = rustynes_ra::RaSession::take_just_logged_in(ra);
                     (Some(s), jl)
                 })
@@ -8535,9 +8569,14 @@ impl App {
         // halves, split across the tick).
         let connecting = self.netplay.phase() == crate::netplay_ui::NetplayPhase::Connecting;
         if connecting {
-            // Written when the session was asked for, or it was refused
-            // (`Self::netplay_identity`); nothing has run since.
-            let _ = emu.flush_battery_now();
+            // Claimed with the save written (`Self::claim_for_netplay`), and the
+            // emulation thread parked since. Should anything have changed it all
+            // the same and it cannot be written, there is no session.
+            if !emu.flush_battery_now() {
+                drop(guard);
+                self.leave_netplay_for_unwritten_save();
+                return;
+            }
         }
         let Some(nes) = emu.nes.as_mut() else {
             return;
@@ -8603,6 +8642,18 @@ impl App {
         let turbo_period = self.config.input.turbo_period;
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
+        // v3.8.0 — as on the desktop (`Self::produce_one_frame_netplay`): the
+        // tick that completes the handshake clears the save RAM, so the game's
+        // browser record is brought up to date before it and let go after it.
+        let connecting = self.browser_netplay.as_ref().is_some_and(|d| {
+            matches!(
+                d.phase(),
+                crate::wasm_netplay::BrowserNetplayPhase::Connecting
+            )
+        });
+        if connecting && !emu.flush_battery_now() {
+            return;
+        }
         let (Some(driver), Some(nes)) = (self.browser_netplay.as_mut(), emu.nes.as_mut()) else {
             return;
         };
@@ -8630,6 +8681,9 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
+        if connecting && matches!(phase, crate::wasm_netplay::BrowserNetplayPhase::InGame) {
+            emu.release_battery_for_session();
+        }
         self.wasm_lobby.set_status(phase, message);
     }
 
@@ -8721,9 +8775,6 @@ impl App {
     /// emu-thread and cold-boot plumbing as a direct spectate.
     #[cfg(not(target_arch = "wasm32"))]
     fn start_edge_spectate(&mut self, match_id: &str) {
-        let Some(identity) = self.netplay_identity() else {
-            return;
-        };
         let Some(url) = self
             .config
             .netplay
@@ -8736,17 +8787,13 @@ impl App {
             );
             return;
         };
-        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-        self.pause_emu_thread_for_netplay();
+        let Some(identity) = self.claim_for_netplay() else {
+            return;
+        };
         self.netplay.start_edge_spectate(&url, identity);
-        // The save was written for `Self::netplay_identity`, or we are not here.
-        let _ = self.emu.lock().start_sandboxed_session(|emu| {
-            emu.nes.as_mut().is_some_and(|nes| {
-                rustynes_core::power_on_for_movie(nes);
-                true
-            })
-        });
+        self.cold_boot_spectator();
     }
+
     /// v2.3.0 — act on a netplay panel request (host / join / leave).
     ///
     /// Host = player 0 (P1); joiner = player 1 (P2). A host/join is rejected
@@ -8806,17 +8853,18 @@ impl App {
                     "rustynes: netplay is mutually exclusive with TAS movie \
                      record/playback — stop the movie first"
                 );
+                self.ui.set_status(StatusMessage::error(
+                    "Netplay refused: end the race, or stop the movie, first".to_string(),
+                ));
             }
             NetplayRequest::Host { port, num_players } => {
-                let Some(identity) = self.netplay_identity() else {
-                    return;
-                };
-                // v2.8.0 Phase 5 increment 3 — pause the emulation thread
+                // v2.8.0 Phase 5 increment 3 — this pauses the emulation thread
                 // BEFORE the session takes over: netplay drives the core
                 // synchronously on the winit thread; the two must never both
                 // produce.
-                #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                self.pause_emu_thread_for_netplay();
+                let Some(identity) = self.claim_for_netplay() else {
+                    return;
+                };
                 // Host "listen" mode: bind the local port and learn the joiner's
                 // address from its first Sync — no remote to pre-enter or parse.
                 self.netplay
@@ -8826,75 +8874,53 @@ impl App {
                 self.netplay.set_edge_publish(publish);
                 self.netplay.start_host(port, num_players, identity);
             }
-            NetplayRequest::Join { remote } => {
-                let Some(identity) = self.netplay_identity() else {
-                    return;
-                };
-                match remote.parse::<std::net::SocketAddr>() {
-                    Ok(addr) => {
-                        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                        self.pause_emu_thread_for_netplay();
-                        self.netplay
-                            .set_desync_forensics(self.config.netplay.desync_forensics);
-                        self.netplay.start_join(addr, identity);
-                    }
-                    Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+            NetplayRequest::Join { remote } => match remote.parse::<std::net::SocketAddr>() {
+                Ok(addr) => {
+                    let Some(identity) = self.claim_for_netplay() else {
+                        return;
+                    };
+                    self.netplay
+                        .set_desync_forensics(self.config.netplay.desync_forensics);
+                    self.netplay.start_join(addr, identity);
                 }
-            }
+                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+            },
             // v3.7.0 (`T-NETPLAY-EDGE-SPECTATE`) — watch through the hosted
             // relay: the same ROM, emu-thread and cold-boot plumbing as a
             // direct spectate.
             NetplayRequest::EdgeSpectate { match_id } => self.start_edge_spectate(&match_id),
             // v1.7.0 H8 — read-only spectator: same ROM + emu-thread plumbing as
             // Join, but the spectator never authors input (see `start_spectate`).
-            NetplayRequest::Spectate { remote } => {
-                let Some(identity) = self.netplay_identity() else {
-                    return;
-                };
-                match remote.parse::<std::net::SocketAddr>() {
-                    Ok(addr) => {
-                        #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-                        self.pause_emu_thread_for_netplay();
-                        self.netplay.start_spectate(addr, identity);
-                        // v2.9.0 — the cold boot `start_spectate`'s doc has always
-                        // promised and nothing performed: the players' timeline
-                        // starts at a power-on with cleared save RAM, and a
-                        // spectator running mid-game from its own save would
-                        // replay their inputs against a different console
-                        // (found following CodeRabbit on #561). Kept off the
-                        // `.sav` like every other such session.
-                        if self.netplay.phase() == crate::netplay_ui::NetplayPhase::Spectating {
-                            // The save was written for `Self::netplay_identity`, or we are not here.
-                            let _ = self.emu.lock().start_sandboxed_session(|emu| {
-                                emu.nes.as_mut().is_some_and(|nes| {
-                                    rustynes_core::power_on_for_movie(nes);
-                                    true
-                                })
-                            });
-                        }
-                    }
-                    Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+            NetplayRequest::Spectate { remote } => match remote.parse::<std::net::SocketAddr>() {
+                Ok(addr) => {
+                    let Some(identity) = self.claim_for_netplay() else {
+                        return;
+                    };
+                    self.netplay.start_spectate(addr, identity);
+                    self.cold_boot_spectator();
                 }
-            }
+                Err(e) => eprintln!("rustynes: bad host address {remote:?}: {e}"),
+            },
         }
     }
 
     /// v2.8.0 Phase 5 increment 3 — pause the emulation thread for a netplay
-    /// session and confirm it has parked, so a stray single-player frame can
-    /// never advance the core out from under the rollback session. The
-    /// confirmation is a brief lock acquisition: once we hold the emu lock
-    /// after setting the pause flag, the thread is either parked (it checks
-    /// the flag before locking) or blocked on this lock and will park on its
-    /// next iteration. Native-only + `emu-thread`.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    fn pause_emu_thread_for_netplay(&self) {
+    /// session, or let it run again. The thread checks the flag under the emu
+    /// lock before it touches the core, so whoever takes the lock after setting
+    /// it finds the console as it will stay: the thread is parked, or blocked on
+    /// the lock and about to park. Without the thread there is nothing to pause.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(
+        not(feature = "emu-thread"),
+        allow(clippy::unused_self, clippy::missing_const_for_fn)
+    )]
+    fn pause_emu_thread_for_netplay(&self, on: bool) {
+        #[cfg(feature = "emu-thread")]
         if let Some(thread) = self.emu_thread.as_ref() {
-            thread.control().set_netplay_paused(true);
-            // Acquire+release the lock to fence against an in-flight produce:
-            // after this returns, any further thread produce sees the flag
-            // and parks before touching the core.
-            drop(self.emu.lock());
+            thread.control().set_netplay_paused(on);
         }
+        #[cfg(not(feature = "emu-thread"))]
+        let _ = on;
     }
 
     /// Native hybrid sleep-then-spin wait to a precise `target` `Instant`.
@@ -11477,6 +11503,8 @@ impl ApplicationHandler<AppEvent> for App {
             // frame: do the winit-side housekeeping + request a redraw.
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
             AppEvent::EmuFrame => self.on_emu_frame(),
+            #[cfg(not(target_arch = "wasm32"))]
+            AppEvent::RaceJobDone => self.race_tick(),
         }
     }
 
@@ -13551,9 +13579,9 @@ fn drive_native(
     let mut app = make_app()?;
     // v2.8.0 Phase 5 increment 3 — hand the app the proxy the emulation
     // thread uses to deliver `AppEvent::EmuFrame` back into this loop.
-    #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
-        app.emu_proxy = Some(event_loop.create_proxy());
+        app.event_proxy = Some(event_loop.create_proxy());
     }
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -14157,6 +14185,53 @@ mod tests {
                 sites.iter().any(|s| s == known),
                 "{known} left the sweep: {sites:?}"
             );
+        }
+    }
+
+    /// v3.8.0 — every netplay session begins with `claim_for_netplay`, and no
+    /// answer about the save is thrown away. `App` needs a window, so this reads
+    /// the source; what the claim does is tested in `emu_thread`.
+    #[test]
+    fn every_session_asks_about_the_save_and_minds_the_answer() {
+        const APP_SRC: &str = include_str!("app.rs");
+        let production = APP_SRC
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .map_or(APP_SRC, |(before, _)| before);
+        for start in [
+            "self.netplay.start_host(",
+            "self.netplay.start_join(",
+            "self.netplay.start_spectate(",
+            "self.netplay.start_edge_spectate(",
+        ] {
+            assert_eq!(production.matches(start).count(), 1, "{start}");
+            let before = &production[..production.find(start).expect("there")];
+            let claim = before.rfind("self.claim_for_netplay()").expect("claimed");
+            let between = &before[claim..];
+            assert!(
+                !between.contains("NetplayRequest::") && !between.contains("\n    fn "),
+                "{start} has a claim of its own"
+            );
+        }
+        for tick in [
+            "produce_one_frame_netplay",
+            "produce_one_frame_browser_netplay",
+        ] {
+            let body = production.split(&format!("fn {tick}(")).nth(1).expect(tick);
+            let body = body.split("\n    fn ").next().expect(tick);
+            let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("{tick}: {what}"));
+            assert!(at("!emu.flush_battery_now()") < at(".tick(nes, local)"));
+            assert!(at(".tick(nes, local)") < at("emu.release_battery_for_session()"));
+        }
+        for (file, src) in [("app.rs", production), ("emu.rs", include_str!("emu.rs"))] {
+            for line in src
+                .lines()
+                .filter(|l| l.trim_start().starts_with("let _ ="))
+            {
+                assert!(
+                    !line.contains("start_sandboxed_session") && !line.contains("flush_battery"),
+                    "{file}: {line}"
+                );
+            }
         }
     }
 
