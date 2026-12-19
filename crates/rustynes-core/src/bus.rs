@@ -7224,6 +7224,8 @@ mod four_screen_tests {
                 let board = &mut nes.bus_mut().mapper;
                 board.cpu_write(0x8000, value);
                 assert_eq!(board.current_mirroring(), want, "mapper {mapper}");
+                fill(&mut nes, 0x010, [1, 2, 3, 4]);
+                assert_eq!(tables(&mut nes, 0x010), [4; 4], "mapper {mapper}: one page");
             }
         }
         let mut nes = console(&image(88, 8, 8, 0x01)).unwrap();

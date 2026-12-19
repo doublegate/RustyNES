@@ -593,10 +593,10 @@ pub trait Mapper: Send {
     /// console-side VRAM.
     ///
     /// Default impl applies the mirroring reported by [`Mapper::current_mirroring`]
-    /// via [`crate::Mirroring::physical_bank`]. Mappers with on-cart 4-screen
-    /// VRAM (Gauntlet, Rad Racer II) can override this; the lockstep bus
-    /// will trampoline the read/write back through the mapper for any offset
-    /// outside `0..0x800` if needed (Phase 4).
+    /// via [`crate::Mirroring::physical_bank`]. A four-screen board needs no
+    /// override: while it reports [`crate::Mirroring::FourScreen`] and leaves
+    /// [`Self::nametable_fetch`] alone, the bus answers `$2800-$2FFF` from 2 KiB
+    /// of its own and this hook is asked only for `$2000-$27FF` (v3.8.0).
     #[allow(clippy::cast_possible_truncation)]
     fn nametable_address(&self, addr: u16) -> u16 {
         const NAMETABLE_SIZE: u16 = 0x0400;
