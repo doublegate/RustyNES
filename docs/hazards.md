@@ -78,7 +78,9 @@ note (`harmless` in the JSON). It does not change the exit code.
 An OAM DMA from a page with such bytes is a fault when one belongs to a sprite
 that could be seen. The bytes of a sprite whose `Y` is `$EF` or more in both
 runs, the usual way to switch a sprite off, are not. If the program wrote the
-page itself, from a byte nobody had written, that byte is the one named.
+page itself, from a byte nobody had written, that byte is the one named. The page
+may be in cartridge RAM at `$6000-$7FFF`. Where the cartridge drives nothing there
+the copy is not looked at.
 
 ### Open bus
 
@@ -89,7 +91,7 @@ three runs flips the undriven bits of every CPU read (by `$FF`, `$55` and `$AA`)
 | --- | --- |
 | `$2000`, `$2001`, `$2003`, `$2005`, `$2006` | all |
 | `$2002` | 0-4 (none on a 2C05 PPU) |
-| `$2007`, reading the palette | 6-7 |
+| `$2007`, reading the palette | 6-7 (none on the Vs. System's RGB PPUs, which cannot read it) |
 | `$4000-$4014`, `$4018-$401F` | all, unless the board drives them |
 | `$4015` | 5 |
 | `$4016`, `$4017` | 5-7 (none on a Vs. System) |
@@ -137,10 +139,11 @@ no read explains the difference, the write is reported instead and marked so.
 The rules were tried on 24 local cartridge dumps, and reports of each kind were
 followed in an instruction trace of both runs (2026-12-19).
 
-- **Uninitialised RAM (2 traced).** Changing only the named byte at power-on
+- **Uninitialised RAM (3 traced).** Changing only the named byte at power-on
   parts the runs at the same instruction; changing every other byte and not that
   one does not. One program sends a sprite buffer it has not filled yet to the
-  PPU. The other branches on a byte it never wrote.
+  PPU. The others branch on a byte they never wrote, one of them in the stack
+  page.
 - **Open bus (2 traced).** Flipping the bits of the named read alone parts the
   runs at the same instruction; flipping them in every later read does not. One
   program compares a whole controller byte with `$40`. The other tests two bits
@@ -170,7 +173,8 @@ of which jams, are the same to this tool even if they end in different loops.
 
 `--json` prints one object. Addresses and program counters are strings
 (`"$0345"`). `schema` rises when a field changes meaning; new fields may be
-added without that.
+added without that. The version counts from the first release that has the
+format, v3.8.0.
 
 | Field | |
 | --- | --- |
@@ -181,14 +185,22 @@ added without that.
 | `harmless` | a read of unwritten RAM that nothing came of, or null |
 | `jammed` | where the CPU jammed, so nothing later was checked, or null |
 
-Each hazard has `kind`, `located` (if false, `address`, `read`, `value` and
-`other_value` are null and `shown` is where the runs part), `address`, `read` (`pc`, `frame`, `cycle`), `value` and
-`other_value` (the byte in the reference run and in the other),
-`other_configuration`, `oam_dma`, `written` (no read explains it: `address` is
-the write that differed), `waited` (the two read counts, or null), `one_sided` (null, or the
+Each hazard has `kind`, `named` (below), `address`, `read` (`pc`, `frame`,
+`cycle`), `value` and `other_value` (the byte in the reference run and in the
+other), `other_configuration`, `oam_dma`, `waited` (the two read counts, or null), `one_sided` (null, or the
 `event`, `write`, `jam` or `restart`, that only one `run`, `reference` or `other`, did; `both` if they jammed at different instructions) and `shown`
 (where the dependence first had an effect, or null if at the read itself).
 Frames count from 0 and are the frames completed before the instruction.
+
+`named` says what the report points at. What does not apply is null, and the text
+report leaves it out too.
+
+| `named` | | `address` | `read` | bytes | `shown` |
+| --- | --- | --- | --- | --- | --- |
+| `read` | the read at fault | read | yes | both | the effect, or null |
+| `write` | no read explains it: the write that differed | written | null | both, or the one run's that made it | the write |
+| `instruction` | no read explains it: a jam or a restart | null | null | null | the instruction |
+| `nothing` | not located | null | null | null | where the runs part |
 
 ## Limits
 
@@ -204,6 +216,8 @@ Frames count from 0 and are the frames completed before the instruction.
   off, counts as having reached something, because a register there looks the
   same from outside.
 - Interrupts nested more than three deep share one stream.
+- An OAM DMA from where nothing answers copies what floats there; that is not
+  reported as an open-bus hazard.
 - `--frames` is at most 36,000 and `--seeds` at most 64.
 - Time: about 22 consoles run for the length given, and two more for each step of
   locating a fault, of which there are usually under 20. Three hundred frames
