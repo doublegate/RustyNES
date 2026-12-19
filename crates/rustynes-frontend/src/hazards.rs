@@ -125,6 +125,34 @@ impl Event {
     }
 }
 
+/// What a report points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// The read at fault: its address and what it returned in both runs.
+    Read,
+    /// No read explains the difference (alignment only). The write that
+    /// differed: its address and what was written.
+    Write,
+    /// No read explains it, and what one run did has no address or byte: it
+    /// jammed, or dropped the program it had interrupted.
+    Instruction,
+    /// Nothing could be shown to be at fault; only where the runs parted.
+    Nothing,
+}
+
+impl Named {
+    /// The name in the JSON report.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Instruction => "instruction",
+            Self::Nothing => "nothing",
+        }
+    }
+}
+
 /// Which of two runs did something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
@@ -162,20 +190,17 @@ pub struct OneSided {
 pub struct Hazard {
     /// What the read depends on.
     pub kind: Kind,
-    /// Whether the read at fault was found. If not, `place` is where the runs
-    /// parted, and the address and both bytes mean nothing.
-    pub located: bool,
-    /// The address read.
+    /// What was found. It says what the next four fields are about; use
+    /// [`Self::address`] and [`Self::bytes`] to show them.
+    pub named: Named,
+    /// The address read or written.
     pub address: u16,
-    /// Where, in the reference run; in the other one if only it made the
-    /// reported write, or jammed, and no read explains it.
+    /// Where, in the reference run; in the other one if only it did what is
+    /// reported, and no read explains it.
     pub place: Place,
-    /// No read explains the difference (alignment only): the address is that of
-    /// the first write that differed, and the bytes are what was written.
-    pub written: bool,
-    /// The byte the reference run read.
+    /// The byte the reference run read or wrote.
     pub value: u8,
-    /// The byte the other run read.
+    /// The byte the other run read or wrote.
     pub other: u8,
     /// The power-on state of the other run.
     pub configuration: String,
@@ -190,6 +215,29 @@ pub struct Hazard {
     /// Where the dependence first showed in what the program did, when that is
     /// not the read itself.
     pub shown: Option<Place>,
+}
+
+impl Hazard {
+    /// The address this is about, if it is about one.
+    #[must_use]
+    pub const fn address(&self) -> Option<u16> {
+        match self.named {
+            Named::Read | Named::Write => Some(self.address),
+            Named::Instruction | Named::Nothing => None,
+        }
+    }
+
+    /// The byte in the reference run and in the other, of those there are: a
+    /// write only one run made has one.
+    #[must_use]
+    pub fn bytes(&self) -> (Option<u8>, Option<u8>) {
+        let (ours, theirs) = match (self.named, self.one_sided) {
+            (Named::Read, _) | (Named::Write, None) => (true, true),
+            (Named::Write, Some(one)) => (one.by != By::Other, one.by != By::Reference),
+            (Named::Instruction | Named::Nothing, _) => (false, false),
+        };
+        (ours.then_some(self.value), theirs.then_some(self.other))
+    }
 }
 
 /// What to run.
@@ -401,10 +449,17 @@ impl<'a> Run<'a> {
     }
 
     /// The bytes that differ from `other`'s in a RAM page an OAM DMA is about
-    /// to copy, of the sprites that could be seen. A sprite hidden below the screen in both runs (`Y` of `$EF` or
-    /// more, the usual way to switch one off) may hold anything.
+    /// to copy, of the sprites that could be seen. Work RAM, and cartridge RAM
+    /// at `$6000-$7FFF`, where a program may keep its sprite buffer. A sprite
+    /// hidden below the screen in both runs (`Y` of `$EF` or more, the usual way
+    /// to switch one off) may hold anything.
+    ///
+    /// Where the cartridge drives nothing there, no difference is found: a peek
+    /// then answers what was last on the bus, unflipped, which is the page
+    /// number both runs have just written.
     fn dma_differences(&mut self, other: &mut Run<'_>) -> Vec<(u16, u8, u8)> {
-        let Some(page) = self.step.dma_page().filter(|&p| p < 0x20) else {
+        let is_ram = |p: &u8| matches!(p, 0x00..=0x1F | 0x60..=0x7F);
+        let Some(page) = self.step.dma_page().filter(is_ram) else {
             return Vec::new();
         };
         let mut peek = |low: u8| {
@@ -638,7 +693,9 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
         let copied = base.dma_differences(&mut other);
         if matches!(change, Change::Ram(_)) {
             for &(addr, value, other) in &copied {
-                if !written[usize::from(addr & 0x07FF)] {
+                // A cartridge's RAM is not varied, so only what the program
+                // put there can differ: it came from somewhere else.
+                if addr < 0x2000 && !written[usize::from(addr & 0x07FF)] {
                     pair.touch(Touch {
                         place: base.step.place,
                         addr,
@@ -660,7 +717,7 @@ fn run_pair(rom: &[u8], opts: &Options, change: Change<'_>, until: u64) -> Resul
 
 /// The hazard to report of two: one whose read was located, then the earlier.
 fn earlier(a: Option<Hazard>, b: Hazard) -> Hazard {
-    let order = |h: &Hazard| (!h.located, h.place.cycle);
+    let order = |h: &Hazard| (h.named == Named::Nothing, h.place.cycle);
     match a {
         Some(a) if order(&a) <= order(&b) => a,
         _ => b,
@@ -711,8 +768,8 @@ fn locate<T>(
 
 /// What a comparison of `kind` found: the read at fault and where the runs
 /// parted over it, or only where they parted if no read could be shown to be.
-fn pair_hazard(kind: Kind, configuration: String, named: Option<Touch>, parted: Place) -> Hazard {
-    let read = named.unwrap_or(Touch {
+fn pair_hazard(kind: Kind, configuration: String, found: Option<Touch>, parted: Place) -> Hazard {
+    let read = found.unwrap_or(Touch {
         place: parted,
         addr: 0,
         value: 0,
@@ -721,14 +778,17 @@ fn pair_hazard(kind: Kind, configuration: String, named: Option<Touch>, parted: 
     });
     Hazard {
         kind,
-        located: named.is_some(),
+        named: if found.is_some() {
+            Named::Read
+        } else {
+            Named::Nothing
+        },
         address: read.addr,
         place: read.place,
         value: read.value,
         other: read.other,
         configuration,
         dma: read.dma,
-        written: false,
         waited: None,
         one_sided: None,
         shown: Some(parted).filter(|&p| p != read.place),
@@ -819,7 +879,7 @@ fn find_open_bus(rom: &[u8], opts: &Options) -> Result<Option<Hazard>, String> {
                 if let Some(seen) = parts_in_last(high)? {
                     found = Some(narrow(low, high, seen, parts_in_last)?.1);
                 }
-                (low, high) = (high, high * 2);
+                (low, high) = (high, high.saturating_mul(2));
             }
         }
         let (read, shown) = found.unwrap_or((None, place));
@@ -1201,10 +1261,21 @@ impl Aligned<'_> {
         };
         let jams = match (base.jammed, self.run.jammed) {
             (Some(a), Some(b)) if a.pc == b.pc => None,
-            (Some(a), Some(b)) if late(a) || late(b) => Some(jam(effects.slot(), a, By::Both)),
-            (Some(a), None) if late(a) => Some(jam(effects.slot(), a, By::Reference)),
-            (None, Some(b)) if late(b) => Some(jam(self.effects.slot(), b, By::Other)),
-            _ => None,
+            (a, b) => {
+                let ours = a.map(|a| jam(effects.slot(), a, By::Reference));
+                let theirs = b.map(|b| jam(self.effects.slot(), b, By::Other));
+                // A jam after the last frame asked for is not one to speak of.
+                let both = [a, b].iter().all(|p| p.is_some_and(|p| p.frame < limit));
+                [ours, theirs]
+                    .into_iter()
+                    .flatten()
+                    .filter(|j| late(j.place))
+                    .min_by_key(|j| j.place.cycle)
+                    .map(|j| Overdue {
+                        by: if both { By::Both } else { j.by },
+                        ..j
+                    })
+            }
         };
         writes
             .chain(jams)
@@ -1245,21 +1316,24 @@ impl Aligned<'_> {
         if by == By::Other || event != Event::Write {
             add(0, &effects.pending[level]);
         }
-        let named = blame(&reads[0], &reads[1]);
-        let (address, place, value, other) = named.map_or((addr, at, value, value), |(x, y)| {
+        let read = blame(&reads[0], &reads[1]);
+        let (address, place, value, other) = read.map_or((addr, at, value, value), |(x, y)| {
             (x.addr, x.place, x.value, y.value)
         });
         Hazard {
             kind: Kind::Alignment,
-            located: true,
+            named: match (read, event) {
+                (Some(_), _) => Named::Read,
+                (None, Event::Write) => Named::Write,
+                (None, Event::Jam | Event::Restart) => Named::Instruction,
+            },
             address,
             place,
             value,
             other,
             configuration: self.name.clone(),
             dma: false,
-            written: named.is_none() && event == Event::Write,
-            waited: named
+            waited: read
                 .filter(|(x, y)| x.value == y.value)
                 .map(|(x, y)| (x.count, y.count)),
             one_sided: Some(OneSided { event, by }),
@@ -1327,24 +1401,23 @@ impl Aligned<'_> {
             (ours.addr, ours.value, ours.place),
             theirs.value,
             None,
-            true,
+            Named::Write,
         );
         let [a, b] = &self.reads[level];
-        let ((address, value, place), other, waited, written) =
+        let ((address, value, place), other, waited, named) =
             blame(a, b).map_or(write, |(x, y)| {
                 let waited = (x.value == y.value).then_some((x.count, y.count));
-                ((x.addr, x.value, x.place), y.value, waited, false)
+                ((x.addr, x.value, x.place), y.value, waited, Named::Read)
             });
         Hazard {
             kind: Kind::Alignment,
-            located: true,
+            named,
             address,
             place,
             value,
             other,
             configuration: self.name.clone(),
             dma: false,
-            written,
             waited,
             one_sided: None,
             shown: (ours.place != place).then_some(ours.place),
@@ -1456,58 +1529,51 @@ pub fn render(name: &str, report: &Report) -> String {
             );
             continue;
         };
-        if !h.located {
-            let _ = writeln!(
-                out,
-                "  {}: HAZARD, the read at fault was not located\n    \
-                 the runs part at PC ${:04X}, frame {}, cycle {}\n    compared with {}",
-                kind.title(),
-                h.place.pc,
-                h.place.frame,
-                h.place.cycle,
-                h.configuration
-            );
-            continue;
-        }
+        let (title, what) = match h.named {
+            Named::Read if h.dma => ("", format!("${:04X} copied by OAM DMA", h.address)),
+            Named::Read => ("", format!("${:04X} read", h.address)),
+            Named::Write => ("", format!("${:04X} written", h.address)),
+            Named::Instruction => (
+                "",
+                match h.one_sided.map(|one| one.event) {
+                    Some(Event::Restart) => "a handler drops what it interrupted",
+                    _ => "an instruction jams the CPU",
+                }
+                .to_owned(),
+            ),
+            Named::Nothing => (
+                ", the read at fault was not located",
+                "the runs part".to_owned(),
+            ),
+        };
         let _ = writeln!(
             out,
-            "  {}: HAZARD\n    ${:04X}{} at PC ${:04X}, frame {}, cycle {}",
+            "  {}: HAZARD{title}\n    {what} at PC ${:04X}, frame {}, cycle {}",
             kind.title(),
-            h.address,
-            match h {
-                Hazard { dma: true, .. } => " copied by OAM DMA",
-                Hazard { written: true, .. } => " written",
-                Hazard {
-                    one_sided: Some(OneSided { event, .. }),
-                    ..
-                } if h.address == h.place.pc => match event {
-                    Event::Restart => ", where a handler drops what it interrupted,",
-                    Event::Jam => ", an instruction that jams the CPU,",
-                    Event::Write => " read",
-                },
-                _ => " read",
-            },
             h.place.pc,
             h.place.frame,
             h.place.cycle
         );
-        // With nothing read and only one run writing, there is one byte, not two.
-        let alone = h.one_sided.is_some() && (h.written || h.address == h.place.pc);
         let _ = match h.waited {
-            _ if alone => writeln!(out, "    compared with {}", h.configuration),
             Some((a, b)) => writeln!(
                 out,
                 "    read {a} times before it moved on in the reference run and {b} with {}",
                 h.configuration
             ),
-            None => writeln!(
-                out,
-                "    ${:02X} in the reference run and ${:02X} with {}",
-                h.value, h.other, h.configuration
-            ),
+            None => match h.bytes() {
+                (Some(a), Some(b)) => writeln!(
+                    out,
+                    "    ${a:02X} in the reference run and ${b:02X} with {}",
+                    h.configuration
+                ),
+                (Some(byte), None) | (None, Some(byte)) => {
+                    writeln!(out, "    ${byte:02X}, compared with {}", h.configuration)
+                }
+                (None, None) => writeln!(out, "    compared with {}", h.configuration),
+            },
         };
         if let Some(one) = h.one_sided {
-            let what = match (one.event, h.written) {
+            let what = match (one.event, h.named == Named::Write) {
                 (Event::Jam, _) => "the CPU jammed",
                 (Event::Restart, _) => "an interrupt handler went on as the main program",
                 (Event::Write, true) => "it was written",
@@ -1559,20 +1625,19 @@ pub fn to_json(name: &str, report: &Report) -> String {
     let hazard = |h: &Hazard| {
         serde_json::json!({
             "kind": h.kind.id(),
-            "located": h.located,
-            "address": h.located.then(|| format!("${:04X}", h.address)),
-            "read": h.located.then(|| place(h.place)),
+            "named": h.named.id(),
+            "address": h.address().map(|a| format!("${a:04X}")),
+            "read": (h.named == Named::Read).then(|| place(h.place)),
             "oam_dma": h.dma,
-            "written": h.written,
-            "value": h.located.then_some(h.value),
-            "other_value": h.located.then_some(h.other),
+            "value": h.bytes().0,
+            "other_value": h.bytes().1,
             "other_configuration": h.configuration,
             "waited": h.waited.map(<[u64; 2]>::from),
             "one_sided": h.one_sided.map(|o| serde_json::json!({
                 "event": o.event.id(),
                 "run": o.by.id(),
             })),
-            "shown": h.shown.or_else(|| (!h.located).then_some(h.place)).map(place),
+            "shown": h.shown.or_else(|| (h.named != Named::Read).then_some(h.place)).map(place),
         })
     };
     let hazards: Vec<_> = report.hazards.iter().map(hazard).collect();
@@ -1992,7 +2057,7 @@ mod tests {
     fn located_in(code: &[u8]) -> Hazard {
         let found = find_ram(&program(code), &short()).unwrap().hazard;
         let h = found.expect("a hazard");
-        assert!(h.located, "{h:?}");
+        assert_eq!(h.named, Named::Read, "{h:?}");
         assert!(parts_by(code, &(0..0x0800).collect::<Vec<_>>()));
         h
     }
@@ -2091,7 +2156,7 @@ mod tests {
         assert!(!text.contains("$0000"), "{text}");
         let doc: serde_json::Value = serde_json::from_str(&to_json("x", &report)).unwrap();
         let h = &doc["hazards"][0];
-        assert_eq!(h["located"], false);
+        assert_eq!(h["named"], "nothing");
         assert!(h["address"].is_null() && h["read"].is_null() && h["value"].is_null());
         assert_eq!(h["shown"]["pc"], "$8123");
     }
@@ -2141,13 +2206,54 @@ mod tests {
         assert_eq!((h.address, h.dma), (0x0205, true));
     }
 
+    /// A program that keeps its sprite buffer in cartridge RAM: the DMA copies
+    /// what reached it, and the byte at fault is still the one it came from.
+    /// Where the board has no RAM the DMA copies what floats, which no byte of
+    /// work RAM decides.
+    #[test]
+    fn a_sprite_buffer_in_cartridge_ram_is_followed() {
+        // LDA from the source, STA $6004, LDA #$60, STA $4014, JMP to itself.
+        let copy = |from: u16| {
+            let [low, high] = from.to_le_bytes();
+            [
+                0xAD, low, high, 0x8D, 0x04, 0x60, 0xA9, 0x60, 0x8D, 0x14, 0x40, 0x4C, 0x0B, 0x80,
+            ]
+        };
+        let h = located_in(&copy(0x0010));
+        assert_eq!((h.address, h.place.pc, h.dma), (0x0010, 0x8000, false));
+        assert_eq!(h.shown.unwrap().pc, 0x8008, "at the DMA");
+        // `$0004` is not a mirror of `$6004`.
+        let h = located_in(&copy(0x0004));
+        assert_eq!((h.address, h.place.pc, h.dma), (0x0004, 0x8000, false));
+        let found = find_open_bus(&program(&copy(0x5000)), &short()).unwrap();
+        let h = found.expect("an open-bus byte goes the same way");
+        assert_eq!((h.address, h.place.pc), (0x5000, 0x8000));
+        assert_eq!(h.shown.unwrap().pc, 0x8008);
+
+        // LDA $10, then the DMA alone.
+        let code = [0xA5, 0x10, 0xA9, 0x60, 0x8D, 0x14, 0x40, 0x4C, 0x07, 0x80];
+        let mut bare = program(&code);
+        bare[6] = (bare[6] & 0x0F) | 0x70; // mapper 7, which has no RAM
+        let nes = console(&bare, PowerOnRam::Zeroed).unwrap();
+        assert_eq!(nes.undriven_read_bits(0x6004), 0xFF);
+        let found = find_ram(&bare, &short()).unwrap();
+        assert_eq!(found.hazard, None);
+        assert_eq!(found.harmless.unwrap().address, 0x0010);
+        // Nor is what floats reported as such: the documents say it is not
+        // looked at.
+        assert_eq!(find_open_bus(&bare, &short()).unwrap(), None);
+    }
+
     /// An instruction's floating reads are flipped together, so its first is
     /// the one named.
     #[test]
     fn the_first_floating_read_of_an_instruction_is_named() {
         let found = find_open_bus(&program(&[0x6C, 0x00, 0x50]), &short()).unwrap();
         let h = found.expect("JMP ($5000)");
-        assert_eq!((h.located, h.address, h.place.pc), (true, 0x5000, 0x8000));
+        assert_eq!(
+            (h.named, h.address, h.place.pc),
+            (Named::Read, 0x5000, 0x8000)
+        );
     }
 
     /// A mirror of work RAM is named as it was read.
@@ -2190,7 +2296,7 @@ mod tests {
                 .expect("overdue");
             let event = Event::Restart;
             assert_eq!(h.one_sided, Some(OneSided { event, by }));
-            assert!(!h.written && h.address == h.place.pc);
+            assert_eq!((h.named, h.address()), (Named::Instruction, None));
             let report = Report {
                 frames: 1,
                 configurations: [(Kind::Ram, 0), (Kind::Alignment, 1), (Kind::OpenBus, 0)],
@@ -2201,6 +2307,126 @@ mod tests {
             assert!(render("x", &report).contains("drops what it interrupted"));
             assert!(to_json("x", &report).contains("\"event\": \"restart\""));
         }
+    }
+
+    /// The text and the JSON say the same of every kind of finding, and neither
+    /// gives an address or a byte that is not there.
+    #[test]
+    fn the_two_reports_agree_on_what_was_found() {
+        let place = |pc, frame| Place {
+            pc,
+            frame,
+            cycle: 9,
+        };
+        let hazard = |named, address, one: Option<(Event, By)>| Hazard {
+            kind: Kind::Alignment,
+            named,
+            address,
+            place: place(0x8123, 2),
+            value: 0xA1,
+            other: 0xB2,
+            configuration: "another".to_owned(),
+            dma: false,
+            waited: None,
+            one_sided: one.map(|(event, by)| OneSided { event, by }),
+            shown: None,
+        };
+        let (jam, restart, write) = (Event::Jam, Event::Restart, Event::Write);
+        let (ours, theirs) = (By::Reference, By::Other);
+        // What is found; the address and the bytes both reports must give.
+        let cases = [
+            (hazard(Named::Read, 0x0010, None), true, (true, true)),
+            // A read of the very instruction that jams is a read.
+            (
+                hazard(Named::Read, 0x8123, Some((jam, ours))),
+                true,
+                (true, true),
+            ),
+            (hazard(Named::Write, 0x0010, None), true, (true, true)),
+            (
+                hazard(Named::Write, 0x0010, Some((write, ours))),
+                true,
+                (true, false),
+            ),
+            (
+                hazard(Named::Write, 0x0010, Some((write, theirs))),
+                true,
+                (false, true),
+            ),
+            (
+                hazard(Named::Instruction, 0x8123, Some((jam, ours))),
+                false,
+                (false, false),
+            ),
+            (
+                hazard(Named::Instruction, 0x8123, Some((restart, theirs))),
+                false,
+                (false, false),
+            ),
+            (hazard(Named::Nothing, 0, None), false, (false, false)),
+        ];
+        for (h, address, (value, other)) in cases {
+            let report = Report {
+                frames: 5,
+                configurations: [(Kind::Ram, 4), (Kind::Alignment, 7), (Kind::OpenBus, 3)],
+                hazards: vec![h.clone()],
+                harmless: None,
+                jammed: None,
+            };
+            let text = render("x", &report);
+            let doc: serde_json::Value = serde_json::from_str(&to_json("x", &report)).unwrap();
+            let json = &doc["hazards"][0];
+            let hex = format!("${:04X}", h.address);
+            let verb = if h.named == Named::Write {
+                "written"
+            } else {
+                "read"
+            };
+            assert_eq!(text.contains(&format!("{hex} {verb}")), address, "{text}");
+            assert_eq!(json["address"] == hex.as_str(), address, "{json}");
+            assert_eq!(json["address"].is_null(), !address, "{json}");
+            for (given, byte, key) in [(value, 0xA1, "value"), (other, 0xB2, "other_value")] {
+                assert_eq!(text.contains(&format!("${byte:02X}")), given, "{text}");
+                assert_eq!(json[key] == byte, given, "{json}");
+                assert_eq!(json[key].is_null(), !given, "{json}");
+            }
+            // The place is in both, as the read's or as where it shows.
+            let read = h.named == Named::Read;
+            assert_eq!(json["read"].is_null(), !read);
+            assert_eq!(json[if read { "read" } else { "shown" }]["pc"], "$8123");
+            assert!(text.contains("at PC $8123, frame 2, cycle 9"), "{text}");
+            assert_eq!(json["named"], h.named.id());
+        }
+    }
+
+    /// Two runs jam at different instructions, the reference after the last
+    /// frame asked for: the jam that is judged is the other's.
+    #[test]
+    fn of_two_jams_the_one_in_range_is_reported() {
+        let image = rom("clean");
+        let run = |frame| {
+            let mut run = Run::new(console(&image, PowerOnRam::Zeroed).unwrap(), &[]);
+            let pc = 0x8000 + u16::try_from(frame).unwrap();
+            let cycle = frame * 100;
+            run.jammed = Some(Place { pc, frame, cycle });
+            run
+        };
+        let aligned = Aligned {
+            name: "another".to_owned(),
+            run: run(5),
+            effects: Effects::default(),
+            matched: [0; LEVELS],
+            reads: Default::default(),
+            closed: [false; LEVELS],
+        };
+        let found = |base| aligned.overdue(&run(base), &Effects::default(), 15, 6);
+        let by = |h: &Hazard| h.one_sided.unwrap().by;
+        for base in [6, 7] {
+            let h = found(base).expect("the other's");
+            assert_eq!((h.place.frame, by(&h)), (5, By::Other));
+        }
+        let h = found(4).expect("the earlier");
+        assert_eq!((h.place.frame, by(&h)), (4, By::Both));
     }
 
     /// Both runs drop the main program, from different instructions: that is

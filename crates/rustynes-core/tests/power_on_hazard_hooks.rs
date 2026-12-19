@@ -77,13 +77,21 @@ fn the_ppu_registers_undriven_bits_follow_the_ppu_latch() {
     }
 }
 
-/// `$2007` drives six bits when it reads the palette, and eight elsewhere.
+/// `$2007` drives six bits when it reads the palette, and eight elsewhere. The
+/// RGB PPUs of the Vs. System cannot read the palette: there the whole read
+/// buffer comes back, so nothing floats (nesdev wiki, "PPU variants"). The map
+/// must say what the read does, on both kinds.
 #[test]
-fn a_palette_read_leaves_two_bits_undriven() {
-    let read = |high: u8, flip: u8| {
+fn a_palette_read_leaves_two_bits_undriven_where_there_is_one() {
+    let read = |vs_ppu: Option<u8>, high: u8, flip: u8| {
         // The PPU ignores $2006 until it has warmed up, so idle first
         // (JMP $8000), then run the code from RAM.
         let mut rom = CLEAN.to_vec();
+        if let Some(ppu) = vs_ppu {
+            // NES 2.0, a Vs. System, with this PPU in byte 13.
+            rom[7] = (rom[7] & 0xF0) | 0x09;
+            rom[8..16].copy_from_slice(&[0, 0, 0, 0, 0, ppu, 0, 0]);
+        }
         rom[16..19].copy_from_slice(&[0x4C, 0x00, 0x80]);
         let mut nes = Nes::from_rom(&rom).unwrap();
         for _ in 0..3 {
@@ -99,13 +107,28 @@ fn a_palette_read_leaves_two_bits_undriven() {
         }
         nes.debug_set_cpu_state(0, 0, 0, 0xFD, 0x24, 0x0200);
         nes.set_open_bus_flip(flip);
-        for _ in 0..5 {
+        for _ in 0..4 {
             nes.step_instruction();
         }
-        nes.cpu().a
+        let undriven = nes.undriven_read_bits(0x2007);
+        nes.step_instruction();
+        (nes.cpu().a, undriven)
     };
-    assert_eq!(read(0x3F, 0) ^ read(0x3F, 0xFF), 0xC0);
-    assert_eq!(read(0x20, 0) ^ read(0x20, 0xFF), 0x00);
+    // The 2C03, the four 2C04s and the 2C05-01 to -04.
+    let rgb = [0x0, 0x2, 0x3, 0x4, 0x5, 0x8, 0x9, 0xA, 0xB].map(Some);
+    for ppu in std::iter::once(None).chain(rgb) {
+        for high in [0x3F, 0x20] {
+            let floats = if ppu.is_none() && high == 0x3F {
+                0xC0
+            } else {
+                0x00
+            };
+            let (plain, undriven) = read(ppu, high, 0);
+            let (flipped, _) = read(ppu, high, 0xFF);
+            assert_eq!(undriven, floats, "PPU {ppu:X?}, ${high:02X}00");
+            assert_eq!(plain ^ flipped, floats, "PPU {ppu:X?}, ${high:02X}00");
+        }
+    }
 }
 
 /// `LDA abs,X` with a carry reads the bus twice running, a dummy read and then
