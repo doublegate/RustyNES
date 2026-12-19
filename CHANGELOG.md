@@ -72,6 +72,8 @@ cycle-accurate core later replaced.
   mapper 16 (submapper 5) image whose header declares no save memory was given a
   256-byte EEPROM. Save states of such a game from v3.7.5 and earlier no longer
   load. (AO-15)
+- **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
+  NESdev wiki documents. (T-MMC5-SPLIT)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
