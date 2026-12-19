@@ -64,7 +64,10 @@ rom=INPUT_ROM="build/my game.nes"
 # Refusals.
 mkdir "$tmp/mac" && printf '#!/bin/sh\necho Darwin\n' >"$tmp/mac/uname"
 chmod +x "$tmp/mac/uname"
-expect "a runner that is not Linux" 1 "runs on Linux runners" check "$rom" PATH="$tmp/mac:$PATH"
+for command in check build test; do
+  expect "a runner that is not Linux ($command)" 1 "runs on Linux runners" \
+    "$command" "$rom" PATH="$tmp/mac:$PATH"
+done
 expect "no rom" 1 "rom is required" check
 expect "missing rom" 1 "rom: no such file" check INPUT_ROM=nope.nes
 expect "absolute path" 1 "must be relative" check INPUT_ROM="$tmp/outside.nes"

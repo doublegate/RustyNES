@@ -450,10 +450,13 @@ impl<'a> Run<'a> {
 
     /// The bytes that differ from `other`'s in a RAM page an OAM DMA is about
     /// to copy, of the sprites that could be seen. Work RAM, and cartridge RAM
-    /// at `$6000-$7FFF`, where a program may keep its sprite buffer. Where the
-    /// cartridge drives nothing there, both runs read what was last on the bus:
-    /// the page number both have just written. A sprite hidden below the screen in both runs (`Y` of `$EF` or
-    /// more, the usual way to switch one off) may hold anything.
+    /// at `$6000-$7FFF`, where a program may keep its sprite buffer. A sprite
+    /// hidden below the screen in both runs (`Y` of `$EF` or more, the usual way
+    /// to switch one off) may hold anything.
+    ///
+    /// Where the cartridge drives nothing there, no difference is found: a peek
+    /// then answers what was last on the bus, unflipped, which is the page
+    /// number both runs have just written.
     fn dma_differences(&mut self, other: &mut Run<'_>) -> Vec<(u16, u8, u8)> {
         let is_ram = |p: &u8| matches!(p, 0x00..=0x1F | 0x60..=0x7F);
         let Some(page) = self.step.dma_page().filter(is_ram) else {
@@ -1258,14 +1261,21 @@ impl Aligned<'_> {
         };
         let jams = match (base.jammed, self.run.jammed) {
             (Some(a), Some(b)) if a.pc == b.pc => None,
-            (Some(a), Some(b)) => [(effects.slot(), a), (self.effects.slot(), b)]
-                .into_iter()
-                .filter(|&(_, place)| late(place))
-                .min_by_key(|(_, place)| place.cycle)
-                .map(|(level, place)| jam(level, place, By::Both)),
-            (Some(a), None) if late(a) => Some(jam(effects.slot(), a, By::Reference)),
-            (None, Some(b)) if late(b) => Some(jam(self.effects.slot(), b, By::Other)),
-            _ => None,
+            (a, b) => {
+                let ours = a.map(|a| jam(effects.slot(), a, By::Reference));
+                let theirs = b.map(|b| jam(self.effects.slot(), b, By::Other));
+                // A jam after the last frame asked for is not one to speak of.
+                let both = [a, b].iter().all(|p| p.is_some_and(|p| p.frame < limit));
+                [ours, theirs]
+                    .into_iter()
+                    .flatten()
+                    .filter(|j| late(j.place))
+                    .min_by_key(|j| j.place.cycle)
+                    .map(|j| Overdue {
+                        by: if both { By::Both } else { j.by },
+                        ..j
+                    })
+            }
         };
         writes
             .chain(jams)
@@ -2229,6 +2239,9 @@ mod tests {
         let found = find_ram(&bare, &short()).unwrap();
         assert_eq!(found.hazard, None);
         assert_eq!(found.harmless.unwrap().address, 0x0010);
+        // Nor is what floats reported as such: the documents say it is not
+        // looked at.
+        assert_eq!(find_open_bus(&bare, &short()).unwrap(), None);
     }
 
     /// An instruction's floating reads are flipped together, so its first is
@@ -2407,10 +2420,13 @@ mod tests {
             closed: [false; LEVELS],
         };
         let found = |base| aligned.overdue(&run(base), &Effects::default(), 15, 6);
+        let by = |h: &Hazard| h.one_sided.unwrap().by;
         for base in [6, 7] {
-            assert_eq!(found(base).expect("the other's").place.frame, 5);
+            let h = found(base).expect("the other's");
+            assert_eq!((h.place.frame, by(&h)), (5, By::Other));
         }
-        assert_eq!(found(4).expect("the earlier").place.frame, 4);
+        let h = found(4).expect("the earlier");
+        assert_eq!((h.place.frame, by(&h)), (4, By::Both));
     }
 
     /// Both runs drop the main program, from different instructions: that is

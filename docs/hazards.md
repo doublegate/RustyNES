@@ -173,7 +173,8 @@ of which jams, are the same to this tool even if they end in different loops.
 
 `--json` prints one object. Addresses and program counters are strings
 (`"$0345"`). `schema` rises when a field changes meaning; new fields may be
-added without that.
+added without that. The version counts from the first release that has the
+format, v3.8.0.
 
 | Field | |
 | --- | --- |
@@ -215,6 +216,8 @@ report leaves it out too.
   off, counts as having reached something, because a register there looks the
   same from outside.
 - Interrupts nested more than three deep share one stream.
+- An OAM DMA from where nothing answers copies what floats there; that is not
+  reported as an open-bus hazard.
 - `--frames` is at most 36,000 and `--seeds` at most 64.
 - Time: about 22 consoles run for the length given, and two more for each step of
   locating a fault, of which there are usually under 20. Three hundred frames

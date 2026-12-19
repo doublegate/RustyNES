@@ -341,7 +341,7 @@ impl<'a> Reader<'a> {
             }
         }
         if version >= 3 {
-            let _current = self.len()?;
+            let _current = self.link(branches)?;
         }
         Ok(self.cost.charged())
     }

@@ -429,6 +429,7 @@ controllers `getbranchinput` returns; what a merge does exactly is in
 ```lua
 -- Keep the boss fight of branch 2 and everything else of branch 1.
 tastudio:mergebranch(2, 1, 5400, 7200)
+-- The first 4,096 differences that are left.
 for _, run in ipairs(tastudio:diffbranches(1, 2)) do
   emu.log(run.first .. '-' .. run.last)
 end

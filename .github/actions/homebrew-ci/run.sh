@@ -91,8 +91,6 @@ quoted() {
 }
 
 validate() {
-  # First: the checks below use GNU options.
-  [[ $(uname -s) == Linux ]] || fail "this action runs on Linux runners"
   workspace=$(realpath -- "${GITHUB_WORKSPACE:?}")
   [[ -n ${INPUT_ROM:-} ]] || fail "rom is required"
   file rom "$INPUT_ROM"
@@ -188,6 +186,8 @@ run_tests() {
   return "$first"
 }
 
+# Before any command: what they run uses GNU options and Linux libraries.
+[[ $(uname -s) == Linux ]] || fail "this action runs on Linux runners"
 case ${1:-} in
   check) validate ;;
   build) build ;;
