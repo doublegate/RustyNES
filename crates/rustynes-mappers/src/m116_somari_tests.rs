@@ -382,3 +382,85 @@ fn m116_a_v3_2_0_state_loads() {
     expected.cpu_write(0xE000, 0);
     assert_eq!(m.save_state(), expected.save_state());
 }
+
+// --- Mapper 14, the SL-1632 -------------------------------------------------
+
+fn sl1632() -> Somari116 {
+    Somari116::new_sl1632(prg_image(64), chr_image(512), Mirroring::Vertical).unwrap()
+}
+
+/// `$A131` bit 1 picks the MMC3 over the VRC2, and there is no MMC1 mode:
+/// bit 0 is not decoded.
+#[test]
+fn m14_supervisor_selects_vrc2_or_mmc3() {
+    let mut m = sl1632();
+    m.cpu_write(0x8000, 3);
+    assert_eq!(prg_at(&mut m, 0x8000), 3, "power-on: VRC2");
+    m.cpu_write(0xA131, 0x02);
+    m.cpu_write(0x8000, 6);
+    m.cpu_write(0x8001, 9);
+    assert_eq!(prg_at(&mut m, 0x8000), 9, "MMC3");
+    assert_eq!(prg_at(&mut m, 0xE000), 63);
+    m.cpu_write(0xA131, 0x01);
+    assert_eq!(prg_at(&mut m, 0x8000), 3, "VRC2 again, its state kept");
+    m.cpu_write(0xA131, 0x03);
+    assert_eq!(prg_at(&mut m, 0x8000), 9, "bit 0 does nothing");
+    assert_eq!(m.debug_info().mapper_id, 14);
+}
+
+/// Bits 3, 5 and 7 are CHR A18 for `$0000-$0FFF`, `$1000-$17FF` and
+/// `$1800-$1FFF`, in either mode.
+#[test]
+fn m14_chr_a18_per_window() {
+    for mode in [0u8, 2] {
+        for (bit, windows) in [
+            (0x08u8, [true, true, false, false]),
+            (0x20, [false, false, true, false]),
+            (0x80, [false, false, false, true]),
+        ] {
+            let mut m = sl1632();
+            m.cpu_write(0xA131, mode | bit);
+            for (i, a) in [0x0000u16, 0x0800, 0x1000, 0x1800].into_iter().enumerate() {
+                assert_eq!(chr_at(&mut m, a) >= 256, windows[i], "{bit:#04x} {a:#06x}");
+            }
+        }
+    }
+}
+
+/// Only `$A131` itself is the register, it overlaps the VRC2's PRG select 1,
+/// and 116's `$4100` is not on this board.
+#[test]
+fn m14_supervisor_address() {
+    let mut m = sl1632();
+    for a in [0x4100u16, 0xA031, 0xA130, 0xA133, 0xB131] {
+        m.cpu_write(a, 0x02);
+        m.cpu_write(0x8000, 5);
+        assert_eq!(prg_at(&mut m, 0x8000), 5, "{a:#06x} left the VRC2 selected");
+    }
+    m.cpu_write(0xA131, 0x0A);
+    m.cpu_write(0xA131, 0x00);
+    assert_eq!(
+        prg_at(&mut m, 0xA000),
+        0x0A,
+        "the VRC2 took the first write"
+    );
+}
+
+/// All of the supervisor's bits survive a state, which 116's mask would cut.
+#[test]
+fn m14_state_round_trips() {
+    let mut m = sl1632();
+    m.cpu_write(0x8000, 4);
+    m.cpu_write(0xA131, 0xA2);
+    m.ppu_write(0x2005, 0x66);
+    let blob = m.save_state();
+    let mut m2 = sl1632();
+    m2.load_state(&blob).unwrap();
+    assert!(chr_at(&mut m2, 0x1800) >= 256);
+    assert_eq!(m2.ppu_read(0x2005), 0x66);
+    assert_eq!(m2.save_state(), blob);
+    let before = sl1632().save_state();
+    let mut m3 = sl1632();
+    assert!(m3.load_state(&blob[..blob.len() - 1]).is_err());
+    assert_eq!(m3.save_state(), before, "a refused state changes nothing");
+}

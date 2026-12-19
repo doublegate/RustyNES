@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-103-FDS-Conversion-RAM16K/fb66dcef2541.nes
+rom_sha256=1c49df51e7bf49d69e06fb149c3c0dd6d32bef54764a3007489bdacfc2aab365
+frames=1141
+fb_bytes=245760
+cycles=33949802
+audio_samples=836505
+audio_fnv1a64=21c8855a9dab5511
+checkpoint f900 fb_fnv1a64=e79338c59e1b9e27
+checkpoint f1100 fb_fnv1a64=91ec669004fe7b4f

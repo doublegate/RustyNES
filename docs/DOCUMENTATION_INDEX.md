@@ -20,7 +20,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [apu-2a03.md](apu-2a03.md) | 2A03 APU — 5 channels, frame sequencer, non-linear mixer, DMC DMA |
 | [epsm.md](epsm.md) | EPSM (YMF288, v3.7.5) — the spec, from Yamaha's documents, the nesdev wiki and black-box measurements; access methods, registers, FM, SSG, the rhythm unit and its user-supplied ROM, timers, mixing, open questions |
 | [scheduler.md](scheduler.md) | PPU-master-clock lockstep scheduler (dot-resolution timing) |
-| [mappers.md](mappers.md) | Mapper system — 242 families (51 Core / 130 Curated / 61 BestEffort tiers; 181 accuracy-gated), banking, per-mapper IRQ, expansion audio |
+| [mappers.md](mappers.md) | Mapper system — 265 families (51 Core / 130 Curated / 84 BestEffort tiers; 181 accuracy-gated), banking, per-mapper IRQ, expansion audio |
 | [cartridge-format.md](cartridge-format.md) | iNES / NES 2.0 / FDS parsing |
 | [architecture.md](architecture.md) | Cross-cutting design (Bus owns mutable state, one-directional crate graph, determinism contract) |
 | [frontend.md](frontend.md) | The `rustynes` desktop app (winit + wgpu + cpal + egui), audio engine, pacing, run-ahead, video filters (NES_NTSC / CRT / custom `.pal`), input devices (Power Pad, turbo, input-display overlay), per-game mirroring database, debugger devtools (trace logger, event viewer), Lua Script console |

@@ -216,6 +216,9 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 /// v3.3.0 removed the *TwinBee Yahoo!!* music demo: it is a CHR-RAM VRC4
 /// image, and it was blank only because VRC4 wrote CHR-RAM unbanked while
 /// reading it banked (`T-VRC4-CHRRAM-BANKING`). It now draws its display.
+///
+/// An entry is a path, or `sha256:` and the dump's hash as its baseline records
+/// it, for a dump whose path would put a title here ([`is_known_blank`]).
 const KNOWN_BLANK: &[&str] = &[
     "fds/Akumajou Dracula (Japan) (Rev 2) (Disk Writer).fds",
     // Cause measured at v3.2.0: a mis-headered dump. The payload is the VRC4
@@ -288,6 +291,14 @@ const KNOWN_BLANK: &[&str] = &[
     "vs-system/GVS Tennis.nes",
     "vs-system/GVS Wrecking Crew (Dual).nes",
     "vs-system/GVS Wrecking Crew.nes",
+    // Added at v3.8.0: 935aa436, a mis-headered dump. It is 32 separate NROM
+    // programs, 31 of which draw when cut out with their own CHR-ROM; mapper 233
+    // has CHR-RAM only and starts page 1's program in page 0. It was not blank
+    // before because a wrong 233 ran it into a JAM (`docs/mappers.md`).
+    "sha256:87f5111d08640ab2aa4b59a04b733ad2579208e65cd9f34fe5c9f82156729a83",
+    // Added at v3.8.0: e7d7b49a, whose code contradicts itself and jams in its
+    // first second on every mapper number that loads it (`docs/mappers.md`).
+    "sha256:4329d4670b55da7387e6a5037ce4cf5146922865a7cccc6130185e6bc553c316",
 ];
 
 /// Staged dumps that boot only with Famicom reset wiring (v3.2.0).
@@ -316,6 +327,9 @@ const FAMICOM_WIRED: &[&str] = &[
     "mapper-185-CNROM-Lock/Sansuu 1 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 2 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 3 Nen - Keisan Game (Japan).zip",
+    // Added at v3.8.0: it copies its menu program out of CHR-ROM through
+    // `$2006` / `$2007` one vertical blank after power-on.
+    "mapper-205-BMC-JC016/0ba540125d6f.nes",
     "mapper-227-BMC-1200in1/Biohazard (China) (Unl) (En) (1.0).nes",
     "mapper-227-BMC-1200in1/Xiao Ao Jiang Wu (Ch) (Wxn).nes",
 ];
@@ -730,7 +744,7 @@ fn external_coverage_boot_smoke() {
             }
             // Snapshot passed but the final frame was blank/few-colour.
             BootOutcome::Blank(reason) => {
-                if KNOWN_BLANK.contains(&rom_rel.as_str()) {
+                if KNOWN_BLANK.iter().any(|k| is_known_blank(k, rom_rel)) {
                     blank_seen.push(rom_rel.as_str());
                 } else {
                     failures.push(format!("{rom_rel}  (snapshot id: {id}) — {reason}"));
@@ -749,7 +763,9 @@ fn external_coverage_boot_smoke() {
     // The other half of the ratchet: a listed ROM that was swept and did not
     // come back blank now renders, and the list must say so.
     for known in KNOWN_BLANK {
-        if roms.iter().any(|r| r == known) && !blank_seen.contains(known) {
+        if roms.iter().any(|r| is_known_blank(known, r))
+            && !blank_seen.iter().any(|r| is_known_blank(known, r))
+        {
             failures.push(format!(
                 "{known} is in KNOWN_BLANK but no longer boots blank; remove it from the list"
             ));
@@ -766,6 +782,56 @@ fn external_coverage_boot_smoke() {
         roms.len(),
         failures.join("\n  "),
     );
+}
+
+/// Whether a [`KNOWN_BLANK`] entry names this staged ROM: by its whole path, or
+/// by the SHA-256 in its baseline, which the sweep has just compared with the
+/// file's own.
+fn is_known_blank(entry: &str, rom_rel: &str) -> bool {
+    entry
+        .strip_prefix("sha256:")
+        .map_or(entry == rom_rel, |sha| {
+            baseline_text(rom_rel).is_some_and(|text| {
+                text.lines()
+                    .any(|line| line.strip_prefix("rom_sha256=") == Some(sha))
+            })
+        })
+}
+
+/// The committed baseline of a staged ROM.
+fn baseline_text(rom_rel: &str) -> Option<String> {
+    let name = format!("external_coverage__{}.snap", snapshot_id(rom_rel));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// A `sha256:` entry names one dump and no other. Runs without any ROM.
+#[test]
+fn a_known_blank_hash_names_exactly_one_baseline() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let roms: Vec<String> = std::fs::read_dir(dir)
+        .expect("the snapshots directory")
+        .filter_map(|entry| {
+            let path = entry.expect("a directory entry").path();
+            let name = path.file_name()?.to_str()?;
+            if !name.starts_with("external_coverage__") {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).expect("a readable baseline");
+            text.lines()
+                .find_map(|l| l.strip_prefix("rom=").map(str::to_owned))
+        })
+        .collect();
+    let hashes: Vec<_> = KNOWN_BLANK
+        .iter()
+        .filter(|k| k.starts_with("sha256:"))
+        .collect();
+    for entry in hashes {
+        let named = roms.iter().filter(|r| is_known_blank(entry, r)).count();
+        assert_eq!(named, 1, "{entry}");
+    }
+    assert!(is_known_blank("a/b.nes", "a/b.nes"));
+    assert!(!is_known_blank("a/b", "a/b.nes"), "no prefix match");
 }
 
 /// What one ROM's boot check came to (`boot_one`).

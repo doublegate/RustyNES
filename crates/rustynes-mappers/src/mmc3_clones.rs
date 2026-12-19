@@ -43,7 +43,7 @@
 use crate::a12_filter::A12RiseFilter;
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
-use alloc::{boxed::Box, format, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 
 const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
@@ -133,6 +133,8 @@ struct Mmc3Clone {
 
 impl Mmc3Clone {
     const SAVE_LEN: usize = 8 + 10;
+    /// Where [`Self::save`] puts `irq_pending`.
+    const IRQ_PENDING_AT: usize = 16;
 
     fn new(prg_count_8k: usize, chr_count_1k: usize, mirroring: Mirroring) -> Self {
         Self {
@@ -275,7 +277,7 @@ impl Mmc3Clone {
         self.irq_latch = data[13];
         self.irq_reload = data[14] != 0;
         self.irq_enabled = data[15] != 0;
-        self.irq_pending = data[16] != 0;
+        self.irq_pending = data[Self::IRQ_PENDING_AT] != 0;
         self.a12 = A12RiseFilter::from_byte(data[17]);
     }
 }
@@ -331,6 +333,8 @@ pub struct Mmc3CloneMapper {
     /// clones that document WRAM (mapper 52's 7-in-1) put board registers in
     /// the same window, which needs its own per-board decode (core ledger).
     wram: Box<[u8]>,
+    /// The work RAM has no battery, so it is not a save. Mapper 52 only.
+    wram_volatile: bool,
 }
 
 impl Mmc3CloneMapper {
@@ -375,6 +379,7 @@ impl Mmc3CloneMapper {
             } else {
                 Box::new([])
             },
+            wram_volatile: false,
         })
     }
 
@@ -483,10 +488,12 @@ impl Mmc3CloneMapper {
             CloneBoard::M189 => base,
             CloneBoard::M205 => {
                 let block = self.outer as usize & 0x03;
+                // `INES_Mapper_205`'s table: CHR-OR is $000, $080, $100, $180.
+                // Block 3 had block 2's $100 until v3.8.0.
                 if block >= 2 {
-                    (base & 0x7F) | 0x100
+                    (base & 0x7F) | (block << 7)
                 } else {
-                    base | if block == 1 { 0x80 } else { 0 }
+                    base | (block << 7)
                 }
             }
             CloneBoard::M238 => base,
@@ -507,12 +514,26 @@ impl Mapper for Mmc3CloneMapper {
         crate::mapper::debug_rom_slice(&mut self.chr, !self.chr_is_ram)
     }
 
-    // Mapper 245's WRAM is battery-backed; empty on the other clones.
+    // Mapper 245's WRAM is battery-backed, and mapper 52 may have some
+    // (`with_work_ram`); empty on the other clones.
     fn sram(&self) -> &[u8] {
         &self.wram
     }
     fn sram_mut(&mut self) -> &mut [u8] {
         &mut self.wram
+    }
+
+    /// The same RAM, unless the header of a mapper 52 image makes it volatile.
+    fn save_data(&self) -> &[u8] {
+        if self.wram_volatile { &[] } else { &self.wram }
+    }
+
+    fn save_data_mut(&mut self) -> &mut [u8] {
+        if self.wram_volatile {
+            &mut []
+        } else {
+            &mut self.wram
+        }
     }
 
     fn caps(&self) -> MapperCaps {
@@ -637,7 +658,22 @@ impl Mapper for Mmc3CloneMapper {
                     self.core.write_register(addr, value);
                 }
             }
-            CloneBoard::M49 | CloneBoard::M52 | CloneBoard::M205 => {
+            CloneBoard::M52 => match addr {
+                // `INES_Mapper_052` (v3.8.0): bit 7 is "Lock Outer Bank register
+                // until next reset", and the register "overlaps any actual PRG
+                // RAM that may be present", so a write reaches both.
+                0x6000..=0x7FFF => {
+                    if self.outer & 0x80 == 0 {
+                        self.outer = value;
+                    }
+                    if !self.wram.is_empty() {
+                        self.wram[usize::from(addr - 0x6000)] = value;
+                    }
+                }
+                0x8000..=0xFFFF => self.core.write_register(addr, value),
+                _ => {}
+            },
+            CloneBoard::M49 | CloneBoard::M205 => {
                 if (0x6000..=0x7FFF).contains(&addr) {
                     self.outer = value;
                 } else if (0x8000..=0xFFFF).contains(&addr) {
@@ -713,6 +749,14 @@ impl Mapper for Mmc3CloneMapper {
         self.core.a12.tick();
     }
 
+    /// Mapper 52's outer bank register: "Value on reset: $00", which is also
+    /// the only way past its lock bit (v3.8.0).
+    fn reset(&mut self) {
+        if matches!(self.board, CloneBoard::M52) {
+            self.outer = 0;
+        }
+    }
+
     fn irq_pending(&self) -> bool {
         self.core.irq_pending
     }
@@ -757,6 +801,14 @@ impl Mapper for Mmc3CloneMapper {
                 got: data.len(),
             });
         }
+        // 245 has no scanline counter input, so no state it wrote can hold a
+        // pending IRQ. The bus does not poll this board for one (`caps`); the
+        // refusal is the rule that a board takes only values it can produce.
+        if matches!(self.board, CloneBoard::M245) && data[3 + Mmc3Clone::IRQ_PENDING_AT] != 0 {
+            return Err(MapperError::Invalid(String::from(
+                "mapper 245 state holds an IRQ the board cannot raise",
+            )));
+        }
         self.outer = data[1];
         self.outer2 = data[2];
         let mut cursor = 3;
@@ -772,6 +824,19 @@ impl Mapper for Mmc3CloneMapper {
         }
         self.wram.copy_from_slice(&data[cursor..cursor + wram_len]);
         Ok(())
+    }
+}
+
+impl Mmc3CloneMapper {
+    /// Fit 8 KiB of work RAM at `$6000-$7FFF`, for a mapper 52 image whose
+    /// header declares one (v3.8.0). `battery` says whether it is also the save.
+    /// Call it once, on a board fresh from its constructor; an image without the
+    /// declaration keeps the state layout it had.
+    #[must_use]
+    pub fn with_work_ram(mut self, battery: bool) -> Self {
+        self.wram = vec![0u8; 0x2000].into_boxed_slice();
+        self.wram_volatile = !battery;
+        self
     }
 }
 
@@ -1025,7 +1090,7 @@ mod tests {
         assert!(m.caps().irq_source && m.caps().cpu_cycle_hook);
     }
 
-    /// Through v3.7.5 the CHR-RAM in a 245 state was laid out through the
+    /// Through v3.7.6 the CHR-RAM in a 245 state was laid out through the
     /// `$8000` bit 7 swap and the IRQ line could be up, so such a state (version
     /// 3) is refused; the other clones still read theirs.
     #[test]
@@ -1078,6 +1143,21 @@ mod tests {
         assert_eq!(m2.ppu_read(0x2005), 0x5A);
     }
 
+    /// The board cannot raise an IRQ, so a state that holds one is refused and
+    /// changes nothing.
+    #[test]
+    fn m245_refuses_a_state_with_a_pending_irq() {
+        let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
+        let good = m.save_state();
+        let mut bad = good.clone();
+        bad[1] = 0x55; // the outer register, so a partial load would show
+        bad[3 + Mmc3Clone::IRQ_PENDING_AT] = 1;
+        assert!(matches!(m.load_state(&bad), Err(MapperError::Invalid(_))));
+        assert!(!m.irq_pending());
+        assert_eq!(m.save_state(), good);
+        m.load_state(&good).unwrap();
+    }
+
     #[test]
     fn m245_chr_ram_round_trip() {
         let mut m = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
@@ -1086,5 +1166,60 @@ mod tests {
         let mut m2 = new_m245(synth_prg_8k(16), Box::new([]), Mirroring::Vertical).unwrap();
         m2.load_state(&blob).unwrap();
         assert_eq!(m2.ppu_read(0x0010), 0x42);
+    }
+
+    /// `INES_Mapper_205`'s CHR column: `$000`, `$080`, `$100`, `$180`.
+    #[test]
+    fn m205_chr_block_bases() {
+        let mut chr = vec![0u8; 512 * CHR_BANK_1K];
+        for (i, page) in chr.chunks_mut(CHR_BANK_1K).enumerate() {
+            page[0] = i as u8;
+            page[1] = (i >> 8) as u8;
+        }
+        let prg = vec![0u8; 64 * PRG_BANK_8K].into_boxed_slice();
+        let mut m = new_m205(prg, chr.into_boxed_slice(), Mirroring::Vertical).unwrap();
+        m.cpu_write(0x8000, 2);
+        m.cpu_write(0x8001, 5);
+        for block in 0..4u8 {
+            m.cpu_write(0x6000, block);
+            let bank = usize::from(m.ppu_read(0x1000)) | usize::from(m.ppu_read(0x1001)) << 8;
+            assert_eq!(bank, usize::from(block) * 0x80 + 5);
+        }
+    }
+
+    /// `INES_Mapper_052`: bit 7 locks the register until a reset, and work RAM
+    /// under it is written whether it is locked or not.
+    #[test]
+    fn m052_lock_reset_and_work_ram() {
+        let mut prg = vec![0u8; 128 * PRG_BANK_8K];
+        for (i, bank) in prg.chunks_mut(PRG_BANK_8K).enumerate() {
+            bank[0] = i as u8;
+        }
+        let build = || {
+            new_m52(
+                prg.clone().into_boxed_slice(),
+                vec![0u8; 128 * CHR_BANK_1K].into_boxed_slice(),
+                Mirroring::Vertical,
+            )
+            .unwrap()
+        };
+        let mut m = build().with_work_ram(true);
+        m.cpu_write(0x6000, 0x82);
+        assert_eq!(m.cpu_read(0xE000), 63);
+        m.cpu_write(0x6000, 0x04);
+        assert_eq!(m.cpu_read(0xE000), 63, "locked");
+        assert_eq!(m.cpu_read(0x6000), 0x04, "the RAM took it");
+        let blob = m.save_state();
+        let mut n = build().with_work_ram(true);
+        n.load_state(&blob).unwrap();
+        assert_eq!((n.cpu_read(0xE000), n.cpu_read(0x6000)), (63, 0x04));
+        n.cpu_write(0x6000, 0);
+        assert_eq!(n.cpu_read(0xE000), 63, "still locked");
+        m.reset();
+        assert_eq!(m.cpu_read(0xE000), 31);
+
+        let plain = build();
+        assert!(plain.cpu_read_unmapped(0x6000));
+        assert_eq!(plain.save_state().len() + 0x2000, blob.len());
     }
 }

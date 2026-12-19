@@ -108,31 +108,28 @@ pub fn board_to_mapper(board: &str) -> Option<u16> {
     resolve_board(board).map(|(mapper, _)| mapper)
 }
 
-/// The NES 2.0 submapper a board name identifies, or 0 (v3.8.0).
+/// The mapper and NES 2.0 submapper a `MAPR` name resolves to, trying the name
+/// as given and then without its vendor prefix (v3.8.0).
 ///
-/// One board in the table needs one: `UNL-8237A` is mapper 215 submapper 1
-/// (`NESdev` `INES_Mapper_215`). It is looked up from [`UnifImage::board`] when
-/// the header is built rather than stored in that struct, whose public fields
-/// cannot change before v4.0.0.
-fn board_to_submapper(board: &str) -> u8 {
-    resolve_board(board).map_or(0, |(_, name)| u8::from(name == "8237A"))
-}
-
-/// The mapper a `MAPR` name resolves to, with the table name that matched: the
-/// name as given, or without its vendor prefix.
-fn resolve_board(board: &str) -> Option<(u16, String)> {
+/// One board in the table needs a submapper: `UNL-8237A` is mapper 215
+/// submapper 1 (`NESdev` `INES_Mapper_215`); every other name gives 0. The
+/// submapper is looked up from [`UnifImage::board`] when the header is built
+/// rather than stored in that struct, whose public fields cannot change before
+/// v4.0.0.
+fn resolve_board(board: &str) -> Option<(u16, u8)> {
+    let find = |name: &str| lookup_board(name).map(|mapper| (mapper, u8::from(name == "8237A")));
     // Strip the NUL terminator(s) first, THEN trim — otherwise trailing
     // whitespace hidden behind a `\0` (e.g. "NES-NROM \0") would survive.
     let upper = board.trim_end_matches('\0').trim().to_ascii_uppercase();
     // Try the name as-is, then with a leading vendor prefix stripped.
-    if let Some(m) = lookup_board(&upper) {
-        return Some((m, upper));
+    if let Some(found) = find(&upper) {
+        return Some(found);
     }
     for prefix in ["NES-", "HVC-", "UNL-", "BMC-", "BTL-"] {
         if let Some(rest) = upper.strip_prefix(prefix)
-            && let Some(m) = lookup_board(rest)
+            && let Some(found) = find(rest)
         {
-            return Some((m, String::from(rest)));
+            return Some(found);
         }
     }
     None
@@ -261,11 +258,16 @@ fn lookup_board(b: &str) -> Option<u16> {
         "603-5052" => 238,
         "8157" => 301,
         "GK-192" => 58,
-        "SC-127" => 35,
+        // v3.8.0: 90 on the wiki's "UNIF to NES 2.0 Mapping" page; it was 35,
+        // the same ASIC without 90's nametable jumper.
+        "SC-127" => 90,
         "TEK90" => 90,
         "FS304" => 162,
         "NTD-03" => 290,
-        "42IN1RESETSWITCH" => 226,
+        // v3.8.0: 233 on the same page, and on the one local dump, whose games
+        // write 233's two mirroring bits; as 226 the upper one picked a wrong
+        // PRG bank.
+        "42IN1RESETSWITCH" => 233,
         "NOVELDIAMOND9999999IN1" => 201,
         // Sachen (TXC protection / 9602 ASIC).
         "SA-002" => 136,
@@ -299,21 +301,33 @@ fn lookup_board(b: &str) -> Option<u16> {
         // on its own page; the mapping page's 42 is a banked board that its
         // 34 KiB of PRG-ROM cannot be. SMB2J is 304; the larger images that
         // share the name are refused by that board's size check.
+        "SL1632" => 14,
+        "CC-21" => 27,
         "MARIO1-MALEE2" => 55,
+        "H2288" => 123,
         "LH32" => 125,
         "70IN1" | "70IN1B" => 236,
+        "SHERO" => 262,
+        "KOF97" => 263,
+        "YOKO" => 264,
         "T-262" => 265,
+        "CITYFIGHT" => 266,
         "GS-2004" | "GS-2013" => 283,
         "A65AS" => 285,
+        "411120-C" | "K-3088" => 287,
+        "TF1201" => 298,
         "190IN1" => 300,
         "KS7057" => 302,
         "SMB2J" => 304,
         "64IN1NOREPEAT" => 314,
         "EDU2000" => 329,
+        "12-IN-1" => 331,
         "WS" => 332,
         "KS7012" => 346,
         "DREAMTECH01" => 521,
         "LH10" => 522,
+        "T-230" => 529,
+        "AX5705" => 530,
         _ => return None,
     })
 }
@@ -454,7 +468,7 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     if prg_rem != 0 && matches!(img.mapper_id, 55 | 283 | 304) {
         let chip = prg.len() - prg_rem;
         for i in 0..PRG_UNIT - prg_rem {
-            prg.push(prg[chip + i]);
+            prg.push(prg[chip + i % prg_rem]);
         }
     } else if prg_rem != 0 {
         prg.resize(prg.len() + (PRG_UNIT - prg_rem), 0);
@@ -483,7 +497,8 @@ pub fn unif_to_ines(img: &UnifImage) -> Vec<u8> {
     // marker); console type = 0 (NES).
     h[7] = ((((mapper >> 4) & 0x0F) as u8) << 4) | 0x08;
     // mapper bits 8-11, then the submapper in the high nibble.
-    h[8] = (((mapper >> 8) & 0x0F) as u8) | (board_to_submapper(&img.board) << 4);
+    let submapper = resolve_board(&img.board).map_or(0, |(_, submapper)| submapper);
+    h[8] = (((mapper >> 8) & 0x0F) as u8) | (submapper << 4);
     h[9] = (((prg_banks >> 8) & 0x0F) as u8) | ((((chr_banks >> 8) & 0x0F) as u8) << 4);
     // byte 10: PRG-RAM (low nibble) / PRG-NVRAM (high nibble) size shift
     // (size = 64 << shift). NES 2.0 byte 10 is authoritative — the iNES-1.0
@@ -567,11 +582,11 @@ mod tests {
             ("603-5052", 238),
             ("8157", 301),
             ("GK-192", 58),
-            ("SC-127", 35),
+            ("SC-127", 90),
             ("TEK90", 90),
             ("FS304", 162),
             ("NTD-03", 290),
-            ("42IN1RESETSWITCH", 226),
+            ("42IN1RESETSWITCH", 233),
             ("NOVELDIAMOND9999999IN1", 201),
             // Sachen.
             ("SA-002", 136),
@@ -631,27 +646,41 @@ mod tests {
             ("UNL-BB", 108),
             // Families the same batch adds.
             ("BTL-MARIO1-MALEE2", 55), // its own page, not the mapping page's 42
+            ("UNL-SL1632", 14),
+            ("UNL-CC-21", 27),
+            ("UNL-H2288", 123),
             ("UNL-LH32", 125),
             ("BMC-70in1", 236),
             ("BMC-70in1B", 236),
+            ("UNL-SHERO", 262),
+            ("UNL-KOF97", 263),
+            ("UNL-YOKO", 264),
             ("BMC-T-262", 265),
+            ("UNL-CITYFIGHT", 266),
             ("BMC-GS-2004", 283),
             ("BMC-GS-2013", 283),
             ("BMC-A65AS", 285),
+            ("BMC-411120-C", 287),
+            ("BMC-K-3088", 287),
+            ("UNL-TF1201", 298),
             ("BMC-190in1", 300),
             ("UNL-KS7057", 302),
             ("UNL-SMB2J", 304),
             ("BMC-64in1NoRepeat", 314),
             ("UNL-EDU2000", 329),
+            ("BMC-12-IN-1", 331),
             ("BMC-WS", 332),
             ("UNL-KS7012", 346),
             ("DREAMTECH01", 521),
             ("UNL-LH10", 522),
+            ("UNL-T-230", 529),
+            ("UNL-AX5705", 530),
         ];
         for &(board, mapper) in cases {
             assert_eq!(board_to_mapper(board), Some(mapper), "{board}");
             assert!(
-                crate::mapper_tier(mapper, board_to_submapper(board)).is_some(),
+                resolve_board(board)
+                    .is_some_and(|(mapper, sub)| crate::mapper_tier(mapper, sub).is_some()),
                 "{board} must name a mapper `parse` builds"
             );
         }

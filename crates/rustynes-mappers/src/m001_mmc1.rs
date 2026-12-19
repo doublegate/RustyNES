@@ -28,6 +28,10 @@
 //! the Sharp variant). NES 2.0 submapper 5 selects SEROM/SHROM/SH1ROM (no
 //! PRG-RAM), but at the level of MMC1 register semantics those are
 //! observationally equivalent.
+//!
+//! Two boards need more than that (v3.8.0, [`Mmc1Variant`], both `BestEffort`):
+//! the MMC1A of mapper 155, and mapper 1 submapper 7, the Kaiser KS-7058, which
+//! old headers call mapper 171.
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
@@ -50,6 +54,25 @@ const SAVE_STATE_VERSION: u8 = 2;
 const PRG_OUTER_256K: usize = 0x4_0000;
 /// One PRG-RAM bank.
 const PRG_RAM_BANK_8K: usize = 0x2000;
+
+/// Which chip or board wiring an [`Mmc1`] models (v3.8.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mmc1Variant {
+    /// The MMC1B and later, on an ordinary board (mapper 1).
+    #[default]
+    Standard,
+    /// Mapper 155, the MMC1A (`MMC1.md`, "Hardware"): "PRG-RAM is always
+    /// enabled at $6000-$7FFF. Bit 4 of $E000 causes bit 3 to directly control
+    /// PRG-ROM A17 instead of going through the fixed bank logic."
+    ///
+    /// The bit is the chip's. SNROM's other RAM enable, CHR bank bit 4, is the
+    /// board's and stays.
+    Mmc1A,
+    /// Mapper 1 submapper 7, the Kaiser KS-7058 (`MMC1.md`): "the KS 203 MMC1
+    /// clone, but with hard-wired nametable arrangement". The header gives the
+    /// arrangement and control bits 1-0 do nothing.
+    HardwiredNametables,
+}
 
 /// MMC1 mapper.
 pub struct Mmc1 {
@@ -86,6 +109,12 @@ pub struct Mmc1 {
     /// peek of CHR (`Bus::debug_peek_ppu`) goes through `ppu_read` and must
     /// not change CPU-side banking (PR #550 review).
     chr_a12_high: bool,
+
+    /// Board identity, fixed at construction; not save-state.
+    variant: Mmc1Variant,
+    /// The header's mirroring, which [`Mmc1Variant::HardwiredNametables`]
+    /// keeps.
+    header_mirroring: Mirroring,
 }
 
 impl Mmc1 {
@@ -162,7 +191,17 @@ impl Mmc1 {
             last_write_cycle: u64::MAX,
             cpu_cycle: 0,
             chr_a12_high: false,
+            variant: Mmc1Variant::Standard,
+            header_mirroring: initial_mirroring,
         })
+    }
+
+    /// Select the chip revision or board wiring (v3.8.0). Call it once, on a
+    /// board fresh from [`Self::new`].
+    #[must_use]
+    pub const fn with_variant(mut self, variant: Mmc1Variant) -> Self {
+        self.variant = variant;
+        self
     }
 
     /// An MMC1 used only as a register file by a board that decodes the
@@ -287,6 +326,9 @@ impl Mmc1 {
             .saturating_sub(outer / PRG_BANK_16K)
             .clamp(1, PRG_OUTER_256K / PRG_BANK_16K);
         let prg_bank = self.prg & 0x0F;
+        // MMC1A with bit 4 set: the fixed bank takes A17 from bit 3.
+        let a17_bypass = self.variant == Mmc1Variant::Mmc1A && self.prg & 0x10 != 0;
+        let a17 = usize::from(prg_bank & 0x08);
 
         let (bank_low, bank_high): (usize, usize) = match prg_mode {
             0 | 1 => {
@@ -294,6 +336,8 @@ impl Mmc1 {
                 let bl = (prg_bank & 0x0E) as usize;
                 (bl, bl + 1)
             }
+            2 if a17_bypass => (a17, prg_bank as usize),
+            3 if a17_bypass => (prg_bank as usize, a17 | 0x07),
             2 => {
                 // First bank fixed to bank 0; second selectable
                 (0, prg_bank as usize)
@@ -322,7 +366,10 @@ impl Mmc1 {
             // 8 KiB CHR bank: CHR0 selects, low bit forced to 0.
             let bank_count = (self.chr.len() / CHR_BANK_8K).max(1);
             let bank = ((self.chr0 as usize) >> 1) % bank_count;
-            bank * CHR_BANK_8K + (addr as usize & (CHR_BANK_8K - 1))
+            // 4 KiB of CHR is half a bank, and repeats (v3.8.0). Every size is a
+            // multiple of 4 KiB, so the mask is one of two.
+            let size = CHR_BANK_8K.min(self.chr.len());
+            bank * CHR_BANK_8K + (addr as usize & (size - 1))
         } else {
             // 4 KiB banks
             let bank_count = (self.chr.len() / CHR_BANK_4K).max(1);
@@ -359,7 +406,7 @@ impl Mmc1 {
     /// same CHR bit 4 is PRG A18, and on SOROM / SXROM (> 8 KiB PRG-RAM) the
     /// board wires the S bits instead, so neither is a RAM enable there.
     fn prg_ram_disabled(&self) -> bool {
-        if self.prg & 0x10 != 0 {
+        if self.prg & 0x10 != 0 && self.variant != Mmc1Variant::Mmc1A {
             return true;
         }
         let snrom = self.chr_is_ram
@@ -555,7 +602,16 @@ impl Mapper for Mmc1 {
         self.cpu_cycle = self.cpu_cycle.wrapping_add(1);
     }
 
+    /// The KS-7058's arrangement is wired; every other board's is the
+    /// control register's.
+    fn has_hardwired_mirroring(&self) -> bool {
+        self.variant == Mmc1Variant::HardwiredNametables
+    }
+
     fn current_mirroring(&self) -> Mirroring {
+        if self.variant == Mmc1Variant::HardwiredNametables {
+            return self.header_mirroring;
+        }
         match self.control & 0x03 {
             0 => Mirroring::SingleScreenA,
             1 => Mirroring::SingleScreenB,
@@ -566,8 +622,17 @@ impl Mapper for Mmc1 {
 
     fn debug_info(&self) -> crate::mapper::MapperDebugInfo {
         let mut info = crate::mapper::MapperDebugInfo {
-            mapper_id: 1,
-            name: "MMC1".into(),
+            mapper_id: if self.variant == Mmc1Variant::Mmc1A {
+                155
+            } else {
+                1
+            },
+            name: match self.variant {
+                Mmc1Variant::Standard => "MMC1",
+                Mmc1Variant::Mmc1A => "MMC1A (155)",
+                Mmc1Variant::HardwiredNametables => "KS 203, wired nametables (1.7)",
+            }
+            .into(),
             mirroring: crate::mapper::mirroring_name(self.current_mirroring()),
             ..Default::default()
         };
@@ -696,6 +761,82 @@ mod tests {
                 m.notify_cpu_cycle();
             }
             m.cpu_write(addr, bit);
+        }
+    }
+
+    /// `MMC1.md`, "Hardware": on the MMC1A the RAM is always enabled, and PRG
+    /// register bit 4 makes bit 3 the fixed bank's A17. On the MMC1B the same
+    /// bit turns the RAM off and the fixed bank is the last.
+    #[test]
+    fn mmc1a_ram_and_fixed_bank_bypass() {
+        let build = |v| {
+            Mmc1::new(synth_prg(16), synth_chr(8), Mirroring::Vertical, 0)
+                .unwrap()
+                .with_variant(v)
+        };
+        let (mut a, mut b) = (build(Mmc1Variant::Mmc1A), build(Mmc1Variant::Standard));
+        a.cpu_write(0x6000, 0x5A);
+        for (prg, low, fixed_last) in [(0x03u8, 3u8, 15u8), (0x13, 3, 7), (0x1B, 11, 15)] {
+            write5(&mut a, 0x8000, 0x0E);
+            write5(&mut a, 0xE000, prg);
+            assert!(!a.cpu_read_unmapped(0x6000), "{prg:#04x}");
+            assert_eq!(a.cpu_read(0x6000), 0x5A);
+            assert_eq!((a.cpu_read(0x8000), a.cpu_read(0xC000)), (low, fixed_last));
+        }
+        // Mode 2 fixes $8000: bank 0, or 8 through A17.
+        write5(&mut a, 0x8000, 0x0A);
+        assert_eq!((a.cpu_read(0x8000), a.cpu_read(0xC000)), (8, 11));
+        write5(&mut a, 0xE000, 0x0B);
+        assert_eq!((a.cpu_read(0x8000), a.cpu_read(0xC000)), (0, 11));
+        write5(&mut b, 0x8000, 0x0E);
+        write5(&mut b, 0xE000, 0x13);
+        assert!(b.cpu_read_unmapped(0x6000));
+        assert_eq!(b.cpu_read(0xC000), 15);
+        assert_eq!(a.debug_info().mapper_id, 155);
+    }
+
+    /// Submapper 7: the header's arrangement holds whatever control says, and
+    /// the rest of the chip is unchanged.
+    #[test]
+    fn submapper_7_has_wired_nametables() {
+        for wired in [Mirroring::Vertical, Mirroring::Horizontal] {
+            let mut m = Mmc1::new(synth_prg(4), synth_chr(8), wired, 0)
+                .unwrap()
+                .with_variant(Mmc1Variant::HardwiredNametables);
+            for control in 0x0C..=0x0F {
+                write5(&mut m, 0x8000, control);
+                assert_eq!(m.current_mirroring(), wired);
+            }
+            assert!(m.has_hardwired_mirroring());
+            write5(&mut m, 0xE000, 2);
+            assert_eq!((m.cpu_read(0x8000), m.cpu_read(0xC000)), (2, 3));
+        }
+    }
+
+    /// The variant is the board's, not the state's: both still load what the
+    /// ordinary MMC1 writes, byte for byte.
+    #[test]
+    fn variants_share_the_state_layout() {
+        let build = |v| {
+            Mmc1::new(synth_prg(16), synth_chr(8), Mirroring::Horizontal, 0)
+                .unwrap()
+                .with_variant(v)
+        };
+        for v in [Mmc1Variant::Mmc1A, Mmc1Variant::HardwiredNametables] {
+            let mut m = build(v);
+            write5(&mut m, 0xE000, 0x15);
+            m.cpu_write(0x6001, 0x42);
+            m.ppu_write(0x2001, 0x77);
+            let blob = m.save_state();
+            assert_eq!(blob.len(), build(Mmc1Variant::Standard).save_state().len());
+            let mut n = build(v);
+            n.load_state(&blob).unwrap();
+            assert_eq!(n.save_state(), blob);
+            assert_eq!((n.cpu_read(0x8000), n.ppu_read(0x2001)), (5, 0x77));
+            let before = build(v).save_state();
+            let mut bad = build(v);
+            assert!(bad.load_state(&blob[..blob.len() - 1]).is_err());
+            assert_eq!(bad.save_state(), before);
         }
     }
 
@@ -1132,5 +1273,28 @@ mod tests {
             probe.load_state(&edge).is_ok(),
             "count 4, shift $1F is a real state"
         );
+    }
+
+    /// 4 KiB of CHR-ROM is half of the default 8 KiB bank; it repeats (PR #781
+    /// review: it was read past its end). The header can declare it only in NES
+    /// 2.0's exponent form.
+    #[test]
+    fn four_kib_of_chr_rom_fills_both_pattern_tables() {
+        for mapper in [1u16, 155, 171] {
+            let mut rom = vec![0u8; 16 + 2 * 0x4000 + CHR_BANK_4K];
+            rom[..4].copy_from_slice(b"NES\x1a");
+            rom[4] = 2;
+            rom[5] = 0x30; // 2^12
+            rom[6] = (mapper as u8) << 4;
+            rom[7] = (mapper as u8 & 0xF0) | 0x08;
+            rom[9] = 0xF0; // CHR-ROM in exponent form
+            let last = rom.len() - 1;
+            rom[last] = 0x77;
+            let (_, mut m) = crate::parse(&rom).unwrap();
+            assert_eq!(m.ppu_read(0x0FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.ppu_read(0x1FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.ppu_peek(0x1FFF), 0x77, "mapper {mapper}");
+            assert_eq!(m.chr_phys(0x1FFF), Some(0x0FFF), "mapper {mapper}");
+        }
     }
 }
