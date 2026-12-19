@@ -312,6 +312,39 @@ class Scan(unittest.TestCase):
             {(f"crates/x/src/table.{e}", "TetaNES") for e in ("txt", "tsv")}, self.found()
         )
 
+    def test_every_wording_that_says_whose_design_it_is(self) -> None:
+        # A new gap is a new row: (found, the comment).
+        for n, (want, words) in enumerate(
+            (
+                # As `nsf.rs` puts it, which the first patterns all missed.
+                ({"Mesen", "FCEUX", "rustico"}, "follows the Mesen2 / FCEUX / rustico approach: a"),
+                ({"GeraNES"}, "Following `GeraNES`, the window has two rows."),
+                ({"puNES"}, "The order of the writes followed puNES."),
+                ({"GeraNES"}, "a panel in the style of the `GeraNES` emulator's"),
+                ({"BizHawk"}, "a search in the spirit of `BizHawk`'s own"),
+                ({"Mesen"}, "decays to a fixed value (à la Mesen2's option)"),
+                ({"GeraNES"}, "GeraNES-inspired muted palette"),
+                ({"Mesen"}, "Clean-room analogue of Mesen2's `RecordMovieFrom`."),
+                ({"puNES"}, "extends the drive model, after `puNES`, in cycles"),
+                ({"MAME"}, "Named after the MAME driver."),
+                ({"BizHawk"}, "makes it programmable (the `BizHawk` `TAStudioLuaLibrary` model)"),
+                ({"FCEUX", "BizHawk"}, "a frame at a time (the FCEUX / BizHawk model)"),
+                ({"Mesen"}, 'its own settings, the Mesen2 "per-game config" idea'),
+                ({"GeraNES"}, "Read = blue, write = red (`GeraNES` convention)."),
+                ({"BizHawk"}, "the `BizHawk` atomic-edit pattern"),
+                ({"GeraNES"}, "Reference: `GeraNESApp.EventViewerWindowUI.inl`"),
+                # Not about whose design it is.
+                (set(), "Mesen2 models the latch, and so does the console."),
+                (set(), "After 150 ms Mesen2 declares the peer stalled."),
+                (set(), "a follow-up compares it with Mesen2"),
+                (set(), "The model is ours. Mesen2 was not asked."),
+                (set(), "FCEUX agrees. The design is in the wiki."),
+            )
+        ):
+            name = f"crates/x/src/d{n}.rs"
+            self.put(name, f"// {words}\n")
+            self.assertEqual({e for f, e in self.found() if f == name}, want, words)
+
     def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
         self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")
         self.assertEqual(self.found(), {("crates/x/src/a.rs", "Mesen")})

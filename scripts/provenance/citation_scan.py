@@ -16,7 +16,8 @@ lines is one text):
   path    a C / C++ / C# / HDL source-file name (`NesApu.cpp`, `rtl/apu.sv`)
   member  a `_camelCase` identifier, the private-member style of the C++ and C# emulators
   symbol  a `Class::Member` next to an emulator's name
-  claim   "ported from", "mirrors", "derived from" and the like next to an emulator's name
+  claim   "ported from", "mirrors", "derived from", "follows", "in the style of", "the X approach"
+          and the like next to an emulator's name
 
 A block that names no emulator is reported as `unnamed` for a path or a member alone.
 
@@ -69,6 +70,7 @@ EMULATORS = {
     "NES_MiSTer": ("NES_MiSTer", "fpganes"),
     "Nintendulator": ("Nintendulator",),
     "NSFPlay": ("NSFPlay", "nsfplay"),
+    "rustico": ("rustico",),
 }
 
 
@@ -82,7 +84,8 @@ def _alternatives(spellings: tuple[str, ...]) -> str:
 _AFTER = r"(?![a-z0-9_])"
 EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in EMULATORS.items()}
 
-PATH_RE = re.compile(r"(?<![\w.])[\w/]*\w\.(?:cpp|cxx|cc|hpp|hxx|cs|c|h)(?![\w(.])")
+# A base name may hold dots: `GeraNESApp.MenuUI.inl`.
+PATH_RE = re.compile(r"(?<![\w.])[\w/]*\w(?:\.\w+)*\.(?:cpp|cxx|cc|hpp|hxx|inl|cs|c|h)(?![\w(.])")
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
 # the MiSTer framework's.
 HDL_RE = re.compile(r"(?<![\w.])[\w/]*\w\.(?:sv|v)(?![\w(.])")
@@ -93,9 +96,20 @@ CLAIM_RE = re.compile(
     r"\b(?:port(?:ed)?\s+(?:of|from)|mirrors|mirrored\s+from|derived\s+from|transcribed"
     r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit"
     r"|(?:taken|sourced|vendored|lifted|mined|extracted)\s+from|comes?\s+from|derives?\s+from"
-    r"|based\s+on|modelled\s+(?:on|after))\b",
+    r"|based\s+on|modelled\s+(?:on|after)"
+    # Whose design it is, said without a word for copying (`nsf.rs`: "follows the Mesen2 / FCEUX
+    # / rustico approach"). "-style" and "-class" are left out: they compare features.
+    r"|follow(?:s|ed|ing)?(?!-)|in\s+the\s+(?:style|spirit|manner)\s+of|à\s+la"
+    r"|inspired|inspiration|clean-room)\b",
     re.IGNORECASE,
 )
+# The same, where the claim is the noun after the name: "the BizHawk atomic-edit pattern". Singular
+# only: "Mesen2 models the latch" says what that emulator does.
+NOUN_RE = re.compile(
+    r"[^.;:()|]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b"
+)
+# ... or where only its place tells "after" from a time: "the drive model, after `puNES`".
+AFTER_NAME_RE = re.compile(r"\bafter\s+(?:the\s+)?[`*]*$")
 # A credit: one emulator, or several joined by "/", ",", "and" or "or", then a licence in
 # parentheses. A disclaimer: a negation, at most a few linking words, and such a list.
 _ONE = (
@@ -248,6 +262,11 @@ def signals(text: str, ours: frozenset[str] = frozenset()) -> dict[str, list[str
         for c in CLAIM_RE.finditer(text):
             if any(c.start() - e < CLAIM_REACH and b - c.end() < CLAIM_REACH for b, e in spans):
                 found.append(f"claim {c.group()}")
+        for b, e in spans:
+            if m := NOUN_RE.match(text, e):
+                found.append(f"claim {m.group().split()[-1]}")
+            if AFTER_NAME_RE.search(text, 0, b):
+                found.append("claim after")
         if found:
             out[emu] = found
     return out

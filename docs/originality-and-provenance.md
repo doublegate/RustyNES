@@ -745,7 +745,8 @@ under `docs/`. It reads only files tracked here, and no emulator source was
 opened for it.
 
 It leaves out what a `// Provenance:` header or a table row in this document
-already names. What remained (153 pairs of a file and an emulator) was triaged
+already names. What remained at first (153 pairs of a file and an emulator; 49 more
+with the second pass below) was triaged
 from our own comments into `scripts/provenance/citation_reviewed.tsv`, one line
 and one reason each, for human review. CI runs the scan on every change and
 fails on a citation that is in neither place, and on a listed one that
@@ -765,7 +766,7 @@ is the maintainer's decision.**
 | --- | --- | --- |
 | `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | The per-game correction table is "vendored from TetaNES (MIT OR Apache-2.0, (c) 2021 Luke Petherbridge)", as the file itself says. `NOTICE` and section 1 credit TetaNES for the length counter only, and `REUSE.toml` labels the table DoubleGate's, GPL-3.0-or-later |
 | `crates/rustynes-frontend/src/genie_database_full.tsv`, `crates/rustynes-frontend/src/genie_database_headerless.tsv` | libretro-database (not an emulator) | The Game Genie codes are "ingested from the openly-licensed libretro-database cheat files"; neither `NOTICE` nor `REUSE.toml` names it, and the licence is not stated |
-| `crates/rustynes-mappers/src/bmc_simple.rs`, `crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs`, `crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs`, `crates/rustynes-mappers/src/m136_sachen_3011.rs` | Mesen2 | The v1.6.0 and v1.7.0 batch files these boards came from were "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki". The files say "verified against" and have no header |
+| `crates/rustynes-mappers/src/bmc_simple.rs`, `crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs`, `crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs`, `crates/rustynes-mappers/src/m136_sachen_3011.rs` | Mesen2 | The v1.6.0 and v1.7.0 batch files these boards came from were "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki". The files say "verified against" and have no header. For mapper 136 and the seven boards of `bmc_simple.rs` the record is firmer: until the batch file was split in v2.2.3 (`2db927c7`) its module doc gave each its own line, "Ported from `Mesen2 ...`", naming the file (`Sachen_136.h` and `TxcChip.h`, `Waixing164.h`, `Bs5.h`, `Bmc810544CA1.h`, `Bmc60311C.h`, `Bmc830425C4391T.h`, `BmcK3046.h`, `BmcG146.h`). The split dropped those lines |
 | `crates/rustynes-cpu/src/cpu.rs` | TriCNES | The second interrupt poll of a page-crossing branch is cited to `Emulator.cs` at a commit; the header names Mesen2 only |
 | `crates/rustynes-ppu/src/ppu.rs` | ares | The palette backdrop override "mirrors" Mesen2 and the ares output stage; the header does not name ares |
 | `crates/rustynes-mappers/src/mapper.rs` | MAME | Quotes one line of the `vsnes.cpp` memory map; the file has no header. The licence question is the one `vs_db.rs` has above |
@@ -785,7 +786,63 @@ from", "vendored from", "modelled on"), reads data tables (`.txt`, `.tsv`), and 
 only the `// Provenance:` comment itself for a header, not the module doc under it.
 `--check` also fails when a header and section 1 disagree about whom a file credits.
 
-**What it still misses.** A citation in wording none of its patterns match, a
-second citation of an emulator already listed for the same file, text inside
-code strings, and `to-dos/`, `CHANGELOG.md` and `.github/`. A clean run says
-only that nothing new matched.
+### Found by the wider scan: whose design it is (second pass, v3.8.0)
+
+The NSF player says that it "follows the Mesen2 / FCEUX / rustico approach", and the
+scan did not report it: it looked for words of copying ("ported from", "mirrors"), and
+it did not know rustico. It now also reads "follows", "in the style of", "in the spirit
+of", "à la", "inspired", "clean-room", "after X", and a noun behind the name ("the
+BizHawk pattern", "the Mesen2 approach"). That raised 49 more pairs, 20 of them
+questions, below. **Nothing was attributed, reworded or removed for them.**
+
+`header_editor.rs` and `zwinder.rs` (above) are the precedent: there our comment was
+vague, but a plan or research report named the source file it was mined from, and the
+file was attributed on uncertainty. So the rows say what our plans name. Those plans
+predate the firewall, when the reference sources were in the working tree.
+
+| File | Emulator | What our text says, and the question |
+| --- | --- | --- |
+| `crates/rustynes-mappers/src/nsf.rs` | Mesen2; FCEUX; rustico | "Follows the Mesen2 / FCEUX / rustico approach" (a synthetic 6502 driver behind the vectors), and pads a banked image as "(rustico/Mesen2)". The v1.1.0 plan's references are Mesen2's `NsfLoader.h`, `NsfeLoader.h`, `NsfMapper.h` and `NsfPpu.h`; for FCEUX and rustico no file is named. Our text is the same since the file was added (`37abdcdc`). No header, section 1 row or `NOTICE` entry |
+| `crates/rustynes-frontend/src/shader_pass.rs`, `crates/rustynes-frontend/src/debugger/settings_panel.rs`, `crates/rustynes-frontend/src/icons.rs`, `crates/rustynes-frontend/src/debugger/input_miniatures_panel.rs`, `crates/rustynes-frontend/src/debugger/hd_pixel_panel.rs`, `crates/rustynes-frontend/src/app.rs` | GeraNES | **Citations that were reworded.** v2.3.0 (`be4fbef0`, 2026-08-05) took the source names out of these comments; `ui_shell.rs` lost some too. See the table below |
+| `crates/rustynes-frontend/src/debugger/event_panel.rs` | GeraNES | "`GeraNES`-class" viewer, its `341 x 312` grid and colour convention; the v1.5.0 plan's reference is `GeraNESApp.EventViewerWindowUI.inl` |
+| `crates/rustynes-script/src/tastudio.rs`, `crates/rustynes-script/src/types.rs`, `crates/rustynes-script/src/lib.rs` | BizHawk; FCEUX | "The `BizHawk` `TAStudioLuaLibrary` model", "the atomic-edit pattern", "the FCEUX / BizHawk model". The v1.7.0 plan gives `TAStudioLuaLibrary.cs` as the source; the v1.1.0 plan says to model the API on Mesen2's `LuaApi.cpp` and FCEUX's `lua-engine.cpp`. Names of a public scripting API are not listed (above); whether the code behind them was modelled on those files is the question, as for ADR 0016 |
+| `crates/rustynes-frontend/src/basic_bot.rs`, `crates/rustynes-frontend/src/input_macros.rs` | BizHawk; FCEUX | "In the spirit of `BizHawk`'s Basic Bot"; "the FCEUX / `BizHawk` pattern tooling". The v1.7.0 research report that `header_editor.rs` and `zwinder.rs` rest on gives `tools/BasicBot/` and `tools/Macros/MacroInput.cs` |
+| `crates/rustynes-core/src/movie.rs` | Mesen2 | "Clean-room analogue of Mesen2's `RecordMovieFrom`"; the code side of the ADR 0008 row above |
+| `crates/rustynes-core/src/bus.rs` | MAME | "The fully-shared MAME model" of the Vs. DualSystem RAM; the code side of the `vs_dualsystem.rs` row above. The header does not name MAME |
+| `crates/rustynes-apu/src/dmc.rs` | TriCNES | `bump_timer_phase` is explained by what TriCNES does to `APU_ChannelTimer_DMC`, an identifier of its source. Section 1 credits TriCNES in `apu.rs`, not here |
+| `docs/release-notes/v2.6.0.md`, `crates/rustynes-mappers/src/fds.rs` | Mesen2; FCEUX | Calls the disk's synthesized wire image with a gap-skip "the standard Mesen/FCEUX model". `fds.rs` says no such thing and its header names puNES's timing table only |
+
+**What v2.3.0 reworded.** The commit message does not mention it, and nothing put the
+names back into the code. The present wording ("as the reference emulator also does", "observed as a
+black-box oracle", "no code copied") is not what the files said when the code was written,
+so it is no evidence about where the code came from.
+
+| File | Before `be4fbef0` | After |
+| --- | --- | --- |
+| `shader_pass.rs` | "GeraNES `ShaderPass`-inspired"; "Mirrors GeraNES' `ShaderPass::Parameter`"; the parser "mirrors GeraNES' `parseShaderParameters` (`GeraNESApp.ShaderWindowUI.inl`)" | "following the RetroArch multi-pass shader-preset model, as the `GeraNES` reference emulator also does"; "follows RetroArch's documented `#pragma parameter` convention" |
+| `settings_panel.rs` | "mirrors `GeraNES`' `ShaderWindowUI.inl`" | "in the style of the `GeraNES` reference emulator's, independently built on egui" |
+| `icons.rs` | "mirroring the `GeraNES` `withMenuIcon` model"; the glyphs `GeraNES` "uses in `FontAwesomeIcons.h`" | "following the common icon-before-each-menu-item convention (as the `GeraNES` reference emulator also does)" |
+| `input_miniatures_panel.rs` | "Reference: `GeraNES/.../GeraNESApp.InputMiniaturesOverlayUI.inl` (UX/layout intent only; this is an independent Rust/egui reimplementation)" | the file name gone, "no code copied" added |
+| `hd_pixel_panel.rs` | "Reference: `GeraNES/.../GeraNESApp.ModPixelInspectorWindowUI.inl`" | the file name gone, "no code copied" |
+| `app.rs` | "Mirrors `GeraNES` `replayInteractionLocked` / `replayRecordingActive`" | "applies an equivalent replay-interaction lockout (observed as a black-box oracle ...)" |
+| `ui_shell.rs` | "mirroring GeraNES `MenuUI.inl`", `netplayRomChangeRestricted`, `replayInteractionLocked`, `replayRecordingActive` | "the `GeraNES` reference emulator's menu-gating behavior"; two later citations keep their identifiers |
+
+**What only our plans say.** These files name no source, or only a file format, but a
+plan gave an emulator's source file as the reference for the feature. Nothing else is
+known; the question is one for all of them, whether that alone asks for a credit.
+`crates/rustynes-core/src/legacy_movie.rs` (`FcmImport.cs`, `FmvImport.cs`, FCEUX
+`movie.cpp`), `genie_encode.rs` (FCEUX `GameGenie.cpp`), `symbols.rs`
+(`GeraNESApp.h`), the per-channel gain (`GeraNESApp.MenuUI.inl`), the breakpoints and
+trace logger (Mesen2 `BreakpointManager.h`, `NesTraceLogger.h`;
+`GeraNESApp.CpuBreakpointsWindowUI.inl`), the PPU viewer
+(`GeraNESApp.PpuViewerWindowUI.inl`), `assembler.rs` (Mesen2 `Base6502Assembler.cpp`,
+though its opcode table is built from our own disassembler) and `crt.rs` (TetaNES's
+CRT-EasyMode shader, itself from libretro).
+
+**What it still misses.** A citation in wording none of its patterns match
+("X-style" and "X-class" are left out on purpose: they compare features), a second
+citation of an emulator already listed for the same file, text inside code strings, and
+`to-dos/`, `CHANGELOG.md` and `.github/`. It reads the present text only, so it cannot
+see a citation that was reworded or deleted before it existed; the table above came from
+a search of the history for source names that no longer appear. A clean run says only
+that nothing new matched.
