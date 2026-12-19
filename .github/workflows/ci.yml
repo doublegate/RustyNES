@@ -1422,7 +1422,10 @@ jobs:
     needs: [changes, setup]
     if: ${{ needs.changes.outputs.code == 'true' && needs.setup.outputs.heavy == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # Usually 15 to 23 minutes. The same commit hit a 45-minute limit three times
+    # on 2026-12-19 with every test group 2 to 3 times slower, crates the change
+    # cannot reach included, and no failure.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
