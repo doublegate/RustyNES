@@ -1498,9 +1498,7 @@ impl MluaBackend {
         self.lua.remove_hook();
         self.budget_tripped.set(false);
         #[cfg(feature = "lua-debug")]
-        if let Some(d) = &self.debugger {
-            d.end_entry();
-        }
+        self.end_debug_entry();
     }
 
     /// Run a host-fired callback dispatch under the instruction budget. Before
@@ -1663,6 +1661,19 @@ impl MluaBackend {
         let state = std::sync::Arc::new(crate::lua_debug::State::new(fns, engine.log.clone()));
         engine.debugger = Some(state.clone());
         Ok((engine, crate::lua_debug::LuaDebugger(state)))
+    }
+
+    /// Tell the debugger that a script entry has returned (`State::end_entry`).
+    #[cfg(feature = "lua-debug")]
+    fn end_debug_entry(&self) {
+        if let Some(d) = &self.debugger {
+            let driver = self
+                .driver
+                .borrow()
+                .as_ref()
+                .and_then(|k| self.lua.registry_value::<mlua::Thread>(k).ok());
+            d.end_entry(driver.as_ref());
+        }
     }
 
     /// See [`crate::ScriptEngine::has_frame_entry`]: every registry `on_frame`
@@ -2442,9 +2453,7 @@ impl VmBackend for MluaBackend {
         lua.remove_hook();
         self.budget_tripped.set(false);
         #[cfg(feature = "lua-debug")]
-        if let Some(d) = &self.debugger {
-            d.end_entry();
-        }
+        self.end_debug_entry();
         result.map_err(ScriptError::from)
     }
 

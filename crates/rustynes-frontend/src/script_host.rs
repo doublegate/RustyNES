@@ -1094,6 +1094,8 @@ fn ws_connect(url: &str, allow: &[String]) -> Result<WsSocket, String> {
     stream
         .set_read_timeout(Some(WS_CONNECT_TIMEOUT))
         .map_err(|e| e.to_string())?;
+    // This one stays: a write the peer leaves blocked that long ends the socket.
+    // It is no deadline for a peer that stops reading while writes still fit.
     stream
         .set_write_timeout(Some(WS_CONNECT_TIMEOUT))
         .map_err(|e| e.to_string())?;

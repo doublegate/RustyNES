@@ -124,6 +124,9 @@ pub struct Tracer {
     /// The value the program last loaded `S` with while no call was on the
     /// shadow stack: where its stack starts. Loading it again is a reset.
     home: Option<u8>,
+    /// Where on [`Self::sp`]'s scale the stack was when `TSX` last read each
+    /// value of `S`.
+    saved: [Option<i32>; 256],
     calls: Vec<Call>,
     writes: Vec<ApuWrite>,
     frames: u64,
@@ -143,6 +146,7 @@ impl Tracer {
             stack: Vec::new(),
             sp: i32::from(nes.cpu().s),
             home: None,
+            saved: [None; 256],
             calls: Vec::new(),
             writes: Vec::new(),
             frames: 0,
@@ -230,6 +234,9 @@ impl Tracer {
         // `$9B` and `$BB`; see `loaded_sp`). On an interrupt step the opcode at
         // `pc` did not run.
         let sp_before = self.sp;
+        if entered.is_none() && opcode == 0xBA {
+            self.saved[usize::from(s_before)] = Some(self.sp);
+        }
         if entered.is_none() && matches!(opcode, 0x9A | 0x9B | 0xBB) {
             self.sp = self.loaded_sp(s_after);
         } else {
@@ -259,8 +266,8 @@ impl Tracer {
     /// Before any wrap that is `s` itself, however far the jump: a deep stack
     /// abandoned for `$FF` is ordinary. After one, several places have the low
     /// byte `s`. The value the stack started from is the start again, with every
-    /// call abandoned; any other was saved from the stack or worked out from it,
-    /// so it is the place nearest to where the stack is now.
+    /// call abandoned. One `TSX` read is that place again. Any other
+    /// was worked out from the stack, and is the place nearest to where it is.
     fn loaded_sp(&mut self, s: u8) -> i32 {
         let there = i32::from(s);
         if self.stack.is_empty() {
@@ -269,7 +276,8 @@ impl Tracer {
         if self.home == Some(s) || (0..0x100).contains(&self.sp) {
             return there;
         }
-        there + (self.sp - there + 0x80).div_euclid(0x100) * 0x100
+        self.saved[usize::from(s)]
+            .unwrap_or_else(|| there + (self.sp - there + 0x80).div_euclid(0x100) * 0x100)
     }
 
     fn push(&mut self, kind: CallKind, target: u16, frame: u64, sp_entry: i32) {
@@ -455,6 +463,8 @@ fn writes_two_channels(t: &Tracer, routine: u16) -> bool {
     let mut channels: BTreeMap<u32, u8> = BTreeMap::new();
     for w in &t.writes {
         let bit = match w.addr {
+            // Between the triangle's and the noise's registers: no register.
+            0x4009 | 0x400D => continue,
             0x4000..=0x4013 => 1u8 << ((w.addr - 0x4000) / 4),
             _ => continue,
         };
@@ -480,6 +490,7 @@ fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
     let mut enclosed: Vec<(u16, u64)> = Vec::new(); // (target, frames)
     let mut depth: Vec<(u16, usize)> = Vec::new(); // deepest position seen
     let mut drivers = BTreeMap::new(); // see `repeated_routine`
+    let mut recurring = BTreeMap::new(); // `recurs`, per routine
     for &f in frames {
         let chains: Vec<&[u32]> = t
             .writes
@@ -493,7 +504,8 @@ fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
         if !prefix
             .iter()
             .any(|&c| t.calls[c as usize].kind == CallKind::Jsr)
-            && repeated_routine(t, &chains, prefix.len(), &mut drivers).is_some()
+            && repeated_routine(t, &chains, prefix.len(), &mut drivers)
+                .is_some_and(|r| *recurring.entry(r).or_insert_with(|| recurs(t, r)))
         {
             prefix.push(chains[0][prefix.len()]);
         }
@@ -526,6 +538,12 @@ fn pick_play(t: &Tracer, frames: &[u64]) -> Result<(u16, u64), RipError> {
         .max_by_key(|a| depth.iter().find(|(d, _)| d == a).map_or(0, |&(_, p)| p))
         .ok_or(RipError::NoSubroutine)?;
     Ok((play, best))
+}
+
+/// Whether `routine` was called in at least half of the traced frames, as a
+/// driver is. Setup that calls an init several times in a frame is not.
+fn recurs(t: &Tracer, routine: u16) -> bool {
+    cadence(t, routine).0 * 2 >= t.frames
 }
 
 /// How many frames `play` was called in, and the most common number of
@@ -1023,6 +1041,7 @@ mod tests {
             stack: Vec::new(),
             sp: 0xFD,
             home: None,
+            saved: [None; 256],
             calls: calls
                 .iter()
                 .map(|&(kind, target)| Call {
@@ -1122,6 +1141,57 @@ mod tests {
             &[(1, &[0, 1], 0x4000), (1, &[0, 2], 0x4004)],
         );
         assert_eq!(propose(&t), Err(RipError::NoSubroutine));
+    }
+
+    /// `$4009` and `$400D` sit between the channels' registers and do nothing,
+    /// so a helper that writes one channel and one of them is still a helper.
+    #[test]
+    fn an_unused_address_is_not_a_second_channel() {
+        use CallKind::{Jsr, Nmi};
+        const HELPER: u16 = 0xC200;
+        let play = |second| {
+            propose(&synthetic_at(
+                &[(Nmi, NMI), (Jsr, HELPER), (Jsr, HELPER)],
+                &[
+                    (1, &[0, 1], 0x4000),
+                    (1, &[0, 1], second),
+                    (1, &[0, 2], 0x4000),
+                ],
+            ))
+            .map(|p| p.play.addr)
+        };
+        for unused in [0x4009, 0x400D] {
+            assert_eq!(play(unused), Err(RipError::NoSubroutine), "${unused:04X}");
+        }
+        for used in [0x4008, 0x400A, 0x400C, 0x400E] {
+            assert_eq!(play(used), Ok(HELPER), "${used:04X}");
+        }
+    }
+
+    /// Setup that calls the init twice in a frame, in two frames, against a
+    /// driver that runs every frame and writes in one: calls that stop after
+    /// the setup do not make a driver.
+    #[test]
+    fn a_repeated_init_does_not_outvote_the_driver() {
+        use CallKind::{Jsr, Nmi};
+        let mut calls = vec![(Jsr, INIT); 4];
+        calls.extend([(Nmi, NMI), (Jsr, PLAY)].repeat(8));
+        let mut t = synthetic_at(
+            &calls,
+            &[
+                (0, &[0], 0x4000),
+                (0, &[0], 0x4004),
+                (0, &[1], 0x4000),
+                (1, &[2], 0x4000),
+                (1, &[3], 0x4000),
+                (9, &[18, 19], 0x4000),
+            ],
+        );
+        for (i, c) in t.calls.iter_mut().enumerate() {
+            c.frame = (i / 2) as u64;
+        }
+        t.frames = 10;
+        assert_eq!(propose(&t).expect("a proposal").play.addr, PLAY);
     }
 
     /// An init that runs twice (two songs in the run) is still the init.
@@ -1242,6 +1312,43 @@ mod tests {
                 (0x4002, vec![]),
             ]
         );
+    }
+
+    /// Loading a saved `S` goes back to where it was saved, however much was
+    /// pushed since. More than half a page makes another place nearer.
+    #[test]
+    fn txs_goes_back_to_where_tsx_saved() {
+        for pushes in [5u8, 129] {
+            #[rustfmt::skip]
+            let code = [
+                0xA2, 0x04, 0x9A,       // C000 LDX #4 / TXS
+                0x20, 0x10, 0xC0,       // C003 JSR $C010
+                0x8D, 0x02, 0x40,       // C006 STA $4002
+                0x4C, 0x09, 0xC0,       // C009 JMP $C009
+                0xEA, 0xEA, 0xEA, 0xEA,
+                0xBA, 0x86, 0x10,       // C010 TSX / STX $10      (S = $02)
+                0x20, 0x16, 0xC0,       // C013 JSR $C016
+                0xA2, pushes,           // C016 LDX #pushes        (S = $00)
+                0x48, 0xCA, 0xD0, 0xFC, // C018 PHA / DEX / BNE
+                0x8D, 0x00, 0x40,       // C01C STA $4000
+                0xA6, 0x10, 0x9A,       // C01F LDX $10 / TXS
+                0x8D, 0x01, 0x40,       // C022 STA $4001
+                0x60,                   // C025 RTS                to $C006
+            ];
+            let mut rom = vec![0u8; 16 + 0x4000 + 0x2000];
+            rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+            rom[16..16 + code.len()].copy_from_slice(&code);
+            rom[16 + 0x3FFC..16 + 0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+            let mut nes = Nes::from_rom(&rom).expect("loads");
+            let t = trace(&mut nes, 1);
+            let depths: Vec<(u16, usize)> =
+                t.writes().iter().map(|w| (w.addr, w.chain.len())).collect();
+            assert_eq!(
+                depths,
+                [(0x4000, 2), (0x4001, 1), (0x4002, 0)],
+                "{pushes} pushes"
+            );
+        }
     }
 
     /// A stack that started at `$FF`, ran all the way round and is then reset:

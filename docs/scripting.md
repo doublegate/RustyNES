@@ -526,9 +526,12 @@ already uses), and the script still never holds the socket:
   most 1,024 messages and 4 MiB of text wait for the socket, also while it is
   still connecting. When either is reached `ws_send` drops the new message:
   the socket stays open, the messages already waiting go out in order, and
-  the first drop on each socket is reported on stderr. `ws_close` always gets
-  through. A peer that reads nothing for 10 s ends the socket (`open=false`),
-  so a script that must not lose a message should wait for replies.
+  the first drop on each socket is reported on stderr. A full outbound queue
+  never holds `ws_close` back; like any request it is refused when the IPC
+  worker's own queue is full. A write the peer leaves blocked for 10 s ends the
+  socket (`open=false`). There is no deadline for a peer that has merely gone
+  quiet, so a script that must not lose a message should wait for replies, with
+  a deadline of its own.
 - **Off the frame thread.** The socket runs on a thread of its own; the IPC
   worker only hands it messages, so a slow handshake delays no HTTP request
   and no frame. Nothing about the Lua side changed: `ws_send` queues a request

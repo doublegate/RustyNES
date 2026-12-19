@@ -479,3 +479,33 @@ fn a_superseded_step_in_stops_on_a_breakpoint_at_its_target() {
         assert!(met, "{}: no frame ended inside a step", fx.name);
     }
 }
+
+/// A step into a function that is superseded by the `JSR` itself runs nothing of
+/// the callee. A frame has to end on that instruction, so this steps in until
+/// one does.
+#[test]
+fn a_step_in_superseded_on_the_call_runs_nothing_more() {
+    let mut e = engine(CC65);
+    let f = file(&e);
+    e.set_source_breakpoints(f, &[common::line("main-call")])
+        .expect("armed");
+    let entry = {
+        let info = e.info().expect("debug info");
+        info.function_named("add3").expect("add3").low
+    };
+    let flag = e.supersede_flag();
+    let raise = flag.clone();
+    e.set_frame_hook(Some(Box::new(move |nes: &mut Nes| {
+        raise.store(nes.cpu().pc == entry, Ordering::Relaxed);
+    })));
+    for _ in 0..200_000 {
+        assert_eq!(e.resume(&mut never()), Stop::Breakpoint);
+        flag.store(false, Ordering::Relaxed);
+        let stop = e.step_line(StepKind::In, &mut never());
+        if flag.load(Ordering::Relaxed) {
+            assert_eq!((stop, e.nes().cpu().pc), (Stop::Pause, entry));
+            return;
+        }
+    }
+    panic!("no frame ended on the call");
+}

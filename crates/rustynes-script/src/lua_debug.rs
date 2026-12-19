@@ -186,8 +186,8 @@ enum Resumer {
     /// The script.
     Script,
     /// The host, once a frame (`emu.run`'s driver), so nothing in the script is
-    /// its caller. `ran`: it has done so in the current script entry.
-    Host { ran: bool },
+    /// its caller.
+    Host,
 }
 
 /// Where the running line is, relative to a step's [`Origin`].
@@ -218,7 +218,7 @@ impl Origin {
         });
         Self {
             resumer: if hosted == Some(&thread) {
-                Resumer::Host { ran: true }
+                Resumer::Host
             } else {
                 Resumer::Script
             },
@@ -408,33 +408,24 @@ impl State {
     /// could never complete and kept the line hook armed for good.
     ///
     /// The exception is a step in the `emu.run` driver, which the host resumes
-    /// every frame: it has yielded, not returned, and the step waits for it. If
-    /// an entry passes without the host resuming it (the script started
-    /// another driver), the step finishes at the next line as the others do.
-    pub(crate) fn end_entry(&self) {
+    /// every frame: it has yielded, not returned, and the step waits for it.
+    /// `driver` is the one the host will resume next. A driver the script has
+    /// replaced since is not resumed again, so its step ends as the others do.
+    pub(crate) fn end_entry(&self, driver: Option<&Thread>) {
         let mut ctl = self.ctl();
-        if let Step::Over(o) | Step::Out(o) = &mut ctl.step {
-            if o.resumer == (Resumer::Host { ran: true })
-                && o.thread.status() == ThreadStatus::Resumable
-            {
-                o.resumer = Resumer::Host { ran: false };
-            } else {
-                ctl.step = Step::In;
-            }
+        if let Step::Over(o) | Step::Out(o) = &ctl.step
+            && !(o.resumer == Resumer::Host
+                && driver == Some(&o.thread)
+                && o.thread.status() == ThreadStatus::Resumable)
+        {
+            ctl.step = Step::In;
         }
     }
 
     /// The host is about to resume `thread` itself: the `emu.run` driver's turn
     /// in a frame, which lasts until the returned guard is dropped.
     pub(crate) fn host_resumes(&self, thread: &Thread) -> HostTurn<'_> {
-        let mut ctl = self.ctl();
-        if let Step::Over(o) | Step::Out(o) = &mut ctl.step
-            && *thread == o.thread
-        {
-            o.resumer = Resumer::Host { ran: true };
-        }
-        ctl.hosted = Some(thread.clone());
-        drop(ctl);
+        self.ctl().hosted = Some(thread.clone());
         HostTurn(self)
     }
 
@@ -443,11 +434,11 @@ impl State {
     }
 
     /// Put `handler` in the handler slot, returning what was there. Only
-    /// [`State::teardown`] empties it, for good, and [`Serving`] for a stop. The old handler comes back to the caller rather than being
-    /// dropped under the slot's lock: its destructor may hold a
-    /// [`LuaDebugger`] clone and call [`LuaDebugger::set_handler`], which
-    /// takes the same lock. After [`State::teardown`] the slot stays empty and
-    /// `handler` itself comes back.
+    /// [`State::teardown`] empties it, for good, and [`Serving`] for a stop.
+    /// The old handler comes back to the caller rather than being dropped under
+    /// the slot's lock: its destructor may hold a [`LuaDebugger`] clone and call
+    /// [`LuaDebugger::set_handler`], which takes the same lock. After
+    /// [`State::teardown`] the slot stays empty and `handler` itself comes back.
     fn swap_handler(&self, handler: Box<dyn LuaStopHandler>) -> Option<Box<dyn LuaStopHandler>> {
         let old = {
             let mut slot = lock(&self.handler);
@@ -1994,6 +1985,25 @@ end)                          --L9
             engine.on_frame(&mut nes).expect("frame");
             assert_eq!(lines(&seen), [Some(6), Some(2)]);
             assert!(!dbg.armed());
+        });
+    }
+
+    /// A driver that installs its own replacement and yields is abandoned too,
+    /// although it could still be resumed: the step ends in the replacement.
+    #[test]
+    fn a_step_in_a_driver_that_replaced_itself_ends_in_the_new_one() {
+        within(|| {
+            let script = "\
+emu.run(function()            --L1
+  emu.run(function()          --L2
+    local b = 1               --L3
+  end)                        --L4
+  emu.frameadvance()          --L5
+  local never = 1             --L6
+end)                          --L7
+";
+            let got = step_through(script, 5, LuaResume::StepOver, 1);
+            assert_eq!(got, [Some(5), Some(3)]);
         });
     }
 

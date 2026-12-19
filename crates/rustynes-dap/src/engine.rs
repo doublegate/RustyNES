@@ -104,11 +104,12 @@ struct Shadow {
 ///
 /// `S` is eight bits and wraps: a program that puts its stack low in page 1
 /// pushes from `$0100` to `$01FF`, and there the plain comparison reads a deeper
-/// stack as one that has returned. Two values at least 192 apart are therefore
+/// stack as one that has returned. Two values at least 240 apart are therefore
 /// taken to lie on either side of the wrap. Below that the plain order holds, so
-/// a function with more than half a page on the stack is still seen as one.
+/// a function that uses most of the page is still seen as one. The two cannot
+/// always be told apart from a pair of values (`T-DAP-STACK-DEPTH`).
 const fn climb(s: u8, mark: u8) -> i16 {
-    const WRAPPED: i16 = 0xC0;
+    const WRAPPED: i16 = 0xF0;
     let d = s as i16 - mark as i16;
     if d >= WRAPPED {
         d - 0x100
@@ -727,6 +728,9 @@ impl Engine {
                     }
                 } else {
                     self.exec_one();
+                    if let Some(stop) = self.superseded_stop() {
+                        return stop;
+                    }
                     // Into a function with source: finish its prologue, so
                     // the stop is on its first body line with the frame base
                     // sampled (what a C programmer means by "step into").
@@ -1017,7 +1021,12 @@ mod tests {
             assert_eq!(climb(s.wrapping_sub(2), s), -2, "{s:02X}");
             assert_eq!(climb(s.wrapping_add(2), s), 2, "{s:02X}");
         }
-        assert_eq!(climb(0x70, 0xFD), -0x8D, "a deep frame is still deeper");
+        // A frame that uses most of the page is still a deeper one.
+        assert_eq!(climb(0x70, 0xFD), -0x8D);
+        assert_eq!(climb(0x3D, 0xFD), -0xC0);
+        assert_eq!(climb(0x10, 0xFD), -0xED);
+        // And a stack reset from near the bottom has returned.
+        assert_eq!(climb(0xFF, 0x20), 0xDF);
     }
 
     /// Stepping over a call compares `S` with the caller's. With the stack at
