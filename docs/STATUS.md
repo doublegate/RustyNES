@@ -2029,8 +2029,9 @@ memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.
 > 558 and 199, all nine BestEffort, and **v3.7.4 to 222**, the current count,
 > with 552 (Taito X1-017 in wired PRG order), 183 (*Shui Guan
 > Pipe*), 487 (AVE NINA-08), 595 (NES-4MROM-512) and 682 (Broke Studio's
-> Rainbow), all five BestEffort, and **v3.8.0 to 242**, in development, with
-> the twenty page-written boards of batch A, all BestEffort. See
+> Rainbow), all five BestEffort, and **v3.8.0 to 265**, in development, with
+> the page-written boards of batches A (twenty) and B (twenty-three), all
+> BestEffort. See
 > `docs/mappers.md` §Mapper coverage matrix +
 > §Mapper accuracy tiering for the full current list. The "out of scope" notes
 > below were the early-engine scoping; they are retained as history and
@@ -2069,8 +2070,10 @@ VRC4e clone with a `$6000` PRG-ROM window; 487, AVE NINA-08; and 595,
 NES-4MROM-512; all four from their NESdev pages; and 682, Broke Studio's
 Rainbow, from `rainbow-net`'s `NES/mapper-doc.md`, with its banking, both IRQs, expansion audio and
 extended video modes, Wi-Fi stubbed; all five BestEffort)
-→ **242 families in development for v3.8.0** (batch A: 55, 103, 125, 144, 167,
-190, 236, 265, 283, 285, 300, 302, 304, 314, 329, 332, 346, 389, 521 and 522,
+→ **265 families in development for v3.8.0** (batch A: 55, 103, 125, 144, 167,
+190, 236, 265, 283, 285, 300, 302, 304, 314, 329, 332, 346, 389, 521 and 522;
+batch B: 14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188, 198, 262, 263,
+264, 266, 287, 298, 331, 512, 516, 529 and 530;
 each from its NESdev page, all BestEffort), tiered for
 accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 
@@ -2078,7 +2081,7 @@ accuracy honesty (`crates/rustynes-mappers/src/tier.rs`):
 |------|----------|-----------------|----------|
 | **Core** | 51 | Yes (AccuracyCoin + commercial oracle) | spec-implemented, oracle-locked |
 | **Curated** (v1.2.0 + **v2.1.0 "Fathom" F3** + v2.9.6 + v3.2.0) | 130 | Yes | notable games + decode spec; register-decode unit tests **+ byte-identity boot-snapshot oracle** (`external_extended.rs`). The 14 added at v2.9.6 (13 new families and GTROM) have no redistributable dump; their evidence is a precise register table on the NESdev page, unit tests and a synthetic CC0 boot fixture (`roster_boards.rs`). v3.2.0 adds 16 families booted from real dumps or written from a precise page, and promotes 47, 121, 154, 191 and 243 on local-dump evidence (D23, `docs/compatibility.md`) |
-| **BestEffort** | 61 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them for v3.8.0, grouped as in `docs/mappers.md`: 16 NES 2.0 high-id boards, 268-513 including 290; 8 boards with no matching cart, 29, 39, 81, 104, 174, 179, 238 and 261; 50, whose only dump jams at boot; 2 notes-only boards, 194 from v2.9.6 and 230 from v3.2.0, whose unstated choices the boot does not settle; 319 (HP-898F / KD-7/9-E, v3.7.2), a page-only board with a chosen power-on state and a solder pad whose purpose the page does not state; 224 (Jncota KT-008, v3.7.2), written from the mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately unmodelled; and 216 (Bonza / Magic Jewelry II) and 222 (CTC-31 / *Dragon Ninja*), both v3.7.2, whose NESdev pages give no register map of their own and whose models are written from behavioural prose in Unko, with one documented residual on 222; both specifications' lineage may include reference-emulator source, `docs/originality-and-provenance.md` §3; and five more v3.7.2 additions — 59 (BMC-T3H53 / BMC-D1038), a page-only address-latched multicart with an unstated jumper value; 196, the MRCM MMC3 clone whose variant an iNES 1.0 header cannot name, so it runs the page's submapper-0 heuristic; 108, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558 (Yànchéng YC-03-09), page-only with no dump of either variant, whose 93C66 save v3.7.4 models from the page's ports plus the part's datasheet with the write timing collapsed; and 199 (Waixing FS309), whose page omits the FS309-specific extra bank registers; and the four v3.7.4 page-only families — 552 (Taito X1-017, wired PRG order; no 552 dump), 183 (*Shui Guan Pipe*; one local dump boots, but its power-on and reset choices are the model's), 487 (AVE NINA-08; the cartridge was never released) and 595 (NES-4MROM-512; no dump); and 682 (Broke Studio's Rainbow, v3.7.4 wave 5), written from a vendor document that contradicts itself on the scanline-IRQ pending flag, with the Wi-Fi chip stubbed and no test ROM; one local dump (*Super Tilt Bro.*) boots to its menu, a boot check rather than accuracy evidence; and the twenty v3.8.0 batch A boards, each written from its page and booted on local dumps only; 16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 + 20 = 61); register-decode + save-state unit tests only. Submappers 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
+| **BestEffort** | 84 | **No** | long-tail with **no cleanly-booting redistributable ROM dump** and thin documentation (as `mapper_tier()` reports them for v3.8.0, grouped as in `docs/mappers.md`: 16 NES 2.0 high-id boards, 268-513 including 290; 8 boards with no matching cart, 29, 39, 81, 104, 174, 179, 238 and 261; 50, whose only dump jams at boot; 2 notes-only boards, 194 from v2.9.6 and 230 from v3.2.0, whose unstated choices the boot does not settle; 319 (HP-898F / KD-7/9-E, v3.7.2), a page-only board with a chosen power-on state and a solder pad whose purpose the page does not state; 224 (Jncota KT-008, v3.7.2), written from the mapper-224/268 pages but with GNROM, "weird" MMC3 and 64 MiB deliberately unmodelled; and 216 (Bonza / Magic Jewelry II) and 222 (CTC-31 / *Dragon Ninja*), both v3.7.2, whose NESdev pages give no register map of their own and whose models are written from behavioural prose in Unko, with one documented residual on 222; both specifications' lineage may include reference-emulator source, `docs/originality-and-provenance.md` §3; and five more v3.7.2 additions — 59 (BMC-T3H53 / BMC-D1038), a page-only address-latched multicart with an unstated jumper value; 196, the MRCM MMC3 clone whose variant an iNES 1.0 header cannot name, so it runs the page's submapper-0 heuristic; 108, four FDS-conversion PCBs whose iNES 1.0 path runs the page's disambiguation heuristic and whose power-on registers are the model's; 558 (Yànchéng YC-03-09), page-only with no dump of either variant, whose 93C66 save v3.7.4 models from the page's ports plus the part's datasheet with the write timing collapsed; and 199 (Waixing FS309), whose page omits the FS309-specific extra bank registers; and the four v3.7.4 page-only families — 552 (Taito X1-017, wired PRG order; no 552 dump), 183 (*Shui Guan Pipe*; one local dump boots, but its power-on and reset choices are the model's), 487 (AVE NINA-08; the cartridge was never released) and 595 (NES-4MROM-512; no dump); and 682 (Broke Studio's Rainbow, v3.7.4 wave 5), written from a vendor document that contradicts itself on the scanline-IRQ pending flag, with the Wi-Fi chip stubbed and no test ROM; one local dump (*Super Tilt Bro.*) boots to its menu, a boot check rather than accuracy evidence; and the twenty v3.8.0 batch A boards and twenty-three batch B ones, each written from its page and booted on local dumps only; 16 + 8 + 1 + 2 + 1 + 1 + 2 + 5 + 4 + 1 + 20 + 23 = 84); register-decode + save-state unit tests only. Submappers 1.7, 91.1 and 176.2 are also BestEffort, although their families are not (4.3, MC-ACC, was too until v2.9.7 promoted it to Curated on six real games) |
 
 The **v2.1.0 "Fathom" F3** sweep promoted **86** families BestEffort → Curated
 (57 already-staged + 29 sourced from GoodNES v3.23b), taking accuracy-gated
@@ -2090,7 +2093,8 @@ Curated, 230 is BestEffort, and 47, 121, 154, 191 and 243 were promoted.
 v3.7.2 adds mappers 319, 224, 216 and 222, all BestEffort, and
 mappers 59, 196, 108, 558 and 199, also BestEffort, making it **181 of 217**.
 v3.7.4 adds 552, 183, 487, 595 and 682, all BestEffort, making it **181 of 222**.
-v3.8.0's batch A adds twenty, all BestEffort, making it **181 of 242**.
+v3.8.0's batch A adds twenty and batch B twenty-three, all BestEffort, making
+it **181 of 265**.
 
 **v3.7.4 audit of v3.7.2's four unverified BestEffort boards**
 (`T-BESTEFFORT-217-BOARDS`, plan row KI-3). Each module was compared with its

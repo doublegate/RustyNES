@@ -34,6 +34,15 @@ cycle-accurate core later replaced.
   its NESdev page with a test per documented rule, and was booted on local dumps
   to a picture that was looked at. No accuracy claim is made for them. The table
   in `docs/mappers.md` lists them with the choices their pages leave open.
+- **Twenty-three more mapper families, 242 to 265, all BestEffort** (v3.8.0,
+  3.8-S3 batch B): 14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188,
+  198, 262, 263, 264, 266, 287, 298, 331, 512, 516, 529 and 530. They are MMC3,
+  VRC4 and MMC1 relatives, a TEC9719 multicart, and single boards. Each is written from its
+  NESdev page with a test per documented rule and booted on local dumps. Where a
+  dump contradicted its page the dump was followed, and `docs/mappers.md` says
+  so for each case. Thirteen more UNIF names load with them.
+- **Mapper 1 submapper 7**, the KS-7058, keeps the header's nametable
+  arrangement.
 - **UNIF files for 23 more board names load.** Six belong to families that were
   already supported (59, 108, 215 with its submapper 1, 226, 45); the rest are
   the new families above. One limit: the name BMC-A65AS covers two
@@ -42,6 +51,16 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **Two UNIF names pointed at the wrong mapper.** `SC-127` is 90 and
+  `42IN1RESETSWITCH` is 233, as the NESdev wiki has them; they were 35 and 226.
+- **Mapper 233** takes register writes at `$8000-$FFFF` only (a write lower down
+  stopped games from starting), has the page's mirroring for mode 0, and moves to
+  the cartridge's other half on a reset.
+- **Mapper 205**'s fourth block used the third one's CHR-ROM.
+- **Mapper 52** locks its outer bank register when asked, clears it on a reset,
+  and has work RAM where the header declares some.
+- **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
+  States of such images made before this are refused; every other image's load.
 - **Mapper 245 follows its NESdev page.** Its CHR-RAM is unbanked, the active CHR
   register picks the 512 KiB PRG half, and it has no scanline IRQ. No dump that
   was tried looks different. Two dumps that do not run with this header are
