@@ -85,6 +85,16 @@ cycle-accurate core later replaced.
 
 ### Changed
 
+- **RustyNES is now distributed under the GNU GPL, version 3 only** (it said
+  "version 3 or later"). You may use, change and share it exactly as before; only
+  a future GPL version 4 is ruled out for the whole. Our own documents said that
+  63 mappers, from v1.2.0 to v1.5.0, were ported from **GeraNES**, alone or with
+  Mesen2 and puNES, while another page said no GeraNES code was used. GeraNES is
+  GPL version 3 only. The maintainer decided to take the first statement at its
+  word: GeraNES is credited, and the 25 files with those mappers are GPL-3.0-only.
+  All other files keep their licence, and nothing in the emulation changes. The
+  puNES credit for mapper 147's protection chip now stands in the file that has
+  the code ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 - **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
   staged are still skipped, but each run now prints how many there were.
   `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.

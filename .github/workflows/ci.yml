@@ -1552,7 +1552,7 @@ jobs:
       - name: provenance citation scan
         run: |
           python3 -I scripts/provenance/test_citation_scan.py
-          python3 scripts/provenance/citation_scan.py --check
+          python3 -I scripts/provenance/citation_scan.py --check
 
   ci-success:
     name: CI success

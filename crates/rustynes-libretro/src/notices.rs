@@ -151,7 +151,8 @@ mod tests {
         assert!(license.contains("Version 3, 29 June 2007"));
         let notice = std::str::from_utf8(&rustynes_notice_text).unwrap();
         for needle in [
-            "GPL-3.0-or-later",
+            "GPL-3.0-only",
+            "GeraNES",
             "TriCNES",
             "emu2413",
             "ares",

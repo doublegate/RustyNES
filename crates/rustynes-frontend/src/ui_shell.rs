@@ -2589,7 +2589,7 @@ fn about_window(ctx: &egui::Context, open: &mut bool) {
                     "https://doublegate.github.io/RustyNES/privacy/",
                 );
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new("GPL-3.0-or-later").weak());
+                ui.label(egui::RichText::new("GPL-3.0-only").weak());
                 ui.add_space(4.0);
             });
         });
