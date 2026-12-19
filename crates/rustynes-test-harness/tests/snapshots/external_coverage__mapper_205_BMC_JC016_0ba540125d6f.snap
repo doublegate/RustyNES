@@ -1,0 +1,14 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+console: Famicom (FAMICOM_WIRED)
+rom=mapper-205-BMC-JC016/0ba540125d6f.nes
+rom_sha256=d8921cc7b6ad272cd6d540cc6a173b9de6150faedb9edf3a8f68b5b1e443dfe6
+frames=1141
+fb_bytes=245760
+cycles=33949777
+audio_samples=836505
+audio_fnv1a64=b958f58ca2a2b46b
+checkpoint f900 fb_fnv1a64=0f02d8a38d4253a6
+checkpoint f1100 fb_fnv1a64=0f02d8a38d4253a6

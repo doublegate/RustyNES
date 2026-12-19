@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-346-Kaiser-KS7012/209e645ad653.unf
+rom_sha256=2e46c37e6e6c858dae60fa96579eff85cd785033b9d3999570cf653f99e44d58
+frames=1141
+fb_bytes=245760
+cycles=33949776
+audio_samples=836505
+audio_fnv1a64=eab4848c14583d51
+checkpoint f900 fb_fnv1a64=a0fbccf14545e4e0
+checkpoint f1100 fb_fnv1a64=62452a4b80a3aebd

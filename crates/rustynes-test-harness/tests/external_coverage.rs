@@ -307,6 +307,9 @@ const FAMICOM_WIRED: &[&str] = &[
     "mapper-185-CNROM-Lock/Sansuu 1 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 2 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 3 Nen - Keisan Game (Japan).zip",
+    // Added at v3.8.0: it copies its menu program out of CHR-ROM through
+    // `$2006` / `$2007` one vertical blank after power-on.
+    "mapper-205-BMC-JC016/0ba540125d6f.nes",
     "mapper-227-BMC-1200in1/Biohazard (China) (Unl) (En) (1.0).nes",
     "mapper-227-BMC-1200in1/Xiao Ao Jiang Wu (Ch) (Wxn).nes",
 ];

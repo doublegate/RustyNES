@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-283-BMC-GS-2004/d081faf24e3b.unf
+rom_sha256=45874f8e1974a696cc888ed907251a615e126c9183718cabc77e0d16306349d9
+frames=1141
+fb_bytes=245760
+cycles=33949783
+audio_samples=836505
+audio_fnv1a64=6d7df4df46879752
+checkpoint f900 fb_fnv1a64=5b5dd8c5ebb12ea8
+checkpoint f1100 fb_fnv1a64=5b5dd8c5ebb12ea8

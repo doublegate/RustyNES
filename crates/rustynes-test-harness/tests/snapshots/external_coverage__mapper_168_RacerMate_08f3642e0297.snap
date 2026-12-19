@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-168-RacerMate/08f3642e0297.nes
+rom_sha256=f4fad87c5a236adaccbe5ad77d99ddfa0ebea8d9463472a605891e3cebe92298
+frames=1141
+fb_bytes=245760
+cycles=33949794
+audio_samples=836505
+audio_fnv1a64=9b347ca7ed24b247
+checkpoint f900 fb_fnv1a64=a8d0af1a8cad3e42
+checkpoint f1100 fb_fnv1a64=a8d0af1a8cad3e42

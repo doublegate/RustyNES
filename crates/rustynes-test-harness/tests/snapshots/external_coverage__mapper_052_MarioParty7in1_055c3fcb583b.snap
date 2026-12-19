@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-052-MarioParty7in1/055c3fcb583b.nes
+rom_sha256=cbd76bc94ca8bfb065fcb0dd7d780f308f847bc4ccdcf2358c2dea5e473979ce
+frames=1141
+fb_bytes=245760
+cycles=33949777
+audio_samples=836505
+audio_fnv1a64=c475cd38ff996b3e
+checkpoint f900 fb_fnv1a64=a3b24fb952b30175
+checkpoint f1100 fb_fnv1a64=57eaa3ac408a9a91

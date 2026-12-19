@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-198-TNROM-5000RAM/0eed30584611.nes
+rom_sha256=f51a62cace509b331d78d77ec8be0133e8a8414635ca504ba3e897b26b0c25a3
+frames=1141
+fb_bytes=245760
+cycles=33949778
+audio_samples=836505
+audio_fnv1a64=1c40572a24e3b980
+checkpoint f900 fb_fnv1a64=28a9b5fe3da01778
+checkpoint f1100 fb_fnv1a64=28a9b5fe3da01778

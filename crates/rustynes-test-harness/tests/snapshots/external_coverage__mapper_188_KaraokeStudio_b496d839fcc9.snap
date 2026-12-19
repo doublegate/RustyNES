@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-188-KaraokeStudio/b496d839fcc9.nes
+rom_sha256=04bcf7f77a943a48bd417a9c45db408d1e6fc04f3c59d0ff0affbd4f61288c6f
+frames=1141
+fb_bytes=245760
+cycles=33949774
+audio_samples=836505
+audio_fnv1a64=6383076579ca69ad
+checkpoint f900 fb_fnv1a64=cfe305f15bf8b357
+checkpoint f1100 fb_fnv1a64=cfe305f15bf8b357

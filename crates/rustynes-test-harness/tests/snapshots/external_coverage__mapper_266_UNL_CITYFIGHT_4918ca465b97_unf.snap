@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-266-UNL-CITYFIGHT/4918ca465b97.unf
+rom_sha256=fcde48484b548ce6c4119762e6185366424cfce2ae71f3ec2203cad5ae83be12
+frames=1141
+fb_bytes=245760
+cycles=33949781
+audio_samples=836505
+audio_fnv1a64=0f06481f86fb4549
+checkpoint f900 fb_fnv1a64=4172ab37a664a933
+checkpoint f1100 fb_fnv1a64=11b816c82349dd4a
