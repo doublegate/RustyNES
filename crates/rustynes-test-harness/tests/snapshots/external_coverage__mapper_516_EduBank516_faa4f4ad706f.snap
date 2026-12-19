@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-516-EduBank516/faa4f4ad706f.nes
+rom_sha256=aecf2e07c9141e4996922110c18e98a858d1c4c938f465a3031a23930ccd0330
+frames=1141
+fb_bytes=245760
+cycles=33949780
+audio_samples=836505
+audio_fnv1a64=aeaa40a5202be891
+checkpoint f900 fb_fnv1a64=896a7e3d8fde39fc
+checkpoint f1100 fb_fnv1a64=896a7e3d8fde39fc

@@ -6891,6 +6891,42 @@ mod n163_nametable_tests {
     // calls for `$2000-$3EFF`, and its unit tests called `ppu_read` directly,
     // so none of this was reachable in the emulator (PR #550 review).
 
+    /// Mapper 262's four screens, written and read through the PPU's own
+    /// registers: `$2800` used to overwrite `$2000` (PR #781 review).
+    #[test]
+    fn mapper_262_gives_the_ppu_four_nametables() {
+        const TABLES: [(u16, u8); 4] = [
+            (0x2005, 0x11),
+            (0x2405, 0x22),
+            (0x2805, 0x33),
+            (0x2C05, 0x44),
+        ];
+        let mut rom = alloc::vec![0u8; 16 + 0x8000 + 0x2000];
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 2;
+        rom[5] = 1;
+        rom[6] = 0x60;
+        rom[7] = 0x08; // NES 2.0
+        rom[8] = 0x01; // 262 = $106
+        rom[16 + 0x6000..16 + 0x6003].copy_from_slice(&[0x4C, 0x00, 0xE0]);
+        rom[16 + 0x7FFA..16 + 0x8000].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+        let mut nes = crate::Nes::from_rom(&rom).expect("mapper 262 parses");
+        nes.run_frame();
+        nes.run_frame();
+        for (table, value) in TABLES {
+            poke(&mut nes, table, value);
+        }
+        let bus = nes.bus_mut();
+        for (table, want) in TABLES {
+            let [hi, lo] = table.to_be_bytes();
+            bus.cpu_write(0x2006, hi);
+            bus.cpu_write(0x2006, lo);
+            let _ = bus.cpu_read(0x2007); // the read buffer
+            assert_eq!(bus.cpu_read(0x2007), want, "{table:#06x}");
+            assert_eq!(bus.debug_peek_ppu(table), want);
+        }
+    }
+
     #[test]
     fn a_chr_rom_nametable_page_is_fetched_and_read_only() {
         let mut nes = n163();

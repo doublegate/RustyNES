@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-123-Kasheng-H2288/30e11e205c59.nes
+rom_sha256=b7a36cfcd81e6d441739131c9cf8bf466c506737036543de166196b50cbe3e13
+frames=1141
+fb_bytes=245760
+cycles=33949801
+audio_samples=836505
+audio_fnv1a64=38b781f8d7eca102
+checkpoint f900 fb_fnv1a64=18ef5c8fc729a6e9
+checkpoint f1100 fb_fnv1a64=2f815585a4339477

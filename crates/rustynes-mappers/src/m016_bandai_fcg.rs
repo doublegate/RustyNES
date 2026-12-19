@@ -129,7 +129,7 @@ pub enum FcgVariant {
     Fcg,
     /// Mapper 16 submapper 5: LZ93D50, register window `$8000-$FFFF`,
     /// latched counter, optional 256-byte 24C02 EEPROM
-    /// ([`BandaiFcg::without_eeprom`] removes it).
+    /// (`BandaiFcg::without_eeprom` removes it).
     Lz93d50_24c02,
     /// Mapper 159: LZ93D50 with a 128-byte X24C01 EEPROM.
     Lz93d50_24c01,
@@ -744,7 +744,7 @@ impl BandaiFcg {
     /// effect ("only has an effect if a 24C02 EEPROM is present"), and there
     /// is no battery save.
     #[must_use]
-    pub fn without_eeprom(mut self) -> Self {
+    pub(crate) fn without_eeprom(mut self) -> Self {
         self.eeprom = None;
         self.nv = Box::default();
         self

@@ -349,6 +349,30 @@ mod tests {
     }
 
     #[test]
+    fn m314_refuses_wrong_sizes() {
+        let new = |prg: usize, chr: usize| {
+            Bmc64in1NoRepeat::new(
+                vec![0u8; prg].into_boxed_slice(),
+                vec![0u8; chr].into_boxed_slice(),
+            )
+        };
+        for (prg, chr) in [
+            (0, CHR_BANK_8K),
+            (PRG_BANK_16K / 2, CHR_BANK_8K),
+            (PRG_BANK_16K + 1, CHR_BANK_8K),
+            (PRG_BANK_16K, CHR_BANK_8K / 2),
+            (PRG_BANK_16K, CHR_BANK_8K + 1),
+        ] {
+            assert!(
+                matches!(new(prg, chr), Err(MapperError::Invalid(_))),
+                "PRG {prg}, CHR {chr}"
+            );
+        }
+        assert!(new(PRG_BANK_16K, 0).is_ok(), "no CHR-ROM is CHR-RAM");
+        assert!(new(PRG_BANK_16K, CHR_BANK_8K).is_ok());
+    }
+
+    #[test]
     fn m314_state_round_trips_and_refuses_bad_data() {
         let mut m = board();
         m.cpu_write(0x5000, 0x24);

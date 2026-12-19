@@ -1,0 +1,13 @@
+---
+source: crates/rustynes-test-harness/tests/external_coverage.rs
+expression: text
+---
+rom=mapper-263-UNL-KOF97/f82a8997ee2d.unf
+rom_sha256=46dc8f77195245d6615822fbcb8b4e12fee3d76ddda18d46cff1e9f338e8488c
+frames=1141
+fb_bytes=245760
+cycles=33949778
+audio_samples=836505
+audio_fnv1a64=5b593c5769c632fe
+checkpoint f900 fb_fnv1a64=28093209c8ef2322
+checkpoint f1100 fb_fnv1a64=28093209c8ef2322
