@@ -236,3 +236,46 @@ fn the_waixing_variant_keeps_its_8_kib_wram_save() {
         "no EEPROM is fitted, so $5500 floats"
     );
 }
+
+#[test]
+fn clocks_after_a_finished_instruction_are_ignored_until_cs_falls() {
+    // The datasheet ends every instruction at CS low. With CS still high, the
+    // bits of a whole second WRITE must not reach the array.
+    let (_cart, mut m) = parse(&image(3, true)).expect("parse");
+    let mut w = Wire::new(m.as_mut());
+    w.ewen();
+    w.command(0b01, 0x010);
+    w.bits(0x5C, 8);
+    // No deselect: start bit, WRITE, address $011, data $00.
+    w.bit(true);
+    w.bits(0b01, 2);
+    w.bits(0x011, 9);
+    w.bits(0x00, 8);
+    w.deselect();
+    assert_eq!(w.read(0x010), (false, 0x5C), "the first WRITE landed");
+    assert_eq!(
+        w.read(0x011),
+        (false, 0xFF),
+        "the bits after it started nothing"
+    );
+    // The part is not stuck: the next selected instruction works.
+    w.write(0x011, 0x3A);
+    assert_eq!(w.read(0x011), (false, 0x3A));
+}
+
+#[test]
+fn debug_info_names_the_save_device_and_its_write_enable() {
+    let save = |m: &dyn Mapper| {
+        let info = m.debug_info();
+        let mut lines = info.extra.into_iter().filter(|(k, _)| k == "save");
+        let (_, value) = lines.next().expect("a save line");
+        assert!(lines.next().is_none(), "one save line");
+        value
+    };
+    let (_cart, mut m) = parse(&image(3, true)).expect("parse");
+    assert_eq!(save(m.as_ref()), "93C66 EEPROM (512 B), write-disabled");
+    Wire::new(m.as_mut()).ewen();
+    assert_eq!(save(m.as_ref()), "93C66 EEPROM (512 B), write-enabled");
+    let (_cart, m) = parse(&image(7, true)).expect("parse");
+    assert_eq!(save(m.as_ref()), "8 KiB WRAM");
+}

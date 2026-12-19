@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for `citation_scan.py`. Stdlib and git only; every citation here is invented:
+
+python3 scripts/provenance/test_citation_scan.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import citation_scan as cs  # noqa: E402  (the path is set just above)
+
+RECORD = """## 1. Derived
+
+| File | Upstream | What |
+| --- | --- | --- |
+| `crates/x/src/row.rs`, `src/second.rs` | FCEUX | a table |
+| `bare.rs` (a board) | GeraNES | consulted |
+
+### Found by the wider scan (a question, last in the document)
+
+| `crates/x/src/asked.rs` | puNES | a question |
+"""
+
+
+class Scan(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.put(cs.RECORD, RECORD)
+
+    def put(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "-f", name], check=True)
+
+    def found(self) -> set[tuple[str, str]]:
+        return {(f, emu) for f, _, emu, _, _ in cs.scan(self.root)}
+
+    def check(self, reviewed: str) -> tuple[int, str]:
+        path = self.root / "reviewed.tsv"
+        path.write_text(reviewed, encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cs.check(self.root, path)
+        return rc, out.getvalue()
+
+    def test_a_citation_split_across_lines_is_one_citation(self) -> None:
+        self.put(
+            "crates/x/src/a.rs", "// The order is ported\n// from the one in puNES.\nfn a() {}\n"
+        )
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "puNES")})
+
+    def test_a_citation_that_names_no_emulator_is_found(self) -> None:
+        self.put("crates/x/src/a.rs", "/// As `Core/Foo.cpp` does.\nfn a() {}\n")
+        self.put("crates/x/src/b.rs", "let x = 1; // the `_needFoo` latch\n")
+        self.assertEqual(
+            self.found(), {("crates/x/src/a.rs", "unnamed"), ("crates/x/src/b.rs", "unnamed")}
+        )
+
+    def test_the_docs_tree_is_scanned_by_paragraph_and_row(self) -> None:
+        self.put("docs/deep/a.md", "It follows the\n`FooBar::DoIt` of Mesen2.\n")
+        self.put("docs/b.md", "| ported from | x |\n| Mesen2 | y |\n")
+        self.assertEqual(self.found(), {("docs/deep/a.md", "Mesen")})
+
+    def test_every_comment_syntax_is_read(self) -> None:
+        for name, text in {
+            "crates/x/a.wgsl": "// ported from Mesen2\n",
+            "scripts/a.sh": "# ported from Mesen2\n",
+            "scripts/a.lua": "-- ported from Mesen2\n",
+            "scripts/a.py": '"""Title.\n\nported from\nMesen2\n"""\n',
+            "android/a.kt": "/**\n * ported from\n * Mesen2\n */\n",
+            "ios/a.swift": "/// ported from Mesen2\n",
+        }.items():
+            self.put(name, text)
+            self.assertIn((name, "Mesen"), self.found(), name)
+
+    def test_ordinary_text_is_not_a_citation(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "pub struct Ppu;\n"
+            "// Matches Mesen2's output; horizontal mirroring, as `Ppu::Tick` and `libretro.h`.\n"
+            "\n// We share a share. The wares are ready.\n"
+            "fn a(_needFoo: u8) { self.v.c(1) }\n",
+        )
+        self.assertEqual(self.found(), set())
+
+    def test_a_header_settles_only_the_emulator_it_names(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "// A title.\n//\n// Provenance: the table is derived from\n"
+            "// Mesen2.\n\nfn a() {}\n// Ported from Mesen2.\nfn b() {}\n// Ported from puNES.\n",
+        )
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "puNES")})
+
+    def test_a_record_row_settles_by_path_crate_path_and_base_name(self) -> None:
+        for name in ("row", "second"):
+            self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
+        self.put("crates/x/src/bare.rs", "// ported from GeraNES\n\n// ported from FCEUX\n")
+        self.assertEqual(self.found(), {("crates/x/src/bare.rs", "FCEUX")})
+
+    def test_a_row_that_only_asks_settles_nothing(self) -> None:
+        self.put("crates/x/src/asked.rs", "// ported from puNES\n")
+        self.assertEqual(self.found(), {("crates/x/src/asked.rs", "puNES")})
+
+    def test_check_fails_on_a_new_citation_and_says_not_to_delete_it(self) -> None:
+        self.put("crates/x/src/a.rs", "// ported from puNES\n")
+        rc, out = self.check("# nothing\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("crates/x/src/a.rs:1: [puNES]", out)
+        self.assertIn("DO NOT reword or delete", out)
+        self.assertEqual(self.check("crates/x/src/a.rs\tpuNES\topen\twhy\n")[0], 0)
+
+    def test_check_fails_when_a_listed_citation_disappears(self) -> None:
+        rc, out = self.check("crates/x/src/a.rs\tpuNES\topen\twhy\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("never launder", out)
+
+    def test_a_malformed_or_repeated_line_is_refused(self) -> None:
+        line = "a.rs\tpuNES\topen\twhy\n"
+        for text in ("a.rs\tpuNES\tfine\twhy\n", "a.rs\tpuNES\topen\t \n", line + line):
+            with self.assertRaises(SystemExit):
+                self.check(text)
+
+    def test_every_open_line_is_in_section_9(self) -> None:
+        record = (cs.ROOT / cs.RECORD).read_text(encoding="utf-8")
+        section = record.split(f"\n{cs.OPEN_HEADING}", 1)[1].split("\n### ", 1)[0]
+        for (name, _), kind in cs.read_reviewed(cs.REVIEWED).items():
+            if kind == "open":
+                self.assertIn(f"`{name}`", section)
+
+
+if __name__ == "__main__":
+    unittest.main()

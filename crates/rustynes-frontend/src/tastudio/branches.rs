@@ -90,14 +90,19 @@ impl TasEditor {
         if idx >= self.branches.len() {
             return false;
         }
-        self.seek(nes, self.cursor);
+        let state = self.state_at_cursor(nes);
+        self.save_at_cursor(idx, state)
+    }
+
+    /// [`Self::save_branch`] with the state [`Self::state_at_cursor`] took.
+    pub(super) fn save_at_cursor(&mut self, idx: usize, state: Vec<u8>) -> bool {
         let Some(b) = self.branches.get_mut(idx) else {
             return false;
         };
         b.frame = self.cursor;
         b.input_log = Arc::clone(&self.input_log);
         b.markers.clone_from(&self.markers);
-        b.state = nes.snapshot();
+        b.state = state;
         self.current_branch = Some(idx);
         self.bump();
         true

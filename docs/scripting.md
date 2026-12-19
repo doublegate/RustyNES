@@ -387,7 +387,7 @@ under netplay / TAS replay / RA-hardcore). When no `TAStudio` session is open,
 | `tastudio:getmarker(frame)` | The marker label at `frame`, or `nil`. |
 | `tastudio:getbranches()` | An array of `{ frame=, text=, parent=, length= }` per saved branch. `parent` is the number of the branch it was forked from (absent for a root) and `length` its input log's length in frames (both v3.8.0). |
 | `tastudio:getcurrentbranch()` | The branch the working timeline descends from (the last added, saved or loaded), or `nil`. v3.8.0. |
-| `tastudio:diffbranches(a, b [, first, last])` | The runs of frames in which two timelines' input differs, as an array of `{ first=, last= }` (inclusive), or `nil` if either does not exist. `0` is the working timeline. v3.8.0. |
+| `tastudio:diffbranches(a, b [, first, last])` | The runs of frames in which two timelines' input differs, as an array of `{ first=, last= }` (inclusive), or `nil` if either does not exist. `0` is the working timeline. At most 4,096 runs; if there are more, a second result is the frame to pass as `first` for the rest, else `nil`. v3.8.0. |
 | `tastudio:getbranchtext(index)` | A branch's annotation text (1-based), or `nil`. |
 | `tastudio:getbranchinput(index, frame)` | The branch's `(p1, p2)` button bitmasks at `frame`, or `(nil, nil)`. |
 | `tastudio:setrecording(bool)` / `:togglerecording()` | Set / toggle recording mode. **Gated.** |
@@ -429,8 +429,17 @@ controllers `getbranchinput` returns; what a merge does exactly is in
 ```lua
 -- Keep the boss fight of branch 2 and everything else of branch 1.
 tastudio:mergebranch(2, 1, 5400, 7200)
+-- The first 4,096 differences that are left.
 for _, run in ipairs(tastudio:diffbranches(1, 2)) do
   emu.log(run.first .. '-' .. run.last)
+end
+
+-- Every difference of two long timelines, 4,096 runs at a time.
+local from = 0
+while from do
+  local runs, more = tastudio:diffbranches(1, 2, from)
+  for _, run in ipairs(runs or {}) do emu.log(run.first) end
+  from = more
 end
 ```
 

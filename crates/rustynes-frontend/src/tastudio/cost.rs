@@ -242,6 +242,12 @@ mod tests {
     /// costs its frames.
     #[test]
     fn a_live_project_costs_what_its_file_does() {
+        let file = project(vec![], vec![]).to_rnmproj();
+        for cut in 1..=file.len() {
+            let cut = &file[..file.len() - cut];
+            let cost = rnmproj_decoded_cost_within(cut, u64::MAX);
+            assert!(cost.is_err(), "{} of {} bytes", cut.len(), file.len());
+        }
         let mixed = vec![extra(true), extra(false), plain(Buttons::B), extra(true)];
         let mut ed = project(vec![plain(Buttons::A); 500], mixed);
         assert_eq!(ed.project_cost(), file_cost(&ed));
