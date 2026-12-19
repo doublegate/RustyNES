@@ -8,7 +8,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import "../src/index";
 import { type Lobby, MAX_FRAME_BYTES } from "../src/lobby";
-import { connectStub, sleep, waitFor, waitForClose, wrap } from "./helpers";
+import { connectStub, sleep, slowDigests, waitFor, waitForClose, wrap } from "./helpers";
 
 const err = (reason: string) => `{"type":"error","reason":"${reason}"}`;
 
@@ -91,6 +91,16 @@ describe("boundary rules", () => {
     // Another address is unaffected.
     open.push(await connectStub(stub, "198.51.100.2"));
     for (const c of open) c.ws.close(1000, "");
+  });
+
+  it("admits exactly the cap when connections race", async () => {
+    slowDigests();
+    const stub = env.LOBBY.getByName("cap-race");
+    const tries = await Promise.allSettled(Array.from({ length: 25 }, () => connectStub(stub, "198.51.100.201")));
+    const open = tries.filter((t) => t.status === "fulfilled");
+    expect(open).toHaveLength(Number(env.LOBBY_MAX_CONNECTIONS_PER_IP));
+    for (const t of open) t.value.ws.close(1000, "");
+    vi.restoreAllMocks();
   });
 
   it("counts an IPv6 /64 as one address, and caps the sockets of one /48", async () => {

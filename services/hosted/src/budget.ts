@@ -302,8 +302,12 @@ export class Budget extends DurableObject<Env> {
     cap: number,
     perNet?: Array<{ what: string; limit: number; add: number }>,
   ): Promise<Admission> {
+    // Both keys before the first count is read. Only storage operations hold
+    // the object's input gate shut, so from here to the `put` below there must
+    // be no other await: a digest between them let concurrent requests read the
+    // same count and all be admitted.
     const salt = await loadSalt(this.ctx.storage);
-    const key = await ipKey(ip, salt);
+    const [key, net] = await Promise.all([ipKey(ip, salt), netKey(ip, salt)]);
     const day = utcDay(now);
 
     const writes: Record<string, Window | number> = {};
@@ -317,7 +321,6 @@ export class Budget extends DurableObject<Env> {
       }
       writes[winKey] = active ? { start: active.start, count: active.count + 1 } : { start: now, count: 1 };
     }
-    const net = await netKey(ip, salt);
     const shares =
       perNet ?? (networkOf(ip).v6 ? [{ what: dayPrefix, limit: Math.ceil(cap / V6_NET_SHARE), add: 1 }] : []);
     for (const { what, limit, add } of shares) {
@@ -468,8 +471,10 @@ export class Budget extends DurableObject<Env> {
    * revocation.
    */
   async alarm(): Promise<void> {
+    await this.revokeDue(Date.now());
+    // Read after the revocations, which can take seconds: an alarm that began
+    // before midnight would otherwise sweep away the new day's counters.
     const now = Date.now();
-    await this.revokeDue(now);
     let remaining = 0;
     const stale: string[] = [];
     for (const prefix of WINDOW_PREFIXES) {

@@ -69,7 +69,7 @@ than one reasonable answer.
   prove that a person played it: a tool-assisted run passes.
 - A name on a board is whatever its sender typed, and nothing stops one player
   using another's. The service cannot tell a false time from a real one, so a time
-  never takes a place from another source: one source holds at most three places,
-  and a full board makes room from whoever holds the most. Someone with fifty
-  networks can still fill a board.
+  buys little: one source holds at most three places on a board, a full board makes
+  room from whoever holds the most, and no source loses its only place so that
+  another can hold two. Someone with fifty networks can still fill a board.
 - The `Budget` class now has two jobs.

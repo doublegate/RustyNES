@@ -9,8 +9,9 @@ import { env, exports } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index";
-import { REVOKE_GIVE_UP_MS, utcDay } from "../src/budget";
+import { type Budget, REVOKE_GIVE_UP_MS, utcDay } from "../src/budget";
 import type { Env } from "../src/env";
+import { slowDigests } from "./helpers";
 import { DEFAULT_TTL, TURN_API, handleTurn, sanitizeIceServers } from "../src/turn";
 
 const UPSTREAM_OK = {
@@ -45,6 +46,35 @@ function mockUpstream(impl: (url: string, init: RequestInit) => Promise<Response
 // nothing" below for why).
 const call = (ip: string, headers: Record<string, string> = {}) =>
   exports.default.fetch("https://hosted.test/turn-credentials", { method: "POST", headers: { "CF-Connecting-IP": ip, ...headers } });
+
+describe("concurrent requests", () => {
+  beforeEach(slowDigests);
+
+  it("mint exactly the per-address limit, and exactly the daily cap", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const one = await Promise.all(Array.from({ length: 25 }, () => call("198.51.100.77")));
+    expect(one.filter((r) => r.status === 200)).toHaveLength(3);
+    const all = await Promise.all(Array.from({ length: 25 }, (_, i) => call(`203.0.113.${100 + i}`)));
+    expect(all.filter((r) => r.status === 200)).toHaveLength(2);
+    expect((await env.BUDGET.getByName("global").usage()).minted).toBe(5);
+  });
+
+  it("an alarm that runs past midnight keeps the new day's count", async () => {
+    const start = Date.UTC(2026, 11, 18, 23, 59, 58);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    await runInDurableObject(env.BUDGET.getByName("global"), async (b: Budget) => {
+      await b.scheduleRevoke(["u-late"], start);
+      // The revocation takes us past midnight, and a credential is minted then.
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        clock.mockReturnValue(start + 10_000);
+        await b.admitTurn("198.51.100.78", start + 10_000);
+        return new Response(null, { status: 204 });
+      });
+      await b.alarm();
+      expect((await b.usage(start + 10_000)).minted).toBe(1);
+    });
+  });
+});
 
 describe("one IPv6 network", () => {
   it("shares a /64's window and cannot spend the whole daily cap", async () => {

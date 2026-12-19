@@ -9,12 +9,12 @@
 
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import { CLIENT_IP_HEADER } from "../src/env";
 import { type Spectate, SYNC_MAGIC, classify } from "../src/spectate";
-import { CLOSE_BOUND_MS, type Closable, closeSignal, sleep, waitFor, waitForClose } from "./helpers";
+import { CLOSE_BOUND_MS, type Closable, closeSignal, sleep, slowDigests, waitFor, waitForClose } from "./helpers";
 import vectors from "./vectors/spectate-vectors.json";
 
 /** A protocol 10 `Sync`: tag 2, magic, epoch, ROM hash, config hash, share. */
@@ -376,6 +376,21 @@ describe("relay", () => {
     expect((await open(match, "role=view", "198.51.100.51")).status).toBe(101);
     for (const v of viewers) v.ws.close(1000, "");
     pub.ws.close(1000, "");
+  });
+
+  it("admits exactly the viewer cap when connections race", async () => {
+    const match = "cap-race";
+    const publisher = await connect(match, `role=publish&key=${"cd".repeat(16)}`);
+    slowDigests();
+    const tries = await Promise.all(Array.from({ length: 20 }, () => open(match, "role=view", "198.51.100.202")));
+    vi.restoreAllMocks();
+    const viewers = tries.filter((r) => r.status === 101);
+    expect(viewers).toHaveLength(Number(env.SPECTATE_MAX_VIEWERS_PER_IP));
+    for (const r of viewers) {
+      r.webSocket!.accept();
+      r.webSocket!.close(1000, "");
+    }
+    publisher.ws.close(1000, "");
   });
 
   it("counts an IPv6 /64 as one viewer address, and caps the viewers of one /48", async () => {

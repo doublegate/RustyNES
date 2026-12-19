@@ -69,6 +69,14 @@ credentials, new spectated matches, RetroAchievements calls). IPv4 callers keep 
 keys and limits they had. Many people behind one /64 share its limits, as people
 behind one IPv4 address already do.
 
+**Counting under concurrency (v3.8.0).** Only storage operations hold a Durable
+Object's input gate shut, so a limit holds under concurrent requests only if nothing
+else is awaited between reading its count and writing it. `Budget.admit` derives
+every key before its first read; the lobby and the spectate relay compute theirs
+before they count sockets, and then count and accept without any other await. The
+tests send many requests at once with every digest slowed (`slowDigests`) and expect
+exactly the limit.
+
 **Privacy by construction.** The Worker never stores an IP address: the Durable
 Objects keep a salted SHA-256 key (`src/limits.ts`) and only for as long as a
 limit needs it. Nothing logs a request body, and Workers Logs are off in
@@ -563,12 +571,17 @@ on every board. The client replays a run on the player's own ROM before it calls
 it checked.
 
 **Nothing is authenticated**, so a display name can be anyone's and a listed time
-can be invented. A time alone therefore never takes a place from anyone else:
+can be invented. Claiming one therefore takes as little as possible from anyone else:
 
 - One source (an IPv4 address, or an IPv6 /48) holds at most 3 of a board's 50
   places. A better run replaces its own slowest.
-- A full board makes room from the source that holds the most places. Only when
-  every source holds one does the slowest run go.
+- A full board makes room from a source that would still hold more places than the
+  sender. If there is none, a sender that already has a place can only replace its
+  own slowest run, with a faster one. Only a sender with no place, on a board where
+  every source has one, competes on time.
+- So no source loses its only place so that another can hold more than one, and one
+  source can take at most one place from others, however many runs it sends. A
+  property test checks this over 1,600 random submissions.
 - A result named in `CHALLENGE_HIDDEN` is deleted, so its place and bytes are free.
 
 Who holds a place is a hash of the network made with a random salt of that one

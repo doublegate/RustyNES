@@ -42,12 +42,21 @@
 //
 // # A claimed time buys nothing
 //
-// The service cannot tell a real time from an invented one, so a time alone
-// never takes a place from anyone else. One source (an IPv4 address, or an
+// The service cannot tell a real time from an invented one, so claiming a time
+// takes as little as possible from anyone else. One source (an IPv4 address, or an
 // IPv6 /48) holds at most PLACES_PER_SOURCE places on a board, and a better
-// run replaces its own slowest. When a board is full, room comes first from
-// the source holding the most places. Only when every source holds one does
-// the slowest run go. Who holds a place is a key made with a salt of that one
+// run replaces its own slowest. When a board is full:
+//
+//   1. a source that would still hold more places than the sender, counting
+//      the sender's new one, gives up its slowest;
+//   2. otherwise a sender that already has a place may only replace its own
+//      slowest, with a faster run;
+//   3. otherwise (the sender has none, and every source has one) the slowest
+//      run goes, if the new one is faster.
+//
+// The invariant: no source ever loses its only place so that another can hold
+// more than one. So a source can take at most one place from others by claiming
+// times, however many runs it sends. Who holds a place is a key made with a salt of that one
 // challenge, kept in a table apart from the results, returned by no route, and
 // deleted with its salt when the board closes ("holders").
 
@@ -408,8 +417,8 @@ export class ChallengeBoard {
 
   /**
    * The places to clear so that `who` can add a run of `frames` frames and
-   * `size` bytes, or undefined when there is no place for it ("A claimed time
-   * buys nothing", above).
+   * `size` bytes, or undefined when there is no place for it. The rules and the
+   * invariant they keep are in "A claimed time buys nothing", above.
    */
   private makeRoom(board: string, who: string, frames: number, size: number): string[] | undefined {
     let places = this.sql
@@ -424,25 +433,30 @@ export class ChallengeBoard {
       cleared.push(p.id);
       places = places.filter((q) => q !== p);
     };
-    const slowestOf = (w: string | null) => places.filter((p) => p.who === w).at(-1);
-    if (places.filter((p) => p.who === who).length >= PLACES_PER_SOURCE) {
-      const own = slowestOf(who);
-      if (!own || frames >= own.frames) return undefined;
+    const of = (w: string | null) => places.filter((p) => p.who === w);
+    /** Give up the sender's own slowest place, if the new run is faster. */
+    const replaceOwn = (): boolean => {
+      const own = of(who).at(-1);
+      if (!own || frames >= own.frames) return false;
       clear(own);
-    }
+      return true;
+    };
+    const hadPlace = of(who).length > 0;
+    if (of(who).length >= PLACES_PER_SOURCE && !replaceOwn()) return undefined;
     const bytes = () => places.reduce((n, p) => n + p.size, 0);
     while (places.length >= BOARD_SIZE || bytes() + size > BOARD_BYTES) {
-      const held = new Map<string | null, number>();
-      for (const p of places) held.set(p.who, (held.get(p.who) ?? 0) + 1);
-      const [most, n] = [...held].reduce((a, b) => (b[1] > a[1] ? b : a));
-      if (n > 1 && n > (held.get(who) ?? 0)) {
-        clear(slowestOf(most) as Place);
-        continue;
+      const most = places.reduce<Place[]>((a, p) => (of(p.who).length > a.length ? of(p.who) : a), []);
+      if (most.length > of(who).length + 1) {
+        clear(most[most.length - 1]);
+      } else if (hadPlace) {
+        // `hadPlace`, not whether one is left: a sender that has just given its
+        // own up must not then take someone else's.
+        if (!replaceOwn()) return undefined;
+      } else {
+        const last = places[places.length - 1];
+        if (frames >= last.frames) return undefined;
+        clear(last);
       }
-      // Everyone holds as little as this sender would: now the times decide.
-      const last = places[places.length - 1];
-      if (frames >= last.frames) return undefined;
-      clear(last);
     }
     return cleared;
   }

@@ -12,6 +12,7 @@ import "../src/index";
 import type { Budget } from "../src/budget";
 import { BOARD_SIZE, KEEP_MS, MAX_MOVIE, MAX_RACE_BODY, NAME, checkMovie, handleChallenge } from "../src/challenge";
 import type { Env } from "../src/env";
+import { slowDigests } from "./helpers";
 
 const ROM = "ab".repeat(32);
 const RULES = { rom: ROM, epoch: 13, goal: "0xH0015=1", limit: 3600 };
@@ -426,6 +427,102 @@ describe("bounds", () => {
     expect(names).toContain("Late");
   });
 
+  it("a source that has a place cannot take another source's only one", async () => {
+    const id = await daily();
+    const key = { id, ...RULES };
+    await inStore((b) => {
+      const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      for (let i = 0; i < BOARD_SIZE; i++) {
+        expect(store.submit(key, "One", 2000 + i, movie(2000 + i), `who-${i}`, Date.now()).ok).toBe(true);
+      }
+    });
+    const ip = freshIp();
+    const codes = [];
+    for (const frames of [3, 2, 1]) codes.push((await submit(id, frames, { name: "Bot", ip })).status);
+    expect(codes).toEqual([200, 200, 200]); // each replaces its own last
+    const after = (await board(id)).results as Array<{ name: string; frames: number }>;
+    expect(after.filter((r) => r.name === "One")).toHaveLength(BOARD_SIZE - 1);
+    expect(after.filter((r) => r.name === "Bot").map((r) => r.frames)).toEqual([1]);
+    // A worse time than its own buys nothing at all.
+    await withEnv({ CHALLENGE_RESULTS_PER_IP_PER_HOUR: "100" }, async () => {
+      expect((await submit(id, 2, { name: "Bot", ip })).status).toBe(409);
+    });
+  });
+
+  it("a source with one place gets no second from sources that hold two", async () => {
+    const key = { id: await daily(), ...RULES };
+    const codes = await inStore((b) => {
+      const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+      const send = (who: string, frames: number) => store.submit(key, "Any", frames, movie(frames), who, Date.now()).ok;
+      for (let i = 0; i < 24; i++) for (const f of [2000, 2001]) send(`two-${i}`, f);
+      send("none", 2500);
+      send("one", 900);
+      // Full. With a second place "one" would hold as many as anyone.
+      return [send("one", 901), send("one", 899), send("new", 3000)];
+    });
+    expect(codes).toEqual([false, true, true]);
+    const left = (await board(key.id)).results.map((r: { frames: number }) => r.frames);
+    expect(left.filter((f: number) => f < 1000)).toEqual([899]);
+  });
+
+  it("never costs a source its only place so that another may hold two, in any order", async () => {
+    const id = await daily();
+    const rules = { limit: 36_000 };
+    const key = { id, ...RULES, ...rules };
+    // A small seeded generator, so a failure can be replayed.
+    let state = 0x2545f491;
+    const random = (n: number) => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) % n;
+    };
+    await withEnv({ CHALLENGE_MAX_STORED_MIB: "64" }, async () => {
+      const seen = await inStore((b, s) => {
+        const store = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
+        const holding = () => {
+          const rows = s.storage.sql.exec<{ who: string; n: number }>("SELECT who, COUNT(*) AS n FROM holders GROUP BY who");
+          return new Map(rows.toArray().map((r) => [r.who, r.n]));
+        };
+        const seen = { lastLost: 0, secondWon: 0, byBytes: 0 };
+        for (let i = 0; i < 1600; i++) {
+          // Two boards: short runs, which meet the place limit, then long ones,
+          // which meet the byte limit first. On each, first many sources, so the board fills with single places; then a
+          // few busy ones.
+          const long = i >= 1000;
+          if (i === 1000) s.storage.sql.exec("DELETE FROM results; DELETE FROM holders;");
+          const who = `s${random((long ? i - 1000 : i) < 300 ? 90 : 12 + random(80))}`;
+          const frames = long ? 20_000 + random(16_000) : 1 + random(3000);
+          const before = holding();
+          // Padding, so that a faster run is not always a smaller one.
+          const run = movie(frames, { events: long ? random(32 * 1024) : 4 });
+          const ok = store.submit(key, "Any", frames, run, who, i).ok;
+          const now = holding();
+          const total = [...now.values()].reduce((a, n) => a + n, 0);
+          expect(total).toBeLessThanOrEqual(BOARD_SIZE);
+          expect(Math.max(0, ...now.values())).toBeLessThanOrEqual(3);
+          if (!ok) expect(now).toEqual(before);
+          const had = before.get(who) ?? 0;
+          const has = now.get(who) ?? 0;
+          if (has === 2 && had === 1) seen.secondWon += 1;
+          for (const [other, n] of before) {
+            if (other === who || (now.get(other) ?? 0) > 0) continue;
+            // `other` has lost its last place: only to a source that had none,
+            // which then holds exactly one.
+            expect([had, has], `step ${i}`).toEqual([0, 1]);
+            if (n === 1) seen.lastLost += 1;
+          }
+          if (long && ok && total <= [...before.values()].reduce((a, n) => a + n, 0)) seen.byBytes += 1;
+        }
+        return seen;
+      });
+      // It went through each case the rule is about.
+      expect(seen.lastLost).toBeGreaterThan(10);
+      expect(seen.secondWon).toBeGreaterThan(10);
+      expect(seen.byBytes).toBeGreaterThan(10);
+    });
+  });
+
   it("bounds the bytes of one board, by the same rule", async () => {
     const id = await daily();
     const rules = { limit: 36_000 };
@@ -545,6 +642,36 @@ describe("bounds", () => {
       await b.alarm();
       const t = s.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('challenges', 'results')").toArray();
       expect(t).toEqual([]);
+    });
+  });
+});
+
+describe("concurrent requests", () => {
+  // Only storage operations hold an object's input gate shut, so a crypto call
+  // between reading a window and writing it lets another request read it too.
+  beforeEach(slowDigests);
+
+  it("admit exactly the limit of runs, from one address and from one network", async () => {
+    const id = await daily();
+    const limits = { CHALLENGE_READS_PER_IP_PER_MINUTE: "1000", CHALLENGE_RESULTS_PER_IP_PER_HOUR: "7" };
+    const send = (i: number, ip: string) => submit(id, 100 + i, { ip, rules: { goal: `0xH0000=${i}` } });
+    await withEnv(limits, async () => {
+      const one = await Promise.all(Array.from({ length: 40 }, (_, i) => send(i, "198.51.100.253")));
+      expect(one.filter((r) => r.status === 200)).toHaveLength(7);
+    });
+    await withEnv({ ...limits, CHALLENGE_RESULTS_PER_NET_PER_DAY: "9" }, async () => {
+      const net = await Promise.all(Array.from({ length: 40 }, (_, i) => send(i, `2001:db8:9:${i.toString(16)}::1`)));
+      expect(net.filter((r) => r.status === 200)).toHaveLength(9);
+    });
+    expect(await count("results")).toBe(16);
+  });
+
+  it("admit exactly the limit of new races, and the day's cap", async () => {
+    await withEnv({ CHALLENGE_DAILY_RACES: "11", CHALLENGE_RACES_PER_IP_PER_HOUR: "4" }, async () => {
+      const one = await Promise.all(Array.from({ length: 30 }, () => create(RULES, "198.51.100.254")));
+      expect(one.filter((r) => r.status === 200)).toHaveLength(4);
+      const all = await Promise.all(Array.from({ length: 30 }, () => create(RULES)));
+      expect(all.filter((r) => r.status === 200)).toHaveLength(7);
     });
   });
 });
