@@ -41,6 +41,11 @@ test, the test is named; the tests are the spec.
   dumps. `disabled` turns it off and shows the hardware's picture; back to
   `enabled` restores what the load chose (`correction_base`). The save-state
   options record carries it as bit 2 of its flags byte.
+  v3.8.0 adds `rustynes_dmc_unexpected_reload` and `rustynes_mmc5a` (both
+  `disabled|enabled`): the late 2A03's repeated sample fetch
+  (`docs/scheduler.md`) and the MMC5A. They are bits 3 and 4 of the same byte. A
+  state's MMC5 die is set before the state is restored, because the letterless
+  chip drops a running MMC5A timer (`restore_console`).
 * **Core options:** one table (`crates/rustynes-libretro/src/options.rs`),
   declared with `SET_CORE_OPTIONS_V2` (categories, sublabels, value labels)
   when `GET_CORE_OPTIONS_VERSION` reports 2 or more, else with

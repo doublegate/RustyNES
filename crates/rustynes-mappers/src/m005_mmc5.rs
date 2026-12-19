@@ -2033,7 +2033,10 @@ impl Mapper for Mmc5 {
     }
 
     fn bg_split_state(&mut self, scanline_y: u16, coarse_x: u16) -> Option<BgSplitState> {
-        if !self.split_enable {
+        // `nesdev_wiki/MMC5.xhtml`, "Vertical Split Mode ($5200)": "Extended RAM
+        // mode ($5104) should be set to %00 or %01. RAM modes %10 or %11
+        // disable split mode." (v3.8.0, T-MMC5-SPLIT.)
+        if !self.split_enable || !self.exram_is_nametable() {
             // Drop any stale CHR latch from the previous tile group.
             self.split_chr_bank_latch = None;
             return None;
@@ -3717,6 +3720,19 @@ mod tests {
         assert!(m.bg_split_state(0, 9).is_some());
         assert!(m.bg_split_state(0, 10).is_none());
         assert!(m.bg_split_state(0, 31).is_none());
+    }
+
+    /// `MMC5.xhtml`: "RAM modes %10 or %11 disable split mode." The enable bit
+    /// is kept, so the split is back when the mode is.
+    #[test]
+    fn exram_modes_2_and_3_disable_the_split() {
+        let mut m = fresh(8, 8);
+        m.cpu_write(0x5200, 0x80 | 0x0A);
+        for (mode, split) in [(0u8, true), (1, true), (2, false), (3, false), (0, true)] {
+            m.cpu_write(0x5104, mode);
+            assert_eq!(m.bg_split_state(0, 0).is_some(), split, "mode {mode}");
+            assert_eq!(m.split_chr_bank_latch.is_some(), split, "mode {mode}");
+        }
     }
 
     #[test]

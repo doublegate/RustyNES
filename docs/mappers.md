@@ -500,7 +500,7 @@ see its row).
 
 | iNES | Submapper | Name | Audio | IRQ | Notes |
 |------|-----------|------|-------|-----|-------|
-| 16 / 159 | 0,4,5 | Bandai FCG | — | CPU | DBZ, Famicom Jump II. +minimal I2C EEPROM (24C02/24C01); `$800D` bit 7 (read direction) releases SDA (v3.7.4). The Datach is mapper 157 (v3.2.0, below). |
+| 16 / 159 | 0,4,5 | Bandai FCG | — | CPU | DBZ, Famicom Jump II. +minimal I2C EEPROM (24C02/24C01); `$800D` bit 7 (read direction) releases SDA (v3.7.4). An NES 2.0 submapper-5 header with no PRG-NVRAM and no battery bit builds the board without the EEPROM (v3.8.0). The Datach is mapper 157 (v3.2.0, below). |
 | 18 | — | Jaleco SS88006 | — (ADPCM decoded-not-emulated) | CPU | Goemon Gaiden, Doropie. Nibble-paired banking; selectable-width IRQ. |
 | 64 | — | Tengen RAMBO-1 | — | A12 + CPU | Klax, Skull & Crossbones, Shinobi, Hard Drivin'. **Gated by the teaguecl hardware suite** (`tests/roms/rambo1/`, MIT, 65 of 65, v3.7.4), modelled from its measured findings: every IRQ event at an M2 fall; a 16-fall A12 filter, which a `$C001` written while it is full moves to a swallow state, so the next pulse is swallowed (first interrupt at pulse L+2; L+1 when the filter was not full); /IRQ one fall after the clocking fall, enable tested there; latch 0 expires once per `$C001` (refuting v2.9.8's "every clock"); CPU mode first expiry 4(L+1)+2, early by 4 after an A12-to-CPU switch with the filter low; no "+1 reload kick"; 5-bit PRG with `$E000` = `$1F`; the chip's power-on state (PRG `$1F`, K = 1, index F with P = 1, vertical, latch `$FF`, /IRQ asserted). `m064_rambo1.rs` module docs list the findings. |
 | 65 | — | Irem H3001 | — | CPU | Daiku no Gen-san, Spartan X 2. 16-bit reload-latch down-counter. |

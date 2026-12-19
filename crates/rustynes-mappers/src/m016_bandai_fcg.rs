@@ -128,7 +128,8 @@ pub enum FcgVariant {
     /// counter written directly, no EEPROM.
     Fcg,
     /// Mapper 16 submapper 5: LZ93D50, register window `$8000-$FFFF`,
-    /// latched counter, optional 256-byte 24C02 EEPROM.
+    /// latched counter, optional 256-byte 24C02 EEPROM
+    /// ([`BandaiFcg::without_eeprom`] removes it).
     Lz93d50_24c02,
     /// Mapper 159: LZ93D50 with a 128-byte X24C01 EEPROM.
     Lz93d50_24c01,
@@ -736,6 +737,19 @@ impl BandaiFcg {
         })
     }
 
+    /// The same board without its serial EEPROM (v3.8.0, AO-15): an NES 2.0
+    /// submapper-5 image whose header declares no save memory
+    /// (`nesdev_wiki/INES_Mapper_016.xhtml`, "LZ93D50 with no or 256-byte
+    /// serial EEPROM"). Nothing then drives `$6000-$7FFF`, `$800D` has no
+    /// effect ("only has an effect if a 24C02 EEPROM is present"), and there
+    /// is no battery save.
+    #[must_use]
+    pub fn without_eeprom(mut self) -> Self {
+        self.eeprom = None;
+        self.nv = Box::default();
+        self
+    }
+
     /// Construct mapper 157, the Datach Joint ROM System
     /// (`nesdev_wiki/INES_Mapper_157.xhtml`).
     ///
@@ -1079,6 +1093,10 @@ impl Mapper for BandaiFcg {
         }
         if !self.wram.is_empty() && (0x6000..=0x7FFF).contains(&addr) {
             return !self.wram_enabled;
+        }
+        // An LZ93D50 board with no EEPROM has nothing there (v3.8.0, AO-15).
+        if self.variant == FcgVariant::Lz93d50_24c02 && (0x6000..=0x7FFF).contains(&addr) {
+            return true;
         }
         (0x4020..=0x5FFF).contains(&addr)
     }
@@ -2886,26 +2904,25 @@ mod tests {
         }
     }
 
-    /// Wave 5 (v3.7.4, AO-15), DEFECT-DEFERRED: `INES_Mapper_016`'s game list
-    /// gives submapper 5 boards with no EEPROM NES 2.0 byte 10 `$00`
-    /// (*Crayon Shin-chan: Ora to Poi Poi*, LZ93D50, "-") and the 24C02 ones
-    /// `$20` (256 bytes). The loader picks the 24C02 for every submapper-5
-    /// image, so a no-EEPROM board gets a 256-byte battery save and an
-    /// EEPROM answering on `$6000-$7FFF`. The fix changes that board's
-    /// battery file and save-state layout, so it waits for the maintainer
-    /// (`docs/accuracy-ledger.md`, "Wave 5 audits").
-    #[test]
-    #[ignore = "AO-15 DEFECT-DEFERRED: submapper 5 ignores NES 2.0 byte 10; the fix changes a save layout"]
-    fn submapper_5_without_declared_nvram_has_no_eeprom() {
+    /// A 128 KiB + 128 KiB NES 2.0 mapper 16 submapper 5 image whose header
+    /// byte 10 (PRG-RAM and PRG-NVRAM sizes) is `byte_10`.
+    fn submapper_5(byte_10: u8, battery: bool) -> Box<dyn Mapper> {
         let mut r = vec![0u8; 16 + 128 * 1024 + 128 * 1024];
         r[..4].copy_from_slice(b"NES\x1A");
         r[4] = 8; // 128 KiB PRG
         r[5] = 16; // 128 KiB CHR
-        r[6] = 0x00; // mapper 16 low nibble 0
+        r[6] = if battery { 0x02 } else { 0x00 }; // mapper 16 low nibble 0
         r[7] = 0x08 | 0x10; // NES 2.0, mapper 16 high nibble 1
         r[8] = 5 << 4; // submapper 5
-        r[10] = 0x00; // no PRG-RAM, no PRG-NVRAM
-        let (_cart, m) = crate::parse(&r).expect("mapper 16 parses");
+        r[10] = byte_10;
+        crate::parse(&r).expect("mapper 16 parses").1
+    }
+
+    /// AO-15: `INES_Mapper_016`'s game list gives submapper 5 boards with no
+    /// EEPROM NES 2.0 byte 10 `$00`, and the 24C02 ones `$20` (256 bytes).
+    #[test]
+    fn submapper_5_without_declared_nvram_has_no_eeprom() {
+        let mut m = submapper_5(0x00, false);
         assert!(
             m.sram().is_empty(),
             "no EEPROM declared, so no battery save"
@@ -2914,5 +2931,30 @@ mod tests {
             m.cpu_read_unmapped(0x6000),
             "and no EEPROM answering on $6000-$7FFF (open bus)"
         );
+        // The rest of the board is the LZ93D50's, and its state round-trips.
+        m.cpu_write(0x8008, 3);
+        m.cpu_write(0x800D, 0xFF);
+        let state = m.save_state();
+        let mut other = submapper_5(0x00, false);
+        other.load_state(&state).expect("its own state loads");
+        assert_eq!(other.save_state(), state);
+        // A state from a build that gave the board an EEPROM is refused, not
+        // misread.
+        let with_eeprom = submapper_5(0x20, true).save_state();
+        assert!(matches!(
+            other.load_state(&with_eeprom),
+            Err(MapperError::WrongLength { .. })
+        ));
+    }
+
+    /// The EEPROM stays wherever the header gives any sign of one: 256 bytes
+    /// of PRG-NVRAM, or the battery bit alone.
+    #[test]
+    fn submapper_5_with_declared_save_memory_keeps_the_24c02() {
+        for (byte_10, battery) in [(0x20, true), (0x20, false), (0x00, true)] {
+            let m = submapper_5(byte_10, battery);
+            assert_eq!(m.sram().len(), 256, "byte 10 ${byte_10:02X}, {battery}");
+            assert!(!m.cpu_read_unmapped(0x6000));
+        }
     }
 }

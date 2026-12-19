@@ -3278,9 +3278,13 @@ impl Ppu {
                 }
                 // $2007 PPUDATA. Buffered for $0000-$3EFF; palette reads
                 // bypass the buffer but still update it with the underlying
-                // nametable mirror.
+                // nametable mirror, on the PPUs that have them.
                 let addr = self.v & 0x3FFF;
-                let is_palette = addr >= 0x3F00;
+                // v3.8.0 (AO-11): on a PPU that cannot read palette RAM "this
+                // memory range behaves the same as the rest of PPU memory"
+                // (nesdev `PPU_registers`): the buffer comes back, and takes
+                // the nametable byte underneath.
+                let is_palette = addr >= 0x3F00 && self.active_palette.palette_ram_is_readable();
                 // W2: set when THIS read arms the PPUDATA SM countdown with the
                 // defer-v-inc sub-knob on — the v-glitch increment then happens
                 // at the TStep (the countdown landing dot), not here.
@@ -3332,6 +3336,9 @@ impl Ppu {
                             }
                         }
                     } else {
+                        // `$3F00-$3FFF` gets here only on a PPU that cannot
+                        // read palette RAM; memory there mirrors `$2F00`.
+                        let addr = if addr >= 0x3F00 { addr & 0x2FFF } else { addr };
                         self.data_buffer = self.read_vram(bus, addr);
                     }
                     r
@@ -7434,6 +7441,43 @@ mod tests {
         assert!(!skips(PpuRegion::Dendy), "Dendy never skips");
     }
 
+    /// DEFECT-DEFERRED (v3.8.0, `T-PPU-POWER-ON-PARITY`): the first frame after
+    /// power-on is an even one, so it keeps all 341 * 262 dots, and the first
+    /// frame with a dot missing is the second.
+    ///
+    /// `nesdev_wiki/PPU_power_up_state.xhtml` gives "odd frame: no" at power and
+    /// after reset. `Visual_2C02.xhtml` says which line that means: its preset
+    /// "Pre-render scanline, even frame" is "the chip is powered on ... and the
+    /// chip has been simulated for 260 complete scanlines", so the first
+    /// pre-render line belongs to an even frame. Here the PPU is built on the
+    /// last dot of a pre-render line as frame 0, the wrap makes the first whole
+    /// frame number 1, and the skip tests that number's low bit.
+    ///
+    /// The fix moves the PPU by a dot against the CPU on alternate frames, so
+    /// it moves nearly every recorded cycle count and the `MiSTer` core with
+    /// them. It is approved for v3.8.0 as a change of its own, in both
+    /// repositories (`docs/accuracy-ledger.md`).
+    #[test]
+    #[ignore = "T-PPU-POWER-ON-PARITY DEFECT-DEFERRED: the odd-frame skip falls on the wrong frames from power-on"]
+    fn the_first_frame_after_power_on_is_an_even_one() {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.mask = PpuMask::SHOW_BG;
+        let mut to_frame_start = || {
+            let mut dots = 0u32;
+            while dots < 2 * 341 * 262 {
+                ppu.advance_dot();
+                dots += 1;
+                if ppu.scanline == 0 && ppu.dot == 0 {
+                    break;
+                }
+            }
+            dots
+        };
+        to_frame_start();
+        let lengths = [to_frame_start(), to_frame_start(), to_frame_start()];
+        assert_eq!(lengths, [341 * 262, 341 * 262 - 1, 341 * 262]);
+    }
+
     /// Test bus that owns 8 KiB of CHR-RAM with horizontal mirroring map.
     /// CIRAM lives in the PPU; this bus only services CHR + A12.
     struct TestBus {
@@ -8530,30 +8574,41 @@ mod tests {
         assert!(v & 0x80 != 0, "VBL still reported in bit 7");
     }
 
-    /// Wave 5 (v3.7.4, AO-11), DEFECT-DEFERRED. `PPU_variants`: the RP2C03B
-    /// is "believed identical to 2C02B. OAMDATA and PPU palette are not
-    /// readable"; the RP2C04s are "Equivalent to 2C02D"; the RC2C05-01 to -04
-    /// "behave like 2C03"; and on the RP2C02E-0 "and all previous
-    /// revisions, OAMDATA and palette RAM are not readable". `PPU_registers`:
-    /// "On PPUs that do not support reading palette RAM, this memory range
-    /// behaves the same as the rest of PPU memory", so a `$3F00` read returns
-    /// the read buffer, as a `$2000` read does. Every PPU here reads the
-    /// palette directly, the Vs. System's RGB PPUs included. Fixing it moves
-    /// the Vs. path's `$2007` reads, so it waits for the maintainer
-    /// (`docs/accuracy-ledger.md`, "Wave 5 audits").
+    /// AO-11. `PPU_variants`: the RP2C03B is "believed identical to 2C02B.
+    /// OAMDATA and PPU palette are not readable"; the RP2C04s are "Equivalent
+    /// to 2C02D"; the RC2C05-01 to -04 "behave like 2C03"; and on the
+    /// RP2C02E-0 "and all previous revisions, OAMDATA and palette RAM are not
+    /// readable". `PPU_registers`: "On PPUs that do not support reading palette
+    /// RAM, this memory range behaves the same as the rest of PPU memory", so
+    /// a `$3F00` read returns the read buffer, as a `$2000` read does, and
+    /// loads it with the byte underneath.
     #[test]
-    #[ignore = "AO-11 DEFECT-DEFERRED: the RGB PPUs read palette RAM, which the wiki says they cannot"]
     fn rgb_2c03_palette_read_returns_the_read_buffer() {
-        let (mut p, mut b) = fresh_ppu();
-        p.set_palette(crate::palette::PpuPalette::Rgb2C03, false, 0);
-        p.palette_ram[palette_index(0x3F00)] = 0x15;
-        p.data_buffer = 0xAB;
-        p.v = 0x3F00;
-        let v = p.cpu_read_register(7, &mut b);
-        assert_eq!(
-            v, 0xAB,
-            "a 2C03 cannot read palette RAM: the buffer comes back"
-        );
+        use crate::palette::PpuPalette;
+        for palette in [
+            PpuPalette::Rgb2C03,
+            PpuPalette::Rgb2C04_0001,
+            PpuPalette::Rgb2C04_0002,
+            PpuPalette::Rgb2C04_0003,
+            PpuPalette::Rgb2C04_0004,
+            PpuPalette::Rgb2C05,
+        ] {
+            let (mut p, mut b) = fresh_ppu();
+            p.set_palette(palette, false, 0);
+            // `$2F05` through `$2007`, then read from `$3F05`, above it.
+            p.v = 0x2F05;
+            p.cpu_write_register(7, 0x5C, &mut b);
+            p.palette_ram[palette_index(0x3F05)] = 0x15;
+            p.data_buffer = 0xAB;
+            p.v = 0x3F05;
+            assert_eq!(
+                p.cpu_read_register(7, &mut b),
+                0xAB,
+                "{palette:?} cannot read palette RAM: the buffer comes back"
+            );
+            assert_eq!(p.data_buffer, 0x5C, "{palette:?}: the byte at $2F05");
+            assert_eq!(p.v, 0x3F06);
+        }
     }
 
     #[test]
