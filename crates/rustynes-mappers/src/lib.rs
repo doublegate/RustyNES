@@ -141,6 +141,7 @@ mod m185_cnrom185;
 mod m187_kasheng_a98402;
 mod m190_74ls670;
 mod m196_mrcm;
+mod m198_tnrom_5000_ram;
 mod m199_fs309;
 mod m210_namco175;
 mod m216_bonza;
@@ -302,6 +303,7 @@ pub use m185_cnrom185::CnRom185;
 pub use m187_kasheng_a98402::KashengA98402;
 pub use m190_74ls670::Ls670M190;
 pub use m196_mrcm::{A0Source as MrcmA0Source, Mrcm196};
+pub use m198_tnrom_5000_ram::Tnrom198;
 pub use m199_fs309::Fs309;
 pub use m210_namco175::{Namco175, Namco175Board};
 pub use m216_bonza::Bonza216;
@@ -1837,6 +1839,10 @@ pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError> {
         ),
         190 => Box::new(
             Ls670M190::new(prg_rom, chr_rom, h.has_battery)
+                .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
+        ),
+        198 => Box::new(
+            Tnrom198::new(prg_rom, &chr_rom, h.mirroring)
                 .map_err(|e| RomError::InvalidConfig(e.to_string()))?,
         ),
         236 => Box::new(
