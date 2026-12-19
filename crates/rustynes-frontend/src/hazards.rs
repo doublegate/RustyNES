@@ -171,6 +171,8 @@ struct Step {
     place: Place,
     /// `pc` after it.
     next: u16,
+    /// The stack pointer after it.
+    stack: u8,
     accesses: Vec<AccessRec>,
 }
 
@@ -229,6 +231,7 @@ impl<'a> Run<'a> {
                     cycle: 0,
                 },
                 next: 0,
+                stack: 0,
                 accesses: Vec::new(),
             },
             started: false,
@@ -252,6 +255,7 @@ impl<'a> Run<'a> {
         self.nes.step_instruction();
         self.nes.drain_accesses(&mut self.step.accesses);
         self.step.next = self.nes.cpu().pc;
+        self.step.stack = self.nes.cpu().s;
         self.steps += 1;
         // The same latch `Nes::run_frame` ends on, so a movie's input lands on
         // the frame it was recorded for.
@@ -684,6 +688,10 @@ struct Effect {
     addr: u16,
     value: u8,
     reads: Vec<Read>,
+    /// Not a write: the program writing this stream was abandoned here, by a
+    /// handler that went on as the main program. How much of its work was done
+    /// by then is a matter of timing, so what one run did more of is skipped.
+    cut: bool,
 }
 
 /// What a program does, in an order its timing does not change.
@@ -703,7 +711,9 @@ struct Effect {
 /// - a RAM byte given the value the same level last gave it, so that a wait
 ///   loop which stores something may go round once more.
 struct Effects {
-    level: usize,
+    /// The stack pointer each interrupt still being handled was taken at,
+    /// outermost first; their number is the level.
+    entered: Vec<u8>,
     /// Per level and RAM byte, the value it was last given ([`Self::UNSET`]
     /// before that).
     stored: Vec<u16>,
@@ -717,7 +727,7 @@ struct Effects {
 impl Default for Effects {
     fn default() -> Self {
         Self {
-            level: 0,
+            entered: Vec::new(),
             stored: vec![Self::UNSET; LEVELS * Self::RAM_BYTES],
             foreign: Default::default(),
             pending: Default::default(),
@@ -745,30 +755,66 @@ impl Effects {
     }
 
     fn slot(&self) -> usize {
-        self.level.min(LEVELS - 1)
+        self.entered.len().min(LEVELS - 1)
+    }
+
+    /// Note that a handler was entered by a step that pushed three bytes.
+    fn enter(&mut self, step: &Step) {
+        self.entered.push(step.stack.wrapping_add(3));
+        let slot = self.slot();
+        self.foreign[slot] = [true; 3];
     }
 
     fn record(&mut self, step: &Step) {
+        self.record_step(step);
+        // A handler is over once what its entry pushed is off the stack. That
+        // is so after `RTI`, and also when a program abandons what it
+        // interrupted by pulling it off or resetting the stack pointer, after
+        // which the handler is the main program. Counting entries against
+        // `RTI`s left such a program, and every later interrupt of it, at the
+        // deepest level for good, in one stream.
+        let from = self.slot();
+        while self.entered.last().is_some_and(|&at| step.stack >= at) {
+            self.entered.pop();
+        }
+        if self.slot() < from && step.opcode() != Some(0x40) {
+            self.abandon(step, from);
+        }
+    }
+
+    /// The handler at `from` has become the program it interrupted: end the
+    /// streams of what it abandoned, and carry its own state down.
+    fn abandon(&mut self, step: &Step, from: usize) {
+        let to = self.slot();
+        for slot in to..from {
+            self.pending[slot].clear();
+            self.writes[slot].push_back(Effect {
+                place: step.place,
+                addr: 0,
+                value: 0,
+                reads: Vec::new(),
+                cut: true,
+            });
+            self.stored[slot * Self::RAM_BYTES..(slot + 1) * Self::RAM_BYTES].fill(Self::UNSET);
+        }
+        self.foreign[to] = self.foreign[from];
+        self.pending[to] = std::mem::take(&mut self.pending[from]);
+    }
+
+    fn record_step(&mut self, step: &Step) {
         let Some(opcode) = step.opcode() else {
-            self.level += 1;
-            let slot = self.slot();
-            self.foreign[slot] = [true; 3];
+            self.enter(step);
             return;
         };
         let slot = self.slot();
         match opcode {
             // BRK pushes the flags and enters a handler.
             0x00 => {
-                self.level += 1;
-                let slot = self.slot();
-                self.foreign[slot] = [true; 3];
+                self.enter(step);
                 return;
             }
             // RTI takes back what the entry pushed.
-            0x40 => {
-                self.level = self.level.saturating_sub(1);
-                return;
-            }
+            0x40 => return,
             _ => {}
         }
         let operand = |addr: u16| addr.wrapping_sub(step.place.pc) < 3;
@@ -781,6 +827,7 @@ impl Effects {
                         addr: a.addr,
                         value: a.value,
                         reads: std::mem::take(&mut self.pending[slot]),
+                        cut: false,
                     });
                 }
             } else if !operand(a.addr) && !is_dummy_read(opcode, i, step.accesses.len()) {
@@ -826,10 +873,14 @@ impl Effects {
     }
 }
 
-/// The read behind two writes that differ: the last one that returned
-/// something else before the two programs took different paths, or the first
-/// wait that ended after a different number of reads. `a` and `b` are each
-/// run's latest reads.
+/// The read behind two writes that differ. `a` and `b` are each run's latest
+/// reads. In order of preference:
+///
+/// 1. the last one that returned something else before the two programs took
+///    different paths;
+/// 2. the last one made as often in both runs that returned something else,
+///    when an interrupt fell elsewhere in a loop and the lists are out of step;
+/// 3. the last wait that ended after a different number of reads.
 ///
 /// This names the likeliest read, not a proven one: what a register was
 /// computed from is not followed.
@@ -845,7 +896,16 @@ fn blame(a: &[Read], b: &[Read]) -> Option<(Read, Read)> {
             .map(|i| (a[i], b[i]))
             .find(|(x, y)| differs(x, y))
     };
-    last(|x, y| x.value != y.value).or_else(|| last(|x, y| x.count != y.count))
+    let made_as_often = || {
+        a.iter().rev().find_map(|x| {
+            let same = |y: &&Read| (y.pc, y.addr, y.count) == (x.pc, x.addr, x.count);
+            let y = b.iter().find(same)?;
+            (x.value != y.value).then_some((*x, *y))
+        })
+    };
+    last(|x, y| x.value != y.value)
+        .or_else(made_as_often)
+        .or_else(|| last(|x, y| x.count != y.count))
 }
 
 /// One alignment being compared with the default one.
@@ -865,8 +925,29 @@ impl Aligned<'_> {
     fn compare(&mut self, base: &Effects) -> Option<(Effect, Effect, usize)> {
         for level in 0..LEVELS {
             while let Some(ours) = base.writes[level].get(self.matched[level])
-                && let Some(theirs) = self.effects.writes[level].pop_front()
+                && let Some(theirs) = self.effects.writes[level].front()
             {
+                // One run was cut off here and the other did more first: skip
+                // to its cut, or wait until it gets there.
+                if ours.cut && !theirs.cut {
+                    let theirs = &mut self.effects.writes[level];
+                    let Some(at) = theirs.iter().position(|e| e.cut) else {
+                        break;
+                    };
+                    theirs.drain(..at);
+                    continue;
+                }
+                if theirs.cut && !ours.cut {
+                    let rest = base.writes[level].iter().skip(self.matched[level]);
+                    let Some(more) = rest.map(|e| e.cut).position(|cut| cut) else {
+                        break;
+                    };
+                    self.matched[level] += more;
+                    continue;
+                }
+                let Some(theirs) = self.effects.writes[level].pop_front() else {
+                    break;
+                };
                 let [a, b] = &mut self.reads[level];
                 ours.reads.iter().for_each(|r| remember(a, *r));
                 theirs.reads.iter().for_each(|r| remember(b, *r));
@@ -1243,6 +1324,68 @@ mod tests {
         );
     }
 
+    /// An NMI handler that resets the stack and carries on as the main program
+    /// is not nested inside it for ever. Counting entries against `RTI`s put
+    /// such a program and its later handlers in one stream, whose order is a
+    /// matter of timing.
+    #[test]
+    fn a_handler_that_never_returns_is_not_a_hazard() {
+        let rom = rom("restart");
+        let opts = Options {
+            frames: 40,
+            ..Options::default()
+        };
+        let report = find(&rom, &opts).unwrap();
+        assert_eq!(report.hazards, [], "{}", render("restart", &report));
+        // The program got as far as being interrupted while it counts.
+        let mut nes = console(&rom, PowerOnRam::Zeroed).unwrap();
+        for _ in 0..40 {
+            nes.run_frame();
+        }
+        assert!(nes.cpu_bus_peek(0x10) > 30 && nes.cpu_bus_peek(0x13) > 30);
+    }
+
+    /// What an abandoned program last stored says nothing about what its
+    /// successor stores: one run got as far as storing the byte the successor
+    /// starts with and the other did not, and both must record the successor's.
+    #[test]
+    fn an_abandoned_programs_stores_do_not_hide_its_successors() {
+        let step = |stack, accesses: &[(bool, u16, u8)]| Step {
+            place: Place {
+                pc: 0x8000,
+                frame: 0,
+                cycle: 0,
+            },
+            next: 0x8002,
+            stack,
+            accesses: accesses
+                .iter()
+                .map(|&(write, addr, value)| AccessRec { write, addr, value })
+                .collect(),
+        };
+        let store = |value| {
+            let code = [(false, 0x8000, 0x85), (false, 0x8001, 0x15)];
+            step(0xF0, &[code[0], code[1], (true, 0x0015, value)])
+        };
+        let after_the_cut = |last_stored: &[u8]| {
+            let mut effects = Effects::default();
+            for &value in last_stored {
+                effects.record(&store(value));
+            }
+            let (pc, push) = ((false, 0x8000, 0x85), (true, 0x01F0, 0));
+            effects.record(&step(0xED, &[pc, pc, push, push, push]));
+            effects.record(&step(0xFF, &[(false, 0x8000, 0x9A), (false, 0x8001, 0)]));
+            effects.record(&store(0)); // A still holds what was interrupted
+            effects.record(&step(0xFF, &[(false, 0x8000, 0xA9), (false, 0x8001, 0)]));
+            effects.record(&store(0));
+            let cut = effects.writes[0].iter().position(|e| e.cut);
+            let after = effects.writes[0].iter().skip(cut.expect("a cut") + 1);
+            after.map(|e| (e.addr, e.value)).collect::<Vec<_>>()
+        };
+        assert_eq!(after_the_cut(&[1]), [(0x0015, 0)]);
+        assert_eq!(after_the_cut(&[1, 0]), [(0x0015, 0)]);
+    }
+
     /// The clean ROM must reach the code its verdict is about, or "clean" says
     /// nothing: its NMI handler runs and its main loop polls the controller.
     #[test]
@@ -1291,6 +1434,38 @@ mod tests {
     fn a_read_that_depends_on_the_dma_phase_is_flagged() {
         let h = only_the_planted_hazard("dma_phase");
         assert_eq!(h.configuration, "PPU clock offset 0, APU phase 1");
+    }
+
+    /// An idle loop that sums RAM to be random, with an NMI landing one
+    /// instruction earlier in one run. Its latest reads are then rotated
+    /// against the other run's, so no position in the two lists corresponds; the
+    /// read at fault is the one that had been made equally often and returned
+    /// something else. Taken from a trace.
+    #[test]
+    fn a_rotated_loop_is_compared_read_by_read() {
+        let read = |pc, addr, value, count, cycle| Read {
+            pc,
+            addr,
+            value,
+            place: Place {
+                pc,
+                frame: 7,
+                cycle,
+            },
+            count,
+        };
+        let reference = [
+            read(0xC0E9, 0x003A, 0x11, 1546, 10),
+            read(0xC0F1, 0x0000, 0x3E, 1454, 20),
+            read(0xC0E7, 0x003A, 0x11, 1547, 30),
+        ];
+        let other = [
+            read(0xC0E7, 0x003A, 0x12, 1546, 5),
+            read(0xC0E9, 0x003A, 0x11, 1546, 11),
+            read(0xC0F1, 0x0000, 0x3D, 1454, 19),
+        ];
+        let (a, b) = blame(&reference, &other).expect("a read explains it");
+        assert_eq!((a.addr, a.value, b.value), (0x0000, 0x3E, 0x3D));
     }
 
     /// A program that measures how long a wait took reads the same byte every

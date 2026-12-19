@@ -337,14 +337,14 @@ commercial software.
 - `AccuracyCoin/sub-tests/` (33 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
-The authoritative running total is 359 committed `.nes` files under
+The authoritative running total is 360 committed `.nes` files under
 `tests/roms/` (per `git ls-files`; excluding the gitignored `tests/roms/external/`
 and any untracked clone contents); no commercial
 ROM is among them. (This line said 338 while `git ls-files` counted 339; the
 v3.6.0 recount is 339 plus the two `dap/` fixtures below. It then said 341
 while `git ls-files` counted 347: v3.7.4's six `rambo1/` ROMs were never
 added to it. v3.7.5 adds the six `epsm/` ROMs, the last of which the total had
-missed, and v3.8.0 the six `hazards/` ROMs.)
+missed, and v3.8.0 the seven `hazards/` ROMs.)
 
 ## `dap/`: the source-level debugger fixtures (RustyNES, v3.6.0)
 
@@ -373,6 +373,7 @@ linked. `python3 tests/roms/hazards/build.py --check` rebuilds them and compares
 | File | What it does |
 | --- | --- |
 | `hazards/clean.nes` | depends on nothing about the power-on state |
+| `hazards/restart.nes` | the same, with NMI handlers that never return |
 | `hazards/uninit_ram.nes` | branches on a byte of RAM it never wrote |
 | `hazards/uninit_oam.nes` | copies a sprite whose `Y` it never wrote by OAM DMA |
 | `hazards/open_bus.nes` | compares the byte that floats at `$5000` |

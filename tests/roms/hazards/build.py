@@ -14,6 +14,8 @@ Writes, into ``--out`` (default: this directory):
   frames. It also does two things that read bytes nobody wrote without harm:
   its NMI handler saves one and puts it back, and the sprite page it copies has
   some in a hidden sprite. Its wait loop calls a subroutine and stores a byte. Nothing it does depends on the power-on state;
+* ``restart.nes``: another correct program, whose first NMI handlers abandon the
+  program they interrupted instead of returning to it;
 * ``uninit_ram.nes``: ``clean`` plus a branch on a byte its clear loop misses;
 * ``uninit_oam.nes``: ``clean`` but for the ``Y`` of the last sprite, never
   written before the OAM DMA copies it;
@@ -232,6 +234,63 @@ hazard:
     inc $0303
 :"""
 
+# A correct program some of whose NMI handlers never return: the first twelve
+# reset the stack pointer and go on as the main program, which then counts for
+# many frames while ordinary handlers interrupt it at any point.
+RESTART = (
+    HEADER
+    + """\
+.segment "CODE"
+reset:
+    sei
+    cld
+    ldx #$FF
+    txs
+    inx
+    stx $2000
+    stx $2001
+    stx $10
+    stx $12
+    stx $13
+    bit $2002
+:   bit $2002
+    bpl :-
+:   bit $2002
+    bpl :-
+    lda #$80
+    sta $2000
+forever:
+    lda #0
+    sta $14
+spin:
+    inc $14             ; cut off at a different count on each console
+    jmp spin
+work:
+    inc $12
+    bne work
+    inc $13
+    jmp work
+nmi:
+    lda #$80            ; 513 or 514 cycles, so each console drifts its own way
+    sta $4014
+    inc $10
+    lda $10
+    cmp #13
+    bcs return
+    ldx #$FF            ; abandon what was interrupted
+    txs
+    cmp #12
+    beq work
+    jmp forever
+return:
+    lda #0
+    sta $2005
+    sta $2005
+irq:
+    rti
+"""
+)
+
 # The delay is counted in CPU cycles: an inner loop of 1279 + 5 - 1 cycles per
 # pass, then NOPs. The constants were found by running the ROM, and the
 # test fails if a change to either moves the read off the dot.
@@ -291,6 +350,7 @@ DMA = """\
 # name: (source, hazard kind or None, the address the hazard reads)
 ROMS = {
     "clean": (main_rom(), None, None),
+    "restart": (RESTART, None, None),
     "uninit_ram": (main_rom(extra=READ_RAM), "ram", 0x0345),
     "uninit_oam": (
         main_rom(sprites=SPRITES_SHORT).replace("    sta $4014\n", "hazard:\n    sta $4014\n", 1),

@@ -39,8 +39,8 @@ cycle-accurate core later replaced.
   pictures and all the audio, pinned to an emulation epoch. The action
   (`.github/actions/homebrew-ci`) needs no secrets and builds RustyNES from the
   commit you name. See `docs/homebrew-ci.md`.
-- **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): one
-  clean program and five that each depend on one part of the power-on state.
+- **Test ROMs in `tests/roms/hazards/`** (CC0-1.0, rebuilt by `build.py`): two
+  clean programs and five that each depend on one part of the power-on state.
 - **TAStudio branches are a tree, with diff and merge** (`T-TAS-BRANCH-TREE`).
   Each branch knows the one it was forked from and can carry a name. Two
   timelines can be compared frame by frame, and a range of input frames copied

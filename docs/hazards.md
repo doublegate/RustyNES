@@ -94,11 +94,44 @@ instruction later, changes neither. Writes that depend on timing in every
 correct program are left out: pushes, a register saved by a handler before it
 has loaded it, and a RAM byte stored again with the same value.
 
+An interrupt level lasts while what its entry pushed is on the stack. Some
+programs never return from a handler: they reset the stack pointer and go on as
+the main program. What was interrupted is then abandoned, at a point that is a
+matter of timing, so the writes one run got to and the other did not are
+skipped. If the half-done work matters, it shows when it is read.
+
 The read reported is the last one that returned something else before the two
 programs' writes differed; or, when a program measures how long it waited, the
-read it waited on, with how many times each run made it. This is **the likeliest
+read it waited on, with how many times each run made it. When an interrupt fell
+elsewhere in a loop, so that the latest reads are out of step, reads made equally
+often are compared instead. This is **the likeliest
 read, not a proven one**: what a register was computed from is not followed. If
 no read explains the difference, the write is reported instead and marked so.
+
+### Checked by hand
+
+The rules were tried on 24 local cartridge dumps, and reports of each kind were
+followed in an instruction trace of both runs (2026-12-19).
+
+- **Uninitialised RAM (2 traced).** Changing only the named byte at power-on
+  parts the runs at the same instruction; changing every other byte and not that
+  one does not. One program sends a sprite buffer it has not filled yet to the
+  PPU. The other branches on a byte that a loop was meant to clear.
+- **Open bus (2 traced).** Flipping the bits of the named read alone parts the
+  runs at the same instruction; flipping them in every later read does not. One
+  program compares a whole controller byte with `$40`. The other tests two bits
+  of `$5000`, where nothing answers.
+- **Clock alignment (5 traced).** All five programs do depend on the alignment.
+  Four draw random numbers from a loop that runs until the NMI, so how often it
+  ran, or where in a pass it was interrupted, decides the number. In the fifth,
+  the NMI handler does not restore A, and it lands between an `AND` and the `STA`
+  that stores the result.
+
+The alignment traces found two faults in the rules, since fixed and tested: a
+program that never returns from its handlers was reported for a write whose
+order is only timing, and in one case the address named was not the read at
+fault. The four random-number reports also show the limit of the tool: it finds
+that a program depends on the alignment, not whether its author meant it to.
 
 ## JSON
 
@@ -141,10 +174,10 @@ configuration: no movie, save-state or netplay session records them.
 
 ## The test ROMs
 
-`tests/roms/hazards/` (CC0-1.0, rebuilt by `build.py`) holds a clean program and
-five that each plant one fault. `expected.txt`, written by the build from the
-linker's labels, says which read of each is at fault. The clean one is not
-trivial: it makes dummy reads of unwritten RAM, saves an unwritten byte in its
+`tests/roms/hazards/` (CC0-1.0, rebuilt by `build.py`) holds two clean programs
+and five that each plant one fault. `expected.txt`, written by the build from the
+linker's labels, says which read of each is at fault. The clean ones are
+not trivial. One never returns from its first NMI handlers. The other makes dummy reads of unwritten RAM, saves an unwritten byte in its
 NMI handler, leaves bytes of a hidden sprite unwritten, reads the controllers,
 and waits in a loop that calls a subroutine and stores a byte.
 
