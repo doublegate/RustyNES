@@ -36,8 +36,8 @@ cycle-accurate core later replaced.
   - **Runs survive updates.** A kept run carries checkpoints, so a ghost from an
     older version is raced while it still plays back exactly, and stopped with a
     plain message before a wrong frame is shown. Its time stays on record either
-    way. Movie playback, TAStudio and netplay still refuse another version's
-    recordings (ADR 0053).
+    way. Recordings from v3.7.4 on can be raced. Movie playback, TAStudio and
+    netplay still refuse another version's recordings (ADR 0053).
   - **Ghost maps** tell RustyNES which sprites are the player, where the camera is
     and where the finish is: a small TOML file per game. Without one, every sprite
     of the ghost is drawn.
@@ -58,6 +58,22 @@ cycle-accurate core later replaced.
   the new families above. One limit: the name BMC-A65AS covers two
   incompatible boards, and a UNIF file cannot say which, so a JY-066 image
   needs a NES 2.0 header (mapper 285, submapper 1) to run.
+- **The late 2A03's repeated sample fetch, as an option.** The RP2A03H and the
+  RP2A03G chips made from 1990 on sometimes fetch and play a one-byte DPCM
+  sample twice. Settings > Emulation has a switch for it, off by default. Movies
+  record the choice, so the movie format rises to 10. Movies from v3.7.6 and
+  earlier were already refused by the new emulation epoch. (ACC-10)
+- **A switch for the MMC5A.** Settings > Emulation can run mapper 5 games on the
+  later MMC5 chip, with its hardware timer. Off by default; no released game
+  needs it. Movies and netplay now carry the choice. (AO-12)
+- **Both switches are core options in the libretro core**, off by default and
+  recorded in its save states.
+
+### Changed
+
+- **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
+  staged are still skipped, but each run now prints how many there were.
+  `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
 
 ### Fixed
 
@@ -77,6 +93,15 @@ cycle-accurate core later replaced.
   connections, 50 viewers of a match and a quarter of each daily allowance.
 - **The relay-credential count of a new day could be lost.** Clean-up that started
   just before midnight UTC deleted the counts of the day that had just begun.
+- **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
+  RGB PPUs have no such feature, so a read there now returns ordinary video
+  memory, as the NESdev wiki documents. (AO-11)
+- **A Bandai game without a save chip no longer gets a save file.** An NES 2.0
+  mapper 16 (submapper 5) image whose header declares no save memory was given a
+  256-byte EEPROM. Save states of such a game from v3.7.6 and earlier no longer
+  load. (AO-15)
+- **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
+  NESdev wiki documents. (T-MMC5-SPLIT)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

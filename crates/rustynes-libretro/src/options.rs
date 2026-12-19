@@ -95,6 +95,13 @@ pub const OPEN_BUS_DECAY_CHOICES: [(&CStr, &CStr, u32); 6] = [
 /// takes the next unused one.
 pub const OPEN_BUS_DECAY_RECORD_CODES: [u8; 6] = [1, 2, 3, 4, 5, 0];
 
+/// The late 2A03's unexpected reload DMA (`Nes::set_dmc_unexpected_reload`),
+/// v3.8.0 (ACC-10).
+pub const DMC_RELOAD_KEY: &CStr = c"rustynes_dmc_unexpected_reload";
+/// The MMC5A in place of the letterless MMC5 (`Nes::set_mmc5_revision`),
+/// v3.8.0 (AO-12).
+pub const MMC5A_KEY: &CStr = c"rustynes_mmc5a";
+
 /// [`OPEN_BUS_DECAY_CHOICES`] as the `(value, label)` list an [`OptionSpec`]
 /// takes.
 const OPEN_BUS_DECAY_VALUES: &[(&CStr, &CStr)] = &[
@@ -203,7 +210,7 @@ const fn dip(
 }
 
 /// Every option the core declares, in menu order.
-pub const OPTIONS: [OptionSpec; 13] = [
+pub const OPTIONS: [OptionSpec; 15] = [
     OptionSpec {
         key: FOUR_SCORE_KEY,
         // The v0 description, unchanged from v3.5.0 so that frontend's
@@ -246,6 +253,22 @@ pub const OPTIONS: [OptionSpec; 13] = [
         category: c"emulation",
         values: OPEN_BUS_DECAY_VALUES,
     },
+    OptionSpec {
+        key: DMC_RELOAD_KEY,
+        desc: c"Late 2A03: Repeated Sample Fetch",
+        desc_categorized: c"Late 2A03: Repeated Sample Fetch",
+        info: c"A bug of the RP2A03H and of RP2A03G chips made from 1990 on: a one-byte DPCM sample that ends just as the buffer empties is fetched and played twice. NTSC only. A save state records it.",
+        category: c"emulation",
+        values: &[(c"disabled", c"Off"), (c"enabled", c"On")],
+    },
+    OptionSpec {
+        key: MMC5A_KEY,
+        desc: c"MMC5A (Mapper 5)",
+        desc_categorized: c"MMC5A (Mapper 5)",
+        info: c"Runs mapper 5 games on the later MMC5A chip, which adds a hardware timer. No released game needs it; it is for homebrew. A save state records it.",
+        category: c"emulation",
+        values: &[(c"disabled", c"Off"), (c"enabled", c"On")],
+    },
     dip(VS_DIP_KEYS[0], c"Vs. DIP Switch 1", c"DIP Switch 1"),
     dip(VS_DIP_KEYS[1], c"Vs. DIP Switch 2", c"DIP Switch 2"),
     dip(VS_DIP_KEYS[2], c"Vs. DIP Switch 3", c"DIP Switch 3"),
@@ -259,6 +282,8 @@ pub const OPTIONS: [OptionSpec; 13] = [
 /// What the options say, parsed. `Default` is every option at its default,
 /// which is also what a frontend that answers no `GET_VARIABLE` gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// One independent switch per menu entry; no two are states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 pub struct OptionValues {
     /// `rustynes_four_score`.
     pub four_score: bool,
@@ -270,6 +295,10 @@ pub struct OptionValues {
     pub game_corrections_off: bool,
     /// `rustynes_open_bus_decay`, as an index into [`OPEN_BUS_DECAY_CHOICES`].
     pub open_bus_decay: u8,
+    /// `rustynes_dmc_unexpected_reload`.
+    pub dmc_unexpected_reload: bool,
+    /// `rustynes_mmc5a`.
+    pub mmc5a: bool,
     /// The switches forced by `rustynes_vs_dip_*`; bit `n` = switch `n + 1`.
     pub dip_mask: u8,
     /// The forced switches' positions, under `dip_mask` (bits outside it are
@@ -292,6 +321,8 @@ impl OptionValues {
         sprite_limit_disabled: false,
         game_corrections_off: false,
         open_bus_decay: 0,
+        dmc_unexpected_reload: false,
+        mmc5a: false,
         dip_mask: 0,
         dip_value: 0,
     };
@@ -315,6 +346,8 @@ impl OptionValues {
         {
             out.open_bus_decay = u8::try_from(i).unwrap_or(0);
         }
+        out.dmc_unexpected_reload = get(DMC_RELOAD_KEY).as_deref() == Some("enabled");
+        out.mmc5a = get(MMC5A_KEY).as_deref() == Some("enabled");
         for (bit, key) in VS_DIP_KEYS.iter().enumerate() {
             match get(key).as_deref() {
                 Some("off") => out.dip_mask |= 1 << bit,
@@ -347,6 +380,12 @@ impl OptionValues {
                 self.open_bus_decay_cycles()
             ));
         }
+        if self.dmc_unexpected_reload {
+            parts.push("late-2A03 repeated sample fetch".to_owned());
+        }
+        if self.mmc5a {
+            parts.push("MMC5A".to_owned());
+        }
         if self.four_score {
             parts.push("Four Score".to_owned());
         }
@@ -367,6 +406,16 @@ impl OptionValues {
     /// with: `base`, with the forced switches replaced.
     pub const fn dip_for(self, base: u8) -> u8 {
         (base & !self.dip_mask) | (self.dip_value & self.dip_mask)
+    }
+
+    /// The MMC5 die [`Self::mmc5a`] selects.
+    pub const fn mmc5_revision(self) -> rustynes_core::rustynes_mappers::Mmc5Revision {
+        use rustynes_core::rustynes_mappers::Mmc5Revision;
+        if self.mmc5a {
+            Mmc5Revision::Mmc5A
+        } else {
+            Mmc5Revision::Mmc5
+        }
     }
 
     /// The open-bus decay this choice selects, in NTSC CPU cycles (an index
@@ -401,7 +450,7 @@ impl OptionValues {
     /// | --- | --- |
     /// | 0-7 | `RNLROPTS` |
     /// | 8 | layout version, 1 |
-    /// | 9 | bit 0: Four Score, bit 1: sprite limit removed, bit 2: per-game corrections off (v3.6.2); others 0 |
+    /// | 9 | bit 0: Four Score, bit 1: sprite limit removed, bit 2: per-game corrections off (v3.6.2), bit 3: late-2A03 repeated sample fetch, bit 4: MMC5A (both v3.8.0); others 0 |
     /// | 10 | CPU overclock, 1-4 |
     /// | 11 | Vs. DIP switches forced (mask) |
     /// | 12 | their positions (within the mask) |
@@ -417,7 +466,9 @@ impl OptionValues {
         out[8] = TRAILER_VERSION;
         out[9] = u8::from(self.four_score)
             | (u8::from(self.sprite_limit_disabled) << 1)
-            | (u8::from(self.game_corrections_off) << 2);
+            | (u8::from(self.game_corrections_off) << 2)
+            | (u8::from(self.dmc_unexpected_reload) << 3)
+            | (u8::from(self.mmc5a) << 4);
         out[10] = self.cpu_overclock;
         out[11] = self.dip_mask;
         out[12] = self.dip_value;
@@ -433,7 +484,7 @@ impl OptionValues {
         if t[8] != TRAILER_VERSION {
             return Err("an unknown options-record version");
         }
-        if t[9] & !0b111 != 0 {
+        if t[9] & !0b1_1111 != 0 {
             return Err("an unknown options flag");
         }
         if !(1..=rustynes_core::MAX_CPU_OVERCLOCK).contains(&t[10]) {
@@ -456,6 +507,8 @@ impl OptionValues {
             four_score: t[9] & 1 != 0,
             sprite_limit_disabled: t[9] & 2 != 0,
             game_corrections_off: t[9] & 4 != 0,
+            dmc_unexpected_reload: t[9] & 0b1000 != 0,
+            mmc5a: t[9] & 0b1_0000 != 0,
             open_bus_decay,
             cpu_overclock: t[10],
             dip_mask: t[11],
@@ -804,6 +857,39 @@ mod tests {
         assert_eq!(spec.default_value(), c"21");
     }
 
+    /// v3.8.0: the two chip-revision options are off by default, read from
+    /// their own keys, and absent (off) in every earlier record.
+    #[test]
+    fn the_chip_revision_options_default_off_and_read_their_keys() {
+        use rustynes_core::rustynes_mappers::Mmc5Revision;
+        let only = |wanted: &'static CStr| {
+            OptionValues::read(|key| (key == wanted).then(|| "enabled".to_owned()))
+        };
+        let stock = OptionValues::STOCK;
+        assert!(!stock.dmc_unexpected_reload && !stock.mmc5a);
+        assert_eq!(stock.mmc5_revision(), Mmc5Revision::Mmc5);
+        assert_eq!(
+            only(DMC_RELOAD_KEY),
+            OptionValues {
+                dmc_unexpected_reload: true,
+                ..stock
+            }
+        );
+        let mmc5a = only(MMC5A_KEY);
+        assert_eq!(
+            mmc5a,
+            OptionValues {
+                mmc5a: true,
+                ..stock
+            }
+        );
+        assert_eq!(mmc5a.mmc5_revision(), Mmc5Revision::Mmc5A);
+        for key in [DMC_RELOAD_KEY, MMC5A_KEY] {
+            let spec = OPTIONS.iter().find(|o| o.key == key).unwrap();
+            assert_eq!(spec.default_value(), c"disabled");
+        }
+    }
+
     #[test]
     fn the_state_record_round_trips_and_refuses_what_no_menu_offers() {
         let options = OptionValues {
@@ -812,6 +898,8 @@ mod tests {
             sprite_limit_disabled: true,
             game_corrections_off: true,
             open_bus_decay: 5,
+            dmc_unexpected_reload: true,
+            mmc5a: true,
             dip_mask: 0x81,
             dip_value: 0x01,
         };
@@ -832,7 +920,7 @@ mod tests {
 
         for (byte, value, why) in [
             (8, 2, "version"),
-            (9, 8, "flag"), // bit 2 is the v3.6.2 corrections flag; bit 3 is unused
+            (9, 0x20, "flag"), // bits 0-4 are in use since v3.8.0; bit 5 is not
             (10, 0, "overclock"),
             (10, 5, "overclock"),
             (12, 0x02, "DIP position"),

@@ -119,6 +119,14 @@
 //! hundreds of newly-staged ROMs is one command + `cargo insta accept`.
 //! In normal mode a mismatch is likewise caught per-ROM and aggregated
 //! into one failure report instead of aborting on the first ROM.
+//!
+//! ## Baselines whose ROM is missing (v3.8.0)
+//!
+//! The sweep starts from the staged ROMs, so it never sees a baseline whose ROM
+//! is gone. Every run over a staged corpus therefore prints, for this file and
+//! the two curated ones, "snapshots skipped, ROM missing: N of M". It is a
+//! notice and never a failure, because corpora differ between machines. Set
+//! `RUSTYNES_COVERAGE_LIST_MISSING=1` to list the files.
 
 #![cfg(feature = "commercial-roms")]
 #![allow(clippy::doc_markdown)]
@@ -1060,5 +1068,142 @@ fn the_staged_corpus_has_no_snapshot_id_collisions() {
              will collapse byte-identical ones, but the corpus is meant to be 1:1 -- \
              a new collision means a duplicate or a near-duplicate filename was staged.",
         before - ids.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// v3.8.0: say how many committed baselines had no ROM to check.
+//
+// Everything above walks the staged ROMs, so a baseline whose ROM is missing is
+// never looked at and the run still passes. That is right for a corpus smaller
+// than the one the baselines came from, but a ROM that goes missing from a
+// corpus that had it looks exactly the same: fourteen games went unchecked that
+// way. So the run states the number. It never fails on it.
+// ---------------------------------------------------------------------------
+
+/// The three test files whose baselines name a ROM under `external/`.
+const CORPUS_SUITES: [&str; 3] = [
+    "external_coverage",
+    "external_extended",
+    "external_real_games",
+];
+
+/// One suite's baselines, and the ROMs they name that are not staged.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SuiteGap {
+    /// Baselines that name a ROM. The few that do not (the mapper 157 card
+    /// tests record a decoded card instead) are left out.
+    baselines: usize,
+    /// The `rom=` path of each baseline whose file is absent, sorted.
+    missing: Vec<String>,
+}
+
+/// Compare the baselines in `snapshots` with the files under `corpus`, one
+/// entry per [`CORPUS_SUITES`] item. `None` when nothing is staged at all (a
+/// fresh checkout, or CI), where every baseline is skipped by design.
+fn baselines_without_a_rom(snapshots: &Path, corpus: &Path) -> Option<Vec<SuiteGap>> {
+    fs::read_dir(corpus).ok()?.next()?.ok()?;
+    let mut gaps: Vec<SuiteGap> = CORPUS_SUITES.iter().map(|_| SuiteGap::default()).collect();
+    for entry in fs::read_dir(snapshots).ok()?.filter_map(Result::ok) {
+        let name = entry.file_name();
+        // Not the `.snap.new` files of a run that found a difference.
+        let Some((suite, _)) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".snap"))
+            .and_then(|n| n.split_once("__"))
+        else {
+            continue;
+        };
+        let Some(i) = CORPUS_SUITES.iter().position(|s| *s == suite) else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Some(rom) = text.lines().find_map(|l| l.strip_prefix("rom=")) else {
+            continue;
+        };
+        gaps[i].baselines += 1;
+        if !corpus.join(rom).is_file() {
+            gaps[i].missing.push(rom.to_string());
+        }
+    }
+    for gap in &mut gaps {
+        gap.missing.sort();
+    }
+    Some(gaps)
+}
+
+/// Print the count for this machine's corpus. `RUSTYNES_COVERAGE_LIST_MISSING=1`
+/// adds the paths.
+///
+/// Written to the stderr handle and not with `eprintln!`, because libtest
+/// captures the print macros and shows them only for a test that fails.
+#[test]
+fn baselines_whose_rom_is_missing_are_reported() {
+    use std::io::Write;
+    let snapshots = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let Some(gaps) = baselines_without_a_rom(&snapshots, &external_root()) else {
+        return;
+    };
+    let mut out = std::io::stderr().lock();
+    for (suite, gap) in CORPUS_SUITES.iter().zip(&gaps) {
+        let _ = writeln!(
+            out,
+            "[{suite}] snapshots skipped, ROM missing: {} of {}",
+            gap.missing.len(),
+            gap.baselines
+        );
+        if std::env::var("RUSTYNES_COVERAGE_LIST_MISSING").is_ok_and(|v| v == "1") {
+            for rom in &gap.missing {
+                let _ = writeln!(out, "    {rom}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_baseline_is_counted_missing_only_when_its_rom_is_absent() {
+    let root = stage_tmp_corpus(
+        "missing-rom",
+        &[
+            ("corpus/mapper-000/Here.nes", b"x"),
+            (
+                "snaps/external_coverage__a.snap",
+                b"---\n---\nrom=mapper-000/Here.nes\n",
+            ),
+            (
+                "snaps/external_coverage__b.snap",
+                b"---\n---\nrom=mapper-000/Gone.nes\n",
+            ),
+            (
+                "snaps/external_extended__c.snap",
+                b"---\n---\nconsole: Famicom\nrom=mapper-001/Gone.nes\n",
+            ),
+            ("snaps/external_extended__card.snap", b"---\n---\ncard=1\n"),
+            (
+                "snaps/visual_regression__d.snap",
+                b"---\n---\nrom=mapper-000/Other.nes\n",
+            ),
+        ],
+    );
+    let gaps = baselines_without_a_rom(&root.join("snaps"), &root.join("corpus"))
+        .expect("a staged corpus");
+    let gap = |baselines, missing: &[&str]| SuiteGap {
+        baselines,
+        missing: missing.iter().map(ToString::to_string).collect(),
+    };
+    assert_eq!(
+        gaps,
+        [
+            gap(2, &["mapper-000/Gone.nes"]),
+            gap(1, &["mapper-001/Gone.nes"]),
+            gap(0, &[]),
+        ]
+    );
+    assert_eq!(
+        baselines_without_a_rom(&root.join("snaps"), &root.join("no-corpus")),
+        None,
+        "nothing staged: every baseline is skipped by design, so no count"
     );
 }

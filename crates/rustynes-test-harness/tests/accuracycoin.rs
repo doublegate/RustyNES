@@ -559,3 +559,41 @@ fn accuracycoin_rp2a03h_matches_the_default_revision() {
         summary_h.pass + summary_h.pass_with_code,
     );
 }
+
+/// v3.8.0 (ACC-10): the battery sees the unexpected reload DMA.
+///
+/// `Implicit DMA Abort` accepts two answers and says which it got: code 2 is
+/// its "pre-1990 CPU", code 1 the later chip. The default core gives the first.
+/// With [`Nes::set_dmc_unexpected_reload`](rustynes_core::Nes::set_dmc_unexpected_reload)
+/// on it must give the second, which makes this a check of the option against
+/// a published test ROM and not only against the wiki's timelines. No other
+/// result byte may move.
+#[test]
+fn accuracycoin_reports_a_later_2a03_with_the_unexpected_reload() {
+    use accuracy_coin_catalog::TestStatus;
+
+    let rom = accuracy_coin::rom_path();
+    let early = accuracy_coin::run_battery_rom(&rom, 72_000);
+    let late = accuracy_coin::run_battery_rom_configured(&rom, 72_000, |nes| {
+        nes.set_dmc_unexpected_reload(true);
+    });
+    let before = accuracy_coin_catalog::decode_results(&early.ram).expect("2 KiB work RAM");
+    let after = accuracy_coin_catalog::decode_results(&late.ram).expect("2 KiB work RAM");
+    let moved: Vec<(String, TestStatus, TestStatus)> = accuracy_coin_catalog::catalog()
+        .iter()
+        .zip(before.iter().zip(&after))
+        .filter(|(entry, (a, b))| {
+            let at = usize::from(entry.result_addr);
+            a != b || early.ram[at] != late.ram[at]
+        })
+        .map(|(entry, (a, b))| (entry.name.clone(), *a, *b))
+        .collect();
+    assert_eq!(
+        moved,
+        [(
+            "Implicit DMA Abort".to_string(),
+            TestStatus::PassWithCode(2),
+            TestStatus::PassWithCode(1),
+        )]
+    );
+}

@@ -1492,8 +1492,9 @@ v1.0.0 core baseline:
   2 KiB WRAM mailbox and a cross-wired `$4016` bit-1/IRQ line, using a MAME
   `.share("nvram")`-style level-driven convergence model. **Vs. Balloon Fight
   boots to a correct attract-mode screen** on both consoles against the
-  maintainer's own legitimately-owned MAME romset; Vs. Wrecking Crew is
-  inconclusive (cross-wiring active, no confirmed title screen); Vs. Tennis and
+  maintainer's own legitimately-owned MAME romset; Vs. Wrecking Crew was
+  recorded as inconclusive until v3.8.0, when it was found to run correctly
+  (ACC-07: the test had left out the PPU type); Vs. Tennis and
   Vs. Mahjong remain infrastructure-only (no local sub-CPU dump). **This is
   core-and-test-harness-only** — `rustynes-frontend` still constructs `Nes`
   directly and does not yet consume `Emu::Dual`, so the feature is unreachable

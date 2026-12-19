@@ -118,6 +118,18 @@ pub enum PpuPalette {
 }
 
 impl PpuPalette {
+    /// Whether this PPU returns palette RAM on a `$2007` read (v3.8.0, AO-11).
+    ///
+    /// The nesdev wiki's `PPU_variants` page says palette RAM is not readable
+    /// on the RP2C02E-0 "and all previous revisions", nor on the RP2C03B; it
+    /// calls the RP2C04s equivalent to a 2C02D and says the RC2C05-01 to -04
+    /// behave like the 2C03. The composite PPU here is a 2C02G or later, which
+    /// can read it.
+    #[must_use]
+    pub(crate) const fn palette_ram_is_readable(self) -> bool {
+        matches!(self, Self::Composite2C02)
+    }
+
     /// Returns the backing 64-entry RGB table, or `None` for the composite
     /// 2C02 (which is handled by [`nes_color_to_rgba`] + `apply_documented_emphasis`).
     const fn rgb_table(self) -> Option<&'static [[u8; 3]; 64]> {

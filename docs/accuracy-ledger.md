@@ -243,7 +243,7 @@ tests code 1 IS the canonical answer.
 | `Controller Clocking` | 2 → **1** | Famicom → NES / AV Famicom | **FIXED v2.6.5** |
 | `DMA + $4016 Read` | 2 → **1** | Famicom → NES / AV Famicom | **FIXED v2.6.5** |
 | `Sprites On Scanline 0` | 2 | "RGB PPU Detected" | **open — see below** |
-| `Implicit DMA Abort` | 2 | "pre-1990 CPU" | revision selection |
+| `Implicit DMA Abort` | 2 | "pre-1990 CPU" | revision selection: code 1 with `set_dmc_unexpected_reload` (v3.8.0) |
 | `APU Register Activation` | 2 | the OAM-DMA bus conflict **clocked** the controller ports | **an accepted console variant, closed v2.9.5** |
 | `PPU Read Buffer` | 16 | `$41` = ASCII **`G`** — revision-G PPU | the revision this core models |
 | `Address $2004 behavior` | 16 | `$41` = ASCII **`G`** | the revision this core models |
@@ -388,19 +388,53 @@ replay fails the gate and the movie is looked at again.
 | Movie | Recorded on | Verdict | Evidence |
 |---|---|---|---|
 | 7280M *Super Mario Bros. 2* (U), "game end glitch" | BizHawk 2.11.1 SubNESHawk | **NOT RUN** | Its `SHA1` (D3F8CFD7...) matches no local dump, whole or headerless: GoodNES PRG0 and PRG1 and No-Intro Rev 1 all differ. Skipped with a note. Replayed on the PRG0 image anyway (not evidence), Toad clears the first area of 1-1 and never takes the door the run needs |
-| 3421M *Adventures of Lolo 2* (U) "Pro levels" | BizHawk 1.13.0 NesHawk | **DESYNC** | Ends on the title screen instead of the ending; end hash `0xafba60770a824ca3` |
+| 3421M *Adventures of Lolo 2* (U) "Pro levels" | BizHawk 1.13.0 NesHawk | **SYNCS** (corrected in v3.8.0) | Clears all four Pro levels; the last input is the step onto the last chest (`0x5d21faa2c28f9cd7`). v3.7.4 read the title screen at the end as a desync, but that is where the game goes after its last Pro level |
 | 5767M *Alfred Chicken* (U) | BizHawk 2.9.1 NesHawk | **DESYNC** | Ends on the title screen (Press start, last score 70); `0x7f70aea68ad60a62` |
-| 3650M *10-Yard Fight* (J) | BizHawk 2.2.1 QuickNES | **DESYNC** | The movie taps Start on frames 3, 7, 9 and 11. Our replay starts the game on the first tap and the next three toggle pause, so it sits paused at the first kickoff (High School, 60:00, 0-0) for all 33,723 frames. The same end at every input offset tried (-1 to +30 frames), so it is not a one-frame alignment difference between the importer and BizHawk. `0x15514eff854e39e4` |
+| 3650M *10-Yard Fight* (J) | BizHawk 2.2.1 QuickNES | **DESYNC** | The movie taps Start on frames 3, 7, 9 and 11. Our replay starts the game on the first tap and the next three toggle pause, so it sits paused at the first kickoff (High School, 60:00, 0-0) for all 33,723 frames. See "T-TAS-DESYNC-TRIAGE" below: MesenCE does the same with the same input. `0x15514eff854e39e4` |
 | 3667M *Adventure Island* (U) | BizHawk 1.12.1 QuickNES | **DESYNC** | Ends on the title screen (PUSH START); `0x403e5fb36eef5c36`. `#[ignore]`d for its run time (128,945 frames, about 15 minutes in release) |
 
-None of the four replayable movies syncs. The importer was checked as far as
-the movies allow: the controller columns map (the player moves as the log
-says), no movie presses the console's Power or Reset after frame 0, and the
-power-on RAM fill (zeroed, `$FF`) does not change either short movie's end.
-The 10-Yard Fight start is the clearest lead: the game takes Start taps two
-frames apart as pause toggles in our replay and not in QuickNES's. Whether
-the difference is ours (controller polling or power-on timing) or the
-recording core's is not settled here; follow-up `T-TAS-DESYNC-TRIAGE`.
+One of the four replayable movies syncs to its end; the other three do not. The
+importer was checked as far as the movies allow: the controller columns map (the
+player moves as the log says), no movie presses the console's Power or Reset
+after frame 0, and the power-on RAM fill (zeroed, `$FF`) does not change either
+short movie's end.
+
+#### T-TAS-DESYNC-TRIAGE: where each desync starts (v3.8.0)
+
+Method. The same input log was played, one row per frame, on RustyNES and on the
+installed MesenCE binary (black box: the 2.2.1 AppImage used for RS-2, run
+headless with a Lua script that sets the pad at each input poll and logs RAM, or
+the CPU cycle and PPU dot at chosen program addresses). Where the two agree with
+each other and not with the movie, the difference lies in the recording. No
+emulation was changed for a movie.
+
+A console-verified badge does not promise that the per-frame log replays on
+another emulator. TASVideos' verification guide says emulators save input "on a
+frame by frame basis", that "this does not match how most systems actually handle
+input", and that a console replay "often requires additional information or an
+entirely different method of timing inputs".
+
+| Movie | First difference | Whose |
+|---|---|---|
+| 3421M (NesHawk) | None. It plays to its last input on RustyNES and on MesenCE | - |
+| 3650M (QuickNES) | Row 3, the first Start tap. RustyNES and MesenCE both accept it, so the taps on rows 7, 9 and 11 pause, resume and pause, and both sit at "PAUSE, 60:00". The recording goes on from there, so its first tap cannot have counted: QuickNES was still starting the game. Dropping that tap (the log moved 4 to 7 rows earlier) lets the game run here too, but not in step. v3.7.4's note that no offset helps tried later input only | **The recorder's** power-on timing |
+| 3667M (QuickNES) | The Start taps on rows 7 and 9. RustyNES and MesenCE both start the game and are both back on the title at frame 6,000. At every offset from -2 to +2 rows the replay is at that point on the title or still in the first area | **The recorder's**, as above. Judged from screens and not from a cycle log |
+| 5767M (NesHawk) | Row 377, a Start tap on the first frames of the title: missed here at offset 0, taken at -1. The game draws its random numbers in the loop that waits for NMI, so a cycle matters. RustyNES and MesenCE run the same cycles and dots through the first 1.28 million cycles of start-up; at the first frames with rendering on they separate by one PPU dot on every second frame, because the odd-frame skip falls on opposite frames | **Ours, in part.** The skip is on the wrong frames here: see `T-PPU-POWER-ON-PARITY`. With it moved, the PPU dot agrees with MesenCE's at all 468 logged points and the tap is taken, but the movie still leaves its route in the first level, as it does on MesenCE. The rest is the power-on state the recorder started from |
+
+**`T-PPU-POWER-ON-PARITY` (DEFECT-DEFERRED).** `PPU_power_up_state` gives "odd
+frame: no" at power-on, and `Visual_2C02` describes the simulated chip's first
+pre-render line as an "even frame", which keeps its last dot. Our PPU counts its
+first whole frame as 1, so with rendering on it would shorten the first, third
+and fifth frames and not the second, fourth and sixth. Pinned red by
+`ppu::tests::the_first_frame_after_power_on_is_an_even_one` (`#[ignore]`d). No
+test ROM can tell: AccuracyCoin (147 of 147) and the blargg PPU, VBL/NMI and
+interrupt suites pass either way, because they synchronise to the skip first.
+Deferred because the fix shifts the PPU by one dot on alternate frames for every
+NTSC game. Measured with it in place: the epoch fingerprint and five of the nine
+visual goldens move. The commercial snapshots were not run; expect most of them to
+move, and the MiSTer goldens with them, and the core needs the same change. The
+maintainer approved it for v3.8.0 in both repositories (2026-12-19), as a change
+of its own.
 
 ### RS-2: MesenCE 2.2.0 changelog, PAL and FDS entries
 
@@ -692,6 +726,20 @@ byte-identical; one documented value disagrees with the table and is held back.
 | --- | --- | --- |
 | Vs. TKO Boxing PPU type | **HELD BACK** (output-moving; `tko_boxing_documented_ppu_is_2c04_0004`, `#[ignore]`) | Data East's installation and service manual (Internet Archive `vstkoboxing`), Table 1 "P.P.U. SELECTION", gives `RP2C04 0004` for DIP switches 6-8 OFF, which the row's DIP default selects. The row has RP2C04-0003, as John's Arcade's Vs. PPU list also gives. The NES 2.0 page says the header's PPU field is the PPU "when those DIP switches are all set to zero", which is this setting. Switches 6-8 tell the program which PPU is installed so it can remap its palette, so the disagreement could also mean the DIP encoding of switches 6-8 is wrong rather than the PPU; that is part of the question. Changing either moves Vs. output (`EMULATION_EPOCH`, MiSTer goldens); the maintainer decides (`T-PROV-VSDB-PENDING`). **Decided for v3.7.4 (maintainer, 2026-12-13):** the row keeps RP2C04-0003, and the documented RP2C04-0004 stays an ignored red test. |
 
+## v3.8.0 accuracy items (sprint 3.8-S4)
+
+Wiki pages are the local mirror unless a revision is given.
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| ACC-10, the unexpected reload DMA (RP2A03H, late RP2A03G) | **ADDED, opt-in** | `DMA`, "Bugs" (live text, 2026-12-18), gives the timeline cycle by cycle. `Nes::set_dmc_unexpected_reload`, off by default and byte-identical then. The page's three examples are tests over all 432 alignments of an output cycle (`dmc_stop_bug_tests`); the two aborted ones already held. AccuracyCoin's *Implicit DMA Abort* accepts both chips' answers: the default gives code 2, "pre-1990 CPU", and the option code 1, "post-1990 CPU", with no other result byte moved. Its third answer key also showed that a **looping** one-byte sample reloads at once on the later chips, which the page does not say; a first version without that failed the test with code 4. AO-15's H / late-G row above said no in-tree ROM covers this case: AccuracyCoin does. **Open:** the 2A07 (the page says unknown, so the option does nothing on PAL or Dendy), UA6527P clones (documented one APU cycle earlier, not modelled), a sample longer than one byte in the same position (BestEffort, as the looping one), and whether the second fetch raises the DMC IRQ again (it does not here) |
+| AO-11, palette reads on the RGB PPUs | **DEFECT-FIXED** | `PPU_variants`: palette RAM is not readable on the RP2C03B or on the RP2C02E-0 "and all previous revisions"; the RP2C04s are "Equivalent to 2C02D" and the RC2C05-01 to -04 "behave like 2C03". `PPU_registers`: there, "this memory range behaves the same as the rest of PPU memory". So a `$2007` read at `$3F00-$3FFF` returns the read buffer and loads it with the byte at `$2F00-$2FFF`, on every Vs. System and PlayChoice-10 game. `rgb_2c03_palette_read_returns_the_read_buffer` is un-ignored and covers all six RGB PPUs. What an unreadable `$2004` returns is still not documented, so OAMDATA is unchanged |
+| ACC-07, the combined Vs. DualSystem dump of *Wrecking Crew* that never reached attract mode | **CONFIRMED-CORRECT** (the emulation); the test was wrong | Traced from the program: the two consoles pass the shared RAM back and forth with `$4016` bit 1 and the other side's /IRQ, as `Vs__System` describes, and both run their whole frame loop. Three things hid it. (1) The test built the cabinet without the Vs. database's PPU type, which every real host applies. The text uses colours `$2D` and `$2F`, black and white on the RP2C04-0002 the wiki lists for the game, both black on the default 2C03. (2) With the coinage switches at 0 the game is on free play and has no attract mode; it waits on its player-select screen. (3) The staged dump holds its two 8 KiB CHR banks in the opposite order to the one the program selects with `$4016` bit 2, so title and playfield draw each other's tiles. The other combined dump draws correctly through the same mapper, so the file is at fault, not mapper 99. `gvs_wrecking_crew_dual_combined_reaches_attract_mode` sets the PPU type and one coin per credit, exchanges the banks in memory, and pins both screens of the demo. The other combined dump's snapshot changed its colours only (cycles identical). The four main-CPU-only dumps stay ignored: the second CPU's program is not in them. **Open:** a correctly assembled file, which is the maintainer's to make |
+| AO-15, mapper 16 submapper 5's EEPROM | **DEFECT-FIXED** | `INES_Mapper_016`: submapper 5 is the "LZ93D50 with no or 256-byte serial EEPROM (24C02)", and its game list gives byte 10 `$00` without one and `$20` with one. An NES 2.0 submapper-5 header that declares neither PRG-NVRAM nor a battery now builds the board without the EEPROM: no save file, open bus at `$6000-$7FFF`. A header with either keeps the 24C02. `submapper_5_without_declared_nvram_has_no_eeprom` is un-ignored. That board's save states from earlier releases are refused (their length differs); the epoch had already refused its movies |
+| T-MMC5-SPLIT, the ExRAM mode | **DEFECT-FIXED** | The `MMC5` page, on `$5200`: "RAM modes %10 or %11 disable split mode". The split ignored the mode register. Modes 2 and 3 now switch it off while they last (`exram_modes_2_and_3_disable_the_split`) |
+| T-MMC5-SPLIT, columns 0 and 1 | **NO-BASIS** | Our split draws tile columns 0 and 1 with the row of the line before. The PPU fetches those two tiles at the end of the previous line, and the split takes its row from the line in progress at that moment. The page says the MMC5 "has a separate v-split scanline counter that resets to the vertical scrolling value in `$5201` each v-blank", and that it finds the threshold by counting 34 nametable fetches per line, but not at which fetch that counter steps. So it does not say whether the two prefetched tiles belong to the old row or the new one. Unchanged; it needs a capture from a cartridge |
+| AO-12, a control for the MMC5A | **ADDED** | Settings > Emulation has an "MMC5A (mapper 5)" switch (`[emulation] mmc5a`), off by default. The revision joins `HardwareOptions`, so movies (`.rnm` format 10) and the netplay handshake carry it; the wave 5 row above said neither did. The chip's model is unchanged |
+
 ## Ignored-test dispositions
 
 Every `#[ignore]`'d test in the workspace at v2.1.0, with its disposition (20
@@ -708,10 +756,11 @@ step) closed with T-MMC3-BG-A12 for v3.0.0.
 | Permanent historical pins | 7 → **0** | APU `$4015`-load / reload-arm / `put_cycle` (`apu.rs`), CPU interrupt-dispatch ×3 (`opcodes.rs`), PPU BG-shifter (`ppu.rs`) | Pinned **superseded pre-master-clock** unit assertions on mock buses that could never be un-ignored. **Deleted at v2.9.8** (ADR 0042): the CPU three overrode the removed `poll_irq` / `poll_nmi` hooks, and all seven were records of a scheduler that no longer exists. Real coverage supersedes them: AccuracyCoin 100%, `cpu_interrupts_v2` 5/5 strict, `visual_regression` |
 | MMC3 R1/R2 scanline-IRQ | 4 → 3 → **1** | `mmc3_test_v1/6` (alternate-revision assertion, by design) | **Closed in v3.0.0 (T-MMC3-BG-A12)**: both `4-scanline_timing` ROMs pass all 13 sub-tests, so their strict tests run un-ignored and their `_currently_fails` probes are deleted. The background fetches report A12 at the MMC3 page's dot 324, and a visible line's dot 0 drives the background CHR address except where the odd-frame skip replaced scanline 0's (NESdev PPU rendering, "Cycle 0"). **Moved v2.9.9 (T-ORACLE-001)** before that: the NESdev reload rule plus the IRQ output deferred to the next per-cycle hook took both ROMs from sub-test 3 to 9 and made `mmc3_test_v1/5` pass. History, kept: closed for the shipping default under ADR 0002 F5.0 (2026-07-09, refined 2026-07-11); the M2-edge low-time filter tried and refuted at v2.9.5 |
 | MMC3 NEC-rev-B | 1 | `mmc3_test_2/6-MMC3_alt` | By-design: only one of the two *opposite* silicon revisions can pass; the project defaults to Sharp rev A (sub-ROM 5 passes strictly) |
-| Vs. DualSystem GVS boots | 5 | `vs_dualsystem` boot ×4 + 1 combined-dump diagnostic | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
+| Vs. DualSystem GVS boots | 5 → **4** | `vs_dualsystem` boot ×4; the combined-dump diagnostic is a real test since v3.8.0 (ACC-07) | Fixture-limited: the staged GVS dumps are the MAME maincpu half only (sub-CPU PRG absent), so boot cannot complete; needs a combined 64 KiB dual dump (see `docs/audit/vs-dualsystem-combined-dumps-2026-07-02.md`) |
 | Live-network probes | 2 | `stun_probe`, `turn_probe` | Hit live public STUN / TURN servers; `#[ignore]`'d so CI/offline runs stay hermetic — run manually with `--ignored` |
 | HD-pack local | 1 | `hdpack` | Needs a copyrighted local HD pack via `RUSTYNES_HDPACK_LOCAL` |
-| Wave 5 deferred defects (v3.7.4) | 3 → **2** | `rgb_2c03_palette_read_returns_the_read_buffer` (`ppu.rs`), `submapper_5_without_declared_nvram_has_no_eeprom` (`m016_bandai_fcg.rs`) | **Open gaps**, red on purpose: AO-11 and AO-15 in "Wave 5 audits" above (accuracy). Each waits for the maintainer because its fix changes an existing path's output or save layout. The third, `signal_decode_main_loop_left_edge_matches_mid_line` (frontend `shader_pass.rs`, `T-SIGNAL-DECODE-LEFT-EDGE`, presentation only), is fixed and un-ignored in v3.7.4 |
+| v3.8.0 deferred defect | **1** | `the_first_frame_after_power_on_is_an_even_one` (`ppu.rs`) | **Open gap**, red on purpose: `T-PPU-POWER-ON-PARITY`, in "TI-2" above (accuracy). Its fix moves nearly every NTSC golden and the MiSTer core's, so it is a change of its own, approved for v3.8.0 |
+| Wave 5 deferred defects (v3.7.4) | 3 → 2 → **0** | none left | `signal_decode_main_loop_left_edge_matches_mid_line` (frontend, `T-SIGNAL-DECODE-LEFT-EDGE`) was fixed in v3.7.4; AO-11's and AO-15's in v3.8.0 ("v3.8.0 accuracy items" above) |
 
 The 13 in the five rows above the wave 5 row are documented in `docs/testing-strategy.md`; the
 MMC3 R1/R2 pins (4 until v2.9.9, 3 since) are dispositioned in ADR 0002, whose
