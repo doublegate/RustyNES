@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A 93C66 Microwire serial EEPROM in its x8 organisation: 512 bytes, the
-//! `ORG` pin tied to ground (v3.7.4, `T-BESTEFFORT-217-BOARDS`).
+//! `ORG` pin tied to ground (v3.7.4, `T-BESTEFFORT-217-BOARDS`); and its
+//! smaller sibling, the 93C56 in the x16 organisation (v3.8.0, mapper 529).
 //!
 //! # Sources
 //!
@@ -42,6 +43,16 @@
 //!     tCS"; "A logic '1' indicates that the memory location ... has been
 //!     written ... and the part is ready".
 //!
+//! # The 93C56 in x16 (v3.8.0)
+//!
+//! `nesdev_wiki/NES_2_0_Mapper_529` fixes the part and its width: "The 93C56's
+//! EEPROM's "ORG" pin is unconnected, indicating a 16-bit word length". The
+//! datasheet above covers both parts. In x16 an instruction has eight address
+//! bits, `A7-A0`, of which the 93C56's 128 words need seven (`A7` is sent and
+//! ignored), the data is `D15-D0`, and the rest of the protocol is the same, so it
+//! is an [`Organisation`] here and not another chip. The byte array holds each word high byte first, the order it is
+//! shifted in; no source gives a save-file order for this part.
+//!
 //! # Modelling choices (the datasheet's analog timing, mapped onto CPU writes)
 //!
 //! The CPU reaches the chip only through a register latch, so every line
@@ -80,11 +91,53 @@ use alloc::{boxed::Box, vec, vec::Vec};
 
 /// The x8 array: 512 bytes.
 pub(crate) const EEPROM_93C66_LEN: usize = 512;
-/// Address bits in the x8 organisation (A8-A0).
-const ADDRESS_BITS: u8 = 9;
-/// Opcode (2) plus address (9) bits after the start bit.
-const COMMAND_BITS: u8 = 2 + ADDRESS_BITS;
-/// The serialised state's length, ahead of the 512 data bytes.
+/// The 93C56's array: 128 words of 16 bits.
+const EEPROM_93C56_LEN: usize = 256;
+
+/// The part and how its `ORG` pin is strapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Organisation {
+    /// A 93C66 as 512 x 8 (mapper 558).
+    X8Of93c66,
+    /// A 93C56 as 128 x 16 (mapper 529).
+    X16Of93c56,
+}
+
+impl Organisation {
+    const fn len(self) -> usize {
+        match self {
+            Self::X8Of93c66 => EEPROM_93C66_LEN,
+            Self::X16Of93c56 => EEPROM_93C56_LEN,
+        }
+    }
+
+    /// Address bits in an instruction: A8-A0 or A7-A0.
+    const fn address_bits(self) -> u8 {
+        match self {
+            Self::X8Of93c66 => 9,
+            Self::X16Of93c56 => 8,
+        }
+    }
+
+    /// Opcode (2) plus address bits after the start bit.
+    const fn command_bits(self) -> u8 {
+        2 + self.address_bits()
+    }
+
+    /// Bits in one location.
+    const fn data_bits(self) -> u8 {
+        match self {
+            Self::X8Of93c66 => 8,
+            Self::X16Of93c56 => 16,
+        }
+    }
+
+    const fn address_mask(self) -> u16 {
+        (1 << self.address_bits()) - 1
+    }
+}
+
+/// The serialised state's length, ahead of the data bytes.
 const STATE_HEADER_LEN: usize = 11;
 
 /// Where the chip is within an instruction.
@@ -92,9 +145,9 @@ const STATE_HEADER_LEN: usize = 11;
 enum Phase {
     /// Waiting for a start bit with CS high (or CS is low).
     Idle,
-    /// Shifting in the opcode and the nine address bits.
+    /// Shifting in the opcode and the address bits.
     Command,
-    /// Shifting in WRITE's (or WRAL's) eight data bits.
+    /// Shifting in WRITE's (or WRAL's) data bits.
     Data,
     /// READ: streaming data out on DO.
     Reading,
@@ -125,14 +178,16 @@ impl Phase {
     }
 }
 
-/// A 93C66 in the x8 organisation (`ORG` = GND).
+/// A 93C66 in the x8 organisation (`ORG` = GND), or a 93C56 in x16.
 // The five bools are independent hardware facts (two pin levels, WRAL vs
 // WRITE, the EWEN latch, an armed status read), not a mode that an enum
 // would name; folding them into a bitfield would only hide them.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
 pub(crate) struct Eeprom93c66 {
-    /// The 512-byte array; this is the board's non-volatile save.
+    /// Construction-time, so not in the state.
+    organisation: Organisation,
+    /// The array; this is the board's non-volatile save.
     data: Box<[u8]>,
     /// The last levels of CS and SK (DI matters only at an SK edge, so it is
     /// not kept).
@@ -152,7 +207,7 @@ pub(crate) struct Eeprom93c66 {
     write_enabled: bool,
     /// DO: `None` is high-impedance, `Some(level)` driven.
     data_out: Option<bool>,
-    /// READ: how many bits of the current byte have been output (0-7).
+    /// READ: how many bits of the current location have been output.
     read_bit: u8,
     /// A programming cycle has finished since CS last fell; the next CS rise
     /// shows the Ready/Busy status on DO.
@@ -160,10 +215,17 @@ pub(crate) struct Eeprom93c66 {
 }
 
 impl Eeprom93c66 {
-    /// A power-on chip: erased (all bits `1`, ERASE's state) and in EWDS.
+    /// A power-on 93C66 in x8: erased (all bits `1`, ERASE's state) and in
+    /// EWDS.
     pub(crate) fn new() -> Self {
+        Self::with_organisation(Organisation::X8Of93c66)
+    }
+
+    /// [`Self::new`] for either part.
+    pub(crate) fn with_organisation(organisation: Organisation) -> Self {
         Self {
-            data: vec![0xFF; EEPROM_93C66_LEN].into_boxed_slice(),
+            organisation,
+            data: vec![0xFF; organisation.len()].into_boxed_slice(),
             cs: false,
             sk: false,
             phase: Phase::Idle,
@@ -254,16 +316,15 @@ impl Eeprom93c66 {
             Phase::Command => {
                 self.shift = (self.shift << 1) | u16::from(di);
                 self.count += 1;
-                if self.count == COMMAND_BITS {
+                if self.count == self.organisation.command_bits() {
                     self.decode();
                 }
             }
             Phase::Data => {
                 self.shift = (self.shift << 1) | u16::from(di);
                 self.count += 1;
-                if self.count == 8 {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let value = self.shift as u8;
+                if self.count == self.organisation.data_bits() {
+                    let value = self.shift;
                     if self.write_all {
                         self.program_all(value);
                     } else {
@@ -277,13 +338,14 @@ impl Eeprom93c66 {
                 }
             }
             Phase::Reading => {
-                let byte = self.data[usize::from(self.address)];
-                self.data_out = Some(byte >> (7 - self.read_bit) & 1 != 0);
+                let last = self.organisation.data_bits() - 1;
+                let value = self.location(self.address);
+                self.data_out = Some(value >> (last - self.read_bit) & 1 != 0);
                 self.read_bit += 1;
-                if self.read_bit == 8 {
+                if self.read_bit > last {
                     // Sequential read: on to the next location, no dummy bit.
                     self.read_bit = 0;
-                    self.address = (self.address + 1) & 0x1FF;
+                    self.address = (self.address + 1) & self.organisation.address_mask();
                 }
             }
             Phase::Done => {}
@@ -292,8 +354,9 @@ impl Eeprom93c66 {
 
     /// The opcode and address are in: act on the instruction.
     fn decode(&mut self) {
-        let opcode = (self.shift >> ADDRESS_BITS) & 0b11;
-        let address = self.shift & 0x1FF;
+        let bits = self.organisation.address_bits();
+        let opcode = (self.shift >> bits) & 0b11;
+        let address = self.shift & self.organisation.address_mask();
         self.shift = 0;
         self.count = 0;
         self.address = address;
@@ -309,16 +372,16 @@ impl Eeprom93c66 {
                 self.phase = Phase::Data;
             }
             0b11 => {
-                self.program(address, 0xFF);
+                self.program(address, 0xFFFF);
                 self.phase = Phase::Done;
             }
             _ => {
-                match address >> 7 {
+                match address >> (bits - 2) {
                     0b11 => self.write_enabled = true,
                     0b00 => self.write_enabled = false,
-                    0b10 => self.program_all(0xFF),
+                    0b10 => self.program_all(0xFFFF),
                     _ => {
-                        // WRAL: eight data bits follow.
+                        // WRAL: the data bits follow.
                         self.write_all = true;
                         self.phase = Phase::Data;
                         return;
@@ -329,18 +392,44 @@ impl Eeprom93c66 {
         }
     }
 
+    /// The contents of one location, in the low bits.
+    fn location(&self, address: u16) -> u16 {
+        match self.organisation {
+            Organisation::X8Of93c66 => u16::from(self.data[usize::from(address)]),
+            Organisation::X16Of93c56 => {
+                // A7 is a don't care: 128 words.
+                let at = usize::from(address & 0x7F) * 2;
+                u16::from_be_bytes([self.data[at], self.data[at + 1]])
+            }
+        }
+    }
+
+    fn set_location(&mut self, address: u16, value: u16) {
+        let [high, low] = value.to_be_bytes();
+        match self.organisation {
+            Organisation::X8Of93c66 => self.data[usize::from(address)] = low,
+            Organisation::X16Of93c56 => {
+                let at = usize::from(address & 0x7F) * 2;
+                self.data[at] = high;
+                self.data[at + 1] = low;
+            }
+        }
+    }
+
     /// Program one location (WRITE or ERASE), if enabled.
-    fn program(&mut self, address: u16, value: u8) {
+    fn program(&mut self, address: u16, value: u16) {
         if self.write_enabled {
-            self.data[usize::from(address)] = value;
+            self.set_location(address, value);
             self.status_armed = true;
         }
     }
 
     /// Program every location (WRAL or ERAL), if enabled.
-    fn program_all(&mut self, value: u8) {
+    fn program_all(&mut self, value: u16) {
         if self.write_enabled {
-            self.data.fill(value);
+            for address in 0..=self.organisation.address_mask() {
+                self.set_location(address, value);
+            }
             self.status_armed = true;
         }
     }
@@ -368,8 +457,8 @@ impl Eeprom93c66 {
     }
 
     /// The serialised length.
-    pub(crate) const fn state_len() -> usize {
-        STATE_HEADER_LEN + EEPROM_93C66_LEN
+    pub(crate) const fn state_len(&self) -> usize {
+        STATE_HEADER_LEN + self.organisation.len()
     }
 
     /// Test helper: restore in place from [`Self::save_state`]'s bytes;
@@ -377,7 +466,7 @@ impl Eeprom93c66 {
     /// board restores through `from_state` directly.
     #[cfg(test)]
     fn load_state(&mut self, data: &[u8]) -> bool {
-        Self::from_state(data).is_some_and(|chip| {
+        Self::from_state(self.organisation, data).is_some_and(|chip| {
             *self = chip;
             true
         })
@@ -386,8 +475,8 @@ impl Eeprom93c66 {
     /// Build a chip from [`Self::save_state`]'s bytes, or `None` for a blob
     /// of the wrong length or with a field no sequence of line changes
     /// produces. Every field is validated before the array is allocated.
-    pub(crate) fn from_state(data: &[u8]) -> Option<Self> {
-        if data.len() != Self::state_len() {
+    pub(crate) fn from_state(organisation: Organisation, data: &[u8]) -> Option<Self> {
+        if data.len() != STATE_HEADER_LEN + organisation.len() {
             return None;
         }
         let phase = Phase::from_code(data[1])?;
@@ -431,18 +520,19 @@ impl Eeprom93c66 {
         let valid = data[0] & !0b11 == 0
             && pins_consistent
             && flags & !0b111 == 0
-            && address <= 0x1FF
-            && read_bit < 8
+            && address <= organisation.address_mask()
+            && read_bit < organisation.data_bits()
             && data[10] == 0
             && match phase {
-                Phase::Command => count < COMMAND_BITS && shift >> count == 0,
-                Phase::Data => count < 8 && shift >> count == 0,
+                Phase::Command => count < organisation.command_bits() && shift >> count == 0,
+                Phase::Data => count < organisation.data_bits() && shift >> count == 0,
                 _ => count == 0 && shift == 0,
             };
         if !valid {
             return None;
         }
         Some(Self {
+            organisation,
             data: data[STATE_HEADER_LEN..].into(),
             cs,
             sk: data[0] & 2 != 0,
@@ -775,10 +865,10 @@ mod tests {
         let try_with = |base: &[u8], index: usize, value: u8| {
             let mut b = base.to_vec();
             b[index] = value;
-            Eeprom93c66::from_state(&b).is_some()
+            Eeprom93c66::from_state(Organisation::X8Of93c66, &b).is_some()
         };
-        assert!(Eeprom93c66::from_state(&data_base).is_some());
-        assert!(Eeprom93c66::from_state(&cmd_base).is_some());
+        assert!(Eeprom93c66::from_state(Organisation::X8Of93c66, &data_base).is_some());
+        assert!(Eeprom93c66::from_state(Organisation::X8Of93c66, &cmd_base).is_some());
         // Partial bits outside Command/Data.
         assert!(!try_with(&idle_base, 4, 1), "count in Idle");
         assert!(!try_with(&idle_base, 2, 1), "shift in Idle");
@@ -828,7 +918,7 @@ mod tests {
         p.bit(false);
         let mut blob = Vec::new();
         p.chip.save_state(&mut blob);
-        assert_eq!(blob.len(), Eeprom93c66::state_len());
+        assert_eq!(blob.len(), Eeprom93c66::new().state_len());
 
         let mut q = Pins::new();
         assert!(q.chip.load_state(&blob));
@@ -855,5 +945,87 @@ mod tests {
             assert_eq!(kept, base, "a refused load changes nothing");
         }
         assert!(!fresh.load_state(&blob[1..]), "a short blob is refused");
+    }
+
+    // --- The 93C56 in x16 (v3.8.0) ------------------------------------------
+
+    /// Clock `n` bits of `value` into `chip`, MSB first.
+    fn clock_in(chip: &mut Eeprom93c66, value: u32, n: u32) {
+        for i in (0..n).rev() {
+            let di = value >> i & 1 != 0;
+            chip.set_lines(true, false, di);
+            chip.set_lines(true, true, di);
+        }
+    }
+
+    /// A start bit, the opcode and eight address bits, after a CS pulse.
+    fn instruct(chip: &mut Eeprom93c66, opcode: u32, address: u32) {
+        chip.set_lines(false, false, false);
+        chip.set_lines(true, false, false);
+        clock_in(chip, 1 << 10 | opcode << 8 | address, 11);
+    }
+
+    fn clock_out(chip: &mut Eeprom93c66) -> u16 {
+        (0..16).fold(0, |word, _| {
+            chip.set_lines(true, false, false);
+            chip.set_lines(true, true, false);
+            word << 1 | u16::from(chip.data_out())
+        })
+    }
+
+    /// Words, not bytes: WRITE, a sequential READ across the end of the array,
+    /// ERASE, WRAL and ERAL, with A7 ignored.
+    #[test]
+    fn x16_words_and_a_seven_bit_array() {
+        let mut c = Eeprom93c66::with_organisation(Organisation::X16Of93c56);
+        assert_eq!(c.data().len(), 256);
+        instruct(&mut c, 0b01, 0x7F);
+        clock_in(&mut c, 0x1234, 16);
+        assert_eq!(&c.data()[254..], &[0xFF, 0xFF], "EWDS at power-on");
+        instruct(&mut c, 0b00, 0xC0);
+        instruct(&mut c, 0b01, 0x7F);
+        clock_in(&mut c, 0x1234, 16);
+        instruct(&mut c, 0b01, 0x80);
+        clock_in(&mut c, 0xABCD, 16);
+        assert_eq!(&c.data()[254..], &[0x12, 0x34]);
+        assert_eq!(&c.data()[..2], &[0xAB, 0xCD], "A7 is ignored");
+        instruct(&mut c, 0b10, 0x7F);
+        assert!(!c.data_out(), "the dummy bit");
+        assert_eq!((clock_out(&mut c), clock_out(&mut c)), (0x1234, 0xABCD));
+        instruct(&mut c, 0b11, 0x00);
+        assert_eq!(&c.data()[..2], &[0xFF, 0xFF], "ERASE");
+        instruct(&mut c, 0b00, 0x40);
+        clock_in(&mut c, 0x00FF, 16);
+        assert!(c.data().chunks(2).all(|w| w == [0x00, 0xFF]), "WRAL");
+        instruct(&mut c, 0b00, 0x80);
+        assert!(c.data().iter().all(|&b| b == 0xFF), "ERAL");
+    }
+
+    /// A state taken after any number of bits of a WRITE and of a READ
+    /// restores, and neither part takes the other's.
+    #[test]
+    fn x16_states_round_trip_at_every_bit() {
+        const X16: Organisation = Organisation::X16Of93c56;
+        for opcode in [0b01, 0b10] {
+            for bits in 0..=26 {
+                let mut c = Eeprom93c66::with_organisation(X16);
+                instruct(&mut c, 0b00, 0xC0);
+                c.set_lines(false, false, false);
+                c.set_lines(true, false, false);
+                clock_in(
+                    &mut c,
+                    (1 << 10 | opcode << 8 | 5) << 15 >> (26 - bits),
+                    bits,
+                );
+                let mut blob = Vec::new();
+                c.save_state(&mut blob);
+                assert_eq!(blob.len(), c.state_len());
+                let d = Eeprom93c66::from_state(X16, &blob).expect("a state the chip reached");
+                let mut again = Vec::new();
+                d.save_state(&mut again);
+                assert_eq!(again, blob, "opcode {opcode} after {bits} bits");
+                assert!(Eeprom93c66::from_state(Organisation::X8Of93c66, &blob).is_none());
+            }
+        }
     }
 }

@@ -86,6 +86,7 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 /// | 23     | A0, A2              | A1, A3                 |  (VRC4e/f, VRC2b)
 /// | 25     | A1, A3              | A0, A2                 |  (VRC4b/d, VRC2c — swapped)
 /// | 183    | A2                  | A3                     |  (VRC4e clone, *Shui Guan Pipe*)
+/// | 27     | A0                  | A1                     |  (VRC4f, more than 256 KiB of CHR-ROM)
 ///
 /// VRC2a (mapper 22) and VRC2c (mapper 25) both wire the chip's A0 register
 /// pin to CPU A1 and A1 to CPU A0 (the swap); VRC2b (mapper 23) is straight.
@@ -122,6 +123,9 @@ fn vrc_a_bits(mapper_id: u16, submapper: u8, addr: u16) -> (bool, bool) {
         // (`INES_Mapper_183`); it is one board, so there is no second line to
         // OR in.
         (183, _) => (bit(2), bit(3)),
+        // v3.8.0: 27's larger board is a `VRC4f`, "mapper 23.1"
+        // (`Talk_INES_Mapper_027`).
+        (27, _) => (bit(0), bit(1)),
         // Mapper 23 (and any other VRC2/4 fallback).
         _ => (bit(0) | bit(2), bit(1) | bit(3)),
     }
@@ -140,6 +144,11 @@ pub struct Vrc4 {
     prg_mid: u8,
     prg_swap: bool, // PRG mode: $9002 bit 1 swaps $8000/$C000.
     chr: [u8; 8],
+    /// CHR bank bit 8 of each slot, bit `n` for slot `n` (v3.8.0). "VRC4 has 5
+    /// high bits of CHR select" (`VRC2_and_VRC4`); the fifth matters above
+    /// 256 KiB of CHR-ROM and is stored, and saved, only there
+    /// ([`Self::has_ninth_chr_bit`]).
+    chr_bit8: u8,
     mirroring: Mirroring,
     mapper_id: u16,
     submapper: u8,
@@ -199,6 +208,7 @@ impl Vrc4 {
             prg_mid: 1,
             prg_swap: false,
             chr: [0; 8],
+            chr_bit8: 0,
             mirroring,
             mapper_id,
             submapper,
@@ -234,8 +244,14 @@ impl Vrc4 {
         let addr = (addr & 0x1FFF) as usize;
         let total_1k = (self.chr_rom.len() / CHR_BANK_1K).max(1);
         let slot = addr / CHR_BANK_1K;
-        let bank = (self.chr[slot] as usize) % total_1k;
+        let bank = usize::from(self.chr[slot]) | (usize::from(self.chr_bit8 >> slot & 1) << 8);
+        let bank = bank % total_1k;
         bank * CHR_BANK_1K + (addr & (CHR_BANK_1K - 1))
+    }
+
+    /// Whether the image has CHR-ROM that only the ninth bank bit reaches.
+    fn has_ninth_chr_bit(&self) -> bool {
+        !self.chr_is_ram && self.chr_rom.len() > 256 * CHR_BANK_1K
     }
 
     fn write_chr_reg(&mut self, slot: usize, low: bool, value: u8) {
@@ -243,7 +259,10 @@ impl Vrc4 {
         let v = if low {
             (cur & 0xF0) | (value & 0x0F)
         } else {
-            (cur & 0x0F) | ((value & 0x1F) << 4)
+            if self.has_ninth_chr_bit() {
+                self.chr_bit8 = (self.chr_bit8 & !(1 << slot)) | ((value >> 4 & 1) << slot);
+            }
+            (cur & 0x0F) | ((value & 0x0F) << 4)
         };
         self.chr[slot] = v;
     }
@@ -490,6 +509,9 @@ impl Mapper for Vrc4 {
         if self.chr_is_ram {
             out.extend_from_slice(&self.chr_rom);
         }
+        if self.has_ninth_chr_bit() {
+            out.push(self.chr_bit8);
+        }
         out
     }
 
@@ -543,10 +565,12 @@ impl Mapper for Vrc4 {
         self.irq_prescaler = irq_prescaler;
         self.irq_pending = data[22] != 0;
         self.vram.copy_from_slice(&data[23..core_len]);
-        let (prg, chr) = data[core_len..].split_at(self.prg_ram.len());
+        let (prg, tail) = data[core_len..].split_at(self.prg_ram.len());
         self.prg_ram.copy_from_slice(prg);
         if self.chr_is_ram {
-            self.chr_rom.copy_from_slice(chr);
+            self.chr_rom.copy_from_slice(tail);
+        } else if let Some(&bits) = tail.first() {
+            self.chr_bit8 = bits;
         }
         Ok(())
     }
@@ -566,6 +590,13 @@ impl Vrc4 {
         self.chr[slot & 7]
     }
 
+    /// Drop a pending IRQ and leave the counter's enable as it is. The VRC4's
+    /// own `$F003` also copies the enable-after-acknowledge bit; mapper 298's
+    /// clone does not (v3.8.0).
+    pub(crate) fn acknowledge_irq_only(&mut self) {
+        self.irq_pending = false;
+    }
+
     /// Bytes the v2 tail adds: the 8 KiB PRG-RAM, plus the 8 KiB CHR-RAM
     /// when the cartridge has no CHR-ROM. Derived from the loaded ROM, so a
     /// save and its load (same ROM, checked by the `.rns` hash tag) agree.
@@ -574,7 +605,8 @@ impl Vrc4 {
             + if self.chr_is_ram {
                 self.chr_rom.len()
             } else {
-                0
+                // The ninth CHR bank bits, on an image that has them (v3.8.0).
+                usize::from(self.has_ninth_chr_bit())
             }
     }
 }
@@ -597,6 +629,42 @@ mod tests {
             v[b * CHR_BANK_1K] = b as u8;
         }
         v.into_boxed_slice()
+    }
+
+    /// "VRC4 has 5 high bits of CHR select": with 512 KiB of CHR-ROM the fifth
+    /// is bank bit 8, and it survives a state. At 256 KiB and below it does
+    /// nothing and the state has no byte for it.
+    #[test]
+    fn the_ninth_chr_bank_bit() {
+        let chr = |banks: usize| {
+            let mut v = vec![0u8; banks * CHR_BANK_1K];
+            for (i, page) in v.chunks_mut(CHR_BANK_1K).enumerate() {
+                page[0] = i as u8;
+                page[1] = (i >> 8) as u8;
+            }
+            v.into_boxed_slice()
+        };
+        let mut m = Vrc4::new(synth(16), chr(512), 27, 0, Mirroring::Vertical).unwrap();
+        for slot in 0..8u16 {
+            let reg = 0xB000 + ((slot >> 1) << 12) + ((slot & 1) << 1);
+            m.cpu_write(reg, 5);
+            m.cpu_write(reg + 1, 0x1A);
+            let at = slot << 10;
+            assert_eq!((m.ppu_read(at), m.ppu_read(at + 1)), (0xA5, 1), "{slot}");
+        }
+        m.cpu_write(0xB001, 0x0A);
+        assert_eq!(m.ppu_read(0x0001), 0, "cleared again, in its slot only");
+        assert_eq!(m.ppu_read(0x0401), 1);
+        let blob = m.save_state();
+        let mut n = Vrc4::new(synth(16), chr(512), 27, 0, Mirroring::Vertical).unwrap();
+        n.load_state(&blob).unwrap();
+        assert_eq!((n.ppu_read(0x0001), n.ppu_read(0x0401)), (0, 1));
+        assert!(n.load_state(&blob[..blob.len() - 1]).is_err());
+
+        let mut s = Vrc4::new(synth(16), chr(256), 23, 1, Mirroring::Vertical).unwrap();
+        s.cpu_write(0xB001, 0x1A);
+        assert_eq!(s.ppu_read(0x0000), 0xA0);
+        assert_eq!(s.save_state().len() + 1, blob.len());
     }
 
     #[test]

@@ -3477,11 +3477,14 @@ impl Mapper for Multicart229 {
 //
 // Address-decoded register across $8000-$FFFF. For the absolute address A:
 //   PRG: bits 0-4 select a 16 KiB bank; bit 5 picks 32/16 KiB mode.
-//   mirroring: bits 6-7 -> 0 = one-screen A, 1 = one-screen B, 2 = vertical,
-//              3 = horizontal.
+//   mirroring: bits 6-7 -> 0 = page A with B at $2C00 alone, 1 = vertical,
+//              2 = horizontal, 3 = one-screen B.
 // A reset toggles a separate "outer block" line that selects the upper or lower
-// half of the ROM; that line is host-driven (the physical reset button), so we
-// model it as a fixed power-on `0`. CHR is 8 KiB RAM. No IRQ.
+// half of the ROM. CHR is 8 KiB RAM. No IRQ.
+//
+// v3.8.0, from `INES_Mapper_233` and the one local 42-in-1 dump: the mode 0
+// layout, the $8000-$FFFF range (writes below it used to land in the register
+// and stopped games from starting), and the reset toggle, which was fixed at 0.
 // ===========================================================================
 
 /// Mapper 233 (`42-in-1` reset-based BMC).
@@ -3489,7 +3492,7 @@ pub struct Multicart233 {
     prg_rom: Box<[u8]>,
     chr_ram: Box<[u8]>,
     vram: Box<[u8]>,
-    /// Reset-selected outer block (host-driven; fixed at power-on).
+    /// Reset-selected outer block (0 or 1; toggled by a console reset).
     outer_block: u8,
     prg_bank: u8,
     /// reg bit 5: set = 16 KiB mode (bank mirrored to both halves), clear =
@@ -3527,6 +3530,22 @@ impl Multicart233 {
         })
     }
 
+    /// The physical page of a nametable address. Mirroring mode 0 is not plain
+    /// single-screen: "almost, but not quite 1ScA", with page B at `$2C00` alone
+    /// (`INES_Mapper_233`; v3.8.0, it was single-screen A until then).
+    fn nametable_page(&self, addr: u16) -> usize {
+        let table = ((addr >> 10) & 0x03) as u8;
+        if self.mirror_mode == 0 {
+            usize::from(table == 3)
+        } else {
+            self.current_mirroring().physical_bank(table)
+        }
+    }
+
+    fn vram_offset(&self, addr: u16) -> usize {
+        self.nametable_page(addr) * NAMETABLE_SIZE + (addr as usize & (NAMETABLE_SIZE - 1))
+    }
+
     fn read_prg(&self, bank16: usize, addr: u16) -> u8 {
         let count = (self.prg_rom.len() / PRG_BANK_16K).max(1);
         let bank = bank16 % count;
@@ -3541,6 +3560,16 @@ impl Mapper for Multicart233 {
 
     fn caps(&self) -> MapperCaps {
         MapperCaps::NONE
+    }
+
+    /// The "reset switch" of the board's UNIF name: each console reset moves to
+    /// the other 512 KiB, which has a menu and games of its own (v3.8.0). The
+    /// rest of the register clears, so that menu is the one that comes up.
+    fn reset(&mut self) {
+        self.outer_block ^= 1;
+        self.prg_bank = 0;
+        self.mode_16k = false;
+        self.mirror_mode = 0;
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
@@ -3567,7 +3596,10 @@ impl Mapper for Multicart233 {
         }
     }
 
-    fn cpu_write(&mut self, _addr: u16, value: u8) {
+    fn cpu_write(&mut self, addr: u16, value: u8) {
+        if addr < 0x8000 {
+            return;
+        }
         // puNES iNES 233: a $8000-$FFFF write carries the full register in the
         // DATA byte. PPPPP (bits 0-4) = PRG page (combined with the reset outer
         // line), bit 5 = 16 KiB mode select (set = 16 KiB mirrored both halves,
@@ -3582,7 +3614,7 @@ impl Mapper for Multicart233 {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
+            0x2000..=0x3EFF => self.vram[self.vram_offset(addr)],
             _ => 0,
         }
     }
@@ -3591,7 +3623,7 @@ impl Mapper for Multicart233 {
         let addr = addr & 0x3FFF;
         match addr {
             0x0000..=0x1FFF => self.chr_ram[addr as usize],
-            0x2000..=0x3EFF => self.vram[nametable_offset(addr, self.current_mirroring())],
+            0x2000..=0x3EFF => self.vram[self.vram_offset(addr)],
             _ => 0,
         }
     }
@@ -3601,16 +3633,21 @@ impl Mapper for Multicart233 {
         match addr {
             0x0000..=0x1FFF => self.chr_ram[addr as usize] = value,
             0x2000..=0x3EFF => {
-                let off = nametable_offset(addr, self.current_mirroring());
+                let off = self.vram_offset(addr);
                 self.vram[off] = value;
             }
             _ => {}
         }
     }
 
+    fn nametable_address(&self, addr: u16) -> u16 {
+        self.vram_offset(addr) as u16
+    }
+
+    /// Mode 0 has no name of its own; `nametable_page` has the layout.
     fn current_mirroring(&self) -> Mirroring {
         match self.mirror_mode {
-            0 => Mirroring::SingleScreenA,
+            0 => Mirroring::MapperControlled,
             1 => Mirroring::Vertical,
             2 => Mirroring::Horizontal,
             _ => Mirroring::SingleScreenB,
@@ -5111,6 +5148,40 @@ mod tests {
         m.cpu_write(0x8000, 0x05);
         assert_eq!(m.cpu_read(0x8000), 4);
         assert_eq!(m.cpu_read(0xC000), 5);
+    }
+
+    /// `INES_Mapper_233` (v3.8.0): the register answers at `$8000-$FFFF` only,
+    /// mirroring mode 0 puts page B at `$2C00` alone, and the reset switch
+    /// moves to the other 512 KiB.
+    #[test]
+    fn m233_register_range_mode_0_and_reset() {
+        let mut m = Multicart233::new(synth_prg_16k(64), &[], Mirroring::Vertical).unwrap();
+        m.cpu_write(0x8000, 0x65); // M = 01, 16 KiB, bank 5
+        for a in [0x4020u16, 0x6000, 0x7FFF] {
+            m.cpu_write(a, 0x00);
+        }
+        assert_eq!(m.cpu_read(0x8000), 5);
+        assert_eq!(m.current_mirroring(), Mirroring::Vertical);
+
+        m.cpu_write(0xFFFF, 0x25);
+        for (a, v) in [(0x2000u16, 1u8), (0x2C00, 2)] {
+            m.ppu_write(a, v);
+        }
+        assert_eq!(
+            [0x2000u16, 0x2400, 0x2800, 0x2C00].map(|a| m.ppu_read(a)),
+            [1, 1, 1, 2]
+        );
+        assert_eq!(
+            [0x2000u16, 0x2400, 0x2800, 0x2C00].map(|a| m.nametable_address(a)),
+            [0, 0, 0, 0x400]
+        );
+
+        m.reset();
+        assert_eq!((m.cpu_read(0x8000), m.cpu_read(0xC000)), (32, 33));
+        m.cpu_write(0x8000, 0x25);
+        assert_eq!(m.cpu_read(0x8000), 37);
+        m.reset();
+        assert_eq!(m.cpu_read(0x8000), 0, "and back");
     }
 
     #[test]

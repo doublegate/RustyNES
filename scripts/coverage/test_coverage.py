@@ -13,9 +13,14 @@ name up, so a file named exactly as the wiki writes it was reported as unknown.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import struct
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -43,6 +48,49 @@ class UnifMapper(unittest.TestCase):
     def test_every_table_key_is_reachable(self) -> None:
         for board, mapper in coverage.UNIF_BOARD_MAP.items():
             self.assertEqual(coverage.unif_mapper(board), mapper, board)
+
+
+def unif_image(board: str) -> bytes:
+    """The smallest UNIF file that names `board`."""
+    name = board.encode() + b"\0"
+    return b"UNIF" + bytes(28) + b"MAPR" + struct.pack("<I", len(name)) + name
+
+
+class StageOne(unittest.TestCase):
+    """`_stage_one` reads the mapper number from the kind of file it was given."""
+
+    def stage(self, file_name: str, data: bytes, mapper: int) -> tuple[bool, list[str]]:
+        """Stage one file; the result and the names in the destination."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, file_name)
+            dest = os.path.join(tmp, "dest")
+            os.mkdir(dest)
+            with open(src, "wb") as f:
+                f.write(data)
+            with (
+                mock.patch.dict(coverage._PATH_CACHE, {file_name: src}, clear=True),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                ok = coverage._stage_one({"name": file_name}, mapper, dest, True)
+            for staged in os.listdir(dest):
+                with open(os.path.join(dest, staged), "rb") as f:
+                    self.assertEqual(f.read(), data, "copied as it is")
+            return ok, os.listdir(dest)
+
+    def test_a_unif_file_is_checked_by_its_board_name(self) -> None:
+        image = unif_image("BMC-T-262")
+        self.assertEqual(self.stage("a.unf", image, 265), (True, ["a.unf"]))
+        self.assertEqual(self.stage("a.unif", image, 265), (True, ["a.unf"]))
+        self.assertEqual(self.stage("a.unf", image, 264), (False, []))
+        self.assertEqual(self.stage("a.unf", unif_image("NOT-A-BOARD"), 265), (False, []))
+
+    def test_an_ines_file_is_checked_by_its_header(self) -> None:
+        image = b"NES\x1a\x01\x01\x10\x00" + bytes(8)
+        self.assertEqual(self.stage("a.nes", image, 1), (True, ["a.nes"]))
+        self.assertEqual(self.stage("a.nes", image, 2), (False, []))
+
+    def test_neither_kind_is_refused(self) -> None:
+        self.assertEqual(self.stage("a.nes", bytes(64), 0), (False, []))
 
 
 if __name__ == "__main__":

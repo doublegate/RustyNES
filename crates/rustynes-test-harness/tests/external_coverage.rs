@@ -208,6 +208,8 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 /// v3.3.0 removed the *TwinBee Yahoo!!* music demo: it is a CHR-RAM VRC4
 /// image, and it was blank only because VRC4 wrote CHR-RAM unbanked while
 /// reading it banked (`T-VRC4-CHRRAM-BANKING`). It now draws its display.
+///
+/// An entry is a path, or enough of its start to name one image.
 const KNOWN_BLANK: &[&str] = &[
     "fds/Akumajou Dracula (Japan) (Rev 2) (Disk Writer).fds",
     // Cause measured at v3.2.0: a mis-headered dump. The payload is the VRC4
@@ -280,6 +282,14 @@ const KNOWN_BLANK: &[&str] = &[
     "vs-system/GVS Tennis.nes",
     "vs-system/GVS Wrecking Crew (Dual).nes",
     "vs-system/GVS Wrecking Crew.nes",
+    // Added at v3.8.0: 935aa436, a mis-headered dump. It is 32 separate NROM
+    // programs, 31 of which draw when cut out with their own CHR-ROM; mapper 233
+    // has CHR-RAM only and starts page 1's program in page 0. It was not blank
+    // before because a wrong 233 ran it into a JAM (`docs/mappers.md`).
+    "mapper-233-BMC-42in1/Unknown Multi Cart",
+    // Added at v3.8.0: e7d7b49a, whose code contradicts itself and jams in its
+    // first second on every mapper number that loads it (`docs/mappers.md`).
+    "mapper-245-m245/D",
 ];
 
 /// Staged dumps that boot only with Famicom reset wiring (v3.2.0).
@@ -308,6 +318,9 @@ const FAMICOM_WIRED: &[&str] = &[
     "mapper-185-CNROM-Lock/Sansuu 1 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 2 Nen - Keisan Game (Japan).zip",
     "mapper-185-CNROM-Lock/Sansuu 3 Nen - Keisan Game (Japan).zip",
+    // Added at v3.8.0: it copies its menu program out of CHR-ROM through
+    // `$2006` / `$2007` one vertical blank after power-on.
+    "mapper-205-BMC-JC016/0ba540125d6f.nes",
     "mapper-227-BMC-1200in1/Biohazard (China) (Unl) (En) (1.0).nes",
     "mapper-227-BMC-1200in1/Xiao Ao Jiang Wu (Ch) (Wxn).nes",
 ];
@@ -722,7 +735,7 @@ fn external_coverage_boot_smoke() {
             }
             // Snapshot passed but the final frame was blank/few-colour.
             BootOutcome::Blank(reason) => {
-                if KNOWN_BLANK.contains(&rom_rel.as_str()) {
+                if KNOWN_BLANK.iter().any(|k| rom_rel.starts_with(k)) {
                     blank_seen.push(rom_rel.as_str());
                 } else {
                     failures.push(format!("{rom_rel}  (snapshot id: {id}) — {reason}"));
@@ -741,7 +754,9 @@ fn external_coverage_boot_smoke() {
     // The other half of the ratchet: a listed ROM that was swept and did not
     // come back blank now renders, and the list must say so.
     for known in KNOWN_BLANK {
-        if roms.iter().any(|r| r == known) && !blank_seen.contains(known) {
+        if roms.iter().any(|r| r.starts_with(known))
+            && !blank_seen.iter().any(|r| r.starts_with(known))
+        {
             failures.push(format!(
                 "{known} is in KNOWN_BLANK but no longer boots blank; remove it from the list"
             ));

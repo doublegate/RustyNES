@@ -307,6 +307,19 @@ UNIF_BOARD_MAP: dict[str, int] = {
     "KS7012": 346,
     "DREAMTECH01": 521,
     "LH10": 522,
+    "H2288": 123,
+    "SHERO": 262,
+    "KOF97": 263,
+    "411120-C": 287,
+    "K-3088": 287,
+    "SL1632": 14,
+    "TF1201": 298,
+    "AX5705": 530,
+    "CITYFIGHT": 266,
+    "T-230": 529,
+    "CC-21": 27,
+    "YOKO": 264,
+    "12-IN-1": 331,
 }
 
 # The vendor prefixes unif.rs's `board_to_mapper` strips.
@@ -509,6 +522,29 @@ FAMILY: dict[int, str] = {
     487: "AVE-NINA-08",  # v3.7.4
     521: "DREAMTECH01",  # v3.8.0
     522: "Whirlwind-LH10",  # v3.8.0
+    14: "SL-1632",  # v3.8.0
+    27: "CC-27-VRC4f",  # v3.8.0
+    106: "Discrete-IRQ16",  # v3.8.0
+    117: "FutureMedia",  # v3.8.0
+    123: "Kasheng-H2288",  # v3.8.0
+    126: "TEC9719",  # v3.8.0
+    155: "MMC1A",  # v3.8.0
+    168: "RacerMate",  # v3.8.0
+    171: "Kaiser-KS7058",  # v3.8.0
+    187: "Kasheng-A98402",  # v3.8.0
+    188: "KaraokeStudio",  # v3.8.0
+    198: "TNROM-5000RAM",  # v3.8.0
+    262: "UNL-SHERO",  # v3.8.0
+    263: "UNL-KOF97",  # v3.8.0
+    264: "UNL-YOKO",  # v3.8.0
+    266: "UNL-CITYFIGHT",  # v3.8.0
+    287: "BMC-411120-C",  # v3.8.0
+    298: "UNL-TF1201",  # v3.8.0
+    331: "BMC-12-IN-1",  # v3.8.0
+    512: "Sachen512",  # v3.8.0
+    516: "EduBank516",  # v3.8.0
+    529: "T-230",  # v3.8.0
+    530: "UNL-AX5705",  # v3.8.0
     552: "TaitoX1-017-552",  # v3.7.4
     558: "YC-03-09",  # v3.7.2
     595: "NES-4MROM-512",  # v3.7.4
@@ -530,10 +566,10 @@ def mapper_dir_name(mapper: int) -> str:
 # embedded fallback (absorbs categorize_screenshots' static table).
 # --------------------------------------------------------------------------- #
 
-# Matches tier.rs at v3.8.0: 51 Core / 130 Curated / 61 BestEffort (v3.2.0
+# Matches tier.rs at v3.8.0: 51 Core / 130 Curated / 84 BestEffort (v3.2.0
 # promoted 47, 121, 154, 191 and 243 under D23; v3.7.2 added 59, 108, 196,
 # 199, 216, 222, 224, 319 and 558 to BestEffort; v3.7.4 added 183, 487, 552,
-# 595 and 682; v3.8.0 added twenty page-written boards). Used only if that file
+# 595 and 682; v3.8.0 added 43 page-written boards). Used only if that file
 # cannot be parsed.
 _FALLBACK_CORE = {
     0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13, 16, 18, 19, 21, 22, 23, 24, 25, 26,
@@ -562,6 +598,8 @@ _FALLBACK_BEST_EFFORT = {
     # v3.8.0
     55, 103, 125, 144, 167, 190, 236, 265, 283, 285, 300, 302, 304, 314, 329,
     332, 346, 389, 521, 522,
+    14, 27, 106, 117, 123, 126, 155, 168, 171, 187, 188, 198, 262, 263, 264,
+    266, 287, 298, 331, 512, 516, 529, 530,
 }
 
 SPECIAL_EXTERNAL = {"fds", "pc10", "vs-system"}
@@ -1149,12 +1187,16 @@ def _stage_one(rec: dict, target_mapper: int, dest_dir: str, execute: bool) -> b
     if data is None:
         print(f"  ?? unreadable: {rec['name']}")
         return False
-    m = ines_mapper(data[:16])
+    # A UNIF file names its board; only an iNES one has a mapper number to read.
+    board = _unif_board(data)
+    m = ines_mapper(data[:16]) if board is None else unif_mapper(board)
     if m != target_mapper:
         print(f"  !! mapper mismatch got={m} want={target_mapper}: {rec['name']}")
         return False
-    base = re.sub(r"\.(nes|zip)$", "", os.path.basename(rec["name"].split(":")[-1]), flags=re.I)
-    out = os.path.join(dest_dir, base + ".nes")
+    base = re.sub(
+        r"\.(nes|zip|unf|unif)$", "", os.path.basename(rec["name"].split(":")[-1]), flags=re.I
+    )
+    out = os.path.join(dest_dir, base + (".nes" if board is None else ".unf"))
     rel = os.path.relpath(out, REPO)
     if execute:
         os.makedirs(dest_dir, exist_ok=True)
