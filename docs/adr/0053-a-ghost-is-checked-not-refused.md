@@ -17,8 +17,8 @@ than one reasonable answer.
 2. **What happens to a personal best when the emulation changes?** ADR 0045
    refuses a movie from another emulation epoch, because playback cannot tell
    whether the run would still come out. The epoch rises often, sometimes for
-   the sound alone (epoch 13 moved no frame and no RAM byte). Under that rule
-   such a release would retire every personal best.
+   the sound alone (for a cartridge game, epoch 13 moved no frame and no RAM
+   byte). Under that rule such a release would retire every personal best.
 3. **Who checks an online result?** The hosted service has no copy of any game
    and must never receive one.
 4. **Where does the service keep its data?** Cloudflare refuses to roll a Worker
@@ -60,7 +60,8 @@ than one reasonable answer.
 
 - A ghost costs about a second console's time. A host that only just keeps up
   with one game may not keep up with a race.
-- The 30-frame head start adds a short pause when a race starts.
+- The 30-frame head start adds a quarter of a second before a race starts. It is
+  spread over 15 frames, because all at once it froze the picture.
 - The hash is of RAM, so a change that moves work RAM without changing the run
   stops a ghost that would have been right. That is the safe side to err on.
 - When a checkpoint does not match, up to 29 frames before it that were still

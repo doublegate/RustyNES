@@ -2050,6 +2050,12 @@ impl EmuCore {
         if self.web_battery.is_pending() {
             return fx;
         }
+        // T-GHOST-RACE — a ghost with checkpoints runs 30 frames ahead first. The
+        // race waits for it here, a few frames at a time.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.race.get_ready(&mut self.present_fb) {
+            return fx;
+        }
         // v2.1.2 F2.1 — a loaded Vs. `DualSystem` cabinet takes a parallel, much
         // simpler produce path: step both consoles, harvest both framebuffers,
         // push the MAIN console's audio. The advanced single-`Nes` features

@@ -383,7 +383,11 @@ fn body(ui: &mut egui::Ui, state: &mut RacePanelState) {
 fn status(ui: &mut egui::Ui, view: &RaceView) {
     let s = &view.status;
     if s.active {
-        ui.strong(format!("Racing: {}", fmt_time(s.frames, view.hz)));
+        if s.getting_ready {
+            ui.strong("Get ready...");
+        } else {
+            ui.strong(format!("Racing: {}", fmt_time(s.frames, view.hz)));
+        }
         let ghost = s.ghost_frames.unwrap_or_default();
         #[allow(clippy::cast_possible_truncation)] // a run is far under 2^32 frames
         let time = || fmt_time(ghost as u32, view.hz);

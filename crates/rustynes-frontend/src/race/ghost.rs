@@ -111,6 +111,11 @@ impl Overlay {
     }
 }
 
+/// Ghost frames run per frame of the pause before a race. Two cost no more than
+/// a race frame, which runs the player's console and the ghost's, so a machine
+/// that can race can do this without missing a frame.
+const READY_STEP: usize = 2;
+
 /// A console replaying a recorded run, one frame per frame of the race.
 pub(super) struct Ghost {
     nes: Box<Nes>,
@@ -120,6 +125,8 @@ pub(super) struct Ghost {
     cursor: usize,
     /// Frames shown, or ready to be: the race's own position.
     shown: usize,
+    /// Frames of the head start still to run ([`Self::get_ready`]).
+    lead: usize,
     /// Frames confirmed by a checkpoint (all of them, with no record).
     good: usize,
     /// The frame of the checkpoint that did not match.
@@ -156,16 +163,19 @@ impl Ghost {
         rom: &[u8],
         movie: Arc<Movie>,
         record: Option<Arc<RunRecord>>,
-        map: &GhostMap,
     ) -> Result<Self, String> {
         let mut nes = Box::new(Nes::from_rom(rom).map_err(|e| e.to_string())?);
         movie
             .seek_to_start_any_epoch(&mut nes)
             .map_err(|e| e.to_string())?;
         nes.set_pixel_provenance(true);
-        let mut ghost = Self {
+        // With a record, the ghost runs ahead to its first checkpoint before
+        // the race begins, so that each race frame then costs one ghost frame.
+        let lead = if record.is_some() { INTERVAL } else { 0 };
+        Ok(Self {
             nes,
             movie,
+            lead,
             record,
             cursor: 0,
             shown: 0,
@@ -175,18 +185,24 @@ impl Ghost {
             ahead: VecDeque::new(),
             now: None,
             audio: Vec::new(),
-        };
-        if ghost.record.is_some() {
-            // The head start, so each race frame then costs one ghost frame.
-            for _ in 0..INTERVAL {
-                ghost.run_one(map);
-            }
+        })
+    }
+
+    /// The head start is not finished.
+    pub(super) const fn is_getting_ready(&self) -> bool {
+        self.lead > 0
+    }
+
+    /// Run a part of the head start. All of it at once took 100 to 135 ms in a
+    /// release build (docs/ghost-racing.md), which is a visible freeze.
+    pub(super) fn get_ready(&mut self, map: &GhostMap) {
+        for _ in 0..READY_STEP.min(self.lead) {
+            self.run_one(map);
+            self.lead -= 1;
         }
-        Ok(ghost)
     }
 
     /// Frames replayed so far.
-    #[cfg(test)]
     pub(super) const fn cursor(&self) -> usize {
         self.cursor
     }

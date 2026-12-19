@@ -260,6 +260,8 @@ struct RaceSession {
 pub struct RaceStatus {
     /// A race is running.
     pub active: bool,
+    /// It has not begun: the ghost is taking its head start.
+    pub getting_ready: bool,
     /// Frames run.
     pub frames: u32,
     /// The ghost's length, while there is a ghost.
@@ -318,6 +320,7 @@ impl RaceHost {
         let s = self.session.as_ref();
         RaceStatus {
             active: s.is_some(),
+            getting_ready: self.is_getting_ready(),
             frames: s.map_or(0, |s| s.frames),
             ghost_frames: s.and_then(|s| {
                 s.ghost
@@ -373,10 +376,7 @@ impl RaceHost {
                 } else {
                     GhostState::Racing
                 };
-                (
-                    Some(Ghost::new(&setup.rom, movie, record, &setup.map)?),
-                    state,
-                )
+                (Some(Ghost::new(&setup.rom, movie, record)?), state)
             }
         };
         let player_options = HardwareOptions::capture(nes);
@@ -418,6 +418,34 @@ impl RaceHost {
     /// recording is left for `EmuCore::end_movie_session` to offer for saving.
     pub fn unload(&mut self) {
         *self = Self::default();
+    }
+
+    /// The ghost is taking its head start, so the race has not begun.
+    #[must_use]
+    pub fn is_getting_ready(&self) -> bool {
+        let ghost = self.session.as_ref().and_then(|s| s.ghost.as_ref());
+        ghost.is_some_and(Ghost::is_getting_ready)
+    }
+
+    /// Call instead of producing a frame: true while the race must wait for the
+    /// ghost's head start, a quarter of a second in which the player's
+    /// console does not move and `picture` (what was on show) is dimmed.
+    pub fn get_ready(&mut self, picture: &mut [u8]) -> bool {
+        let Some(s) = self.session.as_mut() else {
+            return false;
+        };
+        let Some(ghost) = s.ghost.as_mut().filter(|g| g.is_getting_ready()) else {
+            return false;
+        };
+        if ghost.cursor() == 0 {
+            for px in picture.as_chunks_mut::<4>().0 {
+                for c in &mut px[..3] {
+                    *c /= 3;
+                }
+            }
+        }
+        ghost.get_ready(&s.setup.map);
+        true
     }
 
     /// Call before each persistent frame, once its input is latched.
@@ -635,7 +663,50 @@ mod tests {
 
     fn start(core: &mut EmuCore, setup: RaceSetup) -> Result<(), String> {
         let nes = core.nes.as_mut().expect("loaded");
-        core.race.start(nes, &mut core.movie, Arc::new(setup))
+        core.race.start(nes, &mut core.movie, Arc::new(setup))?;
+        while core.race.get_ready(&mut []) {}
+        Ok(())
+    }
+
+    /// The head start used to run inside `start`, which froze the picture for
+    /// 100 ms and more.
+    #[test]
+    fn a_ghost_takes_its_head_start_in_small_steps_before_the_race_begins() {
+        let mut core = core();
+        let setup = plain_setup(&core);
+        start(&mut core, setup.clone()).unwrap();
+        let run = run_to_goal(&mut core, 0);
+        let raced = setup.with_ghost(run.as_ghost()).unwrap();
+
+        let nes = core.nes.as_mut().unwrap();
+        core.race
+            .start(nes, &mut core.movie, Arc::new(raced))
+            .unwrap();
+        let at = core.nes.as_ref().unwrap().cycle();
+        let ran = |core: &EmuCore| {
+            let s = core.race.session.as_ref().unwrap();
+            s.ghost.as_ref().unwrap().cursor()
+        };
+        assert_eq!(ran(&core), 0, "nothing has run yet");
+        let shown = core.present_fb.clone();
+        assert!(shown.iter().any(|&p| p > 2));
+        let mut waits = 0;
+        while core.race.status().getting_ready {
+            let before = ran(&core);
+            frame(&mut core, Buttons::RIGHT);
+            assert!((1..=2).contains(&(ran(&core) - before)));
+            waits += 1;
+        }
+        assert_eq!(waits, 15, "a quarter of a second");
+        for (now, was) in core.present_fb.chunks(4).zip(shown.chunks(4)) {
+            assert_eq!(now, [was[0] / 3, was[1] / 3, was[2] / 3, was[3]]);
+        }
+        assert_eq!(core.race.status().frames, 0, "the race has not begun");
+        assert_eq!(core.nes.as_ref().unwrap().cycle(), at, "nor has the player");
+        // The recording starts with the race, so the same input gives the same run.
+        let again = run_to_goal(&mut core, 0);
+        assert_eq!(again.movie.frames, run.movie.frames);
+        assert_eq!(again.record, run.record);
     }
 
     /// Run right, at full speed from frame `from`, until the race ends.

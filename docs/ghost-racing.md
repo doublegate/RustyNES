@@ -78,6 +78,19 @@ do not: a ghost cannot affect your run, so it is raced and checked instead.
 
 To give someone a run, use **Save last run...** and send both files.
 
+### What it costs
+
+A ghost is a second console, so a race takes about twice the processor time of plain
+play: about 4.4 ms a frame alone and 9.2 ms with a ghost, of the 16.6 ms there are
+(release build, Core i9-10850K, other work running on the machine). A computer that
+needs more than 8 ms for a plain frame cannot race at full speed; **Turn ghost off**
+gives the speed back.
+
+Before a race the screen dims for a quarter of a second (**Get ready**). The ghost
+runs its first 30 frames then, up to its first checkpoint. That takes 100 to 135 ms of
+work, which froze the picture when it was done at once; now no frame of it costs more
+than a frame of the race.
+
 ## Ghost maps
 
 Nothing in the console says which sprites are the player. A **ghost map** does.
