@@ -239,6 +239,7 @@ struct Vrc7Exp {
     addr_latch: u8,
     clock_counter: u16,
     last_sample: i16,
+    silenced: bool,
 }
 
 /// Feature-off VRC7 stub: latches the address byte for register decode
@@ -256,6 +257,7 @@ impl Vrc7Exp {
             addr_latch: 0,
             clock_counter: 0,
             last_sample: 0,
+            silenced: false,
         }
     }
 
@@ -266,8 +268,13 @@ impl Vrc7Exp {
 
     fn write(&mut self, addr: u16, value: u8) {
         // $9010 = OPLL register address latch; $9030 = data write.
+        // Both are "disregarded" while silenced (`nesdev_wiki/VRC7_audio.xhtml`).
+        #[cfg(feature = "mapper-audio")]
+        if self.silenced {
+            return;
+        }
         match addr & 0xF030 {
-            0x9010 => self.addr_latch = value & 0x3F,
+            0x9010 => self.addr_latch = value,
             0x9030 => {
                 #[cfg(feature = "mapper-audio")]
                 self.opll.write_reg(self.addr_latch, value);
@@ -278,6 +285,21 @@ impl Vrc7Exp {
         }
     }
 
+    /// `$E000` bit 6, as [`crate::Vrc7`] does it. The other bits are the
+    /// cartridge's mirroring and WRAM enable, which an NSF does not have.
+    #[cfg(feature = "mapper-audio")]
+    fn write_silence(&mut self, value: u8) {
+        self.silenced = value & 0x40 != 0;
+        if self.silenced {
+            self.opll.silence_reset();
+            self.last_sample = 0;
+        }
+    }
+
+    #[cfg(not(feature = "mapper-audio"))]
+    #[allow(clippy::needless_pass_by_ref_mut, clippy::unused_self)]
+    fn write_silence(&mut self, _value: u8) {}
+
     #[cfg(feature = "mapper-audio")]
     fn clock(&mut self) {
         // OPLL native rate is 49,716 Hz; NTSC CPU is 1,789,773 Hz -> tick
@@ -286,6 +308,9 @@ impl Vrc7Exp {
         if self.clock_counter >= 36 {
             self.clock_counter = 0;
             self.last_sample = self.opll.calc();
+            if self.silenced {
+                self.opll.silence_reset();
+            }
         }
     }
 
@@ -294,13 +319,13 @@ impl Vrc7Exp {
     fn clock(&mut self) {}
 
     #[cfg(feature = "mapper-audio")]
-    fn mix(&self) -> i16 {
-        self.last_sample
+    fn mix(&self) -> i32 {
+        crate::m085_vrc7::vrc7_mix(self.last_sample)
     }
 
     #[cfg(not(feature = "mapper-audio"))]
     #[allow(clippy::unused_self)]
-    fn mix(&self) -> i16 {
+    fn mix(&self) -> i32 {
         0
     }
 }
@@ -334,6 +359,16 @@ impl NsfExpansion {
             && matches!(addr & 0xF030, 0x9010 | 0x9030)
         {
             vrc7.write(addr, value);
+            handled = true;
+        }
+        // `nesdev_wiki/NSF.xhtml`: "writing $E000 with bit 6 set will silence"
+        // the VRC7; "an emulator may wish to ignore writes to $E000 ... if 5B
+        // is also present", whose data port it is.
+        if addr == 0xE000
+            && self.s5b.is_none()
+            && let Some(vrc7) = self.vrc7.as_mut()
+        {
+            vrc7.write_silence(value);
             handled = true;
         }
         if let Some(vrc6) = self.vrc6.as_mut()
@@ -439,7 +474,7 @@ impl NsfExpansion {
             sum += i32::from(c.mix());
         }
         if let Some(c) = self.vrc7.as_ref() {
-            sum += i32::from(c.mix());
+            sum += c.mix();
         }
         if let Some(c) = self.fds.as_ref() {
             sum += i32::from(c.output());
@@ -516,6 +551,29 @@ mod tests {
         assert!(exp.mmc5.is_none());
         assert!(exp.n163.is_none());
         assert!(exp.s5b.is_none());
+    }
+
+    /// `nesdev_wiki/NSF.xhtml`: "writing $E000 with bit 6 set will silence"
+    /// the VRC7, and a player may ignore it "if 5B is also present", because
+    /// `$E000` is the 5B's data port.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_e000_bit_6_silences_unless_a_5b_owns_the_port() {
+        let peak = |chips: u8, e000: u8| {
+            let mut e = NsfExpansion::from_bits(chips).unwrap();
+            for (reg, val) in [(0x30, 0x10), (0x10, 0xAD), (0x20, 0x15)] {
+                e.cpu_write(0x9010, reg);
+                e.cpu_write(0x9030, val);
+            }
+            e.cpu_write(0xE000, e000);
+            (0..16_384).fold(0, |peak, _| {
+                e.clock();
+                peak.max(e.vrc7.as_ref().unwrap().mix().unsigned_abs())
+            })
+        };
+        assert!(peak(EXP_VRC7, 0x80) > 0, "bit 7 does not silence");
+        assert_eq!(peak(EXP_VRC7, 0x40), 0, "bit 6 does");
+        assert!(peak(EXP_VRC7 | EXP_5B, 0x40) > 0, "the 5B's data port");
     }
 
     #[test]

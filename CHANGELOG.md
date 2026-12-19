@@ -139,6 +139,15 @@ cycle-accurate core later replaced.
   load. (AO-15)
 - **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
   NESdev wiki documents. (T-MMC5-SPLIT)
+- **Mapper 85 (VRC7) games play their FM music.** It was silent in every release
+  since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
+  as the one that mutes the sound. The chip is now as loud as NESdev's level table
+  says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
+  and in NSF files. Saved games were never affected. Save states from v3.7.6 and
+  earlier load and play with sound.
+- **The VRC7 sound chip follows its documentation in three smaller ways:** register
+  numbers that do not exist are ignored, the mute bit clears the chip's registers,
+  and the test register no longer destroys the envelopes.
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
