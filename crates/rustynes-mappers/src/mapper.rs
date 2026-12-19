@@ -995,6 +995,14 @@ pub trait Mapper: Send {
     /// for non-FDS mappers.
     fn clear_disk_dirty(&mut self) {}
 
+    /// Why the disk image does not hold the last thing written to the disk, if
+    /// that has happened since the last call: the medium was left damaged, so the
+    /// image from before the write was kept. For a host's log. Always `None` for
+    /// non-FDS mappers.
+    fn take_disk_save_refusal(&mut self) -> Option<&'static str> {
+        None
+    }
+
     /// Mark the inserted disk read-only (`true`) or writable (`false`). No-op
     /// for non-FDS mappers.
     fn set_disk_write_protected(&mut self, _protected: bool) {}

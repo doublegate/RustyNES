@@ -304,9 +304,18 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     bits, the start mark's byte included) and 4,902 before the first (408 ms).
     They were 100 and 200. A read that starts in a gap passes it at once, so
     only a transfer kept running through one sees the difference.
-  - **A file can be appended**: the wire grows to 70,502 bytes (the `.fds`
-    format's 65,500 and the two outer gaps). **BestEffort**: no source gives a
-    disk's true length.
+  - **A file can be appended**, up to the disk's end at 72,300 bytes: one scan
+    "takes about 6 seconds" at 96.4 kHz (Brad Taylor). **BestEffort**, because
+    the wiki gives "about 7 seconds" for "a complete cycle" and, elsewhere, only
+    "more than 64KB". The longest of 40 retail sides needs 61,380.
+  - **A save that could not be kept fails in the game's sight.** A write also ends
+    where the side would outgrow the 65,500 bytes of the `.fds` format
+    (`Fds::write_limit`). Both ends raise "end of head" (`$4030.6`, `$4032.1`),
+    which the BIOS reports as a full disk (errors 29 and 30).
+  - **The motor must run.** With it off in write mode the byte-transfer flag and
+    its IRQ go on, as the wiki says, and nothing reaches the disk.
+  - **A block is finished by the two bytes of its CRC** (`BlockWrite`), or by a
+    CRC the program sends as data.
   - **The raw `.fds` side is read back from the wire** (`commit_wire`) when the
     motor stops or the side is taken out, not per byte: halfway through a write
     the medium has no valid block there. **Only a whole medium is taken**: every
@@ -314,6 +323,10 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     count promises, and no write stopped inside a block. Otherwise the last
     image stays, because one cut off at the damage would lose every file after
     it. Leftovers of a longer file under a shorter one are passed over.
+    A refusal is recorded once for the host to log
+    (`Nes::take_disk_save_refusal`; the desktop and libretro builds do).
+  - **A side written with short gaps fits again.** The wire built from an image
+    shortens its gaps in proportion when the usual ones would overrun the disk.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
   the belt-driven head's motor-restart rewind time is proportional to the
   distance it had travelled from the disk-start gap (a constant belt velocity,

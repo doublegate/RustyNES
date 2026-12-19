@@ -32,7 +32,8 @@ cycle-accurate core later replaced.
   wrote a saved block in the wrong place, so the game read the old one back. It
   now writes real gaps and the controller's own checksum, a rewritten block
   replaces the old one, and a file added after the last one is kept in the saved
-  disk. A write cut off halfway leaves the saved disk as it was. One game that
+  disk. A write cut off halfway leaves the saved disk as it was, and a save that
+  does not fit fails as on a full disk instead of being lost later. One game that
   stopped at "PLEASE WAIT" for ever now asks for side B and plays.
 - **An Android unit test could hang the CI job.** The test that a screenshot is
   never torn by a concurrent frame competed for a lock with a thread that never
