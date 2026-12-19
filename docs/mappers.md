@@ -308,8 +308,11 @@ the disk **medium** as a synthesized byte-stream wire image, not just the raw
     disk's true length.
   - **The raw `.fds` side is read back from the wire** (`commit_wire`) when the
     motor stops or the side is taken out, not per byte: halfway through a write
-    the medium has no valid block there. A side that no longer opens with a
-    disk-info block keeps its last image, because the format cannot hold it.
+    the medium has no valid block there. **Only a whole medium is taken**: every
+    block complete with its CRC, in the documented order, with the files its
+    count promises, and no write stopped inside a block. Otherwise the last
+    image stays, because one cut off at the damage would lose every file after
+    it. Leftovers of a longer file under a shorter one are passed over.
 - **Continuous analog head-seek model** (opt-in, default-off — `set_analog_head_seek`):
   the belt-driven head's motor-restart rewind time is proportional to the
   distance it had travelled from the disk-start gap (a constant belt velocity,

@@ -191,6 +191,9 @@ const DISK_MARKER: &[u8] = b"RUSTYNES-NL03-DISK-SAVE";
 /// pay:   LDA $E101,Y / STA $4024
 /// wait:  BIT $4030 / BPL wait     the byte is on the disk
 ///        INY / CPY #55 / BNE pay
+///        LDA #$71 / STA $4025     the controller sends the block's CRC
+/// low:   BIT $4030 / BPL low / STA $4024
+/// high:  BIT $4030 / BPL high
 ///        LDA #$26 / STA $4025     motor off
 /// idle:  JMP idle
 /// $E080  RTI                      NMI / IRQ
@@ -198,12 +201,13 @@ const DISK_MARKER: &[u8] = b"RUSTYNES-NL03-DISK-SAVE";
 /// ```
 ///
 /// Reading the block's first byte puts the head on its second, wherever the
-/// first gap ends. After a 50,000-cycle spin-up and 56 bytes at 149 cycles each
+/// first gap ends, and the CRC unit has counted it, so the CRC sent at the end is
+/// the block's. After a 50,000-cycle spin-up and 58 bytes at 149 cycles each
 /// the write is done within three frames; stopping the motor puts it in the
 /// disk image.
 fn synthetic_bios() -> Vec<u8> {
     let mut bios = vec![0u8; 0x2000];
-    let program: [u8; 0x2E] = [
+    let program: [u8; 0x40] = [
         0xA9, 0x01, 0x8D, 0x23, 0x40, // LDA #$01, STA $4023
         0xA9, 0x65, 0x8D, 0x25, 0x40, // LDA #$65, STA $4025
         0x2C, 0x30, 0x40, 0x10, 0xFB, // $E00A BIT $4030, BPL $E00A
@@ -212,8 +216,12 @@ fn synthetic_bios() -> Vec<u8> {
         0xB9, 0x01, 0xE1, 0x8D, 0x24, 0x40, // $E016 LDA $E101,Y, STA $4024
         0x2C, 0x30, 0x40, 0x10, 0xFB, // $E01C BIT $4030, BPL $E01C
         0xC8, 0xC0, 0x37, 0xD0, 0xF0, // INY, CPY #55, BNE $E016
+        0xA9, 0x71, 0x8D, 0x25, 0x40, // LDA #$71, STA $4025
+        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E02B BIT $4030, BPL $E02B
+        0x8D, 0x24, 0x40, // STA $4024
+        0x2C, 0x30, 0x40, 0x10, 0xFB, // $E033 BIT $4030, BPL $E033
         0xA9, 0x26, 0x8D, 0x25, 0x40, // LDA #$26, STA $4025
-        0x4C, 0x2B, 0xE0, // $E02B JMP $E02B
+        0x4C, 0x3D, 0xE0, // $E03D JMP $E03D
     ];
     bios[..program.len()].copy_from_slice(&program);
     bios[0x80] = 0x40; // $E080: RTI
