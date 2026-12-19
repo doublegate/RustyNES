@@ -223,11 +223,13 @@ check "the prior dropped-round count is read back" "3" \
   "$(printf '%s\n' "$dropped_body" | agy_body_dropped_count)"
 # REGRESSION (agy review, RustyNES #671): the reader used to `exit` at its first match, so a body
 # larger than a pipe buffer written into it under pipefail died of SIGPIPE in the writer.
+# `set +e` in both subshells: a failing pipeline must reach the `echo` that reports its status,
+# whatever `inherit_errexit` says (agy review, RustyNES #733).
 big_tail="$(head -c 200000 /dev/zero | tr '\0' 'x' | fold -w 100)"
 check "the dropped-count reader drains a large piped body (no SIGPIPE under pipefail)" "3 0" \
-  "$(set -o pipefail; n="$(printf '%s\n%s\n' "$dropped_body" "$big_tail" | agy_body_dropped_count)"; echo "$n $?")"
+  "$(set +e; set -o pipefail; n="$(printf '%s\n%s\n' "$dropped_body" "$big_tail" | agy_body_dropped_count)"; echo "$n $?")"
 check "the dropped-count reader drains a large piped body with no note too" "0 0" \
-  "$(set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\nR\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_dropped_count)"; echo "$n $?")"
+  "$(set +e; set -o pipefail; n="$(printf '%s\nNEW\n%s\n%s\nR\n%s\n%s\n' "$MARKER" "$AGY_ARCHIVE_START" "$AGY_ROUND_MARK" "$big_tail" "$AGY_ARCHIVE_END" | agy_body_dropped_count)"; echo "$n $?")"
 check "a body without a dropped note reads as 0" "0" \
   "$(printf '%s\n' "$round_trip_body" | agy_body_dropped_count)"
 check "a dropped note quoted inside a ROUND is not counted" "0" \
@@ -327,7 +329,7 @@ selftest_exit() {
 trap selftest_exit EXIT
 # The suite holds its own trap to the stop-and-reap-before-removal order it asserts for cleanup()
 # below (agy review, RustyNES #671): the proxy is reaped before its directories go.
-_st_body="$(sed -n '/^selftest_exit() {$/,/^}$/p' "$0")"
+_st_body="$(sed -n '/^selftest_exit() {$/,/^}$/p' "$0" | grep -v '^ *#')"   # code lines only
 _st_wait="$(grep -n 'wait "\$px_pid"' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"
 _st_rm="$(grep -n 'rm -rf' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"   # the FIRST removal of any kind
 
@@ -776,11 +778,24 @@ check "the script's default AGY_LOCK_WAIT matches the workflow's" "$(wf_val AGY_
 _lw_lines="$(grep -E '^AGY_LOCK_WAIT="\$\{AGY_LOCK_WAIT:-|^normalize_numeric_env AGY_LOCK_WAIT ' "$SCRIPT_DIR/agy-review.sh" || true)"
 check "a non-numeric AGY_LOCK_WAIT falls back to the 1860 s default" "1860" \
   "$(AGY_LOCK_WAIT=30m; eval "$_lw_lines" 2>/dev/null; printf '%s' "$AGY_LOCK_WAIT")"
-_nn_drift="$(awk '
-  match($0, /^[A-Z_]+="\$\{[A-Z_]+:-[0-9]+\}"/) { split(substr($0, 1, RLENGTH), a, "\""); n = a[1]; sub(/=$/, "", n)
-    v = a[2]; sub(/^.*:-/, "", v); sub(/\}$/, "", v); d[n] = v }
-  $1 == "normalize_numeric_env" && ($2 in d) && d[$2] != $3 { print $2 }' "$SCRIPT_DIR/agy-review.sh" || true)"
-check "every normalized setting falls back to its own default" "" "$_nn_drift"
+# A call whose setting has no default this can read, or no call at all, is reported too: skipping
+# them let the check pass on nothing (agy review, RustyNES #733). Settings are upper case; the one
+# lower-case call normalizes a local, which has no default.
+nn_drift() {
+  awk '
+    match($0, /^[A-Z_0-9]+="\$\{[A-Z_0-9]+:-[0-9]+\}"/) { split(substr($0, 1, RLENGTH), a, "\""); n = a[1]; sub(/=$/, "", n)
+      v = a[2]; sub(/^.*:-/, "", v); sub(/\}$/, "", v); d[n] = v }
+    $1 == "normalize_numeric_env" && $2 ~ /^[A-Z]/ { calls++
+      if (!($2 in d)) print $2 " (no default found)"; else if (d[$2] != $3) print $2 }
+    END { if (!calls) print "(no normalize_numeric_env call found)" }' "$1" || true
+}
+check "every normalized setting falls back to its own default" "" "$(nn_drift "$SCRIPT_DIR/agy-review.sh")"
+sed 's/^normalize_numeric_env AGY_RETRIES .*/normalize_numeric_env AGY_RETRIES 4/' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
+check "(why) a fallback that differs from its default is reported" "AGY_RETRIES" "$(nn_drift "$TMPD/nn.sh")"
+sed 's/^AGY_RETRIES=/  AGY_RETRIES=/' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
+check "(why) a setting whose default cannot be read is reported" "AGY_RETRIES (no default found)" "$(nn_drift "$TMPD/nn.sh")"
+grep -v 'normalize_numeric_env' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
+check "(why) a script with no such call is reported" "(no normalize_numeric_env call found)" "$(nn_drift "$TMPD/nn.sh")"
 # The pin must count: the same workflow with a 50-minute pin has to be reported as exceeding.
 real_wf="$wf"
 # Drop any pin the real workflow already carries first, so the synthetic file has exactly one
@@ -851,8 +866,13 @@ check "the jailed run paths are the fixed /run ones" "1" \
   "$(grep -c '^  agy_run_bin=/run/agy-bin agy_run_print=/run/agy-print.sh agy_run_prompt=/run/agy-prompt$' "$SCRIPT")"
 check "the prompt and --add-dir name the sandbox as agy sees it" "2" \
   "$(grep -cE '"\$agy_view_sandbox/agy-review-diff.patch"|--add-dir "\$agy_view_sandbox"' "$SCRIPT")"
-check "the script directory is resolved physically (pwd -P)" "1" \
-  "$(grep -c '^here="\$(cd "\$(dirname "\$0")" && pwd -P)"$' "$SCRIPT")"
+# Run the script's own line through a symlink in another directory: the old `cd "$(dirname "$0")"`
+# named the symlink's directory, where the helper is not (agy review, RustyNES #733).
+mkdir -p "$TMPD/real" "$TMPD/link"
+{ grep '^here=' "$SCRIPT"; echo 'printf "%s" "$here"'; } > "$TMPD/real/here.sh"
+ln -s "$TMPD/real/here.sh" "$TMPD/link/here.sh"
+check "the script directory is the real one, through a symlinked script" "$(readlink -f "$TMPD/real")" \
+  "$(bash "$TMPD/link/here.sh")"
 check "the in-jail egress bridge wait stops when socat dies, detached from the PTY" "1" \
   "$(grep -c 'socat TCP-LISTEN:3128.*</dev/null >/dev/null 2>&1 & sp=\$!;.*kill -0 "\$sp" 2>/dev/null || break' "$SCRIPT")"
 check "the jail gives agy an empty private HOME (tmpfs /home + private bind)" "1" \
@@ -1189,6 +1209,15 @@ printf 'tab\there\303\251.example:443\n' > "$dsrc"
 agy_record_denied "$dsrc" "$ddst2" "o/r#t" || true
 check "denied-host log keeps printable ASCII only (no TAB, no high bytes)" "o/r#t tabhere.example:443" \
   "$(tail -n 1 "$ddst2" | cut -d' ' -f2-)"
+# REGRESSION (agy review, RustyNES #733): a space in a target forged a field of the record, and the
+# de-duplication ran before the cut, so targets sharing their first 253 bytes were logged twice.
+printf 'evil 2026-01-01 o/r#1.example:443\n' > "$dsrc"
+agy_record_denied "$dsrc" "$ddst2" "o/r#s" || true
+check "denied-host log drops a space inside a target" "3" "$(tail -n 1 "$ddst2" | awk '{ print NF }')"
+_dl_long="$(printf 'q%.0s' {1..253})"
+printf '%sA\n%sB\n' "$_dl_long" "$_dl_long" > "$dsrc"
+agy_record_denied "$dsrc" "$ddst2" "o/r#long" || true
+check "denied-host log records targets equal after the cut once" "1" "$(grep -c ' o/r#long ' "$ddst2")"
 # A target made only of stripped bytes is not recorded as a blank entry (agy, RustyNES #733).
 _dl_before="$(wc -l < "$ddst2")"
 printf '\303\251\033\n' > "$dsrc"

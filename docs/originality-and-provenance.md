@@ -652,6 +652,8 @@ program bytes, and take the original's settings.
 
 ### Still open
 
+The v3.8.0 scan's questions are in their own table, at the end of this section.
+
 | File | Emulator | What our comment says, and why it is still open |
 | --- | --- | --- |
 | `crates/rustynes-core/src/vs_db.rs` (pending values) | MAME (values kept from `vsnes.cpp`, licence not established) | The 19 pending values in the table above keep the values the v2.7.0 table took from MAME, because no public source stating them was found: the DIP defaults of Duck Hunt, Mahjong, Tennis, Pinball, Wrecking Crew (two rows), Balloon Fight (two rows), The Goonies (two rows), TKO Boxing, Clu Clu Land and Ice Climber, and the `dual_system` flag of Mahjong, Pinball, The Goonies (two rows), Clu Clu Land and Ice Climber. The manuals for most of these games were not found online. Until a public source states them, these values still depend on `vsnes.cpp`, whose licence is not established; so, in substance, do the PPU types sourced only to [WIKI-PAL] and [JA] (16 of the 18 sourced PPU values) and the four `dual_system` flags sourced only to [JA] (Wrecking Crew and Balloon Fight, two rows each), none of which is shown to be independent of MAME |
@@ -671,4 +673,46 @@ maintainer's in-file note of 2026-11-08) and the §3 mapper cases.
 lines that name an emulator and also carry a source signal on the same line. A
 citation split across lines, or one that names no emulator, is missed, and the
 `docs/` tree was not scanned beyond the one audit record above. The list is a
-starting point for human review, not a complete inventory.
+starting point for human review, not a complete inventory. The v3.8.0 scan
+below covers those three gaps.
+
+### Found by the wider scan (v3.8.0, T-PROV-SCAN-EXTEND)
+
+`scripts/provenance/citation_scan.py` replaces the one-off v3.7.4 scan. It
+joins each comment block or Markdown paragraph before matching, so a citation
+split across lines is one citation; it reports a C, C++ or C# file name or a
+`_camelCase` member that names no emulator; and it reads every Markdown file
+under `docs/`. It reads only files tracked here, and no emulator source was
+opened for it.
+
+It leaves out what a `// Provenance:` header or a table row in this document
+already names. What remained (120 pairs of a file and an emulator) was triaged
+from our own comments into `scripts/provenance/citation_reviewed.tsv`, one line
+and one reason each, for human review. CI runs the scan on every change and
+fails on a citation that is in neither place, and on a listed one that
+disappears, because a deleted citation is the failure this document exists to
+prevent.
+
+These are the questions it raised. **Nothing was attributed, reworded or
+removed for them: each is the maintainer's decision.**
+
+| File | Emulator | What our text says, and the question |
+| --- | --- | --- |
+| `crates/rustynes-mappers/src/tier.rs`, `docs/mappers.md` | GeraNES; Mesen2 | The BestEffort families were "ported from reference emulators (`GeraNES` / `Mesen2`)", and the Tier-2 sweep "ported from the GeraNES / Mesen2 references (14 + 13 boards)". Section 3 says GeraNES (GPL-3.0-only) was consulted and that no code of it is incorporated. Both cannot be right as written, and the licence differs from this project's grant. **The one to settle first** |
+| `crates/rustynes-mappers/src/sachen_discrete.rs` | puNES | The JV001 chip is "derived from puNES's `JV001.c` / `mapper_147.c`". The file's header, its section 1 row and `REUSE.toml` name Mesen2 only; the section 1 row for JV001 names `lib.rs`, where the code used to be |
+| `crates/rustynes-apu/src/blip_kernel.rs` | blip_buf (a library) | Calls `blip_buf.c` "BSD/MIT"; this document and `NOTICE` have it as LGPL-2.1-or-later |
+| `crates/rustynes-cpu/src/cpu.rs` | TriCNES | The second interrupt poll of a page-crossing branch is cited to `Emulator.cs` at a commit; the header names Mesen2 only |
+| `crates/rustynes-ppu/src/ppu.rs` | ares | The palette backdrop override "mirrors" Mesen2 and the ares output stage; the header does not name ares |
+| `crates/rustynes-mappers/src/mapper.rs` | MAME | Quotes one line of the `vsnes.cpp` memory map; the file has no header. The licence question is the one `vs_db.rs` has above |
+| `crates/rustynes-mappers/src/m099_vs_system.rs`, `crates/rustynes-core/src/vs_dualsystem.rs` | MAME | Cite MAME's `balonfgt` region layout and `vsnes.cpp` beside Mesen2; the headers name Mesen2 only |
+| `crates/rustynes-frontend/src/tastudio/greenzone.rs` | BizHawk; FCEUX | "Mirrors" TAStudio's `PagedStateManager` and TASEditor's greenzone. The same research report proposed `zwinder.rs`, which is attributed on uncertainty |
+| `crates/rustynes-frontend/src/ui_shell.rs` | GeraNES | The menu-gating rules quote GeraNES identifiers |
+| `scripts/pgo/run.sh` | Mesen2 | "Adapted from" `buildPGO.sh` / `PGOHelper`; only `pgo_trainer.rs` is in section 1 |
+| `docs/adr/0002-irq-timing-coordination.md` | Mesen2 | Carries an excerpt of `NesCpu::MemoryRead` (named, but not recorded here; the session-24 excerpt above is the precedent) |
+| `docs/adr/0008-tas-movie-format.md` | Mesen2 | Says the movie format's `StartPoint` follows a Mesen2 type, "structural reference only"; `movie.rs` is not recorded |
+| `docs/adr/0016-host-mediated-script-ipc.md` | BizHawk | Says the script IPC is "modelled on" `CommLuaLibrary.cs`; its code is not recorded |
+
+**What it still misses.** A citation in wording none of its patterns match, a
+second citation of an emulator already listed for the same file, text inside
+code strings, and `to-dos/`, `CHANGELOG.md` and `.github/`. A clean run says
+only that nothing new matched.
