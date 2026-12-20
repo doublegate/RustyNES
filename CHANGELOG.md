@@ -25,6 +25,8 @@ cycle-accurate core later replaced.
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
+
 ### Added
 
 - **Ghost racing** (desktop, Tools, Ghost Race; `docs/ghost-racing.md`). Race a
@@ -307,6 +309,62 @@ cycle-accurate core later replaced.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
   and the test register no longer destroys the envelopes.
+
+### Known issues
+
+- **After a movie, load the game again before playing on.** Saving stays off
+  until then, in every version, and the status bar says so.
+- **The browser fixes were tried in Chromium only**, not in Firefox or Safari:
+  keeping the save through netplay and movies (#794), and the current version on
+  the first visit (#795).
+- **Netplay between versions: only the hosting side names the reason.** The host
+  refuses a peer of another emulation epoch with "the peer runs a version of
+  RustyNES that emulates differently", naming both epochs; the joining side sees a
+  handshake time-out after 10 seconds. Measured over loopback between v3.7.6 and
+  v3.8.0, in both directions; both versions behave so.
+- **A challenge made from a save state** may not open in a later version, whose
+  state format can differ. A seed lasts.
+- **Ghosts are not drawn** under the composite NTSC filters or with an HD pack;
+  disk games, NSF files and two-console Vs. cabinets cannot be raced, and racing is
+  on the desktop only.
+- **On phones and in RetroArch** a cartridge cannot be given four screens by hand
+  when its header lacks the mark (`T-MIRRORING-SETTING-HOSTS`).
+- **NSF2's timer interrupt and non-returning INIT** are not supported.
+- **The Disk System's faster envelopes (`$4083` bit 7)** are not modelled; the
+  wiki contradicts itself on them.
+- **MiSTer: KI-1 stays as a known limit.** A battery save in progress is cut short
+  when a game is started before MiSTer's "Saving..." message has gone. The fix the
+  v3.7.4 plan proposed, letting the write-back finish, would write the old game's
+  RAM into the next game's `.sav`, because the framework has switched the file by
+  then, so it is not built (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the
+  maintainer on 2026-12-20).
+- **Carried:** the EPSM items of v3.7.5, and the PPU type of one Vs. game
+  (`T-PROV-VSDB-PENDING`).
+
+### Pull requests
+
+- #775 (20 mapper families, mapper 245)
+- #779 (the hosted service counts an IPv6 caller by its network)
+- #780 (`rustynes hazards`, `rustynes test-rom`, the TAS branch tree)
+- #781 (23 mapper families; 205, 52, 233, VRC4)
+- #782 (the late-2A03 and MMC5A options; palette reads on RGB PPUs; mapper 16 submapper 5; the MMC5 split)
+- #783 (ghost racing, same-seed and daily challenges; saves refused before a movie, TAStudio or netplay could cost them)
+- #784 (four screens)
+- #785 (the power-on frame, Reset per console, the Vs. System's pages and RAM)
+- #786 (follow-ups to the hazard finder, test-rom and TAS branch tools)
+- #787 (CI saves no unused caches; a gate on emulator-source citations)
+- #788 (GPL version 3 only, GeraNES credited)
+- #789 (the VRC7's FM sound)
+- #790 (the co-simulation golden exporter sets a Vs. cabinet's inputs, for the MiSTer core's goldens)
+- #791 and #798 (the documentation sweeps, the About pages, and small NSF save-state follow-ups)
+- #792 (credits to the sources our text names; Vs. DIP values only MAME had dropped)
+- #793 (the Sunsoft 5B and FDS levels)
+- #794 (the browser keeps the save)
+- #795 (the browser's first visit)
+- #796 (the NSF player)
+- #797 (ghost racing leaves the player's files alone and ends a crashed run)
+- @@PR799: the window between frames@@
+- This release's own pull request
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

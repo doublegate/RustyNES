@@ -570,7 +570,8 @@ gates passing: not merged, not released, and run on no hardware.
       code and caught, and a stale row now fails. Which of
       `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS` and
       `T-MISTER-APU-MUTANT-MISSES` that closes is recorded when it merges.
-- [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: open.
+- [x] **`T-MISTER-KI1-WRITEBACK-FINISH`**: closed, would do harm (maintainer,
+      2026-12-20); see the next section.
 - [ ] **Integration**: one branch, the pin moved to the released oracle, the
       goldens, both ladders, the seed sweep and the bitstream pair.
 
@@ -636,7 +637,10 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
       and ledger 3.142 and in its CHANGELOG's Known issues; the comment is
       amended at the next `rtl/` edit, not before, so the v3.7.4 seed-11 pair
       stays built from exactly the RTL in the tree (`5a55660`).
-- [ ] **`T-MISTER-KI1-WRITEBACK-FINISH`**: let a battery write-back already
+- [x] **`T-MISTER-KI1-WRITEBACK-FINISH`** (closed 2026-12-20, would do harm:
+      the framework has switched the host file by the next mount, so the old
+      game's write-back would land in the next game's `.sav`; cut-both stays as
+      a known limit). It asked to let a battery write-back already
       under way finish at a cartridge swap and cancel only a load, as the
       plan's KI-1 row proposed (v3.7.4 ships cancel-both as known issue
       KI-1). A `save_ctl` / `save-gate` claim red first, a mutant, both

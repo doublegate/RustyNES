@@ -429,6 +429,13 @@ each needs the deployed service, real browsers or devices, or a real account.
   minutes (measured 2026-10-21: billed 5 s and 67 s after deletion, not 8 min
   after).
 - **Stop the RA proxy:** the same, with `RA_ENABLED` set to `false`.
+- **Prefer a switch to a rollback.** Turn off the one service that misbehaves
+  (`CHALLENGE_ENABLED`, `TURN_ENABLED`, `RA_ENABLED`) or set one /48 limit to `0`
+  ("Whom a limit counts"). Roll back only in an emergency: the versions before
+  deployment `f6f0f999` (2026-12-20) do not know the per-/48 day counts, so they
+  never delete them, and `PRIVACY.md` promises they are gone within an hour after the
+  day ends ("Rolling it back" under Challenges). After such a rollback, deploy the
+  current version again soon.
 - **Roll back a bad deploy:** `npx wrangler deployments list`, then
   `npx wrangler rollback <version-id>` (or the dashboard's Deployments tab).
   The Durable Objects keep their storage across versions. Cloudflare refuses a
@@ -621,7 +628,7 @@ address could vouch for their own.
 
 | Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
 | --- | --- | --- | --- |
-| `CHALLENGE_ENABLED` | `false` | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_ENABLED` | `true` (v3.8.0; `false` in the first deploy, `f6f0f999`) | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
 | `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
 | `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
 | `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
@@ -661,8 +668,9 @@ There is no migration and no secret. The deploy adds the `/challenge` routes, th
 `CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
 is in a new instance of that class named `challenge`, created on first use.
 
-It ships switched off (`CHALLENGE_ENABLED` is `"false"`). Deployed like that, the
-lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
+It was first deployed switched off (`CHALLENGE_ENABLED` `"false"`, deployment
+`f6f0f999`, 2026-12-20), and `wrangler.jsonc` sets it to `"true"` from v3.8.0, when
+the service opens (maintainer, 2026-12-20). Deployed switched off, the lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
 caller. What changes:
 
 - one IPv6 /48 may hold 128 lobby sockets and 50 viewers of a match, and spend a

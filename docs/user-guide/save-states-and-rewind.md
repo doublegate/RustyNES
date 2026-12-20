@@ -76,6 +76,14 @@ message says the state was saved by an older (or newer) release, and the
 running game is left untouched. Re-create the state from the game, or from an
 in-game save, which the battery `.sav` keeps.
 
+A release that changes one section refuses only the states it cannot read.
+v3.8.0 loads v3.7.6's states, except those of mapper 245, of mapper 52
+cartridges with work RAM, of VRC4 cartridges with more than 256 KiB of
+CHR-ROM, of mapper 88 and 154 files with the old "alternative nametables" bit,
+of mapper 75 cartridges wired for four screens once the game has set its
+mirroring, of mapper 16 submapper 5 games whose header declares no save memory,
+and of PAL music files. Each is refused with its reason.
+
 ### Determinism guarantee
 
 Given the same ROM and the same input sequence, a snapshot loaded into
@@ -100,7 +108,9 @@ The current state continues running; nothing crashes.
 behaviour they were made with** (the emulation epoch, v3.0.0). A movie
 recorded by v2.9.9 or earlier, or by a version that emulates differently, is
 refused with a message naming the reason, instead of replaying into a
-desync. Movies imported from other emulators (`.fm2`, `.bk2`, `.fcm`, `.fmv`,
+desync; v3.8.0 (emulation epoch 14, movie format 10) refuses a v3.7.6
+movie. A recording from v3.7.4 on can still be raced as a ghost
+([ghost racing](../ghost-racing.md)). Movies imported from other emulators (`.fm2`, `.bk2`, `.fcm`, `.fmv`,
 `.vmv`) still import.
 
 ## Rewind

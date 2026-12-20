@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.6-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.8.0-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-265-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -65,13 +65,14 @@ install required.
 | **Cycle-accurate** | CPU, PPU and APU on one master clock: AccuracyCoin 147/147, `nestest` 0-diff, blargg's CPU, APU and PAL suites |
 | **265 mapper families** | NROM through MMC5, the whole VRC line, Sunsoft FME-7, Namco 163, Taito, J.Y. Company, the MMC3 and MMC1 multicarts, Waixing and Nanjing boards, homebrew flash boards with working saves, and a UNIF (`.unf`) loader. Each is classified Core, Curated or BestEffort by the evidence behind it |
 | **Famicom Disk System** | Real-BIOS boot, writable disks, side swapping, a timed disk-head model and 2C33 wavetable audio |
-| **Vs. / PlayChoice-10** | Arcade boards in true 2C03 / 2C04 / 2C05 RGB, per-game DIP presets, and Vs. DualSystem two-screen cabinets |
+| **Vs. / PlayChoice-10** | Arcade boards in true 2C03 / 2C04 / 2C05 RGB, the cabinet's 2 KiB of RAM for every game, per-game DIP presets, and Vs. DualSystem two-screen cabinets that share their RAM one CPU at a time |
 | **Rollback netplay** | GGPO-style, up to four players over UDP or browser WebRTC, with room codes, TURN traversal, spectators who can join mid-match through the hosted relay, and an opt-in report of where a desync began; peers must match on ROM, emulation options and emulation epoch, so a session cannot silently diverge, and a mismatch is refused with its reason |
 | **RetroAchievements** | Achievements, leaderboards, rich presence and hardcore mode through the `rcheevos` library |
-| **TAStudio** | A piano-roll TAS editor with a greenzone, branches and markers, plus `.fm2` / `.bk2` / `.fcm` / `.fmv` / `.vmv` import |
-| **Ghost racing** (in development for v3.8.0) | Race a recorded run beside yours, frame for frame, with no network; same-seed challenges as files, and an optional online service |
+| **TAStudio** | A piano-roll TAS editor with a greenzone, markers and a named branch tree whose timelines can be compared and merged, plus `.fm2` / `.bk2` / `.fcm` / `.fmv` / `.vmv` import |
+| **Ghost racing** (v3.8.0) | Race a recorded run beside yours, frame for frame, with no network; same-seed challenges as files, and daily challenges and shared races through our online service, if you turn it on |
+| **Homebrew tools** | `rustynes hazards` finds a read that depends on how the console powered on; `rustynes test-rom` and a GitHub Action check a ROM with Lua and approved pictures and sound |
 | **Debugger** | Conditional breakpoints, watchpoints, a hex editor, RAM search, a callstack, DMC and controller-port views, an opt-in guest 6502 profiler, `.dbg` source maps, editable palette, nametable, CHR and OAM, and live PRG/CHR-ROM edits recorded as a BPS patch |
-| **Video and audio** | NTSC composite filtering (with an optional board-level output stage), a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, TV decoder-matrix palette presets, and an NSF / NSFe player |
+| **Video and audio** | NTSC composite filtering (with an optional board-level output stage), a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, TV decoder-matrix palette presets, and an NSF / NSFe player that follows the format's page (expansion chips, the header's play speed, PAL tunes) |
 | **Save states, rewind, run-ahead** | All on the deterministic snapshot path. A movie records the options it was made with (console model, chip revisions, power-on state and more) and the emulation epoch, so a replay is bit-identical whatever the player's settings, and a movie from a version that emulates differently is refused rather than replayed wrong |
 | **Lua scripting** | A sandboxed Lua 5.4 engine with memory access, callbacks, an HUD and a TAStudio API |
 | **Everywhere** | Linux, macOS and Windows binaries, a WebAssembly build, Android and iOS apps, and a libretro core for RetroArch |
@@ -143,7 +144,8 @@ netplay.
 
 The hosted build is at **[doublegate.github.io/RustyNES](https://doublegate.github.io/RustyNES/)**.
 To build it yourself, install [trunk](https://trunkrs.dev) and run `trunk serve`
-in `crates/rustynes-frontend/web`.
+in `crates/rustynes-frontend/web`. Since v3.8.0 the page asks for the current
+version on every visit and uses its stored copy only when you are offline.
 
 ### Settings and where they live
 
@@ -190,8 +192,13 @@ the frontend's unit tests cannot obtain the real config path at all
   exact interrupt polling, and OAM and DMC DMA through one unified model.
 - **2C02.** A per-dot pipeline, the cycle-resolution sprite-evaluation state
   machine with its hardware overflow bug, and the rendering-time `$2007` behaviour.
+  The first frame after power-on is an even one, so the short frames fall where
+  the console's do, and Reset reaches the PPU on a front-loading NES and not on a
+  Famicom (v3.8.0).
 - **2A03.** The non-linear mixer, band-limited synthesis, the analog filter chain,
-  and expansion audio for VRC6, VRC7, MMC5, Namco 163, Sunsoft 5B and the FDS.
+  and expansion audio for VRC6, VRC7, MMC5, Namco 163, Sunsoft 5B and the FDS, at
+  NESdev's documented levels. Two options model late chip revisions: the 2A03's
+  repeated sample fetch and the MMC5A.
 - **Determinism.** The same seed, ROM and input give a bit-identical framebuffer
   and audio, which is what makes save states, replays, regression tests and
   rollback netplay correct by construction.
@@ -205,10 +212,13 @@ the frontend's unit tests cannot obtain the real config path at all
   [`docs/originality-and-provenance.md`](docs/originality-and-provenance.md))
   and pinned by test ROMs, unit tests and a commercial-ROM oracle. [`docs/mappers.md`](docs/mappers.md)
   lists every family, its tier and its evidence.
+- **Four-screen boards** (mappers 4, 99, 151, 206 and others with the header's
+  mark) get the cartridge's other two nametables (v3.8.0; before, two of the four
+  screens mirrored the others).
 - **Self-flashing homebrew boards** (GTROM, UNROM 512) emulate their SST39SF040
   flash chip, so games that save by rewriting their own ROM keep those saves.
 - **Battery saves** persist on desktop, Android and iOS, and in the browser
-  (`IndexedDB`).
+  (`IndexedDB`), where netplay and movies no longer overwrite them (v3.8.0).
 - **Famicom Disk System** with a user-supplied `disksys.rom`, and **UNIF** boards
   mapped to their iNES numbers.
 - **Header corrections on every platform:** a built-in game database fixes known
@@ -233,10 +243,12 @@ the frontend's unit tests cannot obtain the real config path at all
   the frame, part of the console and byte where two peers first differed
   ([`docs/netplay-session.md`](docs/netplay-session.md)).
 - **RetroAchievements** on desktop, Android, iOS and the libretro core.
-- **Ghost racing** (desktop, in development for v3.8.0): your best run, or a
-  `.rnm` recorded with v3.7.4 or later, plays beside you on a second console. It works
-  offline; daily challenges and shared races use the hosted service only if you turn it
-  on
+- **Ghost racing** (desktop, v3.8.0): your best run, or a `.rnm` recorded with
+  v3.7.4 or later, plays beside you on a second console, with its player drawn
+  translucently. It works offline, and keeps the fastest runs for each game, start
+  and goal; same-seed challenges are files you give a friend, and daily challenges
+  and shared races use our online service only if you turn it on. A listed time is
+  a claim until **Check** has replayed it on your own copy of the game
   ([`docs/ghost-racing.md`](docs/ghost-racing.md)).
 - **Speed and pacing:** 25-300% speed, fast-forward, frame advance, rewind,
   run-ahead, and display-synced, VRR or wall-clock pacing.
@@ -459,14 +471,17 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 
 ## Current release
 
-RustyNES's current release is **v3.7.6 "Readback"** (2026-12-19). What it
+RustyNES's current release is **v3.8.0 "Slipstream"** (2026-12-20). What it
 changed is in [`CHANGELOG.md`](CHANGELOG.md), which lists every release back to
 v0.1.0, and in the [release notes](.github/release-notes/); the binaries are on
 the [Releases page](https://github.com/doublegate/RustyNES/releases).
 
-v3.7.6 is a bug-fix release: Famicom Disk System games can save to their disk
-again, and the default sound has its bass back. It raises the emulation epoch from
-12 to 13, so it refuses a v3.7.5 movie or netplay peer.
+v3.8.0 is a feature release: you can race a recorded run as a ghost, with
+same-seed and daily challenges; 43 more mapper families load (265); the VRC7's
+FM sound, four-screen cartridges, music files with expansion sound and the web
+version's saves are right. It raises the emulation epoch from 13 to 14, so it
+refuses a v3.7.6 movie or netplay peer. The whole is now under the GNU GPL,
+version 3 only ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 
 **Compatibility.** `.rnm` movies and netplay sessions carry the emulation
 epoch they were made under
@@ -485,10 +500,7 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.8.0** (in development): 43 more mapper families, ghost racing, homebrew and TAS
-  tools, sound and Vs. System corrections, and the rest of the console on the MiSTer
-  core.
-- **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
+- **v3.9.0** (next): the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
   One and the mobile apps on real devices, with the fixes each produces
   ([`v3.x-hardware-verification-plan.md`](to-dos/plans/v3.x-hardware-verification-plan.md)).

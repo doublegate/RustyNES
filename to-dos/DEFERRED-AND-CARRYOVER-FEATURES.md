@@ -935,7 +935,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   TASVideos NES compatibility set to measure against: its NESAccuracyTests page
   is a results table, and which emulators it currently accepts was not
   verified.)*
-  *(2026-12-19: 222 families in v3.7.6, 265 on `main` for v3.8.0.)*
+  *(2026-12-20: 265 families since v3.8.0; 222 in v3.7.4 to v3.7.6.)*
 
 ---
 

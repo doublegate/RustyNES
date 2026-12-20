@@ -331,6 +331,23 @@ WARP.md
 /salvaged/
 /salvaged_tmp/
 
+# Release-check and agent scratch kept beside the tree when it lands inside it
+# (the v3.8.0 pre-release checks used ../.v380-scratch/ and its relcheck/).
+/.v[0-9]*-scratch/
+/relcheck/
+
+# --- Ghost racing and homebrew tools (v3.8.0) ---
+# What the frontend keeps in the data directory, should RUSTYNES_DATA_DIR point
+# at the checkout: runs and personal bests per ROM, ghost maps, race and
+# challenge files. Root-anchored, so the committed fixture
+# tests/roms/ghost/v3.7.5-run.race.toml stays tracked. Reports and goldens of
+# `rustynes hazards` and `rustynes test-rom` go where `--json-out`, `--out` and
+# `--golden` say, so there is no fixed name to ignore.
+/races/
+/ghost-maps/
+/race.toml
+/challenge-*.toml
+
 # --- Wiki (separate repository) ---
 # A clone of github.com/doublegate/RustyNES.wiki.git, with its own .git.
 /RustyNES.wiki/
