@@ -664,8 +664,10 @@ the two newest upstream PPU tests are known gaps).
   files are cached. Files of replaced versions go at the start of a later visit.
   Everything whose name stays the same (icons, manifest, handbook, API pages) is
   left to the browser. Up to v3.7.6 the page was cache-first too, and that worker
-  still answers the first visit after it is replaced. ROMs are loaded from local disk and never fetched,
-  so nothing proprietary is ever cached. The manifest + icons + `sw.js` are
+  still answers the first visit after it is replaced. ROMs are loaded from local
+  disk and never fetched, so nothing proprietary is ever cached. A file that is not
+  of the type its name says (a Wi-Fi network's sign-in page in place of the wasm) is
+  not cached either. The manifest + icons + `sw.js` are
   copied into `dist/` by the Trunk asset pipeline; the bundle stays well within
   the 5 MiB gzip size budget.
 - **`?settings=` share-links** (`wasm_share.rs`, ADR 0022). A curated subset of

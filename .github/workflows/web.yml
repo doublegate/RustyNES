@@ -170,7 +170,7 @@ jobs:
       - name: Check the hashed names the service worker caches
         working-directory: crates/rustynes-frontend/web/dist
         run: |
-          names=$(grep -oP '[\w.-]+-[0-9a-f]{8,}(_bg)?\.(js|wasm)(?![\w.-])' index.html | sort -u)
+          names=$(grep -oP '[\w.-]+-[0-9a-f]{8,}(_bg)?\.(js|wasm)(?![\w.-])' index.html | sort -u || true)
           echo "${names}"
           for ext in js wasm; do
             grep -q "\.${ext}$" <<< "${names}" \

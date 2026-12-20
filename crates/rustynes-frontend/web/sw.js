@@ -53,8 +53,22 @@ function isShell(html) {
     return files.some((f) => f.endsWith(".js")) && files.some((f) => f.endsWith(".wasm"));
 }
 
+// Whether a response is the hashed file it was asked for as. The sign-in page of a
+// Wi-Fi network comes with "200 OK" too, and cached under such a name it would stay.
+function belongs(url, resp) {
+    const type = resp.headers.get("content-type") || "";
+    const wanted = url.endsWith(".wasm") ? /^application\/wasm\b/i : /^\w+\/(x-)?javascript\b/i;
+    return resp.ok && resp.type === "basic" && !resp.redirected && wanted.test(type);
+}
+
+// A hashed file from a cache. One that does not belong there counts as missing.
+async function cachedFile(cache, url) {
+    const hit = await cache.match(url, MATCH);
+    return hit && belongs(url, hit) ? hit : null;
+}
+
 async function hasAll(cache, urls) {
-    const hits = await Promise.all(urls.map((u) => cache.match(u, MATCH)));
+    const hits = await Promise.all(urls.map((u) => cachedFile(cache, u)));
     return hits.every(Boolean);
 }
 
@@ -83,16 +97,29 @@ function inTurn(step) {
 // same ones at the same time, and the wasm is too big to load twice.
 const coming = new Map();
 
+// A hashed file from one of our caches, else from the network. If what comes does
+// not belong, it is asked for again past the browser's own cache, which may hold it.
+async function findFile(url) {
+    for (const name of [CACHE_NAME, ...(await olderCaches())]) {
+        const hit = await cachedFile(await caches.open(name), url);
+        if (hit) {
+            return hit;
+        }
+    }
+    const resp = await fetch(url);
+    return belongs(url, resp) ? resp : fetch(url, { cache: "reload" });
+}
+
 // Put a hashed file into this cache, from an older one of ours or the network.
 // `resp` is only ever cloned, so that everyone who asks gets a whole body.
 function keep(url) {
     let file = coming.get(url);
     if (!file) {
-        const resp = caches.match(url, MATCH).then((old) => old || fetch(url));
+        const resp = findFile(url);
         const stored = resp
             .then(async (r) => {
-                if (!r.ok) {
-                    throw new Error(url + ": " + r.status);
+                if (!belongs(url, r)) {
+                    throw new Error(url + ": not the file, status " + r.status);
                 }
                 await (await caches.open(CACHE_NAME)).put(url, r.clone());
             })
@@ -104,14 +131,18 @@ function keep(url) {
 }
 
 async function hashedFile(url, event) {
-    const cache = await caches.open(CACHE_NAME);
-    const hit = await cache.match(url, MATCH);
-    if (hit) {
-        return hit;
+    try {
+        const hit = await cachedFile(await caches.open(CACHE_NAME), url);
+        if (hit) {
+            return hit;
+        }
+        const file = keep(url);
+        event.waitUntil(quietly(file.stored));
+        return (await file.resp).clone();
+    } catch (err) {
+        // Offline, or the cache storage itself fails.
+        return fetch(event.request);
     }
-    const file = keep(url);
-    event.waitUntil(quietly(file.stored));
-    return (await file.resp).clone();
 }
 
 // Make a version the offline one, once all of its files are here. This does not
@@ -124,7 +155,7 @@ async function prepare({ resp, html }) {
     const cache = await caches.open(CACHE_NAME);
     const files = filesOf(html);
     await Promise.all(
-        files.map(async (url) => (await cache.match(url, MATCH)) || keep(url).stored)
+        files.map(async (url) => (await cachedFile(cache, url)) || keep(url).stored)
     );
     await inTurn(async () => {
         // Another visit may have tidied up meanwhile. It prepares its own version.
@@ -169,7 +200,7 @@ function tidyAndFindShell() {
 
 // The shell from the server. "no-cache" asks it every time: GitHub Pages lets the
 // browser keep the page for ten minutes, which would be ten minutes of the old one.
-// A redirect is for the browser to follow.
+// A redirect is for the browser to follow (`visit`).
 async function fetchShell() {
     const resp = await fetch(SHELL, { cache: "no-cache", redirect: "manual" });
     return { resp, html: resp.ok ? await resp.clone().text() : null };
@@ -178,7 +209,7 @@ async function fetchShell() {
 async function visit(event) {
     const fromNetwork = fetchShell();
     fromNetwork.catch(() => {}); // Awaited below, after the cache has been read.
-    const cached = await tidyAndFindShell().catch(() => null);
+    const cached = (await quietly(tidyAndFindShell())) || null;
     let got = null;
     try {
         got = await (cached === null
@@ -190,7 +221,12 @@ async function visit(event) {
     } catch (err) {
         // Offline.
     }
-    if (got !== null && (got.html !== null || got.resp.type === "opaqueredirect")) {
+    if (got !== null && got.resp.type === "opaqueredirect") {
+        // As asked: a host may redirect the bare address to /index.html, and that
+        // visit must not be sent there again.
+        return fetch(event.request);
+    }
+    if (got !== null && got.html !== null) {
         const copy = { resp: got.resp.clone(), html: got.html };
         event.waitUntil(quietly(prepare(copy)));
         return got.resp;
