@@ -36,7 +36,7 @@
 > box and `[~]` below was re-checked against the tree, not against the prose;
 > each change carries a dated `(2026-09-29 ...)` annotation naming the file and
 > symbol that was read. Targets for what remains follow the approved line plan,
-> [v2.9.4 → v3.0.0](plans/v2.9.4-to-v3.0.0-line-plan.md) (ADR 0043); an item
+> [v2.9.4 → v3.0.0](archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md) (ADR 0043); an item
 > that plan does not name is marked **unscheduled**. Two findings are worth
 > stating up front. **Most of what was still open had shipped months earlier:**
 > nine §1/§2/§4/§5/§12 entries landed in **v1.8.9 "Backlog"** (2026-06-25) or
@@ -127,12 +127,12 @@
   - `[x]` resolved / rejected — already landed, or deliberately decided
     against (kept here for the record)
 - Plan cross-links are relative to this file (`to-dos/`):
-  [v1.6.0](plans/v1.6.0-studio-plan.md) ·
-  [v1.7.0](plans/v1.7.0-forge-plan.md) ·
-  [v1.8.0](plans/v1.8.0-android-plan.md) ·
-  [v1.9.0](plans/v1.9.0-ios-plan.md) ·
-  [v2.0.0](plans/v2.0.0-master-clock-plan.md) ·
-  [v2.0.x mobile finalization](plans/v2.0.x-mobile-finalization-plan.md).
+  [v1.6.0](archive/plans/v1.x/v1.6.0-studio-plan.md) ·
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) ·
+  [v1.8.0](archive/plans/v1.x/v1.8.0-android-plan.md) ·
+  [v1.9.0](archive/plans/v1.x/v1.9.0-ios-plan.md) ·
+  [v2.0.0](archive/plans/v2.x/v2.0.0-master-clock-plan.md) ·
+  [v2.0.x mobile finalization](archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md).
 
 > **Mobile-launch deferral (maintainer, 2026-06-23).** The Android (v1.8.x) and iOS
 > (v1.9.0) **app-store launches** are deferred to **after v2.0.0 "Timebase"**:
@@ -141,7 +141,7 @@
 > **GitHub-sideload** + iOS **TestFlight** only; the Play-services / Integrity /
 > Chromecast flags stay default-off. The old Google-Play "Workstream P" task is now a
 > v2.1.0 line item. See
-> [v2.0.x mobile finalization](plans/v2.0.x-mobile-finalization-plan.md).
+> [v2.0.x mobile finalization](archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md).
 >
 > **`foss` / `play` Android flavor split (ADR 0025).** Split the Android build into
 > a **`foss`** flavor (default — no Google SDKs, no ads, no tracking; the **F-Droid** +
@@ -159,7 +159,7 @@
 > *(2026-09-29: the v2.0.x → v2.1.0 store timeline above did not happen. Both
 > apps still ship as GitHub sideload + TestFlight; app stores and F-Droid are now
 > targeted **after the v3.x hardware release** per the
-> [line plan](plans/v2.9.4-to-v3.0.0-line-plan.md) "After v3.0.0 — External".)*
+> [line plan](archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md) "After v3.0.0 — External".)*
 >
 > *(2026-10-07: placed by the maintainer (D18, and ADR 0035's amendment of that
 > date). Mobile signing and the free store listings come at about **v3.9.x**,
@@ -187,13 +187,13 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   `crates/rustynes-frontend/src/virtual_pad.rs`, `VirtualPad` — a translucent
   on-screen controller overlay whose held buttons fold into the per-frame
   input.)* a clickable on-screen controller that feeds
-  `SharedInput` (BizHawk parity). Source: [v1.7.0](plans/v1.7.0-forge-plan.md) H9.
+  `SharedInput` (BizHawk parity). Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9.
   Target: **v1.7.x (beta.5)**. Files: `crates/rustynes-frontend/src/` (new
   input-overlay module) + `SharedInput`.
 - `[x]` **Input Macros / templates** — *(shipped v1.8.9, commit `b8666971`;
   `crates/rustynes-frontend/src/input_macros.rs`, `InputMacro` / `MacroBank`,
   held by the TAStudio panel at `debugger/tastudio_panel.rs`.)* record/replay short input macros that feed
-  the TAStudio piano-roll pattern-paint. Source: [v1.7.0](plans/v1.7.0-forge-plan.md)
+  the TAStudio piano-roll pattern-paint. Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md)
   H9 (pairs with the v1.6.0 piano-roll). Target: **v1.7.x (beta.5)**. Files:
   `crates/rustynes-frontend/src/tastudio*` + input layer.
 - `[x]` **BasicBot** — *(SHIPPED, earlier than this sweep's window: v1.8.9-beta.4,
@@ -202,7 +202,7 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   `docs/user-guide/analysis-tools.md` documents it as present in the Tools →
   Analysis submenu.)* a save-state-anchored brute-force search tool (pairs with
   the B1 `tastudio.*` API + Lua `frameadvance`). Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
   frontend + `crates/rustynes-script`.
 - `[x]` **Multi-monitor / detachable tool windows** — *(SHIPPED v2.3.0 "Datum II",
   commit `be4fbef0`. Evidence: `crates/rustynes-frontend/src/detached.rs`, whose
@@ -222,7 +222,7 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   correct — committed while performing it. The closure itself stands; only the
   attribution was wrong.)* egui multi-viewport
   so the debugger/TAStudio panels can pop out into OS windows. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
   `crates/rustynes-frontend/src/debugger/`.
 - `[x]` **A/V dump-options depth (codec / sync)** — *(v3.5.0, `FE-03`: the sync
   half, an A/V sync offset in Settings → Recording. Earlier state:)* *(2026-09-29: the CODEC half
@@ -231,13 +231,13 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   bitrate). No user-facing A/V-sync control exists — `AvRecordOptions` has no
   sync field. Remaining: the sync half. Target: **unscheduled**.)* extend the v1.6.0 `av_record`
   ffmpeg tap with codec selection + A/V-sync controls. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H9 (`av_record.rs` exists; the depth does
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9 (`av_record.rs` exists; the depth does
   not). Target: **v1.7.x (beta.5)**. Files:
   `crates/rustynes-frontend/src/av_record.rs`.
 - `[x]` **FDS Firmware Manager** — *(shipped v1.8.9, commit `6b7abfab`;
   `crates/rustynes-frontend/src/fds_firmware.rs`, `BiosStatus` + `classify()`
   (8 KiB gate + SHA-256 match), surfaced in `debugger/settings_panel.rs`.)* FDS BIOS hash-verify/resolve UI (supports the
-  v1.6.0 FDS-proper work). Source: [v1.7.0](plans/v1.7.0-forge-plan.md) H9.
+  v1.6.0 FDS-proper work). Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9.
   Target: **v1.7.x (beta.5)**. Files: frontend FDS handling.
 - `[x]` **Multi-Disk Bundler** — *(v3.5.0, `FE-04`: `.rnbundle` manifests with
   named slots, `crates/rustynes-frontend/src/bundle.rs`. FDS slots merge into one
@@ -248,14 +248,14 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   (`set_disk_side` in `crates/rustynes-frontend/src/app.rs`, menu in
   `ui_shell.rs`). No NAMED slot management and nothing for multicarts exists.
   Remaining: the bundler proper. Target: **unscheduled**.)* named FDS / multicart slot management. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9. Target: **v1.7.x (beta.5)**. Files:
   frontend FDS / cart loader.
 - `[x]` **Batch Runner (headless)** — *(shipped v1.8.9, commit `322ef7c6`;
   `crates/rustynes-test-harness/src/bin/batch_runner.rs` over the reusable
   `coverage::run_rom_headless` helper in `src/coverage.rs`.)* consolidate the ad-hoc per-mapper
   screenshot/movie-verify scripts into a first-class headless mode (reuses the
   boot-smoke harness + screenshot corpus). Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H9 + the Batch-Runner reuse note. Target:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H9 + the Batch-Runner reuse note. Target:
   **v1.7.x (beta.5)**. Files: `scripts/`, `crates/rustynes-test-harness/`.
 - `[x]` **Broad movie-format import (G4 remainder)** — *(shipped; v1.8.9 reconcile:
   `.fcm`/`.fmv`/`.vmv` in `legacy_movie.rs`, `.fm2`/`.bk2` in `movie_interop.rs`; `.mc2`
@@ -264,7 +264,7 @@ bundler shipped in the v1.8.9 "Backlog" beta train.)*
   legacy importer, but the full TASVideos pre-`.fm2` corpus breadth (`.fcm`,
   Famtasia `.fmv`, VirtuaNES, Mednafen `.mc2`) + `.fm2`/`.bk2` export hardening
   (rerecord count, MD5/SHA hashing) should be confirmed/finished. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) G4. Target: **v1.7.x**. Files:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) G4. Target: **v1.7.x**. Files:
   `crates/rustynes-frontend/src/movie.rs`.
 
 ---
@@ -280,7 +280,7 @@ remains are the optional/SQLite tails and any beta.5 polish.
   `crates/rustynes-script/src/userdata_sqlite.rs`, and
   `userdata_save_sqlite` / `userdata_load_sqlite` in `src/lib.rs`.)* the `userdata` KV store is
   in scope; the optional SQLite-backed persistence was scoped "optional / later"
-  by the maintainer. Source: [v1.7.0](plans/v1.7.0-forge-plan.md) E3 + Maintainer
+  by the maintainer. Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) E3 + Maintainer
   decisions. Target: **TBD (v1.7.x or later)**. Files: `crates/rustynes-script`.
 - `[x]` **Browser / wasm Lua maturity** — *(done-as-designed; v1.8.9 reconcile: the
   `piccolo` backend ships in `piccolo_backend.rs` + `wasm_script.rs`; per ADR 0012 the
@@ -288,7 +288,7 @@ remains are the optional/SQLite tails and any beta.5 polish.
   finish-pending.)* — the native mlua engine is
   feature-complete; the wasm piccolo hooks are **no-ops in the browser** (ADR
   0012, explicitly *not* byte-parity with native mlua). v1.7.0 H6 targets
-  "Lua-in-browser." Source: [v1.7.0](plans/v1.7.0-forge-plan.md) H6 +
+  "Lua-in-browser." Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H6 +
   [ROADMAP](ROADMAP.md) "Beyond v2.0.0". Target: **v1.7.x (beta.5) / TBD**.
   Files: `crates/rustynes-frontend` (wasm), `crates/rustynes-script` (piccolo),
   `docs/adr/0012-wasm-lua-piccolo-backend.md`.
@@ -323,7 +323,7 @@ remains are the optional/SQLite tails and any beta.5 polish.
   receive-only, determinism-safe, `MAX_SPECTATOR_FRAME_LOOKAHEAD` DoS bound, unit-tested;
   wired in `netplay_ui.rs`.)* a determinism-safe read-only extension of the
   rollback stack (pairs with the live-matrix verify + adaptive input buffer +
-  auto config-resync). Source: [v1.7.0](plans/v1.7.0-forge-plan.md) H8.
+  auto config-resync). Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H8.
   Files: `crates/rustynes-netplay`, frontend Netplay panel.
 
 ---
@@ -339,7 +339,7 @@ the v1.7.0 **H1/H2** workstream + a maintainer-manual deploy/verify.
   three trampolines — read-memory, server-call, event-handler — via `addFunction`, plus the
   session-epoch use-after-free guard, `ra_init`/`ra_do_frame`/`ra_begin_login`/`ra_load_game`.
   The auth-proxy DEPLOY + live verify remain `[M]` below.)* Source: ADR 0015;
-  `docs/cheevos-browser.md` §Status; [v1.7.0](plans/v1.7.0-forge-plan.md) H1.
+  `docs/cheevos-browser.md` §Status; [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H1.
   Files: `crates/rustynes-frontend/web/cheevos/ra_glue.js`, `scripts/cheevos/`.
 - `[M]` **Auth-proxy deploy** — stand up a host + TLS + hardened CORS origin and
   point `RA_PROXY_BASE` at it (until set, `proxy_configured()` is `false`).
@@ -365,7 +365,7 @@ the v1.7.0 **H1/H2** workstream + a maintainer-manual deploy/verify.
   `crates/rustynes-frontend/src/app.rs`.)* surface data RustyNES already decodes then
   drops: leaderboard scoreboard (#N of M), progress/challenge indicators,
   progress-bars/buckets/rarity, hardcore **pause-gating** (`rc_client_can_pause`).
-  Source: [v1.7.0](plans/v1.7.0-forge-plan.md) H2. Target: **v1.7.x (beta.5)**.
+  Source: [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H2. Target: **v1.7.x (beta.5)**.
   Files: `crates/rustynes-cheevos`, frontend RA panel.
 - `[ ]` **Live RA-account allowlisting pass** — the `RustyNES/<ver> rcheevos/<ver>`
   User-Agent is already sent; allowlisting with the RA team is a request, not a
@@ -391,7 +391,7 @@ the v1.7.0 **H1/H2** workstream + a maintainer-manual deploy/verify.
   output-device picker in `audio.rs` + `settings_panel.rs`; all bypass to byte-identical at
   defaults. Per-APU-channel context volume is an intentional v2.0 deferral, not a gap.)*
   stereo panning, reverb/crossfeed, output device picker, 20-band EQ. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H3. Files:
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H3. Files:
   `crates/rustynes-frontend/src/{audio,audio_dsp,eq}.rs` +
   `crates/rustynes-frontend/src/debugger/settings_panel.rs`.
 - `[x]` **Full Mesen HD-pack parity** — *(shipped v1.8.9 "Backlog", whose
@@ -401,7 +401,7 @@ the v1.7.0 **H1/H2** workstream + a maintainer-manual deploy/verify.
   module docs of `crates/rustynes-hdpack/src/hdpack.rs`.)* beyond the shipped `<condition>` /
   `<background>` rules + HD audio: neighbor predicates / palette-key matching /
   the remaining Mesen rule set. Source:
-  [v1.5.0](plans/v1.5.0-lens-plan.md) + [v1.4.0](plans/v1.4.0-fidelity-plan.md)
+  [v1.5.0](archive/plans/v1.x/v1.5.0-lens-plan.md) + [v1.4.0](archive/plans/v1.x/v1.4.0-fidelity-plan.md)
   deferrals. Target: **TBD**. Files: `crates/rustynes-frontend/src/hdpack.rs`,
   `crates/rustynes-core` PPU tile-source export.
 - `[M]` **A/V recording playback verify** — the v1.6.0 `av_record` tap is gated
@@ -454,7 +454,7 @@ including the masked `Misaligned OAM behavior` failure — the denominator grew 
 tests). The maintainer's standing decision through v1.7.0
 is "keep deferring" point-fixes (ADR 0002 stop-condition; 15+ documented
 rollbacks); v2.0.0 is the one release licensed to break save-state/determinism and
-take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
+take this on. See [v2.0.0 plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md) and
 `docs/adr/0002-irq-timing-coordination.md`.
 
 ### 6a. The timebase rewrite itself
@@ -546,7 +546,7 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   residual is a separate, measured item — `docs/accuracy-ledger.md`
   "PPU register write placement", slated for measurement in **v2.9.5**.)* part of the same fractional
   timebase; representable only post-rewrite. Source: [v2.0.0
-  plan](plans/v2.0.0-master-clock-plan.md) Out-of-scope; ADR 0002. Target:
+  plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md) Out-of-scope; ADR 0002. Target:
   **v2.0.0**.
 - `[x]` **`$2007` rendering blocking-read sub-cycle** — *(modelled in the v1.0.0
   production core: `ppudata_sm_countdown` with the deferred `v`-increment
@@ -566,8 +566,8 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
 - `[x]` **Sprite-0 stale-shifter / internal-vs-external bus-split** — lowest-value;
   ares omits it; partly entangled with the v2.0 axis. Attempt only if a Mesen2
   single-cycle trace oracle is wired and a real game demands it. Source:
-  [v1.5.0](plans/v1.5.0-lens-plan.md); [v2.0.0
-  plan](plans/v2.0.0-master-clock-plan.md). Target: **v2.0.0 / leave documented**.
+  [v1.5.0](archive/plans/v1.x/v1.5.0-lens-plan.md); [v2.0.0
+  plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md). Target: **v2.0.0 / leave documented**.
   *(2026-09-29: still open and still documented —
   `docs/nesdev-hardware-emulation-checklist.md` "residual stale-shifter cases
   tracked". Falls in the **v2.9.5** accuracy release by theme, but is not a named
@@ -578,7 +578,7 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   [Line plan](plans/v3.1-to-v4.0-line-plan.md).)*
   *(2026-10-15, v3.3.0: CLOSED with nothing to attempt against. No test fails
   in this area and none of the ignored expected-fail probes concerns it; see
-  [`v3.3.0-plan.md`](plans/v3.3.0-plan.md) row 8.)*
+  [`v3.3.0-plan.md`](archive/plans/v3.0-v3.6/v3.3.0-plan.md) row 8.)*
 
 ### 6c. Other v2.0-axis items
 
@@ -586,8 +586,8 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   scanline-insert overclock (which shipped off-by-default in v1.7.0 beta.1);
   needs the timebase rewrite. The v1.5.0 "Enhancements" group's
   **sprite-limit-disable + overclock** controls are **staged-but-inert** pending
-  this. Source: [v1.5.0](plans/v1.5.0-lens-plan.md) D; [v1.7.0
-  plan](plans/v1.7.0-forge-plan.md) F3 note; ADR 0002. Target: **v2.0.0**. Files:
+  this. Source: [v1.5.0](archive/plans/v1.x/v1.5.0-lens-plan.md) D; [v1.7.0
+  plan](archive/plans/v1.x/v1.7.0-forge-plan.md) F3 note; ADR 0002. Target: **v2.0.0**. Files:
   frontend Enhancements settings group; `crates/rustynes-cpu`.
   *(2026-09-29: still open, and the UI is still inert. No CPU-multiplier exists
   anywhere in the tree. Worse than "staged": the core HAS the F3 hook
@@ -624,7 +624,7 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   arbitration, surfaced via an `Emu { Single, Dual }` enum API break. Detection
   shipped (v1.3.0 D2) + a frontend note; full emulation has no committable
   test-ROM oracle. Design: `docs/audit/vs-dualsystem-design-2026-06-11.md`.
-  Source: [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) C. Target: **v2.0.0
+  Source: [v2.0.0 plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md) C. Target: **v2.0.0
   (or a v1.x point release — open maintainer decision)**. Files: new
   `crates/rustynes-core/src/vs_dualsystem.rs`.
 - `[x]` **Breaking-API + save-state v3 cleanup (D)** — *(shipped v2.0.0 per
@@ -640,7 +640,7 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   honest verify-replay break, retire the dead experiment feature flags
   (`cpu-c1-attempt-17-access-reorder`, `ppu-2002-read-end-flags`, the `mc-r1-*` /
   `dmc-get-put-scheduler` stubs), ADRs 0016/0017 + a 0002 update. Source:
-  [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) D; ADR 0003. Target:
+  [v2.0.0 plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md) D; ADR 0003. Target:
   **v2.0.0**.
 - `[x]` **OAM / open-bus DRAM decay** — *(overtaken: the "do not implement"
   below was reversed. Optional OAM decay shipped v2.1.4 (F2.3), commit
@@ -650,7 +650,7 @@ take this on. See [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) and
   §"OAM decay". PPUSTATUS open-bus decay is a documented coarse approximation in
   the same doc.)* by-design omission; no game depends.
   Document only; do not implement. Source:
-  [v1.4.0](plans/v1.4.0-fidelity-plan.md), [v1.5.0](plans/v1.5.0-lens-plan.md).
+  [v1.4.0](archive/plans/v1.x/v1.4.0-fidelity-plan.md), [v1.5.0](archive/plans/v1.x/v1.5.0-lens-plan.md).
   Target: **by-design (documented)**.
 
 ### 6d. By-design non-targets (recorded for completeness — do NOT implement)
@@ -683,7 +683,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   v1.8.9 beta.6 item where free dumps exist.)*
   FK23C / COOLBOY / MINDKIDS / Sachen / Waixing / Kaiser clusters, honesty-gated.
   The long-tail toward the full ~300–370 set continues incrementally. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) G1; [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md)
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) G1; [v2.0.0 plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md)
   E. Target: **v1.7.x → v2.0+**. Files: the per-board `crates/rustynes-mappers/src/mNNN_<board>.rs` modules (these were `sprintN.rs` until the v2.2.3 rename).
   *(2026-09-29: breadth is **174 families** (v2.3.4 added 154 and 243). The
   continuation stays partial; the next batch — 37/47, 12, 44/45/49,
@@ -910,7 +910,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   at `unif.rs:513` / `:540`. This entry was stale, not open — it had been
   completed and never checked off, which is why §7 was re-read against the code
   rather than trusted as prose.)* Source: v1.6.0 fix train;
-  [v2.0.0 plan](plans/v2.0.0-master-clock-plan.md) E (UNIF).
+  [v2.0.0 plan](archive/plans/v2.x/v2.0.0-master-clock-plan.md) E (UNIF).
   Target: **v1.7.x → v2.0+**. Files: `crates/rustynes-mappers` UNIF board map.
 - `[x]` **Snapshot re-bless after blank-boot fixes** — *(done; v1.8.9 reconcile: commit
   `c286e63` re-blessed the `external_coverage` snapshots after the m30/m80/m185 fixes. Any
@@ -926,7 +926,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
 - `[ ]` **Full ~300-mapper set + 100% TASVideos compatibility** — the original
   ambitious v1.0.0 bar, redefined down to "production-quality + hardware-accurate"
   and pursued incrementally ever since. Source:
-  [v1.0.0 synthesis](plans/v1.0.0-synthesis-plan.md); [ROADMAP](ROADMAP.md).
+  [v1.0.0 synthesis](archive/plans/v1.x/v1.0.0-synthesis-plan.md); [ROADMAP](ROADMAP.md).
   Target: **long-tail / no fixed version**. *(2026-09-29: unchanged — 174
   families; **v2.9.6** adds the next batch, the rest stays long-tail.)*
   *(2026-10-07: 191 families at v3.0.0. Breadth now follows real titles (D26):
@@ -946,12 +946,12 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   `<rom>.json` overlay, region/mapper/submapper/mirroring/DIP, data-dir overlay wins over the
   sibling); lag counter in `emu.rs` + `ui_shell.rs`. Determinism firewall: overrides flow
   through the v1.2.0 game-DB path; the core + harness never read files.)* Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H4. Files: `crates/rustynes-frontend/src/per_game.rs`.
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H4. Files: `crates/rustynes-frontend/src/per_game.rs`.
 - `[x]` **i18n framework (H5)** — *(shipped; v1.8.9 reconcile:
   `crates/rustynes-frontend/src/i18n.rs` — compile-time string catalogs, `tr(Key::*)` +
   `CURRENT_LOCALE` atomic, English (byte-identical default/fallback) + Spanish; wasm-safe.
   Further per-panel string conversion can continue per the established pattern.)* Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H5. Files: `crates/rustynes-frontend/src/i18n.rs`.
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H5. Files: `crates/rustynes-frontend/src/i18n.rs`.
   *(2026-09-29: the framework stays closed; moving the remaining literal strings
   in the deeper panels to EN/ES is **v2.9.7** in the line plan.)*
 - `[x]` **Web / wasm parity (H6)** — *(shipped; v1.8.9 reconcile: File System Access
@@ -959,7 +959,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   PWA/offline via `crates/rustynes-frontend/web/manifest.webmanifest` +
   `crates/rustynes-frontend/web/sw.js`.)* File System Access API,
   Gamepad API, PWA/offline, base64 `?settings=` share-links. Source:
-  [v1.7.0](plans/v1.7.0-forge-plan.md) H6. Files: `crates/rustynes-frontend` (wasm) + `web/`.
+  [v1.7.0](archive/plans/v1.x/v1.7.0-forge-plan.md) H6. Files: `crates/rustynes-frontend` (wasm) + `web/`.
 
 ---
 
@@ -993,26 +993,26 @@ the bridge at v2.9.7; their device rows are T1-T12 of the run sheet. In the
 - `[x]` **v1.8.0 "Android" MVP** — *(shipped v1.8.0, commit `e83f8d35`:
   `crates/rustynes-mobile` (UniFFI bridge) + `crates/rustynes-android` (JNI/NDK
   host) + the Compose app under `android/`; ADR 0024.)* a hybrid + focused-MVP Android frontend.
-  Source: [v1.8.0 plan](plans/v1.8.0-android-plan.md). Target: **v1.8.0**.
+  Source: [v1.8.0 plan](archive/plans/v1.x/v1.8.0-android-plan.md). Target: **v1.8.0**.
 - `[x]` **v1.9.0 iOS / iPadOS MVP** — *(shipped v1.9.0 "Sunrise", commit
   `aecbb1b3`: `crates/rustynes-ios` + the SwiftUI app under `ios/RustyNES/`
   over the same `rustynes-mobile` bridge; ADR 0026. Interim TestFlight only.)* SwiftUI + Metal over a shared
   `rustynes-mobile` bridge; cross-device `.rns` + battery-SRAM portability is
-  in-scope. Source: [v1.9.0 plan](plans/v1.9.0-ios-plan.md). Target: **v1.9.0**.
+  in-scope. Source: [v1.9.0 plan](archive/plans/v1.x/v1.9.0-ios-plan.md). Target: **v1.9.0**.
 - `[x]` **Mobile Lua scripting** — *(shipped: bridge v1.8.6, commit `f0fde6ea`
   (`load_script` / `drain_script_log` in `crates/rustynes-mobile/src/lib.rs`
   over `rustynes-script`); Android host in `android/.../MainActivity.kt`; iOS
   v1.9.6 "Link", commit `b24a46fe` (`ios/RustyNES/AppModel.swift`).)* deferred on both platforms (mlua/ NDK + arm64
   cross-compile work; gated behind a later increment / "Developer" toggle).
-  Source: [v1.8.0](plans/v1.8.0-android-plan.md), [v1.9.0](plans/v1.9.0-ios-plan.md).
+  Source: [v1.8.0](archive/plans/v1.x/v1.8.0-android-plan.md), [v1.9.0](archive/plans/v1.x/v1.9.0-ios-plan.md).
   Target: **v1.8.x / v1.9.x**.
 - `[x]` **Mobile RetroAchievements** — *(shipped: bridge v1.8.6, commit
   `e9d0802b` (`ra_login_password` / `ra_login_token` / `ra_achievement_list` in
   `crates/rustynes-mobile/src/lib.rs` over the extracted `rustynes-ra`); iOS
   v1.9.6, `ios/RustyNES/RetroAchievementsModel.swift`.)* deferred on both (needs a Compose / SwiftUI
   OAuth login UI + keychain token + privacy disclosure over the cross-compiled
-  rcheevos). Source: [v1.8.0](plans/v1.8.0-android-plan.md),
-  [v1.9.0](plans/v1.9.0-ios-plan.md). Target: **v1.8.x / v1.9.x**.
+  rcheevos). Source: [v1.8.0](archive/plans/v1.x/v1.8.0-android-plan.md),
+  [v1.9.0](archive/plans/v1.x/v1.9.0-ios-plan.md). Target: **v1.8.x / v1.9.x**.
 - `[x]` **Mobile netplay** — *(shipped: direct-IP / LAN v1.8.6, commit
   `a9ff2f8e` (`np_join`), and room-code CGNAT/TURN v1.8.7, commit `b44fbf48`
   (`np_host_room` / `np_join_room`), both in `crates/rustynes-mobile/src/lib.rs`
@@ -1021,7 +1021,7 @@ the bridge at v2.9.7; their device rows are T1-T12 of the run sheet. In the
   §3 `[M]` item.)* deferred on both; the transport is the blocker (mobile
   NAT/CGNAT + iOS background limits) → local Wi-Fi / GameKit / TURN later; ties to
   the desktop TURN carryover in §3. Source:
-  [v1.8.0](plans/v1.8.0-android-plan.md), [v1.9.0](plans/v1.9.0-ios-plan.md).
+  [v1.8.0](archive/plans/v1.x/v1.8.0-android-plan.md), [v1.9.0](archive/plans/v1.x/v1.9.0-ios-plan.md).
   Target: **v1.8.x / v1.9.x**.
 - `[~]` **Mobile egui debugger surface** — *(2026-09-29: iOS has a native
   read-only debugger instead of an egui embed — `ios/RustyNES/DebuggerView.swift`
@@ -1032,14 +1032,14 @@ the bridge at v2.9.7; their device rows are T1-T12 of the run sheet. In the
   Android debugger is scheduled with the zero-copy bridge (MOB-06), in **v3.7.0**
   or the first release after UniFFI 0.33 releases `&mut [u8]`.)* kept only as an optional sideload
   power-user overlay (Android) / a future hybrid embed (iOS), not a first-class
-  mobile surface. Source: [v1.8.0](plans/v1.8.0-android-plan.md),
-  [v1.9.0](plans/v1.9.0-ios-plan.md). Target: **v1.8.x / v1.9.x**.
+  mobile surface. Source: [v1.8.0](archive/plans/v1.x/v1.8.0-android-plan.md),
+  [v1.9.0](archive/plans/v1.x/v1.9.0-ios-plan.md). Target: **v1.8.x / v1.9.x**.
 - `[x]` **iCloud / cross-device save-state sync** — *(shipped v1.9.7 "Relay",
   commit `6c8ac609`: `ios/RustyNES/CloudSaveStateSync.swift`
   (`CloudSaveStateSync` over the CloudKit private database) plus
   `CloudConfigSync.swift`.)* a future note in the iOS plan
   (the format is platform-independent; the sync layer is not built). Source:
-  [v1.9.0 plan](plans/v1.9.0-ios-plan.md). Target: **TBD**.
+  [v1.9.0 plan](archive/plans/v1.x/v1.9.0-ios-plan.md). Target: **TBD**.
 - `[x]` **Host-localizable bridge warnings (warning-code enum)** — *(iOS half
   shipped v2.0.5, commit `2cd53129`: `EmulatorCore.drainWarnings()` in
   `ios/RustyNES/EmulatorCore.swift` maps each `HostWarning` through
@@ -1078,10 +1078,10 @@ account, or a hosted deploy (all also listed under their theme above).
 
 - `[M]` **F1 — on-device touch UX** — the web touch-control layer can't be
   exercised headlessly; verify on a real touch device. Standing since
-  [v1.2.0](plans/v1.2.0-curator-plan.md). Target: **maintainer-manual**.
+  [v1.2.0](archive/plans/v1.x/v1.2.0-curator-plan.md). Target: **maintainer-manual**.
 - `[M]` **F3 — live-netplay host/TURN connectivity matrix** — see §3; flip
   `docs/netplay-webrtc.md` §4 to "Verified" afterward. Standing since
-  [v1.2.0](plans/v1.2.0-curator-plan.md). Target: **maintainer-manual**.
+  [v1.2.0](archive/plans/v1.x/v1.2.0-curator-plan.md). Target: **maintainer-manual**.
 - `[M]` **Browser RA auth-proxy deploy + live-account verify** — §4 (ADR 0015).
   Target: **maintainer-manual**.
 - `[M]` **A/V recording, HD-audio, shader/NTSC visual output** — §5; no codec /
@@ -1250,30 +1250,30 @@ until the epoch rises.)*
   v1.5.0 per-channel scope, in
   `crates/rustynes-frontend/src/debugger/nsf_panel.rs`.)* an NSF waveform *scope* shipped in
   v1.5.0 C; broader eye-candy visualization over the NSF player was noted as a
-  lower-priority deferral. Source: [v1.3.0](plans/v1.3.0-bedrock-plan.md). Target:
+  lower-priority deferral. Source: [v1.3.0](archive/plans/v1.x/v1.3.0-bedrock-plan.md). Target:
   **TBD**.
 - `[x]` **Kid Icarus FDS side-B post-registration re-entry** — *(resolved; v1.8.9
   reconcile: closed by the v1.6.0 "Studio" FDS-proper work — the timed disk-head position
   model + `$4032` auto-insert + per-game CRC quirk table close the side-B post-registration
-  replay; see CHANGELOG `[1.6.0]`.)* Source: [v1.3.0](plans/v1.3.0-bedrock-plan.md).
+  replay; see CHANGELOG `[1.6.0]`.)* Source: [v1.3.0](archive/plans/v1.x/v1.3.0-bedrock-plan.md).
 - `[x]` **ROM pre-warming** — evaluated and effectively moot: the v1.0.0 core's
   run-ahead / display-sync pacing supersede the parent's pre-warming idea. Source:
-  [v1.0.0 synthesis](plans/v1.0.0-synthesis-plan.md). Status: **resolved (no
+  [v1.0.0 synthesis](archive/plans/v1.x/v1.0.0-synthesis-plan.md). Status: **resolved (no
   action)**.
 - `[x]` **Custom window chrome** — rejected as a poor fit (RustyNES keeps native
-  OS decorations). Source: [v1.3.0](plans/v1.3.0-bedrock-plan.md). Status:
+  OS decorations). Source: [v1.3.0](archive/plans/v1.x/v1.3.0-bedrock-plan.md). Status:
   **rejected (no action)**.
 - `[x]` **Niche peripherals (mic / Hyper Shot / Barcode / R.O.B. / OEKA)** —
   by-design avoid; the niche peripherals worth doing (Family Trainer / Subor
   keyboard / Konami+Bandai Hyper Shot aliases) already shipped in v1.3.0. Source:
-  [v1.4.0](plans/v1.4.0-fidelity-plan.md). Status: **by-design (no action)**.
+  [v1.4.0](archive/plans/v1.x/v1.4.0-fidelity-plan.md). Status: **by-design (no action)**.
 
 ---
 
 ## Provenance
 
-Sources reconciled: all `to-dos/plans/*.md` per-version plans, `plans/research/`,
-and `plans/engine-lineage/`; `CHANGELOG.md` `[Unreleased]`; `to-dos/ROADMAP.md`;
+Sources reconciled: all `to-dos/plans/*.md` per-version plans, `archive/plans/research/`,
+and `archive/plans/engine-lineage/`; `CHANGELOG.md` `[Unreleased]`; `to-dos/ROADMAP.md`;
 `docs/STATUS.md`; `docs/adr/0002`, `0003`, `0012`, `0015`; `docs/netplay-webrtc.md`
 §4; `docs/cheevos-browser.md`; the RustyNES project memory bank
 (`MEMORY.md` + the per-version + policy notes); and a grep reconciliation of

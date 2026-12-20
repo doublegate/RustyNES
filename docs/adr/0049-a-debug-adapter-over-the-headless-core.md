@@ -4,7 +4,7 @@ Date: 2026-10-23
 
 ## Status
 
-Accepted. `T-DEBUG-DAP` (D33), plan row in `to-dos/plans/v3.6.0-plan.md`
+Accepted. `T-DEBUG-DAP` (D33), plan row in `to-dos/archive/plans/v3.0-v3.6/v3.6.0-plan.md`
 ("Power-user rows"). Spec: `docs/dap-debugger.md`.
 
 ## Context

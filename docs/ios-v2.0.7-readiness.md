@@ -95,4 +95,4 @@ a signing scaffold with a graceful fallback, and the §4.7 App-Review self-audit
 ROMs, ownership notice, searchable library, age rating). Post-Timebase feature carryovers
 (FDS/NSF, the 20-band EQ, `.dbg` source maps, a cheats DB, box-art scraping, a dedicated
 external-display output) remain deferred for re-evaluation at/after v2.1.0. Full phasing:
-`to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+`to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.

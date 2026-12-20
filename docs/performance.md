@@ -2298,7 +2298,7 @@ measurable regression.
 
 **Decision (coordinator, 2026-12-11):** merged on this evidence. The
 `ab_check.sh` A/B is **deferred to the v3.7.4 release cut on a quiet host**,
-where it covers the whole release (`to-dos/plans/v3.7.4-plan.md`, "Gates on
+where it covers the whole release (`to-dos/archive/plans/v3.7.x/v3.7.4-plan.md`, "Gates on
 the cut tree"). **Run at the cut (2026-12-14):** twice against v3.7.3; see "v3.7.4
 release cut" above, which found one reproduced ~2-3% regression on the
 general-path `flowing_palette` frame, accepted.
@@ -5283,7 +5283,7 @@ DMA get/put enum unification (a larger refactor with no clear neutral win).
 
 ### v1.7.0 "Forge" Workstream H7 — tier-1 perf (measure-first): no change adopted
 
-H7 named two candidate micro-opts from `to-dos/plans/research/v1.7.0-detail-performance.md`
+H7 named two candidate micro-opts from `to-dos/archive/plans/research/v1.7.0-detail-performance.md`
 (T1.2 / T1.3). The contract is the standing one: adopt only on a **>3% Criterion-stable +
 byte-identical** bar. Both were measured against fresh baselines (`full_frame` on
 `nestest` + `flowing_palette`; `spectral` on `blip_square_wave` + `blip_silence`) and

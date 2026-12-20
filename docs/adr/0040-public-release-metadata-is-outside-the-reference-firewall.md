@@ -11,7 +11,7 @@ no ADR. Decided by the maintainer after the question was escalated rather than
 self-certified, per `RustyNES_MiSTer/docs/provenance.md` §"Do not self-certify".
 *(Note 2026-09-22: the v2.7.0 "Shakedown" plan cited below is superseded by
 [ADR 0041](0041-hardware-release-is-v3.0.0.md); its Strand F, and this ADR's
-scope over it, carry unchanged into `to-dos/plans/v2.9.x-final-audit-and-hardware-plan.md`.)*
+scope over it, carry unchanged into `to-dos/archive/plans/v2.x/v2.9.x-final-audit-and-hardware-plan.md`.)*
 
 ## Context
 
@@ -38,7 +38,7 @@ An automated reviewer (Antigravity, an unattended first-pass) raised this as a
 rule says *never opened, read, quoted or transcribed* and reading a commit log
 is reading. The text it objected to was not new: it had been on `main` in
 `RustyNES_MiSTer/README.md` since v2.6.21 and in
-`to-dos/plans/v2.7.0-shakedown-plan.md`, and v2.6.22 propagated it to
+`to-dos/archive/plans/v2.x/v2.7.0-shakedown-plan.md`, and v2.6.22 propagated it to
 `docs/submission-case.md`.
 
 Two further observations bear on the decision.

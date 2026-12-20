@@ -88,7 +88,7 @@ closes at the hardware release, at the end of v3.9.x.
 > became v3.x. The execution view from here is
 > [`v3.x-hardware-verification-plan.md`](../plans/v3.x-hardware-verification-plan.md).
 
-**Companion to** `to-dos/plans/v2.7.0-mister-core-plan.md` (the narrative plan) and
+**Companion to** `to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md` (the narrative plan) and
 `docs/mister.md` (the living spec). This file is the execution view: what is done,
 what is next, and what each release owes.
 

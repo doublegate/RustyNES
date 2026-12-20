@@ -1,7 +1,7 @@
 # YM2608 (OPNA) and YMF288 (OPN3-L) documentation: where to get it
 
 **Dated supplemental reference, 2026-12-15**, for v3.7.5's EPSM work
-([`to-dos/plans/v3.7.5-plan.md`](../to-dos/plans/v3.7.5-plan.md)). The Yamaha
+([`to-dos/archive/plans/v3.7.x/v3.7.5-plan.md`](../to-dos/archive/plans/v3.7.x/v3.7.5-plan.md)). The Yamaha
 documents below are copyrighted and state no redistribution grant, so they are
 **kept on disk only**, under `ref-docs/Datasheets/` (gitignored as
 `/ref-docs/Datasheets/*.pdf`), the same way as the SDRAM datasheets

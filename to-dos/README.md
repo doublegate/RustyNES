@@ -106,7 +106,7 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
   the `foss`/`play` Android flavor split (ADR 0025) — free Google Play services
   vs. pure AOSP, no ads/billing on either flavor; RustyNES is permanently
   open-source and income-free (ADR 0035). See
-  [`plans/v2.0.x-mobile-finalization-plan.md`](plans/v2.0.x-mobile-finalization-plan.md).
+  [`archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md).
 - The externally-blocked **RetroAchievements account-allowlisting** pass (a
   request to the RA team, not a code change).
 - **Browser / wasm Lua** maturity (the native mlua engine is feature-complete;
@@ -128,7 +128,7 @@ Genuine remaining post-v1.8.8 items (see `ROADMAP.md` for detail):
 - [`plans/`](./plans/README.md) — the per-version plan docs (v1.0.0 synthesis
   through v1.7.0 "Forge", plus the staged-forward v1.8.0 Android / v1.9.0 iOS /
   v2.0.0 master-clock / v2.0.x mobile-finalization plans), the
-  `plans/engine-lineage/` history archive, and the `plans/research/`
+  `archive/plans/engine-lineage/` history archive, and the `archive/plans/research/`
   reference-mining archive.
 - [`archive/`](./archive/README.md) — all delivered development history (the
   engine-lineage `phase-N` plans, the shipped `v1.0.1`/`v1.1.0` plans, the

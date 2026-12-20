@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: attributed on uncertainty to FCEUX (GPL-2.0-or-later): the editor's feature set, which the module doc credits as "Source inspiration: FCEUX `iNesHeaderEditor.cpp`". The v1.7.0 research report that proposed it (`to-dos/plans/research/v1.7.0-research-bizhawk-fceux.md`, item D1) was mined from FCEUX source and names that file. The editor decodes and re-encodes through the core's own `parse_header` / `serialize_header`; whether any of its code followed FCEUX's is not recorded. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// Provenance: attributed on uncertainty to FCEUX (GPL-2.0-or-later): the editor's feature set, which the module doc credits as "Source inspiration: FCEUX `iNesHeaderEditor.cpp`". The v1.7.0 research report that proposed it (`to-dos/archive/plans/research/v1.7.0-research-bizhawk-fceux.md`, item D1) was mined from FCEUX source and names that file. The editor decodes and re-encodes through the core's own `parse_header` / `serialize_header`; whether any of its code followed FCEUX's is not recorded. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 #![allow(
     clippy::cast_lossless,

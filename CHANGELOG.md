@@ -1441,7 +1441,7 @@ cycle-accurate core later replaced.
   read, its `HDL/` and `Logisim/` trees may not; the teaguecl RAMBO-1
   research's `rom/`, `docs/` and `results/` may be read, its `hdl/` may not;
   and only rainbow-net's `NES/mapper-doc.md` may be read.
-  `to-dos/plans/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
+  `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` turns the 2026-12 digest synthesis into five
   waves (everything but EPSM, which is v3.7.5's pure-Rust YM2608 work) with
   the ten decisions recorded, and `to-dos/ROADMAP.md` gains a ticket per
   synthesis item. Nothing emulated changes.
@@ -3897,7 +3897,7 @@ bitstreams are unchanged.
   tested before it was committed: the containment check against a synthetic
   squash merge, the mutation tool by a real catch and a no-op control.
 - **The three surveys the v3.1-to-v4.0 line plan was drafted from** are kept
-  verbatim in `to-dos/plans/research/`. 25 of the oracle survey's items appear
+  verbatim in `to-dos/archive/plans/research/`. 25 of the oracle survey's items appear
   in no plan or ticket, and `T-SURVEY-UNTICKETED` triages them.
 
 ### Performance
@@ -4196,7 +4196,7 @@ refused**: the mapper 45 fix changes one game's output, so `EMULATION_EPOCH`
 rises to 2 (ADR 0045). Save states are unaffected. The MiSTer bitstreams are
 rebuilt, because the A12 fix is RTL, and remain a **release candidate, not
 hardware-verified**. The maintainer's decisions are in
-`to-dos/plans/v3.0.1-mortar-plan.md` and `to-dos/plans/v3.1-to-v4.0-line-plan.md`.
+`to-dos/archive/plans/v3.0-v3.6/v3.0.1-mortar-plan.md` and `to-dos/plans/v3.1-to-v4.0-line-plan.md`.
 
 ### Fixed
 
@@ -4333,7 +4333,7 @@ v3.0.0 adds the last few, closes the remaining MMC3 interrupt-timing gap
 against blargg's tests in the emulator and in the MiSTer core, and ships that
 core's bitstreams as a **release candidate, not hardware-verified**. Hardware
 verification moves to a later v3.x release. The maintainer's decisions are in
-`to-dos/plans/v3.0.0-cornerstone-plan.md`.
+`to-dos/archive/plans/v3.0-v3.6/v3.0.0-cornerstone-plan.md`.
 
 **Breaking changes since v2.x, at a glance.** The release notes restate each
 one by audience; v2.9.8's and v2.9.9's sections below hold the detail.
@@ -4493,7 +4493,7 @@ what that found, corrects the MMC3 interrupt timing and the MMC5's CHR banking
 from their documentation, makes audio exact across a save state, moves the
 MiSTer core's reference onto this release with the parity work that opens, and
 cuts the release-candidate bitstream pair. The maintainer's decisions are in
-`to-dos/plans/v2.9.9-rc-plan.md`.
+`to-dos/archive/plans/v2.x/v2.9.9-rc-plan.md`.
 
 **Breaking changes at a glance.** v2.9.9 follows v2.9.8's rule: a format that
 cannot be read correctly is refused, with a clear error, rather than read on a
@@ -4681,7 +4681,7 @@ direction it became the preparation release for v3.0.0:
   defects that turned up were fixed from their documentation;
 - the game database's corrections now reach every platform.
 
-The maintainer's decisions are in `to-dos/plans/v2.9.8-vanguard-plan.md` and
+The maintainer's decisions are in `to-dos/archive/plans/v2.x/v2.9.8-vanguard-plan.md` and
 the 2026-10-01 amendments to ADR 0042 and ADR 0043.
 
 **Breaking changes at a glance.** This release carries the breaks planned for
@@ -5243,7 +5243,7 @@ staged six real Acclaim games, and doing so turned up a core defect: the PPU
 reported one A12 pulse per scanline where the console makes eight. That is
 fixed. Acclaim's MC-ACC, the J.Y. ASIC's A12 mode and mapper 91 now count at
 their documented rates. The maintainer's decisions for this release are in
-`to-dos/plans/v2.9.7-tandem-plan.md`.
+`to-dos/archive/plans/v2.x/v2.9.7-tandem-plan.md`.
 
 ### Added
 
@@ -5684,7 +5684,7 @@ unchanged. **No hardware has run any bitstream.**
   bitstreams labelled **not hardware-verified**. Hardware verification (the
   SuperStation One board session and the mobile device runs) becomes a later
   v3.x release. The line to v3.0.0 is
-  [`to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md`](to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md):
+  [`to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md`](to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md):
   records and CI (v2.9.4), accuracy (v2.9.5), mappers (v2.9.6), targeted
   platform features (v2.9.7), performance and the SDRAM arbiter (v2.9.8), the
   release candidate (v2.9.9). The MiSTer contribution checklist's deadline moves
@@ -7063,7 +7063,7 @@ Android battery-save path was run on the emulator.
   the RTL report's DC-blocker overflow and pulse-1 sweep-mute defects, the DQM half
   of its SDRAM finding, and its resource table are refuted. Every finding now goes
   triage, failing test, fix, gate.
-- **Four plans:** `to-dos/plans/v2.7.x-core-frontend-audit-plan.md`,
+- **Four plans:** `to-dos/archive/plans/v2.x/v2.7.x-core-frontend-audit-plan.md`,
   `v2.8.x-libretro-rtl-audit-plan.md`, `v2.9.x-final-audit-and-hardware-plan.md` and
   `v3.0.0-superstation-core-plan.md`, indexed in `to-dos/plans/README.md`.
 - **`.gitignore`** covers the agent review scratch (`cr_*.json`, `cr_*.txt`,
@@ -7286,7 +7286,7 @@ construction**, and were re-run anyway.
   board-gated tickets, each with a named-artefact column and a verdict. Every
   cell reads NOT RUN, which is the accurate current state.
 
-- **`to-dos/plans/v2.7.0-shakedown-plan.md`** — the forward plan for the board.
+- **`to-dos/archive/plans/v2.x/v2.7.0-shakedown-plan.md`** — the forward plan for the board.
   It supersedes the rung-6 and rung-7 rows of `v2.7.0-mister-core-plan.md`,
   whose ladder is otherwise delivered. Two corrections went into writing it: the
   save path **cannot** carry AccuracyCoin's vector off the board (it persists
@@ -8346,7 +8346,7 @@ base whose records are true.
   one dot-quantised offset, and it reframes the remaining work.
 
   The retracted text is annotated **in place** in
-  `to-dos/plans/v2.6.18-terminus-plan.md` rather than deleted, and the released
+  `to-dos/archive/plans/v2.x/v2.6.18-terminus-plan.md` rather than deleted, and the released
   v2.6.17 CHANGELOG entry is left untouched — a published version is immutable,
   and erasing the claim would erase the record that it was made. Note also that
   the plan had ALREADY recorded the half-dot insight in its
@@ -11821,7 +11821,7 @@ the interrupt sweep 24/24.
 - **`mister_source_map_audit.rs`**, pinning every citation in the new hardware
   **source map** to a file that exists. Under the firewall those pages are the
   *only* permitted sources, so a dangling citation is a behaviour with no source.
-- **The v2.5.1 -> v2.7.0 programme** ([`to-dos/plans/v2.7.0-mister-core-plan.md`](to-dos/plans/v2.7.0-mister-core-plan.md)),
+- **The v2.5.1 -> v2.7.0 programme** ([`to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md`](to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md)),
   four dated `ref-docs/` research files, and `to-dos/mister/`.
 
 ### Fixed

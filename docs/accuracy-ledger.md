@@ -17,7 +17,7 @@ nestest 0-diff, `cpu_interrupts_v2` 5/5, `ppu_sprites` 19/19,
 mmc3 A12-IRQ 18/18, `ppu_vbl_nmi` 10/10, the 60-ROM commercial byte-identity
 oracle 60/60. The items below are the residual approximations, each with its
 disposition under the v2.1.0 "Fathom" accuracy-remediation line
-(`to-dos/plans/v2.1.0-fathom-accuracy-remediation-plan.md`).
+(`to-dos/archive/plans/v2.x/v2.1.0-fathom-accuracy-remediation-plan.md`).
 
 ## Legend
 

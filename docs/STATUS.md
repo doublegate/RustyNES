@@ -885,7 +885,7 @@
 > Version bump (workspace `2.0.8 → 2.1.0`; mobile `MARKETING_VERSION`s unchanged —
 > the apps re-release at v2.3.0). See `CHANGELOG.md` `[2.1.0]` +
 > `docs/accuracy-ledger.md` + `docs/adr/0002-irq-timing-coordination.md` +
-> `to-dos/plans/v2.1.0-fathom-accuracy-remediation-plan.md`.
+> `to-dos/archive/plans/v2.x/v2.1.0-fathom-accuracy-remediation-plan.md`.
 >
 > **Earlier: v2.0.8 "Harbor"** (2026-07-09) — the eighth release of the v2.0.x
 > mobile-finalization train, and the **iOS release candidate** ("Harborlight"), the final
@@ -906,7 +906,7 @@
 > `MARKETING_VERSION -> 2.0.8`). **No store submission** (that is v2.1.0); screenshots,
 > real signing, the listing upload, and the App-Review submission are the **maintainer /
 > v2.0.9 / v2.1.0** closeout. See `CHANGELOG.md` `[2.0.8]` + `docs/ios-v2.0.8-readiness.md` +
-> `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+> `to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.7 "Harbor"** (2026-07-09) — the seventh release of the v2.0.x
 > mobile-finalization train, and the **third iOS finalization release** ("Trim"),
@@ -926,7 +926,7 @@
 > iOS `MARKETING_VERSION -> 2.0.7`). **TestFlight-only**; App Store + AltStore PAL deferred
 > to v2.1.0; on-device profiling + the Xcode-26 archive are a **maintainer / v2.0.9** step.
 > See `CHANGELOG.md` `[2.0.7]` + `docs/ios-v2.0.7-readiness.md` +
-> `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+> `to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **The release before that: v2.0.6 "Harbor"** (2026-07-09) — the sixth release of the v2.0.x
 > mobile-finalization train, and the **second iOS finalization release** ("Parity"),
@@ -947,7 +947,7 @@
 > **TestFlight-only**; App Store + AltStore PAL deferred to v2.1.0; on-device
 > crash-capture verification is a **maintainer / v2.0.9** step. See `CHANGELOG.md`
 > `[2.0.6]` + `docs/ios-v2.0.6-readiness.md` +
-> `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+> `to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.5 "Harbor"** (2026-07-09) — the fifth release of the v2.0.x
 > mobile-finalization train, and the **first iOS finalization release** ("Landfall"),
@@ -971,7 +971,7 @@
 > (**Xcode 26 / iOS 26 SDK**, the App Store submission floor that lands as a hard gate at
 > v2.0.7), save-state migration from a v1.9.x install, and the AccuracyCoin / SMB / Zelda
 > determinism smoke on Apple silicon. See `CHANGELOG.md` `[2.0.5]` +
-> `docs/ios-v2.0.5-readiness.md` + `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+> `docs/ios-v2.0.5-readiness.md` + `to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.4 "Harbor" ("Slipway")** (2026-07-08) — the fourth release of the v2.0.x
 > mobile-finalization train, and the **Android release-candidate** milestone. This is a
@@ -999,7 +999,7 @@
 > real hardware, and the deferred per-feature gate migration described in the historical
 > `LicenseManager` / monetization-façade plan below (that monetization work was later
 > removed entirely — RustyNES is permanently open-source and income-free, ADR 0035). See
-> `CHANGELOG.md` `[2.0.4]` + `to-dos/plans/v2.0.4-android-rc-plan.md`.
+> `CHANGELOG.md` `[2.0.4]` + `to-dos/archive/plans/v2.x/v2.0.4-android-rc-plan.md`.
 >
 > **Earlier in the train: v2.0.3 "Harbor" ("Keel")** (2026-07-08) — the third release of the v2.0.x
 > mobile-finalization train, and the one that makes the octal-latch accuracy work
@@ -1036,7 +1036,7 @@
 > mobile bridge-warning** API (`rustynes-mobile` `HostWarning` enum +
 > `drain_warning_codes()`; `drain_warnings()` preserved). No store submission (that is
 > the future v2.1.0 joint launch); Android continues as GitHub-sideload. See
-> `CHANGELOG.md` `[2.0.3]` + `to-dos/plans/v2.0.3-2cycle-ale-plan.md`.
+> `CHANGELOG.md` `[2.0.3]` + `to-dos/archive/plans/v2.x/v2.0.3-2cycle-ale-plan.md`.
 >
 > **The preceding release: v2.0.2 "Harbor" ("Soundings")** (2026-07-08) — the second release of the v2.0.x
 > mobile-finalization train, and Harbor's **headline accuracy release**: the two new
@@ -1073,7 +1073,7 @@
 > 60-ROM commercial byte-identity oracle + a CI job asserting flag-on 141/141. **This
 > release does not claim the shipped build is 141/141, nor that the flag is promoted.**
 > No store submission (that is the future v2.1.0 joint launch); Android continues as
-> GitHub-sideload. See `CHANGELOG.md` `[2.0.2]` + `to-dos/plans/v2.0.2-harbor-plan.md`.
+> GitHub-sideload. See `CHANGELOG.md` `[2.0.2]` + `to-dos/archive/plans/v2.x/v2.0.2-harbor-plan.md`.
 >
 > **The preceding release: v2.0.1 "Harbor" ("Mooring")** (2026-07-08) — the first release of the v2.0.x
 > mobile-finalization train onto the v2.0.0 "Timebase" core (`to-dos/ROADMAP.md`),
@@ -1946,7 +1946,7 @@ ROM dumps under `tests/roms/external/`, not committed):
 
 The Expansion Port Sound Module, for ROMs whose NES 2.0 header names it. The
 spec is [`epsm.md`](epsm.md); the gates are G1 to G8 in the
-[v3.7.5 plan](../to-dos/plans/v3.7.5-plan.md).
+[v3.7.5 plan](../to-dos/archive/plans/v3.7.x/v3.7.5-plan.md).
 
 | Unit | State | Checked against |
 |---|---|---|
@@ -1976,7 +1976,7 @@ damages the game's `.sav`; the correction is built, not yet released
 | Co-simulation ladder, off-die (`RustyNES`, `USE_SDRAM=1`) | **440 / 0 / 11** | v3.7.4's, carried |
 | Ladder run | pooled (`LADDER_JOBS=4`) against goldens re-exported at the pin; the two new mapper 180 stems' review stimuli re-run on their own afterwards | not re-run, for the same reason |
 | AccuracyCoin on the core | the AccuracyCoin battery and sub-test stems are inside both ladders above, which pass against goldens exported at `18c240cb` | v3.7.4's, carried |
-| What changed | AM-1 to AM-4 and KI-1 (sibling #84 to #87), the wave 4 integration (#88), mapper 180 past 128 KiB and the wave 5 integration (#89), the pre-release docs sweep (#90, documentation only); the mutation tables and their open gaps are in `to-dos/plans/v3.7.4-plan.md` | the oracle pin and the documentation. **No EPSM** (`T-MISTER-EPSM`) |
+| What changed | AM-1 to AM-4 and KI-1 (sibling #84 to #87), the wave 4 integration (#88), mapper 180 past 128 KiB and the wave 5 integration (#89), the pre-release docs sweep (#90, documentation only); the mutation tables and their open gaps are in `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` | the oracle pin and the documentation. **No EPSM** (`T-MISTER-EPSM`) |
 | Oracle pin (`tb/ORACLE_COMMIT`) | `18c240cb` (oracle `main` with every v3.7.4 wave 5 PR merged; #744, merged after it, changes mapper 558 only (196, 199 and 222 were audited, with comments added and no code change) and moved no golden or snapshot; the MiSTer core does not implement mapper 558, checked in its `rtl/cart/cart.sv` on 2026-12-14), reached in two moves: `f2843b74` to the wave 4 pin `80d0862e` changed 71 artifacts in 36 stems (32 of them the 21 ms decay) and added 5 stems; `80d0862e` to `18c240cb` changed 3 artifacts in one stem (`mapper180nichibutsu202`, #729) and added 2 | the oracle's v3.7.5 release commit, set in the sibling's own release PR, which follows this one |
 | Golden reproduction at the pin (`VERIFY=1`) | **305 stems, 1,414 artifacts** at `18c240cb` | **305 stems, 1,414 artifacts**, all identical at oracle `f38abda0`, after the last v3.7.5 change that could reach a game without the EPSM; repeated at the pin in the sibling's release PR |
 | Bitstreams | seed 11 at BUILD_DATE 261213, uploaded to the release by hand after the merge (seeds 1-12 swept; 6 and 11 close both builds); off-die +0.106 / +0.117 ns, 33,536 ALMs (80%), md5 `54c80d09…`; lite +0.119 / +0.113 ns, 30,126 ALMs (72%), md5 `70539cc3…`; each byte-identical across two clean compiles | v3.7.4's, unchanged (the same bytes and md5 sums), attached again under v3.7.5 names |
@@ -2430,7 +2430,7 @@ own semantic-version line starting at **v1.0.0**.
 > **v1.9.0 "Sunrise"** foundation → the wgpu→Metal renderer → connectivity +
 > scripting → **v1.9.8 "Horizon"** store-readiness + the §4.7 compliance pass →
 > **v1.9.9 "Workshop"** creator tools; ADRs 0026 + 0027; plan
-> `to-dos/plans/v1.9.x-ios-train-plan.md`) →
+> `to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md`) →
 > **v1.10.0 "Arcade"** (the native Libretro / RetroArch core) →
 > **v2.0.0 "Timebase"** (the MAJOR-boundary scheduler rewrite) → the
 > **mobile-finalization train** (maintainer replan 2026-06-23: both app-store
@@ -2474,7 +2474,7 @@ own semantic-version line starting at **v1.0.0**.
 > attached. The **`foss` / `play` flavor split** (ADR 0025) is kept, but now
 > distinguishes only the pure-AOSP build from optional free Google Play services
 > (achievements, Cast, Integrity, in-app update, cloud save) — no billing, no ad SDK.
-> See `to-dos/plans/v2.0.x-mobile-finalization-plan.md`.
+> See `to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`.
 
 | Version | Status | Bar |
 |---------|--------|-----|

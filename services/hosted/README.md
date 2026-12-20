@@ -284,7 +284,7 @@ Do this first, so that a surprise is an email and not an invoice.
    limit makes further requests fail rather than bill; on Workers Paid, usage
    past the included amounts is billed
    ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
-   The plan's inference (`to-dos/plans/v3.4.0-plan.md` row 1) is about 22 MB
+   The plan's inference (`to-dos/archive/plans/v3.0-v3.6/v3.4.0-plan.md` row 1) is about 22 MB
    per player-hour, so 1,000 GB is roughly 45,000 relayed player-hours a month;
    only sessions that cannot connect directly use TURN at all.
 2. **Set the alert.** In the dashboard: **Manage Account > Billing > Billable

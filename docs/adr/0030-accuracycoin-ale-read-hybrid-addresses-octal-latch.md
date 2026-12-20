@@ -309,7 +309,7 @@ timing (sprite-zero-hit dots, MMC3 A12 IRQ, MMC5 scanline, BG shift reload), gat
 on the full battery (141 AccuracyCoin + nestest 0-diff + blargg/kevtris + mmc3_test_2 +
 sprite-zero + 60-ROM byte-identity + ≤2 ms/frame) — then promote to default (shipped 141/141).
 This mirrors the
-v2.0.0 "Timebase" beta-train ceremony; plan in `to-dos/plans/v2.0.3-2cycle-ale-plan.md`.
+v2.0.0 "Timebase" beta-train ceremony; plan in `to-dos/archive/plans/v2.x/v2.0.3-2cycle-ale-plan.md`.
 
 ## Update — 2026-07-08 (v2.0.3 Phases 2+3 CONVERGED — 141/141 flag-on, fully natural, no reconstruction)
 

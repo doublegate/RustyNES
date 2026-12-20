@@ -11,7 +11,7 @@ the sequential numbering in force by the time this was written — see
 
 ## Context
 
-The v2.0.0 "Timebase" release (`to-dos/plans/v2.0.0-master-clock-plan.md`)
+The v2.0.0 "Timebase" release (`to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md`)
 collapsed a five-counter cycle-timebase substrate (`Cpu::master_clock`,
 `Cpu::cycles`, `LockstepBus::cycle`, `LockstepBus::ppu_clock`,
 `Apu::cpu_cycle`) into ONE canonical per-cycle counter, promoted to the

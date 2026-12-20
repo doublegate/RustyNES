@@ -81,5 +81,5 @@ v2.0.8 closes the **iOS finalization window (v2.0.5 → v2.0.8)**:
 
 Next: **v2.0.9** — the joint (Android + iOS) on-device readiness pass — then **v2.1.0**,
 the joint Google Play + Apple App Store + AltStore PAL + F-Droid launch. Full phasing:
-`to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md` and
-`to-dos/plans/v2.0.x-mobile-finalization-plan.md`.
+`to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md` and
+`to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`.

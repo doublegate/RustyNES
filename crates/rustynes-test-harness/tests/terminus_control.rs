@@ -1,6 +1,6 @@
 //! v2.6.18 "Terminus" — the FIRST-DIFFERENCE control, on the SHIPPED path.
 //!
-//! Deliverable A of `to-dos/plans/v2.6.18-terminus-plan.md`. The version moves
+//! Deliverable A of `to-dos/archive/plans/v2.x/v2.6.18-terminus-plan.md`. The version moves
 //! when a CPU access is applied relative to the PPU dot grid, which shifts
 //! every PPU register write in every game. The acceptance question is not "did
 //! the battery go up" but "is the first thing that changed the thing I aimed

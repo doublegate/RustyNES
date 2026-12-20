@@ -366,7 +366,7 @@ the future v2.1.0 joint launch); Android continues as GitHub-sideload.
 dot-lockstep model to a single canonical cycle counter with every-cycle bus access
 and a split-around-the-access (`start_cycle`/`end_cycle`) PPU catch-up** — the
 one-clock, every-cycle-bus-access timebase (ADR 0002,
-`to-dos/plans/v2.0.0-master-clock-plan.md`), now the sole scheduler path (ADR 0029).
+`to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md`), now the sole scheduler path (ADR 0029).
 This is RustyNES's designated MAJOR-boundary release (ADR 0003): the save-state and
 TAS movie container formats bump their version epochs (ADR 0028), and a pre-v2.0.0
 `.rns` slot file now fails to load with a clear error instead of silently
@@ -1137,7 +1137,7 @@ with Android, after the v2.0.0 "Timebase" core rewrite).
   v2.0.0 "Timebase" master-clock rewrite, then finalized (Android v2.0.1–v2.0.4, iOS
   v2.0.5–v2.0.8), verified (v2.0.9), and launched **together at v2.1.0** (Google Play,
   the Apple App Store, and F-Droid). Until then the apps ship as GitHub-sideload (Android)
-  and TestFlight (iOS). Plan: `to-dos/plans/v2.0.x-mobile-finalization-plan.md`.
+  and TestFlight (iOS). Plan: `to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`.
 - **Dependency maintenance — consolidated 13 Dependabot updates.** A single
   branch folding the 4 GitHub Actions bumps (`actions/checkout` 6 → 7,
   `dorny/paths-filter` 3 → 4, `actions/setup-java` 4 → 5,

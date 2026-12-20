@@ -19,10 +19,10 @@ launch). Extends ADR 0025 (the Android `foss` / `play` flavor split) to iOS.
 
 RustyNES is shipping an iOS/iPadOS app across the **v1.9.0 → v1.9.9** TestFlight
 train (ADR 0026; plan
-[`../../to-dos/plans/v1.9.x-ios-train-plan.md`](../../to-dos/plans/v1.9.x-ios-train-plan.md)),
+[`../../to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md`](../../to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md)),
 with the public App Store launch **deferred to v2.1.0** (joint with Android, after
 the v2.0.0 "Timebase" rewrite, per
-[`../../to-dos/plans/v2.0.x-mobile-finalization-plan.md`](../../to-dos/plans/v2.0.x-mobile-finalization-plan.md)).
+[`../../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](../../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md)).
 A NES emulator on Apple's platforms raises distribution + compliance questions
 that must be settled before the listing copy, the privacy manifest, the ROM-import
 UX, and the monetization wiring are built — and they shape work as early as v1.9.0

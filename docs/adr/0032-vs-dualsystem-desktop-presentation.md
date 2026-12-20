@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-07-10
 - **Deciders:** DoubleGate
-- **Supersedes / relates to:** ADR 0002 (Vs. `DualSystem` core), the v2.1.2 fidelity plan (`to-dos/plans/v2.1.2-fidelity-ntsc-dualsystem-plan.md`, F2.1)
+- **Supersedes / relates to:** ADR 0002 (Vs. `DualSystem` core), the v2.1.2 fidelity plan (`to-dos/archive/plans/v2.x/v2.1.2-fidelity-ntsc-dualsystem-plan.md`, F2.1)
 
 ## Context
 

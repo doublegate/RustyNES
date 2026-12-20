@@ -46,7 +46,7 @@ trimming a single-space line, line 1275). Every finding is triaged in
 [`v2.9.2-full-audit-disposition.md`](v2.9.2-full-audit-disposition.md) under the
 same rules as the others: a Rust defect is trusted once a test fails on it, and
 every RTL claim and number is re-derived. The work is v2.9.2's
-([plan](../../to-dos/plans/v2.9.2-candidate-plan.md)).
+([plan](../../to-dos/archive/plans/v2.x/v2.9.2-candidate-plan.md)).
 
 **Calibration, 2026-09-27.** This report read the Rust code well and the RTL
 less well. The pattern held for the fifth time:

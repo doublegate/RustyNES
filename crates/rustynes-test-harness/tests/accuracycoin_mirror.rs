@@ -15,7 +15,7 @@
 //! is a claim about *layout*. It is not a claim about *answers*.
 //!
 //! The v2.7.0 "Shakedown" plan (superseded by ADR 0041; its strands carry into
-//! `to-dos/plans/v2.9.x-final-audit-and-hardware-plan.md`) set the bar this
+//! `to-dos/archive/plans/v2.x/v2.9.x-final-audit-and-hardware-plan.md`) set the bar this
 //! file enforces: **"the patched ROM must
 //! produce a byte-identical vector to the unpatched one in simulation before a
 //! single hardware reading is taken from it"**, and the consequence if it does

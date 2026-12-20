@@ -593,7 +593,7 @@ change and no new bitstreams.
 
 ## v3.7.4 "Mosaic" — waves 4 and 5 (released 2026-12-14)
 
-The plan is the oracle's `to-dos/plans/v3.7.4-plan.md` (waves 4 and 5, and
+The plan is the oracle's `to-dos/archive/plans/v3.7.x/v3.7.4-plan.md` (waves 4 and 5, and
 the "Wave 4 integration record" and "Wave 5 integration record" there); the
 sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
 

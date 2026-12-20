@@ -9,7 +9,7 @@
 > artifacts. A free store
 > listing (Google Play, F-Droid) waits until after the v3.x hardware-verification
 > release, which includes the first device run
-> ([line plan](../to-dos/plans/v2.9.4-to-v3.0.0-line-plan.md), ADR 0043). The
+> ([line plan](../to-dos/archive/plans/v2.x/v2.9.4-to-v3.0.0-line-plan.md), ADR 0043). The
 > paragraph that follows is the 2026-06-23 plan, kept as history.
 >
 > **Release replan (maintainer, 2026-06-23): the Google Play *production* launch is
@@ -19,7 +19,7 @@
 > **jointly with iOS at v2.1.0**. RustyNES is permanently open-source and income-free
 > (ADR 0035): the Play-Store launch material in this doc describes a free-app launch,
 > not a near-term step. See
-> [`to-dos/plans/v2.0.x-mobile-finalization-plan.md`](../to-dos/plans/v2.0.x-mobile-finalization-plan.md).
+> [`to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md).
 >
 > **Status: v1.8.0 "Android" — a working emulator, verified on hardware.** The
 > shared `rustynes-mobile` bridge, the `rustynes-android` platform crate, the
@@ -35,7 +35,7 @@
 > the NTSC/CRT shader stack (Workstream B/F-shaders) — the current `Bitmap`
 > renderer is complete and performant, so wgpu is a fidelity/perf upgrade rather
 > than a blocker. See the release train in
-> [`to-dos/plans/v1.8.0-android-plan.md`](../to-dos/plans/v1.8.0-android-plan.md).
+> [`to-dos/archive/plans/v1.x/v1.8.0-android-plan.md`](../to-dos/archive/plans/v1.x/v1.8.0-android-plan.md).
 > Per the locked MVP, netplay / RetroAchievements / Lua remain deferred to a
 > follow-up mobile point release.
 
@@ -310,7 +310,7 @@ GitHub-sideload artifact) and a **`play`** flavor (optional free Google Play
 services — Play Games achievements, Cast, Play Integrity, in-app update, cloud
 save). Both flavors are free with identical gameplay features; the `play` flavor
 carries no billing or ad SDKs. See
-[`../to-dos/plans/v2.0.x-mobile-finalization-plan.md`](../to-dos/plans/v2.0.x-mobile-finalization-plan.md)
+[`../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`](../to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md)
 for the historical planning record.
 
 ## F-Droid anti-features (v3.4.0 decision)
@@ -405,7 +405,7 @@ reviewers make the final call; this records what RustyNES will ask for and why.
   (`capture.refreshLatest`). `CpuFrameTest` checks that every read sees the
   frame the always-pack loop showed, over random frame sequences. No
   throughput is claimed: that is run-sheet row F1, on a device.
-- **MOB-08, the nine Kotlin TODOs** (`to-dos/plans/research/v3.1-line-survey-oracle-backlog.md`):
+- **MOB-08, the nine Kotlin TODOs** (`to-dos/archive/plans/research/v3.1-line-survey-oracle-backlog.md`):
 
   | Site | Outcome |
   | --- | --- |

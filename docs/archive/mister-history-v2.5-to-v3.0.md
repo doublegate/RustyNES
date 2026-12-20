@@ -32,17 +32,17 @@ change to `crates/rustynes-cosim` or the golden formats it emits.
 (the programme and the HDL firewall) ·
 [ADR 0038](../adr/0038-cosim-interrupt-injection-api.md) (the interrupt-injection API).
 **Execution plan:** the line to **v3.0.0**, which shipped on 2026-10-06 ([ADR 0041](../adr/0041-hardware-release-is-v3.0.0.md), as amended by ADR 0043):
-[`v2.7.x`](../../to-dos/plans/v2.7.x-core-frontend-audit-plan.md) (the core and frontend audits; oracle-only, so the bitstream does not change),
-[`v2.8.x`](../../to-dos/plans/v2.8.x-libretro-rtl-audit-plan.md) (the RTL audit and the off-die build),
-[`v2.9.x`](../../to-dos/plans/v2.9.x-final-audit-and-hardware-plan.md) (the board) and
-[`v3.0.0`](../../to-dos/plans/v3.0.0-cornerstone-plan.md), which ADR 0043 made the API major with a
+[`v2.7.x`](../../to-dos/archive/plans/v2.x/v2.7.x-core-frontend-audit-plan.md) (the core and frontend audits; oracle-only, so the bitstream does not change),
+[`v2.8.x`](../../to-dos/archive/plans/v2.x/v2.8.x-libretro-rtl-audit-plan.md) (the RTL audit and the off-die build),
+[`v2.9.x`](../../to-dos/archive/plans/v2.x/v2.9.x-final-audit-and-hardware-plan.md) (the board) and
+[`v3.0.0`](../../to-dos/archive/plans/v3.0-v3.6/v3.0.0-cornerstone-plan.md), which ADR 0043 made the API major with a
 release-candidate core; the hardware-verified core is the later
 [`v3.x`](../../to-dos/plans/v3.x-hardware-verification-plan.md) release. Before that,
-[`to-dos/plans/v2.7.0-mister-core-plan.md`](../../to-dos/plans/v2.7.0-mister-core-plan.md) (superseded)
--- which **superseded** [`v2.5.0-fabric-plan.md`](../../to-dos/plans/v2.5.0-fabric-plan.md),
+[`to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md`](../../to-dos/archive/plans/v2.x/v2.7.0-mister-core-plan.md) (superseded)
+-- which **superseded** [`v2.5.0-fabric-plan.md`](../../to-dos/archive/plans/v2.x/v2.5.0-fabric-plan.md),
 which is delivered.
 **Execution tracking:** [`to-dos/mister/`](../../to-dos/mister/).
-**Research archive:** [`to-dos/plans/research/v2.5.0-research-mister-fpga.md`](../../to-dos/plans/research/v2.5.0-research-mister-fpga.md),
+**Research archive:** [`to-dos/archive/plans/research/v2.5.0-research-mister-fpga.md`](../../to-dos/archive/plans/research/v2.5.0-research-mister-fpga.md),
 plus four dated files in `ref-docs/` (contribution requirements, the MiSTer
 framework, the hardware **source map**, and alternative FPGA targets).
 **Device-under-test:** <https://github.com/doublegate/RustyNES_MiSTer> (private).

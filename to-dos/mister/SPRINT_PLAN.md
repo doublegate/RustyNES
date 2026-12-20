@@ -2,7 +2,8 @@
 
 ## v3.1 → v4.0 (current, 2026-10-07)
 
-One release per phase step. The release plans in `to-dos/plans/` carry the
+One release per phase step. The release plans in `to-dos/plans/` (shipped ones in
+`to-dos/archive/plans/`) carry the
 gates per row. Decisions D1-D29 are tabled in
 [`v3.1-to-v4.0-line-plan.md`](../plans/v3.1-to-v4.0-line-plan.md).
 

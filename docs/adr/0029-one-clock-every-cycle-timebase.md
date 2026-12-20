@@ -41,7 +41,7 @@ implementation) splits the PPU advance AROUND the CPU access
 difference that the five-counter model could not cleanly express without
 risking the counters drifting out of sync.
 
-The v2.0.0 "Timebase" plan (`to-dos/plans/v2.0.0-master-clock-plan.md`)
+The v2.0.0 "Timebase" plan (`to-dos/archive/plans/v2.x/v2.0.0-master-clock-plan.md`)
 committed to collapsing this substrate. The work landed across four betas:
 
 - **beta.1** (PR #217): the one-clock counter collapse behind a default-off

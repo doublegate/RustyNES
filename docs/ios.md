@@ -3,7 +3,7 @@
 The iOS / iPadOS application is a thin **native SwiftUI shell** over the
 byte-identical Rust core, introduced by **v1.9.0 "Sunrise"** (the foundation
 slice of the v1.9.0 -> v1.9.9 TestFlight train; see
-`to-dos/plans/v1.9.x-ios-train-plan.md`). It is the Apple analogue of the Android
+`to-dos/archive/plans/v1.x/v1.9.x-ios-train-plan.md`). It is the Apple analogue of the Android
 host: **one core-binding layer (`rustynes-mobile`), two platform shims
 (`rustynes-android`, `rustynes-ios`).** This doc is the implementation spec for
 the iOS side; it is the **spec**, not history — update it in the same PR as a
@@ -401,7 +401,7 @@ as of v2.9.4 no store launch has happened, distribution is **TestFlight**, and a
 free listing waits until after the v3.x hardware-verification release, which
 includes the first device run) live in
 `docs/adr/0027-ios-distribution-and-app-store-compliance.md` and
-`to-dos/plans/v2.0.x-mobile-finalization-plan.md`.
+`to-dos/archive/plans/v2.x/v2.0.x-mobile-finalization-plan.md`.
 
 ## v1.9.x → v2.0.x status + carryovers
 
@@ -434,7 +434,7 @@ Android v2.0.4 warning; the notice uses a distinct channel from the error alert)
 iOS `MARKETING_VERSION` is realigned from the frozen v1.9.x default to `2.0.5`. iOS
 finalization continues **v2.0.6 → v2.0.8** (feature parity → polish + the **Xcode 26 /
 iOS 26 SDK** App Store submission floor → the iOS RC); full phasing in
-`to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+`to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 
 **v2.0.6 "Parity" — feature parity + opt-in crash reporting.** v2.0.6 closes the v1.9.9
 iOS-applicable deferral for an **opt-in crash-reporting surface** (`CrashReporter.swift`,

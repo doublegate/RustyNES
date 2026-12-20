@@ -123,4 +123,4 @@ pre-existing 15.0-vs-actual discrepancy above) land in **v2.0.7**; the App Store
 listing + signing scaffold + §4.7 self-audit in the **v2.0.8** iOS RC. Post-Timebase
 feature carryovers (FDS/NSF, the 20-band EQ, `.dbg` source maps, a cheats DB, box-art
 scraping, a dedicated external-display output) remain deferred for re-evaluation at/after
-v2.1.0. Full phasing: `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+v2.1.0. Full phasing: `to-dos/archive/plans/v2.x/v2.0.5-v2.0.8-ios-finalization-plan.md`.
