@@ -167,6 +167,32 @@ This is a studio/debug overlay applied at playback only — it does **not**
 affect emulation accuracy, so muting a channel leaves save-state and movie
 determinism untouched.
 
+### Expansion-chip levels
+
+Cartridges with their own sound chip mix it at the level NESdev's tables
+give, measured against the console's own square wave. In v3.8.0 three of
+them changed:
+
+- **VRC7 (mapper 85)** plays its FM music. It was silent in every release
+  before v3.8.0; it is now 11 dB above a 2A03 pulse, in cartridges and in
+  NSF files.
+- **Sunsoft 5B (mapper 69)** plays 3.3 dB quieter than before.
+- **Famicom Disk System** sound plays 3.8 dB louder than before.
+
+### Chip-revision options
+
+**View → Settings… → Emulation** has two switches for later chip revisions,
+both off by default:
+
+- **Late 2A03: repeated sample fetch** — the RP2A03H, and RP2A03G chips
+  made from 1990 on, sometimes fetch and play a one-byte DPCM sample twice.
+  NTSC only.
+- **MMC5A (mapper 5)** — runs mapper 5 games on the later MMC5A chip, with
+  its hardware timer. No released game needs it.
+
+Unlike the mixer controls above, these change what the emulated machine
+does: a movie records them, and a netplay peer must use the same setting.
+
 ### Sample rate
 
 The APU emits via band-limited synthesis; a frontend resampler stage
@@ -211,7 +237,7 @@ latency snaps back instead of accumulating.
 **Emulation → Speed** picks an emulation-speed preset — 25%, 50%, 75%, 100%,
 150%, 200%, or 300% — and the `=` / `-` / `0` keys step up / step down / reset
 to 100%. The speed is transient: the emulator always launches at 100% and the
-choice is not persisted. The status bar shows the speed whenever it is not
+choice is not persisted. During a netplay session only 100% can be chosen. The status bar shows the speed whenever it is not
 100%.
 
 Because the whole machine (including the APU) runs faster or slower, audio

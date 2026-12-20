@@ -47,7 +47,15 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | [hazards.md](hazards.md) | `rustynes hazards`: the first read that depends on the power-on state (uninitialised RAM, open bus, clock alignment) |
 | [homebrew-ci.md](homebrew-ci.md) | `rustynes test-rom` and the homebrew CI GitHub Action: Lua assertions and goldens pinned to an emulation epoch |
 | [ghost-racing.md](ghost-racing.md) | Ghost races, same-seed challenges and the online half: use, the ghost-map format, the file formats, what is checked (ADR 0053) |
+| [creator-tools.md](creator-tools.md) | The tools for TAS authors, ROM hackers and homebrew developers, with a pointer to each one's page |
+| [latency-oracle.md](latency-oracle.md) | The Latency Oracle: how many frames pass from a button press to the picture changing |
+| [ram-atlas.md](ram-atlas.md) | The RAM Atlas: what each work-RAM address is used for, from the reads and writes that touch it |
+| [pixel-provenance.md](pixel-provenance.md) | Pixel provenance: from one pixel back to the tile, palette entry and CPU writes that made it |
+| [divergence-lens.md](divergence-lens.md) | The Divergence Lens: where two runs of a game first differ, and why |
+| [live-patch-recorder.md](live-patch-recorder.md) | The live patch recorder: ROM edits made while the game runs, kept as a BPS patch (`rustynes patch-regress` replays one) |
+| [dump-check.md](dump-check.md) | `rustynes dump-check`: whether a ROM file is the dump it claims to be |
 | [ppu-trace-tooling.md](ppu-trace-tooling.md) | PPU state-trace diagnostic tooling |
+| [hd-pack-zelda-troubleshooting.md](hd-pack-zelda-troubleshooting.md) | A dated HD-pack troubleshooting record for one game (kept as a record) |
 | [ra-integration-request.md](ra-integration-request.md) | RetroAchievements allowlisting request template |
 | [cheevos-browser.md](cheevos-browser.md) | Casual-mode browser RetroAchievements scaffolding (the off-by-default `browser-cheevos` feature, ADR 0015) |
 

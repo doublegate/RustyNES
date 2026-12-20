@@ -21,8 +21,9 @@ rustynes test-rom <ROM> [--frames N] [--movie M.rnm] [--script CHECK.lua]
                   [--out DIR] [--epoch N]
 ```
 
-Runs with the core's defaults, not your settings, so the result is the same on
-every machine. The run lasts `--frames`, else as long as the golden says, else as
+`<ROM>` is an iNES / NES 2.0 cartridge or an NSF / NSFe music file; an FDS
+disk is refused, since the command takes no BIOS. It runs with the core's
+defaults, not your settings, so the result is the same on every machine. The run lasts `--frames`, else as long as the golden says, else as
 long as the movie, else 600 frames; at most 216,000 (an hour).
 
 | Exit code | |
@@ -141,9 +142,11 @@ jobs:
 | `output` | | a directory for the pictures, the audio and `hazards.json` |
 
 Paths are relative to the workspace and must stay inside it, symbolic links
-included; `output` follows the rule [above](#where-output-goes). Both commands run even if the
-first fails, and the step's exit code is the one of a command that could not run
-before that of a check that failed.
+included; `output` follows the rule [above](#where-output-goes). `test-rom` runs
+only when `script` or `golden` is given, and `hazards` unless it is `off`; it
+uses the default 4 RAM patterns (the action has no input for `--seeds`). Both
+commands run even if the first fails, and the step's exit code is the one of a
+command that could not run before that of a check that failed.
 
 **What it installs.** RustyNES is built from the action's own commit, so the SHA
 in your `uses:` line pins it, together with the Rust toolchain

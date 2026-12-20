@@ -250,6 +250,13 @@ would replay against bytes it was not recorded on and a peer or viewer would
 desync. `app::tests::every_playback_and_netplay_entry_point_refuses_live_rom_edits`
 pins every entry point the same way.
 
+Since v3.8.0 both refusals ask one question first: whether a ghost race is
+running (`EmuCore::race_refusal`, "a ghost race is running; end the run
+first"; desktop only, the browser build has no race). Another recording,
+playback or netplay session would take the race's options for the player's and
+end a run nobody asked to end, so none starts until the race ends; see
+[`ghost-racing.md`](./ghost-racing.md). The live-edit rule above is unchanged.
+
 **Reset edits** (memory panel, PRG-ROM / CHR-ROM views) queues
 `DebugPoke::RomReset`, applied under the same gate as an edit: the clean
 image's byte goes back into the console at every edited offset

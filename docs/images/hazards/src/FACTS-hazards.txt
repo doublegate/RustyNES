@@ -1,0 +1,16 @@
+# Fact sheet: the power-on hazard finder, `rustynes hazards` (v3.8.0)
+Drawing title: "The power-on hazard finder". Concept drawing, not a blueprint.
+Idea: an emulator starts every program from the same state; a console does not. Its RAM holds whatever it holds,
+and its clocks can lie in several positions against each other. The finder runs one ROM from several power-on
+states and reports whether the program depends on them.
+- Input: a ROM and its input (a number of frames, default 300, or a movie).
+- Three causes, checked at the same time on three threads:
+  1. Uninitialised RAM: a reference run with RAM zeroed, against runs with RAM filled with $FF, then with seeded
+     noise (4 patterns in all by default). When the runs part, it narrows down to the bytes that matter.
+  2. Open bus: a reference run against runs with the open-bus value flipped to $FF, $55 and $AA.
+  3. Clock alignment: reference PPU offset 0 and APU phase 0, against every other PPU offset and APU phase
+     (7 compared on NTSC); their write streams are compared frame by frame.
+- Reads that come to nothing (dummy reads, masked bits, a byte saved and put back) are not reported.
+- Report, per cause: HAZARD with a read at fault (its address, program counter, frame and cycle), or
+  "no dependence found". As text, JSON or both. Exit code 0 no hazard, 4 at least one hazard.
+- A clean report is not a certificate: it covers these runs only.

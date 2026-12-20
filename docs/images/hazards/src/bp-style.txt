@@ -1,0 +1,4 @@
+# Blueprint style
+Dark-blue engineering blueprint: background #0b2a4a with a faint grid (#1d4a75, 1px, every 20px, heavier every 100px),
+line work and text in #e8eef6, accents #7fc8ff and #ffd27f, a title block in the bottom-right corner with
+drawing title, drawing number and "RustyNES v3.8.0". Thin outlines (1.5px), no gradients.

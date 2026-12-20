@@ -1,9 +1,9 @@
 # Analysis tools
 
 **Tools → Analysis** holds the tools that answer questions about the running game
-rather than changing it. This page covers four of them, plus **Audio Provenance**,
-which lives under **Tools → Audio** because that is where you are when you need it;
-the Analysis submenu also contains **BasicBot**, an input-search tool documented
+rather than changing it. This page covers five of them: **Latency Oracle**,
+**Pixel Provenance**, **Audio Provenance**, **RAM Atlas** and **Divergence Lens**.
+The Analysis submenu also contains **BasicBot**, an input-search tool documented
 separately. All of them are **output-only in effect**: an analysis may advance the emulator or change memory
 while it runs, but each restores the live timeline — and your rewind history —
 before it returns. Nothing they do reaches a save state, a movie, or a netplay
@@ -143,8 +143,8 @@ emitted it, which layer won the priority decision, the nametable / attribute /
 pattern addresses of the tile actually on screen, the palette entry, and the CPU
 instruction and cycle that last wrote each of those bytes.
 
-**Use it:** **Tools → Analysis → Pixel Provenance**, tick **Enable**, let a frame
-run, then click the game image.
+**Use it:** **Tools → Analysis → Pixel Provenance**, tick both **Per-pixel
+provenance** and **Write attribution**, let a frame run, then click the game image.
 
 Full detail in [`pixel-provenance.md`](../pixel-provenance.md).
 
@@ -166,7 +166,7 @@ The trace carries **raw** pre-mix channel values, so a record describes the chip
 rather than your mixer sliders. That is the difference between a record you can
 compare against hardware and one that only describes your own settings.
 
-**Use it:** **Tools → Audio → Audio Provenance**. Output-only and off by default;
+**Use it:** **Tools → Analysis → Audio Provenance**. Output-only and off by default;
 nothing it records enters a save state.
 
 Two registers are handled by the bus rather than by `Apu::write_register` and so
@@ -220,3 +220,6 @@ Full detail in [`divergence-lens.md`](../divergence-lens.md).
   [`divergence-lens.md`](../divergence-lens.md),
   [`audio-provenance.md`](../audio-provenance.md) — the full specs, including what
   each tool deliberately does not claim
+- [`hazards.md`](../hazards.md) — `rustynes hazards` (v3.8.0), a command-line
+  tool that runs a ROM from several power-on states and reports whether it
+  depends on uninitialised RAM, open bus or the CPU/PPU/APU clock alignment

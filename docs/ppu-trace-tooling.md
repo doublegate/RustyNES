@@ -1,6 +1,6 @@
 # Per-PPU-Dot State-Trace Tooling
 
-> **⚠️ REFERENCE FIREWALL (read first).** The Mesen2 oracle patches described below (a Lua
+> **REFERENCE FIREWALL (read first).** The Mesen2 oracle patches described below (a Lua
 > `PpuCycle` event, per-cycle trace channels) are **instrumentation of a reference emulator to
 > capture its output**, not code to bring into RustyNES. The `ref-proj/` clone they reference has
 > been **removed from the repo and the agent's reach** (gitignored). If you genuinely need to
@@ -11,11 +11,21 @@
 
 Operator's guide for the Session-10 PPU observability tooling, with
 Session-11 corrections applied. For the design rationale see
-`docs/adr/0005-ppu-state-trace.md`. For the broader Cascade A
-investigation see `docs/audit/cascade-a-investigation-2026-05-19.md`.
-For the Mesen2 Lua API mismatches discovered during the Session-10
-script's first real validation run see
-`docs/audit/session-11-mesen2-trace-validation-2026-05-20.md`.
+`docs/adr/0005-ppu-state-trace.md`. The Cascade A investigation
+(`docs/audit/cascade-a-investigation-2026-05-19.md`) and the Session-11
+validation run that found the Mesen2 Lua API mismatches
+(`docs/audit/session-11-mesen2-trace-validation-2026-05-20.md`) are no
+longer in the tree: both were removed in the pre-v1.0.0 documentation cleanup
+(commit `7aecf60e`) and are recoverable from git history.
+
+> **State at v3.8.0.** The RustyNES side (the recorder, the fixture and
+> `ppu_trace_diff`) works as described below, at schema version 4 with
+> 123-byte records. The Mesen2-side emitter `scripts/mesen2_ppu_trace.lua`
+> still writes **schema version 1 with 113-byte records**, so
+> `ppu_trace_diff` refuses its output with `schema mismatch: file is v1,
+> this build expects v4`. The cross-emulator presets below therefore need the
+> script brought up to schema 4 before they run; RustyNES-to-RustyNES diffs
+> are unaffected.
 
 ## Important caveats from Session-11
 
@@ -130,7 +140,7 @@ splash + Start press, then captures a configurable window:
 ```bash
 cd /path/to/RustyNES
 
-# Default: frames 310..=320, visible field only (~163k records per frame).
+# Default: frames 310..=320, visible field only (~82k records per frame).
 cargo test -p rustynes-test-harness \
     --release \
     --features test-roms,ppu-state-trace \
@@ -194,7 +204,7 @@ dot_range }` directly. All ranges are inclusive.
 
 ## Recording a reference trace from Mesen2
 
-### Approach A (default) — Lua script, per-scanline granularity
+### Approach A (default) — Lua script, per-frame granularity
 
 `scripts/mesen2_ppu_trace.lua` is the Mesen2-side reference-trace
 emitter. It produces a binary file with the SAME schema the
@@ -208,14 +218,16 @@ Setup:
 2. Load `tests/roms/accuracycoin/AccuracyCoin.nes` in Mesen2.
 3. **Tools** > **Script Window** > **File** > **Open** —
    navigate to `scripts/mesen2_ppu_trace.lua`.
-4. Edit the `CONFIG` table at the top of the script:
-   * `OUT_PATH` — where the `.bin` will be written
-     (e.g. `/tmp/mesen2_inc_4014.bin`).
-   * `START_FRAME` / `END_FRAME` — capture window. For
-     AccuracyCoin the test runner starts at ~frame 306; the
-     default `310..=350` window covers the first ~40 frames of
+4. Set the window through environment variables (the script's
+   `CONFIG` table reads them, with these defaults):
+   * `MESEN2_PPU_TRACE_OUT` — where the `.bin` will be written
+     (default `/tmp/mesen2_ppu_trace.bin`).
+   * `MESEN2_PPU_TRACE_START` / `MESEN2_PPU_TRACE_END` — capture
+     window. For AccuracyCoin the test runner starts at ~frame 306;
+     the default `310..=350` window covers the first ~40 frames of
      test execution.
-   * `SCANLINE_LO` / `SCANLINE_HI` — visible field is `0..=239`.
+   * `MESEN2_PPU_TRACE_START_PRESS_LO` / `_HI` — the frames Start is
+     held (default `300..=305`, the same as the RustyNES fixture).
 5. Press **F1** in the Script Window to arm the script.
 6. Press **Start** on the controller (in Mesen2's controller
    config or via your keyboard map) to launch the AccuracyCoin
@@ -223,18 +235,18 @@ Setup:
 7. When the `END_FRAME` is reached the script closes the file
    and logs the final record count.
 
-**Granularity caveat**: Mesen2's published Lua API (verified
-2026-05-20 against the docs at
-<https://www.mesen.ca/docs/apireference/enums.html>) does NOT
-expose a per-PPU-cycle event type. The finest granularity is
-`emu.eventType.scanline`, which fires once per scanline at dot 0.
-The script therefore emits ONE record per scanline (at dot 0).
-For per-dot-resolution diff against a RustyNES trace, the
-RustyNES side should be captured with a matching `dot_range:
-Some(0..=0)` filter.
+**Granularity caveat**: the script registers on
+`emu.eventType.endFrame` and emits ONE record per frame, at
+`(scanline=240, dot=0)` (see "Important caveats from Session-11"
+above). Capture the RustyNES side with a matching scanline window
+of `240..=240` and dot window of `0..=0` (the env-var preset above).
+This paragraph first said the script emitted one record per
+scanline through an `emu.eventType.scanline` callback; Session-11
+found that callback does not exist, and the script was changed to
+`endFrame`.
 
 Recommended `ppu_trace_diff` invocation when the Mesen2 side is
-per-scanline:
+per-frame:
 
 ```bash
 ./target/debug/ppu_trace_diff \
@@ -264,9 +276,7 @@ samples. Documented here as the escape hatch.
 
 ### Approach C (landed 2026-05-23) — Mesen2 source patch for `EventType::PpuCycle`
 
-For the v1.0.0-final brief
-(`~/.claude/plans/generate-a-new-plan-snug-starlight.md`
-Phase 0), a small Mesen2 C++ patch lands a new
+For the v1.0.0-final work (Phase 0 of its plan), a small Mesen2 C++ patch lands a new
 `EventType::PpuCycle` event that Lua scripts can register for to
 get TRUE per-PPU-cycle granularity (89342 events per NTSC frame).
 The patch is local to an **out-of-tree** working clone of upstream
@@ -430,13 +440,15 @@ every run, so latent corruption of the trace is detected.
 
 ## Future work
 
-* **Per-dot Mesen2 reference**: requires Mesen2 source-side
-  modifications. Deferred to v1.x.
+* **Per-dot Mesen2 reference**: Approach C above (2026-05-23)
+  gives a patched, out-of-tree build per-cycle events; no
+  committed script uses them yet.
 * **Compressed binary output**: tail of the trace file is
   highly compressible (most records differ from the prior by a
   handful of fields). LZ4 or gzip the binary out-of-band; the
   diff tool currently reads uncompressed only.
-* **In-place per-scanline RLE**: requires schema bump (v2). Use
-  reserved-flags bit 4 (TBD).
-* **Schema v2 with full per-record OAM**: see ADR 0005 §"Future
-  schema bumps".
+* **In-place per-scanline RLE**: requires a schema bump (the next
+  is v5). Use reserved-flags bit 4 (TBD).
+* **A schema with full per-record OAM**: see ADR 0005 §"Future
+  schema bumps" (which numbers it v2; versions 2-4 have since gone
+  to other fields, see "Schema versioning").

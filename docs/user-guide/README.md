@@ -9,6 +9,13 @@ debugger and tool panels that open
 directly as windows from the menu bar. Settings live in a TOML file under your OS's standard
 config directory (and most of them are also reachable from View → Settings…).
 
+New in v3.8.0 "Slipstream": race a recorded run as a translucent ghost, and
+same-seed and daily challenges (**Tools → Ghost Race**, desktop only; see
+[Ghost racing](../ghost-racing.md)); two new **Settings → Emulation** switches;
+and a status-bar notice, "Saving is off: load the game again", while a game
+runs on save memory that is not yours (see the
+[Menu reference](./menus.md#status-bar)).
+
 If you're a developer or contributor looking for implementation specs (CPU,
 PPU, APU, scheduler, testing strategy, etc.), see the rest of [`../`](../index.md)
 instead. This subdirectory only covers running the emulator.
@@ -19,15 +26,15 @@ instead. This subdirectory only covers running the emulator.
 |------|----------------|
 | [Getting started](./getting-started.md) | Install, system requirements, first launch, loading a ROM |
 | [Controls](./controls.md) | Default keyboard layout + how to rebind keys |
-| [Menu reference](./menus.md) | What every menu-bar / status-bar / Settings entry does |
+| [Menu reference](./menus.md) | What every menu-bar / status-bar / Settings entry does, including the Ghost Race window |
 | [Configuration](./configuration.md) | The `config.toml` schema, every key documented with defaults |
-| [Save states and rewind](./save-states-and-rewind.md) | F1 / F4 / F5, the 10 slots per ROM, where files live |
+| [Save states and rewind](./save-states-and-rewind.md) | F1 / F4 / F5, the 8 slots per ROM in the menu, where files live |
 | [Analysis tools](./analysis-tools.md) | Latency Oracle, RAM Atlas, Pixel Provenance, Audio Provenance, Divergence Lens — what each answers, and what it will not claim |
-| [Debugger](./debugger.md) | The `~` overlay tour: CPU, PPU, OAM, APU, memory, mapper, input panels, fps counter |
+| [Debugger](./debugger.md) | The Debug-menu panels: CPU, PPU, OAM, APU, memory, mapper, input panels, fps counter |
 | [Display and audio](./display-and-audio.md) | NTSC filter, aspect ratio, audio sample rate, region detection |
 | [Compatibility](./compatibility.md) | Supported mappers, known accuracy gaps, ROM-format support |
 | [Troubleshooting](./troubleshooting.md) | FAQ: no audio, wrong fps, black screen, save state errors |
-| [File locations](./file-locations.md) | Per-OS paths for config, saves, rewind state |
+| [File locations](./file-locations.md) | Per-OS paths for config, saves, movies and ghost-race runs |
 
 ## Quick reference (cheatsheet)
 

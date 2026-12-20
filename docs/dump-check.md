@@ -14,7 +14,10 @@ whether its header describes the cartridge, and whether its bytes are whole.
 Exit codes: **0** nothing found, **4** at least one finding, **1** an error
 before a report could be made (a file unreadable or over 64 MiB, a DAT or
 database that does not parse). 2 stays clap's usage error, 3 `verify`'s
-"no attestation" and 5 `speedrun`'s "the run did not finish".
+"no attestation" and 5 `speedrun`'s "the run did not finish". Exit 4 means "a
+finding" in every command that looks for one: `patch-regress` (a divergence),
+and since v3.8.0 `rustynes hazards` and `rustynes test-rom` (which also use 6
+for an emulation-epoch mismatch).
 
 **RustyNES ships no DAT and no database.** Both are files the user supplies:
 a No-Intro DAT (Logiqx XML, as DAT-o-MATIC exports it) and NewRisingSun's NES
@@ -141,8 +144,8 @@ The rules above were corrected by this run's first pass (120 frames, before
 the board list and the exemptions existed), which reported 25 behaviour
 findings, all false: boards that carry CHR-RAM beside CHR-ROM (TQROM, the
 Waixing clones, UNROM 512, multicarts) and CHR-ROM games that write a few
-bytes to the pattern tables by accident (1942: 96, Vs. Super Mario Bros.:
-129, Dragon Warrior: 16); and 9 size findings, the PlayChoice-10 data. The
+bytes to the pattern tables by accident (three games, writing 96, 129 and 16
+bytes); and 9 size findings, the PlayChoice-10 data. The
 mirroring disagreements fell from 42 to 3 once boards that switch their own
 mirroring were exempted, and the expansion-device ones from 105 to 2 once 0
 read as unspecified.

@@ -1,0 +1,181 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- v3.8.0. Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet src/FACTS-hazards.txt and the style sheets in src/, nothing else; every label checked against the fact sheet, corrections by hand. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">The power-on hazard finder</title>
+  <desc id="svg-desc">Concept drawing of rustynes hazards in RustyNES v3.8.0: running one ROM with frames or a movie across three concurrent threads for uninitialised RAM, open bus, and clock alignment, filtering out reads that come to nothing, and reporting hazards or no dependence found.</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1d4a75" stroke-width="1" opacity="0.55"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#1d4a75" stroke-width="1.5" opacity="0.95"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fc8ff"/>
+    </marker>
+  </defs>
+
+  <!-- Blueprint Background & Grid -->
+  <rect x="0" y="0" width="1400" height="860" fill="#0b2a4a"/>
+  <rect x="0" y="0" width="1400" height="860" fill="url(#grid-major)"/>
+
+  <!-- Outer Drawing Border -->
+  <rect x="20" y="20" width="1360" height="820" fill="none" stroke="#7fc8ff" stroke-width="1.5"/>
+
+  <!-- Header Left: Title & Command -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <text x="44" y="72" font-size="24" font-weight="700" fill="#e8eef6">The power-on hazard finder</text>
+    <text x="44" y="102" font-size="15" font-weight="600" fill="#7fc8ff">rustynes hazards</text>
+  </g>
+
+  <!-- Header Right: Concept Summary Box -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="440" y="36" width="920" height="106" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="460" y="60" font-size="13" font-weight="700" fill="#ffd27f">CONCEPT</text>
+    <text x="460" y="84" font-size="13.5" fill="#e8eef6">An emulator starts every program from the same state; a console does not.</text>
+    <text x="460" y="106" font-size="13.5" fill="#e8eef6">Its RAM holds whatever it holds, and its clocks can lie in several positions against each other.</text>
+    <text x="460" y="128" font-size="13.5" fill="#7fc8ff">The finder runs one ROM from several power-on states and reports whether the program depends on them.</text>
+  </g>
+
+  <!-- Column 1: Input -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="44" y="304" width="210" height="214" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="60" y="330" font-size="13" font-weight="700" fill="#ffd27f">INPUT</text>
+    <line x1="44" y1="342" x2="254" y2="342" stroke="#7fc8ff" stroke-width="1.5"/>
+
+    <rect x="60" y="358" width="178" height="44" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="149" y="385" font-size="14" font-weight="600" fill="#e8eef6" text-anchor="middle">One ROM</text>
+
+    <rect x="60" y="418" width="178" height="82" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="149" y="442" font-size="13.5" font-weight="600" fill="#e8eef6" text-anchor="middle">Program input</text>
+    <text x="149" y="466" font-size="13" fill="#7fc8ff" text-anchor="middle">frames (default 300)</text>
+    <text x="149" y="488" font-size="13" fill="#7fc8ff" text-anchor="middle">or a movie</text>
+  </g>
+
+  <!-- Fan-out Connectors: Input -> Three Threads -->
+  <g fill="none" stroke="#7fc8ff" stroke-width="1.5">
+    <line x1="254" y1="414" x2="284" y2="414"/>
+    <line x1="284" y1="274" x2="284" y2="563"/>
+    <line x1="284" y1="274" x2="328" y2="274" marker-end="url(#arrow)"/>
+    <line x1="284" y1="414" x2="328" y2="414" marker-end="url(#arrow)"/>
+    <line x1="284" y1="563" x2="328" y2="563" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- Column 2: Three Concurrent Causes -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="312" y="164" width="526" height="492" fill="none" stroke="#7fc8ff" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="330" y="190" font-size="13" font-weight="700" fill="#ffd27f">THREE CAUSES — CHECKED AT THE SAME TIME ON THREE THREADS</text>
+
+    <!-- Thread 1: Uninitialised RAM -->
+    <rect x="330" y="206" width="490" height="136" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="348" y="232" font-size="15" font-weight="700" fill="#e8eef6">1. Uninitialised RAM</text>
+    <rect x="712" y="214" width="92" height="26" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="758" y="232" font-size="13" fill="#7fc8ff" text-anchor="middle">Thread 1</text>
+    <text x="348" y="258" font-size="13.5" fill="#e8eef6">Reference run: RAM zeroed</text>
+    <text x="348" y="280" font-size="13.5" fill="#e8eef6">Against: RAM filled with $FF, then seeded noise</text>
+    <text x="348" y="300" font-size="13" fill="#7fc8ff">(4 patterns in all by default)</text>
+    <text x="348" y="324" font-size="13" fill="#ffd27f">When runs part, narrows down to the bytes that matter.</text>
+
+    <!-- Thread 2: Open bus -->
+    <rect x="330" y="358" width="490" height="112" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="348" y="384" font-size="15" font-weight="700" fill="#e8eef6">2. Open bus</text>
+    <rect x="712" y="366" width="92" height="26" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="758" y="384" font-size="13" fill="#7fc8ff" text-anchor="middle">Thread 2</text>
+    <text x="348" y="414" font-size="13.5" fill="#e8eef6">Reference run against runs with the open-bus</text>
+    <text x="348" y="438" font-size="13.5" fill="#e8eef6">value flipped to $FF, $55 and $AA.</text>
+
+    <!-- Thread 3: Clock alignment -->
+    <rect x="330" y="488" width="490" height="150" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="348" y="514" font-size="15" font-weight="700" fill="#e8eef6">3. Clock alignment</text>
+    <rect x="712" y="496" width="92" height="26" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="758" y="514" font-size="13" fill="#7fc8ff" text-anchor="middle">Thread 3</text>
+    <text x="348" y="542" font-size="13.5" fill="#e8eef6">Reference: PPU offset 0 and APU phase 0</text>
+    <text x="348" y="564" font-size="13.5" fill="#e8eef6">Against: every other PPU offset and APU phase</text>
+    <text x="348" y="586" font-size="13" fill="#7fc8ff">(7 compared on NTSC)</text>
+    <text x="348" y="612" font-size="13" fill="#ffd27f">Write streams are compared frame by frame.</text>
+  </g>
+
+  <!-- Collector Connectors: Three Threads -> Filter -->
+  <g fill="none" stroke="#7fc8ff" stroke-width="1.5">
+    <line x1="820" y1="274" x2="856" y2="274"/>
+    <line x1="820" y1="414" x2="856" y2="414"/>
+    <line x1="820" y1="563" x2="856" y2="563"/>
+    <line x1="856" y1="274" x2="856" y2="563"/>
+    <line x1="856" y1="414" x2="884" y2="414" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- Column 3: Filtered Out -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="886" y="308" width="184" height="214" fill="#08213b" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="902" y="334" font-size="13" font-weight="700" fill="#ffd27f">NOT REPORTED</text>
+    <line x1="886" y1="346" x2="1070" y2="346" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="902" y="370" font-size="13" fill="#e8eef6">Reads that come</text>
+    <text x="902" y="389" font-size="13" fill="#e8eef6">to nothing:</text>
+    <text x="902" y="418" font-size="13" fill="#7fc8ff">- dummy reads</text>
+    <text x="902" y="442" font-size="13" fill="#7fc8ff">- masked bits</text>
+    <text x="902" y="466" font-size="13" fill="#7fc8ff">- a byte saved</text>
+    <text x="914" y="486" font-size="13" fill="#7fc8ff">and put back</text>
+  </g>
+
+  <!-- Connector: Filter -> Report -->
+  <line x1="1070" y1="414" x2="1104" y2="414" stroke="#7fc8ff" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Column 4: Report (per cause) -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="1106" y="164" width="254" height="492" fill="#08213b" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="1122" y="190" font-size="13.5" font-weight="700" fill="#ffd27f">REPORT (PER CAUSE)</text>
+    <line x1="1106" y1="204" x2="1360" y2="204" stroke="#7fc8ff" stroke-width="1.5"/>
+
+    <!-- Outcome: HAZARD -->
+    <rect x="1122" y="220" width="222" height="136" fill="#0e3459" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="1136" y="246" font-size="15" font-weight="700" fill="#ffd27f">HAZARD</text>
+    <text x="1136" y="270" font-size="13" fill="#e8eef6">Read at fault:</text>
+    <text x="1146" y="292" font-size="13" fill="#7fc8ff">- address</text>
+    <text x="1146" y="312" font-size="13" fill="#7fc8ff">- program counter</text>
+    <text x="1146" y="332" font-size="13" fill="#7fc8ff">- frame and cycle</text>
+
+    <!-- OR Separator -->
+    <line x1="1140" y1="374" x2="1208" y2="374" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="1233" y="379" font-size="13" font-weight="700" fill="#7fc8ff" text-anchor="middle">OR</text>
+    <line x1="1258" y1="374" x2="1326" y2="374" stroke="#7fc8ff" stroke-width="1.5"/>
+
+    <!-- Outcome: Clean -->
+    <rect x="1122" y="394" width="222" height="64" fill="#0e3459" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="1233" y="431" font-size="14" font-weight="600" fill="#e8eef6" text-anchor="middle">"no dependence found"</text>
+
+    <!-- Output Format & Exit Codes -->
+    <rect x="1122" y="476" width="222" height="162" fill="#061c33" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="1136" y="502" font-size="13" font-weight="700" fill="#ffd27f">FORMAT</text>
+    <text x="1136" y="524" font-size="13.5" fill="#e8eef6">Text, JSON, or both</text>
+    <line x1="1136" y1="542" x2="1330" y2="542" stroke="#1d4a75" stroke-width="1.5"/>
+    <text x="1136" y="566" font-size="13" font-weight="700" fill="#ffd27f">EXIT CODE</text>
+    <text x="1136" y="592" font-size="13.5" fill="#e8eef6">0 — no hazard</text>
+    <text x="1136" y="618" font-size="13.5" fill="#ffd27f">4 — at least one hazard</text>
+  </g>
+
+  <!-- Bottom-Left: Scope Caveat -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="44" y="714" width="820" height="96" fill="#08213b" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="64" y="744" font-size="13" font-weight="700" fill="#ffd27f">NOTE</text>
+    <text x="64" y="778" font-size="15" font-weight="600" fill="#e8eef6">A clean report is not a certificate: it covers these runs only.</text>
+  </g>
+
+  <!-- Bottom-Right: Blueprint Title Block -->
+  <g font-family="Inter, Helvetica, Arial, sans-serif">
+    <rect x="900" y="690" width="460" height="120" fill="#08213b" stroke="#e8eef6" stroke-width="1.5"/>
+    <line x1="900" y1="750" x2="1360" y2="750" stroke="#e8eef6" stroke-width="1.5"/>
+    <line x1="1140" y1="750" x2="1140" y2="810" stroke="#e8eef6" stroke-width="1.5"/>
+
+    <text x="916" y="712" font-size="13" fill="#7fc8ff">DRAWING TITLE</text>
+    <text x="916" y="738" font-size="17" font-weight="700" fill="#e8eef6">The power-on hazard finder</text>
+
+    <text x="916" y="772" font-size="13" fill="#7fc8ff">DRAWING TYPE</text>
+    <text x="916" y="796" font-size="14" fill="#e8eef6">Concept drawing</text>
+
+    <text x="1156" y="772" font-size="13" fill="#7fc8ff">PROJECT</text>
+    <text x="1156" y="796" font-size="14" font-weight="700" fill="#ffd27f">RustyNES v3.8.0</text>
+  </g>
+</svg>

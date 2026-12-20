@@ -1,0 +1,10 @@
+# Common drawing rules
+- Output: one standalone SVG file (no external references, no scripts, no embedded raster images), real <text> labels,
+  font-family "Inter, Helvetica, Arial, sans-serif", minimum font size 13px, a <title> and a <desc>.
+- Canvas: width 1400, height between 700 and 900, viewBox matching.
+- Use ONLY the labels and facts in the fact sheet. Do not add numbers, names, versions or claims that are not in it.
+- No game art, no game characters, no Nintendo or vendor logos, no imitation of any emulator's look, no screenshots.
+- No text may be crossed, touched or covered by any line, arrow, box border or other text. Keep at least 8px clear
+  around every label. Route arrows around labels. Check this yourself before finishing.
+- Colour must not rely on red versus green alone; keep strong contrast for every label.
+- Do not create or modify any file except the one SVG named in the request.
