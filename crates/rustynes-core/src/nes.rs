@@ -107,8 +107,11 @@ pub struct PowerOnConfig {
 ///   model puts it rather than advanced by a guessed amount.
 /// - A warm reset under [`Self::Famicom`] leaves the PPU untouched. The APU,
 ///   DMA unit and cartridge reset exactly as under [`Self::Nes`].
-/// - The NES-101 top-loader shares the Famicom's reset wiring, but `NESdev` does
-///   not document its power-on lead, so it is not offered as a separate model.
+/// - A warm reset under [`Self::Nes`] resets the PPU's registers and, since
+///   v3.8.0, restarts its picture ([`rustynes_ppu::Ppu::reset`]).
+/// - The NES-101 top-loader shares the Famicom's reset wiring, so
+///   [`Self::Famicom`] is its Reset button too. `NESdev` does not document its
+///   power-on lead, so it is not offered as a separate model.
 ///
 /// **Off by default.** [`Self::Nes`] is the model every release before v2.9.8
 /// emulated, so the default build is byte-identical. The selection is a
@@ -125,6 +128,17 @@ pub enum ConsoleModel {
     /// Famicom: the PPU is never held in reset, so it leaves its warm-up before
     /// the CPU starts and ignores the Reset button.
     Famicom,
+}
+
+impl ConsoleModel {
+    /// Whether the Reset button resets the PPU with the CPU.
+    #[must_use]
+    pub const fn resets_ppu(self) -> bool {
+        match self {
+            Self::Nes => true,
+            Self::Famicom => false,
+        }
+    }
 }
 
 /// v1.1.0 beta.2 (Workstream C, T-110-C2) — one cycle-trace record.
@@ -356,14 +370,17 @@ impl Nes {
         self.bus.ram.as_mut()
     }
 
-    /// Returns a reference to the cartridge SRAM (if any).
+    /// Returns a reference to the cartridge SRAM (if any), or to the
+    /// 2 KiB of a Vs. System's CPU board where the cartridge has none (v3.8.0). Where
+    /// it has some, as an MMC1's 8 KiB, the game reaches the first 2 KiB. Empty for
+    /// the two consoles of a `DualSystem`, whose RAM is shared.
     pub fn sram(&self) -> &[u8] {
-        self.bus.mapper.sram()
+        self.bus.sram()
     }
 
     /// Returns a mutable reference to the cartridge SRAM (if any).
     pub fn sram_mut(&mut self) -> &mut [u8] {
-        self.bus.mapper.sram_mut()
+        self.bus.sram_mut()
     }
 
     /// v3.7.2 — where [`Self::sram`] sits on the CPU bus at power-on: the
@@ -372,7 +389,7 @@ impl Nes {
     /// mapper 199 (FS309) answers `($5000, 12 KiB)`.
     #[must_use]
     pub fn sram_cpu_window(&self) -> (u16, usize) {
-        self.bus.mapper.sram_cpu_window()
+        self.bus.sram_cpu_window()
     }
 
     /// v2.9.6 — the cartridge's non-volatile data, what a battery save
@@ -382,12 +399,12 @@ impl Nes {
     /// [`Self::has_battery`]. `sram()` stays the `$6000` RAM that memory maps
     /// describe. See `Mapper::save_data`.
     pub fn save_data(&self) -> &[u8] {
-        self.bus.mapper.save_data()
+        self.bus.save_data()
     }
 
     /// Mutable [`Self::save_data`], for loading a save.
     pub fn save_data_mut(&mut self) -> &mut [u8] {
-        self.bus.mapper.save_data_mut()
+        self.bus.save_data_mut()
     }
 
     /// v3.4.0 — whether a battery file of `len` bytes is one this cartridge
@@ -396,7 +413,7 @@ impl Nes {
     /// checks it before reading a file in full. See `Mapper::accepts_save_len`.
     #[must_use]
     pub fn accepts_save_len(&self, len: usize) -> bool {
-        self.bus.mapper.accepts_save_len(len)
+        self.bus.accepts_save_len(len)
     }
 
     /// v3.4.0 — load a battery file into [`Self::save_data`]. Returns
@@ -405,13 +422,13 @@ impl Nes {
     /// layout is handled in the board and not in each frontend. See
     /// `Mapper::load_save_data`.
     pub fn load_save_data(&mut self, bytes: &[u8]) -> bool {
-        self.bus.mapper.load_save_data(bytes)
+        self.bus.load_save_data(bytes)
     }
 
     /// v2.9.6 — return the save data to a never-saved cartridge: zeroed RAM,
     /// or the flash image as loaded.
     pub fn clear_save_data(&mut self) {
-        self.bus.mapper.clear_save_data();
+        self.bus.clear_save_data();
     }
 
     /// Whether the cartridge's save data may have changed since the last
@@ -419,7 +436,7 @@ impl Nes {
     /// (the caller then compares bytes). See `Mapper::is_save_data_dirty`.
     #[must_use]
     pub fn is_save_data_dirty(&self) -> Option<bool> {
-        self.bus.mapper.is_save_data_dirty()
+        self.bus.is_save_data_dirty()
     }
 
     /// Mark the cartridge's save data clean. See `Mapper::clear_save_data_dirty`.
@@ -776,7 +793,9 @@ impl Nes {
         Ok(nes)
     }
 
-    /// Reset (warm boot). Preserves WRAM; reloads PC from `$FFFC/D`.
+    /// The Reset button (warm boot). Preserves WRAM; reloads PC from `$FFFC/D`.
+    /// On [`ConsoleModel::Nes`] the PPU is reset as well ([`rustynes_ppu::Ppu::reset`]);
+    /// on [`ConsoleModel::Famicom`] it runs on.
     pub fn reset(&mut self) {
         // v2.4.0 item B — a warm reset lands somewhere else on the timeline, so a
         // reconstructed call stack and the access counters describe a run that no
@@ -788,11 +807,21 @@ impl Nes {
         {
             self.logs_mid_frame = false;
         }
+        let resets_ppu = self.console_model().resets_ppu();
         self.bus.reset();
+        if resets_ppu {
+            self.bus.restart_ppu_clock(self.cpu.master_clock());
+        }
         self.cpu.reset(&mut self.bus);
+        // The PPU has started the picture over, and the CPU's reset cycles ran
+        // it across the line into the first frame. That is not a frame end, so
+        // the next `run_frame` runs a whole one.
+        if resets_ppu {
+            self.bus.drop_frame_end();
+        }
     }
 
-    /// Power-cycle (cold boot). Zeroes WRAM, re-rolls phase, reloads vectors.
+    /// Power-cycle (cold boot). Zeroes WRAM, restarts both clocks, reloads vectors.
     ///
     /// A cold boot of the CONSOLE, not of its configuration. The PPU and the
     /// APU are rebuilt to their power-on state, and since v2.9.8 every host
@@ -4407,6 +4436,27 @@ mod tests {
         rom
     }
 
+    /// The PPU's section and its body each name a version. Two are read since v3.8.0,
+    /// so they have to agree.
+    #[test]
+    fn a_ppu_section_that_disagrees_with_its_body_is_refused() {
+        let mut nes = Nes::from_rom(&synth_nrom(16, 8)).unwrap();
+        for mut state in [nes.snapshot(), {
+            let mut slim = Vec::new();
+            nes.snapshot_core_into(&mut slim);
+            slim
+        }] {
+            nes.restore(&state).unwrap();
+            let at = state.windows(4).position(|w| w == b"PPU ").unwrap() + 4;
+            assert_eq!(state[at], rustynes_ppu::PPU_SNAPSHOT_VERSION);
+            state[at] = rustynes_ppu::PPU_SNAPSHOT_MIN_VERSION;
+            assert!(matches!(
+                nes.restore(&state),
+                Err(SnapshotError::SectionInvalid { .. })
+            ));
+        }
+    }
+
     #[test]
     fn a_restored_cpu_ppu_clock_skew_is_rejected() {
         // v2.7.0: the fuzz target's first timeout. A `ppu_clock` restored far
@@ -5037,6 +5087,157 @@ mod tests {
         assert_eq!(fc.bus().ppu().debug_registers()[..2], [0x90, 0x01]);
     }
 
+    /// v3.8.0 (`T-PPU-WARM-RESET`): where the PPU stands after the Reset
+    /// button, on each console, from the start of a frame and from its middle.
+    /// A front-loading NES starts the picture over and stands where it does
+    /// after power-on; on a Famicom the PPU runs on, so it has only moved by the
+    /// cycles of the CPU's own reset.
+    #[test]
+    fn reset_restarts_the_picture_on_an_nes_and_not_on_a_famicom() {
+        let rom = one_shot_ppu_write_rom();
+        for model in [ConsoleModel::Nes, ConsoleModel::Famicom] {
+            for into_the_frame in [0_u64, 5_000, 20_000, 28_500] {
+                let mut nes = Nes::from_rom(&rom).expect("boot");
+                nes.set_console_model(model);
+                run_frames(&mut nes, 4);
+                let start = nes.cycle();
+                while nes.cycle() < start + into_the_frame {
+                    nes.step_instruction();
+                }
+                let position = |nes: &Nes| {
+                    let ppu = nes.bus().ppu();
+                    i64::from(ppu.scanline()) * 341 + i64::from(ppu.dot())
+                };
+                let (frame, at, cycle) = (nes.frame(), position(&nes), nes.cycle());
+                nes.reset();
+                let moved = position(&nes) - at;
+                let ran = i64::try_from((nes.cycle() - cycle) * 3).unwrap();
+                assert_eq!(nes.frame(), frame, "the frame count");
+                match model {
+                    ConsoleModel::Nes => {
+                        let fresh = Nes::from_rom(&rom).expect("boot");
+                        assert_eq!(position(&nes), position(&fresh));
+                    }
+                    // The reset spends nine CPU cycles of the master clock
+                    // and counts eight of them (`Cpu::reset`).
+                    ConsoleModel::Famicom => assert_eq!(moved, ran + 3),
+                }
+
+                // The next call runs to the end of the frame, not to a frame
+                // end that fell inside the reset.
+                let (left, before) = (341 * 262 - position(&nes), nes.cycle());
+                nes.run_frame();
+                assert_eq!(nes.frame(), frame + 1);
+                let ran = i64::try_from((nes.cycle() - before) * 3).unwrap();
+                assert!((ran - left).abs() < 60, "{model:?}: {ran} of {left} dots");
+            }
+        }
+    }
+
+    /// An FME-7 image (CPU-cycle IRQ counter running, frame IRQ on, PPU left
+    /// alone) for `region`, NES 2.0 byte 12.
+    fn cycle_counting_rom(region: u8) -> Vec<u8> {
+        let mut rom = vec![0xEA_u8; 16 + 32 * 1024 + 8 * 1024];
+        rom[..16].copy_from_slice(b"NES\x1A\x02\x01\x50\x48\0\0\0\0\0\0\0\0");
+        rom[12] = region;
+        let last = 16 + 24 * 1024;
+        // SEI; registers $E, $F = $FF (counter), $D = $81 (count, IRQ on);
+        // $4015 = $0F, $4000 = $BF, $4003 = $08 (a pulse); JMP *
+        let mut code = vec![0x78_u8];
+        for (register, value) in [(0x0E, 0xFF), (0x0F, 0xFF), (0x0D, 0x81)] {
+            code.extend([0xA9, register, 0x8D, 0x00, 0x80]);
+            code.extend([0xA9, value, 0x8D, 0x00, 0xA0]);
+        }
+        for (port, value) in [(0x15, 0x0F), (0x00, 0xBF), (0x03, 0x08)] {
+            code.extend([0xA9, value, 0x8D, port, 0x40]);
+        }
+        let here = 0xE000 + u16::try_from(code.len()).unwrap();
+        code.push(0x4C);
+        code.extend(here.to_le_bytes());
+        rom[last..last + code.len()].copy_from_slice(&code);
+        rom[last + 0x1FFC..last + 0x1FFE].copy_from_slice(&[0x00, 0xE0]);
+        rom
+    }
+
+    /// v3.8.0 (`T-PPU-WARM-RESET`): restarting the PPU's clock. PAL is the
+    /// region with a part of a dot to lose (16 master clocks to a CPU cycle, 5
+    /// to a dot), so each reset there meets another one.
+    ///
+    /// 1. The clock moves forward, and by one dot at most.
+    /// 2. The two clocks and the picture then stand as after power-on.
+    /// 3. Nothing but the PPU notices. The same run on a Famicom, where the PPU
+    ///    clock is left alone, has the same APU, the same mapper IRQ counter and
+    ///    the same cycle count, frame after frame.
+    #[test]
+    fn restarting_the_ppu_clock_moves_nothing_but_the_ppu() {
+        let section = |nes: &Nes, tag: [u8; 4]| {
+            let state = nes.snapshot();
+            let (_h, body_off) = save_state::parse_header(&state).unwrap();
+            save_state::SectionIter::new(&state[body_off..])
+                .map(Result::unwrap)
+                .find(|s| s.tag == tag)
+                .map(|s| s.body.to_vec())
+                .expect("the section")
+        };
+        for (region, dot) in [(0_u8, 4_u64), (1, 5), (3, 5)] {
+            let rom = cycle_counting_rom(region);
+            let mut nes = Nes::from_rom(&rom).expect("boot");
+            let mut famicom = Nes::from_rom(&rom).expect("boot");
+            famicom.set_console_model(ConsoleModel::Famicom);
+            let stand = |nes: &Nes| {
+                let ppu = nes.bus().ppu();
+                let owed = nes.cpu.master_clock() - nes.bus().ppu_clock_for_test();
+                (owed, ppu.scanline(), ppu.dot())
+            };
+            let at_power_on = stand(&nes);
+            let mut lost = alloc::collections::BTreeSet::new();
+            for round in 0..40_u32 {
+                for _ in 0..500 + round {
+                    nes.step_instruction();
+                    famicom.step_instruction();
+                }
+                let owed = stand(&nes).0;
+                assert!((1..=dot).contains(&owed), "region {region}: {owed}");
+                lost.insert(owed);
+                nes.reset();
+                famicom.reset();
+                assert_eq!(stand(&nes), at_power_on, "region {region}");
+                assert_eq!(nes.cycle(), famicom.cycle());
+                for tag in [save_state::tag::APU, save_state::tag::MAP] {
+                    assert_eq!(section(&nes, tag), section(&famicom, tag));
+                }
+            }
+            assert_ne!(
+                section(&nes, save_state::tag::PPU),
+                section(&famicom, save_state::tag::PPU),
+                "control: the PPUs do stand apart"
+            );
+            if region == 1 {
+                assert!(lost.len() > 1, "PAL: several parts of a dot: {lost:?}");
+            }
+        }
+    }
+
+    /// The same ROM, inputs and reset give the same machine.
+    #[test]
+    fn a_reset_replays_the_same_way() {
+        let rom = one_shot_ppu_write_rom();
+        for model in [ConsoleModel::Nes, ConsoleModel::Famicom] {
+            let run = || {
+                let mut nes = Nes::from_rom(&rom).expect("boot");
+                nes.set_console_model(model);
+                for f in 0..12 {
+                    if f == 5 {
+                        nes.reset();
+                    }
+                    nes.run_frame();
+                }
+                (nes.cycle(), nes.snapshot())
+            };
+            assert!(run() == run(), "{model:?}: two runs differ");
+        }
+    }
+
     #[test]
     fn nes_run_frame_completes_and_returns_framebuffer() {
         let rom = synth_nrom(16, 8);
@@ -5647,12 +5848,15 @@ mod tests {
         nes.run_frame();
         let current = nes.snapshot();
         let (_h, body_off) = save_state::parse_header(&current).unwrap();
-        for (delta, words) in [(-1i16, "older release"), (1, "newer release")] {
+        for (ppu_version, words) in [
+            (rustynes_ppu::PPU_SNAPSHOT_MIN_VERSION - 1, "older release"),
+            (rustynes_ppu::PPU_SNAPSHOT_VERSION + 1, "newer release"),
+        ] {
             let mut patched = current[..body_off].to_vec();
             for s in save_state::SectionIter::new(&current[body_off..]) {
                 let s = s.unwrap();
                 let version = if s.tag == save_state::tag::PPU {
-                    u8::try_from(i16::from(s.version) + delta).unwrap()
+                    ppu_version
                 } else {
                     s.version
                 };
@@ -5666,6 +5870,60 @@ mod tests {
             );
             assert!(text.contains(words), "{text}");
         }
+    }
+
+    /// v3.8.0 (`T-PPU-POWER-ON-PARITY`): a v3.7.6 state still loads, and goes
+    /// on skipping the dot on the frames it would have skipped it on. The state
+    /// is rebuilt here as v3.7.6 wrote it: PPU section 13, without the toggle.
+    #[test]
+    fn a_v3_7_6_state_keeps_the_parity_it_ran_with() {
+        // LDA #$08; STA $2001 in a loop: background on, after the warm-up.
+        let mut rom = synth_nrom(16, 8);
+        rom[16..16 + 8].copy_from_slice(&[0xA9, 0x08, 0x8D, 0x01, 0x20, 0x4C, 0x00, 0x80]);
+        rom[16 + 0x3FFC] = 0x00;
+        rom[16 + 0x3FFD] = 0x80;
+        let mut nes = Nes::from_rom(&rom).expect("parse + boot");
+        // The length of each of the next four frames in dots: three per CPU
+        // cycle, less what the last instruction ran into the frame after.
+        let lengths = |nes: &mut Nes| {
+            [(); 4].map(|()| {
+                let before = nes.cycle() * 3 - u64::from(nes.bus().ppu().dot());
+                nes.run_frame();
+                assert_eq!(nes.bus().ppu().scanline(), 0);
+                nes.cycle() * 3 - u64::from(nes.bus().ppu().dot()) - before
+            })
+        };
+        for _ in 0..4 {
+            nes.run_frame();
+        }
+        let state = nes.snapshot();
+        let (_h, body_off) = save_state::parse_header(&state).unwrap();
+        let mut old = state[..body_off].to_vec();
+        for s in save_state::SectionIter::new(&state[body_off..]) {
+            let s = s.unwrap();
+            if s.tag == save_state::tag::PPU {
+                let mut body = s.body[..s.body.len() - 1].to_vec();
+                body[0] = 13;
+                save_state::write_section(&mut old, s.tag, 13, &body);
+            } else {
+                save_state::write_section(&mut old, s.tag, s.version, s.body);
+            }
+        }
+        let frame = nes.frame();
+        let ours = lengths(&mut nes);
+        nes.restore(&old).expect("a v3.7.6 state loads");
+        assert_eq!(nes.frame(), frame);
+        let theirs = lengths(&mut nes);
+        let short = 341 * 262 - 1;
+        // The frame in progress is number `frame`, and v3.7.6 skips in the odd
+        // ones.
+        let expected = core::array::from_fn(|i| short + (frame + i as u64 + 1) % 2);
+        assert_eq!(theirs, expected, "skips when the frame number is odd");
+        assert_eq!(
+            [ours[1], ours[2]],
+            [theirs[0], theirs[1]],
+            "this build: the others"
+        );
     }
 
     /// v2.7.4 (frontend audit MOB-08): a load that fails leaves the machine as

@@ -277,9 +277,10 @@ fn input_device_state_types_constructible() {
 fn duck_hunt_zapper_shot_can_score() {
     use rustynes_core::Buttons;
 
-    // The target box centre on the light-test frame for this deterministic
-    // replay, found with `zapper_light_probe`.
-    const AIM: (u16, u16) = (93, 156);
+    fn luma(fb: &[u8], pixel: usize) -> u64 {
+        let p = &fb[pixel * 4..pixel * 4 + 3];
+        (77 * u64::from(p[0]) + 150 * u64::from(p[1]) + 29 * u64::from(p[2])) >> 8
+    }
 
     // Bottom-right of the play area, where Duck Hunt renders SCORE. Counting
     // bright pixels over the digits detects "not all zeroes" without decoding
@@ -288,12 +289,7 @@ fn duck_hunt_zapper_shot_can_score() {
         let mut ink = 0u64;
         for y in 200..232usize {
             for x in 184..248usize {
-                let idx = (y * 256 + x) * 4;
-                let luma = (77 * u64::from(fb[idx])
-                    + 150 * u64::from(fb[idx + 1])
-                    + 29 * u64::from(fb[idx + 2]))
-                    >> 8;
-                if luma >= 0x80 {
+                if luma(fb, y * 256 + x) >= 0x80 {
                     ink += 1;
                 }
             }
@@ -309,44 +305,70 @@ fn duck_hunt_zapper_shot_can_score() {
         return;
     };
 
-    let mut nes = Nes::from_rom(&bytes).expect("rom parses");
-    assert!(
-        nes.zapper_temporal_light(),
-        "this test asserts the SHIPPED default; it is meaningless if the \
-         beam-relative model is off"
-    );
-    let mut discard = vec![0.0f32; 8192];
-
-    // Title -> gameplay. Exactly ONE Start press: holding it into gameplay
-    // pauses the game, which looks identical to "the Zapper is ignored".
-    for f in 0..1000u32 {
-        nes.set_buttons(
-            0,
-            if (60..66).contains(&f) {
-                Buttons::START
-            } else {
-                Buttons::empty()
-            },
+    // One round shot at `aim`: the score's ink before and after, and the centre
+    // of the first target box. The light test blacks the screen out except for
+    // a 32x32 white box over the duck.
+    let shoot = |aim: (u16, u16)| {
+        let mut nes = Nes::from_rom(&bytes).expect("rom parses");
+        assert!(
+            nes.zapper_temporal_light(),
+            "this test asserts the SHIPPED default; it is meaningless if the \
+             beam-relative model is off"
         );
-        nes.set_zapper(1, AIM.0, AIM.1, false);
-        nes.run_frame();
-        let _ = nes.drain_audio_into(&mut discard);
-    }
-    let ink_before = score_ink(nes.framebuffer());
+        let mut discard = vec![0.0f32; 8192];
 
-    // Pulse the trigger; the round's ducks cross the aim point.
-    for f in 0..260u32 {
-        nes.set_buttons(0, Buttons::empty());
-        nes.set_zapper(1, AIM.0, AIM.1, f % 40 < 6);
-        nes.run_frame();
-        let _ = nes.drain_audio_into(&mut discard);
-    }
-    let ink_after = score_ink(nes.framebuffer());
+        // Title -> gameplay. Exactly ONE Start press: holding it into gameplay
+        // pauses the game, which looks identical to "the Zapper is ignored".
+        for f in 0..1000u32 {
+            nes.set_buttons(
+                0,
+                if (60..66).contains(&f) {
+                    Buttons::START
+                } else {
+                    Buttons::empty()
+                },
+            );
+            nes.set_zapper(1, aim.0, aim.1, false);
+            nes.run_frame();
+            let _ = nes.drain_audio_into(&mut discard);
+        }
+        let ink_before = score_ink(nes.framebuffer());
+
+        // Pulse the trigger; the round's ducks cross the aim point.
+        let mut target = None;
+        for f in 0..260u32 {
+            nes.set_buttons(0, Buttons::empty());
+            nes.set_zapper(1, aim.0, aim.1, f % 40 < 6);
+            nes.run_frame();
+            let _ = nes.drain_audio_into(&mut discard);
+            if target.is_some() {
+                continue;
+            }
+            let fb = nes.framebuffer();
+            let lit: Vec<usize> = (0..256 * 240).filter(|&p| luma(fb, p) > 0x10).collect();
+            if lit.len() == 32 * 32 {
+                let centre = |coord: fn(usize) -> usize| {
+                    let sum: usize = lit.iter().map(|&p| coord(p)).sum();
+                    u16::try_from(sum / lit.len()).expect("on screen")
+                };
+                target = Some((centre(|p| p % 256), centre(|p| p / 256)));
+            }
+        }
+        (ink_before, score_ink(nes.framebuffer()), target)
+    };
+
+    // The target's place depends on the frame timing, which the game draws its
+    // random numbers from, so it is looked up rather than recorded: a first
+    // round aims into a corner, misses, and shows where the box is. A recorded
+    // point went stale when v3.8.0 corrected the power-on frame parity.
+    let (before, after, target) = shoot((0, 239));
+    assert_eq!(after, before, "a shot into the corner must not score");
+    let aim = target.expect("the light test draws a target box");
+    let (ink_before, ink_after, _) = shoot(aim);
 
     assert_ne!(
         ink_after, ink_before,
-        "Duck Hunt's score never changed: the Zapper shot was discarded before \
-         hit-testing (the v2.2.3-v2.3.5 frame-granular light model), or the \
-         replay drifted off the round this fixture pins"
+        "Duck Hunt's score never changed: the Zapper shot at {aim:?} was discarded \
+         before hit-testing (the v2.2.3-v2.3.5 frame-granular light model)"
     );
 }

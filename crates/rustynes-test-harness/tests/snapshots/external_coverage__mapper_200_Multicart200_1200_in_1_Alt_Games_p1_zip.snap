@@ -8,6 +8,6 @@ frames=1141
 fb_bytes=245760
 cycles=33949775
 audio_samples=836505
-audio_fnv1a64=f15062b8eb0be01f
+audio_fnv1a64=b006af6d39330c5e
 checkpoint f900 fb_fnv1a64=b9bf35081a96a0cd
 checkpoint f1100 fb_fnv1a64=108e1e614d82efef

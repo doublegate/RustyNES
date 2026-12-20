@@ -180,9 +180,14 @@
 # of them: `--upstream-commit a4807f1`). Anything the tool cannot identify it
 # REFUSES to emit a row for, and says why on stderr.
 #
+# v3.8.0 (`T-PPU-POWER-ON-PARITY`): `settles_frame` re-measured for 12 rows. The
+# PPU's odd-frame skip moved to the other frames, so a test that waits for a
+# frame of one parity starts a frame or more earlier or later. No ROM changed,
+# and every `entry`, `result_addr` and `oracle_verdict` re-measured the same.
+#
 # rom	enc_suite	enc_test	result_addr	entry	oracle_verdict	settles_frame	upstream_commit
-advanced-sprite-eval-frozen-oam2-increment	21	2	0x0493	Frozen OAM2 Increment	Pass	104	a4807f1
-advanced-sprite-eval-misaligned-oam2-address	21	3	0x0495	Misaligned OAM2 Address	Pass	82	a4807f1
+advanced-sprite-eval-frozen-oam2-increment	21	2	0x0493	Frozen OAM2 Increment	Pass	106	a4807f1
+advanced-sprite-eval-misaligned-oam2-address	21	3	0x0495	Misaligned OAM2 Address	Pass	78	a4807f1
 apu-reg-activation	13	6	0x045C	APU Register Activation	PassWithCode(2)	34	a4807f1
 controller-strobing	13	7	0x045F	Controller Strobing	Pass	28	a4807f1
 cpu-open-bus	0	6	0x0407	Dummy write cycles	Pass	31	a4807f1
@@ -197,21 +202,21 @@ implied-dummy-reads	14	1	0x046D	Implied Dummy Reads	Pass	62	a4807f1
 internal-data-bus	14	4	0x0490	Internal Data Bus	Pass	27	a4807f1
 nmi-overlap-brk	11	1	0x0462	NMI Overlap BRK	Pass	81	a4807f1
 open-bus	0	7	0x0408	Open Bus	Pass	28	a4807f1
-ppu-misc-2004-stress	19	5	0x048C	$2004 Stress Test	Pass	100	a4807f1
-ppu-misc-2007-stress	19	6	0x048E	$2007 Stress Test	Pass	395	a4807f1
-ppu-misc-ale-read	20	3	0x0491	ALE + Read	Pass	61	a4807f1
-ppu-misc-bg-serial-in	20	2	0x0487	BG Serial In	Pass	60	a4807f1
-ppu-misc-hybrid-addresses	20	4	0x0492	Hybrid Addresses	Pass	50	a4807f1
+ppu-misc-2004-stress	19	5	0x048C	$2004 Stress Test	Pass	108	a4807f1
+ppu-misc-2007-stress	19	6	0x048E	$2007 Stress Test	Pass	393	a4807f1
+ppu-misc-ale-read	20	3	0x0491	ALE + Read	Pass	60	a4807f1
+ppu-misc-bg-serial-in	20	2	0x0487	BG Serial In	Pass	58	a4807f1
+ppu-misc-hybrid-addresses	20	4	0x0492	Hybrid Addresses	Pass	48	a4807f1
 ppu-misc-sprites-on-scanline-0	21	0	0x0484	Sprites On Scanline 0	PassWithCode(1)	36	a4807f1
-ppu-misc-stale-bg-shift-regs	20	1	0x0483	Stale BG Shift Registers	Pass	93	a4807f1
-ppu-misc-stale-sprite-shift-regs	21	1	0x048F	Stale Sprite Shift Regs	Pass	135	a4807f1
+ppu-misc-stale-bg-shift-regs	20	1	0x0483	Stale BG Shift Registers	Pass	95	a4807f1
+ppu-misc-stale-sprite-shift-regs	21	1	0x048F	Stale Sprite Shift Regs	Pass	138	a4807f1
 sh-sha-93	9	0	0x0446	$93   SHA indirect,Y	PassWithCode(1)	27	a4807f1
 sh-sha-9F	9	1	0x0447	$9F   SHA absolute,Y	PassWithCode(1)	27	a4807f1
 sh-shs-9B	9	2	0x0448	$9B   SHS absolute,Y	PassWithCode(1)	27	a4807f1
 sh-shx-9E	9	4	0x044A	$9E   SHX absolute,Y	Pass	27	a4807f1
 sh-shy-9C	9	3	0x0449	$9C   SHY absolute,X	Pass	27	a4807f1
-sprite-eval-2002-flag-timing	18	2	0x048D	$2002 flag timing	Pass	80	a4807f1
+sprite-eval-2002-flag-timing	18	2	0x048D	$2002 flag timing	Pass	82	a4807f1
 sprite-eval-arbitrary-sprite-zero	18	5	0x0458	Arbitrary Sprite zero	Fail(1)	30	a4807f1
-sprite-eval-misaligned-oam	18	6	0x045A	Misaligned OAM behavior	Pass	167	a4807f1
-sprite-eval-oam-corruption	18	7	0x047B	OAM Corruption	Pass	105	a4807f1
+sprite-eval-misaligned-oam	18	6	0x045A	Misaligned OAM behavior	Pass	192	a4807f1
+sprite-eval-oam-corruption	18	7	0x047B	OAM Corruption	Pass	108	a4807f1
 sprite-zero-hit-behavior	18	1	0x0457	Sprite 0 Hit behavior	Fail(1)	29	a4807f1

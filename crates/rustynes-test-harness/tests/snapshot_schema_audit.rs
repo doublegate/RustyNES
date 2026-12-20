@@ -693,6 +693,16 @@ const CHIPS: &[Chip] = &[
                 "derived: drained by `pump_comms` after every stepped instruction, so it is \
                  clear at any point a snapshot can be taken",
             ),
+            (
+                "vs_4016_cycle",
+                "derived: read only with `vs_4016_bit1_dirty` set, by the same drain, which \
+                 keeps it in the levels the dual container serializes",
+            ),
+            (
+                "vs_4016_first",
+                "derived: the first write of an instruction that writes twice, taken by the \
+                 same drain",
+            ),
             // --- Intra-cycle state, identical at every snapshot point.
             //
             // v2.9.8 (ADR 0042) removed `m2_phase`, three of the four

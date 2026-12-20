@@ -107,7 +107,7 @@ const EXPECTED: &[(&str, u64)] = &[
         "tests/roms/blargg/sprite_hit_tests/01.basics.nes",
         0x02D0_97B1_A425_C8F1,
     ),
-    ("tests/roms/nestest/nestest.nes", 0x42B9_B06F_0A51_772E),
+    ("tests/roms/nestest/nestest.nes", 0xA08A_DFF8_C3FA_6329),
 ];
 
 /// Apply the v2.6.18 write-commit offset from the environment, so the control

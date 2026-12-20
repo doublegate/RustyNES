@@ -16,10 +16,11 @@
 //!   main's program, its `$4016` bit-7 identity check would fail-mark);
 //! - **`$4016` bit-7 identity**: main reads 0, sub reads `$80`;
 //! - **Shared WRAM**: a mailbox exchange (`$11` → `$22`) through
-//!   `$6000`/`$6001` proves both consoles see one converged RAM;
+//!   `$6000`/`$6001`, each side writing while main's bit 1 gives it the RAM;
 //! - **Cross-IRQ**: main asserts the sub's `/IRQ` (bit-1 LOW), the sub's
 //!   handler answers through WRAM (`$33`) and pulses the main's `/IRQ`
 //!   back (main's handler sets a zero-page flag);
+//! - **Access** (v3.8.0): one CPU at a time, to the cycle, by main's bit 1;
 //! - **Snapshot round-trip**: the `RVSD` container restores into a fresh
 //!   cabinet and both consoles continue cycle-identically.
 //!
@@ -32,6 +33,7 @@ use rustynes_core::{Emu, VsDualSystem};
 /// Assemble the synthetic `DualSystem` cart: NES 2.0 header (mapper 99,
 /// Vs. System console, byte-13 hardware type 5 = `DualSystem`), 64 KiB PRG
 /// (main program in the first half, sub program in the second), CHR-RAM.
+#[allow(clippy::too_many_lines)] // two programs, one instruction a line
 fn build_dual_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 16 + 0x10000];
     // --- NES 2.0 header ---
@@ -51,31 +53,35 @@ fn build_dual_rom() -> Vec<u8> {
         /* 8002 */ 0xA2, 0xFF,       // LDX #$FF
         /* 8004 */ 0x9A,             // TXS
         /* 8005 */ 0xAD, 0x16, 0x40, // LDA $4016   (identity: bit 7 must be 0)
-        /* 8008 */ 0x30, 0x24,       // BMI $802E   (fail)
-        /* 800A */ 0xA9, 0x11,       // LDA #$11
-        /* 800C */ 0x8D, 0x00, 0x60, // STA $6000   (mailbox: main -> sub)
-        /* 800F */ 0xAD, 0x01, 0x60, // LDA $6001   (wait for the sub's ack)
-        /* 8012 */ 0xC9, 0x22,       // CMP #$22
-        /* 8014 */ 0xD0, 0xF9,       // BNE $800F
-        /* 8016 */ 0xA9, 0x00,       // LDA #$00
-        /* 8018 */ 0x85, 0x05,       // STA $05     (IRQ-seen flag)
-        /* 801A */ 0x58,             // CLI
-        /* 801B */ 0xA9, 0x00,       // LDA #$00
-        /* 801D */ 0x8D, 0x16, 0x40, // STA $4016   (bit1 LOW: assert sub /IRQ)
-        /* 8020 */ 0xAD, 0x02, 0x60, // LDA $6002   (wait for the sub's answer)
-        /* 8023 */ 0xC9, 0x33,       // CMP #$33
-        /* 8025 */ 0xD0, 0xF9,       // BNE $8020
-        /* 8027 */ 0xA5, 0x05,       // LDA $05     (wait for our own IRQ flag)
-        /* 8029 */ 0xF0, 0xFC,       // BEQ $8027
-        /* 802B */ 0x4C, 0x34, 0x80, // JMP $8034   (finish)
-        /* 802E */ 0xA9, 0xEE,       // LDA #$EE    (identity FAIL marker)
-        /* 8030 */ 0x8D, 0x04, 0x60, // STA $6004
-        /* 8033 */ 0xEA,             // NOP
-        /* 8034 */ 0xA9, 0x02,       // LDA #$02    (raise bit1: stop sub storm)
-        /* 8036 */ 0x8D, 0x16, 0x40, // STA $4016
-        /* 8039 */ 0xA9, 0x44,       // LDA #$44
-        /* 803B */ 0x8D, 0x03, 0x60, // STA $6003   (final success marker)
+        /* 8008 */ 0x30, 0x37,       // BMI $8041   (fail)
+        /* 800A */ 0xA9, 0x00,       // LDA #$00
+        /* 800C */ 0x85, 0x05,       // STA $05     (IRQ-seen flag)
+        /* 800E */ 0xA9, 0x02,       // LDA #$02    (bit1 HIGH: take the RAM)
+        /* 8010 */ 0x8D, 0x16, 0x40, // STA $4016
+        /* 8013 */ 0xA9, 0x11,       // LDA #$11
+        /* 8015 */ 0x8D, 0x00, 0x60, // STA $6000   (mailbox: main -> sub)
+        /* 8018 */ 0x58,             // CLI
+        /* 8019 */ 0xA9, 0x00,       // LDA #$00    (bit1 LOW: give the RAM,
+        /* 801B */ 0x8D, 0x16, 0x40, // STA $4016    and assert the sub's /IRQ)
+        /* 801E */ 0xA5, 0x05,       // LDA $05     (wait for our own IRQ)
+        /* 8020 */ 0xF0, 0xFC,       // BEQ $801E
+        /* 8022 */ 0xA9, 0x02,       // LDA #$02    (take it back, stop the sub's)
+        /* 8024 */ 0x8D, 0x16, 0x40, // STA $4016
+        /* 8027 */ 0xAD, 0x01, 0x60, // LDA $6001   (the sub's ack)
+        /* 802A */ 0xC9, 0x22,       // CMP #$22
+        /* 802C */ 0xD0, 0x0C,       // BNE $803A
+        /* 802E */ 0xAD, 0x02, 0x60, // LDA $6002   (the sub's answer)
+        /* 8031 */ 0xC9, 0x33,       // CMP #$33
+        /* 8033 */ 0xD0, 0x05,       // BNE $803A
+        /* 8035 */ 0xA9, 0x44,       // LDA #$44
+        /* 8037 */ 0x8D, 0x03, 0x60, // STA $6003   (final success marker)
+        /* 803A */ 0xEA, 0xEA, 0xEA, 0xEA,
         /* 803E */ 0x4C, 0x3E, 0x80, // JMP $803E   (done)
+        /* 8041 */ 0xA9, 0x02,       // LDA #$02    (identity FAIL marker)
+        /* 8043 */ 0x8D, 0x16, 0x40, // STA $4016
+        /* 8046 */ 0xA9, 0xEE,       // LDA #$EE
+        /* 8048 */ 0x8D, 0x04, 0x60, // STA $6004
+        /* 804B */ 0x4C, 0x3E, 0x80, // JMP $803E
     ];
     // Main IRQ handler at $8050: set the flag, return.
     #[rustfmt::skip]
@@ -101,12 +107,10 @@ fn build_dual_rom() -> Vec<u8> {
         /* 8004 */ 0x9A,             // TXS
         /* 8005 */ 0xAD, 0x16, 0x40, // LDA $4016   (identity: bit 7 must be 1)
         /* 8008 */ 0x10, 0x24,       // BPL $802E   (fail)
-        /* 800A */ 0xAD, 0x00, 0x60, // LDA $6000   (wait for the main's mailbox)
-        /* 800D */ 0xC9, 0x11,       // CMP #$11
-        /* 800F */ 0xD0, 0xF9,       // BNE $800A
-        /* 8011 */ 0xA9, 0x22,       // LDA #$22
-        /* 8013 */ 0x8D, 0x01, 0x60, // STA $6001   (ack)
-        /* 8016 */ 0x58,             // CLI         (IRQ answers from here on)
+        /* 800A */ 0x58,             // CLI         (IRQ answers from here on)
+        /* 800B */ 0xEA, 0xEA, 0xEA, 0xEA,
+        /* 800F */ 0xEA, 0xEA, 0xEA, 0xEA,
+        /* 8013 */ 0xEA, 0xEA, 0xEA, 0xEA,
         /* 8017 */ 0x4C, 0x17, 0x80, // JMP $8017   (idle)
         /* 801A */ 0xEA, 0xEA, 0xEA, 0xEA,
         /* 801E */ 0xEA, 0xEA, 0xEA, 0xEA,
@@ -117,20 +121,26 @@ fn build_dual_rom() -> Vec<u8> {
         /* 8030 */ 0x8D, 0x04, 0x60, // STA $6004
         /* 8033 */ 0x4C, 0x33, 0x80, // JMP $8033
     ];
-    // Sub IRQ handler at $8050: answer through WRAM, pulse the main's /IRQ.
+    // Sub IRQ handler at $8050, which runs while main leaves the sub the RAM: if
+    // the mailbox is filled, answer through it and pulse the main's /IRQ.
     #[rustfmt::skip]
     let sub_irq: &[u8] = &[
         /* 8050 */ 0x48,             // PHA
-        /* 8051 */ 0xA9, 0x33,       // LDA #$33
-        /* 8053 */ 0x8D, 0x02, 0x60, // STA $6002
-        /* 8056 */ 0xA9, 0x00,       // LDA #$00
-        /* 8058 */ 0x8D, 0x16, 0x40, // STA $4016   (bit1 LOW: assert main /IRQ)
-        /* 805B */ 0xEA, 0xEA, 0xEA, 0xEA, // (hold the pulse a few cycles)
-        /* 805F */ 0xEA, 0xEA, 0xEA, 0xEA,
-        /* 8063 */ 0xA9, 0x02,       // LDA #$02
-        /* 8065 */ 0x8D, 0x16, 0x40, // STA $4016   (raise: release main /IRQ)
-        /* 8068 */ 0x68,             // PLA
-        /* 8069 */ 0x40,             // RTI
+        /* 8051 */ 0xAD, 0x00, 0x60, // LDA $6000   (the main's mailbox)
+        /* 8054 */ 0xC9, 0x11,       // CMP #$11
+        /* 8056 */ 0xD0, 0x1C,       // BNE $8074
+        /* 8058 */ 0xA9, 0x22,       // LDA #$22
+        /* 805A */ 0x8D, 0x01, 0x60, // STA $6001   (ack)
+        /* 805D */ 0xA9, 0x33,       // LDA #$33
+        /* 805F */ 0x8D, 0x02, 0x60, // STA $6002   (answer)
+        /* 8062 */ 0xA9, 0x00,       // LDA #$00
+        /* 8064 */ 0x8D, 0x16, 0x40, // STA $4016   (bit1 LOW: assert main /IRQ)
+        /* 8067 */ 0xEA, 0xEA, 0xEA, 0xEA, // (hold the pulse a few cycles)
+        /* 806B */ 0xEA, 0xEA, 0xEA, 0xEA,
+        /* 806F */ 0xA9, 0x02,       // LDA #$02
+        /* 8071 */ 0x8D, 0x16, 0x40, // STA $4016   (raise: release main /IRQ)
+        /* 8074 */ 0x68,             // PLA
+        /* 8075 */ 0x40,             // RTI
     ];
     prg[0x8000..0x8000 + sub_prog.len()].copy_from_slice(sub_prog);
     prg[0x8050..0x8050 + sub_irq.len()].copy_from_slice(sub_irq);
@@ -156,16 +166,13 @@ fn run_handshake() -> VsDualSystem {
     dual
 }
 
-/// Read the five protocol markers as seen from one console.
+/// The five protocol markers in one console's copy of the shared RAM, whoever may
+/// read it now.
 fn markers(nes: &mut rustynes_core::Nes) -> [u8; 5] {
-    let b = nes.bus_mut();
-    [
-        b.debug_peek_cpu(0x6000),
-        b.debug_peek_cpu(0x6001),
-        b.debug_peek_cpu(0x6002),
-        b.debug_peek_cpu(0x6003),
-        b.debug_peek_cpu(0x6004),
-    ]
+    let ram = nes.bus_mut().take_vs_dual_wram().expect("the shared RAM");
+    let seen = *ram.first_chunk().unwrap();
+    nes.bus_mut().set_vs_dual_wram(ram);
+    seen
 }
 
 #[test]
@@ -205,9 +212,9 @@ fn dual_consoles_run_different_prg_halves() {
         "main must park in its done loop, got {main_pc:04X}"
     );
     // The sub idles at $8017 but may momentarily sit inside its IRQ
-    // handler ($8050..$8069) if the main's release write races the sample.
+    // handler ($8050..$8075) if the main's release write races the sample.
     assert!(
-        (0x8017..=0x8019).contains(&sub_pc) || (0x8050..=0x806A).contains(&sub_pc),
+        (0x8017..=0x8019).contains(&sub_pc) || (0x8050..=0x8076).contains(&sub_pc),
         "sub must park in its idle loop (or IRQ tail), got {sub_pc:04X}"
     );
 }
@@ -404,4 +411,218 @@ fn a_cabinet_power_cycle_is_a_fresh_cabinet() {
     let (main, sub) = dual.split_mut();
     assert_eq!(markers(main), [0x11, 0x22, 0x33, 0x44, 0x00], "main");
     assert_eq!(markers(sub), [0x11, 0x22, 0x33, 0x44, 0x00], "sub");
+}
+
+/// A cabinet whose two CPUs run `main` and `sub` from reset, with interrupts off.
+/// Both start in the same cycle, so equal programs stay in step.
+fn cabinet(main: &[u8], sub: &[u8]) -> VsDualSystem {
+    let mut rom = build_dual_rom();
+    let prg = &mut rom[16..];
+    prg[..0x100].fill(0xEA);
+    prg[0x8000..0x8100].fill(0xEA);
+    prg[..main.len()].copy_from_slice(main);
+    prg[0x8000..0x8000 + sub.len()].copy_from_slice(sub);
+    VsDualSystem::from_rom(&rom).unwrap()
+}
+
+/// nesdev "Vs. System", `$4016` bit 1: "When 1: the primary CPU has access and the
+/// secondary CPU sees open bus. When 0: the secondary CPU has access and the
+/// primary CPU sees open bus. The secondary CPU has no direct control over
+/// access." Both CPUs write the same byte in one cycle and read it back in one.
+#[test]
+fn one_cpu_at_a_time_reaches_the_shared_ram() {
+    // Until main writes $4016 the sub has it: OUT1 powers on low.
+    for (main_out, sub_out) in [
+        (None, None),
+        (Some(2), Some(2)),
+        (Some(2), Some(0)),
+        (Some(0), Some(2)),
+        (Some(0), Some(0)),
+    ] {
+        #[rustfmt::skip]
+        let program = |id: u8, out: Option<u8>| {
+            let mut code = Vec::new();
+            if let Some(v) = out {
+                code.extend([0xA9, v, 0x8D, 0x16, 0x40]); // LDA #v; STA $4016
+            }
+            code.extend([
+                0xA9, id,         // LDA #id
+                0x8D, 0x10, 0x60, // STA $6010
+                0xA9, 0x00,       // LDA #0
+                0xAD, 0x10, 0x78, // LDA $7810, a mirror
+                0x85, 0x06,       // STA $06
+                0xD0, 0xFE,       // BNE *
+            ]);
+            code
+        };
+        let mut dual = cabinet(&program(0x4D, main_out), &program(0x53, sub_out));
+        dual.run_frame();
+        dual.run_frame();
+        let main_has_it = main_out == Some(2);
+        let (main, sub) = dual.split_mut();
+        let seen = [main.wram()[6], sub.wram()[6]];
+        // Open bus is the last byte fetched, the address's high one.
+        let want = if main_has_it {
+            [0x4D, 0x78]
+        } else {
+            [0x78, 0x53]
+        };
+        assert_eq!(seen, want, "main wrote {main_out:?}, sub {sub_out:?}");
+        // The loser's write went nowhere, in either copy.
+        let winner = if main_has_it { 0x4D } else { 0x53 };
+        for nes in [main, sub] {
+            let ram = nes.bus_mut().take_vs_dual_wram().unwrap();
+            assert_eq!(ram[0x10], winner);
+            nes.bus_mut().set_vs_dual_wram(ram);
+        }
+    }
+}
+
+/// A delay of `n` cycles.
+fn wait(n: usize) -> Vec<u8> {
+    let mut code = Vec::new();
+    if n % 2 == 1 {
+        code.extend([0x85, 0x07]); // STA $07, 3 cycles
+    }
+    code.resize(code.len() + (n - 3 * (n % 2)) / 2, 0xEA);
+    code
+}
+
+/// The RAM changes hands in the cycle after main's `$4016` write: the sub's read is
+/// placed from 3 cycles before that write to 3 after it, and the read in the same
+/// cycle still finds the old owner. `VsRamOwner` names the stretches where the sub
+/// runs ahead of main, which this keeps clear of.
+#[test]
+fn the_shared_ram_changes_hands_to_the_cycle() {
+    for gives in [true, false] {
+        for phase in 0..8 {
+            for read in 0..=6usize {
+                let first = if gives { 2 } else { 0 };
+                // LDA #first; STA $4016; LDA #$5A; STA $6000; LDA #!first
+                let common = |fill: u8| {
+                    let mut code = vec![0xA9, first, 0x8D, 0x16, 0x40, 0xA9, fill];
+                    code.extend([0x8D, 0x00, 0x60, 0xA9, first ^ 2]);
+                    code
+                };
+                let (mut main, mut sub) = (common(0x5A), common(0x5A));
+                main.extend(wait(10 + phase));
+                main.extend([0x8D, 0x16, 0x40, 0xEA, 0xA5, 0x00, 0xD0, 0xFE, 0xF0, 0xFE]); // STA $4016
+                sub.extend(wait(7 + phase + read));
+                sub.extend([0xAD, 0x00, 0x60, 0x85, 0x06, 0xD0, 0xFE]); // LDA $6000; STA $06
+                let mut dual = cabinet(&main, &sub);
+                dual.run_frame();
+                dual.run_frame();
+                let has_it = (read > 3) == gives;
+                let want = if has_it { 0x5A } else { 0x60 };
+                assert_eq!(
+                    dual.sub().wram()[6],
+                    want,
+                    "main {} the RAM, the sub reads in cycle {read} of 0-6, main writes in 3, phase {phase}",
+                    if gives { "gives" } else { "takes" }
+                );
+            }
+        }
+    }
+}
+
+/// `ASL $4016` writes twice, in consecutive cycles: the byte it read, then that byte
+/// shifted. With no button held both lower bit 1, so the first one gives the RAM
+/// away, and a read in the cycle of the second finds it.
+#[test]
+fn the_first_write_of_an_rmw_gives_the_ram_away() {
+    for phase in 0..8 {
+        for read in 0..=6usize {
+            // LDA #2; STA $4016; LDA #$5A; STA $6000
+            let start = [0xA9, 2, 0x8D, 0x16, 0x40, 0xA9, 0x5A, 0x8D, 0x00, 0x60];
+            let (mut main, mut sub) = (start.to_vec(), start.to_vec());
+            // The first write is in the fifth cycle of the instruction.
+            main.extend(wait(9 + phase));
+            main.extend([0x0E, 0x16, 0x40, 0x4C, 0x40, 0x80]); // ASL $4016; JMP $8040
+            main.resize(0x40, 0xEA);
+            main.extend([0x4C, 0x40, 0x80]);
+            sub.extend(wait(7 + phase + read));
+            sub.extend([0xAD, 0x00, 0x60, 0x85, 0x06, 0xD0, 0xFE]); // LDA $6000; STA $06
+            let mut dual = cabinet(&main, &sub);
+            dual.run_frame();
+            dual.run_frame();
+            let want = if read > 3 { 0x5A } else { 0x60 };
+            let seen = dual.sub().wram()[6];
+            assert_eq!(seen, want, "read in cycle {read} of 0-6, phase {phase}");
+        }
+    }
+}
+
+/// Reset leaves main's port as it was, so main still has the RAM until it writes
+/// `$4016` again, and the cabinet boots. The hosts reset the two consoles in turn.
+#[test]
+fn a_reset_leaves_the_ram_with_its_owner_and_boots_again() {
+    let mut dual = run_handshake();
+    let ram = vec![0u8; 0x800].into_boxed_slice();
+    for nes in <[_; 2]>::from(dual.split_mut()) {
+        nes.bus_mut().set_vs_dual_wram(ram.clone());
+        nes.reset();
+    }
+    let owner =
+        <[_; 2]>::from(dual.split_mut()).map(|nes| nes.bus_mut().debug_peek_cpu(0x6000) == 0);
+    assert_eq!(
+        owner,
+        [true, false],
+        "0 is the RAM, the sub sees its open bus"
+    );
+    for _ in 0..5 {
+        dual.run_frame();
+    }
+    let (main, sub) = dual.split_mut();
+    assert_eq!(markers(main), [0x11, 0x22, 0x33, 0x44, 0x00]);
+    assert_eq!(markers(sub), [0x11, 0x22, 0x33, 0x44, 0x00]);
+}
+
+/// The owner is main's port level, which every cabinet state has carried, so a
+/// state from v3.7.6 loads with the right one. v3.8.0 adds the last levels with
+/// their cycles.
+#[test]
+fn a_state_without_the_owner_takes_it_from_the_port() {
+    #[rustfmt::skip]
+    let idle = |out: u8| vec![
+        0xA9, out, 0x8D, 0x16, 0x40, // LDA #out; STA $4016
+        0xAD, 0x00, 0x60, 0x85, 0x06, // loop: LDA $6000; STA $06
+        0x4C, 0x05, 0x80,
+    ];
+    for out in [0u8, 2] {
+        let mut dual = cabinet(&idle(out), &idle(0));
+        dual.run_frame();
+        for nes in <[_; 2]>::from(dual.split_mut()) {
+            let mut ram = nes.bus_mut().take_vs_dual_wram().unwrap();
+            ram[0] = 0x5A;
+            nes.bus_mut().set_vs_dual_wram(ram);
+        }
+        let state = dual.snapshot();
+        let at = state.windows(4).rposition(|w| w == b"OUT1").unwrap();
+        assert_eq!(state.len() - at, 4 + 45);
+        // As v3.7.6 wrote it, and as a libretro host pads it.
+        let old = state[..at].to_vec();
+        let mut padded = old.clone();
+        padded.resize(at + 64, 0);
+        // Cut short anywhere inside the tail, it is refused, and nothing changes.
+        let mut other = cabinet(&idle(out), &idle(0));
+        let before = other.snapshot();
+        for len in at + 1..state.len() {
+            assert!(other.restore(&state[..len]).is_err(), "{} bytes", len - at);
+        }
+        for (from, garbage) in [(at, &b"OUT\0\0\0"[..]), (at, b"\0\0\x01"), (at, b"OUT2")] {
+            let mut bad = state[..from].to_vec();
+            bad.extend(garbage);
+            assert!(other.restore(&bad).is_err(), "{garbage:?}");
+        }
+        assert!(other.snapshot() == before);
+        for state in [&state, &old, &padded] {
+            let mut back = cabinet(&idle(out), &idle(0));
+            back.restore(state).unwrap();
+            assert_eq!(back.snapshot()[..at], state[..at]);
+            back.run_frame();
+            let seen = [back.main().wram()[6], back.sub().wram()[6]];
+            let want = if out == 2 { [0x5A, 0x60] } else { [0x60, 0x5A] };
+            assert_eq!(seen, want, "main's bit 1 is {}", out >> 1);
+        }
+    }
 }

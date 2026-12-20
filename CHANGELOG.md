@@ -270,6 +270,33 @@ cycle-accurate core later replaced.
   load. (AO-15)
 - **The MMC5's split screen switches off in extended RAM modes 2 and 3**, as the
   NESdev wiki documents. (T-MMC5-SPLIT)
+- **The first frame after power-on has its full length.** On NTSC every second
+  frame is one dot shorter when the screen is on, and RustyNES shortened the wrong
+  ones: the first, third and fifth, where the chip shortens the second, fourth and
+  sixth. Games look and play the same, but timing that depends on a single dot now
+  falls where it does on the console. Random numbers a game draws from that timing
+  can come out differently. Save states from v3.7.6 load and keep the timing they
+  were made with. (T-PPU-POWER-ON-PARITY)
+- **The Reset button restarts the picture, as on a front-loading NES.** It already
+  cleared the PPU's registers; the PPU now also starts again at the top of the
+  screen, where it used to carry on from where it was. With "Famicom console" on,
+  Reset reaches only the CPU, as on a Famicom or a top-loading NES.
+  (T-PPU-WARM-RESET)
+- **Vs. System and PlayChoice-10 frames are all the same length.** Their RGB video
+  chips do not drop a dot from every second frame as a home console does. The two
+  screens of a Vs. DualSystem now stay exactly in step.
+- **The Vs. System board with 40 KiB of program ROM works.** One register bit also
+  switches the first 8 KiB of the program, which RustyNES ignored, so the last bank
+  was never seen.
+- **A Vs. System game with 8 KiB of tiles shows none from the empty socket.** A
+  game that selects the second tile ROM where the board has none gets open bus, as
+  on the machine, and not the first ROM again.
+- **Every Vs. System game has the cabinet's 2 KiB of extra memory.** It was there
+  only for some games, and on the main Vs. board only while a register bit was set.
+  A game marked as having a battery saves these 2 KiB. Older save states and battery
+  files load.
+- **The two halves of a Vs. DualSystem take turns with the memory they share,** as
+  the cabinet makes them. Both could reach it at any time. The games play the same.
 - **Mapper 85 (VRC7) games play their FM music.** It was silent in every release
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table

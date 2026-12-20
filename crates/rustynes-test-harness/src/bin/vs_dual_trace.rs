@@ -77,9 +77,11 @@ fn main() {
     let mut last_main = 0u16;
     let mut last_sub = 0u16;
     let pump = |main: &mut rustynes_core::Nes, sub: &mut rustynes_core::Nes| {
-        if let Some(level) = main.bus_mut().take_vs_mainsub_edge() {
+        for (cycle, level) in main.bus_mut().take_vs_out1_writes().into_iter().flatten() {
             println!("  MAIN bit1={}", u8::from(level));
             sub.bus_mut().set_vs_external_irq(!level);
+            main.bus_mut().note_vs_out1(cycle, level);
+            sub.bus_mut().note_vs_out1(cycle, level);
         }
         if let Some(level) = sub.bus_mut().take_vs_mainsub_edge() {
             println!("  SUB  bit1={}", u8::from(level));
