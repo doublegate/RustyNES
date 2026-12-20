@@ -146,6 +146,22 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **NSF music files play as NESdev's format page asks.**
+  - PAL tunes play at their own pitch. They ran on the NTSC console, which made them
+    1.3 semitones sharp. A tune for both consoles plays as NTSC, unless its header
+    prefers PAL.
+  - Memory, sound registers and banks are set up before every song, which some
+    tunes rely on. A song could start differently after another one.
+  - Famicom Disk System tunes can write to their memory and switch all their banks.
+  - A song whose play routine takes longer than its turn, as tunes with digital
+    samples do, is no longer started again in the middle.
+  - Tunes for the MMC5 can use its memory and its multiplier, and Disk System tunes
+    can read the sound chip.
+  - Rewind, run-ahead and save states keep the sound of an expansion chip and the
+    tempo of a tune that is not at 60 Hz. Both were lost at every load. With
+    run-ahead on, as it is by default, expansion chips were therefore silent and a
+    tune at another speed stood still. Save states from v3.7.6 and earlier still
+    load, except those of a PAL tune.
 - **Playing online, or recording or playing a movie, in the browser no longer
   erases your saved game.** Each starts the cartridge with empty save memory, or
   the movie's, and the web version then stored that over your own in-game save

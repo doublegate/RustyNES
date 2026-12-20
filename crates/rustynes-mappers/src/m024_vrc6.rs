@@ -801,7 +801,7 @@ impl Vrc6 {
 }
 
 impl Vrc6 {
-    fn write_pulse(out: &mut Vec<u8>, p: &Vrc6Pulse) {
+    pub(crate) fn write_pulse(out: &mut Vec<u8>, p: &Vrc6Pulse) {
         out.push(p.ctrl);
         out.extend_from_slice(&p.period.to_le_bytes());
         out.push(u8::from(p.enabled));
@@ -809,7 +809,7 @@ impl Vrc6 {
         out.push(p.step);
     }
 
-    fn write_saw(out: &mut Vec<u8>, s: &Vrc6Saw) {
+    pub(crate) fn write_saw(out: &mut Vec<u8>, s: &Vrc6Saw) {
         out.push(s.rate);
         out.extend_from_slice(&s.period.to_le_bytes());
         out.push(u8::from(s.enabled));
@@ -818,7 +818,7 @@ impl Vrc6 {
         out.push(s.acc);
     }
 
-    fn read_pulse(src: &[u8], p: &mut Vrc6Pulse) {
+    pub(crate) fn read_pulse(src: &[u8], p: &mut Vrc6Pulse) {
         p.ctrl = src[0];
         p.period = u16::from_le_bytes([src[1], src[2]]);
         p.enabled = src[3] != 0;
@@ -826,7 +826,7 @@ impl Vrc6 {
         p.step = src[6] & 0x0F;
     }
 
-    fn read_saw(src: &[u8], s: &mut Vrc6Saw) {
+    pub(crate) fn read_saw(src: &[u8], s: &mut Vrc6Saw) {
         s.rate = src[0] & 0x3F;
         s.period = u16::from_le_bytes([src[1], src[2]]);
         s.enabled = src[3] != 0;

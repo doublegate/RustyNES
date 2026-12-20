@@ -9,6 +9,7 @@
 //!                   [--four-score P1:P2:P3:P4] [--vaus POS:FIRE] [--genie CODE]...
 //!                   [--zapper X:Y:TRIG] [--ext-audio-trace CAP]
 //!                   [--vs DIP:COIN:SERVICE:PPU]
+//!                   [--nsf [--song N]]
 //! ```
 //!
 //! `--four-score`, `--vaus` and `--genie` (v3.2.0) attach STIMULUS devices for
@@ -24,6 +25,8 @@
 //! `--bios` (v3.7.0) makes `--rom` a Famicom Disk System disk image (`.fds`)
 //! booted with that 8 KiB BIOS (`Oracle::new_disk`), for the `MiSTer` core's
 //! Phase F4b gates; the manifest then records `bios_sha256` as well.
+//! `--nsf` (v3.8.0) makes `--rom` an NSF music file, on its starting song or on
+//! `--song N` (from 1); the manifest then records `nsf_song`.
 //!
 //! Writes, under `<dir>`:
 //!
@@ -75,6 +78,15 @@ struct PpuStateTraceArgs {
     dots: Option<(u16, u16)>,
 }
 
+/// Which song of an NSF to play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NsfSong {
+    /// The header's starting song (`--nsf` alone).
+    Starting,
+    /// `--song N`, from 1.
+    Number(u8),
+}
+
 struct Args {
     rom: PathBuf,
     out: PathBuf,
@@ -84,6 +96,9 @@ struct Args {
     /// given, so an FDS golden names both inputs; absent, every artifact and
     /// manifest line is byte-identical to the exporter before it.
     bios: Option<PathBuf>,
+    /// v3.8.0 -- `--nsf`: the ROM is an NSF music file (`Oracle::new_nsf`), on
+    /// the song named.
+    nsf: Option<NsfSong>,
     seed: u64,
     frames: u32,
     /// Hold START on port 1 across a half-open frame window.
@@ -312,7 +327,8 @@ fn parse_vs_spec(spec: &str) -> Option<VsArgs> {
 /// - **`--vs` with `--four-score`, `--vaus` or `--zapper`.** A cabinet has its DIP
 ///   switches, coin switches and service button on the `$4016` / `$4017` bits
 ///   those devices answer on, and no socket for them, so one would hide the other.
-/// - **`--vs` with `--bios`.** A disk image is a Famicom's, never a cabinet's.
+/// - **`--vs` with `--bios` or `--nsf`.** A disk image is a Famicom's and a music
+///   file has no board, so neither is ever a cabinet's.
 /// - **Two Game Genie codes at one address.** The oracle keeps one code per
 ///   address, so the second REPLACES the first; the manifest would list a code
 ///   that was never active.
@@ -353,6 +369,9 @@ fn device_error(args: &Args) -> Option<String> {
         }
         if args.bios.is_some() {
             return Some("--vs with --bios: a disk image has no Vs. cabinet".to_owned());
+        }
+        if args.nsf.is_some() {
+            return Some("--vs with --nsf: a music file has no Vs. cabinet".to_owned());
         }
     }
     let mut seen: Vec<u16> = Vec::with_capacity(d.genie.len());
@@ -529,6 +548,7 @@ fn usage() -> ! {
          \x20                       [--press-start A:B] [--sprite-limit-off] [--fb-every-frame]\n\
          \x20                       [--four-score P1:P2:P3:P4] [--vaus POS:FIRE] [--zapper X:Y:TRIG]\n\
          \x20                       [--genie CODE]... [--vs DIP:COIN:SERVICE:PPU]\n\
+         \x20                       [--nsf [--song N]]\n\
          \x20                       [--ppu-state-trace CAP --pst-frames A:B\n\
          \x20                        [--pst-scanlines A:B] [--pst-dots A:B]]"
     );
@@ -574,6 +594,7 @@ fn parse_args() -> Args {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (mut rom, mut out) = (None, None);
     let mut bios: Option<PathBuf> = None;
+    let (mut nsf, mut song) = (false, None);
     let (mut seed, mut frames) = (0u64, 60u32);
     let (mut boot_trace, mut irq_trace) = (None, None);
     let mut fetch_trace: Option<usize> = None;
@@ -609,6 +630,14 @@ fn parse_args() -> Args {
             }
             "--bios" => {
                 bios = Some(PathBuf::from(need(i)));
+                i += 2;
+            }
+            "--nsf" => {
+                nsf = true;
+                i += 1;
+            }
+            "--song" => {
+                song = Some(need(i).parse().unwrap_or_else(|_| usage()));
                 i += 2;
             }
             "--seed" => {
@@ -786,10 +815,15 @@ fn parse_args() -> Args {
         eprintln!("--sync needs --irq-trace");
         usage();
     }
+    if (song.is_some() && !nsf) || (nsf && bios.is_some()) {
+        eprintln!("--song needs --nsf, and --nsf and --bios name two kinds of file");
+        usage();
+    }
     Args {
         rom: rom.unwrap_or_else(|| usage()),
         out: out.unwrap_or_else(|| usage()),
         bios,
+        nsf: nsf.then(|| song.map_or(NsfSong::Starting, NsfSong::Number)),
         seed,
         frames,
         press_start,
@@ -1468,8 +1502,19 @@ fn run_frames_capturing_each(o: &mut Oracle, args: &Args, base: &Path) -> u64 {
 /// Build the oracle for the run: a cartridge, or (v3.7.0) with `--bios` an
 /// FDS disk image booted with that BIOS. Returns the manifest's
 /// `bios_sha256` line with it -- empty for a cartridge, so every cartridge
-/// manifest stays byte-identical to the exporter before `--bios` existed.
+/// manifest stays byte-identical to the exporter before `--bios` existed. With
+/// `--nsf` (v3.8.0) an NSF player, and the line names the song it plays.
 fn open_oracle(args: &Args, rom: &[u8]) -> (Oracle, String) {
+    if let Some(which) = args.nsf {
+        let song = match which {
+            NsfSong::Starting => None,
+            NsfSong::Number(n) => Some(n),
+        };
+        let o =
+            Oracle::new_nsf(rom, song, args.seed).unwrap_or_else(|e| panic!("open the NSF: {e}"));
+        let line = format!("nsf_song     = {}\n", o.nes().nsf_current_song() + 1);
+        return (o, line);
+    }
     let bios = args
         .bios
         .as_ref()
@@ -1703,6 +1748,7 @@ mod tests {
             rom: std::path::PathBuf::from("/dev/null"),
             out: std::path::PathBuf::from("/tmp"),
             bios: None,
+            nsf: None,
             seed: 0,
             frames: 1,
             press_start: None,
@@ -1888,6 +1934,7 @@ mod device_tests {
             rom: std::path::PathBuf::from("/dev/null"),
             out: std::path::PathBuf::from("/tmp"),
             bios: None,
+            nsf: None,
             seed: 0,
             frames: 1,
             press_start: None,
@@ -2236,6 +2283,12 @@ mod device_tests {
             ..alone
         };
         assert!(device_error(&disk).is_some_and(|e| e.contains("--bios")));
+        let tune = Args {
+            bios: None,
+            nsf: Some(super::NsfSong::Starting),
+            ..disk
+        };
+        assert!(device_error(&tune).is_some_and(|e| e.contains("--nsf")));
     }
 
     #[test]

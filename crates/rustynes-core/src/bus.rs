@@ -1238,8 +1238,8 @@ impl SystemBus {
 
     /// Build a bus that plays an NSF music file. Parses the `.nsf`, builds an
     /// [`rustynes_mappers::NsfMapper`] (a synthetic driver + the program image)
-    /// as the bus's `Box<dyn Mapper>`, and reports synthetic NTSC cartridge
-    /// metadata (the file carries no CHR / PPU program).
+    /// as the bus's `Box<dyn Mapper>`, and reports synthetic cartridge
+    /// metadata (the file's region; the file carries no CHR / PPU program).
     ///
     /// # Errors
     ///
@@ -1249,11 +1249,12 @@ impl SystemBus {
             .map_err(|e| RomError::InvalidConfig(alloc::format!("{e}")))?;
         let mapper = rustynes_mappers::NsfMapper::new(&nsf);
         // Mapper 31: NSF banking is conventionally documented as mapper
-        // 31-like. `synthetic` plays NTSC 60 Hz (vblank-NMI-driven) regardless
-        // of the file's region preference; the PAL flag only feeds the
-        // driver's init X-register. Exact non-60 Hz play rates are a
-        // documented deferral (see `nsf.rs` module docs).
-        let cart = Cartridge::synthetic(31, 0x2000, 0);
+        // 31-like. A PAL tune gets the PAL console, whose clock its pitch tables
+        // are for (`Nsf::pal`).
+        let mut cart = Cartridge::synthetic(31, 0x2000, 0);
+        if nsf.pal {
+            cart.region = rustynes_mappers::Region::Pal;
+        }
         Ok(Self::from_cart_and_mapper(
             cart,
             Box::new(mapper),

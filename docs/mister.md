@@ -327,12 +327,18 @@ They call the emulator's existing models (`Nes::set_four_score`,
 DUT's testbench to reproduce the frame boundaries, and a stimulus ROM that reads
 the device every frame exercises every bit of it anyway.
 
+`--nsf` makes `--rom` an NSF music file, on its starting song or on `--song N`
+(from 1), and the manifest records `nsf_song`. The player is the emulator's own, so
+such a golden holds another player to what the tune does inside a call of INIT or
+PLAY, not to the cycles between calls.
+
 These requests are refused rather than exported: `--four-score` with
 `--press-start` (both write port 1's buttons), `--four-score` with `--vaus` (the
 NESdev Arkanoid page: "No version is compatible with four player adapters"),
 `--zapper` with `--vaus` or `--four-score` (all three use port 2, and the last
-attached device would win it), `--vs` with any of those three or with `--bios`
-(its inputs are the port bits they answer on, and a disk image has no cabinet),
+attached device would win it), `--vs` with any of those three, with `--bios`
+or with `--nsf` (its inputs are the port bits they answer on, and neither a disk
+image nor a music file has a cabinet),
 `--vs` on an image whose header declares no Vs. System, a PPU number NES 2.0
 reserves, two codes patching one address (the emulator
 keeps one code per address, so the manifest would list a code that never

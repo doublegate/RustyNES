@@ -661,10 +661,9 @@ impl Nes {
     /// pair, not a PPU program. Construction parses the file, installs a
     /// [`rustynes_mappers::NsfMapper`] (a synthetic 6502 driver + the program
     /// image) as the bus's mapper, and runs the standard cold-boot reset — the
-    /// driver's reset vector calls `init` for the starting song. At the standard
-    /// 60 Hz rate the driver enables vblank NMI and the NMI calls `play` once per
-    /// frame; at any other header rate a mapper cycle-timer IRQ calls it
-    /// instead (see `docs/mappers.md`). Audio is produced through the unchanged
+    /// driver's reset vector calls `init` for the starting song, then `play` at the
+    /// header's rate (see `docs/mappers.md`). A PAL tune runs on the PAL console.
+    /// Audio is produced through the unchanged
     /// lockstep loop; there is no video.
     ///
     /// Uses the default 44.1 kHz sample rate; see
@@ -7541,6 +7540,332 @@ mod tests {
             calls < 12,
             "50 Hz must call `play` fewer times than 60 Hz frames (got {calls})"
         );
+    }
+
+    /// An NSF from its code, for the tests of what `nesdev_wiki/NSF.xhtml` asks
+    /// of a player: INIT at `$8000`, PLAY at `$8040`, four songs. `header` sets
+    /// single header bytes.
+    fn nsf_of(init: &[u8], play: &[u8], header: &[(usize, u8)]) -> Vec<u8> {
+        let mut f = vec![0u8; 0x80];
+        f[..7].copy_from_slice(b"NESM\x1A\x01\x04");
+        f[7] = 1;
+        f[8..14].copy_from_slice(&[0x00, 0x80, 0x00, 0x80, 0x40, 0x80]);
+        for &(at, byte) in header {
+            f[at] = byte;
+        }
+        f.extend_from_slice(init);
+        f.resize(0x80 + 0x40, 0);
+        f.extend_from_slice(play);
+        f.resize(0x80 + 0x1000, 0);
+        f
+    }
+
+    fn play_frames(nes: &mut Nes, frames: u32) {
+        for _ in 0..frames {
+            nes.run_frame();
+        }
+    }
+
+    /// "Write $00 to all RAM at $0000-$07FF and $6000-$7FFF", "$00 then $0F to
+    /// $4015", "load the bank values from $070-$077", Y not `$80` or `$81`: before
+    /// the first INIT and before every later one.
+    #[test]
+    fn an_nsf_is_prepared_before_every_init() {
+        // INIT: keep what it finds at $0300, $07FF, $6000, $7FFF, $A000 and in Y at
+        // $10-$15, start a pulse without touching $4015, then dirty it all and bank
+        // $A000 away.
+        let init = [
+            0x84, 0x15, 0xAD, 0x00, 0x03, 0x85, 0x10, 0xAD, 0xFF, 0x07, 0x85, 0x11, 0xAD, 0x00,
+            0x60, 0x85, 0x12, 0xAD, 0xFF, 0x7F, 0x85, 0x13, 0xAD, 0x00, 0xA0, 0x85, 0x14, 0xA9,
+            0x08, 0x8D, 0x03, 0x40, 0xA9, 0x5A, 0x8D, 0x00, 0x03, 0x4C, 0x50, 0x80,
+        ];
+        // PLAY: $4015 -> $16.
+        let play = [0xAD, 0x15, 0x40, 0x85, 0x16, 0x60];
+        let mut f = nsf_of(&init, &play, &[(0x72, 1)]);
+        f[0x80 + 0x50..0x80 + 0x62].copy_from_slice(&[
+            0x8D, 0xFF, 0x07, 0x8D, 0x00, 0x60, 0x8D, 0xFF, 0x7F, 0xA9, 0x02, 0x8D, 0xFA, 0x5F,
+            0x60, 0, 0, 0,
+        ]);
+        f.resize(0x80 + 0x3000, 0);
+        (f[0x80 + 0x1000], f[0x80 + 0x2000]) = (0x11, 0x22);
+        let mut nes = Nes::from_nsf(&f).expect("an NSF");
+        nes.set_power_on_ram(PowerOnRam::Seeded(7));
+        for song in [None, Some(1), Some(0)] {
+            if let Some(song) = song {
+                nes.nsf_set_song(song);
+            }
+            play_frames(&mut nes, 4);
+            let found: Vec<u8> = (0x10..0x16).map(|a| nes.peek(a)).collect();
+            assert_eq!(found, [0, 0, 0, 0, 0x11, 0], "song {song:?}");
+            assert_eq!(nes.peek(0x0300), 0x5A, "INIT ran");
+            assert_eq!(nes.peek(0x16) & 1, 1, "pulse 1 is enabled");
+        }
+    }
+
+    /// A PAL tune's pitch tables are for the PAL console's clock. A dual one plays
+    /// on either; bit 0 is then "a preference".
+    #[test]
+    fn a_pal_nsf_plays_on_the_pal_console() {
+        let expected = [
+            (0x00, Region::Ntsc),
+            (0x01, Region::Pal),
+            (0x02, Region::Ntsc),
+            (0x03, Region::Pal),
+        ];
+        for (bits, region) in expected {
+            let f = nsf_of(&[0x86, 0x10, 0x60], &[0xE6, 0x11, 0x60], &[(0x7A, bits)]);
+            let mut nes = Nes::from_nsf(&f).expect("an NSF");
+            assert_eq!(nes.region(), region, "bits {bits:02b}");
+            play_frames(&mut nes, 100);
+            assert_eq!(nes.peek(0x10), u8::from(region == Region::Pal), "INIT's X");
+            // Each console's default speed is its own frame rate.
+            let calls = nes.peek(0x11);
+            assert!((96..=99).contains(&calls), "bits {bits:02b}: {calls} calls");
+        }
+    }
+
+    /// PLAY is called at 1,000,000 / speed Hz, whatever the speed, with no rounding
+    /// that gathers.
+    #[test]
+    fn nsf_play_keeps_the_header_rate() {
+        for (pal, us) in [
+            (false, 16_666u16),
+            (false, 16_639),
+            (false, 4_001),
+            (true, 19_997),
+            (true, 16_639),
+        ] {
+            // INC $10 ; BNE +2 ; INC $11 ; RTS
+            let play = [0xE6, 0x10, 0xD0, 0x02, 0xE6, 0x11, 0x60];
+            let [lo, hi] = us.to_le_bytes();
+            let at = if pal { 0x78 } else { 0x6E };
+            let f = nsf_of(
+                &[0x60],
+                &play,
+                &[(0x7A, u8::from(pal)), (at, lo), (at + 1, hi)],
+            );
+            let mut nes = Nes::from_nsf(&f).expect("an NSF");
+            play_frames(&mut nes, 10);
+            let count = |nes: &mut Nes| u64::from(nes.peek(0x10)) + 256 * u64::from(nes.peek(0x11));
+            let (from, start) = (count(&mut nes), nes.cycle());
+            play_frames(&mut nes, 600);
+            let hz = if pal { 1_662_607 } else { 1_789_773 };
+            let due = (nes.cycle() - start) * 1_000_000 / (hz * u64::from(us));
+            let calls = count(&mut nes) - from;
+            assert!(
+                calls.abs_diff(due) <= 1,
+                "{us} us: {calls} calls, {due} due"
+            );
+        }
+    }
+
+    /// "If PLAY takes longer to finish than the specified interval, that interval
+    /// may be skipped": it is never entered a second time. A PLAY that does not
+    /// return is "not required to do so" and runs undisturbed.
+    #[test]
+    fn a_long_nsf_play_is_not_entered_twice() {
+        // INC $10 ; LDA $10 ; CMP #2 ; BCC +2 ; INC $11 ; about 70,000 cycles ;
+        // DEC $10 ; INC $12 ; RTS
+        let play = [
+            0xE6, 0x10, 0xA5, 0x10, 0xC9, 0x02, 0x90, 0x02, 0xE6, 0x11, 0xA2, 0x36, 0xA0, 0x00,
+            0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xF8, 0xC6, 0x10, 0xE6, 0x12, 0x60,
+        ];
+        let mut nes = Nes::from_nsf(&nsf_of(&[0x60], &play, &[])).expect("an NSF");
+        play_frames(&mut nes, 100);
+        assert_eq!(nes.peek(0x11), 0, "PLAY inside PLAY");
+        assert!(nes.peek(0x12) > 30, "{} calls", nes.peek(0x12));
+
+        // INC $10 ; TSX ; STX $11 ; JMP back to the TSX
+        let play = [0xE6, 0x10, 0xBA, 0x86, 0x11, 0x4C, 0x42, 0x80];
+        let mut nes = Nes::from_nsf(&nsf_of(&[0x60], &play, &[])).expect("an NSF");
+        play_frames(&mut nes, 5);
+        let stack = nes.peek(0x11);
+        play_frames(&mut nes, 100);
+        assert_eq!((nes.peek(0x10), nes.peek(0x11)), (1, stack));
+
+        // "The INIT routine MUST finish with an RTS instruction before music
+        // playback will begin."
+        let mut nes =
+            Nes::from_nsf(&nsf_of(&[0x4C, 0x00, 0x80], &[0xE6, 0x10, 0x60], &[])).expect("an NSF");
+        play_frames(&mut nes, 30);
+        assert_eq!(nes.peek(0x10), 0);
+    }
+
+    /// A save state taken and loaded at every frame, as run-ahead does, changes
+    /// nothing: not the play rate, not an expansion chip's sound.
+    #[test]
+    fn an_nsf_state_at_every_frame_changes_nothing() {
+        // INIT starts one long note on the chip; PLAY counts.
+        let store = |writes: &[(u16, u8)]| {
+            let mut code = Vec::new();
+            for &(addr, value) in writes {
+                let [lo, hi] = addr.to_le_bytes();
+                code.extend_from_slice(&[0xA9, value, 0x8D, lo, hi]);
+            }
+            code.push(0x60);
+            code
+        };
+        let chips: [(u8, &[(u16, u8)]); 6] = [
+            (0x01, &[(0x9000, 0x7F), (0x9001, 0xFD), (0x9002, 0x80)]),
+            (
+                0x02,
+                &[
+                    (0x9010, 0x30),
+                    (0x9030, 0x30),
+                    (0x9010, 0x10),
+                    (0x9030, 0x80),
+                    (0x9010, 0x20),
+                    (0x9030, 0x15),
+                ],
+            ),
+            (
+                0x04,
+                &[
+                    (0x4089, 0x80),
+                    (0x4040, 0x3F),
+                    (0x4041, 0x3F),
+                    (0x4089, 0x00),
+                    (0x4080, 0xA0),
+                    (0x4082, 0x40),
+                    (0x4083, 0x04),
+                ],
+            ),
+            (
+                0x08,
+                &[
+                    (0x5015, 0x01),
+                    (0x5000, 0xBF),
+                    (0x5002, 0xFD),
+                    (0x5003, 0x00),
+                ],
+            ),
+            (
+                0x10,
+                &[
+                    (0xF800, 0xFF),
+                    (0x4800, 0x0F),
+                    (0xF800, 0x78),
+                    (0x4800, 0x80),
+                ],
+            ),
+            (
+                0x20,
+                &[
+                    (0xC000, 0x00),
+                    (0xE000, 0xFE),
+                    (0xC000, 0x08),
+                    (0xE000, 0x0F),
+                ],
+            ),
+        ];
+        for (chip, writes) in chips {
+            for speed in [0u16, 20_000] {
+                let [lo, hi] = speed.to_le_bytes();
+                let mut f = nsf_of(
+                    &[],
+                    &[0xE6, 0x10, 0x60],
+                    &[(0x7B, chip), (0x6E, lo), (0x6F, hi)],
+                );
+                let code = store(writes);
+                f[0x80..0x80 + code.len()].copy_from_slice(&code);
+                let mut plain = Nes::from_nsf(&f).expect("an NSF");
+                let mut other = Nes::from_nsf(&f).expect("an NSF");
+                let mut peak = 0.0f32;
+                for frame in 0..40 {
+                    plain.run_frame();
+                    other.run_frame();
+                    let (a, b) = (plain.drain_audio(), other.drain_audio());
+                    let state = other.snapshot();
+                    other.restore(&state).expect("its own state loads");
+                    if frame > 5 {
+                        assert_eq!(a, b, "chip {chip:#04x}, {speed} us, frame {frame}");
+                    }
+                    peak = a.iter().fold(peak, |m, v| m.max(v.abs()));
+                }
+                assert!(peak > 0.005, "chip {chip:#04x} is heard: {peak}");
+                assert_eq!(plain.peek(0x10), other.peek(0x10), "PLAY calls");
+                assert!(plain.peek(0x10) > 30, "{} calls", plain.peek(0x10));
+            }
+        }
+    }
+
+    /// An FDS tune: `$6000-$DFFF` is RAM, `$5FF6` and `$5FF7` bank `$6000-$7FFF`,
+    /// whose first banks are `$076` and `$077`. A new song starts from the file.
+    #[test]
+    fn an_fds_nsf_banks_and_writes_its_ram() {
+        // INIT: $6000 -> $10, $7000 -> $11, bank 4 at $6000 -> $12; then write $77
+        // at $6001 and $A001 and read both back through bank registers.
+        let init = [
+            0xAD, 0x00, 0x60, 0x85, 0x10, 0xAD, 0x00, 0x70, 0x85, 0x11, 0xA9, 0x04, 0x8D, 0xF6,
+            0x5F, 0xAD, 0x00, 0x60, 0x85, 0x12, 0xAD, 0x01, 0xA0, 0x85, 0x15, 0xA9, 0x77, 0x8D,
+            0x01, 0x60, 0x8D, 0x01, 0xA0, 0x4C, 0x50, 0x80,
+        ];
+        let mut f = nsf_of(
+            &init,
+            &[0x60],
+            &[(0x7B, 4), (0x72, 1), (0x76, 2), (0x77, 3)],
+        );
+        // LDA #4 ; STA $5FF8+3 ; LDA $B001 -> $13 ; LDA $A001 -> $14 ; STA $E001 ; RTS
+        f[0x80 + 0x50..0x80 + 0x62].copy_from_slice(&[
+            0xA9, 0x04, 0x8D, 0xFB, 0x5F, 0xAD, 0x01, 0xB0, 0x85, 0x13, 0xAD, 0x01, 0xA0, 0x85,
+            0x14, 0x8D, 0x01, 0xE0,
+        ]);
+        f[0x80 + 0x62] = 0x60;
+        f.resize(0x80 + 0x5000, 0);
+        for bank in 1..5usize {
+            f[0x80 + bank * 0x1000] = 0xB0 + u8::try_from(bank).unwrap();
+        }
+        let mut nes = Nes::from_nsf(&f).expect("an NSF");
+        for song in 0..3 {
+            if song > 0 {
+                nes.nsf_set_song(song);
+            }
+            play_frames(&mut nes, 4);
+            let found: Vec<u8> = (0x10..0x16).map(|a| nes.peek(a)).collect();
+            assert_eq!(found, [0xB2, 0xB3, 0xB4, 0x77, 0x77, 0], "song {song}");
+            assert_eq!(nes.cpu_bus_peek(0xE001), 0, "$E000-$FFFF stays ROM");
+        }
+        // The RAM is in the save state.
+        let state = nes.snapshot();
+        let mut again = Nes::from_nsf(&f).expect("an NSF");
+        again.restore(&state).expect("loads");
+        assert_eq!(again.cpu_bus_peek(0x6001), 0x77);
+
+        // Without banks the same RAM is in one piece, around the program.
+        let init = [
+            0xA9, 0x66, 0x8D, 0x00, 0x60, 0x8D, 0x00, 0xC0, 0x8D, 0x00, 0xE0, 0x60,
+        ];
+        let f = nsf_of(&init, &[0x60], &[(0x7B, 4)]);
+        let mut nes = Nes::from_nsf(&f).expect("an NSF");
+        play_frames(&mut nes, 4);
+        let found = [0x6000, 0xC000, 0xE000].map(|a| nes.cpu_bus_peek(a));
+        assert_eq!(found, [0x66, 0x66, 0]);
+    }
+
+    /// The read ports the page lists for the FDS and the MMC5: wave RAM and the two
+    /// gains; the multiplier, and `$5C00-$5FF5` as RAM, which is clear of the
+    /// player's own registers.
+    #[test]
+    fn nsf_expansion_chips_answer_reads() {
+        // $4089=$80, $4040=$2A, $4040 -> $10, $4080=$95, $4090 -> $11
+        let init = [
+            0xA9, 0x80, 0x8D, 0x89, 0x40, 0xA9, 0x2A, 0x8D, 0x40, 0x40, 0xAD, 0x40, 0x40, 0x85,
+            0x10, 0xA9, 0x95, 0x8D, 0x80, 0x40, 0xAD, 0x90, 0x40, 0x85, 0x11, 0x60,
+        ];
+        let mut nes = Nes::from_nsf(&nsf_of(&init, &[0x60], &[(0x7B, 4)])).expect("an NSF");
+        play_frames(&mut nes, 4);
+        assert_eq!([nes.peek(0x10), nes.peek(0x11)], [0x6A, 0x55]);
+
+        // 200 * 130 = $6590 -> $10/$11 ; $5FF0=$5A -> $12 ; $5C00=$5A -> $13
+        let init = [
+            0xA9, 200, 0x8D, 0x05, 0x52, 0xA9, 130, 0x8D, 0x06, 0x52, 0xAD, 0x05, 0x52, 0x85, 0x10,
+            0xAD, 0x06, 0x52, 0x85, 0x11, 0xA9, 0x5A, 0x8D, 0xF0, 0x5F, 0x8D, 0x00, 0x5C, 0xAD,
+            0xF0, 0x5F, 0x85, 0x12, 0xAD, 0x00, 0x5C, 0x85, 0x13, 0x60,
+        ];
+        let mut nes = Nes::from_nsf(&nsf_of(&init, &[0x60], &[(0x7B, 8)])).expect("an NSF");
+        play_frames(&mut nes, 4);
+        let found: Vec<u8> = (0x10..0x14).map(|a| nes.peek(a)).collect();
+        assert_eq!(found, [0x90, 0x65, 0x5A, 0x5A]);
     }
 
     /// v2.3.7: `$4014` and `$4016` must actually be attributed.

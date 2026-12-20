@@ -42,17 +42,19 @@
 )]
 
 use crate::fds::FdsAudio;
-use crate::m005_mmc5::Mmc5Audio;
+use crate::m005_mmc5::{MMC5_AUDIO_FRAME_DIVIDER, Mmc5Audio};
 use crate::m019_namco163::Namco163Audio;
-use crate::m024_vrc6::{VRC6_MIX_SCALE, Vrc6Pulse, Vrc6Saw};
+use crate::m024_vrc6::{VRC6_MIX_SCALE, Vrc6, Vrc6Pulse, Vrc6Saw};
 use crate::m069_sunsoft_fme7::Sunsoft5BAudio;
+use crate::m085_vrc7::VRC7_V2_TAIL_LEN;
+use crate::mapper::MapperError;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 /// Expansion-bitfield bit positions in NSF header byte `$07B`.
 const EXP_VRC6: u8 = 0x01;
 const EXP_VRC7: u8 = 0x02;
-const EXP_FDS: u8 = 0x04;
+pub(crate) const EXP_FDS: u8 = 0x04;
 const EXP_MMC5: u8 = 0x08;
 const EXP_N163: u8 = 0x10;
 const EXP_5B: u8 = 0x20;
@@ -154,14 +156,43 @@ impl Vrc6Exp {
 /// [`Self::clock`] exactly as a cartridge MMC5 advances it, and never from the
 /// 2A03 frame sequencer (before v3.7.4 the NSF mapper fanned the APU's quarter
 /// and half frame events in here, which followed `$4017`).
-#[derive(Default)]
 struct Mmc5Exp {
     audio: Mmc5Audio,
     /// Every-other-CPU-cycle phase for the pulse timer/duty sequencer.
     apu_phase: bool,
+    /// `$5205` / `$5206`, "a hardware 8 * 8 multiplier".
+    factors: [u8; 2],
+    /// "$5C00-5FF5 should be RAM to emulate EXRAM while in MMC5 mode".
+    exram: [u8; MMC5_EXRAM_LEN],
+}
+
+/// `$5C00-$5FF5`.
+const MMC5_EXRAM_LEN: usize = 0x3F6;
+
+impl Default for Mmc5Exp {
+    fn default() -> Self {
+        Self {
+            audio: Mmc5Audio::default(),
+            apu_phase: false,
+            factors: [0; 2],
+            exram: [0; MMC5_EXRAM_LEN],
+        }
+    }
 }
 
 impl Mmc5Exp {
+    /// A byte of the RAM or the product, `None` elsewhere.
+    fn read(&self, addr: u16) -> Option<u8> {
+        match addr {
+            0x5205 | 0x5206 => {
+                let product = u16::from(self.factors[0]) * u16::from(self.factors[1]);
+                Some(product.to_le_bytes()[usize::from(addr - 0x5205)])
+            }
+            0x5C00..=0x5FF5 => Some(self.exram[usize::from(addr - 0x5C00)]),
+            _ => None,
+        }
+    }
+
     fn clock(&mut self) {
         self.apu_phase = !self.apu_phase;
         if self.apu_phase {
@@ -198,6 +229,8 @@ impl Mmc5Exp {
                 self.audio.pulse1.set_length_enabled((value & 0x01) != 0);
                 self.audio.pulse2.set_length_enabled((value & 0x02) != 0);
             }
+            0x5205 | 0x5206 => self.factors[usize::from(addr - 0x5205)] = value,
+            0x5C00..=0x5FF5 => self.exram[usize::from(addr - 0x5C00)] = value,
             _ => {}
         }
     }
@@ -237,8 +270,7 @@ struct Vrc7Exp {
     #[cfg(feature = "mapper-audio")]
     fm: crate::m085_vrc7::Vrc7Fm,
     addr_latch: u8,
-    /// `$E000` bit 6. Like the rest of the chip it is not in an NSF's save state
-    /// (see [`NsfExpansion::save_state`]): a load rebuilds the chip.
+    /// `$E000` bit 6.
     silenced: bool,
 }
 
@@ -353,7 +385,7 @@ impl NsfExpansion {
             handled = true;
         }
         if let Some(mmc5) = self.mmc5.as_mut()
-            && (0x5000..=0x5015).contains(&addr)
+            && matches!(addr, 0x5000..=0x5015 | 0x5205..=0x5206 | 0x5C00..=0x5FF5)
         {
             mmc5.write(addr, value);
             handled = true;
@@ -396,12 +428,25 @@ impl NsfExpansion {
         {
             return Some(n163.read_data_port());
         }
-        if let Some(mmc5) = self.mmc5.as_ref()
-            && addr == 0x5015
-        {
-            return Some(mmc5.status());
+        if let Some(mmc5) = self.mmc5.as_ref() {
+            if addr == 0x5015 {
+                return Some(mmc5.status());
+            }
+            if let Some(byte) = mmc5.read(addr) {
+                return Some(byte);
+            }
         }
-        None
+        self.fds.as_ref().and_then(|fds| fds.read_port(addr))
+    }
+
+    /// Whether [`Self::cpu_read`] answers `addr`, without the read's side effect.
+    pub(crate) fn drives_read(&self, addr: u16) -> bool {
+        (self.n163.is_some() && (0x4800..=0x4FFF).contains(&addr))
+            || (self.mmc5.is_some() && matches!(addr, 0x5015 | 0x5205..=0x5206 | 0x5C00..=0x5FF5))
+            || self
+                .fds
+                .as_ref()
+                .is_some_and(|fds| fds.read_port(addr).is_some())
     }
 
     /// Advance every present chip by one CPU cycle.
@@ -460,28 +505,116 @@ impl NsfExpansion {
         sum
     }
 
-    /// Serialize the NSF save-state expansion tail: a single presence byte that
-    /// mirrors the `$07B` bitfield (which chips are live).
+    /// The chips' part of an NSF save state (v3 of `NsfMapper::save_state`): which
+    /// ones there are, then each one's state in the order of the bits, as its
+    /// cartridge board writes it plus what that board keeps elsewhere.
     ///
-    /// The volatile oscillator / register-driven state of the synth cores is
-    /// **intentionally not persisted.** On load the chips are rebuilt fresh from
-    /// the immutable `$07B` bitfield ([`NsfExpansion::from_bits`]) and their live
-    /// phase re-converges from the next register write — the correct behaviour
-    /// for a paused/restored NSF, where the driver re-establishes channel state
-    /// on the next play call. The presence byte exists only so a reader can
-    /// confirm *which* chips a v2 tail described (a forward-compatible,
-    /// self-describing tail in the ADR-0003 style); it carries no per-chip phase.
+    /// | Chip | Bytes |
+    /// |------|-------|
+    /// | VRC6 | `$9003`, two pulses (7 each), saw (8) |
+    /// | VRC7 | `$9010` latch, `$E000` bit 6, synthesizer present, and the synthesizer |
+    /// | FDS  | [`FdsAudio::write_tail`], the latched volume gain |
+    /// | MMC5 | [`Mmc5Audio::write_tail`], frame divider (2), pulse phase, `$5205-$5206`, RAM |
+    /// | N163, 5B | their `write_tail` |
+    ///
+    /// Up to v3.7.6 only the first byte was saved and a load rebuilt the chips, so a
+    /// state, a rewind step and every run-ahead frame lost the notes playing and the
+    /// registers behind them.
     pub(crate) fn save_state(&self, out: &mut Vec<u8>) {
-        // A presence byte mirroring `from_bits`, for a forward-compatible
-        // self-describing tail (ADR-0003 style).
-        let mut present = 0u8;
-        present |= u8::from(self.vrc6.is_some()) * EXP_VRC6;
-        present |= u8::from(self.vrc7.is_some()) * EXP_VRC7;
-        present |= u8::from(self.fds.is_some()) * EXP_FDS;
-        present |= u8::from(self.mmc5.is_some()) * EXP_MMC5;
-        present |= u8::from(self.n163.is_some()) * EXP_N163;
-        present |= u8::from(self.s5b.is_some()) * EXP_5B;
-        out.push(present);
+        out.push(self.presence_bits());
+        if let Some(c) = &self.vrc6 {
+            out.push(c.audio_ctrl);
+            Vrc6::write_pulse(out, &c.pulse1);
+            Vrc6::write_pulse(out, &c.pulse2);
+            Vrc6::write_saw(out, &c.saw);
+        }
+        if let Some(c) = &self.vrc7 {
+            out.push(c.addr_latch);
+            out.push(u8::from(c.silenced));
+            out.push(u8::from(cfg!(feature = "mapper-audio")));
+            #[cfg(feature = "mapper-audio")]
+            c.fm.write_state(out);
+        }
+        if let Some(c) = &self.fds {
+            c.write_tail(out);
+            out.push(c.latched_gain());
+        }
+        if let Some(c) = &self.mmc5 {
+            c.audio.write_tail(out);
+            out.extend_from_slice(&c.audio.frame_divider.to_le_bytes());
+            out.push(u8::from(c.apu_phase));
+            out.extend_from_slice(&c.factors);
+            out.extend_from_slice(&c.exram);
+        }
+        if let Some(c) = &self.n163 {
+            c.write_tail(out);
+        }
+        if let Some(c) = &self.s5b {
+            c.write_tail(out);
+        }
+    }
+
+    /// Load what [`Self::save_state`] wrote from the start of `src`, and return its
+    /// length. The caller loads into chips of its own making, so a refusal part of
+    /// the way through leaves the running ones alone.
+    pub(crate) fn load_state(&mut self, src: &[u8]) -> Result<usize, MapperError> {
+        let mut at = 0;
+        let mut take = |len: usize| {
+            let part = src.get(at..at + len).ok_or(MapperError::WrongLength {
+                expected: at + len,
+                got: src.len(),
+            });
+            at += len;
+            part
+        };
+        let present = take(1)?[0];
+        if present != self.presence_bits() {
+            return Err(crate::nsf::wrong_chips(present, self.presence_bits()));
+        }
+        if let Some(c) = &mut self.vrc6 {
+            c.audio_ctrl = take(1)?[0];
+            Vrc6::read_pulse(take(7)?, &mut c.pulse1);
+            Vrc6::read_pulse(take(7)?, &mut c.pulse2);
+            Vrc6::read_saw(take(8)?, &mut c.saw);
+        }
+        if let Some(c) = &mut self.vrc7 {
+            let head = take(3)?;
+            c.addr_latch = head[0];
+            c.silenced = head[1] != 0;
+            if head[2] != 0 {
+                let synthesizer = take(VRC7_V2_TAIL_LEN)?;
+                // A build without the sound has nowhere to put it.
+                #[cfg(feature = "mapper-audio")]
+                c.fm.read_state(synthesizer)?;
+                #[cfg(not(feature = "mapper-audio"))]
+                let _ = synthesizer;
+            }
+        }
+        if let Some(c) = &mut self.fds {
+            c.read_tail(take(FdsAudio::TAIL_LEN)?)?;
+            c.set_latched_gain(take(1)?[0]);
+        }
+        if let Some(c) = &mut self.mmc5 {
+            c.audio.read_tail(take(Mmc5Audio::TAIL_LEN)?)?;
+            let divider = take(2)?;
+            c.audio.frame_divider = u16::from_le_bytes([divider[0], divider[1]]);
+            if c.audio.frame_divider >= MMC5_AUDIO_FRAME_DIVIDER {
+                return Err(MapperError::Invalid(alloc::format!(
+                    "MMC5 audio frame divider {} is past its end",
+                    c.audio.frame_divider
+                )));
+            }
+            c.apu_phase = take(1)?[0] != 0;
+            c.factors.copy_from_slice(take(2)?);
+            c.exram.copy_from_slice(take(MMC5_EXRAM_LEN)?);
+        }
+        if let Some(c) = &mut self.n163 {
+            c.read_tail(take(Namco163Audio::TAIL_LEN)?)?;
+        }
+        if let Some(c) = &mut self.s5b {
+            c.read_tail(take(Sunsoft5BAudio::TAIL_LEN)?)?;
+        }
+        Ok(at)
     }
 
     /// The presence bitfield this expansion bundle serializes — the same byte
