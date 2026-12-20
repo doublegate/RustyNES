@@ -1358,6 +1358,11 @@ pub struct App {
     /// path, exactly as the native `netplay` field does natively.
     #[cfg(target_arch = "wasm32")]
     browser_netplay: Option<crate::wasm_netplay::BrowserNetplay>,
+    /// v3.8.0 — the browser netplay session took the console from a cartridge
+    /// whose save was being kept, so leaving it loads the game again
+    /// (`Self::leave_browser_netplay`).
+    #[cfg(target_arch = "wasm32")]
+    netplay_holds_save: bool,
     /// v2.7.0 — the wasm netplay lobby UI state (signaling URL / room / players
     /// / pending connect-or-leave request). wasm-only.
     #[cfg(target_arch = "wasm32")]
@@ -1812,6 +1817,7 @@ impl App {
             should_exit: false,
             auto_paused: false,
             browser_netplay: None,
+            netplay_holds_save: false,
             wasm_lobby: crate::wasm_lobby::WasmLobbyState::default(),
             fds_bios_bytes: None,
             #[cfg(target_arch = "wasm32")]
@@ -4948,6 +4954,7 @@ impl App {
             let Some(movie) = emu.movie.finish_recording() else {
                 return;
             };
+            emu.remind_of_unsaved_session();
             let bytes = movie.serialize();
             let byte_len = bytes.len();
             // v1.7.0 "Forge" beta.5 Workstream H6 — save through the File System
@@ -4978,20 +4985,28 @@ impl App {
                 crate::wasm_io::log(&format!("movie record refused: {why}"));
                 return;
             }
-            // v3.6.2 — the options configured now, not the ones the last
-            // produced frame applied (`EmuCore::prepare_power_on_recording`).
-            emu.prepare_power_on_recording();
-            let Some(nes) = emu.nes.as_mut() else {
-                crate::wasm_io::log("movie record: no ROM loaded");
-                return;
-            };
             // v2.3.2 "Lucid" — arm a replay attestation unless run-ahead is on.
             // Run-ahead presents the frame N ahead of the persistent timeline
             // while a verification replay re-derives persistent frames, so an
             // attestation recorded under it could never verify. Refusing up
             // front is clearer than emitting one that gets silently dropped.
             let attest = self.config.input.run_ahead == 0;
-            emu.movie.start_recording_power_on(nes, attest);
+            // v3.8.0 — the recording starts from cleared save RAM, which must
+            // not reach the browser's record, as on the desktop.
+            let began = emu.start_sandboxed_session(|emu| {
+                // v3.6.2 — the options configured now, not the ones the last
+                // produced frame applied (`EmuCore::prepare_power_on_recording`).
+                emu.prepare_power_on_recording();
+                let Some(nes) = emu.nes.as_mut() else {
+                    return false;
+                };
+                emu.movie.start_recording_power_on(nes, attest);
+                true
+            });
+            if !began {
+                crate::wasm_io::log("movie record: no ROM loaded");
+                return;
+            }
             if !attest {
                 eprintln!(
                     "rustynes: movie attestation skipped (run-ahead is enabled; \
@@ -5018,6 +5033,7 @@ impl App {
         if guard.movie.is_playing() {
             let emu = &mut *guard;
             emu.movie.stop_playback(emu.nes.as_mut());
+            emu.remind_of_unsaved_session();
             crate::wasm_io::log("movie playback stopped");
             return;
         }
@@ -5080,15 +5096,23 @@ impl App {
             crate::wasm_io::log(&format!("movie playback refused: {why}"));
             return;
         }
-        // Review round 9 on #640: see `handle_movie_play_toggle`.
-        emu.sync_idle_player_options();
-        let Some(nes) = emu.nes.as_mut() else {
-            crate::wasm_io::log("movie play: no ROM loaded");
-            return;
-        };
         let total = movie.len();
-        if let Err(e) = emu.movie.start_playback(nes, movie) {
-            crate::wasm_io::log(&format!("movie seek failed: {e}"));
+        // v3.8.0 — the seek replaces the save RAM with the movie's, which must
+        // not reach the browser's record, as on the desktop.
+        let began = emu.start_sandboxed_session(|emu| {
+            // Review round 9 on #640: see `handle_movie_play_toggle`.
+            emu.sync_idle_player_options();
+            let Some(nes) = emu.nes.as_mut() else {
+                crate::wasm_io::log("movie play: no ROM loaded");
+                return false;
+            };
+            if let Err(e) = emu.movie.start_playback(nes, movie) {
+                crate::wasm_io::log(&format!("movie seek failed: {e}"));
+                return false;
+            }
+            true
+        });
+        if !began {
             return;
         }
         // The seek (power-cycle or restore) reset emulator state; restart the
@@ -8559,6 +8583,24 @@ impl App {
         let turbo_period = self.config.input.turbo_period;
         let mut guard = self.emu.lock();
         let emu = &mut *guard;
+        // v3.8.0 — as on the desktop (`Self::produce_one_frame_netplay`): the
+        // tick that completes the handshake clears the save RAM, so it waits
+        // for the browser to have stored the game's save, and lets the record
+        // go after it. `Self::web_battery_tick` writes that save within a
+        // second, and writes it again if the browser refuses it.
+        let connecting = self.browser_netplay.as_ref().is_some_and(|d| {
+            matches!(
+                d.phase(),
+                crate::wasm_netplay::BrowserNetplayPhase::Connecting
+            )
+        });
+        if connecting && !emu.web_save_is_stored() {
+            self.wasm_lobby.set_status(
+                crate::wasm_netplay::BrowserNetplayPhase::Connecting,
+                "waiting for the browser to store your save".to_string(),
+            );
+            return;
+        }
         let (Some(driver), Some(nes)) = (self.browser_netplay.as_mut(), emu.nes.as_mut()) else {
             return;
         };
@@ -8586,7 +8628,26 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
+        if connecting && matches!(phase, crate::wasm_netplay::BrowserNetplayPhase::InGame) {
+            self.netplay_holds_save = emu.release_battery_for_session();
+        }
         self.wasm_lobby.set_status(phase, message);
+    }
+
+    /// v3.8.0 — end the browser netplay session, if there is one. Returns
+    /// whether it had taken the console from a cartridge whose save is kept:
+    /// what is in the console then is the session's, and nothing saves until the
+    /// game is loaded again.
+    #[cfg(target_arch = "wasm32")]
+    fn leave_browser_netplay(&mut self) -> bool {
+        if let Some(mut driver) = self.browser_netplay.take() {
+            driver.leave();
+        }
+        self.wasm_lobby.set_status(
+            crate::wasm_netplay::BrowserNetplayPhase::Idle,
+            String::new(),
+        );
+        core::mem::take(&mut self.netplay_holds_save)
     }
 
     /// v2.7.0 — act on a browser-netplay lobby request (connect / leave). A
@@ -8597,13 +8658,16 @@ impl App {
         use crate::wasm_lobby::LobbyRequest;
         match req {
             LobbyRequest::Leave => {
-                if let Some(driver) = self.browser_netplay.as_mut() {
-                    driver.leave();
+                if self.leave_browser_netplay()
+                    && let Some(proxy) = self.proxy.as_ref()
+                {
+                    // The picker's own path: a new console, its save read back
+                    // from the browser, and nothing of the session left in the
+                    // work RAM, the save RAM or the rewind buffer.
+                    let _ = proxy.send_event(AppEvent::RomLoaded(self.rom_bytes.clone()));
+                    self.ui
+                        .set_status(StatusMessage::info("Netplay ended: your own save is back"));
                 }
-                self.wasm_lobby.set_status(
-                    crate::wasm_netplay::BrowserNetplayPhase::Idle,
-                    String::new(),
-                );
             }
             LobbyRequest::Connect {
                 signaling_url,
@@ -10750,6 +10814,10 @@ impl App {
     /// the read releases the gate.
     #[cfg(target_arch = "wasm32")]
     fn install_nes_wasm(&mut self, nes: Nes) {
+        // v3.8.0 — a session belongs to the cartridge it began with. Left
+        // running, it would drive the new game past the gate below, before that
+        // game's own save is in its RAM.
+        self.leave_browser_netplay();
         let sample_rate = crate::wasm_audio::sample_rate().unwrap_or(44_100);
         let cabinet = self.cabinet_for_image(&nes, &self.rom_bytes, sample_rate);
         self.dual_mode = cabinet.is_some();
@@ -14555,6 +14623,59 @@ mod tests {
         assert!(
             squash(CANVAS_SRC).contains("crate::game_db::correct_console(&mut nes, crc)"),
             "the `wasm-canvas` embed's ROM loader no longer corrects the console"
+        );
+    }
+
+    /// v3.8.0 — a browser session never stores its save RAM over the player's:
+    /// netplay, a movie recording and a movie playback each clear or replace
+    /// that RAM, so each writes the save first and lets the record go, and a
+    /// netplay session ends before another console is installed. The sites are
+    /// `cfg(target_arch = "wasm32")`, so this reads the source, like the test
+    /// below; what the two steps do to the record is tested natively in
+    /// `emu::tests::a_browser_session_leaves_the_players_record_alone`.
+    #[test]
+    fn every_browser_session_lets_go_of_the_save_record() {
+        let app = include_str!("app.rs");
+        let app = app
+            .split_once("\n#[cfg(test)]\nmod tests {")
+            .map_or(app, |(before, _)| before);
+        let body = |name: &str| {
+            let after = app.split(&format!("fn {name}(")).nth(1).expect(name);
+            after.split("\n    fn ").next().expect(name)
+        };
+        let ordered = |name: &str, steps: &[&str]| {
+            let body = body(name);
+            let mut from = 0;
+            for step in steps {
+                let at = body[from..]
+                    .find(step)
+                    .unwrap_or_else(|| panic!("{name}: `{step}` is missing or out of order"));
+                from += at + step.len();
+            }
+        };
+        ordered(
+            "produce_one_frame_browser_netplay",
+            &[
+                "!emu.web_save_is_stored()",
+                "driver.tick(nes, local)",
+                "emu.release_battery_for_session()",
+            ],
+        );
+        ordered(
+            "handle_movie_record_toggle_wasm",
+            &["emu.start_sandboxed_session(", "start_recording_power_on("],
+        );
+        ordered(
+            "start_movie_from_bytes",
+            &["emu.start_sandboxed_session(", "start_playback("],
+        );
+        ordered(
+            "install_nes_wasm",
+            &["self.leave_browser_netplay()", "emu.set_nes(nes)"],
+        );
+        ordered(
+            "handle_lobby_request",
+            &["self.leave_browser_netplay()", "AppEvent::RomLoaded("],
         );
     }
 

@@ -3096,7 +3096,15 @@ headless; `wasm_idb` only moves the bytes.
 - **Flushed when the page is hidden.** `visibilitychange` to `hidden` (and
   `pagehide`) forces a write, because a closing tab gets no reliable later
   event in which an asynchronous write could finish. Loading another ROM,
-  closing the ROM, and starting a movie or netplay session force one too.
+  closing the ROM, and starting a movie or TAStudio session force one too.
+- **Sessions leave the record alone** (v3.8.0). Netplay, a movie and TAStudio
+  replace the save RAM, so the record is let go when one starts and nothing is
+  stored until the game is loaded again. The netplay tick that completes the
+  handshake waits until the browser holds the save as it is now; a movie or
+  TAStudio cannot wait, and reports a write refused afterwards. Leaving netplay
+  loads the game again with the player's save, and loading another game ends the
+  session first. Until v3.8.0 netplay and movies kept the record bound, and the
+  session's RAM was stored over the player's save.
 - **Never clobbers a record it did not read.** A record whose length is not
   one the cartridge takes (`Nes::accepts_save_len`; since v3.4.0 that includes
   the Datach's 256-byte v3.3.0 save beside its 384-byte image), or a store that
