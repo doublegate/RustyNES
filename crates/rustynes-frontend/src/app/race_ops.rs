@@ -869,6 +869,7 @@ impl App {
     }
 
     #[cfg(feature = "race-online")]
+    #[allow(clippy::too_many_lines)] // one arm per online request
     fn handle_online_race(&mut self, req: OnlineRequest, rom_sha: [u8; 32]) {
         use crate::race::online;
         match req {
@@ -960,8 +961,9 @@ impl App {
                 if let (Some(Ok(ghost)), true) = (checked, race) {
                     self.race_against_result(ghost);
                 } else if let Some(c) = current {
+                    let allowed = online::while_unchanged(&self.race_ui.online);
                     self.race_online_job(move || {
-                        let run = online::checked_run(&base, &rom, &c, &entry);
+                        let run = online::checked_run(&base, &rom, &c, &entry, &allowed);
                         Ok(Done::Checked {
                             challenge: c,
                             row,

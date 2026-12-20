@@ -184,15 +184,28 @@ pub fn board(base: &str, c: &Challenge) -> Result<Results, String> {
     })
 }
 
-/// Download a result's run and replay it on `rom`. `Ok` means the run reaches
-/// the goal in exactly the time it claims.
+/// Download a result's run and replay it on `rom`.
+///
+/// `Ok` means the run reaches the goal in exactly the time it claims. `allowed`
+/// is asked between the download and the replay, so that a player who turns the
+/// service off while the run comes in does not wait for a replay whose result is
+/// thrown away.
 ///
 /// # Errors
 ///
 /// The reason it does not count, in words.
-pub fn checked_run(base: &str, rom: &[u8], c: &Challenge, e: &Entry) -> Result<GhostRun, String> {
+pub fn checked_run(
+    base: &str,
+    rom: &[u8],
+    c: &Challenge,
+    e: &Entry,
+    allowed: &dyn Fn() -> bool,
+) -> Result<GhostRun, String> {
     board_of(c)?;
     let bytes = service::fetch_run(base, &e.id, TIMEOUT).map_err(|e| e.to_string())?;
+    if !allowed() {
+        return Err(TURNED_OFF.to_string());
+    }
     let movie = Movie::deserialize(&bytes).map_err(|e| e.to_string())?;
     let frames = verify_run(rom, c, &movie)?;
     if frames != e.frames {
@@ -422,7 +435,7 @@ mod tests {
             name: "Ada".into(),
             frames,
         };
-        let check = |n| checked_run(&base, &rom(), &c, &claim(n));
+        let check = |n| checked_run(&base, &rom(), &c, &claim(n), &|| true);
         assert_eq!(check(frames).expect("genuine").movie.len(), r.movie.len());
         assert!(check(frames - 1).expect_err("a lie").contains("claims"));
         assert!(check(9).expect_err("no goal").contains("does not reach"));
@@ -645,7 +658,7 @@ mod tests {
         let list = board(&base, &made).expect("listed");
         let rows = list.rows(Some(&made));
         assert_eq!(rows.len(), 1);
-        let ghost = checked_run(&base, &rom(), &made, &rows[0].0).expect("checks out");
+        let ghost = checked_run(&base, &rom(), &made, &rows[0].0, &|| true).expect("checks out");
         assert_eq!(ghost.movie.frames, r.movie.frames);
     }
 }

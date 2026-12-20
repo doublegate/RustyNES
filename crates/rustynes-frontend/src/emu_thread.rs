@@ -1211,17 +1211,23 @@ mod tests {
             .map(|_| {
                 std::thread::sleep(std::time::Duration::from_millis(3));
                 let before = turns.load(Ordering::Acquire);
-                drop(emu.lock());
-                turns.load(Ordering::Acquire) - before
+                // Read while the guard is held, so that turns the worker runs after
+                // this thread lets go are not counted as waited.
+                let guard = emu.lock();
+                let waited = turns.load(Ordering::Acquire) - before;
+                drop(guard);
+                waited
             })
             .collect();
         stop.store(true, Ordering::Release);
         thread.join().expect("ran");
         waited.sort_unstable();
-        // One turn is the one it found. The machine may hold up this thread now and
-        // then, so a few may be more.
+        // One turn is the one it found. The scheduler can hold this thread up
+        // between its first reading and asking for the lock, when no one is yet
+        // waiting, so the few longest are left out: without the hand-over the
+        // median alone runs into the thousands.
         assert!(
-            waited[50] <= 2 && waited[59] < 50,
+            waited[50] <= 2 && waited[55] < 50,
             "turns waited: {waited:?}"
         );
     }
