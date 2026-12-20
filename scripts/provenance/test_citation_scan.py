@@ -12,6 +12,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -25,6 +26,27 @@ RECORD = """## 1. Derived
 | --- | --- | --- |
 | `crates/x/src/row.rs`, `src/second.rs` | FCEUX | a table |
 | `bare.rs` (a board) | GeraNES | consulted |
+|`crates/x/src/tight.rs`|FCEUX|no spaces round the pipes|
+
+## 7. Test ROMs
+
+| File | Emulator |
+| --- | --- |
+| `crates/x/src/elsewhere.rs` | FCEUX, in a table that records no provenance |
+
+## 9. Open attribution questions
+
+### Resolved earlier
+
+| File | Emulator | Decision |
+| --- | --- | --- |
+| `crates/x/src/half.rs` | MAME; FCEUX | re-derived in part |
+
+### Still open
+
+| File | Emulator | Why |
+| --- | --- | --- |
+| `crates/x/src/half.rs` (the other values) | MAME | no licence is established |
 
 ### Found by the wider scan (a question, last in the document)
 
@@ -70,6 +92,38 @@ class Scan(unittest.TestCase):
             self.found(), {("crates/x/src/a.rs", "unnamed"), ("crates/x/src/b.rs", "unnamed")}
         )
 
+    def test_a_trailing_comment_is_found_however_it_is_spaced(self) -> None:
+        for n, tail in enumerate((" // ", "\t// ", "\t//", " //", " /// ")):
+            name = f"crates/x/src/t{n}.rs"
+            self.put(name, f"let x = 1;{tail}ported from puNES\n")
+            self.assertIn((name, "puNES"), self.found(), repr(tail))
+        self.put("scripts/t.lua", "x = 1 --ported from puNES\n")
+        self.put("scripts/u.lua", "--[[ The order\nis ported from puNES\n]]\n")
+        self.assertLessEqual({("scripts/t.lua", "puNES"), ("scripts/u.lua", "puNES")}, self.found())
+
+    def test_a_marker_inside_a_word_or_a_url_is_not_a_comment(self) -> None:
+        self.put("crates/x/src/a.rs", 'let u = "https://x.example/ ported from puNES";\n')
+        self.put("scripts/a.sh", "echo a#ported from puNES\n")
+        self.assertEqual(self.found(), set())
+
+    def test_a_name_is_found_at_the_start_of_a_sentence(self) -> None:
+        for n, (word, emu) in enumerate(
+            {"Ares": "higan/ares", "Higan": "higan/ares", "Bsnes": "higan/ares", "Punes": "puNES",
+             "MESEN2": "Mesen", "Nestopia": "Nestopia"}.items()
+        ):  # fmt: skip
+            self.put(f"docs/n{n}.md", f"{word} is what `Core/Foo.cpp` follows.\n")
+            self.assertIn((f"docs/n{n}.md", emu), self.found(), word)
+        self.put(
+            "docs/z.md", "The squares, flares and mame-like fares, ported from a shares list.\n"
+        )
+        self.assertNotIn("docs/z.md", {f for f, _ in self.found()})
+
+    def test_a_provenance_line_settles_code_but_never_a_document(self) -> None:
+        self.put(
+            "docs/a.md", "# A\n\nProvenance: the idea is from Mesen2.\n\nPorted from Mesen2.\n"
+        )
+        self.assertIn(("docs/a.md", "Mesen"), self.found())
+
     def test_the_docs_tree_is_scanned_by_paragraph_and_row(self) -> None:
         self.put("docs/deep/a.md", "It follows the\n`FooBar::DoIt` of Mesen2.\n")
         self.put("docs/b.md", "| ported from | x |\n| Mesen2 | y |\n")
@@ -105,17 +159,171 @@ class Scan(unittest.TestCase):
         )
         self.assertEqual(self.found(), {("crates/x/src/a.rs", "puNES")})
 
+    def test_a_module_doc_under_the_header_is_not_the_header(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "// Provenance: the table is derived from Mesen2.\n//! Not like puNES.\n\n"
+            "// Ported from puNES.\nfn b() {}\n",
+        )
+        self.put(
+            "crates/x/src/b.rs", "//! See the `Provenance:` headers.\n\n// ported from puNES\n"
+        )
+        self.assertEqual(
+            self.found(), {("crates/x/src/a.rs", "puNES"), ("crates/x/src/b.rs", "puNES")}
+        )
+
+    def test_the_text_of_a_header(self) -> None:
+        cases = tomllib.loads(
+            Path(__file__).with_name("header_cases.toml").read_text(encoding="utf-8")
+        )
+        for case in cases["case"]:
+            with self.subTest(case["name"]):
+                self.assertEqual(cs.header_text("a.rs", case["source"]), case["header"])
+                hashed = case["source"].replace("//", "#")
+                self.assertEqual(cs.header_text("a.sh", hashed), case["header"].replace("//", "#"))
+
+    def test_every_way_a_credit_can_be_written_or_lost(self) -> None:
+        """The credit check, one row a case. A gap found later is a new row here.
+
+        (case, the header after "// Provenance: ", what section 1 credits, what is reported:
+        "-X" where section 1 credits X and the header does not, "+X" the other way round)
+        """
+        gpl2, gpl3 = "(GPL-2.0-or-later)", "(GPL-3.0-or-later)"
+        for case, header, credited, reported in [
+            ("present", f"derived from FCEUX {gpl2}.", "FCEUX", []),
+            ("present, licence elsewhere", "FCEUX's `a.cpp` (GPL).", "FCEUX", []),
+            ("missing from the header", "our own.", "FCEUX", ["-FCEUX"]),
+            ("missing from section 1", f"derived from FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("another one credited", f"from puNES {gpl2}.", "FCEUX", ["-FCEUX", "+puNES"]),
+            ("two words", f"from Nestopia UE {gpl2}.", "", ["+Nestopia"]),
+            ("possessive", "Mesen2's (GPL) table.", "", ["+Mesen"]),
+            ("list with a slash", f"from Mesen2 / puNES {gpl2}.", "", ["+Mesen", "+puNES"]),
+            ("list with and", f"from Mesen2, puNES and FCEUX {gpl2}.", "Mesen2; FCEUX", ["+puNES"]),
+            ("wrapped before the licence", f"from FCEUX\n// {gpl2}.", "", ["+FCEUX"]),
+            ("wrapped in the list", f"from Mesen2 and\n// FCEUX {gpl2}.", "", ["+FCEUX", "+Mesen"]),
+            ("wrapped at the comma", f"from Mesen2,\n// FCEUX {gpl2}.", "", ["+FCEUX", "+Mesen"]),
+            ("wrapped in the name", f"from Nestopia\n// UE {gpl2}.", "", ["+Nestopia"]),
+            ("after a bare marker", f"see below.\n//\n// From FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("disclaimed", "our own, not from FCEUX.", "FCEUX", ["-FCEUX"]),
+            ("disclaimed with a licence", f"not from FCEUX {gpl2}.", "FCEUX", ["-FCEUX"]),
+            ("disclaimed, and rightly unrecorded", f"not from FCEUX {gpl2}.", "", []),
+            ("disclaimed list", f"not derived from FCEUX or Mesen2 {gpl2}.", "Mesen2", ["-Mesen"]),
+            ("neither and nor", "neither FCEUX nor Mesen2.", "FCEUX; Mesen2", ["-FCEUX", "-Mesen"]),
+            ("wrapped disclaimer", f"not\n// from FCEUX\n// {gpl2}.", "FCEUX", ["-FCEUX"]),
+            ("not this but that", f"not from FCEUX {gpl2} but from Mesen2 {gpl3}.", "", ["+Mesen"]),
+            ("a not about something else", f"not recorded which. From FCEUX {gpl2}.", "", ["+FCEUX"]),
+            ("disclaimed and credited", f"not from FCEUX. The rest from FCEUX {gpl2}.", "FCEUX", []),
+            ("compound licence", "from TriCNES (MIT) and Mesen2 (GPL).", "TriCNES", ["+Mesen"]),
+        ]:  # fmt: skip
+            with self.subTest(case):
+                self.put("crates/x/src/a.rs", f"// Provenance: {header}\nfn a() {{}}\n")
+                self.put(
+                    cs.RECORD, f"## 1. Derived\n\n| `crates/x/src/a.rs` | {credited} | a table |\n"
+                )
+                want = [
+                    f"crates/x/src/a.rs: section 1 credits {e[1:]}, its header does not"
+                    if e[0] == "-"
+                    else f"crates/x/src/a.rs: its header credits {e[1:]}, section 1 does not"
+                    for e in reported
+                ]
+                self.assertEqual(sorted(cs.miscredited(self.root)), sorted(want))
+                self.assertEqual(self.check("# nothing\n")[0], 1 if want else 0)
+
+    def test_every_way_section_1_can_name_a_file(self) -> None:
+        """(case, the first cell, a heading above the table, what is reported)"""
+        here = "crates/x/src/a.rs"
+        lost = "section 1 credits FCEUX, its header does not"
+        gone = "section 1 names it, and no one file has that name"
+        self.put(here, "fn a() {}\n")
+        self.put("tests/tool.py", "x = 1\n")
+        for name in ("one", "two"):
+            self.put(f"crates/{name}/src/same.rs", "fn a() {}\n")
+        for case, cell, heading, reported in [
+            ("whole path", f"`{here}`", "", [f"{here}: {lost}"]),
+            ("base name", "`a.rs`", "", [f"{here}: {lost}"]),
+            ("under a subheading", f"`{here}`", "### A part\n\n", [f"{here}: {lost}"]),
+            ("renamed, whole path", "`crates/x/src/b.rs`", "", [f"crates/x/src/b.rs: {gone}"]),
+            ("renamed, base name", "`b.rs`", "", [f"b.rs: {gone}"]),
+            ("a base name two files have", "`same.rs`", "", [f"same.rs: {gone}"]),
+            ("a file the scan does not walk", "`tests/tool.py`", "", [f"tests/tool.py: {lost}"]),
+            ("a document", f"`{cs.RECORD}`", "", []),
+            ("a label", "the `JV001` chip", "", []),
+        ]:
+            with self.subTest(case):
+                self.put(cs.RECORD, f"## 1. Derived\n\n{heading}| {cell} | FCEUX | a table |\n")
+                self.assertEqual(cs.miscredited(self.root), reported)
+
+    def test_a_data_row_with_a_hash_is_not_a_comment(self) -> None:
+        self.put("crates/x/src/t.txt", "1, Game #2 ported from Mesen2\n# Vendored from puNES\n")
+        self.assertEqual(self.found(), {("crates/x/src/t.txt", "puNES")})
+
+    def test_an_open_row_may_name_its_file_by_base_name(self) -> None:
+        self.put("crates/x/src/bare.rs", "// ported from GeraNES\n")
+        self.assertEqual(self.found(), set())
+        self.put(
+            cs.RECORD,
+            RECORD.replace("| `crates/x/src/asked.rs` | puNES |", "| `bare.rs` | GeraNES |"),
+        )
+        self.assertEqual(self.found(), {("crates/x/src/bare.rs", "GeraNES")})
+
+    def test_a_name_inside_a_camel_case_word_is_found(self) -> None:
+        for n, (word, emu) in enumerate(
+            {"GeraNESWindow": "GeraNES", "Mesen2Core": "Mesen", "mesen2": "Mesen"}.items()
+        ):
+            self.put(f"docs/w{n}.md", f"Ported from {word}.\n")
+            self.assertIn((f"docs/w{n}.md", emu), self.found(), word)
+        self.put("docs/x.md", "Ported from `scripts/mesen2_irq_trace.lua`, with softwares.\n")
+        self.assertNotIn("docs/x.md", {f for f, _ in self.found()})
+
+    def test_a_disclaimer_in_the_header_settles_nothing(self) -> None:
+        self.put(
+            "crates/x/src/a.rs",
+            "// Provenance: our own, not from FCEUX (GPL).\n\n// Ported from FCEUX.\nfn a() {}\n",
+        )
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "FCEUX")})
+
     def test_a_record_row_settles_by_path_crate_path_and_base_name(self) -> None:
         for name in ("row", "second"):
             self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
         self.put("crates/x/src/bare.rs", "// ported from GeraNES\n\n// ported from FCEUX\n")
         self.assertEqual(self.found(), {("crates/x/src/bare.rs", "FCEUX")})
 
+    def test_only_a_provenance_table_settles_and_its_spacing_does_not_matter(self) -> None:
+        for name in ("tight", "elsewhere"):
+            self.put(f"crates/x/src/{name}.rs", "// ported from FCEUX\n")
+        self.assertEqual(self.found(), {("crates/x/src/elsewhere.rs", "FCEUX")})
+
+    def test_an_open_row_wins_over_a_resolved_one(self) -> None:
+        # vs_db.rs: section 9 had both, so the scan called its MAME values settled.
+        self.put("crates/x/src/half.rs", "//! Defaults: MAME `a/vsnes.cpp`, FCEUX `vsuni.cpp`.\n")
+        self.assertEqual(self.found(), {("crates/x/src/half.rs", "MAME")})
+
+    def test_a_table_whose_source_is_named_in_prose_is_found(self) -> None:
+        for n, words in enumerate(
+            ("values are taken from", "Vendored from", "defaults come from", "modelled on",
+             "sourced from", "derives from", "based on")
+        ):  # fmt: skip
+            name = f"crates/x/src/w{n}.rs"
+            self.put(name, f"/// The {words} `TetaNES`.\nconst T: [u8; 1] = [0];\n")
+            self.assertIn((name, "TetaNES"), self.found(), words)
+        self.put("crates/x/src/table.txt", "# Vendored from TetaNES\n00 mirrors\n")
+        self.put("crates/x/src/table.tsv", "# Vendored from TetaNES\n00\tmirrors\n")
+        self.assertLessEqual(
+            {(f"crates/x/src/table.{e}", "TetaNES") for e in ("txt", "tsv")}, self.found()
+        )
+
+    def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
+        self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")
+        self.assertEqual(self.found(), {("crates/x/src/a.rs", "Mesen")})
+
     def test_a_row_that_only_asks_settles_nothing(self) -> None:
         self.put("crates/x/src/asked.rs", "// ported from puNES\n")
         self.assertEqual(self.found(), {("crates/x/src/asked.rs", "puNES")})
 
     def test_check_fails_on_a_new_citation_and_says_not_to_delete_it(self) -> None:
+        for name in ("row", "second", "tight"):  # the files section 1 names
+            self.put(f"crates/x/src/{name}.rs", "// Provenance: from FCEUX (GPL).\nfn a() {}\n")
+        self.put("crates/x/src/bare.rs", "// Provenance: from GeraNES (GPL).\nfn a() {}\n")
         self.put("crates/x/src/a.rs", "// ported from puNES\n")
         rc, out = self.check("# nothing\n")
         self.assertEqual(rc, 1)
@@ -136,10 +344,16 @@ class Scan(unittest.TestCase):
 
     def test_every_open_line_is_in_section_9(self) -> None:
         record = (cs.ROOT / cs.RECORD).read_text(encoding="utf-8")
-        section = record.split(f"\n{cs.OPEN_HEADING}", 1)[1].split("\n### ", 1)[0]
-        for (name, _), kind in cs.read_reviewed(cs.REVIEWED).items():
+        asked = cs.open_rows(record)
+        for (name, emu), kind in cs.read_reviewed(cs.REVIEWED).items():
             if kind == "open":
-                self.assertIn(f"`{name}`", section)
+                self.assertIn((name, emu), asked)
+
+    def test_an_open_row_names_both_the_file_and_the_emulator(self) -> None:
+        self.assertEqual(
+            cs.open_rows(RECORD + "\n## 10. Later\n\n| `b.rs` | FCEUX | not a question |\n"),
+            {("crates/x/src/asked.rs", "puNES"), ("crates/x/src/half.rs", "MAME")},
+        )
 
 
 if __name__ == "__main__":

@@ -10,6 +10,11 @@ v2.2.5 "Colophon" (which asserted MIT/Apache-2.0 licensing and "no GPL emulator 
 incorporated"). Changes the project license from `MIT OR Apache-2.0` to
 `GPL-3.0-or-later`.
 
+**Amended by [ADR 0054](0054-the-geranes-ports-and-gpl-version-3-only.md)
+(2026-12-19):** some files are derived from GeraNES, which is GPL-3.0-only, so the
+whole is GPL version 3 without "or later". The statements below that GeraNES was an
+oracle only, and that no incorporated component is v3-only, are withdrawn.
+
 ## Context
 
 RustyNES's chip, mapper, PPU sprite-evaluation, NTSC-filter, and tooling code

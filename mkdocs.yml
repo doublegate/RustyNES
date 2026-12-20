@@ -22,7 +22,7 @@ site_author: DoubleGate
 # build time; the links are root-relative because the handbook's pages sit at
 # different depths under /RustyNES/docs/.
 copyright: >-
-  RustyNES is licensed under GPL-3.0-or-later &middot;
+  RustyNES is licensed under GPL-3.0-only &middot;
   <a href="/RustyNES/LICENSE.txt">License</a> &middot;
   <a href="/RustyNES/NOTICE.txt">Third-party notices</a>
 

@@ -68,7 +68,7 @@ path = [
 ]
 SPDX-FileCopyrightText = "2025-2026 DoubleGate"
 SPDX-License-Identifier = "GPL-3.0-or-later"
-SPDX-FileComment = "RustyNES is GPL-3.0-or-later (ADR 0036). This default also covers project-generated data: insta .snap hashes, goldens, irq_trace CSVs, epoch fingerprints, synthetic fixtures, the RustyNES icons and artwork, and the fastlane store text."
+SPDX-FileComment = "First-party files are GPL-3.0-or-later (ADR 0036); RustyNES as a whole is GPL-3.0-only, because section 3 lists files that are (ADR 0054). This default also covers project-generated data: insta .snap hashes, goldens, irq_trace CSVs, epoch fingerprints, synthetic fixtures, the RustyNES icons and artwork, and the fastlane store text."
 
 # 1b. First-party files inside the guarded directories (section 1), listed so
 # the guard does not catch them: the project's own Markdown there (third-party
@@ -165,7 +165,8 @@ SPDX-FileComment = "Adapted from the Contributor Covenant 2.0 (https://www.contr
 #    file. Code derived from a GPL-2.0-or-later or GPL-3.0-or-later upstream
 #    (Mesen2, puNES, FCEUX, Nestopia UE, CRT-Royale) is carried under
 #    GPL-3.0-or-later, which those licences permit, so the expression stays
-#    `GPL-3.0-or-later`. Code derived from an upstream under any other
+#    `GPL-3.0-or-later`. GeraNES is GPL-3.0-only, and so is every file with
+#    a board from it (ADR 0054). Code derived from an upstream under any other
 #    licence keeps that licence's terms next to the GPL, so the expression is
 #    `GPL-3.0-or-later AND <upstream>`: ISC (ares), MIT (TriCNES, emu2413,
 #    Lua, TetaNES, BizHawk) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
@@ -193,12 +194,8 @@ path = [
   "crates/rustynes-mappers/src/m085_vrc7.rs",
   "crates/rustynes-mappers/src/m099_vs_system.rs",
   "crates/rustynes-mappers/src/m176_bmc_fk23c.rs",
-  "crates/rustynes-mappers/src/m250_nitra250.rs",
   "crates/rustynes-mappers/src/m513_sachen_9602.rs",
   "crates/rustynes-mappers/src/mmc3_clones.rs",
-  "crates/rustynes-mappers/src/multicart_discrete.rs",
-  "crates/rustynes-mappers/src/ntdec.rs",
-  "crates/rustynes-mappers/src/sachen_discrete.rs",
   "crates/rustynes-ppu/src/raw_signal.rs",
   "crates/rustynes-test-harness/src/bin/pgo_trainer.rs",
   "crates/rustynes-test-harness/tests/audio_expansion.rs",
@@ -207,6 +204,59 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
 SPDX-License-Identifier = "GPL-3.0-or-later"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later), as the file's Provenance header states; see docs/originality-and-provenance.md section 1 and NOTICE."
+
+# The mapper files ported from GeraNES, which is GPL-3.0-only (ADR 0054,
+# 2026-12-19). A file that mixes such a board with others is GPL-3.0-only as a
+# whole. The holder is the account GeraNES is published under: its own copyright
+# line was not read, because no GeraNES file was opened for this.
+[[annotations]]
+path = [
+  "crates/rustynes-mappers/src/homebrew_boards.rs",
+  "crates/rustynes-mappers/src/jaleco_discrete.rs",
+  "crates/rustynes-mappers/src/m036_txc_policeman.rs",
+  "crates/rustynes-mappers/src/m039_subor39.rs",
+  "crates/rustynes-mappers/src/m076_namcot3446.rs",
+  "crates/rustynes-mappers/src/m077_irem_napoleon.rs",
+  "crates/rustynes-mappers/src/m096_bandai96.rs",
+  "crates/rustynes-mappers/src/m097_irem_tam_s1.rs",
+  "crates/rustynes-mappers/src/m132_txc_22211.rs",
+  "crates/rustynes-mappers/src/m180_nichibutsu180.rs",
+  "crates/rustynes-mappers/src/m185_cnrom185.rs",
+  "crates/rustynes-mappers/src/m246_fong_shen_bang246.rs",
+  "crates/rustynes-mappers/src/multicart_discrete.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-FileComment = "Contains mappers ported from GeraNES (GPL-3.0-only) and Mesen2 (GPL-3.0-or-later), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
+
+[[annotations]]
+path = [
+  "crates/rustynes-mappers/src/m094_un1rom.rs",
+  "crates/rustynes-mappers/src/m107_magic_dragon107.rs",
+  "crates/rustynes-mappers/src/m177_hengedianzi.rs",
+  "crates/rustynes-mappers/src/m179_hengedianzi.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-FileComment = "Contains a mapper ported from GeraNES (GPL-3.0-only), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
+
+[[annotations]]
+path = [
+  "crates/rustynes-mappers/src/m095_namcot3425.rs",
+  "crates/rustynes-mappers/src/m156_daou156.rs",
+  "crates/rustynes-mappers/src/m244_cne_decathlon.rs",
+  "crates/rustynes-mappers/src/m250_nitra250.rs",
+  "crates/rustynes-mappers/src/ntdec.rs",
+  "crates/rustynes-mappers/src/sachen_8259.rs",
+  "crates/rustynes-mappers/src/sachen_discrete.rs",
+  "crates/rustynes-mappers/src/waixing.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-FileComment = "Contains mappers ported from GeraNES (GPL-3.0-only), Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
 
 # The Bisqwit NTSC filter: its coefficient tables were ported verbatim from
 # Bisqwit's C by way of Mesen2's BisqwitNtscFilter, so both are holders. A
@@ -338,13 +388,6 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "Martin Freij et al. (Nestopia UE)"]
 SPDX-License-Identifier = "GPL-3.0-or-later"
 SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later), cross-referenced with Nestopia UE (GPL-2.0-or-later), as the file's Provenance header states."
-
-[[annotations]]
-path = "crates/rustynes-mappers/src/m244_cne_decathlon.rs"
-precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
-SPDX-License-Identifier = "GPL-3.0-or-later"
-SPDX-FileComment = "Contains tables treated as derived from Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), as the file's Provenance header states."
 
 [[annotations]]
 path = "crates/rustynes-mappers/src/m268_bmc_coolboy.rs"

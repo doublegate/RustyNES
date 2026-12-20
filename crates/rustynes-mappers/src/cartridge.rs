@@ -158,7 +158,22 @@ impl VsPpuType {
     /// PPU), matching how most emulators treat unspecified Vs. carts.
     #[must_use]
     pub const fn from_byte13_low_nibble(nibble: u8) -> Self {
-        match nibble & 0x0F {
+        match Self::try_from_byte13_low_nibble(nibble & 0x0F) {
+            Some(ppu) => ppu,
+            None => Self::Rp2C03,
+        }
+    }
+
+    /// The Vs. PPU type a byte-13 low nibble names, or `None` where the NES 2.0
+    /// page has "reserved": `$1`, `$6`, `$7` and `$C`-`$F`.
+    ///
+    /// For a caller that asks for a chip by number and must not get another one,
+    /// such as the golden exporter's `--vs`.
+    #[must_use]
+    pub const fn try_from_byte13_low_nibble(nibble: u8) -> Option<Self> {
+        Some(match nibble {
+            // Any RP2C03/RC2C03 variant.
+            0x0 => Self::Rp2C03,
             0x2 => Self::Rp2C04_0001,
             0x3 => Self::Rp2C04_0002,
             0x4 => Self::Rp2C04_0003,
@@ -167,10 +182,8 @@ impl VsPpuType {
             0x9 => Self::Rc2C05_02,
             0xA => Self::Rc2C05_03,
             0xB => Self::Rc2C05_04,
-            // $0 = any RP2C03/RC2C03 variant; $1, $6, $7, $C-$F are reserved.
-            // All resolve to the 2C03 (the most common RGB PPU).
-            _ => Self::Rp2C03,
-        }
+            _ => return None,
+        })
     }
 
     /// Resolve to the output palette.
@@ -397,6 +410,15 @@ mod tests {
         // Reserved nibbles fall back to a 2C03.
         assert_eq!(VsPpuType::from_byte13_low_nibble(0x1), VsPpuType::Rp2C03);
         assert_eq!(VsPpuType::from_byte13_low_nibble(0xF), VsPpuType::Rp2C03);
+        // Asked for by number, those are no chip at all.
+        for nibble in 0..=0xFFu8 {
+            let named = VsPpuType::try_from_byte13_low_nibble(nibble);
+            if matches!(nibble, 0 | 2..=5 | 8..=0xB) {
+                assert_eq!(named, Some(VsPpuType::from_byte13_low_nibble(nibble)));
+            } else {
+                assert_eq!(named, None, "{nibble:#x}");
+            }
+        }
     }
 
     #[test]

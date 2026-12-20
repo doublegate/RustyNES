@@ -13,6 +13,8 @@
 //!   and boot-smoked (oracle-gated where a free fixture exists).
 //! - [`MapperTier::BestEffort`] — long-tail families ported from reference
 //!   emulators (`GeraNES` / `Mesen2`) that have no redistributable test fixture.
+//!   The files with boards from `GeraNES` say so in their `Provenance:` headers
+//!   and are GPL-3.0-only (ADR 0054); later batches name other sources.
 //!   Register-decode unit-tested only, and **explicitly excluded** from the
 //!   `AccuracyCoin` / oracle gate.
 //!
