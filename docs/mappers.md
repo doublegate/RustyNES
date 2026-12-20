@@ -139,16 +139,20 @@ NROM, MMC1 and MMC3 expose work RAM whatever the header says. Before those
 releases a game's in-cartridge save on the desktop and the phones survived
 only inside a save state (the v2.7.1 finding).
 
-**Since v2.9.6 the hosts persist `save_data()`, which is `sram()` except on a
-self-flashable board.** GTROM (111) and a flashable UNROM 512 (30) save by
+**Since v2.9.6 the hosts persist `save_data()`, which was then `sram()` except on
+a self-flashable board.** GTROM (111) and a flashable UNROM 512 (30) save by
 rewriting their PRG flash, have no RAM at `$6000`, and return the flash image
 from `Mapper::save_data`. Every host moved to it: the desktop `.sav`, the mobile
 bridge, libretro's `SAVE_RAM`, a power cycle (which keeps it), and a power-on
 movie, which calls `clear_save_data`, the ROM as loaded on a flash board.
 `sram()` stays the `$6000` RAM: libretro's memory map, which RetroAchievements
 reads, and the open-bus rule both depend on that meaning, so it was not stretched
-to cover a 512 KiB ROM. `parse` raises the battery flag for these two boards,
-because GTROM headers do not set it.
+to cover a 512 KiB ROM. More boards differ now: 595 saves its flash; 558's
+YC-03-09 saves a 93C66 EEPROM and 529 a 93C56; 168 saves its second CHR-RAM chip; 682
+saves the PRG-NVRAM part of its PRG-RAM; 55, 103, 106, 125, 167, 329, 346 and
+522 save their work RAM only when the header declares a battery; 52 saves its
+own unless the header makes it volatile; and 190 saves nothing. `parse` raises the battery flag
+for GTROM (111) and flashable UNROM 512 (30), because GTROM headers do not set it.
 
 `crates/rustynes-mappers/tests/battery_sram_exposed.rs` builds every NES 2.0
 mapper number (0-4095) with a battery and 8 KiB of PRG-NVRAM, both with CHR-ROM
