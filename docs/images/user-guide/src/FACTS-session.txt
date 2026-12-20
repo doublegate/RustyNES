@@ -1,0 +1,9 @@
+# Fact sheet: a play session in RustyNES (for players), v3.8.0
+Drawing title: "A session with RustyNES". Friendly illustration of a workflow, numbered steps, no game art.
+1. Open a game: File > Open ROM..., or press F12. (The picture area shows a plain placeholder screen, not a game.)
+2. Play: the keyboard or a gamepad; keys can be changed in View > Settings..., Input tab.
+3. Save a state: F1 writes to the active slot. Load it: F4. The slot is chosen in File > Save States > Active Slot.
+4. Rewind: hold F5 to step back. Fast-forward: hold Tab.
+5. Race yourself: Tools > Ghost Race > Record a Run, then Race Personal Best (desktop only).
+6. Status bar note: after a movie, TAStudio or a race has used the game, the bar says
+   "Saving is off: load the game again" until you load the game again.

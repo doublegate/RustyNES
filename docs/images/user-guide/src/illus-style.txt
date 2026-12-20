@@ -1,0 +1,4 @@
+# Friendly illustration style
+Light, friendly flat illustration: background #f7f9fc, rounded panels (radius 14) in soft blues and ambers
+(#dbe9ff, #ffe8c2, #e6e0ff), dark text #1b2430, simple line icons (a keyboard key, a floppy disk, a clock arrow,
+a folder) drawn from basic shapes. Numbered steps in circles. No people, no game art.

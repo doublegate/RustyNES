@@ -48,8 +48,12 @@ fully verified versus boot-smoke verified:
 | 71 | Camerica BF9093 | Bee 52, Big Nose Freaks Out, Linus Spacehead, MiG 29 Soviet Fighter |
 | 75 | VRC1 | Ganbare Goemon!, Tetsuwan Atom |
 
-If your ROM uses a mapper not in this table, the emulator exits at load
-time with an `UnsupportedMapper(N)` error.
+The full list of 265 families, with the tier of each, is in
+[`docs/mappers.md`](../mappers.md); v3.8.0 added 43 of them (all
+BestEffort: multicarts, FDS-to-cartridge conversions, educational
+cartridges, and MMC3, VRC4 and MMC1 relatives). If your ROM uses a mapper
+that is not among them, it does not load, and the status bar says
+"Failed to load ROM: mapper N is not yet implemented".
 
 ### Mapper-specific notes
 
@@ -65,6 +69,19 @@ time with an `UnsupportedMapper(N)` error.
 - **VRC2 / VRC4** are dispatched through a shared implementation
   modelling the VRC4 superset. The submapper byte selects the
   pin-decoder variant. VRC2's missing IRQ counter is simply left idle.
+  Since v3.8.0 boards with more than 256 KiB of CHR-ROM get the chip's
+  ninth bank bit.
+- **Four-screen cartridges** (a few cartridges, and every Vs. System
+  cabinet) show all four screens since v3.8.0. Before, what a game drew on
+  the two extra screens landed on the screen in view. If walls or scenery
+  from another screen still show up, the file may not mark the extra
+  memory: choose `FourScreen` as the mirroring in the ROM Database editor
+  (**Tools → Game Data → ROM Database**). It works for every cartridge
+  except those with screen memory of their own. On phones and in RetroArch
+  this cannot yet be set by hand.
+- **MMC5A** — **View → Settings… → Emulation → MMC5A (mapper 5)** runs
+  mapper 5 games on the later MMC5A chip, with its hardware timer. Off by
+  default; no released game needs it.
 
 ## Mapper audio expansions
 
@@ -138,11 +155,19 @@ tracker](https://github.com/doublegate/RustyNES/issues).
   supported via the **Four Score** adapter (toggle it in the input modal;
   off by default). All four are keyboard- and gamepad-rebindable.
 - **Vs. System + PlayChoice-10** — supported with RGB-PPU palettes;
-  insert a Vs. coin with `F10`.
+  insert a Vs. coin with `F10`. Since v3.8.0 seven Vs. dumps start with all
+  DIP switches off (their earlier settings had no documented source); set
+  the switches in **Tools → Game Data → ROM Database** or in RetroArch's
+  core options. [`docs/compatibility.md`](../compatibility.md) lists the old
+  settings.
 - **Rollback netplay** — 2–4 player GGPO-style rollback over UDP (native)
   and WebRTC (browser).
 - **Movie recording (TAS)** — `.rnm` record/playback with save-state
-  branching (`F6`/`F7`/`F8`).
+  branching (`F6`/`F7`/`F8`). Movies record the emulation epoch (14 in
+  v3.8.0) and are refused by a version that emulates differently; see
+  [Save states and rewind](./save-states-and-rewind.md).
+- **Ghost racing** (desktop) — **Tools → Ghost Race** races a
+  recorded run beside yours; see [`docs/ghost-racing.md`](../ghost-racing.md).
 - **RetroAchievements** — opt-in and native-only (built with the
   `retroachievements` feature).
 - **Cheat support** — Game Genie codes and GameShark-style raw RAM cheats,
@@ -167,8 +192,9 @@ tracker](https://github.com/doublegate/RustyNES/issues).
   SNES mouse, Arkanoid paddle (both ports), and turbo / autofire.
 - **Other platforms** — a WebAssembly build runs in the browser at
   <https://doublegate.github.io/RustyNES/>, and an Android app (touch +
-  hardware controllers, SAF ROM library, save-states, netplay) is
-  available as a GitHub-sideloadable APK.
+  hardware controllers, SAF ROM library, save-states, netplay) can be
+  built from `android/` as a sideload APK (no APK is attached to the
+  GitHub Releases).
 
 ## See also
 

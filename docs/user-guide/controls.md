@@ -38,8 +38,7 @@ Player 2 input is fully wired — these keys drive the second controller
 ### Players 3 and 4 (Four Score)
 
 The Four Score 4-player adapter is **off by default**. Toggle it with the
-**"Four Score (4-player)"** checkbox in the in-app input modal (open the
-debugger with `~`, tick **Input**). While off, the emulator is byte-for-byte a
+**"Four Score (4-player)"** checkbox in **View → Settings… → Input**. While off, the emulator is byte-for-byte a
 standard two-controller NES; while on, Players 3 and 4 are multiplexed onto
 `$4016`/`$4017` for the handful of games that support it. Default keys:
 
@@ -58,8 +57,8 @@ v2.7.3 changed three defaults so no key does two things: P2 Select was `L`
 (also P3 Right), and P3 Select and the microphone were both `M` (also the
 menu-bar toggle). A `config.toml` that already names its keys keeps them.
 
-All four players are rebindable (keyboard and gamepad) in the same input
-modal, and a third/fourth USB gamepad auto-binds to Players 3/4 — most
+All four players are rebindable (keyboard and gamepad) in the same Input
+tab, and a third/fourth USB gamepad auto-binds to Players 3/4 — most
 4-player setups use gamepads, so the keyboard defaults above are a fallback.
 
 ### System keys
@@ -87,10 +86,10 @@ modal, and a third/fourth USB gamepad auto-binds to Players 3/4 — most
 | Open ROM | `F12` | Open the file picker to load a different `.nes` ROM |
 | Toggle menu bar | `M` | Show / hide the always-on menu bar |
 | Famicom microphone | `N` | Held — drives the expansion-port microphone bit (`$4016` bit 2) |
-| Debugger overlay | `` ` `` (Backquote, the `~` key) | Toggles the egui overlay |
+| RetroAchievements read-out | `` ` `` (Backquote, the `~` key) | Switches the status-bar RetroAchievements read-out between its short and long form. Until v1.7.0 this key opened the debugger overlay; the debugger panels now open from the Debug menu |
 
 Esc cancels the in-app rebind capture too — if you click "rebind" in the
-debugger and want to back out, press Esc instead of any other key.
+Input tab and want to back out, press Esc instead of any other key.
 
 Every system action above also has a menu entry (with its accelerator hint shown
 in the menu), so you never *need* the hotkeys. See the [Menu reference](./menus.md)
@@ -101,17 +100,18 @@ for the full menu tour.
 ### 1. In the running emulator (recommended)
 
 1. Open **View → Settings…** from the menu bar and select the **Input**
-   tab (or press `~` for the debugger overlay and tick its **Input**
-   checkbox — both surface the same rebind panel).
+   tab.
 2. The panel lists every action — Player 1, Player 2, Players 3 & 4,
    gamepad (per player), and system keys — with its current binding.
 3. Click **rebind** next to the action you want to change.
 4. The next key (or, for a gamepad row, the next pad button) you press
    becomes the new binding. Press `Esc` to cancel.
-5. Click **Save to disk** to persist the change.
 
-"Reset to defaults" reverts every binding to the table above. The change
-is in-memory only until you also click "Save to disk".
+The change applies at once and is saved to `config.toml` automatically; the
+**Save to disk** button of older versions is gone (v1.5.0). "Reset to
+defaults" reverts every binding to the table above. **Export config…** writes a
+copy of the whole configuration to a `.toml` file you choose, as a backup or to
+share (native only).
 
 ### 2. Editing `config.toml` by hand
 
@@ -119,7 +119,7 @@ The config file lives at:
 
 | OS | Path |
 |----|------|
-| Linux | `$XDG_CONFIG_HOME/RustyNES/config.toml` (or `~/.config/RustyNES/config.toml`) |
+| Linux | `$XDG_CONFIG_HOME/rustynes/config.toml` (or `~/.config/rustynes/config.toml`) |
 | macOS | `~/Library/Application Support/dev.DoubleGate.RustyNES/config.toml` |
 | Windows | `%APPDATA%\DoubleGate\RustyNES\config\config.toml` |
 
@@ -132,8 +132,9 @@ b = "KeyS"
 ```
 
 All other fields fall back to the defaults documented above. A missing
-file is fine — the emulator creates one with defaults the first time you
-save settings from the in-app modal.
+file is fine — the emulator creates one the first time you change a setting
+in the app. `RUSTYNES_CONFIG_DIR` moves it (see
+[File locations](./file-locations.md#overriding-both-directories)).
 
 ### Expansion-device keys (v3.5.0)
 
@@ -188,8 +189,8 @@ and the binding is silently dropped — the rest of the file still loads.
 
 - **D-pad and A/B/Select/Start** are held: held keys produce held NES
   buttons; releasing the key clears the bit.
-- **Pause / Resume, Save / Load state, Reset, Power cycle, Debugger
-  toggle** fire on key-down only.
+- **Pause / Resume, Save / Load state, Reset, Power cycle, the
+  RetroAchievements read-out toggle** fire on key-down only.
 - **Rewind** is held: while `F5` is held, the emulator walks backwards
   through the rewind ring one frame per redraw. Releasing resumes
   forward play.
@@ -221,11 +222,21 @@ sample exactly.
   state. This embeds a save-state start point so you can diverge from a
   run and record your own continuation. Stop with `F6` to save the branch.
 
-When the debugger overlay (`` ` ``) is open, the top toolbar shows a
-read-only status indicator: **REC N frames** while recording, or **PLAY
-n/N** during playback. The overlay never affects the recording — it is
-purely an observer, so a movie recorded with the overlay open replays
-identically with it closed.
+While a movie records or plays, the status bar shows **REC movie** or
+**PLAY movie**. Watching it, or any debugger panel, never affects the
+recording: a movie recorded with panels open replays identically with them
+closed.
+
+A movie runs the game on its own save memory, not yours. After recording or
+playing one, the status bar shows **Saving is off: load the game again**:
+nothing the game saves is kept until you load the game again (see
+[Menu reference → Status bar](./menus.md#status-bar)). Before the movie starts
+your own save is written to disk; if that cannot be done, the movie is refused
+with the reason. A movie records the Settings → Emulation hardware options,
+including v3.8.0's two new switches (so the `.rnm` format is now 10). A movie
+made by another emulation epoch, which includes every release before v3.8.0, is
+refused with a reason; ghost racing can still race one from v3.7.4 or later
+(see [Ghost racing](../ghost-racing.md)).
 
 A `.rnm` movie is tied to the ROM it was recorded against (by SHA-256);
 loading a movie while a different ROM is running reports a mismatch and
@@ -251,8 +262,8 @@ layout is Xbox-style:
 | D-pad | D-pad |
 | D-pad (alt) | Left analog stick, past the deadzone |
 
-Rebind pad buttons in the same in-app modal as the keyboard (open the
-debugger with `~`, tick **Input**): each player has a row of gamepad
+Rebind pad buttons in the same Input tab as the keyboard
+(**View → Settings… → Input**): each player has a row of gamepad
 bindings — click **rebind** and press the pad button you want. The left
 analog stick doubles as a D-pad once it deflects past `axis_deadzone`
 (default 0.5). Bindings persist to the `[input.gamepad1]` /
@@ -267,4 +278,4 @@ layout above.
 - [Menu reference](./menus.md) — what every menu-bar entry does
 - [Configuration](./configuration.md) — the full `config.toml` reference
 - [Save states and rewind](./save-states-and-rewind.md) — what F1 / F4 / F5 do
-- [Debugger](./debugger.md) — the `~` overlay and the rebind panel
+- [Debugger](./debugger.md) — the Debug-menu panels

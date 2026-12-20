@@ -26,19 +26,21 @@ Both are rebindable. See [Controls](./controls.md).
 
 ### Slots
 
-There are **10 slots per ROM** on disk, numbered 0 through 9. The `F1` /
-`F4` hotkeys target the **active slot**, which defaults to slot 0.
-Saving overwrites without confirmation.
+The menu offers **8 slots per ROM**, shown as Slot 1 to Slot 8. The `F1` /
+`F4` hotkeys target the **active slot**, which defaults to Slot 1.
+Saving overwrites without confirmation. (The save-state code accepts slot
+numbers up to 9, but no menu entry or key reaches the last two.)
 
 Pick the active slot, or save/load a specific slot directly, from the
 menu bar:
 
-- **File → Save Slot ▸** — choose the active slot (0–9) used by `F1` / `F4`.
-- **File → Save to Slot ▸ / Load from Slot ▸** — write or read a chosen
-  slot (0–9) without changing the active slot.
+- **File → Save States → Active Slot ▸** — choose the active slot (Slot 1
+  to Slot 8) used by `F1` / `F4`.
+- **File → Save States → Save to Slot ▸ / Load from Slot ▸** — write or
+  read a chosen slot (Slot 1 to Slot 8) without changing the active slot.
 
-The slot numbers in the menu match the on-disk file names, so menu "Slot 0"
-is `slot0.rns`.
+The file names count from 0, so menu "Slot 1" is `slot0.rns` and "Slot 8"
+is `slot7.rns`.
 
 The on-disk layout is one file per slot, per ROM:
 
@@ -93,8 +95,9 @@ recording and netplay possible.
 
 ### When loading fails
 
-If the slot file is missing, an `eprintln!` warning goes to stderr —
-the running emulator state isn't affected. Common causes:
+If the slot file is missing or refused, the status bar says why
+("Load state failed: ..." or "State refused: ...") and the same line goes
+to stderr. The running emulator state isn't affected. Common causes:
 
 - You renamed or re-dumped the ROM, changing its SHA-256.
 - You moved the data directory.
@@ -112,6 +115,23 @@ desync; v3.8.0 (emulation epoch 14, movie format 10) refuses a v3.7.6
 movie. A recording from v3.7.4 on can still be raced as a ghost
 ([ghost racing](../ghost-racing.md)). Movies imported from other emulators (`.fm2`, `.bk2`, `.fcm`, `.fmv`,
 `.vmv`) still import.
+
+### "Saving is off: load the game again"
+
+A movie (recording or playing), TAStudio, a ghost race and netplay each run
+the game on save memory that is not yours: empty, or the movie's. While that
+is so, nothing the game saves to its battery is kept, and this stays true
+after the session ends, even after a movie has played to its end. Since
+v3.8.0 the status bar says "Saving is off: load the game again" for as long
+as it holds (during a netplay session it waits until you leave, since loading
+the game again would end the session). Load the game again (File → Open ROM... or Open Recent, picking the same
+file) and saving resumes from your own `.sav`.
+
+Before any of these sessions starts, RustyNES writes the game's save file.
+If that write fails (a full disk, a read-only folder), the session is
+refused ("the game's save could not be written, and this would lose it"), and the save stays in memory until it can be
+written. Earlier releases started anyway and could lose the progress since
+the last save.
 
 ## Rewind
 

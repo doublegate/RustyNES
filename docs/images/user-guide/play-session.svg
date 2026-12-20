@@ -1,0 +1,261 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- v3.8.0. Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet src/FACTS-session.txt and the style sheets in src/, nothing else; every label checked against the fact sheet, corrections by hand. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" font-family="Inter, Helvetica, Arial, sans-serif">
+  <title>A session with RustyNES</title>
+  <desc>A friendly six-step workflow illustration of a play session in RustyNES v3.8.0: opening a game, playing with keyboard or gamepad, saving and loading states, rewinding and fast-forwarding, racing yourself with Ghost Race, and reading the status bar notice.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1400" height="860" fill="#f7f9fc"/>
+
+  <!-- Header -->
+  <text x="60" y="56" font-size="28" font-weight="700" fill="#1b2430">A session with RustyNES</text>
+  <text x="60" y="84" font-size="15" font-weight="400" fill="#334155">Play session workflow for players · RustyNES v3.8.0</text>
+  <line x1="60" y1="104" x2="1340" y2="104" stroke="#d5dfec" stroke-width="1.5"/>
+
+  <!-- Flow connectors between steps -->
+  <g fill="none" stroke="#475569" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 1 -> 2 -->
+    <line x1="460" y1="290" x2="494" y2="290" marker-end="url(#arrow)"/>
+    <!-- 2 -> 3 -->
+    <line x1="904" y1="290" x2="938" y2="290" marker-end="url(#arrow)"/>
+    <!-- 3 -> 4 (routed cleanly through horizontal gutter between rows) -->
+    <path d="M 1144 458 L 1144 482 L 256 482 L 256 504" marker-end="url(#arrow)"/>
+    <!-- 4 -> 5 -->
+    <line x1="460" y1="674" x2="494" y2="674" marker-end="url(#arrow)"/>
+    <!-- 5 -> 6 -->
+    <line x1="904" y1="674" x2="938" y2="674" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- ==================== STEP 1: OPEN A GAME ==================== -->
+  <g id="step-1">
+    <rect x="60" y="130" width="392" height="320" rx="14" fill="#dbe9ff" stroke="#8ab4f8" stroke-width="1.8"/>
+    <circle cx="98" cy="168" r="18" fill="#1d4ed8"/>
+    <text x="98" y="174" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+    <text x="128" y="175" font-size="19" font-weight="700" fill="#1b2430">Open a game</text>
+
+    <!-- Illustration stage -->
+    <rect x="80" y="202" width="352" height="104" rx="10" fill="#ffffff" stroke="#c3d4ec" stroke-width="1.4"/>
+
+    <!-- Folder line icon -->
+    <g stroke="#1b2430" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M 102 232 L 122 232 L 128 240 L 158 240 L 158 276 L 102 276 Z" fill="#dbe9ff"/>
+      <line x1="102" y1="248" x2="158" y2="248"/>
+    </g>
+
+    <!-- Keyboard key F12 -->
+    <rect x="176" y="232" width="60" height="44" rx="8" fill="#e2e8f0" stroke="#1b2430" stroke-width="1.8"/>
+    <rect x="176" y="229" width="60" height="40" rx="7" fill="#ffffff" stroke="#1b2430" stroke-width="1.8"/>
+    <text x="206" y="254" font-size="14" font-weight="700" fill="#1b2430" text-anchor="middle">F12</text>
+
+    <!-- Plain placeholder screen (no game art) -->
+    <rect x="252" y="218" width="168" height="72" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.8"/>
+    <text x="336" y="259" font-size="13" font-weight="500" fill="#334155" text-anchor="middle">The game window</text>
+
+    <!-- Body text -->
+    <text x="82" y="334" font-size="14" font-weight="600" fill="#1b2430">File &gt; Open ROM..., or press F12.</text>
+    <text x="82" y="366" font-size="14" font-weight="400" fill="#1b2430">Or drag a ROM file onto</text>
+    <text x="82" y="390" font-size="14" font-weight="400" fill="#1b2430">the window.</text>
+  </g>
+
+  <!-- ==================== STEP 2: PLAY ==================== -->
+  <g id="step-2">
+    <rect x="504" y="130" width="392" height="320" rx="14" fill="#e6e0ff" stroke="#a78bfa" stroke-width="1.8"/>
+    <circle cx="542" cy="168" r="18" fill="#5b21b6"/>
+    <text x="542" y="174" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+    <text x="572" y="175" font-size="19" font-weight="700" fill="#1b2430">Play</text>
+
+    <!-- Illustration stage -->
+    <rect x="524" y="202" width="352" height="104" rx="10" fill="#ffffff" stroke="#cfc6f5" stroke-width="1.4"/>
+
+    <!-- Keyboard arrow keys icon (basic shapes) -->
+    <g stroke="#1b2430" stroke-width="1.8" stroke-linejoin="round">
+      <!-- Up key -->
+      <rect x="594" y="216" width="34" height="32" rx="6" fill="#e6e0ff"/>
+      <polygon points="611,226 604,237 618,237" fill="#1b2430" stroke="none"/>
+      <!-- Left key -->
+      <rect x="554" y="254" width="34" height="32" rx="6" fill="#e6e0ff"/>
+      <polygon points="565,270 576,263 576,277" fill="#1b2430" stroke="none"/>
+      <!-- Down key -->
+      <rect x="594" y="254" width="34" height="32" rx="6" fill="#e6e0ff"/>
+      <polygon points="611,276 604,265 618,265" fill="#1b2430" stroke="none"/>
+      <!-- Right key -->
+      <rect x="634" y="254" width="34" height="32" rx="6" fill="#e6e0ff"/>
+      <polygon points="657,270 646,263 646,277" fill="#1b2430" stroke="none"/>
+    </g>
+
+    <text x="698" y="259" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">or</text>
+
+    <!-- Generic geometric gamepad icon -->
+    <g stroke="#1b2430" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="730" y="226" width="118" height="56" rx="24" fill="#e6e0ff"/>
+      <!-- Cross -->
+      <line x1="762" y1="243" x2="762" y2="265"/>
+      <line x1="751" y1="254" x2="773" y2="254"/>
+      <!-- Plain buttons -->
+      <circle cx="808" cy="259" r="6" fill="#ffffff"/>
+      <circle cx="826" cy="249" r="6" fill="#ffffff"/>
+    </g>
+
+    <!-- Body text -->
+    <text x="526" y="334" font-size="14" font-weight="600" fill="#1b2430">Use the keyboard or a gamepad.</text>
+    <text x="526" y="366" font-size="14" font-weight="400" fill="#1b2430">Keys can be changed in:</text>
+    <text x="526" y="390" font-size="14" font-weight="600" fill="#1b2430">View &gt; Settings..., Input tab</text>
+  </g>
+
+  <!-- ==================== STEP 3: SAVE A STATE ==================== -->
+  <g id="step-3">
+    <rect x="948" y="130" width="392" height="320" rx="14" fill="#ffe8c2" stroke="#f0b45a" stroke-width="1.8"/>
+    <circle cx="986" cy="168" r="18" fill="#92400e"/>
+    <text x="986" y="174" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+    <text x="1016" y="175" font-size="19" font-weight="700" fill="#1b2430">Save a state</text>
+
+    <!-- Illustration stage -->
+    <rect x="968" y="202" width="352" height="104" rx="10" fill="#ffffff" stroke="#ebd1a7" stroke-width="1.4"/>
+
+    <!-- Floppy disk line icon -->
+    <g stroke="#1b2430" stroke-width="2" stroke-linejoin="round">
+      <path d="M 998 222 L 1046 222 L 1058 234 L 1058 284 L 998 284 Z" fill="#ffe8c2"/>
+      <rect x="1012" y="222" width="28" height="20" fill="#ffffff"/>
+      <line x1="1032" y1="227" x2="1032" y2="237"/>
+      <rect x="1010" y="254" width="36" height="30" rx="2" fill="#ffffff"/>
+      <line x1="1016" y1="264" x2="1040" y2="264" stroke-width="1.5"/>
+      <line x1="1016" y1="273" x2="1040" y2="273" stroke-width="1.5"/>
+    </g>
+
+    <!-- Keycap F1 (Save) -->
+    <rect x="1094" y="223" width="58" height="40" rx="8" fill="#e2e8f0" stroke="#1b2430" stroke-width="1.8"/>
+    <rect x="1094" y="220" width="58" height="36" rx="7" fill="#ffffff" stroke="#1b2430" stroke-width="1.8"/>
+    <text x="1123" y="243" font-size="14" font-weight="700" fill="#1b2430" text-anchor="middle">F1</text>
+    <text x="1123" y="287" font-size="13" font-weight="500" fill="#334155" text-anchor="middle">Save</text>
+
+    <!-- Keycap F4 (Load) -->
+    <rect x="1194" y="223" width="58" height="40" rx="8" fill="#e2e8f0" stroke="#1b2430" stroke-width="1.8"/>
+    <rect x="1194" y="220" width="58" height="36" rx="7" fill="#ffffff" stroke="#1b2430" stroke-width="1.8"/>
+    <text x="1223" y="243" font-size="14" font-weight="700" fill="#1b2430" text-anchor="middle">F4</text>
+    <text x="1223" y="287" font-size="13" font-weight="500" fill="#334155" text-anchor="middle">Load</text>
+
+    <!-- Body text -->
+    <text x="970" y="334" font-size="14" font-weight="600" fill="#1b2430">F1 writes to the active slot.</text>
+    <text x="970" y="360" font-size="14" font-weight="600" fill="#1b2430">F4 loads it.</text>
+    <text x="970" y="390" font-size="14" font-weight="400" fill="#1b2430">Choose the slot in:</text>
+    <text x="970" y="414" font-size="14" font-weight="600" fill="#1b2430">File &gt; Save States &gt; Active Slot</text>
+  </g>
+
+  <!-- ==================== STEP 4: REWIND AND FAST-FORWARD ==================== -->
+  <g id="step-4">
+    <rect x="60" y="514" width="392" height="320" rx="14" fill="#dbe9ff" stroke="#8ab4f8" stroke-width="1.8"/>
+    <circle cx="98" cy="552" r="18" fill="#1d4ed8"/>
+    <text x="98" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+    <text x="128" y="559" font-size="19" font-weight="700" fill="#1b2430">Rewind and fast-forward</text>
+
+    <!-- Illustration stage -->
+    <rect x="80" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#c3d4ec" stroke-width="1.4"/>
+
+    <!-- Clock arrow line icon (counter-clockwise rewind) -->
+    <g fill="none" stroke="#1b2430" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 105 628 A 24 24 0 1 1 105 648"/>
+      <polyline points="99,619 105,629 115,624"/>
+      <!-- Clock hands -->
+      <polyline points="127,625 127,638 137,643"/>
+    </g>
+
+    <!-- Keycap F5 -->
+    <rect x="168" y="618" width="54" height="42" rx="8" fill="#e2e8f0" stroke="#1b2430" stroke-width="1.8"/>
+    <rect x="168" y="615" width="54" height="38" rx="7" fill="#ffffff" stroke="#1b2430" stroke-width="1.8"/>
+    <text x="195" y="639" font-size="14" font-weight="700" fill="#1b2430" text-anchor="middle">F5</text>
+
+    <!-- Subtle separator -->
+    <line x1="244" y1="604" x2="244" y2="672" stroke="#cbd5e1" stroke-width="1.5"/>
+
+    <!-- Fast-forward double-chevron icon -->
+    <g fill="#dbe9ff" stroke="#1b2430" stroke-width="2" stroke-linejoin="round">
+      <polygon points="266,622 287,638 266,654"/>
+      <polygon points="289,622 310,638 289,654"/>
+    </g>
+
+    <!-- Keycap Tab -->
+    <rect x="330" y="618" width="74" height="42" rx="8" fill="#e2e8f0" stroke="#1b2430" stroke-width="1.8"/>
+    <rect x="330" y="615" width="74" height="38" rx="7" fill="#ffffff" stroke="#1b2430" stroke-width="1.8"/>
+    <text x="367" y="639" font-size="14" font-weight="700" fill="#1b2430" text-anchor="middle">Tab</text>
+
+    <!-- Body text -->
+    <text x="82" y="720" font-size="14" font-weight="600" fill="#1b2430">Rewind: hold F5 to step back.</text>
+    <text x="82" y="754" font-size="14" font-weight="600" fill="#1b2430">Fast-forward: hold Tab.</text>
+  </g>
+
+  <!-- ==================== STEP 5: RACE YOURSELF ==================== -->
+  <g id="step-5">
+    <rect x="504" y="514" width="392" height="320" rx="14" fill="#e6e0ff" stroke="#a78bfa" stroke-width="1.8"/>
+    <circle cx="542" cy="552" r="18" fill="#5b21b6"/>
+    <text x="542" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+    <text x="572" y="559" font-size="19" font-weight="700" fill="#1b2430">Race yourself</text>
+
+    <!-- Illustration stage -->
+    <rect x="524" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#cfc6f5" stroke-width="1.4"/>
+
+    <!-- Stopwatch / clock icon -->
+    <g fill="none" stroke="#1b2430" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="576" y1="607" x2="594" y2="607"/>
+      <line x1="585" y1="607" x2="585" y2="615"/>
+      <circle cx="585" cy="641" r="26" fill="#e6e0ff"/>
+      <polyline points="585,627 585,641 596,646"/>
+    </g>
+
+    <!-- Small arrow between stopwatch and race lanes -->
+    <line x1="628" y1="638" x2="664" y2="638" stroke="#64748b" stroke-width="2" marker-end="url(#arrow-muted)"/>
+
+    <!-- Simple two-lane track + finish flag (geometric, no people) -->
+    <g stroke="#1b2430" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Personal best dashed track -->
+      <line x1="686" y1="624" x2="808" y2="624" stroke="#64748b" stroke-dasharray="6 5"/>
+      <circle cx="776" cy="624" r="6" fill="#ffffff" stroke="#64748b"/>
+      <!-- Current run solid track -->
+      <line x1="686" y1="654" x2="808" y2="654" stroke="#5b21b6"/>
+      <circle cx="792" cy="654" r="6" fill="#5b21b6" stroke="#5b21b6"/>
+      <!-- Finish pole and flag -->
+      <line x1="822" y1="612" x2="822" y2="668"/>
+      <rect x="822" y="612" width="24" height="16" fill="#e6e0ff"/>
+      <rect x="822" y="612" width="12" height="8" fill="#1b2430"/>
+      <rect x="834" y="620" width="12" height="8" fill="#1b2430"/>
+    </g>
+
+    <!-- Body text -->
+    <text x="526" y="718" font-size="14" font-weight="600" fill="#1b2430">Tools &gt; Ghost Race &gt; Record a Run</text>
+    <text x="526" y="748" font-size="14" font-weight="400" fill="#1b2430">Then choose Race Personal Best</text>
+    <text x="526" y="774" font-size="14" font-weight="400" fill="#334155">(desktop only).</text>
+  </g>
+
+  <!-- ==================== STEP 6: STATUS BAR NOTE ==================== -->
+  <g id="step-6">
+    <rect x="948" y="514" width="392" height="320" rx="14" fill="#ffe8c2" stroke="#f0b45a" stroke-width="1.8"/>
+    <circle cx="986" cy="552" r="18" fill="#92400e"/>
+    <text x="986" y="558" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+    <text x="1016" y="559" font-size="19" font-weight="700" fill="#1b2430">Status bar note</text>
+
+    <!-- Illustration stage -->
+    <rect x="968" y="586" width="352" height="104" rx="10" fill="#ffffff" stroke="#ebd1a7" stroke-width="1.4"/>
+
+    <!-- Status bar callout -->
+    <rect x="982" y="614" width="324" height="48" rx="8" fill="#fff7ed" stroke="#92400e" stroke-width="1.8"/>
+    <circle cx="1006" cy="638" r="11" fill="#92400e"/>
+    <circle cx="1006" cy="633" r="1.4" fill="#ffffff"/>
+    <line x1="1006" y1="637" x2="1006" y2="644" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+    <text x="1028" y="643" font-size="13" font-weight="600" fill="#1b2430">Saving is off: load the game again</text>
+
+    <!-- Body text -->
+    <text x="970" y="716" font-size="14" font-weight="400" fill="#1b2430">After a movie, TAStudio or a race</text>
+    <text x="970" y="740" font-size="14" font-weight="400" fill="#1b2430">has used the game, the status bar</text>
+    <text x="970" y="764" font-size="14" font-weight="400" fill="#1b2430">shows this note until you load the</text>
+    <text x="970" y="788" font-size="14" font-weight="400" fill="#1b2430">game again.</text>
+  </g>
+</svg>
