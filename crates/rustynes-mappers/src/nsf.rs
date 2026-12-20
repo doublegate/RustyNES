@@ -299,6 +299,19 @@ impl Nsf {
         if self.pal { PAL_CPU_HZ } else { NTSC_CPU_HZ }
     }
 
+    /// The period the player used before v3.8.0, in CPU cycles of the NTSC console,
+    /// or `None` where it took the file's speed for the plain 60 Hz one. Since
+    /// v3.8.0 the player follows the header's speed exactly, on the tune's own
+    /// console, and does not ask this.
+    #[deprecated(
+        since = "3.8.0",
+        note = "the player follows the header's speed exactly; this is the rule from before"
+    )]
+    #[must_use]
+    pub fn nonstandard_play_period_cycles(&self) -> Option<u32> {
+        self.legacy_timer_period()
+    }
+
     /// The play period of the driver from before v3.8.0 when it was the timer one,
     /// in CPU cycles of the NTSC console it ran on, else `None`. That driver took a
     /// speed within two cycles of an NTSC frame for the frame itself and called

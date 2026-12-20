@@ -143,7 +143,6 @@ cycle-accurate core later replaced.
     run-ahead on, as it is by default, expansion chips were therefore silent and a
     tune at another speed stood still. Save
     states from v3.7.6 and earlier still load, except those of a PAL tune.
-||||||| 51b2793b
 - **Playing online, or recording or playing a movie, in the browser no longer
   erases your saved game.** Each starts the cartridge with empty save memory, or
   the movie's, and the web version then stored that over your own in-game save
