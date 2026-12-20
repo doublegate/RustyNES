@@ -1,0 +1,21 @@
+# Fact sheet: the RustyNES hosted service (the only text for the drawing)
+
+Title: THE HOSTED SERVICE
+Subtitle: one Cloudflare Worker for the RustyNES clients (since v3.4.0)
+
+## Clients
+- desktop, browser, Android, iOS
+
+## Routes
+- /signal: the netplay lobby (a Durable Object, WebSocket)
+- /turn-credentials: short-lived TURN credentials
+- /ra/dorequest.php: the RetroAchievements proxy (allowlisted; off until RetroAchievements answers)
+- /spectate/(match): one Durable Object per match; relays confirmed inputs only
+- /challenge/...: seeds, shared races, result boards (v3.8.0)
+
+## Rules
+- the service is public, so every route has limits
+- an IPv6 caller is counted by its network; a whole /48 is bounded too
+- daily counts are deleted within an hour after each UTC day ends
+- the service holds no ROM and cannot replay a run: every listed time is unverified until the player's own copy replays it (Check)
+- kill switches: TURN, the RetroAchievements proxy, challenges

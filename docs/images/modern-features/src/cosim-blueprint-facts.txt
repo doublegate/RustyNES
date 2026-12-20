@@ -1,0 +1,27 @@
+# Fact sheet: the MiSTer core and co-simulation (the only text for the drawing)
+
+Title: THE MISTER CORE, CHECKED AGAINST THE EMULATOR
+Subtitle: a new NES in SystemVerilog, verified cycle by cycle (since v2.4.1)
+
+## Oracle side (this repository)
+- a pinned RustyNES commit (tb/ORACLE_COMMIT)
+- nes_golden_export writes golden traces
+
+## Device under test (the sibling repository)
+- SystemVerilog core, written from public documentation
+- Verilator testbench writes the same formats from the RTL
+
+## Compared, byte for byte
+- CPU bus per cycle
+- PPU fetch addresses per dot
+- the pre-palette index framebuffer
+- APU channel levels
+- the AccuracyCoin result vector
+
+## The ladder (each rung only after the one below is green)
+- 0 harness; 1 6502 functional; 2 6502 cycle-exact; 3 2C02; 4 2A03; 5 NROM + AccuracyCoin; 6 MiSTer integration; 7 mappers + SDRAM
+
+## Rules
+- every gate is first shown by mutation to fail (caught / not caught)
+- VERIFY=1 regenerates the goldens elsewhere and must match byte for byte
+- no hardware has run any bitstream; each release attaches a release-candidate pair
