@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the trait is RustyNES's own. The Vs. DualSystem shared-RAM hooks' documentation quotes one line of the memory map in `vsnes.cpp`, and is attributed on uncertainty to MAME (GPL-2.0-or-later, the licence of MAME as a whole; the licence line of the file itself was not read) (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! `Mapper` trait + supporting `MapperError` type.
 //!
 //! Concrete mappers live in their own modules (e.g. `nrom`). The trait

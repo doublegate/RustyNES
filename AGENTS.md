@@ -51,7 +51,7 @@ Platform builds (Android sideload, iOS TestFlight, the libretro core), the 265-f
 
 ---
 
-Workspace baseline: edition 2024, Rust **1.100.1**, license **GPL-3.0-only** as a whole, per-file `GPL-3.0-or-later` unless a file says otherwise (ADR 0036, ADR 0054), author **DoubleGate**. Release history is in `CHANGELOG.md`; the engine-lineage versioning note (why pre-2026-07-03 "v2.0" anchors are not RustyNES releases) is in `docs/agents/release-line.md`.
+Workspace baseline: edition 2024, Rust **1.100.1**, license **GPL-3.0-only** as a whole, per-file `GPL-3.0-or-later` unless a file says otherwise (ADR 0036, ADR 0054, ADR 0055), author **DoubleGate**. Release history is in `CHANGELOG.md`; the engine-lineage versioning note (why pre-2026-07-03 "v2.0" anchors are not RustyNES releases) is in `docs/agents/release-line.md`.
 
 ## Build / test / lint
 

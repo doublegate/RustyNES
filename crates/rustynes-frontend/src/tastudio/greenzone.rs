@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work) and FCEUX (GPL-2.0-or-later): the greenzone's design, which the module doc says mirrors TAStudio's `PagedStateManager` and TASEditor's greenzone; it comes from the same research as `zwinder.rs` (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Density-tiered, RAM-budgeted save-state history for the `TAStudio` editor
 //! (v1.6.0 Workstream A1 — the "greenzone"; v1.7.0 Workstream D2 — compressed).
 //!

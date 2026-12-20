@@ -54,7 +54,7 @@ project + file so the record stands without the local clone). Each
 row is code in RustyNES that was ported, adapted, or closely modeled from the named
 upstream — not merely behavior observed and reimplemented from documentation. Most
 upstreams here are GPL emulators; some are permissively licensed (emu2413,
-TriCNES and BizHawk under MIT, TetaNES under MIT OR Apache-2.0, taken under
+TriCNES, BizHawk and rustico under MIT, TetaNES under MIT OR Apache-2.0, taken under
 MIT (the election the maintainer confirmed on 2026-12-13), ares under ISC) and one is LGPL
 (blip_buf). "Upstream license" is the license the upstream file carries. Every one
 is compatible with distributing the combined work under GPL version 3: the GPL
@@ -66,9 +66,9 @@ into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
 
 | RustyNES file | Derived from | Upstream source | Upstream license |
 | --- | --- | --- | --- |
-| `crates/rustynes-cpu/src/cpu.rs` | Mesen2 | `SyaSxaAxa` unstable-store opcodes, `Core/NES/NesCpu.h` | GPL-3.0-or-later |
-| `crates/rustynes-ppu/src/ppu.rs` | Mesen2; TriCNES | `ProcessSpriteEvaluation` (`NesPpu.cpp:1015-1141`), `ReadSpriteRam`, the OAM-data-bus / sprite-evaluation read paths; the optional OAM-decay model (`ReadSpriteRam` / `WriteSpriteRam`, `OamDecayCycleCount`), written at v2.1.4 and recorded here only at v2.9.4; attributed on uncertainty, the extra-scanline overclock (`extra_scanlines`) described as following `UpdateTimings` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS); from TriCNES, the ALE / octal-latch address multiplex and the OAM-corruption behaviour, which the header and `REUSE.toml` already credited and this row did not (completed v3.8.0) | GPL-3.0-or-later (Mesen2) / MIT (TriCNES) |
-| `crates/rustynes-core/src/bus.rs` | TriCNES; Mesen2 | the `Fetch` address-bus-window block (`oam_dma_read_reg_active`, a direct port); the DMA flags the unified DMA engine models (`dmc_halt`, `uni_oam_*`); from Mesen2, the deferred controller-strobe commit (`controller_write_pending` / `controller_write_value`), mirroring `NesControlManager::WriteRam` (`Core/NES/NesControlManager.cpp` lines 252-273, `_writeAddr` / `_writeValue` / `_writePending`) with the get/put parity rule quoted from `NesCpu.cpp`, and the bus half of the Vs. DualSystem port (`vs_is_sub`, `vs_external_irq`, `vs_4016_bit1` / `vs_4016_bit1_dirty`, bit 7 of `vs_overlay_4016`) after `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`; attributed on uncertainty, the cycle-start DMC tick (`cpu_clock_apu_dmc`, `ProcessCpuClock` / `StartCpuCycle`) and the `cycle_count` hook the `SyaSxaAxa` port reads (Mesen2 part recorded v3.7.4, T-PROV-BUS-MESEN2; the in-source citations are kept as written) | MIT / GPL-3.0-or-later |
+| `crates/rustynes-cpu/src/cpu.rs` | Mesen2; TriCNES | `SyaSxaAxa` unstable-store opcodes, `Core/NES/NesCpu.h`; on uncertainty, the second interrupt poll of a page-crossing branch, cited to TriCNES's `Emulator.cs` at a commit (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / MIT (TriCNES) |
+| `crates/rustynes-ppu/src/ppu.rs` | Mesen2; TriCNES; ares | `ProcessSpriteEvaluation` (`NesPpu.cpp:1015-1141`), `ReadSpriteRam`, the OAM-data-bus / sprite-evaluation read paths; the optional OAM-decay model (`ReadSpriteRam` / `WriteSpriteRam`, `OamDecayCycleCount`), written at v2.1.4 and recorded here only at v2.9.4; attributed on uncertainty, the extra-scanline overclock (`extra_scanlines`) described as following `UpdateTimings` (recorded v3.7.4, T-PROV-OPEN-QUESTIONS); from TriCNES, the ALE / octal-latch address multiplex and the OAM-corruption behaviour, which the header and `REUSE.toml` already credited and this row did not (completed v3.8.0); on uncertainty, the palette backdrop override, which "mirrors" the ares output stage (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / MIT (TriCNES) / ISC (ares) |
+| `crates/rustynes-core/src/bus.rs` | TriCNES; Mesen2; MAME | the `Fetch` address-bus-window block (`oam_dma_read_reg_active`, a direct port); the DMA flags the unified DMA engine models (`dmc_halt`, `uni_oam_*`); from Mesen2, the deferred controller-strobe commit (`controller_write_pending` / `controller_write_value`), mirroring `NesControlManager::WriteRam` (`Core/NES/NesControlManager.cpp` lines 252-273, `_writeAddr` / `_writeValue` / `_writePending`) with the get/put parity rule quoted from `NesCpu.cpp`, and the bus half of the Vs. DualSystem port (`vs_is_sub`, `vs_external_irq`, `vs_4016_bit1` / `vs_4016_bit1_dirty`, bit 7 of `vs_overlay_4016`) after `IRQSource::External`, `UpdateMainSubBit` and `IsVsMainConsole`; attributed on uncertainty, the cycle-start DMC tick (`cpu_clock_apu_dmc`, `ProcessCpuClock` / `StartCpuCycle`) and the `cycle_count` hook the `SyaSxaAxa` port reads (Mesen2 part recorded v3.7.4, T-PROV-BUS-MESEN2; the in-source citations are kept as written); on uncertainty, the Vs. shared-RAM model, "the fully-shared MAME model" (recorded v3.8.0, ADR 0055) | MIT / GPL-3.0-or-later / GPL-2.0-or-later (MAME as a whole) |
 | `crates/rustynes-ppu/src/raw_signal.rs` | Bisqwit; Mesen2 | The raw composite-signal model, which `docs/ppu-2c02.md` has called "the canonical Bisqwit `nes_ntsc` / Mesen2 'raw palette' generator" since v2.1.9 (recorded v2.9.8 at the maintainer's direction; found while the v2.9.8 emphasis model was written, which does not use it) | Bisqwit (see §6); GPL-3.0-or-later (Mesen2) |
 | `crates/rustynes-ppu/src/palette_gen.rs` | Bisqwit; ares | Bisqwit NES palette method; ares `fc/ppu/color.cpp` integration | Bisqwit (see §6); ares ISC (until 2026-11-15 this said BSD-2/Apache-2.0, a misreading of ares's LICENSE, whose BSD-2 and Apache-2.0 sections cover bundled third-party components) |
 | `crates/rustynes-apu/src/apu.rs` | TriCNES; Mesen2; TetaNES | the DMC-DMA state model (`Emulator.cs` fields, cited by name and line in the field docs); `_needHalt` / `_needDummyRead` (`NesCpu`) (recorded v2.9.9, NC-17); the length-counter reload ordering (the per-cycle `reload()` calls), with `length.rs` below (recorded v3.7.4, T-PROV-OPEN-QUESTIONS) | MIT (TriCNES) / GPL-3.0-or-later (Mesen2) / MIT (TetaNES, dual MIT OR Apache-2.0, taken under MIT; election confirmed by the maintainer 2026-12-13) |
@@ -78,14 +78,14 @@ into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
 | `crates/rustynes-frontend/src/ntsc_bisqwit.rs` | Bisqwit; Mesen2 | Bisqwit `nes_ntsc`-style composite model as implemented by Mesen2's `BisqwitNtscFilter`; **numeric tables ported verbatim** | GPL-3.0-or-later (Mesen2) |
 | `crates/rustynes-gfx-shaders/src/crt_stack.rs` | CRT-Royale, crt-guest-advanced, Sony Megatron | single-pass WGSL reimplementations of those shaders (see §6); `src/lib.rs` re-exports them | GPL-2.0-or-later / permissive |
 | `crates/rustynes-gfx-shaders/src/lib.rs` | Bisqwit; Mesen2 | `BISQWIT_WGSL` (`src/bisqwit.wgsl`), a generated verbatim copy of `ntsc_bisqwit.rs`'s pass, tables ported from Bisqwit's C via Mesen2's `BisqwitNtscFilter` (recorded v3.0.1, T-NTSC-PROVENANCE: its doc comment had called it independent) | GPL-3.0-or-later (Mesen2) |
-| `crates/rustynes-core/src/vs_dualsystem.rs` | Mesen2 | `NesConsole::RunFrame` / `RunVsSubConsole`, `VsControlManager` (reset seed, coin routing), `UpdateMainSubBit` (recorded v2.9.9, NC-17) | GPL-3.0-or-later |
+| `crates/rustynes-core/src/vs_dualsystem.rs` | Mesen2; MAME | `NesConsole::RunFrame` / `RunVsSubConsole`, `VsControlManager` (reset seed, coin routing), `UpdateMainSubBit` (recorded v2.9.9, NC-17); on uncertainty, the memory model, cited to MAME's `vsnes.cpp` (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (MAME as a whole) |
 | `crates/rustynes-mappers/src/m019_namco163.rs` | Mesen2 | `NesSoundMixer::GetOutputVolume`: the N163 `* 20` output weight (recorded v2.9.9, NC-17) | GPL-3.0-or-later |
 | `crates/rustynes-core/src/input_device.rs` | Mesen2 | the Power Pad serial layout (`PowerPadState::reload`), which v1.1.0 wrote citing "Mesen's implementation" beside the NESdev page; classified derived by the maintainer on 2026-10-21 because whether Mesen2 source was read is not recorded (the layout is stated verbatim on `nesdev_wiki/Power_Pad.xhtml`) | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m016_bandai_fcg.rs` | Mesen2 | `Eeprom24C01` / `Eeprom24C02`, `Core/NES/Mappers/Bandai/` | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m035_jy_asic.rs` | Mesen2 | `JyCompany` register decode, `InvertPrgBits` | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m069_sunsoft_fme7.rs` | Mesen2 / Nestopia | Sunsoft 5B audio + FME-7; the 5B level target from Mesen2's `NesSoundMixer::GetOutputVolume` (`* 15` weight) over `Sunsoft5bAudio::_volumeLut`, as this file's pre-v2.2.5 "derived from Mesen2" comment recorded (recorded here v3.0.1); no Nestopia file is recorded | GPL-3.0-or-later / GPL-2.0-or-later |
 | `crates/rustynes-mappers/src/m085_vrc7.rs` | Mesen2 | `Vrc7Audio.h`: the `$9010`/`$9030` register-write path and the `$E000` silence flag (classified v2.7.1, core audit §6.2) | GPL-3.0-or-later |
-| `crates/rustynes-mappers/src/m099_vs_system.rs` | Mesen2 | `VsSystem.h`: DualSystem sub-console `chrOuter` / `prgOuter` banking (classified v2.7.1, core audit §6.2) | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/m099_vs_system.rs` | Mesen2; MAME | `VsSystem.h`: DualSystem sub-console `chrOuter` / `prgOuter` banking (classified v2.7.1, core audit §6.2); on uncertainty, the shared-RAM map and the `balonfgt` region layout, cited to MAME's `vsnes.cpp` (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (MAME as a whole) |
 | `crates/rustynes-mappers/src/m176_bmc_fk23c.rs` | Mesen2 | `Waixing/Fk23C.h`, `Mmc3Variants/MMC3_Coolboy.h` | GPL-3.0-or-later |
 | `crates/rustynes-mappers/src/m244_cne_decathlon.rs` | GeraNES; Mesen2; puNES | `Mapper244` / `mapper_244`: the PRG and CHR data-byte scramble tables (classified v2.7.1, core audit §6.2); the board, from the v1.5.0 sweep that names all three (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
 | `crates/rustynes-mappers/src/m250_nitra250.rs` | GeraNES; Mesen2; puNES | `MMC3_250`: the address decode, register data from A0-A7 and the MMC3 even/odd line from A10, quoted at the `cpu_write` site (recorded v2.9.7 at the maintainer's direction, 2026-09-30; the module doc's `GeraNES` cross-check is not a derivation); the board, from the v1.5.0 sweep that names all three, which replaces the last remark (recorded v3.8.0, ADR 0054) | GPL-3.0-only (GeraNES) / GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (puNES) |
@@ -119,6 +119,23 @@ into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
 | `crates/rustynes-test-harness/tests/audio_expansion.rs` | Mesen2 | the expansion-audio target levels: `NesSoundMixer::GetOutputVolume` weights, the 5B `_volumeLut`, `Mmc5Audio.h`; not the VRC6 targets, which v2.2.7 recalibrated away from Mesen2 to ~1.0 (recorded v3.7.4, T-PROV-OPEN-QUESTIONS) | GPL-3.0-or-later |
 | `scripts/coverage/coverage.py`, `scripts/coverage/UNIF_BOARD_MAP.md` | Mesen2; puNES; FCEUX | the UNIF board-name to iNES mapper table (`UNIF_BOARD_MAP`), "sourced from the Mesen2 UNIF board table and puNES `src/core/unif.c`"; the Mesen2 file is not named at the table, and `UnifLoader.cpp` is the file `unif.rs`'s header names for its own, overlapping table (recorded v3.7.4, T-PROV-OPEN-QUESTIONS; not Rust, so `provenance_record_audit.rs` does not check it). The 36 names that only `unif.rs` had were copied from it in v3.8.0, and with them its derivation from Mesen2's `UnifLoader.cpp` and FCEUX's `unif.cpp`; SC-127 and 42IN1RESETSWITCH have the wiki's numbers | GPL-3.0-or-later / GPL-2.0-or-later |
 | `crates/rustynes-script/src/lua_pattern.rs` | Lua 5.4.9 (not an emulator; v2.9.0, re-audit NF-02) | `lstrlib.c` pattern matcher (`match` and its helpers) and the `str_find_aux` / `gmatch` / `str_gsub` drivers, followed function for function so the script sandbox's step-metered replacement matches Lua exactly; read from the copy mlua vendors (`lua-src` 551.0.2) | MIT |
+| `crates/rustynes-frontend/src/shader_pass.rs`, `crates/rustynes-frontend/src/debugger/settings_panel.rs`, `crates/rustynes-frontend/src/icons.rs`, `crates/rustynes-frontend/src/debugger/input_miniatures_panel.rs`, `crates/rustynes-frontend/src/debugger/hd_pixel_panel.rs`, `crates/rustynes-frontend/src/app.rs`, `crates/rustynes-frontend/src/ui_shell.rs` | GeraNES | attributed on uncertainty: the shader stack and its `#pragma parameter` parser (`ShaderPass::Parameter`, `parseShaderParameters`, `ShaderWindowUI.inl`), the stack's editor, the menu icons (`withMenuIcon`), the input display (`InputMiniaturesOverlayUI.inl`), the HD-pack pixel inspector (`ModPixelInspectorWindowUI.inl`), the replay lockout (`replayInteractionLocked`) and the menu-gating rules (`MenuUI.inl`). v2.3.0 had taken these names out of the comments; they are restored (section 9) (recorded v3.8.0, ADR 0055) | GPL-3.0-only |
+| `crates/rustynes-frontend/src/debugger/event_panel.rs`, `crates/rustynes-frontend/src/debugger/replay_panel.rs` | GeraNES | attributed on uncertainty: the event viewer's grid and colour convention (`EventViewerWindowUI.inl`, named by the v1.5.0 plan) and the replay window, "modelled on" `ReplayWindowUI` (recorded v3.8.0, ADR 0055) | GPL-3.0-only |
+| `crates/rustynes-mappers/src/m038_bitcorp38.rs`, `crates/rustynes-mappers/src/m041_caltron41.rs`, `crates/rustynes-mappers/src/m079_ave_nina03_06.rs`, `crates/rustynes-mappers/src/m089_sunsoft2.rs`, `crates/rustynes-mappers/src/m093_sunsoft3r.rs`, `crates/rustynes-mappers/src/m113_ave_nina006.rs`, `crates/rustynes-mappers/src/m232_camerica_bf9096.rs`, `crates/rustynes-mappers/src/m240_cne_multicart.rs`, `crates/rustynes-mappers/src/m241_bxrom241.rs` | GeraNES | attributed on uncertainty: mappers 38, 41, 79, 89, 93, 113, 232, 240 and 241, checked against `Mapper0NN.h`; 89 and 93 quoted a line of it. v2.3.0 had taken the file names out of the comments; they are restored (section 9) (recorded v3.8.0, ADR 0055) | GPL-3.0-only |
+| `crates/rustynes-mappers/src/bmc_simple.rs`, `crates/rustynes-mappers/src/m136_sachen_3011.rs` | Mesen2 | mappers 164, 261, 286, 289, 320, 336 and 349 (`Waixing164.h`, `Bmc810544CA1.h`, `Bs5.h`, `Bmc60311C.h`, `Bmc830425C4391T.h`, `BmcK3046.h`, `BmcG146.h`) and 136 (`Sachen_136.h`, `TxcChip.h`), each "Ported from" its file in the batch source until the v2.2.3 split dropped the lines (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs`, `crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs` | Mesen2 | attributed on uncertainty: mappers 42 and 50, from a batch "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki"; no file is named for them (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/nsf.rs` | Mesen2; FCEUX; rustico | attributed on uncertainty: the NSF player's synthetic 6502 driver, "the Mesen2 / FCEUX / rustico approach", and the bank padding; the v1.1.0 plan gives Mesen2's `NsfLoader.h`, `NsfeLoader.h`, `NsfMapper.h` and `NsfPpu.h`, and no file for the other two (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (FCEUX) / MIT (rustico) |
+| `crates/rustynes-mappers/src/mapper.rs`, `crates/rustynes-core/src/vs_db.rs` | MAME | attributed on uncertainty: the Vs. shared-RAM map quoted in the trait's documentation, and the Vs. database, first compiled from `vsnes.cpp`; since v3.8.0 no value in it rests on MAME alone (section 9) (recorded v3.8.0, ADR 0055) | GPL-2.0-or-later (MAME as a whole; the file's own licence line was not read) |
+| `crates/rustynes-core/src/movie.rs` | Mesen2 | attributed on uncertainty: the start-point design, a "clean-room analogue of Mesen2's `RecordMovieFrom`" (`MovieTypes.h`, named by ADR 0008) (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-core/src/legacy_movie.rs` | BizHawk | attributed on uncertainty: the `.fcm` and `.fmv` importers (`FcmImport.cs`, `FmvImport.cs`, named by the v1.7.0 research report) (recorded v3.8.0, ADR 0055) | MIT |
+| `crates/rustynes-frontend/src/tastudio/greenzone.rs` | BizHawk; FCEUX | attributed on uncertainty: the greenzone's design, which "mirrors" TAStudio's `PagedStateManager` and TASEditor's greenzone (recorded v3.8.0, ADR 0055) | MIT (BizHawk) / GPL-2.0-or-later (FCEUX) |
+| `crates/rustynes-frontend/src/basic_bot.rs`, `crates/rustynes-frontend/src/input_macros.rs` | BizHawk | attributed on uncertainty: the Basic Bot's and the input macros' design (`tools/BasicBot/`, `tools/Macros/MacroInput.cs`, named by the v1.7.0 research report) (recorded v3.8.0, ADR 0055) | MIT |
+| `crates/rustynes-script/src/lib.rs`, `crates/rustynes-script/src/mlua_backend.rs` | Mesen2; FCEUX; BizHawk | attributed on uncertainty: the Lua API, modelled by the v1.1.0 plan on `LuaApi.cpp` and `lua-engine.cpp`, and the `tastudio.*` and `comm.*` surfaces (`TAStudioLuaLibrary.cs`, `CommLuaLibrary.cs`, ADR 0016). Function names of a public scripting interface are not the question (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later (Mesen2) / GPL-2.0-or-later (FCEUX) / MIT (BizHawk) |
+| `crates/rustynes-script/src/tastudio.rs`, `crates/rustynes-script/src/types.rs` | BizHawk | attributed on uncertainty: the `tastudio.*` surface and the script IPC's types (`TAStudioLuaLibrary.cs`, `CommLuaLibrary.cs`) (recorded v3.8.0, ADR 0055) | MIT |
+| `crates/rustynes-apu/src/dmc.rs` | TriCNES | attributed on uncertainty: the byte timer's re-enable phase, explained by TriCNES's `APU_ChannelTimer_DMC` (recorded v3.8.0, ADR 0055) | MIT |
+| `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | the per-game correction table, vendored from `tetanes-core/game_database.txt`; the code that reads it is ours (recorded v3.8.0, ADR 0055) | MIT (TetaNES, dual MIT OR Apache-2.0, taken under MIT) |
+| `scripts/pgo/run.sh` | Mesen2 | attributed on uncertainty: the PGO recipe, "adapted from" `buildPGO.sh` / `PGOHelper` (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `docs/adr/0002-irq-timing-coordination.md` | Mesen2 | a six-line excerpt of `NesCpu::MemoryRead`, marked there (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
 
 This list is maintained as the derivation is audited further; if additional
 GPL-derived code is found, it is added here and in `NOTICE` rather than reworded
@@ -139,18 +156,19 @@ requirement that follows from §1:
   distributed under the GPL;
 - most of it (Mesen2 under GPL-3.0-or-later, puNES, FCEUX and Nestopia under
   GPL-2.0-or-later) would allow GPL-3.0-or-later for the whole;
-- the 25 mapper files ported from GeraNES are GPL-3.0-only, so the whole can be
-  offered under version 3 and no other.
+- the 43 files credited to GeraNES (34 mapper files, 9 of the frontend) are
+  GPL-3.0-only, so the whole can be offered under version 3 and no other.
 
-**Per file.** Those 25 files say `GPL-3.0-only`. Every other file that was
-GPL-3.0-or-later still is, and may be reused on those terms apart from the 25. In
-`Cargo.toml`, a crate that contains or links the 25 says `GPL-3.0-only`; the crates
+**Per file.** Those 43 files say `GPL-3.0-only`. Every other file that was
+GPL-3.0-or-later still is, and may be reused on those terms apart from the 43. In
+`Cargo.toml`, a crate that contains or links them says `GPL-3.0-only`; the crates
 that do not (`rustynes-cpu`, `-ppu`, `-apu`, `-hdpack`, `-gfx-shaders`, `-cheevos`
 and `-ra`) keep `GPL-3.0-or-later`.
 
-**The way back** is to rewrite the 25 files' boards from public documentation, one
-file at a time, and the maintainer's word on each
-([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+**The way back** is to rewrite that code from public documentation, one file at a
+time, and the maintainer's word on each
+([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md),
+[ADR 0055](adr/0055-what-our-text-names-is-credited.md)).
 
 This section said "GPL-3.0-or-later is the correct expression" from v2.2.9 to
 v3.7.6. With respect to the GeraNES-derived files that was wrong.
@@ -166,8 +184,9 @@ does not decide.
 
 Permissively-licensed components that RustyNES genuinely incorporates
 (emu2413/MIT, TriCNES/MIT, TetaNES/MIT (dual MIT OR Apache-2.0; MIT
-elected, confirmed by the maintainer 2026-12-13), BizHawk/MIT (attributed
-on uncertainty), ares/ISC (`palette_gen.rs`; on uncertainty, `resampler.rs`), rcheevos/MIT, blip_buf/LGPL-2.1-or-later, bundled
+elected, confirmed by the maintainer 2026-12-13), BizHawk/MIT and rustico/MIT
+(attributed on uncertainty), ares/ISC (`palette_gen.rs`; on uncertainty,
+`resampler.rs` and `ppu.rs`), libretro-database/CC-BY-SA-4.0 (the Game Genie tables), rcheevos/MIT, blip_buf/LGPL-2.1-or-later, bundled
 fonts) keep their own licenses; each is GPL-compatible and is attributed in
 `NOTICE`. Combining them in a GPLv3 work is what those licenses permit.
 
@@ -195,7 +214,8 @@ this project previously mislabeled the second as the first.
 | higan | GPL-3.0-or-later | Scheduler-structure reference / oracle |
 | ares | ISC (corrected 2026-11-15 from BSD-2-Clause / Apache-2.0) | Palette-integration reference (§1) / oracle |
 | TriCNES | MIT | Incorporated (§5) **and** timing-calibration reference (§4) |
-| MAME 0.289 (binary) | GPL-2.0-or-later (the build used) | Oracle only, v3.7.5 EPSM: the released binary was run on register scripts and sample data this project wrote, and its audio output recorded; no source read |
+| rustico | MIT | Named as a source of the NSF player's design (§1, on uncertainty) |
+| MAME 0.289 (binary) | GPL-2.0-or-later (the build used) | Derivation (§1, the Vs. System, on uncertainty) **and** oracle; for the v3.7.5 EPSM, oracle only: the released binary was run on register scripts and sample data this project wrote, and its audio output recorded; no source read |
 
 **Correction (2026-12-19, v3.8.0): GeraNES is a source of 25 mapper files.** The
 note below, written for v2.2.9, says that no GeraNES code is incorporated. At the
@@ -220,7 +240,18 @@ several sources nothing records which board came from which. All are credited. I
 is an attribution on our own record, not a finding of copying, and not a
 certification of the rest.
 
-*Superseded in its conclusion on 2026-12-19, as explained above:*
+**Second correction (2026-12-19, v3.8.0): the rewording below was not a correction.**
+The note below ends by saying that the comments "have been reworded to state the
+relationship accurately and to drop the now-removed source-path citations". What
+v2.3.0 did was take the names of the GeraNES files and functions our comments cited
+out of 32 files, and add "not copied", "independent" and "observed as a
+black-box oracle", which nothing established. The names are back, and the nine mapper
+files and seven frontend files that had no credit have one, mappers 89 and 93 among them
+([ADR 0055](adr/0055-what-our-text-names-is-credited.md); section 9;
+[`provenance-failure-postmortem.md`](provenance-failure-postmortem.md), addendum).
+
+*Superseded on 2026-12-19, in its conclusion and in what it says of the rewording, as
+explained above:*
 
 **GeraNES specifically (honest note).** Some in-source comments previously cited
 GeraNES *source* files, functions, and even quoted a line (e.g. a mapper
@@ -672,50 +703,56 @@ listed under "Still open" below.
 | `crates/rustynes-frontend/src/resampler.rs` | Mesen2; ares | **Attributed on uncertainty, at the maintainer's direction (2026-12-13).** #737 had classified it a comparison (the row above); the maintainer read it as uncertain. ares's licence was confirmed again from its top-level `LICENSE` through the GitHub API on 2026-12-13: ares's own section is ISC | `// Provenance:` header and SPDX line, §1 row, `NOTICE` (the Mesen2 and ares entries), `REUSE.toml` (`GPL-3.0-or-later AND ISC`, Mesen2 and ares holders) |
 | `crates/rustynes-apu/src/apu.rs`, `crates/rustynes-apu/src/length.rs` | TetaNES | **MIT elected.** TetaNES is dual-licensed MIT OR Apache-2.0; the maintainer confirmed on 2026-12-13 that RustyNES takes it under MIT, as #737 had recorded | §1 (introduction and the two rows), §2, `NOTICE`, `REUSE.toml` |
 
-#### `vs_db.rs` sourcing table (v3.7.4)
+#### `vs_db.rs` sourcing table (v3.7.4; nothing pending since v3.8.0)
 
 Tags as defined in the module doc of `vs_db.rs`: [WIKI-VS] NESdev wiki "Vs.
 System"; [WIKI-PAL] NESdev wiki "PPU palettes"; [JA] John's Arcade, Nintendo
 Vs. PPU info; [OM-SMB], [OM-GR], [OM-EB], [OM-CV], [OM-GF], [OM-DH], [OM-TE]
 Nintendo operation manuals (Super Mario Bros., Gradius, Excitebike,
 Castlevania, Golf, Duck Hunt, Tennis); [OM-TKO] Data East's TKO Boxing
-installation and service manual. "Pending" means no public source was found and
-the current value is kept.
+installation and service manual. In v3.7.4 a value with no public source
+was kept and marked pending. **Since v3.8.0 (ADR 0055) it is dropped**: "none" means no
+public source states it, so a DIP default is 0 (every switch OFF) and a flag is "no",
+what a game outside the table gets. New tags: [RN-DIPS] John Pierce's DIP tables on
+playchoice.riemen.net (`instr_vs_dips_all.pdf`, read 2026-12-19); [IAM] the International
+Arcade Museum's Vs. Mahjong page, read only as a search engine quoted it.
 
 | Row (dump) | DIP default | Source | PPU | Source | DualSystem | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Duck Hunt (modified) | `0x28` | pending ([OM-DH] marks no factory setting) | RP2C03 | [WIKI-VS], [WIKI-PAL] | no | [OM-DH] |
-| Mahjong | `0x00` | pending | RP2C03 | [JA] | yes | pending ([JA]: "should be") |
-| Tennis | `0x00` | pending ([OM-TE] marks no factory setting) | RP2C03 | [WIKI-VS], [WIKI-PAL] | yes | [JA], [OM-TE], [OM-SMB] |
+| Duck Hunt (modified) | `0x00`, was `0x28` | none ([OM-DH] and [RN-DIPS] mark no factory setting) | RP2C03 | [WIKI-VS], [WIKI-PAL] | no | [OM-DH] |
+| Mahjong | `0x00` | none | RP2C03 | [JA] | yes | [IAM]; [JA] "should be" |
+| Tennis | `0x00` | none ([OM-TE] and [RN-DIPS] mark no factory setting) | RP2C03 | [WIKI-VS], [WIKI-PAL] | yes | [JA], [OM-TE], [OM-SMB] |
 | Gradius (modified) | `0x80` | [OM-GR] | RP2C04-0001 | [WIKI-PAL], [JA] | no | [OM-GR] |
-| Pinball (modified) | `0x01` | pending | RP2C04-0001 | [WIKI-PAL], [JA] | no | pending |
+| Pinball (modified) | `0x00`, was `0x01` | none ([RN-DIPS] marks no factory setting) | RP2C04-0001 | [WIKI-PAL], [JA] | no | none; the default |
 | Castlevania | `0x00` | [OM-CV] | RP2C04-0002 | [WIKI-PAL], [JA] | no | [OM-CV] |
 | Golf (Stroke & Match Golf) | `0x21` | [OM-GF] | RP2C04-0002 | [WIKI-PAL], [JA] | no | [OM-GF] |
-| Wrecking Crew (main-CPU-only) | `0xF8` | pending | RP2C04-0002 | [WIKI-PAL], [JA] | yes | [JA] |
-| Wrecking Crew (combined) | `0xF8` | pending | RP2C04-0002 | [WIKI-PAL], [JA] | yes | [JA] |
-| Balloon Fight (main-CPU-only) | `0x00` | pending | RP2C04-0003 | [WIKI-PAL], [JA] | yes | [JA] |
-| Balloon Fight (combined) | `0x00` | pending | RP2C04-0003 | [WIKI-PAL], [JA] | yes | [JA] |
+| Wrecking Crew (main-CPU-only) | `0x00`, was `0xF8` | none | RP2C04-0002 | [WIKI-PAL], [JA] | yes | [JA] |
+| Wrecking Crew (combined) | `0x00`, was `0xF8` | none | RP2C04-0002 | [WIKI-PAL], [JA] | yes | [JA] |
+| Balloon Fight (main-CPU-only) | `0x00` | none | RP2C04-0003 | [WIKI-PAL], [JA] | yes | [JA] |
+| Balloon Fight (combined) | `0x00` | none | RP2C04-0003 | [WIKI-PAL], [JA] | yes | [JA] |
 | Excitebike | `0x00` | [OM-EB] | RP2C04-0003 | [WIKI-PAL], [JA] | no | [OM-EB] |
 | Excitebike (modified) | `0x00` | [OM-EB] | RP2C04-0003 | [WIKI-PAL], [JA] | no | [OM-EB] |
-| The Goonies (modified) | `0x80` | pending | RP2C04-0003 | [WIKI-PAL], [JA] | no | pending |
-| The Goonies (unmodified) | `0x80` | pending | RP2C04-0003 | [WIKI-PAL], [JA] | no | pending |
-| TKO Boxing (modified) | `0x00` | pending ([OM-TKO] requires switches 6-8 OFF and shows 5 "not used" OFF; no default for 1-4) | RP2C04-0003 | **differs**: [OM-TKO] RP2C04-0004; [JA] RP2C04-0003 | no | [OM-TKO] |
-| Clu Clu Land | `0x10` | pending | RP2C04-0004 | [WIKI-PAL], [JA] | no | pending |
-| Ice Climber (modified) | `0x00` | pending | RP2C04-0004 | [WIKI-PAL], [JA] | no | pending |
+| The Goonies (modified) | `0x00`, was `0x80` | none | RP2C04-0003 | [WIKI-PAL], [JA] | no | none; the default |
+| The Goonies (unmodified) | `0x00`, was `0x80` | none | RP2C04-0003 | [WIKI-PAL], [JA] | no | none; the default |
+| TKO Boxing (modified) | `0x00` | none ([OM-TKO] requires switches 6-8 OFF and shows 5 "not used" OFF; no default for 1-4) | RP2C04-0003 | **differs**: [OM-TKO] RP2C04-0004; [JA] RP2C04-0003 | no | [OM-TKO] |
+| Clu Clu Land | `0x00`, was `0x10` | none | RP2C04-0004 | [WIKI-PAL], [JA] | no | none; the default |
+| Ice Climber (modified) | `0x00` | none ([RN-DIPS] marks no factory setting) | RP2C04-0004 | [WIKI-PAL], [JA] | no | none; the default |
 | Super Mario Bros. | `0x10` | [OM-SMB] | RP2C04-0004 | [WIKI-PAL], [JA] | no | [OM-SMB] |
 
-Counts: DIP defaults 6 sourced, 13 pending; PPU types 18 sourced, 1 differing;
-`dual_system` flags 13 sourced, 6 pending. A manual's settings are for the
-original game; the "modified" rows are dumps of the same games with changed
+Counts: DIP defaults 6 sourced, 13 dropped (7 of them change); PPU types 18 sourced, 1
+differing; `dual_system` flags 14 sourced, 5 at the default. The PPU types sourced only to
+[WIKI-PAL] and [JA] (16) and the four flags sourced only to [JA] are public statements that
+are not shown to be independent of MAME, which is why `vs_db.rs` carries a MAME credit.
+A manual's settings are for the original game; the "modified" rows are dumps of the same games with changed
 program bytes, and take the original's settings.
 
 ### Still open
 
-The v3.8.0 scan's questions are in their own table, at the end of this section.
+The v3.8.0 scan's questions were decided on 2026-12-19; they are at the end of this
+section.
 
 | File | Emulator | What our comment says, and why it is still open |
 | --- | --- | --- |
-| `crates/rustynes-core/src/vs_db.rs` (pending values) | MAME (values kept from `vsnes.cpp`, licence not established) | The 19 pending values in the table above keep the values the v2.7.0 table took from MAME, because no public source stating them was found: the DIP defaults of Duck Hunt, Mahjong, Tennis, Pinball, Wrecking Crew (two rows), Balloon Fight (two rows), The Goonies (two rows), TKO Boxing, Clu Clu Land and Ice Climber, and the `dual_system` flag of Mahjong, Pinball, The Goonies (two rows), Clu Clu Land and Ice Climber. The manuals for most of these games were not found online. Until a public source states them, these values still depend on `vsnes.cpp`, whose licence is not established; so, in substance, do the PPU types sourced only to [WIKI-PAL] and [JA] (16 of the 18 sourced PPU values) and the four `dual_system` flags sourced only to [JA] (Wrecking Crew and Balloon Fight, two rows each), none of which is shown to be independent of MAME |
 | `crates/rustynes-core/src/vs_db.rs` (TKO Boxing PPU) | MAME (the kept RP2C04-0003 is the `vsnes.cpp` value) | **Held back, output-moving.** Data East's manual gives RP2C04-0004 for the DIP setting the row uses; the row keeps RP2C04-0003, which John's Arcade also gives. Changing it would move Vs. output (an `EMULATION_EPOCH` bump and a MiSTer golden re-export). The ignored test `tko_boxing_documented_ppu_is_2c04_0004` pins the documented value, red. The maintainer decides which source holds. **For v3.7.4 (maintainer, 2026-12-13):** RP2C04-0003 is kept and the test stays ignored; the value is still MAME's, so this row stays open (`T-PROV-VSDB-PENDING`) |
 
 **Not listed, by judgement.** Citations of public file formats and scripting
@@ -735,7 +772,7 @@ citation split across lines, or one that names no emulator, is missed, and the
 starting point for human review, not a complete inventory. The v3.8.0 scan
 below covers those three gaps.
 
-### Found by the wider scan (v3.8.0, T-PROV-SCAN-EXTEND)
+### Decided after the wider scan (v3.8.0, T-PROV-SCAN-EXTEND)
 
 `scripts/provenance/citation_scan.py` replaces the one-off v3.7.4 scan. It
 joins each comment block or Markdown paragraph before matching, so a citation
@@ -759,13 +796,15 @@ documents called ported from GeraNES are credited to it and their files are
 GPL-3.0-only (sections 1 to 3); the JV001 chip in `sachen_discrete.rs` is credited
 to puNES; and `blip_kernel.rs` names blip_buf's licence correctly.
 
-These are still open. **Nothing was attributed, reworded or removed for them: each
-is the maintainer's decision.**
+The maintainer decided the rest the same day
+([ADR 0055](adr/0055-what-our-text-names-is-credited.md)): what our own text or plans
+name is credited, marked uncertain where it is. The rows say what the question was;
+the credit is in section 1, the files' headers, `NOTICE` and `REUSE.toml`.
 
-| File | Emulator | What our text says, and the question |
+| File | Emulator | What our text said, and the question |
 | --- | --- | --- |
 | `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | The per-game correction table is "vendored from TetaNES (MIT OR Apache-2.0, (c) 2021 Luke Petherbridge)", as the file itself says. `NOTICE` and section 1 credit TetaNES for the length counter only, and `REUSE.toml` labels the table DoubleGate's, GPL-3.0-or-later |
-| `crates/rustynes-frontend/src/genie_database_full.tsv`, `crates/rustynes-frontend/src/genie_database_headerless.tsv` | libretro-database (not an emulator) | The Game Genie codes are "ingested from the openly-licensed libretro-database cheat files"; neither `NOTICE` nor `REUSE.toml` names it, and the licence is not stated |
+| `crates/rustynes-frontend/src/genie_database_full.tsv`, `crates/rustynes-frontend/src/genie_database_headerless.tsv` | libretro-database (not an emulator) | The Game Genie codes are "ingested from the openly-licensed libretro-database cheat files"; neither `NOTICE` nor `REUSE.toml` named it, and the licence was not stated. **Decided:** its LICENSE is CC BY-SA 4.0 (since 2024-08-25, read 2026-12-19), and both now say so. Not established: who first wrote each entry (its README says the cheats are "collected from any available source on the web"), and a licence for `nes20db.xml`, whose CRC32s key the second table |
 | `crates/rustynes-mappers/src/bmc_simple.rs`, `crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs`, `crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs`, `crates/rustynes-mappers/src/m136_sachen_3011.rs` | Mesen2 | The v1.6.0 and v1.7.0 batch files these boards came from were "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki". The files say "verified against" and have no header. For mapper 136 and the seven boards of `bmc_simple.rs` the record is firmer: until the batch file was split in v2.2.3 (`2db927c7`) its module doc gave each its own line, "Ported from `Mesen2 ...`", naming the file (`Sachen_136.h` and `TxcChip.h`, `Waixing164.h`, `Bs5.h`, `Bmc810544CA1.h`, `Bmc60311C.h`, `Bmc830425C4391T.h`, `BmcK3046.h`, `BmcG146.h`). The split dropped those lines |
 | `crates/rustynes-cpu/src/cpu.rs` | TriCNES | The second interrupt poll of a page-crossing branch is cited to `Emulator.cs` at a commit; the header names Mesen2 only |
 | `crates/rustynes-ppu/src/ppu.rs` | ares | The palette backdrop override "mirrors" Mesen2 and the ares output stage; the header does not name ares |
@@ -786,21 +825,22 @@ from", "vendored from", "modelled on"), reads data tables (`.txt`, `.tsv`), and 
 only the `// Provenance:` comment itself for a header, not the module doc under it.
 `--check` also fails when a header and section 1 disagree about whom a file credits.
 
-### Found by the wider scan: whose design it is (second pass, v3.8.0)
+### Decided after the wider scan: whose design it is (second pass, v3.8.0)
 
 The NSF player says that it "follows the Mesen2 / FCEUX / rustico approach", and the
 scan did not report it: it looked for words of copying ("ported from", "mirrors"), and
 it did not know rustico. It now also reads "follows", "in the style of", "in the spirit
 of", "à la", "inspired", "clean-room", "after X", and a noun behind the name ("the
 BizHawk pattern", "the Mesen2 approach"). That raised 49 more pairs, 20 of them
-questions, below. **Nothing was attributed, reworded or removed for them.**
+questions, below. They were decided on 2026-12-19 as the ones above
+(ADR 0055).
 
 `header_editor.rs` and `zwinder.rs` (above) are the precedent: there our comment was
 vague, but a plan or research report named the source file it was mined from, and the
 file was attributed on uncertainty. So the rows say what our plans name. Those plans
 predate the firewall, when the reference sources were in the working tree.
 
-| File | Emulator | What our text says, and the question |
+| File | Emulator | What our text said, and the question |
 | --- | --- | --- |
 | `crates/rustynes-mappers/src/nsf.rs` | Mesen2; FCEUX; rustico | "Follows the Mesen2 / FCEUX / rustico approach" (a synthetic 6502 driver behind the vectors), and pads a banked image as "(rustico/Mesen2)". The v1.1.0 plan's references are Mesen2's `NsfLoader.h`, `NsfeLoader.h`, `NsfMapper.h` and `NsfPpu.h`; for FCEUX and rustico no file is named. Our text is the same since the file was added (`37abdcdc`). No header, section 1 row or `NOTICE` entry |
 | `crates/rustynes-frontend/src/shader_pass.rs`, `crates/rustynes-frontend/src/debugger/settings_panel.rs`, `crates/rustynes-frontend/src/icons.rs`, `crates/rustynes-frontend/src/debugger/input_miniatures_panel.rs`, `crates/rustynes-frontend/src/debugger/hd_pixel_panel.rs`, `crates/rustynes-frontend/src/app.rs` | GeraNES | **Citations that were reworded.** v2.3.0 (`be4fbef0`, 2026-08-05) took the source names out of these comments; `ui_shell.rs` lost some too. See the table below |
@@ -810,11 +850,13 @@ predate the firewall, when the reference sources were in the working tree.
 | `crates/rustynes-core/src/movie.rs` | Mesen2 | "Clean-room analogue of Mesen2's `RecordMovieFrom`"; the code side of the ADR 0008 row above |
 | `crates/rustynes-core/src/bus.rs` | MAME | "The fully-shared MAME model" of the Vs. DualSystem RAM; the code side of the `vs_dualsystem.rs` row above. The header does not name MAME |
 | `crates/rustynes-apu/src/dmc.rs` | TriCNES | `bump_timer_phase` is explained by what TriCNES does to `APU_ChannelTimer_DMC`, an identifier of its source. Section 1 credits TriCNES in `apu.rs`, not here |
-| `docs/release-notes/v2.6.0.md`, `crates/rustynes-mappers/src/fds.rs` | Mesen2; FCEUX | Calls the disk's synthesized wire image with a gap-skip "the standard Mesen/FCEUX model". `fds.rs` says no such thing and its header names puNES's timing table only |
+| `docs/release-notes/v2.6.0.md`, `crates/rustynes-mappers/src/fds.rs` | Mesen2; FCEUX | Calls the disk's synthesized wire image with a gap-skip "the standard Mesen/FCEUX model". `fds.rs` said no such thing and its header names puNES's timing table only. **Decided:** recorded as not known, here and in `fds.rs`; the framing and CRCs are on the NESdev disk-format pages |
 
-**What v2.3.0 reworded.** The commit message does not mention it, and nothing put the
-names back into the code. The present wording ("as the reference emulator also does", "observed as a
-black-box oracle", "no code copied") is not what the files said when the code was written,
+**What v2.3.0 reworded.** The commit message does not mention it (the note it added to
+section 3 does, and calls it a correction), and nothing put the names back until
+2026-12-19. They now stand beside the v2.3.0 wording, dated, in each file. That wording
+("as the reference emulator also does", "observed as a black-box oracle", "no code
+copied") is not what the files said when the code was written,
 so it is no evidence about where the code came from.
 
 | File | Before `be4fbef0` | After |
@@ -825,19 +867,37 @@ so it is no evidence about where the code came from.
 | `input_miniatures_panel.rs` | "Reference: `GeraNES/.../GeraNESApp.InputMiniaturesOverlayUI.inl` (UX/layout intent only; this is an independent Rust/egui reimplementation)" | the file name gone, "no code copied" added |
 | `hd_pixel_panel.rs` | "Reference: `GeraNES/.../GeraNESApp.ModPixelInspectorWindowUI.inl`" | the file name gone, "no code copied" |
 | `app.rs` | "Mirrors `GeraNES` `replayInteractionLocked` / `replayRecordingActive`" | "applies an equivalent replay-interaction lockout (observed as a black-box oracle ...)" |
+| 23 mapper files: `homebrew_boards.rs`, `jaleco_discrete.rs`, 38, 39, 41, 79, 96, 107, 113, 156, 180, 185, 232, 240, 241, 244, 246, 250, `multicart_discrete.rs`, `ntdec.rs`, `sachen_8259.rs`, `sachen_discrete.rs`, and the read site of 132 | "the `GeraNES` reference (`GeraNES/src/GeraNES/Mappers/Mapper0NN.h`)"; 132: "GeraNES decodes the read on ..." | "the `GeraNES` reference emulator (cross-referenced, not copied)". Restored in 21; 132 and 185 were re-derived in v3.7.4 and their history is in section 3 |
+| `m089_sunsoft2.rs`, `m093_sunsoft3r.rs` | "GeraNES `Mapper089::writePrg` does `data &= readPrg(addr)`"; "matching the designated reference `GeraNES/src/GeraNES/Mappers/Mapper093.h`, whose `writePrg` opens with `data &= readPrg(addr);`" | "independently expressed here, no code copied"; "an independent expression of that documented behavior (no code copied)" |
 | `ui_shell.rs` | "mirroring GeraNES `MenuUI.inl`", `netplayRomChangeRestricted`, `replayInteractionLocked`, `replayRecordingActive` | "the `GeraNES` reference emulator's menu-gating behavior"; two later citations keep their identifiers |
 
+**Other removals since 2026-08-04.** The history of `crates/` and `scripts/` was searched
+for every commit since then that removed a comment naming an emulator's file, function or
+identifier. Apart from `be4fbef0` none reworded one to hide a source:
+
+| Commit | What it removed | Finding |
+| --- | --- | --- |
+| `bcc9c769` (v2.2.9, 2026-08-04) | the `ref-proj/` prefix of 25 paths | the files stayed named |
+| `6340bb75` (2026-08-19) | `NesCpu.cpp:399-450` in `bus.rs` | went with the dead code it described; the derivation stays in section 1 (`apu.rs`, `bus.rs`) |
+| `0bd814d3` (v2.9.8) | `NesConsole.cpp` line 72 and a `Fetch(addressBus)` note in `bus.rs`; `customMirroring` in `homebrew_boards.rs` | went with deleted code; the second file keeps a dated note of the old wording |
+| `48173a39` (v3.0.1) | two paths into the vendored TriCNES copy | replaced by its upstream name, commit and place |
+| `cb6982ee` (v3.7.4) | two Mesen2 `CnromProtect` comments in mapper 185 | re-derived from the wiki; quoted in section 3 |
+
+The split of the batch files (`2db927c7`, v2.2.3, 2026-07-23) is older than that date. It
+dropped the "Ported from" lines now restored as credits for mapper 136 and `bmc_simple.rs`.
+A rewording that named no file, function or identifier could be missed by this search.
+
 **What only our plans say.** These files name no source, or only a file format, but a
-plan gave an emulator's source file as the reference for the feature. Nothing else is
-known; the question is one for all of them, whether that alone asks for a credit.
-`crates/rustynes-core/src/legacy_movie.rs` (`FcmImport.cs`, `FmvImport.cs`, FCEUX
-`movie.cpp`), `genie_encode.rs` (FCEUX `GameGenie.cpp`), `symbols.rs`
-(`GeraNESApp.h`), the per-channel gain (`GeraNESApp.MenuUI.inl`), the breakpoints and
-trace logger (Mesen2 `BreakpointManager.h`, `NesTraceLogger.h`;
-`GeraNESApp.CpuBreakpointsWindowUI.inl`), the PPU viewer
+plan gave an emulator's source file as the reference for the feature. `legacy_movie.rs` is
+credited to BizHawk, because its text also says how BizHawk reads a field. The others are
+**recorded as consulted in planning, and not credited** (maintainer, 2026-12-19): whether
+the source was read, and whether any code follows it, is not recorded. `genie_encode.rs`
+(FCEUX `GameGenie.cpp`), `symbols.rs` (`GeraNESApp.h`), the per-channel gain
+(`GeraNESApp.MenuUI.inl`), the breakpoints and trace logger (Mesen2 `BreakpointManager.h`,
+`NesTraceLogger.h`; `GeraNESApp.CpuBreakpointsWindowUI.inl`), the PPU viewer
 (`GeraNESApp.PpuViewerWindowUI.inl`), `assembler.rs` (Mesen2 `Base6502Assembler.cpp`,
-though its opcode table is built from our own disassembler) and `crt.rs` (TetaNES's
-CRT-EasyMode shader, itself from libretro).
+though its opcode table is built from our own disassembler), `crt.rs` (TetaNES's
+CRT-EasyMode shader, itself from libretro) and, for `legacy_movie.rs`, FCEUX `movie.cpp`.
 
 **What it still misses.** A citation in wording none of its patterns match
 ("X-style" and "X-class" are left out on purpose: they compare features), a second

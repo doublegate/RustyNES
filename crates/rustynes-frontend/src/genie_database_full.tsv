@@ -8,6 +8,11 @@
 # and the No-Intro CRC32s are factual dump identifiers — both freely
 # redistributable as data. Commercial Nintendo ROMs are NEVER committed.
 #
+# Codes and effect names: libretro-database, https://github.com/libretro/libretro-database
+# (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/). Changed by RustyNES:
+# re-keyed by CRC32, merged per game, categorised. See NOTICE and docs/adr/0055 (2026-12-19).
+# That the data is "freely redistributable", above, is this project's view, not a licence.
+#
 # Format (tab-separated): CRC32<TAB>Game<TAB>Effect<TAB>Code<TAB>Category.
 # **CRC32 here is the FULL-FILE No-Intro key** (CRC32 of the whole .nes file
 # INCLUDING the 16-byte iNES header) — computed by `crate::game_db::rom_crc32_full`.

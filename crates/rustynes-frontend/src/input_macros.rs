@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): input macros for the piano roll; the v1.7.0 research report gives `tools/Macros/MacroInput.cs` as the source. FCEUX is named for a feature only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Input macros / templates (v1.8.9) — reusable named per-frame input patterns
 //! that feed the piano-roll's pattern-paint (the FCEUX / `BizHawk` "pattern"
 //! tooling).

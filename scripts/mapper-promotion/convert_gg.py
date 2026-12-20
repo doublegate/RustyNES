@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Build an expanded NES Game Genie code database for RustyNES by ingesting the
-openly-licensed libretro-database:
+libretro-database (CC BY-SA 4.0; credit it in the table's header, see NOTICE):
 
   * cheat codes  -> cht/Nintendo - Nintendo Entertainment System/*.cht
                     (only the "(Game Genie)" files with valid GG codes)

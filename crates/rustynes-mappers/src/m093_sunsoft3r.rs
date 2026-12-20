@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): mapper 93's bus conflict, where the comment at the register write cited its source and quoted a line of it until v2.3.0 (`be4fbef0`) and quotes again. The same rule is on the board's NESdev page, and section 3 records a comparison of the two. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Sunsoft-3R / Sunsoft-2 IC (iNES mapper 93) implementation.
 //!
 //! The Sunsoft-2 IC on the Sunsoft-3R board (Shanghai, Fantasy Zone). A simple
@@ -127,6 +132,9 @@ impl Mapper for Sunsoft3r {
             // against the `GeraNES` reference emulator; the Rust below is an
             // independent expression of that documented behavior (no code
             // copied).
+            // Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "matching the designated
+            // reference `GeraNES/src/GeraNES/Mappers/Mapper093.h`, whose `writePrg` opens with
+            // `data &= readPrg(addr);`", so "independent" and "no code copied" are not established.
             // Decode every field from the masked value.
             let value = value & self.read_prg(addr);
             // [.PPP ...E]: bits 4-6 = 16K PRG bank, bit 0 = CHR-RAM enable.

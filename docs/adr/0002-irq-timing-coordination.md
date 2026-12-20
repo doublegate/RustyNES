@@ -1379,6 +1379,10 @@ fn read1<B: Bus>(&mut self, bus: &mut B, addr: u16) -> u8 {
 }
 ```
 
+*(Note added 2026-12-19, ADR 0055: the block below is an excerpt of Mesen2's source, by Sour et
+al., under GPL-3.0-or-later. It is recorded in section 1 of
+[`originality-and-provenance.md`](../originality-and-provenance.md).)*
+
 Mesen2 `Core/NES/NesCpu.cpp::MemoryRead`:
 
 ```cpp

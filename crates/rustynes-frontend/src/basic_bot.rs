@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): the search's design, "in the spirit of BizHawk's Basic Bot"; the v1.7.0 research report gives `tools/BasicBot/` as the source (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! `BasicBot` (v1.8.9) — a save-state-anchored brute-force input search, in the
 //! spirit of `BizHawk`'s Basic Bot.
 //!

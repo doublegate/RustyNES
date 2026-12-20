@@ -14,6 +14,11 @@
 # the factual CRC32 + Game Genie code data is, matching the project's data policy.
 # Commercial ROMs are NEVER committed.
 #
+# Codes and effect names: libretro-database, https://github.com/libretro/libretro-database
+# (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/). Changed by RustyNES:
+# re-keyed by CRC32, merged per game, categorised. See NOTICE and docs/adr/0055 (2026-12-19).
+# The licence of nes20db.xml, the source of the CRC32 keys, is not established.
+#
 # Format (tab-separated): CRC32<TAB>Game<TAB>Effect<TAB>Code<TAB>Category.
 # CRC32 here is the HEADER-EXCLUDED rom_crc32 (distinct from the full-file key of
 # genie_database_full.tsv). Codes re-validate through GenieCode::new at load.

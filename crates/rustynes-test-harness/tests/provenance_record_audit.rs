@@ -654,9 +654,9 @@ fn the_text_of_a_header() {
     }
 }
 
-/// ADR 0054 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
+/// ADR 0054 and ADR 0055 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
 /// credits it is GPL-3.0-only as a whole, in its SPDX line and in `REUSE.toml`,
-/// and no other file says so. The 25 files are counted, because one that lost
+/// and no other file says so. The 43 files are counted, because one that lost
 /// both its credit and its licence would otherwise pass.
 #[test]
 fn every_geranes_derived_file_is_gpl_3_only() {
@@ -692,12 +692,13 @@ fn every_geranes_derived_file_is_gpl_3_only() {
     }
     assert!(
         problems.is_empty(),
-        "ADR 0054:\n  {}",
+        "ADR 0054, ADR 0055:\n  {}",
         problems.join("\n  ")
     );
     assert_eq!(
-        credited, 25,
-        "ADR 0054 credits GeraNES in 25 files; a rewrite the maintainer accepted lowers this"
+        credited, 43,
+        "ADR 0054 credits GeraNES in 25 files and ADR 0055 in 18 more; a rewrite the maintainer \
+         accepted lowers this"
     );
 }
 
@@ -956,7 +957,7 @@ fn no_crate_over_the_mappers_claims_or_later() {
         crates[at].v3_only_files.push(file);
         placed += 1;
     }
-    assert_eq!(placed, 25, "the files ADR 0054 names");
+    assert_eq!(placed, 43, "the files ADR 0054 and ADR 0055 name");
     let whole = workspace["workspace"]["package"]["license"].as_str();
     assert_eq!(whole, Some("GPL-3.0-only"), "the whole is version 3 only");
     let bad = claims_too_much(&crates);

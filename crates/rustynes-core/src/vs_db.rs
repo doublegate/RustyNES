@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to MAME (GPL-2.0-or-later, the licence of MAME as a whole; the licence line of the file itself was not read): the table was first compiled from `vsnes.cpp` (v2.7.0). Since v3.8.0 no value rests on it alone: each names a public source or was dropped. The public PPU lists are not shown to be independent of MAME (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Vs. System per-game database (v2.7.0).
 //!
 //! Closes two gaps in Vs. System support:
