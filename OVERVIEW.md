@@ -89,7 +89,7 @@ RustyNES uses **cycle-accurate** emulation rather than scanline-based shortcuts.
 | Area | What ships today |
 |------|----------------------|
 | **Accuracy** | One-clock scheduler (v2.0.0 "Timebase"), master-clock timebase, AccuracyCoin **147/147 (100.00%)** on the battery as re-synced to upstream `a4807f1` in v3.7.3 (the 144/144 before the v3.1.0 re-sync hid a masked failure), `nestest` 0-diff |
-| **Cartridges** | **208** mapper families incl. expansion audio (VRC6/VRC7-OPLL/Sunsoft 5B/N163/MMC5) |
+| **Cartridges** | **265** mapper families on `main` (222 in v3.7.6) incl. expansion audio (VRC6/VRC7-OPLL/Sunsoft 5B/N163/MMC5) |
 | **Platforms** | iNES / NES 2.0, Famicom Disk System (real-BIOS boot, read/write, multi-side), Vs. System / PlayChoice-10 RGB |
 | **Online** | Rollback netplay, UDP (native) + WebRTC (browser), 2–4 players |
 | **Achievements** | RetroAchievements (opt-in, native-only) — login, hardcore, toasts, badges |

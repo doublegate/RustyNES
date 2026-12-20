@@ -106,7 +106,7 @@ pub fn startup_line() -> String {
     let license = core::hint::black_box(rustynes_license_text.as_slice()).len() - 1;
     let notice = core::hint::black_box(rustynes_notice_text.as_slice()).len() - 1;
     format!(
-        "RustyNES is free software under the GNU GPL, version 3 or later, and contains \
+        "RustyNES is free software under the GNU GPL, version 3, and contains \
          third-party code under the MIT and ISC licences. This core carries the licence \
          and the third-party notices as the symbols rustynes_license_text and \
          rustynes_notice_text; they are also published at {LICENSE_URL} and {NOTICE_URL} \
@@ -151,7 +151,8 @@ mod tests {
         assert!(license.contains("Version 3, 29 June 2007"));
         let notice = std::str::from_utf8(&rustynes_notice_text).unwrap();
         for needle in [
-            "GPL-3.0-or-later",
+            "GPL-3.0-only",
+            "GeraNES",
             "TriCNES",
             "emu2413",
             "ares",

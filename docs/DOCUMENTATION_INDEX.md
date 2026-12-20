@@ -53,7 +53,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 
 ## Provenance & licensing
 
-RustyNES is **GPL-3.0-or-later**, a derivative work of GPL emulators used beyond black-box oracles. These documents are the authoritative provenance/licensing record — **read the guardrails first; it is the project's most important development rule.**
+RustyNES is distributed under **GPL version 3 (GPL-3.0-only)**, a derivative work of GPL emulators used beyond black-box oracles. These documents are the authoritative provenance/licensing record — **read the guardrails first; it is the project's most important development rule.**
 
 | Document | Topic |
 |----------|-------|
@@ -61,6 +61,7 @@ RustyNES is **GPL-3.0-or-later**, a derivative work of GPL emulators used beyond
 | [originality-and-provenance.md](originality-and-provenance.md) | The honest §1 derivation table (RustyNES file → upstream emulator/file → license) + the incorporated-permissive-components and visual-influence records. |
 | [provenance-failure-postmortem.md](provenance-failure-postmortem.md) | Forensic root-cause analysis of how GPL code was reproduced despite a black-box instruction and later laundered; the correction (relicense + re-attribute). PDF in `ref-docs/`. |
 | [adr/0036-relicense-gplv3-derivative-work.md](adr/0036-relicense-gplv3-derivative-work.md) | The relicense decision (MIT/Apache → GPL-3.0-or-later). |
+| [adr/0054-the-geranes-ports-and-gpl-version-3-only.md](adr/0054-the-geranes-ports-and-gpl-version-3-only.md) | The GeraNES credit, and why the whole is version 3 only since v3.8.0. |
 | Root `NOTICE`, `LICENSE` | Upstream attributions + the project license. |
 
 ---
@@ -69,7 +70,7 @@ RustyNES is **GPL-3.0-or-later**, a derivative work of GPL emulators used beyond
 
 | Directory | Contents |
 |-----------|----------|
-| [adr/](adr/) | Architecture Decision Records (Michael Nygard format), 0001–0050 — mapper dispatch, IRQ-timing coordination, save-state migration, VRC7 audio, DMC scheduler, TAS movie format, mapper tiering, the IPC / HD-Pack-Builder / i18n set (0016–0023), the mobile bridge + hybrid Android host (0024), the `foss` / `play` flavor split (0025), the iOS host and distribution (0026–0027), the v2.0.0 format break and one-clock timebase (0028–0029), the game database's limits (0031), Vs. DualSystem presentation (0032), the 2A03 revision (0033), the non-commercial and GPL-3.0-or-later decisions (0035–0036), the MiSTer core and its co-simulation (0037–0040), the v3.0.0 definition and its API break (0041–0043), movies and netplay carrying the emulation options (0044), the core timing epoch that guards them (0045), the per-session secret that authenticates netplay (0046), the speedrun memory-export block (0047), the MCP server over the headless core (0048), the debug adapter and GDB stub (0049), and the MiSTer core's 50 Hz master clock (0050). |
+| [adr/](adr/) | Architecture Decision Records (Michael Nygard format), 0001–0054 (0053 is not used yet) — mapper dispatch, IRQ-timing coordination, save-state migration, VRC7 audio, DMC scheduler, TAS movie format, mapper tiering, the IPC / HD-Pack-Builder / i18n set (0016–0023), the mobile bridge + hybrid Android host (0024), the `foss` / `play` flavor split (0025), the iOS host and distribution (0026–0027), the v2.0.0 format break and one-clock timebase (0028–0029), the game database's limits (0031), Vs. DualSystem presentation (0032), the 2A03 revision (0033), the non-commercial and GPL-3.0-or-later decisions (0035–0036), the MiSTer core and its co-simulation (0037–0040), the v3.0.0 definition and its API break (0041–0043), movies and netplay carrying the emulation options (0044), the core timing epoch that guards them (0045), the per-session secret that authenticates netplay (0046), the speedrun memory-export block (0047), the MCP server over the headless core (0048), the debug adapter and GDB stub (0049), and the MiSTer core's 50 Hz master clock (0050), per-game corrections that depart from hardware (0051), Lua debugging's budget hook (0052), the GeraNES credit and GPL version 3 only (0054). |
 | [audit/](audit/) | Dated investigation + decision-rationale notes (the accuracy-program "why" history). Retains the engine-lineage version markers and dates. |
 | [release-notes/](release-notes/) | Per-version release notes for the engine-lineage line that produced v1.0.0 (`v2.0.0` … `v2.8.0`). Kept as lineage history, not RustyNES release versions; the current release is named in the root `CHANGELOG.md` and [`STATUS.md`](STATUS.md). |
 | [tooling/](tooling/) | Oracle / cross-emulator tooling setup (Mesen2 trace, AccuracyCoin extraction). |

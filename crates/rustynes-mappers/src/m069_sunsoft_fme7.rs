@@ -138,61 +138,35 @@ const SUNSOFT5B_LOG_VOL32: [i32; 32] = [
 /// the i32 sample.  We use a *constant zero* — the APU mixer's chained
 /// high-pass filter (90 Hz, see `rustynes-apu::mixer::OnePole`)
 /// removes any steady DC component downstream, and the 5B's linear sum
-/// can swing from 0 (all channels muted) up to ~104 k (three channels at
+/// can swing from 0 (all channels muted) up to ~71 k (three channels at
 /// peak volume + tone high, post-[`SUNSOFT5B_MIX_SCALE_NUM`]).  Keeping the
 /// constant named here makes a future numerical bias easy to add if
 /// AccuracyCoin's mixed-output tests ever ask for it.
 #[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
 const SUNSOFT5B_DC_BIAS: i32 = 0;
 
-/// v2.2.3 (A1) — absolute mixer level for the 5B, as a rational
-/// `NUM / DEN = 2549 / 138 ≈ 18.471`.
+/// The absolute mixer level of the 5B, as a rational `88 / 7`, about 12.571.
 ///
-/// [`SUNSOFT5B_LOG_VOL`] carries the DAC *shape* (the +1.5 dB x2 law); this
-/// carries the *level*, the same split `VRC6_MIX_SCALE` /
-/// `NAMCO163_MIX_SCALE` / the MMC5 `650/40` pair use. Separating them is what
-/// lets the shape stay pinned by its own unit test while the level is pinned
-/// by a ROM oracle.
+/// [`SUNSOFT5B_LOG_VOL`] carries the DAC *shape*; this carries the *level*, the
+/// same split `VRC6_MIX_SCALE` / `NAMCO163_MIX_SCALE` / the MMC5 pair use, so each
+/// is pinned by its own oracle.
 ///
-/// **Target, derived from Mesen2 (the project's accuracy bar) rather than from
-/// our own prior numbers** (see this file's `Provenance` header and
-/// `docs/originality-and-provenance.md` section 1). v2.2.5 reworded this to
-/// "calibrated against Mesen2 ... as an oracle", which describes a black-box
-/// comparison and so understated a derivation; v3.0.1 restored it
-/// (maintainer, 2026-10-06). Using the standard
-/// blargg nonlinear-mixer approximation (nesdev "APU Mixer"), a full-volume
-/// 2A03 square is `(95.88 * 5000) / (8128/15 + 100) = 746.9` units, and the 5B
-/// is summed with weight `* 15` over the documented 5B log-DAC volume table
-/// (`= (uint8_t)1.1885^(2i)`, so `LUT[12] = 63`, `LUT[15] = 177`). The
-/// `db_5b` ROM compares a **volume-12** 5B square against that square:
+/// v3.8.0: a volume-12 square is 1.30 dB under the APU's at full volume, by
+/// `nesdev_wiki/NSFe.xhtml`, "mixe": "Sunsoft 5B - Comparison: Volume 12 ($C) -
+/// Default: -130" millibels. Volume 12, "due to nonlinearity of its internal
+/// amplifier at higher volumes", which is not modelled. `level_db_5b` in the test
+/// harness makes the comparison with `db_5b.nes`. Tones, noise and the envelope
+/// all pass through it.
 ///
-/// ```text
-///   volume 12: 63 * 15 / 746.9 = 1.265x   <- the db_5b oracle target
-///   volume 15: 177 * 15 / 746.9 = 3.554x  <- full-scale, the i16 blocker
-/// ```
-///
-/// This independently reproduces the ~1.27x / ~3.56x figures the accuracy
-/// ledger recorded when the calibration was deferred. The NESdev wiki and the
-/// in-repo technical references describe the chip but pin no absolute level —
-/// expansion-audio levels are a mixer convention, not a hardware spec, which
-/// is why the reference emulator is the oracle here.
-///
-/// The scale itself is measured, not computed: with the shape table above and
-/// the bus's `/65536` contract, `db_5b` measured `0.0685x` before this change,
-/// so `1.2652 / 0.0685 = 18.471`. That is the same measure-then-fix method
-/// `NAMCO163_MIX_SCALE` used for its ~12 dB correction.
-///
-/// **This is why `Mapper::mix_audio` had to widen to `i32` first.** A
-/// volume-15 tone now reaches `1882 * 18.471 = 34,761` — already past
-/// `i16::MAX` for ONE channel — and three simultaneous full-volume tones
-/// (Gimmick!, Hebereke) reach ~104 k, 3.2x over. The level could not be
-/// corrected while the return type was `i16`; that, not the arithmetic, was
-/// the actual blocker.
+/// History: until v2.2.3 the level was ~23 dB too low, because one full-volume tone
+/// did not fit the `i16` `Mapper::mix_audio` then returned. v2.2.3 to v3.7.6 used
+/// `2549 / 138`, derived from Mesen2's weights (volume 12: `63 * 15 / 746.9` =
+/// 1.265 times the APU square), which is 3.3 dB over the page.
 #[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
-pub(crate) const SUNSOFT5B_MIX_SCALE_NUM: i32 = 2549;
+pub(crate) const SUNSOFT5B_MIX_SCALE_NUM: i32 = 88;
 /// Denominator of [`SUNSOFT5B_MIX_SCALE_NUM`].
 #[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
-pub(crate) const SUNSOFT5B_MIX_SCALE_DEN: i32 = 138;
+pub(crate) const SUNSOFT5B_MIX_SCALE_DEN: i32 = 7;
 
 /// One of the 5B's three square-wave tone channels.
 ///
@@ -543,9 +517,9 @@ impl Sunsoft5BAudio {
         // doesn't see a steady DC offset for an idle
         // (all-channels-on-with-fixed-volume) cartridge. No cast: v2.2.3
         // widened `Mapper::mix_audio` to i32 precisely so the 5B's full
-        // three-channel swing (~104 k) is representable rather than clamped.
-        // The multiply precedes the divide so the integer division loses at
-        // most 1 part in ~12,000 on a volume-12 tone.
+        // three-channel swing (~71 k) is representable rather than clamped.
+        // The multiply precedes the divide, so the division loses less than one
+        // unit of the result.
         sum * SUNSOFT5B_MIX_SCALE_NUM / SUNSOFT5B_MIX_SCALE_DEN - SUNSOFT5B_DC_BIAS
     }
 

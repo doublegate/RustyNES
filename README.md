@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.6-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
+  <a href="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/doublegate/RustyNES/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="CI (main)"></a> <a href="#license"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a> <a href="https://github.com/doublegate/RustyNES/releases"><img src="https://img.shields.io/badge/version-v3.7.6-blue.svg" alt="Version"></a> <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust: 1.100.1"></a><br>
   <a href="#accuracy"><img src="https://img.shields.io/badge/AccuracyCoin-100%25%20(147%2F147)-brightgreen.svg" alt="AccuracyCoin"></a> <a href="#accuracy"><img src="https://img.shields.io/badge/nestest-0--diff-brightgreen.svg" alt="nestest"></a> <a href="docs/mappers.md"><img src="https://img.shields.io/badge/mapper%20families-265-informational.svg" alt="Mapper families"></a> <a href="https://doublegate.github.io/RustyNES/"><img src="https://img.shields.io/badge/play-in%20browser-success.svg" alt="Try in browser"></a><br>
   <a href="#platforms"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS%20%7C%20RetroArch-lightgrey.svg" alt="Platform"></a>
 </p>
@@ -536,13 +536,21 @@ Questions are welcome in
 
 ## License
 
-RustyNES is licensed **[GPL-3.0-or-later](LICENSE)**.
+RustyNES is distributed under the **[GNU GPL, version 3](LICENSE)**
+(`GPL-3.0-only`).
 
 It is a **derivative work** of GPL-licensed NES emulators: it incorporates code
-derived from **Mesen2** (GPL-3.0-or-later) and, for a few subsystems, from
-**puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). An earlier version
-described that code as "oracle cross-checks" and licensed it MIT/Apache-2.0,
-which was wrong; after a NESdev community review the project was relicensed and
+derived from **Mesen2** (GPL-3.0-or-later), for 25 mapper files from **GeraNES**
+(GPL-3.0-only), and, for a few subsystems, from
+**puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). The GeraNES-derived
+files are why the whole is version 3 without the "or later" it had from v2.2.9 to
+v3.7.6 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+Every other file keeps its own terms: most of the project's own are
+GPL-3.0-or-later, some add another licence or have a different one. To reuse a
+single file, read its header or its entry in [`REUSE.toml`](REUSE.toml).
+
+An earlier version described the derived code as "oracle cross-checks" and
+licensed the project MIT/Apache-2.0, which was wrong; after a NESdev community review the project was relicensed and
 every derivation credited in
 [`docs/originality-and-provenance.md`](docs/originality-and-provenance.md) and
 [`NOTICE`](NOTICE) ([ADR 0036](docs/adr/0036-relicense-gplv3-derivative-work.md)).

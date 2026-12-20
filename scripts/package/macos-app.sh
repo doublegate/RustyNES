@@ -94,7 +94,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSHumanReadableCopyright</key>
-  <string>GPL-3.0-or-later. See LICENSE and NOTICE.</string>
+  <string>GPL-3.0-only. See LICENSE and NOTICE.</string>
 </dict>
 </plist>
 PLIST

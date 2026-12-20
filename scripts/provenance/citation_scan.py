@@ -48,26 +48,39 @@ RECORD = "docs/originality-and-provenance.md"
 # `comparison`: output or documented behaviour compared, nothing said to come from the source.
 # `record`: prose about a derivation or a consultation that is attributed where the code lives.
 # `statement`: a firewall statement, or an upstream that is not an emulator.
-OPEN_HEADING = "### Found by the wider scan"
+# The headings of section 9 whose rows are questions. A file can be in a resolved table for some
+# of its values and in an open one for the rest (`vs_db.rs`); the open row wins.
+OPEN_HEADINGS = ("### Still open", "### Found by the wider scan")
 CLASSES = ("open", "comparison", "record", "statement")
 
-# Canonical name -> how our text spells it.
+# Canonical name -> how our text spells it. A name may open a sentence or sit in capitals, so each
+# is matched in those forms too; nothing looser, because "mame" and "ares" are also parts of words.
 EMULATORS = {
-    "Mesen": r"Mesen(?:2|CE)?",
-    "TriCNES": r"TriCNES",
-    "TetaNES": r"TetaNES",
-    "FCEUX": r"FCEUX?",
-    "Nestopia": r"Nestopia",
-    "puNES": r"puNES",
-    "higan/ares": r"higan|ares|bsnes",
-    "GeraNES": r"GeraNES",
-    "BizHawk": r"BizHawk",
-    "MAME": r"MAME",
-    "NES_MiSTer": r"NES_MiSTer|fpganes",
-    "Nintendulator": r"Nintendulator",
-    "NSFPlay": r"NSFPlay",
+    "Mesen": ("Mesen", "Mesen2", "MesenCE", "mesen", "mesen2"),
+    "TriCNES": ("TriCNES", "tricnes"),
+    "TetaNES": ("TetaNES", "tetanes"),
+    "FCEUX": ("FCEUX", "FCEU", "fceux"),
+    "Nestopia": ("Nestopia", "nestopia"),
+    "puNES": ("puNES", "punes"),
+    "higan/ares": ("higan", "ares", "bsnes"),
+    "GeraNES": ("GeraNES", "geranes"),
+    "BizHawk": ("BizHawk", "bizhawk"),
+    "MAME": ("MAME", "Mame"),
+    "NES_MiSTer": ("NES_MiSTer", "fpganes"),
+    "Nintendulator": ("Nintendulator",),
+    "NSFPlay": ("NSFPlay", "nsfplay"),
 }
-EMU_RE = {k: re.compile(rf"(?<![A-Za-z0-9_])(?:{v})(?![a-z0-9])") for k, v in EMULATORS.items()}
+
+
+def _alternatives(spellings: tuple[str, ...]) -> str:
+    forms = {f for w in spellings for f in (w, w[0].upper() + w[1:], w.upper())}
+    return "|".join(sorted(map(re.escape, forms), key=lambda f: (-len(f), f)))
+
+
+# A name may be the first part of a camel-case word (`GeraNESWindow`), but not of a longer lower-case
+# one or of a file name: `mesen2_irq_trace.lua` is a script of ours.
+_AFTER = r"(?![a-z0-9_])"
+EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in EMULATORS.items()}
 
 PATH_RE = re.compile(r"(?<![\w.])[\w/]*\w\.(?:cpp|cxx|cc|hpp|hxx|cs|c|h)(?![\w(.])")
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
@@ -78,28 +91,47 @@ SYMBOL_RE = re.compile(r"\b[A-Z]\w+(?:<\w+>)?::~?\w+")
 # "mirroring" alone is nametable mirroring, so only the verb forms count.
 CLAIM_RE = re.compile(
     r"\b(?:port(?:ed)?\s+(?:of|from)|mirrors|mirrored\s+from|derived\s+from|transcribed"
-    r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit)\b",
+    r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit"
+    r"|(?:taken|sourced|vendored|lifted|mined|extracted)\s+from|comes?\s+from|derives?\s+from"
+    r"|based\s+on|modelled\s+(?:on|after))\b",
     re.IGNORECASE,
+)
+# A credit: one emulator, or several joined by "/", ",", "and" or "or", then a licence in
+# parentheses. A disclaimer: a negation, at most a few linking words, and such a list.
+_ONE = (
+    rf"(?<!\w)(?:{'|'.join(_alternatives(v) for v in EMULATORS.values())}){_AFTER}(?: UE)?(?:'s)?"
+)
+_LIST = rf"{_ONE}(?:(?:\s*[/,&]\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){_ONE})*"
+CREDIT_RE = re.compile(rf"{_LIST}(?=\s*\((?:L?GPL|MIT|ISC|BSD|Apache))")
+_LINK = (
+    r"(?:a|an|the|by|from|of|on|to|in|any|way|derived|ported|copied|taken|based|port|copy|code)\s+"
+)
+DISCLAIMER_RE = re.compile(
+    rf"\b(?:[Nn]ot|[Nn]ever|[Nn]or|[Nn]either|[Uu]nlike)\s+(?:{_LINK})*{_LIST}"
 )
 CLAIM_REACH = 60  # characters between a claim and the emulator it is about
 
 # C files that are cited often and belong to no emulator: the libretro API and RetroArch, the
-# vendored rcheevos, Lua, the C library, Verilator, our own generated bridging headers and test
+# vendored rcheevos, Lua, the C library, the MiSTer framework, Verilator, our own generated bridging headers and test
 # programs. The sibling's testbench (`tb/*.cpp`) is ours too.
 NOT_EMULATOR = re.compile(
     r"^(?:\w*libretro|rc_\w+|rcheevos|consoleinfo|hash\w*|md5|aes|cdreader|static_asserts|lstrlib"
     r"|math|stdlib|stdint|errno|processthreadsapi|checkpoint\w*|rustynes_\w+|RustyNESCore|Header"
-    r"|dapdemo|hello|game|main|runloop|core_info|user_io|cart_map|verivalue_elab)\.(?:c|h|cpp)$"
+    r"|dapdemo|hello|game|main|runloop|core_info|user_io|file_io|cart_map|verivalue_elab)\.(?:c|h|cpp)$"
 )
 
 CODE_DIRS = ("crates/", "scripts/", "android/", "ios/")
-CODE_EXT = (".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift")
+CODE_EXT = (".rs", ".py", ".lua", ".sh", ".wgsl", ".kt", ".swift", ".txt", ".tsv")
+DATA_EXT = (".txt", ".tsv")
 SKIP = ("/vendor/", "/target/")
 SELF = ("scripts/provenance/", RECORD)
 
+# The sections of RECORD whose tables say where code comes from, so that only they settle a file.
+RECORD_SECTIONS = ("## 1. ", "## 3. ", "## 9. ")
+
 LINE_COMMENT = {
     ".rs": "//", ".wgsl": "//", ".kt": "//", ".swift": "//",
-    ".py": "#", ".sh": "#", ".lua": "--",
+    ".py": "#", ".sh": "#", ".lua": "--", ".txt": "#", ".tsv": "#",
 }  # fmt: skip
 
 
@@ -118,12 +150,17 @@ def tracked_files(root: Path) -> list[str]:
     return keep
 
 
+def uncomment(line: str) -> str:
+    """The text of one comment line, without its marker or a bullet's dash."""
+    return line.strip().lstrip("/#-! ").rstrip()
+
+
 def blocks(path: str, text: str) -> list[tuple[int, str]]:
     """(first line, joined text) of each run of comment lines, or of each Markdown paragraph."""
     ext = Path(path).suffix
     out: list[tuple[int, str]] = []
     start, buf = 0, []
-    in_star = in_doc = False
+    in_star = in_doc = in_long = False
 
     def flush() -> None:
         nonlocal buf
@@ -146,21 +183,30 @@ def blocks(path: str, text: str) -> list[tuple[int, str]]:
             if in_star:
                 piece = line.strip("*/ ")
                 in_star = "*/" not in line
+            elif in_long:
+                piece = line.strip("] ")
+                in_long = "]]" not in line
             elif in_doc:
                 piece = line.replace('"""', " ").strip()
                 in_doc = '"""' not in line
+            elif ext == ".lua" and line.startswith("--[["):
+                piece = line.strip("-[] ")
+                in_long = "]]" not in line
             elif line.startswith(mark):
-                piece = line.lstrip("/#-!").strip()
+                piece = uncomment(line)
             elif mark == "//" and line.startswith("/*"):
                 piece = line.strip("*/ ")
                 in_star = "*/" not in line
             elif ext == ".py" and re.match(r'[rRbBfF]?"""', line):
                 piece = line.replace('"""', " ").strip()
                 in_doc = line.count('"""') == 1
-            elif f" {mark} " in line:
-                # A trailing comment stands alone.
+            elif ext not in DATA_EXT and (
+                trailing := re.search(rf"\s{re.escape(mark)}[/!#-]*\s*(\S.*)", line)
+            ):
+                # A trailing comment stands alone. The space before the marker is what tells it
+                # from a URL or a `#` inside a word. A data row has none: "Game #2" is a title.
                 flush()
-                out.append((n, line.split(f" {mark} ", 1)[1]))
+                out.append((n, trailing[1]))
                 continue
             if piece == "":
                 piece = None  # a bare `//` separates two paragraphs of one comment
@@ -211,7 +257,7 @@ def our_types(root: Path, files: list[str]) -> frozenset[str]:
     out: set[str] = set()
     for f in files:
         if f.endswith(".rs"):
-            text = (root / f).read_text(encoding="utf-8")
+            text = re.sub(r"//.*", "", (root / f).read_text(encoding="utf-8"))
             out.update(re.findall(r"\b(?:struct|enum|trait|union|type)\s+([A-Z]\w*)", text))
     return frozenset(out)
 
@@ -220,34 +266,130 @@ def names(text: str) -> set[str]:
     return {k for k, r in EMU_RE.items() if r.search(text)}
 
 
-def settled(root: Path, files: list[str]) -> dict[str, set[str]]:
-    """File -> the emulators a row of the provenance record already names for it."""
-    out: dict[str, set[str]] = defaultdict(set)
-    by_name: dict[str, list[str]] = defaultdict(list)
-    for f in files:
-        by_name[f.rsplit("/", 1)[-1]].append(f)
-    for line in (root / RECORD).read_text(encoding="utf-8").splitlines():
-        if line.startswith(OPEN_HEADING):
-            break  # a question is not an answer: those rows settle nothing
-        if not line.startswith("| "):
-            continue
-        crate = ""
-        for piece in re.findall(r"`([^`]+)`", line[2:].split(" | ")[0]):
-            if piece.startswith("crates/"):
-                crate = piece.split("/src/")[0]
-            elif piece.startswith("src/") and crate:
-                piece = f"{crate}/{piece}"
-            elif len(by_name.get(piece, ())) == 1:
-                piece = by_name[piece][0]  # section 3 names a file by its base name
-            out[piece] |= names(line) | {"unnamed"}
+def rows(record: str) -> list[tuple[str, str, list[str]]]:
+    """(section, heading in force, cells) of each table row in the sections that record
+    provenance."""
+    out = []
+    section = heading = ""
+    for line in record.splitlines():
+        if line.startswith("## "):
+            section = heading = line
+        elif line.startswith("### "):
+            heading = line
+        elif line.startswith("|") and section.startswith(RECORD_SECTIONS):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            out.append((section, heading, cells))
     return out
 
 
+def paths(cell: str, by_name: dict[str, list[str]]) -> list[str]:
+    """The files a first cell names: whole, `src/..` after a crate path, or by base name."""
+    out = []
+    crate = ""
+    for piece in re.findall(r"`([^`]+)`", cell):
+        if piece.startswith("crates/"):
+            crate = piece.split("/src/")[0]
+        elif piece.startswith("src/") and crate:
+            piece = f"{crate}/{piece}"
+        elif len(by_name.get(piece, ())) == 1:
+            piece = by_name[piece][0]  # section 3 names a file by its base name
+        out.append(piece)
+    return out
+
+
+def base_names(files: list[str]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        out[f.rsplit("/", 1)[-1]].append(f)
+    return out
+
+
+def settled(root: Path, files: list[str]) -> dict[str, set[str]]:
+    """File -> the emulators a row of the provenance record already names for it."""
+    out: dict[str, set[str]] = defaultdict(set)
+    by_name = base_names(files)
+    record = (root / RECORD).read_text(encoding="utf-8")
+    for _, heading, cells in rows(record):
+        if heading.startswith(OPEN_HEADINGS):
+            continue  # a question is not an answer: those rows settle nothing
+        for path in paths(cells[0], by_name):
+            out[path] |= names(" ".join(cells)) | {"unnamed"}
+    for path, emu in open_rows(record, by_name):
+        out[path].discard(emu)
+    return out
+
+
+def open_rows(record: str, by_name: dict[str, list[str]] | None = None) -> set[tuple[str, str]]:
+    """(file, emulator) of each question; `unnamed` where the second cell names no emulator."""
+    out = set()
+    for _, heading, cells in rows(record):
+        if heading.startswith(OPEN_HEADINGS) and len(cells) > 1:
+            for path in paths(cells[0], by_name or {}):
+                out |= {(path, emu) for emu in names(cells[1]) or {"unnamed"}}
+    return out
+
+
+def header_text(path: str, text: str) -> str:
+    """The text of a code file's `Provenance:` header, or nothing. A document has none: it only
+    talks about code.
+
+    The rule is the one `header_block` in provenance_record_audit.rs follows, and
+    header_cases.toml holds the cases both are tested on.
+    """
+    if path.endswith(".md"):
+        return ""
+    lines = text.splitlines()
+    for n, line in enumerate(lines[:8]):
+        if not (m := re.match(r"(//|#|--) Provenance:", line)):
+            continue
+        # Only the header comment itself. A module doc (`//!`) right under it is a different text:
+        # it compares the file with emulators it does not come from.
+        pieces = []
+        for part in lines[n:]:
+            if part != m[1] and not part.startswith(f"{m[1]} "):
+                break
+            pieces.append(uncomment(part))
+        return " ".join(filter(None, pieces))
+    return ""
+
+
 def header_names(path: str, text: str) -> set[str]:
-    for start, block in blocks(path, text)[:6]:
-        if start <= 12 and "Provenance:" in block:
-            return names(block) | {"unnamed"}
-    return set()
+    """What the header settles for `scan`: every emulator it names and does not disclaim."""
+    head = DISCLAIMER_RE.sub("", header_text(path, text))
+    return names(head) | {"unnamed"} if head else set()
+
+
+def miscredited(root: Path) -> list[str]:
+    """Where a code file's header and its section 1 row do not credit the same emulators.
+
+    A header also names emulators it only compares with, so from it only those count that carry
+    a licence in parentheses, `Mesen2 (GPL-3.0-or-later)`. In the other direction any mention
+    answers a section 1 credit, because older headers write the licence elsewhere. A disclaimer
+    ("not from FCEUX"), with a licence or without, is neither.
+    """
+    rowed: dict[str, set[str]] = defaultdict(set)
+    files = tracked_files(root)
+    by_name = base_names(files)
+    for section, _, cells in rows((root / RECORD).read_text(encoding="utf-8")):
+        if section.startswith("## 1. ") and len(cells) > 1:
+            for path in paths(cells[0], by_name):
+                if re.search(r"\.\w+$", path):  # a file, not a label
+                    rowed[path] |= names(re.sub(r"\([^)]*\)", "", cells[1]))
+    out = []
+    for f in sorted({*files, *rowed}):
+        if not (root / f).is_file():
+            out.append(f"{f}: section 1 names it, and no one file has that name")
+            continue
+        if f.endswith(".md"):
+            continue
+        head = DISCLAIMER_RE.sub("", header_text(f, (root / f).read_text(encoding="utf-8")))
+        credited = names(" ".join(CREDIT_RE.findall(head)))
+        row = rowed.get(f, set())
+        out += [
+            f"{f}: section 1 credits {e}, its header does not" for e in sorted(row - names(head))
+        ]
+        out += [f"{f}: its header credits {e}, section 1 does not" for e in sorted(credited - row)]
+    return out
 
 
 def scan(root: Path) -> list[tuple[str, int, str, list[str], str]]:
@@ -285,6 +427,14 @@ def read_reviewed(path: Path) -> dict[tuple[str, str], str]:
 def check(root: Path, reviewed_path: Path) -> int:
     reviewed = read_reviewed(reviewed_path)
     found = scan(root)
+    wrong = miscredited(root)
+    for line in wrong:
+        print(line)
+    if wrong:
+        print(
+            "\nA credit is missing from one of the two places. Add it there; never remove it from\n"
+            "the other to make them agree.\n"
+        )
     new = [x for x in found if (x[0], x[2]) not in reviewed]
     stale = sorted(set(reviewed) - {(f, emu) for f, _, emu, _, _ in found})
     for f, line, emu, sig, block in new:
@@ -306,7 +456,7 @@ def check(root: Path, reviewed_path: Path) -> int:
         )
     n_open = sum(c == "open" for c in reviewed.values())
     print(f"{len(found)} citation(s), {len(reviewed)} reviewed, {n_open} of those open")
-    return 1 if new or stale else 0
+    return 1 if new or stale or wrong else 0
 
 
 def main() -> int:

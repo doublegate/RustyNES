@@ -695,6 +695,10 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   (`T-MAPPER-BREADTH-V3`). The long tail continues in **v3.8.0**. Each family is
   first checked against the maintainer's library in `$RUSTYNES_ROM_LIBRARY/` (D21).
   [Line plan](plans/v3.1-to-v4.0-line-plan.md).)*
+  *(2026-12-19: **265 families** on `main`. v3.2.0 shipped 17 (191 → 208), v3.7.2
+  nine (217), v3.7.4 five (222), and v3.8.0 has 43 page-written boards in two
+  batches (#775, #781). The boards still missing from its list are in the
+  [v3.8.0 plan](plans/v3.8.0-plan.md), "Mappers".)*
 - `[~]` **Zero-library mappers (no freely-available ROM)** — families 28, 29, 31,
   39, 81, 174, 179 have no freely-available dump, so they have no committed
   screenshots (register-decode unit-tested only). Source: the standing
@@ -931,6 +935,7 @@ are ROM-availability/coverage and a detection follow-up — none affect the orac
   TASVideos NES compatibility set to measure against: its NESAccuracyTests page
   is a results table, and which emulators it currently accepts was not
   verified.)*
+  *(2026-12-19: 222 families in v3.7.6, 265 on `main` for v3.8.0.)*
 
 ---
 

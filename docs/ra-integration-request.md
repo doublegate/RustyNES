@@ -46,7 +46,7 @@ Before sending, the maintainer must:
       `[URL of the privacy policy]`
 - [ ] point at the **license listing** (section F): `NOTICE` and
       `docs/originality-and-provenance.md` in the repository; the project is
-      GPL-3.0-or-later and ships source, so the copyleft obligations are met.
+      GPL-3.0-only and ships source, so the copyleft obligations are met.
       There is no monetization, so no features matrix is needed.
 - [ ] confirm the User-Agent history below is complete.
 - [ ] confirm the release the message names is the current one
@@ -69,7 +69,7 @@ for every rule, is linked below.
 ## Project
 
 - **Name / version:** RustyNES v3.4.0 `[confirm the current release]`
-- **Source:** <https://github.com/doublegate/RustyNES>, **GPL-3.0-or-later**
+- **Source:** <https://github.com/doublegate/RustyNES>, **GPL-3.0-only**
   (license listing: `NOTICE`, `docs/originality-and-provenance.md`). No
   monetization, no paid features, no telemetry. Privacy policy: `[URL]`.
 - **First public release:** v0.1.0, 2025-12-19.

@@ -230,77 +230,69 @@ pub(crate) struct NsfExpansion {
     s5b: Option<Box<Sunsoft5BAudio>>,
 }
 
-/// VRC7 (OPLL) sub-state. Owns the shared [`rustynes_apu::Opll`] core (the
-/// same one the VRC7 cartridge mapper uses) plus the 36-CPU-cycle prescaler
-/// and a latched address byte for the `$9010` / `$9030` two-write protocol.
-#[cfg(feature = "mapper-audio")]
+/// VRC7 (OPLL) sub-state: the cartridge's own sound path
+/// ([`crate::m085_vrc7::Vrc7Fm`]) behind the NSF's `$9010` / `$9030` / `$E000`
+/// writes. Without `mapper-audio` it decodes the writes and makes no sound.
 struct Vrc7Exp {
-    opll: rustynes_apu::Opll,
+    #[cfg(feature = "mapper-audio")]
+    fm: crate::m085_vrc7::Vrc7Fm,
     addr_latch: u8,
-    clock_counter: u16,
-    last_sample: i16,
-}
-
-/// Feature-off VRC7 stub: latches the address byte for register decode
-/// completeness but synthesizes nothing.
-#[cfg(not(feature = "mapper-audio"))]
-struct Vrc7Exp {
-    addr_latch: u8,
+    /// `$E000` bit 6. Like the rest of the chip it is not in an NSF's save state
+    /// (see [`NsfExpansion::save_state`]): a load rebuilds the chip.
+    silenced: bool,
 }
 
 impl Vrc7Exp {
-    #[cfg(feature = "mapper-audio")]
     fn new() -> Self {
         Self {
-            opll: rustynes_apu::Opll::new(rustynes_apu::OpllChipType::Vrc7),
+            #[cfg(feature = "mapper-audio")]
+            fm: crate::m085_vrc7::Vrc7Fm::new(),
             addr_latch: 0,
-            clock_counter: 0,
-            last_sample: 0,
+            silenced: false,
         }
     }
 
-    #[cfg(not(feature = "mapper-audio"))]
-    fn new() -> Self {
-        Self { addr_latch: 0 }
-    }
-
     fn write(&mut self, addr: u16, value: u8) {
+        // Both are "disregarded" while silenced (`nesdev_wiki/VRC7_audio.xhtml`).
+        if self.silenced {
+            return;
+        }
         // $9010 = OPLL register address latch; $9030 = data write.
         match addr & 0xF030 {
-            0x9010 => self.addr_latch = value & 0x3F,
+            0x9010 => self.addr_latch = value,
             0x9030 => {
                 #[cfg(feature = "mapper-audio")]
-                self.opll.write_reg(self.addr_latch, value);
-                #[cfg(not(feature = "mapper-audio"))]
-                let _ = value;
+                self.fm.write_reg(self.addr_latch, value);
             }
             _ => {}
         }
     }
 
-    #[cfg(feature = "mapper-audio")]
-    fn clock(&mut self) {
-        // OPLL native rate is 49,716 Hz; NTSC CPU is 1,789,773 Hz -> tick
-        // every 36 CPU cycles (matches `Vrc7::notify_cpu_cycle`).
-        self.clock_counter = self.clock_counter.wrapping_add(1);
-        if self.clock_counter >= 36 {
-            self.clock_counter = 0;
-            self.last_sample = self.opll.calc();
+    /// `$E000` bit 6, as [`crate::Vrc7`] does it. The other bits are the
+    /// cartridge's mirroring and WRAM enable, which an NSF does not have.
+    fn write_silence(&mut self, value: u8) {
+        self.silenced = value & 0x40 != 0;
+        if self.silenced {
+            self.addr_latch = 0;
+            #[cfg(feature = "mapper-audio")]
+            self.fm.silence();
         }
     }
 
-    #[cfg(not(feature = "mapper-audio"))]
-    #[allow(clippy::needless_pass_by_ref_mut, clippy::unused_self)]
-    fn clock(&mut self) {}
-
-    #[cfg(feature = "mapper-audio")]
-    fn mix(&self) -> i16 {
-        self.last_sample
+    #[cfg_attr(
+        not(feature = "mapper-audio"),
+        allow(clippy::needless_pass_by_ref_mut, clippy::unused_self)
+    )]
+    fn clock(&mut self) {
+        #[cfg(feature = "mapper-audio")]
+        self.fm.clock(self.silenced);
     }
 
-    #[cfg(not(feature = "mapper-audio"))]
-    #[allow(clippy::unused_self)]
-    fn mix(&self) -> i16 {
+    #[cfg_attr(not(feature = "mapper-audio"), allow(clippy::unused_self))]
+    fn mix(&self) -> i32 {
+        #[cfg(feature = "mapper-audio")]
+        return self.fm.mix();
+        #[cfg(not(feature = "mapper-audio"))]
         0
     }
 }
@@ -334,6 +326,16 @@ impl NsfExpansion {
             && matches!(addr & 0xF030, 0x9010 | 0x9030)
         {
             vrc7.write(addr, value);
+            handled = true;
+        }
+        // `nesdev_wiki/NSF.xhtml`: "writing $E000 with bit 6 set will silence"
+        // the VRC7; "an emulator may wish to ignore writes to $E000 ... if 5B
+        // is also present", whose data port it is.
+        if addr == 0xE000
+            && self.s5b.is_none()
+            && let Some(vrc7) = self.vrc7.as_mut()
+        {
+            vrc7.write_silence(value);
             handled = true;
         }
         if let Some(vrc6) = self.vrc6.as_mut()
@@ -428,7 +430,7 @@ impl NsfExpansion {
     ///
     /// **`i32`, and no longer clamped, as of v2.2.3 (A1).** It used to return
     /// `i16` and `clamp` into it, which was harmless while every chip fitted —
-    /// but the calibrated Sunsoft 5B reaches ~104 k at full scale (three tones
+    /// but the calibrated Sunsoft 5B reaches ~71 k at full scale (three tones
     /// at volume 15), so an NSF 5B tune would have CLIPPED where the identical
     /// cartridge 5B path does not. The whole point of `nsf_expansion` is that
     /// an NSF tune sounds bit-for-bit like the cartridge, so the clamp had to
@@ -439,7 +441,7 @@ impl NsfExpansion {
             sum += i32::from(c.mix());
         }
         if let Some(c) = self.vrc7.as_ref() {
-            sum += i32::from(c.mix());
+            sum += c.mix();
         }
         if let Some(c) = self.fds.as_ref() {
             sum += i32::from(c.output());
@@ -516,6 +518,76 @@ mod tests {
         assert!(exp.mmc5.is_none());
         assert!(exp.n163.is_none());
         assert!(exp.s5b.is_none());
+    }
+
+    /// `nesdev_wiki/NSF.xhtml`: "writing $E000 with bit 6 set will silence"
+    /// the VRC7, and a player may ignore it "if 5B is also present", because
+    /// `$E000` is the 5B's data port.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_e000_bit_6_silences_unless_a_5b_owns_the_port() {
+        let peak = |chips: u8, e000: u8| {
+            let mut e = NsfExpansion::from_bits(chips).unwrap();
+            for (reg, val) in [(0x30, 0x10), (0x10, 0xAD), (0x20, 0x15)] {
+                e.cpu_write(0x9010, reg);
+                e.cpu_write(0x9030, val);
+            }
+            e.cpu_write(0xE000, e000);
+            (0..16_384).fold(0, |peak, _| {
+                e.clock();
+                peak.max(e.vrc7.as_ref().unwrap().mix().unsigned_abs())
+            })
+        };
+        assert!(peak(EXP_VRC7, 0x80) > 0, "bit 7 does not silence");
+        assert_eq!(peak(EXP_VRC7, 0x40), 0, "bit 6 does");
+        assert!(peak(EXP_VRC7 | EXP_5B, 0x40) > 0, "the 5B's data port");
+    }
+
+    /// The NSF player and the cartridge are the same chip: the same writes, a
+    /// silence pulse shorter than one sample and writes sent into it included,
+    /// give the same samples.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_nsf_and_cartridge_play_the_same_samples() {
+        use crate::{Mapper as _, Mirroring};
+        let prg = alloc::vec![0_u8; 8 * 0x2000].into_boxed_slice();
+        let mut cart = crate::Vrc7::new(prg, Box::new([]), Mirroring::Vertical).unwrap();
+        let mut nsf = NsfExpansion::from_bits(EXP_VRC7).unwrap();
+        let note = [(0x30_u8, 0x10_u8), (0x10, 0xAD), (0x20, 0x15)];
+        let pair = |(reg, val): &(u8, u8)| [(0x9010, *reg), (0x9030, *val)];
+        let notes: Vec<(u16, u8)> = note.iter().flat_map(pair).collect();
+        let mut script: Vec<(u32, u16, u8)> = Vec::new();
+        let mut at = |cycle: u32, writes: &[(u16, u8)]| {
+            script.extend(writes.iter().map(|&(addr, value)| (cycle, addr, value)));
+        };
+        at(0, &notes);
+        at(40_000, &[(0xE000, 0x40)]);
+        at(40_005, &[(0x9010, 0x20)]); // disregarded
+        at(40_010, &[(0xE000, 0x00)]);
+        at(40_015, &[(0x9030, 0x15)]); // so this is register $00
+        at(60_000, &notes);
+        at(80_000, &[(0xE000, 0x40)]);
+        at(90_000, &notes); // disregarded
+        at(95_000, &[(0xE000, 0x80)]);
+        at(100_000, &notes);
+        let (mut silent, mut heard) = (0, 0);
+        for cycle in 0..120_000_u32 {
+            for &(_, addr, value) in script.iter().filter(|w| w.0 == cycle) {
+                cart.cpu_write(addr, value);
+                nsf.cpu_write(addr, value);
+            }
+            cart.notify_cpu_cycle();
+            nsf.clock();
+            let sample = nsf.mix();
+            assert_eq!(sample, cart.mix_audio(), "cycle {cycle}");
+            if (40_000..60_000).contains(&cycle) || (80_000..100_000).contains(&cycle) {
+                assert_eq!(sample, 0, "silenced, and no note since: cycle {cycle}");
+                silent += 1;
+            } else {
+                heard += u32::from(sample != 0);
+            }
+        }
+        assert!(silent == 40_000 && heard > 40_000, "fixture: {heard} heard");
     }
 
     #[test]

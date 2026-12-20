@@ -55,8 +55,9 @@ before any submission is sent (the sibling's `docs/bringup-log.md` row F1, and
 `docs/submission-case.md`). Public release metadata about a black-boxed core is
 outside the firewall; its source is inside it (ADR 0040).
 
-**Licence.** The combined bitstream is **GPL-3.0-or-later**, which is already
-this project's licence. The framework's `sys/` carries GPL-3.0-or-later files
+**Licence.** The combined bitstream is **GPL-3.0-or-later**, as this project was
+until [ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md) (v3.8.0); the
+core is written independently and holds none of the files that ADR names. The framework's `sys/` carries GPL-3.0-or-later files
 that no core functions without (`hps_io.sv` among them) and no GPL-2.0-only file;
 GPL-2.0-or-later combines upward and GPL-3.0-or-later does not reduce. The audit
 and its re-verification against the vendored tree are the sibling's
@@ -90,7 +91,10 @@ summary:
 | `releases/` file | `RustyNES_YYYYMMDD.rbf` | `RustyNES_Lite_YYYYMMDD.rbf` |
 | GitHub release asset | `RustyNES_MiSTer-<tag>.rbf` | `RustyNES_MiSTer-<tag>-lite.rbf` |
 
-**The FDS is off-die only.** Both builds keep the core name `RustyNES`, so they
+**The FDS is off-die only.** Do not save in a Disk System game on v3.7.0 to
+v3.7.5: the save fails and damages the game's `.sav` (the v3.7.6 release notes
+say how to recover). The correction is built, not yet released
+(`T-MISTER-FDS-SAVE`). Both builds keep the core name `RustyNES`, so they
 share `games/RustyNES/` and its saves; a save state is refused by a build whose
 chain layout or memory map differs (each state carries a fingerprint). The
 `releases/` name is the only form both MiSTer parsers accept, which is why the
@@ -108,7 +112,7 @@ aborted after the resource summary and still exited 0): no errors, no negative
 slack on any of the four timing corners, an unchanged warning set, and a
 datecode that agrees with HEAD. `BUILD_DATE` is a constant in the design, so a
 compile on a new day is a new placement; the fitter seed is pinned per release
-and each build is compiled twice from a clean database and required to be
+(per build from v3.8.0 on) and each build is compiled twice from a clean database and required to be
 byte-identical (`scripts/double-compile.sh`). The pinned seed, the margins and
 each file's md5 are in that release's notes, here (`.github/release-notes/`) and
 in the sibling's `README.md` and `CHANGELOG.md`.
@@ -313,20 +317,30 @@ side. These exporter flags attach one for the whole run:
 | `--four-score P1:P2:P3:P4` | the Four Score, with four pads' button bytes (two hex digits each, `Buttons` bit order) | `four_score = 01:82:44:a8` |
 | `--vaus POS:FIRE` | an NES (7-pin) Arkanoid controller on `$4017`: knob position (two hex digits) and fire (`0`/`1`) | `vaus = a7:1` |
 | `--zapper X:Y:TRIG` | an NES Zapper on `$4017`: aim point (two hex digits each) and trigger (`0`/`1`) | `zapper = 0a:7f:0` |
+| `--vs DIP:COIN:SERVICE:PPU` | a Vs. System cabinet's inputs: DIP switches (two hex digits, switch 1 in bit 0), coin switches (`0`-`3`, a bit each), service button (`0`/`1`), and the PPU by its NES 2.0 number or `-` for the header's | `vs = a5:2:1:a` |
 | `--genie CODE` (repeatable) | a 6- or 8-letter Game Genie code | `genie = SXIOPO,YYKPOYZZ` |
 
 They call the emulator's existing models (`Nes::set_four_score`,
-`Nes::set_paddle`, `Nes::set_zapper`, `Nes::add_genie_code`) and change no
-emulated behaviour of their own, so `EMULATION_EPOCH` does not move. The inputs
-are held **constant** for the run: a frame-windowed schedule would need the
+`Nes::set_paddle`, `Nes::set_zapper`, `Nes::set_vs_dip` and its neighbours,
+`Nes::add_genie_code`) and change no emulated behaviour of their own, so
+`EMULATION_EPOCH` does not move. The inputs are held **constant** for the run: a frame-windowed schedule would need the
 DUT's testbench to reproduce the frame boundaries, and a stimulus ROM that reads
 the device every frame exercises every bit of it anyway.
+
+`--nsf` makes `--rom` an NSF music file, on its starting song or on `--song N`
+(from 1), and the manifest records `nsf_song`. The player is the emulator's own, so
+such a golden holds another player to what the tune does inside a call of INIT or
+PLAY, not to the cycles between calls.
 
 These requests are refused rather than exported: `--four-score` with
 `--press-start` (both write port 1's buttons), `--four-score` with `--vaus` (the
 NESdev Arkanoid page: "No version is compatible with four player adapters"),
 `--zapper` with `--vaus` or `--four-score` (all three use port 2, and the last
-attached device would win it), two codes patching one address (the emulator
+attached device would win it), `--vs` with any of those three, with `--bios`
+or with `--nsf` (its inputs are the port bits they answer on, and neither a disk
+image nor a music file has a cabinet),
+`--vs` on an image whose header declares no Vs. System, a PPU number NES 2.0
+reserves, two codes patching one address (the emulator
 keeps one code per address, so the manifest would list a code that never
 applied), and an undecodable code. The parsers, the refusals, the
 manifest lines and the attach path are tested in the binary's `device_tests`;

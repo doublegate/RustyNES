@@ -184,7 +184,8 @@ discrete-logic boards and an aggressive best-effort (Tier-2) sweep of 27
 reference-ported multicart / Sachen / discrete boards. Subsequent best-effort
 sweeps continued the climb — **101** (v1.3.0 "Bedrock"), **113** (v1.4.0
 "Fidelity"), **123** (v1.5.0 "Lens"), **150** (v1.6.0 "Studio"), and **168**
-(v1.7.0 "Forge", the current count). The best-effort tier is register-decode
+(v1.7.0 "Forge"). The count is 222 in v3.7.6 and 265 on `main` for v3.8.0; the
+later steps are in `docs/mappers.md`. The best-effort tier is register-decode
 unit-tested but **not** accuracy-gated; see `docs/mappers.md` §Mapper accuracy
 tiering and `docs/adr/0011-mapper-tiering.md`.
 
@@ -224,7 +225,7 @@ edge-case 2 and `crates/rustynes-test-harness/src/bin/{repro_smb3,smb3_dma_trace
 |--------------|--------|-------|
 | MMC5 (2 pulse + raw PCM) | **Landed** (`mapper-audio`, Track C2 / Phase 2.3) | Castlevania III JP, Just Breed, Laser Invasion |
 | VRC6 (3 channels) | **Landed** (`m024_vrc6.rs`, `Mapper::mix_audio`) | Akumajou Densetsu, Madara, Esper Dream 2 |
-| VRC7 (FM, 6 channels) | **Landed** — clean-room `emu2413` port (`crates/rustynes-apu/src/opll.rs`, MIT); ADR 0006 supersedes ADR 0004 | Lagrange Point (JP) plays with in-game audio. |
+| VRC7 (FM, 6 channels) | **Landed** — `emu2413` port (`crates/rustynes-apu/src/opll.rs`, MIT); ADR 0006 supersedes ADR 0004 | Lagrange Point (JP): its FM music is heard since v3.8.0. Every earlier release muted it (`$E000` bits 6 and 7 swapped). |
 | Sunsoft 5B (3 channels) | **Landed** (`m069_sunsoft_fme7.rs`, `Mapper::mix_audio`) | Gimmick! |
 | Namco 163 (1-8 channels) | **Landed** (`m019_namco163.rs`, `Mapper::mix_audio`) | Several Japanese RPGs |
 | FDS (wavetable + envelope) | **Landed** | 2C33 — 64-entry wavetable + 32-step modulation + envelopes + master volume; behind `mapper-audio` |

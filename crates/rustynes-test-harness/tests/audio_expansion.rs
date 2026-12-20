@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Provenance: the expansion-audio target levels are derived from Mesen2 (GPL-3.0-or-later), `NesSoundMixer::GetOutputVolume` (the per-chip weights and the 5B `_volumeLut`) and `Mmc5Audio.h`, as the module doc and the per-chip comments below say; the same weights are attributed in the mapper files that implement them. The VRC6 targets are the exception: v2.2.7 recalibrated them away from Mesen2's ~1.506 to ~1.0 (the NESdev / bbbradsmith consensus, see the `level_db_vrc6a` comment), so the current VRC6 assertion is not Mesen2-derived. The Nestopia, puNES, FCEUX and TetaNES cross-checks named there are comparisons. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
+// Provenance: the expansion-audio target levels are derived from Mesen2 (GPL-3.0-or-later), `NesSoundMixer::GetOutputVolume` (the per-chip weights and the 5B `_volumeLut`) and `Mmc5Audio.h`, as the module doc and the per-chip comments below say; the same weights are attributed in the mapper files that implement them. The VRC6 targets are the exception: v2.2.7 recalibrated them away from Mesen2's ~1.506 to ~1.0 (the NESdev / bbbradsmith consensus, see the `level_db_vrc6a` comment), so the current VRC6 assertion is not Mesen2-derived. Nor are the VRC7, Sunsoft 5B and FDS assertions since v3.8.0, whose targets are the NESdev NSFe page's. The Nestopia, puNES, FCEUX and TetaNES cross-checks named there are comparisons. Recorded v3.7.4 (T-PROV-OPEN-QUESTIONS, maintainer's approval 2026-12-12); the in-source citations are kept as written. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 //! Expansion-audio characterization corpus (`tests/roms/audio-tests/`).
 //!
@@ -30,20 +30,15 @@
 //! | `db_mmc5`  | MMC5 square / APU square           | ~ 1.000      |
 //! | `db_n163`  | N163 1-ch square / APU square      | ~ 6.02       |
 //!
-//! | `db_5b`    | 5B vol-12 square / APU square      | ~ 1.265      |
+//! Three chips are measured in RMS decibels instead, against the levels of
+//! `nesdev_wiki/NSFe.xhtml`, "mixe" (v3.8.0): the VRC7 (`db_vrc7`, +11.00 dB), the
+//! Sunsoft 5B (`db_5b`, -1.30 dB at volume 12) and the FDS (a tone of our own,
+//! +7.00 dB). The 5B was 23 dB too quiet until v2.2.3, when `Mapper::mix_audio`
+//! became `i32` and could hold it, and then followed Mesen2's weights
+//! (`63 * 15 / 746.9 = 1.265`) until v3.8.0.
 //!
-//! `db_5b` gained its assertion in v2.2.3 (A1). It had been a documented gap
-//! for one reason only: `Mapper::mix_audio` returned `i16`, and the corrected
-//! level puts a full-scale 5B tone at `1882 * 18.471 = 34,761` — past
-//! `i16::MAX` for a single channel. Widening the return type to `i32` is what
-//! unblocked it; the level was then measured (`0.0685x`, ~23 dB too quiet) and
-//! corrected to the Mesen2-derived `63 * 15 / 746.9 = 1.265`.
-//!
-//! `db_vrc7` still has NO `level_db_*` assertion — the OPLL level metric is
-//! patch-/waveform-dependent and not cleanly oracle-pinned, so it stays
-//! snapshot-guarded only. The VRC7 instrument patch ROM is instead verified
-//! byte-for-byte against the canonical Nuke.YKT dump by a `rustynes_apu::opll`
-//! unit test (the real `patch_vrc7` criterion); the 5B logarithmic volume DAC
+//! The VRC7 instrument patch ROM is verified byte-for-byte against the canonical
+//! Nuke.YKT dump by a `rustynes_apu::opll` unit test (the real `patch_vrc7` criterion); the 5B logarithmic volume DAC
 //! step law by a `rustynes_mappers::m069_sunsoft_fme7` unit test. See
 //! `docs/accuracy-ledger.md` §Expansion-audio levels.
 //!
@@ -108,8 +103,7 @@ const APU_SQUARE_PEAK: f32 = 0.10136;
 
 /// Deterministic frame windows bounding the sustained **reference-square** and
 /// **expansion-square** segments shared by all five expansion `db_*` ROMs
-/// (`db_vrc6a/b`, `db_mmc5`, `db_n163`; `db_vrc7`/`db_5b` share the timeline
-/// too, they just aren't level-asserted). Empirically located and stable
+/// (`db_vrc6a/b`, `db_mmc5`, `db_n163`, `db_vrc7`, `db_5b`). Empirically located and stable
 /// because the core is deterministic.
 const REF_WINDOW: (usize, usize) = (400, 470);
 const EXP_WINDOW: (usize, usize) = (560, 650);
@@ -199,21 +193,67 @@ fn level_db_mmc5() {
     assert_ratio("db_mmc5.nes", 1.000, 0.04);
 }
 
+/// The Sunsoft 5B, by the page's method (see [`level_db_vrc7`]): "Device 7 (5B)
+/// is compared using only volume 12 ($C) due to nonlinearity of its internal
+/// amplifier at higher volumes", and the default is -130 millibels. `db_5b.nes`
+/// plays that square after the APU's. From v2.2.3 to v3.7.6 the level came from an
+/// emulator's mixer weights and was 3.3 dB above the page.
 #[test]
 fn level_db_5b() {
-    // Sunsoft 5B, the ROM's volume-12 square: ~1.265× the 2A03 pulse. Derived
-    // from Mesen2 rather than from our own prior numbers — in
-    // `NesSoundMixer::GetOutputVolume` a full-volume APU square is
-    // `(95.88 * 5000) / (8128/15 + 100) = 746.9` units and the 5B is summed at
-    // weight `* 15` over `_volumeLut = (uint8_t)1.1885^(2i)` (`LUT[12] = 63`),
-    // giving `63 * 15 / 746.9 = 1.265`. Full scale (`LUT[15] = 177`) is
-    // `3.554×`, which is what made this uncalibratable while `Mapper::mix_audio`
-    // returned `i16`. See `SUNSOFT5B_MIX_SCALE_NUM` in `m069_sunsoft_fme7.rs`.
-    //
-    // This is the v2.2.3 A1 fix: the level was a documented gap (measured
-    // `0.0685×`, ~23 dB too quiet) purely because the return type could not
-    // hold the corrected value.
-    assert_ratio("db_5b.nes", 1.265, 0.04);
+    assert_db("Sunsoft 5B", db_rom_decibels("db_5b.nes"), -1.30);
+}
+
+/// The FDS: "Default: 700" millibels, with "a single channel at its maximum
+/// volume, playing a square wave if possible". The corpus has no ROM for it, so
+/// this is an NSF of our own: the APU's 50 % square at volume 15 (timer 253, 440.4
+/// Hz), then a square in the FDS wave table, 32 steps of 63 and 32 of 0, at volume
+/// gain 32, master volume 0 ("full") and pitch 1031 (439.9 Hz). The page does not
+/// name the master volume; "maximum" says it. Up to v3.7.6 this was 3.8 dB under
+/// the page.
+#[test]
+fn level_fds() {
+    #[rustfmt::skip]
+    let init = [
+        0xA9, 0x01, 0x8D, 0x15, 0x40, // LDA #$01; STA $4015
+        0xA9, 0xBF, 0x8D, 0x00, 0x40, // $4000: 50 %, constant volume 15
+        0xA9, 0x08, 0x8D, 0x01, 0x40,
+        0xA9, 0xFD, 0x8D, 0x02, 0x40,
+        0xA9, 0x00, 0x8D, 0x03, 0x40,
+        0x85, 0x00,                   // STA $00, the frame count
+        0xA9, 0x02, 0x8D, 0x23, 0x40, // $4023: sound registers on
+        0xA9, 0x80, 0x8D, 0x87, 0x40, // $4087: modulator off
+        0x8D, 0x89, 0x40,             // $4089: wave table writable
+        0xA2, 0x3F,                   // LDX #63
+        0xA9, 0x00,                   // loop: LDA #0
+        0xE0, 0x20, 0xB0, 0x02,       // CPX #32; BCS +2
+        0xA9, 0x3F,                   // LDA #63
+        0x9D, 0x40, 0x40,             // STA $4040,X
+        0xCA, 0x10, 0xF2,             // DEX; BPL loop
+        0xA9, 0x00, 0x8D, 0x89, 0x40, // $4089: master volume full, table locked
+        0x60,
+    ];
+    #[rustfmt::skip]
+    let play = [
+        0xE6, 0x00, 0xA5, 0x00,       // INC $00; LDA $00
+        0xC9, 0x3C, 0xD0, 0x14,       // CMP #60; BNE to RTS
+        0xA9, 0x00, 0x8D, 0x15, 0x40, // the APU's square stops
+        0xA9, 0xA0, 0x8D, 0x80, 0x40, // $4080: gain 32, held
+        0xA9, 0x07, 0x8D, 0x82, 0x40, // pitch $407
+        0xA9, 0x04, 0x8D, 0x83, 0x40,
+        0x60,
+    ];
+    let mut nsf = vec![0u8; 0x80];
+    nsf[..8].copy_from_slice(b"NESM\x1A\x01\x01\x01");
+    nsf[8..14].copy_from_slice(&[0x00, 0x80, 0x00, 0x80, 0x00, 0x81]); // load, init, play
+    nsf[0x6E..0x70].copy_from_slice(&16_639u16.to_le_bytes());
+    nsf[0x7B] = 0x04; // FDS
+    nsf.extend_from_slice(&init);
+    nsf.resize(0x80 + 0x100, 0xEA);
+    nsf.extend_from_slice(&play);
+    nsf.resize(0x80 + 0x1000, 0xEA);
+
+    let mut nes = rustynes_core::Nes::from_nsf(&nsf).unwrap();
+    assert_db("FDS", decibels(&mut nes, (20, 50), (80, 110)), 7.00);
 }
 
 #[test]
@@ -223,6 +263,60 @@ fn level_db_n163() {
     // emulator attenuates 1-channel N163). See `NAMCO163_MIX_SCALE` (261) in
     // `m019_namco163.rs`. This is the v2.1.6 fix (was ~1.48×, ~12 dB too quiet).
     assert_ratio("db_n163.nes", 6.02, 0.20);
+}
+
+/// The VRC7, by the method of `nesdev_wiki/NSFe.xhtml`, "mixe": "Level
+/// comparisons, particularly for non-square waves, are based on RMS amplitude",
+/// against the APU square "at a matched frequency, close to A440Hz", and "Device
+/// 3 (VRC7) uses a "pseudo square" FM instrument with the modulator at a 2:1
+/// ratio and 50% modulation strength with full feedback (instrument data: $22,
+/// $21, $20, $07, $F0, $F0, $0F, $0F)". `db_vrc7.nes` plays those two tones. The
+/// page's default is 1100 millibels. Up to v3.7.6 the mix was 8.3 dB BELOW the
+/// square, 19 dB under the page.
+#[test]
+fn level_db_vrc7() {
+    assert_db("VRC7", db_rom_decibels("db_vrc7.nes"), 11.00);
+}
+
+/// The RMS level of the tone in frames `tone` against the APU square in frames
+/// `square`, in decibels, with the DC of each taken out.
+fn decibels(nes: &mut rustynes_core::Nes, square: (usize, usize), tone: (usize, usize)) -> f64 {
+    let frames: Vec<Vec<f32>> = (0..tone.1)
+        .map(|_| {
+            nes.run_frame();
+            nes.drain_audio()
+        })
+        .collect();
+    let rms = |(from, to): (usize, usize)| {
+        let tone: Vec<f64> = frames[from..to]
+            .iter()
+            .flatten()
+            .map(|&v| f64::from(v))
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let n = tone.len() as f64;
+        let mean = tone.iter().sum::<f64>() / n;
+        (tone.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt()
+    };
+    let (square, tone) = (rms(square), rms(tone));
+    assert!(square > 0.07, "the reference square plays: {square}");
+    20.0 * (tone / square).log10()
+}
+
+/// [`decibels`] of a `db_*` ROM's two tones.
+fn db_rom_decibels(rom: &str) -> f64 {
+    let path = common::rom_path(&format!("audio-tests/{rom}"));
+    let mut nes = rustynes_core::Nes::from_rom(&std::fs::read(path).unwrap()).unwrap();
+    decibels(&mut nes, REF_WINDOW, EXP_WINDOW)
+}
+
+/// Against the figure of `nesdev_wiki/NSFe.xhtml`, "mixe".
+fn assert_db(chip: &str, db: f64, page: f64) {
+    println!("{chip}: {db:+.3} dB");
+    assert!(
+        (db - page).abs() < 0.1,
+        "{chip}: {db:+.3} dB against the APU square; the page says {page:+.2}"
+    );
 }
 
 // -------------------------------------------------------------------------
@@ -292,22 +386,14 @@ const NOISE_5B_FRAMES: u64 = 1_200;
 const SWEEP_5B_FRAMES: u64 = 5_400;
 
 // Decibel-comparison family (db_*): reference + per-chip square comparisons.
-// The db_apu/db_vrc6a/db_vrc6b/db_mmc5/db_n163 LEVELS are additionally
+// The levels are additionally
 // asserted by the `level_db_*` oracle above; these snapshots are the
 // byte-exact regression layer.
 audio_expansion_test!(db_apu, "db_apu.nes");
 audio_expansion_test!(db_vrc6a, "db_vrc6a.nes");
 audio_expansion_test!(db_vrc6b, "db_vrc6b.nes");
-// db_vrc7: OPLL FM is fully implemented (emu2413 port) and the VRC7 patch ROM
-// is verified canonical (opll unit test), but the absolute FM level vs the APU
-// square is patch-/waveform-dependent and not cleanly oracle-pinned, so this
-// stays a snapshot-only regression guard (see docs/accuracy-ledger.md).
 audio_expansion_test!(db_vrc7, "db_vrc7.nes");
 audio_expansion_test!(db_n163, "db_n163.nes");
-// db_5b: the 5B's hardware-relative full-volume level (~3.6× the APU pulse)
-// overflows the i16 `mix_audio` contract for the full 3-tone dynamic range;
-// deferred (documented) — snapshot-only. The 5B log-volume DAC *step law* is
-// verified by a m069_sunsoft_fme7.rs unit test. See docs/accuracy-ledger.md.
 audio_expansion_test!(db_5b, "db_5b.nes");
 audio_expansion_test!(db_mmc5, "db_mmc5.nes");
 
