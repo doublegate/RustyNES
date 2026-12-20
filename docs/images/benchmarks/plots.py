@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Draw the plot in docs/benchmarks.md as SVG.
+
+Run from this directory: python3 plots.py
+Needs matplotlib. The numbers are copied from docs/benchmarks.md, section 8,
+"Phase 4 — core optimization landings (2026-06-12)": the cumulative
+`full_frame` table, measured on an Intel i9-10850K with rustc 1.86 under the
+powersave governor. Nothing is measured here.
+"""
+
+import matplotlib
+
+matplotlib.use("svg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "font.size": 9,
+        "svg.fonttype": "none",
+        "svg.hashsalt": "rustynes-benchmarks",
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+    }
+)
+INK = "#2f3b47"
+ACCENT = "#3b7a57"
+MUTED = "#9aa6b2"
+
+# docs/benchmarks.md section 8, "Phase 4", cumulative full_frame (ms per frame).
+LANDINGS = [
+    "Phase 0\nbaseline",
+    "+ mapper\ncapability flags",
+    "+ emit_pixel\nRGBA LUT",
+    "+ fat LTO",
+]
+NESTEST = [3.988, 3.792, 3.731, 3.315]
+FLOWING = [2.659, 2.379, 2.316, 1.958]
+
+
+def landings() -> None:
+    fig, ax = plt.subplots(figsize=(7.2, 3.4), dpi=100)
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+    xs = range(len(LANDINGS))
+    width = 0.38
+    bars_n = ax.bar(
+        [x - width / 2 for x in xs],
+        NESTEST,
+        width,
+        color=MUTED,
+        edgecolor=INK,
+        linewidth=0.6,
+        label="nes_run_frame_nestest",
+    )
+    bars_f = ax.bar(
+        [x + width / 2 for x in xs],
+        FLOWING,
+        width,
+        color=ACCENT,
+        edgecolor=INK,
+        linewidth=0.6,
+        hatch="//",
+        label="nes_run_frame_flowing_palette",
+    )
+    for bars in (bars_n, bars_f):
+        for b in bars:
+            ax.annotate(
+                f"{b.get_height():.3f}",
+                (b.get_x() + b.get_width() / 2, b.get_height()),
+                xytext=(0, 2),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color=INK,
+            )
+    ax.set_xticks(list(xs))
+    ax.set_xticklabels(LANDINGS, color=INK)
+    ax.set_ylabel("ms per frame (lower is faster)", color=INK)
+    ax.set_ylim(0, 4.6)
+    ax.tick_params(colors=INK)
+    ax.set_title(
+        "full_frame after each landing of the 2026-06-12 performance pass (cumulative)",
+        color=INK,
+        fontsize=9.5,
+    )
+    ax.legend(frameon=False, loc="upper right", fontsize=8.5, labelcolor=INK)
+    fig.text(
+        0.01,
+        0.01,
+        "Source: docs/benchmarks.md section 8 (i9-10850K, rustc 1.86, powersave governor).",
+        fontsize=7.5,
+        color=INK,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig("phase4-landings.svg", metadata={"Date": None})
+    plt.close(fig)
+    # The repository's trailing-whitespace hook rewrites matplotlib's output;
+    # strip it here so a re-run reproduces the committed file byte for byte.
+    with open("phase4-landings.svg", encoding="utf-8") as f:
+        lines = [line.rstrip() for line in f]
+    with open("phase4-landings.svg", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    landings()

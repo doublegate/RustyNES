@@ -14,7 +14,7 @@ under `ios/` so `fastlane deliver` (iOS) and `fastlane supply` (Android) never c
 That lane is **not** wired into CI and is not invoked until the **v2.1.0** joint launch;
 the interim iOS channel stays **TestFlight** (the `beta` lane). Screenshots + the app
 preview are an on-device / maintainer capture step (they cannot be generated on the Linux
-host); see `docs/ios-v2.0.8-readiness.md`.
+host); see `docs/archive/ios/ios-v2.0.8-readiness.md`.
 
 Copy is accurate to the app (a cycle-accurate NES emulator, bring-your-own-ROMs, open
 source) and flags the release-candidate / TestFlight status per Apple §4.7.

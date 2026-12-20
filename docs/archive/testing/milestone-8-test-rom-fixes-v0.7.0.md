@@ -4,7 +4,7 @@
 > milestone report from an early stage of the engine line that produced
 > RustyNES v1.0.0. Its counts (500 workspace tests, 5 mappers) are point-in-time
 > and superseded — the authoritative current test matrix is
-> [`../STATUS.md`](../STATUS.md). Retained for historical provenance.
+> [`../STATUS.md`](../../STATUS.md). Retained for historical provenance.
 
 **Version:** 0.7.0 (gem-ph1.5 branch)
 **Date:** December 21, 2025

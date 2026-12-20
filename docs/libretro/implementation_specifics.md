@@ -56,6 +56,24 @@ test, the test is named; the tests are the spec.
   frontend accepts v0. Keys never change once shipped; the v3.5.0 key,
   `rustynes_four_score` (`disabled|enabled`), keeps its v0 string byte for
   byte (`core_options_v2_with_a_v0_fallback_keep_every_key`).
+  The table at v3.8.0 (`OPTIONS` in `options.rs`, 15 entries, in menu order):
+
+  | Key | Category | Values (default first) | Since |
+  | --- | --- | --- | --- |
+  | `rustynes_four_score` | Input | `disabled`, `enabled` | v2.8.1 |
+  | `rustynes_cpu_overclock` | Emulation | `1` (x1, stock) to `4` | v3.6.0 |
+  | `rustynes_remove_sprite_limit` | Emulation | `disabled`, `enabled` | v3.6.0 |
+  | `rustynes_game_corrections` | Emulation | `enabled`, `disabled` | v3.6.2 |
+  | `rustynes_open_bus_decay` | Emulation | `21` (ms, a cold 2C02G), `4`, `8`, `12`, `30`, `559` (v3.7.3 and earlier) | v3.7.4 |
+  | `rustynes_dmc_unexpected_reload` | Emulation | `disabled`, `enabled` | v3.8.0 |
+  | `rustynes_mmc5a` | Emulation | `disabled`, `enabled` | v3.8.0 |
+  | `rustynes_vs_dip_1` .. `rustynes_vs_dip_8` | Vs. System | `database`, `off`, `on` | v3.6.0 |
+
+  Every Emulation and Vs. System option is recorded in a save state (below).
+  There is no option for the mirroring: a cartridge whose header lacks the
+  four-screen mark cannot be given four screens here, as the desktop's ROM
+  Database editor can (`T-MIRRORING-SETTING-HOSTS`, a v3.8.0 known issue).
+
 * **Disk control:** registered, for FDS side swapping.
 
 ## Game Loading (`retro_load_game`)
@@ -79,6 +97,25 @@ test, the test is named; the tests are the spec.
 4. A parse error returns `false` to the frontend.
 
 ## The Frame (`retro_run`)
+
+One frame, as `on_run`, `run_single` and `run_dual` in `lib.rs` do it at
+v3.8.0:
+
+```mermaid
+flowchart TD
+  A["retro_run: input polled once,<br/>then on_run inside contained()"] --> C{"Vs. DualSystem?"}
+  C -- "no" --> D["options, pads, Zapper,<br/>Vs. coin and service"]
+  D --> F["Nes::run_frame()<br/>(FDS disk saved a second<br/>after a write)"]
+  F --> H["swap R and B,<br/>draw_frame 256x240"]
+  C -- "yes" --> P["options, coins,<br/>four pads"]
+  P --> Q["VsDualSystem::run_frame()<br/>(both consoles)"]
+  Q --> R["compose_dual,<br/>draw_frame 512x240"]
+  H --> S["drain the audio<br/>(main console only<br/>on a cabinet)"]
+  R --> S
+  S --> T{"fast-forward?"}
+  T -- "no" --> U["send it: float callback<br/>if offered, else int16"]
+  T -- "yes" --> V["drop it"]
+```
 
 ### Input
 
@@ -145,11 +182,21 @@ AUD-17; `no_serialize_reallocates_the_buffer_sized_at_load`).
 
 **The options record (v3.6.0, `T-LIBRETRO-EMU-OPTIONS`).** The last 16 bytes
 of every state the core writes record the options that change what the
-console does: `RNLROPTS`, a layout version (1), a flags byte (bit 0 Four
-Score, bit 1 sprite limit removed, bit 2 per-game corrections off), the CPU
-overclock (1-4), the Vs. DIP switches forced and their positions, three zero
-bytes
-(`options::OptionValues::trailer`). `retro_serialize_size` includes them. The
+console does (`options::OptionValues::trailer`):
+
+| Bytes | Content |
+| --- | --- |
+| 0-7 | `RNLROPTS` |
+| 8 | layout version, 1 |
+| 9 | flags: bit 0 Four Score, bit 1 sprite limit removed, bit 2 per-game corrections off (v3.6.2), bit 3 the late 2A03's repeated sample fetch, bit 4 the MMC5A (both v3.8.0); the other bits 0 |
+| 10 | CPU overclock, 1-4 |
+| 11 | Vs. DIP switches forced (mask) |
+| 12 | their positions, within the mask |
+| 13 | open-bus decay, a code from `OPEN_BUS_DECAY_RECORD_CODES` (v3.7.4; 0 is the 559 ms every earlier record ran at) |
+| 14-15 | 0 |
+
+Until v3.8.0 this paragraph listed bits 0-2 and three zero bytes; byte 13 has
+carried the decay since v3.7.4. `retro_serialize_size` includes the record. The
 desktop records the same options in a movie's header and a netplay
 handshake (`HardwareOptions`, `config_digest`); a libretro frontend replays a
 movie from a state and starts a netplay peer from the host's state, so the

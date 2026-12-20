@@ -220,8 +220,6 @@ exclude_docs: |
   release-notes/
   testing/
   tooling/
-  ios-v*-readiness.md
-  v1.0.0-synthesis-handoff-*.md
   DOCUMENTATION_INDEX.md
   SALVAGE_MANIFEST.md
   ra-integration-request.md
@@ -230,9 +228,7 @@ exclude_docs: |
 # deep-dive engineering notes and the libretro sub-pages beyond the overview.
 not_in_nav: |
   benchmarks.md
-  hd-pack-zelda-troubleshooting.md
   ppu-trace-tooling.md
-  mobile-v2.7.4-device-checklist.md
   mobile-v2.9.3-run-sheet.md
   libretro/UPSTREAM_SYNC.md
   libretro/WALKTHROUGH.md

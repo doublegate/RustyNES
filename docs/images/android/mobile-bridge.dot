@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: 2026 DoubleGate
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// How the Android and iOS apps reach the core, at v3.8.0. The crate edges are
+// the normal dependencies `cargo metadata --no-deps` reports for
+// rustynes-android, rustynes-ios, rustynes-mobile and the crates under them
+// (rustynes-gfx-shaders only on its target OS). The two apps are not crates:
+// their edges are how each one links the Rust (generated bindings, JNI, a C
+// header). The dotted edge is not a dependency: rustynes-mobile compiles two
+// source files of rustynes-frontend through `#[path]` modules (lib.rs).
+// An arrow points from a part to the part it uses.
+// Render: dot -Tsvg mobile-bridge.dot -o mobile-bridge.svg
+digraph mobile_bridge {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, nodesep=0.25, ranksep=0.65,
+         label="RustyNES v3.8.0 on phones: an arrow points to what a part uses", labelloc=t,
+         bgcolor="white", pad=0.2];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
+         fillcolor="#eef2f7", color="#51606f", fontcolor="#2f3b47"];
+  edge  [color="#7a8794", arrowsize=0.6, fontname="Helvetica", fontsize=9, fontcolor="#51606f"];
+
+  subgraph cluster_apps {
+    label="apps (not crates)"; style="rounded,dashed"; color="#8c5a3c"; fontcolor="#8c5a3c";
+    compose [label="android/\nJetpack Compose app (Kotlin)", fillcolor="#fbf1ea"];
+    swiftui [label="ios/\nSwiftUI app (Swift)", fillcolor="#fbf1ea"];
+  }
+
+  subgraph cluster_shims {
+    label=""; style="rounded,dashed"; color="#6a5a8c";
+    t_shims [shape=plaintext, style="", label="platform crates:\nthe glue the bindings cannot carry", fontcolor="#6a5a8c", fontsize=11];
+    {rank=same; t_shims; android; ios}
+    android [label="rustynes-android\nwgpu SurfaceView renderer (JNI)"];
+    ios [label="rustynes-ios\nwgpu to Metal, CoreAudio (C ABI)"];
+  }
+
+  shaders [label="rustynes-gfx-shaders\nshared WGSL shaders"];
+  mobile [label="rustynes-mobile\nthe shared bridge: NesController\n(#[uniffi::export])", fillcolor="#e3ecf7", penwidth=1.6];
+
+  subgraph cluster_services {
+    label=""; style="rounded,dashed"; color="#51606f";
+    t_services [shape=plaintext, style="", label="crates the\nbridge drives", fontcolor="#51606f", fontsize=11];
+    {rank=same; t_services; gamedb; netplay; script; ra; hdpack}
+    gamedb [label="rustynes-gamedb\nload-time corrections"];
+    netplay [label="rustynes-netplay\nrollback netplay"];
+    script [label="rustynes-script\nLua"];
+    ra [label="rustynes-ra\nRetroAchievements"];
+    hdpack [label="rustynes-hdpack\nHD packs"];
+  }
+  cheevos [label="rustynes-cheevos\nrcheevos (C)"];
+
+  subgraph cluster_chips {
+    label=""; style="rounded,dashed"; color="#3b7a57";
+    t_chips [shape=plaintext, style="", label="no_std\nchip stack", fontcolor="#3b7a57", fontsize=11];
+    {rank=same; t_chips; core}
+    core [label="rustynes-core\n(also uses cpu, apu, mappers)", fillcolor="#d8eedd", penwidth=1.6];
+    ppu [label="rustynes-ppu"];
+  }
+
+  frontend [label="rustynes-frontend sources\neq.rs, genie_db.rs", style="rounded,dashed", fillcolor="#ffffff"];
+
+  compose -> mobile [label=" UniFFI Kotlin"];
+  swiftui -> mobile [label=" UniFFI Swift"];
+  compose -> android [label=" JNI"];
+  swiftui -> ios [label=" rustynes_ios.h"];
+  android -> mobile;
+  ios -> mobile;
+  android -> shaders;
+  ios -> shaders;
+  mobile -> {gamedb netplay script ra hdpack};
+  mobile -> core;
+  {gamedb netplay script} -> core;
+  ra -> cheevos;
+  hdpack -> ppu;
+  core -> ppu;
+  mobile -> frontend [style=dashed, label=" #[path]"];
+
+}

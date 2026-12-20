@@ -138,8 +138,8 @@ docs/compatibility.md	Mesen	record	why one corruption model was not used; the Tr
 docs/compatibility.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
 docs/compatibility.md	TriCNES	record	prose about code attributed where it lives: ppu.rs
 docs/cpu-6502.md	Mesen	comparison	names the counterpart of a documented dummy read
-docs/dev/ARCHITECTURE-DECISIONS.md	Mesen	record	an early planning document that calls the project a port; the ports are in section 1
-docs/dev/ARCHITECTURE-DECISIONS.md	puNES	record	an early planning document that calls the project a port; the ports are in section 1
+docs/archive/dev-architecture-decisions-2025-12-30.md	Mesen	record	an early planning document that calls the project a port; the ports are in section 1
+docs/archive/dev-architecture-decisions-2025-12-30.md	puNES	record	an early planning document that calls the project a port; the ports are in section 1
 docs/digests/analysis/SYNTHESIS-2026-12.md	Mesen	record	quotes a comment of mapper 185, whose history is in section 3
 docs/digests/analysis/SYNTHESIS-2026-12.md	TriCNES	statement	the list of what was not read
 docs/digests/analysis/findings-group-00-2026-07-08-to-08-27.md	Mesen	statement	says not to derive from it
@@ -153,7 +153,7 @@ docs/frontend.md	BizHawk	record	describes the state manager, attributed in zwind
 docs/frontend.md	GeraNES	record	describes the replay window, attributed in replay_panel.rs
 docs/frontend.md	Mesen	comparison	a feature named: settings kept per game
 docs/frontend.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
-docs/hd-pack-zelda-troubleshooting.md	Mesen	record	describes the HD-pack code, attributed in hdpack.rs
+docs/archive/hd-pack-troubleshooting-2026-06.md	Mesen	record	describes the HD-pack code, attributed in hdpack.rs
 docs/history/AGENTS-archive.md	Mesen	record	the old AGENTS.md text on which regions are derived
 docs/history/AGENTS-archive.md	TriCNES	record	the old AGENTS.md text on which regions are derived
 docs/libretro/advanced_features.md	unnamed	statement	RetroArch's save.c, a frontend

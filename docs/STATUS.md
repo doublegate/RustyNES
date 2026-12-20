@@ -902,10 +902,10 @@
 > **TestFlight** (the `beta` lane); and **(3)** an **App-Review §4.7 self-audit** (no
 > bundled / downloadable ROMs, no in-app ROM links, no Nintendo branding, in-app
 > ownership notice, searchable library, 4+ age rating) recorded in
-> `docs/ios-v2.0.8-readiness.md`. Version bump (workspace `2.0.7 -> 2.0.8`; iOS
+> `docs/archive/ios/ios-v2.0.8-readiness.md`. Version bump (workspace `2.0.7 -> 2.0.8`; iOS
 > `MARKETING_VERSION -> 2.0.8`). **No store submission** (that is v2.1.0); screenshots,
 > real signing, the listing upload, and the App-Review submission are the **maintainer /
-> v2.0.9 / v2.1.0** closeout. See `CHANGELOG.md` `[2.0.8]` + `docs/ios-v2.0.8-readiness.md` +
+> v2.0.9 / v2.1.0** closeout. See `CHANGELOG.md` `[2.0.8]` + `docs/archive/ios/ios-v2.0.8-readiness.md` +
 > `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.7 "Harbor"** (2026-07-09) — the seventh release of the v2.0.x
@@ -925,7 +925,7 @@
 > `UserDefaults` is already declared `CA92.1`). Version bump (workspace `2.0.6 -> 2.0.7`;
 > iOS `MARKETING_VERSION -> 2.0.7`). **TestFlight-only**; App Store + AltStore PAL deferred
 > to v2.1.0; on-device profiling + the Xcode-26 archive are a **maintainer / v2.0.9** step.
-> See `CHANGELOG.md` `[2.0.7]` + `docs/ios-v2.0.7-readiness.md` +
+> See `CHANGELOG.md` `[2.0.7]` + `docs/archive/ios/ios-v2.0.7-readiness.md` +
 > `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **The release before that: v2.0.6 "Harbor"** (2026-07-09) — the sixth release of the v2.0.x
@@ -946,7 +946,7 @@
 > surface. Version bump (workspace `2.0.5 -> 2.0.6`; iOS `MARKETING_VERSION -> 2.0.6`).
 > **TestFlight-only**; App Store + AltStore PAL deferred to v2.1.0; on-device
 > crash-capture verification is a **maintainer / v2.0.9** step. See `CHANGELOG.md`
-> `[2.0.6]` + `docs/ios-v2.0.6-readiness.md` +
+> `[2.0.6]` + `docs/archive/ios/ios-v2.0.6-readiness.md` +
 > `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.5 "Harbor"** (2026-07-09) — the fifth release of the v2.0.x
@@ -971,7 +971,7 @@
 > (**Xcode 26 / iOS 26 SDK**, the App Store submission floor that lands as a hard gate at
 > v2.0.7), save-state migration from a v1.9.x install, and the AccuracyCoin / SMB / Zelda
 > determinism smoke on Apple silicon. See `CHANGELOG.md` `[2.0.5]` +
-> `docs/ios-v2.0.5-readiness.md` + `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
+> `docs/archive/ios/ios-v2.0.5-readiness.md` + `to-dos/plans/v2.0.5-v2.0.8-ios-finalization-plan.md`.
 >
 > **Earlier in the train: v2.0.4 "Harbor" ("Slipway")** (2026-07-08) — the fourth release of the v2.0.x
 > mobile-finalization train, and the **Android release-candidate** milestone. This is a
@@ -1149,7 +1149,7 @@
 > untouched, so byte-identity + **AccuracyCoin 139/139** hold. Mobile ROM loading is
 > **iNES / NES 2.0 only** (FDS / NSF + 20-band EQ + `.dbg` source maps are post-v2.0.0
 > carryovers). This release shipped a full readiness pass (host gates, security audit,
-> gap analysis, completeness-critic) — see `docs/ios-v1.9.9-readiness.md`. The
+> gap analysis, completeness-critic) — see `docs/archive/ios/ios-v1.9.9-readiness.md`. The
 > preceding **v1.9.8 "Horizon"** — the iOS store-readiness pass: **accessibility**
 > (VoiceOver / Dynamic Type / high-contrast + Okabe-Ito palettes), **EN/ES i18n**,
 > **ReplayKit** capture, opt-in **Game Center** sign-in, a **§4.7 +
