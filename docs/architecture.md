@@ -14,6 +14,14 @@
 > see `docs/STATUS.md` and the per-subsystem docs for the current ground
 > truth on workspace shape and public API surface in the meantime.
 
+<p align="center">
+  <img src="images/architecture/RustyNES_Arch-Blueprint_1-v2.png" alt="RustyNES v3.8.0 architecture blueprint: one master clock (21.477272 MHz NTSC) divided by 12 for the 6502 CPU and by 4 for the 2C02 PPU; the system bus owns the PPU, the APU, the cartridge's mapper, the 2 KiB work RAM and the controllers, and the CPU borrows it for each instruction; the CPU and PPU memory maps; the accuracy figures and the release milestones up to v3.8.0" width="800">
+</p>
+
+*The v3.8.0 blueprint of the chips, the system bus and the memory maps. Its source is
+`images/src/RustyNES_Arch-Blueprint_1-v2.svg`; this copy sits under `docs/` because the
+documentation site serves only that tree.*
+
 ## Purpose
 
 This document fixes the high-level architectural decisions for RustyNES. Subsystem docs (`cpu-6502.md`, `ppu-2c02.md`, `apu-2a03.md`, `mappers.md`) take these as given and elaborate one chip each. The reader should leave this doc knowing the workspace shape, the scheduling model, the public boundaries, and the rejected alternatives.
