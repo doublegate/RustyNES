@@ -47,9 +47,13 @@ RELEASE_SWEEP = [
 ]
 PINNED = {("on-die", 3), ("off-die", 8)}
 # Where each label sits, so none covers a study point.
+# The two pinned labels sit in clear space, in data coordinates, joined to their
+# point by a leader line that stops short of both the marker and the text.
+PINNED_LABEL_AT = {
+    ("on-die", 3): (0.60, 0.118),
+    ("off-die", 8): (0.58, 0.093),
+}
 LABEL_AT = {
-    ("on-die", 3): ((80, 22), "left"),
-    ("off-die", 8): ((-9, -13), "right"),
     ("on-die", 1): ((7, 5), "left"),
     ("on-die", 11): ((-8, -3), "right"),
 }
@@ -135,6 +139,26 @@ def seed_sweep():
             zorder=3,
         )
         text = f"{build} seed {seed}" + (" (pinned)" if pinned else "")
+        if pinned:
+            ax.annotate(
+                text,
+                (setup, hold),
+                textcoords="data",
+                xytext=PINNED_LABEL_AT[(build, seed)],
+                ha="left",
+                va="center",
+                arrowprops={
+                    "arrowstyle": "-",
+                    "color": MUTED,
+                    "lw": 0.8,
+                    "shrinkA": 4,
+                    "shrinkB": 7,
+                },
+                fontsize=8,
+                color=INK,
+                fontweight="bold",
+            )
+            continue
         offset, align = LABEL_AT.get((build, seed), ((7, -3), "left"))
         ax.annotate(
             text,
@@ -142,9 +166,6 @@ def seed_sweep():
             textcoords="offset points",
             xytext=offset,
             ha=align,
-            arrowprops=(
-                {"arrowstyle": "-", "color": MUTED, "lw": 0.8} if abs(offset[0]) > 40 else None
-            ),
             fontsize=8,
             color=INK,
             fontweight="bold" if pinned else "normal",
@@ -152,7 +173,7 @@ def seed_sweep():
     # Legend proxies for the release sweep.
     ax.scatter([], [], marker="o", color=ACCENT, s=36, label="v3.8.0 sweep, on-die")
     ax.scatter([], [], marker="s", color=SECOND, s=36, label="v3.8.0 sweep, off-die")
-    ax.text(0.205, 0.041, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=MUTED)
+    ax.text(0.215, 0.040, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=MUTED)
     ax.set_xlim(-0.4, 0.9)
     ax.set_ylim(0.035, 0.125)
     ax.set_xlabel("worst setup slack, four corners (ns)")
@@ -179,21 +200,24 @@ def builds():
                 label=release,
             )
             for x, v in zip(xs, values):
-                label = f"{v:,}"
+                # Inside the bar, upright to the bar, so neighbouring values
+                # cannot run into each other whatever the font's width.
                 ax.annotate(
-                    label,
+                    f"{v:,}",
                     (x, v),
                     textcoords="offset points",
-                    xytext=(0, 2),
+                    xytext=(0, -3),
                     ha="center",
-                    fontsize=6.5,
-                    color=INK,
+                    va="top",
+                    rotation=90,
+                    fontsize=7,
+                    color="white" if release == "v3.8.0" else INK,
                 )
         if name in DEVICE:
             ax.axhline(DEVICE[name], color=INK, lw=0.8, ls=":")
             ax.text(
                 1.5,
-                DEVICE[name],
+                DEVICE[name] * 1.015,
                 f"device: {DEVICE[name]:,}",
                 ha="right",
                 va="bottom",

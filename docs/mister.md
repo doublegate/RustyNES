@@ -63,6 +63,25 @@ the simulated RTL's traces with them stem by stem, and every mutant of the RTL
 must make some gate fail. A disagreement is recorded before anything is changed
 ("The oracle can be wrong", below).*
 
+![A dark-blue engineering blueprint of the MiSTer core in three panels and a
+title block. Panel A shows the two builds from one RTL tree: RustyNES, off the
+die, with cartridge memory in the SDRAM add-on, all 37 mapper numbers, the Disk
+System, the Vs. System's board, six expansion-sound chips including the VRC7's
+FM, seed 8 at +0.240 ns setup and +0.101 ns hold, 29,245 ALMs, 197 M10K and 52
+DSP; and RustyNES_Lite, on the die, with cartridge memory in M10K, 28 mapper
+numbers, the Sunsoft 5B, seed 3 at +0.400 and +0.108 ns, 24,730 ALMs, 476 M10K
+and 37 DSP. Panel B shows the co-simulation loop from the sibling's pin through
+the golden exporter to the ladder, the mutation tables editing the RTL, the
+ladder's verdicts, the ledger, and VERIFY=1 at 339 of 339 stems. Panel C draws
+the verification ladder, rungs 0 to 7, with rung 6, boots on hardware,
+highlighted as open. The title block reads v3.8.0 "Slipstream", 2026-12-20,
+release candidate, no hardware has run any bitstream.](images/mister/mister-blueprint.svg)
+
+*The v3.8.0 core at a glance. Drawn by agy from a fact sheet taken from the
+sibling's README, CHANGELOG and seed table
+([`images/mister/src/`](images/mister/src/HOW-MADE.md) holds the sheet and how
+it was made); every label was read back against the sheet.*
+
 The sibling holds a complete console: a cycle-exact 6502, the 2C02, the 2A03,
 the mappers it implements, the Famicom Disk System, the Vs. System, an NSF
 player, save states and rewind, all wrapped in the MiSTer framework (`sys/`, vendored verbatim). Its `README.md` is
