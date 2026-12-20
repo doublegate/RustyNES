@@ -430,7 +430,7 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
    depend on each other, so each can be fuzzed and benchmarked alone.
 
 <p align="center">
-  <img src="images/RustyNES_Arch-Blueprint_2.png" alt="RustyNES Component Architecture Blueprint" width="800">
+  <img src="images/RustyNES_Arch-Blueprint_2-v2.png" alt="RustyNES v3.8.0 architecture blueprint: one master clock (21.477272 MHz NTSC; CPU /12, PPU /4), the system bus that owns the PPU, APU, mapper, work RAM and controllers, the crate graph into rustynes-core, the CPU and PPU memory maps, the v3.8.0 feature set and the release milestones from v1.0.0 to v3.8.0" width="800">
 </p>
 
 | Crate | Role |
