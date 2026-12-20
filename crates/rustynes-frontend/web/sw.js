@@ -1,96 +1,271 @@
-// v1.7.0 "Forge" beta.5 Workstream H6 — RustyNES PWA service worker.
+// RustyNES PWA service worker (v1.7.0; v3.8.0: a visit runs the current version).
 //
-// Makes the wasm demo installable + offline-capable. Trunk hashes the
-// `.wasm` / `.js` glue filenames per build, so a fixed precache manifest
-// would go stale on every rebuild; instead this uses a runtime
-// cache-first-then-network strategy over same-origin GETs. The app shell
-// (HTML, wasm, JS glue, icons, manifest) is cached the first time it loads,
-// so a subsequent offline visit serves from the cache. ROMs are loaded by
-// the user from local disk and never fetched over the network, so nothing
-// proprietary is ever cached.
+// Makes the web version installable and playable offline. It answers two kinds of
+// request and leaves every other one to the browser:
 //
-// Bump CACHE_NAME to evict an old shell after a deploy.
+// - The app page ("the shell"): from the network, so that the first visit after a
+//   deploy runs what was deployed. If that takes longer than SHELL_WAIT_MS or
+//   fails, the last complete version is used.
+// - The script and the wasm that Trunk names after their content: from the cache.
+//   A name never stands for two contents, so they cannot be out of date.
+//
+// A version counts as complete, and replaces the one before, only when every file
+// its shell names is cached. A visit broken off halfway would otherwise leave a new
+// shell without its wasm, and nothing to play offline.
+//
+// The icons, the manifest, the handbook and the API documentation keep their names
+// from version to version. They are not cached here, so an old one is never served
+// next to a new page. ROMs come from the local disk and are never fetched, so
+// nothing proprietary is cached.
+//
+// Bump CACHE_NAME when the layout of the cache changes. A deploy does not need it.
 
 "use strict";
 
-// v2: the v3.7.1 icon set replaced icon-256/512, so installs must refetch.
-const CACHE_NAME = "rustynes-shell-v2";
+const CACHE_PREFIX = "rustynes-shell-";
+// v3: complete versions only. v2 was cache-first for the shell too.
+const CACHE_NAME = CACHE_PREFIX + "v3";
 
-// On install, take over as soon as possible (no waiting for old clients).
-self.addEventListener("install", (event) => {
-    self.skipWaiting();
-});
+// How long a visit waits for the network when a complete version is cached.
+const SHELL_WAIT_MS = 3000;
 
-// On activate, drop any caches from a previous CACHE_NAME so a new deploy's
-// shell is not served the stale wasm.
-self.addEventListener("activate", (event) => {
-    event.waitUntil(
-        (async () => {
-            const keys = await caches.keys();
-            await Promise.all(
-                keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
-            );
-            await self.clients.claim();
-        })()
-    );
-});
+const SCOPE = new URL(self.registration.scope);
+// The key of the offline version's shell, and v2's too. A share link's `?settings=`
+// is for the page to read; every one gets the same shell.
+const SHELL = SCOPE.href;
 
-// The cache key for a request. Navigation requests (the app shell) carry a
-// `?settings=…` share-link query that varies per link; keying the cache by the
-// full URL would (a) duplicate the whole shell once per distinct share link
-// (unbounded cache bloat) and (b) make a freshly-opened share link miss the
-// cache and fail offline. So for navigations we normalize the key to the
-// pathname only (query stripped) — every `?settings=…` URL resolves to the one
-// cached shell. Sub-resources (wasm/JS/icons) keep their full URL key.
-function cacheKey(req) {
-    if (req.mode === "navigate") {
-        const url = new URL(req.url);
-        url.search = "";
-        url.hash = "";
-        return new Request(url.toString(), { method: "GET" });
-    }
-    return req;
+// Trunk's content-hashed names: `rustynes-frontend-<hash>.js`, `..._bg.wasm`.
+// `.github/workflows/web.yml` checks the build against the same pattern.
+const HASHED = "[\\w.-]+-[0-9a-f]{8,}(?:_bg)?\\.(?:js|wasm)(?![\\w.-])";
+const HASHED_NAME = new RegExp("^" + HASHED + "$");
+
+const MATCH = { ignoreVary: true };
+
+// The URLs of the hashed files a shell names.
+function filesOf(html) {
+    const names = new Set(html.match(new RegExp(HASHED, "g")) || []);
+    return [...names].map((name) => new URL(name, SCOPE).href);
 }
 
-// Cache-first for same-origin GETs; fall back to (and populate the cache
-// from) the network. Cross-origin and non-GET requests pass straight through.
+// Whether this is a page of ours that can be kept: it names a script and a wasm.
+function isShell(html) {
+    const files = filesOf(html);
+    return files.some((f) => f.endsWith(".js")) && files.some((f) => f.endsWith(".wasm"));
+}
+
+// Whether a response is the hashed file it was asked for as. The sign-in page of a
+// Wi-Fi network comes with "200 OK" too, and cached under such a name it would stay.
+function belongs(url, resp) {
+    const type = resp.headers.get("content-type") || "";
+    const wanted = url.endsWith(".wasm") ? /^application\/wasm\b/i : /^\w+\/(x-)?javascript\b/i;
+    return resp.ok && resp.type === "basic" && !resp.redirected && wanted.test(type);
+}
+
+// A hashed file from a cache. One that does not belong there counts as missing.
+async function cachedFile(cache, url) {
+    const hit = await cache.match(url, MATCH);
+    return hit && belongs(url, hit) ? hit : null;
+}
+
+async function hasAll(cache, urls) {
+    const hits = await Promise.all(urls.map((u) => cachedFile(cache, u)));
+    return hits.every(Boolean);
+}
+
+// The caches of older workers, the newest first. Other projects share a GitHub
+// Pages origin, so only names of ours count.
+async function olderCaches() {
+    const names = await caches.keys();
+    return names.filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME).reverse();
+}
+
+// For work behind the page's back: it may fail (no room, offline), and the page
+// must not.
+function quietly(work) {
+    return work.catch((err) => console.warn("RustyNES: offline copy not updated", err));
+}
+
+// The steps that read the cache and then write it run one at a time.
+let queue = Promise.resolve();
+function inTurn(step) {
+    const run = queue.then(step);
+    queue = run.catch(() => {});
+    return run;
+}
+
+// The hashed files on their way into the cache. The page and `prepare` ask for the
+// same ones at the same time, and the wasm is too big to load twice.
+const coming = new Map();
+
+// A hashed file from one of our caches, else from the network. If what comes does
+// not belong, it is asked for again past the browser's own cache, which may hold it.
+async function findFile(url) {
+    for (const name of [CACHE_NAME, ...(await olderCaches())]) {
+        const hit = await cachedFile(await caches.open(name), url);
+        if (hit) {
+            return hit;
+        }
+    }
+    const resp = await fetch(url);
+    return belongs(url, resp) ? resp : fetch(url, { cache: "reload" });
+}
+
+// Put a hashed file into this cache, from an older one of ours or the network.
+// `resp` is only ever cloned, so that everyone who asks gets a whole body.
+function keep(url) {
+    let file = coming.get(url);
+    if (!file) {
+        const resp = findFile(url);
+        const stored = resp
+            .then(async (r) => {
+                if (!belongs(url, r)) {
+                    throw new Error(url + ": not the file, status " + r.status);
+                }
+                await (await caches.open(CACHE_NAME)).put(url, r.clone());
+            })
+            .finally(() => coming.delete(url));
+        file = { resp, stored };
+        coming.set(url, file);
+    }
+    return file;
+}
+
+async function hashedFile(url, event) {
+    try {
+        const hit = await cachedFile(await caches.open(CACHE_NAME), url);
+        if (hit) {
+            return hit;
+        }
+        const file = keep(url);
+        event.waitUntil(quietly(file.stored));
+        return (await file.resp).clone();
+    } catch (err) {
+        // Offline, or the cache storage itself fails.
+        return fetch(event.request);
+    }
+}
+
+// Make a version the offline one, once all of its files are here. This does not
+// wait for the page to ask for them: a browser may take a script it has just used
+// from its own memory, and the worker never hears of it.
+async function prepare({ resp, html }) {
+    if (html === null || !isShell(html)) {
+        return;
+    }
+    const cache = await caches.open(CACHE_NAME);
+    const files = filesOf(html);
+    await Promise.all(
+        files.map(async (url) => (await cachedFile(cache, url)) || keep(url).stored)
+    );
+    await inTurn(async () => {
+        // Another visit may have tidied up meanwhile. It prepares its own version.
+        if (await hasAll(cache, files)) {
+            await cache.put(SHELL, resp);
+        }
+    });
+}
+
+// What a visit starts with. Drops the files the offline version does not name and
+// the caches of older workers; only once this cache has a complete version, for
+// until then theirs is the one for offline use. Then finds that version. This is
+// the only place that deletes: never when a version changes, as a page just given
+// the one before may still be asking for its files.
+function tidyAndFindShell() {
+    return inTurn(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const shell = await cache.match(SHELL, MATCH);
+        if (shell) {
+            const named = new Set([SHELL, ...filesOf(await shell.clone().text())]);
+            const stale = (await cache.keys()).filter((req) => !named.has(req.url));
+            await Promise.all(stale.map((req) => cache.delete(req)));
+            await Promise.all((await olderCaches()).map((name) => caches.delete(name)));
+            return shell;
+        }
+        for (const name of await olderCaches()) {
+            const old = await caches.open(name);
+            // v2 kept the page under each address it was visited by.
+            for (const key of [SHELL, SHELL + "index.html"]) {
+                const page = await old.match(key, MATCH);
+                if (page) {
+                    const html = await page.clone().text();
+                    if (isShell(html) && (await hasAll(old, filesOf(html)))) {
+                        return page;
+                    }
+                }
+            }
+        }
+        return null;
+    });
+}
+
+// The shell from the server. "no-cache" asks it every time: GitHub Pages lets the
+// browser keep the page for ten minutes, which would be ten minutes of the old one.
+// A redirect is for the browser to follow (`visit`).
+async function fetchShell() {
+    const resp = await fetch(SHELL, { cache: "no-cache", redirect: "manual" });
+    return { resp, html: resp.ok ? await resp.clone().text() : null };
+}
+
+async function visit(event) {
+    const fromNetwork = fetchShell();
+    fromNetwork.catch(() => {}); // Awaited below, after the cache has been read.
+    const cached = (await quietly(tidyAndFindShell())) || null;
+    let got = null;
+    try {
+        got = await (cached === null
+            ? fromNetwork
+            : Promise.race([
+                  fromNetwork,
+                  new Promise((resolve) => setTimeout(resolve, SHELL_WAIT_MS, null)),
+              ]));
+    } catch (err) {
+        // Offline.
+    }
+    if (got !== null && got.resp.type === "opaqueredirect") {
+        // As asked: a host may redirect the bare address to /index.html, and that
+        // visit must not be sent there again.
+        return fetch(event.request);
+    }
+    if (got !== null && got.html !== null) {
+        const copy = { resp: got.resp.clone(), html: got.html };
+        event.waitUntil(quietly(prepare(copy)));
+        return got.resp;
+    }
+    if (cached !== null) {
+        // Too slow, offline, or an error from the server. If the page still
+        // arrives, get that version ready for the next visit.
+        event.waitUntil(quietly(fromNetwork.then(prepare)));
+        return cached;
+    }
+    return got === null ? Response.error() : got.resp;
+}
+
+// Get the current version ready now, so that offline play works from here on. It is
+// not a condition: a worker that cannot still has to replace an older one, whose
+// cache it goes on using until the next visit completes a version.
+self.addEventListener("install", (event) => {
+    self.skipWaiting();
+    event.waitUntil(quietly(fetchShell().then(prepare)));
+});
+
+self.addEventListener("activate", (event) => {
+    event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener("fetch", (event) => {
     const req = event.request;
-    if (req.method !== "GET") {
-        return;
-    }
     const url = new URL(req.url);
-    if (url.origin !== self.location.origin) {
+    if (
+        req.method !== "GET" ||
+        url.origin !== SCOPE.origin ||
+        !url.pathname.startsWith(SCOPE.pathname)
+    ) {
         return;
     }
-    const key = cacheKey(req);
-    event.respondWith(
-        (async () => {
-            const cache = await caches.open(CACHE_NAME);
-            const cached = await cache.match(key);
-            if (cached) {
-                // Refresh the cache entry in the background (best-effort).
-                event.waitUntil(
-                    fetch(req)
-                        .then((resp) => {
-                            if (resp && resp.ok) {
-                                cache.put(key, resp.clone());
-                            }
-                        })
-                        .catch(() => {})
-                );
-                return cached;
-            }
-            try {
-                const resp = await fetch(req);
-                if (resp && resp.ok) {
-                    cache.put(key, resp.clone());
-                }
-                return resp;
-            } catch (err) {
-                // Offline + uncached: nothing we can do. Let it fail.
-                return Response.error();
-            }
-        })()
-    );
+    const name = url.pathname.slice(SCOPE.pathname.length);
+    if (req.mode === "navigate" && (name === "" || name === "index.html")) {
+        event.respondWith(visit(event));
+    } else if (HASHED_NAME.test(name)) {
+        event.respondWith(hashedFile(SCOPE.href + name, event));
+    }
 });
