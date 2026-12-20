@@ -610,6 +610,8 @@ per-board modules (`m038_bitcorp38.rs`, `m041_caltron41.rs`, `ave_nina.rs`,
 
 ### Sixth long-tail batch — v1.2.0 best-effort sweep (27 families, 60 → 87)
 
+**Licence: the files of this batch are GPL-3.0-only and credit GeraNES** ([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+
 The aggressive Tier-2 sweep, ported from the GeraNES / Mesen2 references (14 +
 13 boards). Mostly multicart / Sachen
 / discrete boards with no redistributable test fixture; **register-decode
@@ -634,6 +636,8 @@ fix. The board itself matches `INES_Mapper_212`.
 
 ### Seventh long-tail batch — v1.3.0 "Bedrock" best-effort sweep (14 families, 87 → 101)
 
+**Licence: the files of this batch are GPL-3.0-only and credit GeraNES** ([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+
 The v1.3.0 Workstream D1 Tier-2 sweep, ported from the GeraNES reference.
 Simple discrete / homebrew / multicart boards with no IRQ, no
 on-cart audio, and no per-cycle / A12 hook (`MapperCaps::NONE`); **register-decode
@@ -657,6 +661,8 @@ unit-tested only and not accuracy-gated** (see the tiering note below).
 | 234 | — | Maxi 15 / BNROM-like multicart | — | — | landed (v1.3.0 / S8) | Two latch regs (`$FF80-$FF9F` / `$FFE8-$FFF8`) selecting 32K PRG + 8K CHR in NINA-style or CNROM-style sub-mode. |
 
 ### Eighth long-tail batch — v1.4.0 "Fidelity" best-effort sweep (12 families, 101 → 113)
+
+**Licence: the files of this batch are GPL-3.0-only and credit GeraNES** ([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 
 The v1.4.0 Workstream G Tier-2 sweep, ported from the
 concretely-documented nesdev decode tables (and the `Mesen2` / `GeraNES`
@@ -701,6 +707,8 @@ but are input-/reset-gated. See `screenshots/besteffort/README.md` for the full
 matrix and the per-mapper fix log.
 
 ### Ninth long-tail batch — v1.5.0 "Lens" best-effort sweep (10 families, 113 → 123)
+
+**Licence: the files of this batch are GPL-3.0-only and credit GeraNES** ([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
 
 The v1.5.0 Workstream F Tier-2 sweep, ported from the
 concretely-documented nesdev decode tables (and the `Mesen2` / `GeraNES` /

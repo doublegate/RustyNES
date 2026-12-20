@@ -329,7 +329,7 @@ selftest_exit() {
 trap selftest_exit EXIT
 # The suite holds its own trap to the stop-and-reap-before-removal order it asserts for cleanup()
 # below (agy review, RustyNES #671): the proxy is reaped before its directories go.
-_st_body="$(sed -n '/^selftest_exit() {$/,/^}$/p' "$0" | grep -v '^ *#')"   # code lines only
+_st_body="$(sed -n '/^selftest_exit() {$/,/^}$/p' "$0" | grep -v '^[[:space:]]*#')"   # code lines only
 _st_wait="$(grep -n 'wait "\$px_pid"' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"
 _st_rm="$(grep -n 'rm -rf' <<<"$_st_body" | head -1 | cut -d: -f1 || true)"   # the FIRST removal of any kind
 
@@ -787,7 +787,7 @@ nn_drift() {
       v = a[2]; sub(/^.*:-/, "", v); sub(/\}$/, "", v); d[n] = v }
     $1 == "normalize_numeric_env" && $2 ~ /^[A-Z]/ { calls++
       if (!($2 in d)) print $2 " (no default found)"; else if (d[$2] != $3) print $2 }
-    END { if (!calls) print "(no normalize_numeric_env call found)" }' "$1" || true
+    END { if (!calls) print "(no normalize_numeric_env call found)" }' "$1" || echo "(could not read $1)"
 }
 check "every normalized setting falls back to its own default" "" "$(nn_drift "$SCRIPT_DIR/agy-review.sh")"
 sed 's/^normalize_numeric_env AGY_RETRIES .*/normalize_numeric_env AGY_RETRIES 4/' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
@@ -795,6 +795,7 @@ check "(why) a fallback that differs from its default is reported" "AGY_RETRIES"
 sed 's/^AGY_RETRIES=/  AGY_RETRIES=/' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
 check "(why) a setting whose default cannot be read is reported" "AGY_RETRIES (no default found)" "$(nn_drift "$TMPD/nn.sh")"
 grep -v 'normalize_numeric_env' "$SCRIPT_DIR/agy-review.sh" > "$TMPD/nn.sh"
+check "(why) a script that cannot be read is reported" "(could not read $TMPD/absent)" "$(nn_drift "$TMPD/absent" 2>/dev/null)"
 check "(why) a script with no such call is reported" "(no normalize_numeric_env call found)" "$(nn_drift "$TMPD/nn.sh")"
 # The pin must count: the same workflow with a 50-minute pin has to be reported as exceeding.
 real_wf="$wf"
@@ -871,7 +872,7 @@ check "the prompt and --add-dir name the sandbox as agy sees it" "2" \
 mkdir -p "$TMPD/real" "$TMPD/link"
 { grep '^here=' "$SCRIPT"; echo 'printf "%s" "$here"'; } > "$TMPD/real/here.sh"
 ln -s "$TMPD/real/here.sh" "$TMPD/link/here.sh"
-check "the script directory is the real one, through a symlinked script" "$(readlink -f "$TMPD/real")" \
+check "the script directory is the real one, through a symlinked script" "$(readlink -f -- "$TMPD/real")" \
   "$(bash "$TMPD/link/here.sh")"
 check "the in-jail egress bridge wait stops when socat dies, detached from the PTY" "1" \
   "$(grep -c 'socat TCP-LISTEN:3128.*</dev/null >/dev/null 2>&1 & sp=\$!;.*kill -0 "\$sp" 2>/dev/null || break' "$SCRIPT")"

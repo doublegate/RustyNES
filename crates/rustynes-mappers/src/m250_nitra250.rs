@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //
-// Provenance: the Nitra address decode (register data from A0-A7, the MMC3 even/odd line from A10) is derived from Mesen2 (GPL-3.0-or-later), `MMC3_250`, alongside the NESdev "INES Mapper 250" documentation. See docs/originality-and-provenance.md (Section 1)
+// Provenance: mapper 250 (v1.5.0) is recorded as ported from GeraNES (GPL-3.0-only), Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). Which board came from which is not recorded. This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. Also: the Nitra address decode (register data from A0-A7, the MMC3 even/odd line from A10) is derived from Mesen2 (GPL-3.0-or-later), `MMC3_250`, alongside the NESdev "INES Mapper 250" documentation. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 //! Nitra (mapper 250) -- Time Diver Avenger.
 //!

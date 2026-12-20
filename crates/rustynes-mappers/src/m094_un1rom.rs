@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: mapper 94 (v1.3.0) is recorded as ported from GeraNES (GPL-3.0-only), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Nintendo `UN1ROM` (mapper 94) -- Senjou no Ookami.
 //!
 //! A `UxROM` (`m002_uxrom.rs`) whose PRG bank field sits in data bits 4-2 rather

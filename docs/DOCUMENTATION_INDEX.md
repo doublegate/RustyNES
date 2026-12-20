@@ -53,7 +53,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 
 ## Provenance & licensing
 
-RustyNES is **GPL-3.0-or-later**, a derivative work of GPL emulators used beyond black-box oracles. These documents are the authoritative provenance/licensing record — **read the guardrails first; it is the project's most important development rule.**
+RustyNES is distributed under **GPL version 3 (GPL-3.0-only)**, a derivative work of GPL emulators used beyond black-box oracles. These documents are the authoritative provenance/licensing record — **read the guardrails first; it is the project's most important development rule.**
 
 | Document | Topic |
 |----------|-------|
@@ -61,6 +61,7 @@ RustyNES is **GPL-3.0-or-later**, a derivative work of GPL emulators used beyond
 | [originality-and-provenance.md](originality-and-provenance.md) | The honest §1 derivation table (RustyNES file → upstream emulator/file → license) + the incorporated-permissive-components and visual-influence records. |
 | [provenance-failure-postmortem.md](provenance-failure-postmortem.md) | Forensic root-cause analysis of how GPL code was reproduced despite a black-box instruction and later laundered; the correction (relicense + re-attribute). PDF in `ref-docs/`. |
 | [adr/0036-relicense-gplv3-derivative-work.md](adr/0036-relicense-gplv3-derivative-work.md) | The relicense decision (MIT/Apache → GPL-3.0-or-later). |
+| [adr/0054-the-geranes-ports-and-gpl-version-3-only.md](adr/0054-the-geranes-ports-and-gpl-version-3-only.md) | The GeraNES credit, and why the whole is version 3 only since v3.8.0. |
 | Root `NOTICE`, `LICENSE` | Upstream attributions + the project license. |
 
 ---

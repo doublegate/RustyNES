@@ -47,8 +47,9 @@
 //!
 //! See the discussion in Stilson & Smith, "Alias-Free Digital Synthesis of
 //! Classic Analog Waveforms" (1996) for the polyphase-FIR / BLEP framing,
-//! and Shay Green's `blip_buf.c` (BSD/MIT) for the canonical streaming
-//! decimator the kernel feeds.
+//! and Shay Green's `blip_buf.c` (LGPL-2.1-or-later; until v3.8.0 this said
+//! BSD/MIT, which was wrong) for the canonical streaming decimator the kernel
+//! feeds.
 
 use alloc::{boxed::Box, vec};
 use core::f32::consts::PI;

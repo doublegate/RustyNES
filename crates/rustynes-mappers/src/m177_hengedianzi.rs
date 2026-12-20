@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: mapper 177 (v1.3.0) is recorded as ported from GeraNES (GPL-3.0-only), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Hengedianzi (mapper 177) -- Chinese unlicensed board.
 //!
 //! A 32 KiB PRG bank select plus a mirroring bit, both in one write-anywhere

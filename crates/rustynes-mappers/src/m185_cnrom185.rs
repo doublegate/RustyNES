@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: mapper 185 (v1.2.0; only its CHR enable was re-derived from the wiki in v3.7.4) is recorded as ported from GeraNES (GPL-3.0-only) and Mesen2 (GPL-3.0-or-later), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). Which board came from which is not recorded. This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! CNROM with CHR copy protection (mapper 185).
 //!
 //! Electrically a stock CNROM, but the CHR-ROM's chip-select pins (CS1/CS2)

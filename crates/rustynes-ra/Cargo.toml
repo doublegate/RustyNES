@@ -4,7 +4,8 @@ description = "RetroAchievements session state (login state machine, HUD model, 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# Not the workspace's: nothing GPL-3.0-only is in or under this crate (ADR 0054).
+license = "GPL-3.0-or-later"
 authors.workspace = true
 repository.workspace = true
 keywords = ["nes", "emulator", "retroachievements"]

@@ -1,0 +1,60 @@
+# What counts as the text of a `Provenance:` header, for the two programs that read one:
+# `header_text` in citation_scan.py and `header_block` in provenance_record_audit.rs. Both tests run
+# every case, so the two cannot drift apart. The rule: the header starts on one of the first 8 lines,
+# with `// Provenance:`; it goes on while lines are plain `//` comments, a bare `//` included; the
+# markers come off and the pieces are joined by one space.
+
+[[case]]
+name = "one line"
+source = "// Provenance: from Mesen2 (GPL).\nfn a() {}\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "wrapped between the name and its licence"
+source = "// A title\n//\n// Provenance: from Mesen2\n// (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "a bare marker separates paragraphs of one header"
+source = "// Provenance: from Mesen2 (GPL).\n//\n// Also from puNES (GPL).\n"
+header = "Provenance: from Mesen2 (GPL). Also from puNES (GPL)."
+
+[[case]]
+name = "indentation inside the comment is not text"
+source = "// Provenance: from\n//   Mesen2 (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "the module doc under it is not part of it"
+source = "// Provenance: from Mesen2 (GPL).\n//! Not puNES (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "an item doc under it is not part of it"
+source = "// Provenance: from Mesen2 (GPL).\n/// Not puNES (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "a blank line ends it"
+source = "// Provenance: from Mesen2 (GPL).\n\n// From puNES (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "the eighth line is still the header"
+source = "//\n//\n//\n//\n//\n//\n//\n// Provenance: from Mesen2 (GPL).\n"
+header = "Provenance: from Mesen2 (GPL)."
+
+[[case]]
+name = "the ninth line is not"
+source = "//\n//\n//\n//\n//\n//\n//\n//\n// Provenance: from Mesen2 (GPL).\n"
+header = ""
+
+[[case]]
+name = "a mention in a module doc is no header"
+source = "//! See the `// Provenance:` headers.\n"
+header = ""
+
+[[case]]
+name = "a bullet's dash is not text"
+source = "// Provenance: from\n// - Mesen2 (GPL)\n// - puNES (GPL)\n"
+header = "Provenance: from Mesen2 (GPL) puNES (GPL)"

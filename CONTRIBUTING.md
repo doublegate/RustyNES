@@ -238,6 +238,8 @@ The repository ships third-party test ROMs (`tests/roms/`); their licences, or t
 
 By contributing to RustyNES, you agree that your contributions will be licensed under the [GNU General Public License v3.0 or later](LICENSE).
 
+RustyNES as a whole is distributed under version 3 only, because some mapper files are derived from GeraNES, which is ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)). Your own new files stay "or later". A change to a file whose header says `GPL-3.0-only` is under that file's licence.
+
 ---
 
 **Thank you for contributing to RustyNES!** Your efforts help preserve video game history and grow an accurate, modern emulation platform.
