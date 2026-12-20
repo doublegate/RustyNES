@@ -142,7 +142,7 @@ The iOS and tvOS App Store build phases run `rm -f ${SRCROOT}/<platform>/modules
 
 Check the surrounding lines at submission time rather than trusting this snippet; the array grows, and a misordered entry is the most common review comment on these PRs.
 
-**Licensing note for the maintainer, not a blocker.** Adding RustyNES to `appstore_cores` means a GPL-3.0-or-later work gets distributed through the App Store, which carries the long-standing GPL-vs-App-Store-terms tension. RetroArch has already made this call for itself — RetroArch is GPLv3 and ships there, as do the GPLv3 cores `mesen` and `bsnes_hd_beta` — so there is clear precedent. It is still the copyright holder's decision to make deliberately rather than by default.
+**Licensing note for the maintainer, not a blocker.** Adding RustyNES to `appstore_cores` means a GPL-licensed work (GPL-3.0-or-later when this was written, GPL-3.0-only since v3.8.0) gets distributed through the App Store, which carries the long-standing GPL-vs-App-Store-terms tension. RetroArch has already made this call for itself — RetroArch is GPLv3 and ships there, as do the GPLv3 cores `mesen` and `bsnes_hd_beta` — so there is clear precedent. It is still the copyright holder's decision to make deliberately rather than by default.
 
 ### 4. Commit and Push
 
@@ -167,6 +167,37 @@ Once the Libretro maintainers accept and merge your PR(s) into their upstream `m
 At this point, you can safely navigate to your repository settings on GitHub and **delete the fork**. When you need to make another update in the future, simply return to Step 1.
 
 ---
+
+## Owed for v3.8.0: the licence (measured 2026-12-20)
+
+**Not yet submitted.** v3.8.0 made RustyNES GPL-3.0-only (ADR 0054), and a
+licence change syncs immediately (rule 1 above). Diffing upstream
+`libretro-super` `master`'s `dist/info/rustynes_libretro.info` against this
+repository's copy on 2026-12-20 gives four changed fields:
+
+| Field | Upstream (v3.7.5 sync) | This repository (v3.8.0) |
+| --- | --- | --- |
+| `license` | `GPLv3+` | `GPLv3` |
+| `display_version` | `v3.7.5` | `v3.8.0` |
+| `notes` | "RustyNES is GPL-3.0-or-later and contains ..." | "RustyNES is GPL-3.0-only and contains ..." |
+| `description` | "222 mapper families" | "265 mapper families" |
+
+The `libretro/docs` page (`docs/library/rustynes.md`) still lists the licence
+as `GPL-3.0-or-later` and needs `GPL-3.0-only`. Both pull requests are
+outward-facing, so they are the maintainer's to open; the `.info` change is a
+byte-for-byte copy of `crates/rustynes-libretro/rustynes_libretro.info`. The
+core itself already logs the corrected licence at start-up (v3.8.0, `notices.rs`).
+
+## Sync for v3.7.4 / v3.7.5 (opened 2026-12-14, merged 2026-12-19)
+
+Opened from the `doublegate` forks at v3.7.4 release prep, with the
+maintainer's approval, and updated to v3.7.5 with the EPSM rhythm ROM entries.
+The `.info` PR moved upstream from `display_version` v3.4.0 and 208 families. Both merged (checked with `gh pr view` on 2026-12-20):
+
+| repo | pull request | merged | change |
+| --- | --- | --- | --- |
+| `libretro/libretro-super` | [#2265](https://github.com/libretro/libretro-super/pull/2265) | 2026-12-19, `c1bf9485d3` | the `.info` at v3.7.5: `display_version`, 222 families, the optional `ym2608_adpcm_rom.bin` firmware entry, and the `notes` sentences naming the licence and the embedded notices (`T-LIBRETRO-NOTICES`) |
+| `libretro/docs` | [#1264](https://github.com/libretro/docs/pull/1264) | 2026-12-19, `3560c49f5f` | the third-party licences paragraph and the optional EPSM ROM |
 
 ## Sync for v3.0.0 (prepared 2026-10-04, submitted 2026-10-06)
 
