@@ -463,6 +463,8 @@ pub struct NsfMapper {
     initial_banks: [u8; 8],
     bankswitched: bool,
     load_addr: u16,
+    /// Length of the program as the file has it, with its bank padding.
+    program_len: usize,
     init_addr: u16,
     play_addr: u16,
     pal: bool,
@@ -528,6 +530,7 @@ impl NsfMapper {
             initial_banks: nsf.initial_banks,
             bankswitched: nsf.bankswitched,
             load_addr: nsf.load_addr,
+            program_len: nsf.prg.len(),
             init_addr: nsf.init_addr,
             play_addr: nsf.play_addr,
             pal: nsf.pal,
@@ -632,7 +635,11 @@ impl NsfMapper {
         self.play_started = false;
         self.play_due = false;
         self.play_phase = 0;
-        self.legacy = false;
+        if self.legacy {
+            self.legacy = false;
+            self.driver[..0x50].fill(0);
+        }
+        self.legacy_counter = 0;
         self.irq_pending = false;
     }
 
@@ -901,7 +908,8 @@ impl Mapper for NsfMapper {
             0x5FF6..=0x5FF7 if self.bankswitched && self.fds_image.is_some() => {
                 self.fds_banks[usize::from(addr - 0x5FF6)] = value;
             }
-            REG_START => {
+            // Not for a tune under the old driver: the address meant nothing then.
+            REG_START if !self.legacy => {
                 self.play_started = true;
                 self.play_phase = 0;
             }
@@ -1104,14 +1112,28 @@ impl NsfMapper {
                 .try_into()
                 .expect("eight bytes"),
         );
-        if play_phase >= self.play_period {
+        let legacy_counter = u32::from_le_bytes(
+            data[STATE_V1_LEN + 11..chips_at]
+                .try_into()
+                .expect("four bytes"),
+        );
+        let flags = data[STATE_V1_LEN + 2];
+        let [started, due, legacy, irq] = [0x01, 0x02, 0x04, 0x08].map(|bit| flags & bit != 0);
+        // Only what the player can be in. Each clock's count is 0 unless it runs, and
+        // below its period. The old driver never ran on the PAL console
+        // ([`Self::load_legacy`]), nor with the new clock.
+        let old_period = self.legacy_period.filter(|_| legacy);
+        let possible = flags & 0xF0 == 0
+            && !(legacy && (self.pal || started))
+            && (started || !due)
+            && !(irq && old_period.is_none())
+            && play_phase < if started { self.play_period } else { 1 }
+            && legacy_counter < old_period.unwrap_or(1);
+        if !possible {
             return Err(MapperError::Invalid(format!(
-                "NSF play phase {play_phase} is past the period {}",
-                self.play_period
+                "NSF player state: flags {flags:#04x}, counts {play_phase} and {legacy_counter}"
             )));
         }
-        let flags = data[STATE_V1_LEN + 2];
-        let legacy = flags & 0x04 != 0;
         let ram = &chips[used..];
         let ram_len = self.fds_image.as_ref().map_or(0, |image| {
             image.len()
@@ -1127,18 +1149,12 @@ impl NsfMapper {
         self.wram.copy_from_slice(&data[10..STATE_V1_LEN]);
         self.fds_banks
             .copy_from_slice(&data[STATE_V1_LEN..STATE_V1_LEN + 2]);
-        self.play_started = flags & 0x01 != 0;
-        self.play_due = flags & 0x02 != 0;
+        self.play_started = started;
+        self.play_due = due;
         self.legacy = legacy;
-        self.irq_pending = legacy && flags & 0x08 != 0;
+        self.irq_pending = irq;
         self.play_phase = play_phase;
-        self.legacy_counter = u32::from_le_bytes(
-            data[STATE_V1_LEN + 11..chips_at]
-                .try_into()
-                .expect("four bytes"),
-        )
-        // Below any period, so the count cannot overflow.
-        .min(0xFFFF_FFF0);
+        self.legacy_counter = legacy_counter;
         self.exp_audio = exp;
         if self.fds_image.is_some() {
             self.prg = ram.into();
@@ -1185,8 +1201,11 @@ impl NsfMapper {
                 prg.extend_from_slice(wram);
                 self.fds_banks = [first, first + 1];
             } else {
-                let free = usize::from(self.load_addr - 0x6000).min(wram.len());
-                prg[..free].copy_from_slice(&wram[..free]);
+                // Before the program, and after it.
+                let start = usize::from(self.load_addr - 0x6000).min(wram.len());
+                let end = (start + self.program_len).min(wram.len());
+                prg[..start].copy_from_slice(&wram[..start]);
+                prg[end..wram.len()].copy_from_slice(&wram[end..]);
             }
             self.prg = prg.into_boxed_slice();
         }
@@ -1530,6 +1549,97 @@ mod tests {
         }
     }
 
+    /// A state is untrusted. Every combination of the flags byte, against a tune with
+    /// the old timer, one without, and a PAL one: what loads is exactly what the
+    /// player can be in, and a refusal leaves it as it was.
+    #[test]
+    fn a_state_with_impossible_flags_is_refused() {
+        for (header, timer, pal) in [
+            (&[][..], false, false),
+            (&[(0x6E, 0x20), (0x6F, 0x4E)][..], true, false),
+            (&[(0x7A, 1)][..], true, true),
+        ] {
+            let mut f = synth_nsf();
+            for &(at, value) in header {
+                f[at] = value;
+            }
+            let nsf = parse_nsf(&f).expect("valid nsf");
+            let load = |flags: u8, phase: u64, counter: u32| {
+                let mut blob = NsfMapper::new(&nsf).save_state();
+                blob[1] = 2;
+                blob[10] = 0xAB;
+                blob[STATE_V1_LEN + 2] = flags;
+                blob[STATE_V1_LEN + 3..][..8].copy_from_slice(&phase.to_le_bytes());
+                blob[STATE_V1_LEN + 11..][..4].copy_from_slice(&counter.to_le_bytes());
+                let mut m = NsfMapper::new(&nsf);
+                m.cpu_write(0x6001, 0x77);
+                let before = m.save_state();
+                let loaded = m.load_state(&blob);
+                let expected = if loaded.is_ok() { blob } else { before };
+                assert_eq!(m.save_state(), expected, "{flags:#04x}");
+                loaded.is_ok()
+            };
+            for flags in 0..=0xFFu8 {
+                let possible = match flags {
+                    // Before INIT returns; after it; with a PLAY due.
+                    0b0000 | 0b0001 | 0b0011 => true,
+                    // The old driver, and its timer's IRQ.
+                    0b0100 => !pal,
+                    0b1100 => timer && !pal,
+                    _ => false,
+                };
+                assert_eq!(load(flags, 0, 0), possible, "{header:?} {flags:#04x}");
+            }
+            // The two counts: each only while its clock runs, and below its period.
+            assert!(load(1, 12_345, 0));
+            assert!(!load(0, 12_345, 0));
+            assert!(!load(1, u64::MAX, 0));
+            assert!(!load(1, 0, 1));
+            assert_eq!(load(4, 0, 35_794), timer && !pal);
+            assert!(!load(4, 0, 35_795));
+        }
+    }
+
+    /// An old tune's write to what is now the player's own register does nothing, as
+    /// then: the two clocks never run together.
+    #[test]
+    fn the_old_driver_cannot_start_the_new_clock() {
+        let nsf = parse_nsf(&synth_nsf()).expect("valid nsf");
+        let mut old = vec![0u8; STATE_V1_LEN];
+        old[0] = 1;
+        let mut m = NsfMapper::new(&nsf);
+        m.load_state(&old).expect("an old state loads");
+        m.cpu_write(REG_START, 0);
+        assert!(!m.play_started);
+        // And nothing of it is left after the next song has started.
+        m.cpu_write(REG_PREPARE, 0);
+        m.cpu_write(REG_START, 0);
+        assert!(m.play_started);
+        assert_eq!(m.cpu_read(DRIVER_BASE), 0);
+    }
+
+    /// On an FDS tune in one piece the work RAM was wherever the program is not,
+    /// before and after it.
+    #[test]
+    fn an_old_fds_state_keeps_the_ram_around_the_program() {
+        let mut f = synth_nsf();
+        f[0x7B] = EXP_FDS;
+        f[0x08..0x0E].copy_from_slice(&[0x00, 0x68, 0x00, 0x68, 0x03, 0x68]);
+        let nsf = parse_nsf(&f).expect("valid nsf");
+        let mut old = vec![0xAB; STATE_V1_LEN + 1];
+        (old[0], old[1]) = (2, 0);
+        old[STATE_V1_LEN] = EXP_FDS;
+        let mut m = NsfMapper::new(&nsf);
+        m.load_state(&old).expect("an old state loads");
+        for addr in 0x6000..=0x7FFF {
+            let expected = match addr {
+                0x6800..=0x6803 => f[0x80 + usize::from(addr - 0x6800)],
+                _ => 0xAB,
+            };
+            assert_eq!(m.cpu_read(addr), expected, "${addr:04X}");
+        }
+    }
+
     // ---- non-60-Hz playback (speed-word / cycle-timer IRQ) ----
 
     fn synth_nsf_speed(ntsc_us: u16) -> Vec<u8> {
@@ -1613,7 +1723,6 @@ mod tests {
         assert_eq!(&*nsf.artist, "Artist");
         assert_eq!(&*nsf.copyright, "(c) 2026");
         assert!(!nsf.pal);
-        // NTSC NSFe plays at the standard 60 Hz (vblank path).
     }
 
     #[test]

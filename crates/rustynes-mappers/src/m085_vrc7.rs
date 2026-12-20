@@ -127,10 +127,16 @@ impl Vrc7Fm {
                 got: src.len(),
             });
         };
+        let clock_counter = u16::from_le_bytes([head[0], head[1]]);
+        if clock_counter >= 36 {
+            return Err(MapperError::Invalid(format!(
+                "VRC7 clock counter {clock_counter} is past its end"
+            )));
+        }
         self.opll
             .restore(opll)
             .map_err(|e| MapperError::Invalid(format!("VRC7 OPLL state: {e}")))?;
-        self.clock_counter = u16::from_le_bytes([head[0], head[1]]);
+        self.clock_counter = clock_counter;
         self.last_sample = i16::from_le_bytes([head[2], head[3]]);
         Ok(())
     }
@@ -1072,6 +1078,18 @@ mod tests {
         assert!(!m.irq_pending(), "after 1 cycle, counter only at 0xFF");
         m.notify_cpu_cycle();
         assert!(m.irq_pending(), "after 2 cycles, pending should be set");
+    }
+
+    /// An NSF's state is untrusted: the divider counts 0-35.
+    #[test]
+    #[cfg(feature = "mapper-audio")]
+    fn an_nsf_state_with_the_divider_past_its_end_is_refused() {
+        let mut blob = Vec::new();
+        Vrc7Fm::new().write_state(&mut blob);
+        for (counter, ok) in [(35u8, true), (36, false)] {
+            blob[0] = counter;
+            assert_eq!(Vrc7Fm::new().read_state(&blob).is_ok(), ok);
+        }
     }
 
     #[test]

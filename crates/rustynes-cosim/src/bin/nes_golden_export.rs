@@ -1510,7 +1510,7 @@ fn open_oracle(args: &Args, rom: &[u8]) -> (Oracle, String) {
             NsfSong::Starting => None,
             NsfSong::Number(n) => Some(n),
         };
-        let o = Oracle::new_nsf(rom, song, args.seed).unwrap_or_else(|e| panic!("parse nsf: {e}"));
+        let o = Oracle::new_nsf(rom, song, args.seed).unwrap_or_else(|e| panic!("open the NSF: {e}"));
         let line = format!("nsf_song     = {}\n", o.nes().nsf_current_song() + 1);
         return (o, line);
     }
