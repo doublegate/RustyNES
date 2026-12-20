@@ -194,8 +194,8 @@ controller strobe) is recorded with the chain of calls it happened under.
 - **init** is the innermost routine enclosing every APU write made outside
   `play`. When there is none (the reset code writes the APU inline, or never
   outside play), the NSF's init points at an `RTS` byte in the image, and the
-  report says so: the NSF player clears RAM before init, which is often all an
-  engine needs.
+  report says so: the NSF player clears RAM before init (RustyNES's own does since
+  v3.8.0), which is often all an engine needs.
 
 These are heuristics over one run. The report gives the counts to judge them
 by, and the playback verification is the gate.

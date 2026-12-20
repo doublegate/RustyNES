@@ -21,27 +21,34 @@
 //! Rather than invent a bespoke "run init / run play" execution mode in the
 //! core (which would need its own determinism story), this module follows the
 //! Mesen2 / FCEUX / rustico approach: a synthetic 6502 **driver** ("BIOS") is
-//! mapped into otherwise-unused address space, and the standard reset / NMI
-//! vectors are pointed at it. The driver calls `init` once (with the selected
-//! song in A and the NTSC/PAL flag in X), then spins. **Play rate:** at the
-//! standard 60 Hz the driver enables vblank NMI and the PPU's ordinary 60 Hz
-//! vblank NMI calls `play` once per frame (the original, byte-identical path).
-//! At a **non-standard rate** (a PAL 50 Hz tune, or any custom µs divider, on
-//! the NTSC console — see [`Nsf::nonstandard_play_period_cycles`]) the driver
-//! instead disables the APU frame IRQ and arms a mapper **cycle-timer** that
-//! raises a (level-triggered, `$5FF1`-acked) IRQ every `period` CPU cycles; the
-//! IRQ handler calls `play`. Either way it runs through the unchanged
-//! `Nes::run_frame` lockstep loop, so the APU produces audio exactly as it does
-//! for a cartridge and the determinism contract is untouched.
+//! mapped into otherwise-unused address space, and the reset vector is pointed
+//! at it. Since v3.8.0 the driver does what `nesdev_wiki/NSF.xhtml` asks of a
+//! player, in its order: clear the RAM, clear the sound registers, set `$4015` to
+//! `$0F` and `$4017` to `$40`, load the header's banks, then call `init` with the
+//! song in A, the region in X and 0 in Y. Then it calls `play` at the header's
+//! rate. [`NsfMapper`] counts that rate in CPU cycles and raises a flag; the driver
+//! polls it and uses no interrupt, so a `play` longer than its period delays the
+//! next call instead of being entered twice, and one that never returns runs on
+//! undisturbed. It all goes through the unchanged `Nes::run_frame` lockstep loop, so
+//! the APU produces audio exactly as it does for a cartridge and the determinism
+//! contract is untouched.
 //!
-//! Scope: the base 2A03 APU, standard `$5FF8-$5FFF` `$8000-$FFFF` 4 KiB
-//! bank-switching, NTSC / PAL / custom play rates, and expansion-chip audio
-//! (VRC6/7, MMC5, N163, Sunsoft 5B, FDS) routed into the existing synth cores.
-//! The FDS-style `$5FF6/$5FF7` RAM banking is deferred (documented).
+//! Up to v3.7.6 the driver called `play` from the vblank NMI, or from a timer IRQ
+//! for a rate other than the NTSC frame's, and prepared nothing but `$4017`. Save
+//! states from those releases hold a CPU inside that driver, so it is still here for
+//! them ([`NsfMapper::build_legacy_driver`]).
+//!
+//! **Console.** A PAL tune runs on a PAL console ([`Nsf::pal`]): its pitch tables
+//! are for that CPU clock.
+//!
+//! Scope: the base 2A03 APU, `$5FF8-$5FFF` 4 KiB bank-switching, the FDS's writable
+//! `$6000-$DFFF` with its `$5FF6-$5FF7` banks, NTSC / PAL / custom play rates, and
+//! expansion-chip audio (VRC6/7, MMC5, N163, Sunsoft 5B, FDS) routed into the
+//! existing synth cores. Not here: NSF2's IRQ and non-returning `init`.
 
 use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
-use crate::nsf_expansion::NsfExpansion;
+use crate::nsf_expansion::{EXP_FDS, NsfExpansion};
 use alloc::{boxed::Box, format, vec, vec::Vec};
 
 /// Header length of a classic NSF file (`NESM` form).
@@ -50,7 +57,7 @@ const NSF_HEADER_LEN: usize = 0x80;
 /// `NESM\x1A` magic.
 const NSF_MAGIC: &[u8; 5] = b"NESM\x1A";
 
-/// Address the synthetic driver ("BIOS") is mapped at: page `$51`, in the
+/// Page the synthetic driver ("BIOS") is mapped in: `$51`, in the
 /// `$4020-$5FFF` expansion window that base NSFs never touch (the only thing
 /// down here for a 2A03 tune is the `$5FF8-$5FFF` bank registers), and clear
 /// of every expansion chip an NSF can declare: the FDS (`$4040-$4092`), the
@@ -68,14 +75,29 @@ const DRIVER_BASE: u16 = 0x5100;
 #[allow(clippy::cast_possible_truncation)] // the shift leaves 8 bits
 const DRIVER_HI: u8 = (DRIVER_BASE >> 8) as u8;
 
-/// Offset of the song-number immediate operand inside the driver image (see the
-/// driver listing in [`NsfMapper::build_driver`]). Re-patched on track change.
-const DRIVER_SONG_OPERAND: usize = 0x06;
+/// Bytes of the page the driver images take: the one from before v3.8.0 in the
+/// first `$50`, the current one after it.
+const DRIVER_LEN: usize = 0xA5;
 
-/// Entry points within the driver (absolute addresses).
-const DRIVER_INIT_ENTRY: u16 = DRIVER_BASE; // reset vector target
-const DRIVER_NMI_ENTRY: u16 = DRIVER_BASE + 0x15; // NMI vector target
-const DRIVER_IRQ_ENTRY: u16 = DRIVER_BASE + 0x23; // IRQ vector target (RTI stub)
+/// The current driver: a lone `RTI` for the NMI and IRQ vectors, which it never
+/// enables, then the reset entry. Listing in [`NsfMapper::build_driver`].
+const DRIVER_RTI: u16 = DRIVER_BASE + 0x50;
+const DRIVER_RESET: u16 = DRIVER_BASE + 0x51;
+/// Offset of its song-number operand. Re-patched on a track change.
+const DRIVER_SONG_OPERAND: usize = 0x8C;
+
+/// Player registers, in the driver's page and so clear of every chip (MMC5 tunes
+/// use RAM up to `$5FF5`). Write: start counting play periods.
+const REG_START: u16 = DRIVER_BASE + 0xF0;
+/// Read: bit 7 is set when `play` is due. Write: the call is being made.
+const REG_DUE: u16 = DRIVER_BASE + 0xF1;
+/// Write: put the cartridge side as a tune expects to find it
+/// ([`NsfMapper::prepare_tune`]).
+const REG_PREPARE: u16 = DRIVER_BASE + 0xF2;
+
+/// Vector targets of the driver from before v3.8.0.
+const LEGACY_NMI: u16 = DRIVER_BASE + 0x15;
+const LEGACY_IRQ: u16 = DRIVER_BASE + 0x23;
 
 /// Parsed NSF header + program image.
 #[derive(Debug, Clone)]
@@ -97,8 +119,13 @@ pub struct Nsf {
     /// Expansion-chip bitfield (`$07B`). Routed into the matching synth cores
     /// by the `nsf_expansion` module when any bit is set (v1.7.0 G2/G3).
     pub expansion: u8,
-    /// `true` when the file declares a PAL or dual-region timing preference.
+    /// `true` when the tune plays on a PAL console: `$07A` bit 0. A dual tune
+    /// (bit 1) plays on either, and the page lets bit 0 be "a preference for PAL
+    /// or NTSC" there; without it, it plays on the NTSC one.
     pub pal: bool,
+    /// Either of the two region bits, which up to v3.7.6 meant PAL. Save states
+    /// from then depend on it ([`Self::legacy_timer_period`]).
+    legacy_pal: bool,
     /// NTSC play-speed divider (header `$6E-$6F`), in microseconds per `play`
     /// call. `0` means "use the hardware default" (≈16639 µs ≈ 60.0988 Hz).
     /// Classic `NESM` only; `NSFe` has no µs word and derives the rate from region.
@@ -187,10 +214,9 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
     initial_banks.copy_from_slice(&bytes[0x70..0x78]);
     let bankswitched = initial_banks.iter().any(|&b| b != 0);
     let expansion = bytes[0x7B];
-    // PAL/NTSC selection byte ($07A): bit0 = PAL, bit1 = dual. Treat either as
-    // "not strictly NTSC" for the init-register flag AND for picking which
-    // play-speed divider drives the (now non-60-Hz-capable) player.
-    let pal = bytes[0x7A] & 0b11 != 0;
+    // PAL/NTSC bits ($07A): bit 0 = PAL, bit 1 = dual (see `Nsf::pal`).
+    let pal = bytes[0x7A] & 0b01 != 0;
+    let legacy_pal = bytes[0x7A] & 0b11 != 0;
     // Play-speed dividers ($6E-$6F NTSC, $78-$79 PAL), microseconds per `play`.
     let play_speed_ntsc = read_u16(bytes, 0x6E);
     let play_speed_pal = read_u16(bytes, 0x78);
@@ -228,6 +254,7 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
         initial_banks,
         expansion,
         pal,
+        legacy_pal,
         play_speed_ntsc,
         play_speed_pal,
         prg,
@@ -237,46 +264,63 @@ pub fn parse_nsf(bytes: &[u8]) -> Result<Nsf, MapperError> {
     })
 }
 
-/// NTSC CPU clock (Hz) — the console NSF playback runs on. Used to convert a
-/// play-speed divider (µs) into a CPU-cycle period for the non-60-Hz timer.
+/// CPU clocks (Hz) of the two consoles, to turn a play speed in microseconds into
+/// CPU cycles.
 const NTSC_CPU_HZ: u32 = 1_789_773;
-/// CPU cycles in one NTSC PPU frame (89342 dots / 3). The vblank-NMI path calls
-/// `play` once per frame; a divider that resolves to this period IS 60 Hz.
+const PAL_CPU_HZ: u32 = 1_662_607;
+/// CPU cycles in one NTSC PPU frame (89342 dots / 3).
 const NTSC_FRAME_CYCLES: u32 = 29781;
-/// Default NTSC divider when the header word is 0 (`1_000_000 / 60.0988`).
+/// Default NTSC speed when the header word is 0: the page's "actual NTSC NES frame
+/// rate", 60.099 Hz.
 const NTSC_STD_SPEED_US: u16 = 16639;
-/// Default PAL divider when the header word is 0 (`1_000_000 / 50.007`).
+/// Default PAL speed when the header word is 0: its "suggested PAL NES frame
+/// rate", 50.007 Hz.
 const PAL_STD_SPEED_US: u16 = 19997;
 
 impl Nsf {
-    /// The effective play-speed divider (µs) this file wants, resolving a `0`
-    /// header word to the region hardware default and picking NTSC vs PAL by the
-    /// region flag.
+    /// The play speed (µs per `play` call) this file wants, resolving a `0` header
+    /// word to the console's default and picking NTSC or PAL as [`Self::pal`] says.
     #[must_use]
     pub const fn effective_speed_us(&self) -> u16 {
-        if self.pal {
-            if self.play_speed_pal == 0 {
-                PAL_STD_SPEED_US
-            } else {
-                self.play_speed_pal
-            }
-        } else if self.play_speed_ntsc == 0 {
-            NTSC_STD_SPEED_US
-        } else {
-            self.play_speed_ntsc
-        }
+        self.speed_us(self.pal)
     }
 
-    /// The `play` period in NTSC CPU cycles, or `None` when the file plays at
-    /// the standard once-per-NTSC-frame 60 Hz rate (the fast, vblank-NMI-driven
-    /// path). `Some(cycles)` selects the cycle-timer IRQ driver — a PAL tune
-    /// (50 Hz) or any custom divider on the NTSC console.
+    const fn speed_us(&self, pal: bool) -> u16 {
+        let (word, default) = if pal {
+            (self.play_speed_pal, PAL_STD_SPEED_US)
+        } else {
+            (self.play_speed_ntsc, NTSC_STD_SPEED_US)
+        };
+        if word == 0 { default } else { word }
+    }
+
+    /// CPU clock of the console the tune plays on.
+    const fn cpu_hz(&self) -> u32 {
+        if self.pal { PAL_CPU_HZ } else { NTSC_CPU_HZ }
+    }
+
+    /// The period the player used before v3.8.0, in CPU cycles of the NTSC console,
+    /// or `None` where it took the file's speed for the plain 60 Hz one. Since
+    /// v3.8.0 the player follows the header's speed exactly, on the tune's own
+    /// console, and does not ask this.
+    #[deprecated(
+        since = "3.8.0",
+        note = "the player follows the header's speed exactly; this is the rule from before"
+    )]
     #[must_use]
     pub fn nonstandard_play_period_cycles(&self) -> Option<u32> {
-        let us = u64::from(self.effective_speed_us());
-        // Max divider (65535 µs) → ~117k cycles, always fits u32.
+        self.legacy_timer_period()
+    }
+
+    /// The play period of the driver from before v3.8.0 when it was the timer one,
+    /// in CPU cycles of the NTSC console it ran on, else `None`. That driver took a
+    /// speed within two cycles of an NTSC frame for the frame itself and called
+    /// `play` from the vblank NMI; the test has to stay exactly that, because it
+    /// says which of the two images an old save state's CPU is in.
+    fn legacy_timer_period(&self) -> Option<u32> {
+        let us = u64::from(self.speed_us(self.legacy_pal));
+        // Max speed (65535 µs) → ~117k cycles, always fits u32.
         let cycles = u32::try_from(us * u64::from(NTSC_CPU_HZ) / 1_000_000).unwrap_or(u32::MAX);
-        // Within a cycle or two of a full NTSC frame ⇒ treat as plain 60 Hz.
         (cycles.abs_diff(NTSC_FRAME_CYCLES) > 2).then_some(cycles.max(1))
     }
 }
@@ -356,7 +400,8 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
     let load_addr = read_u16(info, 0);
     let init_addr = read_u16(info, 2);
     let play_addr = read_u16(info, 4);
-    let pal = info[6] & 0b11 != 0;
+    let pal = info[6] & 0b01 != 0;
+    let legacy_pal = info[6] & 0b11 != 0;
     let expansion = info[7];
     let total_songs = info.get(8).copied().unwrap_or(1).max(1);
     // NSFe starting track is 0-based; the shared struct stores 1-based.
@@ -388,6 +433,7 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
         initial_banks: banks,
         expansion,
         pal,
+        legacy_pal,
         // NSFe has no µs divider — the region flag drives the rate via
         // `effective_speed_us` (NTSC 60 Hz vs PAL 50 Hz).
         play_speed_ntsc: 0,
@@ -403,13 +449,24 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
 /// engine. See the module docs for the driver mechanism.
 #[allow(clippy::struct_excessive_bools)] // independent state flags, not an FSM
 pub struct NsfMapper {
+    /// The program image. RAM on an FDS tune, up to `$DFFF`; with banks, eight 4 KiB
+    /// pages follow the file's, one for each slot from `$6000` ([`Self::fds_page`]).
     prg: Box<[u8]>,
-    /// 8 KiB of work RAM at `$6000-$7FFF`.
+    /// The image as the file has it, on an FDS tune: what each song starts from.
+    fds_image: Option<Box<[u8]>>,
+    /// 8 KiB of work RAM at `$6000-$7FFF`, except on an FDS tune.
     wram: Box<[u8; 0x2000]>,
     /// 4 KiB bank registers for `$8000-$FFFF` (eight slots).
     banks: [u8; 8],
+    /// The two FDS ones, for `$6000-$7FFF`. `None` until the tune sets it: the slot
+    /// then has its own page, a copy of the bank in `$076` or `$077`.
+    fds_banks: [Option<u8>; 2],
+    /// Header `$070-$077`, loaded before every `init`.
+    initial_banks: [u8; 8],
     bankswitched: bool,
     load_addr: u16,
+    /// Length of the program as the file has it, with its bank padding.
+    program_len: usize,
     init_addr: u16,
     play_addr: u16,
     pal: bool,
@@ -417,21 +474,24 @@ pub struct NsfMapper {
     total_songs: u8,
     /// Currently-selected song (0-based; what `init` receives in A).
     current_song: u8,
-    /// The synthetic 6502 driver image served at [`DRIVER_BASE`].
-    driver: [u8; 0x50],
-    /// `Some(period)` selects the **non-60-Hz cycle-timer IRQ** driver: `play`
-    /// is called every `period` CPU cycles (a PAL 50-Hz tune, or any custom
-    /// divider, on the NTSC console). `None` is the standard once-per-vblank
-    /// 60-Hz path (byte-identical to the pre-feature player).
-    play_period_cycles: Option<u32>,
-    /// Free-running CPU-cycle counter toward the next `play` (timer mode only).
-    play_cycle_counter: u32,
-    /// Whether the driver has finished `init` and armed the play-timer (set by
-    /// the `$5FF0` write the timer-mode driver issues after `JSR init`). Gates
-    /// the IRQ so no `play` fires mid-init.
-    timer_enabled: bool,
-    /// Level-triggered play-timer IRQ line (timer mode only), cleared by the
-    /// driver's `$5FF1` acknowledge write.
+    /// The synthetic 6502 driver images served at [`DRIVER_BASE`].
+    driver: [u8; DRIVER_LEN],
+    /// Cycles of a play period times a million: the speed in µs times the CPU clock.
+    /// Every CPU cycle adds a million to [`Self::play_phase`], so no rounding
+    /// gathers from call to call.
+    play_period: u64,
+    play_phase: u64,
+    /// `init` has returned ([`REG_START`]); no `play` is due before.
+    play_started: bool,
+    /// A `play` is due ([`REG_DUE`]).
+    play_due: bool,
+    /// The state running is from before v3.8.0, and so is its driver. Ends with the
+    /// next reset or track change.
+    legacy: bool,
+    /// [`Nsf::legacy_timer_period`], the cycles counted towards it, and that
+    /// driver's timer IRQ line. Only used while [`Self::legacy`] is set.
+    legacy_period: Option<u32>,
+    legacy_counter: u32,
     irq_pending: bool,
     /// Raw `$07B` expansion bitfield (kept for save-state reconstruction).
     expansion: u8,
@@ -452,25 +512,45 @@ impl NsfMapper {
             .starting_song
             .saturating_sub(1)
             .min(nsf.total_songs.saturating_sub(1));
+        let fds = nsf.expansion & EXP_FDS != 0;
+        let prg = if fds && !nsf.bankswitched {
+            // `$6000-$FFFF` in one piece, the program where it loads.
+            let mut image = vec![0u8; 0xA000];
+            let at = usize::from(nsf.load_addr - 0x6000);
+            let len = nsf.prg.len().min(image.len() - at);
+            image[at..at + len].copy_from_slice(&nsf.prg[..len]);
+            image.into_boxed_slice()
+        } else {
+            nsf.prg.clone().into_boxed_slice()
+        };
         let mut m = Self {
-            prg: nsf.prg.clone().into_boxed_slice(),
+            fds_image: fds.then(|| prg.clone()),
+            prg,
             wram: Box::new([0u8; 0x2000]),
             banks: nsf.initial_banks,
+            fds_banks: [None; 2],
+            initial_banks: nsf.initial_banks,
             bankswitched: nsf.bankswitched,
             load_addr: nsf.load_addr,
+            program_len: nsf.prg.len(),
             init_addr: nsf.init_addr,
             play_addr: nsf.play_addr,
             pal: nsf.pal,
             total_songs: nsf.total_songs,
             current_song: start,
-            driver: [0u8; 0x50],
-            play_period_cycles: nsf.nonstandard_play_period_cycles(),
-            play_cycle_counter: 0,
-            timer_enabled: false,
+            driver: [0u8; DRIVER_LEN],
+            play_period: u64::from(nsf.effective_speed_us()) * u64::from(nsf.cpu_hz()),
+            play_phase: 0,
+            play_started: false,
+            play_due: false,
+            legacy: false,
+            legacy_period: nsf.legacy_timer_period(),
+            legacy_counter: 0,
             irq_pending: false,
             expansion: nsf.expansion,
             exp_audio: NsfExpansion::from_bits(nsf.expansion),
         };
+        m.load_fds_ram();
         m.build_driver();
         m
     }
@@ -494,8 +574,79 @@ impl NsfMapper {
         self.driver[DRIVER_SONG_OPERAND] = self.current_song;
     }
 
-    /// Assemble the synthetic 6502 driver. Layout (addresses relative to
-    /// [`DRIVER_BASE`] = `$5100`):
+    /// Assemble the driver. Its steps are the ones `nesdev_wiki/NSF.xhtml` lists
+    /// under "Initializing a tune"; [`REG_PREPARE`] does those that are not the
+    /// CPU's to do.
+    ///
+    /// ```text
+    /// 5150 RTI                       ; NMI and IRQ vectors
+    /// 5151 SEI; CLD; LDX #$FF; TXS
+    ///      STA $51F2                 ; banks, $6000-$7FFF, expansion chips
+    ///      LDA #0; TAX
+    ///      STA $00,X ... STA $0700,X ; INX ; BNE
+    ///      LDX #$13 ; STA $4000,X ; DEX ; BPL
+    ///      STA $4015 ; LDA #$0F ; STA $4015
+    ///      LDA #$40 ; STA $4017      ; 4-step, no frame IRQ
+    ///      LDA #song ; LDX #region ; LDY #0 ; JSR init
+    ///      STA $51F0                 ; count from here
+    /// 5197 BIT $51F1 ; BPL $5197
+    ///      STA $51F1 ; JSR play ; JMP $5197
+    /// ```
+    fn build_driver(&mut self) {
+        let [il, ih] = self.init_addr.to_le_bytes();
+        let [pl, ph] = self.play_addr.to_le_bytes();
+        let region = u8::from(self.pal);
+        #[rustfmt::skip]
+        let code: [u8; DRIVER_LEN - 0x50] = [
+            0x40,                                                 // 5150 RTI
+            0x78, 0xD8, 0xA2, 0xFF, 0x9A,                         // 5151
+            0x8D, 0xF2, DRIVER_HI,                                // 5156 prepare
+            0xA9, 0x00, 0xAA,                                     // 5159
+            0x95, 0x00, 0x9D, 0x00, 0x01, 0x9D, 0x00, 0x02,       // 515C
+            0x9D, 0x00, 0x03, 0x9D, 0x00, 0x04, 0x9D, 0x00, 0x05,
+            0x9D, 0x00, 0x06, 0x9D, 0x00, 0x07,
+            0xE8, 0xD0, 0xE6,                                     // 5173
+            0xA2, 0x13, 0x9D, 0x00, 0x40, 0xCA, 0x10, 0xFA,       // 5176
+            0x8D, 0x15, 0x40, 0xA9, 0x0F, 0x8D, 0x15, 0x40,       // 517E
+            0xA9, 0x40, 0x8D, 0x17, 0x40,                         // 5186
+            0xA9, self.current_song, 0xA2, region, 0xA0, 0x00,    // 518B
+            0x20, il, ih,                                         // 5191 JSR init
+            0x8D, 0xF0, DRIVER_HI,                                // 5194 start
+            0x2C, 0xF1, DRIVER_HI, 0x10, 0xFB,                    // 5197 wait
+            0x8D, 0xF1, DRIVER_HI,                                // 519C
+            0x20, pl, ph, 0x4C, 0x97, DRIVER_HI,                  // 519F JSR play
+        ];
+        self.driver = [0; DRIVER_LEN];
+        self.driver[0x50..].copy_from_slice(&code);
+        if self.legacy {
+            self.build_legacy_driver();
+        }
+    }
+
+    /// [`REG_PREPARE`]: the part of the page's list that is the cartridge's, plus
+    /// what a song before this one left behind: "Write $00 to all RAM at [...]
+    /// $6000-$7FFF", "load the bank values from $070-$077", the expansion chips as
+    /// after power-on, and an FDS tune's RAM as the file has it.
+    fn prepare_tune(&mut self) {
+        self.banks = self.initial_banks;
+        self.fds_banks = [None; 2];
+        self.wram.fill(0);
+        self.load_fds_ram();
+        self.exp_audio = NsfExpansion::from_bits(self.expansion);
+        self.play_started = false;
+        self.play_due = false;
+        self.play_phase = 0;
+        if self.legacy {
+            self.legacy = false;
+            self.driver[..0x50].fill(0);
+        }
+        self.legacy_counter = 0;
+        self.irq_pending = false;
+    }
+
+    /// The driver from before v3.8.0, for a save state of that time, whose CPU is
+    /// in it or returns to it. Layout (addresses relative to [`DRIVER_BASE`] =
+    /// `$5100`):
     ///
     /// ```text
     /// INIT ($5100):  SEI; CLD; LDX #$FF; TXS
@@ -524,7 +675,7 @@ impl NsfMapper {
     /// unchanged and still runs first, so a tune that writes `$4017` keeps
     /// its own choice. Pinned by `nsf_standard_rate_calls_play_every_frame`
     /// in `rustynes-core`.
-    fn build_driver(&mut self) {
+    fn build_legacy_driver(&mut self) {
         let il = (self.init_addr & 0xFF) as u8;
         let ih = (self.init_addr >> 8) as u8;
         let pl = (self.play_addr & 0xFF) as u8;
@@ -591,19 +742,18 @@ impl NsfMapper {
         self.driver[..code.len()].copy_from_slice(&code);
         // Non-60-Hz files replace the standard vblank-NMI image with the
         // cycle-timer IRQ driver (below).
-        if self.play_period_cycles.is_some() {
-            self.build_timer_driver(il, ih, pl, ph, region);
+        if self.legacy_period.is_some() {
+            self.build_legacy_timer_driver(il, ih, pl, ph, region);
         }
     }
 
-    /// Assemble the **non-60-Hz** driver: instead of enabling vblank NMI, `INIT`
+    /// Its **non-60-Hz** form: instead of enabling vblank NMI, `INIT`
     /// arms the mapper play-timer (`STA $5FF0`) after `JSR init`, and the `IRQ`
     /// handler acknowledges the timer (`STA $5FF1`) then calls `play`. The NMI
-    /// entry becomes an `RTI` stub. Vector layout (`DRIVER_NMI_ENTRY` /
-    /// `DRIVER_IRQ_ENTRY`) is unchanged, so `cpu_read` of `$FFFA-$FFFF` and the
-    /// `DRIVER_SONG_OPERAND` (@ +6) stay valid.
-    fn build_timer_driver(&mut self, il: u8, ih: u8, pl: u8, ph: u8, region: u8) {
-        self.driver = [0u8; 0x50];
+    /// entry becomes an `RTI` stub. Vector layout ([`LEGACY_NMI`] /
+    /// [`LEGACY_IRQ`]) is unchanged.
+    fn build_legacy_timer_driver(&mut self, il: u8, ih: u8, pl: u8, ph: u8, region: u8) {
+        self.driver[..0x50].fill(0);
         // INIT @ $5100: run the tune's `init`, then jump PAST the fixed NMI
         // ($5115) / IRQ ($5123) entries to the continuation @ $5134 — which
         // MUST disable the APU frame-counter IRQ before arming, or that IRQ
@@ -660,40 +810,103 @@ impl NsfMapper {
         self.driver[0x34..0x34 + cont_block.len()].copy_from_slice(&cont_block);
     }
 
-    /// Resolve a `$8000-$FFFF` CPU address to a PRG offset.
+    /// Resolve a CPU address (`$8000-$FFFF`, or from `$6000` where the program
+    /// reaches there) to a PRG offset.
     fn prg_offset(&self, addr: u16) -> Option<usize> {
-        if self.bankswitched {
-            let slot = ((addr - 0x8000) >> 12) as usize; // 0..=7
-            let bank = self.banks[slot] as usize;
-            let off = bank * 0x1000 + (addr as usize & 0x0FFF);
-            (off < self.prg.len()).then_some(off)
+        let off = if self.bankswitched {
+            let within = usize::from(addr & 0x0FFF);
+            match &self.fds_image {
+                Some(image) => self.fds_page(image.len() / 0x1000, addr)? * 0x1000 + within,
+                None => {
+                    usize::from(self.banks[usize::from((addr - 0x8000) >> 12)]) * 0x1000 + within
+                }
+            }
         } else {
-            // Linear image loaded at `load_addr`.
-            let base = self.load_addr as usize;
-            let a = addr as usize;
-            (a >= base)
-                .then(|| a - base)
-                .filter(|&o| o < self.prg.len())
+            // One piece: from `$6000` on an FDS tune, else from the load address.
+            let base = if self.fds_image.is_some() {
+                0x6000
+            } else {
+                self.load_addr
+            };
+            usize::from(addr.checked_sub(base)?)
+        };
+        (off < self.prg.len()).then_some(off)
+    }
+
+    /// The page of [`Self::prg`] an FDS tune with banks has at `addr`, of which the
+    /// first `file` are the file's banks.
+    ///
+    /// `nesdev_wiki/NSF.xhtml` lets a player do this in more than one way ("Some [...] will
+    /// treat this like bankswitched RAM, and some [...] as a copy into RAM") and
+    /// warns tunes not to rely on either. This one is bankswitched RAM, as "hardware
+    /// players are more likely to use", without what can destroy a tune:
+    ///
+    /// - `$6000-$7FFF` starts on the same banks as `$E000-$FFFF`, and where the
+    ///   header leaves them 0, as bank 0 at `$8000`. A write there would change the
+    ///   code. So each slot has a page of its own until the tune sets its register.
+    /// - A bank past the file's end is the slot's own page, blank.
+    fn fds_page(&self, file: usize, addr: u16) -> Option<usize> {
+        let slot = usize::from((addr - 0x6000) >> 12);
+        let bank = match slot {
+            0 | 1 => self.fds_banks[slot],
+            _ => Some(self.banks[slot - 2]),
+        };
+        bank.map(usize::from)
+            .filter(|&bank| bank < file)
+            .or_else(|| (slot < FDS_SLOTS).then_some(file + slot))
+    }
+
+    /// A bank register of an FDS tune changes: a slot that goes past the file's end
+    /// gets a blank page. Setting the same bank again keeps what was written.
+    fn blank_fds_page(&mut self, slot: usize, old: Option<u8>, new: u8) {
+        if let Some(image) = &self.fds_image
+            && slot < FDS_SLOTS
+            && old != Some(new)
+            && usize::from(new) * 0x1000 >= image.len()
+        {
+            self.prg[image.len() + slot * 0x1000..][..0x1000].fill(0);
+        }
+    }
+
+    /// An FDS tune's RAM as a song finds it.
+    fn load_fds_ram(&mut self) {
+        let Some(image) = &self.fds_image else {
+            return;
+        };
+        let mut prg = image.to_vec();
+        if self.bankswitched {
+            prg.resize(image.len() + FDS_SLOTS * 0x1000, 0);
+            for slot in 0..2 {
+                let from = usize::from(self.initial_banks[6 + slot]) * 0x1000;
+                if from < image.len() {
+                    prg.copy_within(from..from + 0x1000, image.len() + slot * 0x1000);
+                }
+            }
+        }
+        self.prg = prg.into_boxed_slice();
+    }
+
+    /// An FDS tune's RAM, `$6000-$DFFF`: "this area is writable when the FDS
+    /// expansion is enabled".
+    fn write_fds_ram(&mut self, addr: u16, value: u8) {
+        if self.fds_image.is_some()
+            && let Some(off) = self.prg_offset(addr)
+        {
+            self.prg[off] = value;
         }
     }
 }
 
 impl Mapper for NsfMapper {
     fn caps(&self) -> MapperCaps {
-        // Base 60-Hz NSF (no expansion audio): no per-cycle hooks, no IRQ, no
-        // synthesis — same as before (`MapperCaps::NONE`). Expansion audio adds
-        // the CPU-cycle clock (oscillators, and since v3.7.4 the MMC5's own
-        // envelope/length frame divider) and audio mixing. No chip takes the
-        // 2A03 frame events any more, so the frame-event hook is off. A
-        // non-60-Hz file adds the CPU-cycle clock (to advance the play-timer)
-        // + the IRQ source.
-        let timer = self.play_period_cycles.is_some();
-        let exp = self.exp_audio.is_some();
+        // The CPU-cycle clock counts the play period and drives the expansion
+        // chips (the MMC5's envelope and length divider too, so no chip takes the
+        // 2A03's frame events). Only the driver from before v3.8.0 used an IRQ.
         MapperCaps {
-            cpu_cycle_hook: exp || timer,
-            audio: exp,
+            cpu_cycle_hook: true,
+            audio: self.exp_audio.is_some(),
             frame_event_hook: false,
-            irq_source: timer,
+            irq_source: self.legacy_period.is_some(),
         }
     }
 
@@ -707,28 +920,37 @@ impl Mapper for NsfMapper {
         }
         match addr {
             // Synthetic driver image.
-            a if (DRIVER_BASE..DRIVER_BASE + 0x50).contains(&a) => {
-                self.driver[(a - DRIVER_BASE) as usize]
-            }
+            a if driver_image(a) => self.driver[usize::from(a - DRIVER_BASE)],
+            REG_DUE => u8::from(self.play_due) << 7,
             // A non-bankswitched NSF may load its program into `$6000-$7FFF`
             // (allowed: `load_addr >= 0x6000`). Serve the program there first,
             // falling back to WRAM only where it doesn't reach (gemini #44).
             0x6000..=0x7FFF => {
-                if !self.bankswitched
+                if (!self.bankswitched || self.fds_image.is_some())
                     && let Some(off) = self.prg_offset(addr)
                 {
                     return self.prg[off];
                 }
+                if self.fds_image.is_some() {
+                    return 0;
+                }
                 self.wram[(addr - 0x6000) as usize]
             }
             // Interrupt vectors point at the driver, overriding any PRG bytes.
-            0xFFFA => (DRIVER_NMI_ENTRY & 0xFF) as u8,
-            0xFFFB => (DRIVER_NMI_ENTRY >> 8) as u8,
-            0xFFFC => (DRIVER_INIT_ENTRY & 0xFF) as u8,
-            0xFFFD => (DRIVER_INIT_ENTRY >> 8) as u8,
-            0xFFFE => (DRIVER_IRQ_ENTRY & 0xFF) as u8,
-            0xFFFF => (DRIVER_IRQ_ENTRY >> 8) as u8,
-            0x8000..=0xFFFF => self.prg_offset(addr).map_or(0, |o| self.prg[o]),
+            0xFFFA..=0xFFFF => {
+                let vector = match (addr, self.legacy) {
+                    (0xFFFC | 0xFFFD, _) => DRIVER_RESET,
+                    (_, false) => DRIVER_RTI,
+                    (0xFFFA | 0xFFFB, true) => LEGACY_NMI,
+                    (_, true) => LEGACY_IRQ,
+                };
+                vector.to_le_bytes()[usize::from(addr & 1)]
+            }
+            0x8000..=0xFFFF => self.prg_offset(addr).map_or(0, |o| match &self.fds_image {
+                // Not RAM, so never what was written to the same bank elsewhere.
+                Some(image) if addr >= 0xE000 => image[o],
+                _ => self.prg[o],
+            }),
             _ => 0,
         }
     }
@@ -738,25 +960,43 @@ impl Mapper for NsfMapper {
             // 4 KiB bank registers for $8000-$FFFF (take priority over any
             // expansion-audio window — base NSFs bank only through here).
             0x5FF8..=0x5FFF if self.bankswitched => {
-                self.banks[(addr - 0x5FF8) as usize] = value;
+                let slot = usize::from(addr - 0x5FF8);
+                self.blank_fds_page(slot + 2, Some(self.banks[slot]), value);
+                self.banks[slot] = value;
             }
-            // Non-60-Hz play-timer control (the timer-mode driver writes these;
-            // the standard driver never does, and they collide with no
-            // expansion-audio register). `$5FF0` = arm (init finished, start
-            // counting); `$5FF1` = acknowledge the level-triggered timer IRQ.
-            0x5FF0 => {
-                self.timer_enabled = true;
-                self.play_cycle_counter = 0;
+            // "Two additional registers at $5FF6 and $5FF7 control the banks
+            // $6000-6FFF and $7000-7FFF respectively", on an FDS tune.
+            0x5FF6..=0x5FF7 if self.bankswitched && self.fds_image.is_some() => {
+                let slot = usize::from(addr - 0x5FF6);
+                self.blank_fds_page(slot, self.fds_banks[slot], value);
+                self.fds_banks[slot] = Some(value);
+            }
+            // Not for a tune under the old driver: the address meant nothing then.
+            REG_START if !self.legacy => {
+                self.play_started = true;
+                self.play_phase = 0;
+            }
+            REG_DUE => self.play_due = false,
+            REG_PREPARE => self.prepare_tune(),
+            // The timer of the driver from before v3.8.0: `$5FF0` arms it, `$5FF1`
+            // acknowledges its IRQ.
+            0x5FF0 if self.legacy => {
+                self.legacy_counter = 0;
                 self.irq_pending = false;
             }
-            0x5FF1 => self.irq_pending = false,
+            0x5FF1 if self.legacy => self.irq_pending = false,
+            0x6000..=0x7FFF if self.fds_image.is_some() => self.write_fds_ram(addr, value),
             0x6000..=0x7FFF => self.wram[(addr - 0x6000) as usize] = value,
             _ => {
-                // Route everything else to the expansion-audio chips. For a
-                // base-2A03 NSF (`exp_audio == None`) this is a no-op, so the
-                // behaviour is unchanged.
-                if let Some(exp) = self.exp_audio.as_mut() {
-                    exp.cpu_write(addr, value);
+                // Everything else is the expansion chips', where there are any. An
+                // FDS tune's RAM takes what no chip did: the page lets a player
+                // keep another chip's register writes out of it.
+                let taken = self
+                    .exp_audio
+                    .as_mut()
+                    .is_some_and(|exp| exp.cpu_write(addr, value));
+                if !taken && (0x8000..=0xDFFF).contains(&addr) {
+                    self.write_fds_ram(addr, value);
                 }
             }
         }
@@ -776,12 +1016,15 @@ impl Mapper for NsfMapper {
             if !(0x4020..=0x5FFF).contains(&addr) {
                 return false;
             }
-            if (DRIVER_BASE..DRIVER_BASE + 0x50).contains(&addr) {
+            if driver_image(addr) || addr == REG_DUE {
                 return false;
             }
-            // Expansion-audio read ports (N163 `$4800-$4FFF`, MMC5 `$5015`) are
-            // mapped when those chips are present (real bytes, not open bus).
-            if self.exp_audio.is_some() && ((0x4800..=0x4FFF).contains(&addr) || addr == 0x5015) {
+            // The expansion chips' read ports are mapped when the chip is there.
+            if self
+                .exp_audio
+                .as_ref()
+                .is_some_and(|exp| exp.drives_read(addr))
+            {
                 return false;
             }
             true
@@ -792,16 +1035,19 @@ impl Mapper for NsfMapper {
         if let Some(exp) = self.exp_audio.as_mut() {
             exp.clock();
         }
-        // Non-60-Hz play-timer: once armed by the driver's `$5FF0` write, count
-        // CPU cycles and raise the (level-triggered) IRQ line every `period`
-        // cycles. It stays asserted until the driver's `$5FF1` ack, mirroring
-        // the MMC3/FME-7 mapper-IRQ discipline the bus already polls.
-        if let Some(period) = self.play_period_cycles
-            && self.timer_enabled
+        if self.play_started {
+            self.play_phase += 1_000_000;
+            if self.play_phase >= self.play_period {
+                self.play_phase -= self.play_period;
+                self.play_due = true;
+            }
+        }
+        if self.legacy
+            && let Some(period) = self.legacy_period
         {
-            self.play_cycle_counter += 1;
-            if self.play_cycle_counter >= period {
-                self.play_cycle_counter = 0;
+            self.legacy_counter += 1;
+            if self.legacy_counter >= period {
+                self.legacy_counter = 0;
                 self.irq_pending = true;
             }
         }
@@ -845,81 +1091,205 @@ impl Mapper for NsfMapper {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        // v1: version + song + 8 bank regs + WRAM.
-        // v2 (G2/G3): appends a 1-byte expansion-audio presence tail when
-        // expansion audio is present. A base-2A03 NSF writes v1, so both are
-        // current; which one a file must carry follows from its `$07B` header.
-        let has_exp = self.exp_audio.is_some();
-        let version = if has_exp { 2u8 } else { 1u8 };
-        let mut out = Vec::with_capacity(2 + 8 + self.wram.len() + usize::from(has_exp));
-        out.push(version);
+        // v1: version(1) + song(1) + bank registers(8) + work RAM(8 KiB).
+        // v2 (a file with expansion audio): the same + chips present(1).
+        // v3 (v3.8.0, every file): the v1 layout, then
+        //   $5FF6-$5FF7 banks(2) + flags(1) + play phase(8) + old driver's
+        //   counter(4) + chips present(1) + the chips' own state
+        //   ([`NsfExpansion::save_state`]) + on an FDS tune its RAM, to the end.
+        let mut out = Vec::with_capacity(STATE_V3_FIXED + self.wram.len());
+        out.push(3);
         out.push(self.current_song);
         out.extend_from_slice(&self.banks);
         out.extend_from_slice(self.wram.as_ref());
+        out.extend(self.fds_banks.map(|bank| bank.unwrap_or(0)));
+        out.push(
+            u8::from(self.play_started)
+                | u8::from(self.play_due) << 1
+                | u8::from(self.legacy) << 2
+                | u8::from(self.irq_pending) << 3
+                | u8::from(self.fds_banks[0].is_some()) << 4
+                | u8::from(self.fds_banks[1].is_some()) << 5,
+        );
+        out.extend_from_slice(&self.play_phase.to_le_bytes());
+        out.extend_from_slice(&self.legacy_counter.to_le_bytes());
         if let Some(exp) = self.exp_audio.as_ref() {
             exp.save_state(&mut out);
+        } else {
+            out.push(0);
+        }
+        if self.fds_image.is_some() {
+            out.extend_from_slice(&self.prg);
         }
         out
     }
 
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError> {
+        // v1 is a base-2A03 file's and v2 an expansion file's, up to v3.7.6; only
+        // the one that matches this file loads (ADR 0042).
         let version = data.first().copied().unwrap_or(0);
-        // The version this file writes, from its expansion chips: v1 for a
-        // base-2A03 NSF, v2 with expansion audio. Until v2.9.8 either was
-        // accepted on either file, so a pre-v1.7.0 v1 blob loaded on an
-        // expansion NSF; only the matching one loads now (ADR 0042).
-        let own = if self.exp_audio.is_some() { 2 } else { 1 };
-        if version != own {
+        let old = if self.exp_audio.is_some() { 2 } else { 1 };
+        if version == 3 {
+            self.load_v3(data)?;
+        } else if version == old {
+            self.load_legacy(data)?;
+        } else {
             return Err(MapperError::UnsupportedVersion(version));
         }
-        let core_len = 2 + 8 + self.wram.len();
-        // v1 must match exactly; v2 carries a 1-byte expansion tail.
-        let expected = core_len + usize::from(version == 2);
+        // A corrupt state must not name a song the file does not have.
+        self.current_song = data[1].min(self.total_songs.saturating_sub(1));
+        self.banks.copy_from_slice(&data[2..10]);
+        self.build_driver();
+        Ok(())
+    }
+}
+
+/// Whether the driver's images cover `addr`.
+fn driver_image(addr: u16) -> bool {
+    addr.checked_sub(DRIVER_BASE)
+        .is_some_and(|off| usize::from(off) < DRIVER_LEN)
+}
+
+/// The 4 KiB slots of an FDS tune's RAM, `$6000-$DFFF`.
+const FDS_SLOTS: usize = 8;
+
+/// Length of a v1 state, and of what v3 has besides the work RAM, the chips and an
+/// FDS tune's RAM.
+const STATE_V1_LEN: usize = 2 + 8 + 0x2000;
+const STATE_V3_FIXED: usize = 2 + 8 + 2 + 1 + 8 + 4 + 1;
+
+impl NsfMapper {
+    /// A v3 state but for the song and the banks. Changes nothing if it refuses.
+    fn load_v3(&mut self, data: &[u8]) -> Result<(), MapperError> {
+        let short = |expected| MapperError::WrongLength {
+            expected,
+            got: data.len(),
+        };
+        let chips_at = STATE_V1_LEN + 2 + 1 + 8 + 4;
+        let Some(chips) = data.get(chips_at..).filter(|c| !c.is_empty()) else {
+            return Err(short(chips_at + 1));
+        };
+        let mut exp = NsfExpansion::from_bits(self.expansion);
+        let used = match exp.as_mut() {
+            Some(exp) => exp.load_state(chips)?,
+            None if chips[0] == 0 => 1,
+            None => return Err(wrong_chips(chips[0], 0)),
+        };
+        let play_phase = u64::from_le_bytes(
+            data[STATE_V1_LEN + 3..STATE_V1_LEN + 11]
+                .try_into()
+                .expect("eight bytes"),
+        );
+        let legacy_counter = u32::from_le_bytes(
+            data[STATE_V1_LEN + 11..chips_at]
+                .try_into()
+                .expect("four bytes"),
+        );
+        let flags = data[STATE_V1_LEN + 2];
+        let [started, due, legacy, irq] = [0x01, 0x02, 0x04, 0x08].map(|bit| flags & bit != 0);
+        // Only what the player can be in. Each clock's count is 0 unless it runs, and
+        // below its period. The old driver never ran on the PAL console
+        // ([`Self::load_legacy`]), nor with the new clock.
+        let old_period = self.legacy_period.filter(|_| legacy);
+        let fds_banks = [0, 1].map(|slot| {
+            let bank = data[STATE_V1_LEN + slot];
+            (flags & 0x10 << slot != 0).then_some(bank).ok_or(bank)
+        });
+        let fds_banked = self.bankswitched && self.fds_image.is_some();
+        let possible = flags & 0xC0 == 0
+            && fds_banks
+                .iter()
+                .all(|bank| bank.map_or_else(|b| b == 0, |_| fds_banked))
+            && !(legacy && (self.pal || started))
+            && (started || !due)
+            && !(irq && old_period.is_none())
+            && play_phase < if started { self.play_period } else { 1 }
+            && legacy_counter < old_period.unwrap_or(1);
+        if !possible {
+            return Err(MapperError::Invalid(format!(
+                "NSF player state: flags {flags:#04x}, counts {play_phase} and {legacy_counter}"
+            )));
+        }
+        let ram = &chips[used..];
+        let ram_len = self.fds_image.as_ref().map_or(0, |_| self.prg.len());
+        if ram.len() != ram_len {
+            return Err(short(chips_at + used + ram_len));
+        }
+        self.wram.copy_from_slice(&data[10..STATE_V1_LEN]);
+        self.fds_banks = fds_banks.map(Result::ok);
+        self.play_started = started;
+        self.play_due = due;
+        self.legacy = legacy;
+        self.irq_pending = irq;
+        self.play_phase = play_phase;
+        self.legacy_counter = legacy_counter;
+        self.exp_audio = exp;
+        if self.fds_image.is_some() {
+            self.prg = ram.into();
+        }
+        Ok(())
+    }
+
+    /// A v1 or v2 state but for the song and the banks: the CPU is in the driver of
+    /// that time, which then runs on until the next reset or track change. The
+    /// expansion chips were not in it, so they start silent, and the play timer's
+    /// phase was not either, so it starts over, as they did then.
+    ///
+    /// Not for a PAL tune. It ran on the NTSC console then, and the rest of the state
+    /// is that console's: it would leave a PAL CPU with an NTSC picture unit.
+    fn load_legacy(&mut self, data: &[u8]) -> Result<(), MapperError> {
+        if self.pal {
+            return Err(MapperError::Invalid(
+                "this state is of a PAL tune on the NTSC console (v3.7.6 or earlier)".into(),
+            ));
+        }
+        let expected = STATE_V1_LEN + usize::from(data[0] == 2);
         if data.len() != expected {
             return Err(MapperError::WrongLength {
                 expected,
                 got: data.len(),
             });
         }
-        // Clamp on restore: a corrupt save-state must not feed an out-of-range
-        // song index into `build_driver` (valid round-trips are unaffected, since
-        // `set_song` already keeps `current_song < total_songs`).
-        self.current_song = data[1].min(self.total_songs.saturating_sub(1));
-        self.banks.copy_from_slice(&data[2..10]);
-        self.wram.copy_from_slice(&data[10..core_len]);
-        // The expansion-audio chips are reconstructed from the (immutable)
-        // `$07B` bitfield; the v2 presence byte is self-describing but does
-        // not carry oscillator phase, so we rebuild the chips fresh. Live
-        // synthesis re-converges from the next register write (the correct
-        // behaviour for a paused/restored NSF — see `NsfExpansion::save_state`).
-        self.exp_audio = NsfExpansion::from_bits(self.expansion);
-        // Consume the v2 expansion tail (round-trips with `save_state`). The
-        // byte only carries which chips were present, so we validate it against
-        // the chips rebuilt from `$07B` rather than discarding it; a mismatch
-        // means the tail describes a different chip set than this ROM's header.
-        if version == 2 {
-            let tail = data[core_len];
-            let rebuilt = self
-                .exp_audio
-                .as_ref()
-                .map_or(0, NsfExpansion::presence_bits);
-            if tail != rebuilt {
-                return Err(MapperError::Invalid(format!(
-                    "NSF v2 expansion presence tail {tail:#04x} disagrees with the $07B bitfield {rebuilt:#04x}"
-                )));
-            }
+        let exp = NsfExpansion::from_bits(self.expansion);
+        if let Some(exp) = exp.as_ref()
+            && exp.presence_bits() != data[STATE_V1_LEN]
+        {
+            return Err(wrong_chips(data[STATE_V1_LEN], exp.presence_bits()));
         }
-        // Non-60-Hz play-timer runtime is not serialized (the sub-period counter
-        // phase is inaudible across a restore, so the save-state format is
-        // unchanged for both standard and timer files). A restored timer file
-        // was already past `init`, so re-arm it; a standard file leaves these
-        // inert (`play_period_cycles` is `None`).
-        self.timer_enabled = self.play_period_cycles.is_some();
-        self.play_cycle_counter = 0;
+        let wram = &data[10..STATE_V1_LEN];
+        if let Some(image) = &self.fds_image {
+            // `$6000-$7FFF` was work RAM apart from the program: the two slots' own
+            // pages, or, in one piece, what the program leaves free.
+            let mut prg = image.to_vec();
+            if self.bankswitched {
+                prg.extend_from_slice(wram);
+                prg.resize(image.len() + FDS_SLOTS * 0x1000, 0);
+                self.fds_banks = [None; 2];
+            } else {
+                // Before the program, and after it.
+                let start = usize::from(self.load_addr - 0x6000).min(wram.len());
+                let end = (start + self.program_len).min(wram.len());
+                prg[..start].copy_from_slice(&wram[..start]);
+                prg[end..wram.len()].copy_from_slice(&wram[end..]);
+            }
+            self.prg = prg.into_boxed_slice();
+        }
+        self.wram.copy_from_slice(wram);
+        self.exp_audio = exp;
+        self.play_started = false;
+        self.play_due = false;
+        self.play_phase = 0;
+        self.legacy = true;
+        self.legacy_counter = 0;
         self.irq_pending = false;
-        self.build_driver();
         Ok(())
     }
+}
+
+pub(crate) fn wrong_chips(found: u8, expected: u8) -> MapperError {
+    MapperError::Invalid(format!(
+        "NSF state with expansion chips {found:#04x} for a file with {expected:#04x}"
+    ))
 }
 
 #[cfg(test)]
@@ -1013,36 +1383,34 @@ mod tests {
         assert!(parse_nsf(&f).is_err());
     }
 
+    fn vectors(m: &mut NsfMapper) -> [u16; 3] {
+        [0xFFFAu16, 0xFFFC, 0xFFFE].map(|a| u16::from_le_bytes([m.cpu_read(a), m.cpu_read(a + 1)]))
+    }
+
     #[test]
     fn driver_vectors_point_into_driver() {
         let nsf = parse_nsf(&synth_nsf()).expect("valid nsf");
         let mut m = NsfMapper::new(&nsf);
-        // Reset vector -> driver init entry.
-        let lo = m.cpu_read(0xFFFC);
-        let hi = m.cpu_read(0xFFFD);
-        assert_eq!(u16::from(lo) | (u16::from(hi) << 8), DRIVER_INIT_ENTRY);
-        // NMI vector -> driver NMI entry.
-        let lo = m.cpu_read(0xFFFA);
-        let hi = m.cpu_read(0xFFFB);
-        assert_eq!(u16::from(lo) | (u16::from(hi) << 8), DRIVER_NMI_ENTRY);
-        // The driver's JSR init operand encodes init_addr ($8000). At +$0E
-        // since v3.6.0, which put the `$4017` frame-IRQ write before it.
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0E), 0x20);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0F), 0x00);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x10), 0x80);
-        // ...and the frame IRQ is inhibited before init runs.
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x09), 0x8E);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0A), 0x17);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0B), 0x40);
+        assert_eq!(vectors(&mut m), [DRIVER_RTI, DRIVER_RESET, DRIVER_RTI]);
+        assert_eq!(m.cpu_read(DRIVER_RTI), 0x40);
+        // The jumps and calls land where the listing says: JSR init and play,
+        // JMP to the wait.
+        for (at, target) in [(0x5191, 0x8000), (0x519F, 0x8003), (0x51A2, 0x5197)] {
+            let op = [0u16, 1, 2].map(|i| m.cpu_read(at + i));
+            assert!(matches!(op[0], 0x20 | 0x4C), "${at:04X}");
+            assert_eq!(u16::from_le_bytes([op[1], op[2]]), target, "${at:04X}");
+        }
     }
 
     #[test]
     fn track_select_patches_driver_and_clamps() {
         let nsf = parse_nsf(&synth_nsf()).expect("valid nsf");
         let mut m = NsfMapper::new(&nsf);
+        let operand = DRIVER_BASE + 0x8C;
+        assert_eq!(m.cpu_read(operand - 1), 0xA9, "LDA #song");
         m.set_song(2);
         assert_eq!(m.current_song(), 2);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x06), 2);
+        assert_eq!(m.cpu_read(operand), 2);
         // Clamp: only 3 songs (0..=2), so 9 -> 2.
         m.set_song(9);
         assert_eq!(m.current_song(), 2);
@@ -1051,10 +1419,10 @@ mod tests {
     #[cfg(feature = "mapper-audio")]
     #[test]
     fn a_restore_leaves_no_fds_sound_behind() {
-        // The expansion chips are not in an NSF state: a load rebuilds them, so
-        // no volume of the running tune (nor the gain its output had latched)
-        // may survive it, and the next register write sounds as it would on a
-        // file just opened.
+        // A load puts every chip register back, so no volume of the running tune
+        // (nor the gain its output had latched) may survive one of a state from
+        // before it, and the next register write sounds as it would on a file just
+        // opened.
         let mut file = synth_nsf();
         file[0x7B] = 0x04; // FDS
         let play = |m: &mut NsfMapper| {
@@ -1096,41 +1464,299 @@ mod tests {
         assert_eq!(m2.cpu_read(0x6000), 0xAB);
     }
 
+    /// Every chip, and the player's own counters, come back from a state.
     #[test]
-    fn expansion_save_state_round_trips_v2_tail() {
-        // An NSF declaring VRC6 expansion audio ($07B bit0) emits a v2 blob with
-        // the 1-byte presence tail; load_state must consume + validate it (round
-        // trip), not error or leave bytes unread.
-        let mut f = synth_nsf();
-        f[0x7B] = 0x01; // EXP_VRC6
-        let nsf = parse_nsf(&f).expect("valid expansion nsf");
-        let mut m = NsfMapper::new(&nsf);
-        assert!(m.exp_audio.is_some(), "VRC6 expansion must be present");
-        m.set_song(2);
-        m.cpu_write(0x6000, 0xCD);
-        let blob = m.save_state();
-        assert_eq!(blob.first().copied(), Some(2u8), "expansion NSF is v2");
-        let mut m2 = NsfMapper::new(&nsf);
-        m2.load_state(&blob).expect("v2 round trip");
-        assert_eq!(m2.current_song(), 2);
-        assert_eq!(m2.cpu_read(0x6000), 0xCD);
-        assert!(
-            m2.exp_audio.is_some(),
-            "expansion rebuilt from $07B on load"
-        );
+    fn save_state_keeps_every_chip_and_the_play_phase() {
+        for chip in [0x01u8, 0x02, 0x04, 0x08, 0x10, 0x20, 0x3F] {
+            let mut f = synth_nsf();
+            f[0x7B] = chip;
+            f.resize(0x80 + 0x2000, 0);
+            let nsf = parse_nsf(&f).expect("valid nsf");
+            let mut m = NsfMapper::new(&nsf);
+            m.cpu_write(REG_PREPARE, 0);
+            m.cpu_write(REG_START, 0);
+            for (addr, value) in [
+                (0x9000u16, 0x7Fu8),
+                (0x9001, 0x35),
+                (0x9002, 0x81),
+                (0x9010, 0x30),
+                (0x9030, 0x21),
+                (0x4089, 0x80),
+                (0x4041, 0x2A),
+                (0x4089, 0x00),
+                (0x4080, 0x95),
+                (0x4082, 0x40),
+                (0x4083, 0x04),
+                (0x5015, 0x01),
+                (0x5003, 0x12),
+                (0x5205, 7),
+                (0x5C01, 0x5A),
+                (0xF800, 0x85),
+                (0x4800, 0x42),
+                (0xC000, 0x08),
+                (0xE000, 0x0F),
+                (0x6123, 0xAB),
+            ] {
+                m.cpu_write(addr, value);
+            }
+            for _ in 0..40_001 {
+                m.notify_cpu_cycle();
+            }
+            assert!(m.play_due);
+            // In the middle of an FDS wave, so the output still has the gain before;
+            // and the VRC7's silence bit, where no 5B takes the write.
+            m.cpu_write(0x4080, 0x85);
+            m.cpu_write(0xE000, 0x40);
+            let blob = m.save_state();
+            assert_eq!(blob[0], 3);
+            let mut m2 = NsfMapper::new(&nsf);
+            assert_ne!(m2.save_state(), blob);
+            m2.load_state(&blob).expect("its own state loads");
+            assert_eq!(m2.save_state(), blob, "chips {chip:#04x}");
+            for _ in 0..3000 {
+                m.notify_cpu_cycle();
+                m2.notify_cpu_cycle();
+                assert_eq!(m.mix_audio(), m2.mix_audio(), "chips {chip:#04x}");
+            }
+            // A damaged one is refused and changes nothing.
+            let running = m2.save_state();
+            let mut bad = vec![blob[..blob.len() - 1].to_vec(), [&blob[..], &[0]].concat()];
+            for at in [STATE_V1_LEN + 2 + 1 + 8 + 4, STATE_V1_LEN + 10] {
+                bad.push(blob.clone());
+                bad.last_mut().expect("pushed")[at] ^= 0x80;
+            }
+            for (case, bad) in bad.iter().enumerate() {
+                assert!(
+                    m2.load_state(bad).is_err(),
+                    "chips {chip:#04x}, case {case}"
+                );
+                assert_eq!(m2.save_state(), running);
+            }
+        }
     }
 
+    /// A state from v3.7.6 or earlier: its CPU is in the driver of that time, so that
+    /// image and its vectors come back with it, until the next song.
     #[test]
-    fn expansion_load_state_rejects_corrupt_presence_tail() {
-        // A v2 blob whose presence tail disagrees with the $07B bitfield is a
-        // corrupt save-state and must be rejected rather than silently accepted.
+    fn a_state_from_before_v3_8_0_brings_its_driver() {
+        /// Header bytes, version, the NMI or IRQ entry's JSR play.
+        type Case = (&'static [(usize, u8)], u8, u16);
+        let cases: [Case; 4] = [
+            (&[], 1, LEGACY_NMI + 5),
+            (&[(0x6E, 0x20), (0x6F, 0x4E)], 1, LEGACY_IRQ + 8),
+            (&[(0x7A, 2)], 1, LEGACY_IRQ + 8),
+            (&[(0x7B, 4), (0x70, 1)], 2, LEGACY_NMI + 5),
+        ];
+        for (header, version, call) in cases {
+            let mut f = synth_nsf();
+            for &(at, value) in header {
+                f[at] = value;
+            }
+            let nsf = parse_nsf(&f).expect("valid nsf");
+            let mut old = vec![version, 1];
+            old.extend_from_slice(&nsf.initial_banks);
+            old.resize(STATE_V1_LEN, 0);
+            old[10 + 0x1234] = 0xAB;
+            if version == 2 {
+                old.push(0x04);
+            }
+            let mut m = NsfMapper::new(&nsf);
+            m.cpu_write(REG_START, 0);
+            m.load_state(&old).expect("an old state loads");
+            assert_eq!(m.current_song(), 1);
+            assert_eq!(vectors(&mut m), [LEGACY_NMI, DRIVER_RESET, LEGACY_IRQ]);
+            assert_eq!(m.cpu_read(0x7234), 0xAB);
+            let play = [0u16, 1, 2].map(|i| m.cpu_read(call + i));
+            assert_eq!(play, [0x20, 0x03, 0x80], "{header:?}");
+            // Its timer, for a tune that had one: 20,000 us, or the 19,997 us a dual
+            // tune was given, in NTSC cycles.
+            let period = match header.first() {
+                Some((0x6E, _)) => Some(35_795),
+                Some((0x7A, _)) => Some(35_790),
+                _ => None,
+            };
+            assert_eq!(m.legacy_period, period);
+            let cycles = (1..=40_000).find(|_| {
+                m.notify_cpu_cycle();
+                m.irq_pending()
+            });
+            assert_eq!(cycles, period);
+            assert!(!m.play_due, "only one of the two clocks runs");
+            m.cpu_write(0x5FF1, 0);
+            assert!(!m.irq_pending());
+            // It survives a state of today's, and ends with the next song.
+            let again = m.save_state();
+            let mut m2 = NsfMapper::new(&nsf);
+            m2.load_state(&again).expect("loads");
+            assert_eq!(vectors(&mut m2)[0], LEGACY_NMI);
+            assert_eq!(m2.cpu_read(0x7234), 0xAB);
+            assert_eq!(m2.save_state(), again);
+            m2.cpu_write(REG_PREPARE, 0);
+            assert_eq!(vectors(&mut m2)[0], DRIVER_RTI);
+            assert_eq!(m2.cpu_read(0x7234), 0);
+        }
+        // A PAL tune's is of another console.
+        let mut pal = synth_nsf();
+        pal[0x7A] = 1;
+        let mut m = NsfMapper::new(&parse_nsf(&pal).expect("valid nsf"));
+        let mut old = vec![0u8; STATE_V1_LEN];
+        old[0] = 1;
+        assert!(matches!(m.load_state(&old), Err(MapperError::Invalid(_))));
+        // The version has to be the file's.
+        let mut m = NsfMapper::new(&parse_nsf(&synth_nsf()).expect("valid nsf"));
+        for version in [0, 2, 4] {
+            let mut blob = vec![0u8; STATE_V1_LEN];
+            blob[0] = version;
+            assert!(matches!(
+                m.load_state(&blob),
+                Err(MapperError::UnsupportedVersion(_))
+            ));
+        }
+    }
+
+    /// A state is untrusted. Every combination of the flags byte, against a tune with
+    /// the old timer, one without, and a PAL one: what loads is exactly what the
+    /// player can be in, and a refusal leaves it as it was.
+    #[test]
+    fn a_state_with_impossible_flags_is_refused() {
+        for (header, timer, pal) in [
+            (&[][..], false, false),
+            (&[(0x6E, 0x20), (0x6F, 0x4E)][..], true, false),
+            (&[(0x7A, 1)][..], true, true),
+            (&[(0x7B, EXP_FDS), (0x70, 1)][..], false, false),
+        ] {
+            let banked = header[..].first() == Some(&(0x7B, EXP_FDS));
+            let mut f = synth_nsf();
+            for &(at, value) in header {
+                f[at] = value;
+            }
+            let nsf = parse_nsf(&f).expect("valid nsf");
+            let load = |flags: u8, phase: u64, counter: u32| {
+                let mut blob = NsfMapper::new(&nsf).save_state();
+                blob[1] = 2;
+                blob[10] = 0xAB;
+                blob[STATE_V1_LEN + 2] = flags;
+                blob[STATE_V1_LEN + 3..][..8].copy_from_slice(&phase.to_le_bytes());
+                blob[STATE_V1_LEN + 11..][..4].copy_from_slice(&counter.to_le_bytes());
+                let mut m = NsfMapper::new(&nsf);
+                m.cpu_write(0x6001, 0x77);
+                let before = m.save_state();
+                let loaded = m.load_state(&blob);
+                let expected = if loaded.is_ok() { blob } else { before };
+                assert_eq!(m.save_state(), expected, "{flags:#04x}");
+                loaded.is_ok()
+            };
+            for flags in 0..=0xFFu8 {
+                // Bits 4 and 5: the tune has set $5FF6, $5FF7.
+                let possible = (banked || flags & 0x30 == 0)
+                    && match flags & !0x30 {
+                        // Before INIT returns; after it; with a PLAY due.
+                        0b0000 | 0b0001 | 0b0011 => true,
+                        // The old driver, and its timer's IRQ.
+                        0b0100 => !pal,
+                        0b1100 => timer && !pal,
+                        _ => false,
+                    };
+                assert_eq!(load(flags, 0, 0), possible, "{header:?} {flags:#04x}");
+            }
+            // The two counts: each only while its clock runs, and below its period.
+            assert!(load(1, 12_345, 0));
+            assert!(!load(0, 12_345, 0));
+            assert!(!load(1, u64::MAX, 0));
+            assert!(!load(1, 0, 1));
+            assert_eq!(load(4, 0, 35_794), timer && !pal);
+            assert!(!load(4, 0, 35_795));
+        }
+    }
+
+    /// "Writes may be mirrored if the same bank is used in multiple places [...] It is
+    /// a side effect, not a supported feature": not here, as far as the tune did not
+    /// map the bank twice itself. And a bank past the file's end is blank RAM.
+    #[test]
+    fn an_fds_tunes_ram_is_apart_from_its_code() {
+        // Five banks, each filled with $B0 and its number; the header maps bank 0 at
+        // $6000, $7000, $8000, $E000 and $F000, as one that leaves $076/$077 out does.
         let mut f = synth_nsf();
-        f[0x7B] = 0x01; // EXP_VRC6
-        let nsf = parse_nsf(&f).expect("valid expansion nsf");
+        f[0x7B] = EXP_FDS;
+        f[0x71..0x74].copy_from_slice(&[1, 2, 3]);
+        f.truncate(0x80);
+        for bank in 0xB0..0xB5 {
+            f.resize(f.len() + 0x1000, bank);
+        }
+        let nsf = parse_nsf(&f).expect("valid nsf");
         let mut m = NsfMapper::new(&nsf);
-        let mut blob = m.save_state();
-        *blob.last_mut().expect("tail byte") ^= 0x80; // flip a presence bit
-        assert!(matches!(m.load_state(&blob), Err(MapperError::Invalid(_))));
+        let see = |m: &mut NsfMapper| [0x6000, 0x7000, 0x8000, 0xE000].map(|a| m.cpu_read(a));
+        assert_eq!(see(&mut m), [0xB0; 4]);
+        m.cpu_write(0x6000, 1);
+        m.cpu_write(0x7000, 2);
+        assert_eq!(see(&mut m), [1, 2, 0xB0, 0xB0]);
+        // A bank the tune maps is the bank: the write stays in it. Never at $E000.
+        m.cpu_write(0x5FF6, 4);
+        m.cpu_write(0x6000, 3);
+        m.cpu_write(0x5FFB, 4);
+        m.cpu_write(0x5FFE, 4);
+        assert_eq!([0x6000, 0xB000].map(|a| m.cpu_read(a)), [3, 3]);
+        assert_eq!(m.cpu_read(0xE000), 0xB4);
+        // Past the end: blank, writable, and not cleared by selecting it again.
+        for (reg, at) in [(0x5FF7, 0x7000), (0x5FFC, 0xC000)] {
+            m.cpu_write(reg, 9);
+            assert_eq!(m.cpu_read(at), 0);
+            m.cpu_write(at, 0x55);
+            m.cpu_write(reg, 9);
+            assert_eq!(m.cpu_read(at), 0x55);
+        }
+        // All of it is in the state, whose size does not depend on it.
+        let state = m.save_state();
+        let mut again = NsfMapper::new(&nsf);
+        assert_eq!(again.save_state().len(), state.len());
+        again.load_state(&state).expect("loads");
+        assert_eq!(again.save_state(), state);
+        let found = [0x6000, 0x7000, 0x8000, 0xB000, 0xC000, 0xE000].map(|a| again.cpu_read(a));
+        assert_eq!(found, [3, 0x55, 0xB0, 3, 0x55, 0xB4]);
+        // The next song starts from the file.
+        again.cpu_write(REG_PREPARE, 0);
+        assert_eq!(see(&mut again), [0xB0; 4]);
+        assert_eq!(again.cpu_read(0xC000), 0xB0);
+    }
+
+    /// An old tune's write to what is now the player's own register does nothing, as
+    /// then: the two clocks never run together.
+    #[test]
+    fn the_old_driver_cannot_start_the_new_clock() {
+        let nsf = parse_nsf(&synth_nsf()).expect("valid nsf");
+        let mut old = vec![0u8; STATE_V1_LEN];
+        old[0] = 1;
+        let mut m = NsfMapper::new(&nsf);
+        m.load_state(&old).expect("an old state loads");
+        m.cpu_write(REG_START, 0);
+        assert!(!m.play_started);
+        // And nothing of it is left after the next song has started.
+        m.cpu_write(REG_PREPARE, 0);
+        m.cpu_write(REG_START, 0);
+        assert!(m.play_started);
+        assert_eq!(m.cpu_read(DRIVER_BASE), 0);
+    }
+
+    /// On an FDS tune in one piece the work RAM was wherever the program is not,
+    /// before and after it.
+    #[test]
+    fn an_old_fds_state_keeps_the_ram_around_the_program() {
+        let mut f = synth_nsf();
+        f[0x7B] = EXP_FDS;
+        f[0x08..0x0E].copy_from_slice(&[0x00, 0x68, 0x00, 0x68, 0x03, 0x68]);
+        let nsf = parse_nsf(&f).expect("valid nsf");
+        let mut old = vec![0xAB; STATE_V1_LEN + 1];
+        (old[0], old[1]) = (2, 0);
+        old[STATE_V1_LEN] = EXP_FDS;
+        let mut m = NsfMapper::new(&nsf);
+        m.load_state(&old).expect("an old state loads");
+        for addr in 0x6000..=0x7FFF {
+            let expected = match addr {
+                0x6800..=0x6803 => f[0x80 + usize::from(addr - 0x6800)],
+                _ => 0xAB,
+            };
+            assert_eq!(m.cpu_read(addr), expected, "${addr:04X}");
+        }
     }
 
     // ---- non-60-Hz playback (speed-word / cycle-timer IRQ) ----
@@ -1153,92 +1779,28 @@ mod tests {
         assert_eq!(nsf0.effective_speed_us(), NTSC_STD_SPEED_US);
     }
 
+    /// `play` is due once a period from the end of `init`, and stays due until the
+    /// driver takes it.
     #[test]
-    fn standard_rate_is_vblank_driven_timer_none() {
-        // 0 (default) and the exact NTSC divider both classify as plain 60 Hz.
-        for us in [0u16, NTSC_STD_SPEED_US] {
-            let nsf = parse_nsf(&synth_nsf_speed(us)).expect("valid");
-            assert_eq!(nsf.nonstandard_play_period_cycles(), None, "us={us}");
-            let m = NsfMapper::new(&nsf);
-            assert!(m.play_period_cycles.is_none());
-            // Base 60-Hz NSF keeps the no-hooks capability set (byte-identical).
-            assert_eq!(m.caps(), MapperCaps::NONE);
-        }
-    }
-
-    #[test]
-    fn nonstandard_rate_selects_cycle_timer_driver() {
-        // A PAL-ish 50-Hz divider (20000 µs) resolves to a non-frame period and
-        // selects the timer driver (CPU-cycle hook + IRQ source).
-        let nsf = parse_nsf(&synth_nsf_speed(20000)).expect("valid");
-        let period = nsf.nonstandard_play_period_cycles().expect("timer mode");
-        assert!(
-            period > NTSC_FRAME_CYCLES,
-            "slower than 60 Hz -> longer period"
-        );
+    fn play_is_due_once_a_period() {
+        let nsf = parse_nsf(&synth_nsf_speed(20_000)).expect("valid");
         let mut m = NsfMapper::new(&nsf);
-        let caps = m.caps();
-        assert!(caps.irq_source && caps.cpu_cycle_hook);
-        // NMI vector -> RTI stub; IRQ vector -> play handler (starts with PHA).
-        assert_eq!(m.cpu_read(DRIVER_NMI_ENTRY), 0x40); // RTI
-        assert_eq!(m.cpu_read(DRIVER_IRQ_ENTRY), 0x48); // PHA
-        // INIT jumps past the fixed NMI/IRQ entries to the continuation @ $5034.
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0C), 0x4C); // JMP
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0D), 0x34);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x0E), DRIVER_HI);
-        // The continuation disables the APU frame IRQ (`STA $4017`) BEFORE it
-        // arms the play-timer (`STA $5FF0`) — the ordering that stops the frame
-        // IRQ from co-driving `play`.
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x36), 0x8D); // STA $4017
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x37), 0x17);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x38), 0x40);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x3B), 0x8D); // STA $5FF0 (arm)
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x3C), 0xF0);
-        assert_eq!(m.cpu_read(DRIVER_BASE + 0x3D), 0x5F);
-    }
-
-    #[test]
-    fn timer_raises_and_acks_irq_only_after_arming() {
-        let nsf = parse_nsf(&synth_nsf_speed(20000)).expect("valid");
-        let mut m = NsfMapper::new(&nsf);
-        let period = m.play_period_cycles.expect("timer mode");
-        // Before arming: cycles must NOT raise the IRQ (init still running).
-        for _ in 0..(period + 10) {
-            m.notify_cpu_cycle();
-        }
-        assert!(
-            !m.irq_pending(),
-            "timer must stay quiet until $5FF0 arms it"
-        );
-        // Arm (the driver's post-init `STA $5FF0`).
-        m.cpu_write(0x5FF0, 1);
-        for _ in 0..(period - 1) {
-            m.notify_cpu_cycle();
-        }
-        assert!(!m.irq_pending(), "no IRQ one cycle early");
-        m.notify_cpu_cycle(); // period-th cycle
-        assert!(m.irq_pending(), "IRQ fires exactly at the period");
-        // Level-triggered: the driver's `$5FF1` ack clears it.
-        m.cpu_write(0x5FF1, 0);
-        assert!(!m.irq_pending(), "ack clears the level-triggered line");
-    }
-
-    #[test]
-    fn timer_mode_save_state_round_trips_and_rearms() {
-        let nsf = parse_nsf(&synth_nsf_speed(20000)).expect("valid");
-        let mut m = NsfMapper::new(&nsf);
-        m.cpu_write(0x5FF0, 1); // arm
-        m.set_song(2);
-        let blob = m.save_state();
-        let mut m2 = NsfMapper::new(&nsf);
-        m2.load_state(&blob).expect("round trip");
-        assert_eq!(m2.current_song(), 2);
-        // A restored timer file is re-armed (was past init) and fires again.
-        let period = m2.play_period_cycles.expect("timer mode");
-        for _ in 0..period {
-            m2.notify_cpu_cycle();
-        }
-        assert!(m2.irq_pending(), "restored timer re-arms and fires");
+        let run = |m: &mut NsfMapper, cycles: u32| {
+            for _ in 0..cycles {
+                m.notify_cpu_cycle();
+            }
+            m.cpu_read(REG_DUE) == 0x80
+        };
+        assert!(!run(&mut m, 100_000), "not while init runs");
+        m.cpu_write(REG_START, 0);
+        // 20,000 us at 1,789,773 Hz is 35,795.46 cycles.
+        assert!(!run(&mut m, 35_795));
+        assert!(run(&mut m, 1));
+        m.cpu_write(REG_DUE, 0);
+        assert!(!run(&mut m, 35_794), "the half cycle carries over");
+        assert!(run(&mut m, 1));
+        assert!(run(&mut m, 100), "until it is taken");
+        assert!(!m.irq_pending());
     }
 
     // ---- NSFe (extended chunked container) ----
@@ -1280,18 +1842,13 @@ mod tests {
         assert_eq!(&*nsf.artist, "Artist");
         assert_eq!(&*nsf.copyright, "(c) 2026");
         assert!(!nsf.pal);
-        // NTSC NSFe plays at the standard 60 Hz (vblank path).
-        assert_eq!(nsf.nonstandard_play_period_cycles(), None);
     }
 
     #[test]
-    fn nsfe_pal_region_selects_nonstandard_rate() {
+    fn nsfe_pal_region_selects_the_pal_rate() {
         let nsf = parse_nsf(&synth_nsfe(true)).expect("valid pal nsfe");
         assert!(nsf.pal);
-        // PAL on the NTSC console -> 50 Hz -> the cycle-timer driver.
         assert_eq!(nsf.effective_speed_us(), PAL_STD_SPEED_US);
-        assert!(nsf.nonstandard_play_period_cycles().is_some());
-        assert!(NsfMapper::new(&nsf).caps().irq_source);
     }
 
     #[test]

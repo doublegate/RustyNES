@@ -506,9 +506,9 @@ impl Mmc5Audio {
     /// envelope_divider(1) + envelope_decay(1) = 14 bytes.
     /// Plus pcm_ctrl(1) + pcm_sample(1) = 2 bytes.
     /// Total audio tail = 2 * 14 + 2 = 30 bytes.
-    const TAIL_LEN: usize = 30;
+    pub(crate) const TAIL_LEN: usize = 30;
 
-    fn write_tail(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write_tail(&self, out: &mut Vec<u8>) {
         Self::write_pulse(out, &self.pulse1);
         Self::write_pulse(out, &self.pulse2);
         out.push(self.pcm_ctrl);
@@ -544,7 +544,7 @@ impl Mmc5Audio {
     /// save state for instance, must carry those two fields itself, or they
     /// silently survive from before the load (v3.7.4 audit of #712's final
     /// Antigravity round).
-    fn read_tail(&mut self, data: &[u8]) -> Result<(), MapperError> {
+    pub(crate) fn read_tail(&mut self, data: &[u8]) -> Result<(), MapperError> {
         if data.len() != Self::TAIL_LEN {
             return Err(MapperError::Invalid(format!(
                 "MMC5 audio tail expected {} bytes, got {}",

@@ -2170,31 +2170,55 @@ families RustyNES already implements, with board-resolution unit tests for each.
 
 ### NSF player (synthetic mapper, v1.1.0)
 
-NSF chiptune files are not cartridges — they have no iNES header and no PPU
+NSF chiptune files are not cartridges: they have no iNES header and no PPU
 program. They are played through a synthetic `NsfMapper` (`nsf.rs`), built by the
-dedicated `Nes::from_nsf` path (not `parse`). The mapper serves the program image
-(`$8000-$FFFF`, with `$5FF8-$5FFF` 4 KiB bank-switching; those registers are
-write-only and read as open bus, per the NSF spec's readable-address list),
-8 KiB WRAM at `$6000`,
-and a tiny hand-assembled 6502 **driver** at `$5100` (`$5000` until v3.6.0, which put its NMI entry on the MMC5 status port `$5015`, so `play` never ran on an MMC5 NSF); the reset/NMI/IRQ vectors
-(`$FFFA-$FFFF`) are overridden to point at the driver. Reset runs `init` for the
-selected song. At the standard 60 Hz the driver first sets the frame counter to
-4-step mode with the frame IRQ inhibited (`$40` to `$4017`, before `init`, as
-nesdev's "NSF" page describes a player doing), runs `init`, waits two vblanks on
-`$2002` to clear the PPU's post-reset warm-up, then enables vblank NMI, and the
-ordinary 60 Hz NMI calls `play` each frame. (Until v3.6.0 it enabled the NMI at
-once, inside the warm-up window v2.9.8 had modelled, so the write was dropped
-and `play` never ran from v2.9.8 to v3.5.x; `nsf_standard_rate_calls_play_every_frame`
-pins the fix.) at a **non-standard rate** (a PAL 50 Hz tune or any
-custom µs divider from the header speed word, on the NTSC console) it instead
-disables the APU frame IRQ and arms a mapper **cycle-timer** that raises a
-`$5FF1`-acked IRQ every `period` CPU cycles, whose handler calls `play`. Because
-this reuses the normal lockstep `run_frame`, the APU produces audio identically to
-a cartridge and the determinism contract is untouched. The `Mapper` trait carries
-three default-no-op `nsf_*` hooks (song count / current / set) so the bus + `Nes`
-can drive track selection without downcasting. Scope: base 2A03 + expansion-chip
-audio, NTSC / PAL / custom play rates, and both the classic `NESM` and the extended
-chunked `NSFE` containers; the FDS-style `$5FF6/$5FF7` RAM banking remains deferred.
+dedicated `Nes::from_nsf` path (not `parse`). It holds the program, the RAM, the
+expansion chips ([expansion-audio.md](expansion-audio.md)) and a small hand-assembled
+6502 **driver** in page `$51`, where no chip an NSF can name has anything. The reset
+vector points at the driver. Both the classic `NESM` and the chunked `NSFE` container
+are read, and three default-no-op `nsf_*` hooks on `Mapper` (song count, current,
+set) select the track. Playback is the ordinary `run_frame`, so the APU sounds as it
+does for a cartridge and the determinism contract is untouched.
+
+The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
+
+| The page | Here |
+| --- | --- |
+| Before INIT: `$00` to `$0000-$07FF` and `$6000-$7FFF`; `$00` to `$4000-$4013`; `$00`, then `$0F` to `$4015`; `$40` to `$4017`; the header's banks | Done before the first song and every later one. The expansion chips start as after power-on too |
+| INIT: the song in A, 1 for PAL or 0 for NTSC in X, "recommended" 0 in Y | Done |
+| PLAY at 1,000,000 / speed Hz, from the header's word for the console | Counted in CPU cycles with no rounding left over. A speed of 0 is the console's frame rate, 16,639 or 19,997 us |
+| "If PLAY takes longer to finish than the specified interval, that interval may be skipped" | One call waits and is made as soon as PLAY returns; more are dropped. PLAY is never entered a second time |
+| PLAY "is not required to" return | It runs on undisturbed: the driver uses no interrupt |
+| INIT "MUST finish with an RTS instruction before music playback will begin" | One that does not return never gets a PLAY. NSF2's non-returning INIT is not built, nor is its IRQ |
+| A PAL tune (`$07A` bit 0) | Runs on the PAL console, whose CPU clock its pitch tables are for |
+| A dual tune (bit 1), where bit 0 "may be interpreted as a preference" | NTSC, or PAL if bit 0 is set too |
+| FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |
+| `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done |
+| Reads: `$4040-$407F`, `$4090`, `$4092` (FDS); `$4800` (N163); `$5205-$5206`, `$5C00-$5FF5` (MMC5) | Done; the last two as the multiplier and as RAM |
+
+**FDS banks.** The page allows more than one reading: "Some NSF player
+implementations will treat this like bankswitched RAM, and some players will treat an
+FDS bank switch operation as a copy into RAM", and a mirrored write "is a side effect,
+not a supported feature". Here a write lands in the bank and stays there when the bank
+is switched out. Three things differ from plain bankswitched RAM, so that a tune's
+scratch RAM cannot overwrite its code: until the tune sets `$5FF6` or `$5FF7`, that
+slot is a copy of the bank in `$076` or `$077`; `$E000-$FFFF` shows the file, never a
+write; and a bank past the file's end is blank RAM of the slot it is mapped in. No
+tune at hand has FDS banks, so this is read from the page, not heard. The MiSTer
+core's player is written apart from this one and may take the other reading here.
+
+Until v3.8.0 the NMI called PLAY once a frame, and a timer IRQ did for any speed more
+than two cycles away from an NTSC frame. The page gives no such tolerance, and a
+speed of 16,639 us is played as itself now: 0.5 cycles a call from the frame. Both
+interrupts could enter a long PLAY a second time. All tunes ran on the NTSC console,
+so a PAL tune was 7.6 % (1.3 semitones) sharp, and a dual one was started as PAL.
+
+**Save states** (v3 of the section) hold the play phase, every expansion chip and an
+FDS tune's RAM. Before, a load rebuilt the chips silent and started the play period
+over, so a state, a rewind step and each run-ahead frame lost them: with run-ahead on, a
+chip was silent and PLAY was never called at a rate below the frame's. A v1 or v2 state
+still loads, with the driver it was made with, which then runs until the next song.
+One of a PAL tune is refused: it is a state of the NTSC console.
 
 ## Edge cases and gotchas
 

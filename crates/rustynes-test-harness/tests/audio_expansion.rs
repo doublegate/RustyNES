@@ -102,7 +102,7 @@ const DB_FRAMES: u64 = 660;
 const APU_SQUARE_PEAK: f32 = 0.10136;
 
 /// Deterministic frame windows bounding the sustained **reference-square** and
-/// **expansion-square** segments shared by all five expansion `db_*` ROMs
+/// **expansion-square** segments shared by the six expansion `db_*` ROMs
 /// (`db_vrc6a/b`, `db_mmc5`, `db_n163`, `db_vrc7`, `db_5b`). Empirically located and stable
 /// because the core is deterministic.
 const REF_WINDOW: (usize, usize) = (400, 470);
@@ -203,15 +203,11 @@ fn level_db_5b() {
     assert_db("Sunsoft 5B", db_rom_decibels("db_5b.nes"), -1.30);
 }
 
-/// The FDS: "Default: 700" millibels, with "a single channel at its maximum
-/// volume, playing a square wave if possible". The corpus has no ROM for it, so
-/// this is an NSF of our own: the APU's 50 % square at volume 15 (timer 253, 440.4
-/// Hz), then a square in the FDS wave table, 32 steps of 63 and 32 of 0, at volume
-/// gain 32, master volume 0 ("full") and pitch 1031 (439.9 Hz). The page does not
-/// name the master volume; "maximum" says it. Up to v3.7.6 this was 3.8 dB under
-/// the page.
-#[test]
-fn level_fds() {
+/// The two routines of [`level_fds`]: the APU's 50 % square at volume 15 (timer
+/// 253, 440.4 Hz), and from the 60th call of the second one a square in the FDS
+/// wave table, 32 steps of 63 and 32 of 0, at volume gain 32, master volume 0
+/// ("full") and pitch 1031 (439.9 Hz).
+fn fds_tone() -> (Vec<u8>, Vec<u8>) {
     #[rustfmt::skip]
     let init = [
         0xA9, 0x01, 0x8D, 0x15, 0x40, // LDA #$01; STA $4015
@@ -242,6 +238,19 @@ fn level_fds() {
         0xA9, 0x04, 0x8D, 0x83, 0x40,
         0x60,
     ];
+    (init.to_vec(), play.to_vec())
+}
+
+/// The FDS: "Default: 700" millibels, with "a single channel at its maximum
+/// volume, playing a square wave if possible". The corpus has no ROM for it, so
+/// this is an NSF of our own ([`fds_tone`]). The page does not name the master
+/// volume; "maximum" says it. Up to v3.7.6 this was 3.8 dB under the page.
+///
+/// The drive plays the same code from a BIOS of our own, at the same level: the two
+/// have one sound path (`FdsAudio::output`) and may not part.
+#[test]
+fn level_fds() {
+    let (init, play) = fds_tone();
     let mut nsf = vec![0u8; 0x80];
     nsf[..8].copy_from_slice(b"NESM\x1A\x01\x01\x01");
     nsf[8..14].copy_from_slice(&[0x00, 0x80, 0x00, 0x80, 0x00, 0x81]); // load, init, play
@@ -251,9 +260,28 @@ fn level_fds() {
     nsf.resize(0x80 + 0x100, 0xEA);
     nsf.extend_from_slice(&play);
     nsf.resize(0x80 + 0x1000, 0xEA);
-
     let mut nes = rustynes_core::Nes::from_nsf(&nsf).unwrap();
-    assert_db("FDS", decibels(&mut nes, (20, 50), (80, 110)), 7.00);
+    let from_nsf = decibels(&mut nes, (20, 50), (80, 110));
+    assert_db("FDS", from_nsf, 7.00);
+
+    // SEI; CLD; LDX #$FF; TXS; JSR init; loop: BIT $2002; BPL loop; JSR play;
+    // JMP loop. The first routine is at $E100, the second at $E200.
+    let mut bios = vec![0xEAu8; 0x2000];
+    bios[..19].copy_from_slice(&[
+        0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0x20, 0x00, 0xE1, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0x20, 0x00,
+        0xE2, 0x4C, 0x08, 0xE0,
+    ]);
+    bios[0x100..0x100 + init.len()].copy_from_slice(&init);
+    bios[0x200..0x200 + play.len()].copy_from_slice(&play);
+    bios[0x1FFA..].copy_from_slice(&[0x00, 0xE0, 0x00, 0xE0, 0x00, 0xE0]);
+    let mut disk = vec![0u8; 65_500];
+    disk[..15].copy_from_slice(b"\x01*NINTENDO-HVC*");
+    let mut nes = rustynes_core::Nes::from_disk(&disk, &bios).unwrap();
+    let from_disk = decibels(&mut nes, (20, 50), (80, 110));
+    assert!(
+        (from_disk - from_nsf).abs() < 0.01,
+        "disk {from_disk:.3} dB, NSF {from_nsf:.3} dB"
+    );
 }
 
 #[test]
@@ -279,9 +307,9 @@ fn level_db_vrc7() {
 }
 
 /// The RMS level of the tone in frames `tone` against the APU square in frames
-/// `square`, in decibels, with the DC of each taken out.
+/// `square`, in decibels, with the DC of each taken out. Either may come first.
 fn decibels(nes: &mut rustynes_core::Nes, square: (usize, usize), tone: (usize, usize)) -> f64 {
-    let frames: Vec<Vec<f32>> = (0..tone.1)
+    let frames: Vec<Vec<f32>> = (0..square.1.max(tone.1))
         .map(|_| {
             nes.run_frame();
             nes.drain_audio()
