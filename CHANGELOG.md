@@ -107,7 +107,8 @@ cycle-accurate core later replaced.
   GeraNES are now 47. The licence does not change again
   ([ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)).
 - **The Game Genie lists name their source and licence**: libretro-database, CC BY-SA
-  4.0.
+  4.0. That licence goes together with GPL version 3 only, so it is, as we read it, a
+  second reason beside GeraNES why RustyNES is not "or later".
 - **Seven Vs. System dumps start with all DIP switches off**: *Vs. Duck Hunt*, *Vs.
   Pinball*, *Vs. Wrecking Crew* (two), *Vs. The Goonies* (two) and *Vs. Clu Clu Land*.
   Their earlier settings had no source but MAME, and no manual was found that states

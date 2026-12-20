@@ -121,7 +121,8 @@
 //! with two coins and buttons pressed): the picture differs for Wrecking Crew's
 //! two-program dump, in play, and for The Goonies' modified dump, in its demo. Clu Clu
 //! Land differs in sound only. Duck Hunt, Pinball and Wrecking Crew's main-program
-//! dump did not differ; their switches may act later in a game.
+//! dump did not differ; their switches may act later in a game. The local boot sweep,
+//! which also has the unmodified Goonies dump, moved for Clu Clu Land only.
 //!
 //! A row's `0` therefore means one of two things, and its comment says which:
 //! a manual states all switches OFF, or nothing is documented. A player sets

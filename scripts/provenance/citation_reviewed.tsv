@@ -18,7 +18,7 @@ crates/rustynes-cpu/src/bus.rs	TriCNES	record	prose about code attributed where 
 crates/rustynes-cpu/src/cpu.rs	TetaNES	comparison	names the counterpart of our master clock, as the analogies classified in #737
 crates/rustynes-frontend/src/app.rs	Mesen	record	prose about code attributed where it lives: hdpack.rs
 crates/rustynes-frontend/src/debugger/cpu_panel.rs	FCEUX	comparison	where a label is printed in a listing, a convention ca65 shares
-crates/rustynes-frontend/src/debugger/settings_panel.rs	Mesen	comparison	a settings group compared with another program's window, as in config.rs
+crates/rustynes-frontend/src/debugger/settings_panel.rs	Mesen	comparison	a settings group compared with another program's window
 crates/rustynes-frontend/src/debugger/tastudio_panel.rs	BizHawk	comparison	the piano-roll layout as a user sees it; the state manager is attributed in greenzone.rs
 crates/rustynes-frontend/src/debugger/tastudio_panel.rs	FCEUX	comparison	the piano-roll layout as a user sees it; the state manager is attributed in greenzone.rs
 crates/rustynes-frontend/src/eq.rs	Mesen	record	decided by the maintainer in the file on 2026-11-08 (section 9, not listed)

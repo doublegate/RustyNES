@@ -15,9 +15,10 @@ RustyNES as a whole is licensed under GPL version 3 only (GPL-3.0-only) because
 it is a DERIVATIVE WORK of GPL-licensed NES emulators: it incorporates code
 derived from Mesen2 (GPL-3.0-or-later), for 47 files from GeraNES
 (GPL-3.0-only), 22 of them on uncertainty, and, for several mappers and the FDS
-drive model, from puNES, FCEUX, and Nestopia UE (all GPL-2.0-or-later). The files
-credited to GeraNES are why the whole is not "or later". Every other file keeps
-its own terms, which its header or REUSE.toml states. Releases v2.2.9 to v3.7.6
+drive model, from puNES, FCEUX, and Nestopia UE (all GPL-2.0-or-later). As we
+read the licences, two things hold the whole at version 3: the files credited to
+GeraNES, and the two Game Genie tables from libretro-database (CC BY-SA 4.0).
+Every other file keeps its own terms, which its header or REUSE.toml states. Releases v2.2.9 to v3.7.6
 said GPL-3.0-or-later for the whole
 (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md and
 docs/adr/0055-what-our-text-names-is-credited.md). The complete
@@ -299,17 +300,6 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   https://github.com/zeta0134/rustico
       Copyright (c) 2024 zeta0134 -- MIT
 
-* libretro-database -- Game Genie codes and effect names, from its NES cheat
-  files, in crates/rustynes-frontend/src/genie_database_full.tsv and
-  genie_database_headerless.tsv. Changed by RustyNES: re-keyed by CRC32, merged
-  per game and categorised. Its LICENSE is CC BY-SA 4.0 (since 2024-08-25; read
-  2026-12-19; text in LICENSES/CC-BY-SA-4.0.txt and at
-  https://creativecommons.org/licenses/by-sa/4.0/), which allows adapted material
-  under GPL version 3. Its README says the cheats are "collected from any
-  available source on the web"; who first wrote each entry is not established.
-  https://github.com/libretro/libretro-database
-      The libretro-database contributors -- CC-BY-SA-4.0
-
 * rcheevos v12.5.0 -- RetroAchievements client runtime, vendored at
   crates/rustynes-cheevos/vendor/rcheevos/ (compiled only under the optional
   `retroachievements` feature).
@@ -404,6 +394,31 @@ rust-libretro-sys, libretro.h, Lua):
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+--------------------------------------------------------------------------------
+Incorporated data under a ShareAlike licence (CC BY-SA 4.0)
+--------------------------------------------------------------------------------
+
+* libretro-database -- Game Genie codes and effect names, from its NES cheat
+  files, in crates/rustynes-frontend/src/genie_database_full.tsv and
+  genie_database_headerless.tsv. Changed by RustyNES: re-keyed by CRC32, merged
+  per game and categorised. Its LICENSE is CC BY-SA 4.0 (since 2024-08-25; read
+  2026-12-19). Its README says the cheats are "collected from any available
+  source on the web"; who first wrote each entry is not established.
+  https://github.com/libretro/libretro-database
+      The libretro-database contributors -- CC-BY-SA-4.0
+
+  This is not a permissive licence. It asks for attribution (this entry, with
+  the changes named) and ShareAlike: adapted material must be under CC BY-SA 4.0
+  or later, or a licence Creative Commons has declared compatible. GPL version 3
+  is one, since 2015-10-08, in one direction only: the tables may go into a
+  GPLv3 work, and nothing under the GPL may go out under CC BY-SA. The
+  declaration names version 3, and Creative Commons' policy page says a later
+  GPL version needs a decision of its own. Taken alone, the tables are under CC
+  BY-SA 4.0. Text: LICENSES/CC-BY-SA-4.0.txt and
+  https://creativecommons.org/licenses/by-sa/4.0/. Read 2026-12-20:
+  https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/
+  https://wiki.creativecommons.org/wiki/ShareAlike_compatibility:_GPLv3
 
 --------------------------------------------------------------------------------
 Bundled fonts

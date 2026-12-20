@@ -81,3 +81,17 @@ names blip_buf's licence as LGPL-2.1-or-later instead of "BSD/MIT".
   GeraNES is not GPL-3.0-only in both places, or if a crate over the mappers claims
   "or later". `citation_scan.py --check` fails if a header and section 1 disagree
   about whom a file credits.
+
+## Addendum (2026-12-20): GeraNES is not the only reason
+
+This ADR treats the GeraNES files as what keeps the whole from being "or later", and
+rewriting them as the way back. A review of #792 pointed out a second reason. As we read
+the licences, two things hold the whole at version 3: the files credited to GeraNES (47
+since [ADR 0055](0055-what-our-text-names-is-credited.md)), and the two Game Genie tables
+from libretro-database, in the tree since v2.1.3. Those are under CC BY-SA 4.0, and the only
+version of the GPL that Creative Commons has declared compatible with it is
+[version 3](https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/).
+
+So the way back needs both: the GeraNES files rewritten, and the tables replaced, or kept
+apart as data that is not part of the program. The decision above does not change. This is
+our reading, not a legal finding.

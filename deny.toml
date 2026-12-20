@@ -57,7 +57,7 @@ ignore = [
 version = 2
 # RustyNES itself is GPL-3.0-only (it incorporates code derived from GPL
 # emulators — GeraNES GPLv3-only, Mesen2 GPLv3, puNES/FCEUX/Nestopia
-# GPLv2-or-later; ADR 0054); its crates without GeraNES-derived code are
+# GPLv2-or-later — and CC BY-SA 4.0 data; ADR 0054, ADR 0055); its crates without GeraNES-derived code are
 # GPL-3.0-or-later. See
 # docs/originality-and-provenance.md and NOTICE). The permissive entries below
 # remain allowed because they cover the third-party *dependency* graph, all of

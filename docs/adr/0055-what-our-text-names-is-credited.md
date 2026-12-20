@@ -54,9 +54,16 @@ without a credit ("mirroring `GeraNES`'s `DesyncMonitor`"), which the scan had m
 
 - **MAME** is credited as GPL-2.0-or-later, the licence its README gives MAME as a
   whole. What the file `vsnes.cpp` itself says was not read.
-- **CC BY-SA 4.0** allows adapted material to be distributed under GPL version 3, which
-  is how the whole carries the two tables. Anyone who takes the tables alone has them
-  under CC BY-SA 4.0.
+- **CC BY-SA 4.0** is a ShareAlike licence, not a permissive one: it asks for attribution,
+  and for adapted material to stay under it or a compatible licence. GPL version 3 is
+  compatible, in one direction only and as the only GPL version
+  ([Creative Commons' list](https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/),
+  [its policy page](https://wiki.creativecommons.org/wiki/ShareAlike_compatibility:_GPLv3),
+  read 2026-12-20), which is how the whole carries the two tables. Anyone who takes the
+  tables alone has them under CC BY-SA 4.0.
+- **So, as we read the licences, two things hold the whole at version 3:** the files
+  credited to GeraNES, and the Game Genie tables from libretro-database. "Or later" needs
+  both gone: the files rewritten, and the tables replaced or kept apart as data.
 - **Seven rows of the Vs. database change their DIP default** to every switch OFF: Duck
   Hunt, Pinball, Wrecking Crew (two dumps), The Goonies (two) and Clu Clu Land. A player
   can set the switches by hand. Movies, save states and netplay carry the DIP switches
@@ -68,7 +75,9 @@ without a credit ("mirroring `GeraNES`'s `DesyncMonitor`"), which the scan had m
   entry; under what licence `nes20db.xml` is published, whose CRC32s key one table.
 - **No emulator's source was opened.** Holders and licences come from the projects'
   LICENSE, COPYING and README files.
-- **Checks.** `provenance_record_audit.rs` holds the 47 files and the rule of ADR 0054.
+- **Checks.** `provenance_record_audit.rs` holds the 47 files, the rule of ADR 0054, the
+  vendored tables' own licences, and the list of what holds the whole at version 3 (GeraNES
+  and libretro-database), which `REUSE.toml` and the documents must match.
   `citation_scan.py --check` fails on a new citation nobody attributed, and on a listed
   one that disappears, so a rewording like v2.3.0's fails in CI for a citation on the
   list. One in a credited file is not on it: there, the header's credit is what the checks

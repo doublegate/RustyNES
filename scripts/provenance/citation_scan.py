@@ -88,7 +88,7 @@ EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in E
 # A base name may hold dots: `GeraNESApp.MenuUI.inl`.
 # Not before `.c` or `.h`, where `cpu.p.c` is a field.
 PATH_RE = re.compile(
-    r"(?<![\w.])[\w/]*\w(?:(?:\.\w+){0,4}\.(?:cpp|cxx|cc|hpp|hxx|inl|cs)|\.[ch])(?![\w(.])"
+    r"(?<![\w.])[\w/]{0,200}\w(?:(?:\.\w+){0,4}\.(?:cpp|cxx|cc|hpp|hxx|inl|cs)|\.[ch])(?![\w(.])"
 )
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
 # the MiSTer framework's.
@@ -120,17 +120,22 @@ BEFORE_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 # What stands between two names of one list: "mirroring Mesen2 / FCEUX".
-LIST_RE = re.compile(r"[`*]*\s?(?:[/,&]|and|or)\s?[`*]*")
+LIST_RE = re.compile(
+    r"(?:['’]s?)?[`*]{0,3}(?:['’]s?)?\s{0,3}(?:,\s{1,3}(?:and|or)\b|[/,&]|and\b|or\b)\s{0,3}[`*]{0,3}",
+    re.IGNORECASE,
+)
 # A class or function named without its member, right behind the emulator: `GeraNES`'s
 # `DesyncMonitor`, GeraNES-style `DesyncMonitor`. Ours may have the same name, so `ours` does not
 # excuse it. The pattern takes one whole word, and `is_identifier` looks at it: a pattern for the
 # humps themselves backtracks exponentially.
 NAMED_RE = re.compile(
-    r"[`*]{0,3}(?:['’]s?)?[`*]{0,3}(?:\s{1,3}|-)(?:(?:style|class)\s{1,3})?`?(\w{4,})"
+    r"[`*]{0,3}(?:['’]s?)?[`*]{0,3}(?:\s{1,3}|-)(?:(?:style|class)\s{1,3})?[`*]{0,3}(\w{4,})"
 )
 # These have capitals inside and are nobody's source.
 NOT_NAMED = {"AccuracyCoin", "RustyNES", "NESdev", "GitHub", "TASVideos", "OpenBus", "iNES"}
-IDENTIFIER_RE = re.compile(r"[a-z][A-Z]|[A-Z]{2}[a-z]{2}|[A-Z]\w{0,40}_|_\w{0,40}[A-Z]")
+IDENTIFIER_RE = re.compile(
+    r"[a-z][A-Z]|^[A-Z][a-z]{2,20}\d{2,}|[A-Z]{2}[a-z]{2}|[A-Z]\w{0,40}_|_\w{0,40}[A-Z]"
+)
 
 
 def is_identifier(word: str) -> bool:

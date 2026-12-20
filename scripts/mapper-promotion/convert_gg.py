@@ -30,18 +30,16 @@ HEADER = """\
 # RustyNES Game Genie code database — bulk catalog (v2.1.3).
 #
 # ~10,800 well-known Game Genie codes across ~520 USA/World NES games, ingested
-# from the openly-licensed libretro-database cheat files
+# from the libretro-database cheat files
 # (cht/Nintendo - Nintendo Entertainment System/*(Game Genie).cht) and keyed to
 # every known USA/World dump's CRC32 via the No-Intro NES DAT. The codes and
-# effect names are factual/functional descriptions (not Nintendo program code),
-# and the No-Intro CRC32s are factual dump identifiers — both freely
-# redistributable as data. Commercial Nintendo ROMs are NEVER committed.
+# effect names are short functional descriptions (not Nintendo program code), and
+# the No-Intro CRC32s identify dumps. Commercial Nintendo ROMs are NEVER committed.
 #
 # Codes and effect names: libretro-database, https://github.com/libretro/libretro-database
 # (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/). Changed by RustyNES:
 # re-keyed by CRC32, merged per game, categorised (2026-12-19). See NOTICE and
 # docs/adr/0055-what-our-text-names-is-credited.md.
-# That the data is "freely redistributable", above, is this project's view, not a licence.
 #
 # Format (tab-separated): CRC32<TAB>Game<TAB>Effect<TAB>Code<TAB>Category.
 # **CRC32 here is the FULL-FILE No-Intro key** (CRC32 of the whole .nes file

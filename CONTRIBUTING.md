@@ -238,7 +238,7 @@ The repository ships third-party test ROMs (`tests/roms/`); their licences, or t
 
 By contributing to RustyNES, you agree that your contributions will be licensed under the [GNU General Public License v3.0 or later](LICENSE).
 
-RustyNES as a whole is distributed under version 3 only, because some mapper and frontend files are credited to GeraNES, which is ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md), [ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)). Your own new files stay "or later". A change to a file whose header says `GPL-3.0-only` is under that file's licence.
+RustyNES as a whole is distributed under version 3 only. As we read the licences, two things hold the whole at version 3: the files credited to GeraNES, which is, and the Game Genie tables from libretro-database, which are CC BY-SA 4.0 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md), [ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)). Your own new files stay "or later". A change to a file whose header says `GPL-3.0-only` is under that file's licence.
 
 ---
 

@@ -61,8 +61,8 @@ is compatible with distributing the combined work under GPL version 3: the GPL
 upstreams are GPL-2.0-**or-later**, GPL-3.0-**or-later** or, for GeraNES since the
 2026-12-19 correction (section 3, [ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md)),
 GPL-3.0-**only**, and the permissive and LGPL-2.1-or-later ones may be incorporated
-into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
-"or later".
+into a GPLv3 work. Section 2 says what keeps the whole at version 3 without "or
+later".
 
 | RustyNES file | Derived from | Upstream source | Upstream license |
 | --- | --- | --- | --- |
@@ -161,8 +161,14 @@ requirement that follows from §1:
   distributed under the GPL;
 - most of it (Mesen2 under GPL-3.0-or-later, puNES, FCEUX and Nestopia under
   GPL-2.0-or-later) would allow GPL-3.0-or-later for the whole;
-- the 47 files credited to GeraNES (34 mapper files, 12 of the frontend, 1 of netplay) are
-  GPL-3.0-only, so the whole can be offered under version 3 and no other.
+- as we read the licences, **two things hold the whole at version 3** and no other: the 47
+  files credited to GeraNES (34 mapper files, 12 of the frontend, 1 of netplay), which are
+  GPL-3.0-only, and the two Game Genie tables from libretro-database, which are CC BY-SA
+  4.0. That licence lets adapted material go into a work under GPL version 3, the only GPL
+  version Creative Commons has declared compatible, and only in that direction
+  ([list](https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/),
+  [policy page](https://wiki.creativecommons.org/wiki/ShareAlike_compatibility:_GPLv3),
+  read 2026-12-20). This is our reading, not a legal finding.
 
 **Per file.** Those 47 files say `GPL-3.0-only`. Every other file that was
 GPL-3.0-or-later still is, and may be reused on those terms apart from the 47. In
@@ -170,13 +176,16 @@ GPL-3.0-or-later still is, and may be reused on those terms apart from the 47. I
 that do not (`rustynes-cpu`, `-ppu`, `-apu`, `-hdpack`, `-gfx-shaders`, `-cheevos`
 and `-ra`) keep `GPL-3.0-or-later`.
 
-**The way back** is to rewrite that code from public documentation, one file at a
-time, and the maintainer's word on each
+**The way back** to "or later" needs both gone: the code credited to GeraNES rewritten
+from public documentation, one file at a time, with the maintainer's word on each, and the
+two tables replaced by data under other terms, or kept apart as data that is not part of
+the program
 ([ADR 0054](adr/0054-the-geranes-ports-and-gpl-version-3-only.md),
 [ADR 0055](adr/0055-what-our-text-names-is-credited.md)).
 
 This section said "GPL-3.0-or-later is the correct expression" from v2.2.9 to
-v3.7.6. With respect to the GeraNES-derived files that was wrong.
+v3.7.6. With respect to the files derived from GeraNES that was wrong, and, as we read it
+now, also for the Game Genie tables (since v2.1.3).
 
 The earlier **MIT OR Apache-2.0** dual license was wrong for this codebase and is
 withdrawn. The `LICENSE-MIT` and `LICENSE-APACHE` files are removed. Source
@@ -191,9 +200,13 @@ Permissively-licensed components that RustyNES genuinely incorporates
 (emu2413/MIT, TriCNES/MIT, TetaNES/MIT (dual MIT OR Apache-2.0; MIT
 elected, confirmed by the maintainer 2026-12-13), BizHawk/MIT and rustico/MIT
 (attributed on uncertainty), ares/ISC (`palette_gen.rs`; on uncertainty,
-`resampler.rs` and `ppu.rs`), libretro-database/CC-BY-SA-4.0 (the Game Genie tables), rcheevos/MIT, blip_buf/LGPL-2.1-or-later, bundled
+`resampler.rs` and `ppu.rs`), rcheevos/MIT, blip_buf/LGPL-2.1-or-later, bundled
 fonts) keep their own licenses; each is GPL-compatible and is attributed in
 `NOTICE`. Combining them in a GPLv3 work is what those licenses permit.
+
+**libretro-database is not among them.** CC BY-SA 4.0 is a ShareAlike licence: it asks for
+attribution, and for adapted material to stay under it or a compatible licence, as above.
+It has its own section in `NOTICE`.
 
 The `cargo-deny` license gate (`deny.toml`) allows `GPL-3.0-only` and
 `GPL-3.0-or-later` for the project's own crates alongside the permissive licenses of the dependency graph.
@@ -421,8 +434,9 @@ The remedy in that case is the same one v2.2.9 already applied once — relicens
 and attribute, never quietly reword.
 
 Because the license of the derived-from GPL code governs regardless of how any
-one file was used, the whole project is GPL-3.0-or-later; the oracle/derivation
-distinction affects attribution, not the license.
+one file was used, the whole project is under the GPL (version 3 only since v3.8.0, section
+2; this said "GPL-3.0-or-later"); the oracle/derivation distinction affects attribution,
+not that.
 
 ---
 
@@ -503,7 +517,7 @@ Genuinely incorporated, each GPL-compatible and attributed in `NOTICE`:
 | blip_buf | LGPL-2.1-or-later | Shay Green (Blargg) | `crates/rustynes-apu/src/blip.rs` (band-limited synthesis; GPLv3-compatible) |
 | Font Awesome Free / bundled fonts | their own licenses (OFL-1.1 etc.) | respective authors | `crates/rustynes-frontend/assets/fonts/` |
 
-MIT, ISC, BSD, and LGPL-2.1-or-later are all compatible with GPL-3.0-or-later, so
+MIT, ISC, BSD, and LGPL-2.1-or-later are all compatible with GPL version 3, so
 incorporating them into the GPL project is permitted; their own notices are
 preserved in `NOTICE`.
 
@@ -526,7 +540,7 @@ Two honest points here, corrected from the earlier document:
   tables came from Bisqwit's C as carried by Mesen2, so the GPL applies.
 - The CRT shaders are single-pass reimplementations rather than translations of the
   upstream multi-pass sources, and copyright does not protect a visual look. But
-  since the whole project is now GPL-3.0-or-later anyway, and CRT-Royale is itself
+  since the whole project is under the GPL anyway, and CRT-Royale is itself
   GPL-2.0-or-later, this is moot for licensing — they are credited as influences in
   `NOTICE` and the project's license covers them regardless.
 
