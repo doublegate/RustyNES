@@ -64,7 +64,7 @@ A classic `.nsf` may declare expansion audio in its `$07B` bitfield (bit 0 VRC6,
 1 VRC7, 2 FDS, 3 MMC5, 4 N163, 5 5B). The NSF player does **not** reimplement any
 synthesis: `NsfExpansion` (`nsf_expansion.rs`) owns instances of the *exact same*
 cores and routes the NSF register windows into them, so an NSF VRC6 tune sounds
-identical to a VRC6 cartridge. `NsfExpansion` is unreachable from any oracle
+identical to a VRC6 cartridge. The chips are in an NSF's save state since v3.8.0. `NsfExpansion` is unreachable from any oracle
 cartridge ROM, so it cannot perturb the existing audio suites.
 
 ## Frontend

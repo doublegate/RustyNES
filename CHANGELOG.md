@@ -32,7 +32,8 @@ cycle-accurate core later replaced.
   frame for frame, with its player's sprites drawn translucently where your camera
   would see them. Your own run is unchanged by it, sample for sample.
   - **No network needed.** Record a run, race it, restart, or race any `.rnm` you
-    are given. The fastest runs are kept per game, start and goal.
+    are given. The fastest runs are kept per game, start and goal, and only files
+    RustyNES put there itself are ever replaced or removed.
   - **Runs survive updates.** A kept run carries checkpoints, so a ghost from an
     older version is raced while it still plays back exactly, and stopped with a
     plain message before a wrong frame is shown. Its time stays on record either
@@ -146,6 +147,22 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **NSF music files play as NESdev's format page asks.**
+  - PAL tunes play at their own pitch. They ran on the NTSC console, which made them
+    1.3 semitones sharp. A tune for both consoles plays as NTSC, unless its header
+    prefers PAL.
+  - Memory, sound registers and banks are set up before every song, which some
+    tunes rely on. A song could start differently after another one.
+  - Famicom Disk System tunes can write to their memory and switch all their banks.
+  - A song whose play routine takes longer than its turn, as tunes with digital
+    samples do, is no longer started again in the middle.
+  - Tunes for the MMC5 can use its memory and its multiplier, and Disk System tunes
+    can read the sound chip.
+  - Rewind, run-ahead and save states keep the sound of an expansion chip and the
+    tempo of a tune that is not at 60 Hz. Both were lost at every load. With
+    run-ahead on, as it is by default, expansion chips were therefore silent and a
+    tune at another speed stood still. Save states from v3.7.6 and earlier still
+    load, except those of a PAL tune.
 - **The browser version is up to date on the first visit.** It kept itself for
   offline use and showed that copy first, so a visit after a release still ran the
   old version. It now asks the server first and uses its copy only when that takes

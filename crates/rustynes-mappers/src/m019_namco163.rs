@@ -422,7 +422,7 @@ impl Namco163Audio {
     ///   tick_index    : 1
     ///   prescaler     : 1
     ///   -- 132 bytes total --
-    fn write_tail(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write_tail(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.ram);
         out.push(self.addr_latch & 0x7F);
         out.push(u8::from(self.auto_inc));
@@ -431,9 +431,9 @@ impl Namco163Audio {
     }
 
     /// Tail size in bytes — see `write_tail`.
-    const TAIL_LEN: usize = 128 + 1 + 1 + 1 + 1;
+    pub(crate) const TAIL_LEN: usize = 128 + 1 + 1 + 1 + 1;
 
-    fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
+    pub(crate) fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
         if src.len() < Self::TAIL_LEN {
             return Err(MapperError::WrongLength {
                 expected: Self::TAIL_LEN,

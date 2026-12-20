@@ -109,6 +109,38 @@ impl Vrc7Fm {
         }
     }
 
+    /// The synthesizer as a save state keeps it, [`VRC7_V2_TAIL_LEN`] bytes.
+    pub(crate) fn write_state(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.clock_counter.to_le_bytes());
+        out.extend_from_slice(&self.last_sample.to_le_bytes());
+        out.extend_from_slice(&self.opll.snapshot());
+    }
+
+    /// Load what [`Self::write_state`] wrote. Changes nothing if it refuses.
+    pub(crate) fn read_state(&mut self, src: &[u8]) -> Result<(), MapperError> {
+        let Some((head, opll)) = src
+            .split_first_chunk::<4>()
+            .filter(|_| src.len() == VRC7_V2_TAIL_LEN)
+        else {
+            return Err(MapperError::WrongLength {
+                expected: VRC7_V2_TAIL_LEN,
+                got: src.len(),
+            });
+        };
+        let clock_counter = u16::from_le_bytes([head[0], head[1]]);
+        if clock_counter >= 36 {
+            return Err(MapperError::Invalid(format!(
+                "VRC7 clock counter {clock_counter} is past its end"
+            )));
+        }
+        self.opll
+            .restore(opll)
+            .map_err(|e| MapperError::Invalid(format!("VRC7 OPLL state: {e}")))?;
+        self.clock_counter = clock_counter;
+        self.last_sample = i16::from_le_bytes([head[2], head[3]]);
+        Ok(())
+    }
+
     /// The current sample at the level `vrc7_mix` sets.
     pub(crate) const fn mix(&self) -> i32 {
         vrc7_mix(self.last_sample)
@@ -167,7 +199,7 @@ const VRC7_SECTION_VERSION: u8 = 5;
 
 /// Bytes the v2 tail adds after the VRAM: `opll_clock_counter` (2),
 /// `last_opll_sample` (2), and the self-versioned OPLL blob.
-const VRC7_V2_TAIL_LEN: usize = 2 + 2 + rustynes_apu::OPLL_SNAPSHOT_LEN;
+pub(crate) const VRC7_V2_TAIL_LEN: usize = 2 + 2 + rustynes_apu::OPLL_SNAPSHOT_LEN;
 
 fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
     let table = (((addr - 0x2000) / NAMETABLE_SIZE_U16) & 0x03) as u8;
@@ -736,11 +768,7 @@ impl Mapper for Vrc7 {
         out.extend_from_slice(&self.vram);
         // --- v2 tail: the live synthesizer ---
         #[cfg(feature = "mapper-audio")]
-        {
-            out.extend_from_slice(&self.fm.clock_counter.to_le_bytes());
-            out.extend_from_slice(&self.fm.last_sample.to_le_bytes());
-            out.extend_from_slice(&self.fm.opll.snapshot());
-        }
+        self.fm.write_state(&mut out);
         // --- v3/v4 tail: the on-cart RAM, after the synthesizer tail ---
         out.extend_from_slice(&self.prg_ram);
         if self.chr_is_ram {
@@ -1050,6 +1078,18 @@ mod tests {
         assert!(!m.irq_pending(), "after 1 cycle, counter only at 0xFF");
         m.notify_cpu_cycle();
         assert!(m.irq_pending(), "after 2 cycles, pending should be set");
+    }
+
+    /// An NSF's state is untrusted: the divider counts 0-35.
+    #[test]
+    #[cfg(feature = "mapper-audio")]
+    fn an_nsf_state_with_the_divider_past_its_end_is_refused() {
+        let mut blob = Vec::new();
+        Vrc7Fm::new().write_state(&mut blob);
+        for (counter, ok) in [(35u8, true), (36, false)] {
+            blob[0] = counter;
+            assert_eq!(Vrc7Fm::new().read_state(&blob).is_ok(), ok);
+        }
     }
 
     #[test]

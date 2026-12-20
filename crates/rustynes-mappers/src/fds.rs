@@ -1120,6 +1120,23 @@ impl FdsAudio {
         }
     }
 
+    /// A CPU read of the sound hardware: the wave RAM at `$4040-$407F` and the
+    /// registers of [`Self::read_reg`].
+    ///
+    /// Bits 7-6 of a wave byte are not driven and read 01, the open bus (a Twin
+    /// Famicom dump shows $42 throughout the table, forum thread 26313).
+    pub(crate) fn read_port(&self, addr: u16) -> Option<u8> {
+        if !(0x4040..=0x407F).contains(&addr) {
+            return self.read_reg(addr);
+        }
+        let sample = if self.wave_write_enable {
+            self.wavetable[(addr - 0x4040) as usize]
+        } else {
+            self.wave_out_latch
+        };
+        Some(0x40 | (sample & 0x3F))
+    }
+
     /// Read a sound register in the `$4090-$4097` window. Returns `None` for
     /// addresses the audio unit does not drive (so the caller falls through to
     /// the device / open-bus behaviour).
@@ -1340,8 +1357,8 @@ impl FdsAudio {
     /// Current channel output sample as `i16`, scaled for the bus's external
     /// mix (`f32::from(sample) / 65536.0`).
     ///
-    /// Output = `(wave_sample - 32) * volume_gain * master`: the 6-bit sample
-    /// centred on its middle, the gain clamped to 32.
+    /// Output = `wave_sample (0..=63) * latched volume gain (clamped to 32) *
+    /// master`: the gain takes effect at the start of a wave (`vol_out`).
     /// The level is [`FDS_MIX_SCALE_NUM`] / [`FDS_MIX_SCALE_DEN`].
     #[cfg(feature = "mapper-audio")]
     pub(crate) fn output(&self) -> i16 {
@@ -1376,7 +1393,7 @@ impl FdsAudio {
     }
 
     /// Save-state tail (kept lock-step with [`Self::read_tail`]).
-    fn write_tail(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write_tail(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.wavetable);
         out.extend_from_slice(&self.mod_table);
         out.extend_from_slice(&self.wave_acc.to_le_bytes());
@@ -1410,10 +1427,20 @@ impl FdsAudio {
         out.extend_from_slice(&flags.to_le_bytes());
     }
 
+    /// The volume gain the output has latched, which is not in the tail: a disk
+    /// state and an NSF's keep it beside it.
+    pub(crate) const fn latched_gain(&self) -> u8 {
+        self.vol_out
+    }
+
+    pub(crate) const fn set_latched_gain(&mut self, gain: u8) {
+        self.vol_out = gain & 0x3F;
+    }
+
     /// Tail size in bytes — see [`Self::write_tail`].
     /// 64 (wavetable) + 32 (mod table) + 4 + 4 (accumulators) + 2 + 2 (pitches)
     /// + 4 + 4 (timers) + 10 (single bytes incl. prescaler) + 2 (flags) = 134.
-    const TAIL_LEN: usize = 64 + 32 + 4 + 4 + 2 + 2 + 4 + 4 + 10 + 2;
+    pub(crate) const TAIL_LEN: usize = 64 + 32 + 4 + 4 + 2 + 2 + 4 + 4 + 10 + 2;
 
     /// Everything [`Self::read_tail`] refuses. [`Mapper::load_state`] asks first, so
     /// a refused blob changes nothing.
@@ -1441,7 +1468,7 @@ impl FdsAudio {
 
     /// Registers are cut to their width: a wider value cannot have come from this
     /// core, and arithmetic on it could overflow.
-    fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
+    pub(crate) fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
         Self::validate_tail(src)?;
         let mut off = 0;
         self.wavetable = core::array::from_fn(|i| src[off + i] & 0x3F);
@@ -3022,17 +3049,7 @@ impl Mapper for Fds {
             // When write-protect is active ($4089 bit 7 clear), reading any
             // wavetable byte ($4040-$407F) returns the value at the current
             // wave position; while write-enabled it reads back the RAM.
-            // Bits 7-6 are not driven and read 01, the open bus (a Twin Famicom
-            // dump shows $42 throughout the table, forum thread 26313).
-            0x4040..=0x407F => {
-                let sample = if self.audio.wave_write_enable {
-                    self.audio.wavetable[(addr - 0x4040) as usize]
-                } else {
-                    self.audio.wave_out_latch
-                };
-                0x40 | (sample & 0x3F)
-            }
-            0x4090..=0x4097 => self.audio.read_reg(addr).unwrap_or(0),
+            0x4040..=0x407F | 0x4090..=0x4097 => self.audio.read_port(addr).unwrap_or(0),
             // PRG-RAM at $6000-$DFFF. The access pauses the watchdog's
             // refresh counter for this cycle (see `step_watchdog`).
             0x6000..=0xDFFF => {

@@ -195,6 +195,36 @@ impl Oracle {
             .map_err(|e| format!("{e:?}"))
     }
 
+    /// Build an oracle playing an NSF music file (v3.8.0), for the `MiSTer`
+    /// core's NSF player: `Nes::from_nsf`, on `song` (1-based, as the file's
+    /// header counts them; `None` is the header's starting song).
+    ///
+    /// The player is the emulator's own, so the cycles between two calls of
+    /// PLAY are its driver's and not the tune's. What a golden made here can be
+    /// held to is what the tune does inside a call.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the file does not parse, or has no such song: the
+    /// emulator would play its last one under a manifest naming another.
+    pub fn new_nsf(nsf: &[u8], song: Option<u8>, seed: u64) -> Result<Self, String> {
+        let mut nes = Nes::from_nsf(nsf).map_err(|e| format!("{e:?}"))?;
+        nes.set_power_on_ram(rustynes_core::PowerOnRam::Seeded(seed));
+        if let Some(song) = song {
+            if song == 0 || song > nes.nsf_song_count() {
+                return Err(format!("song {song} of {}", nes.nsf_song_count()));
+            }
+            if song - 1 != nes.nsf_current_song() {
+                nes.nsf_set_song(song - 1);
+            }
+        }
+        Ok(Self {
+            nes,
+            apu_trace: None,
+            ext_audio_trace: None,
+        })
+    }
+
     /// The emulator, for the safe Rust callers (the golden-export binary).
     ///
     /// `#[must_use]` because discarding a borrow of the emulator is always a
@@ -1763,5 +1793,32 @@ mod tests {
             Oracle::new_disk(&disk, &bios[..0x1000], 7).is_err(),
             "a 4 KiB BIOS"
         );
+    }
+
+    /// v3.8.0: an NSF plays the song asked for, and one it does not have is
+    /// refused.
+    #[test]
+    fn an_nsf_plays_the_song_it_is_asked_for() {
+        let mut nsf = vec![0u8; 0x80];
+        nsf[..6].copy_from_slice(b"NESM\x1a\x01");
+        nsf[6] = 3; // songs
+        nsf[7] = 2; // the starting one
+        nsf[8..14].copy_from_slice(&[0x00, 0x80, 0x00, 0x80, 0x06, 0x80]);
+        nsf[0x6E..0x70].copy_from_slice(&16_639u16.to_le_bytes());
+        // INIT $8000: STA $0300 ; RTS.  PLAY $8006: INC $0301 ; RTS.
+        nsf.extend_from_slice(&[0x8D, 0x00, 0x03, 0x60, 0xEA, 0xEA, 0xEE, 0x01, 0x03, 0x60]);
+        let heard = |song| {
+            let mut o = Oracle::new_nsf(&nsf, song, 0).expect("an NSF");
+            o.advance_frames(12);
+            let ram = o.nes().bus().ram_bytes();
+            assert!(ram[0x301] > 2, "PLAY runs");
+            ram[0x300]
+        };
+        assert_eq!(heard(None), 1, "the header's starting song, 0-based in A");
+        assert_eq!(heard(Some(1)), 0);
+        assert_eq!(heard(Some(3)), 2);
+        assert!(Oracle::new_nsf(&nsf, Some(0), 0).is_err());
+        assert!(Oracle::new_nsf(&nsf, Some(4), 0).is_err());
+        assert!(Oracle::new_nsf(&nsf[..0x40], None, 0).is_err(), "no header");
     }
 }

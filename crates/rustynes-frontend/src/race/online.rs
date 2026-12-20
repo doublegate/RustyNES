@@ -84,13 +84,16 @@ fn board_of(c: &Challenge) -> Result<Board, String> {
 ///
 /// The reason, in words.
 pub fn daily(base: &str, rom: &[u8; 32], goal: &str, limit: u32) -> Result<Challenge, String> {
+    let limit = limit.min(service::MAX_LIMIT_FRAMES);
+    check_goal(goal)?;
+    check_limit(limit)?;
     let d = service::fetch_daily(base, TIMEOUT).map_err(|e| e.to_string())?;
     let board = Board {
         id: d.id,
         rom: *rom,
         epoch: EMULATION_EPOCH,
         goal: goal.to_string(),
-        limit: limit.min(service::MAX_LIMIT_FRAMES),
+        limit,
     };
     from_service(board, d.seed, d.closes_at, rom)
 }
@@ -286,6 +289,14 @@ mod tests {
             seen
         });
         (base, server)
+    }
+
+    /// What the service would refuse is not sent to it.
+    #[test]
+    fn a_goal_is_looked_at_before_the_network_is_asked() {
+        let nobody = "http://127.0.0.1:1";
+        let e = daily(nobody, &[0; 32], "junk", 900).expect_err("no goal");
+        assert_eq!(Err(e), check_goal("junk"));
     }
 
     #[test]

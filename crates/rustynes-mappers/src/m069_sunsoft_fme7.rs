@@ -559,7 +559,7 @@ impl Sunsoft5BAudio {
     ///   -- 51 bytes total --
     /// (Channel period/shape state is reconstructible from `regs`; we
     /// don't serialize the period/shape fields separately.)
-    fn write_tail(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write_tail(&self, out: &mut Vec<u8>) {
         out.push(self.addr_latch);
         out.extend_from_slice(&self.regs);
         for t in [&self.tone_a, &self.tone_b, &self.tone_c] {
@@ -575,9 +575,9 @@ impl Sunsoft5BAudio {
     }
 
     /// Tail size in bytes — see `write_tail`.
-    const TAIL_LEN: usize = 1 + 16 + 3 * 5 + 4 + 4 + 4 + 1 + 1 + 1;
+    pub(crate) const TAIL_LEN: usize = 1 + 16 + 3 * 5 + 4 + 4 + 4 + 1 + 1 + 1;
 
-    fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
+    pub(crate) fn read_tail(&mut self, src: &[u8]) -> Result<(), MapperError> {
         if src.len() < Self::TAIL_LEN {
             return Err(MapperError::WrongLength {
                 expected: Self::TAIL_LEN,
