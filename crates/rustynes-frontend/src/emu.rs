@@ -2910,9 +2910,8 @@ impl EmuCore {
 
     /// v2.9.0 — stop persisting the cartridge's battery RAM for the rest of
     /// this ROM session, WITHOUT writing it: the live RAM now belongs to a
-    /// session. The second half of [`Self::start_sandboxed_session`]. Returns
-    /// whether a save was being kept.
-    pub fn release_battery_for_session(&mut self) -> bool {
+    /// session. The second half of [`Self::start_sandboxed_session`].
+    pub fn release_battery_for_session(&mut self) {
         // v2.9.9 (NF-16) — and the FDS disk's `.fds.sav`, which v2.9.0 missed:
         // a movie replayed on a disk game wrote the movie's saves over the
         // player's file. `fds_disk_sha256` stays: it is the save identity.
@@ -2934,7 +2933,6 @@ impl EmuCore {
                 self.remind_of_unsaved_session();
             }
         }
-        released
     }
 
     /// v3.8.0 — tell a browser player that nothing saves: when a session takes
@@ -3841,10 +3839,21 @@ mod tests {
         }
         assert!(core.web_battery_due(true).is_none(), "page hidden");
 
+        // A second session on the same console finds nothing bound: a reconnect
+        // without a Leave, or netplay after a movie. It may begin at once, and the
+        // RAM is still not the player's.
+        assert!(core.web_save_is_stored());
+        rustynes_core::power_on_for_movie(core.nes.as_mut().unwrap());
+        assert!(!core.web_battery.release(), "nothing was bound");
+        assert_ne!(core.nes.as_ref().unwrap().save_data(), store.bytes());
+        boot(&mut core);
+        assert!(core.web_battery_due(true).is_none());
+
         // The game loaded again, as when the session ends.
         assert!(core.detach_web_battery().is_none(), "the outgoing write");
         core.set_nes(Nes::from_rom(&rom).unwrap());
         assert_eq!(core.begin_web_battery(), Some(sha));
+        assert!(!core.web_save_is_stored(), "a session waits for the read");
         assert!(
             core.restore_web_battery(sha, Ok(Some(store.bytes().to_vec())))
                 .is_none()

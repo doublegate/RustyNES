@@ -115,7 +115,8 @@ cycle-accurate core later replaced.
   save is now stored first and then left alone. An online session waits until the
   browser has stored it. When you leave one, the game is loaded again with
   your own save and goes on saving. After a movie, load the game again to go on
-  saving; a message says so. Loading another game now ends the online session.
+  saving; a message says so, and picking the file that is already loaded, which the
+  page ignored, now loads it. Loading another game now ends the online session.
 - **The About pages were out of date.** The desktop's manual, the command-line help
   and the Android app named 172 mapper families or AccuracyCoin 141/141; they
   now say 265 and 147/147. The libretro core's start-up line gave the licence as
