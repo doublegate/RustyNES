@@ -49,6 +49,25 @@ Recording a video during a race records the ghost too. The composite NTSC filter
 and HD packs draw from the console's own picture data, so the ghost does not
 appear under them.
 
+A run, from recording to racing it:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart LR
+  R["Record a Run<br/>(from power-on)"]
+  R -- "goal reached" --> K1["Kept if among the<br/>five fastest"]
+  R -- "End Run" --> K2["Kept if you press<br/>Keep last run"]
+  K1 --> F[("races/&lt;ROM hash&gt;/<br/>run + record")]
+  K2 --> F
+  F --> P["Race Personal Best"]
+  M["Race a Movie File...<br/>(.rnm, v3.7.4 on)"] --> G
+  P --> G["Ghost drawn<br/>beside your run"]
+  G -- "RAM hash checked<br/>every 30 frames" --> C["Match: the race goes on"]
+  G -- "after an update,<br/>no match" --> S["Ghost stops before a wrong<br/>frame; its time stays listed"]
+```
+
+How the two consoles are built, and how the online half works, is drawn in [modern-features.md](modern-features.md#ghost-racing). Source of this figure: the sections below and `crates/rustynes-frontend/src/race/`.
+
 ### Personal bests
 
 A finished run with a goal is kept automatically when it is among the five
