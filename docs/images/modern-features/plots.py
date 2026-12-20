@@ -56,6 +56,10 @@ ACCURACYCOIN = [
     ("v3.8.0", 147),
 ]
 
+# Counts the older ROM overstated: its "Misaligned OAM behavior" fail path fell
+# through to a pass, which the v3.1.0 re-sync showed (docs/STATUS.md).
+MASKED = {"v2.3.0", "v2.6.18"}
+
 # Ghost race frame cost: docs/ghost-racing.md, "What it costs"
 # (release build, Core i9-10850K, other work running).
 RACE = [("Plain play", 4.4), ("Race with a ghost", 9.2)]
@@ -98,8 +102,9 @@ def accuracycoin():
     ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2)
     ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=4)
     for i, c in enumerate(counts):
+        star = "*" if labels[i] in MASKED else ""
         ax.annotate(
-            f"{c}/{c}",
+            f"{c}/{c}{star}",
             (i, c),
             textcoords="offset points",
             xytext=(0, 6),
@@ -109,12 +114,13 @@ def accuracycoin():
         )
     ax.set_xticks(range(len(labels)), labels)
     ax.set_ylim(130, 152)
-    ax.set_ylabel("scored tests\n(all passing)")
-    ax.set_title("AccuracyCoin: the catalog grew and every test still passes", color=INK)
+    ax.set_ylabel("scored tests\n(all reported passing)")
+    ax.set_title("AccuracyCoin: scored tests passing as the catalog grew", color=INK)
     ax.text(
         0.99,
         0.04,
-        "y axis starts at 130",
+        "* as reported then: the older ROM passed one failing test"
+        " (Misaligned OAM behavior) by mistake.   y axis starts at 130",
         transform=ax.transAxes,
         ha="right",
         fontsize=7,

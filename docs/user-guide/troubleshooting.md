@@ -203,8 +203,14 @@ After a movie, TAStudio, a ghost race or a netplay session, the battery save of
 the game is not written until the game is loaded again (v3.8.0). Those sessions
 start from their own copy of the cartridge's memory, and writing it back would
 replace your save. Load the game again (File ▸ Open Recent) before playing on.
-A movie, TAStudio or netplay session is refused, with the reason, when the save
-could not be written first, for example on a full disk.
+On the desktop, a movie, TAStudio or netplay session is refused, with the
+reason, when the save could not be written first, for example on a full disk.
+The browser works differently: starting a movie there sends the save to the
+browser's storage and starts at once, without waiting for the write to finish,
+and a write that fails is kept and tried again rather than refusing the movie
+(an online session does wait until the save is stored). So in the browser your
+latest save may not be stored yet at the moment the movie starts: give it a
+moment before closing the tab.
 
 ## "The web page shows the previous version"
 

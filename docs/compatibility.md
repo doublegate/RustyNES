@@ -217,8 +217,9 @@ later steps are in `docs/mappers.md`. The best-effort tier is register-decode
 unit-tested but **not** accuracy-gated; see `docs/mappers.md` §Mapper accuracy
 tiering and `docs/adr/0011-mapper-tiering.md`.
 
-Since v3.8.0 a cartridge whose header sets the four-screen bit
-shows four distinct nametables on every board without screen memory of its own
+Since v3.8.0 a cartridge whose board reports four screens (as a header with the
+four-screen bit makes most boards do; mapper 1 starts vertical instead)
+shows four distinct nametables whenever the board has no screen memory of its own
 (two of them mirrored the others before; `docs/mappers.md`, "Four-screen boards").
 
 **Resolved in v1.2.0 — mapper 89 (Sunsoft-2) bus conflict.** *Tenka no

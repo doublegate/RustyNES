@@ -161,7 +161,7 @@ L -3.5 0
     </g>
     <g id="text_12">
      <text style="font-size: 9px; font-family: 'DejaVu Sans'" transform="translate(17.459473 120.067375) rotate(-90)">scored tests</text>
-     <text style="font-size: 9px; font-family: 'DejaVu Sans'" transform="translate(28.261934 120.164406) rotate(-90)">(all passing)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans'" transform="translate(28.261934 140.96425) rotate(-90)">(all reported passing)</text>
     </g>
    </g>
    <g id="line2d_12">
@@ -215,10 +215,10 @@ L 508.68 161.48
     <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="79.920778" y="99.208037" transform="rotate(-0 79.920778 99.208037)">139/139</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="161.589201" y="86.703156" transform="rotate(-0 161.589201 86.703156)">141/141</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="161.589201" y="86.703156" transform="rotate(-0 161.589201 86.703156)">141/141*</text>
    </g>
    <g id="text_15">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="243.257624" y="67.945835" transform="rotate(-0 243.257624 67.945835)">144/144</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="243.257624" y="67.945835" transform="rotate(-0 243.257624 67.945835)">144/144*</text>
    </g>
    <g id="text_16">
     <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="324.926048" y="55.440955" transform="rotate(-0 324.926048 55.440955)">146/146</text>
@@ -230,10 +230,10 @@ L 508.68 161.48
     <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="488.262894" y="49.188514" transform="rotate(-0 488.262894 49.188514)">147/147</text>
    </g>
    <g id="text_19">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #9aa6b2" x="504.188237" y="155.977853" transform="rotate(-0 504.188237 155.977853)">y axis starts at 130</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #9aa6b2" x="504.188237" y="155.977853" transform="rotate(-0 504.188237 155.977853)">* as reported then: the older ROM passed one failing test (Misaligned OAM behavior) by mistake.   y axis starts at 130</text>
    </g>
    <g id="text_20">
-    <text style="font-size: 10.8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="284.091836" y="17.926312" transform="rotate(-0 284.091836 17.926312)">AccuracyCoin: the catalog grew and every test still passes</text>
+    <text style="font-size: 10.8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #2f3b47" x="284.091836" y="17.926312" transform="rotate(-0 284.091836 17.926312)">AccuracyCoin: scored tests passing as the catalog grew</text>
    </g>
   </g>
  </g>

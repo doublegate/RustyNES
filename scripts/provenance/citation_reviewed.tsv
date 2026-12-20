@@ -54,6 +54,7 @@ docs/STATUS.md	NES_MiSTer	record	the status log: release notes and feature lists
 docs/STATUS.md	TetaNES	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	TriCNES	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	puNES	record	the status log: release notes and feature lists about code attributed where it lives
+docs/modern-features.md	BizHawk	comparison	compares documented features (TAStudio branches, from the public Lua function list); nothing is implemented from it, survey in docs/audits/feature-uniqueness-survey-2026-12-20.md
 docs/accuracy-ledger.md	Mesen	record	prose about code attributed where it lives: length.rs
 docs/accuracy-ledger.md	TetaNES	record	prose about code attributed where it lives: length.rs
 docs/adr/0006-vrc7-audio-landed.md	Mesen	record	prose about code attributed where it lives: opll.rs (emu2413, which Mesen2 vendors)

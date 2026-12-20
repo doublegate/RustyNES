@@ -265,10 +265,19 @@ diff or a merge ([§4](originality-and-provenance.md#features-we-found-in-no-oth
 *Shipped in v3.8.0. Spec: [`hazards.md`](hazards.md).*
 
 `rustynes hazards <ROM>` runs a program from several power-on states and reports,
-for each cause, the first read whose result depends on it: uninitialised RAM,
-open bus, or the CPU/PPU/APU clock alignment. It gives the address, program
-counter, frame and cycle, as text, JSON or both (exit 0 clean, 4 hazard, 6 wrong
-epoch).
+for each cause (uninitialised RAM, open bus, or the CPU/PPU/APU clock alignment),
+whether the runs depend on it and, where it can, a read at fault: its address,
+program counter, frame and cycle, as text, JSON or both (exit 0 clean, 4 hazard,
+6 wrong epoch). What a report promises differs by cause
+([`hazards.md`](hazards.md#what-a-report-guarantees)):
+
+- **RAM and open bus:** a named read is shown to matter (the runs part with it
+  changed and not without), but it need not be the first such read, nor enough
+  alone. When no read can be located, the report says *not located* and names
+  the place where the runs part instead.
+- **Clock alignment:** the dependence is shown; the read named is the likeliest
+  one, not a proven one, and when no read explains the difference the write is
+  reported instead, marked so.
 
 ```mermaid
 flowchart TB
@@ -427,9 +436,11 @@ frames; we found none paired with a software emulator as a cycle-level oracle
 Test ROMs are the specification. RustyNES passes every scored AccuracyCoin test
 and matches the Nintendulator `nestest` log with zero diff. The count is a CI
 gate, not a sentence: when the upstream catalog grows, the gate is re-blessed to
-the new total and nothing that passed may stop passing.
+the new total and nothing that passed may stop passing. The counts of v2.3.0 and
+v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
+*Misaligned OAM behavior* test had passed by mistake ([`STATUS.md`](STATUS.md)).
 
-![Step chart of scored AccuracyCoin tests, all passing, where the count is recorded: 139 at v1.0.0, 141 at v2.3.0, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0](images/modern-features/accuracycoin-catalog.svg)
+![Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.3.0, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake](images/modern-features/accuracycoin-catalog.svg)
 
 Mappers carry a tier: **Core** (pinned by test ROMs), **Curated** (checked
 against commercial games) or **BestEffort** (written from the NESdev page, no

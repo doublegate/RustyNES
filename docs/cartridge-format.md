@@ -96,9 +96,13 @@ iNES 1.0 has no RAM size fields: `prg_ram_size` reports a nominal 8 KiB,
 iNES: bit 0 of header[6] = vertical (1) or horizontal (0); bit 3 = four-screen override. NES 2.0 same encoding (mirroring is mostly a property of mapper-controlled state for any non-trivial mapper — this header bit is the *initial* mirroring).
 
 **Four-screen (bit 3), since v3.8.0.** The cartridge's own 2 KiB of nametable RAM
-is supplied by the core for every board whose header sets the bit and that has no
+is supplied by the core for every board that reports four screens and has no
 screen memory of its own, so all four nametables are distinct (until v3.8.0 two of
-them mirrored the other two; `docs/mappers.md`, "Four-screen boards"). The ROM
+them mirrored the other two; `docs/mappers.md`, "Four-screen boards"). Not every
+board with the bit reports four screens: one that controls its own mirroring
+takes the bit as its start-up arrangement only, and mapper 1 (MMC1) starts
+vertical, after which its control register decides. A Vs. System cabinet always
+has four screens. The ROM
 Database editor's `FourScreen` setting does the same for a header that lacks the
 bit. Two boards read the bit otherwise: on mapper 88 and 154 it is the old
 "alternative nametables" mark, and such an image runs as mapper 154, the board it

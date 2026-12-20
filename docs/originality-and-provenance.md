@@ -521,8 +521,10 @@ builder, EPSM sound, netplay, shaders and others) are left out of it.
   emulator checked has challenges.
 - **The power-on hazard finder** (v3.8.0, `docs/hazards.md`). It runs a ROM from
   several power-on states, varying RAM, open bus and the CPU/PPU/APU clock
-  alignment, and reports the first read whose result depends on them. Reads
-  that come to nothing are not reported. *Nearest elsewhere:* Mesen2's "break on
+  alignment, and reports when the runs depend on them, with a read at fault
+  where it can locate one (for RAM and open bus a read shown to matter, not
+  necessarily the first; for alignment the likeliest read, or the write when
+  no read explains it). Reads that come to nothing are not reported. *Nearest elsewhere:* Mesen2's "break on
   uninitialized memory read" and its highlighting of such reads, which look at
   RAM in one interactive run.
 - **TAStudio branches with diff and merge** (v3.8.0). Branches form a named tree;

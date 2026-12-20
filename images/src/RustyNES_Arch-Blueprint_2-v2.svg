@@ -383,11 +383,13 @@
     <rect x="664" y="574" width="260" height="32" class="chip-accent"/>
     <text x="794" y="594" text-anchor="middle" class="chip-title">rustynes-core</text>
 
-    <!-- Arrows from chip crates up to rustynes-core -->
-    <path d="M 518 630 L 518 618 L 714 618 L 714 608" class="wire" marker-end="url(#arrow)"/>
-    <path d="M 686 630 L 686 618" class="wire"/>
-    <path d="M 854 630 L 854 608" class="wire" marker-end="url(#arrow)"/>
-    <path d="M 1055 630 L 1055 618 L 884 618 L 884 608" class="wire" marker-end="url(#arrow)"/>
+    <!-- Arrows from rustynes-core down to the chip crates it depends on
+         (cargo metadata: core -> cpu, ppu, apu, mappers). Corrected by hand
+         after review: agy had drawn them pointing up into core. -->
+    <path d="M 714 606 L 714 618 L 518 618 L 518 628" class="wire" marker-end="url(#arrow)"/>
+    <path d="M 686 618 L 686 628" class="wire" marker-end="url(#arrow)"/>
+    <path d="M 854 606 L 854 628" class="wire" marker-end="url(#arrow)"/>
+    <path d="M 884 606 L 884 618 L 1055 618 L 1055 628" class="wire" marker-end="url(#arrow)"/>
 
     <!-- Bottom tier: no_std chip crates -->
     <rect x="444" y="630" width="148" height="36" class="chip"/>
