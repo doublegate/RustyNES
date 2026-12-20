@@ -1,6 +1,6 @@
 # Architecture Decisions for RustyNES Port
 
-> **Dated record (2025-12-30), not the current design.** It records the decisions taken when the engine was ported from the C++ emulators Mesen2 and puNES, which involved reading their source; the provenance firewall now forbids that, and the text is kept unchanged as part of the provenance record ([`../provenance-failure-postmortem.md`](../provenance-failure-postmortem.md), [`../originality-and-provenance.md`](../originality-and-provenance.md)). Current decisions: [`../adr/`](../adr/) (ADR 0001 to 0055) and [`../architecture.md`](../architecture.md).
+> **Dated record (2025-12-30), not the current design.** It records the decisions taken when the engine was ported from the C++ emulators Mesen2 and puNES, which involved reading their source; the provenance firewall now forbids that, and the text is kept unchanged as part of the provenance record ([`../provenance-failure-postmortem.md`](../provenance-failure-postmortem.md), [`../originality-and-provenance.md`](../originality-and-provenance.md)). Current decisions: [`../adr/`](../adr) (ADR 0001 to 0055) and [`../architecture.md`](../architecture.md).
 
 This document captures architecture decisions made during the port from C++ reference implementations (Mesen2, puNES) to pure Rust.
 

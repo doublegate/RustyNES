@@ -470,7 +470,7 @@ documented maintainer / third-party-SDK option (the same posture as Android's Cr
 note), and the handler re-checks the live opt-in at crash time so opting out stops new logs
 at once. v2.0.6 also re-verifies the v1.9.x host features (Game Center, CloudKit save sync,
 MFi controllers, capture / PiP, accessibility) against the **unchanged v2.0.0 bridge
-surface** — recorded in `docs/ios-v2.0.6-readiness.md`.
+surface** — recorded in `docs/archive/ios/ios-v2.0.6-readiness.md`.
 
 **v2.0.7 "Trim" — polish + the App Store submission floor.** From **2026-04-28** Apple
 requires every App Store Connect upload to be built with the **iOS 26 SDK (Xcode 26)** —
@@ -483,7 +483,7 @@ deployment target `iOS 15.0 → 17.0`**: the shell already uses `NavigationStack
 `.xcprivacy` was **re-audited** against the v2.0.6 crash reporter and needs no change (no
 new data type / required-reason API — it is local-only, backup-excluded, off by default,
 and `UserDefaults` is already declared). On-device Metal/ProMotion profiling + the Xcode-26
-archive are the v2.0.9 carryover. See `docs/ios-v2.0.7-readiness.md`.
+archive are the v2.0.9 carryover. See `docs/archive/ios/ios-v2.0.7-readiness.md`.
 
 **v2.0.8 "Harborlight" — the iOS release candidate.** The final release of the iOS
 finalization window stages the App Store scaffolding for v2.1.0: version-controlled **App
@@ -494,7 +494,7 @@ mirroring the Android `fastlane/metadata/android/` tree but namespaced under `io
 lane** in `fastlane/Fastfile` that stages the build + listing and **does not submit**
 (`submit_for_review: false`, `automatic_release: false`) and is **not** wired into
 `ios.yml` — the interim channel stays **TestFlight** (the `beta` lane) until v2.1.0; and an
-**App-Review §4.7 self-audit** (`docs/ios-v2.0.8-readiness.md`). Screenshots + the app
+**App-Review §4.7 self-audit** (`docs/archive/ios/ios-v2.0.8-readiness.md`). Screenshots + the app
 preview, real-cert signing, the listing upload, and the App-Review submission are the
 maintainer / v2.0.9 / v2.1.0 closeout. This closes the v2.0.5→v2.0.8 iOS finalization
 window; **v2.0.9** is the joint (Android + iOS) on-device readiness pass, and **v2.1.0**

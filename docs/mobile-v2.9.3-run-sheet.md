@@ -7,7 +7,7 @@
 > requires.
 
 One sheet for the maintainer's device run. It carries every row of the
-[v2.7.4 checklist](mobile-v2.7.4-device-checklist.md) (A1-A12, I1-I15) and its
+[v2.7.4 checklist](archive/mobile/mobile-v2.7.4-device-checklist.md) (A1-A12, I1-I15) and its
 v2.9.2 additions (A13-A15, I16-I19) unchanged, plus rows for what the
 dependency refresh (#570) changed on mobile. The step and expected result for
 each carried row are in that checklist; this sheet adds the build to install,
