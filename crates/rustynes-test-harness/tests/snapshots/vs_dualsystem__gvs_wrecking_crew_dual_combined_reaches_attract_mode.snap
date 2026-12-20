@@ -1,9 +1,9 @@
 ---
 source: crates/rustynes-test-harness/tests/vs_dualsystem.rs
-expression: "format!(\"frames=900 ...\")"
+expression: "format!(\"frames=900\\nmain_cycle={}\\nsub_cycle={}\\nmain_fb_fnv1a64={:016x}\\nsub_fb_fnv1a64={:016x}\",\ndual.main().cycle(), dual.sub().cycle(),\ncommon::fnv1a64(dual.main_framebuffer()),\ncommon::fnv1a64(dual.sub_framebuffer()),)"
 ---
 frames=900
-main_cycle=26802458
-sub_cycle=26802454
-main_fb_fnv1a64=913e9189c0ec9c93
-sub_fb_fnv1a64=90e22353b59bb25e
+main_cycle=26802601
+sub_cycle=26802601
+main_fb_fnv1a64=85301f4ff87031a2
+sub_fb_fnv1a64=acb558d0ac8b3b0f
