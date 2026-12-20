@@ -32,14 +32,14 @@
 //!   external `/IRQ`**; going high clears it (`UpdateMainSubBit`; MAME:
 //!   `cpu.set_input_line(0, (data & 2) ? CLEAR_LINE : ASSERT_LINE)`);
 //! - the shared 2 KiB WRAM at `$6000-$67FF` (mirrored ×4 across the 8 KiB
-//!   window) is **simultaneously visible to both CPUs** — MAME maps ONE
-//!   RAM `.share("nvram")` into both address spaces with no access mux.
-//!   (nesdev/Mesen2 document a `$4016`-bit-1 access mux instead, but
-//!   Balloon Fight's boot handshake polls a mailbox the partner writes
-//!   while the mux would deny it access — under exclusive routing the
-//!   boot provably deadlocks, so the MAME model is adopted.) Realized as
-//!   two per-console copies converged by draining each mapper's write log
-//!   into the partner after every stepped instruction;
+//!   window) answers **one CPU at a time**, by the MAIN CPU's `$4016` bit 1:
+//!   main at 1, sub at 0, and the other reads open bus (nesdev "Vs. System";
+//!   v3.8.0, `T-VS-DUAL-RAM-OWNER`). Until v3.7.6 both saw it at all times, as
+//!   in MAME, on the belief that Balloon Fight's boot deadlocks otherwise. It
+//!   does not: both combined dumps run frame for frame the same either way.
+//!   Realized as two per-console copies converged by draining each mapper's
+//!   write log into the partner after every stepped instruction, with the
+//!   access gate in each bus (`VsRamOwner`);
 //! - coins 1/2 + service drive main; coins 3/4 drive sub;
 //! - each console owns its own DIP bank (Mesen2's `dipSwitches >> 8` /
 //!   MAME's `DSW0`/`DSW1` for the sub is realized structurally: two
@@ -63,6 +63,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use crate::bus::VsOut1;
 use crate::nes::Nes;
 use crate::rewind::{REWIND_DEFAULT_KEYFRAME_PERIOD, REWIND_DEFAULT_MAX_BYTES, RewindRing};
 use crate::save_state::SnapshotError;
@@ -73,6 +74,8 @@ use rustynes_mappers::RomError;
 const SNAPSHOT_MAGIC: [u8; 4] = *b"RVSD";
 /// Dual-container layout version.
 const SNAPSHOT_VERSION: u16 = 1;
+/// Marks the container's optional last part; see [`VsDualSystem::snapshot`].
+const OUT1_TAG: &[u8] = b"OUT1";
 
 /// Two complete NES systems + the cabinet's cross-wiring. See the module
 /// docs for the architecture and protocol.
@@ -200,15 +203,20 @@ impl VsDualSystem {
         // its bit-1 signal LOW — which asserts the SUB's external /IRQ —
         // and the sub boots with its signal HIGH (the main's /IRQ clear).
         // Wrecking Crew requires this seed to progress past its handshake.
-        dual.apply_main_bit1(false);
+        dual.apply_main_bit1(0, false);
         dual.apply_sub_bit1(true);
     }
 
     /// Apply a MAIN-console bit-1 level: drive the sub's `/IRQ` (LOW
     /// asserts, per Mesen2 `UpdateMainSubBit` / MAME
     /// `(data & 2) ? CLEAR_LINE : ASSERT_LINE`).
-    const fn apply_main_bit1(&mut self, level: bool) {
+    ///
+    /// The same level decides who has the shared RAM from the next cycle on
+    /// (v3.8.0): main at 1, sub at 0.
+    const fn apply_main_bit1(&mut self, cycle: u64, level: bool) {
         self.main_bit1 = level;
+        self.main.bus_mut().note_vs_out1(cycle, level);
+        self.sub.bus_mut().note_vs_out1(cycle, level);
         self.sub.bus_mut().set_vs_external_irq(!level);
     }
 
@@ -223,8 +231,14 @@ impl VsDualSystem {
     /// either console, so partner-visible effects land with at most one
     /// instruction of latency (within the 5-cycle soft-lockstep window).
     fn pump_comms(&mut self) {
-        if let Some(level) = self.main.bus_mut().take_vs_mainsub_edge() {
-            self.apply_main_bit1(level);
+        for (cycle, level) in self
+            .main
+            .bus_mut()
+            .take_vs_out1_writes()
+            .into_iter()
+            .flatten()
+        {
+            self.apply_main_bit1(cycle, level);
         }
         if let Some(level) = self.sub.bus_mut().take_vs_mainsub_edge() {
             self.apply_sub_bit1(level);
@@ -405,7 +419,9 @@ impl VsDualSystem {
     /// Layout: `RVSD` magic, `u16` version, latch byte
     /// (`bit0 = main_bit1, bit1 = sub_bit1`; bit 2 reserved — it carried
     /// a WRAM-ownership flag in a pre-release layout and is ignored on
-    /// load), then two `u32`-length-prefixed `Nes` snapshots (main, sub).
+    /// load), then two `u32`-length-prefixed `Nes` snapshots (main, sub), then
+    /// (v3.8.0) `OUT1` and the main CPU's last five `$4016` bit-1 levels, each a
+    /// `u64` cycle and a byte. A state without that part takes the latch's level.
     #[must_use]
     pub fn snapshot(&self) -> Vec<u8> {
         let main = self.main.snapshot();
@@ -421,6 +437,7 @@ impl VsDualSystem {
         #[allow(clippy::cast_possible_truncation)]
         out.extend_from_slice(&(sub.len() as u32).to_le_bytes());
         out.extend_from_slice(&sub);
+        self.write_out1(&mut out);
         out
     }
 
@@ -453,6 +470,46 @@ impl VsDualSystem {
             out.extend_from_slice(&scratch);
         }
         self.block_scratch = scratch;
+        self.write_out1(out);
+    }
+
+    /// The tail of both snapshot forms: who had the shared RAM, and since when.
+    /// The sub can be a few cycles behind main, so the last level alone does not
+    /// say what an access it has yet to make will find.
+    fn write_out1(&self, out: &mut Vec<u8>) {
+        if let Some(out1) = self.main.bus().vs_out1() {
+            out.extend_from_slice(OUT1_TAG);
+            for (cycle, level) in out1 {
+                out.extend_from_slice(&cycle.to_le_bytes());
+                out.push(u8::from(level));
+            }
+        }
+    }
+
+    /// Read [`Self::write_out1`]'s tail. `Ok(None)` for a state from before v3.8.0,
+    /// which a host may have padded with zeros; `Err` for a tail that is cut short or
+    /// is something else.
+    fn read_out1(tail: &[u8]) -> Result<Option<VsOut1>, SnapshotError> {
+        let invalid = |reason: &str| SnapshotError::SectionInvalid {
+            tag: "OUT1".into(),
+            reason: reason.into(),
+        };
+        let Some(body) = tail.strip_prefix(OUT1_TAG) else {
+            return if tail.iter().all(|&b| b == 0) {
+                Ok(None)
+            } else {
+                Err(invalid("the state ends in something else, or inside it"))
+            };
+        };
+        let body: &[u8; 45] = body
+            .first_chunk()
+            .ok_or_else(|| invalid("the state ends inside it"))?;
+        let mut out1 = VsOut1::default();
+        for (entry, bytes) in out1.iter_mut().zip(body.as_chunks::<9>().0) {
+            let [cycle @ .., level] = *bytes;
+            *entry = (u64::from_le_bytes(cycle), level != 0);
+        }
+        Ok(Some(out1))
     }
 
     /// Restore a dual-system snapshot produced by [`Self::snapshot`] or
@@ -520,6 +577,7 @@ impl VsDualSystem {
         };
         let main_block = read_block(&mut cursor)?;
         let sub_block = read_block(&mut cursor)?;
+        let out1 = Self::read_out1(&data[cursor..])?;
         // v2.9.0 (re-audit NC-05 / NL-01b) — all-or-nothing across BOTH
         // consoles. Each `Nes::restore` is atomic on its own (a rejected block
         // leaves that console untouched), but the pair was not: a valid main
@@ -578,6 +636,9 @@ impl VsDualSystem {
             .unwrap_or_else(|| alloc::vec![0u8; 0x0800].into_boxed_slice());
         self.sub.bus_mut().set_vs_dual_wram(wram.clone());
         self.main.bus_mut().set_vs_dual_wram(wram);
+        let out1 = out1.unwrap_or([(0, self.main_bit1); 5]);
+        self.main.bus_mut().set_vs_out1(out1);
+        self.sub.bus_mut().set_vs_out1(out1);
         Ok(())
     }
 

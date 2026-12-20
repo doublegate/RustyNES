@@ -115,7 +115,7 @@ Per `ref-docs/research-report.md` §Frame and scanline structure:
 
 **VBL flag vs /NMI assertion timing.** The VBL bit (`PPUSTATUS` bit 7) is set at scanline 241 dot 1 per nesdev. Real hardware pulls /NMI low one PPU clock later (dot 2). In our scheduler, where `SystemBus::cpu_read`/`cpu_write` performs the bus access *before* the cycle's 3 PPU dots tick (vs. real hardware's mid-cycle bus access), we delay /NMI assertion by **2 additional PPU dots** (assert at scanline 241 dot 3) so that blargg's `ppu_vbl_nmi/05-nmi_timing` and `08-nmi_off_timing` sample the rising edge on the same CPU cycle a real 6502 would. The CPU samples the /NMI level (`Bus::nmi_level`, the PPU's `nmi_line`) once per CPU cycle and edge-detects it itself (`mc_prev_nmi_line` in `rustynes-cpu`); `ppu_vbl_nmi/07-nmi_on_timing` passes on that path. Before v2.0.0 a bus-side detector sampled the line between every PPU dot of `tick_one_cpu_cycle`, to latch a glitched edge inside one CPU cycle. It had no caller after v2.0.0's scheduler and was removed at v2.9.8 with the rest of that path (ADR 0042).
 
-Odd-frame skip on NTSC: the pre-render scanline of odd frames omits the final dot, jumping `(339, 261) → (0, 0)`. (Known defect, `T-PPU-POWER-ON-PARITY`: our first whole frame after power-on counts as odd, and on the chip it is even.) The decision is taken on the transition out of dot 339 and gated on the rendering-enabled flag. The flag read by the dot-skip detector lags `mask` by **two PPU clocks** via a two-stage shift pipeline (`mask_for_skip_check` / `mask_skip_pipe1`), so a `$2001` write whose CPU cycle straddles dot 339 doesn't move the threshold by a full CPU cycle. This compensates for `SystemBus`'s atomic write-before-tick ordering (CPU PPUMASK write lands ~3 PPU dots earlier than real hardware's φ2 latch); two dots of delay align the visible threshold with blargg's `ppu_vbl_nmi/10-even_odd_timing` expectations. The pipeline is fed only from `mask` and does not affect background, sprite, or palette-greyscale paths, all of which keep using `mask` directly.
+Odd-frame skip on NTSC: the pre-render scanline of odd frames omits the final dot, jumping `(339, 261) → (0, 0)`. The parity is a toggle of its own (`odd_frame`), flipped at every frame boundary whether or not rendering is on (`PPU_frame_timing`). The first whole frame after power-on is an even one (`PPU_power_up_state`: "odd frame: no"; `Visual_2C02`: the powered-on chip's first pre-render line is an "even frame" one), so the first shortened frame is the second. Until v3.8.0 the skip read the low bit of the frame number, which starts whole frames at 1, and every skip came a frame early (`T-PPU-POWER-ON-PARITY`). **The RGB PPUs never skip** (v3.8.0): on the 2C03, the 2C04s and the RC2C05-01 to -04 every frame has 89,342 dots (`Vs._System`: they "never have the missing dot that the 2C02 does"; `PPU_variants`: "keeps 2C03 timing (no skipped dot)"). The Famicom Titler's RC2C05-99, which does skip, is not modelled. On the 2C02 the decision is taken on the transition out of dot 339 and gated on the rendering-enabled flag. The flag read by the dot-skip detector lags `mask` by **two PPU clocks** via a two-stage shift pipeline (`mask_for_skip_check` / `mask_skip_pipe1`), so a `$2001` write whose CPU cycle straddles dot 339 doesn't move the threshold by a full CPU cycle. This compensates for `SystemBus`'s atomic write-before-tick ordering (CPU PPUMASK write lands ~3 PPU dots earlier than real hardware's φ2 latch); two dots of delay align the visible threshold with blargg's `ppu_vbl_nmi/10-even_odd_timing` expectations. The pipeline is fed only from `mask` and does not affect background, sprite, or palette-greyscale paths, all of which keep using `mask` directly.
 
 **The skip moves scanline 0's first sprite pixel to X=0 (v2.9.5).** The sprite shifters are told to start counting on dot 339 and see that signal a dot late, at dot 340 (`forums.nesdev.org/viewtopic.php?t=26291`, from Visual2C02 analysis). When the skip removes dot 340, every loaded shifter starts scanline 0 still in the drawing state. It outputs its first pixel at X=0, shifts, and then counts one dot late, so pixels 1-7 land where they normally do. In the model, the skip puts the loaded slots back to `spr_halted`, and `emit_pixel` releases them after pixel 0 (`spr_rearm_deferred`, serialized in the `PPU_SNAPSHOT_VERSION` 11 tail because it lives across the frame boundary). AccuracyCoin's `Sprites On Scanline 0` reads this as a composite 2C02, code 1; without it the two frames agree and the ROM reports an RGB PPU, code 2. An X=0 sprite is unaffected.
 
@@ -190,9 +190,12 @@ The PPU has a reset mask distinct from the CPU reset sequence:
 | PPUCTRL / PPUMASK | `$00` | `$00` |
 | PPUSTATUS | Partly unspecified | VBL unchanged; other bits partly unspecified |
 | OAMADDR | `$00` on documented cold power | Unchanged, but rendering normally disturbs it |
-| PPUSCROLL / latch | `$0000`, write toggle clear | `$0000`, write toggle clear |
-| PPUADDR | `$0000` | Unchanged |
+| PPUSCROLL / latch | `$0000`, write toggle clear | `$0000` (T and fine X), write toggle clear |
+| PPUADDR | `$0000` | Unchanged (V) |
 | PPUDATA read buffer | `$00` | `$00` |
+| Dot, scanline | The top of the picture | The top of the picture |
+| Even/odd frame toggle | Even | Even |
+| Video phase | Restarts | Restarts |
 | OAM, palette, nametable RAM, CHR RAM | Unspecified | Unchanged or unspecified depending on storage |
 
 Writes to `$2000`, `$2001`, `$2005`, and `$2006` are ignored for roughly
@@ -207,6 +210,19 @@ unspecified power-up palette RAM and CPU work RAM are modeled by the opt-in,
 default-off knobs described below (see [Power-up palette RAM](#power-up-palette-ram-optional-opt-in-default-off-v217-p5)
 and [Power-on work-RAM model](#power-on-work-ram-model-optional-opt-in-default-off-v217-p5));
 the default keeps both deterministic (all-zero).
+
+**Reset restarts the picture (v3.8.0, `T-PPU-WARM-RESET`).** `/RST` "resets
+certain parts of the chip to their initial power-on state: the clock divider,
+video phase generator, scanline/pixel counters, and the even/odd frame toggle"
+(`PPU_pinout`), and the PPU "comes out of power and reset at the top of the
+picture" (`PPU_power_up_state`). Until v3.8.0 `Ppu::reset` kept all of them.
+
+- The PPU goes back to the dot `Ppu::new` starts on, from any dot. The frame in
+  progress starts over under its own number, and the next `Nes::run_frame` runs a
+  whole frame.
+- The PPU's clock divider restarts from the CPU's clock, so both stand as they do
+  after power-on (`docs/scheduler.md`).
+- BestEffort, as no page says: accesses, copies and sprites in flight are dropped.
 
 The table and window above describe the front-loading NES (NES-001), where the
 CPU and PPU share one reset line. That is the default model, and the one every
@@ -237,7 +253,7 @@ sets it, and the bus consults it in two places:
 | Event | `ConsoleModel::Nes` (default) | `ConsoleModel::Famicom` |
 |---|---|---|
 | Power-on / power-cycle | Window armed (29,658 / 33,132 cycles) | Window closed before the first instruction (`Ppu::end_warmup`) |
-| Warm reset | `Ppu::reset` (table above) | PPU untouched; APU, DMA and cartridge reset as on the NES |
+| Warm reset | `Ppu::reset` (table above): registers and picture | PPU untouched and running on; APU, DMA and cartridge reset as on the NES |
 | Selecting the model | Stored; applies from the next reset | Stored, and any window in progress ends now |
 
 The last row is what gives a host the Famicom power-on: the frontend applies
@@ -257,7 +273,20 @@ same as the other hardware knobs in this file (OAM decay, die revision,
 power-on RAM): replaying one under a different setting can diverge from its
 first frames. With the model at its default, every output is byte-identical.
 
-Tests: `ppu::tests::end_warmup_lets_masked_registers_write_immediately`
+**Which console follows which column.** The switch decides, for every game; no
+console type picks a column by itself.
+
+| Console | Reset button | Source |
+|---|---|---|
+| NES-001, NTSC and PAL | `Nes`: CPU and PPU | `PPU_power_up_state`: "On front-loading consoles (NES-001), the Reset button on the Control Deck resets both"; its PAL test gives the window "after power and reset" |
+| Famicom, NES-101 top-loader | `Famicom`: CPU only | Same page: "On top-loaders (Famicom, NES-101), only the CPU is reset" |
+| Dendy and other famiclones | The switch; off by default, so the PPU resets | None found. BestEffort |
+| Vs. System, PlayChoice-10 | The switch; off by default, so the PPU resets | None found. BestEffort |
+
+Tests: `ppu::tests::reset_restarts_the_picture_from_any_dot`,
+`ppu::tests::reset_follows_the_power_up_table`,
+`nes::tests::reset_restarts_the_picture_on_an_nes_and_not_on_a_famicom`,
+`ppu::tests::end_warmup_lets_masked_registers_write_immediately`
 (`rustynes-ppu`), `nes::tests::famicom_console_model_ppu_leaves_reset_before_the_cpu`
 (`rustynes-core`), and the commercial-ROM check
 `crates/rustynes-test-harness/tests/famicom_console.rs` (999-in-1, local dump).
@@ -490,6 +519,12 @@ reader accepts `PPU_SNAPSHOT_VERSION` only: every per-version upconversion is go
 and a `.rns` from v2.9.7 or earlier is refused at the container header before the
 PPU section is read.
 
+**Compatibility: v14 (v3.8.0) still reads v13.** v14 appends the even/odd frame
+toggle. A v13 section (v3.1.0 to v3.7.6) lacks it, and the build that wrote it used the
+frame number's low bit, so the reader takes that: an old state goes on skipping on the
+frames it would have skipped on. Anything before v13 (`PPU_SNAPSHOT_MIN_VERSION`) is
+refused.
+
 Future work (post-flip):
 
 - Reading `$2004` during cycles 1-64 should return `$FF` (idle clear
@@ -560,7 +595,7 @@ Section 1. That record was missing from v2.1.4 until v2.9.4.
   - **The fix:** a restore sets the shift so the live clock has the saved phase. A
     run that is never restored keeps shift 0, so decay behaviour and output are
     unchanged.
-  - **Compatibility:** no format break. `PPU_SNAPSHOT_VERSION` stays 13, and a
+  - **Compatibility:** no format break. `PPU_SNAPSHOT_VERSION` stayed 13, and a
     v3.6.x state, whose phase bits are zero, still loads. Its unrecorded phase is
     taken as 0, out by at most the one cycle v3.6.x's own restore could be. A
     version bump would have refused every older state for every game; the
@@ -786,8 +821,8 @@ pixel (unit test `index_framebuffer_mirrors_rgba_output`). The true composite NE
 filter (T-110-A1) uploads this as an `R16Uint` texture and reconstructs the analog
 signal in a shader.
 
-`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC; frame parity on
-PAL/Dendy), snapshotted at each frame boundary from a free-running master-cycle
+`ntsc_phase()` exposes the per-frame **`videoPhase`** (0..=2 on NTSC; the frame number's
+low bit on PAL/Dendy, which the chip does not do: `T-PAL-FILTER-PHASE`), snapshotted at each frame boundary from a free-running master-cycle
 counter. This is the source of the NTSC dot-crawl; the filter derives the per-scanline
 (`videoPhase*4 + y*341*8`) and per-pixel (`x*8`) phase from it.
 

@@ -362,14 +362,15 @@ fn capture_override(rom_rel: &str) -> Option<InputScript> {
     const IDLE: InputScript = InputScript::IdleOnly { frames: 700 };
     // A few titles need a longer fade to settle on the title screen.
     const IDLE_LONG: InputScript = InputScript::IdleOnly { frames: 1200 };
-    // v3.2.0: the Subor keyboard cart draws its menu by f100 and blanks it at
-    // about f375 (with no keyboard attached), so neither the START taps nor a
+    // v3.2.0: the Subor keyboard cart draws its menu for 62 frames and then
+    // blanks it (with no keyboard attached): f274 to f335 since v3.8.0's frame
+    // parity, f316 to f377 before it, so neither the START taps nor a
     // 700-frame idle ends on it. It was first put in FAMICOM_WIRED, whose
     // ratchet refused it: on the NES model it draws the same menu.
     const SUBOR_MENU: InputScript = InputScript::Presses {
         presses: &[],
-        frames: 350,
-        checkpoints: &[100, 350],
+        frames: 320,
+        checkpoints: &[100, 320],
     };
     // v3.2.0: mapper 230 (BestEffort). It powers on in *Contra*; RESET at f700
     // switches to the multicart chip and its menu, two held DOWNs reach entry

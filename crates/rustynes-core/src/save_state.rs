@@ -86,6 +86,9 @@ pub mod tag {
     /// v3.8.0 — the nametable RAM behind `$2800-$2FFF` of a four-screen board.
     /// Written only for such a board.
     pub const NT4: [u8; 4] = *b"NT4 ";
+    /// v3.8.0 — the RAM at `$6000-$7FFF` of a Vs. System's CPU board. Written only
+    /// for a Vs. System image, and not for mapper 99's, whose section has it.
+    pub const VSR: [u8; 4] = *b"VSR ";
     /// Optional UI thumbnail (128x120 RGBA8 nearest-neighbor of the current
     /// framebuffer). NOT part of the deterministic save-state contract --
     /// frontends use it for slot pickers. See ADR 0003.

@@ -220,6 +220,37 @@ FW-01 variant, 241, 245); v2.7.2 gave them their 8 KiB
 like Sachen's 3-bit registers, reports the rest through `cpu_read_driven_mask`,
 and the bus keeps its floating value on them.
 
+**The Vs. System's own RAM (v3.8.0).** The cabinet's CPU board has 2 KiB at
+`$6000-$7FFF`, mirrored, so every Vs. image has it, whatever its mapper. Until
+v3.8.0 mappers 2, 67, 75, 151 and 206 read open bus there, and an MMC1 had the 8 KiB
+of a home cartridge. Mapper 99 has it in its own model (`m099_vs_system.rs`). For the
+others the bus answers (`SystemBus::vs_ram`): from the first 2 KiB of the board
+model's RAM where it has any (the MMC1's 8 KiB), else from RAM of its own. The nesdev
+wiki's "Vs. System" page:
+
+- "In the DualSystem it can be swapped between CPUs; in the UniSystem it is either
+  ignored or a special jumper "2A04" was installed to give dedicated access." No
+  image says which of the two a UniSystem game expects, so RustyNES always gives it
+  the RAM (BestEffort): a game that ignores it does not look. Mapper 99 gated it on
+  `$4016` bit 1 before.
+- **In a DualSystem one CPU has it at a time** (`T-VS-DUAL-RAM-OWNER`), by the main
+  CPU's `$4016` bit 1: "When 1: the primary CPU has access and the secondary CPU
+  sees open bus. When 0: the secondary CPU has access and the primary CPU sees open
+  bus. The secondary CPU has no direct control over access." Until v3.8.0 both had
+  it at all times. The RAM changes hands in the cycle after the write. The two
+  consoles run in turns, a few cycles apart, so each access is judged by the level
+  in its own cycle. A change main makes while a DMA holds the sub, or as main's
+  frame ends, can reach the sub up to that stretch too late.
+- "There's a holder for two AA batteries to provide battery backup for this RAM
+  only." An image with the header's battery bit saves it. The save of an MMC1 image
+  stays 8 KiB, so older files load and nothing in them is lost; only the first 2
+  change.
+- **Save states** carry it in a `VSR` section where it is the bus's own. A state
+  from v3.7.6 or earlier has none, and the RAM starts at zero; the window was open
+  bus there. Elsewhere the board's section holds it as before. A DualSystem state
+  ends with main's last five bit-1 levels and their cycles; an older one takes the
+  level its latch byte has always carried.
+
 ### Save-state versions
 
 **Since v2.9.8 every mapper's `load_state` reads its current layout only**
@@ -541,7 +572,7 @@ RGB device.
 |------|-----------|------|-------|-----|-------|
 | 33 | — | Taito TC0190 / TC0350 | — | — | Don Doko Don, Power Blazer. 2x8K PRG + 2x2K + 4x1K CHR; software mirroring. (mapper 48 = TC0690, the +A12-IRQ variant.) |
 | 93 | — | Sunsoft-3R | — | — | Shanghai, Fantasy Zone. UxROM-like: PRG bits 4-6 + CHR-RAM-enable bit 0; 8K CHR-RAM. |
-| 99 | — | **Nintendo Vs. System** | — | — | **Vs. Excitebike, Vs. Clu Clu Land.** Fixed PRG (8/16/32K) + 8K CHR bank from `$4016` bit 2. Forces Vs. System + 2C03 RGB PPU (mapper-driven, immune to the byte-7 trap). Since v2.9.8 a UniSystem cart also has the board's 2 KiB RAM at `$6000-$7FFF` (mirrored), which the CPU sees while the last `$4016` write had bit 1 (`OUT1`) set and as open bus otherwise (nesdev "Vs. System", `$4016` write; save-state layout v3). *Vs. Super Mario Bros.* keeps its state there and never left its first frame without it. The DualSystem path keeps its shared copy and does not gate on `OUT1`. The circulating `VS Super Mario Bros.nes` dump is headed mapper 3 with no Vs. flag, so it runs as CNROM and still cannot boot: its code banks CHR through `$4016` bit 2 and writes the `$4020` coin counter, so its board is mapper 99 (recorded, not forced). |
+| 99 | — | **Nintendo Vs. System** | — | — | **Vs. Excitebike, Vs. Clu Clu Land.** Fixed PRG (8/16/32K) + 8K CHR bank from `$4016` bit 2. On a 40 KiB image (48 in iNES, whose last 8 are padding) the same bit puts the fifth 8 KiB bank at `$8000-$9FFF` (v3.8.0; nesdev "Vs. System" and "INES Mapper 099"). With 8 KiB of CHR the second socket is empty, so bit 2 set gives open bus, read as the low address byte (v3.8.0; the value is BestEffort). Fewer than four PRG banks still mirror: the page says an empty socket floats there too, but not which sockets such an image fills. A DualSystem image of 16 KiB CHR shares its tiles between both screens. Forces Vs. System + 2C03 RGB PPU (mapper-driven, immune to the byte-7 trap). A UniSystem cart also has the board's 2 KiB RAM at `$6000-$7FFF` (mirrored; v2.9.8), always since v3.8.0 ("The Vs. System's own RAM" above); save-state layout v3. *Vs. Super Mario Bros.* keeps its state there and never left its first frame without it. A DualSystem's two CPUs share it by `$4016` bit 1. The circulating `VS Super Mario Bros.nes` dump is headed mapper 3 with no Vs. flag, so it runs as CNROM and still cannot boot: its code banks CHR through `$4016` bit 2 and writes the `$4020` coin counter, so its board is mapper 99 (recorded, not forced). |
 | 152 | — | Bandai 74161/161 (1-screen) | — | — | Arkanoid II, Pocket Zaurus. UxROM-like (PRG bits 4-6, CHR bits 0-3) + bit-7 software 1-screen select. |
 
 ### Third long-tail batch (5 families, 43 → 48)

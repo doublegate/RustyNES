@@ -130,6 +130,17 @@ impl PpuPalette {
         matches!(self, Self::Composite2C02)
     }
 
+    /// Whether this PPU drops a dot from every second frame while it renders
+    /// (v3.8.0). The RGB PPUs never do: the nesdev wiki's `Vs. System` page says
+    /// so of all those the cabinet uses, and `PPU_variants` of the 2C04s ("keeps
+    /// 2C03 timing (no skipped dot)"), with the RC2C05-01 to -04 behaving like the
+    /// 2C03. The one exception, the Famicom Titler's RC2C05-99 ("Uses 2C02
+    /// timing"), has no NES 2.0 number and is not modelled.
+    #[must_use]
+    pub(crate) const fn skips_odd_frame_dot(self) -> bool {
+        matches!(self, Self::Composite2C02)
+    }
+
     /// Returns the backing 64-entry RGB table, or `None` for the composite
     /// 2C02 (which is handled by [`nes_color_to_rgba`] + `apply_documented_emphasis`).
     const fn rgb_table(self) -> Option<&'static [[u8; 3]; 64]> {

@@ -6,10 +6,10 @@
 # epoch	14
 # last_release_epoch	13
 # rom	rom_fnv	frames	framebuffer_fnv	audio_fnv	ram_fnv	cpu_cycles
-accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	b7462c57c2c53d54	8f5c465388cf0fdf	6ff33260f7f230b9	95268161
+accuracycoin/AccuracyCoin.nes	297347dc4528e4a0	3200	d9de2350d8f064c2	909b29bf9d99992a	c327520eb03ccd77	95268166
 blargg/apu_mixer/triangle.nes	8bfe1e8f8b0c5733	600	1b6dac56c42f267a	212f4b21c3fed0b3	983e19fe15e197d6	17838587
-blargg/sprite_overflow_tests/3.Timing.nes	97ff16dacd000b82	300	1ff4fd9a87d46e5a	359c872d0a19a9a3	d7e9312891460c14	8904391
+blargg/sprite_overflow_tests/3.Timing.nes	97ff16dacd000b82	300	9635ace2306de88e	27a58631a32a1a2a	d7e9312891460c14	8904388
 nes-test-roms/dmc_tests/latency.nes	1dd442c3cb51d2ca	240	b112947dcb56f813	101cbdbc033f924f	286ebb8ad39d4642	7117579
-blargg/mmc3_test_2/4-scanline_timing.nes	cbae6989443e2c97	120	c1423fdfef9a85fa	f51205a78bc523e7	73baf7b42fa5860e	3543898
+blargg/mmc3_test_2/4-scanline_timing.nes	cbae6989443e2c97	120	c1423fdfef9a85fa	f51205a78bc523e7	b0f06b5aca5657da	3543903
 nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes	4e1242af6a39f4e3	120	bb655ab4bc5277ac	d6fb2852e9be5e26	a0779243e8ce2902	3543900
-assorted/flowing_palette.nes	93a3ae33a2e19356	120	72990514f3e3bfb3	187d5d6e6b0c14f9	27337e564377faba	3543884
+assorted/flowing_palette.nes	93a3ae33a2e19356	120	6ab183c9b2610a36	187d5d6e6b0c14f9	b5eaaa1012dddd93	3543885

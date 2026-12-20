@@ -784,8 +784,15 @@ pub struct Ppu {
     /// Current scanline (-1 in pre-render, 0..=239 visible, 240 post-render,
     /// 241..=260/310 vblank). Stored as i16 to allow temporary -1.
     pub(crate) scanline: i16,
-    /// Frame counter (for odd-frame skip).
+    /// Frames completed since power-on. Only a count: hosts phase turbo, timers
+    /// and "run until frame N" on it. The skip reads [`Self::odd_frame`].
     pub(crate) frame: u64,
+    /// The even/odd frame toggle the NTSC skip reads. It flips at every frame
+    /// boundary, "regardless of whether rendering is enabled" (`NESdev` PPU
+    /// frame timing). Apart from [`Self::frame`] since v3.8.0
+    /// (`T-PPU-POWER-ON-PARITY`): the first whole frame after power-on is an
+    /// even one, and it is frame number 1.
+    pub(crate) odd_frame: bool,
     /// `frame_complete` latch — set to `true` on the dot the PPU finishes
     /// a frame; consumed by the run loop and cleared on next read.
     pub(crate) frame_complete: bool,
@@ -1736,6 +1743,9 @@ impl Ppu {
             dot: 340,
             scanline: region.prerender_line(),
             frame: 0,
+            // The PPU starts on the last dot of a pre-render line. That line
+            // belongs to the frame before the first whole one, which is even.
+            odd_frame: true,
             frame_complete: false,
             post_reset_mask_remaining: region.post_reset_mask_cycles(),
             nt_latch: 0,
@@ -2401,15 +2411,29 @@ impl Ppu {
         self.cached_emph_offset = (emph as usize) << 6;
     }
 
-    /// Performs a soft-reset of the PPU (warm boot). Per `docs/ppu-2c02.md`:
-    ///   - PPUCTRL := 0
-    ///   - PPUMASK := 0
-    ///   - w toggle := 0
-    ///   - PPUSTATUS bits 7 (VBL) unchanged on real hardware (we leave it
-    ///     as-is for parity with `$2002`-race tests)
-    ///   - PPUDATA buffer := 0
-    ///   - Mask window restarts (writes to $2000/$2001/$2005/$2006 ignored
-    ///     for the documented number of cycles after reset).
+    /// The PPU's `/RST` (warm boot): what the Reset button does on a
+    /// front-loading NES. On a Famicom or a top-loader the button does not reach
+    /// the PPU, and the caller does not call this.
+    ///
+    /// Registers, by the "After Reset" column of `NESdev`'s PPU power up state:
+    /// PPUCTRL, PPUMASK, PPUSCROLL (T and fine X), the write toggle and the read
+    /// buffer are cleared; OAMADDR, V, the VBL flag, the palette and the
+    /// memories are kept; writes to `$2000` / `$2001` / `$2005` / `$2006` are
+    /// ignored for the documented number of cycles.
+    ///
+    /// Since v3.8.0 (`T-PPU-WARM-RESET`) the picture starts over too: `/RST`
+    /// "resets certain parts of the chip to their initial power-on state: the
+    /// clock divider, video phase generator, scanline/pixel counters, and the
+    /// even/odd frame toggle" (PPU pinout), and the chip "comes out of power and
+    /// reset at the top of the picture". Accesses and copies in flight are
+    /// dropped, as at power-on (no page says; `BestEffort`).
+    ///
+    /// The clock divider is the caller's: the core owns both chips' clocks.
+    ///
+    /// The next dot is a frame end and counts as one. A host that wants the
+    /// frame in progress to start over under its own number calls
+    /// [`Self::drop_frame_end`] after it. The frame number is not touched here,
+    /// so calling this twice is calling it once.
     pub const fn reset(&mut self) {
         self.ctrl = PpuCtrl::empty();
         self.mask = PpuMask::empty();
@@ -2420,16 +2444,42 @@ impl Ppu {
         self.rendering_enabled_delayed = false;
         self.rendering_enabled_delayed2 = false;
         self.spr_rearm_deferred = false;
-        // The rendering-gate pipeline is the same class of state as the two
-        // skip-check stages above and was simply missed. Reset preserves the
-        // current dot, so a reset at dot 254 otherwise reaches dot 256 with
-        // stale history and fires `inc_vert_v()` against an empty PPUMASK.
-        // Found in review on #515; the two-dot stage widened the window that
-        // made it observable, but `rendering_enabled_delayed` had the same hole.
         self.w = false;
+        self.t = 0;
+        self.x = 0;
         self.data_buffer = 0;
         self.post_reset_mask_remaining = self.region.post_reset_mask_cycles();
         self.nmi_line = false;
+        self.suppress_vbl_this_frame = false;
+
+        // The picture, where `Ppu::new` starts it: the next dot is (0, 0), and
+        // it ends a frame, hence the toggle.
+        self.dot = 340;
+        self.scanline = self.region.prerender_line();
+        self.odd_frame = true;
+        self.frame_complete = false;
+        self.extra_lines_remaining = 0;
+        // The colour phase is this count modulo 3. The count itself runs on: the
+        // OAM-decay ages are read against it. The decay clock restarts on the
+        // same phase: the shift a restore left belongs to the old one.
+        self.dot_counter = self
+            .dot_counter
+            .wrapping_add((3 - self.dot_counter % 3) % 3);
+        self.oam_decay_phase_shift = 0;
+
+        // Work that would otherwise land some dots from now.
+        self.dot0_replaced = false;
+        self.copy_v_delay = 0;
+        self.ale_armed = false;
+        self.ppudata_sm_countdown = 0;
+        self.ppudata_v_inc_pending = false;
+        self.mask_write_delay = 0;
+        self.bg_reload_render = false;
+        self.oam_corruption_pending = false;
+        self.spr_count = 0;
+        self.spr_extra_count = 0;
+        self.spr_zero_in_line = false;
+
         // v2.1.4 F2.3 — mark every OAM row freshly refreshed at reset, matching
         // Mesen2's `NesPpu::Reset` (which stamps `_oamDecayCycles` with the current
         // clock unconditionally). Doing this regardless of the enable flag keeps the
@@ -2456,6 +2506,20 @@ impl Ppu {
         let r = self.frame_complete;
         self.frame_complete = false;
         r
+    }
+
+    /// Undo a frame end that nobody has taken yet: the latch and the count.
+    /// For the console's reset, whose own CPU cycles run the restarted picture
+    /// across the line into its first frame. Does nothing without one.
+    pub const fn drop_frame_end(&mut self) {
+        if self.take_frame_complete() {
+            self.frame = self.frame.wrapping_sub(1);
+            // On PAL and Dendy this is the count's parity. On NTSC it belongs to the
+            // picture that has begun, which goes on.
+            if !matches!(self.region, PpuRegion::Ntsc) {
+                self.snapshot_ntsc_phase();
+            }
+        }
     }
 
     /// Install a state-trace buffer. Subsequent calls to
@@ -6980,15 +7044,19 @@ impl Ppu {
         // detector observes the write up to two PPU clocks earlier than
         // hardware does, mispredicting the skip when the write straddles
         // dot 339.
+        //
+        // The RGB PPUs never skip it (`PpuPalette::skips_odd_frame_dot`).
         if self.scanline == self.region.prerender_line()
             && self.dot == 339
-            && (self.frame & 1) == 1
+            && self.odd_frame
             && self.skip_gate_mask().rendering_enabled()
             && self.region == PpuRegion::Ntsc
+            && self.active_palette.skips_odd_frame_dot()
         {
             self.dot = 0;
             self.scanline = 0;
             self.frame = self.frame.wrapping_add(1);
+            self.odd_frame = !self.odd_frame;
             self.frame_complete = true;
             self.snapshot_ntsc_phase();
             self.dot0_replaced = true;
@@ -7015,6 +7083,7 @@ impl Ppu {
             if self.scanline == self.region.prerender_line() {
                 self.scanline = 0;
                 self.frame = self.frame.wrapping_add(1);
+                self.odd_frame = !self.odd_frame;
                 self.frame_complete = true;
                 self.snapshot_ntsc_phase();
             } else if self.extra_scanlines != 0 && self.scanline + 1 == self.region.prerender_line()
@@ -7453,7 +7522,7 @@ mod tests {
         fn skips(region: PpuRegion) -> bool {
             let mut ppu = Ppu::new(region);
             // Force an odd frame, rendering on, parked at pre-render dot 339.
-            ppu.frame = 1;
+            ppu.odd_frame = true;
             ppu.mask = PpuMask::SHOW_BG;
             ppu.mask_for_skip_check = PpuMask::SHOW_BG;
             ppu.scanline = region.prerender_line();
@@ -7467,24 +7536,61 @@ mod tests {
         assert!(!skips(PpuRegion::Dendy), "Dendy never skips");
     }
 
-    /// DEFECT-DEFERRED (v3.8.0, `T-PPU-POWER-ON-PARITY`): the first frame after
-    /// power-on is an even one, so it keeps all 341 * 262 dots, and the first
-    /// frame with a dot missing is the second.
+    /// v3.8.0: the RGB PPUs have no short frame. `nesdev_wiki/Vs._System` ("The
+    /// RGB PPUs used in the Vs. System never have the missing dot that the 2C02
+    /// does") and `PPU_variants` ("keeps 2C03 timing (no skipped dot)").
+    #[test]
+    fn rgb_ppus_never_skip_the_odd_frame_dot() {
+        use crate::palette::PpuPalette;
+        let frames = |palette, is_2c05| {
+            let mut ppu = Ppu::new(PpuRegion::Ntsc);
+            ppu.set_palette(palette, is_2c05, 0);
+            ppu.mask = PpuMask::SHOW_BG;
+            ppu.mask_skip_pipe1 = PpuMask::SHOW_BG;
+            ppu.mask_for_skip_check = PpuMask::SHOW_BG;
+            let mut lengths = [0u32; 4];
+            for length in &mut lengths {
+                let frame = ppu.frame;
+                while ppu.frame == frame {
+                    ppu.advance_dot();
+                    *length += 1;
+                }
+            }
+            lengths
+        };
+        // Entry 0 is what is left of the line the PPU powers on in.
+        assert_eq!(
+            frames(PpuPalette::Composite2C02, false)[1..],
+            [89_342, 89_341, 89_342]
+        );
+        for (palette, is_2c05) in [
+            (PpuPalette::Rgb2C03, false),
+            (PpuPalette::Rgb2C04_0001, false),
+            (PpuPalette::Rgb2C04_0002, false),
+            (PpuPalette::Rgb2C04_0003, false),
+            (PpuPalette::Rgb2C04_0004, false),
+            (PpuPalette::Rgb2C05, true),
+        ] {
+            assert_eq!(
+                frames(palette, is_2c05)[1..],
+                [89_342; 3],
+                "{palette:?} has a short frame"
+            );
+        }
+    }
+
+    /// `T-PPU-POWER-ON-PARITY` (v3.8.0): the first frame after power-on is an
+    /// even one, so it keeps all 341 * 262 dots, and the first frame with a dot
+    /// missing is the second.
     ///
     /// `nesdev_wiki/PPU_power_up_state.xhtml` gives "odd frame: no" at power and
     /// after reset. `Visual_2C02.xhtml` says which line that means: its preset
     /// "Pre-render scanline, even frame" is "the chip is powered on ... and the
     /// chip has been simulated for 260 complete scanlines", so the first
-    /// pre-render line belongs to an even frame. Here the PPU is built on the
-    /// last dot of a pre-render line as frame 0, the wrap makes the first whole
-    /// frame number 1, and the skip tests that number's low bit.
-    ///
-    /// The fix moves the PPU by a dot against the CPU on alternate frames, so
-    /// it moves nearly every recorded cycle count and the `MiSTer` core with
-    /// them. It is approved for v3.8.0 as a change of its own, in both
-    /// repositories (`docs/accuracy-ledger.md`).
+    /// pre-render line belongs to an even frame. Until v3.8.0 the skip tested
+    /// the low bit of the frame number, and the first whole frame is number 1,
+    /// so every skip came a frame early.
     #[test]
-    #[ignore = "T-PPU-POWER-ON-PARITY DEFECT-DEFERRED: the odd-frame skip falls on the wrong frames from power-on"]
     fn the_first_frame_after_power_on_is_an_even_one() {
         let mut ppu = Ppu::new(PpuRegion::Ntsc);
         ppu.mask = PpuMask::SHOW_BG;
@@ -7502,6 +7608,86 @@ mod tests {
         to_frame_start();
         let lengths = [to_frame_start(), to_frame_start(), to_frame_start()];
         assert_eq!(lengths, [341 * 262, 341 * 262 - 1, 341 * 262]);
+    }
+
+    /// `T-PPU-WARM-RESET` (v3.8.0): the PPU's `/RST` restarts "the scanline/pixel
+    /// counters, and the even/odd frame toggle" (`PPU_pinout`), whatever dot it
+    /// comes on, so the frames after it run as they do after power-on.
+    #[test]
+    fn reset_restarts_the_picture_from_any_dot() {
+        for region in [PpuRegion::Ntsc, PpuRegion::Pal, PpuRegion::Dendy] {
+            for (scanline, dot) in [(0, 2), (100, 254), (239, 339), (241, 1)] {
+                for odd in [false, true] {
+                    let mut ppu = Ppu::new(region);
+                    ppu.frame = 7;
+                    ppu.odd_frame = odd;
+                    (ppu.scanline, ppu.dot) = (scanline, dot);
+                    ppu.dot_counter = 1_000;
+                    ppu.reset();
+                    assert_eq!(ppu.frame, 7, "the reset itself ends no frame");
+                    let once = ppu.snapshot();
+                    ppu.reset();
+                    assert!(ppu.snapshot() == once, "a second reset adds nothing");
+                    let fresh = Ppu::new(region);
+                    assert_eq!(
+                        (ppu.scanline, ppu.dot, ppu.odd_frame),
+                        (fresh.scanline, fresh.dot, fresh.odd_frame)
+                    );
+                    assert_eq!(ppu.dot_counter % 3, 0, "the video phase restarts");
+                    ppu.advance_dot();
+                    assert_eq!((ppu.scanline, ppu.dot), (0, 0));
+                    ppu.drop_frame_end();
+                    assert_eq!(ppu.frame, 7, "the frame starts over under its number");
+                    ppu.drop_frame_end();
+                    assert_eq!(ppu.frame, 7, "and only one frame end is dropped");
+                    assert!(!ppu.odd_frame, "\"odd frame: no\" after reset");
+                }
+            }
+        }
+    }
+
+    /// The register column "After Reset" of `PPU_power_up_state`.
+    #[test]
+    fn reset_follows_the_power_up_table() {
+        let mut ppu = Ppu::new(PpuRegion::Ntsc);
+        ppu.ctrl = PpuCtrl::from_bits_truncate(0x90);
+        ppu.mask = PpuMask::SHOW_BG;
+        ppu.status = PpuStatus::VBLANK;
+        ppu.oam_addr = 0x24;
+        (ppu.v, ppu.t, ppu.x, ppu.w) = (0x2345, 0x1234, 5, true);
+        ppu.data_buffer = 0x77;
+        ppu.oam[3] = 0xAB;
+        ppu.palette_ram[5] = 0x21;
+        ppu.ciram[10] = 0xCD;
+        ppu.post_reset_mask_remaining = 0;
+        // Work in flight at the reset must not land after it.
+        ppu.copy_v_delay = 2;
+        ppu.ppudata_sm_countdown = 3;
+        ppu.ppudata_v_inc_pending = true;
+        ppu.extra_lines_remaining = 4;
+        ppu.dot0_replaced = true;
+        ppu.spr_count = 3;
+
+        ppu.reset();
+
+        assert!(ppu.ctrl.is_empty() && ppu.mask.is_empty());
+        assert_eq!((ppu.t, ppu.x, ppu.w), (0, 0, false), "PPUSCROLL, latch");
+        assert_eq!(ppu.data_buffer, 0);
+        assert_eq!(
+            ppu.post_reset_mask_remaining,
+            PpuRegion::Ntsc.post_reset_mask_cycles()
+        );
+        assert!(ppu.status.contains(PpuStatus::VBLANK), "VBL: unchanged");
+        assert_eq!(ppu.oam_addr, 0x24, "OAMADDR: unchanged");
+        assert_eq!(ppu.v, 0x2345, "\"V is not cleared\"");
+        assert_eq!(
+            (ppu.oam[3], ppu.palette_ram[5], ppu.ciram[10]),
+            (0xAB, 0x21, 0xCD),
+            "memory: unchanged"
+        );
+        assert_eq!((ppu.copy_v_delay, ppu.ppudata_sm_countdown), (0, 0));
+        assert!(!ppu.ppudata_v_inc_pending && !ppu.dot0_replaced);
+        assert_eq!((ppu.extra_lines_remaining, ppu.spr_count), (0, 0));
     }
 
     /// Test bus that owns 8 KiB of CHR-RAM with horizontal mirroring map.
@@ -8905,6 +9091,23 @@ mod tests {
         }
     }
 
+    /// The console's reset undoes a frame end; the phase of PAL and Dendy, which is
+    /// the count's parity, goes back with the count.
+    #[test]
+    fn an_undone_frame_end_takes_the_pal_phase_back() {
+        for region in [PpuRegion::Pal, PpuRegion::Dendy] {
+            for frame in [4, 5, 0] {
+                let mut p = Ppu::new(region);
+                p.frame = frame;
+                p.frame_complete = true;
+                p.snapshot_ntsc_phase();
+                p.drop_frame_end();
+                assert_eq!(p.frame, frame.wrapping_sub(1));
+                assert_eq!(u64::from(p.ntsc_phase()), p.frame & 1, "{region:?} {frame}");
+            }
+        }
+    }
+
     #[test]
     fn ntsc_phase_in_range_and_crawls() {
         // The per-frame NTSC phase must stay in 0..=2 (NTSC) and visit more than
@@ -9174,7 +9377,7 @@ mod tests {
             while !(p.scanline() == p.region.prerender_line() && p.dot() == 338) {
                 p.tick(&mut b);
             }
-            let odd = p.frame() & 1 == 1;
+            let odd = p.odd_frame;
             // Step until scanline 0's dot 0 has been processed.
             while !(p.scanline() == 0 && p.dot() == 0) {
                 p.tick(&mut b);
@@ -9750,10 +9953,14 @@ mod tests {
         p.mask_for_skip_check = mask;
         p.status = PpuStatus::empty();
         // Advance ~1 full frame to allow sprite-zero hit to fire if it should.
+        // The flag is sampled on every dot, not after the last one. This frame
+        // begins on an odd frame's pre-render line, which the skip shortens, so
+        // the last tick is dot 1 of the NEXT pre-render line, which clears it.
+        let mut hit = false;
         for _ in 0..(262 * 341) {
             p.tick(&mut b);
+            hit |= p.status.contains(PpuStatus::SPRITE_ZERO_HIT);
         }
-        let hit = p.status.contains(PpuStatus::SPRITE_ZERO_HIT);
         // POST-FIX EXPECTATION: with the cycle-9 reload + post-emit shift
         // BG-pipeline correction landed (see
         // `docs/audit/cascade-a-investigation-2026-05-19.md`), tile $C0's

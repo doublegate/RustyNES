@@ -28,8 +28,8 @@
 //!   `at_shift_hi` u16. (v1 stored `at_shift_*` as u8 + two 1-bit feed bytes.)
 //!
 //! The versions' tails follow (see [`PPU_SNAPSHOT_VERSION`]). Since v2.9.8
-//! (ADR 0042) only the current version is read; the per-version upconversion
-//! this module used to carry is gone.
+//! (ADR 0042) the per-version upconversion this module used to carry is gone;
+//! [`PPU_SNAPSHOT_MIN_VERSION`] is the oldest version read.
 //! - `ex_attr_latch` (presence u8 + `palette` u8 + `chr_bank` u16)
 //! - `bg_split_latch` (presence u8 + `nt_addr` u16 + `at_addr` u16 + `fine_y` u8 + `chr_bank` u8)
 //! - sprite arrays: 8× `shift_lo` / `shift_hi` / `attr` / `x` / `spr_count` u8 / `spr_zero_in_line` bool
@@ -192,7 +192,14 @@ use crate::registers::{PpuCtrl, PpuMask, PpuStatus};
 ///     compatibility (2026-11-08).
 ///   - **What does not change:** decay behaviour in an unrestored run (the shift
 ///     stays 0), and no frame or sample.
-pub const PPU_SNAPSHOT_VERSION: u8 = 13;
+/// - v14 (v3.8.0, `T-PPU-POWER-ON-PARITY`): appends the even/odd frame toggle
+///   the NTSC skip reads, which until then was the low bit of `frame`. A v13
+///   blob is still read: its toggle is that bit, so a state from v3.7.6 goes on
+///   skipping on the frames it would have skipped on.
+pub const PPU_SNAPSHOT_VERSION: u8 = 14;
+
+/// The oldest version [`Ppu::restore`] reads (see v14 above).
+pub const PPU_SNAPSHOT_MIN_VERSION: u8 = 13;
 
 /// v3.7.0: where the OAM-decay clock's phase rides in the first v7 age (see
 /// [`PPU_SNAPSHOT_VERSION`]): bits 62-63.
@@ -702,6 +709,9 @@ impl Ppu {
         w.bytes(&self.spr_extra_attr);
         w.bytes(&self.spr_extra_x);
 
+        // v14 tail — the even/odd frame toggle.
+        w.u8(u8::from(self.odd_frame));
+
         w.buf
     }
 
@@ -715,7 +725,7 @@ impl Ppu {
     // `snapshot` writer.
     #[allow(clippy::too_many_lines)]
     pub fn restore(&mut self, data: &[u8]) -> Result<(), PpuSnapshotError> {
-        // A valid snapshot (only the current version loads since v2.9.8) always contains these fixed-size blocks (the
+        // A valid snapshot (only v13 and the current version load) always contains these fixed-size blocks (the
         // framebuffer, read unconditionally below at every version, dominates);
         // the version-specific tails only add to this. This is a *conservative
         // lower bound* — it deliberately omits the ~40 scalar register/latch
@@ -751,7 +761,9 @@ impl Ppu {
         // Only the current version is read (v2.9.8, ADR 0042). Versions 1-10
         // used to be upconverted here, each missing tail restored to its
         // rest default; see `PPU_SNAPSHOT_VERSION` for what each added.
-        if version != PPU_SNAPSHOT_VERSION {
+        // v13 is the exception (v3.8.0): it lacks only the frame toggle, which
+        // its frame number gives.
+        if !(PPU_SNAPSHOT_MIN_VERSION..=PPU_SNAPSHOT_VERSION).contains(&version) {
             return Err(PpuSnapshotError::UnsupportedVersion(raw_version));
         }
         self.region = region_from_u8(r.u8()?)?;
@@ -987,6 +999,13 @@ impl Ppu {
         r.bytes_into(&mut self.spr_extra_attr)?;
         r.bytes_into(&mut self.spr_extra_x)?;
 
+        // v14 tail. Before it, the toggle was the frame number's low bit.
+        self.odd_frame = if version >= 14 {
+            r.u8()? != 0
+        } else {
+            self.frame & 1 == 1
+        };
+
         // Derived-cache fixup: the scanline-classification cache
         // is a pure function of `scanline` + `region`, so it is recomputed rather
         // than carried. Resetting the key to the `Ppu::new` sentinel forces the
@@ -1077,8 +1096,12 @@ mod tests {
     const V11_TAIL: usize = 1;
     /// v12: the odd-frame skip replaced scanline 0's dot 0 (`dot0_replaced`).
     const V12_TAIL: usize = 1;
+    /// v13: the extra sprites (count + four 56-byte arrays).
+    const V13_TAIL: usize = 225;
+    /// v14: `odd_frame`.
+    const V14_TAIL: usize = 1;
     /// Everything a v1 blob does not carry, from `ex_attr_latch` onward.
-    const V3_THROUGH_V12_TAILS: usize = V3_TAIL
+    const V3_THROUGH_V14_TAILS: usize = V3_TAIL
         + V4_TAIL
         + V5_TAIL
         + V6_TAIL
@@ -1087,7 +1110,9 @@ mod tests {
         + V9_TAIL
         + V10_TAIL
         + V11_TAIL
-        + V12_TAIL;
+        + V12_TAIL
+        + V13_TAIL
+        + V14_TAIL;
 
     /// v3.7.0 (`T-CABINET-OVERCLOCK-DECAY-STATE`): the decay ages round-trip
     /// whatever the live counter's phase is at the restore. A PPU is saved at
@@ -1146,7 +1171,7 @@ mod tests {
             *ts = 900 - i as u64 * 7;
         }
         let mut blob = p.snapshot();
-        assert_eq!(blob[0], PPU_SNAPSHOT_VERSION, "still version 13");
+        assert_eq!(blob[0], PPU_SNAPSHOT_VERSION, "the current version");
         // The first age is `3001 / 3 - 900` = 100, phase 1 in its top bits.
         let age: u64 = 100;
         let first = (age | (1 << DECAY_PHASE_SHIFT_BITS)).to_le_bytes();
@@ -1231,6 +1256,75 @@ mod tests {
         ));
     }
 
+    /// A reset after a restore: the decay clock runs on as in a run that was
+    /// never restored, whatever counter the live PPU stood on. Until the reset
+    /// cleared the shift, the two disagreed by up to a cycle (#785).
+    #[test]
+    fn decay_ages_agree_after_a_restore_and_a_reset() {
+        for saved_at in [3_000_u64, 3_001, 3_002] {
+            for live_at in [9_000_u64, 9_001, 9_002] {
+                let mut straight = Ppu::new(PpuRegion::Ntsc);
+                straight.dot_counter = saved_at;
+                let mut restored = Ppu::new(PpuRegion::Ntsc);
+                restored.dot_counter = live_at;
+                restored.restore(&straight.snapshot()).unwrap();
+                straight.reset();
+                restored.reset();
+                assert_eq!(restored.oam_decay_phase_shift, 0);
+                let age = |p: &Ppu| p.oam_decay_now() - p.oam_decay_cycles[0];
+                for dot in 0..9_100 {
+                    assert_eq!(
+                        age(&restored),
+                        age(&straight),
+                        "saved at {saved_at}, restored at {live_at}, dot {dot} after Reset"
+                    );
+                    straight.dot_counter += 1;
+                    restored.dot_counter += 1;
+                }
+                assert!(restored.snapshot() == straight.snapshot(), "the state");
+            }
+        }
+    }
+
+    /// v14 (`T-PPU-POWER-ON-PARITY`): the toggle round-trips, whatever the
+    /// frame number says.
+    #[test]
+    fn snapshot_v14_carries_the_frame_toggle() {
+        for (frame, odd) in [(4, true), (4, false), (5, true), (5, false)] {
+            let mut p = Ppu::new(PpuRegion::Ntsc);
+            p.frame = frame;
+            p.odd_frame = odd;
+            let mut q = Ppu::new(PpuRegion::Ntsc);
+            q.odd_frame = !odd;
+            q.restore(&p.snapshot()).unwrap();
+            assert_eq!((q.frame, q.odd_frame), (frame, odd));
+        }
+    }
+
+    /// A v13 blob (v3.1.0 to v3.7.6, full or slim) has no toggle. It ran with
+    /// the frame number's low bit, so it keeps that.
+    #[test]
+    fn a_v13_snapshot_keeps_the_parity_it_ran_with() {
+        for frame in [4_u64, 5] {
+            let mut p = Ppu::new(PpuRegion::Ntsc);
+            p.frame = frame;
+            // The wrong answer in the byte that v13 does not have.
+            p.odd_frame = frame & 1 == 0;
+            for (mut blob, flag) in [
+                (p.snapshot(), 0),
+                (p.snapshot_slim(), PPU_SNAPSHOT_SLIM_FLAG),
+            ] {
+                blob.truncate(blob.len() - V14_TAIL);
+                blob[0] = PPU_SNAPSHOT_MIN_VERSION | flag;
+                let mut q = Ppu::new(PpuRegion::Ntsc);
+                q.odd_frame = frame & 1 == 0;
+                q.restore(&blob).unwrap();
+                assert_eq!(q.frame, frame);
+                assert_eq!(q.odd_frame, frame & 1 == 1, "frame {frame}");
+            }
+        }
+    }
+
     #[test]
     fn snapshot_round_trip() {
         let mut p = Ppu::new(PpuRegion::Ntsc);
@@ -1308,7 +1402,7 @@ mod tests {
         assert_eq!(q.bg_shift_hi, 0x9ABC);
     }
 
-    /// v2.9.8 (ADR 0042): every older version is refused, whatever its
+    /// v2.9.8 (ADR 0042): every version before v13 is refused, whatever its
     /// length. Each is built the way the upconversion tests used to build
     /// them: the current blob minus the tails that version did not carry,
     /// with its version byte. (v1 also had a different attribute-shifter
@@ -1318,10 +1412,10 @@ mod tests {
         let cur = Ppu::new(PpuRegion::Ntsc).snapshot();
         let tails = [
             V3_TAIL, V4_TAIL, V5_TAIL, V6_TAIL, V7_TAIL, V8_TAIL, V9_TAIL, V10_TAIL, V11_TAIL,
-            V12_TAIL,
+            V12_TAIL, V13_TAIL, V14_TAIL,
         ];
-        assert_eq!(tails.iter().sum::<usize>(), V3_THROUGH_V12_TAILS);
-        for v in 1..PPU_SNAPSHOT_VERSION {
+        assert_eq!(tails.iter().sum::<usize>(), V3_THROUGH_V14_TAILS);
+        for v in 1..PPU_SNAPSHOT_MIN_VERSION {
             // Versions 1 and 2 carry none of the v3+ tails; version N >= 3
             // carries the tails up to and including its own.
             let carried = usize::from(v.saturating_sub(2));
@@ -1338,7 +1432,7 @@ mod tests {
         }
         // A slim blob of an older version is refused the same way.
         let mut slim = Ppu::new(PpuRegion::Ntsc).snapshot_slim();
-        slim[0] = PPU_SNAPSHOT_SLIM_FLAG | (PPU_SNAPSHOT_VERSION - 1);
+        slim[0] = PPU_SNAPSHOT_SLIM_FLAG | (PPU_SNAPSHOT_MIN_VERSION - 1);
         assert!(Ppu::new(PpuRegion::Ntsc).restore(&slim).is_err());
     }
 
