@@ -183,6 +183,30 @@ pub const fn recorded(action: TimelineAction) -> bool {
     )
 }
 
+/// What the console does once a browser netplay connection or session has failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterFailure {
+    /// The single-player game runs on, saving as before.
+    PlayOn,
+    /// The console is the session's, with everyone's empty save RAM: it stands
+    /// until the player leaves, which loads their own game again.
+    WaitForLeave,
+}
+
+/// v3.8.0 — [`AfterFailure`], by whether the session had cleared the save RAM.
+///
+/// A connection to an address that does not answer, or to a player with
+/// another ROM, fails before that; the game used to stand still all the same
+/// until Leave, and nothing said so.
+#[must_use]
+pub const fn netplay_failed(cleared_ram: bool) -> AfterFailure {
+    if cleared_ram {
+        AfterFailure::WaitForLeave
+    } else {
+        AfterFailure::PlayOn
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +271,12 @@ mod tests {
         // are not.
         assert!(recorded(TimelineAction::TapeTransport));
         assert!(!recorded(TimelineAction::TapeLoad));
+    }
+
+    #[test]
+    fn a_failed_connection_stops_the_game_only_if_it_had_taken_it() {
+        assert_eq!(netplay_failed(false), AfterFailure::PlayOn);
+        assert_eq!(netplay_failed(true), AfterFailure::WaitForLeave);
     }
 
     #[test]

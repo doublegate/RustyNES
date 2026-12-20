@@ -47,6 +47,7 @@ pub enum LobbyRequest {
 /// Persistent state of the wasm lobby: the editable fields, a pending request,
 /// and the latest phase/status snapshot the `App` pushes in.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of one window
 pub struct WasmLobbyState {
     /// Whether the lobby window is open.
     pub open: bool,
@@ -67,6 +68,9 @@ pub struct WasmLobbyState {
     phase: BrowserNetplayPhase,
     /// Latest status message pushed by the `App`.
     message: String,
+    /// v3.8.0 — a connection or session has the console. Not so once a connection
+    /// has failed and the game runs on; its error is still shown.
+    pub session: bool,
 }
 
 impl Default for WasmLobbyState {
@@ -81,6 +85,7 @@ impl Default for WasmLobbyState {
             request: None,
             phase: BrowserNetplayPhase::Idle,
             message: String::new(),
+            session: false,
         }
     }
 }
@@ -138,7 +143,7 @@ pub fn show(ctx: &egui::Context, state: &mut WasmLobbyState, config: &mut crate:
 fn body(ui: &mut egui::Ui, state: &mut WasmLobbyState, config: &mut crate::config::Config) {
     use BrowserNetplayPhase::{Connecting, Error, Idle, InGame};
 
-    let active = !matches!(state.phase, Idle);
+    let active = !matches!(state.phase, Idle | Error) || state.session;
 
     // --- Status block ---
     ui.label(egui::RichText::new(crate::t!(NpStatus)).strong());
@@ -171,6 +176,9 @@ fn body(ui: &mut egui::Ui, state: &mut WasmLobbyState, config: &mut crate::confi
                 egui::Color32::from_rgb(0xE0, 0x40, 0x40),
                 crate::tf!(NpError, state.message),
             );
+            if state.session {
+                ui.label(crate::t!(LobbyPressLeave));
+            }
         }
     }
 

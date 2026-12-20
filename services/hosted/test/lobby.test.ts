@@ -8,7 +8,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import "../src/index";
 import { type Lobby, MAX_FRAME_BYTES } from "../src/lobby";
-import { connectStub, sleep, waitFor, waitForClose, wrap } from "./helpers";
+import { connectStub, sleep, slowDigests, waitFor, waitForClose, wrap } from "./helpers";
 
 const err = (reason: string) => `{"type":"error","reason":"${reason}"}`;
 
@@ -90,6 +90,58 @@ describe("boundary rules", () => {
     await expect(connectStub(stub, "198.51.100.1")).rejects.toThrow("429");
     // Another address is unaffected.
     open.push(await connectStub(stub, "198.51.100.2"));
+    for (const c of open) c.ws.close(1000, "");
+  });
+
+  it("admits exactly the cap when connections race", async () => {
+    slowDigests();
+    const stub = env.LOBBY.getByName("cap-race");
+    const tries = await Promise.allSettled(Array.from({ length: 25 }, () => connectStub(stub, "198.51.100.201")));
+    const open = tries.filter((t) => t.status === "fulfilled");
+    expect(open).toHaveLength(Number(env.LOBBY_MAX_CONNECTIONS_PER_IP));
+    for (const t of open) t.value.ws.close(1000, "");
+    vi.restoreAllMocks();
+  });
+
+  it("counts an IPv6 /64 as one address, and caps the sockets of one /48", async () => {
+    const stub = env.LOBBY.getByName("cap-v6");
+    const cap = Number(env.LOBBY_MAX_CONNECTIONS_PER_IP);
+    const open = [];
+    for (let i = 0; i < cap; i++) open.push(await connectStub(stub, `2001:db8:1:1::${i + 1}`));
+    await expect(connectStub(stub, "2001:db8:1:1:abcd::1")).rejects.toThrow("429");
+    // The next household along is not affected, up to the wider cap (16 here).
+    const net = Number(env.LOBBY_MAX_CONNECTIONS_PER_V6_NET);
+    for (let i = cap; i < net; i++) open.push(await connectStub(stub, `2001:db8:1:${(i + 16).toString(16)}::1`));
+    await expect(connectStub(stub, "2001:db8:1:eeee::1")).rejects.toThrow("429");
+    open.push(await connectStub(stub, "2001:db8:2::1"), await connectStub(stub, "198.51.100.200"));
+    for (const c of open) c.ws.close(1000, "");
+  });
+
+  it("caps one /48 at 128 sockets when the setting is missing or malformed", async () => {
+    for (const [i, value] of [undefined, "off", "-1"].entries()) {
+      const stub = env.LOBBY.getByName(`cap-v6-default-${i}`);
+      await runInDurableObject(stub, (obj: Lobby) => {
+        const o = obj as unknown as { env: object };
+        o.env = { ...o.env, LOBBY_MAX_CONNECTIONS_PER_V6_NET: value };
+      });
+      const open = [];
+      for (let n = 0; n < 128; n++) open.push(await connectStub(stub, `2001:db8:1:${n.toString(16)}::1`));
+      await expect(connectStub(stub, "2001:db8:1:ffff::1"), String(value)).rejects.toThrow("429");
+      for (const c of open) c.ws.close(1000, "");
+    }
+  });
+
+  it("has no /48 limit when that is switched off", async () => {
+    const stub = env.LOBBY.getByName("cap-v6-off");
+    await runInDurableObject(stub, (obj: Lobby) => {
+      const o = obj as unknown as { env: object };
+      o.env = { ...o.env, LOBBY_MAX_CONNECTIONS_PER_V6_NET: "0" };
+    });
+    const open = [];
+    for (let i = 0; i < 40; i++) open.push(await connectStub(stub, `2001:db8:1:${i.toString(16)}::1`));
+    await runInDurableObject(stub, (_obj: Lobby, state) => {
+      for (const ws of state.getWebSockets()) expect(state.getTags(ws)).toHaveLength(1);
+    });
     for (const c of open) c.ws.close(1000, "");
   });
 

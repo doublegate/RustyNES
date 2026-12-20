@@ -29,7 +29,7 @@ crate-type = ["cdylib", "rlib"]
 # debugger. Build the embed mode with
 # `trunk build --no-default-features --features wasm-canvas`.
 #
-default = ["wasm-winit", "emu-thread", "help-tui", "gpu-timing"]
+default = ["wasm-winit", "emu-thread", "help-tui", "gpu-timing", "race-online"]
 wasm-winit = []
 wasm-canvas = []
 
@@ -136,6 +136,12 @@ script-wasm = ["dep:rustynes-script-wasm", "dep:getrandom", "dep:getrandom_04"]
 # unchanged. Drop it with `--no-default-features` for a build that requests no
 # extra device features at all.
 gpu-timing = []
+# v3.8.0 (`T-GHOST-RACE`) — the online half of ghost racing: the daily
+# challenge, shared races and result boards on the hosted service. In the
+# default build, but inert until the player turns it on (`[race] online`).
+# Local racing does not depend on it. Native only; it adds no dependency
+# (the client is `rustynes_netplay::challenge`).
+race-online = []
 
 # v1.2.0 beta.2 (Workstream C3) — HD-pack / mod loader (minimal first cut),
 # native-only, default OFF. Forwards to `rustynes-core/hd-pack`, which gates the

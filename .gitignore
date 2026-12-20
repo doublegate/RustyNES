@@ -153,6 +153,8 @@ artifacts/
 
 # --- TAS movies (may contain copyrighted content) ---
 *.rnm
+# Input recorded on our own CC0 test ROM with v3.7.5 (race/mod.rs).
+!tests/roms/ghost/v3.7.5-run.rnm
 *.rnmproj
 *.rnmb
 *.fm2

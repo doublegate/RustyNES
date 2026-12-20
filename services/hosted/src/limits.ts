@@ -100,6 +100,25 @@ export function intVar(raw: string | undefined, def: number, min: number, max: n
   return Math.min(max, Math.max(min, n));
 }
 
+/**
+ * A limit on one IPv6 /48. Only a plain "0" switches it off: a missing or
+ * malformed value gives `def`, so a typo never removes a limit (`intVar` would
+ * read "-1", "0.5" or "0x10" as 0).
+ */
+export function netLimit(raw: string | undefined, def: number, max: number): number {
+  const text = (raw ?? "").trim();
+  return /^(0|[1-9]\d{0,8})$/.test(text) ? Math.min(max, Number(text)) : def;
+}
+
+/** Whom an address counts as, for the limits. */
+export interface Network {
+  /** The caller: an IPv4 address, or an IPv6 /64. */
+  host: string;
+  /** The wider network it can move about in: the same IPv4 address, or the /48. */
+  net: string;
+  v6: boolean;
+}
+
 /** The eight groups of an IPv6 address, or undefined if it is not one. */
 function ipv6Groups(text: string): number[] | undefined {
   let s = text;
@@ -123,22 +142,29 @@ function ipv6Groups(text: string): number[] | undefined {
 }
 
 /**
- * Whom `ip` counts as: an IPv4 address, or the /64 of an IPv6 one. An IPv6
- * customer is given at least a /64, 2^64 addresses, so a limit on the full
- * address is no limit. An IPv4-mapped address is the IPv4 one. Anything that is
- * not an address is kept whole.
+ * Whom `ip` counts as. An IPv6 customer is given at least a /64, 2^64
+ * addresses, so a limit on the full address is no limit: until #779 (after
+ * v3.7.6) every limiter here keyed on it. An IPv4-mapped address is the IPv4 one. Anything
+ * that is not an address is kept whole.
  */
-export function hostOf(ip: string): string {
+export function networkOf(ip: string): Network {
   const g = ip.includes(":") ? ipv6Groups(ip) : undefined;
-  if (!g) return ip;
+  if (!g) return { host: ip, net: ip, v6: false };
   if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
-    return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join(".");
+    const v4 = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join(".");
+    return { host: v4, net: v4, v6: false };
   }
-  return `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
+  const prefix = (n: number) => g.slice(0, n).map((x) => x.toString(16)).join(":");
+  return { host: `${prefix(4)}::/64`, net: `${prefix(3)}::/48`, v6: true };
+}
+
+/** The caller `ip` counts as ({@link Network.host}). */
+export function hostOf(ip: string): string {
+  return networkOf(ip).host;
 }
 
 /**
- * A salted SHA-256 of the client's address ({@link hostOf}), hex, truncated to 128 bits.
+ * A salted SHA-256 of the client's address (an IPv6 one cut to its /64), hex, truncated to 128 bits.
  *
  * The services never need the IP itself, only "is this the same caller", so
  * the Durable Objects keep this key and not the address. The salt is random
@@ -147,12 +173,50 @@ export function hostOf(ip: string): string {
  * (the key still singles one caller out while the salt exists), which is why
  * PRIVACY.md calls it pseudonymous and states how long it lives.
  */
-export async function ipKey(ip: string, salt: string): Promise<string> {
-  const data = new TextEncoder().encode(`${salt}|${hostOf(ip)}`);
+export function ipKey(ip: string, salt: string): Promise<string> {
+  return saltedKey(hostOf(ip), salt);
+}
+
+/** The same for the wider network ({@link Network.net}). */
+export function netKey(ip: string, salt: string): Promise<string> {
+  return saltedKey(`net ${networkOf(ip).net}`, salt);
+}
+
+async function saltedKey(text: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}|${text}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   let hex = "";
   for (let i = 0; i < 16; i++) hex += digest[i].toString(16).padStart(2, "0");
   return hex;
+}
+
+/**
+ * A request's body, or undefined as soon as it passes `max` bytes. Read by
+ * hand: `arrayBuffer()` would hold all of a chunked body, which declares no
+ * length, before its size could be checked.
+ */
+export async function readBounded(request: Request, max: number): Promise<Uint8Array | undefined> {
+  if (!request.body) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = request.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
 }
 
 /** Load (or create once) a Durable Object's random salt. */

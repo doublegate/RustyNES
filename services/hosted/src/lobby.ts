@@ -47,7 +47,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { CLIENT_IP_HEADER, type Env } from "./env";
-import { TokenBucket, WindowLimiter, intVar, ipKey, loadSalt } from "./limits";
+import { TokenBucket, WindowLimiter, intVar, ipKey, loadSalt, netKey, netLimit, networkOf } from "./limits";
 import { type Action, type ClientId, type Membership, Relay, type SignalMessage, encodeSignal, parseSignal } from "./protocol";
 
 /** Largest accepted text frame, in UTF-8 bytes. A data-channel SDP is ~1 KB. */
@@ -101,7 +101,12 @@ export class Lobby extends DurableObject<Env> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected a WebSocket upgrade", { status: 426 });
     }
-    const key = await ipKey(request.headers.get(CLIENT_IP_HEADER) ?? "unknown", this.salt);
+    const ip = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
+    const key = await ipKey(ip, this.salt);
+    // An IPv6 /48 holds 65,536 /64s, enough to fill the lobby eight at a time.
+    // "0" is off (README.md, "Whom a limit counts").
+    const perNet = netLimit(this.env.LOBBY_MAX_CONNECTIONS_PER_V6_NET, 128, 32000);
+    const net = perNet > 0 && networkOf(ip).v6 ? `net-${await netKey(ip, this.salt)}` : undefined;
     if (!this.connects.hit(key, Date.now())) {
       return new Response("too many connection attempts", { status: 429, headers: { "Retry-After": "60" } });
     }
@@ -111,9 +116,12 @@ export class Lobby extends DurableObject<Env> {
     if (this.ctx.getWebSockets(key).length >= intVar(this.env.LOBBY_MAX_CONNECTIONS_PER_IP, 8, 1, 1000)) {
       return new Response("too many connections from this address", { status: 429, headers: { "Retry-After": "60" } });
     }
+    if (net && this.ctx.getWebSockets(net).length >= perNet) {
+      return new Response("too many connections from this network", { status: 429, headers: { "Retry-After": "60" } });
+    }
     const pair = new WebSocketPair();
     const server = pair[1];
-    this.ctx.acceptWebSocket(server, [key]);
+    this.ctx.acceptWebSocket(server, net ? [key, net] : [key]);
     const id = this.nextId++;
     server.serializeAttachment({ id, ip: key, m: null } satisfies Attachment);
     this.sockets.set(id, server);

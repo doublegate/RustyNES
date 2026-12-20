@@ -395,12 +395,12 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
         log("battery save: IndexedDB object store missing");
         return false;
     };
-    let committed = transaction_to_promise(&tx);
     let value = js_sys::Uint8Array::from(write.bytes());
     let Ok(_request) = store.put_with_key(value.as_ref(), &JsValue::from_str(&write.key())) else {
         log("battery save: IndexedDB put failed");
         return false;
     };
+    let committed = transaction_to_promise(&tx);
     // Stored only once the transaction commits (see `transaction_to_promise`):
     // a success reported before that moves the baseline, and a movie or netplay
     // session would then let go of a save the browser goes on to drop. A refused
