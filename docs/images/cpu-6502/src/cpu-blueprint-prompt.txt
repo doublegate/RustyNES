@@ -1,0 +1,18 @@
+SPDX-FileCopyrightText: 2026 DoubleGate
+SPDX-License-Identifier: GPL-3.0-or-later
+
+The prompt given to the agy CLI (print mode) for src/cpu-blueprint.svg: a style block, then a fact sheet written from the code and docs.
+
+You are drawing ONE technical illustration as a single standalone SVG file. Output ONLY the SVG markup (starting with <svg and ending with </svg>), nothing before or after, no code fences, do not write any files, do not run any tools, do not read any files.
+
+Style (match exactly): a dark-blue engineering blueprint. Background #0b2444 with a faint square grid (minor 20 px lines #e8eef6 at opacity 0.07, major 100 px lines at opacity 0.14). Line work and text in #e8eef6, secondary text #c8dcf2, panel fills #123663 and #0f2f57, accent strokes #1a4a82. Font: font-family="DejaVu Sans, Arial, sans-serif"; monospace text font-family="DejaVu Sans Mono, monospace". All labels are real <text> elements (no paths for text). Title block in the bottom-right corner, engineering-drawing style, with the drawing title, "RustyNES v3.8.0", a drawing number given below, and "Not to scale" where stated.
+Size: width="1600" height="1000" viewBox="0 0 1600 1000". Minimum font size 13 px, titles 22-28 px.
+Hard rules: no text may be crossed, touched or covered by any line, arrow, box border or other text; leave at least 6 px clear around every label. Every arrow must start and end at the box it names. Do not invent any number, name or fact: use ONLY the facts below, word for word where a number is given; if something is not in the facts, leave it out. No logos, no game art, no company marks, no pictures of consoles or cartridges.
+Include <title> and <desc> elements.
+
+FACTS:
+Drawing title: "2A03 CPU: registers, memory map and the bus cycle". Drawing number: RNE-CPU-001.
+Panel 1 "Registers": A, X, Y (8 bits each), PC (16 bits), S stack pointer (8 bits, stack at $0100-$01FF), P status NV1B DIZC (bit 5 always pushed as 1; B only in the pushed copy: 1 for BRK/PHP, 0 for IRQ/NMI; D is kept but ADC/SBC never use decimal mode). Power-on: A = X = Y = 0, S = $FD, P = $24.
+Panel 2 "CPU address space" (vertical memory map, top = $0000): $0000-$07FF 2 KiB internal RAM; $0800-$1FFF mirrors of RAM; $2000-$2007 PPU registers; $2008-$3FFF mirrors of the PPU registers every 8 bytes; $4000-$4017 APU and I/O registers ($4014 OAM DMA, $4016/$4017 controllers); $4018-$401F normally disabled ($401C-$401F reach the EPSM when one is fitted); $4020-$FFFF cartridge space (usually $6000-$7FFF work RAM and $8000-$FFFF program ROM). Vectors: $FFFA-$FFFB NMI, $FFFC-$FFFD reset, $FFFE-$FFFF IRQ/BRK.
+Panel 3 "One CPU cycle (NTSC: 12 master clocks)": start of cycle: the master clock advances by 5 (a read) or 7 (a write); the PPU is caught up to that point; the cycle's APU and mapper work runs. Then the bus access (a read or a write; every cycle is one, including dummy reads). If a DMA is pending on a read cycle, DMA cycles run first and the CPU waits. End of cycle: the master clock advances by the rest of the 12 (7 or 5); the PPU is caught up again; the DMC timer ticks; /NMI is edge-detected and /IRQ is sampled. The PPU runs 3 dots per CPU cycle on NTSC (4 master clocks per dot).
+Panel 4 "Interrupts": NMI is edge-triggered (from the PPU at vblank). IRQ is level-triggered: the wired OR of the cartridge, the APU frame counter and DMC, the Vs. System cabinet and the EPSM timer; taken only when I is clear. Polled before the last cycle of an instruction. Reset is an 8-cycle sequence with suppressed pushes, S decreases by 3, I set.
