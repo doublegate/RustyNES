@@ -44,6 +44,7 @@
 
 import { corsHeaders, json } from "./cors";
 import type { Env } from "./env";
+import { readBounded } from "./limits";
 
 /** The request types the casual browser runtime needs (rc_client 12.5.0). */
 export const RA_ALLOWED_REQUESTS: ReadonlySet<string> = new Set([
@@ -89,10 +90,8 @@ export async function handleRa(request: Request, env: Env, ip: string, cors: str
   if (!ctype.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
     return json(415, { Success: false, Error: "Expected a form body." }, h);
   }
-  const declared = Number(request.headers.get("Content-Length") ?? "0");
-  if (declared > MAX_RA_BODY) return json(413, { Success: false, Error: "Body too large." }, h);
-  const buf = await request.arrayBuffer();
-  if (buf.byteLength > MAX_RA_BODY) return json(413, { Success: false, Error: "Body too large." }, h);
+  const buf = await readBounded(request, MAX_RA_BODY);
+  if (!buf) return json(413, { Success: false, Error: "Body too large." }, h);
   const params = new URLSearchParams(new TextDecoder().decode(buf));
 
   // The checks below must see exactly what RetroAchievements will run, and

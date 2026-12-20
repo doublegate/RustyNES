@@ -9,8 +9,9 @@ import { env, exports } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/index";
-import { REVOKE_GIVE_UP_MS, utcDay } from "../src/budget";
+import { type Budget, REVOKE_GIVE_UP_MS, utcDay } from "../src/budget";
 import type { Env } from "../src/env";
+import { slowDigests } from "./helpers";
 import { DEFAULT_TTL, TURN_API, handleTurn, sanitizeIceServers } from "../src/turn";
 
 const UPSTREAM_OK = {
@@ -45,6 +46,93 @@ function mockUpstream(impl: (url: string, init: RequestInit) => Promise<Response
 // nothing" below for why).
 const call = (ip: string, headers: Record<string, string> = {}) =>
   exports.default.fetch("https://hosted.test/turn-credentials", { method: "POST", headers: { "CF-Connecting-IP": ip, ...headers } });
+
+describe("concurrent requests", () => {
+  beforeEach(slowDigests);
+
+  it("mint exactly the per-address limit, and exactly the daily cap", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const one = await Promise.all(Array.from({ length: 25 }, () => call("198.51.100.77")));
+    expect(one.filter((r) => r.status === 200)).toHaveLength(3);
+    const all = await Promise.all(Array.from({ length: 25 }, (_, i) => call(`203.0.113.${100 + i}`)));
+    expect(all.filter((r) => r.status === 200)).toHaveLength(2);
+    expect((await env.BUDGET.getByName("global").usage()).minted).toBe(5);
+  });
+
+  it("an alarm that runs past midnight keeps the new day's count", async () => {
+    // Ten years ahead, so the alarm `scheduleRevoke` sets is not due for real.
+    const start = Date.UTC(2036, 11, 18, 23, 59, 58);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    await runInDurableObject(env.BUDGET.getByName("global"), async (b: Budget) => {
+      await b.scheduleRevoke(["u-late"], start);
+      // The revocation takes us past midnight, and a credential is minted then.
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        clock.mockReturnValue(start + 10_000);
+        await b.admitTurn("198.51.100.78", start + 10_000);
+        return new Response(null, { status: 204 });
+      });
+      await b.alarm();
+      expect((await b.usage(start + 10_000)).minted).toBe(1);
+    });
+  });
+});
+
+describe("one IPv6 network", () => {
+  it("shares a /64's window and cannot spend the whole daily cap", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const errors: Array<string | undefined> = [];
+    // The test cap is 5 a day; a /48 may spend a quarter of it, rounded up.
+    for (const ip of ["2001:db8:5:1::1", "2001:db8:5:2::1", "2001:db8:5:3::1", "2001:db8:5:4::1"]) {
+      const r = await call(ip);
+      errors.push(r.status === 200 ? undefined : ((await r.json()) as { error: string }).error);
+    }
+    expect(errors).toEqual([undefined, undefined, "rate-limited", "rate-limited"]);
+    expect((await call("198.51.100.9")).status).toBe(200);
+    expect((await call("2001:db8:6::1")).status).toBe(200);
+  });
+
+  it("has its share when the setting is missing or malformed", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const stub = env.BUDGET.getByName("global");
+    for (const [i, value] of [undefined, "off", "-1", "0.5"].entries()) {
+      await runInDurableObject(stub, async (b: Budget, s) => {
+        await s.storage.deleteAll();
+        const o = b as unknown as { env: object };
+        o.env = { ...o.env, V6_NET_DAILY_PERCENT: value };
+      });
+      const got = [];
+      for (let n = 0; n < 3; n++) got.push(await call(`2001:db8:${i}:${n}::1`));
+      expect(got.map((r) => r.status), String(value)).toEqual([200, 200, 429]);
+      // Refused until midnight, which the hourly limit never is for so long.
+      expect(((await got[2].json()) as { error: string }).error).toBe("rate-limited");
+    }
+    await runInDurableObject(stub, (b: Budget) => {
+      const o = b as unknown as { env: object };
+      o.env = { ...o.env, V6_NET_DAILY_PERCENT: "25" };
+    });
+  });
+
+  it("has no share of its own when that is switched off", async () => {
+    mockUpstream(() => Response.json(UPSTREAM_OK, { status: 201 }));
+    const stub = env.BUDGET.getByName("global");
+    const set = (vars: object) =>
+      runInDurableObject(stub, (b: Budget) => {
+        const o = b as unknown as { env: object };
+        o.env = { ...o.env, ...vars };
+      });
+    await set({ V6_NET_DAILY_PERCENT: "0" });
+    for (let i = 0; i < 5; i++) expect((await call(`2001:db8:5:${i}::1`)).status).toBe(200);
+    const keys = await runInDurableObject(stub, async (_b: Budget, s) => [...(await s.storage.list()).keys()]);
+    expect(keys.filter((k) => k.startsWith("net:"))).toEqual([]);
+    await set({ V6_NET_DAILY_PERCENT: "25" });
+  });
+
+  it("gets its share back when the mint fails", async () => {
+    mockUpstream(() => new Response("", { status: 500 }));
+    for (let i = 0; i < 4; i++) expect((await call(`2001:db8:5:${i}::1`)).status).toBe(502);
+  });
+});
+
 const mintRequest = () => new Request("https://h/turn-credentials", { method: "POST" });
 
 // Each test starts with an empty global budget, so the daily cap one test

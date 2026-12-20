@@ -165,6 +165,7 @@ nav:
       - Live-Patch Recorder: live-patch-recorder.md
       - Source-Level Debugger (DAP): dap-debugger.md
       - Memory Export Interface: memory-export-interface.md
+      - Ghost Racing: ghost-racing.md
       - CRT / Composite Video: crt-composite.md
       - Netplay (WebRTC): netplay-webrtc.md
       - Netplay Session, Forensics and Spectating: netplay-session.md

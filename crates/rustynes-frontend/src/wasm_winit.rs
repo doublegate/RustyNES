@@ -262,6 +262,9 @@ fn install_movie_loader(document: &web_sys::Document, proxy: EventLoopProxy<AppE
     });
     input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
     on_change.forget();
+    let on_click = Closure::<dyn FnMut(Event)>::new(|ev: Event| forget_picked_file(&ev));
+    input.set_onclick(Some(on_click.as_ref().unchecked_ref()));
+    on_click.forget();
 }
 
 /// v2.2.0 — create (if absent) `<input id="fds-bios-input" type="file">` and

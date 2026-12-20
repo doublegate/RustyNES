@@ -645,6 +645,10 @@ jobs:
         run: cargo clippy -p rustynes-frontend --all-targets --features scripting,hd-pack -- -D warnings
       - name: clippy (retroachievements — rcheevos FFI)
         run: cargo clippy -p rustynes-frontend --all-targets --features retroachievements -- -D warnings
+      # v3.8.0 (T-GHOST-RACE): ghost racing must build, and work, with its online
+      # half compiled out. This is the default feature set without `race-online`.
+      - name: clippy (frontend, race-online off)
+        run: cargo clippy -p rustynes-frontend --all-targets --no-default-features --features wasm-winit,emu-thread,help-tui,gpu-timing -- -D warnings
       # v2.7.4: rustynes-ios's iOS-only modules (the C-ABI shim and the CoreAudio
       # sink) are `cfg(target_os = "ios")`, so no PR job compiled them -- only the
       # tag-triggered ios.yml did. This type-checks the real files on Linux (cpal

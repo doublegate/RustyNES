@@ -27,6 +27,25 @@ cycle-accurate core later replaced.
 
 ### Added
 
+- **Ghost racing** (desktop, Tools, Ghost Race; `docs/ghost-racing.md`). Race a
+  recorded run of a cartridge game: it plays beside yours on a second console,
+  frame for frame, with its player's sprites drawn translucently where your camera
+  would see them. Your own run is unchanged by it, sample for sample.
+  - **No network needed.** Record a run, race it, restart, or race any `.rnm` you
+    are given. The fastest runs are kept per game, start and goal.
+  - **Runs survive updates.** A kept run carries checkpoints, so a ghost from an
+    older version is raced while it still plays back exactly, and stopped with a
+    plain message before a wrong frame is shown. Its time stays on record either
+    way. Recordings from v3.7.4 on can be raced. Movie playback, TAStudio and
+    netplay still refuse another version's recordings (ADR 0053).
+  - **Ghost maps** tell RustyNES which sprites are the player, where the camera is
+    and where the finish is: a small TOML file per game. Without one, every sprite
+    of the ghost is drawn.
+- **Same-seed challenges.** Start from a seed, or from where you are, and give the
+  file to someone else: both of you begin from the same machine state.
+- **Daily challenges and shared races** through the hosted service, off until you
+  turn them on. The service cannot check a run, so a listed time is a claim until
+  **Check** has replayed it on your own copy of the game.
 - **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
   runs a ROM from several power-on states and reports the first read whose
   result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
@@ -153,8 +172,13 @@ cycle-accurate core later replaced.
   save is now stored first and then left alone. An online session waits until the
   browser has stored it. When you leave one, the game is loaded again with
   your own save and goes on saving. After a movie, load the game again to go on
-  saving; a message says so, and picking the file that is already loaded, which the
-  page ignored, now loads it. Loading another game now ends the online session.
+  saving; picking the file that is already loaded, which the page ignored, now loads
+  it. Loading another game now ends the online session.
+- **The status bar says when your game is not being saved.** A movie, TAStudio, a
+  race and netplay leave the game running on save memory that is not yours, even
+  after a movie has played to its end, and nothing is kept until you load the game
+  again. The desktop version said so only on its console. "Saving is off: load the
+  game again" now stays on the bar for as long as it is true.
 - **The About pages were out of date.** The desktop's manual, the command-line help
   and the Android app named 172 mapper families or AccuracyCoin 141/141; they
   now say 265 and 147/147. The libretro core's start-up line gave the licence as
@@ -219,6 +243,15 @@ cycle-accurate core later replaced.
   address used to have limits of its own, and an IPv6 customer has at least 2^64
   of them, so one caller could use up the daily allowances everyone shares.
   Players on IPv4 are counted as before.
+  A whole /48, which one customer is often given, is bounded too: 128 lobby
+  connections, 50 viewers of a match and a quarter of each daily allowance.
+- **A movie, TAStudio or netplay could cost you a cartridge save.** Each of them
+  replaces the game's save memory. If the save file could not be written first
+  (a full disk, a read-only folder), it started anyway, and the progress since
+  the last save was gone. It is now refused, with the reason, and the save is
+  kept in memory until it can be written. Earlier releases are affected.
+- **The relay-credential count of a new day could be lost.** Clean-up that started
+  just before midnight UTC deleted the counts of the day that had just begun.
 - **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their
   RGB PPUs have no such feature, so a read there now returns ordinary video
   memory, as the NESdev wiki documents. (AO-11)

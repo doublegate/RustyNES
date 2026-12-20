@@ -277,6 +277,14 @@ impl DetachedManager {
         }
     }
 
+    /// Request a repaint of the window hosting `panel`, if it is detached: for
+    /// one whose contents changed with no input and no emulated frame.
+    pub fn request_redraw_panel(&self, panel: &str) {
+        for w in self.windows.values().filter(|w| w.panel_id == panel) {
+            w.window.request_redraw();
+        }
+    }
+
     /// Reconfigure window `id`'s surface after an OS resize.
     pub fn resize(&mut self, id: WindowId, width: u32, height: u32, device: &wgpu::Device) {
         if let Some(w) = self.windows.get_mut(&id) {

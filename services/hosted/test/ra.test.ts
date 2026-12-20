@@ -284,3 +284,22 @@ describe("credentials", () => {
     expect(JSON.stringify(logs)).not.toContain("secret-token");
   });
 });
+
+describe("body size", () => {
+  it("stops reading a body that declares no length at the limit", async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        sent += 16 * 1024;
+        // Bounded, in case the limit under test is missing.
+        if (sent > 16 * MAX_RA_BODY) c.close();
+        else c.enqueue(new Uint8Array(16 * 1024).fill(97));
+      },
+    });
+    const req = new Request("https://h/ra/dorequest.php", { method: "POST", headers: { "Content-Type": FORM }, body: endless });
+    expect(req.headers.get("Content-Length")).toBeNull();
+    const r = await handleRa(req, env as unknown as Env, freshIp(), PAGES);
+    expect(r.status).toBe(413);
+    expect(sent).toBeLessThan(3 * MAX_RA_BODY);
+  });
+});

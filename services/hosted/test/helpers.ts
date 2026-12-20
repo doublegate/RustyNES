@@ -4,6 +4,7 @@
 // Durable Object, and polling waits (the runtime delivers frames
 // asynchronously, so a test waits for a condition rather than sleeping a guess).
 
+import { vi } from "vitest";
 import { CLIENT_IP_HEADER } from "../src/env";
 
 /** The close a socket received: its code and reason. */
@@ -91,4 +92,18 @@ export async function waitForClose(c: Closable, what: string, timeoutMs = CLOSE_
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Make every digest take a turn of the event loop. The local runtime answers
+ * one so quickly that no other request gets in, which would hide a read and a
+ * write that a crypto call separates; nothing promises that in production.
+ * Undone by `vi.restoreAllMocks`.
+ */
+export function slowDigests(): void {
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+    await sleep(1 + Math.random() * 3);
+    return digest(algorithm, data);
+  });
 }

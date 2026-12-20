@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What ghost racing keeps in the data directory (`T-GHOST-RACE`).
+//!
+//! ```text
+//! <data>/races/<rom sha-256>/
+//!     pb-<start>-<goal>-e<epoch>-<frames>.rnm   the best runs of a start and goal
+//!     run-<start>-e<epoch>-<sequence>.rnm       runs kept with no goal to time
+//!     <either>.race.toml                        its run record (`super::record`)
+//!     challenge-<id>-<goal>.toml        challenges from the online service
+//! <data>/ghost-maps/<rom sha-256>.toml  a ghost map found automatically
+//! ```
+//!
+//! `<start>` is [`super::challenge::start_key`]: two runs share it exactly when
+//! they begin from the same ROM, options and start point, so a best time is only
+//! ever compared with one it is comparable to.
+//!
+//! # What is never touched
+//!
+//! Files are only ever created here, never rewritten. The only ones deleted are
+//! those past a cap, and only when their name is exactly one this module writes:
+//! a run slower than [`KEEP_RUNS`] others of the same start, goal and emulation
+//! epoch (with no goal, older than them), and the oldest downloaded challenges.
+//! A run is never deleted because it is from an older version. Any other file, in this folder
+//! or elsewhere, is the player's own: a run worth keeping for good is saved with
+//! "Save last run..." to a path they choose.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rustynes_core::Movie;
+use sha2::{Digest, Sha256};
+
+use super::challenge::{Challenge, MAX_CHALLENGE_BYTES, start_key, valid_id};
+use super::map::{GhostMap, MAX_MAP_BYTES};
+use super::record::{MAX_RECORD_BYTES, RunRecord};
+use super::{GhostRun, RaceEnd, RaceResult};
+
+/// Runs kept for one start, goal and emulation epoch: the best this many, or for
+/// runs without a goal the most recent.
+pub const KEEP_RUNS: usize = 5;
+/// Different starts and goals kept for one ROM and emulation epoch. Past it a new one is refused
+/// rather than an old one deleted.
+pub const KEEP_STARTS: usize = 64;
+/// Downloaded challenges kept for one ROM.
+pub const KEEP_CHALLENGES: usize = 30;
+
+/// The store under one data directory.
+#[derive(Clone, Debug)]
+pub struct RaceStore {
+    root: PathBuf,
+}
+
+/// What keeping a run did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// It is the best run of its start and goal, by any version.
+    Best,
+    /// It was kept, but is not the best.
+    Kept,
+    /// It was not kept: [`KEEP_RUNS`] runs at least as fast already are.
+    Slower,
+}
+
+/// A run file's name, taken apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RunName {
+    /// `pb-<start>-<goal>` or `run-<start>`.
+    group: String,
+    /// The emulation epoch the run was made under.
+    epoch: u32,
+    /// Frames, or the sequence number.
+    number: u64,
+}
+
+impl RunName {
+    /// Only a name this module writes parses; anything else is not ours.
+    fn parse(name: &str) -> Option<Self> {
+        let digits = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+        let (rest, number) = name.strip_suffix(".rnm")?.rsplit_once('-')?;
+        let (group, epoch) = rest.rsplit_once("-e")?;
+        let ours = group
+            .strip_prefix("pb-")
+            .and_then(|r| r.split_once('-'))
+            .is_some_and(|(s, g)| is_hex(s, 16) && is_hex(g, 8))
+            || group.strip_prefix("run-").is_some_and(|s| is_hex(s, 16));
+        (ours && digits(number, 10) && digits(epoch, 5)).then(|| Self {
+            group: group.to_string(),
+            epoch: epoch.parse().unwrap_or_default(),
+            number: number.parse().unwrap_or_default(),
+        })
+    }
+
+    fn file(&self) -> String {
+        format!("{}-e{:05}-{:010}.rnm", self.group, self.epoch, self.number)
+    }
+
+    fn is_timed(&self) -> bool {
+        self.group.starts_with("pb-")
+    }
+}
+
+/// A kept run, as listed: readable even when its recording no longer is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptRun {
+    /// Its file name, which also identifies it.
+    pub file: String,
+    /// Its time in frames (its length, for a run with no goal).
+    pub frames: Option<u32>,
+    /// The goal it reached.
+    pub goal: Option<String>,
+    /// The version that made it, from its record.
+    pub version: Option<String>,
+    /// The emulation epoch it was made under.
+    pub epoch: u32,
+    name: RunName,
+    pub(super) path: PathBuf,
+}
+
+impl KeptRun {
+    /// Whether this is a run of `start` and `goal`.
+    #[must_use]
+    pub fn is_of(&self, start: &Movie, goal: Option<&str>) -> bool {
+        self.name.group == group_of(start, goal)
+    }
+
+    /// Read the recording and its checkpoints.
+    ///
+    /// # Errors
+    ///
+    /// The recording cannot be read by this version, with the reason. Its time
+    /// stays on record.
+    pub fn load(&self) -> Result<GhostRun, String> {
+        load_run(&self.path)
+    }
+}
+
+/// `n` lower-case hex digits, as this module writes them.
+fn is_hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn goal_key(goal: &str) -> String {
+    hex::encode(&Sha256::digest(goal.as_bytes())[..4])
+}
+
+fn group_of(start: &Movie, goal: Option<&str>) -> String {
+    let start = start_key(start);
+    goal.map_or_else(
+        || format!("run-{start}"),
+        |g| format!("pb-{start}-{}", goal_key(g)),
+    )
+}
+
+impl RaceStore {
+    /// The store under `data_dir`. Nothing is created until something is kept.
+    #[must_use]
+    pub const fn new(data_dir: PathBuf) -> Self {
+        Self { root: data_dir }
+    }
+
+    fn rom_dir(&self, rom_sha256: &[u8; 32]) -> PathBuf {
+        self.root.join("races").join(hex::encode(rom_sha256))
+    }
+
+    /// Our run files for one ROM.
+    fn names(dir: &Path) -> Result<Vec<RunName>, String> {
+        let names = names(dir)?;
+        Ok(names.iter().filter_map(|n| RunName::parse(n)).collect())
+    }
+
+    /// Keep a result: by time if it reached a goal, else as the newest run of
+    /// its start. A run that ran out of time, or was ended before its goal, is
+    /// refused, since it has no time to compare.
+    ///
+    /// Runs are ranked, and the surplus dropped, only among those of the same
+    /// emulation epoch. A best from an older version is never dropped for a
+    /// newer one.
+    ///
+    /// # Errors
+    ///
+    /// The run cannot be kept, the runs kept before cannot be listed, or the write
+    /// failed. Nothing kept before is changed.
+    pub fn keep(&self, result: &RaceResult) -> Result<Kept, String> {
+        let goal = result.setup.goal.as_deref();
+        if goal.is_some() && result.end != RaceEnd::Finished {
+            return Err("only a run that reaches its goal has a time to keep".to_string());
+        }
+        // Before anything is written or dropped: what would not read back must
+        // not take a place.
+        let bytes = result.movie.serialize();
+        let record = run_text(result, &bytes)?;
+        let dir = self.rom_dir(&result.movie.rom_sha256);
+        let group = group_of(&result.movie, goal);
+        let epoch = result.movie.epoch;
+        let all = Self::names(&dir)?;
+        let frames = result.movie.len() as u64;
+        let best_ever = !all
+            .iter()
+            .any(|r| r.group == group && r.epoch != epoch && r.number <= frames);
+        let same_epoch: Vec<&RunName> = all.iter().filter(|r| r.epoch == epoch).collect();
+        let mut ours: Vec<RunName> = same_epoch
+            .iter()
+            .filter(|r| r.group == group)
+            .map(|r| (*r).clone())
+            .collect();
+        ours.sort_by_key(|r| r.number);
+        if ours.is_empty() {
+            let mut groups: Vec<&str> = same_epoch.iter().map(|r| r.group.as_str()).collect();
+            groups.sort_unstable();
+            groups.dedup();
+            if groups.len() >= KEEP_STARTS {
+                return Err(format!(
+                    "{KEEP_STARTS} different starts are kept for this game already; \
+                     remove some from {}",
+                    dir.display()
+                ));
+            }
+        }
+        // This very run, if it is kept already, and whether its record is missing
+        // (a write that failed).
+        let is_this = |r: &&RunName| {
+            let path = dir.join(r.file());
+            crate::bounded_read::read(&path).is_ok_and(|b| b == bytes)
+        };
+        let same = ours
+            .iter()
+            .filter(|r| goal.is_none() || r.number == frames)
+            .find(is_this);
+        if let Some(same) = same {
+            let path = dir.join(same.file());
+            if load_run(&path).is_ok_and(|r| r.record.is_none()) {
+                write_pair(&path, &bytes, &record)?;
+            } else if goal.is_some() {
+                return Ok(Kept::Slower);
+            }
+            return Ok(Kept::Kept);
+        }
+        let (number, kept) = if goal.is_some() {
+            if ours.iter().any(|r| r.number == frames) {
+                // A tie: the earlier run stands.
+                return Ok(Kept::Slower);
+            }
+            match ours.iter().filter(|r| r.number < frames).count() {
+                0 if best_ever => (frames, Kept::Best),
+                n if n < KEEP_RUNS => (frames, Kept::Kept),
+                _ => return Ok(Kept::Slower),
+            }
+        } else {
+            (ours.last().map_or(1, |r| r.number + 1), Kept::Best)
+        };
+        let name = RunName {
+            group,
+            epoch,
+            number,
+        };
+        let path = dir.join(name.file());
+        claim(&path)?;
+        if let Err(e) = write_pair(&path, &bytes, &record) {
+            let _ = std::fs::remove_file(&path); // only the claim
+            return Err(e);
+        }
+        // Written before anything is dropped, so a failed write never costs an
+        // older run.
+        ours.push(name);
+        ours.sort_by_key(|r| r.number);
+        if goal.is_none() {
+            ours.reverse();
+        }
+        for old in ours.iter().skip(KEEP_RUNS) {
+            let old = dir.join(old.file());
+            let _ = std::fs::remove_file(record_path(&old));
+            let _ = std::fs::remove_file(old);
+        }
+        Ok(kept)
+    }
+
+    /// Every run kept for a ROM, whatever version made it: best first, and
+    /// runs with no goal after those with one, newest first.
+    #[must_use]
+    pub fn runs(&self, rom_sha256: &[u8; 32]) -> Vec<KeptRun> {
+        let dir = self.rom_dir(rom_sha256);
+        let mut found: Vec<KeptRun> = shown(Self::names(&dir))
+            .into_iter()
+            .map(|name| {
+                let path = dir.join(name.file());
+                let record = text(&record_path(&path), MAX_RECORD_BYTES)
+                    .and_then(|t| RunRecord::from_toml(&t))
+                    .ok();
+                let timed = name.is_timed().then(|| u32::try_from(name.number).ok());
+                KeptRun {
+                    file: name.file(),
+                    frames: timed
+                        .flatten()
+                        .or_else(|| record.as_ref().map(|r| r.frames)),
+                    goal: record.as_ref().and_then(|r| r.goal.clone()),
+                    version: record.map(|r| r.version),
+                    epoch: name.epoch,
+                    name,
+                    path,
+                }
+            })
+            .collect();
+        found.sort_by_key(|r| {
+            let n = r.name.number;
+            let newest = u64::from(u32::MAX - r.epoch);
+            if r.name.is_timed() {
+                (false, n, newest)
+            } else {
+                // The number counts within one epoch, and a later version's run
+                // is the newer one.
+                (true, newest, u64::MAX - n)
+            }
+        });
+        found
+    }
+
+    /// The runs kept for `start` and `goal`, best first (with no goal, newest
+    /// first), whatever version made them.
+    #[must_use]
+    pub fn runs_of(&self, start: &Movie, goal: Option<&str>) -> Vec<KeptRun> {
+        let group = group_of(start, goal);
+        let mut runs = self.runs(&start.rom_sha256);
+        runs.retain(|r| r.name.group == group);
+        runs
+    }
+
+    /// Keep a challenge from the service so it can be run offline, in place of
+    /// one kept before for the same id and goal.
+    ///
+    /// # Errors
+    ///
+    /// The challenge has no service id, those kept before cannot be listed, or the
+    /// write failed.
+    pub fn keep_challenge(&self, challenge: &Challenge) -> Result<(), String> {
+        let id = challenge
+            .id
+            .as_deref()
+            .filter(|id| valid_id(id))
+            .ok_or("only a challenge from the service is kept automatically")?;
+        let dir = self.rom_dir(&challenge.rom_sha256);
+        let goal = goal_key(challenge.goal.as_deref().unwrap_or_default());
+        let path = dir.join(format!("challenge-{id}-{goal}.toml"));
+        // The day's id and the goal name the file; the limit can change under them.
+        let file = challenge.to_file()?;
+        let before = challenge_files(&dir)?;
+        if text(&path, MAX_CHALLENGE_BYTES).ok().as_ref() != Some(&file) {
+            crate::atomic_write::write_atomic(&path, file.as_bytes())
+                .map_err(|e| format!("cannot keep the challenge: {e}"))?;
+        }
+        let mut kept: Vec<(std::time::SystemTime, PathBuf)> = before
+            .into_iter()
+            .filter(|p| *p != path)
+            .map(|p| {
+                let at = std::fs::metadata(&p).and_then(|m| m.modified());
+                (at.unwrap_or(std::time::UNIX_EPOCH), p)
+            })
+            .collect();
+        kept.sort();
+        let excess = (kept.len() + 1).saturating_sub(KEEP_CHALLENGES);
+        for (_, old) in kept.iter().take(excess) {
+            let _ = std::fs::remove_file(old);
+        }
+        Ok(())
+    }
+
+    /// The challenges kept for a ROM that this version can run, newest id
+    /// first.
+    #[must_use]
+    pub fn challenges(&self, rom_sha256: &[u8; 32]) -> Vec<Arc<Challenge>> {
+        let mut found: Vec<Arc<Challenge>> = shown(challenge_files(&self.rom_dir(rom_sha256)))
+            .iter()
+            .filter_map(|p| load_challenge(p).ok())
+            .filter(|c| c.rom_sha256 == *rom_sha256)
+            .map(Arc::new)
+            .collect();
+        found.sort_by(|a, b| b.id.cmp(&a.id));
+        found
+    }
+
+    /// The ghost map installed for a ROM, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// The file exists but was refused.
+    pub fn map(&self, rom_sha256: &[u8; 32]) -> Result<Option<GhostMap>, String> {
+        let path = self
+            .root
+            .join("ghost-maps")
+            .join(format!("{}.toml", hex::encode(rom_sha256)));
+        if !path.exists() {
+            return Ok(None);
+        }
+        load_map(&path, rom_sha256).map(Some)
+    }
+}
+
+/// The names of the files in `dir`, but not of any folder, nor of an empty file,
+/// which is a [`claim`] that came to nothing. None when `dir` does not exist.
+///
+/// # Errors
+///
+/// `dir` or something in it cannot be read. That is not the same as empty: new
+/// runs are numbered, and old ones dropped, by this list.
+fn names(dir: &Path) -> Result<Vec<String>, String> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let list = || -> std::io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(dir) {
+            Err(e) if gone(&e) => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            match std::fs::metadata(entry.path()) {
+                Ok(m) if m.is_file() && m.len() > 0 => {
+                    names.extend(entry.file_name().into_string().ok());
+                }
+                Ok(_) => {}
+                // Removed since, or a link to nothing.
+                Err(e) if gone(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(names)
+    };
+    list().map_err(|e| format!("cannot read {}: {e}", dir.display()))
+}
+
+/// As [`names`], for showing only: what cannot be listed is not shown.
+fn shown<T>(listed: Result<Vec<T>, String>) -> Vec<T> {
+    listed.unwrap_or_else(|e| {
+        eprintln!("rustynes: {e}");
+        Vec::new()
+    })
+}
+
+/// Create `path` empty, for a run about to be written to it. Whatever the list
+/// said, a run that is there is never written over.
+pub(super) fn claim(path: &Path) -> Result<(), String> {
+    let say = |e: std::io::Error| format!("cannot keep the run in {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(say)?;
+    }
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    match new.open(path) {
+        Ok(_) => Ok(()),
+        // Left by a crash between this and the write.
+        Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0) => {
+            Ok(())
+        }
+        Err(e) => Err(say(e)),
+    }
+}
+
+/// Our challenge files in `dir`.
+fn challenge_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(names(dir)?
+        .into_iter()
+        .filter(|n| {
+            n.strip_prefix("challenge-")
+                .and_then(|r| r.strip_suffix(".toml"))
+                .and_then(|r| r.rsplit_once('-'))
+                .is_some_and(|(id, goal)| valid_id(id) && is_hex(goal, 8))
+        })
+        .map(|n| dir.join(n))
+        .collect())
+}
+
+fn text(path: &Path, limit: u64) -> Result<String, String> {
+    let bytes = crate::bounded_read::read_limited(path, limit).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "the file is not text".to_string())
+}
+
+/// Where the run record of the recording at `path` is: beside it.
+/// Only `.rnm` gives way to the new ending, so that a run saved as `v3.7.5` does
+/// not share a record with `v3.7.rnm`.
+fn record_path(path: &Path) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("rnm"))
+    {
+        return path.with_extension("race.toml");
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".race.toml");
+    name.into()
+}
+
+/// Read a run to race against, with its record if there is one beside it.
+///
+/// Both are untrusted: bounded here, and validated by their parsers. A run from
+/// another emulation epoch is accepted (ADR 0053); a record that is malformed,
+/// or is of another recording, is ignored.
+///
+/// # Errors
+///
+/// The reason the recording cannot be used.
+pub fn load_run(path: &Path) -> Result<GhostRun, String> {
+    let bytes = crate::bounded_read::read(path).map_err(|e| e.to_string())?;
+    let movie = Movie::deserialize_any_epoch(&bytes).map_err(|e| e.to_string())?;
+    let record = text(&record_path(path), MAX_RECORD_BYTES)
+        .and_then(|t| RunRecord::from_toml(&t))
+        .ok()
+        .filter(|r| r.is_of(&movie, &bytes));
+    Ok(GhostRun {
+        movie: Arc::new(movie),
+        record: record.map(Arc::new),
+    })
+}
+
+/// The record to write beside `result`, whose recording is `bytes`.
+///
+/// # Errors
+///
+/// The run has no frames, or its record would not read back.
+fn run_text(result: &RaceResult, bytes: &[u8]) -> Result<String, String> {
+    if result.movie.is_empty() {
+        return Err("that run has no frames".to_string());
+    }
+    result
+        .record
+        .to_file(&result.movie, bytes)
+        .map_err(|e| format!("the run cannot be kept: {e}"))
+}
+
+/// Save a run to the path the player chose, and its record beside it so it can
+/// be given to someone with another version.
+///
+/// # Errors
+///
+/// The run has no frames, a write failed, or the file in the record's place is
+/// not the record of the recording being replaced.
+pub fn save_run(path: &Path, result: &RaceResult) -> Result<(), String> {
+    let bytes = result.movie.serialize();
+    let record = run_text(result, &bytes)?;
+    let beside = record_path(path);
+    // The player agreed to replace the run they named, not this file.
+    if std::fs::symlink_metadata(&beside).is_ok()
+        && load_run(path).map_or(true, |old| old.record.is_none())
+    {
+        return Err(format!("{} is in the way", beside.display()));
+    }
+    write_pair(path, &bytes, &record)
+}
+
+/// Write a recording and the record beside it: both, or neither. If the second
+/// write fails, what was at `path` before is put back.
+pub(super) fn write_pair(path: &Path, movie: &[u8], record: &str) -> Result<(), String> {
+    let say = |e: std::io::Error| format!("cannot save the run: {e}");
+    let old = match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        // One that cannot be read could not be put back.
+        _ => Some(crate::bounded_read::read(path).map_err(say)?),
+    };
+    crate::atomic_write::write_atomic(path, movie).map_err(say)?;
+    crate::atomic_write::write_atomic(&record_path(path), record.as_bytes()).map_err(|e| {
+        let back = old.as_ref().map_or_else(
+            || std::fs::remove_file(path),
+            |old| crate::atomic_write::write_atomic(path, old),
+        );
+        let kept = back.map_or_else(
+            |b| format!("; and {} could not be put back: {b}", path.display()),
+            |()| String::new(),
+        );
+        say(e) + &kept
+    })
+}
+
+/// Read a challenge file.
+///
+/// # Errors
+///
+/// The reason it cannot be used.
+pub fn load_challenge(path: &Path) -> Result<Challenge, String> {
+    Challenge::from_toml(&text(path, MAX_CHALLENGE_BYTES)?)
+}
+
+/// Read a ghost map for the ROM `rom_sha256`.
+///
+/// # Errors
+///
+/// The reason it cannot be used.
+pub fn load_map(path: &Path, rom_sha256: &[u8; 32]) -> Result<GhostMap, String> {
+    GhostMap::parse_for(&text(path, MAX_MAP_BYTES)?, rom_sha256)
+}

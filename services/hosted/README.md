@@ -9,6 +9,7 @@ gives the RustyNES clients three things they cannot get from a static page:
 | `POST /turn-credentials` | Short-lived Cloudflare Realtime TURN credentials, behind the spend guards (GET is refused: see "Spend guards") | `src/turn.ts`, `src/budget.ts` |
 | `POST /ra/dorequest.php` | The browser RetroAchievements proxy (ADR 0015): an allowlisted forward with RustyNES's User-Agent, behind its own abuse guards | `src/ra.ts`, `src/budget.ts` |
 | `GET /spectate/<match>` | The edge spectate relay (v3.7.0): one Durable Object per match fans out the match's confirmed inputs to its viewers, inputs only ([Spectate relay](#spectate-relay-v370)) | `src/spectate.ts` |
+| `/challenge/...` | Same-seed races and the daily challenge (v3.8.0): seeds, shared races and unverified result boards ([Challenges](#challenges-v380)) | `src/challenge.ts`, `src/budget.ts` |
 | `GET /healthz` | Liveness | `src/index.ts` |
 
 **The service is public.** It runs at a `*.workers.dev` address that anyone on
@@ -24,6 +25,7 @@ that, and `PRIVACY.md` at the repository root says so to users.
 - [Verifying the live gates](#verifying-the-live-gates)
 - [Rollback and the kill switches](#rollback-and-the-kill-switches)
 - [Spectate relay (v3.7.0)](#spectate-relay-v370)
+- [Challenges (v3.8.0)](#challenges-v380)
 
 ## Design notes
 
@@ -54,6 +56,50 @@ token bucket per socket; per-IP socket cap, connection-attempt rate and
 room-creation rate; a global socket cap; browsers from any origin other than
 the Pages site (and localhost) refused. A refusal is the reference's own shape:
 an `error` frame, then the socket is closed.
+
+**Whom a limit counts (v3.8.0).** "Per address" means per IPv4 address or per
+IPv6 **/64**, everywhere: `networkOf` in `src/limits.ts` normalises before the key
+is made, and an IPv4-mapped IPv6 address is its IPv4 one. Until #779 (after v3.7.6)
+the key was the full address, so an IPv6 customer, who is given at least 2^64 of them, had no
+per-address limit at all and could spend a daily cap alone. IPv4 callers keep the
+keys and limits they had. Many people behind one /64 share its limits, as people
+behind one IPv4 address already do.
+
+One customer is often given a whole **/48**, which holds 65,536 /64s. The challenge
+service limits it, and so do the older services since v3.8.0:
+
+| Var | Value | What one /48 may use | Refusal |
+| --- | --- | --- | --- |
+| `LOBBY_MAX_CONNECTIONS_PER_V6_NET` | 128 | Lobby sockets, of 2,000 | 429 `too many connections from this network` |
+| `SPECTATE_MAX_VIEWERS_PER_V6_NET` | 50 | Viewers of one match, of 200 | 429 `too many viewers from this network` |
+| `V6_NET_DAILY_PERCENT` | 25 | The share of each daily cap: 125 of 500 TURN credentials, 125 of 500 new spectated matches, 12,500 of 50,000 RetroAchievements calls | 429 `rate-limited`, with a `Retry-After` that runs to 00:00 UTC |
+
+A plain `0` switches one off. A missing or malformed value keeps the limit at the
+number above, so a typo never removes it.
+
+**If a provider shares one /48 between many customers**, they share these limits.
+Some mobile carriers give each phone only a /64. It would show as players on one
+carrier, over IPv6 only, who are refused while others are not:
+
+- the lobby or a match refuses the connection with the text in the table (`... from
+  this network`; the per-address limit says `... from this address`);
+- TURN credentials are refused with `rate-limited` and a `Retry-After` that runs to
+  00:00 UTC; the hourly limit never asks for more than 3,600 seconds. The counter is the key
+  `net:<day>:day:<hash>` in the `global` instance of `Budget` (`net:<day>:sp-day:` in
+  `budget` for matches, `net:<day>:ra-day:` in `ra`).
+
+Set the one variable concerned to a larger number, or to `0`, in the dashboard
+(**Workers & Pages > rustynes-hosted > Settings > Variables and Secrets**), and in
+`wrangler.jsonc` so the next deploy keeps it. It applies to the next connection; the
+/64 limits stay.
+
+**Counting under concurrency (v3.8.0).** Only storage operations hold a Durable
+Object's input gate shut, so a limit holds under concurrent requests only if nothing
+else is awaited between reading its count and writing it. `Budget.admit` derives
+every key before its first read; the lobby and the spectate relay compute theirs
+before they count sockets, and then count and accept without any other await. The
+tests send many requests at once with every digest slowed (`slowDigests`) and expect
+exactly the limit.
 
 **Privacy by construction.** The Worker never stores an IP address: the Durable
 Objects keep a salted SHA-256 key (`src/limits.ts`) and only for as long as a
@@ -385,9 +431,12 @@ each needs the deployed service, real browsers or devices, or a real account.
 - **Stop the RA proxy:** the same, with `RA_ENABLED` set to `false`.
 - **Roll back a bad deploy:** `npx wrangler deployments list`, then
   `npx wrangler rollback <version-id>` (or the dashboard's Deployments tab).
-  The Durable Objects keep their storage across versions; the only migration is
-  `v1` (creating the two SQLite-backed classes), so a rollback never needs a
-  storage migration.
+  The Durable Objects keep their storage across versions. Cloudflare refuses a
+  rollback past a deploy that created a Durable Object class
+  ([Rollbacks, "Bindings"](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings),
+  read 2026-12-18), so the earliest version that can be returned to is the first
+  one with migration `v2` (v3.7.0). Going back further means deploying fixed or
+  older code forward, with the migrations and classes kept.
 - **Take the whole service down:** `npx wrangler delete`. Clients built with a
   hosted base then fail to reach the lobby with a clear error, and users can
   enter their own signalling URL; nothing else in RustyNES depends on it.
@@ -520,7 +569,145 @@ Run in this order after the deploy (`<base>` is the hosted base):
 
 ### Rollback
 
-Set `SPECTATE_ENABLED` to `false` (immediate, no code change), or
-`npx wrangler rollback <version-id>`. A rollback to a version before `v2`
-leaves the `Spectate` objects' storage in place, unreachable; nothing else
-reads it.
+Set `SPECTATE_ENABLED` to `false` (immediate, no code change). `npx wrangler
+rollback` cannot return to a version before `v2`, because that deploy created the
+`Spectate` class ("Rollback and the kill switches" above).
+
+## Challenges (v3.8.0)
+
+`T-GHOST-RACE`, `src/challenge.ts`; the client is
+`crates/rustynes-netplay/src/challenge.rs` and
+`crates/rustynes-frontend/src/race/online.rs`. The user documentation is
+`docs/ghost-racing.md`, the design ADR 0053.
+
+| Route | Answer |
+| --- | --- |
+| `GET /challenge/daily` | `{"id":"d-YYYYMMDD","seed","closesAt"}`: one seed per UTC day for everyone, drawn when it is first asked for |
+| `POST /challenge/races` | Body `{"rom","epoch","goal","limit"}`; answers the new race as the next line does |
+| `GET /challenge/races/<id>` | `{"id":"r-XXXXXXXX","seed","rom","epoch","goal","limit","closesAt"}` |
+| `GET /challenge/results?id&rom&epoch&goal&limit` | `{"verified":false,"seed","closesAt","results":[{"id","name","frames"}]}`, fastest first |
+| `POST /challenge/results?...&name&frames` | Body: the `.rnm`. Answers the result's id |
+| `GET /challenge/movies/<id>` | That result's `.rnm`, as a download |
+
+**It does not verify runs.** It has no ROM. It checks the `.rnm` header (ROM,
+epoch, frame count, a power-on start) and the length, and says `"verified": false`
+on every board. The client replays a run on the player's own ROM before it calls
+it checked.
+
+**Nothing is authenticated**, so a display name can be anyone's and a listed time
+can be invented. Claiming one therefore takes as little as possible from anyone else:
+
+- One source (an IPv4 address, or an IPv6 /48) holds at most 3 of a board's 50
+  places. A better run replaces its own slowest.
+- On a full board, a sender that already has a place can only replace its own slowest
+  run, with a faster one. For a sender with none, the source with the most places
+  gives up its slowest run. Only when every source has one place does the new run
+  compete on time, against the slowest.
+- So a run takes at most one place from others, only for a sender that had none, and
+  however large it is. No source loses its only place so that another can hold more
+  than one. A property test checks this over 1,600 random submissions.
+- A result named in `CHALLENGE_HIDDEN` is deleted, so its place and bytes are free.
+
+Who holds a place is a hash of the network made with a random salt of that one
+challenge. It is in a table of its own (`holders`), is returned by no route, cannot
+be matched to another challenge or to the keys of the other limits, and is deleted
+with the salt within an hour of the board closing.
+
+Places for runs "checked by another client" were considered and left out. A report
+that a run checks out is as unauthenticated as the run, so anyone with a second
+address could vouch for their own.
+
+### Challenge limits
+
+| Var or constant | Deployed | What it bounds | Test in `test/challenge.test.ts` |
+| --- | --- | --- | --- |
+| `CHALLENGE_ENABLED` | `false` | The kill switch. Only `true` turns challenges on; with any other value every route answers 503 `disabled`, before a Durable Object is reached. An allowed `OPTIONS` preflight still answers 204 | `the kill switch refuses every route and method ...` |
+| `CHALLENGE_RESULTS_PER_IP_PER_HOUR` | 10 | Runs one address may send | `limits runs per address per hour ...` |
+| `CHALLENGE_RESULTS_PER_NET_PER_DAY` | 60 | Runs one source may send per UTC day | `limits one wider network per day ...` |
+| `CHALLENGE_KIB_PER_NET_PER_DAY` | 1,024 | KiB of runs one source may send per UTC day | the same |
+| `PLACES_PER_SOURCE` | 3 | Places one source holds on a board | `one source cannot fill a board ...` |
+| `CHALLENGE_DAILY_RESULTS` | 1,000 | Runs sent per UTC day, all callers | `caps runs per UTC day ...` |
+| `CHALLENGE_RACES_PER_IP_PER_HOUR` | 5 | New races per address | `limits new races ...` |
+| `CHALLENGE_RACES_PER_NET_PER_DAY` | 20 | New races per source per UTC day | `limits one wider network per day ...` |
+| `CHALLENGE_DAILY_RACES` | 200 | New races per UTC day, all callers | the same |
+| `CHALLENGE_READS_PER_IP_PER_MINUTE` | 60 | Requests per address (in memory) | `limits reads per address ...` |
+| `CHALLENGE_READS_PER_V6_NET_PER_MINUTE` | 600 | The same for one IPv6 /48 | `limits the requests of one IPv6 /48 ...` |
+| `CHALLENGE_MAX_STORED_MIB` | 256 | Runs stored in all; past it a run is refused | `caps the bytes stored in all` |
+| `BOARD_BYTES` | 4 MiB | Runs stored per board; past it room is made as for a full board | `bounds the bytes of one board ...` |
+| `CHALLENGE_HIDDEN` | empty | Result ids to delete, comma-separated: an offensive name, a false time | `removes a result the operator names ...` |
+| `MAX_MOVIE` | 216,929 B | One run; the body is read only up to it, and must end exactly where its own lengths say (options at most 4 KiB, input events at most 32 KiB) | `refuses an oversized run ...`, `refuses a body that is not a run ...` |
+| `MOVIE_FORMAT` | 10 | The one movie format taken. An older one (v3.7.6 and before) is answered 400 `old-version`, "recorded by an older version of RustyNES": a challenge is played on the current version, and the other players could not check the run. **A release that raises `MOVIE_FORMAT_VERSION` must raise this and be deployed with it** | `says that a run in an older file format ...` |
+| `MAX_RACE_BODY` | 1 KiB | A new race's JSON | `refuses a malformed race` |
+| `MAX_LIMIT_FRAMES` | 36,000 | The longest run a board takes (ten minutes) | the same |
+| `BOARD_SIZE` | 50 | Results kept per board; a slower run is refused before it is counted | `keeps the best of a board ...` |
+| (constants) | 1 h grace, 7 days open, 7 days kept | The life of a daily board, a race, and everything after it closes | `takes yesterday's runs ...`, `deletes everything a week after ...` |
+
+A goal is at most 256 printable ASCII characters without spaces; a name is 1-16 of
+`A-Z a-z 0-9 _ -` and inner spaces, so it cannot carry markup, a control character
+or a direction override. Every value reaches SQL as a bound parameter.
+
+### What it costs
+
+Cloudflare's published pricing, read 2026-12-18: on Workers Paid, SQLite storage
+includes 5 GB-months and then costs $0.20 per GB-month, and 50 million rows written
+a month are included. The 256 MiB cap and the daily caps (1,000 runs and 200 races,
+each a handful of rows) stay far inside both. What the limits do not bound is the
+number of *requests* a caller can make, refused ones included, which is billed like
+any Worker and Durable Object request; the kill switch is the stop for that.
+
+### Deploying it
+
+There is no migration and no secret. The deploy adds the `/challenge` routes, the
+`CHALLENGE_*` vars, and, in the `Budget` class, the methods behind them; the data
+is in a new instance of that class named `challenge`, created on first use.
+
+It ships switched off (`CHALLENGE_ENABLED` is `"false"`). Deployed like that, the
+lobby, TURN, spectate and RetroAchievements routes behave as before for every IPv4
+caller. What changes:
+
+- one IPv6 /48 may hold 128 lobby sockets and 50 viewers of a match, and spend a
+  quarter of each daily cap ("Whom a limit counts" above);
+- the hourly clean-up no longer deletes a new day's counts when it runs past
+  midnight UTC;
+- the RetroAchievements proxy stops reading an oversized body at its limit even when
+  the body declares no length (it is itself switched off);
+- `/challenge/...` answers 503 `disabled` where it answered 404.
+
+```bash
+cd services/hosted
+npm ci && npm run check
+npx wrangler deploy
+```
+
+Then, in order:
+
+1. `curl https://<base>/healthz` prints `ok`, and the lobby still answers
+   (`hosted_lobby_live`, "Local development and tests" above).
+2. `curl https://<base>/challenge/daily` answers 503 `disabled`. Set
+   `CHALLENGE_ENABLED` to `true` in the dashboard when the service is to open (and in
+   `wrangler.jsonc`, or the next deploy closes it), and ask twice: the same id and seed both times.
+3. The whole path, from creating a race to a checked result (it leaves one race
+   with one result, "Live test", which expires by itself):
+
+   ```bash
+   RUSTYNES_CHALLENGE_BASE=https://<base> \
+     cargo test -p rustynes-frontend --lib a_live_service -- --ignored
+   ```
+
+4. Set `CHALLENGE_ENABLED` to `false`: step 2 answers 503 again. Set it back.
+
+### Rolling it back
+
+- **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
+  the message and carry on with local racing.
+- **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
+  the deploy creates no Durable Object class. While rolled back, stored runs are
+  unreachable but are not deleted: the older code's alarm does not know about them.
+  Nor does it keep their sweep going. If the service is not coming back, its runs
+  still have to be deleted:
+  1. deploy this version again, and set `CHALLENGE_ENABLED` to `true`: it ships
+     `false`, and a request refused by the switch never reaches the store;
+  2. request `/challenge/daily` until it answers 200. That starts the hourly sweep;
+  3. set the switch back to `false`. The sweep goes on by itself;
+  4. leave this version deployed for 15 days. A race stays open for 7 days and is
+     kept for 7 more, and the last sweep may come an hour after that.

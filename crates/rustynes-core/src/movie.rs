@@ -154,6 +154,14 @@ pub const MOVIE_FORMAT_VERSION: u16 = 10;
 /// [`MovieError::FormatTooOld`].
 pub const MIN_MOVIE_FORMAT_VERSION: u16 = 10;
 
+/// The oldest container version a ghost may have (ADR 0053): v9.
+///
+/// Read by [`Movie::deserialize_any_epoch`] alone. Format 9 says everything v10
+/// does about the console of a version that had neither of v10's two options.
+/// An older one leaves something out that its version did vary or did otherwise
+/// (v8 the open-bus decay, v7 the coherent mid-line copy), so it stays refused.
+pub const MIN_GHOST_FORMAT_VERSION: u16 = 9;
+
 /// Peek a `.rnm` blob's header to learn its recording epoch.
 ///
 /// Checks whether it was recorded on a pre-v2.0.0-timebase build
@@ -1149,6 +1157,46 @@ impl Movie {
     /// version, an unknown region byte, a frame width this build can't
     /// parse, or a truncated body. Never panics on malformed input.
     pub fn deserialize(bytes: &[u8]) -> Result<Self, MovieError> {
+        Self::parse(bytes, false)
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`, ADR 0053) -- [`Self::deserialize`] without the
+    /// emulation-epoch check, **for a ghost only**: a recording replayed on a
+    /// second console beside the player's, where it can mislead nobody but
+    /// itself and its caller checks it as it plays. Everything else about the
+    /// file is refused exactly as before, and so is a container format before
+    /// [`MIN_GHOST_FORMAT_VERSION`]. Format 9 is read with the two options it
+    /// does not know at what its versions ran: no unexpected reload DMA, and the
+    /// letterless MMC5.
+    ///
+    /// Movie playback, the TAS editor and netplay must use
+    /// [`Self::deserialize`] (ADR 0045).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::deserialize`], except [`MovieError::EpochMismatch`] and, for
+    /// format 9, [`MovieError::FormatTooOld`].
+    pub fn deserialize_any_epoch(bytes: &[u8]) -> Result<Self, MovieError> {
+        Self::parse(bytes, true)
+    }
+
+    /// v3.8.0 — keep the first `frames` frames and drop the rest, as if the
+    /// recording had been stopped there. Every input goes with its frame, the
+    /// non-controller ones included, because [`FrameInput`] holds them all; the
+    /// attestation is of the whole run, so it is dropped when anything is.
+    ///
+    /// The one way to shorten a movie: what a later format adds per frame, or
+    /// about the whole run, is dealt with here.
+    pub fn cut_at(&mut self, frames: usize) {
+        if frames < self.frames.len() {
+            self.frames.truncate(frames);
+            self.attestation = None;
+        }
+    }
+
+    /// `ghost` accepts another emulation epoch, and formats back to
+    /// [`MIN_GHOST_FORMAT_VERSION`].
+    fn parse(bytes: &[u8], ghost: bool) -> Result<Self, MovieError> {
         // Fixed header: magic(8) + version(2) + epoch(4, format 5+) +
         // region(1) + flags(1) + sha256(32) + frame_count(4) +
         // bytes_per_frame(1) = 53 bytes.
@@ -1174,17 +1222,22 @@ impl Movie {
                 max: MOVIE_FORMAT_VERSION,
             });
         }
-        if format_version < MIN_MOVIE_FORMAT_VERSION {
+        let min = if ghost {
+            MIN_GHOST_FORMAT_VERSION
+        } else {
+            MIN_MOVIE_FORMAT_VERSION
+        };
+        if format_version < min {
             return Err(MovieError::FormatTooOld {
                 got: format_version,
-                min: MIN_MOVIE_FORMAT_VERSION,
+                min,
             });
         }
         // v3.0.0 (format 5, ADR 0045): the emulation epoch. Checked before
         // anything else is parsed: a movie from a core that emulates
         // differently is refused whatever the rest of it holds.
         let epoch = r.u32().map_err(map_eof)?;
-        if epoch != crate::EMULATION_EPOCH {
+        if epoch != crate::EMULATION_EPOCH && !ghost {
             return Err(MovieError::EpochMismatch {
                 movie: epoch,
                 core: crate::EMULATION_EPOCH,
@@ -1224,7 +1277,12 @@ impl Movie {
         // format added a field this build would otherwise silently ignore.
         let block = r.lp_bytes().map_err(map_eof)?;
         let mut br = BinReader::new(block);
-        let options = HardwareOptions::read_from(&mut br).map_err(MovieError::BadOptions)?;
+        let options = if format_version == 9 {
+            HardwareOptions::read_from_format_9(&mut br)
+        } else {
+            HardwareOptions::read_from(&mut br)
+        }
+        .map_err(MovieError::BadOptions)?;
         let board = if flags & FLAG_HAS_BOARD != 0 {
             Some(BoardDescription::read_from(&mut br).map_err(MovieError::BadOptions)?)
         } else {
@@ -1298,6 +1356,18 @@ impl Movie {
     /// malformed.
     pub fn seek_to_start(&self, nes: &mut Nes) -> Result<(), MovieError> {
         self.check_epoch()?;
+        self.seek_to_start_any_epoch(nes)
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`, ADR 0053) -- [`Self::seek_to_start`] without the
+    /// emulation-epoch check, **for a ghost only**; see
+    /// [`Self::deserialize_any_epoch`]. The ROM, region, board and start state
+    /// are checked as ever.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::seek_to_start`], except [`MovieError::EpochMismatch`].
+    pub fn seek_to_start_any_epoch(&self, nes: &mut Nes) -> Result<(), MovieError> {
         if nes.rom_sha256() != &self.rom_sha256 {
             return Err(MovieError::RomMismatch);
         }
@@ -2847,6 +2917,159 @@ mod tests {
     /// as too old, with the reason the message gives, rather than replayed. The
     /// format is checked before the epoch, so a v3.7.6 movie (epoch 13) is told
     /// about its format.
+    /// Everything a movie holds, taken apart with no `..` and no `_`, so that a
+    /// field added later does not compile until somebody has decided here how a
+    /// replay gets it. A replay is [`Movie::seek_to_start`], then
+    /// [`FrameInput::apply_to`] before each frame: playback, `TAStudio`, the
+    /// ghost, a challenge's lead-in and the check of a result all do just that.
+    #[test]
+    fn every_field_of_a_movie_reaches_a_replay() {
+        use crate::movie_extra::DeviceInput;
+        let extra = ExtraInput {
+            devices: [
+                DeviceInput::Zapper {
+                    x: 12,
+                    y: 34,
+                    trigger: true,
+                },
+                DeviceInput::PowerPad(0x0A5),
+            ],
+            microphone: true,
+            tape: Some(crate::data_recorder::TapeMode::Recording),
+            ..ExtraInput::default()
+        };
+        let frame = FrameInput {
+            p1: Buttons::A,
+            p2: Buttons::B,
+            p3: Buttons::START,
+            p4: Buttons::SELECT,
+            expansion: 0,
+            extra: Some(extra),
+        };
+        let mut movie = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            HardwareOptions::default(),
+            None,
+            StartPoint::PowerOn,
+            vec![frame; 4],
+        );
+        movie.frames[3].p1 = Buttons::UP;
+        movie.attestation = None;
+        let Movie {
+            // Compared with the console by `seek_to_start`, which refuses.
+            region: _,
+            rom_sha256: _,
+            epoch: _,
+            board: _,
+            // Applied to it by `seek_to_start`.
+            options: _,
+            start: _,
+            // Below.
+            frames,
+            // About the recording, not the run.
+            rerecord_count: _,
+            // Says whether a replay was the same; changes nothing in one.
+            attestation: _,
+        } = movie.clone();
+        let FrameInput {
+            p1,
+            p2,
+            p3,
+            p4,
+            // Always zero; the devices are in `extra`.
+            expansion: _,
+            extra: Some(held),
+        } = frames[0]
+        else {
+            panic!("recorded with its extra inputs");
+        };
+        let ExtraInput {
+            devices,
+            microphone,
+            // Only a Vs. cabinet, an FDS disk or a Datach takes these; the
+            // harness's `movie_input_stream` drives each on its own machine.
+            vs_coin: _,
+            vs_service: _,
+            disk_side: _,
+            barcode: _,
+            tape,
+            tape_rewind: _,
+        } = held;
+
+        // `apply_to` gives a console each of them...
+        let mut nes = Nes::from_rom(&synth_nrom()).expect("synthetic NROM");
+        nes.set_data_recorder_attached(true);
+        frame.apply_to(&mut nes);
+        assert_eq!([nes.buttons(0), nes.buttons(1)], [p1, p2]);
+        assert_eq!([nes.buttons(2), nes.buttons(3)], [p3, p4]);
+        let now = ExtraInput::capture(&nes);
+        assert_eq!(now.devices, devices);
+        assert_eq!((now.microphone, now.tape), (microphone, tape));
+        assert_eq!(
+            FrameInput::held_on(&nes),
+            frame,
+            "and is all there is to read"
+        );
+
+        // ...a file keeps them, and a cut takes them with their frames.
+        assert_eq!(
+            Movie::deserialize(&movie.serialize()).expect("reads"),
+            movie
+        );
+        let mut short = movie.clone();
+        short.cut_at(2);
+        assert_eq!(short.frames[..], movie.frames[..2]);
+        assert_eq!(
+            Movie::deserialize(&short.serialize()).expect("reads"),
+            short
+        );
+        short.cut_at(9);
+        assert_eq!(short.len(), 2, "no longer than it is");
+    }
+
+    #[test]
+    fn a_ghost_may_be_a_format_9_movie() {
+        let mut movie = Movie::new(
+            Region::Ntsc,
+            [7; 32],
+            HardwareOptions {
+                four_score: true,
+                ..HardwareOptions::default()
+            },
+            None,
+            StartPoint::PowerOn,
+            vec![FrameInput::default(); 3],
+        );
+        movie.epoch = 13;
+        let v10 = movie.serialize();
+        // Format 9 is format 10 without the last two bytes of the options.
+        let len = movie.options.to_bytes().len();
+        let block = 53 + 4;
+        let mut v9 = v10.clone();
+        v9.drain(block + len - 2..block + len);
+        v9[8..10].copy_from_slice(&9u16.to_le_bytes());
+        v9[53..57].copy_from_slice(&u32::try_from(len - 2).unwrap().to_le_bytes());
+        assert_eq!(Movie::deserialize_any_epoch(&v9).expect("reads"), movie);
+        assert!(matches!(
+            Movie::deserialize(&v9),
+            Err(MovieError::FormatTooOld { got: 9, min: 10 })
+        ));
+        // The options are read for the format the file says, never guessed.
+        let mut lying = v10;
+        lying[8..10].copy_from_slice(&9u16.to_le_bytes());
+        assert!(Movie::deserialize_any_epoch(&lying).is_err());
+        let mut lying = v9.clone();
+        lying[8..10].copy_from_slice(&10u16.to_le_bytes());
+        assert!(Movie::deserialize_any_epoch(&lying).is_err());
+        // Nothing older: format 8 does not say how fast the open bus decays.
+        v9[8..10].copy_from_slice(&8u16.to_le_bytes());
+        assert!(matches!(
+            Movie::deserialize_any_epoch(&v9),
+            Err(MovieError::FormatTooOld { got: 8, min: 9 })
+        ));
+    }
+
     #[test]
     fn a_format_6_to_9_movie_is_refused_as_too_old_with_its_reason() {
         assert_eq!(MIN_MOVIE_FORMAT_VERSION, 10);

@@ -375,6 +375,10 @@ pub mod shm;
 // Native-only: shared memory and the CLI do not exist in the browser.
 #[cfg(all(not(target_arch = "wasm32"), feature = "memif"))]
 pub mod memif;
+// v3.8.0 (`T-GHOST-RACE`) — ghost racing and same-seed challenges. Native-only:
+// see the platform table in `docs/ghost-racing.md`.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod race;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod speedrun_cli;
 // v3.6.0 (`T-AUDIO-STEMS`) — `rustynes stems` and `rustynes nsf-rip`, the

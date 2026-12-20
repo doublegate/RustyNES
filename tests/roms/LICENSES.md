@@ -337,14 +337,14 @@ commercial software.
 - `AccuracyCoin/sub-tests/` (33 `.nes`): the boot-into-one-test derivatives of
   `AccuracyCoin.asm` described above, all MIT (inheriting upstream).
 
-The authoritative running total is 360 committed `.nes` files under
+The authoritative running total is 361 committed `.nes` files under
 `tests/roms/` (per `git ls-files`; excluding the gitignored `tests/roms/external/`
 and any untracked clone contents); no commercial
 ROM is among them. (This line said 338 while `git ls-files` counted 339; the
 v3.6.0 recount is 339 plus the two `dap/` fixtures below. It then said 341
 while `git ls-files` counted 347: v3.7.4's six `rambo1/` ROMs were never
 added to it. v3.7.5 adds the six `epsm/` ROMs, the last of which the total had
-missed, and v3.8.0 the seven `hazards/` ROMs.)
+missed, and v3.8.0 the seven `hazards/` ROMs and the one `ghost/` ROM.)
 
 ## `dap/`: the source-level debugger fixtures (RustyNES, v3.6.0)
 
@@ -400,6 +400,17 @@ is linked, so the outputs are CC0-1.0 too:
 | `epsm/epsm_sync_probe.nes` | which CPU/APU parity each DMA sync leaves, by the controller-strobe method (no EPSM writes) |
 | `epsm/epsm_notes.nes` | 19 notes over the FM, SSG and rhythm units, one at a time, for the comparison with MesenCE (gate G3) and the determinism test (G4) |
 | `epsm/epsm_notes.json` | each note's frames, unit and documented pitch |
+
+## `ghost/`: the ghost-racing example game (RustyNES, v3.8.0)
+
+`ghost/build.py` was written for RustyNES (`T-GHOST-RACE`) and is dedicated to the
+public domain under **CC0-1.0**. It generates one small ca65 program and links no
+library, so `ghost/ghost_demo.nes` is CC0-1.0 too: a player in four sprites, a
+room two screens wide with a scrolling camera, a hazard that is not the player,
+and a finish post. `ghost/ghost_demo.toml` is its ghost map, the example in
+`docs/ghost-racing.md`. `ghost/v3.7.5-run.rnm` is button input recorded on it with
+the released v3.7.5, and `ghost/v3.7.5-run.race.toml` holds the checkpoints that
+version's core gives the recording; both are CC0-1.0.
 
 ## Notes
 

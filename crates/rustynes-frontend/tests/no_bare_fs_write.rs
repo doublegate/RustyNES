@@ -70,6 +70,14 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
          descriptor; it writes no bytes",
     ),
     (
+        "race/store.rs",
+        "OpenOptions::new(",
+        1,
+        "v3.8.0: `claim` takes the name of a new kept run with create_new, so that a \
+         run already there is never replaced; it truncates nothing and writes no \
+         bytes, and write_atomic then writes the run",
+    ),
+    (
         "output_dir.rs",
         "OpenOptions::new(",
         1,
