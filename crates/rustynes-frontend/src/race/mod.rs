@@ -2464,6 +2464,104 @@ mod tests {
         assert_eq!(left.count(), 0);
     }
 
+    /// A link has the contents of what it points to, but is not a file the store
+    /// made: not the recording, not its record, not a challenge.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_stores_folder_is_the_players() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folder = |store: &str| {
+            let at = dir.path().join(store).join("races");
+            let at = at.join(hex::encode(sha()));
+            std::fs::create_dir_all(&at).expect("made");
+            at
+        };
+        let is_link = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+        let mut untimed = first_run(0);
+        Arc::make_mut(&mut untimed.setup).goal = None;
+        let mut c = Challenge::from_seed(sha(), 3, demo_map().goal.clone(), 900);
+        // A run and a challenge in another store.
+        let other = RaceStore::new(dir.path().join("other"));
+        other.keep(&untimed).expect("kept");
+        c.id = Some("d-20261201".into());
+        other.keep_challenge(&c).expect("kept");
+        for (what, record_too) in [("both", true), ("recording", false)] {
+            let store = RaceStore::new(dir.path().join(what));
+            let mut links = Vec::new();
+            for e in std::fs::read_dir(folder("other")).expect("there") {
+                let e = e.expect("reads");
+                let to = folder(what).join(e.file_name());
+                let name = e.file_name().into_string().expect("utf-8");
+                if name.ends_with(".race.toml") && !record_too {
+                    std::fs::copy(e.path(), to).expect("copied");
+                } else {
+                    symlink(e.path(), &to).expect("linked");
+                    links.push(to);
+                }
+            }
+            assert_eq!(links.len(), if record_too { 3 } else { 2 });
+            for n in 20..=20 + store::KEEP_RUNS {
+                assert_eq!(store.keep(&lasting(&untimed, n)), Ok(Kept::Best));
+            }
+            // Nor is one written through, or over.
+            c.id = Some("d-20261201".into());
+            c.limit_frames = 901;
+            store.keep_challenge(&c).expect_err("in the way");
+            c.limit_frames = 900;
+            store.keep_challenge(&c).expect("as it is there already");
+            for day in 2..KEEP_CHALLENGES + 4 {
+                c.id = Some(format!("d-202612{day:02}"));
+                store.keep_challenge(&c).expect("writes");
+            }
+            assert!(links.iter().all(is_link), "{what}");
+        }
+    }
+
+    /// What the store needs no more goes, also when it was stopped half-way; and a
+    /// name it could not read back is never given out.
+    #[test]
+    fn the_store_tidies_after_itself_and_gives_out_only_its_own_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let mut untimed = first_run(0);
+        Arc::make_mut(&mut untimed.setup).goal = None;
+        store.keep(&untimed).expect("kept");
+        store.keep(&lasting(&untimed, 20)).expect("kept");
+        let runs = store.runs(&sha());
+        let record = |r: &store::KeptRun| r.path.with_extension("race.toml");
+        let [second, first] = &runs[..] else {
+            panic!("two runs");
+        };
+        // Stopped between the two halves of a removal; and a record of theirs.
+        std::fs::remove_file(&first.path).expect("removed");
+        let theirs = first
+            .path
+            .with_file_name(first.file.replace("0000000001.rnm", "0000000009.race.toml"));
+        std::fs::copy(record(first), &theirs).expect("copied");
+        store.keep(&lasting(&untimed, 21)).expect("kept");
+        assert!(!record(first).exists() && record(second).exists());
+        assert!(theirs.exists());
+
+        // An empty file is a file too, if it is not one the store leaves.
+        let timed = first_run(0);
+        assert_eq!(store.keep(&timed), Ok(Kept::Best));
+        let timed_run = store.runs(&sha()).remove(0);
+        std::fs::remove_file(&timed_run.path).expect("removed");
+        std::fs::write(record(&timed_run), b"").expect("write");
+        let e = store.keep(&timed).expect_err("in the way");
+        assert!(e.contains("in the way"), "{e}");
+
+        let last = first.file.replace("0000000001", "9999999999");
+        std::fs::write(first.path.with_file_name(last), b"theirs").expect("write");
+        let before = std::fs::read_dir(first.path.parent().expect("a folder"));
+        let before = before.expect("there").count();
+        let e = store.keep(&lasting(&untimed, 22)).expect_err("no name");
+        assert!(e.contains("no name is left"), "{e}");
+        let after = std::fs::read_dir(first.path.parent().expect("a folder"));
+        assert_eq!(after.expect("there").count(), before);
+    }
+
     /// The same for challenges.
     #[test]
     fn the_players_challenges_are_never_written_over_or_dropped() {
@@ -2492,6 +2590,14 @@ mod tests {
             store.keep_challenge(&c).expect("writes");
         }
         assert_eq!(std::fs::read_to_string(&path).expect("there"), mine);
+
+        // The same challenge is no conflict, with the store's first line or not.
+        let (_, own) = text.split_once('\n').expect("a first line");
+        std::fs::write(&path, own).expect("write");
+        c.id = Some("d-20261201".into());
+        c.limit_frames = 900;
+        store.keep_challenge(&c).expect("it is there already");
+        assert_eq!(std::fs::read_to_string(&path).expect("there"), own);
     }
 
     /// A record beside the file being replaced is replaced with it only if it is
@@ -2564,10 +2670,15 @@ mod tests {
             std::fs::remove_file(path).expect("removed");
             std::fs::create_dir(path).expect("made");
         }
-        for r in [&timed, &untimed] {
-            let e = store.keep(r).expect_err("taken");
-            assert!(e.contains("cannot keep the run in"), "{e}");
-        }
+        let e = store.keep(&timed).expect_err("taken");
+        assert!(e.contains("cannot keep the run in"), "{e}");
+        // A run with no time takes the next name.
+        assert_eq!(store.keep(&untimed), Ok(Kept::Best));
+        let [next] = &store.runs(&sha())[..] else {
+            panic!("one run");
+        };
+        assert!(next.file.ends_with("-0000000002.rnm"), "{}", next.file);
+        std::fs::remove_file(&next.path).expect("removed");
         assert!(paths.iter().all(|p| p.is_dir()));
         for path in &paths {
             std::fs::remove_dir(path).expect("removed");

@@ -61,8 +61,8 @@ you press **Keep last run** (the five newest). They are in
 - Only files RustyNES put there itself are ever written over or deleted: a run when
   five better or newer ones are kept, and the oldest of more than 30 downloaded
   challenges. It knows them by the first line of the `.race.toml` or challenge file,
-  a digest of the file's name and contents. A file you saved, copied or changed is
-  yours, whatever you call it. If yours is where one has to go, the new one is not
+  a digest of the file's name and contents. A file you saved, copied, linked or changed
+  is yours, whatever you call it. If yours is where one has to go, the new one is not
   kept, and the message names the file in the way.
 
 ### After an update

@@ -11063,9 +11063,6 @@ impl App {
         for write in write.into_iter().flatten() {
             crate::wasm_idb::spawn_battery_write(write);
         }
-        for notice in notices {
-            self.ui.set_status(StatusMessage::error(notice));
-        }
         // v2.9.9 (NF-19) — the outcomes of the asynchronous state saves and
         // loads, shown when their task finishes rather than claimed when it
         // starts.
@@ -11075,6 +11072,11 @@ impl App {
             } else {
                 StatusMessage::error(text)
             });
+        }
+        // After those: the status bar has one message, and a refused save of the
+        // game is said once.
+        for notice in notices {
+            self.ui.set_status(StatusMessage::error(notice));
         }
     }
 
@@ -15692,6 +15694,19 @@ mod tests {
                 "`{name}` writes the single console only: {body}"
             );
         }
+    }
+
+    /// The browser says once that a game's save was refused, so nothing shown in the
+    /// same tick may take its place.
+    #[test]
+    fn a_refused_browser_save_is_the_last_word_of_its_tick() {
+        let source = include_str!("app.rs");
+        let from = source.find("fn web_battery_tick(").expect("there");
+        let body = &source[from..];
+        let body = &body[..body.find("\n    }\n").expect("ends")];
+        let saves = body.find("take_state_notices()").expect("state saves");
+        let shown = body.find("for notice in notices").expect("battery saves");
+        assert!(saves < shown);
     }
 
     /// v2.9.9 (NF-19) — the browser reports a state save or load's REAL

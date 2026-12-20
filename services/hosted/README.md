@@ -714,10 +714,15 @@ Then, in order:
   the deploy creates no Durable Object class. Two things are then left in storage that
   the older code does not delete. One is the day's counts for each IPv6 /48
   (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
-  after the day ends: they go when this version or a later one is deployed again and
-  its next sweep runs. So prefer the two switches above to a rollback. The other is
-  what the challenge service stored, if it was ever switched on. While rolled back, stored runs are
-  unreachable but are not deleted: the older code's alarm does not know about them.
+  after the day ends. They go when this version or a later one is deployed again, but
+  each instance of `Budget` sweeps only once its own service is used: TURN for
+  `global`, a new spectated match for `budget`, and the RetroAchievements proxy for
+  `ra`. While `RA_ENABLED` is `"false"` nothing reaches `ra`: it then gains no counts,
+  and any it had from before a rollback stay until one request passes with the switch
+  on. So prefer the two switches above to a rollback.
+
+  The other is what the challenge service stored, if it was ever switched on. While
+  rolled back, stored runs are unreachable but are not deleted: the older code's alarm does not know about them.
   Nor does it keep their sweep going. If the service is not coming back, its runs
   still have to be deleted:
   1. deploy this version again, and set `CHALLENGE_ENABLED` to `true`: it ships

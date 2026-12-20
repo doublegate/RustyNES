@@ -977,7 +977,7 @@ fn drive_fast_forward(
 /// slot(s), mirroring `App`'s synchronous wall-clock pacer.
 /// `produce_due_frames` records perf + advances `next_frame_time` itself.
 /// Returns [`Drove::Nothing`] on the same netplay-claimed-the-core bail as
-/// [`drive_one`].
+/// [`drive_one`], and when no slot is due.
 fn drive_wallclock(
     emu: &EmuHandle,
     audio: Option<&mut AudioProducer>,
@@ -999,6 +999,10 @@ fn drive_wallclock(
     }
     let core = &mut *guard;
     let next = core.next_frame_time.unwrap_or(now);
+    if next > now {
+        // Moved on while this waited for the lock (a change of speed does that).
+        return Drove::Nothing;
+    }
     core.latch(&inputs);
     let _ = core.produce_due_frames(now, next, &inputs, &mut sinks);
     core.perf.record_produce_wait(t_wait);
@@ -1193,6 +1197,12 @@ mod tests {
         assert!(turns.len() > 2, "it waits for more than one");
         assert_eq!(turns.last(), Some(&Drove::Frame));
         assert!(turns[..turns.len() - 1].iter().all(|t| *t == Drove::Held));
+        assert_eq!(emu.lock().race.status().frames, 1);
+        // No frame is due: the speed was changed while it waited for the lock.
+        let due = Instant::now() + std::time::Duration::from_secs(60);
+        emu.lock().next_frame_time = Some(due);
+        let now = drive_wallclock(&emu, None, &input, &control, &present);
+        assert_eq!(now, Drove::Nothing);
         assert_eq!(emu.lock().race.status().frames, 1);
         control.set_user_paused(true);
         let now = drive_one(&emu, None, &input, &control, &present);
