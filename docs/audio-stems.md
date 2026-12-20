@@ -30,7 +30,7 @@ emulation pass**:
 | `mix.wav` | the console's output, exactly what a host would play |
 | `pulse1.wav`, `pulse2.wav` | each pulse channel alone |
 | `triangle.wav`, `noise.wav`, `dmc.wav` | each channel alone |
-| `expansion.wav` | the cartridge's expansion audio (VRC6, VRC7, Namco 163, Sunsoft 5B, MMC5, FDS, or an NSF's chips); silent on a board without any |
+| `expansion.wav` | the cartridge's expansion audio (VRC6, VRC7, Namco 163, Sunsoft 5B, MMC5, FDS, or an NSF's chips), and the EPSM's on an image with one (v3.7.5); silent on a board without any |
 | `interaction.wav` | the mixer's interaction term (below); with it, the seven tracks sum to the mix |
 
 All eight are mono 32-bit IEEE-float WAVs (`WAVE_FORMAT_IEEE_FLOAT`, with the
