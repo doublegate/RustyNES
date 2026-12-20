@@ -29,9 +29,8 @@
 //! banking; the palette lives in the PPU.
 //!
 //! The CPU board also carries 2 KiB of RAM at `$6000-$7FFF` (mirrored across
-//! the 8 KiB window). On a `UniSystem` cabinet the primary CPU's `$4016` bit 1
-//! (`OUT1`) decides whether it sees that RAM (1) or open bus (0); the
-//! `DualSystem` wrapper shares one copy between both consoles instead.
+//! the 8 KiB window). A `UniSystem` always has it (v3.8.0); the `DualSystem`
+//! wrapper shares one copy between both consoles instead.
 //!
 //! The board reports the header's mirroring. The cabinet has 4 KiB of nametable RAM
 //! and always shows four screens, which the core sees to (v3.8.0). There is no IRQ.
@@ -53,9 +52,9 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// shared WRAM is provisioned (the v1 layout + the 2 KiB WRAM tail).
 const SAVE_STATE_VERSION_DUAL: u8 = 2;
 /// v2.9.8: the `UniSystem` layout once the board's 2 KiB RAM is modelled
-/// (the v1 layout + the `OUT1` latch + the 2 KiB RAM tail). Layout 1 itself
-/// (no RAM) is refused since v2.9.8 (ADR 0042); it used to load with the RAM
-/// cleared and `OUT1` low.
+/// (the v1 layout + a byte + the 2 KiB RAM tail). Until v3.8.0 the byte was the
+/// `OUT1` latch, which decided whether the CPU saw the RAM; it is now zero, and
+/// ignored on load. Layout 1 itself (no RAM) is refused since v2.9.8 (ADR 0042).
 const SAVE_STATE_VERSION_UNI_RAM: u8 = 3;
 /// The board's work RAM at `$6000-$7FFF`: 2 KiB, mirrored across the 8 KiB
 /// window (nesdev "Vs. System" and `INES_Mapper_099`).
@@ -83,16 +82,16 @@ pub struct VsSystem {
     /// (MAME's fully-shared `.share("nvram")` at soft-lockstep granularity).
     dual_wram: Option<Box<[u8]>>,
     /// v2.9.8: the same 2 KiB RAM on a `UniSystem` cabinet (`dual_wram:
-    /// None`). The MDS-0x CPU board carries it in both cabinet types; on the
-    /// primary CPU, `$4016` bit 1 (`OUT1`) decides whether the CPU sees it
-    /// (1) or open bus (0) (nesdev "Vs. System", `$4016` write). Before
-    /// v2.9.8 a `UniSystem` cart read 0 here and dropped every write, so
+    /// None`). The MDS-0x CPU board carries it in both cabinet types. nesdev
+    /// "Vs. System": "in the `UniSystem` it is either ignored or a special jumper
+    /// "2A04" was installed to give dedicated access", so since v3.8.0 the CPU
+    /// always sees it: a game that ignores it does not look (`BestEffort`, as no
+    /// image says which kind it is for). v2.9.8 to v3.7.6 gated it on `$4016`
+    /// bit 1 (`OUT1`), which hands it to the other CPU where there is one.
+    /// Before v2.9.8 a `UniSystem` cart read 0 here and dropped every write, so
     /// *Vs. Super Mario Bros.*, which keeps its state in this RAM, never left
     /// its first frame.
     uni_wram: Box<[u8]>,
-    /// v2.9.8: the last `$4016` write's bit 1 (`OUT1`) -- on a `UniSystem`
-    /// cabinet, whether the CPU owns `uni_wram`. Low at power-on.
-    out1: bool,
     /// v2.0.0 beta.5: the shared-WRAM write log the wrapper drains toward
     /// the partner console. Transient (always drained within the stepping
     /// loop) — deliberately NOT serialized in the save state.
@@ -148,7 +147,6 @@ impl VsSystem {
             mirroring,
             dual_wram: None,
             uni_wram: vec![0u8; WRAM_SIZE].into_boxed_slice(),
-            out1: false,
             dual_wram_log: Vec::new(),
             dual_sub: false,
         })
@@ -239,14 +237,11 @@ impl Mapper for VsSystem {
             self.prg_rom[off % self.prg_rom.len()]
         } else if (0x6000..=0x7FFF).contains(&addr) {
             // v2.0.0 beta.5: the DualSystem's shared 2 KiB WRAM, mirrored
-            // across the 8 KiB window. v2.9.8: a UniSystem cart reads its
-            // own copy while `OUT1` is high; while it is low the bus reports
-            // open bus through `cpu_read_unmapped`, and this 0 is unused.
+            // across the 8 KiB window. A UniSystem cart has its own copy.
             let off = (addr as usize - 0x6000) % WRAM_SIZE;
             match self.dual_wram.as_ref() {
                 Some(w) => w[off % w.len()],
-                None if self.out1 => self.uni_wram[off],
-                None => 0,
+                None => self.uni_wram[off],
             }
         } else {
             0
@@ -261,8 +256,6 @@ impl Mapper for VsSystem {
         // `$8000-$FFFF` have no banking effect on this board.
         if addr == 0x4016 {
             self.chr_bank = (value >> 2) & 0x01;
-            // v2.9.8: bit 1 (`OUT1`) arbitrates the work RAM.
-            self.out1 = (value & 0x02) != 0;
         } else if (0x6000..=0x7FFF).contains(&addr) {
             // v2.0.0 beta.5: DualSystem shared-WRAM write (see cpu_read).
             // Written to this console's copy AND logged for the wrapper to
@@ -273,12 +266,28 @@ impl Mapper for VsSystem {
                 w[off] = value;
                 #[allow(clippy::cast_possible_truncation)] // off < 0x800
                 self.dual_wram_log.push((off as u16, value));
-            } else if self.out1 {
-                // v2.9.8: UniSystem -- the write lands only while the CPU
-                // owns the RAM.
+            } else {
                 self.uni_wram[(addr as usize - 0x6000) % WRAM_SIZE] = value;
             }
         }
+    }
+
+    // "There's a holder for two AA batteries to provide battery backup for this
+    // RAM only" (nesdev "Vs. System"), so under a header with the battery bit it
+    // is the save. The copies of a `DualSystem` are not exposed: a write to one
+    // would miss the other.
+    fn sram(&self) -> &[u8] {
+        if self.dual_wram.is_some() {
+            return &[];
+        }
+        &self.uni_wram
+    }
+
+    fn sram_mut(&mut self) -> &mut [u8] {
+        if self.dual_wram.is_some() {
+            return &mut [];
+        }
+        &mut self.uni_wram
     }
 
     fn enable_vs_dual_wram(&mut self) {
@@ -322,17 +331,9 @@ impl Mapper for VsSystem {
     }
 
     fn cpu_read_unmapped(&self, addr: u16) -> bool {
-        // v2.7.2 (core audit §5.5): `$6000-$7FFF` is "2 KiB RAM, swappable
-        // between CPUs (open bus when not available)"
-        // (`nesdev_wiki/INES_Mapper_099.xhtml`). The DualSystem's shared RAM is
-        // not a battery save, so this keys on its presence, not on `sram()`.
-        // v2.9.8: on a UniSystem cabinet it is "not available" exactly while
-        // `OUT1` is low.
-        (matches!(addr, 0x6000..=0x7FFF) && self.dual_wram.is_none() && !self.out1) || {
-            // PRG is mapped from `$8000`; the `$4020-$5FFF` window remains open
-            // bus (same as the NROM-class default).
-            (0x4020..=0x5FFF).contains(&addr)
-        }
+        // The RAM at `$6000-$7FFF` always answers, though `sram()` does not
+        // expose a `DualSystem`'s; `$4020-$5FFF` is open bus.
+        (0x4020..=0x5FFF).contains(&addr)
     }
 
     fn ppu_read(&mut self, addr: u16) -> u8 {
@@ -393,7 +394,7 @@ impl Mapper for VsSystem {
         // WRAM is provisioned): [version=2, chr_bank, vram, chr-if-ram,
         // wram(2 KiB)].
         // v3 layout (v2.9.8, every UniSystem cart): [version=3, chr_bank,
-        // vram, chr-if-ram, out1, wram(2 KiB)]. v1 is neither emitted nor
+        // vram, chr-if-ram, 0, wram(2 KiB)]. v1 is neither emitted nor
         // loaded (refused since v2.9.8, ADR 0042).
         let mut out = Vec::with_capacity(
             3 + self.vram.len() + if self.chr_is_ram { self.chr.len() } else { 0 } + WRAM_SIZE,
@@ -411,7 +412,7 @@ impl Mapper for VsSystem {
         if let Some(w) = self.dual_wram.as_ref() {
             out.extend_from_slice(w);
         } else {
-            out.push(u8::from(self.out1));
+            out.push(0);
             out.extend_from_slice(&self.uni_wram);
         }
         out
@@ -464,13 +465,11 @@ impl Mapper for VsSystem {
             self.dual_wram = None;
         }
         if need_uni > 0 {
-            self.out1 = data[cursor] != 0;
             self.uni_wram
                 .copy_from_slice(&data[cursor + 1..cursor + 1 + WRAM_SIZE]);
         } else {
             // A DualSystem snapshot carries the shared WRAM instead; the
-            // UniSystem RAM and its arbitration latch return to power-on.
-            self.out1 = false;
+            // UniSystem RAM returns to power-on.
             self.uni_wram.fill(0);
         }
         Ok(())
@@ -630,38 +629,43 @@ mod tests {
     }
 
     #[test]
-    fn unisystem_ram_follows_4016_bit1() {
-        // nesdev "Vs. System" ($4016 write, bit 1): "On the primary CPU only,
-        // controls which CPU can access 2 KiB of shared RAM mapped in the
-        // $6000-$7FFF region. When 1: the primary CPU has access ... When 0:
-        // ... the primary CPU sees open bus." INES_Mapper_099: "CPU
-        // $6000-$7FFF: 2 KiB RAM, swappable between CPUs (open bus when not
-        // available)". Vs. Super Mario Bros. keeps its state there.
-        let mut m = VsSystem::new(synth_prg(4), synth_chr(2), Mirroring::Vertical).unwrap();
-        // Power-on: the 2A03 OUT latch is clear, so the RAM is not ours.
-        assert!(m.cpu_read_unmapped(0x6000));
-        // OUT1 = 1 (with OUT2 = CHR bank 1): the primary owns the RAM.
-        m.cpu_write(0x4016, 0b0000_0110);
-        assert!(!m.cpu_read_unmapped(0x6000));
-        m.cpu_write(0x6123, 0x5A);
-        assert_eq!(m.cpu_read(0x6123), 0x5A);
-        // 2 KiB, mirrored across the 8 KiB window.
-        assert_eq!(m.cpu_read(0x6923), 0x5A);
-        assert_eq!(m.cpu_read(0x7923), 0x5A);
-        // A controller strobe that keeps OUT1 set keeps the RAM.
-        m.cpu_write(0x4016, 0b0000_0011);
-        assert_eq!(m.cpu_read(0x6123), 0x5A);
-        // OUT1 = 0: open bus, and writes do not land.
-        m.cpu_write(0x4016, 0b0000_0000);
-        assert!(m.cpu_read_unmapped(0x6123));
-        m.cpu_write(0x6123, 0x00);
-        m.cpu_write(0x4016, 0b0000_0010);
-        assert_eq!(m.cpu_read(0x6123), 0x5A);
-        // The RAM and the OUT1 latch survive a save state.
-        let blob = m.save_state();
-        let mut m2 = VsSystem::new(synth_prg(4), synth_chr(2), Mirroring::Vertical).unwrap();
-        m2.load_state(&blob).unwrap();
-        assert!(!m2.cpu_read_unmapped(0x6123));
-        assert_eq!(m2.cpu_read(0x6123), 0x5A);
+    fn a_unisystem_always_has_its_ram() {
+        // nesdev "Vs. System": in the UniSystem the shared RAM "is either ignored
+        // or a special jumper "2A04" was installed to give dedicated access", so
+        // $4016 bit 1 takes nothing away.
+        let board = || VsSystem::new(synth_prg(4), synth_chr(2), Mirroring::Vertical).unwrap();
+        let mut m = board();
+        for (i, out) in [None, Some(0b010), Some(0b000), Some(0b101)]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(out) = out {
+                m.cpu_write(0x4016, out);
+            }
+            assert!(!m.cpu_read_unmapped(0x6000) && !m.cpu_read_unmapped(0x7FFF));
+            let value = 0x50 + i as u8;
+            m.cpu_write(0x6123, value);
+            // 2 KiB, mirrored across the 8 KiB window.
+            for addr in [0x6123, 0x6923, 0x7123, 0x7923] {
+                assert_eq!(m.cpu_read(addr), value, "{addr:04X} after {out:?}");
+            }
+        }
+        // It is the save of an image with the battery bit, but not a DualSystem's.
+        assert_eq!((m.sram().len(), m.sram()[0x123]), (WRAM_SIZE, 0x53));
+        let mut dual = board();
+        dual.enable_vs_dual_wram();
+        assert!(dual.sram().is_empty() && dual.sram_mut().is_empty());
+        // The RAM survives a save state, v3.7.6's with OUT1 low included: the
+        // byte before the RAM was that latch, and is not read.
+        let state = m.save_state();
+        for latch in [0, 1] {
+            let mut state = state.clone();
+            let at = state.len() - WRAM_SIZE - 1;
+            state[at] = latch;
+            let mut back = board();
+            back.load_state(&state).unwrap();
+            assert!(!back.cpu_read_unmapped(0x6123));
+            assert_eq!(back.cpu_read(0x6123), 0x53);
+        }
     }
 }

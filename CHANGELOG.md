@@ -181,6 +181,10 @@ cycle-accurate core later replaced.
 - **A Vs. System game with 8 KiB of tiles shows none from the empty socket.** A
   game that selects the second tile ROM where the board has none gets open bus, as
   on the machine, and not the first ROM again.
+- **Every Vs. System game has the cabinet's 2 KiB of extra memory.** It was there
+  only for some games, and on the main Vs. board only while a register bit was set.
+  A game marked as having a battery saves these 2 KiB. Older save states and battery
+  files load; of a longer file, the first 2 KiB are used.
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 

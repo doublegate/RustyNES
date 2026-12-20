@@ -370,14 +370,15 @@ impl Nes {
         self.bus.ram.as_mut()
     }
 
-    /// Returns a reference to the cartridge SRAM (if any).
+    /// Returns a reference to the cartridge SRAM (if any), or on a Vs. System to
+    /// the 2 KiB of its CPU board (v3.8.0; not on mapper 99).
     pub fn sram(&self) -> &[u8] {
-        self.bus.mapper.sram()
+        self.bus.sram()
     }
 
     /// Returns a mutable reference to the cartridge SRAM (if any).
     pub fn sram_mut(&mut self) -> &mut [u8] {
-        self.bus.mapper.sram_mut()
+        self.bus.sram_mut()
     }
 
     /// v3.7.2 — where [`Self::sram`] sits on the CPU bus at power-on: the
@@ -386,7 +387,7 @@ impl Nes {
     /// mapper 199 (FS309) answers `($5000, 12 KiB)`.
     #[must_use]
     pub fn sram_cpu_window(&self) -> (u16, usize) {
-        self.bus.mapper.sram_cpu_window()
+        self.bus.sram_cpu_window()
     }
 
     /// v2.9.6 — the cartridge's non-volatile data, what a battery save
@@ -396,12 +397,12 @@ impl Nes {
     /// [`Self::has_battery`]. `sram()` stays the `$6000` RAM that memory maps
     /// describe. See `Mapper::save_data`.
     pub fn save_data(&self) -> &[u8] {
-        self.bus.mapper.save_data()
+        self.bus.save_data()
     }
 
     /// Mutable [`Self::save_data`], for loading a save.
     pub fn save_data_mut(&mut self) -> &mut [u8] {
-        self.bus.mapper.save_data_mut()
+        self.bus.save_data_mut()
     }
 
     /// v3.4.0 — whether a battery file of `len` bytes is one this cartridge
@@ -410,7 +411,7 @@ impl Nes {
     /// checks it before reading a file in full. See `Mapper::accepts_save_len`.
     #[must_use]
     pub fn accepts_save_len(&self, len: usize) -> bool {
-        self.bus.mapper.accepts_save_len(len)
+        self.bus.accepts_save_len(len)
     }
 
     /// v3.4.0 — load a battery file into [`Self::save_data`]. Returns
@@ -419,13 +420,13 @@ impl Nes {
     /// layout is handled in the board and not in each frontend. See
     /// `Mapper::load_save_data`.
     pub fn load_save_data(&mut self, bytes: &[u8]) -> bool {
-        self.bus.mapper.load_save_data(bytes)
+        self.bus.load_save_data(bytes)
     }
 
     /// v2.9.6 — return the save data to a never-saved cartridge: zeroed RAM,
     /// or the flash image as loaded.
     pub fn clear_save_data(&mut self) {
-        self.bus.mapper.clear_save_data();
+        self.bus.clear_save_data();
     }
 
     /// Whether the cartridge's save data may have changed since the last
@@ -433,7 +434,7 @@ impl Nes {
     /// (the caller then compares bytes). See `Mapper::is_save_data_dirty`.
     #[must_use]
     pub fn is_save_data_dirty(&self) -> Option<bool> {
-        self.bus.mapper.is_save_data_dirty()
+        self.bus.is_save_data_dirty()
     }
 
     /// Mark the cartridge's save data clean. See `Mapper::clear_save_data_dirty`.

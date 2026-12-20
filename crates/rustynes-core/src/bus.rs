@@ -550,6 +550,10 @@ pub struct SystemBus {
     four_screen_on: bool,
     /// Where four screens come from on this machine, found at power-on.
     four_screen_source: FourScreenSource,
+    /// v3.8.0 — the 2 KiB of RAM at `$6000-$7FFF` of a Vs. System's CPU board.
+    /// `Some` on every Vs. image but mapper 99's, whose board model has it (and
+    /// shares it between the CPUs of a `DualSystem`). See [`Self::fit_vs_ram`].
+    vs_ram: Option<Box<VsRam>>,
     /// v1.1.0 beta.2 (T-110-C3) — event-viewer log (this frame's CPU-write
     /// events). Output-only; populated only while `event_logging`, cleared per
     /// frame. Gated on `debug-hooks` so the default hot path is untouched.
@@ -1104,6 +1108,7 @@ impl SystemBus {
             four_screen_ram: Box::new([0; 0x0800]),
             four_screen_on: false,
             four_screen_source: FourScreenSource::None,
+            vs_ram: None,
             #[cfg(feature = "debug-hooks")]
             events: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
@@ -1195,6 +1200,7 @@ impl SystemBus {
             bus.apu.seed_apu_alignment(0);
         }
         bus.fit_four_screens();
+        bus.fit_vs_ram();
         bus
     }
 
@@ -1434,15 +1440,13 @@ impl SystemBus {
         // Power Cycle wrote zeros over the player's save. Volatile PRG-RAM and
         // CHR-RAM are still cleared. A power-on MOVIE wants cleared save RAM
         // and asks for it explicitly (`movie::power_on_for_movie`).
-        let battery_ram: Option<Vec<u8>> = self
-            .cart
-            .has_battery
-            .then(|| self.mapper.save_data().to_vec());
+        let battery_ram: Option<Vec<u8>> = self.cart.has_battery.then(|| self.save_data().to_vec());
         if let Some(bytes) = self.rom_bytes.take() {
             if let Ok((_cart, mapper)) = rustynes_mappers::parse(&bytes) {
                 self.mapper = mapper;
+                self.fit_vs_ram();
                 if let Some(saved) = battery_ram.as_deref() {
-                    let fresh = self.mapper.save_data_mut();
+                    let fresh = self.save_data_mut();
                     // Same ROM, same board: the sizes match. Guarded anyway,
                     // since a mismatch would mean the rebuild is not the board
                     // the RAM came from, and copying into it would be wrong.
@@ -2000,6 +2004,7 @@ impl SystemBus {
                 self.mapper.apu_window_peek(addr).unwrap_or(self.open_bus)
             }
             0x4000..=0x4014 | 0x4018..=0x401F => self.open_bus,
+            0x6000..=0x7FFF if let Some(ram) = &self.vs_ram => ram[usize::from(addr) % VS_RAM_LEN],
             0x4020..=0xFFFF => {
                 // Mirror the production read path so the debugger hex viewer
                 // shows the byte the CPU would see: compose the same
@@ -2669,6 +2674,7 @@ impl SystemBus {
                     0xFF
                 }
             }
+            0x6000..=0x7FFF if self.vs_ram.is_some() => 0,
             _ if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) => {
                 0xFF
             }
@@ -3721,7 +3727,16 @@ impl SystemBus {
         // v3.8.0: likewise the second half of a four-screen board's nametables.
         if self.has_four_screen_ram() {
             let ram = self.four_screen_ram.as_slice();
-            save_state::write_section(out, save_state::tag::NT4, FOUR_SCREEN_SECTION_VERSION, ram);
+            save_state::write_section(out, save_state::tag::NT4, RAM_SECTION_VERSION, ram);
+        }
+        // v3.8.0: and a Vs. System's own RAM.
+        if let Some(ram) = &self.vs_ram {
+            save_state::write_section(
+                out,
+                save_state::tag::VSR,
+                RAM_SECTION_VERSION,
+                ram.as_slice(),
+            );
         }
         // v3.7.5 (D7): likewise only with the board attached, so every other
         // game's state is unchanged.
@@ -3792,6 +3807,7 @@ impl SystemBus {
         let mut tape = None;
         let mut epsm_section = None;
         let mut four_screen: Option<&FourScreenRam> = None;
+        let mut vs_ram: Option<&VsRam> = None;
         for s in save_state::SectionIter::new(&data[body_off..]) {
             let s = s?;
             match s.tag {
@@ -3863,7 +3879,8 @@ impl SystemBus {
                 }
                 // Read after the loop: its audio part is checked against the APU
                 // this state installs, whatever order the sections are in.
-                save_state::tag::NT4 => stage_four_screen(&mut four_screen, s.version, s.body)?,
+                save_state::tag::NT4 => stage_ram(&mut four_screen, s.tag, s.version, s.body)?,
+                save_state::tag::VSR => stage_ram(&mut vs_ram, s.tag, s.version, s.body)?,
                 save_state::tag::EPSM => stage_epsm(&mut epsm_section, s.version, s.body)?,
                 _other => {
                     // Unknown tags are forward-compatible: skip silently
@@ -3892,6 +3909,7 @@ impl SystemBus {
         // device.
         self.data_recorder = tape;
         self.adopt_four_screen_ram(four_screen)?;
+        self.adopt_vs_ram(vs_ram)?;
         let epsm = self.decode_epsm(epsm_section)?;
         self.adopt_epsm(epsm);
         // v3.1.0 (PR #594 review): the MMC3's MAP section carries its LIVE
@@ -4047,6 +4065,8 @@ impl SystemBus {
             // below is the single decode — skip the external fetch so the
             // readable registers don't double-fire.)
             0x4000..=0x401F => false,
+            // The Vs. System's own RAM.
+            0x6000..=0x7FFF if self.vs_ram.is_some() => true,
             // Cartridge space: mapper-dependent.
             _ => !self.mapper.cpu_read_unmapped(src_addr),
         };
@@ -4521,6 +4541,7 @@ impl SystemBus {
                 let base = (self.open_bus & 0xE0) | self.read_port(1);
                 self.vs_overlay_4017(base)
             }
+            0x6000..=0x7FFF if let Some(ram) = &self.vs_ram => ram[usize::from(addr) % VS_RAM_LEN],
             0x4020..=0xFFFF => {
                 // `$8000-$FFFF` asks only a board that can leave it undriven
                 // (`prg_may_unmap`, v3.2.0): PRG-ROM fetches are the hottest
@@ -4654,26 +4675,28 @@ const fn override_nt_addr(m: rustynes_mappers::Mirroring, addr: u16) -> u16 {
     (m.physical_bank(table as u8) as u16) * NT + local
 }
 
-/// Body version of the `NT4 ` save-state section: the 2 KiB, as they are.
-const FOUR_SCREEN_SECTION_VERSION: u8 = 1;
+/// Body version of the `NT4 ` and `VSR ` save-state sections: 2 KiB of RAM, as
+/// they are.
+const RAM_SECTION_VERSION: u8 = 1;
 
-/// Check an `NT4 ` section and set it aside until the PPU's is in.
-fn stage_four_screen<'a>(
-    staged: &mut Option<&'a FourScreenRam>,
+/// Check an `NT4 ` or `VSR ` section and set it aside until the chips' are in.
+fn stage_ram<'a>(
+    staged: &mut Option<&'a [u8; 0x0800]>,
+    tag: [u8; 4],
     version: u8,
     body: &'a [u8],
 ) -> Result<(), SnapshotError> {
-    let tag = || save_state::tag_string(save_state::tag::NT4);
-    if version != FOUR_SCREEN_SECTION_VERSION {
+    let tag = || save_state::tag_string(tag);
+    if version != RAM_SECTION_VERSION {
         return Err(SnapshotError::VersionMismatch {
             tag: tag(),
             file_version: version,
-            chip_supports: FOUR_SCREEN_SECTION_VERSION,
+            chip_supports: RAM_SECTION_VERSION,
         });
     }
     let ram = body.try_into().map_err(|_| SnapshotError::SectionInvalid {
         tag: tag(),
-        reason: format!("{} bytes of nametable RAM, not 2048", body.len()),
+        reason: format!("{} bytes of RAM, not 2048", body.len()),
     })?;
     if staged.replace(ram).is_some() {
         return Err(SnapshotError::SectionInvalid {
@@ -4686,6 +4709,10 @@ fn stage_four_screen<'a>(
 
 /// The second 2 KiB of nametable RAM of a four-screen machine.
 type FourScreenRam = [u8; 0x0800];
+
+/// The RAM at `$6000-$7FFF` of a Vs. System, mirrored across the window.
+const VS_RAM_LEN: usize = 0x0800;
+type VsRam = [u8; VS_RAM_LEN];
 
 /// Where a machine's four screens come from, when no override says otherwise.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4862,6 +4889,122 @@ impl SystemBus {
         };
         self.four_screen_ram.fill(0);
         self.arrange_nametables();
+    }
+
+    /// Power-on: the Vs. System's RAM, zeroed, whatever mapper the image names.
+    ///
+    /// nesdev "Vs. System": "2 KiB of shared RAM mapped from $6000-$7FFF was
+    /// added. In the `DualSystem` it can be swapped between CPUs; in the
+    /// `UniSystem` it is either ignored or a special jumper "2A04" was installed
+    /// to give dedicated access." It is on the cabinet's CPU board, so a game on
+    /// an MMC1, `UxROM` or Namco 108 daughterboard has it too, and none of those
+    /// boards adds RAM of its own. Both kinds of `UniSystem` are served by always
+    /// having it: a game that ignores it does not look (`BestEffort`, since no
+    /// image says which kind it is for). RAM a board model carries for itself,
+    /// as the MMC1's does, is out of reach behind it.
+    ///
+    /// "There's a holder for two AA batteries to provide battery backup for this
+    /// RAM only": under a header with the battery bit, it is the save.
+    fn fit_vs_ram(&mut self) {
+        let fitted = self.is_vs_system() && self.cart.mapper_id != 99;
+        self.vs_ram = fitted.then(|| Box::new([0; VS_RAM_LEN]));
+    }
+
+    /// Take the `VSR ` section of a save state, once the mapper's is in.
+    ///
+    /// A state from v3.7.6 or earlier has none. If its board had RAM at `$6000`,
+    /// what the game kept in the first 2 KiB of it moves over; otherwise the
+    /// window was open bus, and the RAM starts at zero. The section on any other
+    /// machine is refused, as `NT4 ` is.
+    fn adopt_vs_ram(&mut self, section: Option<&VsRam>) -> Result<(), SnapshotError> {
+        match (&mut self.vs_ram, section) {
+            (Some(ram), Some(saved)) => **ram = *saved,
+            (Some(ram), None) => {
+                **ram = self
+                    .mapper
+                    .sram()
+                    .first_chunk()
+                    .copied()
+                    .unwrap_or([0; VS_RAM_LEN]);
+            }
+            (None, None) => {}
+            (None, Some(_)) => {
+                return Err(SnapshotError::SectionInvalid {
+                    tag: save_state::tag_string(save_state::tag::VSR),
+                    reason: "made on a Vs. System, which this is not here".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// [`crate::Nes::sram`]: the Vs. System's RAM where there is one, else the
+    /// board's. Likewise the rest of this group.
+    pub(crate) fn sram(&self) -> &[u8] {
+        self.vs_ram
+            .as_deref()
+            .map_or_else(|| self.mapper.sram(), VsRam::as_slice)
+    }
+
+    pub(crate) fn sram_mut(&mut self) -> &mut [u8] {
+        match &mut self.vs_ram {
+            Some(ram) => ram.as_mut_slice(),
+            None => self.mapper.sram_mut(),
+        }
+    }
+
+    pub(crate) fn sram_cpu_window(&self) -> (u16, usize) {
+        match &self.vs_ram {
+            Some(_) => (0x6000, VS_RAM_LEN),
+            None => self.mapper.sram_cpu_window(),
+        }
+    }
+
+    pub(crate) fn save_data(&self) -> &[u8] {
+        self.vs_ram
+            .as_deref()
+            .map_or_else(|| self.mapper.save_data(), VsRam::as_slice)
+    }
+
+    pub(crate) fn save_data_mut(&mut self) -> &mut [u8] {
+        match &mut self.vs_ram {
+            Some(ram) => ram.as_mut_slice(),
+            None => self.mapper.save_data_mut(),
+        }
+    }
+
+    /// A Vs. System also takes the save v3.7.6 wrote, of the board's own RAM.
+    pub(crate) fn accepts_save_len(&self, len: usize) -> bool {
+        self.mapper.accepts_save_len(len) && (self.vs_ram.is_none() || len >= VS_RAM_LEN)
+            || (self.vs_ram.is_some() && len == VS_RAM_LEN)
+    }
+
+    /// Of an older, longer save a Vs. System takes the first 2 KiB, `$6000-$67FF`.
+    pub(crate) fn load_save_data(&mut self, bytes: &[u8]) -> bool {
+        if !self.accepts_save_len(bytes.len()) {
+            return false;
+        }
+        match &mut self.vs_ram {
+            Some(ram) => {
+                ram.copy_from_slice(&bytes[..VS_RAM_LEN]);
+                true
+            }
+            None => self.mapper.load_save_data(bytes),
+        }
+    }
+
+    pub(crate) fn clear_save_data(&mut self) {
+        match &mut self.vs_ram {
+            Some(ram) => ram.fill(0),
+            None => self.mapper.clear_save_data(),
+        }
+    }
+
+    pub(crate) fn is_save_data_dirty(&self) -> Option<bool> {
+        match &self.vs_ram {
+            Some(_) => None,
+            None => self.mapper.is_save_data_dirty(),
+        }
     }
 
     /// Re-derive `nt_arrangement` and `four_screen_on` after a change to the
@@ -5275,7 +5418,13 @@ impl Bus for SystemBus {
                 }
             }
             0x4018..=0x401B => {}
-            0x4020..=0xFFFF => self.mapper.cpu_write(addr, value),
+            0x4020..=0xFFFF => {
+                // The board is on the same bus, so it sees the write too.
+                if let (0x6000..=0x7FFF, Some(ram)) = (addr, &mut self.vs_ram) {
+                    ram[usize::from(addr) % VS_RAM_LEN] = value;
+                }
+                self.mapper.cpu_write(addr, value);
+            }
         }
         #[cfg(feature = "irq-timing-trace")]
         {
@@ -7280,6 +7429,211 @@ mod partial_drive_tests {
     }
 }
 
+/// v3.8.0 — the Vs. System's own 2 KiB at `$6000-$7FFF`.
+#[cfg(test)]
+mod vs_ram_tests {
+    use super::{RAM_SECTION_VERSION, VS_RAM_LEN, save_state};
+    use crate::Nes;
+    use crate::save_state::SnapshotError;
+    use alloc::vec::Vec;
+    use rustynes_cpu::Bus as _;
+
+    /// The mappers nesdev "Vs. System" lists besides 99, and the numbers it says
+    /// they are found under by mistake.
+    const VS_MAPPERS: [u8; 9] = [1, 2, 67, 75, 206, 151, 0, 4, 3];
+
+    /// 128 KiB of `$EA` and CHR-ROM, NES 2.0, on a Vs. System or a home console.
+    fn image(mapper: u8, vs: bool, battery: bool) -> Vec<u8> {
+        let mut rom = Vec::from(*b"NES\x1A");
+        let (prg, chr) = match mapper {
+            0 | 3 => (2u8, 1u8),
+            2 => (8, 1),
+            _ => (8, 4),
+        };
+        rom.extend([prg, chr, mapper << 4 | u8::from(battery) << 1]);
+        rom.extend([mapper & 0xF0 | 0x08 | u8::from(vs), 0, 0]);
+        // 8 KiB of the board's own RAM, where it can have any.
+        rom.extend([if battery { 0x70 } else { 0x07 }, 0, 0, 0, 0, 0]);
+        rom.resize(16 + usize::from(prg) * 0x4000, 0xEA);
+        rom.extend([0x00, 0x80].repeat(3));
+        rom.drain(16..22);
+        rom.resize(rom.len() + usize::from(chr) * 0x2000, 0);
+        rom
+    }
+
+    fn console(mapper: u8, vs: bool, battery: bool) -> Nes {
+        let nes = Nes::from_rom(&image(mapper, vs, battery)).expect("the image loads");
+        assert_eq!(nes.is_vs_system(), vs || mapper == 151);
+        nes
+    }
+
+    /// The machine's state without its `VSR ` section, as v3.7.6 wrote it, and
+    /// where the section's body was.
+    fn without_section(state: &[u8]) -> (Vec<u8>, usize) {
+        let at = state
+            .windows(4)
+            .position(|w| w == save_state::tag::VSR)
+            .expect("the section");
+        let body = at + 4 + 1 + 4;
+        let mut old = state.to_vec();
+        old.drain(at..body + VS_RAM_LEN);
+        (old, body)
+    }
+
+    #[test]
+    fn every_vs_image_has_two_kib_mirrored() {
+        for mapper in VS_MAPPERS {
+            let mut nes = console(mapper, true, false);
+            let bus = nes.bus_mut();
+            // $4016 bit 1 hands the RAM over in a DualSystem only.
+            for out in [0x02, 0x00] {
+                bus.cpu_write(0x4016, out);
+                for (i, at) in [0x6000u16, 0x6123, 0x67FF].into_iter().enumerate() {
+                    let value = 0xB0 | out | u8::try_from(i).unwrap() << 2;
+                    bus.cpu_write(at + 0x1000, value);
+                    for mirror in [0, 0x0800, 0x1000, 0x1800] {
+                        let addr = at + mirror;
+                        assert_eq!(bus.debug_peek_cpu(addr), value, "{mapper}: {addr:04X}");
+                        assert_eq!(bus.cpu_read(addr), value, "mapper {mapper}: {addr:04X}");
+                        #[cfg(feature = "debug-hooks")]
+                        assert_eq!(bus.undriven_read_bits(addr), 0);
+                    }
+                }
+            }
+            assert_eq!(nes.sram().len(), VS_RAM_LEN, "mapper {mapper}");
+            assert_eq!(nes.sram_cpu_window(), (0x6000, VS_RAM_LEN));
+            assert_eq!(nes.sram()[0x123], 0xB4);
+        }
+    }
+
+    /// A home cartridge on the same boards keeps what it had: the MMC1's 8 KiB,
+    /// and open bus where there is no RAM. Mapper 99 has its own.
+    #[test]
+    fn no_other_machine_has_it() {
+        let mut mmc1 = console(1, false, false);
+        mmc1.bus_mut().cpu_write(0x6800, 0x5A);
+        assert_eq!(mmc1.bus_mut().cpu_read(0x6000), 0);
+        assert_eq!(mmc1.sram().len(), 0x2000);
+        let mut uxrom = console(2, false, false);
+        uxrom.bus_mut().cpu_write(0x6000, 0x5A);
+        let _ = uxrom.bus_mut().cpu_read(0x8000);
+        assert_eq!(uxrom.bus_mut().cpu_read(0x6000), 0xEA, "the last byte read");
+        let mut rom = image(0, true, false);
+        (rom[6], rom[7]) = (0x30, 0x69);
+        let vs99 = Nes::from_rom(&rom).unwrap();
+        for nes in [&mmc1, &uxrom, &vs99] {
+            let state = nes.snapshot();
+            assert!(!state.windows(4).any(|w| w == save_state::tag::VSR));
+        }
+    }
+
+    #[test]
+    fn a_sprite_dma_reads_it() {
+        let mut rom = image(2, true, false);
+        // LDA #$67; STA $4014; JMP *
+        rom[16..24].copy_from_slice(&[0xA9, 0x67, 0x8D, 0x14, 0x40, 0x4C, 0x05, 0x80]);
+        let mut nes = Nes::from_rom(&rom).unwrap();
+        for i in 0..=255u8 {
+            nes.bus_mut().cpu_write(0x6700 + u16::from(i), i ^ 0x1C);
+        }
+        nes.run_frame();
+        nes.run_frame();
+        let bus = nes.bus_mut();
+        for i in [0u8, 1, 0x80, 0xFF] {
+            bus.cpu_write(0x2003, i);
+            assert_eq!(bus.cpu_read(0x2004), i ^ 0x1C, "{i:02X}");
+        }
+        // A DMA that overlaps a controller read: the RAM drives the bus and wins.
+        assert_eq!(bus.oam_dma_read_reg_active(0x6716), 0x16 ^ 0x1C);
+    }
+
+    #[test]
+    fn it_travels_in_a_save_state() {
+        let mut nes = console(206, true, false);
+        nes.bus_mut().cpu_write(0x6123, 0x5A);
+        let state = nes.snapshot();
+        nes.bus_mut().cpu_write(0x6123, 0x00);
+        nes.restore(&state).unwrap();
+        assert_eq!(nes.bus_mut().cpu_read(0x6123), 0x5A);
+
+        // Damaged: each refused, and nothing changes.
+        let (old, body) = without_section(&state);
+        let mut newer = state.clone();
+        newer[body - 5] = RAM_SECTION_VERSION + 1;
+        let mut twice = state.clone();
+        twice.extend_from_slice(&state[body - 9..body + VS_RAM_LEN]);
+        let mut short = state.clone();
+        short.remove(body);
+        short[body - 4..body].copy_from_slice(&0x7FFu32.to_le_bytes());
+        nes.bus_mut().cpu_write(0x6123, 0x77);
+        for bad in [newer, twice, short] {
+            assert!(nes.restore(&bad).is_err());
+            assert_eq!(nes.bus_mut().cpu_read(0x6123), 0x77);
+        }
+
+        // From v3.7.6: the window was open bus, so there is nothing to bring.
+        nes.restore(&old).unwrap();
+        assert_eq!(nes.bus_mut().cpu_read(0x6123), 0);
+    }
+
+    /// An MMC1 had 8 KiB there until v3.8.0. What the game kept in the first 2
+    /// moves over, from a save state and from a battery file.
+    #[test]
+    fn an_older_mmc1_state_and_save_bring_their_ram() {
+        let mut nes = console(1, true, true);
+        nes.bus_mut().mapper.sram_mut()[0x123] = 0x5A;
+        nes.bus_mut().mapper.sram_mut()[0x923] = 0x66;
+        let (old, _) = without_section(&nes.snapshot());
+        nes.restore(&old).unwrap();
+        assert_eq!(nes.bus_mut().cpu_read(0x6123), 0x5A);
+
+        let mut file = alloc::vec![0u8; 0x2000];
+        (file[0x7FF], file[0x800]) = (0x21, 0x43);
+        assert!(nes.accepts_save_len(0x2000) && nes.load_save_data(&file));
+        assert_eq!(nes.save_data().len(), VS_RAM_LEN);
+        assert_eq!(nes.bus_mut().cpu_read(0x7FFF), 0x21);
+        assert_eq!(nes.bus_mut().cpu_read(0x6800), 0);
+        assert!(!nes.accepts_save_len(0x1000) && !nes.load_save_data(&file[..0x1000]));
+        assert!(nes.accepts_save_len(VS_RAM_LEN));
+    }
+
+    #[test]
+    fn a_machine_without_it_refuses_the_section() {
+        let vs = console(2, true, false).snapshot();
+        let (_, body) = without_section(&vs);
+        let mut home = console(2, false, false);
+        let mut state = home.snapshot();
+        home.restore(&state).unwrap();
+        state.extend_from_slice(&vs[body - 9..body + VS_RAM_LEN]);
+        let refused = home.restore(&state);
+        assert!(
+            matches!(&refused, Err(SnapshotError::SectionInvalid { tag, .. }) if tag.starts_with("VSR")),
+            "{refused:?}"
+        );
+    }
+
+    /// "There's a holder for two AA batteries to provide battery backup for this
+    /// RAM only."
+    #[test]
+    fn a_power_cycle_keeps_it_under_the_battery_bit_only() {
+        for (mapper, battery) in [(2, true), (2, false), (1, true), (1, false)] {
+            let mut nes = console(mapper, true, battery);
+            nes.bus_mut().cpu_write(0x6123, 0x5A);
+            nes.reset();
+            assert_eq!(
+                nes.bus_mut().cpu_read(0x6123),
+                0x5A,
+                "Reset is not a power cut"
+            );
+            nes.power_cycle();
+            let kept = if battery { 0x5A } else { 0 };
+            assert_eq!(nes.bus_mut().cpu_read(0x6123), kept, "mapper {mapper}");
+            nes.clear_save_data();
+            assert_eq!(nes.bus_mut().cpu_read(0x6123), 0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod four_screen_tests {
     use super::*;
@@ -7461,7 +7815,7 @@ mod four_screen_tests {
         let state = nes.snapshot();
         let body = section(&state);
         let mut newer = state.clone();
-        newer[body - 5] = FOUR_SCREEN_SECTION_VERSION + 1;
+        newer[body - 5] = RAM_SECTION_VERSION + 1;
         let mut twice = state.clone();
         twice.extend_from_within(body - 9..body + 0x800);
         let mut short = state;
