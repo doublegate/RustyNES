@@ -90,7 +90,7 @@ pub fn start() -> Result<(), JsValue> {
         );
     });
     rom_input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
-    let on_click = Closure::<dyn FnMut(Event)>::new(forget_picked_file);
+    let on_click = Closure::<dyn FnMut(Event)>::new(|ev: Event| forget_picked_file(&ev));
     rom_input.set_onclick(Some(on_click.as_ref().unchecked_ref()));
     on_click.forget();
     on_change.forget();
@@ -192,7 +192,7 @@ fn install_drop_loader(document: &web_sys::Document, proxy: EventLoopProxy<AppEv
 /// last, so loading the same game again did nothing: after a movie, that is what
 /// brings the player's save back. So each time the picker is opened (by the page
 /// or by `click_file_input`) it starts with no file picked.
-fn forget_picked_file(ev: Event) {
+fn forget_picked_file(ev: &Event) {
     if let Some(input) = ev
         .target()
         .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())

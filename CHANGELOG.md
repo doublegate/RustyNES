@@ -139,8 +139,8 @@ cycle-accurate core later replaced.
   race and netplay leave the game running on save memory that is not yours, even
   after a movie has played to its end, and nothing is kept until you load the game
   again. The desktop version said so only on its console. "Saving is off: load the
-  game again" now stays on the bar for as long as it is true. In the browser, picking the same
-  file again now loads it again; it had done nothing.
+  game again" now stays on the bar for as long as it is true. In the
+  browser, picking the same file again now loads it again; it had done nothing.
 - **The About pages were out of date.** The desktop's manual, the command-line help
   and the Android app named 172 mapper families or AccuracyCoin 141/141; they
   now say 265 and 147/147. The libretro core's start-up line gave the licence as
