@@ -489,8 +489,12 @@ impl Slot {
             0
         };
 
+        // "Holds and resets waveform phase to zero"
+        // (`nesdev_wiki/VRC7_audio.xhtml`, test register bit 2).
         if reset {
             self.pg_phase = 0;
+            self.pg_out = 0;
+            return;
         }
 
         // fnum_low9 = fnum & 0x1FF; phase increment expression matches C.
@@ -578,9 +582,8 @@ impl Slot {
     ///
     /// `buddy_pg_keep` is the buddy slot's `pg_keep` flag (false for
     /// non-rhythm channels).  `eg_counter` is the chip's global EG
-    /// counter (`Opll::eg_counter`).  `test` is bit 1 of register `$0F`
-    /// (forces `eg_out` to 0 each tick).
-    fn calc_envelope(&mut self, buddy_pg_keep: bool, eg_counter: u32, test: u8) -> EnvelopeStep {
+    /// counter (`Opll::eg_counter`).
+    fn calc_envelope(&mut self, buddy_pg_keep: bool, eg_counter: u32) -> EnvelopeStep {
         let mask = (1u32 << self.eg_shift).wrapping_sub(1);
         let mut buddy_reset = EnvelopeStep::Continue;
 
@@ -631,10 +634,6 @@ impl Slot {
                 }
             }
             EgState::Sustain | EgState::Release | EgState::Unknown => {}
-        }
-
-        if test != 0 {
-            self.eg_out = 0;
         }
 
         buddy_reset
@@ -824,12 +823,18 @@ fn lookup_exp_table(i: u32) -> i16 {
 /// Convert a wave-table log-magnitude `h` to a linear sample, applying
 /// the slot's envelope + total-level + AM offset. Direct port of
 /// emu2413.cpp:918-925.
+///
+/// `full_volume` is the test register's bit 0: "The envelope generators are
+/// replaced with constant 0 output (full volume) ... The envelopes are still
+/// running while their output is overridden" (`nesdev_wiki/VRC7_audio.xhtml`).
+/// So it stands in for the envelope here and leaves `eg_out` alone.
 #[inline]
-fn to_linear(h: u16, slot: &Slot, am: u8) -> i16 {
-    if slot.eg_out > EG_MAX {
+fn to_linear(h: u16, slot: &Slot, am: u8, full_volume: bool) -> i16 {
+    let eg_out = if full_volume { 0 } else { slot.eg_out };
+    if eg_out > EG_MAX {
         return 0;
     }
-    let att = (slot.eg_out + u32::from(slot.tll) + u32::from(am)).min(EG_MUTE) << 4;
+    let att = (eg_out + u32::from(slot.tll) + u32::from(am)).min(EG_MUTE) << 4;
     lookup_exp_table(u32::from(h) + att)
 }
 
@@ -863,7 +868,7 @@ pub struct Opll {
     /// All 64 OPLL registers (shadow).
     reg: [u8; 0x40],
 
-    /// Test flag (register $0F bit 4).
+    /// Test register `$0F`, its low four bits.
     test_flag: u8,
 
     /// Bit mask of key-on slots (1 bit per slot).
@@ -953,6 +958,22 @@ impl Opll {
         self.mix_out = 0;
     }
 
+    /// The VRC7's silence line (`$E000` bit 6 on the cartridge), which the
+    /// YM2413 does not have. `nesdev_wiki/VRC7_audio.xhtml`, "Audio Reset":
+    /// it clears the registers, "including tremolo LFO state, but not including
+    /// vibrato LFO state". The custom patch is registers `$00-$07`, so it goes
+    /// too. The envelope clock is not named, and runs on (`BestEffort`).
+    pub fn silence_reset(&mut self) {
+        let (vibrato, envelope_clock) = (self.pm_phase, self.eg_counter);
+        // Before the slots, which hold copies of their patches. (`reset` gives
+        // each slot an empty one, so no copy of the old patch is left.)
+        self.patch_set[0] = Patch::from_dump_modulator(&[0; 8]);
+        self.patch_set[1] = Patch::from_dump_carrier(&[0; 8]);
+        self.reset();
+        self.pm_phase = vibrato;
+        self.eg_counter = envelope_clock;
+    }
+
     /// Load the patch ROM for a chip type.
     pub fn reset_patch(&mut self, chip_type: ChipType) {
         let dump = chip_type.patch_dump();
@@ -980,6 +1001,15 @@ impl Opll {
     #[allow(clippy::too_many_lines)]
     pub fn write_reg(&mut self, reg: u8, val: u8) {
         if reg >= 0x40 {
+            return;
+        }
+
+        // The VRC7 has 26 registers and the test register; "Other register
+        // values are ignored" (`nesdev_wiki/VRC7_audio.xhtml`, "Internal Audio
+        // Registers"), so the YM2413's mirrors below do not apply to it.
+        if self.chip_type == ChipType::Vrc7
+            && !matches!(reg, 0x00..=0x07 | 0x0F | 0x10..=0x15 | 0x20..=0x25 | 0x30..=0x35)
+        {
             return;
         }
 
@@ -1097,7 +1127,8 @@ impl Opll {
 
             // ---- $0F: test flag ----
             0x0F => {
-                self.test_flag = val;
+                // It "responds to the low 4 bits" (same page, "Test Register").
+                self.test_flag = val & 0x0F;
             }
 
             // ---- $10-$18: per-channel fnum low byte (VRC7 caps at $15) ----
@@ -1431,8 +1462,7 @@ impl Opll {
                 // carrier (odd) — buddy = modulator at i-1
                 self.slot[i - 1].pg_keep != 0
             };
-            let test = self.test_flag & 1;
-            let step = self.slot[i].calc_envelope(buddy_pg_keep, self.eg_counter, test);
+            let step = self.slot[i].calc_envelope(buddy_pg_keep, self.eg_counter);
             if step == EnvelopeStep::ResetBuddyPhase {
                 // Carrier just transitioned Damp→Attack; reset modulator.
                 let buddy_idx = i ^ 1;
@@ -1468,7 +1498,7 @@ impl Opll {
         let phase = pg_out.wrapping_add(fm as u32) & (PG_WIDTH as u32 - 1);
         let h = self.waves.sample(wave_idx, phase);
 
-        let out = to_linear(h, &self.slot[mod_idx], am);
+        let out = to_linear(h, &self.slot[mod_idx], am, self.test_flag & 1 != 0);
         self.slot[mod_idx].output[1] = self.slot[mod_idx].output[0];
         self.slot[mod_idx].output[0] = i32::from(out);
         out
@@ -1491,7 +1521,7 @@ impl Opll {
         let phase = pg_out.wrapping_add(phase_offset) & (PG_WIDTH as u32 - 1);
         let h = self.waves.sample(wave_idx, phase);
 
-        let out = to_linear(h, &self.slot[car_idx], am);
+        let out = to_linear(h, &self.slot[car_idx], am, self.test_flag & 1 != 0);
         self.slot[car_idx].output[1] = self.slot[car_idx].output[0];
         self.slot[car_idx].output[0] = i32::from(out);
         out
@@ -1967,7 +1997,7 @@ impl Opll {
         let mut reg = [0u8; 0x40];
         reg.copy_from_slice(&r.src[r.pos..r.pos + 0x40]);
         r.pos += 0x40;
-        let test_flag = r.u8()? & 0x01;
+        let test_flag = r.u8()? & 0x0F;
         let slot_key_status = r.u32()?;
         let eg_counter = r.u32()?;
         let pm_phase = r.u32()?;
@@ -2260,7 +2290,12 @@ mod tests {
             "writes to reg >= 0x40 must be ignored, not masked"
         );
         // Mirror registers ($19-$1F → $10-$16, etc.): writing 0x19
-        // should land at 0x10 per emu2413.cpp:1230-1232.
+        // should land at 0x10 per emu2413.cpp:1230-1232. That is the YM2413;
+        // on the VRC7 "Other register values are ignored"
+        // (`nesdev_wiki/VRC7_audio.xhtml`).
+        opll.write_reg(0x19, 0xCC);
+        assert_eq!(opll.read_reg(0x10), 0xAB, "VRC7: $19 does not exist");
+        let mut opll = Opll::new(ChipType::Ym2413);
         opll.write_reg(0x19, 0xCC);
         assert_eq!(
             opll.read_reg(0x10),
@@ -2436,7 +2471,7 @@ mod tests {
         s.eg_out = 32;
         s.patch.sl = 4; // 32 >> 3 = 4 → match.
         s.eg_rate_h = 0; // No decrement applied.
-        let step = s.calc_envelope(false, 0, 0);
+        let step = s.calc_envelope(false, 0);
         assert_eq!(s.eg_state, EgState::Sustain);
         assert_eq!(step, EnvelopeStep::Continue);
     }
@@ -2447,7 +2482,7 @@ mod tests {
         s.eg_state = EgState::Attack;
         s.eg_out = 0; // Already at min attenuation = max volume.
         s.eg_rate_h = 0;
-        s.calc_envelope(false, 0, 0);
+        s.calc_envelope(false, 0);
         assert_eq!(s.eg_state, EgState::Decay);
     }
 
@@ -2461,7 +2496,7 @@ mod tests {
         s.rks = 0;
         s.pg_keep = 0;
         s.pg_phase = 0x1234;
-        let step = s.calc_envelope(false, 0, 0);
+        let step = s.calc_envelope(false, 0);
         // Damp → Attack via start_envelope; carrier resets pg_phase
         // and signals buddy reset to caller.
         assert_eq!(s.eg_state, EgState::Attack);
@@ -2469,13 +2504,114 @@ mod tests {
         assert_eq!(step, EnvelopeStep::ResetBuddyPhase);
     }
 
+    /// A held note on channel 0 through the custom patch.
+    fn custom_note(patch: [u8; 8]) -> Opll {
+        let mut o = Opll::new(ChipType::Vrc7);
+        for (reg, val) in (0u8..).zip(patch) {
+            o.write_reg(reg, val);
+        }
+        o.write_reg(0x30, 0x00);
+        o.write_reg(0x10, 0x22);
+        o.write_reg(0x20, 0x19);
+        o
+    }
+
+    fn peak(o: &mut Opll, ticks: usize) -> u16 {
+        (0..ticks).map(|_| o.calc().unsigned_abs()).max().unwrap()
+    }
+
+    /// `$0F` bit 0 (`nesdev_wiki/VRC7_audio.xhtml`, "Test Register $0F"): "The
+    /// envelope generators are replaced with constant 0 output (full volume)
+    /// ... The envelopes are still running while their output is overridden."
     #[test]
-    fn calc_envelope_test_flag_zeros_eg_out_each_tick() {
-        let mut s = fresh_slot(0);
-        s.eg_state = EgState::Sustain;
-        s.eg_out = 64;
-        s.calc_envelope(false, 0, 1);
-        assert_eq!(s.eg_out, 0);
+    fn test_register_bit_0_overrides_the_envelope_and_lets_it_run() {
+        // Not sustained (S = 0), fast release: the note dies by itself.
+        let patch = [0x01, 0x01, 0x3F, 0x00, 0xF0, 0xF8, 0x0F, 0x08];
+        let mut plain = custom_note(patch);
+        let mut tested = custom_note(patch);
+        tested.write_reg(0x0F, 0x01);
+        // Into the decay, where a tick of difference shows.
+        let mid_decay = |s: &Slot| s.eg_out > 8 && s.eg_out < 100;
+        let mut ticks = 0;
+        while !mid_decay(&plain.slot[1]) {
+            let _ = (plain.calc(), tested.calc());
+            ticks += 1;
+            assert!(ticks < 20_000, "fixture: the note decays");
+        }
+        assert!(peak(&mut tested.clone(), 200) > 1_900, "full volume");
+        assert!(peak(&mut plain.clone(), 200) < 1_500, "fixture: decayed");
+        tested.write_reg(0x0F, 0x00);
+        for tick in 0..2_000 {
+            assert_eq!(tested.calc(), plain.calc(), "the envelope ran, tick {tick}");
+            assert_eq!(tested.slot[1].eg_out, plain.slot[1].eg_out);
+        }
+    }
+
+    /// `$0F` bit 2: "Holds and resets waveform phase to zero. The envelopes are
+    /// not halted, though the output will be silent."
+    #[test]
+    fn test_register_bit_2_holds_the_phase() {
+        // No feedback: with it our modulator keeps a small oscillation of its
+        // own, which the page does not mention.
+        let mut o = custom_note([0x21, 0x21, 0x20, 0x00, 0xF0, 0xF0, 0x0F, 0x0F]);
+        assert!(peak(&mut o, 4_000) > 1_000, "fixture: the note sounds");
+        o.write_reg(0x0F, 0x04);
+        let _ = peak(&mut o, 8);
+        let held: Vec<i16> = (0..2_000).map(|_| o.calc()).collect();
+        assert_eq!(o.slot[0].pg_phase, 0);
+        assert_eq!(o.slot[1].pg_phase, 0);
+        // Not exactly zero: the sine table starts half a step above zero.
+        let rest = held.iter().map(|v| v.unsigned_abs()).max().unwrap();
+        assert!(rest < 16, "silent, to the DAC's last steps: {rest}");
+    }
+
+    /// `$0F` "responds to the low 4 bits", and a save state keeps all four: the
+    /// restore used to keep bit 0 only.
+    #[test]
+    fn test_register_survives_a_snapshot() {
+        let mut o = Opll::new(ChipType::Vrc7);
+        o.write_reg(0x0F, 0xFE);
+        let mut back = Opll::new(ChipType::Vrc7);
+        back.restore(&o.snapshot()).unwrap();
+        assert_eq!((o.test_flag, back.test_flag), (0x0E, 0x0E));
+    }
+
+    /// One call, with no sample after it, leaves nothing of the old instrument:
+    /// a key-on that writes neither the patch nor the instrument number then
+    /// plays what a chip that never had one plays.
+    #[test]
+    fn silence_reset_leaves_no_copy_of_the_old_patch() {
+        let mut o = custom_note([0xE1, 0xE1, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F]);
+        o.write_reg(0x31, 0x50); // a channel on an instrument of the ROM
+        let _ = peak(&mut o, 5_000);
+        o.silence_reset();
+        let mut fresh = Opll::new(ChipType::Vrc7);
+        (fresh.pm_phase, fresh.eg_counter) = (o.pm_phase, o.eg_counter);
+        assert!(o.snapshot() == fresh.snapshot(), "the whole chip");
+        for chip in [&mut o, &mut fresh] {
+            for ch in 0..2 {
+                chip.write_reg(0x10 + ch, 0x22);
+                chip.write_reg(0x20 + ch, 0x19);
+            }
+        }
+        for tick in 0..5_000 {
+            assert_eq!(o.calc(), fresh.calc(), "tick {tick}");
+        }
+    }
+
+    /// The VRC7's silence line clears the registers, the custom patch among
+    /// them, "including tremolo LFO state, but not including vibrato LFO state".
+    #[test]
+    fn silence_reset_keeps_the_vibrato_lfo_only() {
+        let mut o = custom_note([0xE1, 0xE1, 0x20, 0x07, 0xF0, 0xF0, 0x0F, 0x0F]);
+        let _ = peak(&mut o, 5_000);
+        let vibrato = o.pm_phase;
+        assert!(vibrato != 0 && o.am_phase != 0);
+        o.silence_reset();
+        assert_eq!((o.pm_phase, o.am_phase), (vibrato, 0));
+        assert_eq!(o.reg, [0; 0x40]);
+        assert_eq!((o.patch_set[0].fb, o.patch_set[1].ml), (0, 0), "the patch");
+        assert_eq!(peak(&mut o, 2_000), 0);
     }
 
     #[test]
@@ -2582,7 +2718,7 @@ mod tests {
         let mut slot = fresh_slot(0);
         slot.eg_out = EG_MUTE; // > EG_MAX (123)
         slot.tll = 0;
-        assert_eq!(to_linear(0, &slot, 0), 0);
+        assert_eq!(to_linear(0, &slot, 0, false), 0);
     }
 
     #[test]
@@ -2591,7 +2727,7 @@ mod tests {
         slot.eg_out = 0;
         slot.tll = 0;
         // h = 0 → att = 0 → lookup_exp_table(0) ≈ +/- large magnitude.
-        let out = to_linear(0, &slot, 0);
+        let out = to_linear(0, &slot, 0, false);
         assert!(out.unsigned_abs() > 1000, "expected loud, got {out}");
     }
 

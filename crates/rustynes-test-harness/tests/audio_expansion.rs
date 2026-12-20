@@ -225,6 +225,44 @@ fn level_db_n163() {
     assert_ratio("db_n163.nes", 6.02, 0.20);
 }
 
+/// The VRC7, by the method of `nesdev_wiki/NSFe.xhtml`, "mixe": "Level
+/// comparisons, particularly for non-square waves, are based on RMS amplitude",
+/// against the APU square "at a matched frequency, close to A440Hz", and "Device
+/// 3 (VRC7) uses a "pseudo square" FM instrument with the modulator at a 2:1
+/// ratio and 50% modulation strength with full feedback (instrument data: $22,
+/// $21, $20, $07, $F0, $F0, $0F, $0F)". `db_vrc7.nes` plays those two tones. The
+/// page's default is 1100 millibels. Up to v3.7.6 the mix was 8.3 dB BELOW the
+/// square, 19 dB under the page.
+#[test]
+fn level_db_vrc7() {
+    let path = common::rom_path("audio-tests/db_vrc7.nes");
+    let mut nes = rustynes_core::Nes::from_rom(&std::fs::read(path).unwrap()).unwrap();
+    let frames: Vec<Vec<f32>> = (0..DB_FRAMES)
+        .map(|_| {
+            nes.run_frame();
+            nes.drain_audio()
+        })
+        .collect();
+    let rms = |(from, to): (usize, usize)| {
+        let tone: Vec<f64> = frames[from..to]
+            .iter()
+            .flatten()
+            .map(|&v| f64::from(v))
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let n = tone.len() as f64;
+        let mean = tone.iter().sum::<f64>() / n;
+        (tone.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt()
+    };
+    let (square, pseudo_square) = (rms(REF_WINDOW), rms(EXP_WINDOW));
+    assert!(square > 0.07, "the reference square plays: {square}");
+    let db = 20.0 * (pseudo_square / square).log10();
+    assert!(
+        (db - 11.0).abs() < 0.1,
+        "VRC7 pseudo-square {db:+.2} dB against the APU square; the page says +11.00"
+    );
+}
+
 // -------------------------------------------------------------------------
 // Layer 2 — byte-exact regression guards (insta snapshots)
 // -------------------------------------------------------------------------

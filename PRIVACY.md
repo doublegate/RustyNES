@@ -32,7 +32,7 @@ connection, protects the service from attack, and runs the code. Cloudflare's
 own handling of that traffic is described in
 [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
 
-RustyNES is free software (GPL-3.0-or-later); the services' code is in
+RustyNES is free software (GPL-3.0-only); the services' code is in
 [`services/hosted/`](https://github.com/doublegate/RustyNES/tree/main/services/hosted),
 so every statement below can be checked against what actually runs.
 

@@ -2,6 +2,8 @@
 //
 // Provenance: the VRC7 audio register-write path (the `$9010` address latch / `$9030` data write pair forwarded to the OPLL) and the `$E000` bit-7 silence ("muted") flag were written with Mesen2 (GPL-3.0-or-later) `Vrc7Audio.h` consulted, as the in-file comments state. Classified as derived in v2.7.1 (core audit section 6.2) because the comments cite that source's expressions; the banking and IRQ halves are not covered by this line. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
+//
+// v3.8.0: the silence flag that line names is bit 6 of `$E000`, not bit 7, and bit 7 is the WRAM enable: `nesdev_wiki/VRC7.xhtml`, "Mirroring Control ($E000)". The two were the wrong way round here from v1.0.0 to v3.7.6. What the flag does beyond muting, and the register range, now follow `nesdev_wiki/VRC7_audio.xhtml`, and the level follows `nesdev_wiki/NSFe.xhtml` ("mixe"); no emulator source was consulted for the change. The credit above stands for the rest of the path.
 
 //! Konami VRC7 (mapper 85) -- banking, the VRC IRQ counter, and the on-cart
 //! YM2413-derivative OPLL FM synthesizer.
@@ -11,7 +13,7 @@
 //! patch ROM plus one user-programmable patch, clocked once every 36 CPU
 //! cycles. The synthesizer itself lives in the shared OPLL core; this module
 //! owns the mapper-side register file ([`Vrc7AudioRegs`]), the `$9010`/`$9030`
-//! address/data port pair, and the `$E000` bit-7 audio-mute line.
+//! address/data port pair, and the `$E000` bit-6 silence line.
 //!
 //! Audio is gated behind the `mapper-audio` Cargo feature (default ON); with
 //! it off the register decoders still latch so save states remain portable
@@ -42,6 +44,76 @@ use crate::cartridge::Mirroring;
 use crate::mapper::{Mapper, MapperCaps, MapperError};
 use alloc::{boxed::Box, vec::Vec};
 use alloc::{format, vec};
+
+/// What one [`rustynes_apu::Opll`] sample step is worth in `mix_audio` units:
+/// 37/4.
+///
+/// `nesdev_wiki/NSFe.xhtml`, "mixe": the VRC7's default level is 1100 millibels
+/// (11.00 dB) above the APU square, comparing the RMS of a "pseudo-square"
+/// patch on one channel at full volume with a square of the same frequency.
+/// `level_db_vrc7` in the test harness makes that comparison with `db_vrc7.nes`:
+/// the bare sample gives -8.32 dB, and 37/4 (+19.32 dB) puts it at +11.00. Up to
+/// v3.7.6 the bare sample was the mix.
+///
+/// Shared with the NSF player (`nsf_expansion.rs`), so the two cannot differ.
+#[cfg(feature = "mapper-audio")]
+const fn vrc7_mix(opll_sample: i16) -> i32 {
+    opll_sample as i32 * 37 / 4
+}
+
+/// The FM half of the chip, from the register writes to the mix: the one path
+/// the cartridge ([`Vrc7`]) and the NSF player (`nsf_expansion.rs`) share, so
+/// that clocking, silence and level cannot differ between them. Each owner keeps
+/// the register address and the silence bit, which exist without this feature.
+#[cfg(feature = "mapper-audio")]
+pub(crate) struct Vrc7Fm {
+    opll: rustynes_apu::Opll,
+    /// CPU cycles towards the next OPLL sample. The NTSC CPU runs at 1,789,773
+    /// Hz and the OPLL at 49,716 Hz: `1789773 / 49716 = 35.9999`, so a sample
+    /// every 36 cycles.
+    clock_counter: u16,
+    /// The latest sample, held until the next. Always 0 while silenced.
+    last_sample: i16,
+}
+
+#[cfg(feature = "mapper-audio")]
+impl Vrc7Fm {
+    pub(crate) fn new() -> Self {
+        Self {
+            opll: rustynes_apu::Opll::new(rustynes_apu::OpllChipType::Vrc7),
+            clock_counter: 0,
+            last_sample: 0,
+        }
+    }
+
+    pub(crate) fn write_reg(&mut self, reg: u8, value: u8) {
+        self.opll.write_reg(reg, value);
+    }
+
+    /// `$E000` bit 6 was written as 1.
+    pub(crate) fn silence(&mut self) {
+        self.opll.silence_reset();
+        self.last_sample = 0;
+    }
+
+    /// One CPU cycle. The silence bit is a level, not an edge: the registers and
+    /// the tremolo LFO are held clear while the vibrato LFO runs.
+    pub(crate) fn clock(&mut self, silenced: bool) {
+        self.clock_counter = self.clock_counter.wrapping_add(1);
+        if self.clock_counter >= 36 {
+            self.clock_counter = 0;
+            self.last_sample = self.opll.calc();
+            if silenced {
+                self.silence();
+            }
+        }
+    }
+
+    /// The current sample at the level `vrc7_mix` sets.
+    pub(crate) const fn mix(&self) -> i32 {
+        vrc7_mix(self.last_sample)
+    }
+}
 
 const PRG_BANK_8K: usize = 0x2000;
 const CHR_BANK_1K: usize = 0x0400;
@@ -76,17 +148,22 @@ const NAMETABLE_SIZE_U16: u16 = 0x0400;
 /// promises — an audio build's save still loads in a no-audio build, and a
 /// no-audio build's save still loads everywhere.
 ///
+/// **v5** and **v6** (v3.8.0) are v3 and v4 with the two `$E000` flags under
+/// their right names: up to v3.7.6 the WRAM enable held bit 6 and the silence
+/// flag bit 7, which is the wrong way round. `load_state` swaps them for a v3 or
+/// v4 blob, so an old state loads with what the game wrote.
+///
 /// **This constant is the WRITE version only. Never key the accept set on it.**
 /// `load_state` compares against the literals 3 and 4 for that reason: it once
 /// compared against this constant, which differs by build, so the condition
 /// collapsed and a no-audio build rejected the audio build's blob outright —
 /// the precise opposite of the sentence above. What a build can write and what
 /// it must accept are different sets, and only the first varies by feature.
-/// Pinned by `vrc7_load_state_accepts_a_v4_blob_on_every_build`.
+/// Pinned by `vrc7_load_state_accepts_a_v6_blob_on_every_build`.
 #[cfg(feature = "mapper-audio")]
-const VRC7_SECTION_VERSION: u8 = 4;
+const VRC7_SECTION_VERSION: u8 = 6;
 #[cfg(not(feature = "mapper-audio"))]
-const VRC7_SECTION_VERSION: u8 = 3;
+const VRC7_SECTION_VERSION: u8 = 5;
 
 /// Bytes the v2 tail adds after the VRAM: `opll_clock_counter` (2),
 /// `last_opll_sample` (2), and the self-versioned OPLL blob.
@@ -109,8 +186,9 @@ fn nametable_offset(addr: u16, mirroring: Mirroring) -> usize {
 /// without an audio backend.
 #[derive(Clone)]
 struct Vrc7AudioRegs {
-    /// Last 6-bit register address written to `$9010`.  YM2413 has 64
-    /// addressable registers; VRC7 exposes a 6-channel subset.
+    /// Last register address written to `$9010`, all eight bits ("The 8-bit
+    /// internal register to select", `nesdev_wiki/VRC7_audio.xhtml`). An
+    /// address with no register behind it is kept, and its data ignored.
     addr_latch: u8,
     /// Last data byte written to `$9030`.  Available for inspection /
     /// equivalence testing against a future OPLL backend.
@@ -122,9 +200,9 @@ struct Vrc7AudioRegs {
     /// register space (the chip's 6 channels use $10-$15 / $20-$25 /
     /// $30-$35; instrument bytes are at $00-$07).
     regs: [u8; 64],
-    /// Mirror of `$E000` bit 7 (expansion-sound silence). When set, a
-    /// future synthesizer's output is forced to zero; banking + IRQ
-    /// are unaffected.
+    /// `$E000` bit 6, "Silence expansion sound if set". While it is set the
+    /// output is zero, the sound registers are held clear and writes to them
+    /// are disregarded; banking + IRQ are unaffected.
     silenced: bool,
 }
 
@@ -166,8 +244,8 @@ pub struct Vrc7 {
     irq_prescaler: i32,
     irq_pending: bool,
 
-    /// PRG-RAM enable (bit 6 of `$E000`). When clear, `$6000-$7FFF`
-    /// reads/writes are ignored.
+    /// PRG-RAM enable (bit 7 of `$E000`: "1: enable WRAM, 0: protect"). When
+    /// clear, writes to `$6000-$7FFF` are ignored and reads are open bus.
     prg_ram_enable: bool,
 
     /// 8 KiB WRAM at `$6000-$7FFF`. Lagrange Point's boot routine runs a
@@ -188,22 +266,7 @@ pub struct Vrc7 {
     /// off, `mix_audio` returns 0 unconditionally (matching the
     /// pre-v1.1.0 ADR-0004 deferred state).
     #[cfg(feature = "mapper-audio")]
-    opll: rustynes_apu::Opll,
-
-    /// CPU-cycle counter for the OPLL native sample rate. NES NTSC
-    /// CPU runs at 1,789,773 Hz; the OPLL native rate is 49,716 Hz.
-    /// `1789773 / 49716 ≈ 35.997` — we tick the OPLL every 36 CPU
-    /// cycles, which is correct to 0.008% (< 1 Hz tuning drift).
-    #[cfg(feature = "mapper-audio")]
-    opll_clock_counter: u16,
-
-    /// Latest OPLL sample. The mapper holds this between OPLL ticks
-    /// (every 36 CPU cycles) so `mix_audio` calls in between return
-    /// the most-recent value. The APU's band-limited synthesis
-    /// handles the rate conversion from OPLL's 49,716 Hz to the
-    /// host sample rate.
-    #[cfg(feature = "mapper-audio")]
-    last_opll_sample: i16,
+    fm: Vrc7Fm,
 }
 
 impl Vrc7 {
@@ -257,11 +320,7 @@ impl Vrc7 {
             prg_ram: vec![0u8; 8 * 1024].into_boxed_slice(),
             audio: Vrc7AudioRegs::default(),
             #[cfg(feature = "mapper-audio")]
-            opll: rustynes_apu::Opll::new(rustynes_apu::OpllChipType::Vrc7),
-            #[cfg(feature = "mapper-audio")]
-            opll_clock_counter: 0,
-            #[cfg(feature = "mapper-audio")]
-            last_opll_sample: 0,
+            fm: Vrc7Fm::new(),
         })
     }
 
@@ -338,11 +397,8 @@ impl Mapper for Vrc7 {
         match addr {
             0x6000..=0x7FFF => {
                 // 8 KiB WRAM. Backed by storage so Lagrange Point's boot
-                // RAM self-test (write then read-back) succeeds. The
-                // enable bit (`$E000` bit 6) is modelled for completeness
-                // but does not gate the backing store: the game toggles it
-                // around the test, and real VRC7 emulators keep the WRAM
-                // continuously addressable.
+                // RAM self-test (write then read-back) succeeds. While it is
+                // not enabled the bus does not get here (`cpu_read_unmapped`).
                 self.prg_ram[(addr - 0x6000) as usize % self.prg_ram.len()]
             }
             0x8000..=0xFFFF => {
@@ -353,6 +409,21 @@ impl Mapper for Vrc7 {
         }
     }
 
+    /// `$6000-$7FFF` is open bus while `$E000` bit 7 is clear.
+    ///
+    /// `nesdev_wiki/VRC7_pinout.xhtml` gives the chip one output for the work
+    /// RAM, "PRG RAM /CE" (pin 46), and no write enable, so a RAM it does not
+    /// enable is not selected for reads either. `BestEffort`: the chip sees R/W
+    /// (pin 4) as well and could hold `/CE` back for writes only, and
+    /// `VRC7.xhtml` says just "protect".
+    fn cpu_read_unmapped(&self, addr: u16) -> bool {
+        match addr {
+            0x4020..=0x5FFF => true,
+            0x6000..=0x7FFF => !self.prg_ram_enable,
+            _ => false,
+        }
+    }
+
     fn cpu_write(&mut self, addr: u16, value: u8) {
         // VRC7 register decoding tolerates both A3 (`$_008`) and A4
         // (`$_010`) variants per board revision.  The high-nibble
@@ -360,9 +431,11 @@ impl Mapper for Vrc7 {
         // bank/IRQ/audio variant is chosen by bits 4-5 of the low byte.
         match addr & 0xF000 {
             0x6000 | 0x7000 => {
-                // 8 KiB WRAM write (backed; see cpu_read).
-                let len = self.prg_ram.len();
-                self.prg_ram[(addr - 0x6000) as usize % len] = value;
+                // 8 KiB WRAM write (backed; see cpu_read), unless protected.
+                if self.prg_ram_enable {
+                    let len = self.prg_ram.len();
+                    self.prg_ram[(addr - 0x6000) as usize % len] = value;
+                }
             }
             0x8000 => {
                 // $8000 selects PRG bank 0; $8010 / $8008 selects bank 1.
@@ -377,11 +450,19 @@ impl Mapper for Vrc7 {
                 // $9010 (and $9018 mirror) -> OPLL register address latch.
                 // $9030 (and $9038 mirror) -> OPLL register data write.
                 let sub = addr & 0x0030;
-                if sub == 0x0010 {
-                    self.audio.addr_latch = value & 0x3F;
+                if self.audio.silenced && matches!(sub, 0x0010 | 0x0030) {
+                    // "Writes to $9010 and $9030 are disregarded while this
+                    // bit is set" (`nesdev_wiki/VRC7_audio.xhtml`).
+                } else if sub == 0x0010 {
+                    self.audio.addr_latch = value;
                 } else if sub == 0x0030 {
-                    let idx = (self.audio.addr_latch & 0x3F) as usize;
-                    self.audio.regs[idx] = value;
+                    // "Other register values are ignored" (same page).
+                    if matches!(
+                        self.audio.addr_latch,
+                        0x00..=0x07 | 0x0F | 0x10..=0x15 | 0x20..=0x25 | 0x30..=0x35
+                    ) {
+                        self.audio.regs[usize::from(self.audio.addr_latch)] = value;
+                    }
                     self.audio.data_latch = value;
                     // Forward to the OPLL synthesizer. The address was
                     // latched on the previous `$9010` write; per
@@ -391,7 +472,7 @@ impl Mapper for Vrc7 {
                     // observes on real hardware is enforced by the CPU
                     // emitter; the chip latches each independently.
                     #[cfg(feature = "mapper-audio")]
-                    self.opll.write_reg(self.audio.addr_latch, value);
+                    self.fm.write_reg(self.audio.addr_latch, value);
                 } else {
                     // $9000 / $9008 / $9020 / $9028 -> PRG bank 2.
                     self.prg_2 = value & 0x3F;
@@ -430,15 +511,15 @@ impl Mapper for Vrc7 {
                 }
             }
             0xE000 => {
-                // $E000: mirroring (bits 1-0), WRAM enable (bit 6),
-                // expansion-sound silence (bit 7).
+                // $E000: mirroring (bits 1-0), expansion-sound silence (bit
+                // 6), WRAM enable (bit 7): `RS.. ..MM`, `nesdev_wiki/VRC7.xhtml`.
                 // $E008 / $E010: IRQ latch.
                 if (addr & 0x0010) != 0 || (addr & 0x0008) != 0 {
                     self.irq_latch = value;
                 } else {
                     self.mirroring = Self::decode_mirroring(value);
-                    self.prg_ram_enable = (value & 0x40) != 0;
-                    self.audio.silenced = (value & 0x80) != 0;
+                    self.prg_ram_enable = (value & 0x80) != 0;
+                    self.set_silenced((value & 0x40) != 0);
                 }
             }
             0xF000 => {
@@ -509,18 +590,8 @@ impl Mapper for Vrc7 {
     }
 
     fn notify_cpu_cycle(&mut self) {
-        // Advance the OPLL synthesizer every 36 CPU cycles, matching
-        // the NES NTSC CPU clock / OPLL native sample rate ratio.
-        // Holds the produced sample in `last_opll_sample` for the
-        // bus's per-APU-sample `mix_audio` calls.
         #[cfg(feature = "mapper-audio")]
-        {
-            self.opll_clock_counter = self.opll_clock_counter.wrapping_add(1);
-            if self.opll_clock_counter >= 36 {
-                self.opll_clock_counter = 0;
-                self.last_opll_sample = self.opll.calc();
-            }
-        }
+        self.fm.clock(self.audio.silenced);
 
         if !self.irq_enabled {
             return;
@@ -538,18 +609,12 @@ impl Mapper for Vrc7 {
 
     /// Mix the current OPLL sample into the APU's external-audio
     /// channel. Returns 0 when the cartridge's expansion-sound
-    /// silence bit (`$E000` bit 7) is set OR the `mapper-audio`
+    /// silence bit (`$E000` bit 6) is set OR the `mapper-audio`
     /// feature is off; otherwise returns the most-recent OPLL
-    /// sample in the i16 range [-4095, 4095] (the chip's
-    /// 13-bit DAC scaled to 14-bit signed via `<< 1` in the
-    /// `lookup_exp_table` final stage).
+    /// sample at the level `vrc7_mix` sets.
     #[cfg(feature = "mapper-audio")]
     fn mix_audio(&mut self) -> i32 {
-        if self.audio.silenced {
-            0
-        } else {
-            i32::from(self.last_opll_sample)
-        }
+        self.fm.mix()
     }
 
     fn irq_pending(&self) -> bool {
@@ -587,7 +652,21 @@ impl Mapper for Vrc7 {
             .push(("pending".into(), format!("{}", self.irq_pending)));
         info.extra.push((
             "audio".into(),
-            "deferred (ADR-0004; mapper 85 audio = silent)".into(),
+            if self.audio.silenced {
+                "silenced"
+            } else {
+                "on"
+            }
+            .into(),
+        ));
+        info.extra.push((
+            "wram".into(),
+            if self.prg_ram_enable {
+                "enabled"
+            } else {
+                "protected"
+            }
+            .into(),
         ));
         info.extra.push((
             "audio_addr".into(),
@@ -658,9 +737,9 @@ impl Mapper for Vrc7 {
         // --- v2 tail: the live synthesizer ---
         #[cfg(feature = "mapper-audio")]
         {
-            out.extend_from_slice(&self.opll_clock_counter.to_le_bytes());
-            out.extend_from_slice(&self.last_opll_sample.to_le_bytes());
-            out.extend_from_slice(&self.opll.snapshot());
+            out.extend_from_slice(&self.fm.clock_counter.to_le_bytes());
+            out.extend_from_slice(&self.fm.last_sample.to_le_bytes());
+            out.extend_from_slice(&self.fm.opll.snapshot());
         }
         // --- v3/v4 tail: the on-cart RAM, after the synthesizer tail ---
         out.extend_from_slice(&self.prg_ram);
@@ -686,7 +765,7 @@ impl Mapper for Vrc7 {
             });
         }
         let version = data[0];
-        // Both READABLE versions, spelled as literals — deliberately NOT
+        // The READABLE versions, spelled as literals — deliberately NOT
         // `VRC7_SECTION_VERSION`, which is what this WRITES and differs by
         // build. Keying the accept set on the write version once made the
         // condition collapse on a no-audio build, so it REJECTED the audio
@@ -698,12 +777,14 @@ impl Mapper for Vrc7 {
         //
         // v1 and v2 (no RAM tail) are refused since v2.9.8 (ADR 0042); they
         // used to load with the RAM left as it was.
-        if !matches!(version, 3 | 4) {
+        // v3 and v4 (v3.7.6 and earlier) have the two `$E000` flags swapped.
+        if !matches!(version, 3..=6) {
             return Err(MapperError::UnsupportedVersion(version));
         }
-        // Which optional tails this version carries: v4 has the synthesizer
-        // tail; both have the RAM tail, after it.
-        let has_audio_tail = version == 4;
+        // Which optional tails this version carries: v4 and v6 have the
+        // synthesizer tail; all have the RAM tail, after it.
+        let has_audio_tail = matches!(version, 4 | 6);
+        let flags_swapped = version < 5;
         let ram_len = self.ram_block_len();
         let audio_len = if has_audio_tail { VRC7_V2_TAIL_LEN } else { 0 };
         // Strict about the whole length, validated before anything is
@@ -740,7 +821,7 @@ impl Mapper for Vrc7 {
                     got: data.len(),
                 });
             }
-            let mut opll = self.opll.clone();
+            let mut opll = self.fm.opll.clone();
             // Bounded to the synthesizer's own bytes: a v4 blob continues with
             // the RAM tail, which is not the OPLL's to read.
             opll.restore(&tail[4..VRC7_V2_TAIL_LEN])
@@ -784,7 +865,8 @@ impl Mapper for Vrc7 {
             5 => Mirroring::MapperControlled,
             other => return Err(MapperError::Invalid(format!("mirroring {other}"))),
         };
-        self.prg_ram_enable = data[13] != 0;
+        let (wram, silence) = if flags_swapped { (26, 13) } else { (13, 26) };
+        self.prg_ram_enable = data[wram] != 0;
         self.irq_latch = data[14];
         self.irq_counter = data[15];
         self.irq_enabled = data[16] != 0;
@@ -798,7 +880,6 @@ impl Mapper for Vrc7 {
         self.irq_pending = data[23] != 0;
         self.audio.addr_latch = data[24];
         self.audio.data_latch = data[25];
-        self.audio.silenced = data[26] != 0;
         self.audio.regs.copy_from_slice(&data[27..91]);
         self.vram.copy_from_slice(&data[91..91 + self.vram.len()]);
 
@@ -809,10 +890,13 @@ impl Mapper for Vrc7 {
         // every way this could fail was exercised above, before the first write.
         #[cfg(feature = "mapper-audio")]
         if let Some((counter, sample, opll)) = staged_opll {
-            self.opll_clock_counter = counter;
-            self.last_opll_sample = sample;
-            self.opll = opll;
+            self.fm.clock_counter = counter;
+            self.fm.last_sample = sample;
+            self.fm.opll = opll;
         }
+        // Last, because silencing clears what was just loaded: an old state can
+        // hold registers written while the bit was set.
+        self.set_silenced(data[silence] != 0);
         // --- the RAM tail: the on-cart RAM ---
         //
         // The length was proven exact above, before the first write.
@@ -827,6 +911,21 @@ impl Mapper for Vrc7 {
 }
 
 impl Vrc7 {
+    /// `$E000` bit 6. Setting it "will silence the expansion audio and clear its
+    /// registers" (`nesdev_wiki/VRC7_audio.xhtml`, "Audio Reset"); clearing it
+    /// brings nothing back. The address latch is cleared with them (BestEffort:
+    /// the page does not name it).
+    fn set_silenced(&mut self, silenced: bool) {
+        self.audio.silenced = silenced;
+        if silenced {
+            self.audio.addr_latch = 0;
+            self.audio.data_latch = 0;
+            self.audio.regs = [0; 64];
+            #[cfg(feature = "mapper-audio")]
+            self.fm.silence();
+        }
+    }
+
     /// Bytes the v3/v4 tail adds: the 8 KiB PRG-RAM, plus the 8 KiB CHR-RAM
     /// when the cartridge has no CHR-ROM. Derived from the loaded ROM, so a
     /// save and its load (same ROM, checked by the `.rns` hash tag) agree.
@@ -1023,38 +1122,158 @@ mod tests {
         );
     }
 
+    /// `nesdev_wiki/VRC7.xhtml`, "Mirroring Control ($E000)": `RS.. ..MM`, R is
+    /// "WRAM enable (1: enable WRAM, 0: protect)" and S is "Silence expansion
+    /// sound if set". Up to v3.7.6 the two were read the other way round, so a
+    /// game that keeps its WRAM enabled (`$80`) was mute. (Mesen2 calls the
+    /// silence flag "muted" in `Vrc7Audio.h`.)
+    #[cfg(feature = "mapper-audio")]
     #[test]
-    fn vrc7_mix_audio_silenced_by_e000_bit7() {
-        // Even with a keyed-on channel, the `$E000` expansion-sound
-        // silence bit (bit 7) must force mix_audio to 0. Mesen2 calls
-        // this the "muted" flag in Vrc7Audio.h.
+    fn vrc7_e000_bit_6_silences_and_bit_7_does_not() {
+        let peak = |e000: u8| {
+            let mut m = vrc7_default();
+            key_on_channel_0(&mut m);
+            let _ = run_capture(&mut m, 16_384);
+            m.cpu_write(0xE000, e000);
+            run_capture(&mut m, 16_384)
+                .into_iter()
+                .map(i32::unsigned_abs)
+                .max()
+                .unwrap()
+        };
+        assert!(peak(0x00) > 0, "fixture: the note sounds");
+        assert_eq!(peak(0x80), peak(0x00), "bit 7 is the WRAM's");
+        assert_eq!(peak(0x40), 0, "bit 6 silences");
+        assert_eq!(peak(0xC0), 0, "bit 6 silences whatever bit 7 says");
+    }
+
+    /// The WRAM half of the same register.
+    #[test]
+    fn vrc7_e000_bit_7_enables_the_wram_and_bit_6_does_not() {
         let mut m = vrc7_default();
-        // Set up channel 0: instrument 1, fnum 256, block 4, key-on,
-        // max volume (volume bits low = max — OPLL volume is attenuation).
-        m.cpu_write(0x9010, 0x30); // $30 = inst/volume for ch 0
-        m.cpu_write(0x9030, 0x10); // inst 1, volume 0 (loudest)
-        m.cpu_write(0x9010, 0x10); // $10 = fnum low for ch 0
-        m.cpu_write(0x9030, 0x00);
-        m.cpu_write(0x9010, 0x20); // $20 = fnum high + block + key for ch 0
-        m.cpu_write(0x9030, 0x35); // key-on bit set + block + fnum high
-        // Tick enough cycles for the envelope to clear Damp → Attack.
-        for _ in 0..16_384 {
-            m.notify_cpu_cycle();
+        for (e000, writable) in [(0x80, true), (0x00, false), (0x40, false), (0xC0, true)] {
+            m.cpu_write(0xE000, 0x80);
+            m.cpu_write(0x6123, 0x11);
+            m.cpu_write(0xE000, e000);
+            m.cpu_write(0x6123, 0x22);
+            // Not selected, the RAM does not drive the bus either.
+            assert_eq!(m.cpu_read_unmapped(0x6123), !writable, "{e000:#04x}");
+            assert_eq!(m.cpu_read_unmapped(0x7FFF), !writable, "{e000:#04x}");
+            m.cpu_write(0xE000, 0x80);
+            let want = if writable { 0x22 } else { 0x11 };
+            assert_eq!(m.cpu_read(0x6123), want, "$E000 = {e000:#04x}");
         }
-        // Now flip the silence bit on `$E000`.
-        m.cpu_write(0xE000, 0x80);
-        assert_eq!(
-            m.mix_audio(),
-            0,
-            "silenced VRC7 must mix to 0; got non-zero"
-        );
-        // Verify the OPLL still ticks (its internal state advances) —
-        // re-clear silence and the audio should resume.
+    }
+
+    /// A v3/v4 state taken before the game's first `$E000` write has both flags
+    /// clear, as v3.7.6 powered on with them, so there is nothing to swap: it
+    /// loads as this build powers on, and the registers it holds are kept.
+    #[test]
+    fn vrc7_loads_an_old_state_from_before_the_first_e000_write() {
+        let mut source = vrc7_default();
+        source.cpu_write(0x9010, 0x30);
+        source.cpu_write(0x9030, 0x5F);
+        let mut old = source.save_state();
+        old[0] -= 2;
+        assert_eq!((old[13], old[26]), (0, 0), "the power-on flags");
+        let mut m = vrc7_default();
+        m.load_state(&old).unwrap();
+        assert!(!m.prg_ram_enable && !m.audio.silenced);
+        assert_eq!(m.audio.regs[0x30], 0x5F);
+        assert!(m.save_state() == source.save_state());
+    }
+
+    /// `nesdev_wiki/VRC7_audio.xhtml`, "Audio Reset ($E000)": the bit will
+    /// "silence the expansion audio and clear its registers", and "Writes to
+    /// $9010 and $9030 are disregarded while this bit is set".
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_silence_clears_the_registers_and_locks_them() {
+        let mut m = vrc7_default();
+        m.cpu_write(0x9010, 0x02); // custom patch, modulator level
+        m.cpu_write(0x9030, 0x3F);
+        key_on_channel_0(&mut m);
+        let _ = run_capture(&mut m, 16_384);
+        m.cpu_write(0xE000, 0x40);
+        key_on_channel_0(&mut m); // disregarded
         m.cpu_write(0xE000, 0x00);
-        // We don't assert non-zero here because the OPLL might have
-        // landed on a zero-crossing this exact tick — just confirm
-        // the silenced gate is the only thing stopping output.
-        // (The non-zero output is covered by the next test.)
+        assert_eq!(m.audio.regs, [0; 64], "cleared, and not written again");
+        for reg in [0x02, 0x10, 0x20, 0x30] {
+            assert_eq!(m.fm.opll.read_reg(reg), 0, "chip register {reg:#04x}");
+        }
+        let quiet = run_capture(&mut m, 16_384);
+        assert!(
+            quiet.iter().all(|&v| v == 0),
+            "the old note does not resume"
+        );
+        // An address sent while silenced is disregarded too.
+        m.cpu_write(0x9010, 0x30);
+        m.cpu_write(0xE000, 0x40);
+        m.cpu_write(0x9010, 0x10);
+        m.cpu_write(0xE000, 0x00);
+        m.cpu_write(0x9030, 0x55);
+        assert_eq!(m.fm.opll.read_reg(0x10), 0);
+        key_on_channel_0(&mut m);
+        assert!(run_capture(&mut m, 16_384).iter().any(|&v| v != 0));
+    }
+
+    /// The bit is a level: while it is set the tremolo LFO stays at zero and the
+    /// vibrato LFO runs on.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_silence_holds_the_tremolo_lfo() {
+        let mut m = vrc7_default();
+        m.cpu_write(0xE000, 0x40);
+        let _ = run_capture(&mut m, 36 * 5_000);
+        // The OPLL blob: version, chip, address, 64 registers, test register,
+        // key bits (4) and envelope clock (4), then the two LFO phases.
+        let blob = m.fm.opll.snapshot();
+        let phase = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().unwrap());
+        assert_eq!((phase(76), phase(80)), (5_000, 0), "vibrato, tremolo");
+    }
+
+    /// "The 8-bit internal register to select": only `$00-$07`, `$0F`,
+    /// `$10-$15`, `$20-$25` and `$30-$35` exist, and "Other register values are
+    /// ignored". `$9010` used to keep six bits, so `$50` wrote register `$10`.
+    #[cfg(feature = "mapper-audio")]
+    #[test]
+    fn vrc7_registers_that_do_not_exist_are_ignored() {
+        let mut m = vrc7_default();
+        for reg in 0..=0xFF_u8 {
+            m.cpu_write(0x9010, reg);
+            m.cpu_write(0x9030, reg | 1);
+        }
+        for reg in 0..0x40_u8 {
+            let exists =
+                matches!(reg, 0x00..=0x07 | 0x0F | 0x10..=0x15 | 0x20..=0x25 | 0x30..=0x35);
+            let want = if exists { reg | 1 } else { 0 };
+            assert_eq!(m.fm.opll.read_reg(reg), want, "chip register {reg:#04x}");
+            assert_eq!(m.audio.regs[usize::from(reg)], want, "shadow {reg:#04x}");
+        }
+    }
+
+    /// A v3/v4 section (v3.7.6 and earlier) stored the two `$E000` bits under
+    /// each other's name. They are both there, so it loads with the right
+    /// meaning: the bit 7 it called "silenced" enables the WRAM, and the bit 6
+    /// it called "PRG-RAM enable" silences the sound.
+    #[test]
+    fn vrc7_loads_an_old_state_with_the_two_bits_put_right() {
+        for (bit_7, bit_6) in [(true, false), (false, true), (false, false), (true, true)] {
+            let mut source = vrc7_default();
+            source.cpu_write(0x9010, 0x10);
+            source.cpu_write(0x9030, 0x66);
+            let mut old = source.save_state();
+            old[0] -= 2;
+            old[13] = u8::from(bit_6);
+            old[26] = u8::from(bit_7);
+            let mut m = vrc7_default();
+            m.load_state(&old).expect("an old state loads");
+            assert_eq!((m.prg_ram_enable, m.audio.silenced), (bit_7, bit_6));
+            let want = if bit_6 { 0 } else { 0x66 };
+            assert_eq!(m.audio.regs[0x10], want, "silence clears the registers");
+            #[cfg(feature = "mapper-audio")]
+            assert_eq!(m.fm.opll.read_reg(0x10), want);
+        }
     }
 
     #[test]
@@ -1070,7 +1289,7 @@ mod tests {
         assert_eq!(m.audio.regs[0x20], 0x55);
         #[cfg(feature = "mapper-audio")]
         assert_eq!(
-            m.opll.read_reg(0x20),
+            m.fm.opll.read_reg(0x20),
             0x55,
             "OPLL register shadow should mirror $9030 writes"
         );
@@ -1122,12 +1341,9 @@ mod tests {
         for _ in 0..35 {
             m.notify_cpu_cycle();
         }
-        assert_eq!(m.opll_clock_counter, 35);
+        assert_eq!(m.fm.clock_counter, 35);
         m.notify_cpu_cycle();
-        assert_eq!(
-            m.opll_clock_counter, 0,
-            "counter should reset on 36th cycle"
-        );
+        assert_eq!(m.fm.clock_counter, 0, "counter should reset on 36th cycle");
     }
 
     #[test]
@@ -1141,7 +1357,7 @@ mod tests {
         m.cpu_write(0x9000, 7);
         m.cpu_write(0xA000, 1);
         m.cpu_write(0xD010, 6);
-        m.cpu_write(0xE000, 0b1100_0001); // Horizontal + WRAM enable + audio silenced
+        m.cpu_write(0xE000, 0b1000_0001); // Horizontal + WRAM enable
         m.cpu_write(0xE008, 0x80); // IRQ latch
         m.cpu_write(0xF000, 0b0000_0011); // enable + scanline mode
         // Audio register stream.
@@ -1162,13 +1378,17 @@ mod tests {
         assert_eq!(target.ppu_read(0x1C00), 6);
         assert_eq!(target.current_mirroring(), Mirroring::Horizontal);
         assert!(target.prg_ram_enable);
-        assert!(target.audio.silenced);
+        assert!(!target.audio.silenced);
         assert_eq!(target.irq_latch, 0x80);
         assert!(target.irq_enabled);
         // We wrote 0b0000_0011 → bit 2 (mode) = 0 → scanline mode is on
         // (the predicate is `(value & 0x04) == 0`).
         assert!(target.irq_mode_scanline);
         assert_eq!(target.audio.regs[0x30], 0x5F);
+
+        m.cpu_write(0xE000, 0b0100_0000); // silenced, WRAM protected
+        target.load_state(&m.save_state()).unwrap();
+        assert!(target.audio.silenced && !target.prg_ram_enable);
     }
 
     #[test]
@@ -1259,7 +1479,7 @@ mod tests {
         let _ = run_capture(&mut source, 20_000);
 
         let blob = source.save_state();
-        assert_eq!(blob[0], 4, "a mapper-audio build must write section v4");
+        assert_eq!(blob[0], 6, "a mapper-audio build must write section v6");
 
         let expected = run_capture(&mut source, 4_000);
         assert!(
@@ -1299,7 +1519,7 @@ mod tests {
         }
     }
 
-    /// **Every build must ACCEPT a v4 blob, including one that cannot write it.**
+    /// **Every build must ACCEPT a v6 blob, including one that cannot write it.**
     ///
     /// Regression for a defect two review bots caught independently: the accept
     /// check once compared against `VRC7_SECTION_VERSION`, which differs by
@@ -1307,19 +1527,20 @@ mod tests {
     /// build's blob was rejected outright. That is the exact opposite of the
     /// validate-then-ignore portability ADR 0004 asks for, and the opposite of
     /// what the constant's own doc comment claimed. (Written against v2 until
-    /// v2.9.8 retired v2; v4 is the audio build's current form.)
+    /// v2.9.8 retired v2, and against v4 until v3.8.0; v6 is the audio build's
+    /// current form.)
     ///
     /// The lesson, which is why this test exists rather than a one-line diff:
     /// **what a build can WRITE and what it must ACCEPT are different sets, and
     /// only the first varies by feature.** Deriving one from the other reads as
     /// tidy and silently couples them.
     #[test]
-    fn vrc7_load_state_accepts_a_v4_blob_on_every_build() {
+    fn vrc7_load_state_accepts_a_v6_blob_on_every_build() {
         let mut source = vrc7_default();
         source.cpu_write(0x8000, 5);
 
         // On a `mapper-audio` build the writer's own blob is v4. A no-audio
-        // build writes v3 (core + RAM tail), so the v4 shape is built from it
+        // build writes v5 (core + RAM tail), so the v4 shape is built from it
         // by inserting a zeroed synthesizer tail between the two -- the load
         // path validates that tail's LENGTH on every build and reads its
         // CONTENTS only where there is a synthesizer.
@@ -1327,20 +1548,20 @@ mod tests {
         let blob = source.save_state();
         #[cfg(not(feature = "mapper-audio"))]
         let blob = {
-            let v3 = source.save_state();
+            let v5 = source.save_state();
             let core_len = 91 + source.vram.len();
-            let mut b = v3[..core_len].to_vec();
-            b[0] = 4;
+            let mut b = v5[..core_len].to_vec();
+            b[0] = 6;
             b.resize(b.len() + VRC7_V2_TAIL_LEN, 0);
-            b.extend_from_slice(&v3[core_len..]);
+            b.extend_from_slice(&v5[core_len..]);
             b
         };
-        assert_eq!(blob[0], 4, "the fixture must be a v4 blob");
+        assert_eq!(blob[0], 6, "the fixture must be a v6 blob");
 
         let mut target = vrc7_default();
         target
             .load_state(&blob)
-            .expect("a v4 blob must load on every build, whether or not it can write one");
+            .expect("a v6 blob must load on every build, whether or not it can write one");
         assert_eq!(target.prg_0, 5, "the core fields must still round-trip");
     }
 
@@ -1389,7 +1610,7 @@ mod tests {
     #[test]
     fn vrc7_save_state_carries_prg_ram_and_chr_ram() {
         let mut source = Vrc7::new(synth(8), Box::new([]), Mirroring::Vertical).unwrap();
-        source.cpu_write(0xE000, 0x40); // $E000 bit 6: PRG-RAM enable
+        source.cpu_write(0xE000, 0x80); // $E000 bit 7: PRG-RAM enable
         source.cpu_write(0x6000, 0x5A);
         source.cpu_write(0x7FFF, 0xA5);
         source.ppu_write(0x0000, 0x11);

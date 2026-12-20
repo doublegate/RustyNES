@@ -23,7 +23,8 @@
 //! short tokens, and mark "or later" with a trailing `+` — `GPLv2+`, `LGPLv2.1+`
 //! (verified against all 316 core info files in `libretro/libretro-super`:
 //! `GPLv2` x100, `GPLv3` x64, `GPLv2+` x19, `GPLv3+` x5). So GPL-3.0-**or-later**
-//! is `GPLv3+`; a bare `GPLv3` would understate it as GPL-3.0-only.
+//! is `GPLv3+`; a bare `GPLv3` means GPL-3.0-only, which is what the project has
+//! been since v3.8.0 (ADR 0054).
 
 use std::path::{Path, PathBuf};
 
@@ -337,7 +338,7 @@ fn libretro_info_notes_point_to_the_licence_and_the_notices() {
         );
     }
     assert!(
-        notes.contains("GPL-3.0-or-later") && notes.contains("MIT") && notes.contains("ISC"),
+        notes.contains("GPL-3.0-only") && notes.contains("MIT") && notes.contains("ISC"),
         "the notes must name the core's licence and the third-party licences: {notes}"
     );
 }

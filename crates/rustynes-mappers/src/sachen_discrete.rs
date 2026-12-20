@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 //
-// Provenance: the discrete Sachen / Txc boards are derived from Mesen2 (GPL-3.0-or-later), `Sachen/Sachen8259.h` / `Txc/TxcChip.h`. See docs/originality-and-provenance.md (Section 1)
+// Provenance: mappers 133 and 145-150 (v1.2.0) and 143 (v1.3.0) are recorded as ported from GeraNES (GPL-3.0-only) and Mesen2 (GPL-3.0-or-later), by this project's own documents of the time; taken at their word, at the maintainer's direction, 2026-12-19 (ADR 0054). Which board came from which is not recorded. This is why the file is GPL-3.0-only; a later "cross-referenced, not copied" or "verified against" below does not withdraw it. The JV001 chip (mapper 147) is derived from puNES (GPL-2.0-or-later), `JV001.c` / `mapper_147.c`. Also: the discrete Sachen / Txc boards are derived from Mesen2 (GPL-3.0-or-later), `Sachen/Sachen8259.h` / `Txc/TxcChip.h`. See docs/originality-and-provenance.md (Section 1)
 // and NOTICE for the complete, audited derivation record.
 //! Sachen discrete boards addressed in the `$4100-$5FFF` expansion window:
 //! mappers 133, 145 and 146.
