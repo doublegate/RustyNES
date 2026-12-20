@@ -449,7 +449,8 @@ fn parse_nsfe(bytes: &[u8]) -> Result<Nsf, MapperError> {
 /// engine. See the module docs for the driver mechanism.
 #[allow(clippy::struct_excessive_bools)] // independent state flags, not an FSM
 pub struct NsfMapper {
-    /// The program image. RAM on an FDS tune, up to `$DFFF`.
+    /// The program image. RAM on an FDS tune, up to `$DFFF`; with banks, eight 4 KiB
+    /// pages follow the file's, one for each slot from `$6000` ([`Self::fds_page`]).
     prg: Box<[u8]>,
     /// The image as the file has it, on an FDS tune: what each song starts from.
     fds_image: Option<Box<[u8]>>,
@@ -457,8 +458,9 @@ pub struct NsfMapper {
     wram: Box<[u8; 0x2000]>,
     /// 4 KiB bank registers for `$8000-$FFFF` (eight slots).
     banks: [u8; 8],
-    /// The two FDS ones, for `$6000-$7FFF`.
-    fds_banks: [u8; 2],
+    /// The two FDS ones, for `$6000-$7FFF`. `None` until the tune sets it: the slot
+    /// then has its own page, a copy of the bank in `$076` or `$077`.
+    fds_banks: [Option<u8>; 2],
     /// Header `$070-$077`, loaded before every `init`.
     initial_banks: [u8; 8],
     bankswitched: bool,
@@ -526,7 +528,7 @@ impl NsfMapper {
             prg,
             wram: Box::new([0u8; 0x2000]),
             banks: nsf.initial_banks,
-            fds_banks: [nsf.initial_banks[6], nsf.initial_banks[7]],
+            fds_banks: [None; 2],
             initial_banks: nsf.initial_banks,
             bankswitched: nsf.bankswitched,
             load_addr: nsf.load_addr,
@@ -548,6 +550,7 @@ impl NsfMapper {
             expansion: nsf.expansion,
             exp_audio: NsfExpansion::from_bits(nsf.expansion),
         };
+        m.load_fds_ram();
         m.build_driver();
         m
     }
@@ -626,11 +629,9 @@ impl NsfMapper {
     /// after power-on, and an FDS tune's RAM as the file has it.
     fn prepare_tune(&mut self) {
         self.banks = self.initial_banks;
-        self.fds_banks = [self.initial_banks[6], self.initial_banks[7]];
+        self.fds_banks = [None; 2];
         self.wram.fill(0);
-        if let Some(image) = &self.fds_image {
-            self.prg.clone_from(image);
-        }
+        self.load_fds_ram();
         self.exp_audio = NsfExpansion::from_bits(self.expansion);
         self.play_started = false;
         self.play_due = false;
@@ -813,11 +814,13 @@ impl NsfMapper {
     /// reaches there) to a PRG offset.
     fn prg_offset(&self, addr: u16) -> Option<usize> {
         let off = if self.bankswitched {
-            let bank = match addr {
-                0x6000..=0x7FFF => self.fds_banks[usize::from((addr - 0x6000) >> 12)],
-                _ => self.banks[usize::from((addr - 0x8000) >> 12)],
-            };
-            usize::from(bank) * 0x1000 + usize::from(addr & 0x0FFF)
+            let within = usize::from(addr & 0x0FFF);
+            match &self.fds_image {
+                Some(image) => self.fds_page(image.len() / 0x1000, addr)? * 0x1000 + within,
+                None => {
+                    usize::from(self.banks[usize::from((addr - 0x8000) >> 12)]) * 0x1000 + within
+                }
+            }
         } else {
             // One piece: from `$6000` on an FDS tune, else from the load address.
             let base = if self.fds_image.is_some() {
@@ -830,9 +833,61 @@ impl NsfMapper {
         (off < self.prg.len()).then_some(off)
     }
 
+    /// The page of [`Self::prg`] an FDS tune with banks has at `addr`, of which the
+    /// first `file` are the file's banks.
+    ///
+    /// `nesdev_wiki/NSF.xhtml` lets a player do this in more than one way ("Some [...] will
+    /// treat this like bankswitched RAM, and some [...] as a copy into RAM") and
+    /// warns tunes not to rely on either. This one is bankswitched RAM, as "hardware
+    /// players are more likely to use", without what can destroy a tune:
+    ///
+    /// - `$6000-$7FFF` starts on the same banks as `$E000-$FFFF`, and where the
+    ///   header leaves them 0, as bank 0 at `$8000`. A write there would change the
+    ///   code. So each slot has a page of its own until the tune sets its register.
+    /// - A bank past the file's end is the slot's own page, blank.
+    fn fds_page(&self, file: usize, addr: u16) -> Option<usize> {
+        let slot = usize::from((addr - 0x6000) >> 12);
+        let bank = match slot {
+            0 | 1 => self.fds_banks[slot],
+            _ => Some(self.banks[slot - 2]),
+        };
+        bank.map(usize::from)
+            .filter(|&bank| bank < file)
+            .or_else(|| (slot < FDS_SLOTS).then_some(file + slot))
+    }
+
+    /// A bank register of an FDS tune changes: a slot that goes past the file's end
+    /// gets a blank page. Setting the same bank again keeps what was written.
+    fn blank_fds_page(&mut self, slot: usize, old: Option<u8>, new: u8) {
+        if let Some(image) = &self.fds_image
+            && slot < FDS_SLOTS
+            && old != Some(new)
+            && usize::from(new) * 0x1000 >= image.len()
+        {
+            self.prg[image.len() + slot * 0x1000..][..0x1000].fill(0);
+        }
+    }
+
+    /// An FDS tune's RAM as a song finds it.
+    fn load_fds_ram(&mut self) {
+        let Some(image) = &self.fds_image else {
+            return;
+        };
+        let mut prg = image.to_vec();
+        if self.bankswitched {
+            prg.resize(image.len() + FDS_SLOTS * 0x1000, 0);
+            for slot in 0..2 {
+                let from = usize::from(self.initial_banks[6 + slot]) * 0x1000;
+                if from < image.len() {
+                    prg.copy_within(from..from + 0x1000, image.len() + slot * 0x1000);
+                }
+            }
+        }
+        self.prg = prg.into_boxed_slice();
+    }
+
     /// An FDS tune's RAM, `$6000-$DFFF`: "this area is writable when the FDS
-    /// expansion is enabled". A write lands in the bank, so it shows wherever that
-    /// bank is mapped, which the page allows.
+    /// expansion is enabled".
     fn write_fds_ram(&mut self, addr: u16, value: u8) {
         if self.fds_image.is_some()
             && let Some(off) = self.prg_offset(addr)
@@ -891,7 +946,11 @@ impl Mapper for NsfMapper {
                 };
                 vector.to_le_bytes()[usize::from(addr & 1)]
             }
-            0x8000..=0xFFFF => self.prg_offset(addr).map_or(0, |o| self.prg[o]),
+            0x8000..=0xFFFF => self.prg_offset(addr).map_or(0, |o| match &self.fds_image {
+                // Not RAM, so never what was written to the same bank elsewhere.
+                Some(image) if addr >= 0xE000 => image[o],
+                _ => self.prg[o],
+            }),
             _ => 0,
         }
     }
@@ -901,12 +960,16 @@ impl Mapper for NsfMapper {
             // 4 KiB bank registers for $8000-$FFFF (take priority over any
             // expansion-audio window — base NSFs bank only through here).
             0x5FF8..=0x5FFF if self.bankswitched => {
-                self.banks[(addr - 0x5FF8) as usize] = value;
+                let slot = usize::from(addr - 0x5FF8);
+                self.blank_fds_page(slot + 2, Some(self.banks[slot]), value);
+                self.banks[slot] = value;
             }
             // "Two additional registers at $5FF6 and $5FF7 control the banks
             // $6000-6FFF and $7000-7FFF respectively", on an FDS tune.
             0x5FF6..=0x5FF7 if self.bankswitched && self.fds_image.is_some() => {
-                self.fds_banks[usize::from(addr - 0x5FF6)] = value;
+                let slot = usize::from(addr - 0x5FF6);
+                self.blank_fds_page(slot, self.fds_banks[slot], value);
+                self.fds_banks[slot] = Some(value);
             }
             // Not for a tune under the old driver: the address meant nothing then.
             REG_START if !self.legacy => {
@@ -1039,12 +1102,14 @@ impl Mapper for NsfMapper {
         out.push(self.current_song);
         out.extend_from_slice(&self.banks);
         out.extend_from_slice(self.wram.as_ref());
-        out.extend_from_slice(&self.fds_banks);
+        out.extend(self.fds_banks.map(|bank| bank.unwrap_or(0)));
         out.push(
             u8::from(self.play_started)
                 | u8::from(self.play_due) << 1
                 | u8::from(self.legacy) << 2
-                | u8::from(self.irq_pending) << 3,
+                | u8::from(self.irq_pending) << 3
+                | u8::from(self.fds_banks[0].is_some()) << 4
+                | u8::from(self.fds_banks[1].is_some()) << 5,
         );
         out.extend_from_slice(&self.play_phase.to_le_bytes());
         out.extend_from_slice(&self.legacy_counter.to_le_bytes());
@@ -1085,6 +1150,9 @@ fn driver_image(addr: u16) -> bool {
         .is_some_and(|off| usize::from(off) < DRIVER_LEN)
 }
 
+/// The 4 KiB slots of an FDS tune's RAM, `$6000-$DFFF`.
+const FDS_SLOTS: usize = 8;
+
 /// Length of a v1 state, and of what v3 has besides the work RAM, the chips and an
 /// FDS tune's RAM.
 const STATE_V1_LEN: usize = 2 + 8 + 0x2000;
@@ -1123,7 +1191,15 @@ impl NsfMapper {
         // below its period. The old driver never ran on the PAL console
         // ([`Self::load_legacy`]), nor with the new clock.
         let old_period = self.legacy_period.filter(|_| legacy);
-        let possible = flags & 0xF0 == 0
+        let fds_banks = [0, 1].map(|slot| {
+            let bank = data[STATE_V1_LEN + slot];
+            (flags & 0x10 << slot != 0).then_some(bank).ok_or(bank)
+        });
+        let fds_banked = self.bankswitched && self.fds_image.is_some();
+        let possible = flags & 0xC0 == 0
+            && fds_banks
+                .iter()
+                .all(|bank| bank.map_or_else(|b| b == 0, |_| fds_banked))
             && !(legacy && (self.pal || started))
             && (started || !due)
             && !(irq && old_period.is_none())
@@ -1135,20 +1211,12 @@ impl NsfMapper {
             )));
         }
         let ram = &chips[used..];
-        let ram_len = self.fds_image.as_ref().map_or(0, |image| {
-            image.len()
-                + if legacy && self.bankswitched {
-                    0x2000
-                } else {
-                    0
-                }
-        });
+        let ram_len = self.fds_image.as_ref().map_or(0, |_| self.prg.len());
         if ram.len() != ram_len {
             return Err(short(chips_at + used + ram_len));
         }
         self.wram.copy_from_slice(&data[10..STATE_V1_LEN]);
-        self.fds_banks
-            .copy_from_slice(&data[STATE_V1_LEN..STATE_V1_LEN + 2]);
+        self.fds_banks = fds_banks.map(Result::ok);
         self.play_started = started;
         self.play_due = due;
         self.legacy = legacy;
@@ -1190,16 +1258,13 @@ impl NsfMapper {
         }
         let wram = &data[10..STATE_V1_LEN];
         if let Some(image) = &self.fds_image {
-            // `$6000-$7FFF` was work RAM apart from the program. It becomes two
-            // more banks, or goes where the program is not.
+            // `$6000-$7FFF` was work RAM apart from the program: the two slots' own
+            // pages, or, in one piece, what the program leaves free.
             let mut prg = image.to_vec();
             if self.bankswitched {
-                let first = u8::try_from(prg.len() / 0x1000)
-                    .ok()
-                    .filter(|&bank| bank < 0xFF)
-                    .ok_or_else(|| MapperError::Invalid("no free FDS bank".into()))?;
                 prg.extend_from_slice(wram);
-                self.fds_banks = [first, first + 1];
+                prg.resize(image.len() + FDS_SLOTS * 0x1000, 0);
+                self.fds_banks = [None; 2];
             } else {
                 // Before the program, and after it.
                 let start = usize::from(self.load_addr - 0x6000).min(wram.len());
@@ -1558,7 +1623,9 @@ mod tests {
             (&[][..], false, false),
             (&[(0x6E, 0x20), (0x6F, 0x4E)][..], true, false),
             (&[(0x7A, 1)][..], true, true),
+            (&[(0x7B, EXP_FDS), (0x70, 1)][..], false, false),
         ] {
+            let banked = header[..].first() == Some(&(0x7B, EXP_FDS));
             let mut f = synth_nsf();
             for &(at, value) in header {
                 f[at] = value;
@@ -1580,14 +1647,16 @@ mod tests {
                 loaded.is_ok()
             };
             for flags in 0..=0xFFu8 {
-                let possible = match flags {
-                    // Before INIT returns; after it; with a PLAY due.
-                    0b0000 | 0b0001 | 0b0011 => true,
-                    // The old driver, and its timer's IRQ.
-                    0b0100 => !pal,
-                    0b1100 => timer && !pal,
-                    _ => false,
-                };
+                // Bits 4 and 5: the tune has set $5FF6, $5FF7.
+                let possible = (banked || flags & 0x30 == 0)
+                    && match flags & !0x30 {
+                        // Before INIT returns; after it; with a PLAY due.
+                        0b0000 | 0b0001 | 0b0011 => true,
+                        // The old driver, and its timer's IRQ.
+                        0b0100 => !pal,
+                        0b1100 => timer && !pal,
+                        _ => false,
+                    };
                 assert_eq!(load(flags, 0, 0), possible, "{header:?} {flags:#04x}");
             }
             // The two counts: each only while its clock runs, and below its period.
@@ -1598,6 +1667,56 @@ mod tests {
             assert_eq!(load(4, 0, 35_794), timer && !pal);
             assert!(!load(4, 0, 35_795));
         }
+    }
+
+    /// "Writes may be mirrored if the same bank is used in multiple places [...] It is
+    /// a side effect, not a supported feature": not here, as far as the tune did not
+    /// map the bank twice itself. And a bank past the file's end is blank RAM.
+    #[test]
+    fn an_fds_tunes_ram_is_apart_from_its_code() {
+        // Five banks, each filled with $B0 and its number; the header maps bank 0 at
+        // $6000, $7000, $8000, $E000 and $F000, as one that leaves $076/$077 out does.
+        let mut f = synth_nsf();
+        f[0x7B] = EXP_FDS;
+        f[0x71..0x74].copy_from_slice(&[1, 2, 3]);
+        f.truncate(0x80);
+        for bank in 0xB0..0xB5 {
+            f.resize(f.len() + 0x1000, bank);
+        }
+        let nsf = parse_nsf(&f).expect("valid nsf");
+        let mut m = NsfMapper::new(&nsf);
+        let see = |m: &mut NsfMapper| [0x6000, 0x7000, 0x8000, 0xE000].map(|a| m.cpu_read(a));
+        assert_eq!(see(&mut m), [0xB0; 4]);
+        m.cpu_write(0x6000, 1);
+        m.cpu_write(0x7000, 2);
+        assert_eq!(see(&mut m), [1, 2, 0xB0, 0xB0]);
+        // A bank the tune maps is the bank: the write stays in it. Never at $E000.
+        m.cpu_write(0x5FF6, 4);
+        m.cpu_write(0x6000, 3);
+        m.cpu_write(0x5FFB, 4);
+        m.cpu_write(0x5FFE, 4);
+        assert_eq!([0x6000, 0xB000].map(|a| m.cpu_read(a)), [3, 3]);
+        assert_eq!(m.cpu_read(0xE000), 0xB4);
+        // Past the end: blank, writable, and not cleared by selecting it again.
+        for (reg, at) in [(0x5FF7, 0x7000), (0x5FFC, 0xC000)] {
+            m.cpu_write(reg, 9);
+            assert_eq!(m.cpu_read(at), 0);
+            m.cpu_write(at, 0x55);
+            m.cpu_write(reg, 9);
+            assert_eq!(m.cpu_read(at), 0x55);
+        }
+        // All of it is in the state, whose size does not depend on it.
+        let state = m.save_state();
+        let mut again = NsfMapper::new(&nsf);
+        assert_eq!(again.save_state().len(), state.len());
+        again.load_state(&state).expect("loads");
+        assert_eq!(again.save_state(), state);
+        let found = [0x6000, 0x7000, 0x8000, 0xB000, 0xC000, 0xE000].map(|a| again.cpu_read(a));
+        assert_eq!(found, [3, 0x55, 0xB0, 3, 0x55, 0xB4]);
+        // The next song starts from the file.
+        again.cpu_write(REG_PREPARE, 0);
+        assert_eq!(see(&mut again), [0xB0; 4]);
+        assert_eq!(again.cpu_read(0xC000), 0xB0);
     }
 
     /// An old tune's write to what is now the player's own register does nothing, as
