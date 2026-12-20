@@ -1,5 +1,7 @@
 # HD-Pack troubleshooting — *The Legend of Zelda* (working doc)
 
+> **Historical record (2026-06-24), not current:** the texture-mapping bug it chases was fixed in v1.8.9 (CHANGELOG `[1.8.9]`); the current HD-pack design is [ADR 0014](adr/0014-hd-pack-conditions-and-backgrounds.md).
+
 A living scratchpad for diagnosing and fixing the remaining HD-pack rendering
 issues seen with a *Legend of Zelda* (USA) Mesen HD-pack. It records the
 symptoms, the architecture, what has already been ruled out (with code
