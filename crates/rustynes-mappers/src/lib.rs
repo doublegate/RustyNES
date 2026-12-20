@@ -2693,13 +2693,18 @@ mod expansion_level_tripwire {
         );
         assert_eq!(
             crate::m069_sunsoft_fme7::SUNSOFT5B_MIX_SCALE_NUM,
-            2549,
+            88,
             "5B numerator: {RE_BLESS}"
         );
         assert_eq!(
             crate::m069_sunsoft_fme7::SUNSOFT5B_MIX_SCALE_DEN,
-            138,
+            7,
             "5B denominator: {RE_BLESS}"
+        );
+        assert_eq!(
+            (crate::fds::FDS_MIX_SCALE_NUM, crate::fds::FDS_MIX_SCALE_DEN),
+            (65, 6),
+            "FDS: {RE_BLESS}"
         );
     }
 

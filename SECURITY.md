@@ -40,7 +40,7 @@ means rather than merely how old it is:
   is refused the same way.
 - **v2.2.9** relicensed the project to **GPL-3.0-or-later** (ADR 0036). That is
   a licensing correction, not a SemVer break — no public API or format moved.
-  From v3.8.0 the whole is GPL-3.0-only (ADR 0054), for the same kind of reason.
+  From v3.8.0 the whole is GPL-3.0-only (ADR 0054, ADR 0055), for the same kind of reason.
 
 ## Security Considerations for Emulators
 

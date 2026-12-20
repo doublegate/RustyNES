@@ -1,7 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the composable shader stack, its parameter type and the `#pragma parameter` parser (`ShaderPass::Parameter`, `parseShaderParameters`, `GeraNESApp.ShaderWindowUI.inl`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 #![allow(clippy::too_many_arguments, clippy::doc_markdown)]
 
 //! Composable post-process shader stack (v1.2.0 C2, following the RetroArch
 //! multi-pass shader-preset model, as the `GeraNES` reference emulator also does).
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) that sentence read "Composable post-process shader stack
+//! (v1.2.0 C2, GeraNES `ShaderPass`-inspired)."
 //!
 //! This module turns the frontend's single-select post-process filter (the
 //! mutually-exclusive CRT / NTSC / composite-rt chain in [`crate::gfx`]) into a
@@ -38,6 +46,9 @@
 //! [`parse_pragma_parameters`] parses them (following RetroArch's documented
 //! `#pragma parameter` convention) to drive generic egui sliders, and the
 //! per-pass parameter overrides persist in the config.
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) it read "(mirroring GeraNES' `parseShaderParameters` in
+//! `ShaderWindowUI.inl`)".
 
 use std::collections::BTreeMap;
 
@@ -47,6 +58,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// Follows RetroArch's documented `#pragma parameter` convention:
 /// `#pragma parameter <name> "<label>" <default> <min> <max> <step>`.
+///
+/// Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "Mirrors GeraNES' `ShaderPass::Parameter`
+/// (RetroArch's parameter convention)".
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderParam {
     /// Uniform/identifier name (the persistence key).
@@ -75,6 +89,9 @@ pub struct ShaderParam {
 /// `min`/`max`/`step` are optional and default to `0.0` / `1.0` / `0.01` when
 /// absent. Malformed lines are skipped. This follows RetroArch's documented
 /// `#pragma parameter` convention.
+///
+/// Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) the last sentence read "This mirrors GeraNES'
+/// `parseShaderParameters` (`GeraNESApp.ShaderWindowUI.inl`)."
 #[must_use]
 pub fn parse_pragma_parameters(src: &str) -> Vec<ShaderParam> {
     let mut out = Vec::new();

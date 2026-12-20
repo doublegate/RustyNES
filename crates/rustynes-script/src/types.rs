@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): the commands of the `tastudio.*` surface (`TAStudioLuaLibrary.cs`) and the types of the script IPC, which ADR 0016 calls "modelled on" `CommLuaLibrary.cs` (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Backend-agnostic host-facing types shared by every VM backend.
 //!
 //! These are the types the **host** (the frontend) sees and drains, regardless

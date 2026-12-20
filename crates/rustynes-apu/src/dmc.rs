@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to TriCNES (MIT): the byte timer's phase shift at a `$4015` re-enable (`bump_timer_phase`) and its arm delay, explained below by what TriCNES does to `APU_ChannelTimer_DMC`. The channel itself is written from the NESdev "APU DMC" page (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! DMC (delta-modulation channel).
 //!
 //! Per `docs/apu-2a03.md` §DMC channel and NESdev wiki "APU DMC" page.

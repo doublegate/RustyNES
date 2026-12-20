@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the input display's layout and palette (`GeraNESApp.InputMiniaturesOverlayUI.inl`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! "Input Display" panel (v1.5.0 "Lens" Workstream A1 — consolidated in v1.7.0
 //! "Forge" beta.5, #51).
 //!
@@ -16,6 +21,11 @@
 //!
 //! Reference: the `GeraNES` reference emulator's input-miniatures overlay
 //! (UX/layout intent only; an independent Rust/egui reimplementation, no code copied).
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "Reference:
+//! `GeraNES/.../GeraNESApp.InputMiniaturesOverlayUI.inl` (UX/layout intent only; this is an
+//! independent Rust/egui reimplementation)." That it is independent, and that no code was
+//! copied, is not established.
 //!
 //! Frontend-only: it reads the same live host-side input snapshot the emulator
 //! is fed (pushed each frame via

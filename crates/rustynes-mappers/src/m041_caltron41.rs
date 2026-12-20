@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): mapper 41's banking and mirroring were cross-checked against its source, `Mapper0NN.h`; until v2.3.0 (`be4fbef0`) the module doc named that file, and the wording is restored below. Whether any of the code follows it is not recorded. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Caltron 6-in-1 (mapper 41).
 //!
 //! Two-stage banking: an outer register at `$6000-$67FF` selects the game and
@@ -12,6 +17,11 @@
 //! `GeraNES` reference emulator (cross-referenced, not copied)
 //! and the nesdev wiki, and validated by register-decode + save-state unit
 //! tests.
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) the `GeraNES` words above were
+//! "`GeraNES` reference (`GeraNES/src/GeraNES/Mappers/Mapper0NN.h`)".
+//! The file name was removed then, and "not copied" added; that nothing was copied is not
+//! established.
 //!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 

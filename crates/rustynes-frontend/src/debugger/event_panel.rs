@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the graphical event viewer's grid and colour convention; the v1.5.0 plan gives `GeraNESApp.EventViewerWindowUI.inl` as the reference. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Graphical PPU Event Viewer (v1.5.0 "Lens" Workstream A2).
 //!
 //! Originally (v1.1.0 beta.2, T-110-C3) a write-only scanline x dot scatter.

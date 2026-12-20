@@ -95,12 +95,42 @@ cycle-accurate core later replaced.
   All other files keep their licence, and nothing in the emulation changes. The
   puNES credit for mapper 147's protection chip now stands in the file that has
   the code ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+- **More credits to other emulators, and wording put back.** Wherever our own
+  comments or plans name another emulator's source for something, that emulator is
+  now credited, marked uncertain where we cannot tell whether code followed it:
+  GeraNES for nine more mappers and several parts of the desktop interface, Mesen2,
+  FCEUX and rustico for the NSF player, Mesen2, FCEUX and BizHawk for the scripting
+  interface, BizHawk for several TAS tools, MAME for the Vs. System, and others. The
+  day after the project corrected its licence, v2.3.0 had removed the names of GeraNES
+  files from comments in 32 files. They are restored, and
+  `docs/provenance-failure-postmortem.md` says what happened. The files credited to
+  GeraNES are now 47. The licence does not change again
+  ([ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)).
+- **The Game Genie lists name their source and licence**: libretro-database, CC BY-SA
+  4.0. That licence goes together with GPL version 3 only, so it is, as we read it, a
+  second reason beside GeraNES why RustyNES is not "or later".
+- **Seven Vs. System dumps start with all DIP switches off**: *Vs. Duck Hunt*, *Vs.
+  Pinball*, *Vs. Wrecking Crew* (two), *Vs. The Goonies* (two) and *Vs. Clu Clu Land*.
+  Their earlier settings had no source but MAME, and no manual was found that states
+  one. The switches choose things like difficulty and lives. In the first minute only
+  *Wrecking Crew* in play, the demo of *The Goonies* and the sound of *Clu Clu Land*
+  change. Set the switches in Tools, ROM Database, or in RetroArch's core options;
+  `docs/compatibility.md` lists the old settings. Recordings keep the switches they
+  were made with.
 - **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
   staged are still skipped, but each run now prints how many there were.
   `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
+- **Expansion sound is as loud as on the machine for two more chips.** Games with
+  the Sunsoft 5B (mapper 69) play it 3.3 dB quieter, and Famicom Disk System games
+  play the disk drive's sound channel 3.8 dB louder, in cartridges, disks and NSF
+  files. Both levels are NESdev's, measured against the console's own square wave.
 
 ### Fixed
 
+- **The About pages were out of date.** The desktop's manual, the command-line help
+  and the Android app named 172 mapper families or AccuracyCoin 141/141; they
+  now say 265 and 147/147. The libretro core's start-up line gave the licence as
+  "version 3 or later", where the whole is version 3 only.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
@@ -201,8 +231,8 @@ cycle-accurate core later replaced.
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table
   says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
-  and in NSF files. Saved games were never affected. Save states from v3.7.6 and
-  earlier load and play with sound. While a game keeps that RAM switched off, it
+  and in NSF files. Saved games were never affected. Older save states
+  that this version can read load and play with sound. While a game keeps that RAM switched off, it
   can no longer be written, and reads find nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,

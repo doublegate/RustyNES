@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Build an expanded NES Game Genie code database for RustyNES by ingesting the
-openly-licensed libretro-database:
+libretro-database (CC BY-SA 4.0; credit it in the table's header, see NOTICE):
 
   * cheat codes  -> cht/Nintendo - Nintendo Entertainment System/*.cht
                     (only the "(Game Genie)" files with valid GG codes)
@@ -23,6 +23,36 @@ DAT = os.path.join(CLONE, "metadat", "no-intro",
                    "Nintendo - Nintendo Entertainment System.dat")
 
 OUT_TSV = os.path.join(BASE, "genie_ingested.tsv")
+
+# The header of the committed table. It carries the credit CC BY-SA 4.0 asks for, so a new
+# ingest must not lose it.
+HEADER = """\
+# RustyNES Game Genie code database — bulk catalog (v2.1.3).
+#
+# ~10,800 well-known Game Genie codes across ~520 USA/World NES games, ingested
+# from the libretro-database cheat files
+# (cht/Nintendo - Nintendo Entertainment System/*(Game Genie).cht) and keyed to
+# every known USA/World dump's CRC32 via the No-Intro NES DAT. The codes and
+# effect names are short functional descriptions (not Nintendo program code), and
+# the No-Intro CRC32s identify dumps. Commercial Nintendo ROMs are NEVER committed.
+#
+# Codes and effect names: libretro-database, https://github.com/libretro/libretro-database
+# (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/). Changed by RustyNES:
+# re-keyed by CRC32, merged per game, categorised (2026-12-19). See NOTICE and
+# docs/adr/0055-what-our-text-names-is-credited.md.
+#
+# Format (tab-separated): CRC32<TAB>Game<TAB>Effect<TAB>Code<TAB>Category.
+# **CRC32 here is the FULL-FILE No-Intro key** (CRC32 of the whole .nes file
+# INCLUDING the 16-byte iNES header) — computed by `crate::game_db::rom_crc32_full`.
+# Multiple CRCs per game cover every dump revision, so any common dump matches.
+# This differs from `genie_database.tsv` (the curated starter catalog, keyed by
+# the header-EXCLUDED `rom_crc32`); the cheat panel matches a loaded ROM against
+# BOTH keys, so both files contribute. Native-only (this file is ~760 KB and is
+# excluded from the wasm bundle to keep it under the size budget; the wasm demo
+# keeps only the curated starter set). Codes are re-validated at load through
+# `GenieCode::new`, so a malformed row is silently dropped.
+#
+"""
 OUT_REPORT = os.path.join(BASE, "genie_ingest_report.txt")
 
 GG_LETTERS = set("APZLGITYEOXUKSVN")
@@ -227,6 +257,7 @@ def main():
     ordered = sorted(rows, key=lambda r: (r[1].lower(), r[4], r[3], r[0]))
 
     with open(OUT_TSV, "w", encoding="utf-8") as fh:
+        fh.write(HEADER)
         for (crc, game, effect, code, cat) in ordered:
             fh.write(f"{crc}\t{game}\t{effect}\t{code}\t{cat}\n")
 

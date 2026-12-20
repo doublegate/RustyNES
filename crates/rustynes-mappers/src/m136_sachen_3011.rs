@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: mapper 136 is derived from Mesen2 (GPL-3.0-or-later): until v2.2.3 (`2db927c7`) the batch file it came from said "Ported from `Mesen2 Sachen/Sachen_136.h` + `Txc/TxcChip.h`". "Verified against" below does not withdraw it; only the read decode was re-derived from the wiki, in v3.7.4 (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Sachen `3011` (mapper 136).
 //!
 //! Drives its CHR select through a TXC-style accumulator chip -- the same

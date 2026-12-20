@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the access counter, "a Mesen2-`MemoryAccessCounter`-class engine" (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! v1.7.0 "Forge" Workstream C (C2) — per-address memory-access counter +
 //! uninitialized-read detection (a Mesen2-`MemoryAccessCounter`-class engine).
 //!

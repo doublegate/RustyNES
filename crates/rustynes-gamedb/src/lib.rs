@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: the correction table it reads, `game_database.txt`, is vendored from TetaNES (MIT OR Apache-2.0, taken under MIT). The code is RustyNES's own (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 #![allow(clippy::doc_markdown)] // iNES / CRC32 / PRG / CHR / TetaNES are domain terms.
 
 //! Per-game database (v1.1.0 beta.1, Workstream B, T-110-B4).

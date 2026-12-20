@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): the Lua API, which the v1.1.0 plan models on Mesen2's `LuaApi.cpp` and FCEUX's `lua-engine.cpp`, and the `tastudio.*` and `comm.*` surfaces, which the v1.7.0 plan and ADR 0016 model on `TAStudioLuaLibrary.cs` and `CommLuaLibrary.cs`. The function names are a public scripting interface; whether any code follows those files is not recorded (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Native Lua 5.4 backend (vendored [`mlua`]).
 //!
 //! This is the reference backend and the only one compiled on native targets

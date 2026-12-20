@@ -427,20 +427,23 @@ controllers `getbranchinput` returns; what a merge does exactly is in
 [frontend.md](frontend.md#v380--the-branch-tree).
 
 ```lua
--- Keep the boss fight of branch 2 and everything else of branch 1.
+-- Keep the boss fight of branch 2 and everything else of branch 1. The merge
+-- is applied after this frame's callbacks, so read the result in a later frame.
 tastudio:mergebranch(2, 1, 5400, 7200)
--- The first 4,096 differences that are left.
-for _, run in ipairs(tastudio:diffbranches(1, 2)) do
-  emu.log(run.first .. '-' .. run.last)
-end
 
--- Every difference of two long timelines, 4,096 runs at a time.
-local from = 0
-while from do
+-- Every difference that is left, one page of at most 4,096 runs per frame. The
+-- runs are kept in a table: the console shows the last 500 lines only.
+local from, frames, all = 0, 0, {}
+emu.onFrame(function()
+  frames = frames + 1
+  if frames < 2 or not from then return end
   local runs, more = tastudio:diffbranches(1, 2, from)
-  for _, run in ipairs(runs or {}) do emu.log(run.first) end
+  for _, run in ipairs(runs or {}) do
+    all[#all + 1] = run.first .. '-' .. run.last
+  end
   from = more
-end
+  if not from then emu.log(#all .. ' runs differ, the first is ' .. (all[1] or 'none')) end
+end)
 ```
 
 ### `tastudio` analysis-canvas callbacks (B2)
