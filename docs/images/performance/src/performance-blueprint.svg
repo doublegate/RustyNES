@@ -1,0 +1,301 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/performance/performance-blueprint.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from a fact sheet written from the project's code and docs; every label checked against it. Render: rsvg-convert -w 1600 -h 900 performance-blueprint.svg -o ../performance-blueprint.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <title>RUSTYNES PERFORMANCE: MEASURE, THEN DECIDE</title>
+  <desc>v3.8.0 "Slipstream" - frame cost and the measurement rules</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.08"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.16"/>
+    </pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.22"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e8eef6"/>
+    </marker>
+  </defs>
+
+  <style>
+    text {
+      font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+      fill: #e8eef6;
+    }
+    .panel {
+      fill: #0f2f57;
+      fill-opacity: 0.72;
+      stroke: #e8eef6;
+      stroke-width: 1.2;
+    }
+    .panel-divider {
+      stroke: #e8eef6;
+      stroke-width: 0.9;
+      stroke-opacity: 0.65;
+    }
+    .inner-box {
+      fill: #0f2f57;
+      fill-opacity: 0.85;
+      stroke: #e8eef6;
+      stroke-width: 1;
+      stroke-opacity: 0.8;
+    }
+    .bar {
+      fill: #e8eef6;
+      fill-opacity: 0.18;
+      stroke: #e8eef6;
+      stroke-width: 1.2;
+    }
+    .bar-emphasis {
+      fill: #e8eef6;
+      fill-opacity: 0.28;
+      stroke: #e8eef6;
+      stroke-width: 1.3;
+    }
+    .bar-budget {
+      fill: url(#hatch);
+      stroke: #e8eef6;
+      stroke-width: 1.2;
+      stroke-dasharray: 5 3;
+    }
+    .axis {
+      stroke: #e8eef6;
+      stroke-width: 1.1;
+      stroke-opacity: 0.85;
+    }
+    .ref-line {
+      stroke: #e8eef6;
+      stroke-width: 1.1;
+      stroke-dasharray: 6 4;
+      stroke-opacity: 0.8;
+    }
+    .connector {
+      fill: none;
+      stroke: #e8eef6;
+      stroke-width: 1.3;
+    }
+    .title {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 1px;
+    }
+    .subtitle {
+      font-size: 16px;
+      font-weight: 400;
+    }
+    .panel-heading {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .label {
+      font-size: 14px;
+      font-weight: 400;
+    }
+    .label-strong {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .label-sm {
+      font-size: 13px;
+      font-weight: 400;
+    }
+    .label-sm-strong {
+      font-size: 13px;
+      font-weight: 700;
+    }
+  </style>
+
+  <!-- Background and Blueprint Grid -->
+  <rect x="0" y="0" width="1600" height="900" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
+
+  <!-- Double Outer Engineering Border -->
+  <rect x="24" y="24" width="1552" height="852" fill="none" stroke="#e8eef6" stroke-width="1.6"/>
+  <rect x="30" y="30" width="1540" height="840" fill="none" stroke="#e8eef6" stroke-width="0.8" stroke-opacity="0.7"/>
+
+  <!-- Corner Registration Marks -->
+  <path d="M 30 46 L 46 46 L 46 30" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 1570 46 L 1554 46 L 1554 30" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 30 854 L 46 854 L 46 870" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
+  <path d="M 1570 854 L 1554 854 L 1554 870" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.7"/>
+
+  <!-- TITLE BLOCK -->
+  <g id="title-block">
+    <rect x="50" y="48" width="1500" height="92" class="panel"/>
+    <line x1="58" y1="56" x2="58" y2="132" stroke="#e8eef6" stroke-width="2.5"/>
+    <text x="76" y="88" class="title">RUSTYNES PERFORMANCE: MEASURE, THEN DECIDE</text>
+    <text x="76" y="120" class="subtitle">v3.8.0 "Slipstream" - frame cost and the measurement rules</text>
+  </g>
+
+  <!-- PANEL 1: FRAME COST -->
+  <g id="panel-frame-cost">
+    <rect x="50" y="160" width="840" height="330" class="panel"/>
+    <line x1="50" y1="198" x2="890" y2="198" class="panel-divider"/>
+    <text x="70" y="184" class="panel-heading">Frame cost (last full table: the v2.7.0 core, i9-10850K, 2026-09-23)</text>
+
+    <!-- 10 ms ceiling reference line (x = 290 + 10 * 28.8479 = 578) -->
+    <text x="578" y="226" text-anchor="middle" class="label-sm">absolute ceiling: 10 ms a frame</text>
+    <line x1="578" y1="238" x2="578" y2="462" class="ref-line"/>
+
+    <!-- Vertical baseline axis -->
+    <line x1="290" y1="242" x2="290" y2="462" class="axis"/>
+
+    <!-- Row 1: nestest (fast dot path, shipped) 3.950 ms -> 114 px -->
+    <text x="278" y="266" text-anchor="end" class="label-sm">nestest (fast dot path, shipped)</text>
+    <rect x="290" y="250" width="114" height="22" class="bar-emphasis"/>
+    <text x="416" y="266" class="label-sm-strong">3.950 ms</text>
+
+    <!-- Row 2: nestest (exact path) 4.458 ms -> 129 px -->
+    <text x="278" y="308" text-anchor="end" class="label-sm">nestest (exact path)</text>
+    <rect x="290" y="292" width="129" height="22" class="bar"/>
+    <text x="431" y="308" class="label-sm">4.458 ms</text>
+
+    <!-- Row 3: flowing_palette (fast) 2.654 ms -> 77 px -->
+    <text x="278" y="350" text-anchor="end" class="label-sm">flowing_palette (fast)</text>
+    <rect x="290" y="334" width="77" height="22" class="bar-emphasis"/>
+    <text x="379" y="350" class="label-sm-strong">2.654 ms</text>
+
+    <!-- Row 4: flowing_palette (exact) 2.672 ms -> 77 px -->
+    <text x="278" y="392" text-anchor="end" class="label-sm">flowing_palette (exact)</text>
+    <rect x="290" y="376" width="77" height="22" class="bar"/>
+    <text x="379" y="392" class="label-sm">2.672 ms</text>
+
+    <!-- Row 5: One NTSC frame 16.639 ms -> 480 px -->
+    <text x="278" y="441" text-anchor="end" class="label-sm-strong">One NTSC frame</text>
+    <rect x="290" y="424" width="480" height="24" class="bar-budget"/>
+    <text x="782" y="441" class="label-sm-strong">16.639 ms</text>
+  </g>
+
+  <!-- PANEL 2: WHERE A FRAME GOES -->
+  <g id="panel-frame-breakdown">
+    <rect x="910" y="160" width="640" height="330" class="panel"/>
+    <line x1="910" y1="198" x2="1550" y2="198" class="panel-divider"/>
+    <text x="930" y="184" class="panel-heading">Where a frame goes (v2.3.1, nestest)</text>
+
+    <!-- Vertical baseline axis -->
+    <line x1="1070" y1="218" x2="1070" y2="462" class="axis"/>
+
+    <!-- Scale: 7.0 px per 1% -->
+    <!-- PPU 52.1% -> 365 px -->
+    <text x="1058" y="240" text-anchor="end" class="label-strong">PPU</text>
+    <rect x="1070" y="224" width="365" height="22" class="bar-emphasis"/>
+    <text x="1447" y="240" class="label-strong">52.1%</text>
+
+    <!-- APU 18.7% -> 131 px -->
+    <text x="1058" y="280" text-anchor="end" class="label">APU</text>
+    <rect x="1070" y="264" width="131" height="22" class="bar"/>
+    <text x="1213" y="280" class="label">18.7%</text>
+
+    <!-- CPU 10.1% -> 71 px -->
+    <text x="1058" y="320" text-anchor="end" class="label">CPU</text>
+    <rect x="1070" y="304" width="71" height="22" class="bar"/>
+    <text x="1153" y="320" class="label">10.1%</text>
+
+    <!-- bus and scheduler 9.9% -> 69 px -->
+    <text x="1058" y="360" text-anchor="end" class="label">bus and scheduler</text>
+    <rect x="1070" y="344" width="69" height="22" class="bar"/>
+    <text x="1151" y="360" class="label">9.9%</text>
+
+    <!-- std inlined 6.7% -> 47 px -->
+    <text x="1058" y="400" text-anchor="end" class="label">std inlined</text>
+    <rect x="1070" y="384" width="47" height="22" class="bar"/>
+    <text x="1129" y="400" class="label">6.7%</text>
+
+    <!-- mappers 2.5% -> 18 px -->
+    <text x="1058" y="440" text-anchor="end" class="label">mappers</text>
+    <rect x="1070" y="424" width="18" height="22" class="bar"/>
+    <text x="1100" y="440" class="label">2.5%</text>
+  </g>
+
+  <!-- PANEL 3: THE RULES (ORDERED PATH) -->
+  <g id="panel-rules">
+    <rect x="50" y="510" width="1500" height="180" class="panel"/>
+    <line x1="50" y1="548" x2="1550" y2="548" class="panel-divider"/>
+    <text x="70" y="534" class="panel-heading">The rules</text>
+
+    <!-- Step 1 -->
+    <rect x="74" y="568" width="260" height="102" class="inner-box"/>
+    <rect x="74" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <text x="90" y="586" text-anchor="middle" class="label-strong">1</text>
+    <text x="88" y="614" class="label-sm-strong">Profile first</text>
+    <text x="88" y="634" class="label-sm">(frame_breakdown.sh,</text>
+    <text x="88" y="654" class="label-sm">perf, counters)</text>
+
+    <!-- Arrow 1 -> 2 -->
+    <line x1="334" y1="619" x2="370" y2="619" class="connector" marker-end="url(#arrow)"/>
+
+    <!-- Step 2 -->
+    <rect x="372" y="568" width="260" height="102" class="inner-box"/>
+    <rect x="372" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <text x="388" y="586" text-anchor="middle" class="label-strong">2</text>
+    <text x="386" y="632" class="label-sm-strong">One change at a time</text>
+
+    <!-- Arrow 2 -> 3 -->
+    <line x1="632" y1="619" x2="668" y2="619" class="connector" marker-end="url(#arrow)"/>
+
+    <!-- Step 3 -->
+    <rect x="670" y="568" width="260" height="102" class="inner-box"/>
+    <rect x="670" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <text x="686" y="586" text-anchor="middle" class="label-strong">3</text>
+    <text x="684" y="622" class="label-sm-strong">Byte-identical output</text>
+    <text x="684" y="644" class="label-sm">(test ROMs, goldens)</text>
+
+    <!-- Arrow 3 -> 4 -->
+    <line x1="930" y1="619" x2="966" y2="619" class="connector" marker-end="url(#arrow)"/>
+
+    <!-- Step 4 -->
+    <rect x="968" y="568" width="260" height="102" class="inner-box"/>
+    <rect x="968" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <text x="984" y="586" text-anchor="middle" class="label-strong">4</text>
+    <text x="982" y="614" class="label-sm">ab_check.sh against the</text>
+    <text x="982" y="634" class="label-sm">reference, with its</text>
+    <text x="982" y="654" class="label-sm">self-control, twice</text>
+
+    <!-- Arrow 4 -> 5 -->
+    <line x1="1228" y1="619" x2="1264" y2="619" class="connector" marker-end="url(#arrow)"/>
+
+    <!-- Step 5 -->
+    <rect x="1266" y="568" width="260" height="102" class="inner-box"/>
+    <rect x="1266" y="568" width="32" height="26" fill="#e8eef6" fill-opacity="0.16" stroke="#e8eef6" stroke-width="1"/>
+    <text x="1282" y="586" text-anchor="middle" class="label-strong">5</text>
+    <text x="1280" y="622" class="label-sm-strong">Adopt or reject, and</text>
+    <text x="1280" y="644" class="label-sm-strong">record the number</text>
+  </g>
+
+  <!-- PANEL 4: v3.8.0 AGAINST v3.7.6 -->
+  <g id="panel-comparison">
+    <rect x="50" y="710" width="740" height="140" class="panel"/>
+    <line x1="50" y1="748" x2="790" y2="748" class="panel-divider"/>
+    <text x="70" y="734" class="panel-heading">v3.8.0 against v3.7.6</text>
+
+    <rect x="70" y="762" width="700" height="34" class="inner-box"/>
+    <text x="86" y="784" class="label-strong">instructions per frame +0.30% to +0.78%</text>
+    <!-- Visual scale strip: full width 240 px = 2%; +0.30% to +0.78% = x 546..604 -->
+    <line x1="510" y1="779" x2="750" y2="779" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.45"/>
+    <line x1="510" y1="772" x2="510" y2="786" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.7"/>
+    <line x1="750" y1="772" x2="750" y2="786" stroke="#e8eef6" stroke-width="1" stroke-opacity="0.7"/>
+    <rect x="546" y="773" width="58" height="12" class="bar-emphasis"/>
+
+    <rect x="70" y="804" width="700" height="34" class="inner-box"/>
+    <text x="86" y="826" class="label">no timing verdict; nothing slower than about 2% reproduces</text>
+  </g>
+
+  <!-- PANEL 5: CI GATES -->
+  <g id="panel-ci-gates">
+    <rect x="810" y="710" width="740" height="140" class="panel"/>
+    <line x1="810" y1="748" x2="1550" y2="748" class="panel-divider"/>
+    <text x="830" y="734" class="panel-heading">CI gates</text>
+
+    <rect x="830" y="762" width="700" height="34" class="inner-box"/>
+    <text x="846" y="784" class="label-strong">absolute ceiling: 10 ms a frame</text>
+
+    <rect x="830" y="804" width="700" height="34" class="inner-box"/>
+    <text x="846" y="826" class="label">relative check: no more than 10% slower than the base commit</text>
+  </g>
+</svg>

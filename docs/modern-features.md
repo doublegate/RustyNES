@@ -84,8 +84,8 @@ flowchart TB
   subgraph Ghost["Ghost console"]
     direction TB
     M[".rnm input, frame N"] --> N2["Nes (ghost)"]
-    N2 --> O2["Ghost sprites"]
     N2 --> H["RAM hash, every 30 frames"]
+    N2 --> O2["Ghost sprites"]
   end
   H --> C{"Matches the .race.toml record?"}
   C -- no --> S["Stop the ghost, say why"]

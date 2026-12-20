@@ -188,6 +188,11 @@ re-exports.
 
 The core is single-threaded and owned by one host thread at a time.
 
+![Blueprint of RustyNES at run time: the window, emulation and audio-callback threads of the desktop process, SharedInput, the lock-free sample ring and the EmuHandle mutex; inside the emulator, Nes owning the Cpu and the SystemBus, which owns the PPU, APU, mapper, work RAM and controllers; outside, the netplay peer and the hosted service; and the crates by tier](images/architecture/architecture-blueprint.png)
+
+*Blueprint drawn as SVG by the agy CLI from a fact sheet written from the code
+(`images/architecture/src/`), every label checked against it.*
+
 ```mermaid
 flowchart TB
   W["Window thread (winit)<br/>events, egui, wgpu present,<br/>netplay, RetroAchievements"]

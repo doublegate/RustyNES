@@ -19,6 +19,8 @@ import matplotlib
 
 matplotlib.use("svg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
+from matplotlib.ticker import FuncFormatter  # noqa: E402
 
 plt.rcParams.update(
     {
@@ -67,7 +69,7 @@ def timing():
             x0 = i * div
             pre, _ = split(div, write)
             kind = "write" if write else "read"
-            ax.add_patch(plt.Rectangle((x0, y_cpu), div, 0.5, fill=False, ec=BLUE, lw=1.2))
+            ax.add_patch(Rectangle((x0, y_cpu), div, 0.5, fill=False, ec=BLUE, lw=1.2))
             ax.text(
                 x0 + div / 2,
                 y_cpu + 0.25,
@@ -99,7 +101,7 @@ def timing():
         d = 0
         while d * pdiv < end:
             ax.add_patch(
-                plt.Rectangle(
+                Rectangle(
                     (d * pdiv, y_ppu),
                     pdiv,
                     0.45,
@@ -158,7 +160,7 @@ def frame_length():
     ax.set_xlim(0, 760_000)
     ax.set_xlabel("master clocks per frame")
     ax.set_title("A frame's length per region and parity", color=INK)
-    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{int(v):,}"))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v):,}"))
     fig.tight_layout()
     fig.savefig("frame-length.svg", metadata={"Date": None})
     plt.close(fig)

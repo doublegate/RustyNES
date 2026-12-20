@@ -27,6 +27,11 @@ cycle halves (`Cpu::start_cycle` / `Cpu::end_cycle` in
 This page describes the scheduler **as built**, from v2.0.0 "Timebase" to
 v3.8.0. The dot-lockstep model it replaced is kept under [History](#history).
 
+![Blueprint of the v3.8.0 scheduler: the clocks per region (NTSC 21.477272 MHz, CPU / 12 = 1.789773 MHz, PPU / 4 = 5.369318 MHz; PAL and Dendy 26.601712 MHz, CPU / 16 or / 15, PPU / 5), one NTSC CPU cycle of 12 master clocks with a PPU dot every 4, a read at 5 and a write at 7, the eight steps of a cycle from start_cycle to the interrupt sample, and a frame of 341 dots by 262 lines (NTSC) or 312 (PAL, Dendy) with the vblank, pre-render and odd-frame-skip rules](images/scheduler/scheduler-blueprint.png)
+
+*Blueprint drawn as SVG by the agy CLI from a fact sheet written from the code
+(`images/scheduler/src/`), every label checked against it.*
+
 ## Contents
 
 - [The master clock](#the-master-clock)
@@ -185,27 +190,35 @@ start on different get/put phases before the halt delay is considered. The
 engine keeps the distinction to the bus, because repeated halted reads of `$2007`,
 `$4015`, `$4016` and `$4017` are observable.
 
+An OAM DMA (`$4014`), with a DMC fetch landing in it:
+
 ```mermaid
 stateDiagram-v2
-  [*] --> Idle
-  Idle --> Halt: a request, on a read cycle
-  Halt --> DmcDummy: DMC alone
-  DmcDummy --> DmcAlign: wrong get/put phase
-  DmcDummy --> DmcRead: phase right
-  DmcAlign --> DmcRead
-  DmcRead --> Idle: the byte goes to the DMC
-  Halt --> OamAlign: OAM ($4014), wrong phase
-  Halt --> OamGet: OAM, phase right
-  OamAlign --> OamGet
-  OamGet --> OamPut
-  OamPut --> OamGet: fewer than 256 bytes
-  OamPut --> Idle: 256 bytes copied
-  OamGet --> DmcSteal: a DMC request lands
-  DmcSteal --> OamGet: the DMC read takes a get cycle, OAM resumes
-  Idle --> ReloadAbort: one-byte sample ends 2-3 cycles before the reload's halt
-  ReloadAbort --> Idle: one halted cycle, aborted
-  Idle --> UnexpectedReload: ends 1 cycle before, option on (late 2A03)
-  UnexpectedReload --> Halt: a whole reload DMA from the same address
+  [*] --> Halt: $4014, on a read cycle
+  Halt --> Align: wrong get/put phase
+  Halt --> Get: phase right
+  Align --> Get
+  Get --> Put
+  Put --> Get: fewer than 256 bytes
+  Put --> [*]: 256 bytes copied
+  Get --> DmcSteal: a DMC fetch lands
+  DmcSteal --> Get: OAM resumes
+```
+
+A DMC fetch on its own, and the two reload cases after an implicit stop:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Halt: DMC request, on a read cycle
+  Halt --> Dummy
+  Dummy --> Align: wrong phase
+  Dummy --> Read: phase right
+  Align --> Read
+  Read --> [*]: byte to the DMC
+  [*] --> Abort: stop 2-3 cycles before the reload's halt
+  Abort --> [*]: one halted cycle
+  [*] --> Reload: stop 1 cycle before, option on
+  Reload --> Halt: a whole reload DMA
 ```
 
 The committed oracle floor for this engine (the five `dmc_dma_during_read4`

@@ -13,6 +13,11 @@ Set quantitative performance targets, identify expected hot paths, and lay out t
 
 ## Where it stands at v3.8.0
 
+![Blueprint of RustyNES performance at v3.8.0: frame cost from the v2.7.0 table (nestest 3.950 ms fast and 4.458 ms exact, flowing_palette 2.654 and 2.672 ms) against a 16.639 ms NTSC frame and the 10 ms CI ceiling; where a frame goes at v2.3.1 (PPU 52.1%, APU 18.7%, CPU 10.1%, bus 9.9%, std 6.7%, mappers 2.5%); the five measurement rules; v3.8.0 instructions +0.30% to +0.78%; the CI gates](images/performance/performance-blueprint.png)
+
+*Blueprint drawn as SVG by the agy CLI from a fact sheet written from this page
+(`images/performance/src/`), every label checked against it.*
+
 **Frame cost.** No full re-baseline of absolute frame times has been taken since
 the v2.7.0 core ([Current figures](#current-figures-and-a-correction-to-every-stock-bench-row-since-v223-2026-09-23),
 i9-10850K, 2026-09-23): `nestest` 3.950 ms on the shipped fast dot path (4.458 ms
