@@ -139,6 +139,8 @@ pub struct BrowserNetplay {
     /// The rollback session, once every data channel is open.
     session: Option<RollbackSession<WebRtcMeshTransport>>,
     config: SessionConfig,
+    /// The console was powered on afresh for the session, save RAM and all.
+    cleared_console: bool,
     // Kept alive for the connection's lifetime (never read directly): dropping
     // the socket / closures would tear down signaling.
     keepalive_socket: Option<WebSocket>,
@@ -154,6 +156,7 @@ impl BrowserNetplay {
             identity,
             session: None,
             config: SessionConfig::default(),
+            cleared_console: false,
             keepalive_socket: None,
             keepalive_closures: Vec::new(),
         }
@@ -170,6 +173,13 @@ impl BrowserNetplay {
     #[must_use]
     pub fn is_active(&self) -> bool {
         !matches!(self.phase(), BrowserNetplayPhase::Idle)
+    }
+
+    /// v3.8.0 — whether the session has replaced the console's save RAM. False for
+    /// an attempt that failed before that: the game is then as the player left it.
+    #[must_use]
+    pub const fn cleared_console(&self) -> bool {
+        self.cleared_console
     }
 
     /// A copy of the latest status message.
@@ -395,6 +405,7 @@ impl BrowserNetplay {
         // save, and lets its record go after this tick
         // (`App::produce_one_frame_browser_netplay`).
         rustynes_core::power_on_for_movie(nes);
+        self.cleared_console = true;
         let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;
         cfg.local_player = slot;

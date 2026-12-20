@@ -3113,8 +3113,10 @@ headless; `wasm_idb` only moves the bytes.
 - **Sessions leave the record alone** (v3.8.0). Netplay, a movie and TAStudio
   replace the save RAM, so the record is let go when one starts and nothing is
   stored until the game is loaded again. The netplay tick that completes the
-  handshake waits until the browser holds the save as it is now; a movie or
-  TAStudio cannot wait, and reports a write refused afterwards. Leaving netplay
+  handshake waits until the browser holds the save as it is now, for ten seconds
+  at most, after which the attempt ends with the reason. An attempt that fails
+  before it has touched the console changes nothing. A movie or TAStudio cannot
+  wait, and reports a write refused afterwards. Leaving netplay
   loads the game again with the player's save, and loading another game ends the
   session first. `EmuCore::saving_is_off` holds from the moment a session lets a
   save go until the game is loaded again, past the end of a movie too, and the

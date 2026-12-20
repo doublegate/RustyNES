@@ -50,7 +50,10 @@
 //! the order they were made and runs overlapping read-write transactions in
 //! the order they were created, so the later write lands last.
 
+use std::time::Duration;
+
 use rustynes_core::Nes;
+use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
 use crate::save_state::hex_sha256;
@@ -180,6 +183,53 @@ enum State {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebBattery {
     state: State,
+}
+
+/// What a netplay session that is connecting does about the player's save, which
+/// it is about to clear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveGate {
+    /// The browser holds it: go on.
+    Open,
+    /// Not yet: do nothing this tick.
+    Wait,
+    /// The browser has had its time and does not take it: end the attempt.
+    GiveUp,
+}
+
+/// How long a connecting session has waited for the browser to store the save.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SaveWait {
+    waited: Duration,
+    last: Option<Instant>,
+}
+
+impl SaveWait {
+    /// A refused write is tried again about every second, so this is several
+    /// tries; a storage that is full or not allowed refuses them all, and the
+    /// other players would wait for ever.
+    pub const LIMIT: Duration = Duration::from_secs(10);
+    /// The most one tick adds. A hidden tab gets no ticks, and so makes no tries:
+    /// coming back to it is not the end of the wait.
+    const MAX_STEP: Duration = Duration::from_millis(250);
+
+    /// One connecting tick at `now`, with whether the browser holds the save as it
+    /// is.
+    #[must_use]
+    pub fn tick(&mut self, stored: bool, now: Instant) -> SaveGate {
+        if stored {
+            *self = Self::default();
+            return SaveGate::Open;
+        }
+        let step = self.last.map_or(Duration::ZERO, |last| now - last);
+        self.last = Some(now);
+        self.waited += step.min(Self::MAX_STEP);
+        if self.waited < Self::LIMIT {
+            SaveGate::Wait
+        } else {
+            SaveGate::GiveUp
+        }
+    }
 }
 
 impl WebBattery {
@@ -368,6 +418,31 @@ impl WebBattery {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A browser that takes the save late is waited for, and one that never does
+    /// is not waited for without end, however fast or slow the page runs.
+    #[test]
+    fn a_session_waits_for_the_save_but_not_for_ever() {
+        let begin = Instant::now();
+        for ms in [7, 16, 60, 200] {
+            let mut wait = SaveWait::default();
+            let mut now = begin;
+            assert_eq!(wait.tick(true, now), SaveGate::Open);
+            while wait.tick(false, now) == SaveGate::Wait {
+                now += Duration::from_millis(ms);
+            }
+            let took = now - begin;
+            assert!(took >= SaveWait::LIMIT, "{ms}: {took:?}");
+            assert!(took < SaveWait::LIMIT + Duration::from_secs(1), "{ms}");
+        }
+        // The tab is hidden for a minute.
+        let mut wait = SaveWait::default();
+        assert_eq!(wait.tick(false, begin), SaveGate::Wait);
+        let back = begin + Duration::from_secs(60);
+        assert_eq!(wait.tick(false, back), SaveGate::Wait);
+        assert_eq!(wait.tick(true, back), SaveGate::Open, "stored late");
+        assert_eq!(wait.waited, Duration::ZERO, "and the next wait is new");
+    }
     use crate::battery_policy::CHECK_PERIOD_FRAMES;
 
     /// NROM with the battery bit (or without). The program writes `$A5` to
