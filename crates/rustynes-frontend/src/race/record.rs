@@ -170,6 +170,9 @@ impl RunRecord {
     ///
     /// The reason it was refused.
     pub fn from_toml(text: &str) -> Result<Self, String> {
+        if text.len() as u64 > MAX_RECORD_BYTES {
+            return Err("the run record is too large".to_string());
+        }
         let raw: RawRecord = toml::from_str(text).map_err(|e| e.message().to_string())?;
         if raw.format != RECORD_FORMAT || raw.interval != interval() {
             return Err("this run record was written by another version".to_string());

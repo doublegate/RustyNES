@@ -83,11 +83,17 @@ const inStore = <T>(f: (b: Budget, s: DurableObjectState) => Promise<T> | T) => 
 const count = (table: string) =>
   inStore((_b, s) => s.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n);
 
-/** Run `f` with some of the object's vars changed. */
+/** Make the object open its tables again, as a new one would. */
+const reopen = (b: Budget) => {
+  (b as unknown as { challengeBoard?: unknown }).challengeBoard = undefined;
+};
+
+/** Run `f` with some of the object's vars changed, as a new deployment would. */
 async function withEnv(vars: Partial<Env>, f: () => Promise<void>): Promise<void> {
   const set = (e: Env) =>
     inStore((b) => {
       (b as unknown as { env: Env }).env = e;
+      reopen(b);
     });
   await set({ ...(env as unknown as Env), ...vars });
   try {
@@ -101,6 +107,7 @@ beforeEach(async () => {
   await inStore(async (b, s) => {
     await s.storage.deleteAll();
     await s.storage.deleteAlarm();
+    reopen(b);
     // The in-memory read counter would otherwise carry over.
     const reads = b as unknown as { challengeReads?: unknown; challengeNetReads?: unknown };
     reads.challengeReads = undefined;
@@ -657,9 +664,11 @@ describe("bounds", () => {
       // Stored directly, with room in the global cap, until the board is full.
       const o = b as unknown as { env: Env };
       o.env = { ...o.env, CHALLENGE_MAX_STORED_MIB: "64" };
+      reopen(b);
       const roomy = (b as unknown as { board: () => import("../src/challenge").ChallengeBoard }).board();
       for (let i = 0; i < 40; i++) roomy.submit(key, "Bot", 35_000, big, `bot-${i}`, Date.now());
       o.env = env as unknown as Env;
+      reopen(b);
     });
     const bytes = await inStore((_b, s) => s.storage.sql.exec<{ n: number }>("SELECT SUM(size) AS n FROM results").one().n);
     expect(bytes).toBeLessThanOrEqual(4096 * 1024);
@@ -744,6 +753,7 @@ describe("bounds", () => {
     for (let stop = 1; ; stop++) {
       await inStore((b, s) => {
         (b as unknown as { challengeReads?: unknown }).challengeReads = undefined;
+        reopen(b);
         return s.storage.deleteAll();
       });
       const clock = at(closes - 7_200_000);

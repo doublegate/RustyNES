@@ -204,9 +204,11 @@ export class Budget extends DurableObject<Env> {
 
   private challengeReads?: WindowLimiter;
   private challengeNetReads?: WindowLimiter;
+  private challengeBoard?: ChallengeBoard;
 
   private board(): ChallengeBoard {
-    return new ChallengeBoard(this.ctx.storage.sql, this.env).open();
+    this.challengeBoard ??= new ChallengeBoard(this.ctx.storage.sql, this.env);
+    return this.challengeBoard.open();
   }
 
   /**

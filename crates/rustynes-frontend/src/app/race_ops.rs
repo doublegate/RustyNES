@@ -28,8 +28,9 @@ enum Done {
         setup: Box<RaceSetup>,
         /// Keep it for offline.
         keep: bool,
-        /// It was made from a recording, which ends for it.
-        over_recording: bool,
+        /// The recording it was made from, which ends for it
+        /// ([`MovieUi::recording_id`](crate::movie_ui::MovieUi::recording_id)).
+        over_recording: Option<u32>,
     },
     /// The board of the current challenge.
     #[cfg(feature = "race-online")]
@@ -425,16 +426,18 @@ impl App {
 
     /// Do `change`, which takes the ghost out of the picture, and show the result
     /// at once: while the game is paused no frame would.
-    fn race_change_picture(&self, change: fn(&mut EmuCore)) {
-        {
+    pub(super) fn race_change_picture<R>(&self, change: fn(&mut EmuCore) -> R) -> R {
+        let done = {
             let mut emu = self.emu.lock();
-            change(&mut emu);
+            let done = change(&mut emu);
             #[cfg(feature = "emu-thread")]
             self.present_buffer.publish(&emu.present_fb);
-        }
+            done
+        };
         if let Some(gfx) = self.gfx.as_ref() {
             gfx.window.request_redraw();
         }
+        done
     }
 
     /// Run `work` on a thread, unless one is already at it.
@@ -471,7 +474,9 @@ impl App {
                 };
                 self.race_reload();
                 // Not for a race that would be refused all the same.
-                if over_recording && self.race_busy().refuses_a_race(true).is_none() {
+                let same = over_recording.is_some()
+                    && self.emu.lock().movie.recording_id() == over_recording;
+                if same && self.race_busy().refuses_a_race(true).is_none() {
                     self.end_recording_for_race();
                 }
                 self.start_race(*setup);
@@ -513,7 +518,7 @@ impl App {
     }
 
     /// Run `challenge`, rebuilding its start on the worker.
-    fn race_challenge(&mut self, challenge: Arc<Challenge>, over_recording: bool) {
+    fn race_challenge(&mut self, challenge: Arc<Challenge>, over_recording: Option<u32>) {
         let (rom, map) = (Arc::from(self.rom_bytes.as_slice()), self.race_map());
         self.race_job(move || {
             let setup = RaceSetup::for_challenge(rom, challenge, map)?;
@@ -671,7 +676,7 @@ impl App {
                     Ok((seed, goal)) => {
                         let limit = self.race_limit();
                         let c = Challenge::from_seed(rom_sha, seed, goal, limit);
-                        self.race_challenge(Arc::new(c), false);
+                        self.race_challenge(Arc::new(c), None);
                     }
                     Err(e) => self.race_say(e),
                 }
@@ -686,7 +691,7 @@ impl App {
                             .nes
                             .as_mut()
                             .map(|n| Challenge::from_here(n, recording.as_ref(), goal, limit));
-                        (challenge, emu.movie.is_recording())
+                        (challenge, emu.movie.recording_id())
                     };
                     if let Some(c) = challenge {
                         self.race_challenge(Arc::new(c), recorded);
@@ -699,7 +704,7 @@ impl App {
                     return;
                 };
                 match store::load_challenge(&path) {
-                    Ok(c) => self.race_challenge(Arc::new(c), false),
+                    Ok(c) => self.race_challenge(Arc::new(c), None),
                     Err(e) => self.race_say(format!("That challenge was refused: {e}")),
                 }
             }
@@ -723,7 +728,7 @@ impl App {
             }
             RaceRequest::RunKeptChallenge(i) => {
                 if let Some(c) = self.race_ui.challenges.get(i).cloned() {
-                    self.race_challenge(c, false);
+                    self.race_challenge(c, None);
                 }
             }
             #[cfg(feature = "race-online")]
@@ -883,7 +888,7 @@ impl App {
             RaceSetup::for_challenge(rom, Arc::new(c), map).map(|s| Done::Setup {
                 setup: Box::new(s),
                 keep: true,
-                over_recording: false,
+                over_recording: None,
             })
         };
         match req {

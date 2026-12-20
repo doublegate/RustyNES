@@ -200,6 +200,8 @@ struct Unstored {
     write: WebBatteryWrite,
     /// The browser is at it.
     in_flight: bool,
+    /// The player has been told that it was refused.
+    said: bool,
 }
 
 /// How many games' saves are held for another try. More would mean a browser that
@@ -242,7 +244,9 @@ impl SaveWait {
             *self = Self::default();
             return SaveGate::Open;
         }
-        let step = self.last.map_or(Duration::ZERO, |last| now - last);
+        let step = self
+            .last
+            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         self.last = Some(now);
         self.waited += step.min(Self::MAX_STEP);
         if self.waited < Self::LIMIT {
@@ -416,10 +420,11 @@ impl WebBattery {
         if let Some(i) = self.unstored.iter().position(|u| u.write == write) {
             if ok {
                 self.unstored.remove(i);
-            } else {
-                self.unstored[i].in_flight = false;
+                return false;
             }
-            return !ok;
+            let save = &mut self.unstored[i];
+            save.in_flight = false;
+            return !std::mem::replace(&mut save.said, true);
         }
         let State::Armed {
             sha,
@@ -478,7 +483,11 @@ impl WebBattery {
         if self.unstored.len() == MAX_UNSTORED {
             self.unstored.remove(0);
         }
-        self.unstored.push(Unstored { write, in_flight });
+        self.unstored.push(Unstored {
+            write,
+            in_flight,
+            said: false,
+        });
     }
 
     /// A save to write again for a game that is not there any more, if the browser
@@ -644,7 +653,7 @@ pub(crate) mod tests {
                 assert!(b.written(last.clone(), false), "said, whatever is loaded");
                 let again = b.retry(true).expect("and tried again");
                 assert_eq!(again, last);
-                assert!(b.written(again, false));
+                assert!(!b.written(again, false), "said once, not every second");
             }
             // Loaded again. The store still has the older save.
             let mut nes = Nes::from_rom(&rom(true)).unwrap();

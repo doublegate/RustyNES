@@ -2223,9 +2223,20 @@ The player does what `nesdev_wiki/NSF.xhtml` asks, since v3.8.0 in all of these:
 | INIT "MUST finish with an RTS instruction before music playback will begin" | One that does not return never gets a PLAY. NSF2's non-returning INIT is not built, nor is its IRQ |
 | A PAL tune (`$07A` bit 0) | Runs on the PAL console, whose CPU clock its pitch tables are for |
 | A dual tune (bit 1), where bit 0 "may be interpreted as a preference" | NTSC, or PAL if bit 0 is set too |
-| FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done. A write lands in the bank, so it stays there when the bank is switched out, and shows wherever else it is mapped. A new song starts from the file again |
+| FDS tunes: `$6000-$DFFF` is RAM; `$5FF6` and `$5FF7` bank `$6000-$7FFF` and start from `$076` and `$077` | Done, as bankswitched RAM; see below. A new song starts from the file again |
 | `$8000-$FFFF` is read-only on other tunes, and `$5FF8-$5FFF` are write-only | Done |
 | Reads: `$4040-$407F`, `$4090`, `$4092` (FDS); `$4800` (N163); `$5205-$5206`, `$5C00-$5FF5` (MMC5) | Done; the last two as the multiplier and as RAM |
+
+**FDS banks.** The page allows more than one reading: "Some NSF player
+implementations will treat this like bankswitched RAM, and some players will treat an
+FDS bank switch operation as a copy into RAM", and a mirrored write "is a side effect,
+not a supported feature". Here a write lands in the bank and stays there when the bank
+is switched out. Three things differ from plain bankswitched RAM, so that a tune's
+scratch RAM cannot overwrite its code: until the tune sets `$5FF6` or `$5FF7`, that
+slot is a copy of the bank in `$076` or `$077`; `$E000-$FFFF` shows the file, never a
+write; and a bank past the file's end is blank RAM of the slot it is mapped in. No
+tune at hand has FDS banks, so this is read from the page, not heard. The MiSTer
+core's player is written apart from this one and may take the other reading here.
 
 Until v3.8.0 the NMI called PLAY once a frame, and a timer IRQ did for any speed more
 than two cycles away from an NTSC frame. The page gives no such tolerance, and a

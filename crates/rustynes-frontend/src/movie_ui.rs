@@ -110,6 +110,8 @@ pub struct MovieUi {
     /// `set_buttons` exactly as `MoviePlayer::apply_next` does — is
     /// equivalent and keeps the playback state owned + `Send`.
     playback: Option<Playback>,
+    /// How many recordings have been started, which tells one from another.
+    recordings: u32,
 }
 
 /// Owned movie + playback cursor.
@@ -164,6 +166,12 @@ impl MovieUi {
         self.recorder.is_some()
     }
 
+    /// Which recording is under way, if one is: no other has the same number.
+    #[must_use]
+    pub fn recording_id(&self) -> Option<u32> {
+        self.recorder.as_ref().map(|_| self.recordings)
+    }
+
     /// Start recording from `nes`'s fresh power-on. Power-cycles `nes` and
     /// clears its cartridge RAM (v2.9.0, `rustynes_core::power_on_for_movie`)
     /// so the recording starts from the exact state a replay reconstructs.
@@ -191,6 +199,7 @@ impl MovieUi {
             rec.enable_attestation();
         }
         self.recorder = Some(rec);
+        self.recordings = self.recordings.wrapping_add(1);
     }
 
     /// Start recording a *branch* from `nes`'s current state (embeds a
@@ -210,6 +219,7 @@ impl MovieUi {
             rec.enable_attestation();
         }
         self.recorder = Some(rec);
+        self.recordings = self.recordings.wrapping_add(1);
     }
 
     /// Finish recording and return the completed [`Movie`] for the caller
@@ -459,6 +469,23 @@ mod tests {
         assert_eq!(ui.mode(), MovieMode::Idle);
         assert!(!ui.is_playing());
         assert!(!ui.is_recording());
+    }
+
+    /// A recording started while something waits on another is not that one.
+    #[test]
+    fn no_two_recordings_have_the_same_id() {
+        let mut nes = Nes::from_rom(&synth_nrom()).unwrap();
+        let mut ui = MovieUi::default();
+        assert_eq!(ui.recording_id(), None);
+        ui.start_recording_power_on(&mut nes, false);
+        let first = ui.recording_id();
+        assert!(first.is_some());
+        ui.start_recording_power_on(&mut nes, false); // does nothing
+        assert_eq!(ui.recording_id(), first);
+        ui.finish_recording();
+        assert_eq!(ui.recording_id(), None);
+        ui.start_recording_branch(&mut nes, false);
+        assert!(ui.recording_id().is_some() && ui.recording_id() != first);
     }
 
     /// v2.9.0 — recording a power-on movie starts from cleared battery RAM,

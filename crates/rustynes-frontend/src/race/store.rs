@@ -16,13 +16,16 @@
 //!
 //! # What is never touched
 //!
-//! Files are only ever created here, never rewritten. The only ones deleted are
-//! those past a cap, and only when their name is exactly one this module writes:
-//! a run slower than [`KEEP_RUNS`] others of the same start, goal and emulation
-//! epoch (with no goal, older than them), and the oldest downloaded challenges.
-//! A run is never deleted because it is from an older version. Any other file, in this folder
-//! or elsewhere, is the player's own: a run worth keeping for good is saved with
-//! "Save last run..." to a path they choose.
+//! A text file written here begins with a line that names it and holds a digest
+//! of the rest (`mark`). Only a file that still has its own line is this store's:
+//! one the player wrote, copied here or changed does not, whatever it is called.
+//!
+//! Only the store's own files are written over or deleted: a challenge whose terms
+//! changed, and what is past a cap. That is a run slower than [`KEEP_RUNS`] others
+//! of the same start, goal and emulation epoch (with no goal, older than them), and
+//! the oldest downloaded challenges. A recording goes by the record beside it, and
+//! one without its record stays. A run is never deleted because it is from an older
+//! version. Any other file, in this folder or elsewhere, is the player's own.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,6 +64,9 @@ pub enum Kept {
     Slower,
 }
 
+/// The greatest number a [`RunName`] holds: ten digits.
+const LAST_NUMBER: u64 = 9_999_999_999;
+
 /// A run file's name, taken apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunName {
@@ -92,6 +98,31 @@ impl RunName {
 
     fn file(&self) -> String {
         format!("{}-e{:05}-{:010}.rnm", self.group, self.epoch, self.number)
+    }
+
+    /// This name, or the first after it that nothing of the player's is at: a
+    /// sequence number says nothing, so it may be passed over.
+    ///
+    /// # Errors
+    ///
+    /// None is left that [`Self::parse`] would read back.
+    fn next_free(mut self, dir: &Path) -> Result<Self, String> {
+        let is_there = |p: &Path| std::fs::symlink_metadata(p).ok();
+        loop {
+            if self.number > LAST_NUMBER {
+                return Err(format!("no name is left for a run in {}", dir.display()));
+            }
+            let path = dir.join(self.file());
+            let beside = record_path(&path);
+            // What is there, and not merely unreadable, which the next name would
+            // be too.
+            let taken = is_there(&path).is_some_and(|m| !m.is_file() || m.len() > 0)
+                || is_there(&beside).is_some() && clear_way(&beside, MAX_RECORD_BYTES).is_err();
+            if !taken {
+                return Ok(self);
+            }
+            self.number += 1;
+        }
     }
 
     fn is_timed(&self) -> bool {
@@ -178,8 +209,8 @@ impl RaceStore {
     ///
     /// # Errors
     ///
-    /// The run cannot be kept, the runs kept before cannot be listed, or the write
-    /// failed. Nothing kept before is changed.
+    /// The run cannot be kept, the runs kept before cannot be listed, a file of the
+    /// player's is in the way, or the write failed. Nothing kept before is changed.
     pub fn keep(&self, result: &RaceResult) -> Result<Kept, String> {
         let goal = result.setup.goal.as_deref();
         if goal.is_some() && result.end != RaceEnd::Finished {
@@ -229,7 +260,10 @@ impl RaceStore {
         if let Some(same) = same {
             let path = dir.join(same.file());
             if load_run(&path).is_ok_and(|r| r.record.is_none()) {
-                write_pair(&path, &bytes, &record)?;
+                // Without the mark: the recording may be a copy of the player's.
+                let beside = record_path(&path);
+                clear_way(&beside, MAX_RECORD_BYTES)?;
+                write_new(&beside, &record)?;
             } else if goal.is_some() {
                 return Ok(Kept::Slower);
             }
@@ -253,12 +287,12 @@ impl RaceStore {
             epoch,
             number,
         };
-        let path = dir.join(name.file());
-        claim(&path)?;
-        if let Err(e) = write_pair(&path, &bytes, &record) {
-            let _ = std::fs::remove_file(&path); // only the claim
-            return Err(e);
-        }
+        let name = if goal.is_none() {
+            name.next_free(&dir)?
+        } else {
+            name
+        };
+        write_run(&dir.join(name.file()), &bytes, &record)?;
         // Written before anything is dropped, so a failed write never costs an
         // older run.
         ours.push(name);
@@ -267,10 +301,9 @@ impl RaceStore {
             ours.reverse();
         }
         for old in ours.iter().skip(KEEP_RUNS) {
-            let old = dir.join(old.file());
-            let _ = std::fs::remove_file(record_path(&old));
-            let _ = std::fs::remove_file(old);
+            drop_run(&dir.join(old.file()), |p| std::fs::remove_file(p));
         }
+        drop_lone_records(&dir);
         Ok(kept)
     }
 
@@ -343,13 +376,16 @@ impl RaceStore {
         // The day's id and the goal name the file; the limit can change under them.
         let file = challenge.to_file()?;
         let before = challenge_files(&dir)?;
-        if text(&path, MAX_CHALLENGE_BYTES).ok().as_ref() != Some(&file) {
-            crate::atomic_write::write_atomic(&path, file.as_bytes())
-                .map_err(|e| format!("cannot keep the challenge: {e}"))?;
+        let marked = marked(&path, &file, MAX_CHALLENGE_BYTES)?;
+        // Whoever wrote it, the same challenge needs no writing.
+        let there = text(&path, MAX_CHALLENGE_BYTES).is_ok_and(|t| t == marked || t == file);
+        if !there {
+            clear_way(&path, MAX_CHALLENGE_BYTES)?;
+            write_new(&path, &marked)?;
         }
         let mut kept: Vec<(std::time::SystemTime, PathBuf)> = before
             .into_iter()
-            .filter(|p| *p != path)
+            .filter(|p| *p != path && is_ours(p, MAX_CHALLENGE_BYTES))
             .map(|p| {
                 let at = std::fs::metadata(&p).and_then(|m| m.modified());
                 (at.unwrap_or(std::time::UNIX_EPOCH), p)
@@ -452,6 +488,116 @@ pub(super) fn claim(path: &Path) -> Result<(), String> {
             Ok(())
         }
         Err(e) => Err(say(e)),
+    }
+}
+
+/// The first line of a file this store writes at `path`, with `body` after it. The
+/// digest is of the name too, so a copy under another name is not the store's.
+fn mark(path: &Path, body: &str) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let digest = Sha256::digest(format!("{name}\n{body}"));
+    format!(
+        "# Kept by RustyNES: {}. Changed or copied, this file is yours and is left alone.",
+        hex::encode(&digest[..16])
+    )
+}
+
+/// `body` as the store writes it at `path`.
+///
+/// # Errors
+///
+/// It would be too large to read back.
+fn marked(path: &Path, body: &str, limit: u64) -> Result<String, String> {
+    let text = format!("{}\n{body}", mark(path, body));
+    if text.len() as u64 > limit {
+        return Err(format!("{} would be too large", path.display()));
+    }
+    Ok(text)
+}
+
+/// A file itself, not a link to one: the store makes no links.
+fn is_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Whether the file at `path` is as this store wrote it.
+fn is_ours(path: &Path, limit: u64) -> bool {
+    is_file(path)
+        && text(path, limit).is_ok_and(|t| {
+            t.split_once('\n')
+                .is_some_and(|(first, body)| first == mark(path, body))
+        })
+}
+
+/// Whether `path` may be written: nothing is there, or the store's own.
+///
+/// # Errors
+///
+/// Anything else is there, which may be the player's.
+fn clear_way(path: &Path, limit: u64) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) if is_ours(path, limit) => Ok(()),
+        _ => Err(format!("{} is in the way", path.display())),
+    }
+}
+
+/// Write a file to a place that is [`clear_way`].
+fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    crate::atomic_write::write_atomic(path, text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Write a new run and its record to a name of the store's, or neither. The record
+/// goes first: should the two be parted half-way, it is the record that is left,
+/// which says whose it is, and not a recording that could be the player's.
+///
+/// # Errors
+///
+/// Something of the player's is in the way, or a write failed.
+fn write_run(path: &Path, movie: &[u8], record: &str) -> Result<(), String> {
+    let beside = record_path(path);
+    clear_way(&beside, MAX_RECORD_BYTES)?;
+    let record = marked(&beside, record, MAX_RECORD_BYTES)?;
+    claim(path)?;
+    write_new(&beside, &record)
+        .and_then(|()| {
+            crate::atomic_write::write_atomic(path, movie)
+                .map_err(|e| format!("cannot save the run: {e}"))
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(path); // only the claim
+            drop_lone_records(path.parent().unwrap_or(path));
+        })
+}
+
+/// Delete the store's records whose recording is gone: what a stop half-way
+/// through [`write_run`] or [`drop_run`] leaves.
+fn drop_lone_records(dir: &Path) {
+    for name in shown(names(dir)) {
+        let Some(run) = name.strip_suffix(".race.toml") else {
+            continue;
+        };
+        let run = format!("{run}.rnm");
+        let gone = std::fs::symlink_metadata(dir.join(&run))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let record = dir.join(name);
+        if gone && RunName::parse(&run).is_some() && is_ours(&record, MAX_RECORD_BYTES) {
+            let _ = std::fs::remove_file(record);
+        }
+    }
+}
+
+/// Delete the run at `path` if it is the store's: the recording first, and its
+/// record only once that is gone, since it is what the recording is checked by.
+/// What cannot be deleted is tried again when the next run is kept.
+pub(super) fn drop_run(path: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) {
+    let beside = record_path(path);
+    let ours = is_file(path)
+        && is_ours(&beside, MAX_RECORD_BYTES)
+        && load_run(path).is_ok_and(|run| run.record.is_some());
+    if ours && remove(path).is_ok() {
+        let _ = remove(&beside);
     }
 }
 

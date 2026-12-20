@@ -194,6 +194,9 @@ impl Challenge {
     ///
     /// The reason it was refused.
     pub fn from_toml(text: &str) -> Result<Self, String> {
+        if text.len() as u64 > MAX_CHALLENGE_BYTES {
+            return Err("the challenge is too large".to_string());
+        }
         let raw: RawChallenge = toml::from_str(text).map_err(|e| e.message().to_string())?;
         if raw.format != CHALLENGE_FORMAT {
             return Err(format!(
@@ -468,6 +471,10 @@ pub fn verify_run(rom: &[u8], challenge: &Challenge, movie: &Movie) -> Result<u3
     for (i, input) in movie.frames.iter().enumerate() {
         input.apply_to(&mut nes);
         nes.run_frame();
+        if nes.is_jammed() {
+            // It came back early: this is not a whole frame to reach a goal in.
+            return Err(format!("the game crashes on frame {} of the run", i + 1));
+        }
         super::discard_audio(&mut nes, &mut sink);
         if clock.reached(&mut nes) {
             return if i + 1 == movie.len() {
