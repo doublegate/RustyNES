@@ -575,7 +575,7 @@ gates passing: not merged, not released, and run on no hardware.
       (`T-MISTER-FOUR-SCREEN`).
 - [~] **The VRC7's FM sound** (off-die): built (`T-MISTER-VRC7-OPLL`).
 - [~] **FB-15, the Vs. UniSystem**: built (`T-MISTER-VS`).
-- [~] **FB-14, NSF playback**: in progress (`T-MISTER-NSF`).
+- [~] **FB-14, NSF playback**: built, not yet released (`T-MISTER-NSF`).
 - [~] **FB-17, the band-limited output option**: built
       (`T-MISTER-BAND-LIMITED`).
 - [~] **What Reset leaves the PPU**: built. The CPU and APU half is

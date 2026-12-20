@@ -151,8 +151,8 @@ to cover a 512 KiB ROM. More boards differ now: 595 saves its flash; 558's
 YC-03-09 and 529 save a 93C66 EEPROM; 168 saves its second CHR-RAM chip; 682
 saves the PRG-NVRAM part of its PRG-RAM; 55, 103, 106, 125, 167, 329, 346 and
 522 save their work RAM only when the header declares a battery; 52 saves its
-own unless the header makes it volatile; and 190 saves nothing. `parse` raises the battery flag for these two boards,
-because GTROM headers do not set it.
+own unless the header makes it volatile; and 190 saves nothing. `parse` raises the battery flag
+for GTROM (111) and flashable UNROM 512 (30), because GTROM headers do not set it.
 
 `crates/rustynes-mappers/tests/battery_sram_exposed.rs` builds every NES 2.0
 mapper number (0-4095) with a battery and 8 KiB of PRG-NVRAM, both with CHR-ROM
