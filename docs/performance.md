@@ -473,7 +473,7 @@ the real `trunk build --release` artifact:
 |---|---|---|---|
 | `rustynes-frontend-*_bg.wasm` | 11.61 MB | 4.16 MB | 2.97 MB |
 | `rustynes-frontend-*.js` (glue) | 168.7 KB | 25.7 KB | 21.3 KB |
-| `sw.js` (9.7 KB since v3.8.0, mostly comments) | 3.5 KB | 1.5 KB | 1.2 KB |
+| `sw.js` | 3.5 KB | 1.5 KB | 1.2 KB |
 | **TOTAL** | 11.78 MB | **3.99 MiB** | 2.85 MiB |
 
 **gzip total 3.99 MiB vs the 5.00 MiB budget — PASS, 1.01 MiB headroom.** Startup

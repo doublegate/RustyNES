@@ -661,7 +661,7 @@ the two newest upstream PPU tests are known gaps).
   deploy runs what was deployed. After 3 s, offline, or on a server error the last
   complete version is used. The `.js` and `.wasm`, which Trunk names after their
   content, are cache-first. A version replaces the one before only when all its
-  files are cached; one earlier version is kept for pages still loading it.
+  files are cached. Files of replaced versions go at the start of a later visit.
   Everything whose name stays the same (icons, manifest, handbook, API pages) is
   left to the browser. Up to v3.7.6 the page was cache-first too, and that worker
   still answers the first visit after it is replaced. ROMs are loaded from local disk and never fetched,

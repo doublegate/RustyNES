@@ -170,10 +170,15 @@ jobs:
       - name: Check the hashed names the service worker caches
         working-directory: crates/rustynes-frontend/web/dist
         run: |
+          names=$(grep -oP '[\w.-]+-[0-9a-f]{8,}(_bg)?\.(js|wasm)(?![\w.-])' index.html | sort -u)
+          echo "${names}"
           for ext in js wasm; do
-            grep -Eq "[A-Za-z0-9_.-]+-[0-9a-f]{8,}(_bg)?\.${ext}" index.html \
+            grep -q "\.${ext}$" <<< "${names}" \
               || { echo "::error::no content-hashed .${ext} in index.html (see HASHED in sw.js)"; exit 1; }
           done
+          while read -r name; do
+            test -f "${name}" || { echo "::error::index.html names ${name}, which is not in dist/"; exit 1; }
+          done <<< "${names}"
 
       - name: Build the workspace API docs (rustdoc)
         if: env.IS_PR != 'true'
