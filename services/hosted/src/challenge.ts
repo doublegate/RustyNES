@@ -317,6 +317,8 @@ interface Place extends Record<string, SqlStorageValue> {
  * another request; every value reaches SQL as a bound parameter.
  */
 export class ChallengeBoard {
+  private opened = false;
+
   constructor(
     private readonly sql: SqlStorage,
     private readonly env: Env,
@@ -327,8 +329,13 @@ export class ChallengeBoard {
     return sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'challenges'").toArray().length > 0;
   }
 
-  /** Create the tables on first use, and drop what the operator has hidden. */
+  /**
+   * Create the tables on first use, and drop what the operator has hidden. Every
+   * request passes here, and one time in an object's life is enough: a changed
+   * setting is a new deployment, which starts the object again.
+   */
   open(): this {
+    if (this.opened) return this;
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS challenges (
          id TEXT PRIMARY KEY, seed TEXT NOT NULL, rom TEXT, epoch INTEGER, goal TEXT, frames INTEGER,
@@ -344,6 +351,7 @@ export class ChallengeBoard {
     for (const id of (this.env.CHALLENGE_HIDDEN ?? "").split(",").map((h) => h.trim())) {
       if (RESULT_ID.test(id)) this.drop(id);
     }
+    this.opened = true;
     return this;
   }
 
@@ -493,13 +501,25 @@ export class ChallengeBoard {
    * the check of the space used in all is in `submit`, which is counted.
    */
   precheck(key: BoardKey, frames: number, size: number, who: string, now: number): Refusal | undefined {
+    const place = this.place(key, frames, size, who, now);
+    return "cleared" in place ? undefined : place;
+  }
+
+  /** The places a run would clear, and when its board closes; or why it is refused. */
+  private place(
+    key: BoardKey,
+    frames: number,
+    size: number,
+    who: string,
+    now: number,
+  ): Refusal | { cleared: Place[]; closes: number } {
     const c = this.board(key, now);
     if (!c) return refuse(404, "unknown");
     // With no salt the holders' names are gone, and every place would seem to be
     // one source's.
     if (now >= c.closes || c.salt === null) return refuse(403, "closed");
-    if (!this.makeRoom(boardOf(key), who, frames, size)) return refuse(409, "not-faster");
-    return undefined;
+    const cleared = this.makeRoom(boardOf(key), who, frames, size);
+    return cleared ? { cleared, closes: c.closes } : refuse(409, "not-faster");
   }
 
   submit(
@@ -510,16 +530,15 @@ export class ChallengeBoard {
     who: string,
     now: number,
   ): Reply<{ id: string }> {
-    const why = this.precheck(key, frames, movie.byteLength, who, now);
-    if (why) return why;
-    const cleared = this.makeRoom(boardOf(key), who, frames, movie.byteLength) ?? [];
+    const place = this.place(key, frames, movie.byteLength, who, now);
+    if (!("cleared" in place)) return place;
+    const { cleared, closes } = place;
     const used =
       this.sql.exec<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM results").one().n -
       cleared.reduce((n, p) => n + p.size, 0);
     const cap = intVar(this.env.CHALLENGE_MAX_STORED_MIB, 256, 0, 4096) * 1024 * 1024;
     if (used + movie.byteLength > cap) return refuse(503, "full");
     for (const old of cleared) this.drop(old.id);
-    const closes = this.board(key, now)?.closes ?? now;
     const id = randomHex(16);
     this.sql.exec(
       "INSERT INTO results (id, board, name, frames, at, size, expires, movie) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

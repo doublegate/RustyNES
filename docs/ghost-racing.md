@@ -58,8 +58,12 @@ you press **Keep last run** (the five newest). They are in
 
 - At most 64 different starts and goals are kept per game and epoch. Past that a
   new one is refused; nothing is deleted to make room.
-- Only files this store wrote, and only those past its caps, are ever deleted.
-  A file you chose or saved yourself is never touched.
+- Only files RustyNES put there itself are ever written over or deleted: a run when
+  five better or newer ones are kept, and the oldest of more than 30 downloaded
+  challenges. It knows them by the first line of the `.race.toml` or challenge file,
+  a digest of the file's name and contents. A file you saved, copied or changed is
+  yours, whatever you call it. If yours is where one has to go, the new one is not
+  kept, and the message names the file in the way.
 
 ### After an update
 
@@ -90,7 +94,7 @@ To give someone a run, use **Save last run...** and send both files.
 | You try to play or import a movie, branch, or open netplay or TAStudio | It is greyed out or refused, and the race goes on. End the run first |
 | You start another race, or restart this one | The unfinished run is dropped. If the new one cannot start, this one goes on |
 | You reach the goal or the limit, choose **End Run**, or hardcore mode comes on | The run is kept as the last run; one that reached its goal is also kept as a best time if it is one |
-| The game is reset, power-cycled or put in another state (the menus have these off while you race), or a breakpoint stops inside a frame | The run is kept as the last run up to its last checkpoint, at most 29 frames earlier |
+| The game is reset, power-cycled or put in another state (the menus have these off while you race), it crashes, or a breakpoint stops inside a frame | The run is kept as the last run up to its last checkpoint, at most 29 frames earlier |
 | You stop the recording from the Movie menu | It is yours to save as a movie |
 | You load a game, reload this one, or close it | The unfinished recording is offered for saving as a movie. A run that had finished is still kept |
 | You quit | A run that had finished is still kept |

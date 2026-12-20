@@ -673,11 +673,20 @@ caller. What changes:
   the body declares no length (it is itself switched off);
 - `/challenge/...` answers 503 `disabled` where it answered 404.
 
+Before it, compare the variables in the dashboard with `wrangler.jsonc`: `wrangler
+deploy` replaces every one with the file's, so a limit or switch changed only in the
+dashboard goes back. Secrets stay. Note the version that is live
+(`npx wrangler deployments list`), which is what a rollback returns to.
+
 ```bash
 cd services/hosted
 npm ci && npm run check
 npx wrangler deploy
 ```
+
+Every open WebSocket is closed as the objects start again: a room that is still
+gathering has to be joined anew, and a match being watched through the spectate relay
+is interrupted. The game itself goes between the players, not through the Worker.
 
 Then, in order:
 
@@ -700,8 +709,14 @@ Then, in order:
 
 - **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
   the message and carry on with local racing.
+- **Lift one /48 limit:** its variable to `0` ("Whom a limit counts" above).
 - **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
-  the deploy creates no Durable Object class. While rolled back, stored runs are
+  the deploy creates no Durable Object class. Two things are then left in storage that
+  the older code does not delete. One is the day's counts for each IPv6 /48
+  (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
+  after the day ends: they go when this version or a later one is deployed again and
+  its next sweep runs. So prefer the two switches above to a rollback. The other is
+  what the challenge service stored, if it was ever switched on. While rolled back, stored runs are
   unreachable but are not deleted: the older code's alarm does not know about them.
   Nor does it keep their sweep going. If the service is not coming back, its runs
   still have to be deleted:

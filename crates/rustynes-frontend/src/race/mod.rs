@@ -144,6 +144,7 @@ pub const UNCHECKED_NOTICE: &str = "This run was recorded by a version of RustyN
 /// Why nothing else may start while a race runs (`EmuCore::session_refusal`).
 pub const RACE_RUNS: &str = "a ghost race is running; end the run first";
 const LEFT_TIMELINE: &str = "The race ended: the game left its recorded timeline";
+const CRASHED: &str = "The race ended: the game crashed";
 /// The player stopped the recording itself, from the Movie menu.
 pub const RECORDING_ENDED: &str = "The race ended with its recording";
 
@@ -595,7 +596,7 @@ impl RaceHost {
             .as_ref()
             .is_some_and(|s| s.generation != nes.timeline_generation())
         {
-            self.leave(nes, movie);
+            self.leave(nes, movie, LEFT_TIMELINE);
             return;
         }
         self.finish(nes, movie, RaceEnd::Stopped);
@@ -609,15 +610,16 @@ impl RaceHost {
     }
 
     /// The console is no longer where the run was: a reset, a power cycle, a
-    /// loaded state, a breakpoint part-way through a frame. What was recorded up
-    /// to the last checkpoint is still a run, and is kept as the last one.
-    fn leave(&mut self, nes: &mut Nes, movie: &mut MovieUi) {
+    /// loaded state, a breakpoint or a crash part-way through a frame. What was
+    /// recorded up to the last checkpoint is still a run, and is kept as the last
+    /// one.
+    fn leave(&mut self, nes: &mut Nes, movie: &mut MovieUi, why: &str) {
         let Some(s) = self.session.take() else {
             return;
         };
         let run = movie.finish_recording();
         Self::give_back_options(&s.player_options, nes);
-        self.note = LEFT_TIMELINE.to_string();
+        self.note = why.to_string();
         let whole = s.frames as usize / interval() * interval();
         let Some(mut run) = run.filter(|m| whole > 0 && m.len() >= whole) else {
             return;
@@ -706,7 +708,12 @@ impl RaceHost {
             return;
         }
         if interrupted || nes.timeline_generation() != s.generation {
-            self.leave(nes, movie);
+            self.leave(nes, movie, LEFT_TIMELINE);
+            return;
+        }
+        if nes.is_jammed() {
+            // `run_frame` came back early, so nothing was reached in this frame.
+            self.leave(nes, movie, CRASHED);
             return;
         }
         s.frames += 1;
@@ -811,6 +818,9 @@ impl RaceHost {
         debug_assert!(restored.is_ok(), "player options re-apply");
     }
 }
+
+#[cfg(test)]
+pub use tests::waiting;
 
 #[cfg(test)]
 mod tests {
@@ -1044,6 +1054,14 @@ mod tests {
 
     fn plain_setup(core: &EmuCore) -> RaceSetup {
         RaceSetup::from_console(rom(), core.nes.as_ref().expect("loaded"), demo_map())
+    }
+
+    /// A game whose race is about to wait for its ghost.
+    pub fn waiting() -> EmuCore {
+        let mut core = core();
+        let setup = RaceSetup::against(rom(), first_run(0).as_ghost(), demo_map());
+        core.start_race(setup).expect("starts");
+        core
     }
 
     /// A first run with no ghost, from power-on, about 14 frames long. Each is
@@ -2229,6 +2247,251 @@ mod tests {
         assert_eq!(core.present_fb, own(&core));
         frame(&mut core, Buttons::empty());
         assert!(!core.race_held_frame);
+    }
+
+    /// Stopping the recording from the Movie menu ends its race, picture and all.
+    #[test]
+    fn a_race_stopped_from_the_movie_menu_leaves_the_picture() {
+        let run = first_run(0);
+        let own = |core: &EmuCore| core.nes.as_ref().expect("loaded").framebuffer().to_vec();
+        for waiting in [false, true] {
+            let mut core = core();
+            frame(&mut core, Buttons::empty());
+            core.start_race(RaceSetup::against(rom(), run.as_ghost(), demo_map()))
+                .expect("starts");
+            frame(&mut core, Buttons::empty());
+            while !waiting && core.race.status().frames < 8 {
+                frame(&mut core, Buttons::empty());
+            }
+            assert_ne!(core.present_fb, own(&core), "waiting: {waiting}");
+            core.finish_recording().expect("the menu has it");
+            assert!(!core.race.is_active());
+            assert_eq!(core.present_fb, own(&core), "waiting: {waiting}");
+        }
+    }
+
+    /// A game that sets RAM $10 to 1 and runs into a JAM at once, part-way through
+    /// a frame some `spin` times 256 loops after power-on.
+    fn crashing_rom(spin: u8) -> Arc<[u8]> {
+        let mut rom = b"NES\x1A\x01\x01\0\0\0\0\0\0\0\0\0\0".to_vec();
+        let mut prg = vec![0xEAu8; 0x4000];
+        prg[..12].copy_from_slice(&[
+            0xA0, spin, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA, 0xA9, 0x01, 0x85, 0x10,
+        ]);
+        prg[12] = 0x02;
+        prg[0x3FFC..0x3FFE].copy_from_slice(&[0x00, 0xC0]);
+        rom.extend_from_slice(&prg);
+        rom.resize(rom.len() + 0x2000, 0);
+        rom.into()
+    }
+
+    /// The frame the CPU stops in is not a whole one, so nothing is reached in it:
+    /// not in the race, and not where a run is checked.
+    #[test]
+    fn a_game_that_crashes_has_not_reached_its_goal() {
+        let rom = crashing_rom(250);
+        let goal = Some("0xH0010=1".to_string());
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&rom).expect("loads"));
+        let nes = core.nes.as_ref().expect("loaded");
+        let mut setup = RaceSetup::from_console(rom.clone(), nes, Arc::new(GhostMap::fallback()));
+        setup.goal = goal.clone();
+        start(&mut core, setup).expect("starts");
+        let mut whole = 0;
+        while core.race.is_active() {
+            whole = core.race.status().frames;
+            assert!(whole < 60, "it goes on after the crash");
+            frame(&mut core, Buttons::empty());
+        }
+        let nes = core.nes.as_mut().expect("loaded");
+        assert!(nes.is_jammed());
+        assert_eq!(nes.cpu_bus_peek(0x10), 1);
+        assert!(whole as usize > interval());
+        let r = core.race.take_result().expect("what was whole is a run");
+        assert_eq!(r.end, RaceEnd::Stopped);
+        assert_eq!(r.movie.len(), whole as usize / interval() * interval());
+        let note = core.race.status().note;
+        assert!(note.contains("the game crashed"), "{note}");
+
+        let sha = *core.nes.as_ref().expect("loaded").rom_sha256();
+        let c = Challenge::from_seed(sha, 0, goal, 60);
+        let mut run = c.start_movie(&rom).expect("stands");
+        run.frames = vec![rustynes_core::FrameInput::default(); whole as usize + 1];
+        let e = verify_run(&rom, &c, &run).expect_err("not reached");
+        assert!(e.contains("crashes"), "{e}");
+    }
+
+    /// The picture is dimmed once, and the player does not wait for a head start
+    /// that cannot go on.
+    #[test]
+    fn a_ghost_that_crashes_at_once_dims_the_picture_once() {
+        let rom = crashing_rom(250);
+        let mut nes = Nes::from_rom(&rom).expect("loads");
+        // The last moment before the frame it stops in.
+        let mut state = nes.snapshot();
+        while !nes.is_jammed() {
+            state = nes.snapshot();
+            nes.run_frame();
+        }
+        let mut c = Challenge::from_seed(*nes.rom_sha256(), 0, None, 60);
+        c.start = ChallengeStart::State(state);
+        let map = Arc::new(GhostMap::fallback());
+        let mut setup = RaceSetup::for_challenge(rom.clone(), Arc::new(c), map).expect("stands");
+        let mut core = EmuCore::new();
+        core.set_nes(Nes::from_rom(&rom).expect("loads"));
+        let nes = core.nes.as_mut().expect("loaded");
+        let mut movie = (*setup.start).clone();
+        movie.frames = vec![rustynes_core::FrameInput::default(); 60];
+        setup.ghost = Some(GhostRun {
+            record: Some(Arc::new(RunRecord::made_up(&movie))),
+            movie: Arc::new(movie),
+        });
+        core.race
+            .start(nes, &mut core.movie, Arc::new(setup))
+            .expect("starts");
+        let mut picture = [90, 90, 90, 255];
+        let mut waits = 0;
+        while core.race.get_ready(&mut picture) {
+            waits += 1;
+        }
+        assert_eq!((picture, waits), ([30, 30, 30, 255], 1));
+    }
+
+    /// What the player puts in the store's folder is theirs, whatever it is called:
+    /// never written over, and never dropped to make room.
+    #[test]
+    fn the_players_files_in_the_stores_own_folder_are_theirs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let timed = first_run(0);
+        let mut untimed = timed.clone();
+        Arc::make_mut(&mut untimed.setup).goal = None;
+        store.keep(&timed).expect("kept");
+        store.keep(&untimed).expect("kept");
+        let record = |r: &store::KeptRun| r.path.with_extension("race.toml");
+        let kept = store.runs(&sha());
+        let all = |what: &[PathBuf]| -> Vec<Vec<u8>> {
+            let read = |p| std::fs::read(p).expect("there");
+            what.iter().map(read).collect()
+        };
+
+        // Another run's record where one would be written: beside a kept run that
+        // has lost its own, and at a name that is still free.
+        let folder = kept[0].path.parent().expect("a folder");
+        let other = dir.path().join("other.rnm");
+        save_run(&other, &first_run(10)).expect("saves");
+        let notes = std::fs::read(dir.path().join("other.race.toml")).expect("there");
+        let free = lasting(&timed, 40);
+        let free_record = folder.join(
+            kept[0]
+                .file
+                .replace(&format!("{:010}", timed.movie.len()), "0000000040")
+                .replace(".rnm", ".race.toml"),
+        );
+        let next_record = folder.join(
+            kept[1]
+                .file
+                .replace("0000000001.rnm", "0000000002.race.toml"),
+        );
+        let theirs = [record(&kept[0]), free_record, next_record];
+        for p in &theirs {
+            std::fs::write(p, &notes).expect("write");
+        }
+        for r in [&timed, &free] {
+            let e = store.keep(r).expect_err("in the way");
+            assert!(e.contains("in the way"), "{e}");
+        }
+        assert_eq!(all(&theirs), vec![notes.clone(); 3]);
+        assert_eq!(store.runs(&sha()).len(), 2, "and no half of a pair");
+        // A run with no time takes the next name.
+        let untimed_next = lasting(&untimed, 20);
+        assert_eq!(store.keep(&untimed_next), Ok(Kept::Best));
+        assert_eq!(all(&theirs), vec![notes; 3]);
+        assert!(
+            store.runs_of(&untimed.movie, None)[0]
+                .file
+                .contains("0000000003")
+        );
+
+        // Runs of their own under the store's kind of name, past the cap, with a
+        // record and without; and one of the store's that they replaced.
+        let first = store
+            .runs_of(&untimed.movie, None)
+            .pop()
+            .expect("the first");
+        let mut theirs = Vec::new();
+        for n in [4, 5] {
+            let name = first.file.replace("0000000001", &format!("{n:010}"));
+            theirs.push(folder.join(name));
+        }
+        save_run(&theirs[0], &lasting(&untimed, 21)).expect("saves");
+        std::fs::write(&theirs[1], lasting(&untimed, 22).movie.serialize()).expect("write");
+        save_run(&first.path, &lasting(&untimed, 23)).expect("saves");
+        theirs.extend([first.path.clone(), record(&first)]);
+        // And a copy of one the store wrote, record and all.
+        for end in [".rnm", ".race.toml"] {
+            let at = |n: &str| folder.join(first.file.replace("0000000001.rnm", n) + end);
+            std::fs::copy(at("0000000003"), at("0000000006")).expect("copied");
+            theirs.push(at("0000000006"));
+        }
+        let was = all(&theirs);
+        for n in 24..24 + store::KEEP_RUNS + 2 {
+            assert_eq!(store.keep(&lasting(&untimed, n)), Ok(Kept::Best));
+        }
+        assert_eq!(all(&theirs), was);
+        let kept = store.runs_of(&untimed.movie, None);
+        assert!(kept.len() <= store::KEEP_RUNS + 4, "{}", kept.len());
+    }
+
+    /// A recording that cannot be deleted keeps its record.
+    #[test]
+    fn a_run_that_cannot_be_dropped_stays_whole() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        store.keep(&first_run(0)).expect("kept");
+        let path = store.runs(&sha())[0].path.clone();
+        let refuse = |p: &std::path::Path| {
+            if p == path {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                std::fs::remove_file(p)
+            }
+        };
+        store::drop_run(&path, refuse);
+        assert_eq!(load_run(&path), Ok(first_run(0).as_ghost()));
+        store::drop_run(&path, |p| std::fs::remove_file(p));
+        let left = std::fs::read_dir(path.parent().expect("a folder")).expect("there");
+        assert_eq!(left.count(), 0);
+    }
+
+    /// The same for challenges.
+    #[test]
+    fn the_players_challenges_are_never_written_over_or_dropped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let mut c = Challenge::from_seed(sha(), 3, demo_map().goal.clone(), 900);
+        c.id = Some("d-20261201".into());
+        store.keep_challenge(&c).expect("kept");
+        let folder = dir.path().join("races").join(hex::encode(sha()));
+        let path = std::fs::read_dir(&folder)
+            .expect("there")
+            .next()
+            .expect("one")
+            .expect("reads")
+            .path();
+        // The kept one, with a limit of their own.
+        let text = std::fs::read_to_string(&path).expect("there");
+        let mine = text.replace("900", "800");
+        assert_ne!(mine, text);
+        std::fs::write(&path, &mine).expect("write");
+        c.limit_frames = 901;
+        let e = store.keep_challenge(&c).expect_err("theirs");
+        assert!(e.contains("in the way"), "{e}");
+        for day in 2..KEEP_CHALLENGES + 4 {
+            c.id = Some(format!("d-202612{day:02}"));
+            store.keep_challenge(&c).expect("writes");
+        }
+        assert_eq!(std::fs::read_to_string(&path).expect("there"), mine);
     }
 
     /// A record beside the file being replaced is replaced with it only if it is
@@ -3641,7 +3904,7 @@ mod tests {
         c.limit_frames = 901;
         store.keep_challenge(&c).expect("writes");
         assert_eq!(store.challenges(&sha)[0].limit_frames, 901);
-        // A damaged copy is replaced, not taken for one already kept.
+        // A damaged copy is not taken for the one kept, nor for the store's.
         let ours = folder.join(format!(
             "challenge-{}-{}.toml",
             c.id.as_deref().expect("set"),
@@ -3651,9 +3914,10 @@ mod tests {
         ));
         for damage in [&b"not toml"[..], &[0xFF, 0xFE]] {
             std::fs::write(&ours, damage).expect("write");
-            store.keep_challenge(&c).expect("writes");
-            assert_eq!(store.challenges(&sha)[0].limit_frames, 901);
+            store.keep_challenge(&c).expect_err("in the way");
+            assert_eq!(std::fs::read(&ours).expect("there"), damage);
         }
+        std::fs::remove_file(&ours).expect("removed");
         c.limit_frames = limit;
         store.keep_challenge(&c).expect("writes");
         let kept = store.challenges(&sha);

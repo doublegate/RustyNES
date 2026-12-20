@@ -2095,11 +2095,14 @@ impl EmuCore {
     pub fn finish_recording(&mut self) -> Option<rustynes_core::Movie> {
         let movie = self.movie.finish_recording();
         #[cfg(not(target_arch = "wasm32"))]
-        self.race.abandon(
-            self.nes.as_mut(),
-            &mut self.movie,
-            crate::race::RECORDING_ENDED,
-        );
+        if self.race.is_active() {
+            self.race.abandon(
+                self.nes.as_mut(),
+                &mut self.movie,
+                crate::race::RECORDING_ENDED,
+            );
+            self.show_player_picture();
+        }
         movie
     }
 

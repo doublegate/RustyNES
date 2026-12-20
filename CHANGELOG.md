@@ -32,7 +32,8 @@ cycle-accurate core later replaced.
   frame for frame, with its player's sprites drawn translucently where your camera
   would see them. Your own run is unchanged by it, sample for sample.
   - **No network needed.** Record a run, race it, restart, or race any `.rnm` you
-    are given. The fastest runs are kept per game, start and goal.
+    are given. The fastest runs are kept per game, start and goal, and only files
+    RustyNES put there itself are ever replaced or removed.
   - **Runs survive updates.** A kept run carries checkpoints, so a ghost from an
     older version is raced while it still plays back exactly, and stopped with a
     plain message before a wrong frame is shown. Its time stays on record either

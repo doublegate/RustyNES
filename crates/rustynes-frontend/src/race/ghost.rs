@@ -214,6 +214,10 @@ impl Ghost {
             self.run_one(map);
             self.lead -= 1;
         }
+        if self.jammed {
+            // It gets no further, so there is nothing more to wait for.
+            self.lead = 0;
+        }
     }
 
     /// Frames replayed so far.

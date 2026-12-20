@@ -164,7 +164,7 @@ pub enum AppEvent {
     /// pushes, FDS flush, perf logging, RA drive) + requests a redraw.
     /// Native-only + behind the `emu-thread` feature.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    EmuFrame,
+    EmuFrame(crate::emu_thread::Drove),
     /// v3.8.0 (`T-GHOST-RACE`) — a racing worker thread has finished. Native-only.
     #[cfg(not(target_arch = "wasm32"))]
     RaceJobDone,
@@ -3711,7 +3711,7 @@ impl App {
         if self.emu.lock().movie.is_recording() {
             // Finish under a short lock; the (blocking) rfd save dialog runs
             // with the guard dropped.
-            let finished = self.emu.lock().finish_recording();
+            let finished = self.race_change_picture(crate::emu::EmuCore::finish_recording);
             let Some(movie) = finished else {
                 return;
             };
@@ -5830,7 +5830,8 @@ impl App {
     /// this thread), republishes input for the next frame, and requests a
     /// redraw. Native-only + `emu-thread`.
     #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-    fn on_emu_frame(&mut self) {
+    #[cfg_attr(not(feature = "retroachievements"), allow(unused_variables))] // `drove`
+    fn on_emu_frame(&mut self, drove: crate::emu_thread::Drove) {
         // v2.7.3 (DESK-03) — let the thread post the next wakeup. First, so a
         // frame produced while this handler runs still gets one.
         if let Some(thread) = self.emu_thread.as_ref() {
@@ -5849,8 +5850,9 @@ impl App {
             let (status, just_logged_in) = {
                 let mut guard = self.emu.lock();
                 self.ra.as_mut().map_or((None, false), |ra| {
-                    // Not a frame of the game while a race waits for its ghost.
-                    let ran = !guard.race_held_frame;
+                    // Not a frame of the game while a race waits for its ghost. As
+                    // it was then: the core may have moved on since.
+                    let ran = drove == crate::emu_thread::Drove::Frame;
                     let s = crate::emu::drive_ra(guard.nes.as_mut(), ra, ran);
                     let jl = rustynes_ra::RaSession::take_just_logged_in(ra);
                     (Some(s), jl)
@@ -11675,7 +11677,7 @@ impl ApplicationHandler<AppEvent> for App {
             // v2.8.0 Phase 5 increment 3 — the emulation thread produced a
             // frame: do the winit-side housekeeping + request a redraw.
             #[cfg(all(not(target_arch = "wasm32"), feature = "emu-thread"))]
-            AppEvent::EmuFrame => self.on_emu_frame(),
+            AppEvent::EmuFrame(drove) => self.on_emu_frame(drove),
             #[cfg(not(target_arch = "wasm32"))]
             AppEvent::RaceJobDone => self.race_tick(),
         }
