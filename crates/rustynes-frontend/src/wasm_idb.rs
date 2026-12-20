@@ -396,16 +396,20 @@ pub async fn put_battery(write: &crate::web_battery::WebBatteryWrite) -> bool {
         return false;
     };
     let value = js_sys::Uint8Array::from(write.bytes());
-    let Ok(req) = store.put_with_key(value.as_ref(), &JsValue::from_str(&write.key())) else {
+    let Ok(_request) = store.put_with_key(value.as_ref(), &JsValue::from_str(&write.key())) else {
         log("battery save: IndexedDB put failed");
         return false;
     };
-    if JsFuture::from(request_to_promise(&req)).await.is_ok() {
-        true
-    } else {
-        log("battery save: IndexedDB write rejected (quota?)");
-        false
+    let committed = transaction_to_promise(&tx);
+    // Stored only once the transaction commits (see `transaction_to_promise`):
+    // a success reported before that moves the baseline, and a movie or netplay
+    // session would then let go of a save the browser goes on to drop. A refused
+    // request aborts its transaction, so this one promise covers both.
+    if JsFuture::from(committed).await.is_err() {
+        log("battery save: IndexedDB write not committed (quota?)");
+        return false;
     }
+    true
 }
 
 thread_local! {

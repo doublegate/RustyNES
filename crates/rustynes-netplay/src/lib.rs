@@ -166,6 +166,8 @@ pub mod signaling;
 // `/turn-credentials` parser (portable, used by the wasm frontend too) and the
 // native blocking fetch (`netplay-client`).
 pub mod hosted;
+// v3.8.0 (`T-GHOST-RACE`) — the client side of the hosted challenge service.
+pub mod challenge;
 
 // The WebRTC transport skeleton is wasm-only (it speaks `web_sys`).
 #[cfg(target_arch = "wasm32")]

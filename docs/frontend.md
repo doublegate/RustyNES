@@ -2170,6 +2170,18 @@ All panels are floating windows in egui's window system. The tool panels
 Replay / TAS / HD Pixel Inspector) are the same windows the menu bar surfaces
 directly (see "Chip panels vs tool panels" above).
 
+### v3.8.0 ghost racing (`T-GHOST-RACE`)
+
+`crate::race` (native only) owns the race: `RaceHost` sits in `EmuCore` and is
+called at four points of `produce_one_frame`. The player's run is an ordinary
+`MovieUi` recording; the ghost is a second `Nes`, stepped and blended into
+`present_fb` after the frame's audio is out and its attestation folded. A race
+disables run-ahead and rewind. `app/race_ops.rs` acts on the Ghost Race window
+(`debugger/race_panel.rs`) and runs the slow parts (rebuilding a challenge's
+start, the network, replaying a result) on one worker thread. The online half is
+the `race-online` feature. User documentation, the ghost-map format and the
+platform table: [`ghost-racing.md`](ghost-racing.md).
+
 ### v1.5.0 "Lens" Workstream C — creator / TAS / speedrun tooling
 
 All frontend-only and additive; replay stays bit-identical (no new determinism
@@ -3097,7 +3109,25 @@ headless; `wasm_idb` only moves the bytes.
 - **Flushed when the page is hidden.** `visibilitychange` to `hidden` (and
   `pagehide`) forces a write, because a closing tab gets no reliable later
   event in which an asynchronous write could finish. Loading another ROM,
-  closing the ROM, and starting a movie or netplay session force one too.
+  closing the ROM, and starting a movie, a TAStudio session or a netplay connection force one too.
+- **A refused write outlives its game** (v3.8.0). The last write of a game that is
+  closed, changed or handed to a session is held until the browser has stored it,
+  tried again about once a second, and taken back by the game if it is loaded
+  first (`WebBattery::retry`).
+- **Sessions leave the record alone** (v3.8.0). Netplay, a movie and TAStudio
+  replace the save RAM, so the record is let go when one starts and nothing is
+  stored until the game is loaded again. The netplay tick that completes the
+  handshake waits until the browser holds the save as it is now, for ten seconds
+  at most, after which the attempt ends with the reason. An attempt that fails
+  before it has touched the console changes nothing. The game runs on, and the
+  lobby keeps the reason; one that fails later stands until Leave. A movie or TAStudio cannot
+  wait, and reports a write refused afterwards. Leaving netplay
+  loads the game again with the player's save, and loading another game ends the
+  session first. `EmuCore::saving_is_off` holds from the moment a session lets a
+  save go until the game is loaded again, past the end of a movie too, and the
+  status bar shows **Saving is off: load the game again** all that time, on the
+  desktop as well. Until v3.8.0 netplay and movies kept the record bound, and the
+  session's RAM was stored over the player's save.
 - **Never clobbers a record it did not read.** A record whose length is not
   one the cartridge takes (`Nes::accepts_save_len`; since v3.4.0 that includes
   the Datach's 256-byte v3.3.0 save beside its 384-byte image), or a store that

@@ -280,6 +280,8 @@ pretty_assertions = "1"
 [workspace.lints.rust]
 unsafe_code = "warn"
 missing_docs = "warn"
+# `cargo llvm-cov` sets it: a few long tests are left to the `test` job.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

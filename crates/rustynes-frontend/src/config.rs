@@ -409,6 +409,21 @@ pub struct FdsConfig {
     pub bios_path: Option<PathBuf>,
 }
 
+/// Ghost racing (v3.8.0, `T-GHOST-RACE`): the online half's two settings.
+/// Local racing needs none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RaceConfig {
+    /// Contact the hosted service for the daily challenge, shared races and
+    /// results, when the player asks for one. Off by default; nothing is sent
+    /// while it is off.
+    #[serde(default)]
+    pub online: bool,
+    /// The name shown beside the player's results. Empty until chosen, and
+    /// nothing is filled in from the system.
+    #[serde(default)]
+    pub display_name: String,
+}
+
 /// Netplay (v2.3.0) configuration — only the last-used host port + join
 /// address are persisted, as conveniences pre-filled into the netplay panel.
 ///
@@ -2063,6 +2078,9 @@ pub struct Config {
     /// Netplay defaults (last host port + join address) (v2.3.0).
     #[serde(default)]
     pub netplay: NetplayConfig,
+    /// Ghost racing (v3.8.0, `T-GHOST-RACE`).
+    #[serde(default)]
+    pub race: RaceConfig,
     /// v1.5.0 "Lens" Workstream D3 — grouped non-accuracy "enhancement" modes
     /// (sprite-limit disable, optional overclock). All off by default and
     /// never part of the determinism oracle / `AccuracyCoin`.

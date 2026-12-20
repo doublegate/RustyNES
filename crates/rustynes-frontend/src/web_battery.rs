@@ -50,7 +50,10 @@
 //! the order they were made and runs overlapping read-write transactions in
 //! the order they were created, so the later write lands last.
 
+use std::time::Duration;
+
 use rustynes_core::Nes;
+use web_time::Instant;
 
 use crate::battery_policy::{BatteryPolicy, persists};
 use crate::save_state::hex_sha256;
@@ -163,6 +166,9 @@ enum State {
     Pending {
         /// The ROM whose record is being read.
         sha: [u8; 32],
+        /// This game's last save, if the browser has not said that it stored it:
+        /// newer than what the read brings.
+        newest: Option<Vec<u8>>,
     },
     /// Saving is armed.
     Armed {
@@ -180,13 +186,82 @@ enum State {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebBattery {
     state: State,
+    /// Last saves of games that are gone, or whose save RAM a session has, and
+    /// that the browser has not said it stored. Written again until it does, and
+    /// taken back by the game if it is loaded before that.
+    unstored: Vec<Unstored>,
+    /// Calls of [`WebBattery::retry`] since the last one that gave a write.
+    retry_calls: u32,
+}
+
+/// A save with no cartridge behind it any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Unstored {
+    write: WebBatteryWrite,
+    /// The browser is at it.
+    in_flight: bool,
+}
+
+/// How many games' saves are held for another try. More would mean a browser that
+/// stores nothing at all, and a game's save RAM can be 512 KiB.
+const MAX_UNSTORED: usize = 8;
+
+/// What a netplay session that is connecting does about the player's save, which
+/// it is about to clear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveGate {
+    /// The browser holds it: go on.
+    Open,
+    /// Not yet: do nothing this tick.
+    Wait,
+    /// The browser has had its time and does not take it: end the attempt.
+    GiveUp,
+}
+
+/// How long a connecting session has waited for the browser to store the save.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SaveWait {
+    waited: Duration,
+    last: Option<Instant>,
+}
+
+impl SaveWait {
+    /// A refused write is tried again about every second, so this is several
+    /// tries; a storage that is full or not allowed refuses them all, and the
+    /// other players would wait for ever.
+    pub const LIMIT: Duration = Duration::from_secs(10);
+    /// The most one tick adds. A hidden tab gets no ticks, and so makes no tries:
+    /// coming back to it is not the end of the wait.
+    const MAX_STEP: Duration = Duration::from_millis(250);
+
+    /// One connecting tick at `now`, with whether the browser holds the save as it
+    /// is.
+    #[must_use]
+    pub fn tick(&mut self, stored: bool, now: Instant) -> SaveGate {
+        if stored {
+            *self = Self::default();
+            return SaveGate::Open;
+        }
+        let step = self.last.map_or(Duration::ZERO, |last| now - last);
+        self.last = Some(now);
+        self.waited += step.min(Self::MAX_STEP);
+        if self.waited < Self::LIMIT {
+            SaveGate::Wait
+        } else {
+            SaveGate::GiveUp
+        }
+    }
 }
 
 impl WebBattery {
     /// No cartridge bound.
     #[must_use]
     pub const fn new() -> Self {
-        Self { state: State::Off }
+        Self {
+            state: State::Off,
+            unstored: Vec::new(),
+            retry_calls: 0,
+        }
     }
 
     /// Bind a freshly installed cartridge. Returns its ROM hash when it has a
@@ -195,9 +270,12 @@ impl WebBattery {
     /// and no frame may be produced. Returns `None` (and binds nothing) for a
     /// cartridge without a battery.
     pub fn begin(&mut self, nes: &Nes) -> Option<[u8; 32]> {
+        self.let_go();
         if persists(nes) {
             let sha = *nes.rom_sha256();
-            self.state = State::Pending { sha };
+            let mine = self.unstored.iter().position(|u| u.write.sha == sha);
+            let newest = mine.map(|i| self.unstored.remove(i).write.bytes);
+            self.state = State::Pending { sha, newest };
             Some(sha)
         } else {
             self.state = State::Off;
@@ -219,6 +297,21 @@ impl WebBattery {
         matches!(self.state, State::Armed { .. })
     }
 
+    /// Whether the browser holds `nes`'s save as it is now: no write is on its
+    /// way and the last one that succeeded has these bytes. True as well when
+    /// nothing is bound. False while the record is being read, so that a session
+    /// does not begin on a cartridge whose save is about to arrive.
+    #[must_use]
+    pub fn is_stored(&self, nes: &Nes) -> bool {
+        match &self.state {
+            State::Armed {
+                policy, in_flight, ..
+            } => in_flight.is_none() && policy.baseline() == nes.save_data(),
+            State::Off => true,
+            State::Pending { .. } => false,
+        }
+    }
+
     /// Deliver the outcome of reading `sha`'s record: `Ok(Some(bytes))` for a
     /// record, `Ok(None)` for none, `Err(reason)` when the store could not be
     /// read. Loads the bytes into `nes` when they fit, and in every case but
@@ -232,7 +325,7 @@ impl WebBattery {
         // Only the read this state is waiting for may land, and only into the
         // ROM it was taken for: the user can load another game, or start a
         // movie, while the read is in flight.
-        let waiting = matches!(self.state, State::Pending { sha: s } if s == sha);
+        let waiting = matches!(self.state, State::Pending { sha: s, .. } if s == sha);
         if !waiting || *nes.rom_sha256() != sha {
             return Restored::Stale;
         }
@@ -255,14 +348,29 @@ impl WebBattery {
             Restored::Loaded | Restored::Empty => {
                 // The baseline is the live bytes, so they are clean (the
                 // load through `save_data_mut` marked a tracking board dirty).
+                let mut policy = BatteryPolicy::new(nes.save_data().to_vec());
+                // The last save did not get there, so the game goes on from that,
+                // and not from the older one. It differs from the baseline, so it
+                // is written again.
+                if let State::Pending {
+                    newest: Some(newest),
+                    ..
+                } = &self.state
+                    && nes.load_save_data(newest)
+                {
+                    policy.distrust_clean();
+                }
                 nes.clear_save_data_dirty();
                 State::Armed {
                     sha,
-                    policy: BatteryPolicy::new(nes.save_data().to_vec()),
+                    policy,
                     in_flight: None,
                 }
             }
-            Restored::Refused(_) | Restored::Stale => State::Off,
+            Restored::Refused(_) | Restored::Stale => {
+                self.let_go();
+                State::Off
+            }
         };
         outcome
     }
@@ -302,8 +410,17 @@ impl WebBattery {
     /// flight) is ignored.
     ///
     /// Returns `true` for the first failure of a run, so the caller can tell
-    /// the player once.
+    /// the player once. A failed write is tried again, by [`Self::due`] for the
+    /// cartridge that is there and by [`Self::retry`] for one that is not.
     pub fn written(&mut self, write: WebBatteryWrite, ok: bool) -> bool {
+        if let Some(i) = self.unstored.iter().position(|u| u.write == write) {
+            if ok {
+                self.unstored.remove(i);
+            } else {
+                self.unstored[i].in_flight = false;
+            }
+            return !ok;
+        }
         let State::Armed {
             sha,
             policy,
@@ -338,14 +455,51 @@ impl WebBattery {
     /// discarded when it lands ([`Restored::Stale`]). Returns whether anything
     /// was bound.
     pub fn release(&mut self) -> bool {
-        !matches!(core::mem::take(&mut self.state), State::Off)
+        let bound = !matches!(self.state, State::Off);
+        self.let_go();
+        bound
+    }
+
+    /// Unbind, and hold on to a save that is not known to be stored.
+    fn let_go(&mut self) {
+        let (write, in_flight) = match core::mem::take(&mut self.state) {
+            State::Armed {
+                sha,
+                in_flight: Some(bytes),
+                ..
+            } => (WebBatteryWrite { sha, bytes }, true),
+            State::Pending {
+                sha,
+                newest: Some(bytes),
+            } => (WebBatteryWrite { sha, bytes }, false),
+            _ => return,
+        };
+        self.unstored.retain(|u| u.write.sha != write.sha);
+        if self.unstored.len() == MAX_UNSTORED {
+            self.unstored.remove(0);
+        }
+        self.unstored.push(Unstored { write, in_flight });
+    }
+
+    /// A save to write again for a game that is not there any more, if the browser
+    /// refused it. Call on every tick, whatever runs; without `force` it gives one
+    /// about once a second. Report the outcome with [`Self::written`].
+    pub fn retry(&mut self, force: bool) -> Option<WebBatteryWrite> {
+        self.retry_calls += 1;
+        if !force && self.retry_calls < crate::battery_policy::CHECK_PERIOD_FRAMES {
+            return None;
+        }
+        self.retry_calls = 0;
+        let next = self.unstored.iter_mut().find(|u| !u.in_flight)?;
+        next.in_flight = true;
+        Some(next.write.clone())
     }
 
     /// The final write for the outgoing cartridge (forced, and only when the
     /// save changed), then unbind. Call before a new ROM replaces `nes`.
     pub fn detach(&mut self, nes: Option<&mut Nes>) -> Option<WebBatteryWrite> {
         let write = nes.and_then(|nes| self.due(nes, true));
-        self.state = State::Off;
+        self.let_go();
         write
     }
 }
@@ -353,6 +507,31 @@ impl WebBattery {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A browser that takes the save late is waited for, and one that never does
+    /// is not waited for without end, however fast or slow the page runs.
+    #[test]
+    fn a_session_waits_for_the_save_but_not_for_ever() {
+        let begin = Instant::now();
+        for ms in [7, 16, 60, 200] {
+            let mut wait = SaveWait::default();
+            let mut now = begin;
+            assert_eq!(wait.tick(true, now), SaveGate::Open);
+            while wait.tick(false, now) == SaveGate::Wait {
+                now += Duration::from_millis(ms);
+            }
+            let took = now - begin;
+            assert!(took >= SaveWait::LIMIT, "{ms}: {took:?}");
+            assert!(took < SaveWait::LIMIT + Duration::from_secs(1), "{ms}");
+        }
+        // The tab is hidden for a minute.
+        let mut wait = SaveWait::default();
+        assert_eq!(wait.tick(false, begin), SaveGate::Wait);
+        let back = begin + Duration::from_secs(60);
+        assert_eq!(wait.tick(false, back), SaveGate::Wait);
+        assert_eq!(wait.tick(true, back), SaveGate::Open, "stored late");
+        assert_eq!(wait.waited, Duration::ZERO, "and the next wait is new");
+    }
     use crate::battery_policy::CHECK_PERIOD_FRAMES;
 
     /// NROM with the battery bit (or without). The program writes `$A5` to
@@ -429,6 +608,79 @@ pub(crate) mod tests {
         assert!(!battery_key(&a).contains(":slot"));
         assert_ne!(localstorage_battery_key(&a), battery_key(&a));
         assert!(localstorage_battery_key(&a).starts_with("rustynes-battery-"));
+    }
+
+    /// A movie starts while an older write is on its way and the game has saved
+    /// again since: the newer save is written before the record is let go.
+    #[test]
+    fn a_session_takes_the_newest_save_past_an_older_write() {
+        let mut nes = Nes::from_rom(&rom(true)).unwrap();
+        let mut b = armed(&mut nes);
+        nes.save_data_mut()[0] = 1;
+        let older = b.due(&mut nes, true).expect("the periodic write");
+        nes.save_data_mut()[0] = 2;
+        let newer = b.due(&mut nes, true).expect("the session's own");
+        assert_eq!((older.bytes()[0], newer.bytes()[0]), (1, 2));
+        assert!(b.release());
+    }
+
+    /// The last write of a game fails after the next one is there: the same game
+    /// loaded again, another one, or a movie.
+    #[test]
+    fn a_save_that_failed_behind_its_game_is_not_lost() {
+        for other in [false, true] {
+            let mut nes = Nes::from_rom(&rom(true)).unwrap();
+            let mut b = armed(&mut nes);
+            let old = nes.save_data().to_vec();
+            let sha = *nes.rom_sha256();
+            nes.save_data_mut()[0] = 7;
+            let last = b.detach(Some(&mut nes)).expect("unsaved progress");
+            if other {
+                let mut next = Nes::from_rom(&datach_rom()).unwrap();
+                assert!(b.begin(&next).is_some());
+                let sha = *next.rom_sha256();
+                assert_eq!(b.restore(&mut next, sha, Ok(None)), Restored::Empty);
+                assert!(b.retry(true).is_none(), "the browser is at it");
+                assert!(b.written(last.clone(), false), "said, whatever is loaded");
+                let again = b.retry(true).expect("and tried again");
+                assert_eq!(again, last);
+                assert!(b.written(again, false));
+            }
+            // Loaded again. The store still has the older save.
+            let mut nes = Nes::from_rom(&rom(true)).unwrap();
+            assert_eq!(b.begin(&nes), Some(sha));
+            b.restore(&mut nes, sha, Ok(Some(old)));
+            assert_eq!(nes.save_data()[0], 7, "the newest save, other: {other}");
+            let again = b.due(&mut nes, true).expect("and it is written again");
+            assert_eq!(again.bytes()[0], 7);
+            assert!(b.retry(true).is_none(), "by one of the two");
+            assert!(!b.written(again, true));
+            assert!(b.due(&mut nes, true).is_none());
+        }
+        // Behind a movie, and stored at the second try.
+        let mut nes = Nes::from_rom(&rom(true)).unwrap();
+        let mut b = armed(&mut nes);
+        nes.save_data_mut()[0] = 9;
+        let last = b.due(&mut nes, true).expect("the movie's own");
+        assert!(b.release());
+        assert!(b.written(last, false));
+        let calls = crate::battery_policy::CHECK_PERIOD_FRAMES;
+        let mut tries = (0..calls * 2).filter_map(|_| b.retry(false));
+        let again = tries.next().expect("within a second");
+        assert!(tries.next().is_none(), "one at a time");
+        assert_eq!(again.bytes()[0], 9);
+        assert!(!b.written(again, true));
+        assert!(b.retry(true).is_none() && b.unstored.is_empty());
+        // A store that cannot be read does not make it forget either.
+        nes.save_data_mut()[0] = 0;
+        let mut b = armed(&mut nes);
+        nes.save_data_mut()[0] = 5;
+        let last = b.detach(Some(&mut nes)).expect("unsaved progress");
+        assert!(b.written(last, false));
+        let sha = b.begin(&nes).expect("persists");
+        let refused = b.restore(&mut nes, sha, Err("denied".into()));
+        assert!(matches!(refused, Restored::Refused(_)));
+        assert_eq!(b.retry(true).expect("held").bytes()[0], 5);
     }
 
     #[test]

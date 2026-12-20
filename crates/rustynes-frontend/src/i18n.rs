@@ -380,6 +380,7 @@ catalog! {
 
     // ----- Browser netplay lobby, wasm (wasm_lobby.rs) -----
     LobbyTitle => "Netplay (browser)", Some("Juego en red (navegador)");
+    LobbyPressLeave => "The game stands still: press Leave to go on", Some("El juego está detenido: pulsa Salir para seguir");
     LobbyConnecting => "Connecting (signaling + WebRTC handshake)...", Some("Conectando (señalización + negociación WebRTC)...");
     LobbyRoleHost => "host", Some("anfitrión");
     LobbyRoleJoiner => "joiner", Some("invitado");
@@ -575,6 +576,7 @@ catalog! {
     ShellNetplayStatusHover => "Netplay session status", Some("Estado de la sesión de juego en red");
     ShellRecMovie => "REC movie", Some("GRAB. película");
     ShellPlayMovie => "PLAY movie", Some("REPR. película");
+    ShellSavingOff => "Saving is off: load the game again", Some("No se guarda: vuelve a cargar el juego");
     ShellRecAv => "REC A/V", Some("GRAB. A/V");
     ShellHdPackRec => "HD-Pack REC", Some("GRAB. HD-Pack");
     ShellRaHover => "RetroAchievements (Tools -> RetroAchievements)", Some("RetroAchievements (Herramientas -> RetroAchievements)");

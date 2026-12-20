@@ -813,6 +813,12 @@ SPDX-License-Identifier = "CC0-1.0"
 SPDX-FileComment = "Built by tests/roms/epsm/build.py (CC0-1.0) with ca65/ld65 (cc65 034f73a9e); no library or runtime linked."
 
 [[annotations]]
+path = ["tests/roms/ghost/ghost_demo.nes", "tests/roms/ghost/ghost_demo.toml", "tests/roms/ghost/v3.7.5-run.rnm", "tests/roms/ghost/v3.7.5-run.race.toml"]
+SPDX-FileCopyrightText = "2026 DoubleGate"
+SPDX-License-Identifier = "CC0-1.0"
+SPDX-FileComment = "ghost_demo.nes is built by tests/roms/ghost/build.py (CC0-1.0) with ca65/ld65 (cc65 034f73a9e); no library or runtime linked. v3.7.5-run.* are button input recorded on it with RustyNES v3.7.5, and that version's checkpoints."
+
+[[annotations]]
 path = ["tests/roms/hazards/*.nes", "tests/roms/hazards/expected.txt"]
 SPDX-FileCopyrightText = "2026 DoubleGate"
 SPDX-License-Identifier = "CC0-1.0"

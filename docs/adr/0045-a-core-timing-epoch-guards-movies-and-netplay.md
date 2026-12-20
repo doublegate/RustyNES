@@ -11,6 +11,9 @@ movie and a netplay peer carry the *options* they run under. This ADR makes
 them carry the *emulator behaviour* as well. Ticket: T-EMULATION-EPOCH
 (`to-dos/ROADMAP.md`).
 
+One exception since v3.8.0, for ghost racing only:
+[ADR 0053](0053-a-ghost-is-checked-not-refused.md).
+
 ## Context
 
 ADR 0044's rule is that "a replay or a peer can never silently diverge". It

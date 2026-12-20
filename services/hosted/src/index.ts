@@ -9,6 +9,8 @@
 //   GET  /spectate/<match>     WebSocket upgrade -> that match's edge relay
 //                              (spectate.ts; ?role=publish&key=... or
 //                              ?role=view), confirmed inputs only
+//   *    /challenge/...        same-seed races and the daily challenge
+//                              (challenge.ts)
 //   GET  /healthz              liveness, for the runbook's checks
 //
 // Every route applies the same Origin rule first (cors.ts): a browser page
@@ -17,6 +19,7 @@
 // Durable Objects for their per-IP limits, which hash it immediately; the
 // Worker itself neither logs nor stores it.
 
+import { handleChallenge } from "./challenge";
 import { allowedOrigin, corsHeaders, json } from "./cors";
 import { CLIENT_IP_HEADER, type Env } from "./env";
 import { handleRa } from "./ra";
@@ -80,6 +83,8 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(cors, "POST, OPTIONS") });
       return handleRa(request, env, ip, cors);
     }
+
+    if (path.startsWith("/challenge/")) return handleChallenge(request, env, ip, cors, url);
 
     if (path === "/healthz") return new Response("ok\n", { headers: { "Content-Type": "text/plain" } });
     return json(404, { error: "not-found" });

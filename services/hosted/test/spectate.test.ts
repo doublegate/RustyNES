@@ -9,12 +9,12 @@
 
 import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import { CLIENT_IP_HEADER } from "../src/env";
 import { type Spectate, SYNC_MAGIC, classify } from "../src/spectate";
-import { CLOSE_BOUND_MS, type Closable, closeSignal, sleep, waitFor, waitForClose } from "./helpers";
+import { CLOSE_BOUND_MS, type Closable, closeSignal, sleep, slowDigests, waitFor, waitForClose } from "./helpers";
 import vectors from "./vectors/spectate-vectors.json";
 
 /** A protocol 10 `Sync`: tag 2, magic, epoch, ROM hash, config hash, share. */
@@ -376,6 +376,50 @@ describe("relay", () => {
     expect((await open(match, "role=view", "198.51.100.51")).status).toBe(101);
     for (const v of viewers) v.ws.close(1000, "");
     pub.ws.close(1000, "");
+  });
+
+  it("admits exactly the viewer cap when connections race", async () => {
+    const match = "cap-race";
+    const publisher = await connect(match, `role=publish&key=${"cd".repeat(16)}`);
+    slowDigests();
+    const tries = await Promise.all(Array.from({ length: 20 }, () => open(match, "role=view", "198.51.100.202")));
+    vi.restoreAllMocks();
+    const viewers = tries.filter((r) => r.status === 101);
+    expect(viewers).toHaveLength(Number(env.SPECTATE_MAX_VIEWERS_PER_IP));
+    for (const r of viewers) {
+      r.webSocket!.accept();
+      r.webSocket!.close(1000, "");
+    }
+    publisher.ws.close(1000, "");
+  });
+
+  it("counts an IPv6 /64 as one viewer address, and caps the viewers of one /48", async () => {
+    const match = "cap-v6";
+    const publisher = await connect(match, `role=publish&key=${"ab".repeat(16)}`);
+    const viewers: Client[] = [];
+    for (let i = 0; i < 3; i++) viewers.push(await connect(match, "role=view", `2001:db8:1:1::${i + 1}`));
+    expect((await open(match, "role=view", "2001:db8:1:1::ffff")).status).toBe(429);
+    for (let i = 0; i < 2; i++) viewers.push(await connect(match, "role=view", `2001:db8:1:${i + 2}::1`));
+    expect((await open(match, "role=view", "2001:db8:1:9::1")).status).toBe(429);
+    viewers.push(await connect(match, "role=view", "2001:db8:2::1"));
+    for (const c of [publisher, ...viewers]) c.ws.close(1000, "");
+  });
+
+  it("caps one /48 at 50 viewers when the setting is missing or malformed, and not at all at 0", async () => {
+    for (const [i, value] of [undefined, "off", "-1", "0"].entries()) {
+      const match = `cap-v6-default-${i}`;
+      const publisher = await connect(match, `role=publish&key=${"ef".repeat(16)}`, `192.0.2.${100 + i}`);
+      await runInDurableObject(env.SPECTATE.getByName(`match:${match}`), (obj: Spectate) => {
+        const o = obj as unknown as { env: object };
+        o.env = { ...o.env, SPECTATE_MAX_VIEWERS_PER_V6_NET: value };
+      });
+      const viewers: Client[] = [];
+      for (let n = 0; n < 50; n++) viewers.push(await connect(match, "role=view", `2001:db8:1:${n.toString(16)}::1`));
+      const next = await open(match, "role=view", "2001:db8:1:ffff::1");
+      expect(next.status, String(value)).toBe(value === "0" ? 101 : 429);
+      if (next.webSocket) viewers.push(wrapBinary(next.webSocket));
+      for (const c of [publisher, ...viewers]) c.ws.close(1000, "");
+    }
   });
 
   it("limits how many new matches one address may claim", async () => {

@@ -149,6 +149,9 @@ pub use memory_panel::RomPatchInfo;
 mod netplay_panel;
 mod nsf_panel;
 mod oam_panel;
+// v3.8.0 (`T-GHOST-RACE`) — the Ghost Race window; native only, as the race is.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod race_panel;
 mod replay_panel;
 // v2.8.0 Phase 0 — frame-pacing / audio-health instrumentation panel.
 mod audio_provenance_panel;
@@ -215,6 +218,9 @@ pub enum ToolPanel {
     InputDisplay,
     /// Replay / TAS window (v1.5.0 "Lens" Workstream C2).
     Replay,
+    /// The Ghost Race window (v3.8.0, `T-GHOST-RACE`).
+    #[cfg(not(target_arch = "wasm32"))]
+    GhostRace,
     /// `TAStudio` piano-roll editor (v1.6.0 "Studio" Workstream A2).
     TasStudio,
     /// HD-pack per-pixel inspector (v1.5.0 "Lens" Workstream A4; native +
@@ -575,6 +581,7 @@ pub fn detached_window_meta(id: &'static str) -> (&'static str, (u32, u32)) {
         "audio_mixer" => ("Audio Mixer", (400, 520)),
         "input_display" => ("Input Display", (560, 320)),
         "replay" => ("Replay", (380, 360)),
+        "ghost_race" => ("Ghost Race", (440, 560)),
         "cheat" => ("Cheats", (460, 440)),
         "game_db" => ("Game Database", (560, 480)),
         "rom_info" => ("ROM Info", (520, 520)),
@@ -627,7 +634,7 @@ pub fn detached_refresh(id: &'static str) -> DetachedRefresh {
         "cpu" | "ppu" | "oam" | "apu" | "memory" | "memory_compare" | "event" | "trace"
         | "watch" | "perf" | "audio_mixer" | "input_display" | "provenance" => Live,
         // Slowly-changing status / playback progress.
-        "mapper" | "nsf" | "replay" | "netplay" | "cheevos" | "tas" => Throttled,
+        "mapper" | "nsf" | "replay" | "ghost_race" | "netplay" | "cheevos" | "tas" => Throttled,
         // Static / edit-driven panels (cheat, rom_info, game_db, header_editor,
         // settings, documentation, script, basic_bot) and anything unknown.
         _ => OnInteraction,
@@ -766,6 +773,8 @@ pub struct DebuggerOverlay {
     show_audio_mixer: bool,
     show_nsf: bool,
     show_replay: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    show_race: bool,
     /// `TAStudio` piano-roll editor open flag (v1.6.0 "Studio" Workstream A2).
     show_tas: bool,
     show_script: bool,
@@ -828,6 +837,9 @@ pub struct DebuggerOverlay {
     nsf_ui: nsf_panel::NsfPanelState,
     /// Replay / TAS window state (v1.5.0 "Lens" Workstream C2).
     replay_ui: replay_panel::ReplayPanelState,
+    /// v3.8.0 — the Ghost Race window's state, driven by `app/race_ops.rs`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub race_ui: race_panel::RacePanelState,
     /// `TAStudio` piano-roll UI state — pending requests + view toggles
     /// (v1.6.0 "Studio" Workstream A2).
     tas_ui: tastudio_panel::TasStudioPanelState,
@@ -1047,6 +1059,8 @@ impl DebuggerOverlay {
             show_audio_mixer: false,
             show_nsf: false,
             show_replay: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            show_race: false,
             show_tas: false,
             show_script: false,
             show_input: false,
@@ -1082,6 +1096,8 @@ impl DebuggerOverlay {
             audio_mixer_ui: audio_mixer::AudioMixerState::default(),
             nsf_ui: nsf_panel::NsfPanelState::default(),
             replay_ui: replay_panel::ReplayPanelState::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            race_ui: race_panel::RacePanelState::default(),
             tas_ui: tastudio_panel::TasStudioPanelState::default(),
             tas_editor: None,
             script_ui: script_panel::ScriptPanelState::default(),
@@ -1173,6 +1189,13 @@ impl DebuggerOverlay {
     /// alongside [`Self::set_movie_status`]. Display-only.
     pub fn set_replay_info(&mut self, status: MovieStatus, info: ReplayInfo) {
         self.replay_ui.set(status, info);
+    }
+
+    /// v3.8.0 (`T-GHOST-RACE`) — whether the Ghost Race window is open.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub const fn race_open(&self) -> bool {
+        self.show_race
     }
 
     /// v1.5.0 "Lens" Workstream C2 — return (and clear) the pending Replay-window
@@ -1790,6 +1813,8 @@ impl DebuggerOverlay {
             ToolPanel::AudioProvenance => self.show_audio_provenance = true,
             ToolPanel::InputDisplay => self.show_input_display = true,
             ToolPanel::Replay => self.show_replay = true,
+            #[cfg(not(target_arch = "wasm32"))]
+            ToolPanel::GhostRace => self.show_race = true,
             ToolPanel::BasicBot => self.show_basic_bot = true,
             ToolPanel::AudioMixer => self.show_audio_mixer = true,
             ToolPanel::TasStudio => self.show_tas = true,
@@ -2883,6 +2908,15 @@ impl DebuggerOverlay {
                 &mut self.detached_panels,
                 &mut self.show_replay,
                 &mut self.replay_ui,
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.show_race {
+            race_panel::show(
+                ctx,
+                &mut self.detached_panels,
+                &mut self.show_race,
+                &mut self.race_ui,
             );
         }
         if self.show_tas {

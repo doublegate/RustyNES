@@ -92,8 +92,9 @@
 // after next) and no day's count outlives that day by more than an hour.
 
 import { DurableObject } from "cloudflare:workers";
+import { type BoardKey, ChallengeBoard, type Refusal, type Reply, type SharedRace } from "./challenge";
 import type { Env } from "./env";
-import { intVar, ipKey, loadSalt } from "./limits";
+import { WindowLimiter, intVar, ipKey, loadSalt, netKey, netLimit, networkOf } from "./limits";
 import { TURN_API } from "./turn";
 
 const HOUR_MS = 3_600_000;
@@ -135,7 +136,7 @@ function parseRevokeKey(key: string): { dueMs: number; username: string } {
 }
 
 export type Admission =
-  | { ok: true; day: string; key: string }
+  | { ok: true; day: string; key: string; net?: string }
   | { ok: false; status: 429 | 503; error: "rate-limited" | "daily-cap"; retryAfter: number };
 
 interface Window {
@@ -156,13 +157,18 @@ function secondsToMidnight(now: number): number {
 }
 
 /** Storage-key prefixes of the per-IP hourly windows (swept by the alarm). */
-const WINDOW_PREFIXES = ["ip:", "ra-ip:", "ra-login:", "sp-ip:"] as const;
+const WINDOW_PREFIXES = ["ip:", "ra-ip:", "ra-login:", "sp-ip:", "ch-ip:", "ch-new:"] as const;
+/**
+ * Per-day counters of one wider network (limits.ts, `Network.net`), so that no
+ * one source can spend a cap that everyone shares: `net:<day>:<what><key>`.
+ */
+const NET_PREFIX = "net:";
 /** Storage-key prefixes of the per-day counters (past days swept). */
-const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:"] as const;
+const DAY_PREFIXES = ["day:", "ra-day:", "sp-day:", "ch-day:", "ch-new-day:"] as const;
 
 export class Budget extends DurableObject<Env> {
   /** Count one credential for `ip` if both guards allow it. */
-  async admitTurn(ip: string, now: number = Date.now()): Promise<Admission> {
+  async admitTurn(ip: string, now?: number): Promise<Admission> {
     const perIp = intVar(this.env.TURN_PER_IP_PER_HOUR, 6, 0, 10000);
     const cap = intVar(this.env.TURN_DAILY_CAP, 500, 0, 10_000_000);
     return this.admit(ip, now, [{ prefix: "ip:", limit: perIp }], "day:", cap);
@@ -173,7 +179,7 @@ export class Budget extends DurableObject<Env> {
    * `login2`) if all three guards allow it. Nothing is refunded: an upstream
    * failure still sent a request under the shared User-Agent.
    */
-  async admitRa(ip: string, login: boolean, now: number = Date.now()): Promise<Admission> {
+  async admitRa(ip: string, login: boolean, now?: number): Promise<Admission> {
     const windows = [{ prefix: "ra-ip:", limit: intVar(this.env.RA_PER_IP_PER_HOUR, 240, 0, 100_000) }];
     if (login) windows.push({ prefix: "ra-login:", limit: intVar(this.env.RA_LOGINS_PER_IP_PER_HOUR, 10, 0, 10_000) });
     const cap = intVar(this.env.RA_DAILY_CAP, 50_000, 0, 10_000_000);
@@ -185,26 +191,135 @@ export class Budget extends DurableObject<Env> {
    * from `ip`, against the per-IP hourly and the global daily match limits.
    * Reconnecting to a match already claimed costs nothing (spectate.ts).
    */
-  async admitSpectate(ip: string, now: number = Date.now()): Promise<Admission> {
+  async admitSpectate(ip: string, now?: number): Promise<Admission> {
     const perIp = intVar(this.env.SPECTATE_MATCHES_PER_IP_PER_HOUR, 6, 0, 10_000);
     const cap = intVar(this.env.SPECTATE_DAILY_MATCHES, 500, 0, 10_000_000);
     return this.admit(ip, now, [{ prefix: "sp-ip:", limit: perIp }], "sp-day:", cap);
   }
 
+  // --- v3.8.0 (T-GHOST-RACE): the instance named "challenge" ---------------
+  //
+  // It holds the challenge tables as well as their limits; challenge.ts,
+  // "Where the data lives", says why they are in this class.
+
+  private challengeReads?: WindowLimiter;
+  private challengeNetReads?: WindowLimiter;
+
+  private board(): ChallengeBoard {
+    return new ChallengeBoard(this.ctx.storage.sql, this.env).open();
+  }
+
+  /**
+   * Count one request by `ip` (in memory, for a minute). Every challenge request
+   * passes here first, so it also keeps the sweep armed.
+   */
+  private async readable(ip: string): Promise<Refusal | undefined> {
+    this.challengeReads ??= new WindowLimiter(intVar(this.env.CHALLENGE_READS_PER_IP_PER_MINUTE, 60, 0, 100_000), 60_000);
+    const perNet = netLimit(this.env.CHALLENGE_READS_PER_V6_NET_PER_MINUTE, 600, 100_000);
+    this.challengeNetReads ??= new WindowLimiter(perNet, 60_000);
+    const salt = await loadSalt(this.ctx.storage);
+    const key = await ipKey(ip, salt);
+    // A /48 has 65,536 /64s, each with a limit of its own.
+    const net = perNet > 0 && networkOf(ip).v6 ? await netKey(ip, salt) : undefined;
+    const now = Date.now();
+    if (!this.challengeReads.hit(key, now) || (net && !this.challengeNetReads.hit(net, now)))
+      return { ok: false, status: 429, error: "rate-limited", retryAfter: 60 };
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + HOUR_MS);
+    return undefined;
+  }
+
+  async challengeDaily(ip: string) {
+    return (await this.readable(ip)) ?? this.board().daily(Date.now());
+  }
+
+  async challengeRace(ip: string, id: string) {
+    return (await this.readable(ip)) ?? this.board().race(id, Date.now());
+  }
+
+  async challengeResults(ip: string, key: BoardKey) {
+    return (await this.readable(ip)) ?? this.board().results(key, Date.now());
+  }
+
+  async challengeMovie(ip: string, id: string) {
+    return (await this.readable(ip)) ?? this.board().movie(id, Date.now());
+  }
+
+  async challengeCreate(ip: string, rules: Omit<BoardKey, "id">): Promise<Reply<SharedRace>> {
+    const perIp = intVar(this.env.CHALLENGE_RACES_PER_IP_PER_HOUR, 5, 0, 10_000);
+    const cap = intVar(this.env.CHALLENGE_DAILY_RACES, 200, 0, 1_000_000);
+    const perNet = intVar(this.env.CHALLENGE_RACES_PER_NET_PER_DAY, 20, 0, 1_000_000);
+    const limited = await this.readable(ip);
+    if (limited) return limited;
+    const admission = await this.admit(ip, undefined, [{ prefix: "ch-new:", limit: perIp }], "ch-new-day:", cap, [
+      { what: "ch-new-day:", limit: perNet, add: 1 },
+    ]);
+    return admission.ok ? this.board().create(rules, Date.now()) : admission;
+  }
+
+  async challengeSubmit(
+    ip: string,
+    key: BoardKey,
+    name: string,
+    frames: number,
+    movie: Uint8Array,
+  ): Promise<Reply<{ id: string }>> {
+    const size = movie.byteLength;
+    const limited = await this.readable(ip);
+    if (limited) return limited;
+    // Who is sending is a digest made with the challenge's own salt, so this one
+    // read has to come before an await. Everything it led to is checked again.
+    const salt = this.board().salt(key.id, Date.now());
+    const who = salt === undefined ? "" : await netKey(ip, salt);
+    // A run with no place on its board is refused before it is counted.
+    const why = this.board().precheck(key, frames, size, who, Date.now());
+    if (why) return why;
+    const perIp = intVar(this.env.CHALLENGE_RESULTS_PER_IP_PER_HOUR, 10, 0, 10_000);
+    const cap = intVar(this.env.CHALLENGE_DAILY_RESULTS, 1000, 0, 1_000_000);
+    const perNet = intVar(this.env.CHALLENGE_RESULTS_PER_NET_PER_DAY, 60, 0, 1_000_000);
+    const bytes = intVar(this.env.CHALLENGE_KIB_PER_NET_PER_DAY, 1024, 0, 1_000_000) * 1024;
+    const admission = await this.admit(ip, undefined, [{ prefix: "ch-ip:", limit: perIp }], "ch-day:", cap, [
+      { what: "ch-day:", limit: perNet, add: 1 },
+      { what: "ch-bytes:", limit: bytes, add: size },
+    ]);
+    if (!admission.ok) return admission;
+    // `submit` checks everything again, with the time as it is now and no await
+    // before its write: other requests, and the alarm that closes a board and
+    // forgets who holds its places, ran during the digests above.
+    return this.ctx.storage.transactionSync(() => this.board().submit(key, name, frames, movie, who, Date.now()));
+  }
+
   /**
    * The shared admission: every hourly window under `windows` must have room
-   * for `ip`, and the day counter under `dayPrefix` must be under `cap`; then
-   * all of them are counted in one storage write (so a refusal counts nothing).
+   * for `ip`, its wider network must be within `perNet` for the day, and the day
+   * counter under `dayPrefix` must be under `cap`; then all of them are counted
+   * in one storage write (so a refusal counts nothing).
+   *
+   * With no `perNet`, an IPv6 /48 may spend V6_NET_DAILY_PERCENT of the cap, and an IPv4 address is bounded by its hourly window
+   * alone.
    */
   private async admit(
     ip: string,
-    now: number,
+    given: number | undefined,
     windows: Array<{ prefix: string; limit: number }>,
     dayPrefix: string,
     cap: number,
+    perNet?: Array<{ what: string; limit: number; add: number }>,
   ): Promise<Admission> {
+    // Both keys before the first count is read. Only storage operations hold
+    // the object's input gate shut, so from here to the `put` below there must
+    // be no other await: a digest between them let concurrent requests read the
+    // same count and all be admitted.
     const salt = await loadSalt(this.ctx.storage);
+    const percent = netLimit(this.env.V6_NET_DAILY_PERCENT, 25, 100);
+    const shares =
+      perNet ??
+      (percent > 0 && networkOf(ip).v6
+        ? [{ what: dayPrefix, limit: Math.ceil((cap * percent) / 100), add: 1 }]
+        : []);
     const key = await ipKey(ip, salt);
+    const net = shares.length > 0 ? await netKey(ip, salt) : undefined;
+    // After the digests too: the alarm may have run in them and begun a new day.
+    const now = given ?? Date.now();
     const day = utcDay(now);
 
     const writes: Record<string, Window | number> = {};
@@ -217,6 +332,12 @@ export class Budget extends DurableObject<Env> {
         return { ok: false, status: 429, error: "rate-limited", retryAfter: Math.max(1, retry) };
       }
       writes[winKey] = active ? { start: active.start, count: active.count + 1 } : { start: now, count: 1 };
+    }
+    for (const { what, limit, add } of shares) {
+      const k = `${NET_PREFIX}${day}:${what}${net}`;
+      const n = ((await this.ctx.storage.get<number>(k)) ?? 0) + add;
+      if (n > limit) return { ok: false, status: 429, error: "rate-limited", retryAfter: secondsToMidnight(now) };
+      writes[k] = n;
     }
     const dayKey = `${dayPrefix}${day}`;
     const used = (await this.ctx.storage.get<number>(dayKey)) ?? 0;
@@ -232,17 +353,22 @@ export class Budget extends DurableObject<Env> {
     // on #618).
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > now + HOUR_MS) await this.ctx.storage.setAlarm(now + HOUR_MS);
-    return { ok: true, day, key };
+    return { ok: true, day, key, net };
   }
 
   /** Give back an admission whose upstream mint failed (nothing was issued). */
-  async refundTurn(key: string, day: string): Promise<void> {
+  async refundTurn(key: string, day: string, net?: string): Promise<void> {
     const winKey = `ip:${key}`;
     const dayKey = `day:${day}`;
     const win = await this.ctx.storage.get<Window>(winKey);
     const used = await this.ctx.storage.get<number>(dayKey);
     if (win && win.count > 0) await this.ctx.storage.put(winKey, { ...win, count: win.count - 1 });
     if (used && used > 0) await this.ctx.storage.put(dayKey, used - 1);
+    if (net) {
+      const k = `${NET_PREFIX}${day}:day:${net}`;
+      const n = await this.ctx.storage.get<number>(k);
+      if (n && n > 0) await this.ctx.storage.put(k, n - 1);
+    }
   }
 
   /**
@@ -355,8 +481,10 @@ export class Budget extends DurableObject<Env> {
    * revocation.
    */
   async alarm(): Promise<void> {
+    await this.revokeDue(Date.now());
+    // Read after the revocations, which can take seconds: an alarm that began
+    // before midnight would otherwise sweep away the new day's counters.
     const now = Date.now();
-    await this.revokeDue(now);
     let remaining = 0;
     const stale: string[] = [];
     for (const prefix of WINDOW_PREFIXES) {
@@ -372,6 +500,12 @@ export class Budget extends DurableObject<Env> {
         else remaining += 1;
       }
     }
+    for (const k of (await this.ctx.storage.list({ prefix: NET_PREFIX })).keys()) {
+      if (k.startsWith(`${NET_PREFIX}${utcDay(now)}:`)) remaining += 1;
+      else stale.push(k);
+    }
+    // v3.8.0 — expired challenges and results, in the one instance with any.
+    if (ChallengeBoard.exists(this.ctx.storage.sql)) remaining += this.board().sweep(now);
     // `delete` takes at most 128 keys per call.
     for (let i = 0; i < stale.length; i += 128) await this.ctx.storage.delete(stale.slice(i, i + 128));
     // Today's counter counts as remaining, so the sweep keeps running until

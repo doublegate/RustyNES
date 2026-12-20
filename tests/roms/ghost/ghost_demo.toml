@@ -1,0 +1,20 @@
+# The ghost map for ghost_demo.nes, and the example in docs/ghost-racing.md.
+format = 1
+rom_sha256 = "f235ccf63dc3be5ca1ee45625facee14a7da2f3ff1664b4b57be246f90861b33"
+name = "Ghost demo"
+# The demo moves everything inside vertical blank, so by the time a frame
+# starts drawing its RAM already describes the next one.
+ram_delay = 1
+# Draw the ghost only while both runs are in the same room.
+scene = [0x0016]
+
+[sprites]
+slots = [4, 5, 6, 7]
+
+[camera]
+x = [0x0013, 0x0014]
+
+[run]
+# The `won` byte, set at the finish post.
+goal = "0xH0015=1"
+limit_frames = 3600

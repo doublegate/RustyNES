@@ -90,6 +90,9 @@ pub fn start() -> Result<(), JsValue> {
         );
     });
     rom_input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    let on_click = Closure::<dyn FnMut(Event)>::new(|ev: Event| forget_picked_file(&ev));
+    rom_input.set_onclick(Some(on_click.as_ref().unchecked_ref()));
+    on_click.forget();
     on_change.forget();
 
     // v1.6.0 Sprint 4 — wire the hidden `.rnm` movie loader. The F7 hotkey
@@ -185,6 +188,19 @@ fn install_drop_loader(document: &web_sys::Document, proxy: EventLoopProxy<AppEv
     on_drop.forget();
 }
 
+/// v3.8.0 — a browser reports a picked file only if it is another one than the
+/// last, so loading the same game again did nothing: after a movie, that is what
+/// brings the player's save back. So each time the picker is opened (by the page
+/// or by `click_file_input`) it starts with no file picked.
+fn forget_picked_file(ev: &Event) {
+    if let Some(input) = ev
+        .target()
+        .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())
+    {
+        input.set_value("");
+    }
+}
+
 /// v1.6.0 Sprint 4 — create (if absent) the hidden `<input id="rnm-input"
 /// type="file" accept=".rnm">` and wire its change handler to deliver the
 /// selected movie bytes as [`AppEvent::MovieLoaded`].
@@ -246,6 +262,9 @@ fn install_movie_loader(document: &web_sys::Document, proxy: EventLoopProxy<AppE
     });
     input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
     on_change.forget();
+    let on_click = Closure::<dyn FnMut(Event)>::new(|ev: Event| forget_picked_file(&ev));
+    input.set_onclick(Some(on_click.as_ref().unchecked_ref()));
+    on_click.forget();
 }
 
 /// v2.2.0 — create (if absent) `<input id="fds-bios-input" type="file">` and

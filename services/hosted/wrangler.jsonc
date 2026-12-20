@@ -43,6 +43,13 @@
     "ALLOWED_ORIGINS": "https://doublegate.github.io",
     "ALLOW_LOCALHOST": "true",
 
+    // --- One IPv6 /48 (README.md "Whom a limit counts") ---
+    // Three limits on the older services, each switched off by a plain "0" (a
+    // missing or malformed value keeps the limit): the share of a daily cap
+    // (TURN, new spectated matches, RetroAchievements) one /48 may spend, here;
+    // and its lobby sockets and viewers, below.
+    "V6_NET_DAILY_PERCENT": "25",
+
     // --- TURN spend guards (README.md "Spend guards") ---
     // Kill switch: anything but "true" refuses to mint (clients fall back to
     // STUN / direct connections only).
@@ -64,7 +71,10 @@
 
     // --- Lobby limits ---
     "LOBBY_MAX_CONNECTIONS": "2000",
+    // "Per IP" is per IPv4 address or IPv6 /64, here and below (limits.ts,
+    // `networkOf`); "per V6 net" is per IPv6 /48.
     "LOBBY_MAX_CONNECTIONS_PER_IP": "8",
+    "LOBBY_MAX_CONNECTIONS_PER_V6_NET": "128",
     "LOBBY_CONNECTS_PER_IP_PER_MINUTE": "30",
     "LOBBY_ROOMS_PER_IP_PER_MINUTE": "10",
 
@@ -76,6 +86,7 @@
     // Viewers per match, and per client IP per match.
     "SPECTATE_MAX_VIEWERS": "200",
     "SPECTATE_MAX_VIEWERS_PER_IP": "8",
+    "SPECTATE_MAX_VIEWERS_PER_V6_NET": "50",
     // Connection attempts per client IP per minute, per match.
     "SPECTATE_CONNECTS_PER_IP_PER_MINUTE": "30",
     // NEW matches one client IP may claim per rolling hour, and all callers
@@ -86,6 +97,31 @@
     // how long a match with no publisher is kept before it is forgotten.
     "SPECTATE_MAX_FRAMES": "216000",
     "SPECTATE_IDLE_SECONDS": "3600",
+
+    // --- Same-seed races and the daily challenge (v3.8.0, README.md
+    // "Challenges") ---
+    // Kill switch: anything but "true" refuses every /challenge request at the
+    // Worker, before a Durable Object is touched. Ships "false", so that a
+    // deploy never opens the service by itself.
+    "CHALLENGE_ENABLED": "false",
+    // Runs one client IP may submit per rolling hour; runs, and KiB of runs,
+    // one source (IPv4 address or IPv6 /48) may submit per UTC day; and runs
+    // from all callers per UTC day.
+    "CHALLENGE_RESULTS_PER_IP_PER_HOUR": "10",
+    "CHALLENGE_RESULTS_PER_NET_PER_DAY": "60",
+    "CHALLENGE_KIB_PER_NET_PER_DAY": "1024",
+    "CHALLENGE_DAILY_RESULTS": "1000",
+    // The same for creating a shared race.
+    "CHALLENGE_RACES_PER_IP_PER_HOUR": "5",
+    "CHALLENGE_RACES_PER_NET_PER_DAY": "20",
+    "CHALLENGE_DAILY_RACES": "200",
+    // Reads (daily, race, board, run) per client IP per minute.
+    "CHALLENGE_READS_PER_IP_PER_MINUTE": "60",
+    "CHALLENGE_READS_PER_V6_NET_PER_MINUTE": "600",
+    // Runs kept in all, MiB. Past it a submission is refused until old ones expire.
+    "CHALLENGE_MAX_STORED_MIB": "256",
+    // Result ids to delete, comma-separated (an offensive name, a false time).
+    "CHALLENGE_HIDDEN": "",
 
     // --- RetroAchievements proxy ---
     // "false" from the v3.4.1 deploy (maintainer, 2026-10-18): web RA is held
