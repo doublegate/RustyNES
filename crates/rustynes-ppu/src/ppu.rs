@@ -2511,7 +2511,12 @@ impl Ppu {
     /// across the line into its first frame. Does nothing without one.
     pub const fn drop_frame_end(&mut self) {
         if self.take_frame_complete() {
-            self.frame -= 1;
+            self.frame = self.frame.wrapping_sub(1);
+            // On PAL and Dendy this is the count's parity. On NTSC it belongs to the
+            // picture that has begun, which goes on.
+            if !matches!(self.region, PpuRegion::Ntsc) {
+                self.snapshot_ntsc_phase();
+            }
         }
     }
 
@@ -9081,6 +9086,23 @@ mod tests {
                 &expected,
                 "pixel {i}: index {lut_idx} must reproduce the RGBA output"
             );
+        }
+    }
+
+    /// The console's reset undoes a frame end; the phase of PAL and Dendy, which is
+    /// the count's parity, goes back with the count.
+    #[test]
+    fn an_undone_frame_end_takes_the_pal_phase_back() {
+        for region in [PpuRegion::Pal, PpuRegion::Dendy] {
+            for frame in [4, 5, 0] {
+                let mut p = Ppu::new(region);
+                p.frame = frame;
+                p.frame_complete = true;
+                p.snapshot_ntsc_phase();
+                p.drop_frame_end();
+                assert_eq!(p.frame, frame.wrapping_sub(1));
+                assert_eq!(u64::from(p.ntsc_phase()), p.frame & 1, "{region:?} {frame}");
+            }
         }
     }
 

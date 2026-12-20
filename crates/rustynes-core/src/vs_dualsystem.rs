@@ -63,6 +63,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use crate::bus::VsOut1;
 use crate::nes::Nes;
 use crate::rewind::{REWIND_DEFAULT_KEYFRAME_PERIOD, REWIND_DEFAULT_MAX_BYTES, RewindRing};
 use crate::save_state::SnapshotError;
@@ -230,8 +231,14 @@ impl VsDualSystem {
     /// either console, so partner-visible effects land with at most one
     /// instruction of latency (within the 5-cycle soft-lockstep window).
     fn pump_comms(&mut self) {
-        if let Some(level) = self.main.bus_mut().take_vs_mainsub_edge() {
-            self.apply_main_bit1(self.main.bus().vs_4016_cycle(), level);
+        for (cycle, level) in self
+            .main
+            .bus_mut()
+            .take_vs_out1_writes()
+            .into_iter()
+            .flatten()
+        {
+            self.apply_main_bit1(cycle, level);
         }
         if let Some(level) = self.sub.bus_mut().take_vs_mainsub_edge() {
             self.apply_sub_bit1(level);
@@ -413,7 +420,7 @@ impl VsDualSystem {
     /// (`bit0 = main_bit1, bit1 = sub_bit1`; bit 2 reserved — it carried
     /// a WRAM-ownership flag in a pre-release layout and is ignored on
     /// load), then two `u32`-length-prefixed `Nes` snapshots (main, sub), then
-    /// (v3.8.0) `OUT1` and the main CPU's last three `$4016` bit-1 levels, each a
+    /// (v3.8.0) `OUT1` and the main CPU's last five `$4016` bit-1 levels, each a
     /// `u64` cycle and a byte. A state without that part takes the latch's level.
     #[must_use]
     pub fn snapshot(&self) -> Vec<u8> {
@@ -479,16 +486,24 @@ impl VsDualSystem {
         }
     }
 
-    /// Read [`Self::write_out1`]'s tail. `None` for a state from before v3.8.0,
-    /// which a host may have padded.
-    fn read_out1(tail: &[u8]) -> Option<[(u64, bool); 3]> {
-        let body: &[u8; 27] = tail.strip_prefix(OUT1_TAG)?.first_chunk()?;
-        let mut out1 = [(0, false); 3];
+    /// Read [`Self::write_out1`]'s tail. `Ok(None)` for a state from before v3.8.0,
+    /// which a host may have padded with zeros; `Err` for a tail that is cut short.
+    fn read_out1(tail: &[u8]) -> Result<Option<VsOut1>, SnapshotError> {
+        let cut_short = || SnapshotError::SectionInvalid {
+            tag: "OUT1".into(),
+            reason: "the state ends inside it".into(),
+        };
+        let Some(body) = tail.strip_prefix(OUT1_TAG) else {
+            let cut = !tail.is_empty() && OUT1_TAG.starts_with(tail);
+            return if cut { Err(cut_short()) } else { Ok(None) };
+        };
+        let body: &[u8; 45] = body.first_chunk().ok_or_else(cut_short)?;
+        let mut out1 = VsOut1::default();
         for (entry, bytes) in out1.iter_mut().zip(body.as_chunks::<9>().0) {
             let [cycle @ .., level] = *bytes;
             *entry = (u64::from_le_bytes(cycle), level != 0);
         }
-        Some(out1)
+        Ok(Some(out1))
     }
 
     /// Restore a dual-system snapshot produced by [`Self::snapshot`] or
@@ -556,7 +571,7 @@ impl VsDualSystem {
         };
         let main_block = read_block(&mut cursor)?;
         let sub_block = read_block(&mut cursor)?;
-        let out1 = Self::read_out1(&data[cursor..]);
+        let out1 = Self::read_out1(&data[cursor..])?;
         // v2.9.0 (re-audit NC-05 / NL-01b) — all-or-nothing across BOTH
         // consoles. Each `Nes::restore` is atomic on its own (a rejected block
         // leaves that console untouched), but the pair was not: a valid main
@@ -615,7 +630,7 @@ impl VsDualSystem {
             .unwrap_or_else(|| alloc::vec![0u8; 0x0800].into_boxed_slice());
         self.sub.bus_mut().set_vs_dual_wram(wram.clone());
         self.main.bus_mut().set_vs_dual_wram(wram);
-        let out1 = out1.unwrap_or([(0, self.main_bit1); 3]);
+        let out1 = out1.unwrap_or([(0, self.main_bit1); 5]);
         self.main.bus_mut().set_vs_out1(out1);
         self.sub.bus_mut().set_vs_out1(out1);
         Ok(())

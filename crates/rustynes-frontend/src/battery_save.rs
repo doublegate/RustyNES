@@ -542,6 +542,16 @@ mod tests {
         let written = std::fs::read(&path).unwrap();
         assert_eq!(written[0], 0xA5, "the program ran");
         assert_eq!(written[2..], v376[2..]);
+        // The flush of a running game is not forced.
+        let count = written[1];
+        let wrote = (0..CHECK_PERIOD_FRAMES).any(|_| {
+            nes.run_frame();
+            save.flush(&mut nes, false).unwrap()
+        });
+        assert!(wrote);
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!(written, nes.save_data());
+        assert_ne!(written[1], count);
     }
 
     /// Both EEPROMs reach the `.sav` and come back in the next session:

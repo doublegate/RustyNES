@@ -478,21 +478,22 @@ fn one_cpu_at_a_time_reaches_the_shared_ram() {
     }
 }
 
-/// The RAM changes hands in the cycle after main's `$4016` write, whichever
-/// console the wrapper happens to have run first: the sub's read is placed from 3
-/// cycles before that write to 3 after it, and the read in the same cycle still
-/// finds the old owner.
+/// A delay of `n` cycles.
+fn wait(n: usize) -> Vec<u8> {
+    let mut code = Vec::new();
+    if n % 2 == 1 {
+        code.extend([0x85, 0x07]); // STA $07, 3 cycles
+    }
+    code.resize(code.len() + (n - 3 * (n % 2)) / 2, 0xEA);
+    code
+}
+
+/// The RAM changes hands in the cycle after main's `$4016` write: the sub's read is
+/// placed from 3 cycles before that write to 3 after it, and the read in the same
+/// cycle still finds the old owner. `VsRamOwner` names the stretches where the sub
+/// runs ahead of main, which this keeps clear of.
 #[test]
 fn the_shared_ram_changes_hands_to_the_cycle() {
-    /// A delay of `n` cycles.
-    fn wait(n: usize) -> Vec<u8> {
-        let mut code = Vec::new();
-        if n % 2 == 1 {
-            code.extend([0x85, 0x07]); // STA $07, 3 cycles
-        }
-        code.resize(code.len() + (n - 3 * (n % 2)) / 2, 0xEA);
-        code
-    }
     for gives in [true, false] {
         for phase in 0..8 {
             for read in 0..=6usize {
@@ -524,6 +525,33 @@ fn the_shared_ram_changes_hands_to_the_cycle() {
     }
 }
 
+/// `ASL $4016` writes twice, in consecutive cycles: the byte it read, then that byte
+/// shifted. With no button held both lower bit 1, so the first one gives the RAM
+/// away, and a read in the cycle of the second finds it.
+#[test]
+fn the_first_write_of_an_rmw_gives_the_ram_away() {
+    for phase in 0..8 {
+        for read in 0..=6usize {
+            // LDA #2; STA $4016; LDA #$5A; STA $6000
+            let start = [0xA9, 2, 0x8D, 0x16, 0x40, 0xA9, 0x5A, 0x8D, 0x00, 0x60];
+            let (mut main, mut sub) = (start.to_vec(), start.to_vec());
+            // The first write is in the fifth cycle of the instruction.
+            main.extend(wait(9 + phase));
+            main.extend([0x0E, 0x16, 0x40, 0x4C, 0x40, 0x80]); // ASL $4016; JMP $8040
+            main.resize(0x40, 0xEA);
+            main.extend([0x4C, 0x40, 0x80]);
+            sub.extend(wait(7 + phase + read));
+            sub.extend([0xAD, 0x00, 0x60, 0x85, 0x06, 0xD0, 0xFE]); // LDA $6000; STA $06
+            let mut dual = cabinet(&main, &sub);
+            dual.run_frame();
+            dual.run_frame();
+            let want = if read > 3 { 0x5A } else { 0x60 };
+            let seen = dual.sub().wram()[6];
+            assert_eq!(seen, want, "read in cycle {read} of 0-6, phase {phase}");
+        }
+    }
+}
+
 /// The owner is main's port level, which every cabinet state has carried, so a
 /// state from v3.7.6 loads with the right one. v3.8.0 adds the last levels with
 /// their cycles.
@@ -545,11 +573,18 @@ fn a_state_without_the_owner_takes_it_from_the_port() {
         }
         let state = dual.snapshot();
         let at = state.windows(4).rposition(|w| w == b"OUT1").unwrap();
-        assert_eq!(state.len() - at, 4 + 27);
+        assert_eq!(state.len() - at, 4 + 45);
         // As v3.7.6 wrote it, and as a libretro host pads it.
         let old = state[..at].to_vec();
         let mut padded = old.clone();
         padded.resize(at + 64, 0);
+        // Cut short anywhere inside the tail, it is refused, and nothing changes.
+        let mut other = cabinet(&idle(out), &idle(0));
+        let before = other.snapshot();
+        for len in at + 1..state.len() {
+            assert!(other.restore(&state[..len]).is_err(), "{} bytes", len - at);
+        }
+        assert!(other.snapshot() == before);
         for state in [&state, &old, &padded] {
             let mut back = cabinet(&idle(out), &idle(0));
             back.restore(state).unwrap();

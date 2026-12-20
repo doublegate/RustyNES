@@ -56,8 +56,8 @@ use rustynes_cpu::Bus;
 use rustynes_mappers::{Cartridge, Mapper, MapperError, MapperFrameEvents, RomError};
 use rustynes_ppu::{
     BgSplitState as PpuBgSplitState, ExAttribute as PpuExAttribute, PPU_SNAPSHOT_MIN_VERSION,
-    PPU_SNAPSHOT_VERSION, PaletteInit, Ppu, PpuBus, PpuPalette, PpuRegion, PpuRevision,
-    PpuSnapshotError,
+    PPU_SNAPSHOT_SLIM_FLAG, PPU_SNAPSHOT_VERSION, PaletteInit, Ppu, PpuBus, PpuPalette, PpuRegion,
+    PpuRevision, PpuSnapshotError,
 };
 
 use crate::Cpu2A03Revision;
@@ -501,6 +501,8 @@ pub struct SystemBus {
     vs_4016_bit1_dirty: bool,
     /// v3.8.0 — the cycle of that write.
     vs_4016_cycle: u64,
+    /// v3.8.0 — the write before it, if the wrapper has not seen that one either.
+    vs_4016_first: Option<(u64, bool)>,
     /// Optional non-standard input-device overlay per port (`$4016`/`$4017`).
     /// When a port has `Some(device)`, [`Self::read_port`] returns that
     /// device's byte instead of the standard controller / Four Score serial
@@ -1099,6 +1101,7 @@ impl SystemBus {
             vs_4016_bit1: false,
             vs_4016_bit1_dirty: false,
             vs_4016_cycle: 0,
+            vs_4016_first: None,
             expansion_device: [None, None],
             // v2.3.6: ON by default. See `set_zapper_temporal_light` — the frame
             // model made a Duck Hunt hit impossible.
@@ -2995,10 +2998,14 @@ impl SystemBus {
         }
     }
 
-    /// v3.8.0 — the cycle of the last `$4016` write.
-    #[must_use]
-    pub const fn vs_4016_cycle(&self) -> u64 {
-        self.vs_4016_cycle
+    /// v3.8.0 — [`Self::take_vs_mainsub_edge`] with the cycle of the write, and with
+    /// the write before it where one instruction made both (`ASL $4016`). In order.
+    pub const fn take_vs_out1_writes(&mut self) -> [Option<(u64, bool)>; 2] {
+        let first = self.vs_4016_first.take();
+        match self.take_vs_mainsub_edge() {
+            Some(level) => [first, Some((self.vs_4016_cycle, level))],
+            None => [None, None],
+        }
     }
 
     /// v2.0.0 beta.5 (Vs. `DualSystem`): provision the mapper-99 shared 2 KiB
@@ -3007,8 +3014,7 @@ impl SystemBus {
         self.mapper.enable_vs_dual_wram();
         if self.cart.mapper_id == 99 {
             self.vs_ram = VsRamSite::Shared(VsRamOwner {
-                is_sub: self.vs_is_sub,
-                out1: [(0, false); 3],
+                out1: [(0, false); 5],
             });
         }
     }
@@ -3851,6 +3857,13 @@ impl SystemBus {
                             tag: save_state::tag_string(s.tag),
                             file_version: s.version,
                             chip_supports: PPU_SNAPSHOT_VERSION,
+                        });
+                    }
+                    // The body names its version as well, with the slim flag.
+                    if s.body.first().map(|v| v & !PPU_SNAPSHOT_SLIM_FLAG) != Some(s.version) {
+                        return Err(SnapshotError::SectionInvalid {
+                            tag: save_state::tag_string(s.tag),
+                            reason: "the section and its body name different versions".into(),
                         });
                     }
                     self.ppu.restore(s.body).map_err(|e: PpuSnapshotError| {
@@ -4766,24 +4779,32 @@ impl VsRamSite {
 /// secondary CPU has access and the primary CPU sees open bus. The secondary CPU
 /// has no direct control over access."
 ///
-/// The two consoles run in turns, the sub up to a few cycles behind, so the last
-/// levels are kept with the cycle each was written in: an access is judged by the
-/// level at its own cycle. A write takes effect in the cycle after it. Three
-/// levels are enough: when main has made its third write, the sub is past the
-/// first. Of an instruction that writes twice (`INC $4016`) only the second level
-/// is kept.
+/// The two consoles run in turns, an instruction at a time and the sub normally a
+/// few cycles behind, so the last levels are kept with the cycle each was written
+/// in, and an access is judged by the level at its own cycle. A write takes effect
+/// in the cycle after it. Five levels are enough: two instructions can write four
+/// (`ASL $4016` writes twice), and the sub is then past the one before them.
+///
+/// That is exact as long as the sub has not run ahead of main. It can, by the length
+/// of one instruction, in two places: where a DMA holds the sub (513 cycles for
+/// sprites, 3 or 4 for a sample), and at the end of main's frame, when the wrapper
+/// lets the sub finish its own. A level main writes inside such a stretch reaches
+/// the sub's accesses in it too late.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct VsRamOwner {
-    is_sub: bool,
-    /// `(cycle, level)`, the newest first.
-    out1: [(u64, bool); 3],
+    /// The newest first.
+    out1: VsOut1,
 }
 
+/// The main CPU's last `$4016` bit-1 levels, each with the cycle it was written in.
+pub type VsOut1 = [(u64, bool); 5];
+
 impl VsRamOwner {
-    fn has_access(&self, cycle: u64) -> bool {
+    /// Whether an access in `cycle` by the sub CPU (`is_sub`) or main gets through.
+    fn has_access(&self, cycle: u64, is_sub: bool) -> bool {
         let [.., (_, oldest)] = self.out1;
         let level = self.out1.iter().find(|&&(at, _)| at < cycle);
-        level.map_or(oldest, |&(_, level)| level) != self.is_sub
+        level.map_or(oldest, |&(_, level)| level) != is_sub
     }
 }
 
@@ -4991,7 +5012,7 @@ impl SystemBus {
     /// Whether the RAM answers this CPU now. Only where it is fitted.
     fn vs_ram_answers(&self) -> bool {
         match &self.vs_ram {
-            VsRamSite::Shared(owner) => owner.has_access(self.cycle),
+            VsRamSite::Shared(owner) => owner.has_access(self.cycle, self.vs_is_sub),
             _ => true,
         }
     }
@@ -5022,19 +5043,20 @@ impl SystemBus {
     /// For both buses; wrapper-only.
     pub const fn note_vs_out1(&mut self, cycle: u64, level: bool) {
         if let VsRamSite::Shared(owner) = &mut self.vs_ram {
-            owner.out1 = [(cycle, level), owner.out1[0], owner.out1[1]];
+            owner.out1.rotate_right(1);
+            owner.out1[0] = (cycle, level);
         }
     }
 
     /// The levels [`Self::note_vs_out1`] keeps, for the cabinet's save state.
-    pub(crate) const fn vs_out1(&self) -> Option<[(u64, bool); 3]> {
+    pub(crate) const fn vs_out1(&self) -> Option<VsOut1> {
         match &self.vs_ram {
             VsRamSite::Shared(owner) => Some(owner.out1),
             _ => None,
         }
     }
 
-    pub(crate) const fn set_vs_out1(&mut self, out1: [(u64, bool); 3]) {
+    pub(crate) const fn set_vs_out1(&mut self, out1: VsOut1) {
         if let VsRamSite::Shared(owner) = &mut self.vs_ram {
             owner.out1 = out1;
         }
@@ -5051,7 +5073,9 @@ impl SystemBus {
             (_, Some(_)) => {
                 return Err(SnapshotError::SectionInvalid {
                     tag: save_state::tag_string(save_state::tag::VSR),
-                    reason: "made on a Vs. System, which this is not here".into(),
+                    reason: "holds the RAM of a Vs. System board without its own, which this \
+                             cartridge is not here"
+                        .into(),
                 });
             }
         }
@@ -5118,8 +5142,10 @@ impl SystemBus {
 
     pub(crate) fn is_save_data_dirty(&self) -> Option<bool> {
         match &self.vs_ram {
-            VsRamSite::Bus(_) => None,
-            _ => self.mapper.is_save_data_dirty(),
+            // Written without the board's knowledge (`vs_ram_write`), so its report
+            // would not cover the write. The host compares bytes instead.
+            VsRamSite::Bus(_) | VsRamSite::Board => None,
+            VsRamSite::Elsewhere | VsRamSite::Shared(_) => self.mapper.is_save_data_dirty(),
         }
     }
 
@@ -5518,6 +5544,13 @@ impl Bus for SystemBus {
                 // by the DualSystem wrapper; single-console behavior is
                 // untouched (two dead field writes on non-Vs carts, no
                 // reads).
+                // v3.8.0: a read-modify-write instruction writes twice before the
+                // wrapper looks, and the first write counts too.
+                self.vs_4016_first = if self.vs_4016_bit1_dirty {
+                    Some((self.vs_4016_cycle, self.vs_4016_bit1))
+                } else {
+                    None
+                };
                 self.vs_4016_bit1 = (value & 0x02) != 0;
                 self.vs_4016_bit1_dirty = true;
                 self.vs_4016_cycle = self.cycle;
@@ -7721,17 +7754,67 @@ mod vs_ram_tests {
     /// it was before that cycle.
     #[test]
     fn a_dual_system_access_is_judged_at_its_own_cycle() {
-        let main = VsRamOwner {
-            is_sub: false,
-            out1: [(30, true), (20, false), (10, true)],
+        let owner = VsRamOwner {
+            out1: [(31, true), (30, false), (21, true), (20, false), (10, true)],
         };
-        let sub = VsRamOwner {
-            is_sub: true,
-            ..main
-        };
-        for (cycle, level) in [(11, true), (20, true), (21, false), (30, false), (31, true)] {
-            assert_eq!(main.has_access(cycle), level, "main, {cycle}");
-            assert_eq!(sub.has_access(cycle), !level, "sub, {cycle}");
+        for (cycle, level) in [
+            (5, true),
+            (11, true),
+            (20, true),
+            (21, false),
+            (22, true),
+            (30, true),
+            (31, false),
+            (32, true),
+        ] {
+            assert_eq!(owner.has_access(cycle, false), level, "main, {cycle}");
+            assert_eq!(owner.has_access(cycle, true), !level, "sub, {cycle}");
+        }
+    }
+
+    /// The RAM is written past the board, so a board that tracks changes to its save
+    /// does not see them. None with RAM does today; this one stands for the next.
+    #[test]
+    fn a_tracking_board_is_not_asked_about_it() {
+        struct Tracking(Vec<u8>);
+        impl rustynes_mappers::Mapper for Tracking {
+            fn cpu_read(&mut self, _: u16) -> u8 {
+                0xEA
+            }
+            fn cpu_write(&mut self, _: u16, _: u8) {}
+            fn ppu_read(&mut self, _: u16) -> u8 {
+                0
+            }
+            fn ppu_peek(&self, _: u16) -> u8 {
+                0
+            }
+            fn ppu_write(&mut self, _: u16, _: u8) {}
+            fn current_mirroring(&self) -> rustynes_mappers::Mirroring {
+                rustynes_mappers::Mirroring::Vertical
+            }
+            fn save_state(&self) -> Vec<u8> {
+                Vec::new()
+            }
+            fn load_state(&mut self, _: &[u8]) -> Result<(), rustynes_mappers::MapperError> {
+                Ok(())
+            }
+            fn sram(&self) -> &[u8] {
+                &self.0
+            }
+            fn sram_mut(&mut self) -> &mut [u8] {
+                &mut self.0
+            }
+            fn is_save_data_dirty(&self) -> Option<bool> {
+                Some(false)
+            }
+        }
+        for (vs, report) in [(true, None), (false, Some(false))] {
+            let (cart, _) = rustynes_mappers::parse(&image(1, vs, true)).unwrap();
+            let board = alloc::boxed::Box::new(Tracking(alloc::vec![0; 0x2000]));
+            let mut bus = super::SystemBus::from_cart_and_mapper(cart, board, 44_100);
+            bus.cpu_write(0x6001, 0x5A);
+            assert_eq!(bus.save_data()[1], if vs { 0x5A } else { 0 });
+            assert_eq!(bus.is_save_data_dirty(), report, "Vs. System: {vs}");
         }
     }
 

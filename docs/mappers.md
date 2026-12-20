@@ -239,7 +239,8 @@ wiki's "Vs. System" page:
   bus. The secondary CPU has no direct control over access." Until v3.8.0 both had
   it at all times. The RAM changes hands in the cycle after the write. The two
   consoles run in turns, a few cycles apart, so each access is judged by the level
-  in its own cycle.
+  in its own cycle. A change main makes while a DMA holds the sub, or as main's
+  frame ends, can reach the sub up to that stretch too late.
 - "There's a holder for two AA batteries to provide battery backup for this RAM
   only." An image with the header's battery bit saves it. The save of an MMC1 image
   stays 8 KiB, so older files load and nothing in them is lost; only the first 2
@@ -247,7 +248,7 @@ wiki's "Vs. System" page:
 - **Save states** carry it in a `VSR` section where it is the bus's own. A state
   from v3.7.6 or earlier has none, and the RAM starts at zero; the window was open
   bus there. Elsewhere the board's section holds it as before. A DualSystem state
-  ends with main's last three bit-1 levels and their cycles; an older one takes the
+  ends with main's last five bit-1 levels and their cycles; an older one takes the
   level its latch byte has always carried.
 
 ### Save-state versions

@@ -370,8 +370,10 @@ impl Nes {
         self.bus.ram.as_mut()
     }
 
-    /// Returns a reference to the cartridge SRAM (if any), or on a Vs. System to
-    /// the 2 KiB of its CPU board (v3.8.0; not on mapper 99).
+    /// Returns a reference to the cartridge SRAM (if any), or to the
+    /// 2 KiB of a Vs. System's CPU board where the cartridge has none (v3.8.0). Where
+    /// it has some, as an MMC1's 8 KiB, the game reaches the first 2 KiB. Empty for
+    /// the two consoles of a `DualSystem`, whose RAM is shared.
     pub fn sram(&self) -> &[u8] {
         self.bus.sram()
     }
@@ -4433,6 +4435,27 @@ mod tests {
         rom[7] = 0x09; // bits 2-3 = 10 (NES 2.0), bits 0-1 = 01 (Vs. System)
         rom[13] = vs_ppu_low_nibble & 0x0F;
         rom
+    }
+
+    /// The PPU's section and its body each name a version. Two are read since v3.8.0,
+    /// so they have to agree.
+    #[test]
+    fn a_ppu_section_that_disagrees_with_its_body_is_refused() {
+        let mut nes = Nes::from_rom(&synth_nrom(16, 8)).unwrap();
+        for mut state in [nes.snapshot(), {
+            let mut slim = Vec::new();
+            nes.snapshot_core_into(&mut slim);
+            slim
+        }] {
+            nes.restore(&state).unwrap();
+            let at = state.windows(4).position(|w| w == b"PPU ").unwrap() + 4;
+            assert_eq!(state[at], rustynes_ppu::PPU_SNAPSHOT_VERSION);
+            state[at] = rustynes_ppu::PPU_SNAPSHOT_MIN_VERSION;
+            assert!(matches!(
+                nes.restore(&state),
+                Err(SnapshotError::SectionInvalid { .. })
+            ));
+        }
     }
 
     #[test]
