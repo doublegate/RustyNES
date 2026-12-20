@@ -431,17 +431,18 @@ controllers `getbranchinput` returns; what a merge does exactly is in
 -- is applied after this frame's callbacks, so read the result in a later frame.
 tastudio:mergebranch(2, 1, 5400, 7200)
 
--- Every difference that is left, one page of at most 4,096 runs per frame: the
--- console takes 8,192 lines a frame and drops the rest.
-local from, frames = 0, 0
+-- Every difference that is left, one page of at most 4,096 runs per frame. The
+-- runs are kept in a table: the console shows the last 500 lines only.
+local from, frames, all = 0, 0, {}
 emu.onFrame(function()
   frames = frames + 1
   if frames < 2 or not from then return end
   local runs, more = tastudio:diffbranches(1, 2, from)
   for _, run in ipairs(runs or {}) do
-    emu.log(run.first .. '-' .. run.last)
+    all[#all + 1] = run.first .. '-' .. run.last
   end
   from = more
+  if not from then emu.log(#all .. ' runs differ, the first is ' .. (all[1] or 'none')) end
 end)
 ```
 
