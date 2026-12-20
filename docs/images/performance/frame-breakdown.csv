@@ -1,0 +1,8 @@
+# docs/performance.md, "v2.3.1 — where a frame actually goes": nestest, 1500 frames, share of frame by source file
+subsystem,percent_of_frame
+PPU (rustynes-ppu),52.1
+APU (rustynes-apu),18.7
+CPU (rustynes-cpu),10.1
+Bus / scheduler coupling,9.9
+std inlined at emulator call sites,6.7
+Mappers,2.5

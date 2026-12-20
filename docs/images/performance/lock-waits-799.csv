@@ -1,0 +1,9 @@
+# Commit 1bb43fc2 (#799), "let the window have the emulator lock between frames":
+# longest wait for one emulator lock, two threads, the loop's own frame functions, optimized, six seconds each.
+# A range is given as low,high; a single figure has low == high.
+case,low_seconds,high_seconds
+v3.7.6 in fast-forward,20.1,20.1
+before the change: fast-forward,24.8,24.8
+before the change: a race in fast-forward,7.6,7.6
+before the change: machine behind,1.0,1.6
+with the hand-over (1 to 4 turns of 3.87 ms),0.00387,0.01548
