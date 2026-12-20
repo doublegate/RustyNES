@@ -44,8 +44,8 @@ crates/rustynes-test-harness/tests/extra_scanlines.rs	Mesen	record	prose about c
 crates/rustynes-test-harness/tests/irq_trace_fixture.rs	Mesen	comparison	an environment variable of our own oracle script
 crates/rustynes-test-harness/tests/mmc3_r1r2_phase_probe.rs	higan/ares	comparison	asks where another filter's output could differ; nothing is implemented from it
 crates/rustynes-test-harness/tests/ppu_state_trace_fixture.rs	Mesen	comparison	an event of the oracle's Lua interface
-crates/rustynes-test-harness/tests/vs_dualsystem.rs	MAME	record	describes vs_dualsystem.rs; its MAME question is listed there
-crates/rustynes-test-harness/tests/vs_dualsystem.rs	Mesen	record	describes vs_dualsystem.rs; its MAME question is listed there
+crates/rustynes-test-harness/tests/vs_dualsystem.rs	MAME	record	describes crates/rustynes-core/src/vs_dualsystem.rs, which is attributed there
+crates/rustynes-test-harness/tests/vs_dualsystem.rs	Mesen	record	describes crates/rustynes-core/src/vs_dualsystem.rs, which is attributed there
 docs/STATUS.md	FCEUX	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	GeraNES	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	MAME	record	the status log: release notes and feature lists about code attributed where it lives

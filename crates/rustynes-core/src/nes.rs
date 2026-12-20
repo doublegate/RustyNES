@@ -7602,6 +7602,34 @@ mod tests {
         }
     }
 
+    /// "Write $00 to all sound registers $4000-$4013" before INIT: a song that only
+    /// starts the notes does not play them at the volume of the one before.
+    #[test]
+    fn an_nsfs_sound_registers_are_cleared_before_every_init() {
+        // INIT, for song 0 only: pulse 1, noise and the DAC loud. For all: pulse 1's
+        // period, and the length counters of both.
+        let init = [
+            0xC9, 0x00, 0xD0, 0x14, 0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0x3F, 0x8D, 0x0C, 0x40,
+            0xA9, 0x05, 0x8D, 0x0E, 0x40, 0xA9, 0x55, 0x8D, 0x11, 0x40, 0xA9, 0xFD, 0x8D, 0x02,
+            0x40, 0xA9, 0x08, 0x8D, 0x03, 0x40, 0x8D, 0x0F, 0x40, 0x60,
+        ];
+        let mut nes = Nes::from_nsf(&nsf_of(&init, &[0x60], &[])).expect("an NSF");
+        for (song, loud) in [(0, true), (1, false), (0, true), (2, false)] {
+            nes.nsf_set_song(song);
+            // INIT has run, and the envelopes it started have run down from 15.
+            play_frames(&mut nes, 4);
+            let mut peak = [0; 3];
+            for _ in 0..20 {
+                nes.run_frame();
+                let now = nes.apu_snapshot();
+                for (peak, now) in peak.iter_mut().zip([now.pulse1, now.noise, now.dmc]) {
+                    *peak = (*peak).max(now);
+                }
+            }
+            assert_eq!(peak.map(|p| p > 0), [loud; 3], "song {song}: {peak:?}");
+        }
+    }
+
     /// A PAL tune's pitch tables are for the PAL console's clock. A dual one plays
     /// on either; bit 0 is then "a preference".
     #[test]

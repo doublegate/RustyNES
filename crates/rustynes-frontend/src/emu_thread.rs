@@ -1252,11 +1252,10 @@ mod tests {
                     let input = SharedInput::default();
                     let present = crate::present_buffer::PresentBuffer::new();
                     while !stop.load(Ordering::Acquire) {
-                        if drive_frame_advance(&emu, None, &input, &control, &present)
-                            == Drove::Nothing
-                        {
-                            std::thread::yield_now();
-                        }
+                        drive_frame_advance(&emu, None, &input, &control, &present);
+                        // The lock is not a fair one: without a pause this thread
+                        // can take it again for minutes while a test waits for it.
+                        std::thread::sleep(std::time::Duration::from_micros(50));
                     }
                 })
             };

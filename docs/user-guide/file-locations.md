@@ -121,7 +121,8 @@ is empty.
 Alongside `saves/`, the data directory also gains sibling folders as you
 use the corresponding features: `cheats/<rom_sha256>.toml` (Game Genie +
 raw RAM cheats), `movies/` (`.rnm` TAS recordings), `fds-saves/`
-(writable `.fds.sav` disk images), and — with the RetroAchievements
+(writable `.fds.sav` disk images), `races/<rom_sha256>/` and `ghost-maps/` (the runs
+and challenges [ghost racing](../ghost-racing.md) keeps, and its maps), and — with the RetroAchievements
 feature built — `ra-progress/`. Each is created on demand.
 
 ### In the browser

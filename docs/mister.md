@@ -113,7 +113,7 @@ slack on any of the four timing corners, an unchanged warning set, and a
 datecode that agrees with HEAD. `BUILD_DATE` is a constant in the design, so a
 compile on a new day is a new placement; the fitter seed is pinned per release
 (per build from v3.8.0 on) and each build is compiled twice from a clean database and required to be
-byte-identical (`scripts/double-compile.sh`). The pinned seed, the margins and
+byte-identical (`scripts/double-compile.sh`). The pinned seeds, the margins and
 each file's md5 are in that release's notes, here (`.github/release-notes/`) and
 in the sibling's `README.md` and `CHANGELOG.md`.
 

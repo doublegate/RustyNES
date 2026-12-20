@@ -19,7 +19,7 @@ RustyNES employs a comprehensive testing strategy combining unit tests, integrat
 
 ### Testing Goals
 
-- **AccuracyCoin 147/147 (100.00%)**, on the catalog re-synced to upstream `a4807f1` in v3.7.3; it read 146/146 from v3.1.0, on `f5f41dc2` (146 scored tests); the 144/144 reported from v2.6.18 to v3.0.1 was overstated, because the older ROM's `Misaligned OAM behavior` fail path fell through to a pass and hid a real failure. It read 144/144 from v2.6.18, on the catalog re-synced at v2.6.17 (144 assigned tests). It read 139/139 before the v2.0.1 re-sync grew it to 141, and 141/141 from v2.0.3
+- **AccuracyCoin 147/147 (100.00%)**, on the catalog re-synced to upstream `a4807f1` in v3.7.3; first reached in v3.6.2, on `66e87112` (147 scored tests). It read 146/146 from v3.1.0, on `f5f41dc2` (146); the 144/144 reported from v2.6.18 to v3.0.1 was overstated, because the older ROM's `Misaligned OAM behavior` fail path fell through to a pass and hid a real failure. It read 144/144 from v2.6.18, on the catalog re-synced at v2.6.17 (144 assigned tests). It read 139/139 before the v2.0.1 re-sync grew it to 141, and 141/141 from v2.0.3
 - **Unit test coverage** for all components
 - **Integration tests** for component interactions
 - **Regression tests** for mapper edge cases (265 mapper families)

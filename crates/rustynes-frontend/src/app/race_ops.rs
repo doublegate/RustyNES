@@ -7,6 +7,8 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+#[cfg(feature = "race-online")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
@@ -51,6 +53,10 @@ enum Done {
 /// The app's racing state that is not the race.
 #[derive(Default)]
 pub(super) struct RaceUi {
+    /// The player lets the service be used: looked at by a job that is about to
+    /// send a run.
+    #[cfg(feature = "race-online")]
+    online: Arc<AtomicBool>,
     /// The game the rest describes.
     rom: Option<[u8; 32]>,
     /// The console it was installed on ([`crate::emu::EmuCore::installs`]).
@@ -247,6 +253,8 @@ impl App {
         let mut worker = std::mem::take(&mut self.race_ui.worker);
         worker.forget();
         self.race_ui = RaceUi {
+            #[cfg(feature = "race-online")]
+            online: Arc::clone(&self.race_ui.online),
             rom,
             install,
             worker,
@@ -856,6 +864,8 @@ impl App {
         match req {
             OnlineRequest::Enable(on) => {
                 self.config.race.online = on;
+                // A run being checked on the worker is then not sent.
+                self.race_ui.online.store(on, Ordering::Release);
                 self.save_config_or_warn();
                 return;
             }
@@ -920,9 +930,11 @@ impl App {
             OnlineRequest::Submit => {
                 let last = self.emu.lock().race.last().cloned();
                 let name = self.config.race.display_name.clone();
+                let allowed = Arc::clone(&self.race_ui.online);
+                allowed.store(true, Ordering::Release); // the gate above was passed
                 if let Some(r) = last {
                     self.race_job(move || {
-                        online::submit(&base, &rom, &name, &r)
+                        online::submit(&base, &rom, &name, &r, &allowed)
                             .map(|()| Done::Said("Run sent".to_string()))
                     });
                 }

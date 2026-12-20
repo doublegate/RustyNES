@@ -16,6 +16,7 @@
 //! the run, the challenge and this version to share one emulation epoch.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rustynes_core::{EMULATION_EPOCH, Movie};
@@ -200,7 +201,21 @@ pub fn checked_run(base: &str, rom: &[u8], c: &Challenge, e: &Entry) -> Result<G
 /// # Errors
 ///
 /// The reason it was not sent, in words.
-pub fn submit(base: &str, rom: &[u8], name: &str, result: &RaceResult) -> Result<(), String> {
+pub fn submit(
+    base: &str,
+    rom: &[u8],
+    name: &str,
+    result: &RaceResult,
+    allowed: &AtomicBool,
+) -> Result<(), String> {
+    // The check takes a while, and the player can turn the service off meanwhile.
+    let still_on = || {
+        if allowed.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err("Online challenges were turned off, so the run was not sent".to_string())
+        }
+    };
     if !service::valid_name(name) {
         return Err(
             "choose a display name first: 1 to 16 letters, digits, spaces, _ and -".to_string(),
@@ -225,6 +240,7 @@ pub fn submit(base: &str, rom: &[u8], name: &str, result: &RaceResult) -> Result
     let frames = verify_run(rom, c, &movie)?;
     // A challenge file can have been edited. A run from another seed would stand
     // on the board and be rejected by everyone who checks it.
+    still_on()?;
     let seed = service::fetch_board_seed(base, &board, TIMEOUT).map_err(|e| e.to_string())?;
     if c.start != ChallengeStart::Seed(seed) {
         return Err(
@@ -233,6 +249,7 @@ pub fn submit(base: &str, rom: &[u8], name: &str, result: &RaceResult) -> Result
                 .to_string(),
         );
     }
+    still_on()?;
     service::submit_run(base, &board, name, frames, &run, TIMEOUT)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -402,6 +419,45 @@ mod tests {
         server.join().expect("served");
     }
 
+    static ON: AtomicBool = AtomicBool::new(true);
+
+    /// Turning the service off while a run is being checked, or while its seed is
+    /// being asked for, keeps the run here.
+    #[test]
+    fn a_run_is_not_sent_once_the_service_is_turned_off() {
+        let r = challenge_run();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let base = format!("http://{}", listener.local_addr().expect("bound"));
+        listener.set_nonblocking(true).expect("set");
+        let asked = |l: &TcpListener| l.accept().is_ok();
+        let e = submit(&base, &rom(), "Ada", &r, &AtomicBool::new(false)).expect_err("off");
+        assert!(e.contains("turned off"), "{e}");
+        assert!(!asked(&listener), "not even the seed is asked for");
+
+        listener.set_nonblocking(false).expect("set");
+        let allowed = Arc::new(AtomicBool::new(true));
+        let off = Arc::clone(&allowed);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().expect("a request");
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).expect("reads");
+            off.store(false, Ordering::Release);
+            let seed = r#"{"seed":"000000000000002a","results":[]}"#;
+            write!(
+                s,
+                "HTTP/1.1 200 x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{seed}",
+                seed.len()
+            )
+            .expect("writes");
+            listener
+        });
+        let e = submit(&base, &rom(), "Ada", &r, &allowed).expect_err("off");
+        assert!(e.contains("turned off"), "{e}");
+        let listener = server.join().expect("served");
+        listener.set_nonblocking(true).expect("set");
+        assert!(!asked(&listener), "the run was not sent");
+    }
+
     /// What the service would refuse is said before anything is sent, and so is a
     /// seed that is not the challenge's.
     #[test]
@@ -427,11 +483,11 @@ mod tests {
             movie.frames.push(input);
         }
         busy.movie = Arc::new(movie);
-        let e = submit(&base, &rom(), "Ada", &busy).expect_err("too much input");
+        let e = submit(&base, &rom(), "Ada", &busy, &ON).expect_err("too much input");
         assert!(e.contains("32 KiB"), "{e}");
-        let e = submit(&base, &rom(), "Ada", &r).expect_err("another seed");
+        let e = submit(&base, &rom(), "Ada", &r, &ON).expect_err("another seed");
         assert!(e.contains("different seed"), "{e}");
-        submit(&base, &rom(), "Ada", &r).expect("sent");
+        submit(&base, &rom(), "Ada", &r, &ON).expect("sent");
         let asked = server.join().expect("served");
         assert!(asked[0].starts_with("GET /challenge/results?") && asked[1].starts_with("GET "));
         assert!(asked[2].starts_with("POST /challenge/results?"));
@@ -515,7 +571,7 @@ mod tests {
         let answer = format!(r#"{{"id":"{}"}}"#, "0f".repeat(16)).into_bytes();
         let seed = br#"{"seed":"000000000000002a","results":[]}"#.to_vec();
         let (base, server) = serve(vec![(200, seed), (200, answer)]);
-        submit(&base, &rom(), "Ada", &r).expect("sent");
+        submit(&base, &rom(), "Ada", &r, &ON).expect("sent");
         let line = &server.join().expect("served")[1];
         assert!(
             line.starts_with("POST /challenge/results?id=r-ABCD2345&"),
@@ -528,7 +584,7 @@ mod tests {
 
         // None of these reaches the network: the server above is gone.
         let refused = |name: &str, r: &RaceResult, why: &str| {
-            let e = submit(&base, &rom(), name, r).expect_err(why);
+            let e = submit(&base, &rom(), name, r, &ON).expect_err(why);
             assert!(e.contains(why), "{e}");
         };
         refused("", &r, "display name");
@@ -564,7 +620,7 @@ mod tests {
         let joined = join(&base, &sha, &id).expect("joined");
         assert_eq!(joined, made, "both entrants hold the same challenge");
         let r = run_challenge(Arc::new(joined), 0);
-        submit(&base, &rom(), "Live test", &r).expect("sent");
+        submit(&base, &rom(), "Live test", &r, &ON).expect("sent");
         let list = board(&base, &made).expect("listed");
         let rows = list.rows(Some(&made));
         assert_eq!(rows.len(), 1);
