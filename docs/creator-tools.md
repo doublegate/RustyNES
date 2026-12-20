@@ -8,14 +8,22 @@ and, where they read the emulator, read-only against the deterministic core (the
 overlay never advances emulator-visible state). Most are surfaced from the **Tools**
 and **Debug** menus.
 
+![Blueprint-style drawing of the three tool paths. MCP: an AI agent speaks JSON-RPC over stdio to rustynes-mcp, whose calls go through one Mutex around a session with its own headless console; read-only and machine-changing tools are listed. DAP: an editor talks over stdio to a dap-reader thread, a dap-session thread that owns the engine, and the calling thread that writes replies. GDB: a client over loopback TCP to a gdb-reader thread and the stub on the calling thread; memory and register writes answer E01. None of them reaches the desktop window's game.](images/tool-paths/tool-paths-blueprint.svg)
+
+The drawing shows how the three programmable front ends reach a console; [mcp-server.md](mcp-server.md) and [dap-debugger.md](dap-debugger.md) describe each.
+
 ## Debugger
 
-A Mesen2-style debugging overlay (toggle with `` ` ``) layers chip-inspection
-panels over the running game: CPU (registers + disassembly), PPU, OAM, APU,
-Memory (+ a Memory Compare), Mapper, an execution Trace, Watches, Events, and an
-NSF panel. Chip panels need `&mut Nes` and a per-frame core poll, so they render
-only while the overlay is visible. See [`frontend.md`](frontend.md) §
-Chip panels vs tool panels and [`user-guide/debugger.md`](user-guide/debugger.md).
+Mesen2-style chip-inspection panels open from the **Debug** menu, each in its
+own window over the running game: **Chip State** (CPU registers and
+disassembly, PPU, APU, OAM, Mapper), **Memory** (Memory, Memory Compare) and
+**Execution** (Trace Logger, Watch / Breakpoints, Event Viewer, Lua Script).
+Opening one forces the overlay that hosts them visible; chip panels need
+`&mut Nes` and a per-frame core poll, so they render only while it is. (The
+backtick key toggled the debugger overlay until v1.7.0; it now toggles the
+status-bar RetroAchievements read-out. The NSF player is under **Tools**.) See
+[`frontend.md`](frontend.md#chip-panels-vs-tool-panels) and
+[`user-guide/debugger.md`](user-guide/debugger.md).
 
 ## Cheats & Game Genie
 
@@ -62,8 +70,9 @@ non-controller input (`extra` is `None`) and leaves the machine's devices and
 disk as they are, so it cannot unplug a Zapper or eject a disk. The TAStudio
 project file (`.rnmproj`) keeps the whole frame since its version 2 (players 3
 and 4 included); a version-1 project still loads, with players 1 and 2 only.
-Version 3 (v3.8.0) adds the branch tree; older projects load with every branch a
-root.
+Version 3 (v3.8.0) adds the branch tree, with a diff and a merge between any
+two timelines ([`frontend.md`](frontend.md#v380--the-branch-tree)); older
+projects load with every branch a root.
 A project is refused when its file exceeds 1 GiB (since v3.5.1), and when its
 input logs and markers, every branch included, would decode to more than
 1 GiB of memory (since v3.6.1; checked from the declared counts before any
@@ -72,6 +81,26 @@ record is decoded).
 `rustynes verify` catches a divergent replay after the fact, because its
 attestation folds in the input (controller and non-controller) and the video
 the run produced.
+
+## Ghost racing (v3.8.0)
+
+**Tools → Ghost Race** records a run and races it, or a `.rnm` movie of the
+same game, as a translucent ghost that plays beside your run frame for frame.
+Desktop only. See [Ghost racing](ghost-racing.md).
+
+## Homebrew development (v3.6.0 and later)
+
+- **`rustynes test-rom`** (v3.8.0) runs a ROM headless for a project's CI: Lua
+  assertions and golden hashes of the picture and the audio, with a GitHub
+  Action. See [Testing homebrew in CI](homebrew-ci.md).
+- **`rustynes hazards`** (v3.8.0) runs a ROM from several power-on states and
+  reports a read that depends on uninitialised RAM, open bus or the clock
+  alignment. See [the power-on hazard finder](hazards.md).
+- **`rustynes-dap`** (v3.6.0) debugs a cc65 or llvm-mos program in its C source
+  from an editor, and offers a read-only GDB stub. See
+  [the source-level debugger](dap-debugger.md).
+- **`rustynes-mcp`** (v3.5.0) serves one ROM to a Model Context Protocol client,
+  with forks and replayable movies. See [the MCP server](mcp-server.md).
 
 ## Scripting (Lua)
 

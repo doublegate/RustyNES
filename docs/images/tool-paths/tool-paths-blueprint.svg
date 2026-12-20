@@ -1,0 +1,244 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- v3.8.0. Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet src/FACTS-tools.txt and the style sheets in src/, nothing else; every label checked against the fact sheet, corrections by hand. -->
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1400" height="900" viewBox="0 0 1400 900"
+     font-family="Inter, Helvetica, Arial, sans-serif">
+  <title>Tool paths: MCP, DAP and GDB (RustyNES v3.8.0)</title>
+  <desc>Engineering blueprint showing how RustyNES v3.8.0 debugging and automation tools (MCP server in rustynes-mcp, DAP debugger and GDB stub in rustynes-dap) each own a separate headless Nes instance without reaching the desktop window's game.</desc>
+
+  <defs>
+    <!-- Blueprint 20px minor grid and 100px major grid -->
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1d4a75" stroke-width="1"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#1d4a75" stroke-width="2"/>
+    </pattern>
+
+    <!-- Arrowhead markers -->
+    <marker id="arrow-white" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e8eef6"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#7fc8ff"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#ffd27f"/>
+    </marker>
+  </defs>
+
+  <!-- Background and blueprint grid -->
+  <rect x="0" y="0" width="1400" height="900" fill="#0b2a4a"/>
+  <rect x="0" y="0" width="1400" height="900" fill="url(#grid-major)"/>
+
+  <!-- Outer blueprint drawing border -->
+  <rect x="20" y="20" width="1360" height="860" fill="none" stroke="#e8eef6" stroke-width="1.5"/>
+
+  <!-- Top header band -->
+  <line x1="20" y1="76" x2="1380" y2="76" stroke="#7fc8ff" stroke-width="1.5"/>
+  <text x="40" y="55" font-size="20" font-weight="700" fill="#e8eef6">TOOL PATHS: MCP, DAP AND GDB</text>
+  <text x="1360" y="54" text-anchor="end" font-size="13" fill="#7fc8ff">Three separate tool paths — each owns its own headless Nes; none reaches the desktop window's game</text>
+
+  <!-- =================================================================== -->
+  <!-- LANE 1: MCP SERVER (crate rustynes-mcp, ADR 0048)                   -->
+  <!-- =================================================================== -->
+  <g id="lane-mcp">
+    <rect x="36" y="92" width="1328" height="272" fill="#0d3156" fill-opacity="0.65" stroke="#7fc8ff" stroke-width="1.5"/>
+    <line x1="36" y1="126" x2="1364" y2="126" stroke="#1d4a75" stroke-width="1.5"/>
+    <text x="52" y="114" font-size="15" font-weight="700" fill="#7fc8ff">1. MCP SERVER</text>
+    <text x="196" y="114" font-size="13" fill="#e8eef6">crate rustynes-mcp  |  ADR 0048</text>
+
+    <!-- MCP Client -->
+    <rect x="52" y="156" width="164" height="76" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="134" y="188" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">MCP Client</text>
+    <text x="134" y="212" text-anchor="middle" font-size="13" fill="#7fc8ff">(AI agent)</text>
+
+    <!-- Arrow: MCP Client -> rustynes-mcp -->
+    <line x1="216" y1="194" x2="348" y2="194" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-white)"/>
+    <text x="282" y="178" text-anchor="middle" font-size="13" fill="#7fc8ff">JSON-RPC</text>
+    <text x="282" y="216" text-anchor="middle" font-size="13" fill="#7fc8ff">over stdio</text>
+
+    <!-- rustynes-mcp runtime -->
+    <rect x="354" y="144" width="254" height="100" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="481" y="170" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">rustynes-mcp</text>
+    <text x="481" y="194" text-anchor="middle" font-size="13" fill="#e8eef6">tokio runtime on 1 thread</text>
+    <text x="481" y="218" text-anchor="middle" font-size="13" fill="#7fc8ff">tools/call in spawn_blocking</text>
+
+    <!-- Arrow: rustynes-mcp -> Mutex<Session> -->
+    <line x1="608" y1="194" x2="696" y2="194" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-white)"/>
+    <text x="652" y="178" text-anchor="middle" font-size="13" fill="#e8eef6">all tools</text>
+
+    <!-- Mutex<Session> + Session -->
+    <rect x="702" y="138" width="314" height="112" fill="#0b2a4a" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="859" y="159" text-anchor="middle" font-size="14" font-weight="700" fill="#ffd27f">Mutex&lt;Session&gt;</text>
+    <rect x="718" y="172" width="282" height="66" fill="#0d3156" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="859" y="196" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">Session: headless Nes</text>
+    <text x="859" y="220" text-anchor="middle" font-size="13" fill="#7fc8ff">owns Nes, forks, breakpoints</text>
+
+    <!-- Arrow: mcp-realtime -> Mutex<Session> -->
+    <line x1="1112" y1="194" x2="1022" y2="194" stroke="#ffd27f" stroke-width="1.5" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+    <text x="1067" y="178" text-anchor="middle" font-size="13" fill="#ffd27f">lock</text>
+    <text x="1067" y="216" text-anchor="middle" font-size="13" fill="#ffd27f">1/frame</text>
+
+    <!-- mcp-realtime thread -->
+    <rect x="1112" y="138" width="236" height="112" fill="#0b2a4a" stroke="#ffd27f" stroke-width="1.5" stroke-dasharray="6,4"/>
+    <text x="1230" y="163" text-anchor="middle" font-size="14" font-weight="700" fill="#ffd27f">mcp-realtime</text>
+    <text x="1230" y="187" text-anchor="middle" font-size="13" fill="#e8eef6">started by "resume"</text>
+    <text x="1230" y="209" text-anchor="middle" font-size="13" fill="#e8eef6">takes lock once a frame</text>
+    <text x="1230" y="231" text-anchor="middle" font-size="13" fill="#e8eef6">and sleeps unlocked</text>
+
+    <!-- Read-only tools box -->
+    <rect x="52" y="264" width="740" height="84" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="68" y="288" font-size="13" font-weight="700" fill="#7fc8ff">Read-only tools:</text>
+    <text x="68" y="312" font-size="13" fill="#e8eef6">info, read_memory, cpu_state, screenshot, nametable, oam, observe,</text>
+    <text x="68" y="334" font-size="13" fill="#e8eef6">breakpoint_list, fork_diff, movie_export</text>
+
+    <!-- State-changing tools box -->
+    <rect x="812" y="264" width="536" height="84" fill="#0b2a4a" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="828" y="288" font-size="13" font-weight="700" fill="#ffd27f">Change machine (refused while running in real time):</text>
+    <text x="828" y="312" font-size="13" fill="#e8eef6">reset, step_frames, step_instructions, write_ram,</text>
+    <text x="828" y="334" font-size="13" fill="#e8eef6">fork_adopt</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- LANE 2: DAP DEBUGGER (crate rustynes-dap, ADR 0049)                 -->
+  <!-- =================================================================== -->
+  <g id="lane-dap">
+    <rect x="36" y="380" width="1328" height="188" fill="#0d3156" fill-opacity="0.65" stroke="#7fc8ff" stroke-width="1.5"/>
+    <line x1="36" y1="414" x2="1364" y2="414" stroke="#1d4a75" stroke-width="1.5"/>
+    <text x="52" y="402" font-size="15" font-weight="700" fill="#7fc8ff">2. DAP DEBUGGER</text>
+    <text x="216" y="402" font-size="13" fill="#e8eef6">crate rustynes-dap  |  ADR 0049  |  cc65 / llvm-mos homebrew source-level debugging</text>
+
+    <!-- Editor (DAP Client) -->
+    <rect x="52" y="430" width="180" height="122" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="142" y="484" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">Editor</text>
+    <text x="142" y="508" text-anchor="middle" font-size="13" fill="#7fc8ff">Debug Adapter Protocol</text>
+
+    <!-- Upper path: Editor -> dap-reader -> dap-session -->
+    <line x1="232" y1="456" x2="356" y2="456" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-white)"/>
+    <text x="294" y="440" text-anchor="middle" font-size="13" fill="#7fc8ff">stdio</text>
+    <text x="294" y="476" text-anchor="middle" font-size="13" fill="#e8eef6">requests</text>
+
+    <rect x="362" y="426" width="230" height="60" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="477" y="450" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">dap-reader</text>
+    <text x="477" y="472" text-anchor="middle" font-size="13" fill="#7fc8ff">thread: reads requests</text>
+
+    <line x1="592" y1="456" x2="732" y2="456" stroke="#7fc8ff" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <text x="662" y="440" text-anchor="middle" font-size="13" fill="#7fc8ff">channel</text>
+
+    <!-- Lower path: dap-session -> calling thread -> Editor -->
+    <line x1="738" y1="528" x2="598" y2="528" stroke="#7fc8ff" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <text x="668" y="512" text-anchor="middle" font-size="13" fill="#7fc8ff">channel (1,024)</text>
+    <text x="668" y="550" text-anchor="middle" font-size="13" fill="#e8eef6">replies &amp; events</text>
+
+    <rect x="362" y="500" width="230" height="58" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="477" y="524" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">calling thread</text>
+    <text x="477" y="545" text-anchor="middle" font-size="13" fill="#7fc8ff">writes to stdout</text>
+
+    <line x1="362" y1="528" x2="238" y2="528" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-white)"/>
+    <text x="300" y="512" text-anchor="middle" font-size="13" fill="#7fc8ff">stdout</text>
+
+    <!-- dap-session thread -->
+    <rect x="738" y="430" width="610" height="122" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="756" y="458" font-size="14" font-weight="700" fill="#e8eef6">dap-session thread</text>
+    <text x="756" y="484" font-size="13" fill="#e8eef6">Looks for requests every frame</text>
+    <text x="756" y="506" font-size="13" fill="#e8eef6">and at each hook</text>
+    <text x="756" y="534" font-size="13" fill="#7fc8ff">Owns Engine and its own Nes</text>
+
+    <rect x="1092" y="448" width="240" height="86" fill="#0d3156" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="1212" y="482" text-anchor="middle" font-size="14" font-weight="700" fill="#ffd27f">Engine</text>
+    <text x="1212" y="506" text-anchor="middle" font-size="13" fill="#e8eef6">owns its own headless Nes</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- LANE 3: GDB STUB (same crate rustynes-dap)                          -->
+  <!-- =================================================================== -->
+  <g id="lane-gdb">
+    <rect x="36" y="584" width="1328" height="180" fill="#0d3156" fill-opacity="0.65" stroke="#7fc8ff" stroke-width="1.5"/>
+    <line x1="36" y1="618" x2="1364" y2="618" stroke="#1d4a75" stroke-width="1.5"/>
+    <text x="52" y="606" font-size="15" font-weight="700" fill="#7fc8ff">3. GDB STUB</text>
+    <text x="176" y="606" font-size="13" fill="#e8eef6">same crate rustynes-dap  |  DAP and GDB change only run state: run, pause, step, breakpoints</text>
+
+    <!-- GDB Client -->
+    <rect x="52" y="640" width="180" height="96" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="142" y="682" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">GDB Client</text>
+    <text x="142" y="706" text-anchor="middle" font-size="13" fill="#7fc8ff">GDB remote protocol</text>
+
+    <!-- Arrow: GDB Client -> gdb-reader -->
+    <line x1="232" y1="688" x2="392" y2="688" stroke="#e8eef6" stroke-width="1.5" marker-end="url(#arrow-white)"/>
+    <text x="312" y="670" text-anchor="middle" font-size="13" fill="#7fc8ff">loopback TCP only</text>
+
+    <!-- gdb-reader thread -->
+    <rect x="398" y="644" width="206" height="88" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="501" y="680" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">gdb-reader</text>
+    <text x="501" y="704" text-anchor="middle" font-size="13" fill="#7fc8ff">thread: passes packets</text>
+
+    <!-- Arrow: gdb-reader -> GDB stub -->
+    <line x1="604" y1="688" x2="732" y2="688" stroke="#7fc8ff" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+    <text x="668" y="670" text-anchor="middle" font-size="13" fill="#7fc8ff">channel</text>
+    <text x="668" y="712" text-anchor="middle" font-size="13" fill="#e8eef6">packets</text>
+
+    <!-- GDB stub (calling thread) -->
+    <rect x="738" y="632" width="610" height="118" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="756" y="658" font-size="14" font-weight="700" fill="#e8eef6">GDB stub (calling thread)</text>
+    <text x="756" y="684" font-size="13" fill="#e8eef6">Owns Engine and its own Nes</text>
+    <text x="756" y="710" font-size="13" fill="#ffd27f">Memory &amp; register writes</text>
+    <text x="756" y="732" font-size="13" fill="#ffd27f">(packets G, P, M, X) answered E01</text>
+
+    <rect x="1092" y="648" width="240" height="86" fill="#0d3156" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="1212" y="682" text-anchor="middle" font-size="14" font-weight="700" fill="#ffd27f">Engine</text>
+    <text x="1212" y="706" text-anchor="middle" font-size="13" fill="#e8eef6">owns its own headless Nes</text>
+  </g>
+
+  <!-- =================================================================== -->
+  <!-- BOTTOM ROW: ISOLATION PANEL, LEGEND, AND TITLE BLOCK                -->
+  <!-- =================================================================== -->
+
+  <!-- Desktop window isolation panel -->
+  <g id="desktop-isolation">
+    <rect x="36" y="780" width="570" height="92" fill="#0d3156" fill-opacity="0.65" stroke="#ffd27f" stroke-width="1.5" stroke-dasharray="8,5"/>
+    <rect x="52" y="796" width="210" height="60" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="157" y="821" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">Desktop window's</text>
+    <text x="157" y="843" text-anchor="middle" font-size="14" font-weight="700" fill="#e8eef6">game</text>
+
+    <text x="280" y="810" font-size="13" font-weight="700" fill="#ffd27f">ISOLATED — NOT REACHED</text>
+    <text x="280" y="832" font-size="13" fill="#e8eef6">None of the three tool paths reaches it;</text>
+    <text x="280" y="854" font-size="13" fill="#e8eef6">each owns its own headless Nes.</text>
+  </g>
+
+  <!-- Legend -->
+  <g id="legend">
+    <rect x="622" y="780" width="322" height="92" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="638" y="801" font-size="13" font-weight="700" fill="#7fc8ff">LEGEND</text>
+
+    <rect x="638" y="818" width="18" height="12" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="666" y="829" font-size="13" fill="#e8eef6">Client / process</text>
+
+    <rect x="638" y="844" width="18" height="12" fill="#0b2a4a" stroke="#7fc8ff" stroke-width="1.5"/>
+    <text x="666" y="855" font-size="13" fill="#e8eef6">Thread / channel</text>
+
+    <rect x="796" y="818" width="18" height="12" fill="#0d3156" stroke="#ffd27f" stroke-width="1.5"/>
+    <text x="824" y="829" font-size="13" fill="#ffd27f">Owned Nes</text>
+
+    <line x1="796" y1="850" x2="814" y2="850" stroke="#ffd27f" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <text x="824" y="855" font-size="13" fill="#ffd27f">Lock / isolation</text>
+  </g>
+
+  <!-- Blueprint Title Block (bottom-right corner) -->
+  <g id="title-block">
+    <rect x="960" y="780" width="420" height="100" fill="#0b2a4a" stroke="#e8eef6" stroke-width="1.5"/>
+    <line x1="960" y1="838" x2="1380" y2="838" stroke="#e8eef6" stroke-width="1.5"/>
+    <line x1="1180" y1="838" x2="1180" y2="880" stroke="#e8eef6" stroke-width="1.5"/>
+
+    <text x="976" y="801" font-size="13" fill="#7fc8ff">DRAWING TITLE</text>
+    <text x="976" y="826" font-size="16" font-weight="700" fill="#e8eef6">Tool paths: MCP, DAP and GDB</text>
+
+    <text x="976" y="865" font-size="14" font-weight="700" fill="#ffd27f">RNE-TOOLS-001</text>
+    <text x="1196" y="865" font-size="14" font-weight="700" fill="#e8eef6">RustyNES v3.8.0</text>
+  </g>
+</svg>

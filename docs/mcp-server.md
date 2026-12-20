@@ -30,6 +30,34 @@ The machine **starts paused**. Time moves only when a tool moves it
 (`step_frames`, `step_instructions`, `fork_run`) or while `resume` runs it in
 real time.
 
+The server runs its own headless console, not a `rustynes` window. The
+protocol is served by the `rmcp` SDK on a single-threaded tokio runtime; each
+tool call runs on tokio's blocking pool, so the transport keeps reading while a
+long call works, and every call takes the one lock around the session. `resume`
+starts an `mcp-realtime` thread that takes that lock once per frame and sleeps
+outside it, so observation tools answer while it runs. Until `pause`,
+`step_frames`, `step_instructions`, `write_ram`, `reset`, `fork_adopt` and
+`profile start` are refused: two writers on one timeline would make the journal
+describe neither.
+
+![Blueprint-style drawing of the three tool paths. MCP: an AI agent speaks JSON-RPC over stdio to rustynes-mcp, whose calls go through one Mutex around a session with its own headless console; read-only and machine-changing tools are listed. DAP: an editor talks over stdio to a dap-reader thread, a dap-session thread that owns the engine, and the calling thread that writes replies. GDB: a client over loopback TCP to a gdb-reader thread and the stub on the calling thread; memory and register writes answer E01. None of them reaches the desktop window's game.](images/tool-paths/tool-paths-blueprint.svg)
+
+Who reaches the console, and how:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TB
+  C["MCP client (an AI agent)"] <-- "JSON-RPC over stdio" --> RT["rustynes-mcp: a tokio<br/>runtime on one thread"]
+  RT -- "each tools/call runs<br/>in spawn_blocking" --> L{{"Mutex&lt;Session&gt;"}}
+  RT -- "resume starts" --> RTT["thread mcp-realtime:<br/>locks once a frame,<br/>sleeps unlocked"]
+  RTT -- "one frame<br/>at a time" --> L
+  L --> S["Session: its own headless<br/>Nes, forks, breakpoints"]
+  S --> RO["Read-only tools:<br/>info, read_memory, cpu_state,<br/>screenshot, nametable, oam,<br/>observe, breakpoint_list,<br/>fork_diff, movie_export"]
+  S --> MU["Change the machine, refused<br/>while it runs in real time:<br/>reset, step_frames,<br/>step_instructions,<br/>write_ram, fork_adopt"]
+```
+
+Every tool call takes the one session lock; while the machine runs in real time the tools that would change it are refused, so a reading always sees a whole frame (`crates/rustynes-mcp/src/main.rs`, `host.rs`, `session.rs`). The console is the server's own, never the one in a `rustynes` window.
+
 ## Tools
 
 Every tool's argument object is closed: an unknown field is refused, and the
