@@ -131,6 +131,18 @@ const BIOS_LEN: usize = 0x2000;
 /// CHR-RAM size: 8 KiB at PPU `$0000-$1FFF`.
 const CHR_RAM_LEN: usize = 0x2000;
 
+/// The level of the FDS sound in the mix, `65 / 6` of a step of (table value - 32)
+/// x volume gain, so that a square at full volume is 7.00 dB over the APU's
+/// (`nesdev_wiki/NSFe.xhtml`, "mixe": "FDS - Default: 700" millibels, RMS).
+/// `level_fds` in the test harness makes the comparison. That is 2.24 times the
+/// APU square's swing, beside "roughly 2.4x" on the `FDS_audio` page. Up to v3.7.6
+/// the factor was 7, 3.8 dB less.
+#[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
+pub(crate) const FDS_MIX_SCALE_NUM: i32 = 65;
+/// Denominator of [`FDS_MIX_SCALE_NUM`].
+#[cfg_attr(not(feature = "mapper-audio"), allow(dead_code))]
+pub(crate) const FDS_MIX_SCALE_DEN: i32 = 6;
+
 /// Nominal CPU cycles between disk byte transfers.
 ///
 /// Real hardware streams bits at roughly 96.4 kHz; with 8 bits + framing this
@@ -1329,9 +1341,7 @@ impl FdsAudio {
     /// mix (`f32::from(sample) / 65536.0`).
     ///
     /// Output = `wave_sample (0..=63) * volume_gain (clamped to 32) * master`.
-    /// Per nesdev `FDS_audio` "Mixing", the FDS peak is roughly 2.4x the APU
-    /// square. We scale so the peak (`63 * 32` at master=full) lands near
-    /// VRC6's loudness ballpark (`~±15k`) — comfortably under `i16::MAX`.
+    /// The level is [`FDS_MIX_SCALE_NUM`] / [`FDS_MIX_SCALE_DEN`].
     #[cfg(feature = "mapper-audio")]
     pub(crate) fn output(&self) -> i16 {
         // Master volumes 2/2, 2/3, 2/4 and 2/5, in thirtieths.
@@ -1344,10 +1354,10 @@ impl FdsAudio {
         // 3.33 V, 2.5 V and 2 V (Yuri213212's decap, NESdev forum thread 25226),
         // so nothing is rounded before the level is scaled.
         let master = MASTER[usize::from(self.master_volume & 0x03)];
-        // Bipolar around the middle of the DAC (32). Scale factor 7: the peak,
-        // 31 * 32 = 992, lands at 6944, in the APU-square-x2.4 ballpark and well
-        // under i16::MAX.
-        ((sample - 32) * gain * master * 7 / 30) as i16
+        // Bipolar around the middle of the DAC (32). The peak, -32 * 32, lands at
+        // -11,093, well inside i16.
+        let scaled = (sample - 32) * gain * master * FDS_MIX_SCALE_NUM;
+        (scaled / (FDS_MIX_SCALE_DEN * 30)) as i16
     }
 
     /// Feature-off shim: with `mapper-audio` disabled the synthesizer does
@@ -4679,20 +4689,19 @@ mod tests {
     #[cfg(feature = "mapper-audio")]
     #[test]
     fn master_volumes_are_exact_ratios() {
-        // 2/3, 2/4 and 2/5 of the full level, to the unit of the output scale:
+        // 2/2, 2/3, 2/4 and 2/5 of the level, to the unit of the output scale:
         // every table value and gain keeps a level of its own. Before v3.7.6
         // the level was rounded down to a whole DAC step first, so a quiet wave
         // lost steps (62 and 61 at gain 1 and 2/5 were both 24).
         let mut a = FdsAudio::default();
         for gain in 0..=32u8 {
             for sample in 0..64u8 {
-                (a.vol_out, a.wave_out_latch, a.master_volume) = (gain, sample, 0);
-                let full = i32::from(a.output());
-                assert_eq!(full, (i32::from(sample) - 32) * i32::from(gain) * 7);
-                for (select, thirtieths) in [(1u8, 20), (2, 15), (3, 12)] {
-                    a.master_volume = select;
-                    let error = i32::from(a.output()) * 30 - full * thirtieths;
-                    assert!(error.abs() < 30, "{sample} at {gain}, {select}");
+                let dac = (i32::from(sample) - 32) * i32::from(gain);
+                for (select, thirtieths) in [(0u8, 30), (1, 20), (2, 15), (3, 12)] {
+                    (a.vol_out, a.wave_out_latch, a.master_volume) = (gain, sample, select);
+                    let unit = FDS_MIX_SCALE_DEN * 30;
+                    let error = i32::from(a.output()) * unit - dac * thirtieths * FDS_MIX_SCALE_NUM;
+                    assert!(error.abs() < unit, "{sample} at {gain}, {select}");
                 }
             }
         }
@@ -5952,24 +5961,30 @@ mod tests {
         fds
     }
 
+    /// The output for a table value of 63 at this gain and full master volume.
+    #[cfg(feature = "mapper-audio")]
+    const fn full_scale(gain: i32) -> i32 {
+        31 * gain * FDS_MIX_SCALE_NUM / FDS_MIX_SCALE_DEN
+    }
+
     #[cfg(feature = "mapper-audio")]
     #[test]
     fn a_gain_change_waits_for_wave_position_0() {
         let mut fds = playing(63);
         assert_eq!(fds.audio.wave_acc >> 18, 1);
-        assert_eq!(fds.mix_audio(), 31 * 32 * 7);
+        assert_eq!(fds.mix_audio(), full_scale(32));
         fds.cpu_write(0x4080, 0x90); // gain 16, at position 1
         assert_eq!(fds.cpu_read(0x4090), 0x50, "$4090 shows it at once");
         run_cycles(&mut fds, 16 * 63 - 1);
         assert_eq!(fds.audio.wave_acc >> 18, 63);
-        assert_eq!(fds.mix_audio(), 31 * 32 * 7, "not before position 0");
+        assert_eq!(fds.mix_audio(), full_scale(32), "not before position 0");
         // `playing` steps one position at a time, with a pitch one above what the
         // 12-bit register holds, and no state carries that.
         let pitch = core::mem::take(&mut fds.audio.wave_pitch);
         let blob = fds.save_state();
         fds.audio.wave_pitch = pitch;
         run_cycles(&mut fds, 1);
-        assert_eq!(fds.mix_audio(), 31 * 16 * 7, "at position 0");
+        assert_eq!(fds.mix_audio(), full_scale(16), "at position 0");
         // Muting does not wait.
         run_cycles(&mut fds, 16);
         fds.cpu_write(0x4080, 0x80);
@@ -5977,7 +5992,7 @@ mod tests {
         // The latched gain is state.
         let mut fresh = make_device(1);
         fresh.load_state(&blob).expect("the blob loads");
-        assert_eq!(fresh.mix_audio(), 31 * 32 * 7);
+        assert_eq!(fresh.mix_audio(), full_scale(32));
         assert_eq!(fresh.save_state(), blob);
     }
 
@@ -6499,7 +6514,7 @@ mod tests {
         fds.cpu_write(0x4080, 0x90);
         run_cycles(&mut fds, 16 * 64);
         assert_eq!(fds.audio.wave_acc >> 18, 1, "twice round the table");
-        assert_eq!(fds.mix_audio(), 31 * 32 * 7, "the old gain");
+        assert_eq!(fds.mix_audio(), full_scale(32), "the old gain");
     }
 
     #[test]

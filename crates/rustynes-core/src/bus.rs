@@ -4966,7 +4966,7 @@ impl SystemBus {
     /// both saves two virtual calls + an f32 divide per CPU cycle.
     fn apu_advance_one(&mut self, apu_cycle: u64) {
         // `Mapper::mix_audio` returns i32 (widened from i16 in v2.2.3 so the
-        // Sunsoft 5B's ~3.6x full-volume level is representable); scale it to
+        // Sunsoft 5B's three tones at full volume are representable); scale it to
         // about the APU mixer's own [-0.5, 0.5] range. `as f32` rather than
         // `f32::from`: there is no lossless From<i32> for f32, and the cast
         // is exact for every value a board produces (|sample| well under

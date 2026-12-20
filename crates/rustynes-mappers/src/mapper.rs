@@ -819,8 +819,8 @@ pub trait Mapper: Send {
     /// `/ 65536.0` into roughly the same `[-0.5, 0.5]` range as the APU mixer's
     /// own output, so the old `i16` return capped a chip's representable level
     /// at `32767 / 65536 ≈ 0.5`. That was fine for every board except the
-    /// Sunsoft 5B, whose logarithmic DAC needs ~3.6x the 2A03 pulse at full
-    /// volume — and three simultaneous full-volume tones (Gimmick!, Hebereke)
+    /// Sunsoft 5B, whose logarithmic DAC needs ~2.4x the 2A03 pulse at full
+    /// volume (~3.6x until v3.8.0) — and three simultaneous full-volume tones (Gimmick!, Hebereke)
     /// several times more. The 5B's absolute level was therefore a documented,
     /// deliberately un-calibrated gap purely because the return type could not
     /// hold it. Widening the type is what unblocks it; see
