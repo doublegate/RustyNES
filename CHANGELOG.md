@@ -50,10 +50,12 @@ cycle-accurate core later replaced.
   turn them on. The service cannot check a run, so a listed time is a claim until
   **Check** has replayed it on your own copy of the game.
 - **The power-on hazard finder, `rustynes hazards`** (`T-HOMEBREW-HAZARDS`). It
-  runs a ROM from several power-on states and reports the first read whose
-  result depends on them: uninitialised RAM, open bus, or the CPU/PPU/APU clock
-  alignment, with its address, program counter, frame and cycle, as text, JSON
-  or both. Reads that come to nothing (dummy reads, masked bits, a byte saved
+  runs a ROM from several power-on states and reports, for uninitialised RAM,
+  open bus and the CPU/PPU/APU clock alignment, whether the program depends on
+  them and, where it can, a read at fault with its address, program counter,
+  frame and cycle, as text, JSON or both. For RAM and open bus the read is shown
+  to matter but need not be the first; for the alignment it is the likeliest
+  read, or the write when no read explains it. Reads that come to nothing (dummy reads, masked bits, a byte saved
   and put back) are not reported. See `docs/hazards.md`. Checking a ROM against the
   MiSTer core's RTL is designed there and deferred.
 - **Headless ROM tests, `rustynes test-rom`, and a GitHub Action for homebrew

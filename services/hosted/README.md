@@ -700,9 +700,11 @@ Then, in order:
 
 1. `curl https://<base>/healthz` prints `ok`, and the lobby still answers
    (`hosted_lobby_live`, "Local development and tests" above).
-2. `curl https://<base>/challenge/daily` answers 503 `disabled`. Set
-   `CHALLENGE_ENABLED` to `true` in the dashboard when the service is to open (and in
-   `wrangler.jsonc`, or the next deploy closes it), and ask twice: the same id and seed both times.
+2. `curl https://<base>/challenge/daily` answers with today's id and seed:
+   `wrangler.jsonc` ships `CHALLENGE_ENABLED` as `"true"` since v3.8.0, and the
+   deploy applies it. Ask twice: the same id and seed both times. To deploy with
+   the service closed, set it to `"false"` in `wrangler.jsonc` before deploying;
+   this step then answers 503 `disabled`.
 3. The whole path, from creating a race to a checked result (it leaves one race
    with one result, "Live test", which expires by itself):
 
@@ -715,10 +717,14 @@ Then, in order:
 
 ### Rolling it back
 
+In this order: switch the feature off first, and roll the whole Worker back only in
+an emergency, because an older version never deletes the IPv6 /48 day counts
+(below).
+
 - **Stop it now:** `CHALLENGE_ENABLED` to `false` in the dashboard. Clients show
   the message and carry on with local racing.
 - **Lift one /48 limit:** its variable to `0` ("Whom a limit counts" above).
-- **Undo the deploy:** `npx wrangler rollback <version-id>`. It is allowed, because
+- **Undo the deploy, in an emergency only:** `npx wrangler rollback <version-id>`. It is allowed, because
   the deploy creates no Durable Object class. Two things are then left in storage that
   the older code does not delete. One is the day's counts for each IPv6 /48
   (`net:<day>:...`, pseudonymous), which `PRIVACY.md` says are gone within an hour
@@ -733,8 +739,9 @@ Then, in order:
   rolled back, stored runs are unreachable but are not deleted: the older code's alarm does not know about them.
   Nor does it keep their sweep going. If the service is not coming back, its runs
   still have to be deleted:
-  1. deploy this version again, and set `CHALLENGE_ENABLED` to `true`: it ships
-     `false`, and a request refused by the switch never reaches the store;
+  1. deploy this version again with `CHALLENGE_ENABLED` at `"true"`, as
+     `wrangler.jsonc` ships it (the service is open until step 3), because a
+     request refused by the switch never reaches the store;
   2. request `/challenge/daily` until it answers 200. That starts the hourly sweep;
   3. set the switch back to `false`. The sweep goes on by itself;
   4. leave this version deployed for 15 days. A race stays open for 7 days and is

@@ -11,7 +11,7 @@ lines named v1.8.8 until v2.7.6).
 This directory holds the phase-and-sprint development history that produced
 RustyNES v1.0.0 (the cycle-accurate production core) and the long line of
 feature/platform releases built on top of it. The phases below are
-**delivered** — RustyNES ships, at v3.7.6, a cycle-accurate core
+**delivered** — RustyNES ships, at v3.8.0, a cycle-accurate core
 (AccuracyCoin 147/147 since v3.6.2's re-sync), **265 mapper families** (since v3.8.0), FDS, Vs./PC10, rollback netplay,
 RetroAchievements, TAS movie tooling, the performance + desktop-UX shell, the
 full v1.1.0 → v1.7.x feature set (Lua scripting, visual filters, the studio /

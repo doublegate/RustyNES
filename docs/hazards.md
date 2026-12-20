@@ -15,8 +15,10 @@ An emulator starts every program from the same state. A console does not: its
 RAM holds whatever it holds, and its clocks can lie in several positions against
 each other. A program that leans on the emulator's state works there and fails
 on some consoles, some of the time. This command runs a ROM from several
-power-on states and reports, for each cause, the first read at fault: its
-address, its program counter, its frame and its cycle.
+power-on states and reports, for each cause, whether the program depends on it
+and, where it can, a read at fault: its address, its program counter, its frame
+and its cycle. That read is not always the first one; what each cause's report
+promises is in [What a report guarantees](#what-a-report-guarantees).
 
 ```text
 game.nes: 300 frames

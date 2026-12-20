@@ -145,7 +145,10 @@ netplay.
 The hosted build is at **[doublegate.github.io/RustyNES](https://doublegate.github.io/RustyNES/)**.
 To build it yourself, install [trunk](https://trunkrs.dev) and run `trunk serve`
 in `crates/rustynes-frontend/web`. Since v3.8.0 the page asks for the current
-version on every visit and uses its stored copy only when you are offline.
+version on every visit. It uses its stored copy when you are offline, when the
+server answers with an error, or when the answer takes more than three seconds;
+a new version that arrives late is then ready for the next visit, so an online
+visit can still open the older one.
 
 ### Settings and where they live
 
@@ -271,8 +274,8 @@ the frontend's unit tests cannot obtain the real config path at all
   with a fixed-layout memory interface for splitters
   ([`docs/memory-export-interface.md`](docs/memory-export-interface.md)), and
   `rustynes dump-check` to tell whether a ROM file is the dump it claims to be.
-- **Homebrew testing:** `rustynes hazards` finds the first read that depends on
-  how the console powered on ([`docs/hazards.md`](docs/hazards.md)), and
+- **Homebrew testing:** `rustynes hazards` finds where a program depends on how
+  the console powered on, and a read at fault where it can ([`docs/hazards.md`](docs/hazards.md)), and
   `rustynes test-rom`, with a GitHub Action, checks a ROM with Lua assertions
   and picture and audio goldens ([`docs/homebrew-ci.md`](docs/homebrew-ci.md)).
 - **Audio stems and NSF ripping:** `rustynes stems` writes each channel and the

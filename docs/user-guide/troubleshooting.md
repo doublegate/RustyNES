@@ -215,9 +215,11 @@ moment before closing the tab.
 ## "The web page shows the previous version"
 
 Until v3.8.0 the browser build showed its stored copy first and the new version
-only on the next visit. It now asks for the current page each time and uses the
-stored copy only offline, but the first visit after v3.8.0 itself may still show
-the old one: load the page again, or force a reload (Ctrl+Shift+R, or
+only on the next visit. It now asks for the current page each time. It still
+uses the stored copy when you are offline, when the server answers with an error,
+or when the answer takes more than three seconds (a late answer is then ready for
+the next visit), and the first visit after v3.8.0 itself may still show the old
+one: load the page again, or force a reload (Ctrl+Shift+R, or
 Cmd+Shift+R on a Mac). Saves in the browser are no longer overwritten by netplay
 or movies (v3.8.0); one overwritten earlier is gone unless a save state holds it.
 
