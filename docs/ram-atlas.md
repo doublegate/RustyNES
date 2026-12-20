@@ -197,8 +197,12 @@ would diverge a timeline other peers are lockstepped to, and under hardcore it i
 the memory write that mode exists to forbid; `restore_quiet` puts the state back
 afterwards, but a netplay peer has already consumed the frames.
 
-The disabled state names *which* reason applies, so a user in a netplay session is
-not left staring at a dead button. `restore_quiet` rather than
+The disabled state says why: one line for a locked session (naming netplay, TAS
+recording or playback, and RetroAchievements hardcore together) and a different
+one for "no ROM loaded", so a user in a netplay session is not left staring at a
+dead button. Since v3.4.0 hardcore also closes the panel outright, with the other
+inspectors (`hardcore_forbidden_panels` in `debugger/mod.rs`), so in practice
+the locked line appears for netplay and movies. `restore_quiet` rather than
 `restore` matters: the loud variant clears the rewind ring, which is right for a
 state loaded from elsewhere and wrong for a snapshot taken from this timeline
 moments earlier.

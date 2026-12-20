@@ -1,9 +1,14 @@
 # Latency Oracle
 
-> **Status:** measurement and the panel are implemented (v2.3.6). Per-game
-> persistence and the end-to-end (game + host pipeline) figure are **not** — see
-> [Deliberately not implemented](#deliberately-not-implemented). This document is
-> the spec, so it is updated in the same change as the code it describes.
+> **Status:** measurement and the panel are implemented (v2.3.6). v2.3.9 added
+> two things: a conclusive measurement is remembered per ROM across sessions,
+> and the panel shows an interim "game delay + render work" figure in
+> milliseconds (see [Remembered across sessions](#remembered-across-sessions)
+> and [The interim end-to-end figure](#the-interim-end-to-end-figure)). A true
+> wall-clock end-to-end series and automatic application are **not**
+> implemented — see [Deliberately not implemented](#deliberately-not-implemented).
+> This document is the spec, so it is updated in the same change as the code it
+> describes.
 
 ## What the feature answers
 
@@ -171,7 +176,9 @@ needed re-running.
 
 ## Panel
 
-**Tools → Analysis → Latency Oracle.** Needs a loaded ROM.
+**Tools → Analysis → Latency Oracle.** Needs a loaded ROM. Closed while
+RetroAchievements hardcore is active (since v3.4.0), because it snapshots,
+replays and restores the emulator.
 
 The measurement runs **after** the egui render rather than inside the window
 closure, so `nes` is never captured by the viewport callback — the same deferred
@@ -183,13 +190,53 @@ with it, and that half matters more: a stale report is a cosmetic lie, but a sta
 `pending_apply` is one click from applying a depth measured on a different
 cartridge (PR #385 review).
 
+The panel's one button is **Measure now**; a result with a recommendation
+carries an **Apply N** button beside it. The window also says which run-ahead
+depth is in use now.
+
+### Remembered across sessions
+
+Since v2.3.9 a conclusive measurement is written to the config under
+`[input.latency_reports]`, keyed by the ROM's SHA-256 (`RememberedLatency`:
+frames, whether the buttons were unanimous, and the frame duration in
+microseconds at measurement time, so the milliseconds are re-derived in the
+region it was measured in). When that ROM is loaded again the panel opens with
+the remembered result and the status "Remembered from a previous session."; its
+per-button evidence reads as zero, because it is not from this run.
+
+Three limits are deliberate:
+
+- **An inconclusive result is never stored.** A stored "I could not tell" loses
+  the context that made it an honest answer.
+- **A remembered result queues no Apply.** Remembering a recommendation must not
+  turn into remembering a setting; the user still presses Apply in this session.
+- **The key is absent until something is stored**
+  (`skip_serializing_if` on an empty map), so a user who never opens the panel
+  keeps a config that round-trips unchanged. A failed write shows "Measured, but
+  could not be saved: ..." in the panel and is not retried every frame.
+
+### The interim end-to-end figure
+
+Beside the frame count the panel shows **game delay + render work**: the lag
+left after the current run-ahead depth (`frames - run_ahead`, never below zero)
+times the measured frame duration, plus the p95 of the renderer's per-redraw
+work. When the produce-to-visible series has samples it leads with **game
+delay plus full pipeline** instead. Each series needs at least `MIN_RENDER_SAMPLES` (60)
+samples, or the panel says "end-to-end unavailable" with the count it has.
+
+This is not the wall-clock delay, and the label says so. Adding a constant lag to
+one percentile is a real percentile of the sum; adding two percentiles (the
+vblank wait, lock contention) is not, so those are left out rather than summed.
+
 ## Deliberately not implemented
 
-- **Per-game persistence** of the applied depth via the `rustynes-gamedb`
-  overlay.
-- **The end-to-end figure** — the measured internal lag *plus* the frontend's own
-  pipeline cost, which `perf.rs` already tracks. The panel currently reports only
-  the game's internal lag, and says so.
+- **Per-game persistence of the applied depth** via the `rustynes-gamedb`
+  overlay. The measurement is remembered (above); the run-ahead setting is not
+  changed per game.
+- **A true wall-clock end-to-end figure** — one per-redraw series recorded as a
+  single sample from input to visible frame. The interim figure above is the
+  narrow honest version; the full one needs a new `RenderPerf` series, not
+  arithmetic over the existing ones.
 - **Automatic application**, including cross-checking the depth against the frame
   budget before applying. The original design sketched applying automatically;
   recommend-with-Apply was chosen instead, which makes the budget cross-check a
