@@ -17,6 +17,7 @@
 # - `precedence = "override"` ignores the file's own text. It is used only on
 #   frozen archive files and NOTICE / licence texts, whose prose quotes other
 #   parties' copyright lines that are not notices of the file itself.
+#   Also on the vendored data tables, which carry their own licence alone.
 #
 # Provenance and evidence: NOTICE, tests/roms/LICENSES.md,
 # docs/originality-and-provenance.md, and the per-class comments below.
@@ -309,6 +310,7 @@ SPDX-FileComment = "Derived from Mesen2 (GPL-3.0-or-later), as the file's Proven
 
 [[annotations]]
 path = [
+  "crates/rustynes-test-harness/tests/fast_dotloop_diff.rs",
   "crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs",
   "crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs",
   "crates/rustynes-core/src/movie.rs",
@@ -398,14 +400,20 @@ SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
 SPDX-FileComment = "The Lua API is attributed on uncertainty to Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and BizHawk (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 [[annotations]]
-path = [
-  "crates/rustynes-gamedb/src/game_database.txt",
-  "crates/rustynes-gamedb/src/lib.rs",
-]
+path = "crates/rustynes-gamedb/src/lib.rs"
 precedence = "aggregate"
 SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2021 Luke Petherbridge (TetaNES)"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
-SPDX-FileComment = "The correction table is vendored from TetaNES (MIT OR Apache-2.0, taken under MIT), as its header says; the MIT notice is reproduced in NOTICE."
+SPDX-FileComment = "Reads the correction table vendored from TetaNES (MIT OR Apache-2.0, taken under MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+# The vendored tables carry their own licence and nothing else, so that someone who
+# takes one alone sees only its terms (`vendored_tables_carry_only_their_own_licence`).
+[[annotations]]
+path = "crates/rustynes-gamedb/src/game_database.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2021 Luke Petherbridge (TetaNES)"
+SPDX-License-Identifier = "MIT"
+SPDX-FileComment = "Vendored from TetaNES (MIT OR Apache-2.0, taken under MIT), as its header says, with corrections by RustyNES under the same licence; the MIT notice is reproduced in NOTICE."
 
 # libretro-database's LICENSE is CC BY-SA 4.0 since 2024-08-25 (48ebfeef), before
 # these tables were made (2026-07-11); read 2026-12-19. Its README says the cheats
@@ -417,7 +425,7 @@ path = [
   "crates/rustynes-frontend/src/genie_database_full.tsv",
   "crates/rustynes-frontend/src/genie_database_headerless.tsv",
 ]
-precedence = "aggregate"
+precedence = "override"
 SPDX-FileCopyrightText = ["The libretro-database contributors", "2026 DoubleGate"]
 SPDX-License-Identifier = "CC-BY-SA-4.0"
 SPDX-FileComment = "Game Genie codes and effect names from the cheat files of libretro-database (CC-BY-SA-4.0), re-keyed and categorised by RustyNES. CC BY-SA 4.0 allows adapted material under GPL version 3, which is how the whole carries them."

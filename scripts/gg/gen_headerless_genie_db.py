@@ -156,7 +156,8 @@ HEADER = """\
 #
 # Codes and effect names: libretro-database, https://github.com/libretro/libretro-database
 # (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/). Changed by RustyNES:
-# re-keyed by CRC32, merged per game, categorised. See NOTICE and docs/adr/0055 (2026-12-19).
+# re-keyed by CRC32, merged per game, categorised (2026-12-19). See NOTICE and
+# docs/adr/0055-what-our-text-names-is-credited.md.
 # The licence of nes20db.xml, the source of the CRC32 keys, is not established.
 #
 # Format (tab-separated): CRC32<TAB>Game<TAB>Effect<TAB>Code<TAB>Category.

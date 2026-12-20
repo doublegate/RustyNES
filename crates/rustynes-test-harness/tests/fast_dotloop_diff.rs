@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the scripted input, "Mesen2's `PGOHelper` trick", as in `pgo_trainer.rs` (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! v2.1.8 "Performance" A1 — the differential byte-identity gate for the
 //! specialized visible-scanline **fast dot path** (`Nes::set_fast_dotloop`).
 //!

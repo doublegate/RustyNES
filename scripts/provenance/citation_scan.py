@@ -86,7 +86,10 @@ _AFTER = r"(?![a-z0-9_])"
 EMU_RE = {k: re.compile(rf"(?<!\w)(?:{_alternatives(v)}){_AFTER}") for k, v in EMULATORS.items()}
 
 # A base name may hold dots: `GeraNESApp.MenuUI.inl`.
-PATH_RE = re.compile(r"(?<![\w.])[\w/]*\w(?:\.\w+)*\.(?:cpp|cxx|cc|hpp|hxx|inl|cs|c|h)(?![\w(.])")
+# Not before `.c` or `.h`, where `cpu.p.c` is a field.
+PATH_RE = re.compile(
+    r"(?<![\w.])[\w/]*\w(?:(?:\.\w+){0,4}\.(?:cpp|cxx|cc|hpp|hxx|inl|cs)|\.[ch])(?![\w(.])"
+)
 # HDL counts only beside NES_MiSTer: every other `.sv` / `.v` here is our own sibling core's or
 # the MiSTer framework's.
 HDL_RE = re.compile(r"(?<![\w.])[\w/]*\w\.(?:sv|v)(?![\w(.])")
@@ -97,7 +100,7 @@ CLAIM_RE = re.compile(
     r"\b(?:port(?:ed)?\s+(?:of|from)|mirrors|mirrored\s+from|derived\s+from|transcribed"
     r"|adapted\s+from|copied\s+from|translated\s+from|verbatim|line-for-line|bit-for-bit"
     r"|(?:taken|sourced|vendored|lifted|mined|extracted)\s+from|comes?\s+from|derives?\s+from"
-    r"|based\s+on|modelled\s+(?:on|after)"
+    r"|based\s+on|modell?ed\s+(?:on|after)"
     # Whose design it is, said without a word for copying (`nsf.rs`: "follows the Mesen2 / FCEUX
     # / rustico approach"). "-style" and "-class" are left out: they compare features.
     r"|follow(?:s|ed|ing)?(?!-)|in\s+the\s+(?:style|spirit|manner)\s+of|à\s+la"
@@ -107,21 +110,34 @@ CLAIM_RE = re.compile(
 # The same, where the claim is the noun after the name: "the BizHawk atomic-edit pattern". Singular
 # only: "Mesen2 models the latch" says what that emulator does.
 NOUN_RE = re.compile(
-    r"[^.;:()|]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b"
+    r"[^.;:()|]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b",
+    re.IGNORECASE,
 )
 # ... or where only its place tells "after" from a time: "the drive model, after `puNES`".
 # "mirroring" likewise: apart from a name right behind it, it is nametable mirroring.
 BEFORE_NAME_RE = re.compile(
-    r"\b(after|mirroring|mirrored|(?:mirror|copy|clone)\s+of)\s+(?:the\s+)?[`*]*$"
+    r"\b(after|mirroring|mirrored|(?:mirror|copy|clone)\s+of)\s+(?:the\s+)?[`*]*$",
+    re.IGNORECASE,
 )
+# What stands between two names of one list: "mirroring Mesen2 / FCEUX".
+LIST_RE = re.compile(r"[`*]*\s?(?:[/,&]|and|or)\s?[`*]*")
 # A class or function named without its member, right behind the emulator: `GeraNES`'s
 # `DesyncMonitor`, GeraNES-style `DesyncMonitor`. Ours may have the same name, so `ours` does not
-# excuse it. The words excepted have capitals inside and are nobody's source.
+# excuse it. The pattern takes one whole word, and `is_identifier` looks at it: a pattern for the
+# humps themselves backtracks exponentially.
 NAMED_RE = re.compile(
-    r"[`*]*(?:['’]s?)?[`*]*[\s-]+(?:style\s+|class\s+)?`?"
-    r"(?!(?:AccuracyCoin|RustyNES|NESdev|GitHub|TASVideos|OpenBus)\b)"
-    r"((?:[A-Z][a-z0-9]+|[a-z]{2}[a-z0-9]*)(?:[A-Z][A-Za-z0-9]*)+)\b"
+    r"[`*]{0,3}(?:['’]s?)?[`*]{0,3}(?:\s{1,3}|-)(?:(?:style|class)\s{1,3})?`?(\w{4,})"
 )
+# These have capitals inside and are nobody's source.
+NOT_NAMED = {"AccuracyCoin", "RustyNES", "NESdev", "GitHub", "TASVideos", "OpenBus", "iNES"}
+IDENTIFIER_RE = re.compile(r"[a-z][A-Z]|[A-Z]{2}[a-z]{2}|[A-Z]\w{0,40}_|_\w{0,40}[A-Z]")
+
+
+def is_identifier(word: str) -> bool:
+    """Whether a word is spelled like a class or function: humps, or an underscore and a capital."""
+    return word not in NOT_NAMED and not names(word) and bool(IDENTIFIER_RE.search(word))
+
+
 # A credit: one emulator, or several joined by "/", ",", "and" or "or", then a licence in
 # parentheses. A disclaimer: a negation, at most a few linking words, and such a list.
 _ONE = (
@@ -267,6 +283,15 @@ def signals(text: str, ours: frozenset[str] = frozenset()) -> dict[str, list[str
         if cls not in ours and cls != "Self" and member[0].isupper():
             hard.append(f"symbol {m}")
     out = {}
+    # The spans a "mirroring" or "after" stands before, and the rest of the list each one opens.
+    before: dict[tuple[int, int], str] = {}
+    last: tuple[int, int] | None = None
+    for b, e in sorted(x for v in named.values() for x in v):
+        if m := BEFORE_NAME_RE.search(text, 0, b):
+            before[b, e] = m[1]
+        elif last in before and LIST_RE.fullmatch(text, last[1], b):
+            before[b, e] = before[last]
+        last = (b, e)
     for emu, spans in named.items():
         found = list(hard)
         if emu == "NES_MiSTer":
@@ -277,9 +302,9 @@ def signals(text: str, ours: frozenset[str] = frozenset()) -> dict[str, list[str
         for b, e in spans:
             if m := NOUN_RE.match(text, e):
                 found.append(f"claim {m.group().split()[-1]}")
-            if m := BEFORE_NAME_RE.search(text, 0, b):
-                found.append(f"claim {m[1]}")
-            if (m := NAMED_RE.match(text, e)) and not names(m[1]):
+            if (b, e) in before:
+                found.append(f"claim {before[b, e]}")
+            if (m := NAMED_RE.match(text, e)) and is_identifier(m[1]):
                 found.append(f"named {m[1]}")
         if found:
             out[emu] = found

@@ -12,6 +12,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -341,6 +342,19 @@ class Scan(unittest.TestCase):
                 ({"Mesen"}, "a Mesen2-`CallstackManager`-class engine"),
                 ({"Mesen"}, "0 = Horizontal (Mesen2 TaitoX1005)"),
                 ({"Mesen"}, "Mesen2's `HistoryViewer` runs a second emulator"),
+                # At the start of a sentence, in a list, and in the other spelling.
+                ({"GeraNES"}, "Mirroring GeraNES's menu gating."),
+                ({"Mesen"}, "Copy of Mesen2's table."),
+                ({"puNES"}, "After `puNES`, in cycles."),
+                ({"GeraNES"}, "The GeraNES Convention for colours"),
+                ({"Mesen", "FCEUX"}, "mirroring Mesen2 / FCEUX"),
+                ({"BizHawk"}, "modeled on BizHawk's own"),
+                # An acronym or an underscore in the name.
+                ({"BizHawk"}, "see BizHawk `TAStudioLuaLibrary`"),
+                ({"Mesen"}, "(Mesen2 `NSFMapper`)"),
+                ({"TriCNES"}, "TriCNES's `APU_ChannelTimer_DMC`"),
+                ({"Mesen"}, "(Mesen2 `MMC3_250`)"),
+                ({"Mesen"}, "`Mesen2` `My.Mapper.cpp`"),
                 # Not about whose design it is.
                 (set(), "Mesen2 models the latch, and so does the console."),
                 (set(), "After 150 ms Mesen2 declares the peer stalled."),
@@ -351,11 +365,24 @@ class Scan(unittest.TestCase):
                 (set(), "Vertical mirroring. Mesen2 agrees."),
                 (set(), "Mesen2 AccuracyCoin results, puNES iNES 233, the MAME RustyNES run"),
                 (set(), "`Mesen2` / `TetaNES` `Nes` agree"),
+                (set(), "`Mesen2` PPUs, FCEUX ROMs and the MAME 2C02 agree"),
+                (set(), "FCEUX reads cpu.p.c and self.reg.h"),
             )
         ):
             name = f"crates/x/src/d{n}.rs"
             self.put(name, f"// {words}\n")
             self.assertEqual({e for f, e in self.found() if f == name}, want, words)
+
+    def test_a_long_word_does_not_stall_the_scan(self) -> None:
+        # CodeQL on #792: a nested quantifier made this take 2 to the power of the length.
+        for text in (
+            "Mesen2 A0" + "A" * 4000 + "$_",
+            "Mesen2 A0" + "A" * 4000 + "_",
+            "Mesen2" + " " * 4000,
+        ):
+            start = time.monotonic()
+            cs.signals(text)
+            self.assertLess(time.monotonic() - start, 1.0)
 
     def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
         self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")

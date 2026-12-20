@@ -654,6 +654,41 @@ fn the_text_of_a_header() {
     }
 }
 
+/// A vendored data table carries its own licence and holder, and not the project's
+/// default beside them: whoever takes the table alone has it on those terms (ADR 0055,
+/// review of #792). `override` is what keeps the catch-all out whatever the file says.
+#[test]
+fn vendored_tables_carry_only_their_own_licence() {
+    let annotations = reuse_annotations(&workspace_root());
+    let libretro = ["The libretro-database contributors", "2026 DoubleGate"].as_slice();
+    for (file, licence, holders) in [
+        (
+            "crates/rustynes-frontend/src/genie_database_full.tsv",
+            "CC-BY-SA-4.0",
+            libretro,
+        ),
+        (
+            "crates/rustynes-frontend/src/genie_database_headerless.tsv",
+            "CC-BY-SA-4.0",
+            libretro,
+        ),
+        (
+            "crates/rustynes-gamedb/src/game_database.txt",
+            "MIT",
+            ["2021 Luke Petherbridge (TetaNES)"].as_slice(),
+        ),
+    ] {
+        let a = annotations
+            .iter()
+            .rev()
+            .find(|a| a.paths.iter().any(|p| reuse_glob_matches(p, file)))
+            .expect("an annotation");
+        assert_eq!(a.precedence.as_deref(), Some("override"), "{file}");
+        assert_eq!(a.licence.as_deref(), Some(licence), "{file}");
+        assert_eq!(a.holders, holders, "{file}");
+    }
+}
+
 /// ADR 0054 and ADR 0055 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
 /// credits it is GPL-3.0-only as a whole, in its SPDX line and in `REUSE.toml`,
 /// and no other file says so. The 47 files are counted, because one that lost

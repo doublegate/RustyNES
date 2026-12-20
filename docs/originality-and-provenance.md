@@ -134,6 +134,7 @@ into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
 | `crates/rustynes-script/src/tastudio.rs`, `crates/rustynes-script/src/types.rs` | BizHawk | attributed on uncertainty: the `tastudio.*` surface and the script IPC's types (`TAStudioLuaLibrary.cs`, `CommLuaLibrary.cs`) (recorded v3.8.0, ADR 0055) | MIT |
 | `crates/rustynes-apu/src/dmc.rs` | TriCNES | attributed on uncertainty: the byte timer's re-enable phase, explained by TriCNES's `APU_ChannelTimer_DMC` (recorded v3.8.0, ADR 0055) | MIT |
 | `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | the per-game correction table, vendored from `tetanes-core/game_database.txt`; the code that reads it is ours (recorded v3.8.0, ADR 0055) | MIT (TetaNES, dual MIT OR Apache-2.0, taken under MIT) |
+| `crates/rustynes-test-harness/tests/fast_dotloop_diff.rs` | Mesen2 | attributed on uncertainty: the scripted input, "Mesen2's `PGOHelper` trick" (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
 | `scripts/pgo/run.sh` | Mesen2 | attributed on uncertainty: the PGO recipe, "adapted from" `buildPGO.sh` / `PGOHelper` (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
 | `crates/rustynes-frontend/src/debugger/netplay_panel.rs`, `crates/rustynes-netplay/src/diagnostics.rs`, `crates/rustynes-frontend/src/debugger/mapper_panel.rs`, `crates/rustynes-frontend/src/config.rs` | GeraNES | attributed on uncertainty: the netplay diagnostics (`DesyncMonitor`), the mapper panel (`MapperInfo`) and the `[enhancements]` settings ("mirrors" the Improvements window) (recorded v3.8.0, ADR 0055) | GPL-3.0-only |
 | `crates/rustynes-frontend/src/history_viewer.rs`, `crates/rustynes-frontend/src/debugger/callstack.rs`, `crates/rustynes-frontend/src/debugger/access_counter.rs`, `crates/rustynes-frontend/src/debugger/expr.rs` | Mesen2 | attributed on uncertainty: the session timeline (`HistoryViewer`), the call stack (`CallstackManager`), the access counter (`MemoryAccessCounter`) and the debugger's expressions (`ExpressionEvaluator`), each named in the file's own text (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
@@ -909,7 +910,7 @@ but left out "mirroring", because that word is mostly nametable mirroring; and i
 foreign name for a source identifier only with its member (`Class::Member`). It now reads
 "mirroring" and "mirrored" directly before an emulator's name, "a mirror of", and a class
 or function named directly behind one, also when a type of ours has the same name. That
-found ten files whose own text names a class or window, credited as above (the rows in
+found eleven files whose own text names a class or window, credited as above (the rows in
 section 1), and mentions recorded in `citation_reviewed.tsv`.
 
 **What it still misses.** A citation in wording none of its patterns match

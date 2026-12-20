@@ -16,12 +16,13 @@ it is a DERIVATIVE WORK of GPL-licensed NES emulators: it incorporates code
 derived from Mesen2 (GPL-3.0-or-later), for 47 files from GeraNES
 (GPL-3.0-only), 22 of them on uncertainty, and, for several mappers and the FDS
 drive model, from puNES, FCEUX, and Nestopia UE (all GPL-2.0-or-later). The files
-credited to GeraNES are why the whole is not "or later". Every other file keeps its own terms, which its
-header or REUSE.toml states. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for
-the whole (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md and
-docs/adr/0055-what-our-text-names-is-credited.md). The
-complete per-file derivation record is in docs/originality-and-provenance.md
-(Section 1). An earlier version of this file incorrectly stated that no GPL
+credited to GeraNES are why the whole is not "or later". Every other file keeps
+its own terms, which its header or REUSE.toml states. Releases v2.2.9 to v3.7.6
+said GPL-3.0-or-later for the whole
+(docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md and
+docs/adr/0055-what-our-text-names-is-credited.md). The complete
+per-file derivation record is in docs/originality-and-provenance.md (Section 1).
+An earlier version of this file incorrectly stated that no GPL
 emulator source was incorporated and licensed the project MIT/Apache-2.0; that
 was wrong and is corrected here.
 
@@ -79,10 +80,11 @@ file-by-file table (source file, function, and line references).
   Recorded v3.8.0 (ADR 0055), derived: mappers 136, 164, 261, 286, 289, 320, 336
   and 349 (m136_sachen_3011.rs, bmc_simple.rs), each "Ported from" a named Mesen2
   file until v2.2.3 dropped the lines; and a short excerpt of NesCpu::MemoryRead
-  in docs/adr/0002. Attributed on uncertainty: mappers 42 and 50; the NSF
+  in docs/adr/0002-irq-timing-coordination.md. Attributed on uncertainty: mappers 42 and 50; the NSF
   player's synthetic driver (NsfMapper.h and others, with FCEUX and rustico); the
   movie format's start points (RecordMovieFrom); the Lua API (LuaApi.cpp, with
-  FCEUX and BizHawk); the PGO recipe (buildPGO.sh); the debugger's call stack,
+  FCEUX and BizHawk); the PGO recipe and the
+  scripted input of two tools (buildPGO.sh, PGOHelper); the debugger's call stack,
   access counter and expressions (CallstackManager, MemoryAccessCounter,
   ExpressionEvaluator); the session timeline (HistoryViewer); and mapper 80's PRG
   and mirroring registers (TaitoX1005).

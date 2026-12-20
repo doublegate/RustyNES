@@ -21,7 +21,7 @@ function names were replaced by "the `GeraNES` reference emulator", and "not cop
 not mention it. The provenance document, changed in the same commit, calls it a
 correction.
 
-A third look found ten more files whose own text names another emulator's class or window
+A third look found eleven more files whose own text names another emulator's class or window
 without a credit ("mirroring `GeraNES`'s `DesyncMonitor`"), which the scan had missed.
 
 19 values of the Vs. System database had no source but MAME's `vsnes.cpp`.
@@ -33,7 +33,10 @@ without a credit ("mirroring `GeraNES`'s `DesyncMonitor`"), which the scan had m
    section 1 of `docs/originality-and-provenance.md`, `NOTICE` and `REUSE.toml`.
 2. **A feature that only a plan connects to a source file** is recorded as consulted in
    planning and not credited (section 9 lists them). `legacy_movie.rs` is credited,
-   because its own text also says how BizHawk reads a field.
+   because its own text also says how BizHawk reads a field. **The Disk System's wire
+   image is the other exception:** only a release note, not the code, calls it "the standard
+   Mesen/FCEUX model", and its framing is documented, so `fds.rs` records that it is not
+   known whether either source was read.
 3. **The wording v2.3.0 removed is restored**, dated, beside the present one. Where the
    v2.3.0 text claims independence, the file now says that this is not established.
 4. **Every file credited to GeraNES is GPL-3.0-only**, as in ADR 0054: 22 more, 9
