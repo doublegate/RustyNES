@@ -31,6 +31,7 @@ The core "spec" docs — kept in sync with the code in the same PR as a change.
 | Document | Topic |
 |----------|-------|
 | [STATUS.md](STATUS.md) | **Single source of truth** — per-suite test pass counts, mapper matrix, feature flags, version policy |
+| [modern-features.md](modern-features.md) | The platform around the core, feature by feature (v3.8.0): how each is built, its limits and status, how it differs from other emulators, with diagrams and plots |
 | [testing-strategy.md](testing-strategy.md) | The six testing layers; test ROMs as the spec |
 | [performance.md](performance.md) | Performance targets, measured baselines, optimization landings, PGO recipe |
 | [benchmarks.md](benchmarks.md) | Full reproducible benchmark record (R1 master clock A/B, performance-pass baselines) |

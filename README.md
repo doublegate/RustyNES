@@ -17,7 +17,7 @@ sprite-zero hit, a mid-scanline scroll write or an MMC3 IRQ lands on the exact d
 without a per-game patch. It passes **AccuracyCoin 147/147** and matches the
 Nintendulator `nestest` log with **zero diff**.
 
-Around that core sits a complete, modern platform: 265 mapper families, the
+Around that core sits a complete, [modern platform](docs/modern-features.md): 265 mapper families, the
 Famicom Disk System, Vs. System and PlayChoice-10 arcade boards, rollback
 netplay, RetroAchievements, a TAStudio piano-roll editor, a Mesen2-class
 debugger, HD packs, a shader stack, and native apps for desktop, the browser,

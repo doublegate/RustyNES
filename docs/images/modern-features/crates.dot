@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: 2026 DoubleGate
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The RustyNES workspace crate graph (normal dependencies only), from
+// `cargo metadata --no-deps` at v3.8.0. Render: dot -Tsvg crates.dot -o crates.svg
+// An arrow points from a crate to a crate it depends on.
+digraph crates {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=12, nodesep=0.12, ranksep=0.55,
+         label="RustyNES v3.8.0 workspace: an arrow points to a dependency", labelloc=t];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
+         fillcolor="#eef2f7", color="#51606f"];
+  edge  [color="#7a8794", arrowsize=0.6];
+
+  subgraph cluster_chips {
+    label="no_std chip stack (core + alloc)"; style="rounded,dashed"; color="#3b7a57"; fontcolor="#3b7a57";
+    "rustynes-cpu"; "rustynes-ppu"; "rustynes-apu"; "rustynes-mappers"; "rustynes-core";
+  }
+  "rustynes-core" [fillcolor="#d8eedd", penwidth=1.6];
+
+  subgraph cluster_tools {
+    label="headless tools over the core"; style="rounded,dashed"; color="#6a5a8c"; fontcolor="#6a5a8c";
+    "rustynes-script"; "rustynes-mcp"; "rustynes-dap"; "rustynes-probe"; "rustynes-netplay";
+    "rustynes-gamedb"; "rustynes-test-harness";
+  }
+  subgraph cluster_hosts {
+    label="hosts"; style="rounded,dashed"; color="#8c5a3c"; fontcolor="#8c5a3c";
+    "rustynes-frontend" [label="rustynes-frontend\n(binary: rustynes)"];
+    "rustynes-libretro"; "rustynes-mobile"; "rustynes-android"; "rustynes-ios";
+  }
+  "rustynes-cosim" [label="rustynes-cosim\n(outside the workspace)", style="rounded,dashed", fillcolor="#ffffff"];
+
+  "rustynes-mappers" -> "rustynes-apu";
+  "rustynes-core" -> {"rustynes-cpu" "rustynes-ppu" "rustynes-apu" "rustynes-mappers"};
+  "rustynes-hdpack" -> "rustynes-ppu";
+  "rustynes-ra" -> "rustynes-cheevos";
+  {"rustynes-script" "rustynes-netplay" "rustynes-probe" "rustynes-gamedb" "rustynes-test-harness" "rustynes-cosim"} -> "rustynes-core";
+  "rustynes-mcp" -> {"rustynes-core" "rustynes-script"};
+  "rustynes-dap" -> {"rustynes-core" "rustynes-script"};
+  "rustynes-libretro" -> {"rustynes-core" "rustynes-gamedb"};
+  "rustynes-mobile" -> {"rustynes-core" "rustynes-gamedb" "rustynes-hdpack" "rustynes-netplay" "rustynes-ra" "rustynes-script"};
+  "rustynes-android" -> {"rustynes-mobile" "rustynes-gfx-shaders"};
+  "rustynes-ios" -> {"rustynes-mobile" "rustynes-gfx-shaders"};
+  "rustynes-frontend" -> {"rustynes-core" "rustynes-cheevos" "rustynes-gamedb" "rustynes-gfx-shaders" "rustynes-hdpack" "rustynes-netplay" "rustynes-probe" "rustynes-ra" "rustynes-script"};
+}

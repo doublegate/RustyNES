@@ -96,7 +96,13 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.details
-  - pymdownx.superfences
+  # The `mermaid` fence is Material's documented setup for diagrams
+  # (docs/modern-features.md); GitHub renders the same fences on its own.
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
@@ -149,6 +155,7 @@ nav:
       - Mappers: mappers.md
       - Cartridge Format: cartridge-format.md
   - Frontend & Features:
+      - Modern Features (overview): modern-features.md
       - Frontend Shell: frontend.md
       - Scripting (Lua): scripting.md
       - MCP Server: mcp-server.md
