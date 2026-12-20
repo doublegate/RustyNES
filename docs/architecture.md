@@ -105,8 +105,11 @@ Per the TetaNES postmortem (`ref-docs/research-report.md` §State of the art), s
 > mode; `SystemBus::cycle` is the ONE canonical per-cycle counter that
 > `Cpu::cycles`/`Apu::cpu_cycle` are assigned from, never independently
 > incremented. See `docs/adr/0029-one-clock-every-cycle-timebase.md` for
-> the full architectural decision and rationale, and `docs/scheduler.md`
-> for the primer-level walkthrough (also banner-updated).
+> the full architectural decision and rationale, and
+> [`scheduler.md`](scheduler.md#the-master-clock) for the as-built walkthrough
+> (the master clock, [one CPU cycle](scheduler.md#one-cpu-cycle), the
+> [DMA engine](scheduler.md#the-dma-engine) and [a frame](scheduler.md#a-frame),
+> with timing diagrams).
 
 ### The master clock is the PPU dot (historical — see the banner above)
 

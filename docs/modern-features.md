@@ -37,7 +37,8 @@ missing from a manual can still exist. The pages read are in
 Every feature on this page sits on one emulator core. `rustynes-core` owns a
 single master clock and a bus that owns every mutable chip; each CPU cycle is a
 real bus access, and the PPU is caught up to each half of it
-([`architecture.md`](architecture.md), [`scheduler.md`](scheduler.md)). The chip
+([`architecture.md`](architecture.md); the cycle, the DMA engine and a frame are
+in [`scheduler.md`](scheduler.md#one-cpu-cycle), with timing diagrams). The chip
 crates are `#![no_std]` with `alloc`, and CI builds the core for a
 microcontroller target (`thumbv7em-none-eabihf`) to keep them so.
 

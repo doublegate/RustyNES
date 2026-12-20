@@ -176,6 +176,7 @@ docs/release-notes/v2.0.0.md	Mesen	comparison	names the timebase family, as the 
 docs/release-notes/v2.0.0.md	TetaNES	comparison	names the timebase family, as the analogies classified in #737
 docs/release-notes/v2.0.0.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 docs/release-notes/v2.7.0.md	MAME	record	prose about code attributed where it lives: vs_db.rs
+docs/scheduler.md	Mesen	record	describes the two-half cycle and PPU_OFFSET, as docs/architecture.md does; the CPU crate's Mesen2 attribution is in section 1 (rustynes-cpu/src/cpu.rs, rustynes-cpu/src/bus.rs)
 docs/scheduler.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 docs/scripting.md	BizHawk	record	describes the script IPC, attributed in rustynes-script
 docs/scripting.md	FCEUX	comparison	a way to write a script, named for readers who know it
