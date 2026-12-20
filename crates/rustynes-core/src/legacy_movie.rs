@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): the `.fcm` and `.fmv` importers; the v1.7.0 research report gives `FcmImport.cs` and `FmvImport.cs` as their source, and the rerecord count below is read as BizHawk reads it (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! v1.7.0 "Forge" Workstream G4 — legacy NES TAS movie import.
 //!
 //! The historical pre-`.fm2` / pre-`.bk2` `TASVideos` corpus lives in a handful

@@ -16,6 +16,11 @@
 //! and the nesdev wiki, and validated by register-decode + save-state unit
 //! tests.
 //!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) the `GeraNES` words above were
+//! "`GeraNES` reference (`GeraNES/src/GeraNES/Mappers/Mapper0NN.h`)".
+//! The file name was removed then, and "not copied" added; that nothing was copied is not
+//! established.
+//!
 //! See `docs/mappers.md` §Mapper coverage matrix.
 
 #![allow(

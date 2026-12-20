@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and rustico (MIT): the synthetic 6502 driver behind the reset and interrupt vectors, which the module doc calls "the Mesen2 / FCEUX / rustico approach", and the bank padding. The v1.1.0 plan gives Mesen2's `NsfLoader.h`, `NsfeLoader.h`, `NsfMapper.h` and `NsfPpu.h` as references; no file is recorded for the other two (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! NSF music-file player (v1.1.0 beta.2, Workstream D, T-110-D1; non-60-Hz +
 //! `NSFE` support added in the v2.1.x "Fathom" line).
 //!

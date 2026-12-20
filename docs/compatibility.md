@@ -93,10 +93,35 @@ for Vs. carts:
    ROM hash to its real `VsPpuType`, applied via `Nes::set_vs_ppu_type` (which
    re-runs the palette via the bus's private `reapply_vs_palette`, shared by the
    constructor + power-cycle). The DB is **authoritative for the palette**.
-2. **DIP-switch presets.** Each entry carries the game's documented factory
-   `DSW0` default (sourced from MAME `src/mame/nintendo/vsnes.cpp`), in this
-   emulator's encoding (switch 1 = bit 0 .. switch 8 = bit 7, exactly the byte
-   `Nes::set_vs_dip` consumes).
+2. **DIP-switch presets.** Where the operator's manual states a factory or
+   suggested setting, the entry carries it, in this emulator's encoding (switch 1
+   = bit 0 .. switch 8 = bit 7, exactly the byte `Nes::set_vs_dip` consumes).
+   Since v3.8.0 a game with no documented setting gets every switch OFF, as a
+   Vs. game outside the table does. Until then those 13 rows kept MAME's
+   default, and seven of them change (ADR 0055):
+
+   | Game | SHA-256 of the file, first 8 digits | Before | Now |
+   | --- | --- | --- | --- |
+   | Duck Hunt (modified dump) | `160d43de` | `0x28` | 0 |
+   | Pinball (modified dump) | `44f43407` | `0x01` | 0 |
+   | Wrecking Crew (main program only) | `85d5f174` | `0xF8` | 0 |
+   | Wrecking Crew (both programs) | `4cde983b` | `0xF8` | 0 |
+   | The Goonies (modified dump) | `aee98da8` | `0x80` | 0 |
+   | The Goonies | `ff268fb3` | `0x80` | 0 |
+   | Clu Clu Land | `fb432481` | `0x10` | 0 |
+
+   Over the first 3,600 frames, left alone and with coins and buttons, six of these
+   dumps were compared under both settings: the picture differs for Wrecking Crew
+   with both programs (in play) and The Goonies' modified dump (its demo), and only
+   the sound for Clu Clu Land. The unmodified Goonies dump was not compared that way.
+
+   To set the switches yourself: **Tools -> ROM Database**, "DIP switches"
+   (saved for that game); `[vs] dip` with `dip_set = true` in `config.toml` (for
+   every Vs. game); or, in RetroArch, the core options in "Vs. System". To get
+   the old setting back, switch ON: 4 and 6 for Duck Hunt, 1 for Pinball, 4 to 8
+   for Wrecking Crew, 8 for The Goonies, 5 for Clu Clu Land. The PPU type
+   (palette) did not change; a header's own Vs. PPU field can be edited in
+   **Tools -> Cartridge Info / Header Editor**, but the table's palette wins for these dumps.
 
 **Keys (v2.9.8).** Each row carries two SHA-256 keys. Its **identity key** is
 `Nes::rom_sha256` of the dump, the hash of the bytes after the 16-byte header,
@@ -120,7 +145,8 @@ unaffected). 19 rows (Excitebike, Clu Clu Land, Castlevania, Pinball,
 Balloon Fight, Tennis, Mahjong, Stroke & Match Golf, Wrecking Crew, Gradius,
 Goonies, Ice Climber, Duck Hunt, T.K.O. Boxing, Super Mario Bros.; Excitebike,
 Goonies, Balloon Fight and Wrecking Crew each have two dumps) cover the staged
-Vs. set. **PPU types** are taken from MAME `src/mame/nintendo/vsnes.cpp` —
+Vs. set. Each PPU type is now sourced to a public list (`vs_db.rs`, per row). They
+were first taken from MAME `src/mame/nintendo/vsnes.cpp` —
 each game's `ROM_START` block names its hardware palette ROM via the
 `PALETTE_2C04_000x` / `PALETTE_STANDARD` macro (for DualSystem carts the `ppu1`
 master-CPU palette), cross-checked against the fceux `src/vsuni.cpp`

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the diagnostics snapshot, which its doc says mirrors `DesyncMonitor`. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 #![allow(
     clippy::missing_const_for_fn,
     clippy::items_after_statements,

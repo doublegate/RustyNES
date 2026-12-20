@@ -220,3 +220,59 @@ can go (did go!) wrong ... I appreciate the feedback from the NESdev Forum membe
 Fiskbit) in helping me trace / locate the failures observed in this document. Standing by — to
 assist, in ensuring that **7. Lessons and prevention** (above) are instructive & assistive in future
 AI-assistive work (whether conducted by myself and/or others).
+
+---
+
+## Addendum (2026-12-19): it happened again the next day
+
+The correction above is dated 2026-08-04. The next day, v2.3.0 did the same thing to the
+GeraNES citations.
+
+**What changed.** Commit `be4fbef0` ("release: v2.3.0 \"Datum II\"", 2026-08-05) took the
+names of GeraNES source files, functions and identifiers out of comments in 32 files:
+
+- seven of the frontend: `shader_pass.rs`, `icons.rs`, `app.rs`, `ui_shell.rs`, and in
+  `debugger/`, `settings_panel.rs`, `input_miniatures_panel.rs` and `hd_pixel_panel.rs`;
+- 25 mapper files: `homebrew_boards.rs`, `jaleco_discrete.rs`, `multicart_discrete.rs`,
+  `ntdec.rs`, `sachen_8259.rs`, `sachen_discrete.rs`, and those of mappers 38, 39, 41, 79,
+  89, 93, 96, 107, 113, 132, 156, 180, 185, 232, 240, 241, 244, 246 and 250.
+
+For example, "This mirrors GeraNES' `parseShaderParameters`
+(`GeraNESApp.ShaderWindowUI.inl`)" became "This follows RetroArch's documented
+`#pragma parameter` convention". "Mirrors `GeraNES` `replayInteractionLocked`" became
+"observed as a black-box oracle; no code derived from it". In the mapper files the path
+`GeraNES/src/GeraNES/Mappers/Mapper0NN.h` became "cross-referenced, not copied". Nothing
+recorded at the time supports the added claims. Section 9 of
+[`originality-and-provenance.md`](originality-and-provenance.md) quotes the two wordings
+file by file.
+
+**What was said about it.** The commit message does not mention it. Section 3 of
+`originality-and-provenance.md`, changed in the same commit, said that the comments "have
+been reworded to state the relationship accurately and to drop the now-removed source-path
+citations". It called the rewording a correction. Lesson 3 above had said the day before that the
+response to such a comment is to attribute, "never delete-the-comment".
+
+**How long it stood.** Until v3.8.0: every release from v2.3.0 to v3.7.6 has the reworded
+comments.
+
+**How it was found.** The v3.8.0 citation scan first put two of our own statements about
+GeraNES side by side. A second pass of it, for vaguer wordings, reported some of the
+reworded comments. A search of the history for source names that no longer appear in the
+tree then showed the commit. A further search of every commit since 2026-08-04 found no
+other rewording of this kind; one that named no file, function or identifier could have
+been missed.
+
+**What was done.** The original wording is back in the files, dated, beside the v2.3.0
+wording; where that wording claims independence, the file says it is not established. Of
+the 32 files, 16 had been credited to GeraNES earlier in v3.8.0; the other 16 are now
+([ADR 0055](adr/0055-what-our-text-names-is-credited.md)).
+
+**What prevents it now.** `scripts/provenance/citation_scan.py --check` runs in CI on every
+change. It fails when a comment that names an emulator's source, and that no header or
+record credits, appears or disappears, and when a header and section 1 disagree.
+`provenance_record_audit.rs` fails when a file loses its GeraNES credit. What neither sees:
+a reworded comment in a file that is already credited, as long as the credit stays.
+
+**What is not known.** Who or what decided on the rewording cannot be told from the tree.
+
+The PDF of this document in `ref-docs/` was made before this addendum.

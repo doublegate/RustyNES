@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the menu icons (`withMenuIcon`, `FontAwesomeIcons.h`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! `FontAwesome` menu icons (v1.2.0 Workstream H3).
 //!
 //! Adds Font Awesome 6 Free **Solid** glyphs in front of the menu-bar labels,
@@ -6,6 +11,9 @@
 //! prepended to existing labels, so if the font fails to register the labels
 //! still render as plain text (egui falls back to the proportional font for any
 //! glyph the icon font lacks) — it never crashes.
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) the first sentence read "mirroring the `GeraNES`
+//! `withMenuIcon` model (an icon before each top menu and its items)".
 //!
 //! ## Font asset
 //!
@@ -45,6 +53,9 @@ const FA_FAMILY: &str = "fa-solid";
 /// glyphs the `GeraNES` reference emulator uses for its menus). They live in the Unicode Private Use Area, so
 /// they never collide with real text and degrade to a missing-glyph box (or
 /// nothing) if the font is unavailable.
+///
+/// Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "the same glyphs `GeraNES` uses in
+/// `FontAwesomeIcons.h`".
 pub mod glyph {
     /// `file` — top-level File menu.
     pub const FILE: char = '\u{f15b}';

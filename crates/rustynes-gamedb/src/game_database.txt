@@ -1,3 +1,4 @@
+# Provenance: vendored from TetaNES (MIT OR Apache-2.0, taken under MIT); section 1 and NOTICE.
 # RustyNES per-game database (T-110-B4). Vendored from TetaNES
 # (https://github.com/lukexor/tetanes, MIT OR Apache-2.0,
 # (c) 2021 Luke Petherbridge), tetanes-core/game_database.txt.

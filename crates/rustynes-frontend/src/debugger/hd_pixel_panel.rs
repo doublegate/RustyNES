@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the HD-pack pixel inspector (`GeraNESApp.ModPixelInspectorWindowUI.inl`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! HD-pack per-pixel inspector (v1.5.0 "Lens" Workstream A4).
 //!
 //! A read-only egui window (native + `hd-pack`) that traces the HD-pack
@@ -8,6 +13,11 @@
 //!
 //! Reference: the `GeraNES` reference emulator's mod-pixel-inspector window
 //! (UX intent only; an independent Rust/egui reimplementation, no code copied).
+//!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "Reference:
+//! `GeraNES/.../GeraNESApp.ModPixelInspectorWindowUI.inl` (UX intent only; an independent
+//! Rust/egui reimplementation)." That it is independent, and that no code was copied, is not
+//! established.
 //!
 //! Builds on the v1.4.0 HD-pack tile-source export + the v1.5.0
 //! [`crate::hdpack::HdCompositor::inspect_pixel`] query. Display-only: it reads

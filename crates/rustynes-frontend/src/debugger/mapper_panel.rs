@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the panel's content and layout, "in GeraNES `MapperInfo` / Mesen2 mapper-state style"; Mesen2 is named for a feature only. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 #![allow(
     clippy::cast_lossless,
     clippy::cast_possible_truncation,

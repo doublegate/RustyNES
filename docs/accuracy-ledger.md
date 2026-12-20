@@ -725,7 +725,10 @@ Spec: `docs/input-devices.md`. Verdicts use the Wave 5 audit legend above.
 
 `crates/rustynes-core/src/vs_db.rs` was re-derived from public documentation
 (sourcing table: `docs/originality-and-provenance.md` §9). Every value stayed
-byte-identical; one documented value disagrees with the table and is held back.
+byte-identical in v3.7.4; one documented value disagrees with the table and is held back.
+In v3.8.0 the 13 DIP defaults no public source states became 0 (ADR 0055); seven rows
+change. The DIP bank is an option that movies, states and netplay carry, so no recording
+plays back differently.
 
 | Item | Verdict | Evidence |
 | --- | --- | --- |

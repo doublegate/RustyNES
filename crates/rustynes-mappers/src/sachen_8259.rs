@@ -20,6 +20,11 @@
 //! register write can never index out of bounds -- required for the `#![no_std]`
 //! chip stack, which cannot afford a panic on a register access.
 //!
+//! Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) the `GeraNES` words above were
+//! "the `GeraNES` reference (`GeraNES/src/GeraNES/Mappers/Mapper0NN.h`)".
+//! The file name was removed then, and "not copied" added; that nothing was copied is not
+//! established.
+//!
 //! See `tier.rs` (`MapperTier::BestEffort`), `docs/adr/0011-mapper-tiering.md`,
 //! and `docs/mappers.md` §Mapper coverage matrix.
 

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the third PRG register and the mirroring polarity, "verified against the Mesen2 `TaitoX1005` board"; both are also on the board's NESdev page (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Taito X1-005 (iNES mapper 80) implementation.
 //!
 //! A Taito ASIC board (Kyonshiizu 2, Kyuukyoku Harikiri Koushien on the

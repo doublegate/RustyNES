@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the start-point design, which the doc of `StartPoint` calls a "clean-room analogue of Mesen2's `RecordMovieFrom`"; ADR 0008 lists `MovieTypes.h`, `MesenMovie.h` and `MovieRecorder.h` / `.cpp` as references read. The container format is RustyNES's own (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! TAS movie (`.rnm`) recording and playback.
 //!
 //! A movie is a *reproducible start point* plus the *per-frame input stream*

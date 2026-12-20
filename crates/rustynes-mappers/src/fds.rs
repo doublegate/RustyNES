@@ -4,6 +4,10 @@
 // and NOTICE for the complete, audited derivation record.
 //! Famicom Disk System (FDS) — Stage 1 foundation (v2.2.0).
 //!
+//! The v2.6.0 release notes call the synthesized wire image and its gap-skip "the standard
+//! Mesen/FCEUX model". Whether either source was read for it is not recorded (2026-12-19). The
+//! framing and the CRC are on the `NESdev` disk-format pages.
+//!
 //! This module implements the `.fds` container parser and the FDS RAM-adapter
 //! device (modelled as a [`Mapper`]). Stage 1 covers:
 //!
