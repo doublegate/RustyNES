@@ -1789,6 +1789,68 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+### v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)
+
+Measured on 2026-12-20, `main` at `8d3e82cb` (counters) and `a0e4f951` (the
+A/B; it adds documentation and NSF state checks only) against the v3.7.6 tag.
+
+**Counters first, because the host was busy.** One driver (`Nes::run_frame` in a
+loop, then `drain_audio`), fat LTO, one codegen unit, `-C target-cpu=x86-64`,
+built from each tree; `perf stat -e instructions:u,branches:u,branch-misses:u`,
+pinned to one CPU. Each workload runs once with no frames and once with 600
+after the same warm-up, and the difference is divided by 600, so start-up cost
+drops out. User-mode instruction counts do not depend on load.
+
+| workload | instructions per frame, v3.7.6 | v3.8.0 | change | branches |
+| --- | --- | --- | --- | --- |
+| `nestest` | 49,377,533 | 49,532,681 | +0.31% | +1.07% |
+| `flowing_palette` | 37,351,918 | 37,464,515 | +0.30% | +0.83% |
+| `nestest_fast` | 41,561,971 | 41,886,078 | +0.78% | +1.22% |
+| `flowing_palette_fast` | 37,274,471 | 37,399,739 | +0.34% | +0.82% |
+| snapshot and restore | 260,389 | 260,770 | +0.15% | +0.13% |
+| EPSM notes ROM | 48,382,564 | 48,547,382 | +0.34% | +1.04% |
+
+Over one local commercial dump for each mapper, submapper, console type and
+four-screen flag that v3.7.6 also runs (170 workloads, 200 frames after 300 of
+warm-up), instructions moved -0.61% to +1.20% in the 167 that run: the largest
+are MMC1 (+1.20%, +1.14%) and a four-screen MMC3 board (branches +2.06%), and the
+one fall is mapper 107, whose picture also differs between the versions. Three
+dumps halt at once in both (about 50 instructions a frame, where a percentage
+means nothing) and are left out.
+
+**By commit** (each against its parent, same driver):
+
+- #784, four-screen RAM (`00dc52f3`): +0.28% to +0.82% instructions and +0.78%
+  to +1.80% branches on every workload, the bulk of the rise: the nametable path
+  asks whether the board has four screens on every access;
+- #781 (`65cc79ae`): +0.47% on MMC1 only (its variant checks);
+- #789, VRC7 (`2ad11a7d`): +0.29% on mapper 85 only;
+- `bd731871`, the Vs. RAM site in the bus: +0.12% to +0.18% on every workload;
+  `97d7595b`: +0.19% on Vs. only;
+- the power-on parity, Reset and RGB short frame (`6d80a40d`, `eca1fdcd`,
+  `a8e49ae3`) and the rest of #785: 0.00%. No other commit moved more than 0.01%.
+
+**`scripts/perf/ab_check.sh --base v3.7.6`, four runs** (18:45 to 19:10 UTC, the
+host's own cargo settings, the script's `taskset -c 2-5`, `CARGO_BUILD_JOBS=6`,
+`TMPDIR` on disk). Change of v3.8.0 against v3.7.6, then the order-bias control
+(the reference against itself), for `nestest` / `flowing_palette` /
+`nestest_fast` / `flowing_palette_fast`:
+
+| run | v3.8.0 | control | |
+| --- | --- | --- | --- |
+| 1 | -6.7 / -8.2 / -9.5 / -10.1% | -9.7 / -8.4 / -2.2 n.s. / -11.2% | void: the reference's first pass ran slow |
+| 2 | +3.6 / -48.0 / -40.1 / -6.1% | +0.1 n.s. / -48.2 / -40.4 / -1.5% | void: load 23 during the reference pass |
+| 3 | +1.6 (p 0.04) / +3.7 / -0.2 n.s. / -4.7% | -1.0 n.s. / +1.4 n.s. / -0.1 n.s. / -3.2% (p 0.02) | first three clean |
+| 4 | +1.2 (p 0.03) / -1.7 / -0.3 n.s. / -5.0% | -2.6 / -2.2 / -2.2 / -2.8%, all p 0.00 | control drifted |
+
+**No verdict.** No run has a clean control on all four workloads and the signs
+are mixed, which the script's rule reads as no result. Runs 3 and 4 agree that
+`nestest` is 1.2% to 1.6% slower and `nestest_fast` unchanged;
+`flowing_palette_fast` reads about 5% faster, with the control drifting the same
+way. Nothing slower than about 2% reproduces, which is what the counters
+predict. Accepted for the release, far inside CI's 10% bench gate. The shipped
+`x86-64` build was not timed.
+
 ### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the Linux x86-64 release binary (decision: ADOPTED, release workflow only)
 
 The Linux x86-64 release binary (`x86_64-unknown-linux-gnu`) is built with

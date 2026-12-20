@@ -95,6 +95,15 @@ iNES 1.0 has no RAM size fields: `prg_ram_size` reports a nominal 8 KiB,
 
 iNES: bit 0 of header[6] = vertical (1) or horizontal (0); bit 3 = four-screen override. NES 2.0 same encoding (mirroring is mostly a property of mapper-controlled state for any non-trivial mapper — this header bit is the *initial* mirroring).
 
+**Four-screen (bit 3), since v3.8.0.** The cartridge's own 2 KiB of nametable RAM
+is supplied by the core for every board whose header sets the bit and that has no
+screen memory of its own, so all four nametables are distinct (until v3.8.0 two of
+them mirrored the other two; `docs/mappers.md`, "Four-screen boards"). The ROM
+Database editor's `FourScreen` setting does the same for a header that lacks the
+bit. Two boards read the bit otherwise: on mapper 88 and 154 it is the old
+"alternative nametables" mark, and such an image runs as mapper 154, the board it
+comes from; on mapper 75 a four-screen cartridge keeps its fixed arrangement.
+
 ### Console type
 
 NES 2.0 byte 7 bits 0-1: `00` = NES/Famicom, `01` = Vs. System, `10` = Playchoice 10, `11` = extended (see byte 13).
@@ -258,6 +267,11 @@ FCEUX `iNesHeaderEditor.cpp`.
 7. **Alternative nametable bit is mapper-specific.** Do not globally interpret
    header[6] bit 3 as "four-screen" for every mapper. Some mappers use it for
    one-screen, alternate CIRAM wiring, or mapper-specific board variants.
+8. **A Vs. System PPU type the header cannot name.** Byte 13's low nibble names
+   the RGB PPU of a Vs. image. Nibbles the NES 2.0 page leaves undefined (1, 6, 7
+   and `$C-$F`) fall back to the RP2C03 in the core; tools that must not guess
+   (the co-simulation golden exporter) refuse them through
+   `VsPpuType::try_from_byte13_low_nibble` (v3.8.0).
 
 ## Test plan
 
@@ -267,5 +281,5 @@ FCEUX `iNesHeaderEditor.cpp`.
 
 ## Open questions
 
-- **`UNIF` format support.** UNIF (`.unf`) is an alternate, chunked container used by translation patches, pirate dumps, and multicarts. It carries no mapper number — the cartridge is identified by a board-name string in its `MAPR` chunk. **Implemented in v1.6.0 (Workstream E2):** `rustynes_mappers::unif` parses the 32-byte header + length-prefixed chunks (`MAPR`/`PRG?`/`CHR?`/`MIRR`/`BATR`/`TVCI`), resolves the board name to an iNES mapper via `board_to_mapper` (the puNES/Mesen2 table, RustyNES-implemented subset, vendor-prefix-tolerant, incl. the Sachen 8259 A/B/C/D split), and synthesizes an equivalent NES 2.0 image that flows through the standard `parse()` path (so all mapper construction is shared). `parse()` dispatches on the `"UNIF"` magic. This unlocks the UNIF-only dumps that have no iNES equivalent.
+- **`UNIF` format support.** UNIF (`.unf`) is an alternate, chunked container used by translation patches, pirate dumps, and multicarts. It carries no mapper number — the cartridge is identified by a board-name string in its `MAPR` chunk. **Implemented in v1.6.0 (Workstream E2):** `rustynes_mappers::unif` parses the 32-byte header + length-prefixed chunks (`MAPR`/`PRG?`/`CHR?`/`MIRR`/`BATR`/`TVCI`), resolves the board name to an iNES mapper via `board_to_mapper` (and, since v3.8.0, a submapper looked up from the same name and written to the synthesized header's byte 8: only `UNL-8237A` has one, 215.1) (the puNES/Mesen2 table, RustyNES-implemented subset, vendor-prefix-tolerant, incl. the Sachen 8259 A/B/C/D split), and synthesizes an equivalent NES 2.0 image that flows through the standard `parse()` path (so all mapper construction is shared). `parse()` dispatches on the `"UNIF"` magic. This unlocks the UNIF-only dumps that have no iNES equivalent.
 - **`.fds` Famicom Disk System format.** Out of v1.0 scope; defer to FDS support phase.

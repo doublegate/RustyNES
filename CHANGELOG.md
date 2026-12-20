@@ -317,11 +317,13 @@ cycle-accurate core later replaced.
 - **The browser fixes were tried in Chromium only**, not in Firefox or Safari:
   keeping the save through netplay and movies (#794), and the current version on
   the first visit (#795).
-- **Netplay between versions: only the hosting side names the reason.** The host
-  refuses a peer of another emulation epoch with "the peer runs a version of
-  RustyNES that emulates differently", naming both epochs; the joining side sees a
-  handshake time-out after 10 seconds. Measured over loopback between v3.7.6 and
-  v3.8.0, in both directions; both versions behave so.
+- **Netplay between versions: in a two-player session only the host names the
+  reason.** It refuses a peer of another emulation epoch with "the peer runs a
+  version of RustyNES that emulates differently", naming both epochs; the joiner
+  gets no answer and ends at its own handshake time-out. Measured over loopback
+  between v3.7.6 and v3.8.0, in both directions, with the desktop's joiner
+  (`MeshJoiner`) and the library's; both versions behave so. A three- or
+  four-player host does answer (`docs/netplay-webrtc.md`).
 - **A challenge made from a save state** may not open in a later version, whose
   state format can differ. A seed lasts.
 - **Ghosts are not drawn** under the composite NTSC filters or with an HD pack;

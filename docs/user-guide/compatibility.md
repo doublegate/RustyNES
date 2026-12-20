@@ -71,11 +71,11 @@ time with an `UnsupportedMapper(N)` error.
 | Mapper audio | Status | Notes |
 |--------------|--------|-------|
 | VRC6 (3 channels: 2 pulse + sawtooth) | Supported | Akumajou Densetsu (Castlevania III JP) and friends |
-| Sunsoft 5B (3 channels) | Supported | Gimmick! |
+| Sunsoft 5B (3 channels) | Supported | Gimmick!; at NESdev's level since v3.8.0 |
 | Namco 163 (1-8 channels) | Supported | Several Japanese RPGs |
 | MMC5 (2 pulse + raw PCM) | Supported (`mapper-audio`, default on) | Castlevania III JP, Just Breed, Laser Invasion |
-| VRC7 (FM, 6 channels) | Supported | Lagrange Point — clean-room emu2413 OPLL port |
-| FDS (wavetable + envelope) | Supported | The 2C33 wavetable channel, played by FDS disk games and by the NSF/NSFe player |
+| VRC7 (FM, 6 channels) | Supported | Lagrange Point — an emu2413 OPLL port (MIT); its FM music plays since v3.8.0, at NESdev's level |
+| FDS (wavetable + envelope) | Supported | The 2C33 wavetable channel, played by FDS disk games and by the NSF/NSFe player; at NESdev's level since v3.8.0 |
 
 ## Regions
 
@@ -160,7 +160,9 @@ tracker](https://github.com/doublegate/RustyNES/issues).
   compare, symbol-file loading) and the TAStudio piano-roll editor with
   `.rnm` / `.fm2` / `.bk2` movie interop.
 - **NSF / NSFe player** — play NES sound files directly, with a built-in
-  EQ and waveform scope.
+  EQ and waveform scope. Since v3.8.0 it follows the format's page: expansion
+  chips sound under run-ahead, the header's play speed is kept, and PAL tunes
+  play at PAL pitch.
 - **Extra peripherals** — Zapper, Power Pad, Family BASIC keyboard,
   SNES mouse, Arkanoid paddle (both ports), and turbo / autofire.
 - **Other platforms** — a WebAssembly build runs in the browser at

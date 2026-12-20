@@ -60,6 +60,10 @@ The full blargg + kevtris + community test ROM suite, vendored in `tests/roms/` 
 | Battery save (v1.7.0 F1) | `battery_save.rs` (synthetic battery-backed NROM) | `$6000` PRG-RAM round-trips through `snapshot`/`restore`; restore is bit-identical |
 | Sub-v2.0 accuracy audit (v1.7.0 F2) | `f2_accuracy_audit.rs` | F2(a) length halt/reload race (`blargg_apu_2005/10`,`11`) strict; F2(b) DMC load even/odd defer (`dmc_tests/latency` audio sig + `sprdma_and_dmc_dma` strict) |
 | Extra-scanlines overclock (v1.7.0 F3) | `extra_scanlines.rs` | Byte-identical at `0`; first-frame image-invariant; CPU-cycle growth in band; deterministic |
+| Power-on hazards (v3.8.0) | `tests/roms/hazards/*.nes` (our own, CC0, `build.py`), `hazards.rs` and `power_on_hazard_hooks.rs` | Each of five ROMs reports exactly its planted hazard from `expected.txt` (uninitialised RAM and OAM, open bus, CPU/PPU alignment, DMA phase); `clean.nes` and `restart.nes` (a handler that never returns) report none |
+| Ghost racing (v3.8.0) | `tests/roms/ghost/ghost_demo.nes` and its map (CC0, `build.py`); `v3.7.5-run.rnm`, a run recorded on it with v3.7.5 | A ghost replays frame for frame beside a live run and changes nothing in it; an old-epoch recording is raced while its checkpoints match (ADR 0053) |
+| Four screens (v3.8.0) | `four_screen_tests` in `rustynes-core`'s `bus.rs`, over every mapper number | A board with the header's four-screen mark keeps four distinct nametables, unless it has screen memory of its own |
+| Late 2A03 reload DMA (v3.8.0, ACC-10) | `dmc_stop_bug_tests` in `nes.rs`, and AccuracyCoin's *Implicit DMA Abort* | The page's three timelines over every output-cycle alignment; the default reports a pre-1990 CPU, the option a later one |
 
 **v1.7.0 "Forge" Workstream F — accuracy hardening (dot/CPU-cycle-granular).**
 F1 added the battery-save round-trip oracle (none existed) and audited the

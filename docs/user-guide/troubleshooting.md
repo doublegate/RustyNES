@@ -117,7 +117,7 @@ half-restored; reset or reload the ROM if an older build did that.)
 | stderr says | Meaning | Fix |
 |-------------|---------|-----|
 | `load state failed: save-state I/O at <path>: No such file` | You haven't saved into this slot yet for this ROM (or the SHA-256 changed) | Save first (`F1`), then load |
-| `... saved by an older release of RustyNES ...` or `... is from an older release ...` | The state was written by an earlier release whose states this one cannot read; v3.0.0 refuses every state from v2.9.9 and earlier | Re-create the state from the game (an in-game save survives in the battery `.sav`) |
+| `... saved by an older release of RustyNES ...` or `... is from an older release ...` | The state was written by an earlier release whose states this one cannot read; v3.0.0 refuses every state from v2.9.9 and earlier, and v3.8.0 a few kinds from v3.7.6 ([the list](./save-states-and-rewind.md)) | Re-create the state from the game (an in-game save survives in the battery `.sav`) |
 | `restore failed: ...` (any other variant) | The slot file is corrupt or from an incompatible version | Delete the slot file from `<data_dir>/saves/<rom_sha256>/slot{N}.rns` and re-save |
 
 Each ROM has its own save directory keyed by SHA-256 — if you re-dumped
@@ -139,7 +139,9 @@ Since v3.0.0 a refused session says why, on a v3.0.0 (or later) client:
 | "...a version of RustyNES that emulates differently (emulation epoch ...)" | The two releases emulate differently | Both players use releases with the same epoch |
 
 A v2.9.9 or older client cannot read a v3.0.0 handshake, so on its side the
-connection simply times out.
+connection simply times out. In a two-player session between releases of
+different epochs only the host shows the reason; the joining player sees the
+connection time out (measured v3.7.6 against v3.8.0, both ways).
 
 See [Save states and rewind](./save-states-and-rewind.md) for the file
 layout and [File locations](./file-locations.md) for `<data_dir>` per
@@ -194,6 +196,24 @@ The config file is plain TOML, no machine-specific paths inside, so it's
 safe to copy. Save data is keyed by ROM SHA-256, so as long as the
 recipient has the same dump of the ROM, your save states load on their
 machine.
+
+## "The status bar says: Saving is off: load the game again"
+
+After a movie, TAStudio, a ghost race or a netplay session, the battery save of
+the game is not written until the game is loaded again (v3.8.0). Those sessions
+start from their own copy of the cartridge's memory, and writing it back would
+replace your save. Load the game again (File ▸ Open Recent) before playing on.
+A movie, TAStudio or netplay session is refused, with the reason, when the save
+could not be written first, for example on a full disk.
+
+## "The web page shows the previous version"
+
+Until v3.8.0 the browser build showed its stored copy first and the new version
+only on the next visit. It now asks for the current page each time and uses the
+stored copy only offline, but the first visit after v3.8.0 itself may still show
+the old one: load the page again, or force a reload (Ctrl+Shift+R, or
+Cmd+Shift+R on a Mac). Saves in the browser are no longer overwritten by netplay
+or movies (v3.8.0); one overwritten earlier is gone unless a save state holds it.
 
 ## Filing a bug
 

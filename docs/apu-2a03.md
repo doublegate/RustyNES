@@ -345,6 +345,14 @@ black-box per-cycle comparison with TriCNES's output at the test's
 `STA $5000`: before the fix the CPU ran the opcode fetch the hardware spends
 halted, one cycle ahead from then on.
 
+**The late 2A03's repeated sample fetch (v3.8.0, ACC-10).** On the RP2A03H
+and RP2A03G chips from some time in 1990, a one-byte sample whose playback ends one CPU
+cycle before the reload's halt attempt is fetched and played a second time. It is
+an option, `Nes::set_dmc_unexpected_reload`, off by default and then
+byte-identical; the timeline and its tests are in `docs/scheduler.md`,
+"Unexpected reload DMA". The frontend sets it from `[emulation]
+dmc_unexpected_reload`, and a movie records it.
+
 ### Mixer
 
 Per `ref-docs/research-report.md` §APU Mixer, two implementations:

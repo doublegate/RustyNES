@@ -208,8 +208,15 @@ ignores the `"RNE6"` magic as a foreign datagram and still times out on its
 side. Between two protocol-6 peers both sides name it: a mesh host answers a
 refused joiner's `Sync` with its own before returning the error, so the
 joiner reports `EmulatorMismatch` (or the ROM / configuration mismatch) as
-well (`epoch_mismatch_is_named_at_both_ends`). Signaling rooms still match by
-ROM only.
+well (`epoch_mismatch_is_named_at_both_ends`). **A two-player host does not
+answer** (measured 2026-12-20 over loopback between v3.7.6 and v3.8.0, both
+ways): `NetplayConnection::host`, which the desktop uses for two players, refuses
+the joiner's `Sync` with `EmulatorMismatch` naming both epochs, but sends nothing
+back, so the joiner, whether `MeshJoiner` (the desktop's) or
+`NetplayConnection::connect`, hears nothing and ends at its own handshake
+time-out (`HandshakeTimeout` after 10 s for the latter). The unit test
+`handshake_rejects_another_emulation_epoch` asserts only that one side names it.
+Signaling rooms still match by ROM only.
 **Who may refuse (v3.4.0).** The handshake is unsealed, so a refusing `Sync`
 counts only from the peer it concerns. A joiner acts on one only from the host
 it dialed, and a `NetplayConnection` with a known remote only from that remote;
