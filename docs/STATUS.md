@@ -1965,7 +1965,10 @@ their own sections' rules, as before.
 The FPGA core is verified against this emulator in simulation; **no hardware has
 run any of its bitstreams** (ADR 0043). v3.7.5 is a version sync: no RTL
 change, no EPSM, and v3.7.4's bitstreams, whose RTL is `5a55660`. The sibling's
-README and `CHANGELOG.md` are the authority for MiSTer numbers.
+README and `CHANGELOG.md` are the authority for MiSTer numbers. **Known defect:**
+from v3.7.0 to v3.7.5 a save in a Famicom Disk System game fails on the core and
+damages the game's `.sav`; the correction is built, not yet released
+(`T-MISTER-FDS-SAVE`).
 
 | Measure | v3.7.4 | v3.7.5 (current) |
 |---|---|---|

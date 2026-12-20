@@ -701,10 +701,10 @@ Feature highlights
 
 Accuracy
   Cycle-accurate one-clock, every-cycle-bus-access scheduler (v2.0.0 Timebase);
-  AccuracyCoin 100% (141/141), nestest 0-diff, blargg / kevtris suites green.
+  AccuracyCoin 100% (147/147), nestest 0-diff, blargg / kevtris suites green.
 
 Cartridges & platforms
-  101+ mapper families, Famicom Disk System, Vs. System / PlayChoice-10,
+  265 mapper families, Famicom Disk System, Vs. System / PlayChoice-10,
   region timing (NTSC / PAL / Dendy) as data.
 
 Modern features
@@ -727,7 +727,7 @@ const MAPPERS_BODY: &str = "\
 Mapper support
 ==============
 
-RustyNES implements 101+ mapper families across three accuracy tiers
+RustyNES implements 265 mapper families across three accuracy tiers
 (ADR 0011, CI honesty-gated):
 
   Core ........ Fully cycle-accurate, oracle-verified (NROM, MMC1, UxROM,

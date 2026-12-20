@@ -141,6 +141,10 @@ cycle-accurate core later replaced.
   again. The desktop version said so only on its console. "Saving is off: load the
   game again" now stays on the bar for as long as it is true. In the browser, picking the same
   file again now loads it again; it had done nothing.
+- **The About pages were out of date.** The desktop's manual, the command-line help
+  and the Android app named 172 mapper families or AccuracyCoin 141/141; they
+  now say 265 and 147/147. The libretro core's start-up line gave the licence as
+  "version 3 or later", where the whole is version 3 only.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
@@ -223,8 +227,8 @@ cycle-accurate core later replaced.
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table
   says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
-  and in NSF files. Saved games were never affected. Save states from v3.7.6 and
-  earlier load and play with sound. While a game keeps that RAM switched off, it
+  and in NSF files. Saved games were never affected. Older save states
+  that this version can read load and play with sound. While a game keeps that RAM switched off, it
   can no longer be written, and reads find nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
