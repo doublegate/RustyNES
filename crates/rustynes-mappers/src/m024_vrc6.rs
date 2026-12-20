@@ -744,6 +744,7 @@ impl Mapper for Vrc6 {
                 got: data.len(),
             });
         }
+        let saw = Self::read_saw(&data[tail_off + 15..tail_off + 23])?;
         self.prg_16 = data[1];
         self.prg_8 = data[2];
         self.chr.copy_from_slice(&data[3..11]);
@@ -774,7 +775,7 @@ impl Mapper for Vrc6 {
         self.audio_ctrl = data[tail_off];
         Self::read_pulse(&data[tail_off + 1..tail_off + 8], &mut self.pulse1);
         Self::read_pulse(&data[tail_off + 8..tail_off + 15], &mut self.pulse2);
-        Self::read_saw(&data[tail_off + 15..tail_off + 23], &mut self.saw);
+        self.saw = saw;
         // v3 RAM tail.
         let ram_off = tail_off + VRC6_AUDIO_TAIL_LEN;
         let (prg, chr) = data[ram_off..].split_at(self.prg_ram.len());
@@ -826,13 +827,23 @@ impl Vrc6 {
         p.step = src[6] & 0x0F;
     }
 
-    pub(crate) fn read_saw(src: &[u8], s: &mut Vrc6Saw) {
-        s.rate = src[0] & 0x3F;
-        s.period = u16::from_le_bytes([src[1], src[2]]);
-        s.enabled = src[3] != 0;
-        s.timer = u16::from_le_bytes([src[4], src[5]]);
-        s.step = src[6];
-        s.acc = src[7];
+    /// The saw's eight bytes.
+    ///
+    /// # Errors
+    ///
+    /// A step past 13, which [`Vrc6Saw::clock`] never leaves and cannot count on from.
+    pub(crate) fn read_saw(src: &[u8]) -> Result<Vrc6Saw, MapperError> {
+        if src[6] > 13 {
+            return Err(MapperError::Invalid(format!("VRC6 saw step {}", src[6])));
+        }
+        Ok(Vrc6Saw {
+            rate: src[0] & 0x3F,
+            period: u16::from_le_bytes([src[1], src[2]]),
+            enabled: src[3] != 0,
+            timer: u16::from_le_bytes([src[4], src[5]]),
+            step: src[6],
+            acc: src[7],
+        })
     }
 }
 
@@ -978,6 +989,13 @@ mod tests {
         assert_eq!(m2.pulse1.period, 0x312);
         assert!(m2.pulse1.enabled);
         assert_eq!(m2.saw.rate, 0x07);
+
+        // A saw step the chip is never in is refused, and nothing changes.
+        let mut bad = blob.clone();
+        bad[1] ^= 1;
+        bad[23 + m.vram.len() + 21] = 0xFF;
+        assert!(matches!(m2.load_state(&bad), Err(MapperError::Invalid(_))));
+        assert_eq!(m2.save_state(), blob);
     }
 
     /// v2.9.8 (ADR 0042): only the current (v3) layout loads. A v1 blob (the

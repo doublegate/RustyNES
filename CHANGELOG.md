@@ -159,10 +159,12 @@ cycle-accurate core later replaced.
   - Tunes for the MMC5 can use its memory and its multiplier, and Disk System tunes
     can read the sound chip.
   - Rewind, run-ahead and save states keep the sound of an expansion chip and the
-    tempo of a tune that is not at 60 Hz. Both were lost at every load. With
-    run-ahead on, as it is by default, expansion chips were therefore silent and a
-    tune at another speed stood still. Save states from v3.7.6 and earlier still
-    load, except those of a PAL tune.
+    tempo of a tune. Both were lost at every load, so with run-ahead on, as it is by
+    default, expansion chips were silent (since v1.7.0), and most tunes stood still
+    (since v2.1.2): every one whose speed is not exactly the picture's, which includes
+    the usual 16,666 microseconds. Faster tunes ran at 60 steps a second. There is no
+    need any more to turn run-ahead off for music files. Save states from v3.7.6 and
+    earlier still load, except those of a PAL tune.
 - **The browser version is up to date on the first visit.** It kept itself for
   offline use and showed that copy first, so a visit after a release still ran the
   old version. It now asks the server first and uses its copy only when that takes

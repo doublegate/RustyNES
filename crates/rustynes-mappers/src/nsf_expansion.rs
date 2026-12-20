@@ -575,7 +575,7 @@ impl NsfExpansion {
             c.audio_ctrl = take(1)?[0];
             Vrc6::read_pulse(take(7)?, &mut c.pulse1);
             Vrc6::read_pulse(take(7)?, &mut c.pulse2);
-            Vrc6::read_saw(take(8)?, &mut c.saw);
+            c.saw = Vrc6::read_saw(take(8)?)?;
         }
         if let Some(c) = &mut self.vrc7 {
             let head = take(3)?;

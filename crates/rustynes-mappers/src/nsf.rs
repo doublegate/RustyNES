@@ -491,6 +491,8 @@ pub struct NsfMapper {
     /// [`Nsf::legacy_timer_period`], the cycles counted towards it, and that
     /// driver's timer IRQ line. Only used while [`Self::legacy`] is set.
     legacy_period: Option<u32>,
+    /// What that driver gave INIT in X ([`Nsf::legacy_pal`]).
+    legacy_region: u8,
     legacy_counter: u32,
     irq_pending: bool,
     /// Raw `$07B` expansion bitfield (kept for save-state reconstruction).
@@ -516,7 +518,7 @@ impl NsfMapper {
         let prg = if fds && !nsf.bankswitched {
             // `$6000-$FFFF` in one piece, the program where it loads.
             let mut image = vec![0u8; 0xA000];
-            let at = usize::from(nsf.load_addr - 0x6000);
+            let at = usize::from(nsf.load_addr.saturating_sub(0x6000));
             let len = nsf.prg.len().min(image.len() - at);
             image[at..at + len].copy_from_slice(&nsf.prg[..len]);
             image.into_boxed_slice()
@@ -536,6 +538,7 @@ impl NsfMapper {
             init_addr: nsf.init_addr,
             play_addr: nsf.play_addr,
             pal: nsf.pal,
+            legacy_region: u8::from(nsf.legacy_pal),
             total_songs: nsf.total_songs,
             current_song: start,
             driver: [0u8; DRIVER_LEN],
@@ -680,7 +683,7 @@ impl NsfMapper {
         let ih = (self.init_addr >> 8) as u8;
         let pl = (self.play_addr & 0xFF) as u8;
         let ph = (self.play_addr >> 8) as u8;
-        let region = u8::from(self.pal);
+        let region = self.legacy_region;
         let spin = DRIVER_BASE + 0x34;
         let code: [u8; 0x37] = [
             0x78, // 5100 SEI
@@ -1267,7 +1270,7 @@ impl NsfMapper {
                 self.fds_banks = [None; 2];
             } else {
                 // Before the program, and after it.
-                let start = usize::from(self.load_addr - 0x6000).min(wram.len());
+                let start = usize::from(self.load_addr.saturating_sub(0x6000)).min(wram.len());
                 let end = (start + self.program_len).min(wram.len());
                 prg[..start].copy_from_slice(&wram[..start]);
                 prg[end..wram.len()].copy_from_slice(&wram[end..]);
@@ -1525,6 +1528,14 @@ mod tests {
                 bad.push(blob.clone());
                 bad.last_mut().expect("pushed")[at] ^= 0x80;
             }
+            if chip & 0x01 != 0 {
+                // The saw's step, 0 to 13: presence, `$9003`, two pulses, six of its own.
+                let step = STATE_V1_LEN + 2 + 1 + 8 + 4 + 1 + 1 + 7 + 7 + 6;
+                for value in [14, 0xFF] {
+                    bad.push(blob.clone());
+                    bad.last_mut().expect("pushed")[step] = value;
+                }
+            }
             for (case, bad) in bad.iter().enumerate() {
                 assert!(
                     m2.load_state(bad).is_err(),
@@ -1541,10 +1552,12 @@ mod tests {
     fn a_state_from_before_v3_8_0_brings_its_driver() {
         /// Header bytes, version, the NMI or IRQ entry's JSR play.
         type Case = (&'static [(usize, u8)], u8, u16);
-        let cases: [Case; 4] = [
+        let cases: [Case; 5] = [
             (&[], 1, LEGACY_NMI + 5),
             (&[(0x6E, 0x20), (0x6F, 0x4E)], 1, LEGACY_IRQ + 8),
             (&[(0x7A, 2)], 1, LEGACY_IRQ + 8),
+            // A dual tune whose PAL speed is 16,639 us, which was the picture's.
+            (&[(0x78, 0xFF), (0x79, 0x40), (0x7A, 2)], 1, LEGACY_NMI + 5),
             (&[(0x7B, 4), (0x70, 1)], 2, LEGACY_NMI + 5),
         ];
         for (header, version, call) in cases {
@@ -1568,6 +1581,15 @@ mod tests {
             assert_eq!(m.cpu_read(0x7234), 0xAB);
             let play = [0u16, 1, 2].map(|i| m.cpu_read(call + i));
             assert_eq!(play, [0x20, 0x03, 0x80], "{header:?}");
+            // LDX #region, which an INIT yet to run finds in X: 1 for a dual tune then,
+            // though it plays as NTSC now.
+            let ldx = DRIVER_BASE + if call < LEGACY_IRQ { 0x0C } else { 0x07 };
+            let region = u8::from(header.contains(&(0x7A, 2)));
+            assert_eq!(
+                [0, 1].map(|i| m.cpu_read(ldx + i)),
+                [0xA2, region],
+                "{header:?}"
+            );
             // Its timer, for a tune that had one: 20,000 us, or the 19,997 us a dual
             // tune was given, in NTSC cycles.
             let period = match header.first() {
@@ -1766,6 +1788,22 @@ mod tests {
         f[0x6E] = (ntsc_us & 0xFF) as u8;
         f[0x6F] = (ntsc_us >> 8) as u8;
         f
+    }
+
+    /// `load_addr` is a public field, so a caller can give it a value no parser lets
+    /// through.
+    #[test]
+    fn a_load_address_changed_after_parsing_is_no_panic() {
+        for load_addr in [0, 0x5FFF, 0x6000, 0xFFFF] {
+            let mut f = synth_nsf();
+            f[0x7B] = EXP_FDS;
+            let mut nsf = parse_nsf(&f).expect("valid nsf");
+            nsf.load_addr = load_addr;
+            let mut m = NsfMapper::new(&nsf);
+            let mut old = vec![0u8; STATE_V1_LEN + 1];
+            (old[0], old[STATE_V1_LEN]) = (2, EXP_FDS);
+            m.load_state(&old).expect("an old state loads");
+        }
     }
 
     #[test]
