@@ -16,7 +16,7 @@
 //! the run, the challenge and this version to share one emulation epoch.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustynes_core::{EMULATION_EPOCH, Movie};
@@ -77,6 +77,17 @@ fn board_of(c: &Challenge) -> Result<Board, String> {
         goal: goal.clone(),
         limit: c.limit_frames,
     })
+}
+
+/// What a job says that the player ended by turning the service off.
+pub const TURNED_OFF: &str = "Online challenges were turned off";
+
+/// Whether `generation` still is what it is now. The app raises it each time the
+/// player turns the service off, so turning it on again revives nothing.
+pub fn while_unchanged(generation: &Arc<AtomicU64>) -> impl Fn() -> bool + Send + 'static {
+    let generation = Arc::clone(generation);
+    let began = generation.load(Ordering::Acquire);
+    move || generation.load(Ordering::Acquire) == began
 }
 
 /// Today's challenge, for the loaded game and `goal`.
@@ -206,16 +217,17 @@ pub fn submit(
     rom: &[u8],
     name: &str,
     result: &RaceResult,
-    allowed: &AtomicBool,
+    allowed: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     // The check takes a while, and the player can turn the service off meanwhile.
     let still_on = || {
-        if allowed.load(Ordering::Acquire) {
+        if allowed() {
             Ok(())
         } else {
-            Err("Online challenges were turned off, so the run was not sent".to_string())
+            Err(TURNED_OFF.to_string())
         }
     };
+    still_on()?;
     if !service::valid_name(name) {
         return Err(
             "choose a display name first: 1 to 16 letters, digits, spaces, _ and -".to_string(),
@@ -419,7 +431,7 @@ mod tests {
         server.join().expect("served");
     }
 
-    static ON: AtomicBool = AtomicBool::new(true);
+    const ON: &dyn Fn() -> bool = &|| true;
 
     /// Turning the service off while a run is being checked, or while its seed is
     /// being asked for, keeps the run here.
@@ -430,18 +442,26 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().expect("bound"));
         listener.set_nonblocking(true).expect("set");
         let asked = |l: &TcpListener| l.accept().is_ok();
-        let e = submit(&base, &rom(), "Ada", &r, &AtomicBool::new(false)).expect_err("off");
+        let e = submit(&base, &rom(), "Ada", &r, &|| false).expect_err("off");
         assert!(e.contains("turned off"), "{e}");
         assert!(!asked(&listener), "not even the seed is asked for");
+        // And not after a replay that would have refused it anyway.
+        let mut bad = r.clone();
+        let mut m = (*r.movie).clone();
+        m.frames[9].p1 = rustynes_core::Buttons::empty();
+        bad.movie = Arc::new(m);
+        let e = submit(&base, &rom(), "Ada", &bad, &|| false).expect_err("off");
+        assert!(e.contains("turned off"), "asked before the replay: {e}");
 
         listener.set_nonblocking(false).expect("set");
-        let allowed = Arc::new(AtomicBool::new(true));
-        let off = Arc::clone(&allowed);
+        // As the app does it: on again at once makes no difference.
+        let generation = Arc::new(AtomicU64::new(0));
+        let now = Arc::clone(&generation);
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().expect("a request");
             let mut buf = [0u8; 4096];
             let _ = s.read(&mut buf).expect("reads");
-            off.store(false, Ordering::Release);
+            now.fetch_add(1, Ordering::AcqRel);
             let seed = r#"{"seed":"000000000000002a","results":[]}"#;
             write!(
                 s,
@@ -451,6 +471,7 @@ mod tests {
             .expect("writes");
             listener
         });
+        let allowed = while_unchanged(&generation);
         let e = submit(&base, &rom(), "Ada", &r, &allowed).expect_err("off");
         assert!(e.contains("turned off"), "{e}");
         let listener = server.join().expect("served");
@@ -483,11 +504,11 @@ mod tests {
             movie.frames.push(input);
         }
         busy.movie = Arc::new(movie);
-        let e = submit(&base, &rom(), "Ada", &busy, &ON).expect_err("too much input");
+        let e = submit(&base, &rom(), "Ada", &busy, ON).expect_err("too much input");
         assert!(e.contains("32 KiB"), "{e}");
-        let e = submit(&base, &rom(), "Ada", &r, &ON).expect_err("another seed");
+        let e = submit(&base, &rom(), "Ada", &r, ON).expect_err("another seed");
         assert!(e.contains("different seed"), "{e}");
-        submit(&base, &rom(), "Ada", &r, &ON).expect("sent");
+        submit(&base, &rom(), "Ada", &r, ON).expect("sent");
         let asked = server.join().expect("served");
         assert!(asked[0].starts_with("GET /challenge/results?") && asked[1].starts_with("GET "));
         assert!(asked[2].starts_with("POST /challenge/results?"));
@@ -571,7 +592,7 @@ mod tests {
         let answer = format!(r#"{{"id":"{}"}}"#, "0f".repeat(16)).into_bytes();
         let seed = br#"{"seed":"000000000000002a","results":[]}"#.to_vec();
         let (base, server) = serve(vec![(200, seed), (200, answer)]);
-        submit(&base, &rom(), "Ada", &r, &ON).expect("sent");
+        submit(&base, &rom(), "Ada", &r, ON).expect("sent");
         let line = &server.join().expect("served")[1];
         assert!(
             line.starts_with("POST /challenge/results?id=r-ABCD2345&"),
@@ -584,7 +605,7 @@ mod tests {
 
         // None of these reaches the network: the server above is gone.
         let refused = |name: &str, r: &RaceResult, why: &str| {
-            let e = submit(&base, &rom(), name, r, &ON).expect_err(why);
+            let e = submit(&base, &rom(), name, r, ON).expect_err(why);
             assert!(e.contains(why), "{e}");
         };
         refused("", &r, "display name");
@@ -620,7 +641,7 @@ mod tests {
         let joined = join(&base, &sha, &id).expect("joined");
         assert_eq!(joined, made, "both entrants hold the same challenge");
         let r = run_challenge(Arc::new(joined), 0);
-        submit(&base, &rom(), "Live test", &r, &ON).expect("sent");
+        submit(&base, &rom(), "Live test", &r, ON).expect("sent");
         let list = board(&base, &made).expect("listed");
         let rows = list.rows(Some(&made));
         assert_eq!(rows.len(), 1);

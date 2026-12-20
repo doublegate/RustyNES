@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 #[cfg(feature = "race-online")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
@@ -53,10 +53,11 @@ enum Done {
 /// The app's racing state that is not the race.
 #[derive(Default)]
 pub(super) struct RaceUi {
-    /// The player lets the service be used: looked at by a job that is about to
-    /// send a run.
+    /// Raised each time the player turns the service off. A job for it goes on only
+    /// while this is what it was when the job began, so turning the service on
+    /// again does not bring an ended job back.
     #[cfg(feature = "race-online")]
-    online: Arc<AtomicBool>,
+    online: Arc<AtomicU64>,
     /// The game the rest describes.
     rom: Option<[u8; 32]>,
     /// The console it was installed on ([`crate::emu::EmuCore::installs`]).
@@ -464,6 +465,15 @@ impl App {
         }
     }
 
+    /// [`Self::race_job`] for a job that fetches from the service: if the player
+    /// turns the service off before it is done, what it fetched is dropped.
+    /// (Sending a run asks for itself, so that a run that was sent is said to be.)
+    #[cfg(feature = "race-online")]
+    fn race_online_job(&mut self, work: impl FnOnce() -> Result<Done, String> + Send + 'static) {
+        let allowed = crate::race::online::while_unchanged(&self.race_ui.online);
+        self.race_job(move || until_off(&allowed, work));
+    }
+
     fn race_collect_job(&mut self) {
         let Some(done) = self.race_ui.worker.collect() else {
             return;
@@ -864,8 +874,9 @@ impl App {
         match req {
             OnlineRequest::Enable(on) => {
                 self.config.race.online = on;
-                // A run being checked on the worker is then not sent.
-                self.race_ui.online.store(on, Ordering::Release);
+                // Off ends what is under way for good (`online::while_unchanged`).
+                let off = u64::from(!on);
+                self.race_ui.online.fetch_add(off, Ordering::AcqRel);
                 self.save_config_or_warn();
                 return;
             }
@@ -908,36 +919,37 @@ impl App {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
-                self.race_job(move || run(online::daily(&base, &rom_sha, &goal, limit)?, rom, map));
+                self.race_online_job(move || {
+                    run(online::daily(&base, &rom_sha, &goal, limit)?, rom, map)
+                });
             }
             OnlineRequest::Create { goal } => {
                 let goal = match clean_goal(&goal) {
                     Ok(goal) => goal,
                     Err(e) => return self.race_say(e),
                 };
-                self.race_job(move || {
+                self.race_online_job(move || {
                     run(online::create(&base, &rom_sha, &goal, limit)?, rom, map)
                 });
             }
             OnlineRequest::Join(id) => {
-                self.race_job(move || run(online::join(&base, &rom_sha, &id)?, rom, map));
+                self.race_online_job(move || run(online::join(&base, &rom_sha, &id)?, rom, map));
             }
             OnlineRequest::Board => {
                 if let Some(c) = current {
-                    self.race_job(move || online::board(&base, &c).map(Done::Board));
+                    self.race_online_job(move || online::board(&base, &c).map(Done::Board));
                 }
             }
             OnlineRequest::Submit => {
-                let last = self.emu.lock().race.last().cloned();
+                let Some(r) = self.emu.lock().race.last().cloned() else {
+                    return;
+                };
                 let name = self.config.race.display_name.clone();
-                let allowed = Arc::clone(&self.race_ui.online);
-                allowed.store(true, Ordering::Release); // the gate above was passed
-                if let Some(r) = last {
-                    self.race_job(move || {
-                        online::submit(&base, &rom, &name, &r, &allowed)
-                            .map(|()| Done::Said("Run sent".to_string()))
-                    });
-                }
+                let allowed = online::while_unchanged(&self.race_ui.online);
+                self.race_job(move || {
+                    online::submit(&base, &rom, &name, &r, &allowed)
+                        .map(|()| Done::Said("Run sent".to_string()))
+                });
             }
             OnlineRequest::Check { row, race } => {
                 let rows = self.race_ui.board.as_ref();
@@ -948,7 +960,7 @@ impl App {
                 if let (Some(Ok(ghost)), true) = (checked, race) {
                     self.race_against_result(ghost);
                 } else if let Some(c) = current {
-                    self.race_job(move || {
+                    self.race_online_job(move || {
                         let run = online::checked_run(&base, &rom, &c, &entry);
                         Ok(Done::Checked {
                             challenge: c,
@@ -961,6 +973,20 @@ impl App {
             }
         }
     }
+}
+
+/// What `work` comes to, if `allowed` holds before it and after it.
+#[cfg(feature = "race-online")]
+fn until_off<T>(
+    allowed: &dyn Fn() -> bool,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let off = || Err(crate::race::online::TURNED_OFF.to_string());
+    if !allowed() {
+        return off();
+    }
+    let done = work();
+    if allowed() { done } else { off() }
 }
 
 fn parse_goal(goal: &str) -> Result<Option<String>, String> {
@@ -1002,6 +1028,24 @@ mod tests {
         assert_eq!(parse_goal(""), Ok(None));
         assert_eq!(parse_goal("0xH0000=1"), Ok(Some("0xH0000=1".into())));
         assert!(parse_goal("junk").is_err());
+    }
+
+    /// Off and on again is off for what was under way, and on for what comes after.
+    #[cfg(feature = "race-online")]
+    #[test]
+    fn turning_the_service_off_ends_the_jobs_before_it_for_good() {
+        use crate::race::online::{TURNED_OFF, while_unchanged};
+        let generation = Arc::new(AtomicU64::new(0));
+        let before = while_unchanged(&generation);
+        let off = Err(TURNED_OFF.to_string());
+        let ended = until_off(&before, || {
+            generation.fetch_add(1, Ordering::AcqRel); // off; on changes nothing
+            Ok(1)
+        });
+        assert_eq!(ended, off);
+        let never = until_off(&before, || -> Result<i32, _> { panic!("not begun") });
+        assert_eq!(never, off);
+        assert_eq!(until_off(&while_unchanged(&generation), || Ok(2)), Ok(2));
     }
 
     /// Loading the game again forgets what the thread is at, but the thread goes
@@ -1177,7 +1221,13 @@ mod tests {
             .expect("code");
         let handler = src.split("fn handle_race_request").nth(1).expect("there");
         let asked = handler.find(".refuses(&req)").expect("asked");
-        for act in ["match req {", "race_dialog(", "race_job(", "start_race("] {
+        for act in [
+            "match req {",
+            "race_dialog(",
+            "race_job(",
+            "race_online_job(",
+            "start_race(",
+        ] {
             assert!(asked < handler.find(act).expect(act), "{act} comes after");
         }
     }
