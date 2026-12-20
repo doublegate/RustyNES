@@ -1911,18 +1911,18 @@ mod tests {
         // It is still bound, so the next chance is taken.
         std::fs::remove_file(&data).expect("removed");
         std::fs::rename(&away, &data).expect("back");
-        assert!(!core.saving_is_off);
+        assert!(!core.saving_is_off());
         core.start_race(plain_setup(&core)).expect("starts");
         assert_eq!(std::fs::read(&save).expect("written")[0], 0x5A);
         // The RAM is the race's from here on, after its end too, until the game
         // is loaded again and has its own save back.
         core.nes.as_mut().expect("loaded").sram_mut()[0] = 0x11;
         stop(&mut core);
-        assert!(core.saving_is_off, "and the status bar says so");
+        assert!(core.saving_is_off(), "and the status bar says so");
         core.detach_battery();
         core.set_nes(Nes::from_rom(&rom).expect("loads"));
         assert!(core.attach_battery(Some(&data)).is_none());
-        assert!(!core.saving_is_off);
+        assert!(!core.saving_is_off());
         assert_eq!(core.nes.as_ref().expect("loaded").sram()[0], 0x5A);
     }
 

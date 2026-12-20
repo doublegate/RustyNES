@@ -8811,7 +8811,11 @@ impl App {
                 // Never two: one replaced without this kept its connections open.
                 self.leave_browser_netplay();
                 // The session waits for this write to be stored.
-                self.emu.lock().flush_battery_now();
+                let written = self.emu.lock().flush_battery_now();
+                if !written {
+                    self.refuse_for_unwritten_save();
+                    return;
+                }
                 let mut driver = crate::wasm_netplay::BrowserNetplay::new(identity);
                 driver.set_num_players(num_players);
                 let ice = self.config.netplay.stun_servers.clone();
@@ -12142,7 +12146,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let (tape, saving_is_off) = {
                     let emu = self.emu.lock();
                     let tape = emu.nes.as_ref().and_then(Nes::tape_mode);
-                    (tape, emu.saving_is_off)
+                    (tape, emu.saving_is_off())
                 };
                 let run_ahead = self.config.input.run_ahead;
                 // Keep the shell's save-slot mirror in sync with the app's.
