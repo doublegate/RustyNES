@@ -134,7 +134,13 @@ cycle-accurate core later replaced.
   save is now stored first and then left alone. An online session waits until the
   browser has stored it. When you leave one, the game is loaded again with
   your own save and goes on saving. After a movie, load the game again to go on
-  saving; a message says so. Loading another game now ends the online session.
+  saving. Loading another game now ends the online session.
+- **The status bar says when your game is not being saved.** A movie, TAStudio, a
+  race and netplay leave the game running on save memory that is not yours, even
+  after a movie has played to its end, and nothing is kept until you load the game
+  again. The desktop version said so only on its console. "Saving is off: load the
+  game again" now stays on the bar for as long as it is true. In the browser, picking the same
+  file again now loads it again; it had done nothing.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4

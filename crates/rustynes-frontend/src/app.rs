@@ -5026,7 +5026,6 @@ impl App {
             let Some(movie) = emu.finish_recording() else {
                 return;
             };
-            emu.remind_of_unsaved_session();
             let bytes = movie.serialize();
             let byte_len = bytes.len();
             // v1.7.0 "Forge" beta.5 Workstream H6 — save through the File System
@@ -5105,7 +5104,6 @@ impl App {
         if guard.movie.is_playing() {
             let emu = &mut *guard;
             emu.movie.stop_playback(emu.nes.as_mut());
-            emu.remind_of_unsaved_session();
             crate::wasm_io::log("movie playback stopped");
             return;
         }
@@ -12091,7 +12089,11 @@ impl ApplicationHandler<AppEvent> for App {
                 };
                 let netplay_active = self.netplay_is_active();
                 // v3.7.4 (IN-3) — the Data Recorder's transport for the menu.
-                let tape = self.emu.lock().nes.as_ref().and_then(Nes::tape_mode);
+                let (tape, saving_is_off) = {
+                    let emu = self.emu.lock();
+                    let tape = emu.nes.as_ref().and_then(Nes::tape_mode);
+                    (tape, emu.saving_is_off)
+                };
                 let run_ahead = self.config.input.run_ahead;
                 // Keep the shell's save-slot mirror in sync with the app's.
                 self.ui.active_slot = self.active_save_slot;
@@ -12117,6 +12119,7 @@ impl ApplicationHandler<AppEvent> for App {
                     paused: self.ui.paused,
                     movie_recording,
                     movie_playing,
+                    saving_is_off,
                     // v1.6.0 "Studio" Workstream G — A/V recording armed flag
                     // (drives the Tools menu Record/Stop label). Always false on
                     // wasm / builds without the `av-record` feature.

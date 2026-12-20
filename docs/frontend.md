@@ -3115,7 +3115,10 @@ headless; `wasm_idb` only moves the bytes.
   handshake waits until the browser holds the save as it is now; a movie or
   TAStudio cannot wait, and reports a write refused afterwards. Leaving netplay
   loads the game again with the player's save, and loading another game ends the
-  session first. Until v3.8.0 netplay and movies kept the record bound, and the
+  session first. `EmuCore::saving_is_off` holds from the moment a session lets a
+  save go until the game is loaded again, past the end of a movie too, and the
+  status bar shows **Saving is off: load the game again** all that time, on the
+  desktop as well. Until v3.8.0 netplay and movies kept the record bound, and the
   session's RAM was stored over the player's save.
 - **Never clobbers a record it did not read.** A record whose length is not
   one the cartridge takes (`Nes::accepts_save_len`; since v3.4.0 that includes

@@ -474,6 +474,9 @@ pub struct ShellFrame<'a> {
     /// v1.0.0 — whether a TAS movie is currently playing back (drives the Tools
     /// menu Play/Stop label).
     pub movie_playing: bool,
+    /// v3.8.0 — nothing the game saves is kept until it is loaded again
+    /// (`EmuCore::saving_is_off`); a lasting notice in the status bar.
+    pub saving_is_off: bool,
     /// v1.6.0 "Studio" Workstream G — whether an A/V recording is currently
     /// armed (drives the Tools menu "Record A/V" / "Stop A/V Recording" label).
     /// Always present so the struct literal is target-agnostic; only read by
@@ -2003,6 +2006,15 @@ impl UiShell {
                 ui.horizontal(|ui| {
                     if frame.rom_loaded {
                         ui.label(format!("ROM: {}", frame.rom_label));
+                        // First, because the bar cuts off what does not fit, and
+                        // lasting: progress is lost for as long as it is true.
+                        if frame.saving_is_off {
+                            ui.separator();
+                            ui.colored_label(
+                                egui::Color32::from_rgb(240, 200, 100),
+                                crate::t!(ShellSavingOff),
+                            );
+                        }
                         // v1.0.0 polish — richer status: region, mapper, run-ahead.
                         if !frame.region_label.is_empty() {
                             ui.separator();
@@ -2945,6 +2957,83 @@ fn shortcuts_grid(ui: &mut egui::Ui, id: &str) {
 mod tests {
     use super::*;
 
+    fn probe_frame() -> ShellFrame<'static> {
+        ShellFrame {
+            rom_label: "A homebrew game with a name.nes",
+            rom_loaded: true,
+            fps: 60.0,
+            netplay_active: false,
+            disk_sides: 0,
+            inserted_disk_side: None,
+            disk_side_names: &[],
+            bundle_slots: &[],
+            bundle_slot: None,
+            vs_system: false,
+            barcode_reader: false,
+            tape: None,
+            mapper_label: "NROM (0)",
+            region_label: "NTSC",
+            run_ahead: 1,
+            speed: 1.0,
+            paused: false,
+            movie_recording: false,
+            movie_playing: false,
+            saving_is_off: false,
+            av_recording: false,
+            fast_forwarding: false,
+            hd_pack_building: false,
+            ra_status: None,
+            netplay_detail: None,
+            lag_frames: Some(0),
+        }
+    }
+
+    /// The notice that nothing is saved is on the bar for as long as it is true,
+    /// not for the few seconds of a status message, and on no other game's.
+    #[test]
+    fn the_status_bar_says_that_saving_is_off_until_it_is_not() {
+        fn texts(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => out.push_str(t.galley.text()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut config = Config {
+            welcome_shown: true,
+            ..Default::default()
+        };
+        let mut shell = UiShell::new(&config);
+        let ctx = egui::Context::default();
+        crate::icons::install(&ctx);
+        let mut shown = |saving_is_off, seconds: u32| {
+            let frame = ShellFrame {
+                saving_is_off,
+                ..probe_frame()
+            };
+            let raw = egui::RawInput {
+                time: Some(f64::from(seconds)),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(768.0, 720.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = shell.build(ui, &mut config, &frame, |_, _, _| {}, |_, _| {});
+            });
+            out.textures_delta.clear(); // nothing is painted
+            let mut text = String::new();
+            out.shapes.iter().for_each(|s| texts(&s.shape, &mut text));
+            text.contains("Saving is off")
+        };
+        assert!(!shown(false, 1));
+        for seconds in [2, 60, 3600] {
+            assert!(shown(true, seconds), "{seconds}");
+        }
+        assert!(!shown(false, 3601), "the game was loaded again");
+    }
+
     /// The egui shell's per-frame cost, headless: `RUSTYNES_SHELL_PROBE_FRAMES`
     /// (default 600) frames of the always-on shell (menu bar, status bar) built
     /// on a bare `egui::Context` with the app's fonts and theme, then
@@ -2983,33 +3072,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::icons::install(&ctx);
         apply_theme(&ctx, config.ui.theme);
-        let frame = ShellFrame {
-            rom_label: "Super Mario Bros. (World).nes",
-            rom_loaded: true,
-            fps: 60.0,
-            netplay_active: false,
-            disk_sides: 0,
-            inserted_disk_side: None,
-            disk_side_names: &[],
-            bundle_slots: &[],
-            bundle_slot: None,
-            vs_system: false,
-            barcode_reader: false,
-            tape: None,
-            mapper_label: "NROM (0)",
-            region_label: "NTSC",
-            run_ahead: 1,
-            speed: 1.0,
-            paused: false,
-            movie_recording: false,
-            movie_playing: false,
-            av_recording: false,
-            fast_forwarding: false,
-            hd_pack_building: false,
-            ra_status: None,
-            netplay_detail: None,
-            lag_frames: Some(0),
-        };
+        let frame = probe_frame();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 960.0));
         let (mut shapes, mut prims, mut verts, mut idx, mut tex) = (0u64, 0u64, 0u64, 0u64, 0u64);
         let (mut warm_tex, mut repaints) = (0u64, 0u64);

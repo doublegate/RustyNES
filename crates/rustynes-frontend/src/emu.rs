@@ -1077,6 +1077,12 @@ pub struct EmuCore {
     /// for tests (the gate is tested there); a native build has no such field.
     #[cfg(any(target_arch = "wasm32", test))]
     pub web_battery: crate::web_battery::WebBattery,
+    /// v3.8.0 — a session (a movie, `TAStudio`, netplay, a race) took the save RAM
+    /// from a game whose saves were being kept, and nothing the game saves is kept
+    /// until it is loaded again. It outlasts the session: a movie that has played
+    /// to its end leaves its own save RAM behind. The status bar says so for as
+    /// long as it holds.
+    pub saving_is_off: bool,
     /// v1.2.0 (T-110-E2) — Lua `emu.setInput` per-port button override, applied
     /// at the next [`Self::latch`] (the deterministic late-latch point, the same
     /// place a real keypress enters) then consumed (one-shot per command).
@@ -1468,6 +1474,7 @@ impl EmuCore {
     /// cannot outlive the ROM it described.
     pub fn clear_rom(&mut self) {
         self.end_movie_session();
+        self.saving_is_off = false;
         self.nes = None;
         self.dual = None;
         self.mapper_name.clear();
@@ -1591,6 +1598,7 @@ impl EmuCore {
             battery: None,
             #[cfg(any(target_arch = "wasm32", test))]
             web_battery: crate::web_battery::WebBattery::new(),
+            saving_is_off: false,
             #[cfg(feature = "scripting")]
             script_input_override: [None, None],
             #[cfg(all(not(target_arch = "wasm32"), feature = "av-record"))]
@@ -2975,6 +2983,7 @@ impl EmuCore {
     #[must_use]
     pub fn attach_battery(&mut self, data_dir: Option<&std::path::Path>) -> Option<String> {
         self.battery = None;
+        self.saving_is_off = false;
         let (Some(dir), Some(nes)) = (data_dir, self.nes.as_mut()) else {
             return None;
         };
@@ -3189,28 +3198,10 @@ impl EmuCore {
             #[cfg(not(target_arch = "wasm32"))]
             eprintln!("{note}");
             #[cfg(target_arch = "wasm32")]
-            {
-                crate::wasm_io::log(note);
-                // A browser player does not read the console.
-                self.remind_of_unsaved_session();
-            }
+            crate::wasm_io::log(note);
+            self.saving_is_off = true;
         }
         released
-    }
-
-    /// v3.8.0 — tell a browser player that nothing saves: when a session takes
-    /// the save RAM over, and when a movie stops, since the game then goes on
-    /// with the movie's. Short, because the status bar cuts a long line off.
-    #[cfg(target_arch = "wasm32")]
-    pub fn remind_of_unsaved_session(&self) {
-        if self
-            .nes
-            .as_ref()
-            .is_some_and(crate::battery_policy::persists)
-            && !self.web_battery.is_armed()
-        {
-            crate::wasm_idb::push_state_notice(true, "Saving is off: load the game again".into());
-        }
     }
 
     /// v2.7.3 (FE-01) — write the battery RAM now if it changed, under the
@@ -3254,6 +3245,7 @@ impl EmuCore {
     /// carry none), and before any ROM.
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn begin_web_battery(&mut self) -> Option<[u8; 32]> {
+        self.saving_is_off = false;
         if let Some(nes) = self.nes.as_ref() {
             self.web_battery.begin(nes)
         } else {
@@ -4106,10 +4098,12 @@ mod tests {
         }
         assert!(core.web_battery_due(true).is_none(), "page hidden");
 
-        // The game loaded again, as when the session ends.
+        // The game loaded again, as when the session ends, or after a movie.
+        core.saving_is_off = true;
         assert!(core.detach_web_battery().is_none(), "the outgoing write");
         core.set_nes(Nes::from_rom(&rom).unwrap());
         assert_eq!(core.begin_web_battery(), Some(sha));
+        assert!(!core.saving_is_off, "and nothing says otherwise");
         assert!(
             core.restore_web_battery(sha, Ok(Some(store.bytes().to_vec())))
                 .is_none()
@@ -4830,6 +4824,43 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(&path).unwrap()[0], 0xA5, "the save survived");
+    }
+
+    /// A movie that plays to its own end leaves the game running on the movie's
+    /// save RAM with nothing kept, which has to be said for as long as it is so:
+    /// from the start of the movie, past its end, until the game is loaded again.
+    /// Not for a game with no battery.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn saving_stays_marked_off_after_a_movie_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = |core: &mut EmuCore, rom: &[u8]| {
+            core.detach_battery();
+            core.set_nes(Nes::from_rom(rom).unwrap());
+            assert!(core.attach_battery(Some(dir.path())).is_none());
+            assert!(!core.saving_is_off, "loaded");
+        };
+        for (rom, battery) in [(battery_rom(), true), (synth_nrom(), false)] {
+            let mut core = EmuCore::new();
+            load(&mut core, &rom);
+            let mut movie =
+                rustynes_core::MovieRecorder::power_on(core.nes.as_ref().unwrap()).finish();
+            movie.frames = vec![rustynes_core::FrameInput::default(); 3];
+            assert!(core.start_sandboxed_session(|core| {
+                let nes = core.nes.as_mut().unwrap();
+                core.movie.start_playback(nes, movie).is_ok()
+            }));
+            assert_eq!(core.saving_is_off, battery, "while it plays");
+            for _ in 0..6 {
+                core.produce_one_frame(&quiet_inputs(), &mut no_sinks());
+            }
+            assert!(!core.movie.is_playing(), "it has ended by itself");
+            assert_eq!(core.saving_is_off, battery, "after its end");
+            load(&mut core, &rom);
+            core.saving_is_off = true;
+            core.clear_rom();
+            assert!(!core.saving_is_off, "closed");
+        }
     }
 
     /// A session that fails to start (a movie for another ROM) changes nothing,
