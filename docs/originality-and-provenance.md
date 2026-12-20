@@ -480,8 +480,79 @@ earlier document did.
   delayed-`CopyV` model *superseded*. The current behavior is therefore
   documentation/oracle-derived — it matches the NESdev-documented
   delayed-`CopyV`-during-render timing and is pinned by the MIT AccuracyCoin ROM
-  plus an exact-141/141 CI gate. TriCNES (MIT) is retained as the original
+  plus a CI gate that requires every scored AccuracyCoin test to pass (exact
+  141/141 then; 147/147 since the v3.6.2 re-sync). TriCNES (MIT) is retained as the original
   cross-reference; this is an attribution/fidelity matter, not a GPL one.
+
+### Features we found in no other NES emulator (checked 2026-12-20)
+
+On 2026-12-20 we read the public feature documentation of other emulators and
+tools: READMEs, manuals, websites, release notes and forum posts. We did not
+read any emulator's source; the firewall above applies to this survey too. The
+emulators checked were Mesen2, MesenCE, GeraNES, FCEUX, BizHawk (EmuHawk and
+TAStudio), TetaNES, puNES, Nestopia UE, ares and Nintendulator, plus RetroArch,
+Recalbox, published ghost scripts for FCEUX and BizHawk, and other FPGA NES
+projects. Every page read, with its URL and the verdict for each feature, is in
+[`audits/feature-uniqueness-survey-2026-12-20.md`](audits/feature-uniqueness-survey-2026-12-20.md).
+
+This is a survey of what those documents say on that date. It is not a
+certification. A feature missing from a manual can still exist, and we would
+correct this list if shown otherwise. Features we did find elsewhere (an MCP
+server, a source-level debugger over DAP, headless ROM tests in CI, the HD-pack
+builder, EPSM sound, netplay, shaders and others) are left out of it.
+
+- **Ghost racing** (v3.8.0, `docs/ghost-racing.md`). The recorded run plays on
+  a second emulated console beside yours, frame for frame, and its player's
+  sprites are drawn translucently from that console's own picture data, chosen
+  by a small per-game ghost map. A ghost from an older version is raced only
+  while its checkpoints show it still plays back exactly. *Nearest elsewhere:*
+  per-game Lua scripts that log the player's position each frame and draw a
+  stored sprite there (a Battletoads ghost for FCEUX, a 2008 Blackthorne script,
+  a ghost for one PlayStation game in BizHawk), and a modified Snes9x that
+  composited savestate playthroughs into a video. None of the emulators checked
+  documents a built-in ghost.
+- **Challenges whose times are checked by replay** (v3.8.0). A same-seed file
+  starts two players from the same machine state, and a daily challenge or a
+  shared race through the hosted service lists times that stay claims until
+  **Check** replays the run on the player's own copy of the game; the service
+  holds no ROM and cannot check a run itself. *Nearest elsewhere:* Recalbox
+  Challenges and the Rec0m88 site run challenges with leaderboards and replays.
+  Neither documents a check run by the player on their own copy, and no NES
+  emulator checked has challenges.
+- **The power-on hazard finder** (v3.8.0, `docs/hazards.md`). It runs a ROM from
+  several power-on states, varying RAM, open bus and the CPU/PPU/APU clock
+  alignment, and reports the first read whose result depends on them. Reads
+  that come to nothing are not reported. *Nearest elsewhere:* Mesen2's "break on
+  uninitialized memory read" and its highlighting of such reads, which look at
+  RAM in one interactive run.
+- **TAStudio branches with diff and merge** (v3.8.0). Branches form a named tree;
+  two timelines can be compared frame by frame and a range of input copied from
+  one into another, in the panel or from Lua. *Nearest elsewhere:* FCEUX's TAS
+  Editor has a branches tree over ten bookmark slots, and BizHawk's TAStudio has
+  branches that Lua can read and load. Neither documents a diff or a merge.
+- **The latency oracle** (v2.3.6, `docs/latency-oracle.md`). It measures how many
+  frames of input lag a game has and which run-ahead depth removes them. *Nearest
+  elsewhere:* RetroArch documents a manual frame-advance procedure for the same
+  number; we found no emulator that measures it.
+- **The RAM Atlas** (v2.3.6, `docs/ram-atlas.md`). It classifies each byte of
+  work RAM by how it behaves, then pokes the byte and re-runs the same interval to
+  see whether the output changes. *Nearest elsewhere:* RAM search and watch
+  (FCEUX, BizHawk) and Mesen2's memory access counters, which observe but do not
+  test the effect of a byte.
+- **Pixel provenance and the divergence lens** (v2.3.2 to v2.3.8,
+  `docs/pixel-provenance.md`, `docs/divergence-lens.md`). A pixel is traced to
+  the dot, the tile or sprite, and the CPU write behind each byte; and two
+  configurations of one ROM are compared to the first frame, then the first
+  pixel, where they differ. *Nearest elsewhere:* Mesen2's event viewer and PPU
+  viewers show register writes by dot and the tile under the cursor. We found
+  nothing like the two-configuration comparison.
+- **An FPGA core checked cycle by cycle against this emulator** (v2.4.1 on,
+  `docs/mister.md`). A separate MiSTer core, written from documentation, is
+  compared with golden traces from a pinned RustyNES commit, and each gate is
+  shown by mutation to fail before it is trusted. No hardware has run any of
+  its bitstreams. *Nearest elsewhere:* other FPGA NES projects test against
+  their own reference models or frames; we found none paired with a software
+  emulator as a cycle-level oracle.
 
 ### The EPSM's YMF288 (v3.7.5): its sources, as the author states them
 

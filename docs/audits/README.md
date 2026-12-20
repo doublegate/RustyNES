@@ -176,3 +176,12 @@ ADR 0037 reference firewall.
 | CHANGED, UNVERIFIED | The code changed, but no gate on this machine can run it (first used for the Swift halves of AUD-10 and AUD-14, v2.9.2). Not FIXED until its named check -- a device-checklist row -- has run. |
 | DEFERRED | Real, and decided for a later release; the row names who decided and when. |
 | DECLINED | A real suggestion not taken; the row gives the reason. |
+
+## The v3.8.0 feature survey
+
+[`feature-uniqueness-survey-2026-12-20.md`](feature-uniqueness-survey-2026-12-20.md)
+is not a code audit. It records which RustyNES features the public feature
+documentation of other emulators shows no counterpart for, with every page read
+and its URL, and it is the source of the list in
+[`originality-and-provenance.md`](../originality-and-provenance.md) §4. It read
+documentation only, never source, and it is a survey, not a certification.
