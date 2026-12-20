@@ -10,9 +10,47 @@
 
 ## Purpose
 
-Implement the cartridge subsystem in `crates/rustynes-mappers`: a `Mapper` trait, a `Cartridge` struct that owns the ROM/RAM banks and a boxed `dyn Mapper`, and concrete implementations of the top ~25 mappers (covering >95% of the licensed library).
+Implement the cartridge subsystem in `crates/rustynes-mappers`: a `Mapper` trait, a `Cartridge` struct that owns the ROM/RAM banks and a boxed `dyn Mapper`, and concrete implementations of the boards. The plan began with the top ~25 mappers (covering >95% of the licensed library); v3.8.0 implements **265 mapper families** (51 Core, 130 Curated, 84 BestEffort; "Mapper accuracy tiering" below).
+
+![Blueprint of the mapper subsystem: the board as one Box<dyn Mapper> owned by the system bus, with its CPU-side hooks (cpu_read and cpu_write for $4020-$FFFF, notify_cpu_cycle) and PPU-side hooks (ppu_read and ppu_write for $0000-$1FFF, nametable_fetch and nametable_write for $2000-$2FFF), its outputs irq_pending and mix_audio, the five nametable arrangements, the four IRQ counter families, the tier split 51 / 130 / 84 and the bus-conflict AND](images/mappers/mapper-blueprint.png)
+
+*The mapper subsystem at v3.8.0, as a blueprint. Drawn by the agy CLI from a fact
+sheet written from this document and `crates/rustynes-mappers/src/mapper.rs`; source
+and prompt in `images/mappers/src/`.*
+
+How a board sits between the chips, hook by hook:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart TB
+    CPU["CPU bus access<br/>(read, write, every cycle)"]
+    PPU["PPU fetches<br/>(pattern, nametable, A12)"]
+    HC["cpu_read / cpu_write at $4020-$FFFF<br/>notify_cpu_cycle every CPU cycle"]
+    HP["ppu_read / ppu_write at $0000-$1FFF<br/>nametable_fetch / nametable_write at $2000-$2FFF<br/>notify_a12 on every A12 change"]
+    MAP["the board: Box&lt;dyn Mapper&gt;<br/>banking, mirroring, IRQ counter, audio"]
+    IRQ["irq_pending"]
+    MIX["mix_audio"]
+    OR["/IRQ = mapper OR APU frame/DMC OR<br/>Vs. cabinet OR EPSM timer"]
+    CPUIRQ["CPU samples irq_level once per cycle<br/>and takes it when I is clear"]
+    APUMIX["APU: added to the 2A03 mix<br/>before the filters"]
+    CPU --> HC --> MAP
+    PPU --> HP --> MAP
+    MAP --> IRQ --> OR --> CPUIRQ
+    MAP --> MIX --> APUMIX
+```
+
+The `/IRQ` line is the wired OR in `SystemBus::irq_level`
+(`crates/rustynes-core/src/bus.rs`); the hooks are the `Mapper` trait's, every one
+but the address decoders a default no-op.
 
 ## Interfaces
+
+An abridged sketch. The trait in `crates/rustynes-mappers/src/mapper.rs` has many
+more hooks than shown, each with a default: the nametable hooks of the diagram
+above (`serves_nametables`, `nametable_fetch`, `nametable_write`), the
+register-snooping ones (`notify_ppu_register_write`, `snoops_oam_dma`), the
+Vs. DualSystem shared-RAM ones, the FDS disk, NSF and barcode-reader ones, and the
+debugger's.
 
 ```rust
 pub trait Mapper: Send {
@@ -26,7 +64,7 @@ pub trait Mapper: Send {
     fn irq_pending(&self) -> bool { false }
     fn irq_acknowledge(&mut self) {}
 
-    fn mix_audio(&mut self) -> i16 { 0 }              // VRC6/7, MMC5, Sunsoft 5B, Namco 163, FDS
+    fn mix_audio(&mut self) -> i32 { 0 }              // VRC6/7, MMC5, Sunsoft 5B, Namco 163, FDS (i16 until v2.2.3)
 
     fn save_state(&self) -> Vec<u8>;
     fn load_state(&mut self, data: &[u8]) -> Result<(), MapperError>;
@@ -297,6 +335,12 @@ A board's CHR bank outputs drive the address lines of whatever chip sits on the 
 ### Mirroring
 
 Most mappers expose a register that selects horizontal, vertical, single-screen A, or single-screen B. For `$2000-$3EFF` the PPU asks `nametable_fetch` / `nametable_write` first, and when the board declines it uses its own 2 KiB of CIRAM at `nametable_address`, which applies the mirroring. It never calls `ppu_read` / `ppu_write` there. Four-screen mode requires extra cart-side VRAM (typically 2 KB) on top of the console's 2 KB, so a four-screen board either answers the two hooks itself (such as 30, 77, 111, 218, 262, 595, 682 and mode 1 of 512) or just reports `FourScreen`, and the bus adds the second 2 KiB for `$2800-$2FFF` (v3.8.0, next section).
+
+![Five 2 by 2 grids of the logical nametables $2000, $2400, $2800 and $2C00. Horizontal: page A, A, B, B. Vertical: A, B, A, B. Single-screen A: all A. Single-screen B: all B. Four screens: CIRAM pages A and B, then the first and second KiB of the four-screen RAM](images/mappers/nametables.svg)
+
+*Which 1 KiB page each logical nametable reaches, from `Mirroring::physical_bank`
+(`crates/rustynes-mappers/src/cartridge.rs`) and, for four screens, the bus's
+`four_screen_ram`. Drawn by `images/mappers/plots.py`.*
 
 ### Four-screen boards (v3.8.0)
 
@@ -2075,6 +2119,17 @@ BestEffort families to Curated: each has a **cleanly-booting** staged
 commercial-ROM dump (57 already in `tests/roms/external/` + 29 sourced from
 GoodNES v3.23b) wired into a byte-identity boot-snapshot oracle in
 `external_extended.rs` (ADR 0011), taking accuracy-gated coverage from 60 → 146.
+
+![A horizontal bar of the 265 mapper families at v3.8.0: 51 Core and 130 Curated, together 181 accuracy-gated, then 84 BestEffort, which have register-decode and save-state round-trip tests only](images/mappers/tiers.svg)
+
+*The tier split at v3.8.0: the lengths of `CORE_IDS`, `CURATED_IDS` and
+`BEST_EFFORT_IDS` in `crates/rustynes-mappers/src/tier.rs`. Drawn by
+`images/mappers/plots.py`.*
+
+![A step plot of the number of mapper families by release, from 51 at v1.0.0 through 87, 101, 113, 123, 150, 168, 172, 174, 191, 208, 217 and 222 to 265 at v3.8.0](images/modern-features/mapper-families.svg)
+
+*The family count by release (`docs/STATUS.md`, "Engine-lineage note"); the same plot
+as in [`modern-features.md`](modern-features.md).*
 The remaining **84** BestEffort families (`tier.rs`, `BEST_EFFORT_IDS`) stay
 register-decode and save-state unit-tested, with no accuracy gate (a few, such
 as 183 since v3.7.4, also have a reference-only `external_coverage` snapshot
