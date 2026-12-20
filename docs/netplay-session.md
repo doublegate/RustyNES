@@ -8,7 +8,11 @@ authenticated (v3.4.0, `T-NETPLAY-DATAGRAM-AUTH`, protocol 9, section 2,
 and the two protocol-10 additions of v3.7.0 (Sync magic `"RN10"`): desync
 forensics (section 4) and edge-relayed spectating (section 5). Protocol 10
 changes nothing in sections 1 to 3; it adds messages, so a protocol-9 peer is
-refused at the handshake. Transport, NAT traversal, WebRTC and the lobby are in
+refused at the handshake. v3.8.0 keeps protocol 10 and adds the frontend's
+check that the cartridge save is written before a session begins (section 6);
+its emulation epoch is 14 (`EMULATION_EPOCH` in
+`crates/rustynes-core/src/hardware_options.rs`). Transport, NAT traversal,
+WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
 
 Netplay is on the frontend side of the determinism contract: nothing here
@@ -34,6 +38,35 @@ every frame below it ran on every player's real input, so it is the machine
 every peer reaches.
 
 ### 1.2 What a tick does
+
+One call of `RollbackSession::advance` (`crates/rustynes-netplay/src/session.rs`;
+the step numbers are the comments in that function):
+
+```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
+flowchart TB
+  A(["advance: one tick"]) --> I["1. Ingest peer inputs;<br/>m = the earliest frame<br/>a real input contradicts"]
+  I --> C["2. Extend the<br/>confirmed prefix"]
+  C --> Q{"m before the<br/>current frame?"}
+  Q -- yes --> R["3. Restore entry m,<br/>re-run to the present,<br/>re-predicting"]
+  Q -- no --> P["3b. Promote confirmed<br/>frames: keep digests,<br/>drop entries"]
+  R --> P
+  P --> T{"Too far ahead<br/>of confirmed?"}
+  T -- yes --> ST(["Stalled:<br/>no frame this tick"])
+  T -- no --> PR["4. Predict remote<br/>inputs for frame f"]
+  PR --> RUN["5. Run f, record<br/>the entry for f + 1"]
+  RUN --> E["6 to 9. Send input,<br/>advance the clock,<br/>checksum, prune"]
+```
+
+*The rollback loop: predict, confirm, roll back and re-simulate. Source:
+`RollbackSession::advance` and `replay_from` in
+`crates/rustynes-netplay/src/session.rs`; steps 3c and 3d (resolving
+checksums, resending un-acknowledged local inputs) run before the stall test
+and are left out of the figure.*
 
 - **Forward run.** Before frame 0 the session records the entry for frame 0;
   after running any frame `f` it records the entry for `f + 1`.
@@ -427,6 +460,28 @@ has the limits, the cost, the deploy and the live gates).
 
 ### 5.1 The stream
 
+```mermaid
+sequenceDiagram
+  participant H as Host (EdgePublisher)
+  participant R as Relay: /spectate/(match),<br/>one Durable Object
+  participant V as Viewer (EdgeSpectator)
+  H->>R: Sync: ROM, configuration, epoch ("RN10", 89 bytes)
+  loop every 8 newly confirmed frames
+    H->>R: ConfirmedInputs (tag 10): the 8 frames
+    Note over R: kept if it continues the log
+  end
+  V->>R: connect
+  R->>V: the identity, then the whole log from frame 0
+  R->>V: the live feed
+  Note over V: runs the core from power-on,<br/>predicts nothing, never rolls back
+  H->>R: flush: the last, shorter batch<br/>when the session ends
+```
+
+*The edge spectate relay carries inputs only. Source:
+`crates/rustynes-netplay/src/edge.rs` (`BATCH_FRAMES` 8) and
+`services/hosted/src/spectate.ts` (`SYNC_LEN` 89; a batch of up to 64 frames
+is accepted, `MAX_CONFIRMED_BATCH`).*
+
 The host's `EdgePublisher` copies each newly confirmed frame out of the
 session and sends them as `ConfirmedInputs` (tag 10) in batches of
 `BATCH_FRAMES` (8): the player count, the first frame, and every port's input
@@ -500,6 +555,35 @@ a mid-session viewer gets the backlog then the live feed; inputs only (a
 checkpoint, a checksum, a per-player input, a text frame and a second identity
 are dropped, five in all, and only the next valid batch is forwarded); the log
 survives eviction; only the claiming key may publish, one at a time; the
-per-IP viewer and match limits; the kill switch at the Worker and in the
-object. `tests/edge_live.rs` is the same mid-session join against a running
+per-address viewer and match limits; since v3.8.0 an IPv6 /64 counted as one
+address and the viewers of one /48 capped at 50
+(`SPECTATE_MAX_VIEWERS_PER_V6_NET`; [`netplay-webrtc.md`](netplay-webrtc.md)
+§3.5); the kill switch at the Worker and in the object. `tests/edge_live.rs` is the same mid-session join against a running
 relay (`#[ignore]`d; the deploy's live gate).
+
+## 6. The cartridge save before a session (v3.8.0)
+
+A netplay session runs every peer from the same deterministic power-on with
+cleared save RAM, so it replaces the game's save memory, and nothing the game
+saves during the session is kept. Before v3.8.0 a session started even when
+the save file could not be written first (a full disk, a read-only folder),
+and the progress since the last save was lost. Earlier releases are affected.
+
+Now every desktop session begins in `claim_for_netplay`
+(`crates/rustynes-frontend/src/emu.rs`), in the one order that cannot lose the
+save: stop the emulation thread, then, under the lock, write the save and read
+the session identity. A frame run between the write and the stop could have
+saved the game once more, which is why the thread stops first. If the write
+fails, nothing changes, the thread runs on, and the status bar says
+"Netplay refused: the game's save could not be written, and this would lose
+it" (`SAVE_UNWRITTEN`); the save stays in memory until it can be written. A
+connecting session that later finds the save unwritten leaves before it clears
+the save RAM (`leave_netplay_for_unwritten_save`). The browser build writes the
+save before it connects in the same way. While a session holds the console,
+the status bar keeps "Saving is off: load the game again" up until the game is
+loaded again.
+
+This is frontend behaviour: it changes no frame, sample or bus cycle, and the
+protocol is unchanged. Gates (`crates/rustynes-frontend/src/emu_thread.rs`):
+`a_save_that_cannot_be_written_stops_a_netplay_session` and
+`no_frame_comes_between_the_save_and_a_netplay_session`.
