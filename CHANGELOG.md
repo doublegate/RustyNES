@@ -98,6 +98,10 @@ cycle-accurate core later replaced.
 - **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
   staged are still skipped, but each run now prints how many there were.
   `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
+- **Expansion sound is as loud as on the machine for two more chips.** Games with
+  the Sunsoft 5B (mapper 69) play it 3.3 dB quieter, and Famicom Disk System games
+  play the disk drive's sound channel 3.8 dB louder, in cartridges, disks and NSF
+  files. Both levels are NESdev's, measured against the console's own square wave.
 
 ### Fixed
 
@@ -112,6 +116,10 @@ cycle-accurate core later replaced.
   browser has stored it. When you leave one, the game is loaded again with
   your own save and goes on saving. After a movie, load the game again to go on
   saving; a message says so. Loading another game now ends the online session.
+- **The About pages were out of date.** The desktop's manual, the command-line help
+  and the Android app named 172 mapper families or AccuracyCoin 141/141; they
+  now say 265 and 147/147. The libretro core's start-up line gave the licence as
+  "version 3 or later", where the whole is version 3 only.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
@@ -185,8 +193,8 @@ cycle-accurate core later replaced.
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table
   says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
-  and in NSF files. Saved games were never affected. Save states from v3.7.6 and
-  earlier load and play with sound. While a game keeps that RAM switched off, it
+  and in NSF files. Saved games were never affected. Older save states
+  that this version can read load and play with sound. While a game keeps that RAM switched off, it
   can no longer be written, and reads find nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,

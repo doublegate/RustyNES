@@ -184,7 +184,8 @@ discrete-logic boards and an aggressive best-effort (Tier-2) sweep of 27
 reference-ported multicart / Sachen / discrete boards. Subsequent best-effort
 sweeps continued the climb — **101** (v1.3.0 "Bedrock"), **113** (v1.4.0
 "Fidelity"), **123** (v1.5.0 "Lens"), **150** (v1.6.0 "Studio"), and **168**
-(v1.7.0 "Forge", the current count). The best-effort tier is register-decode
+(v1.7.0 "Forge"). The count is 222 in v3.7.6 and 265 on `main` for v3.8.0; the
+later steps are in `docs/mappers.md`. The best-effort tier is register-decode
 unit-tested but **not** accuracy-gated; see `docs/mappers.md` §Mapper accuracy
 tiering and `docs/adr/0011-mapper-tiering.md`.
 

@@ -11,8 +11,8 @@ lines named v1.8.8 until v2.7.6).
 This directory holds the phase-and-sprint development history that produced
 RustyNES v1.0.0 (the cycle-accurate production core) and the long line of
 feature/platform releases built on top of it. The phases below are
-**delivered** — RustyNES ships, at v3.6.2, a cycle-accurate core
-(AccuracyCoin 147/147 since v3.6.2's re-sync), **208 mapper families**, FDS, Vs./PC10, rollback netplay,
+**delivered** — RustyNES ships, at v3.7.6, a cycle-accurate core
+(AccuracyCoin 147/147 since v3.6.2's re-sync), **222 mapper families** (265 on `main`, for v3.8.0), FDS, Vs./PC10, rollback netplay,
 RetroAchievements, TAS movie tooling, the performance + desktop-UX shell, the
 full v1.1.0 → v1.7.x feature set (Lua scripting, visual filters, the studio /
 TAS-tooling / debugger-depth suite, the writable/programmable "Forge" tools,
@@ -28,7 +28,7 @@ Android platform train), and from there through **`v2.0.0` "Timebase"** (the
 master-clock rewrite, ADR 0002), the v2.x accuracy, platform and audit lines,
 through **`v3.0.0` "Cornerstone"** (2026-10-06, the API major) and **`v3.1.0`
 "Bellwether"** (2026-10-08) and **`v3.2.0` "Confluence"** (2026-10-15), to the
-current release, **`v3.6.2` "Latchkey"** (2026-11-06).
+current release, **`v3.7.6` "Readback"** (2026-12-19).
 `to-dos/ROADMAP.md` and `docs/STATUS.md` carry the current state; this file's
 v1.8.x-era sections below are kept as history. Version markers in the
 phase bodies that read `v1.x`/`v2.x` are the inbound **engine's** prior lineage
