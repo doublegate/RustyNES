@@ -701,7 +701,7 @@ Feature highlights
 
 Accuracy
   Cycle-accurate one-clock, every-cycle-bus-access scheduler (v2.0.0 Timebase);
-  AccuracyCoin 100% (141/141), nestest 0-diff, blargg / kevtris suites green.
+  AccuracyCoin 100% (147/147), nestest 0-diff, blargg / kevtris suites green.
 
 Cartridges & platforms
   101+ mapper families, Famicom Disk System, Vs. System / PlayChoice-10,

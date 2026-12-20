@@ -101,6 +101,10 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **The About pages were out of date.** The desktop's manual, the command-line help
+  and the Android app named 172 mapper families or AccuracyCoin 141/141; they
+  now say 265 and 147/147. The libretro core's start-up line gave the licence as
+  "version 3 or later", where the whole is version 3 only.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
