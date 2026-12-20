@@ -18,8 +18,8 @@ derived from Mesen2 (GPL-3.0-or-later), for 47 files from GeraNES
 drive model, from puNES, FCEUX, and Nestopia UE (all GPL-2.0-or-later). As we
 read the licences, two things hold the whole at version 3: the files credited to
 GeraNES, and the two Game Genie tables from libretro-database (CC BY-SA 4.0).
-Every other file keeps its own terms, which its header or REUSE.toml states. Releases v2.2.9 to v3.7.6
-said GPL-3.0-or-later for the whole
+Every other file keeps its own terms, which its header or REUSE.toml states.
+Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for the whole
 (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md and
 docs/adr/0055-what-our-text-names-is-credited.md). The complete
 per-file derivation record is in docs/originality-and-provenance.md (Section 1).
