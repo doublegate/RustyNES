@@ -93,7 +93,7 @@ Grouped by task since **v2.3.6**; the menu had grown to twenty flat entries.
 |------|-----|-------|
 | Cheats… | | Game Genie and raw RAM cheats. Kept at the top level as the most-used panel |
 | Movies & Recording ▸ | `F6` / `F7` / `F8` | Record / Play / Branch a TAS movie; import & export `.fm2` / `.bk2` and `.srt` subtitles; TAStudio; Replay / TAS; Record A/V…; Export Last 30s (`.rnm`) |
-| Ghost Race ▸ | | Record a run, race your best run or any `.rnm`, restart, turn the ghost off, and the Ghost Race window (v3.8.0, native only) — see [Ghost racing](../ghost-racing.md) |
+| Ghost Race ▸ | | Record a run, race your best run or a `.rnm` from v3.7.4 or later, restart, turn the ghost off, and the Ghost Race window (v3.8.0, native only) — see [Ghost racing](../ghost-racing.md) |
 | Audio ▸ | | NSF Player (NSF / NSFe playback), Audio Mixer (per-channel balance, scopes, VU), Audio Provenance (what wrote each APU register, and the per-CPU-cycle mix trace) — see [Analysis tools](./analysis-tools.md#audio-provenance) |
 | Input ▸ | | Input Display (pads + every expansion peripheral), Virtual Pad (on-screen controller, native only) |
 | Game Data ▸ | | ROM Info (read-only browser), ROM Database (per-game override editor) |

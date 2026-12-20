@@ -744,7 +744,8 @@ impl Mapper for Vrc6 {
                 got: data.len(),
             });
         }
-        let saw = Self::read_saw(&data[tail_off + 15..tail_off + 23])?;
+        let saw = data[tail_off + 15..].first_chunk();
+        let saw = Self::read_saw(*saw.expect("its length is checked above"))?;
         self.prg_16 = data[1];
         self.prg_8 = data[2];
         self.chr.copy_from_slice(&data[3..11]);
@@ -832,7 +833,7 @@ impl Vrc6 {
     /// # Errors
     ///
     /// A step past 13, which [`Vrc6Saw::clock`] never leaves and cannot count on from.
-    pub(crate) fn read_saw(src: &[u8]) -> Result<Vrc6Saw, MapperError> {
+    pub(crate) fn read_saw(src: [u8; 8]) -> Result<Vrc6Saw, MapperError> {
         if src[6] > 13 {
             return Err(MapperError::Invalid(format!("VRC6 saw step {}", src[6])));
         }

@@ -30,7 +30,7 @@ them.
 | --- | --- |
 | Record a Run | Restarts the game from power-on and records. This is the first run |
 | Race Personal Best | Restarts from power-on and races the best run kept for that start and the ghost map's goal. During a challenge it leaves the challenge; a run of the challenge is under **Kept runs** |
-| Race a Movie File... | Races any `.rnm` of this game: yours, or one someone gave you |
+| Race a Movie File... | Races a `.rnm` of this game recorded with v3.7.4 or later: yours, or one someone gave you |
 | Restart Race | Starts the same race again |
 | Turn Ghost Off | Hides the ghost; your run goes on |
 | End Run | Ends your run and keeps it as the last run |

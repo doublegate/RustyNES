@@ -7616,6 +7616,7 @@ mod tests {
         let mut nes = Nes::from_nsf(&nsf_of(&init, &[0x60], &[])).expect("an NSF");
         for (song, loud) in [(0, true), (1, false), (0, true), (2, false)] {
             nes.nsf_set_song(song);
+            // INIT has run, and the envelopes it started have run down from 15.
             play_frames(&mut nes, 4);
             let mut peak = [0; 3];
             for _ in 0..20 {

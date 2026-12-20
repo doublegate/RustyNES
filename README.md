@@ -233,9 +233,10 @@ the frontend's unit tests cannot obtain the real config path at all
   the frame, part of the console and byte where two peers first differed
   ([`docs/netplay-session.md`](docs/netplay-session.md)).
 - **RetroAchievements** on desktop, Android, iOS and the libretro core.
-- **Ghost racing** (desktop, in development for v3.8.0): your best run, or any `.rnm`,
-  plays beside you on a second console. It works offline; daily challenges and shared
-  races use the hosted service only if you turn it on
+- **Ghost racing** (desktop, in development for v3.8.0): your best run, or a
+  `.rnm` recorded with v3.7.4 or later, plays beside you on a second console. It works
+  offline; daily challenges and shared races use the hosted service only if you turn it
+  on
   ([`docs/ghost-racing.md`](docs/ghost-racing.md)).
 - **Speed and pacing:** 25-300% speed, fast-forward, frame advance, rewind,
   run-ahead, and display-synced, VRR or wall-clock pacing.

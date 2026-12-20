@@ -1172,10 +1172,9 @@ impl NsfMapper {
         let Some(chips) = data.get(chips_at..).filter(|c| !c.is_empty()) else {
             return Err(short(chips_at + 1));
         };
-        let mut exp = NsfExpansion::from_bits(self.expansion);
-        let used = match exp.as_mut() {
-            Some(exp) => exp.load_state(chips)?,
-            None if chips[0] == 0 => 1,
+        let (exp, used) = match NsfExpansion::from_bits(self.expansion) {
+            Some(exp) => exp.load_state(chips).map(|(exp, used)| (Some(exp), used))?,
+            None if chips[0] == 0 => (None, 1),
             None => return Err(wrong_chips(chips[0], 0)),
         };
         let play_phase = u64::from_le_bytes(
@@ -1271,7 +1270,7 @@ impl NsfMapper {
             } else {
                 // Before the program, and after it.
                 let start = usize::from(self.load_addr.saturating_sub(0x6000)).min(wram.len());
-                let end = (start + self.program_len).min(wram.len());
+                let end = start.saturating_add(self.program_len).min(wram.len());
                 prg[..start].copy_from_slice(&wram[..start]);
                 prg[end..wram.len()].copy_from_slice(&wram[end..]);
             }
@@ -1794,14 +1793,24 @@ mod tests {
     /// through.
     #[test]
     fn a_load_address_changed_after_parsing_is_no_panic() {
-        for load_addr in [0, 0x5FFF, 0x6000, 0xFFFF] {
+        let files = [(EXP_FDS, 0), (EXP_FDS, 1), (0, 0), (0, 1)];
+        for (load_addr, (chips, bank)) in [0, 0x5FFF, 0x6000, 0x7FFF, 0xFFFF]
+            .into_iter()
+            .flat_map(|at| files.map(|file| (at, file)))
+        {
             let mut f = synth_nsf();
-            f[0x7B] = EXP_FDS;
+            (f[0x7B], f[0x70]) = (chips, bank);
             let mut nsf = parse_nsf(&f).expect("valid nsf");
             nsf.load_addr = load_addr;
             let mut m = NsfMapper::new(&nsf);
-            let mut old = vec![0u8; STATE_V1_LEN + 1];
-            (old[0], old[STATE_V1_LEN]) = (2, EXP_FDS);
+            m.cpu_write(REG_PREPARE, 0);
+            for addr in (0x6000..=0xFFFF).step_by(0xFFF) {
+                m.cpu_write(addr, 1);
+                let _ = m.cpu_read(addr);
+            }
+            let mut old = vec![0u8; STATE_V1_LEN];
+            old[0] = if chips == 0 { 1 } else { 2 };
+            old.extend((chips != 0).then_some(chips));
             m.load_state(&old).expect("an old state loads");
         }
     }

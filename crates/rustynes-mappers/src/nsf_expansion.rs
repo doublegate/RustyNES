@@ -554,10 +554,10 @@ impl NsfExpansion {
         }
     }
 
-    /// Load what [`Self::save_state`] wrote from the start of `src`, and return its
-    /// length. The caller loads into chips of its own making, so a refusal part of
-    /// the way through leaves the running ones alone.
-    pub(crate) fn load_state(&mut self, src: &[u8]) -> Result<usize, MapperError> {
+    /// The chips as [`Self::save_state`] wrote them at the start of `src`, and how
+    /// many bytes that took. Takes chips of the caller's making and gives them back
+    /// only when all of `src` was good, so no running chip can be left half changed.
+    pub(crate) fn load_state(mut self, src: &[u8]) -> Result<(Self, usize), MapperError> {
         let mut at = 0;
         let mut take = |len: usize| {
             let part = src.get(at..at + len).ok_or(MapperError::WrongLength {
@@ -575,7 +575,7 @@ impl NsfExpansion {
             c.audio_ctrl = take(1)?[0];
             Vrc6::read_pulse(take(7)?, &mut c.pulse1);
             Vrc6::read_pulse(take(7)?, &mut c.pulse2);
-            c.saw = Vrc6::read_saw(take(8)?)?;
+            c.saw = Vrc6::read_saw(*take(8)?.first_chunk().expect("eight bytes"))?;
         }
         if let Some(c) = &mut self.vrc7 {
             let head = take(3)?;
@@ -614,7 +614,7 @@ impl NsfExpansion {
         if let Some(c) = &mut self.s5b {
             c.read_tail(take(Sunsoft5BAudio::TAIL_LEN)?)?;
         }
-        Ok(at)
+        Ok((self, at))
     }
 
     /// The presence bitfield this expansion bundle serializes — the same byte
