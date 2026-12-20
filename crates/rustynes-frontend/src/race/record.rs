@@ -39,6 +39,29 @@ use super::map::check_goal;
 /// Frames between checkpoints: half a second, which is also how far ahead a
 /// checked ghost runs.
 pub const INTERVAL: usize = 30;
+
+/// [`INTERVAL`]; in tests a shorter one, so that a run of a few frames has several
+/// checkpoints.
+#[cfg(not(test))]
+pub(super) const fn interval() -> usize {
+    INTERVAL
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_INTERVAL: std::cell::Cell<usize> = const { std::cell::Cell::new(5) };
+}
+
+#[cfg(test)]
+pub(super) fn interval() -> usize {
+    TEST_INTERVAL.get()
+}
+
+/// Give this test, which has a thread of its own, the interval that is shipped.
+#[cfg(test)]
+pub(super) fn shipped_interval() {
+    TEST_INTERVAL.set(INTERVAL);
+}
 /// The largest record read. An hour-long run needs about 200 KiB.
 pub const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const RECORD_FORMAT: u32 = 1;
@@ -100,14 +123,14 @@ pub(super) struct Checkpoints(Vec<u64>);
 impl Checkpoints {
     /// Call after frame `frames` (counting from 1).
     pub(super) fn frame(&mut self, nes: &Nes, frames: u32) {
-        if (frames as usize).is_multiple_of(INTERVAL) {
+        if (frames as usize).is_multiple_of(interval()) {
             self.0.push(state_hash(nes));
         }
     }
 
     /// The finished run's record. `nes` is as the last frame left it.
     pub(super) fn finish(mut self, nes: &Nes, movie: &Movie, goal: Option<String>) -> RunRecord {
-        if !movie.len().is_multiple_of(INTERVAL) {
+        if !movie.len().is_multiple_of(interval()) {
             self.0.push(state_hash(nes));
         }
         RunRecord {
@@ -132,8 +155,8 @@ impl RunRecord {
     pub(super) fn at(&self, frames: usize) -> Option<u64> {
         if frames == 0 || frames > self.frames as usize {
             None
-        } else if frames.is_multiple_of(INTERVAL) {
-            self.checkpoints.get(frames / INTERVAL - 1).copied()
+        } else if frames.is_multiple_of(interval()) {
+            self.checkpoints.get(frames / interval() - 1).copied()
         } else if frames == self.frames as usize {
             self.checkpoints.last().copied()
         } else {
@@ -148,7 +171,7 @@ impl RunRecord {
     /// The reason it was refused.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let raw: RawRecord = toml::from_str(text).map_err(|e| e.message().to_string())?;
-        if raw.format != RECORD_FORMAT || raw.interval != INTERVAL {
+        if raw.format != RECORD_FORMAT || raw.interval != interval() {
             return Err("this run record was written by another version".to_string());
         }
         if raw.version.len() > 32 || !raw.version.bytes().all(|b| b.is_ascii_graphic()) {
@@ -157,7 +180,7 @@ impl RunRecord {
         if let Some(goal) = &raw.goal {
             check_goal(goal)?;
         }
-        let want = (raw.frames as usize).div_ceil(INTERVAL);
+        let want = (raw.frames as usize).div_ceil(interval());
         if raw.frames == 0 || raw.checkpoints.len() != want {
             return Err("the checkpoints do not cover the run".to_string());
         }
@@ -216,7 +239,7 @@ impl RunRecord {
             epoch: self.epoch,
             version: self.version.clone(),
             movie_sha256: hex::encode(self.movie_sha256),
-            interval: INTERVAL,
+            interval: interval(),
             checkpoints: self
                 .checkpoints
                 .iter()
@@ -237,7 +260,7 @@ impl RunRecord {
             epoch: movie.epoch,
             version: "3.7.5".to_string(),
             movie_sha256: Sha256::digest(movie.serialize()).into(),
-            checkpoints: vec![7; movie.len().div_ceil(INTERVAL)],
+            checkpoints: vec![7; movie.len().div_ceil(interval())],
         }
     }
 
@@ -274,6 +297,7 @@ mod tests {
 
     #[test]
     fn checkpoints_sit_on_the_interval_and_at_the_finish() {
+        shipped_interval();
         let r = record(75);
         let at: Vec<_> = (0..=80).filter_map(|f| r.at(f).map(|h| (f, h))).collect();
         assert_eq!(at, [(30, 0), (60, 1), (75, 2)]);
@@ -285,6 +309,7 @@ mod tests {
 
     #[test]
     fn a_record_round_trips_and_a_bad_one_is_refused() {
+        shipped_interval();
         let r = record(75);
         let text = r.to_toml();
         assert_eq!(RunRecord::from_toml(&text), Ok(r));

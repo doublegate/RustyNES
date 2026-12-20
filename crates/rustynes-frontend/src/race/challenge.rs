@@ -493,7 +493,7 @@ mod tests {
     fn a_start_is_more_than_its_ram() {
         let rom = super::super::tests::rom();
         let mut nes = Nes::from_rom(&rom).expect("loads");
-        for _ in 0..30 {
+        for _ in 0..8 {
             nes.run_frame();
         }
         let (ram, start) = (state_hash(&nes), start_hash(&mut nes));

@@ -240,7 +240,7 @@ mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
 
-    use super::super::tests::{challenge_run, rom};
+    use super::super::tests::{challenge_run, rom, run_challenge, sha};
     use super::*;
 
     /// Answer each of `answers` once, in order, on a local port; the requests'
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn the_daily_challenge_is_playable_like_any_other() {
-        let sha = challenge_run(0).setup.start.rom_sha256;
+        let sha = sha();
         let answer = br#"{"id":"d-20261218","seed":"00000000000000ff","closesAt":9}"#;
         let (base, server) = serve(vec![(200, answer.to_vec())]);
         let c = daily(&base, &sha, "0xH0015=1", 999_999).expect("a challenge");
@@ -363,12 +363,12 @@ mod tests {
 
     #[test]
     fn a_result_counts_only_if_it_replays_to_the_time_it_claims() {
-        let r = challenge_run(0);
+        let r = challenge_run();
         let c = r.setup.challenge.clone().expect("a challenge");
         let run = r.movie.serialize();
         let frames = r.movie.len() as u32;
         let mut other = (*r.movie).clone();
-        other.frames.truncate(50);
+        other.frames.truncate(9);
         let gone = br#"{"error":"unknown","message":"That run has expired."}"#.to_vec();
         let (base, server) = serve(vec![
             (200, run.clone()),
@@ -385,7 +385,7 @@ mod tests {
         let check = |n| checked_run(&base, &rom(), &c, &claim(n));
         assert_eq!(check(frames).expect("genuine").movie.len(), r.movie.len());
         assert!(check(frames - 1).expect_err("a lie").contains("claims"));
-        assert!(check(50).expect_err("no goal").contains("does not reach"));
+        assert!(check(9).expect_err("no goal").contains("does not reach"));
         assert!(check(frames).expect_err("junk").contains("truncated"));
         assert_eq!(check(frames).expect_err("gone"), "That run has expired.");
         server.join().expect("served");
@@ -395,7 +395,7 @@ mod tests {
     /// seed that is not the challenge's.
     #[test]
     fn a_run_the_board_cannot_use_is_not_sent() {
-        let r = challenge_run(0);
+        let r = challenge_run();
         let answer = |seed: u64| {
             format!(r#"{{"verified":false,"seed":"{seed:016x}","closesAt":5,"results":[]}}"#)
                 .into_bytes()
@@ -430,7 +430,7 @@ mod tests {
     /// and the limit, so a board is known by all five parts of its key.
     #[test]
     fn a_board_is_shown_only_for_its_own_challenge() {
-        let r = challenge_run(0);
+        let r = challenge_run();
         let c = (**r.setup.challenge.as_ref().expect("one")).clone();
         let list = format!(
             r#"{{"verified":false,"closesAt":5,"results":[{{"id":"{}","name":"Ada","frames":90}}]}}"#,
@@ -466,9 +466,9 @@ mod tests {
     /// the movie format, and the service cannot run this code.
     #[test]
     fn the_services_example_run_is_what_this_version_writes() {
-        let mut movie = (*challenge_run(0).movie).clone();
+        let c = Challenge::from_seed(sha(), 42, None, 40);
+        let mut movie = (*run_challenge(Arc::new(c), 0).movie).clone();
         movie.attestation = None;
-        movie.frames.truncate(40);
         // Any epoch will do, and one that stays keeps the file still.
         movie.epoch = 14;
         let json = format!(
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn only_a_checked_run_of_this_epoch_is_sent() {
-        let r = challenge_run(0);
+        let r = challenge_run();
         let answer = format!(r#"{{"id":"{}"}}"#, "0f".repeat(16)).into_bytes();
         let seed = br#"{"seed":"000000000000002a","results":[]}"#.to_vec();
         let (base, server) = serve(vec![(200, seed), (200, answer)]);
@@ -523,7 +523,7 @@ mod tests {
         refused("", &r, "display name");
         let mut tampered = r.clone();
         let mut m = (*r.movie).clone();
-        m.frames[100].p1 = rustynes_core::Buttons::empty();
+        m.frames[9].p1 = rustynes_core::Buttons::empty();
         tampered.movie = Arc::new(m);
         refused("Ada", &tampered, "does not reach");
         let mut other_epoch = r.clone();
@@ -544,7 +544,7 @@ mod tests {
     #[ignore = "needs RUSTYNES_CHALLENGE_BASE, a running challenge service"]
     fn a_live_service_takes_a_race_from_creation_to_a_checked_result() {
         let base = std::env::var("RUSTYNES_CHALLENGE_BASE").expect("RUSTYNES_CHALLENGE_BASE");
-        let sha = challenge_run(0).setup.start.rom_sha256;
+        let sha = sha();
         let goal = "0xH0015=1";
         let today = daily(&base, &sha, goal, 900).expect("today's");
         assert_eq!(daily(&base, &sha, goal, 900), Ok(today));
@@ -552,7 +552,7 @@ mod tests {
         let id = made.id.clone().expect("an id");
         let joined = join(&base, &sha, &id).expect("joined");
         assert_eq!(joined, made, "both entrants hold the same challenge");
-        let r = super::super::tests::run_challenge(Arc::new(joined), 0);
+        let r = run_challenge(Arc::new(joined), 0);
         submit(&base, &rom(), "Live test", &r).expect("sent");
         let list = board(&base, &made).expect("listed");
         let rows = list.rows(Some(&made));

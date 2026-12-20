@@ -14,7 +14,7 @@
 //! # Never a wrong ghost
 //!
 //! A run from another emulation epoch may not play back. When the run has a
-//! [`RunRecord`] the ghost runs [`INTERVAL`] frames ahead of the race and holds
+//! [`RunRecord`] the ghost runs [`INTERVAL`](super::record::INTERVAL) frames ahead of the race and holds
 //! each frame back until the next checkpoint has matched, so every frame drawn
 //! was confirmed by a checkpoint after it. At the first mismatch the frames
 //! since the last good checkpoint are dropped unseen, the ghost stops, and
@@ -38,7 +38,7 @@ use rustynes_core::rustynes_ppu::PixelLayer;
 use rustynes_core::{Movie, Nes};
 
 use super::map::{GhostMap, RamSample, RamSampler};
-use super::record::{INTERVAL, RunRecord, state_hash};
+use super::record::{RunRecord, interval, state_hash};
 
 const WIDTH: i32 = 256;
 const HEIGHT: i32 = 240;
@@ -181,7 +181,7 @@ impl Ghost {
         // With a record, the ghost runs ahead to its first checkpoint before
         // the race begins, so that each race frame then costs one ghost frame.
         let lead = if record.is_some() {
-            INTERVAL.min(movie.len())
+            interval().min(movie.len())
         } else {
             0
         };
@@ -367,7 +367,7 @@ mod tests {
     fn a_pixel_claimed_by_two_sprites_is_blended_once() {
         let mut nes = Nes::from_rom(&super::super::tests::rom()).expect("loads");
         nes.set_pixel_provenance(true);
-        for _ in 0..20 {
+        for _ in 0..8 {
             nes.run_frame();
         }
         let mut oam = nes.oam();

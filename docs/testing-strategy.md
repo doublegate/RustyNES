@@ -240,6 +240,11 @@ fails if any job it aggregates failed):
   maintainer's machine, so quote the runner's number. The floor is 70%.
   Raise it when a release raises the number; never lower it to make a change
   pass.
+  Emulated frames are dear there: 38 ms each on one thread and 240 ms each on
+  four (measured on the maintainer's machine, 2026-12-19), because all threads
+  count in the same memory. Run few frames in a lib test. A long one that has to
+  stay is left out with `#[cfg_attr(coverage, ignore = "...")]` and still runs in
+  the `test` job.
 - **Also:** the no_std cross-build, the libretro buildbot targets, and the
   frame-time regression gate.
 - **Outside the required check:** `security.yml` (cargo-audit and cargo-deny),
