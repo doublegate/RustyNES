@@ -138,6 +138,8 @@ pub struct BrowserNetplay {
     identity: rustynes_netplay::SessionIdentity,
     /// The rollback session, once every data channel is open.
     session: Option<RollbackSession<WebRtcMeshTransport>>,
+    /// Whether a session has cleared the console's save RAM ([`Self::has_cleared_ram`]).
+    cleared_ram: bool,
     config: SessionConfig,
     // Kept alive for the connection's lifetime (never read directly): dropping
     // the socket / closures would tear down signaling.
@@ -153,10 +155,19 @@ impl BrowserNetplay {
             shared: Rc::new(RefCell::new(Shared::default())),
             identity,
             session: None,
+            cleared_ram: false,
             config: SessionConfig::default(),
             keepalive_socket: None,
             keepalive_closures: Vec::new(),
         }
+    }
+
+    /// Whether this driver has cleared the console's save RAM for a session. A
+    /// connection that failed before that has not touched the player's save, so
+    /// the caller goes on saving it.
+    #[must_use]
+    pub const fn has_cleared_ram(&self) -> bool {
+        self.cleared_ram
     }
 
     /// The current phase (for the HUD).
@@ -391,8 +402,10 @@ impl BrowserNetplay {
         //
         // v2.9.0: with cleared save RAM as well. A power cycle keeps battery
         // RAM since v2.9.0, and each peer's own save would differ (CodeRabbit
-        // on #561). The browser build keeps no `.sav`, so there is nothing
-        // else to protect here.
+        // on #561). The caller has made sure the browser holds the player's
+        // save, and lets its record go after this tick
+        // (`App::produce_one_frame_browser_netplay`).
+        self.cleared_ram = true;
         rustynes_core::power_on_for_movie(nes);
         let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;
