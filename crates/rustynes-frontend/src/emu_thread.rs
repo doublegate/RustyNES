@@ -692,6 +692,30 @@ impl Drop for EmuThread {
     }
 }
 
+/// What one turn of the emulation thread did. It goes to the winit thread with the
+/// wakeup it caused: by the time that is handled the core may be frames further on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drove {
+    /// The core was not touched.
+    Nothing,
+    /// The picture was made, but the game did not move: a race waits for its
+    /// ghost's head start.
+    Held,
+    /// The game ran.
+    Frame,
+}
+
+impl Drove {
+    /// What `core` did just now; call it under the lock the turn was made with.
+    const fn by(core: &crate::emu::EmuCore) -> Self {
+        if core.race_held_frame {
+            Self::Held
+        } else {
+            Self::Frame
+        }
+    }
+}
+
 /// The emulation thread's main loop.
 fn run_loop(
     emu: &EmuHandle,
@@ -730,9 +754,9 @@ fn run_loop(
                 // step happens precisely WHILE user-paused), so use the
                 // frame-advance drive, which honors the netplay bail but
                 // deliberately steps through the user pause.
-                if drive_frame_advance(emu, audio.as_mut(), shared_input, control, present)
-                    && proxy.send_event(AppEvent::EmuFrame).is_err()
-                {
+                let drove =
+                    drive_frame_advance(emu, audio.as_mut(), shared_input, control, present);
+                if drove != Drove::Nothing && proxy.send_event(AppEvent::EmuFrame(drove)).is_err() {
                     return;
                 }
                 continue;
@@ -745,7 +769,7 @@ fn run_loop(
         // producer doesn't outpace the cpal consumer and overrun the ring.
         let fast_forward = control.fast_forward.load(Ordering::Acquire);
         let regime = control.regime.load(Ordering::Acquire);
-        let produced = if fast_forward {
+        let drove = if fast_forward {
             // Produce back-to-back regardless of regime: no pacer block, and
             // in the DISPLAY regime drain any pending present tick without
             // waiting on it. `drive_fast_forward` rebases `next_frame_time` to
@@ -789,12 +813,12 @@ fn run_loop(
             drive_wallclock(emu, audio.as_mut(), shared_input, control, present)
         };
 
-        if produced && control.should_signal_frame(fast_forward) {
+        if drove != Drove::Nothing && control.should_signal_frame(fast_forward) {
             // Wake the winit thread for housekeeping + redraw. A dead proxy
             // (event loop gone) means we're shutting down. While
             // fast-forwarding, a wakeup is posted only when none is pending
             // (DESK-03).
-            if proxy.send_event(AppEvent::EmuFrame).is_err() {
+            if proxy.send_event(AppEvent::EmuFrame(drove)).is_err() {
                 return;
             }
         }
@@ -821,16 +845,16 @@ fn sinks_for(audio: Option<&mut AudioProducer>) -> FrameSinks<'_> {
 
 /// Display regime: latch + produce exactly one frame, mirroring
 /// `App::display_sync_produce` (perf cost/sample + watchdog-base refresh).
-/// Returns `true` if a frame was produced (so the caller pings the winit
-/// thread); `false` if it bailed because netplay claimed the core between
-/// the loop-top check and acquiring the lock (the TOCTOU close).
+/// Returns [`Drove::Nothing`] if it bailed because netplay claimed the core
+/// between the loop-top check and acquiring the lock (the TOCTOU close); for
+/// anything else the caller pings the winit thread.
 fn drive_one(
     emu: &EmuHandle,
     audio: Option<&mut AudioProducer>,
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> bool {
+) -> Drove {
     let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
@@ -853,7 +877,7 @@ fn drive_one(
     // the thread cannot produce one extra frame after `set_user_paused(true)`.
     if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
     {
-        return false;
+        return Drove::Nothing;
     }
     let core = &mut *guard;
     core.latch(&inputs);
@@ -869,7 +893,7 @@ fn drive_one(
     // we already hold the lock (no extra acquisition), so the winit present
     // path never blocks on the emu mutex to copy it.
     present.publish(&core.present_fb);
-    true
+    Drove::by(core)
 }
 
 /// Frame-advance: latch + produce exactly one frame UNTHROTTLED while
@@ -885,7 +909,7 @@ fn drive_frame_advance(
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> bool {
+) -> Drove {
     let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let t_wait = Instant::now();
@@ -897,7 +921,7 @@ fn drive_frame_advance(
     let t_wait = t_wait.elapsed();
     let t0 = Instant::now();
     if control.netplay_paused.load(Ordering::Acquire) {
-        return false;
+        return Drove::Nothing;
     }
     let core = &mut *guard;
     core.finish_getting_ready();
@@ -908,21 +932,21 @@ fn drive_frame_advance(
     core.perf.record_produced(Instant::now());
     core.next_frame_time = Some(Instant::now());
     present.publish(&core.present_fb);
-    true
+    Drove::by(core)
 }
 
 /// Fast-forward: latch + produce exactly one frame UNTHROTTLED with audio
 /// MUTED (a `None` sink, so the lock-free ring never overruns while the
 /// producer outpaces the cpal consumer), then rebase `next_frame_time` to
 /// `now` so releasing fast-forward resumes paced production without a
-/// catch-up burst. Returns `false` on the same netplay/user-pause-claimed
+/// catch-up burst. Returns [`Drove::Nothing`] on the same netplay/user-pause-claimed
 /// bail as [`drive_one`].
 fn drive_fast_forward(
     emu: &EmuHandle,
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> bool {
+) -> Drove {
     let inputs = shared_input.load();
     let mut sinks = sinks_for(None);
     let t_wait = Instant::now();
@@ -935,7 +959,7 @@ fn drive_fast_forward(
     let t0 = Instant::now();
     if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
     {
-        return false;
+        return Drove::Nothing;
     }
     let core = &mut *guard;
     core.latch(&inputs);
@@ -946,21 +970,21 @@ fn drive_fast_forward(
     // Rebase so leaving FF doesn't burst-catch-up the elapsed (fast) frames.
     core.next_frame_time = Some(Instant::now());
     present.publish(&core.present_fb);
-    true
+    Drove::by(core)
 }
 
 /// Wall-clock / VRR (and the display watchdog): latch + produce the due
 /// slot(s), mirroring `App`'s synchronous wall-clock pacer.
 /// `produce_due_frames` records perf + advances `next_frame_time` itself.
-/// Returns `false` on the same netplay-claimed-the-core bail as
-/// [`drive_one`].
+/// Returns [`Drove::Nothing`] on the same netplay-claimed-the-core bail as
+/// [`drive_one`], and when no slot is due.
 fn drive_wallclock(
     emu: &EmuHandle,
     audio: Option<&mut AudioProducer>,
     shared_input: &SharedInput,
     control: &EmuControl,
     present: &crate::present_buffer::PresentBuffer,
-) -> bool {
+) -> Drove {
     let inputs = shared_input.load();
     let mut sinks = sinks_for(audio);
     let now = Instant::now();
@@ -971,10 +995,14 @@ fn drive_wallclock(
     // lock so a just-issued pause stops the next produce.
     if control.netplay_paused.load(Ordering::Acquire) || control.user_paused.load(Ordering::Acquire)
     {
-        return false;
+        return Drove::Nothing;
     }
     let core = &mut *guard;
     let next = core.next_frame_time.unwrap_or(now);
+    if next > now {
+        // Moved on while this waited for the lock (a change of speed does that).
+        return Drove::Nothing;
+    }
     core.latch(&inputs);
     let _ = core.produce_due_frames(now, next, &inputs, &mut sinks);
     core.perf.record_produce_wait(t_wait);
@@ -982,7 +1010,7 @@ fn drive_wallclock(
     // burst, `present_fb` holds the most-recent frame) into the lock-free
     // handoff under the lock we already hold.
     present.publish(&core.present_fb);
-    true
+    Drove::by(core)
 }
 
 /// Native hybrid sleep-then-spin wait to a precise `target` (the same
@@ -1155,6 +1183,32 @@ fn elevate_thread_priority() {}
 mod tests {
     use super::*;
 
+    /// A wakeup says what its own turn did, though the core has gone on since.
+    #[test]
+    fn a_wakeup_tells_of_its_own_frame() {
+        let emu = EmuHandle::new(crate::race::waiting());
+        let (control, input) = (EmuControl::new(), SharedInput::default());
+        let present = crate::present_buffer::PresentBuffer::new();
+        let turn = || drive_one(&emu, None, &input, &control, &present);
+        let mut turns = vec![turn()];
+        while turns.last() == Some(&Drove::Held) {
+            turns.push(turn());
+        }
+        assert!(turns.len() > 2, "it waits for more than one");
+        assert_eq!(turns.last(), Some(&Drove::Frame));
+        assert!(turns[..turns.len() - 1].iter().all(|t| *t == Drove::Held));
+        assert_eq!(emu.lock().race.status().frames, 1);
+        // No frame is due: the speed was changed while it waited for the lock.
+        let due = Instant::now() + std::time::Duration::from_secs(60);
+        emu.lock().next_frame_time = Some(due);
+        let now = drive_wallclock(&emu, None, &input, &control, &present);
+        assert_eq!(now, Drove::Nothing);
+        assert_eq!(emu.lock().race.status().frames, 1);
+        control.set_user_paused(true);
+        let now = drive_one(&emu, None, &input, &control, &present);
+        assert_eq!(now, Drove::Nothing);
+    }
+
     /// A cartridge that changes its save RAM all the time, its console, its
     /// `.sav`, and the emulation thread's own step running on it without pause.
     struct Game {
@@ -1198,7 +1252,9 @@ mod tests {
                     let input = SharedInput::default();
                     let present = crate::present_buffer::PresentBuffer::new();
                     while !stop.load(Ordering::Acquire) {
-                        if !drive_frame_advance(&emu, None, &input, &control, &present) {
+                        if drive_frame_advance(&emu, None, &input, &control, &present)
+                            == Drove::Nothing
+                        {
                             std::thread::yield_now();
                         }
                     }
