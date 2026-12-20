@@ -178,21 +178,26 @@ overrides it. Named is not emulated: `$06` (a Four Score on bit 0 plus a Hori
 are recognised, while the Four Score overlay is four players on bit 0.
 Full use of this field belongs with the v1.x expanded-input work, especially
 for Zapper, Four Score, Famicom expansion devices, and special controllers.
+Those devices have since been emulated (Zapper, Four Score, the Vaus paddle and the
+Famicom microphone before v3.0.0; the devices of v3.7.4 in
+[`input-devices.md`](input-devices.md)), but as of v3.8.0 the player still picks
+them in the settings: nothing reads byte 15 to choose one.
 
 ## Public API
 
 ```rust
-pub fn parse(bytes: &[u8]) -> Result<Cartridge, RomError>;
+pub fn parse(bytes: &[u8]) -> Result<(Cartridge, Box<dyn Mapper>), RomError>;
 
 pub enum RomError {
     Truncated { needed: usize, got: usize },
     BadMagic,
+    FdsUnsupported,          // a .fds disk: use parse_fds + Nes::from_disk
     UnsupportedMapper(u16),
     InvalidConfig(String),
 }
 ```
 
-`parse` validates the magic, applies the detection rule, computes expected file length (header + optional trainer + PRG + CHR + optional misc), errors `Truncated` if short, then dispatches on mapper to construct the right `dyn Mapper` and returns `Cartridge`.
+`parse` validates the magic, applies the detection rule, computes expected file length (header + optional trainer + PRG + CHR + optional misc), errors `Truncated` if short, then dispatches on mapper to construct the right `dyn Mapper` and returns it beside the `Cartridge`. A UNIF file is converted first (below); a Famicom Disk System image is refused with `FdsUnsupported`, because a disk needs the BIOS the cartridge path does not have (`rustynes_mappers::parse_fds` and `Nes::from_disk` take it).
 
 The 16-byte header itself has a separate decode/encode pair used by tooling:
 
@@ -260,7 +265,7 @@ FCEUX `iNesHeaderEditor.cpp`.
 
 ## Edge cases
 
-1. **Lying iNES headers.** Many old dumps incorrectly set the four-screen bit, the trainer bit, or claim a mapper variant. Strategy: trust the file but expose overrides via `parse_with_override(bytes, options)` for the test harness.
+1. **Lying iNES headers.** Many old dumps incorrectly set the four-screen bit, the trainer bit, or claim a mapper variant. Strategy: trust the file, and correct it before the parse from the per-game database (`rustynes_gamedb`, which rewrites header bytes 6-7 or promotes to NES 2.0, "Region" above), or after it with the per-game mirroring override (`docs/mappers.md`). The `parse_with_override(bytes, options)` this item first proposed was never added.
 2. **Trainer.** The 512-byte trainer block (if present) loads at `$7000-$71FF`. Few games use it; keep parser support but don't make UI features for it.
 3. **PRG/CHR size mismatches.** If the file is shorter than the header claims, error. If longer, accept the trailing bytes as misc-ROM (NES 2.0) or warn (iNES 1.0).
 4. **CHR-RAM detection.** iNES 1.0 has CHR-ROM size = 0 mean CHR-RAM. NES 2.0 separates them via byte 11.
@@ -286,4 +291,4 @@ FCEUX `iNesHeaderEditor.cpp`.
 ## Open questions
 
 - **`UNIF` format support.** UNIF (`.unf`) is an alternate, chunked container used by translation patches, pirate dumps, and multicarts. It carries no mapper number — the cartridge is identified by a board-name string in its `MAPR` chunk. **Implemented in v1.6.0 (Workstream E2):** `rustynes_mappers::unif` parses the 32-byte header + length-prefixed chunks (`MAPR`/`PRG?`/`CHR?`/`MIRR`/`BATR`/`TVCI`), resolves the board name to an iNES mapper via `board_to_mapper` (and, since v3.8.0, a submapper looked up from the same name and written to the synthesized header's byte 8: only `UNL-8237A` has one, 215.1) (the puNES/Mesen2 table, RustyNES-implemented subset, vendor-prefix-tolerant, incl. the Sachen 8259 A/B/C/D split), and synthesizes an equivalent NES 2.0 image that flows through the standard `parse()` path (so all mapper construction is shared). `parse()` dispatches on the `"UNIF"` magic. This unlocks the UNIF-only dumps that have no iNES equivalent.
-- **`.fds` Famicom Disk System format.** Out of v1.0 scope; defer to FDS support phase.
+- **`.fds` Famicom Disk System format.** Out of v1.0 scope; defer to FDS support phase. *Settled:* `.fds` images play since v2.2.0 "Capstone", through `rustynes_mappers::parse_fds` and a user-supplied BIOS (`docs/mappers.md`, "FDS medium model").
