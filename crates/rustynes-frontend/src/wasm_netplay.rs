@@ -138,9 +138,9 @@ pub struct BrowserNetplay {
     identity: rustynes_netplay::SessionIdentity,
     /// The rollback session, once every data channel is open.
     session: Option<RollbackSession<WebRtcMeshTransport>>,
+    /// Whether a session has cleared the console's save RAM ([`Self::has_cleared_ram`]).
+    cleared_ram: bool,
     config: SessionConfig,
-    /// The console was powered on afresh for the session, save RAM and all.
-    cleared_console: bool,
     // Kept alive for the connection's lifetime (never read directly): dropping
     // the socket / closures would tear down signaling.
     keepalive_socket: Option<WebSocket>,
@@ -155,11 +155,19 @@ impl BrowserNetplay {
             shared: Rc::new(RefCell::new(Shared::default())),
             identity,
             session: None,
+            cleared_ram: false,
             config: SessionConfig::default(),
-            cleared_console: false,
             keepalive_socket: None,
             keepalive_closures: Vec::new(),
         }
+    }
+
+    /// Whether this driver has cleared the console's save RAM for a session. A
+    /// connection that failed before that has not touched the player's save, so
+    /// the caller goes on saving it.
+    #[must_use]
+    pub const fn has_cleared_ram(&self) -> bool {
+        self.cleared_ram
     }
 
     /// The current phase (for the HUD).
@@ -173,13 +181,6 @@ impl BrowserNetplay {
     #[must_use]
     pub fn is_active(&self) -> bool {
         !matches!(self.phase(), BrowserNetplayPhase::Idle)
-    }
-
-    /// v3.8.0 — whether the session has replaced the console's save RAM. False for
-    /// an attempt that failed before that: the game is then as the player left it.
-    #[must_use]
-    pub const fn cleared_console(&self) -> bool {
-        self.cleared_console
     }
 
     /// A copy of the latest status message.
@@ -404,8 +405,8 @@ impl BrowserNetplay {
         // on #561). The caller has made sure the browser holds the player's
         // save, and lets its record go after this tick
         // (`App::produce_one_frame_browser_netplay`).
+        self.cleared_ram = true;
         rustynes_core::power_on_for_movie(nes);
-        self.cleared_console = true;
         let transport = WebRtcMeshTransport::new(channels);
         let mut cfg = self.config;
         cfg.local_player = slot;

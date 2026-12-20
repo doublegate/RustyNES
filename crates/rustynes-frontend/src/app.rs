@@ -8717,7 +8717,8 @@ impl App {
                     // The game goes on, and goes on trying to save.
                     drop(guard);
                     self.leave_browser_netplay();
-                    let why = "Netplay ended: the browser does not store your save";
+                    // Short, because the status bar cuts a long line off.
+                    let why = "Netplay ended: your save is not stored";
                     self.wasm_lobby.set_status(
                         crate::wasm_netplay::BrowserNetplayPhase::Error,
                         why.to_string(),
@@ -8754,8 +8755,18 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
-        if connecting {
-            self.netplay_holds_save |= emu.hand_save_to_session(driver.cleared_console());
+        let cleared_ram = driver.has_cleared_ram();
+        // Asked of the driver, not read off the phase: a connection that failed
+        // before the RAM was cleared leaves the player's save alone, and saving
+        // has to go on.
+        if connecting && cleared_ram {
+            emu.release_battery_for_session();
+            // Not "was a save bound": after a movie, or a session before this one
+            // on the same console, none is, and the player's is as far away.
+            self.netplay_holds_save |= emu
+                .nes
+                .as_ref()
+                .is_some_and(crate::battery_policy::persists);
         }
         self.wasm_lobby.set_status(phase, message);
     }
@@ -14365,7 +14376,7 @@ mod tests {
             (
                 "produce_one_frame_browser_netplay",
                 "SaveGate::GiveUp => {",
-                "emu.hand_save_to_session(",
+                "emu.release_battery_for_session()",
             ),
         ] {
             let body = production.split(&format!("fn {tick}(")).nth(1).expect(tick);
@@ -14882,7 +14893,10 @@ mod tests {
                 "let stored = emu.web_save_is_stored()",
                 "netplay_save_wait.tick(stored, ",
                 "driver.tick(nes, local)",
-                "self.netplay_holds_save |= emu.hand_save_to_session(driver.cleared_console())",
+                "driver.has_cleared_ram()",
+                "if connecting && cleared_ram {",
+                "emu.release_battery_for_session()",
+                "self.netplay_holds_save |= ",
             ],
         );
         ordered(

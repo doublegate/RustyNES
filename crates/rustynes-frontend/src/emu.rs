@@ -3207,23 +3207,6 @@ impl EmuCore {
         }
     }
 
-    /// v3.8.0 — after a connecting netplay tick: let the save go if the tick
-    /// replaced the save RAM (`cleared`), and say whether the console now holds a
-    /// session's RAM where the player's save was. That is not "was a save bound":
-    /// after a movie, or a session before this one on the same console, none is,
-    /// and the player's is as far away. An attempt that failed before it touched
-    /// the console changes nothing, so the game goes on and goes on saving.
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub fn hand_save_to_session(&mut self, cleared: bool) -> bool {
-        if !cleared {
-            return false;
-        }
-        self.release_battery_for_session();
-        self.nes
-            .as_ref()
-            .is_some_and(crate::battery_policy::persists)
-    }
-
     /// v3.8.0 — nothing the game saves is being kept, until it is loaded again: a
     /// session (a movie, `TAStudio`, netplay, a race) took its save RAM. It
     /// outlasts the session, as a movie that has played to its end leaves its own
@@ -4946,35 +4929,6 @@ mod tests {
             core.clear_rom();
             assert!(!core.saving_is_off(), "closed");
         }
-    }
-
-    /// A netplay attempt that fails before the console is powered on for it (no
-    /// such address, a time-out, another ROM) leaves the game and its saving alone.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn a_failed_netplay_attempt_leaves_saving_on() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut core = EmuCore::new();
-        core.set_nes(Nes::from_rom(&battery_rom()).unwrap());
-        assert!(core.attach_battery(Some(dir.path())).is_none());
-        assert!(!core.hand_save_to_session(false), "nothing to give back");
-        assert!(core.battery.is_some() && !core.saving_is_off());
-        for _ in 0..3 {
-            core.nes.as_mut().unwrap().run_frame();
-        }
-        let path = core.battery.as_ref().unwrap().path().to_path_buf();
-        assert!(core.flush_battery_now());
-        assert_eq!(std::fs::read(&path).unwrap()[0], 0xA5, "saved after it");
-        // One that did, and another on the same console after it.
-        for _ in 0..2 {
-            rustynes_core::power_on_for_movie(core.nes.as_mut().unwrap());
-            assert!(core.hand_save_to_session(true));
-            assert!(core.battery.is_none() && core.saving_is_off());
-        }
-        assert_eq!(std::fs::read(&path).unwrap()[0], 0xA5);
-        // Nothing to give back to a game that has no save.
-        core.set_nes(Nes::from_rom(&synth_nrom()).unwrap());
-        assert!(!core.hand_save_to_session(true));
     }
 
     /// A session that fails to start (a movie for another ROM) changes nothing,
