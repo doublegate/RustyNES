@@ -656,11 +656,18 @@ the two newest upstream PPU tests are known gaps).
   determinism surface (empty when no pad is connected = byte-identical default).
 - **PWA / offline.** A `manifest.webmanifest` + a service worker (`sw.js`,
   registered from `index.html`) make the demo installable and offline-capable.
-  The SW uses a cache-first-then-network strategy over same-origin GETs (Trunk
-  hashes the `.wasm`/`.js` filenames per build, so a fixed precache manifest
-  would go stale every rebuild); the app shell is cached on first load and
-  served from cache offline. ROMs are loaded from local disk and never fetched,
-  so nothing proprietary is ever cached. The manifest + icons + `sw.js` are
+  Since v3.8.0 the page comes from the network, asked each time (`no-cache`:
+  GitHub Pages lets a browser keep it ten minutes), so the first visit after a
+  deploy runs what was deployed. After 3 s, offline, or on a server error the last
+  complete version is used. The `.js` and `.wasm`, which Trunk names after their
+  content, are cache-first. A version replaces the one before only when all its
+  files are cached. Files of replaced versions go at the start of a later visit.
+  Everything whose name stays the same (icons, manifest, handbook, API pages) is
+  left to the browser. Up to v3.7.6 the page was cache-first too, and that worker
+  still answers the first visit after it is replaced. ROMs are loaded from local
+  disk and never fetched, so nothing proprietary is ever cached. A file that is not
+  of the type its name says (a Wi-Fi network's sign-in page in place of the wasm) is
+  not cached either. The manifest + icons + `sw.js` are
   copied into `dist/` by the Trunk asset pipeline; the bundle stays well within
   the 5 MiB gzip size budget.
 - **`?settings=` share-links** (`wasm_share.rs`, ADR 0022). A curated subset of

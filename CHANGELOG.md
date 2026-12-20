@@ -162,6 +162,12 @@ cycle-accurate core later replaced.
     run-ahead on, as it is by default, expansion chips were therefore silent and a
     tune at another speed stood still. Save states from v3.7.6 and earlier still
     load, except those of a PAL tune.
+- **The browser version is up to date on the first visit.** It kept itself for
+  offline use and showed that copy first, so a visit after a release still ran the
+  old version. It now asks the server first and uses its copy only when that takes
+  more than three seconds or you are offline. The visit in which your browser gets
+  this change can still be an old one: load the page a second time, or force a
+  reload (Ctrl+Shift+R, Cmd+Shift+R on a Mac).
 - **Playing online, or recording or playing a movie, in the browser no longer
   erases your saved game.** Each starts the cartridge with empty save memory, or
   the movie's, and the web version then stored that over your own in-game save
