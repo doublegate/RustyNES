@@ -43,9 +43,10 @@ pulse channels are roughly loudness-equivalent to the 2A03's, and rustico /
 tetanes / BizHawk each encode that equivalence exactly — so the target moved to
 ≈1.0 and `VRC6_MIX_SCALE` moved 979 → 650 (`m024_vrc6.rs`). The VRC7's
 level follows `nesdev_wiki/NSFe.xhtml` since v3.8.0: +11.00 dB (RMS) against the
-APU square, asserted by `level_db_vrc7`. (The Sunsoft 5B absolute level was itself an
-`i16`-`mix_audio`-contract gap until **v2.2.3** widened the trait return to `i32`
-and pinned it via `level_db_5b`; its log-DAC *shape* is hardware-exact and, since
+APU square, asserted by `level_db_vrc7`. So do the Sunsoft 5B's (-1.30 dB at volume
+12, `level_db_5b`) and the FDS's (+7.00 dB, `level_fds`). (The 5B level was an
+`i16`-`mix_audio`-contract gap until **v2.2.3** widened the trait return to `i32`,
+and followed Mesen2's weights until v3.8.0; its log-DAC *shape* is hardware-exact and, since
 v2.2.7, its envelope uses the exact 5-bit 1.5 dB/step DAC — see below.) Separately, v2.2.7 also
 completed the Sunsoft 5B **envelope** DAC: the envelope-mode volume now indexes
 a 32-level, 1.5 dB/step table (`SUNSOFT5B_LOG_VOL32`) instead of truncating to

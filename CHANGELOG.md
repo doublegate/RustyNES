@@ -98,6 +98,10 @@ cycle-accurate core later replaced.
 - **The local ROM sweep says when a ROM is missing.** Snapshots whose ROM is not
   staged are still skipped, but each run now prints how many there were.
   `RUSTYNES_COVERAGE_LIST_MISSING=1` lists them. It never fails the run.
+- **Expansion sound is as loud as on the machine for two more chips.** Games with
+  the Sunsoft 5B (mapper 69) play it 3.3 dB quieter, and Famicom Disk System games
+  play the disk drive's sound channel 3.8 dB louder, in cartridges, disks and NSF
+  files. Both levels are NESdev's, measured against the console's own square wave.
 
 ### Fixed
 
