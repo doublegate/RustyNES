@@ -8716,14 +8716,8 @@ impl App {
                 crate::web_battery::SaveGate::GiveUp => {
                     // The game goes on, and goes on trying to save.
                     drop(guard);
-                    self.leave_browser_netplay();
                     // Short, because the status bar cuts a long line off.
-                    let why = "Netplay ended: your save is not stored";
-                    self.wasm_lobby.set_status(
-                        crate::wasm_netplay::BrowserNetplayPhase::Error,
-                        why.to_string(),
-                    );
-                    self.ui.set_status(StatusMessage::error(why));
+                    self.end_browser_connection("your save is not stored");
                     return;
                 }
             }
@@ -8734,6 +8728,7 @@ impl App {
         // v1.1.0 beta.1 (T-110-B2) — expand turbo on the local input keyed on
         // the emulated frame, so the bits sent to the peer replay verbatim.
         let local = crate::emu::apply_turbo(raw_local, nes.frame(), turbo_mask, turbo_period);
+        let had_cleared_ram = driver.has_cleared_ram();
         // v2.9.7 — every peer runs the same timeline, so a local overclock
         // never applies under netplay.
         crate::emu::force_stock_timing(nes);
@@ -8755,11 +8750,10 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
-        let cleared_ram = driver.has_cleared_ram();
         // Asked of the driver, not read off the phase: a connection that failed
         // before the RAM was cleared leaves the player's save alone, and saving
         // has to go on.
-        if connecting && cleared_ram {
+        if driver.has_cleared_ram() && !had_cleared_ram {
             emu.release_battery_for_session();
             // Not "was a save bound": after a movie, or a session before this one
             // on the same console, none is, and the player's is as far away.
@@ -8769,6 +8763,34 @@ impl App {
                 .is_some_and(crate::battery_policy::persists);
         }
         self.wasm_lobby.set_status(phase, message);
+    }
+
+    /// v3.8.0 — end a connection that did not become a session. The game goes on
+    /// as if it had not been tried; the lobby keeps `why`, and takes another try.
+    #[cfg(target_arch = "wasm32")]
+    fn end_browser_connection(&mut self, why: &str) {
+        self.leave_browser_netplay();
+        let why = format!("Netplay ended: {why}");
+        self.ui.set_status(StatusMessage::error(why.clone()));
+        self.wasm_lobby
+            .set_status(crate::wasm_netplay::BrowserNetplayPhase::Error, why);
+    }
+
+    /// v3.8.0 — act on a browser connection or session that has failed, before
+    /// anything asks whether one is running
+    /// ([`crate::session_policy::netplay_failed`]).
+    #[cfg(target_arch = "wasm32")]
+    fn settle_failed_browser_netplay(&mut self) {
+        let Some(driver) = self.browser_netplay.as_ref() else {
+            return;
+        };
+        if driver.phase() == crate::wasm_netplay::BrowserNetplayPhase::Error
+            && crate::session_policy::netplay_failed(driver.has_cleared_ram())
+                == crate::session_policy::AfterFailure::PlayOn
+        {
+            let why = driver.message();
+            self.end_browser_connection(&why);
+        }
     }
 
     /// v3.8.0 — end the browser netplay session, if there is one.
@@ -10514,6 +10536,8 @@ impl App {
         // on the `nes.is_none()` pre-ROM path) so the rAF loop never dies.
         // If any tick failed to re-arm, winit's web backend would stop
         // calling `requestAnimationFrame` and the canvas would freeze.
+        self.settle_failed_browser_netplay();
+        self.wasm_lobby.session = self.netplay_is_active();
         // v1.0.0 (BUG-4) — never honor pause while a browser netplay session is
         // active (it would stall the rollback session and desync the peer).
         let netplay_active = self
@@ -10956,7 +10980,13 @@ impl App {
         // running, it would drive the new game past the gate below, before that
         // game's own save is in its RAM.
         self.leave_browser_netplay();
-        let after_netplay = core::mem::take(&mut self.netplay_holds_save);
+        // Another game's save is not "your own save" of the one just left.
+        let same_game = {
+            let emu = self.emu.lock();
+            let before = emu.nes.as_ref().map(Nes::rom_sha256);
+            before == Some(nes.rom_sha256())
+        };
+        let after_netplay = core::mem::take(&mut self.netplay_holds_save) && same_game;
         let sample_rate = crate::wasm_audio::sample_rate().unwrap_or(44_100);
         let cabinet = self.cabinet_for_image(&nes, &self.rom_bytes, sample_rate);
         self.dual_mode = cabinet.is_some();
@@ -11021,13 +11051,14 @@ impl App {
                     notices.push(n);
                 }
             }
-            if produced {
+            let due = if produced {
                 guard.web_battery_due(false)
             } else {
                 None
-            }
+            };
+            [due, guard.web_battery_retry(false)]
         };
-        if let Some(write) = write {
+        for write in write.into_iter().flatten() {
             crate::wasm_idb::spawn_battery_write(write);
         }
         for notice in notices {
@@ -11076,8 +11107,11 @@ impl App {
                     if !hidden && event == "visibilitychange" {
                         return;
                     }
-                    let write = emu.lock().web_battery_due(true);
-                    if let Some(write) = write {
+                    let writes = {
+                        let mut emu = emu.lock();
+                        [emu.web_battery_due(true), emu.web_battery_retry(true)]
+                    };
+                    for write in writes.into_iter().flatten() {
                         crate::wasm_idb::spawn_battery_write(write);
                     }
                 },
@@ -14893,8 +14927,7 @@ mod tests {
                 "let stored = emu.web_save_is_stored()",
                 "netplay_save_wait.tick(stored, ",
                 "driver.tick(nes, local)",
-                "driver.has_cleared_ram()",
-                "if connecting && cleared_ram {",
+                "if driver.has_cleared_ram() && !had_cleared_ram {",
                 "emu.release_battery_for_session()",
                 "self.netplay_holds_save |= ",
             ],

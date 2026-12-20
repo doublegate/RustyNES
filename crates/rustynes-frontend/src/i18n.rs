@@ -380,6 +380,7 @@ catalog! {
 
     // ----- Browser netplay lobby, wasm (wasm_lobby.rs) -----
     LobbyTitle => "Netplay (browser)", Some("Juego en red (navegador)");
+    LobbyPressLeave => "The game stands still: press Leave to go on", Some("El juego está detenido: pulsa Salir para seguir");
     LobbyConnecting => "Connecting (signaling + WebRTC handshake)...", Some("Conectando (señalización + negociación WebRTC)...");
     LobbyRoleHost => "host", Some("anfitrión");
     LobbyRoleJoiner => "joiner", Some("invitado");

@@ -2019,8 +2019,9 @@ impl UiShell {
                     if frame.rom_loaded {
                         ui.label(format!("ROM: {}", frame.rom_label));
                         // First, because the bar cuts off what does not fit, and
-                        // lasting: progress is lost for as long as it is true.
-                        if frame.saving_is_off {
+                        // lasting: progress is lost for as long as it is true. Not
+                        // during netplay, which loading the game again would end.
+                        if frame.saving_is_off && !frame.netplay_active {
                             ui.separator();
                             ui.colored_label(
                                 egui::Color32::from_rgb(240, 200, 100),

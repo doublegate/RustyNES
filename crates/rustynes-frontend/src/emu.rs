@@ -3320,6 +3320,17 @@ impl EmuCore {
         self.web_battery.due(nes, force)
     }
 
+    /// v3.8.0 — a game's last save to write again, when the browser refused it
+    /// after the game had gone or a session had taken its save RAM
+    /// ([`crate::web_battery::WebBattery::retry`]).
+    #[cfg(target_arch = "wasm32")]
+    pub fn web_battery_retry(
+        &mut self,
+        force: bool,
+    ) -> Option<crate::web_battery::WebBatteryWrite> {
+        self.web_battery.retry(force)
+    }
+
     /// v3.8.0 — whether the browser holds the save as it is now
     /// ([`crate::web_battery::WebBattery::is_stored`]): a netplay session may
     /// not clear it before.
@@ -3341,11 +3352,7 @@ impl EmuCore {
         write: crate::web_battery::WebBatteryWrite,
         ok: bool,
     ) -> Option<String> {
-        // v3.8.0 — a session has taken the save RAM over since, so there is
-        // nothing left to write again.
-        if !ok && !self.web_battery.is_armed() {
-            return Some("Your last save could not be stored".into());
-        }
+        // True of a game that is gone too ([`Self::web_battery_retry`]).
         self.web_battery
             .written(write, ok)
             .then(|| "Battery save failed (browser storage); retrying".to_string())
@@ -4129,10 +4136,9 @@ mod tests {
         // It stays so if the game is never loaded again.
         let holds = |core: &EmuCore| crate::battery_policy::persists(core.nes.as_ref().unwrap());
         assert!(holds(&core) && core.web_saving_is_off());
-        assert!(
-            core.web_battery_written(store.clone(), false).is_some(),
-            "a write refused after the session began is reported"
-        );
+        // It was stored, so nothing is held for another try. (One that is refused
+        // only now: `a_save_that_failed_behind_its_game_is_not_lost`.)
+        assert!(core.web_battery.retry(true).is_none());
         for _ in 0..crate::battery_policy::CHECK_PERIOD_FRAMES * 2 {
             core.nes.as_mut().unwrap().run_frame();
             assert!(core.web_battery_due(false).is_none(), "periodic write");
