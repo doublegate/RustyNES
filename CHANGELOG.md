@@ -124,6 +124,17 @@ cycle-accurate core later replaced.
 
 ### Fixed
 
+- **Playing online, or recording or playing a movie, in the browser no longer
+  erases your saved game.** Each starts the cartridge with empty save memory, or
+  the movie's, and the web version then stored that over your own in-game save
+  within about a second. On games that save to a battery, every player in an online
+  session lost their save, and only a save state could still hold it. Both
+  faults were in the web version from v2.9.7 (2026-09-30), the first that kept
+  in-game saves, to v3.7.6; the desktop and mobile versions do not have them. The
+  save is now stored first and then left alone. An online session waits until the
+  browser has stored it. When you leave one, the game is loaded again with
+  your own save and goes on saving. After a movie, load the game again to go on
+  saving; a message says so. Loading another game now ends the online session.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
   had ignored it: what a game drew there landed on the screen in view. On mapper 4
@@ -191,9 +202,6 @@ cycle-accurate core later replaced.
   (a full disk, a read-only folder), it started anyway, and the progress since
   the last save was gone. It is now refused, with the reason, and the save is
   kept in memory until it can be written. Earlier releases are affected.
-- **Netplay in the browser no longer writes over your save.** The session starts
-  from empty save memory, and the browser went on storing that as your game's
-  save. Earlier releases are affected.
 - **The relay-credential count of a new day could be lost.** Clean-up that started
   just before midnight UTC deleted the counts of the day that had just begun.
 - **Vs. System and PlayChoice-10 games can no longer read back the palette.** Their

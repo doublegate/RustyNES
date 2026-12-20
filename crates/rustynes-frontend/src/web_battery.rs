@@ -219,6 +219,20 @@ impl WebBattery {
         matches!(self.state, State::Armed { .. })
     }
 
+    /// Whether the browser holds `nes`'s save as it is now: no write is on its
+    /// way and the last one that succeeded has these bytes. True as well when
+    /// nothing is bound, or the record has not been read yet, since no progress
+    /// is then waiting.
+    #[must_use]
+    pub fn is_stored(&self, nes: &Nes) -> bool {
+        match &self.state {
+            State::Armed {
+                policy, in_flight, ..
+            } => in_flight.is_none() && policy.baseline() == nes.save_data(),
+            State::Off | State::Pending { .. } => true,
+        }
+    }
+
     /// Deliver the outcome of reading `sha`'s record: `Ok(Some(bytes))` for a
     /// record, `Ok(None)` for none, `Err(reason)` when the store could not be
     /// read. Loads the bytes into `nes` when they fit, and in every case but
