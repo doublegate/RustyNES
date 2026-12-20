@@ -1,5 +1,9 @@
 # Benchmarks — R1 master clock (engine v2.0 scheduler A/B vs. the legacy integer-lockstep)
 
+> **A dated record (2026-06-10 to 2026-06-12), not the current figures.** For
+> frame cost at v3.8.0, the A/B rule every optimization must pass, and the
+> current CI gates, read [`docs/performance.md`](performance.md).
+>
 > **Engine-lineage note.** This document is a reproducible benchmark record
 > captured during the internal engine development line that produced RustyNES
 > v1.0.0. Its `v2.0.x` / `v2.8.0` markers are engine-line version anchors for
@@ -52,7 +56,7 @@ changing. (See the Phase-7/F "Option X" note in `rustynes-core/Cargo.toml`.)
 
 - **Host:** Intel Core i9-10850K @ 3.60 GHz (10C/20T, Comet Lake), CachyOS
   Linux, `powersave` cpufreq governor.
-- **Toolchain:** rustc 1.86.0 (the toolchain pinned when these were measured; the pin is 1.99 since v3.0.1), release
+- **Toolchain:** rustc 1.86.0 (the toolchain pinned when these were measured; the pin is 1.100.1 since v3.7.2), release
   profile `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`,
   `panic = "abort"`, `overflow-checks = false` (the `bench` profile inherits
   `release`).
@@ -228,6 +232,12 @@ ceiling instead protects "stays comfortably real-time" and trips only on a gross
 (~3×) regression. For the tight ~5% comparison, use the local Criterion
 baselines in §2.
 
+*Since then:* the same `bench` job also runs `scripts/bench_relative_check.sh`,
+which benches the base commit and HEAD back to back on one runner and fails
+above 10% slower (runner variance cancels between the two), with no verdict
+when the noise is too wide. `docs/performance.md` describes both gates as
+they stand.
+
 ---
 
 ## 8. Performance-pass Phase 0 baseline (engine line, 2026-06-12)
@@ -300,6 +310,11 @@ byte-identity-gated; the full `--features test-roms` suite + AccuracyCoin
 | + mapper capability flags | 3.792 ms (−4.0%) | 2.379 ms (−10.1%) |
 | + `emit_pixel` RGBA LUT + single 4-byte store | 3.731 ms (−5.5%) | 2.316 ms (−12.5%) |
 | + `lto = "fat"` release profile | **3.315 ms (−16.0%)** | **1.958 ms (−26.0%)** |
+
+![Grouped bar chart of the table above, in ms per frame: nes_run_frame_nestest 3.988 at the Phase 0 baseline, 3.792 with mapper capability flags, 3.731 with the emit_pixel RGBA LUT, 3.315 with fat LTO; nes_run_frame_flowing_palette 2.659, 2.379, 2.316, 1.958](images/benchmarks/phase4-landings.svg)
+
+*The table above, drawn by `images/benchmarks/plots.py` from these rows (no new
+measurement).*
 
 - **Mapper capability flags** (`Mapper::caps()` cached on the bus): skips
   the per-CPU-cycle virtual fan-out (`notify_cpu_cycle` / `mix_audio` + f32
