@@ -3,16 +3,8 @@
 **References:** `ref-docs/research-report.md` §Technical deep-dive,
 §Architecture options, §Principal engineering challenges;
 `ref-docs/nesdev-wiki-technical-report.md`; `docs/nesdev-hardware-emulation-checklist.md`.
-
-> **Known gap (v2.0.0 rc.1):** this document's "Scheduling model" section
-> received the v2.0.0 banner treatment below (ADR 0029). The "Workspace
-> shape" crate list and "Public API surface" sketch further down predate
-> the whole v1.x feature-release line (they still describe a 16-crate
-> workspace and a `save_state()`/`load_state()`/`SaveState` API that
-> doesn't match the shipping `snapshot()`/`restore()` blob-based API) and
-> are tracked as a broader doc-refresh item, not addressed in this pass —
-> see `docs/STATUS.md` and the per-subsystem docs for the current ground
-> truth on workspace shape and public API surface in the meantime.
+The as-built scheduler is in [`scheduler.md`](scheduler.md); the feature-level
+picture is in [`modern-features.md`](modern-features.md).
 
 <p align="center">
   <img src="images/architecture/RustyNES_Arch-Blueprint_1-v2.png" alt="RustyNES v3.8.0 architecture blueprint: one master clock (21.477272 MHz NTSC) divided by 12 for the 6502 CPU and by 4 for the 2C02 PPU; the system bus owns the PPU, the APU, the cartridge's mapper, the 2 KiB work RAM and the controllers, and the CPU borrows it for each instruction; the CPU and PPU memory maps; the accuracy figures and the release milestones up to v3.8.0" width="800">
@@ -24,98 +16,273 @@ documentation site serves only that tree.*
 
 ## Purpose
 
-This document fixes the high-level architectural decisions for RustyNES. Subsystem docs (`cpu-6502.md`, `ppu-2c02.md`, `apu-2a03.md`, `mappers.md`) take these as given and elaborate one chip each. The reader should leave this doc knowing the workspace shape, the scheduling model, the public boundaries, and the rejected alternatives.
+This document fixes the high-level architectural decisions for RustyNES. Subsystem docs (`cpu-6502.md`, `ppu-2c02.md`, `apu-2a03.md`, `mappers.md`) take these as given and elaborate one chip each. The reader should leave this doc knowing the workspace shape, the scheduling model, the public boundaries, the threads, and the rejected alternatives. It describes v3.8.0.
 
 The local Nesdev-derived report is the broad hardware source map; this document
 only records architecture decisions that follow from it. When a behavior is
 hardware-specific rather than architectural, keep the detailed rule in the
 subsystem doc and add it to `docs/nesdev-hardware-emulation-checklist.md`.
 
-## Decision: tight lockstep at PPU-dot resolution
+## Decision: lockstep, at sub-cycle resolution
 
-Per §Architecture options of the research report, three scheduling strategies were viable: (A) tight lockstep with PPU as master, (B) catch-up at CPU-instruction granularity, (C) hybrid. **Option A is selected.** Rationale:
+Per §Architecture options of the research report, three scheduling strategies were viable: (A) tight lockstep, (B) catch-up at CPU-instruction granularity, (C) hybrid. **Option A was selected**, and is what ships:
 
-- The user's stated goal is cycle accuracy; lockstep is the only model that makes mid-instruction PPU events (sprite-zero hit, mid-scanline scroll writes, MMC3 IRQ at PPU dot 260) trivially correct rather than requiring per-quirk patches.
-- Mesen2 and ares — the two leading accuracy-first emulators — both use lockstep; this puts our design on the same axis they have validated.
-- The performance penalty is modest on modern hardware (per §Performance, target ≤ 2 ms per frame core work on a 2018-era laptop chip).
+- The goal is cycle accuracy; lockstep is the only model that makes mid-instruction PPU events (sprite-zero hit, mid-scanline scroll writes, the MMC3 IRQ at its dot) correct without per-quirk patches.
+- Mesen2 and ares, the two leading accuracy-first emulators, are described as lockstep designs; this puts the design on an axis they have validated.
+- The cost is acceptable: about 4 ms a frame on a 2020 desktop, a quarter of an NTSC frame (`docs/performance.md`, "Where it stands"). The design-phase target of ≤ 2 ms was not met and is not pursued at the cost of accuracy.
 
-Rejected: catch-up sacrifices sub-cycle PPU edge cases that the project exists to model. Hybrid doubles the scheduler surface area for users who can already disable rewind / tweak audio quality if performance matters.
+Until v2.0.0 the lockstep was one PPU dot at a time with the CPU on every third
+dot. Since v2.0.0 "Timebase" (ADR 0029) it is one master clock: each CPU cycle is
+a real bus access split in two, and the PPU is caught up to the master clock at
+both halves ([Scheduling model](#scheduling-model)).
 
-## Workspace shape (Cargo workspace)
+Rejected: catch-up sacrifices sub-cycle PPU edge cases that the project exists to model. Hybrid doubles the scheduler surface area.
 
-The `no_std`-friendly chip stack + the glue core form the deterministic
-emulation foundation; the remaining crates are additive host/platform/tooling
-layers that never perturb the core's per-frame output (the determinism contract
-below). The current workspace is 15 crates:
+## Workspace shape
 
-```text
-crates/
-├── rustynes-core/           # Glue: NES struct, run loop, scheduler, save state, region config
-├── rustynes-cpu/            # Ricoh 2A03 CPU (6502 + interrupt logic). No PPU/APU deps.
-├── rustynes-ppu/            # 2C02 PPU. Depends on rustynes-mappers (for CHR/nametable bus).
-├── rustynes-apu/            # 2A03 APU. Depends on rustynes-cpu only for shared DMC DMA hooks.
-├── rustynes-mappers/        # Cartridge + mapper trait + 265 mapper families.
-├── rustynes-frontend/       # The rustynes binary: winit + wgpu + cpal + egui.
-└── rustynes-test-harness/   # Test ROM runner, golden-master comparator, screenshot diff.
-```
+The workspace has 22 crates (`cargo metadata --no-deps`); a 23rd,
+`rustynes-cosim`, sits outside it on purpose. The chip crates and the core are
+the deterministic emulation foundation; every other crate is a host, a platform
+or a tool layered on it, and none of them changes the core's output.
 
-The chip stack (`cpu`/`ppu`/`apu`/`mappers`/`core`) is the `#![no_std]` +
-`alloc` deterministic foundation. The additional crates added across the v1.x
-feature releases are host-side / platform / tooling and are designed to be
-additive (the deterministic core stays byte-identical):
+![The RustyNES v3.8.0 crate graph: hosts on the left (frontend, libretro, mobile, android, ios), the headless tools in the middle (script, mcp, dap, probe, netplay, gamedb, test-harness), the no_std chip stack on the right (core depending on cpu, ppu, apu and mappers; mappers on apu); rustynes-cosim outside the workspace; each arrow points to a dependency](images/modern-features/crates.svg)
 
-```text
-crates/
-├── rustynes-netplay/        # GGPO-style rollback netplay (UDP native + WebRTC browser + TURN relay).
-├── rustynes-cheevos/        # RetroAchievements FFI over vendored rcheevos (native-only; empty on wasm).
-├── rustynes-ra/             # RetroAchievements session state (Send), shared by frontend + mobile (v1.8.6).
-├── rustynes-script/         # Sandboxed Lua 5.4 scripting engine (mlua native / piccolo wasm).
-├── rustynes-gfx-shaders/    # Shared WGSL presentation shaders (desktop + Android, no copy-paste drift) (v1.8.4).
-├── rustynes-hdpack/         # HD-pack loader + compositor + HD audio, extracted for the mobile bridge (v1.8.5).
-├── rustynes-mobile/         # Shared UniFFI mobile bridge (consumed by rustynes-android / a future iOS crate) (v1.8.0).
-└── rustynes-android/        # Android JNI platform glue (cfg-gated) (v1.8.0).
-```
+| Crate | What it is | Depends on (workspace) | `no_std` | `unsafe` |
+| --- | --- | --- | --- | --- |
+| `rustynes-cpu` | The 2A03's 6502 core: instructions, interrupts, the two cycle halves | none | yes | forbidden |
+| `rustynes-ppu` | The 2C02 (and the RGB PPUs): rendering, registers, `PpuBus` trait | none | yes | forbidden |
+| `rustynes-apu` | The 2A03's five channels, the mixer and filters, and the VRC7 (OPLL) and EPSM (YMF288) synthesis | none | yes | forbidden |
+| `rustynes-mappers` | Cartridge parsing (iNES, NES 2.0, UNIF), the `Mapper` trait and 265 mapper families, FDS | `apu` | yes | forbidden |
+| `rustynes-core` | `Nes`: the bus, the scheduler, save states, movies, rewind, region and hardware options | `cpu`, `ppu`, `apu`, `mappers` | yes (`std` is a default feature) | forbidden |
+| `rustynes-gfx-shaders` | Shared WGSL presentation shaders | none | yes | none |
+| `rustynes-hdpack` | HD-pack loading and compositing | `ppu` | no | none |
+| `rustynes-cheevos` | RetroAchievements: the FFI over the vendored `rcheevos` | none | no | yes (FFI) |
+| `rustynes-ra` | RetroAchievements session state shared by the desktop and mobile hosts | `cheevos` | no | none |
+| `rustynes-script` | Sandboxed Lua 5.4 (mlua native, piccolo in the browser) | `core` | no | one block, behind `lua-debug` (ADR 0052) |
+| `rustynes-netplay` | Rollback sessions, UDP and WebRTC transports, signalling, the edge spectate client | `core` | no | forbidden |
+| `rustynes-probe` | The divergence probe and the analysis tools' engine | `core` | no | none |
+| `rustynes-gamedb` | The CRC-keyed per-game database (a table vendored from TetaNES, attributed in `NOTICE`) | `core` | no | none |
+| `rustynes-mcp` | The MCP server over the headless core (ADR 0048) | `core`, `script` | no | none |
+| `rustynes-dap` | The source-level debugger: DAP and a GDB stub (ADR 0049) | `core`, `script` | no | none |
+| `rustynes-test-harness` | Test-ROM runners, goldens and the audits | `core` | no | none |
+| `rustynes-frontend` | The `rustynes` binary (desktop and browser): winit, wgpu, cpal, egui | `core`, `cheevos`, `gamedb`, `gfx-shaders`, `hdpack`, `netplay`, `probe`, `ra`, `script` | no | yes (platform glue) |
+| `rustynes-libretro` | The libretro core for RetroArch | `core`, `gamedb` | no | yes (C ABI) |
+| `rustynes-mobile` | The UniFFI bridge shared by the Android and iOS apps (ADR 0024) | `core`, `gamedb`, `hdpack`, `netplay`, `ra`, `script` | no | none |
+| `rustynes-android` | Android platform glue (JNI) | `mobile`, `gfx-shaders` | no | yes (JNI) |
+| `rustynes-ios` | iOS platform glue (C ABI for the Swift app, ADR 0026) | `mobile`, `gfx-shaders` | no | yes (C ABI) |
+| `rustynes-cosim` | Outside the workspace: golden export and a C ABI for the MiSTer core's Verilator testbench (ADR 0037) | `core` (with trace features) | no | yes (C ABI) |
 
-`rustynes-core` re-exports the public types from `rustynes-cpu`, `rustynes-ppu`, `rustynes-apu`, `rustynes-mappers` so that consumers (frontend, test harness, embedders) need only depend on `rustynes-core`.
+"forbidden" means the crate root has `#![forbid(unsafe_code)]`; "none" means no
+`unsafe` appears in its source. The `unsafe` column is what the source holds at
+v3.8.0; every block carries a `// SAFETY:` comment. (The contributor rules in
+`AGENTS.md` and `CONTRIBUTING.md` name the frontend, the cheevos FFI and the
+script crate's one block; the libretro, Android, iOS and cosim crates are FFI
+boundaries of the same kind.)
+
+`rustynes-core` re-exports the chip crates (`rustynes_core::rustynes_cpu` and the
+others), so hosts depend on `rustynes-core` alone. `rustynes-cosim` is outside
+the workspace because it turns on trace features of `rustynes-core`, and cargo
+unifies features across a workspace build: as a member it would make the test
+battery validate an instrumented scheduler no user runs.
 
 ### Why split this way
 
-- **`rustynes-cpu` standalone** so it can be fuzzed and benchmarked in isolation, and so a future port to a non-NES 6502 host (Apple //, BBC Micro) is structurally possible.
-- **`rustynes-ppu` standalone** for the same reason (e.g., a Famicom Disk System variant later, or a 2C03/2C04 arcade variant for Vs. System).
-- **`rustynes-mappers` standalone** so that adding a mapper does not touch CPU, PPU, or APU code — it implements a trait.
-- **`rustynes-frontend` separate from core** so the core remains `no_std`-friendly (with `alloc`) for future embedded ports, and so the test harness avoids pulling wgpu into CI.
+- **The chips stand alone** so each can be fuzzed and benchmarked in isolation, and so adding a mapper touches no CPU, PPU or APU code (it implements a trait). The PPU reaches CHR and nametables through its own `PpuBus` trait, which the core implements over the mapper.
+- **The core is `no_std` + `alloc`** so it compiles for a microcontroller target (`thumbv7em-none-eabihf`, checked in CI) and keeps wgpu out of the test harness.
+- **Tools are crates over the headless core** (script, mcp, dap, probe, netplay), so the desktop app, the libretro core, the mobile apps and the command-line tools share one implementation.
 
-Per the TetaNES postmortem (`ref-docs/research-report.md` §State of the art), splitting the bus from the CPU was the most consequential mistake to avoid: the bus type owns the PPU, APU, mapper, controllers, and WRAM, and the CPU borrows the bus during `tick()`.
+Per the TetaNES postmortem (`ref-docs/research-report.md` §State of the art), splitting the bus from the CPU was the most consequential mistake to avoid: the bus owns the PPU, APU, mapper, controllers and WRAM, and the CPU borrows the bus.
+
+## Ownership
+
+```mermaid
+flowchart TB
+  NES["Nes"] --> CPU["Cpu<br/>(registers, master_clock)"]
+  NES --> BUS["SystemBus<br/>(cycle counter, open bus, DMA engine)"]
+  BUS --> PPU["Ppu"]
+  BUS --> APU["Apu"]
+  BUS --> MAP["Box&lt;dyn Mapper&gt;<br/>(cartridge, PRG/CHR, IRQ counters)"]
+  BUS --> RAM["2 KiB work RAM"]
+  BUS --> CTL["Controllers and<br/>expansion devices"]
+  CPU -. "borrows &mut SystemBus<br/>for each instruction" .-> BUS
+  PPU -. "PpuBus: CHR, nametables,<br/>A12 / scanline / vblank hooks" .-> MAP
+```
+
+`Nes` owns the CPU and the bus; the bus owns everything else that is mutable. The
+CPU never holds a reference to a chip: it borrows the bus per instruction
+(`Cpu::step(&mut bus)`), and the PPU reaches the cartridge only through the
+`PpuBus` adapter the bus builds for each catch-up. Mapper IRQ logic lives in the
+mapper; the bus and the PPU deliver the clocks (`scheduler.md`,
+[Where mapper IRQs are clocked](scheduler.md#where-mapper-irqs-are-clocked)).
+`rustynes_mappers::parse` returns `(Cartridge, Box<dyn Mapper>)`: the metadata
+is cheap to clone for the save-state path and the debugger, and the mapper is
+live state owned only by the bus (`docs/mappers.md` §Interfaces).
 
 ## Scheduling model
 
-> **v2.0.0 "Timebase" (promoted in beta.4 — the shipped model, ADR 0029):**
-> the sections below describe the ORIGINAL v0.9.0 → v1.10.0 dot-lockstep
-> design (`tick_one_dot`, five independently-incremented counters). That
-> model is historical — kept for context, not deleted, per this project's
-> documentation convention — but is no longer what the shipping scheduler
-> does. The current model is **one-clock, every-cycle-bus-access**:
-> `Cpu::start_cycle`/`end_cycle` advance `master_clock` by the region's
-> φ1/φ2 split and pull the PPU to `master_clock - PPU_OFFSET` at BOTH
-> halves via `Bus::run_ppu_to` (one dot per iteration, not a coarse
-> batch) — the CPU access itself lands BETWEEN the two PPU catch-ups,
-> mirroring Mesen2's `StartCpuCycle → Read → EndCpuCycle` split. Every
-> instruction cycle is a real bus access (no busless filler cycles); DMA
-> is a unified, per-cycle-interleaved engine, not a separate stepping
-> mode; `SystemBus::cycle` is the ONE canonical per-cycle counter that
-> `Cpu::cycles`/`Apu::cpu_cycle` are assigned from, never independently
-> incremented. See `docs/adr/0029-one-clock-every-cycle-timebase.md` for
-> the full architectural decision and rationale, and
-> [`scheduler.md`](scheduler.md#the-master-clock) for the as-built walkthrough
-> (the master clock, [one CPU cycle](scheduler.md#one-cpu-cycle), the
-> [DMA engine](scheduler.md#the-dma-engine) and [a frame](scheduler.md#a-frame),
-> with timing diagrams).
+One master clock (`Cpu::master_clock`), divided per region (NTSC 12 per CPU
+cycle and 4 per PPU dot; PAL 16 and 5; Dendy 15 and 5). Each CPU cycle is a real
+bus access, split around the access by `Cpu::start_cycle` / `Cpu::end_cycle`;
+the PPU is caught up to `master_clock - PPU_OFFSET` at both halves
+(`Bus::run_ppu_to`), so the CPU access lands between the two catch-ups,
+mirroring Mesen2's `StartCpuCycle → Read → EndCpuCycle` split (the CPU crate's
+Mesen2 attribution is in `docs/originality-and-provenance.md` §1). `SystemBus::cycle` is the one cycle counter. DMA is one
+per-cycle engine. The full walkthrough, with timing diagrams, is in
+[`scheduler.md`](scheduler.md): [the master clock](scheduler.md#the-master-clock),
+[one CPU cycle](scheduler.md#one-cpu-cycle), [the DMA engine](scheduler.md#the-dma-engine)
+and [a frame](scheduler.md#a-frame). The pre-v2.0.0 dot-lockstep design is kept
+under [History](#history).
 
-### The master clock is the PPU dot (historical — see the banner above)
+### Per-memory-access fanout
 
-NTSC: 5.369318 MHz. PAL: 5.320342 MHz. Dendy: 5.320342 MHz (PAL pixel clock). The CPU advances 1/3 of the time on NTSC and Dendy, 1/3.2 on PAL. The APU clocks every other CPU cycle (i.e., once per 6 PPU dots NTSC).
+When the CPU reads or writes, the bus decodes the address. Because the PPU was
+caught up before the access, nothing needs to be re-synced inside the decode.
 
-### Tick structure (historical — see the banner above)
+| CPU address | Goes to |
+| --- | --- |
+| `$0000-$1FFF` | 2 KiB work RAM, mirrored |
+| `$2000-$3FFF` | PPU registers, mirrored every 8 bytes |
+| `$4000-$4013`, `$4015`, `$4017` (write) | APU |
+| `$4014` | OAM DMA (the unified DMA engine) |
+| `$4016`, `$4017` (read) | controllers and expansion devices |
+| `$4020-$FFFF` | the cartridge (mapper registers, PRG-RAM, PRG-ROM) |
+
+Open-bus state belongs to the device that drives the bus: CPU-level open bus, the
+PPU's I/O latch, `$4015`, controller reads and mapper bus conflicts are related but
+not interchangeable, and each is modelled where it lives.
+
+## Public API surface
+
+`rustynes-core` is the embedding surface; the full list is in its rustdoc
+(`cargo doc -p rustynes-core --open`). The parts a host uses:
+
+| Area | API |
+| --- | --- |
+| Construction | `Nes::from_rom(&[u8])`, `Nes::from_disk(disk, bios)` (FDS), `Nes::from_nsf(&[u8])`, each with a `*_with_sample_rate` form; errors are `rustynes_mappers::RomError` |
+| Running | `Nes::run_frame() -> &[u8]` (RGBA), `step_instruction()`, `framebuffer()`, `index_framebuffer()` (pre-palette), `drain_audio()` / `drain_audio_into(&mut [f32])` |
+| Input | `Nes::set_buttons(port, Buttons)` (ports 0-3, Four Score), the expansion devices in `input_device` |
+| Console | `reset()` (the Reset button, per console model), `power_cycle()`, `ConsoleModel`, `PowerOnConfig`, the hardware options (`hardware_options`) |
+| Save states | `Nes::snapshot() -> Vec<u8>`, `Nes::restore(&[u8]) -> Result<(), SnapshotError>`; the format pieces in `save_state` (sections, header, `FORMAT_VERSION`) |
+| Rewind | `RewindRing`, `ZwinderStateManager` |
+| Movies | `Movie`, `MovieRecorder`, `MoviePlayer`, `FrameInput`, `StartPoint`, attestation (`Attestation`), `diff_input_ranges`; `movie_interop` (`.fm2`, `.bk2`) and `legacy_movie` (`.fcm`, `.fmv`, `.mc2`, `.vmv`) |
+| Vs. DualSystem | `VsDualSystem` |
+| Debugging | `debug` (breakpoints, events, traces) and the trace and access hooks behind the `debug-hooks` feature; `profiler` |
+| Tools | `speedrun` (the memory-export interface), `stems`, `nsf_rip`, `genie` |
+
+Netplay is in `rustynes-netplay` (`RollbackSession`, `SessionConfig`, the
+transports and `EdgeSpectator`), scripting in `rustynes-script`. The chip crates
+expose richer types for tests and the debugger, reachable through the core's
+re-exports.
+
+## Module boundaries and key invariants
+
+- **The CPU never touches the PPU or APU directly.** Always through the bus, which has caught them up.
+- **The PPU owns its 2 KiB VRAM and OAM**, and reads CHR and nametables through `PpuBus`; nametable mirroring is the mapper's (the bus adds the second 2 KiB for four-screen boards).
+- **The APU has no bus trait.** The bus runs the DMC's sample fetch inside the DMA engine and hands the byte back.
+- **Mappers see two buses**: the CPU bus (`$4020-$FFFF`) and the PPU bus (CHR, nametables), plus the A12, scanline, vblank and per-cycle hooks for their IRQ counters.
+- **A frame is complete** when the PPU's pre-render line wraps to line 0 (or at the NTSC odd-frame skip); `Nes::run_frame` returns then. The host consumes the framebuffer only when one is complete.
+- **Region timing is data, not a build-time fork.** NTSC, PAL and Dendy differ in dividers, frame length, PPU write-mask duration and frame-counter cadence; the chips receive region-derived constants.
+- **Determinism is a hard contract.** Same seed, ROM, input and hardware options give bit-identical frames and audio. Nothing in the core reads the wall clock, an OS random source or thread timing; run-ahead and netplay rate control live in the frontend. Anything that moves a frame, a sample or a bus cycle against the last release raises the emulation epoch (ADR 0045).
+
+## Concurrency model
+
+The core is single-threaded and owned by one host thread at a time.
+
+```mermaid
+flowchart TB
+  W["Window thread (winit)<br/>events, egui, wgpu present,<br/>netplay, RetroAchievements"]
+  E["Emulation thread<br/>pacing, run-ahead, Nes::run_frame"]
+  H["EmuHandle<br/>Arc&lt;Mutex&lt;EmuCore&gt;&gt;"]
+  R["Lock-free SPSC<br/>sample ring"]
+  A["Audio callback (cpal)"]
+  P["Netplay peer"]
+  S["Hosted service<br/>lobby, TURN, spectate,<br/>challenges, RA proxy"]
+  W -- "brief lock: input,<br/>commands, framebuffer copy" --> H
+  E -- "lock for each<br/>frame produce" --> H
+  E -- "EmuFrame event" --> W
+  E -- "samples" --> R
+  R --> A
+  W <-- "UDP or WebRTC" --> P
+  W <-- "HTTPS or WebSocket" --> S
+```
+
+- **Desktop.** With the default `emu-thread` feature, frames are produced on a
+  dedicated emulation thread that owns pacing, run-ahead and the audio producer
+  (`emu_thread.rs`). The window thread runs winit, egui and the wgpu present. The
+  one synchronization point is `EmuHandle`, an `Arc<Mutex<EmuCore>>`: the
+  emulation thread holds it for each produce, the window thread briefly for input
+  commands, the framebuffer copy and command handling. The mutex is not
+  reentrant, so a guard never spans a call into another locking helper.
+- **The hand-over (#799, v3.8.0).** std's mutex is not fair, and the emulation
+  thread re-locked at once whenever no pacing sleep came between frames, so in
+  fast-forward the window could wait up to 20 s for a lock. `EmuHandle::lock`
+  now counts waiting threads, and the emulation thread yields (50 µs steps, 5 ms
+  at most) at the top of a turn while one waits
+  (`docs/performance.md`, the #799 record).
+- **The egui rule.** Never hold the emulator lock inside the egui closure: the
+  window thread copies what a panel needs, releases the lock, then builds the
+  frame (`docs/frontend.md`).
+- **Netplay and RetroAchievements run on the window thread.** While a netplay
+  session runs, the emulation thread is paused, so only one thread drives the
+  core; `rc_client` is single-threaded, so the window thread drives it for each
+  published frame.
+- **Audio.** cpal's callback runs on its own thread and reads a lock-free
+  single-producer, single-consumer ring the emulation thread fills; it never
+  takes the emulator lock.
+- **Browser.** WebAssembly runs on one thread: the same `EmuHandle` never
+  contends, and the frame loop is driven by the browser's event loop.
+- **libretro and mobile.** The host (RetroArch, the Android or iOS app) calls the
+  core from its own thread through the libretro API or the UniFFI bridge.
+
+## State invariants
+
+What the scheduler keeps true after every CPU cycle half. The counter rule is
+pinned by `one_clock_invariants` (the residue stays zero); the clock rules follow
+from `Cpu::start_cycle` / `end_cycle` and `Bus::run_ppu_to` and are exercised by
+the scheduler tests in `rustynes-core`:
+
+- `Cpu::master_clock` only moves forward, by the region's split for the access
+  kind (or the overclocked cycle length).
+- After each catch-up the PPU is at most one dot behind `master_clock -
+  PPU_OFFSET`, never ahead of it.
+- `SystemBus::cycle` advances by exactly one per CPU cycle, DMA cycles included,
+  and `Cpu::cycles` equals it (the harness pins the residue at zero).
+- The APU and the mappers' per-cycle counters advance once per stock CPU cycle,
+  also when overclocked.
+- The framebuffer is written only during dots 1-256 of lines 0-239.
+- A snapshot taken and restored at any instruction boundary gives the same
+  frames and samples as an uninterrupted run (the snapshot schema audit and the
+  round-trip tests).
+
+## Open questions
+
+- **Mapper dispatch.** The mapper is a `Box<dyn Mapper>`. The mapper-dispatch
+  benches put even the dearest mapper well under 1% of a frame, so a
+  monomorphized enum has not been needed (`docs/performance.md`).
+- **`no_std` boundary** *(resolved)*. The chip stack (`rustynes-cpu`,
+  `rustynes-ppu`, `rustynes-apu`, `rustynes-mappers`, `rustynes-core`) is
+  `#![no_std]` + `extern crate alloc;`. The CI `no_std_check` job builds it for
+  `thumbv7em-none-eabihf`:
+
+  ```bash
+  cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-features
+  ```
+
+  `rustynes-core`'s `default = ["std"]` feature propagates `std` to `lz4_flex`,
+  `sha2`, `thiserror` and `rustynes-apu`, so desktop builds are unchanged. With
+  `--no-default-features`, `rustynes-apu::mixer`'s `f32::exp` goes through
+  `libm::expf` (filter-coefficient set-up only, not the per-sample path;
+  bit-identical for the inputs used). `rustynes-apu`'s `std` feature is opt-in
+  rather than defaulted, so workspace feature unification does not re-enable
+  `std` when `rustynes-frontend` is also built.
+- **Save-state format stability** *(decided)*. Tagged sections per chip, each
+  with a version, a header with the format version, and refusal with a reason
+  when a state cannot be read. Format breaks are rare and announced (v2.0.0,
+  v2.9.8, v3.0.0; `docs/agents/release-line.md`).
+
+## History
+
+Kept as history. Until v2.0.0 the core ticked one PPU dot at a time:
 
 ```rust
 Nes::run_frame() {
@@ -136,107 +303,11 @@ Nes::tick_one_dot() {
 }
 ```
 
-`cpu_phase_offset` accounts for the random initial CPU/PPU alignment at power-on (per `ref-docs/research-report.md` §Technical deep-dive, the initial DMA get/put phase is random). It's a fixed offset per power-on; cold reset re-randomizes from a seeded RNG so save states are deterministic.
-
-### Per-memory-access fanout
-
-When the CPU performs a memory read or write, the bus fans the access out to the right device. PPU and APU do not need to be re-synced inside the bus call because they were already advanced in lockstep above.
-
-```rust
-Bus::read(addr) -> u8 {
-    match addr {
-        0x0000..=0x1FFF => self.wram[addr & 0x07FF],
-        0x2000..=0x3FFF => self.ppu.cpu_read_register(addr & 7),
-        0x4000..=0x4015 => self.apu.cpu_read_register(addr),
-        0x4016 | 0x4017 => self.controllers.cpu_read(addr),
-        0x4020..=0xFFFF => self.cart.cpu_read(addr),
-        _ => self.open_bus,
-    }
-}
-```
-
-Open-bus modeling (per `ref-docs/research-report.md` §Technical deep-dive, PPU registers and `$4015`/`$4016`/`$4017` quirks) is handled inside the PPU and APU register methods, not in the bus.
-
-## Public API surface
-
-Crate `rustynes-core` exposes:
-
-```rust
-pub struct Nes { /* opaque */ }
-
-impl Nes {
-    pub fn from_rom(bytes: &[u8]) -> Result<Self, RomError>;
-    pub fn from_rom_with_region(bytes: &[u8], region: Region) -> Result<Self, RomError>;
-    pub fn reset(&mut self);
-    pub fn power_cycle(&mut self);
-
-    pub fn run_frame(&mut self) -> &Framebuffer;
-    pub fn run_cycles(&mut self, cycles: u64);
-
-    pub fn audio_samples(&mut self) -> &[i16];   // band-limited, drained on read
-    pub fn set_controller(&mut self, port: u8, state: ControllerState);
-
-    pub fn save_state(&self) -> SaveState;
-    pub fn load_state(&mut self, state: &SaveState) -> Result<(), SaveStateError>;
-}
-
-pub enum Region { Ntsc, Pal, Dendy }
-pub struct ControllerState { pub buttons: u8 }      // bit 0 A, bit 1 B, ..., bit 7 right
-pub struct Framebuffer { pub pixels: [u8; 256*240*4] }  // RGBA8, sRGB
-```
-
-Frontend, test harness, and any future embedder consume this interface. The chip-specific crates expose richer types for tests and the debugger but consumers should prefer `rustynes-core`.
-
-Internally, `Nes::from_rom` delegates to
-`rustynes_mappers::parse(bytes) -> Result<(Cartridge, Box<dyn Mapper>), RomError>`.
-The tuple shape (rather than a single struct with a `mapper` field) is
-deliberate: the `Cartridge` metadata is cheap-to-clone and used by the
-bus, save-state path, and debugger, while the `Box<dyn Mapper>` is the
-live mutable state owned exclusively by the bus. Keeping them as separate
-ownership roots lets the metadata be passed by `&` or cloned for
-diagnostics without disturbing the mapper. See `docs/mappers.md` §Interfaces.
-
-## Module boundaries and key invariants
-
-- **CPU never touches PPU or APU directly.** Always through the bus, which already has them synced.
-- **PPU owns its 2 KB internal VRAM** but reads CHR through the mapper. Nametable mirroring is mapper-controlled (the mapper supplies an offset table the PPU consults per-fetch).
-- **APU owns its register state and channel timers**, and asks the CPU bus for DMC sample bytes via a DMA request channel.
-- **Mappers see two independent buses**: a CPU bus (for `$4020-$FFFF` reads/writes including PRG-RAM and mapper registers) and a PPU bus (for `$0000-$1FFF` CHR and `$2000-$3FFF` nametable mirroring). Mappers also receive PPU A12 transitions for IRQ counters (MMC3, MMC5).
-- **The frame is complete** when the PPU finishes the last visible scanline of the post-render scanline. The frontend only consumes a framebuffer when one is complete.
-- **Open-bus state belongs to the device that drives the bus.** CPU-level open
-  bus, the PPU `_io_db` latch, APU `$4015` behavior, controller reads, and
-  mapper bus conflicts are related but not interchangeable. Do not collapse
-  them into one global byte unless a test proves the behavior is equivalent.
-- **Region timing is data, not a build-time fork.** NTSC, PAL, and Dendy differ
-  in CPU/PPU ratios, frame length, PPU write-mask duration, and frame-counter
-  cadence. Subsystems should receive `Region`-derived constants rather than
-  hardcoding NTSC values in hot paths.
-
-## Concurrency model
-
-The core is single-threaded. Frontend runs the audio callback on cpal's audio thread, which reads from a lock-free SPSC ring buffer that the run-loop thread fills. Rendering (wgpu) and emulator stepping share the main thread; `winit`'s event loop drives `Nes::run_frame()`.
-
-This sidesteps the entire shared-mutability question for the core. Rationale: emulator state changes too often for a coarse `Mutex` to be cheap, and finer locking offers no real win for a single-game-at-a-time workload.
-
-## State invariants (must hold after every `tick_one_dot`)
-
-- `ppu.tick_count` strictly increments by 1.
-- `cpu.cycle_count` increments by 0 or 1 (1 only on the third-of-three PPU dots in NTSC/Dendy).
-- `apu.cycle_count` increments at most every other CPU cycle.
-- `cart.last_a12` reflects the most recent PPU A12 level, with the 3-falling-edges-of-M2 filter state owned by the mapper.
-- `dma_controller.cycles_remaining` decrements by 1 for each CPU cycle while DMA is active.
-- The frame buffer is written to only during dots 1-256 of scanlines 0-239.
-
-These are the assertions the `rustynes-test-harness` validates per-tick in debug mode.
-
-## Open questions
-
-- **Inline vs. trait-object dispatch for mappers.** TetaNES uses `Rc<RefCell<dyn Mapper>>`. We will start with `Box<dyn Mapper>` (no shared owners — the cart owns its mapper and the bus owns the cart), and benchmark vs. an enum of all mappers in Phase 4. Decision deferred until we have profiling data.
-- **`no_std` boundary** *(resolved)*. The chip stack — `rustynes-cpu`, `rustynes-ppu`, `rustynes-apu`, `rustynes-mappers`, `rustynes-core` — is `#![no_std]` + `extern crate alloc;`. `rustynes-frontend` stays `std` (it depends on `wgpu` / `winit` / `cpal` / `egui`, all of which require the standard library). The CI `no_std_check` job at `thumbv7em-none-eabihf` proves the chip stack compiles against `core + alloc` only:
-
-  ```bash
-  cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-features
-  ```
-
-  `rustynes-core`'s `default = ["std"]` cargo feature propagates `std` to `lz4_flex`, `sha2`, `thiserror`, and `rustynes-apu` so desktop builds are unchanged. Turning `--no-default-features` off routes `rustynes-apu::mixer`'s `f32::exp` through `libm::expf` (filter-coefficient init only — not on the per-sample hot path; bit-identical for the inputs we use). `rustynes-apu`'s `std` feature is opt-in rather than defaulted, so cargo's workspace feature unification does not silently re-enable `std` across the workspace when `rustynes-frontend` is also built.
-- **Save-state format stability.** Initial format will be tagged sections per chip with a version byte (no `bincode` derive on the whole struct — too fragile). Backwards compatibility across major versions is best-effort, not guaranteed.
+The PPU dot was the master clock (NTSC 5.369318 MHz, PAL and Dendy 5.320342 MHz);
+`cpu_phase_offset` stood for a random initial CPU/PPU alignment, re-rolled from a
+seeded RNG at power-on. The invariants were stated per `tick_one_dot` (the PPU
+tick count rising by one, the CPU cycle count by 0 or 1). The public API sketch
+of that time had `save_state()` / `load_state()` and a 16-crate workspace; the
+shipping API has been `snapshot()` / `restore()` throughout the v1.x and later
+lines. Until v3.8.0 this page carried a banner saying its workspace list and API
+sketch predated the v1.x releases; both are rewritten above.

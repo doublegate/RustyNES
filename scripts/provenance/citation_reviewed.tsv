@@ -101,6 +101,7 @@ docs/apu-2a03.md	higan/ares	comparison	loudness compared across emulators
 docs/apu-2a03.md	puNES	comparison	loudness compared across emulators
 docs/apu-2a03.md	rustico	comparison	loudness levels compared across emulators
 docs/architecture.md	Mesen	record	describes the two-half cycle, attributed in rustynes-cpu/src/bus.rs
+docs/architecture.md	TetaNES	record	names the per-game table vendored from TetaNES, attributed in NOTICE and section 1 (rustynes-gamedb)
 docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	FCEUX	statement	a trace format of our own named after the emulator that reads it
 docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	Mesen	comparison	a feature list of the v0.8 engine, which this code does not contain
 docs/audits/core-audit-report.md	FCEUX	record	an audit report: its method statement and its licence section
