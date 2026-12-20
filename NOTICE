@@ -13,14 +13,17 @@ RustyNES (see the LICENSE file); if not, see <https://www.gnu.org/licenses/>.
 
 RustyNES as a whole is licensed under GPL version 3 only (GPL-3.0-only) because
 it is a DERIVATIVE WORK of GPL-licensed NES emulators: it incorporates code
-derived from Mesen2 (GPL-3.0-or-later), for 25 mapper files from GeraNES
-(GPL-3.0-only), and, for several mappers and the FDS drive model, from puNES,
-FCEUX, and Nestopia UE (all GPL-2.0-or-later). The GeraNES-derived files are why
-the whole is not "or later". Every other file keeps its own terms, which its
-header or REUSE.toml states. Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for
-the whole (docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md). The
-complete per-file derivation record is in docs/originality-and-provenance.md
-(Section 1). An earlier version of this file incorrectly stated that no GPL
+derived from Mesen2 (GPL-3.0-or-later), for 47 files from GeraNES
+(GPL-3.0-only), 22 of them on uncertainty, and, for several mappers and the FDS
+drive model, from puNES, FCEUX, and Nestopia UE (all GPL-2.0-or-later). As we
+read the licences, two things hold the whole at version 3: the files credited to
+GeraNES, and the two Game Genie tables from libretro-database (CC BY-SA 4.0).
+Every other file keeps its own terms, which its header or REUSE.toml states.
+Releases v2.2.9 to v3.7.6 said GPL-3.0-or-later for the whole
+(docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md and
+docs/adr/0055-what-our-text-names-is-credited.md). The complete
+per-file derivation record is in docs/originality-and-provenance.md (Section 1).
+An earlier version of this file incorrectly stated that no GPL
 emulator source was incorporated and licensed the project MIT/Apache-2.0; that
 was wrong and is corrected here.
 
@@ -75,8 +78,19 @@ file-by-file table (source file, function, and line references).
   uncertainty: the frontend audio resampler's Hermite kernel and
   dynamic rate-control design (SoundResampler.cpp / HermiteResampler,
   crates/rustynes-frontend/src/resampler.rs), with ares below.
+  Recorded v3.8.0 (ADR 0055), derived: mappers 136, 164, 261, 286, 289, 320, 336
+  and 349 (m136_sachen_3011.rs, bmc_simple.rs), each "Ported from" a named Mesen2
+  file until v2.2.3 dropped the lines; and a short excerpt of NesCpu::MemoryRead
+  in docs/adr/0002-irq-timing-coordination.md. Attributed on uncertainty: mappers 42 and 50; the NSF
+  player's synthetic driver (NsfMapper.h and others, with FCEUX and rustico); the
+  movie format's start points (RecordMovieFrom); the Lua API (LuaApi.cpp, with
+  FCEUX and BizHawk); the PGO recipe and the
+  scripted input of two tools (buildPGO.sh, PGOHelper); the debugger's call stack,
+  access counter and expressions (CallstackManager, MemoryAccessCounter,
+  ExpressionEvaluator); the session timeline (HistoryViewer); and mapper 80's PRG
+  and mirroring registers (TaitoX1005).
 
-* GeraNES -- Copyright its author (gracioni) -- GPL-3.0-only
+* GeraNES -- Copyright (C) 2026 Geraldo Racioni Neto -- GPL-3.0-only
   https://github.com/gracioni/GeraNES
   Derived (recorded v3.8.0, ADR 0054): four batches of mappers that this
   project's own documents called ported from GeraNES, taken at their word:
@@ -89,8 +103,15 @@ file-by-file table (source file, function, and line references).
   v1.5.0, from the NESdev tables and Mesen2 / GeraNES / puNES: 40, 81, 95, 112,
   137, 156, 162, 178, 244 and 250.
   Where a batch names several sources, which board came from which is not
-  recorded, and all are credited. The 25 files are listed in
-  docs/originality-and-provenance.md Section 1.
+  recorded, and all are credited.
+  Attributed on uncertainty (recorded v3.8.0, ADR 0055), because our comments or
+  plans name its source: mappers 38, 41, 79, 89, 93, 113, 232, 240 and 241; and in
+  the frontend, the shader stack and its parameter parser and editor, the menu
+  icons and menu-gating rules, the replay lockout and replay window, the input
+  display, the HD-pack pixel inspector, the event viewer, the netplay diagnostics,
+  the mapper panel and the enhancement settings. v2.3.0 had taken the
+  names of the GeraNES files out of most of these comments; they are restored.
+  The 47 files are listed in docs/originality-and-provenance.md Section 1.
 
 * puNES -- Copyright FHorse -- GPL-2.0-or-later
   https://github.com/FHorse/puNES
@@ -105,7 +126,18 @@ file-by-file table (source file, function, and line references).
   https://github.com/TASEmulators/fceux
   Derived: UNIF board handling (unif.cpp) and several mapper banking transforms;
   attributed on uncertainty (v3.7.4), the iNES / NES 2.0 header editor, which
-  credits iNesHeaderEditor.cpp as its inspiration.
+  credits iNesHeaderEditor.cpp as its inspiration, and (v3.8.0, ADR 0055) the NSF
+  player's synthetic driver, the Lua API (lua-engine.cpp) and the TAS editor's
+  greenzone.
+
+* MAME -- Copyright (c) 1997-2026 MAMEdev and contributors -- GPL-2.0-or-later,
+  the licence of MAME as a whole (its README, read 2026-12-19); the licence line
+  of the file concerned, src/mame/nintendo/vsnes.cpp, was not read
+  https://github.com/mamedev/mame
+  Attributed on uncertainty (recorded v3.8.0, ADR 0055): the Vs. DualSystem's
+  shared-RAM model and memory map (vs_dualsystem.rs, bus.rs, m099_vs_system.rs,
+  mapper.rs), and the Vs. System database (vs_db.rs), first compiled from that
+  file. Since v3.8.0 no value in the database rests on MAME alone.
 
 * Nestopia UE -- Copyright Martin Freij et al. -- GPL-2.0-or-later
   Derived: Sunsoft FME-7 / 5B audio detail (cross-referenced with Mesen2).
@@ -213,6 +245,9 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   v3.0.1 removal, and this entry previously gave one id for both after the
   vendored copy moved on.
       Copyright (c) 2025 Chris Siebert -- MIT
+  Attributed on uncertainty (recorded v3.8.0, ADR 0055): the second interrupt
+  poll of a page-crossing branch (rustynes-cpu/src/cpu.rs) and the DMC byte
+  timer's re-enable phase (rustynes-apu/src/dmc.rs).
   Note (v2.2.6 -> resolved v2.3.0): v2.2.6 disclosed that the octal-latch /
   hybrid-address *timing* had been calibrated to TriCNES's per-dot behavior
   rather than derived independently, and flagged a suspected TriCNES-specific
@@ -240,6 +275,9 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   T-PROV-TETANES-MIT).
   https://github.com/lukexor/tetanes
       Copyright (c) 2021 Luke Petherbridge -- MIT
+  Also from TetaNES, under MIT (recorded v3.8.0, ADR 0055): the per-game
+  correction table crates/rustynes-gamedb/src/game_database.txt, vendored from
+  tetanes-core/game_database.txt.
 
 * BizHawk -- the design of the compressed, density-tiered state manager in
   crates/rustynes-core/src/zwinder.rs (keyframes and XOR deltas, density
@@ -250,6 +288,17 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   team's own C# work under MIT.
   https://github.com/TASEmulators/BizHawk
       Copyright (c) BizHawk team -- MIT
+  Also attributed on uncertainty (recorded v3.8.0, ADR 0055): the greenzone
+  (PagedStateManager) and branches (TasBranch), the Basic Bot, input macros (MacroInput.cs), the .fcm and
+  .fmv movie importers (FcmImport.cs, FmvImport.cs), and the tastudio and comm
+  surfaces of the Lua API (TAStudioLuaLibrary.cs, CommLuaLibrary.cs).
+
+* rustico -- Rust NES emulator. Attributed on uncertainty (recorded v3.8.0,
+  ADR 0055): the NSF player's synthetic driver and bank padding
+  (crates/rustynes-mappers/src/nsf.rs), whose module doc names it beside Mesen2
+  and FCEUX. Licence from its LICENSE, read 2026-12-19.
+  https://github.com/zeta0134/rustico
+      Copyright (c) 2024 zeta0134 -- MIT
 
 * rcheevos v12.5.0 -- RetroAchievements client runtime, vendored at
   crates/rustynes-cheevos/vendor/rcheevos/ (compiled only under the optional
@@ -308,6 +357,8 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
   Hermite kernel and dynamic rate-control design "the same shape" as ares's
   ruby/audio/audio.cpp and nall::DSP::Resampler::Cubic (with Mesen2 above).
   ares's top-level LICENSE was re-read 2026-12-13: its own section is ISC.
+  Also on uncertainty (recorded v3.8.0, ADR 0055): the PPU's palette backdrop
+  override (crates/rustynes-ppu/src/ppu.rs), with Mesen2.
   https://github.com/ares-emulator/ares
       Copyright (c) 2004-2025 ares team, Near et al -- ISC
 
@@ -323,7 +374,7 @@ Incorporated third-party components (permissively licensed, GPL-compatible)
     ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-The MIT License text (for emu2413, TriCNES, TetaNES, BizHawk, rcheevos,
+The MIT License text (for emu2413, TriCNES, TetaNES, BizHawk, rustico, rcheevos,
 rust-libretro-sys, libretro.h, Lua):
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -343,6 +394,31 @@ rust-libretro-sys, libretro.h, Lua):
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+--------------------------------------------------------------------------------
+Incorporated data under a ShareAlike licence (CC BY-SA 4.0)
+--------------------------------------------------------------------------------
+
+* libretro-database -- Game Genie codes and effect names, from its NES cheat
+  files, in crates/rustynes-frontend/src/genie_database_full.tsv and
+  genie_database_headerless.tsv. Changed by RustyNES: re-keyed by CRC32, merged
+  per game and categorised. Its LICENSE is CC BY-SA 4.0 (since 2024-08-25; read
+  2026-12-19). Its README says the cheats are "collected from any available
+  source on the web"; who first wrote each entry is not established.
+  https://github.com/libretro/libretro-database
+      The libretro-database contributors -- CC-BY-SA-4.0
+
+  This is not a permissive licence. It asks for attribution (this entry, with
+  the changes named) and ShareAlike: adapted material must be under CC BY-SA 4.0
+  or later, or a licence Creative Commons has declared compatible. GPL version 3
+  is one, since 2015-10-08, in one direction only: the tables may go into a
+  GPLv3 work, and nothing under the GPL may go out under CC BY-SA. The
+  declaration names version 3, and Creative Commons' policy page says a later
+  GPL version needs a decision of its own. Taken alone, the tables are under CC
+  BY-SA 4.0. Text: LICENSES/CC-BY-SA-4.0.txt and
+  https://creativecommons.org/licenses/by-sa/4.0/. Read 2026-12-20:
+  https://creativecommons.org/share-your-work/licensing-considerations/compatible-licenses/
+  https://wiki.creativecommons.org/wiki/ShareAlike_compatibility:_GPLv3
 
 --------------------------------------------------------------------------------
 Bundled fonts

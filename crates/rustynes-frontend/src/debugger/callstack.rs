@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the call-stack tracker, "a Mesen2-`CallstackManager`-class" one (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! v1.7.0 "Forge" Workstream C (C1) — call-stack tracking + stepping verbs.
 //!
 //! A Mesen2-`CallstackManager`-class live 6502 call stack plus the execution-

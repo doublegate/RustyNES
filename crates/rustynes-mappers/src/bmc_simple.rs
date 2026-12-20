@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: mappers 164, 261, 286, 289, 320, 336 and 349 are derived from Mesen2 (GPL-3.0-or-later): until v2.2.3 (`2db927c7`) the batch file they came from said of each "Ported from `Mesen2 ...`", naming `Waixing/Waixing164.h`, `Unlicensed/Bmc810544CA1.h`, `Waixing/Bs5.h`, `Unlicensed/Bmc60311C.h`, `Unlicensed/Bmc830425C4391T.h`, `Unlicensed/BmcK3046.h` and `Unlicensed/BmcG146.h`. "Verified against" below does not withdraw it (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Simple `BMC` multicart boards sharing one parameterised core: Waixing 164,
 //! `BMC-810544-C-A1`, `BMC-60311C`, `BMC-830425C`, `K-3046`, `G-146`, and BS-5.
 //!

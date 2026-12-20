@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to BizHawk (MIT, the licence its top-level LICENSE gives the BizHawk team's own C# work): the branch type, which its doc names after `TasBranch`; FCEUX is named for a feature only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! `TAStudio` — the piano-roll TAS *editor* (v1.6.0 Workstream A).
 //!
 //! Where [`crate::movie_ui`] *records* and *plays* a linear `.rnm` movie, the

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): mapper 42 came from a batch that the v1.6.0 file called "ported from the reference emulators (`Mesen2` ...) and the nesdev wiki"; nothing names a file for this board. "Verified against" below does not withdraw it (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Mapper 42 -- Famicom Disk System to cartridge conversion (Bio Miracle
 //! Bokutte Upa, Mario Baby).
 //!

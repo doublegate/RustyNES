@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): mapper 89's bus conflict, where the comment at the register write cited its source and quoted a line of it until v2.3.0 (`be4fbef0`) and quotes again. The same rule is on the board's NESdev page, and section 3 records a comparison of the two. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Sunsoft-2 IC on the Sunsoft-3 board (iNES mapper 89).
 //!
 //! The one-screen-mirroring, CHR-ROM-banking variant of the Sunsoft-2 IC
@@ -144,7 +149,9 @@ impl Mapper for Sunsoft2 {
             // marks the register "BUS CONFLICTS"; the AND-with-ROM-byte masking
             // was also cross-referenced against the `GeraNES` reference
             // emulator — documented behavior, independently expressed here, no
-            // code copied). The register shares the address
+            // code copied; Restored 2026-12-19 (v3.8.0): until v2.3.0, `be4fbef0`, this read "GeraNES
+            // `Mapper089::writePrg` does `data &= readPrg(addr)`", so "independently
+            // expressed" and "no code copied" are not established). The register shares the address
             // space with PRG-ROM, so a store drives the written byte ANDed with
             // the ROM byte already present at that address. *Tenka no Goikenban:
             // Mito Koumon* relies on this — without the mask the raw value
