@@ -6,6 +6,32 @@
 
 Implement the user-facing application in `crates/rustynes-frontend`: the windowing, rendering, audio, input, and debugger UI. The binary is named `rustynes`.
 
+## At a glance
+
+![Blueprint of a frame's path in the desktop app: input event, SharedInput, the emulation thread's late latch, Nes::run_frame under the EmuHandle lock, the EmuFrame event, the short framebuffer copy, shader passes and egui, present; and the audio path from the APU through drain_audio, the resampler and the lock-free ring to the cpal callback; with the egui lock rule and the #799 longest wait (20.1 s in v3.7.6, one to four turns now)](images/frontend/frontend-blueprint.png)
+
+*Blueprint drawn as SVG by the agy CLI from a fact sheet written from the code
+(`images/frontend/src/`), every label checked against it.*
+
+The same crate builds the desktop application and the browser build; the
+Android and iOS apps and the libretro core are other hosts over the same core.
+What each has, from the cfg and feature gates (`crates/rustynes-frontend/src/lib.rs`,
+`Cargo.toml`): the desktop release binary is built with the `full` feature
+(RetroAchievements, Lua scripting, HD packs, A/V recording, the debug hooks), and
+the hosted browser build with the default features only.
+
+| Feature | Desktop (release, `full`) | Browser (hosted build) | Android / iOS | libretro |
+| --- | --- | --- | --- | --- |
+| Ghost racing, same-seed and daily challenges | yes (online part: `race-online`, default) | no (`race` is native-only) | no | no |
+| Rollback netplay | yes: UDP, the hosted lobby, TURN | yes: WebRTC | the bridge has it (`np_host`, `np_join`); see [`android.md`](android.md), [`ios.md`](ios.md) | RetroArch's own netplay |
+| Watching a match (spectate relay) | yes ([Netplay and watching](#netplay-and-watching-from-the-players-side)) | not documented here | see the mobile docs | no |
+| TAStudio and its branch tree | yes | yes (not gated) | iOS has a TAStudio view; Android no | no |
+| Lua scripting | yes (`scripting`) | no (the `script-wasm` engine is off by default) | see the mobile docs | no |
+| RetroAchievements | yes, hardcore included (`retroachievements`) | no (`browser-cheevos`, casual-only, is off by default) | the bridge has it (`ra_*`); see the mobile docs | through RetroArch |
+| HD packs | yes (`hd-pack`) | no (native-only) | the bridge loads them | no |
+| Command-line tools (`hazards`, `test-rom`, `dump-check`, `stems`, `nsf-rip`, `patch-regress`) | yes | no (the wasm `main` is a shim) | no | no |
+| Saves | `.sav` files beside the config | `IndexedDB` ([the browser build](#the-browser-build)) | app storage | RetroArch's |
+
 ## Stack
 
 | Concern | Crate | Notes |
@@ -13,7 +39,7 @@ Implement the user-facing application in `crates/rustynes-frontend`: the windowi
 | Window + event loop | [winit](https://github.com/rust-windowing/winit) | Linux (X11/Wayland), macOS (AppKit), Windows (Win32), Web (`wasm-winit` / `wasm-canvas`) |
 | GPU rendering | [wgpu](https://github.com/gfx-rs/wgpu) | WebGPU API; Vulkan/Metal/D3D12/GLES backends |
 | Audio output | [cpal](https://github.com/RustAudio/cpal) | Cross-platform PCM stream |
-| GUI shell + overlays | [egui](https://github.com/emilk/egui) 0.34 + `egui-wgpu` | The always-on desktop shell (menu bar / status bar / settings) **and** the toggleable debugger panels |
+| GUI shell + overlays | [egui](https://github.com/emilk/egui) 0.38 + `egui-wgpu` | The always-on desktop shell (menu bar / status bar / settings) **and** the toggleable debugger panels |
 | Gamepads | [gilrs](https://gitlab.com/gilrs-project/gilrs) | XInput, evdev, GameController.framework (native) |
 | File dialogs | [rfd](https://github.com/PolyMeilex/rfd) | Native open/save dialogs |
 | Config paths | [directories](https://github.com/dirs-dev/directories-rs) | XDG / Apple / Windows |
@@ -239,6 +265,42 @@ not the winit thread:
   variants are type-checked for their targets in CI and confirmed by hand
   on those systems (the stderr line says which outcome applied).
 
+**Measured (#799, v3.8.0).** std's mutex is not fair: a thread that unlocks and
+locks again at once nearly always wins against one that has to be woken, and the
+window takes the lock about six times for a redraw. Where no pacing sleep came
+between two frames, the longest wait for one lock was 20.1 s in v3.7.6 in
+fast-forward (24.8 s just before the change, 7.6 s for a race in fast-forward,
+1.0 to 1.6 s on a machine that is behind). With the hand-over it is one to four
+turns: `EmuHandle::lock` counts the threads that wait, and the emulation thread,
+at the top of a turn and without the lock, sleeps 50 µs at a time while one does,
+for 5 ms at most; with nobody waiting it costs one load (3.87 ms a turn before and
+after). The record is in [`performance.md`](performance.md).
+
+**The egui rule.** Never hold the emulator lock inside the egui closure. A panel
+that needs emulator state copies it under a short lock before the egui pass and
+releases it; the closure works on the copy. A guard held across the egui pass
+would block the emulation thread for the whole UI build and, because the mutex is
+not reentrant, deadlock as soon as a panel called a helper that locks.
+
+```mermaid
+flowchart TB
+  EV["Window thread:<br/>input events, gamepad pump"] --> SI["SharedInput<br/>(lock-free)"]
+  SI --> LATCH["Emulation thread:<br/>late input latch"]
+  PACE["Emulation thread:<br/>pacer"] --> LATCH
+  LATCH --> RUN["Nes::run_frame (+ run-ahead),<br/>under the EmuHandle lock"]
+  RUN --> RING["Sample ring (SPSC)"]
+  RING --> CB["cpal callback"]
+  RUN -- "EmuFrame event" --> COPY["Window thread:<br/>short lock, copy the framebuffer"]
+  COPY --> SH["Shader passes,<br/>egui shell on the copy"]
+  SH --> PRES["Present"]
+```
+
+A frame's path: the window thread publishes input to `SharedInput`; the
+emulation thread, paced, latches it as late as it can, runs the frame (and any
+run-ahead frames) under the lock, pushes the samples to the ring and sends
+`EmuFrame`; the window thread copies the framebuffer under a short lock, runs the
+shader passes and the egui shell on its copy, and presents.
+
 `cargo run --no-default-features` keeps the synchronous path (the emulator
 runs on the winit thread) for A/B comparison. The browser builds
 (`wasm-winit` / `wasm-canvas`) always run on the single main thread, driven
@@ -316,6 +378,14 @@ impl ApplicationHandler<AppEvent> for App {
 is `request_redraw()` → `RedrawRequested` on rAF.)
 
 ## Audio architecture (the performance-pass audio engine)
+
+```mermaid
+flowchart TB
+  APU["APU: band-limited samples"] --> DR["Nes::drain_audio, once per frame<br/>(with run-ahead: the shown frame's audio)"]
+  DR --> RS["Hermite resampler; ratio nudged<br/>by the queue's fill (±1%)"]
+  RS --> Q["Lock-free SPSC ring"]
+  Q --> CB["cpal callback<br/>(start-gate, resync)"]
+```
 
 - cpal opens an output stream at the configured `[audio] sample_rate` when
   the device supports it (falling back to the device default).
@@ -628,8 +698,9 @@ panel's pacing field reads `raf-display` or `raf` accordingly.
 Five additive, web-only browser-platform features bring the wasm build closer
 to native parity. All are wasm-only (`#[cfg(target_arch = "wasm32")]`) or behind
 the existing off-by-default `script-wasm` feature, so the native build is
-byte-identical and the deterministic core is untouched (AccuracyCoin 139/141;
-the two newest upstream PPU tests are known gaps).
+byte-identical and the deterministic core is untouched (AccuracyCoin read
+139/141 then, with the two newest upstream PPU tests known gaps; 147/147 since
+v3.6.2).
 
 - **Lua in the browser.** The unified winit path runs the experimental piccolo
   Lua engine (`script-wasm` feature, ADR 0012) end-to-end: a `.lua` file picker
@@ -1463,7 +1534,7 @@ refuses netplay, as record, play and import do. Until v2.9.9 only the menu
 enforced this, so a hotkey reached the same handler unguarded.
 
 **v1.7.0 "Forge" beta.5 — UI overhaul (#51/#52/#53/#55).** Frontend-only,
-determinism-neutral (the core stays byte-identical; AccuracyCoin 139/141 — the two newest upstream PPU tests are known gaps).
+determinism-neutral (the core stays byte-identical; AccuracyCoin read 139/141 then, the two newest upstream PPU tests known gaps; 147/147 since v3.6.2).
 (#51) The two input HUDs were **consolidated into one "Input Display" panel** —
 the superset miniatures panel (standard pads + Zapper / Vaus / SNES mouse /
 Power Pad / Family Trainer / Family BASIC / Subor keyboard / Konami + Bandai
@@ -2790,6 +2861,97 @@ gzip to ~370 KiB, inside the wasm bundle's 5 MiB size budget (the bundle is
 CRC32s are factual data (not Nintendo program code) and freely redistributable;
 commercial ROMs are, as always, never committed.
 
+## v3.x features, from the player's side
+
+Short entry points; each links to the page that specifies it.
+
+### Ghost racing and challenges
+
+Tools, Ghost Race (desktop only). Record a run and race it, race a `.rnm` someone
+sent, start a same-seed challenge from a seed or from where you are, and, once
+online challenges are on, today's challenge, shared races and result boards whose
+times stay unverified until **Check** replays them on your copy. The implementation
+note is under [v3.8.0 ghost racing](#v380-ghost-racing-t-ghost-race); use, the
+ghost-map format and what is checked are in [`ghost-racing.md`](ghost-racing.md).
+
+### Netplay and watching, from the player's side
+
+Tools, Netplay: host or join by address, or through the hosted lobby by room code
+(TURN relays when a direct path fails); two to four players. The browser build
+joins the same lobby over WebRTC. A host can publish its matches to the spectate
+relay (`[netplay] edge_publish`), and anyone with the match id can watch: the
+viewer gets the inputs and runs its own emulator. A session refuses a peer of
+another emulation epoch or with other hardware options, with the reason. Design:
+[`netplay-webrtc.md`](netplay-webrtc.md), [`netplay-session.md`](netplay-session.md);
+settings: [`user-guide/configuration.md`](user-guide/configuration.md).
+
+### "Saving is off: load the game again"
+
+A movie, TAStudio, a race and netplay run the game on save memory that is not the
+player's, so nothing is written to the player's save while they run and after
+they end, until the game is loaded again; `EmuCore::saving_is_off` holds that whole
+time and the status bar says so (v3.8.0, desktop and browser). Before a session
+starts, the player's save is written; on the desktop a session is refused, with
+the reason, when that write fails.
+
+### TAStudio's branch tree (v3.8.0)
+
+Branches remember the branch they were forked from and can be named. The panel
+compares two timelines frame by frame and copies a range of input from one into
+another; Lua does the same through `tastudio:addbranch`, `savebranch`,
+`removebranch`, `diffbranches`, `mergebranch` and `getcurrentbranch`
+([`scripting.md`](scripting.md)). Projects are `.rnmproj` version 3.
+
+### Command-line tools, and the editor and agent entry points
+
+The `rustynes` binary also runs headless tools (native only): `rustynes hazards`
+([`hazards.md`](hazards.md)), `rustynes test-rom` and its GitHub Action
+([`homebrew-ci.md`](homebrew-ci.md)), `dump-check`, `stems`, `nsf-rip` and
+`patch-regress` (`rustynes help <topic>` lists them). Two separate binaries serve
+editors and agents: `rustynes-mcp`, a Model Context Protocol server
+([`mcp-server.md`](mcp-server.md)), and `rustynes-dap`, a Debug Adapter Protocol
+debugger with a GDB stub ([`dap-debugger.md`](dap-debugger.md)).
+
+### RetroAchievements in the browser
+
+Built only with the `browser-cheevos` feature, which is off by default and not in
+the hosted build: casual mode only, through the hosted service's allowlisted
+proxy, which stays switched off until RetroAchievements answers the integration
+request. Desktop RetroAchievements, hardcore included, is below; the browser
+design is in [`cheevos-browser.md`](cheevos-browser.md).
+
+## The browser build
+
+One thread: WebAssembly runs the emulator, egui and wgpu on the page's main
+thread, a frame per `requestAnimationFrame` (`pace_and_produce_wasm`), so the
+`EmuHandle` lock never contends. Saves live in `IndexedDB`
+([Battery saves in the browser](#battery-saves-in-the-browser-indexeddb-wasm-winit-v297)),
+and since v3.8.0 a movie, TAStudio or netplay leaves the player's save alone. The
+service worker (`web/sw.js`) makes the page installable and playable offline, and
+since v3.8.0 a visit runs the current version:
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as Service worker
+  participant S as Server
+  B->>W: open the page
+  W->>S: fetch the page (no-cache)
+  Note over W: meanwhile, look up the last<br/>complete version in its cache
+  Note over B,S: Case 1: the server answers within 3 s
+  S-->>W: the current page
+  W-->>B: the current page
+  Note over W: cache this version once<br/>all its files are in
+  Note over B,S: Case 2: offline, an error, or more than 3 s
+  W-->>B: the stored page
+  S-->>W: a late answer
+  Note over W: kept ready for the next visit
+```
+
+The content-named `.js` and `.wasm` are served from the cache first; files whose
+names do not change (icons, manifest, handbook) are left to the browser. Details
+under [Web / wasm parity](#web--wasm-parity-v170-forge-workstream-h6).
+
 ## Settings
 
 Stored in `directories::ProjectDirs::config_dir() / "RustyNES" / "config.toml"`.
@@ -3092,6 +3254,24 @@ desktop `.sav`. The decisions are in
 [`web_battery`](../crates/rustynes-frontend/src/web_battery.rs), a state machine
 compiled on wasm32 and natively under `cfg(test)`, so every rule is tested
 headless; `wasm_idb` only moves the bytes.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Off
+  Off --> Pending: a battery cartridge loads
+  Pending --> Armed: the stored save is read and accepted
+  Pending --> Off: unreadable, wrong length, or stale
+  Armed --> Armed: write when the bytes changed
+  Armed --> Off: another ROM, or a session starts
+```
+
+The state machine of `web_battery` (`State::Off`, `Pending`, `Armed`). In
+`Pending` emulation waits for the read. In `Armed` the save is compared every 60
+frames and written when it changed, and written at once when the page is hidden.
+Leaving `Armed` for a ROM change or for a movie, TAStudio or netplay session
+writes first, then lets the record go; a write the browser refused is kept and
+tried again about once a second. While a session holds the save RAM the status
+bar says **Saving is off: load the game again**.
 
 - **Where.** The `rustynes` `IndexedDB` database, object store `save-states`
   (the one the save-state slots use), key `"<rom-sha256-hex>:battery"`; the value
@@ -3767,7 +3947,8 @@ All of the original open questions are resolved in v1.0.0:
 
 The **Android** frontend shipped across the v1.8.x line (a Jetpack Compose shell
 over the shared `rustynes-mobile` UniFFI bridge + the `rustynes-android` JNI
-glue; sideload now, Google Play production at v2.1.0). Future work tracked in
-`to-dos/ROADMAP.md`: the iOS/iPadOS frontend (v1.9.0, reusing the same
-`rustynes-mobile` bridge), additional CRT/slang-shader ports, and the v2.0.0
-"Timebase" one-clock + every-cycle-bus-access master-clock rewrite.
+glue), and the **iOS/iPadOS** frontend in the v1.9.x line over the same bridge
+([`ios.md`](ios.md)). The v2.0.0 "Timebase" one-clock rewrite shipped too
+([`scheduler.md`](scheduler.md)). Open work is tracked in `to-dos/ROADMAP.md`.
+(Until v3.8.0 this paragraph still listed the iOS app and the v2.0.0 rewrite as
+future work.)
