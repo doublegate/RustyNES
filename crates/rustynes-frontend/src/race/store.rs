@@ -163,11 +163,9 @@ impl RaceStore {
     }
 
     /// Our run files for one ROM.
-    fn names(dir: &Path) -> Vec<RunName> {
-        names(dir)
-            .iter()
-            .filter_map(|n| RunName::parse(n))
-            .collect()
+    fn names(dir: &Path) -> Result<Vec<RunName>, String> {
+        let names = names(dir)?;
+        Ok(names.iter().filter_map(|n| RunName::parse(n)).collect())
     }
 
     /// Keep a result: by time if it reached a goal, else as the newest run of
@@ -180,7 +178,8 @@ impl RaceStore {
     ///
     /// # Errors
     ///
-    /// The run cannot be kept, or the write failed.
+    /// The run cannot be kept, the runs kept before cannot be listed, or the write
+    /// failed. Nothing kept before is changed.
     pub fn keep(&self, result: &RaceResult) -> Result<Kept, String> {
         let goal = result.setup.goal.as_deref();
         if goal.is_some() && result.end != RaceEnd::Finished {
@@ -193,7 +192,7 @@ impl RaceStore {
         let dir = self.rom_dir(&result.movie.rom_sha256);
         let group = group_of(&result.movie, goal);
         let epoch = result.movie.epoch;
-        let all = Self::names(&dir);
+        let all = Self::names(&dir)?;
         let frames = result.movie.len() as u64;
         let best_ever = !all
             .iter()
@@ -255,7 +254,11 @@ impl RaceStore {
             number,
         };
         let path = dir.join(name.file());
-        write_pair(&path, &bytes, &record)?;
+        claim(&path)?;
+        if let Err(e) = write_pair(&path, &bytes, &record) {
+            let _ = std::fs::remove_file(&path); // only the claim
+            return Err(e);
+        }
         // Written before anything is dropped, so a failed write never costs an
         // older run.
         ours.push(name);
@@ -276,7 +279,7 @@ impl RaceStore {
     #[must_use]
     pub fn runs(&self, rom_sha256: &[u8; 32]) -> Vec<KeptRun> {
         let dir = self.rom_dir(rom_sha256);
-        let mut found: Vec<KeptRun> = Self::names(&dir)
+        let mut found: Vec<KeptRun> = shown(Self::names(&dir))
             .into_iter()
             .map(|name| {
                 let path = dir.join(name.file());
@@ -326,7 +329,8 @@ impl RaceStore {
     ///
     /// # Errors
     ///
-    /// The challenge has no service id, or the write failed.
+    /// The challenge has no service id, those kept before cannot be listed, or the
+    /// write failed.
     pub fn keep_challenge(&self, challenge: &Challenge) -> Result<(), String> {
         let id = challenge
             .id
@@ -338,11 +342,12 @@ impl RaceStore {
         let path = dir.join(format!("challenge-{id}-{goal}.toml"));
         // The day's id and the goal name the file; the limit can change under them.
         let file = challenge.to_file()?;
+        let before = challenge_files(&dir)?;
         if text(&path, MAX_CHALLENGE_BYTES).ok().as_ref() != Some(&file) {
             crate::atomic_write::write_atomic(&path, file.as_bytes())
                 .map_err(|e| format!("cannot keep the challenge: {e}"))?;
         }
-        let mut kept: Vec<(std::time::SystemTime, PathBuf)> = challenge_files(&dir)
+        let mut kept: Vec<(std::time::SystemTime, PathBuf)> = before
             .into_iter()
             .filter(|p| *p != path)
             .map(|p| {
@@ -362,7 +367,7 @@ impl RaceStore {
     /// first.
     #[must_use]
     pub fn challenges(&self, rom_sha256: &[u8; 32]) -> Vec<Arc<Challenge>> {
-        let mut found: Vec<Arc<Challenge>> = challenge_files(&self.rom_dir(rom_sha256))
+        let mut found: Vec<Arc<Challenge>> = shown(challenge_files(&self.rom_dir(rom_sha256)))
             .iter()
             .filter_map(|p| load_challenge(p).ok())
             .filter(|c| c.rom_sha256 == *rom_sha256)
@@ -389,24 +394,70 @@ impl RaceStore {
     }
 }
 
-/// The names of the files in `dir`, but not of any folder; none when it does not
-/// exist.
-fn names(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir).map_or_else(
-        |_| Vec::new(),
-        |entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.path().is_file())
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect()
-        },
-    )
+/// The names of the files in `dir`, but not of any folder, nor of an empty file,
+/// which is a [`claim`] that came to nothing. None when `dir` does not exist.
+///
+/// # Errors
+///
+/// `dir` or something in it cannot be read. That is not the same as empty: new
+/// runs are numbered, and old ones dropped, by this list.
+fn names(dir: &Path) -> Result<Vec<String>, String> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let list = || -> std::io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(dir) {
+            Err(e) if gone(&e) => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            match std::fs::metadata(entry.path()) {
+                Ok(m) if m.is_file() && m.len() > 0 => {
+                    names.extend(entry.file_name().into_string().ok());
+                }
+                Ok(_) => {}
+                // Removed since, or a link to nothing.
+                Err(e) if gone(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(names)
+    };
+    list().map_err(|e| format!("cannot read {}: {e}", dir.display()))
+}
+
+/// As [`names`], for showing only: what cannot be listed is not shown.
+fn shown<T>(listed: Result<Vec<T>, String>) -> Vec<T> {
+    listed.unwrap_or_else(|e| {
+        eprintln!("rustynes: {e}");
+        Vec::new()
+    })
+}
+
+/// Create `path` empty, for a run about to be written to it. Whatever the list
+/// said, a run that is there is never written over.
+pub(super) fn claim(path: &Path) -> Result<(), String> {
+    let say = |e: std::io::Error| format!("cannot keep the run in {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(say)?;
+    }
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    match new.open(path) {
+        Ok(_) => Ok(()),
+        // Left by a crash between this and the write.
+        Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0) => {
+            Ok(())
+        }
+        Err(e) => Err(say(e)),
+    }
 }
 
 /// Our challenge files in `dir`.
-fn challenge_files(dir: &Path) -> Vec<PathBuf> {
-    names(dir)
+fn challenge_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(names(dir)?
         .into_iter()
         .filter(|n| {
             n.strip_prefix("challenge-")
@@ -415,7 +466,7 @@ fn challenge_files(dir: &Path) -> Vec<PathBuf> {
                 .is_some_and(|(id, goal)| valid_id(id) && is_hex(goal, 8))
         })
         .map(|n| dir.join(n))
-        .collect()
+        .collect())
 }
 
 fn text(path: &Path, limit: u64) -> Result<String, String> {

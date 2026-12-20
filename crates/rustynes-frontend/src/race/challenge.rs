@@ -367,6 +367,10 @@ fn play_lead_in(nes: &mut Nes, lead_in: &[u8], check: u64) -> Result<HardwareOpt
         );
     }
     super::replayable(&movie)?;
+    // As `RaceHost::start` would say after replaying all of it.
+    if movie.options.extra_scanlines != 0 {
+        return Err("that run was made with extra scanlines, so it cannot be raced".to_string());
+    }
     movie
         .seek_to_start_any_epoch(nes)
         .map_err(|e| e.to_string())?;

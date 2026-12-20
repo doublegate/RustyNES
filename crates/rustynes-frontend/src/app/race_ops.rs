@@ -374,6 +374,12 @@ impl App {
             self.race_say(why);
             return;
         }
+        // Before the question below, which would be for nothing.
+        let ghost_rom = setup.ghost.as_ref().map(|g| g.movie.rom_sha256);
+        if ghost_rom.is_some_and(|rom| Some(rom) != self.race_ui.rom) {
+            self.race_say("Race refused: that run is for a different ROM");
+            return;
+        }
         if setup.ghost.as_ref().is_some_and(GhostRun::is_uncheckable) && !setup.accept_unchecked {
             self.race_ui.waiting = Some(setup);
             self.race_ui.message.clear();
@@ -540,6 +546,9 @@ impl App {
     pub(super) fn handle_race_request(&mut self, req: RaceRequest) {
         const RUN: (&str, &str) = ("RustyNES movie", "rnm");
         const CHALLENGE: (&str, &str) = ("RustyNES challenge", "rnchallenge");
+        // A menu comes here without a `race_tick` before it: a run that has just
+        // ended is kept before the request looks at what is kept.
+        self.race_collect_result();
         self.race_follow_rom();
         if matches!(req, RaceRequest::Open) {
             if let Some(d) = self.debugger.as_mut() {

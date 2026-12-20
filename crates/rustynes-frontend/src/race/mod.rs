@@ -720,12 +720,13 @@ impl RaceHost {
                 }
                 Step::Over => s.ghost_state = GhostState::Done,
                 Step::Crashed => {
-                    s.ghost_state = GhostState::Off;
-                    s.ghost = None;
+                    // It runs ahead, so not the frame the race is at.
                     self.note = format!(
                         "The ghost was stopped: the game crashed at frame {} of its recording",
-                        s.frames
+                        ghost.cursor() + 1
                     );
+                    s.ghost_state = GhostState::Off;
+                    s.ghost = None;
                 }
                 Step::Diverged => {
                     s.ghost_state = GhostState::Diverged(ghost.diverged().unwrap_or_default());
@@ -2252,6 +2253,82 @@ mod tests {
         assert_eq!(store.runs(&sha).len(), 0);
     }
 
+    /// A list that cannot be read is not an empty one, and a name that is taken is
+    /// not free because the list did not show it: nothing is written either way.
+    #[test]
+    fn a_run_is_never_kept_over_another() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = RaceStore::new(dir.path().to_path_buf());
+        let timed = first_run(0);
+        let mut untimed = timed.clone();
+        Arc::make_mut(&mut untimed.setup).goal = None;
+        let mut c = Challenge::from_seed(sha(), 3, demo_map().goal.clone(), 900);
+        c.id = Some("d-20261218".into());
+
+        // A file where the folder would be.
+        let folder = dir.path().join("races").join(hex::encode(sha()));
+        std::fs::create_dir_all(dir.path().join("races")).expect("made");
+        std::fs::write(&folder, b"in the way").expect("write");
+        for e in [
+            store.keep(&timed).expect_err("timed"),
+            store.keep(&untimed).expect_err("untimed"),
+            store.keep_challenge(&c).expect_err("a challenge"),
+        ] {
+            assert!(e.contains("cannot read"), "{e}");
+        }
+        assert_eq!(std::fs::read(&folder).expect("there"), b"in the way");
+        assert_eq!(store.runs(&sha()).len(), 0);
+        std::fs::remove_file(&folder).expect("removed");
+
+        // Names that are taken by what the list leaves out, here a folder.
+        for r in [&timed, &untimed] {
+            store.keep(r).expect("kept");
+        }
+        let paths: Vec<_> = store.runs(&sha()).iter().map(|r| r.path.clone()).collect();
+        assert_eq!(paths.len(), 2);
+        for path in &paths {
+            std::fs::remove_file(path).expect("removed");
+            std::fs::create_dir(path).expect("made");
+        }
+        for r in [&timed, &untimed] {
+            let e = store.keep(r).expect_err("taken");
+            assert!(e.contains("cannot keep the run in"), "{e}");
+        }
+        assert!(paths.iter().all(|p| p.is_dir()));
+        for path in &paths {
+            std::fs::remove_dir(path).expect("removed");
+            // What a crash leaves of a run being kept is no run, nor in the way.
+            std::fs::write(path, b"").expect("write");
+        }
+        assert_eq!(store.runs(&sha()).len(), 0);
+        for r in [&timed, &untimed] {
+            assert_eq!(store.keep(r), Ok(Kept::Best));
+        }
+
+        // A run that appears after the list was made.
+        let was = std::fs::read(&paths[0]).expect("there");
+        assert!(store::claim(&paths[0]).is_err());
+        assert_eq!(std::fs::read(&paths[0]).expect("there"), was);
+
+        // A folder that can be written to and not listed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |m| {
+                let m = std::fs::Permissions::from_mode(m);
+                std::fs::set_permissions(&folder, m).expect("set");
+            };
+            let was = std::fs::read(&paths[1]).expect("there");
+            let other = lasting(&untimed, 20);
+            mode(0o300);
+            if std::fs::read_dir(&folder).is_err() {
+                assert!(store.keep(&other).is_err());
+            }
+            mode(0o700);
+            assert_eq!(std::fs::read(&paths[1]).expect("there"), was);
+        }
+    }
+
     /// Two races can end between two looks at the results. Both are handed over,
     /// each with the kept run it was against.
     #[test]
@@ -2780,6 +2857,20 @@ mod tests {
             ram(&c) != ram(&core()) && ram(&c) != ram(&by_seed),
             "another seed"
         );
+    }
+
+    /// Said before the lead-in is replayed, which can take ten minutes of frames.
+    #[test]
+    fn a_lead_in_with_extra_scanlines_is_refused() {
+        let mut lead_in = (*first_run(0).movie).clone();
+        lead_in.options.extra_scanlines = 10;
+        let mut c = Challenge::from_seed(sha(), 1, None, 900);
+        c.start = ChallengeStart::Inputs {
+            lead_in: lead_in.serialize(),
+            check: 0,
+        };
+        let e = RaceSetup::for_challenge(rom(), Arc::new(c), demo_map()).expect_err("refused");
+        assert!(e.contains("extra scanlines"), "{e}");
     }
 
     #[test]
