@@ -430,7 +430,7 @@ impl NsfExpansion {
     ///
     /// **`i32`, and no longer clamped, as of v2.2.3 (A1).** It used to return
     /// `i16` and `clamp` into it, which was harmless while every chip fitted —
-    /// but the calibrated Sunsoft 5B reaches ~104 k at full scale (three tones
+    /// but the calibrated Sunsoft 5B reaches ~71 k at full scale (three tones
     /// at volume 15), so an NSF 5B tune would have CLIPPED where the identical
     /// cartridge 5B path does not. The whole point of `nsf_expansion` is that
     /// an NSF tune sounds bit-for-bit like the cartridge, so the clamp had to

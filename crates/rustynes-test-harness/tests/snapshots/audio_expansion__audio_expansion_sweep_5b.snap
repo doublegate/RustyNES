@@ -2,4 +2,4 @@
 source: crates/rustynes-test-harness/tests/audio_expansion.rs
 expression: snap
 ---
-rom=audio-tests/sweep_5b.nes frames=5400 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=160785819 audio_samples=3961744 audio_fnv1a64=a8a3bfb3fdacb56a
+rom=audio-tests/sweep_5b.nes frames=5400 fb_bytes=245760 fb_fnv1a64=89ee4c476c97a325 cycles=160785819 audio_samples=3961744 audio_fnv1a64=4c4f88a7ddb726d4
