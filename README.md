@@ -251,7 +251,9 @@ the frontend's unit tests cannot obtain the real config path at all
   a claim until **Check** has replayed it on your own copy of the game
   ([`docs/ghost-racing.md`](docs/ghost-racing.md)).
 - **Speed and pacing:** 25-300% speed, fast-forward, frame advance, rewind,
-  run-ahead, and display-synced, VRR or wall-clock pacing.
+  run-ahead, and display-synced, VRR or wall-clock pacing. Since v3.8.0 the window
+  answers during fast-forward, and on a computer too slow for full speed, instead
+  of waiting up to seconds between frames.
 - **Input:** USB gamepads with hot-plug and remapping, turbo, the Four Score,
   Zapper, Arkanoid paddle, Power Pad, keyboards and mouse, and since v3.7.4
   the Hori Track, the Famicom Network Controller and the Famicom Data Recorder

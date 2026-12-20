@@ -18,6 +18,7 @@
 //! wall-clock with its own stall/frame-advantage logic and is driven from
 //! `App` (it early-exits before the core produce path), exactly as before.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use rustynes_core::{Buttons, Nes};
@@ -278,6 +279,8 @@ pub const MAX_CATCHUP_FRAMES: u32 = 3;
 #[derive(Clone)]
 pub struct EmuHandle {
     inner: std::sync::Arc<std::sync::Mutex<EmuCore>>,
+    /// Threads blocked in [`Self::lock`] now.
+    waiting: std::sync::Arc<AtomicU32>,
 }
 
 /// Hard cap on run-ahead depth, in frames.
@@ -404,6 +407,7 @@ impl EmuHandle {
     pub fn new(core: EmuCore) -> Self {
         Self {
             inner: std::sync::Arc::new(std::sync::Mutex::new(core)),
+            waiting: std::sync::Arc::default(),
         }
     }
 
@@ -455,9 +459,38 @@ impl EmuHandle {
              Re-locking inside the paint/overlay path silently reintroduces that stall \
              with no other symptom than the stutter coming back."
         );
-        self.inner
+        if let Some(guard) = self.try_lock() {
+            return guard;
+        }
+        self.waiting.fetch_add(1, Ordering::AcqRel);
+        let guard = self
+            .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        guard
+    }
+
+    /// For the emulation thread, between two turns and without the lock: let a
+    /// thread that is waiting for it have it first.
+    ///
+    /// `std`'s mutex is not fair. A thread that unlocks and locks again at once
+    /// nearly always wins against one that has to be woken, so without this the
+    /// window could wait for seconds whenever no pacing sleep came between two
+    /// frames: in fast-forward, and on a machine too slow for real time. Costs one
+    /// load when nobody waits. It sleeps rather than yields, because this thread may
+    /// have the higher priority, and gives up after a few milliseconds, so a waiter
+    /// the system does not run cannot stop the game.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn let_waiters_in(&self) {
+        const PATIENCE: Duration = Duration::from_millis(5);
+        if self.waiting.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let start = Instant::now();
+        while self.waiting.load(Ordering::Acquire) != 0 && start.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_micros(50));
+        }
     }
 }
 

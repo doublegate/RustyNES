@@ -7606,27 +7606,59 @@ mod tests {
     /// starts the notes does not play them at the volume of the one before.
     #[test]
     fn an_nsfs_sound_registers_are_cleared_before_every_init() {
-        // INIT, for song 0 only: pulse 1, noise and the DAC loud. For all: pulse 1's
-        // period, and the length counters of both.
-        let init = [
-            0xC9, 0x00, 0xD0, 0x14, 0xA9, 0xBF, 0x8D, 0x00, 0x40, 0xA9, 0x3F, 0x8D, 0x0C, 0x40,
-            0xA9, 0x05, 0x8D, 0x0E, 0x40, 0xA9, 0x55, 0x8D, 0x11, 0x40, 0xA9, 0xFD, 0x8D, 0x02,
-            0x40, 0xA9, 0x08, 0x8D, 0x03, 0x40, 0x8D, 0x0F, 0x40, 0x60,
-        ];
-        let mut nes = Nes::from_nsf(&nsf_of(&init, &[0x60], &[])).expect("an NSF");
+        let lda_sta = |writes: &[(u8, u8)]| -> Vec<u8> {
+            let each = |&(reg, value): &(u8, u8)| [0xA9, value, 0x8D, reg, 0x40];
+            writes.iter().flat_map(each).collect()
+        };
+        // For song 0 only: all five channels loud. For every song: the pulses' and the
+        // triangle's periods, and the length counters, which start the notes.
+        let loud = lda_sta(&[
+            (0x00, 0xBF),
+            (0x04, 0xBF),
+            (0x08, 0xFF),
+            (0x0C, 0x3F),
+            (0x0E, 0x05),
+            (0x11, 0x55),
+        ]);
+        let start = lda_sta(&[
+            (0x02, 0xFD),
+            (0x06, 0xFD),
+            (0x0A, 0xFD),
+            (0x03, 0x08),
+            (0x07, 0x08),
+            (0x0B, 0x08),
+            (0x0F, 0x08),
+        ]);
+        // CMP #0 ; BNE past the loud part.
+        let mut code = vec![0xC9, 0x00, 0xD0, u8::try_from(loud.len()).expect("short")];
+        code.extend(loud);
+        code.extend(start);
+        code.push(0x60);
+        // INIT is `nsf_of`'s 64 bytes at most, so it jumps to the code behind PLAY.
+        let mut f = nsf_of(&[0x4C, 0x80, 0x80], &[0x60], &[]);
+        f[0x80 + 0x80..][..code.len()].copy_from_slice(&code);
+        let mut nes = Nes::from_nsf(&f).expect("an NSF");
         for (song, loud) in [(0, true), (1, false), (0, true), (2, false)] {
             nes.nsf_set_song(song);
             // INIT has run, and the envelopes it started have run down from 15.
             play_frames(&mut nes, 4);
-            let mut peak = [0; 3];
-            for _ in 0..20 {
+            // The triangle stops where it is, so for each channel: does it move?
+            // The DAC does not, so for that one: is it up?
+            let mut seen = [(u8::MAX, 0); 5];
+            for _ in 0..200 {
                 nes.run_frame();
                 let now = nes.apu_snapshot();
-                for (peak, now) in peak.iter_mut().zip([now.pulse1, now.noise, now.dmc]) {
-                    *peak = (*peak).max(now);
+                let now = [now.pulse1, now.pulse2, now.triangle, now.noise, now.dmc];
+                for ((low, high), now) in seen.iter_mut().zip(now) {
+                    (*low, *high) = ((*low).min(now), (*high).max(now));
                 }
             }
-            assert_eq!(peak.map(|p| p > 0), [loud; 3], "song {song}: {peak:?}");
+            let on = [0, 1, 2, 3].map(|c: usize| seen[c].0 != seen[c].1);
+            assert_eq!(
+                (on, seen[4].1 > 0),
+                ([loud; 4], loud),
+                "song {song}: {seen:?}"
+            );
         }
     }
 

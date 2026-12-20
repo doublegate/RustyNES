@@ -167,6 +167,11 @@ cycle-accurate core later replaced.
     the usual 16,666 microseconds. Faster tunes ran at 60 steps a second. There is no
     need any more to turn run-ahead off for music files. Save states from v3.7.6 and
     earlier still load, except those of a PAL tune.
+- **The window answers during fast-forward.** While the emulator ran without a pause
+  between two frames, in fast-forward or on a computer too slow for full speed, the
+  window could wait for seconds before it drew or took a menu choice. Measured, up to
+  20 seconds on v3.7.6; since v2.7.3 it was seconds, before that about a second at worst.
+  It now waits for the frame it finds running.
 - **The browser version is up to date on the first visit.** It kept itself for
   offline use and showed that copy first, so a visit after a release still ran the
   old version. It now asks the server first and uses its copy only when that takes
@@ -299,13 +304,14 @@ cycle-accurate core later replaced.
   files load.
 - **The two halves of a Vs. DualSystem take turns with the memory they share,** as
   the cabinet makes them. Both could reach it at any time. The games play the same.
-- **Mapper 85 (VRC7) games play their FM music.** It was silent in every release
-  since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
-  as the one that mutes the sound. The chip is now as loud as NESdev's level table
-  says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
-  and in NSF files. Saved games were never affected. An older save state that this
-  version otherwise accepts loads and plays with sound; one it refuses stays refused. While a game keeps that RAM switched off, it can no longer be written, and
-  reads find nothing there.
+- **Mapper 85 (VRC7) games play their FM music.** It was silent in every release since
+  v1.0.0: the register bit that keeps the cartridge's RAM writable was read as the one
+  that mutes the sound. The chip is now as loud as NESdev's level table says, 11 dB
+  above a 2A03 pulse (19 dB louder than the mix it had), in cartridges and in NSF
+  files. Saved games were never affected. An older save state that this version
+  otherwise accepts loads and plays with sound; one it refuses stays refused. While a
+  game keeps that RAM switched off, it can no longer be written, and reads find
+  nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
   and the test register no longer destroys the envelopes.
@@ -365,7 +371,7 @@ cycle-accurate core later replaced.
 - #795 (the browser's first visit)
 - #796 (the NSF player)
 - #797 (ghost racing leaves the player's files alone and ends a crashed run)
-- @@PR799: the window between frames@@
+- #799 (the window answers between frames in fast-forward; online jobs end for good)
 - This release's own pull request
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
