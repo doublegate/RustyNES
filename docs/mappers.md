@@ -233,7 +233,8 @@ FCG, Namco 163, VRC2, VRC4, VRC6, VRC7, VRC1, mapper 34, FME-7, Namco 118, Vs.
 System (layout 1), FK23C, COOLBOY, Sachen 9602, the MMC3 clones, mappers 156,
 177 and 241, the mapper-15 and FW-01 multicarts, FDS and NSF (a v1 blob on an
 expansion-audio NSF). Two layouts per board survive where both are current:
-VRC7 writes v3 without `mapper-audio` and v4 with it, mapper 99 writes v2 with
+VRC7 writes v5 without `mapper-audio` and v6 with it (v3 and v4, from v3.7.6 and
+earlier, load with their two swapped `$E000` flags put right), mapper 99 writes v2 with
 the `DualSystem` shared RAM and v3 without, and an NSF writes v1 or v2 by its
 expansion chips. Exceptions have been added since, each where a later
 release appended state to a board's layout, so the older blob lacks only that
@@ -503,7 +504,7 @@ Sorted by number of commercial titles using each mapper.
 | 69 | — | Sunsoft FME-7 | 4 | yes (5B, landed) | CPU | banking+IRQ+audio landed (Phase 4 / S3 + Track C2 / Phase 2.1) | Gimmick!  Sunsoft 5B = YM2149F clone: 3 squares + 32-step envelope generator + 17-bit LFSR noise.  Two-write protocol via `$C000-$DFFF` (address latch) and `$E000-$FFFF` (data); audio gated behind the `mapper-audio` cargo feature. |
 | 71 | 0, 1 | Camerica BF9093 / BF9097 | 4 | — | — | landed (Phase 4 / S2) | Codemasters titles. The bank select answers only at `$C000-$FFFF` (from v3.3.0, `T-MAPPER71-DECODE`; it took `$8000-$BFFF` too before, which neither the NESdev page nor Kevin Horton's Camerica notes allow). Submapper 1 (*Fire Hawk*, BF9097) has the single-screen register at `$8000-$9FFF` from power-on; from v3.2.0 submapper 0 (every iNES 1.0 image) keeps its header mirroring until the first `$9000-$9FFF` write, then switches to it, per the NESdev page's compatibility advice (only *Fire Hawk* writes there). Other submappers ignore it. |
 | 75 | — | VRC1 | 4 | — | — | landed (Phase 4 / S2) | Konami. |
-| 85 | — | VRC7 | 5 | yes (FM, landed) | CPU | banking+IRQ+**OPLL FM audio landed** | Lagrange Point (JP). Banking + CPU-cycle IRQ identical to VRC6's. OPLL FM via the clean-room `emu2413` port (`crates/rustynes-apu/src/opll.rs`, MIT; ADR-0006 supersedes ADR-0004). |
+| 85 | — | VRC7 | 5 | yes (FM, landed) | CPU | banking+IRQ+**OPLL FM audio landed** | Lagrange Point (JP). Banking + CPU-cycle IRQ identical to VRC6's. OPLL FM via the `emu2413` port (`crates/rustynes-apu/src/opll.rs`, MIT; ADR-0006 supersedes ADR-0004). `$E000` is `RS.. ..MM`: bit 7 enables the WRAM (clear: writes are ignored and reads are open bus, BestEffort for the reads, from `VRC7_pinout`'s single "PRG RAM /CE"), bit 6 silences the sound, clears its registers and ignores writes to `$9010` / `$9030` while set. **Up to v3.7.6 the two bits were the wrong way round**, so this game, which keeps `$E000` at `$80`, had no FM sound in any release before v3.8.0. |
 
 ### First long-tail batch (14 families, 25 → 39)
 
@@ -588,11 +589,8 @@ Corrected scales (`mix_audio`): **VRC6** `256 → 979` (`VRC6_MIX_SCALE`, ≈1.5
 **MMC5** `256/16 → 650/40` (≈1.0×, "equivalent to APU"), **Namco 163**
 `64 → 261` (`NAMCO163_MIX_SCALE`, ≈6.0× for 1-channel mode — no reference
 attenuates N163, ours was ~12 dB too quiet). The N163 change is bit-shared with
-the NSF path (`nsf_expansion.rs`). Two levels remain documented gaps: the
-**Sunsoft 5B** absolute level (log DAC shape is exact, but the full vol-15 /
-3-tone range overflows the `i16` `mix_audio` contract — needs a wider mix path)
-and the **VRC7** FM level (OPLL implemented + patch ROM verified canonical, but
-the pseudo-sine level is patch-dependent, not oracle-pinned). Full detail +
+the NSF path (`nsf_expansion.rs`). The **Sunsoft 5B** level followed in v2.2.3 and
+the **VRC7** level in v3.8.0 (`vrc7_mix`, +11.00 dB against the APU square). Full detail +
 targets: `docs/apu-2a03.md` §Expansion-audio levels and
 `docs/accuracy-ledger.md`.
 
