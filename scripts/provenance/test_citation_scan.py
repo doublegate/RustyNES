@@ -333,12 +333,24 @@ class Scan(unittest.TestCase):
                 ({"GeraNES"}, "Read = blue, write = red (`GeraNES` convention)."),
                 ({"BizHawk"}, "the `BizHawk` atomic-edit pattern"),
                 ({"GeraNES"}, "Reference: `GeraNESApp.EventViewerWindowUI.inl`"),
+                # As `netplay_panel.rs` and `diagnostics.rs` put it: no `::`, and not "mirrors".
+                ({"GeraNES"}, "the session's topology, mirroring `GeraNES`'s `DesyncMonitor`."),
+                ({"GeraNES"}, "a `GeraNES`-style `DesyncMonitor` view"),
+                ({"GeraNES"}, "a mirror of GeraNES' replay window"),
+                ({"BizHawk"}, "A timeline (`BizHawk` `TasBranch`)."),
+                ({"Mesen"}, "a Mesen2-`CallstackManager`-class engine"),
+                ({"Mesen"}, "0 = Horizontal (Mesen2 TaitoX1005)"),
+                ({"Mesen"}, "Mesen2's `HistoryViewer` runs a second emulator"),
                 # Not about whose design it is.
                 (set(), "Mesen2 models the latch, and so does the console."),
                 (set(), "After 150 ms Mesen2 declares the peer stalled."),
                 (set(), "a follow-up compares it with Mesen2"),
                 (set(), "The model is ours. Mesen2 was not asked."),
                 (set(), "FCEUX agrees. The design is in the wiki."),
+                (set(), "header mirroring (Mesen2/puNES)"),
+                (set(), "Vertical mirroring. Mesen2 agrees."),
+                (set(), "Mesen2 AccuracyCoin results, puNES iNES 233, the MAME RustyNES run"),
+                (set(), "`Mesen2` / `TetaNES` `Nes` agree"),
             )
         ):
             name = f"crates/x/src/d{n}.rs"

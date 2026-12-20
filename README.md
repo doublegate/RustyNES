@@ -540,8 +540,8 @@ RustyNES is distributed under the **[GNU GPL, version 3](LICENSE)**
 (`GPL-3.0-only`).
 
 It is a **derivative work** of GPL-licensed NES emulators: it incorporates code
-derived from **Mesen2** (GPL-3.0-or-later), for 43 files from **GeraNES**
-(GPL-3.0-only), 18 of them on uncertainty, and, for a few subsystems, from
+derived from **Mesen2** (GPL-3.0-or-later), for 47 files from **GeraNES**
+(GPL-3.0-only), 22 of them on uncertainty, and, for a few subsystems, from
 **puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). The GeraNES-derived
 files are why the whole is version 3 without the "or later" it had from v2.2.9 to
 v3.7.6 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md),

@@ -98,13 +98,13 @@ cycle-accurate core later replaced.
 - **More credits to other emulators, and wording put back.** Wherever our own
   comments or plans name another emulator's source for something, that emulator is
   now credited, marked uncertain where we cannot tell whether code followed it:
-  GeraNES for nine more mappers and nine parts of the desktop interface, Mesen2,
+  GeraNES for nine more mappers and several parts of the desktop interface, Mesen2,
   FCEUX and rustico for the NSF player, Mesen2, FCEUX and BizHawk for the scripting
   interface, BizHawk for several TAS tools, MAME for the Vs. System, and others. The
   day after the project corrected its licence, v2.3.0 had removed the names of GeraNES
   files from comments in 32 files. They are restored, and
   `docs/provenance-failure-postmortem.md` says what happened. The files credited to
-  GeraNES are now 43. The licence does not change again
+  GeraNES are now 47. The licence does not change again
   ([ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)).
 - **The Game Genie lists name their source and licence**: libretro-database, CC BY-SA
   4.0.

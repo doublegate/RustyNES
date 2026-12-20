@@ -135,6 +135,10 @@ into a GPLv3 work. The GPL-3.0-only files are why the whole is version 3 without
 | `crates/rustynes-apu/src/dmc.rs` | TriCNES | attributed on uncertainty: the byte timer's re-enable phase, explained by TriCNES's `APU_ChannelTimer_DMC` (recorded v3.8.0, ADR 0055) | MIT |
 | `crates/rustynes-gamedb/src/game_database.txt`, `crates/rustynes-gamedb/src/lib.rs` | TetaNES | the per-game correction table, vendored from `tetanes-core/game_database.txt`; the code that reads it is ours (recorded v3.8.0, ADR 0055) | MIT (TetaNES, dual MIT OR Apache-2.0, taken under MIT) |
 | `scripts/pgo/run.sh` | Mesen2 | attributed on uncertainty: the PGO recipe, "adapted from" `buildPGO.sh` / `PGOHelper` (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-frontend/src/debugger/netplay_panel.rs`, `crates/rustynes-netplay/src/diagnostics.rs`, `crates/rustynes-frontend/src/debugger/mapper_panel.rs`, `crates/rustynes-frontend/src/config.rs` | GeraNES | attributed on uncertainty: the netplay diagnostics (`DesyncMonitor`), the mapper panel (`MapperInfo`) and the `[enhancements]` settings ("mirrors" the Improvements window) (recorded v3.8.0, ADR 0055) | GPL-3.0-only |
+| `crates/rustynes-frontend/src/history_viewer.rs`, `crates/rustynes-frontend/src/debugger/callstack.rs`, `crates/rustynes-frontend/src/debugger/access_counter.rs`, `crates/rustynes-frontend/src/debugger/expr.rs` | Mesen2 | attributed on uncertainty: the session timeline (`HistoryViewer`), the call stack (`CallstackManager`), the access counter (`MemoryAccessCounter`) and the debugger's expressions (`ExpressionEvaluator`), each named in the file's own text (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-mappers/src/m080_taito_x1_005.rs` | Mesen2 | attributed on uncertainty: mapper 80's third PRG register and mirroring polarity, "verified against the Mesen2 `TaitoX1005` board" (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
+| `crates/rustynes-frontend/src/tastudio/mod.rs` | BizHawk | attributed on uncertainty: the branch type (`TasBranch`) (recorded v3.8.0, ADR 0055) | MIT |
 | `docs/adr/0002-irq-timing-coordination.md` | Mesen2 | a six-line excerpt of `NesCpu::MemoryRead`, marked there (recorded v3.8.0, ADR 0055) | GPL-3.0-or-later |
 
 This list is maintained as the derivation is audited further; if additional
@@ -156,11 +160,11 @@ requirement that follows from §1:
   distributed under the GPL;
 - most of it (Mesen2 under GPL-3.0-or-later, puNES, FCEUX and Nestopia under
   GPL-2.0-or-later) would allow GPL-3.0-or-later for the whole;
-- the 43 files credited to GeraNES (34 mapper files, 9 of the frontend) are
+- the 47 files credited to GeraNES (34 mapper files, 12 of the frontend, 1 of netplay) are
   GPL-3.0-only, so the whole can be offered under version 3 and no other.
 
-**Per file.** Those 43 files say `GPL-3.0-only`. Every other file that was
-GPL-3.0-or-later still is, and may be reused on those terms apart from the 43. In
+**Per file.** Those 47 files say `GPL-3.0-only`. Every other file that was
+GPL-3.0-or-later still is, and may be reused on those terms apart from the 47. In
 `Cargo.toml`, a crate that contains or links them says `GPL-3.0-only`; the crates
 that do not (`rustynes-cpu`, `-ppu`, `-apu`, `-hdpack`, `-gfx-shaders`, `-cheevos`
 and `-ra`) keep `GPL-3.0-or-later`.
@@ -758,8 +762,8 @@ section.
 **Not listed, by judgement.** Citations of public file formats and scripting
 APIs (FCEUX `.fm2`, BizHawk `.bk2`, Mesen `.mmo`, the HD-pack `hires.txt`
 keys, Mesen2's Lua events), feature-class analogies in the debugger and
-settings UI ("a Mesen2-`CallstackManager`-class engine", "mirrors `GeraNES`'
-Improvements window"), and output comparisons ("matches Mesen2"). The `hires.txt` exclusion covers mentions of the format's keys only; since
+settings UI that name no class or window (the two examples given here until v3.8.0 named
+one, and are credited since: section 1, ADR 0055), and output comparisons ("matches Mesen2"). The `hires.txt` exclusion covers mentions of the format's keys only; since
 v3.7.4 the loader in `hdpack.rs` is attributed on uncertainty (above). Also not
 listed are cases already decided: `crates/rustynes-frontend/src/eq.rs` (the
 maintainer's in-file note of 2026-11-08) and the §3 mapper cases.
@@ -899,8 +903,17 @@ the source was read, and whether any code follows it, is not recorded. `genie_en
 though its opcode table is built from our own disassembler), `crt.rs` (TetaNES's
 CRT-EasyMode shader, itself from libretro) and, for `legacy_movie.rs`, FCEUX `movie.cpp`.
 
+**A third pass: a class named, and "mirroring".** `netplay_panel.rs` says it is "mirroring
+`GeraNES`'s `DesyncMonitor`", and neither earlier pass listed it. The scan knew "mirrors"
+but left out "mirroring", because that word is mostly nametable mirroring; and it took a
+foreign name for a source identifier only with its member (`Class::Member`). It now reads
+"mirroring" and "mirrored" directly before an emulator's name, "a mirror of", and a class
+or function named directly behind one, also when a type of ours has the same name. That
+found ten files whose own text names a class or window, credited as above (the rows in
+section 1), and mentions recorded in `citation_reviewed.tsv`.
+
 **What it still misses.** A citation in wording none of its patterns match
-("X-style" and "X-class" are left out on purpose: they compare features), a second
+("X-style" and "X-class" alone are left out on purpose: they compare features), a second
 citation of an emulator already listed for the same file, text inside code strings, and
 `to-dos/`, `CHANGELOG.md` and `.github/`. It reads the present text only, so it cannot
 see a citation that was reworded or deleted before it existed; the table above came from

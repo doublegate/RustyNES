@@ -262,6 +262,10 @@ SPDX-FileComment = "Contains mappers ported from GeraNES (GPL-3.0-only), Mesen2 
 [[annotations]]
 path = [
   "crates/rustynes-frontend/src/app.rs",
+  "crates/rustynes-frontend/src/config.rs",
+  "crates/rustynes-frontend/src/debugger/mapper_panel.rs",
+  "crates/rustynes-frontend/src/debugger/netplay_panel.rs",
+  "crates/rustynes-netplay/src/diagnostics.rs",
   "crates/rustynes-frontend/src/debugger/event_panel.rs",
   "crates/rustynes-frontend/src/debugger/hd_pixel_panel.rs",
   "crates/rustynes-frontend/src/debugger/input_miniatures_panel.rs",
@@ -308,6 +312,11 @@ path = [
   "crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs",
   "crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs",
   "crates/rustynes-core/src/movie.rs",
+  "crates/rustynes-frontend/src/debugger/access_counter.rs",
+  "crates/rustynes-frontend/src/debugger/callstack.rs",
+  "crates/rustynes-frontend/src/debugger/expr.rs",
+  "crates/rustynes-frontend/src/history_viewer.rs",
+  "crates/rustynes-mappers/src/m080_taito_x1_005.rs",
   "scripts/pgo/run.sh",
   "docs/adr/0002-irq-timing-coordination.md",
 ]
@@ -360,6 +369,7 @@ SPDX-FileComment = "The byte timer's re-enable phase is attributed on uncertaint
 [[annotations]]
 path = [
   "crates/rustynes-core/src/legacy_movie.rs",
+  "crates/rustynes-frontend/src/tastudio/mod.rs",
   "crates/rustynes-frontend/src/basic_bot.rs",
   "crates/rustynes-frontend/src/input_macros.rs",
   "crates/rustynes-script/src/tastudio.rs",

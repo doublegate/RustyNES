@@ -21,6 +21,9 @@ function names were replaced by "the `GeraNES` reference emulator", and "not cop
 not mention it. The provenance document, changed in the same commit, calls it a
 correction.
 
+A third look found ten more files whose own text names another emulator's class or window
+without a credit ("mirroring `GeraNES`'s `DesyncMonitor`"), which the scan had missed.
+
 19 values of the Vs. System database had no source but MAME's `vsnes.cpp`.
 
 ## Decision
@@ -33,8 +36,8 @@ correction.
    because its own text also says how BizHawk reads a field.
 3. **The wording v2.3.0 removed is restored**, dated, beside the present one. Where the
    v2.3.0 text claims independence, the file now says that this is not established.
-4. **Every file credited to GeraNES is GPL-3.0-only**, as in ADR 0054: 18 more, 9
-   mapper files and 9 of the frontend, which makes 43. The licence of the whole does not
+4. **Every file credited to GeraNES is GPL-3.0-only**, as in ADR 0054: 22 more, 9
+   mapper files, 12 of the frontend and 1 of netplay, which makes 47. The licence of the whole does not
    change; it was GPL-3.0-only already.
 5. **Eight boards are recorded as derived from Mesen2, not on uncertainty**: mapper 136
    and the seven in `bmc_simple.rs`. Their batch file said "Ported from" and named the
@@ -62,7 +65,7 @@ correction.
   entry; under what licence `nes20db.xml` is published, whose CRC32s key one table.
 - **No emulator's source was opened.** Holders and licences come from the projects'
   LICENSE, COPYING and README files.
-- **Checks.** `provenance_record_audit.rs` holds the 43 files and the rule of ADR 0054.
+- **Checks.** `provenance_record_audit.rs` holds the 47 files and the rule of ADR 0054.
   `citation_scan.py --check` fails on a new citation nobody attributed, and on a listed
   one that disappears, so a rewording like v2.3.0's fails in CI for a citation on the
   list. One in a credited file is not on it: there, the header's credit is what the checks

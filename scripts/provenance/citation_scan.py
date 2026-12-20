@@ -16,6 +16,7 @@ lines is one text):
   path    a C / C++ / C# / HDL source-file name (`NesApu.cpp`, `rtl/apu.sv`)
   member  a `_camelCase` identifier, the private-member style of the C++ and C# emulators
   symbol  a `Class::Member` next to an emulator's name
+  named   a class or function name right behind an emulator's (`GeraNES`'s `DesyncMonitor`)
   claim   "ported from", "mirrors", "derived from", "follows", "in the style of", "the X approach"
           and the like next to an emulator's name
 
@@ -109,7 +110,18 @@ NOUN_RE = re.compile(
     r"[^.;:()|]{0,40}?\b(?:approach|model|idea|convention|pattern|technique|scheme|design)\b"
 )
 # ... or where only its place tells "after" from a time: "the drive model, after `puNES`".
-AFTER_NAME_RE = re.compile(r"\bafter\s+(?:the\s+)?[`*]*$")
+# "mirroring" likewise: apart from a name right behind it, it is nametable mirroring.
+BEFORE_NAME_RE = re.compile(
+    r"\b(after|mirroring|mirrored|(?:mirror|copy|clone)\s+of)\s+(?:the\s+)?[`*]*$"
+)
+# A class or function named without its member, right behind the emulator: `GeraNES`'s
+# `DesyncMonitor`, GeraNES-style `DesyncMonitor`. Ours may have the same name, so `ours` does not
+# excuse it. The words excepted have capitals inside and are nobody's source.
+NAMED_RE = re.compile(
+    r"[`*]*(?:['’]s?)?[`*]*[\s-]+(?:style\s+|class\s+)?`?"
+    r"(?!(?:AccuracyCoin|RustyNES|NESdev|GitHub|TASVideos|OpenBus)\b)"
+    r"((?:[A-Z][a-z0-9]+|[a-z]{2}[a-z0-9]*)(?:[A-Z][A-Za-z0-9]*)+)\b"
+)
 # A credit: one emulator, or several joined by "/", ",", "and" or "or", then a licence in
 # parentheses. A disclaimer: a negation, at most a few linking words, and such a list.
 _ONE = (
@@ -265,8 +277,10 @@ def signals(text: str, ours: frozenset[str] = frozenset()) -> dict[str, list[str
         for b, e in spans:
             if m := NOUN_RE.match(text, e):
                 found.append(f"claim {m.group().split()[-1]}")
-            if AFTER_NAME_RE.search(text, 0, b):
-                found.append("claim after")
+            if m := BEFORE_NAME_RE.search(text, 0, b):
+                found.append(f"claim {m[1]}")
+            if (m := NAMED_RE.match(text, e)) and not names(m[1]):
+                found.append(f"named {m[1]}")
         if found:
             out[emu] = found
     return out
