@@ -45,6 +45,8 @@ The workspace has 22 crates (`cargo metadata --no-deps`); a 23rd,
 the deterministic emulation foundation; every other crate is a host, a platform
 or a tool layered on it, and none of them changes the core's output.
 
+![Blueprint of the layers: the chip crates (cpu, ppu, apu, mappers; no_std), the core, the tools (script, netplay, probe, gamedb, mcp, dap), the hosts (frontend, libretro, mobile with android and ios) and the platforms (Windows, macOS, Linux; the browser; RetroArch; Android; iOS and iPadOS), with the MiSTer FPGA core beside the stack, checked against golden traces from rustynes-cosim and not built from the Rust code](images/architecture/layers-blueprint.png)
+
 ![The RustyNES v3.8.0 crate graph: hosts on the left (frontend, libretro, mobile, android, ios), the headless tools in the middle (script, mcp, dap, probe, netplay, gamedb, test-harness), the no_std chip stack on the right (core depending on cpu, ppu, apu and mappers; mappers on apu); rustynes-cosim outside the workspace; each arrow points to a dependency](images/modern-features/crates.svg)
 
 | Crate | What it is | Depends on (workspace) | `no_std` | `unsafe` |
@@ -107,6 +109,8 @@ flowchart TB
   CPU -. "borrows &mut SystemBus<br/>for each instruction" .-> BUS
   PPU -. "PpuBus: CHR, nametables,<br/>A12 / scanline / vblank hooks" .-> MAP
 ```
+
+![Blueprint of the SystemBus: the Cpu chip borrowing the bus for each instruction; the bus holding the cycle counter, the open-bus latch and the DMA engine and owning the PPU, APU, mapper, 2 KiB work RAM and controllers; /NMI from the PPU and IRQ from the APU and mapper back to the CPU; the CPU address decode table; and the PPU's own bus to CHR and nametables through the mapper, with the A12, scanline-start and vblank hooks](images/architecture/bus-blueprint.png)
 
 `Nes` owns the CPU and the bus; the bus owns everything else that is mutable. The
 CPU never holds a reference to a chip: it borrows the bus per instruction
@@ -173,6 +177,18 @@ Netplay is in `rustynes-netplay` (`RollbackSession`, `SessionConfig`, the
 transports and `EdgeSpectator`), scripting in `rustynes-script`. The chip crates
 expose richer types for tests and the debugger, reachable through the core's
 re-exports.
+
+## States, movies, netplay and the epoch
+
+![Blueprint of the data paths: EMULATION_EPOCH = 14 in v3.8.0 and when it rises; a save state as tagged sections with format version 3, refused with a reason when it cannot be read and not tied to the epoch; a movie (.rnm format 10) recording the epoch, the hardware options and every frame's input, its playback refusing another epoch; netplay (protocol 10, RN10) comparing epoch and options at the handshake before rollback; and a ghost race, which checks a RAM hash every 30 frames instead of refusing](images/architecture/datapaths-blueprint.png)
+
+The emulation epoch (`EMULATION_EPOCH`, 14 in v3.8.0; ADR 0045) guards everything
+that replays input: movie playback and netplay refuse another epoch with the
+reason, and a ghost race checks instead (ADR 0053). Save states carry their own
+format version (`save_state::FORMAT_VERSION`, 3) and are not tied to the epoch.
+The drawings on this page were made by the agy CLI as SVG from fact sheets
+written from the code and `cargo metadata` (`images/architecture/src/`), every
+label checked against them.
 
 ## Module boundaries and key invariants
 

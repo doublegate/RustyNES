@@ -1,0 +1,26 @@
+# Fact sheet: RustyNES v3.8.0 data paths and the epoch guard (the only text for the drawing)
+
+Title: STATES, MOVIES, NETPLAY AND THE EPOCH
+Subtitle: v3.8.0 "Slipstream" - what is kept, what is checked, what is refused
+
+## The emulation epoch
+- EMULATION_EPOCH = 14 in v3.8.0
+- it rises in the same change as anything that moves a frame, a sample or a bus cycle
+
+## Save state
+- Nes::snapshot -> tagged sections per chip, a header with the format version (3)
+- Nes::restore: a state that cannot be read is refused with a reason
+- save states are not tied to the epoch
+
+## Movie (.rnm, format 10)
+- records: the emulation epoch, the hardware options, the input of every frame
+- playback refuses another epoch, with the reason
+
+## Netplay (protocol 10, "RN10")
+- the handshake compares the epoch and the hardware options
+- a peer of another epoch, or with other options, is refused with the reason
+- then: rollback on confirmed inputs
+
+## Ghost race
+- a recording of another epoch is not refused: it is raced and checked
+- a hash of the game's RAM every 30 frames; the ghost stops at the first mismatch

@@ -1,0 +1,26 @@
+# Fact sheet: the RustyNES SystemBus as hardware (the only text for the drawing)
+
+Title: THE SYSTEM BUS
+Subtitle: v3.8.0 "Slipstream" - the bus owns everything mutable; the CPU borrows it
+
+## Ownership
+- Nes owns the Cpu and the SystemBus
+- SystemBus owns: the PPU (2C02), the APU (2A03 audio), the mapper (cartridge), 2 KiB work RAM, the controllers
+- SystemBus also holds: the cycle counter (SystemBus::cycle), the open-bus latch, the DMA engine
+- The Cpu borrows the SystemBus for each instruction (Cpu::step(&mut bus))
+
+## CPU address decode
+- $0000-$1FFF: 2 KiB work RAM, mirrored
+- $2000-$3FFF: PPU registers, mirrored every 8 bytes
+- $4000-$4013, $4015, $4017 (write): APU
+- $4014: OAM DMA (the DMA engine)
+- $4016, $4017 (read): controllers
+- $4020-$FFFF: the cartridge (mapper registers, PRG-RAM, PRG-ROM)
+
+## The PPU's own bus (PpuBus)
+- CHR (pattern tables) and nametables, through the mapper
+- mapper hooks: A12, scanline start, vblank
+
+## Signals to the CPU (levels, sampled at the end of each cycle)
+- /NMI from the PPU
+- IRQ from the APU and the mapper
