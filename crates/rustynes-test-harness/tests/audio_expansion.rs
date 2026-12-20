@@ -102,7 +102,7 @@ const DB_FRAMES: u64 = 660;
 const APU_SQUARE_PEAK: f32 = 0.10136;
 
 /// Deterministic frame windows bounding the sustained **reference-square** and
-/// **expansion-square** segments shared by all five expansion `db_*` ROMs
+/// **expansion-square** segments shared by all six expansion `db_*` ROMs
 /// (`db_vrc6a/b`, `db_mmc5`, `db_n163`, `db_vrc7`, `db_5b`). Empirically located and stable
 /// because the core is deterministic.
 const REF_WINDOW: (usize, usize) = (400, 470);
@@ -281,7 +281,7 @@ fn level_db_vrc7() {
 /// The RMS level of the tone in frames `tone` against the APU square in frames
 /// `square`, in decibels, with the DC of each taken out.
 fn decibels(nes: &mut rustynes_core::Nes, square: (usize, usize), tone: (usize, usize)) -> f64 {
-    let frames: Vec<Vec<f32>> = (0..tone.1)
+    let frames: Vec<Vec<f32>> = (0..square.1.max(tone.1))
         .map(|_| {
             nes.run_frame();
             nes.drain_audio()

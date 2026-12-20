@@ -93,7 +93,7 @@ for how the region is determined.
 ## Accuracy
 
 RustyNES clears the headline accuracy bar: 100thCoin's **AccuracyCoin** suite
-at **100.00% (147/147)** on upstream `a4807f1` since v3.7.3 (146/146 from v3.1.0;
+at **100.00% (147/147)** since v3.6.2, and on upstream `a4807f1` since v3.7.3 (146/146 from v3.1.0;
 the 144/144 reported before that hid a masked `Misaligned OAM behavior` failure; the "ALE +
 Read" and "Hybrid Addresses" gaps closed in v2.0.3), **nestest** with zero
 golden-log diff over 8,991 instructions, and the entire blargg

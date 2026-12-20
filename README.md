@@ -69,6 +69,7 @@ install required.
 | **Rollback netplay** | GGPO-style, up to four players over UDP or browser WebRTC, with room codes, TURN traversal, spectators who can join mid-match through the hosted relay, and an opt-in report of where a desync began; peers must match on ROM, emulation options and emulation epoch, so a session cannot silently diverge, and a mismatch is refused with its reason |
 | **RetroAchievements** | Achievements, leaderboards, rich presence and hardcore mode through the `rcheevos` library |
 | **TAStudio** | A piano-roll TAS editor with a greenzone, branches and markers, plus `.fm2` / `.bk2` / `.fcm` / `.fmv` / `.vmv` import |
+| **Ghost racing** (in development for v3.8.0) | Race a recorded run beside yours, frame for frame, with no network; same-seed challenges as files, and an optional online service |
 | **Debugger** | Conditional breakpoints, watchpoints, a hex editor, RAM search, a callstack, DMC and controller-port views, an opt-in guest 6502 profiler, `.dbg` source maps, editable palette, nametable, CHR and OAM, and live PRG/CHR-ROM edits recorded as a BPS patch |
 | **Video and audio** | NTSC composite filtering (with an optional board-level output stage), a CRT shader stack, HD packs with OGG audio, `.pal` palettes, a generated NTSC palette, TV decoder-matrix palette presets, and an NSF / NSFe player |
 | **Save states, rewind, run-ahead** | All on the deterministic snapshot path. A movie records the options it was made with (console model, chip revisions, power-on state and more) and the emulation epoch, so a replay is bit-identical whatever the player's settings, and a movie from a version that emulates differently is refused rather than replayed wrong |
@@ -232,6 +233,10 @@ the frontend's unit tests cannot obtain the real config path at all
   the frame, part of the console and byte where two peers first differed
   ([`docs/netplay-session.md`](docs/netplay-session.md)).
 - **RetroAchievements** on desktop, Android, iOS and the libretro core.
+- **Ghost racing** (desktop, in development for v3.8.0): your best run, or any `.rnm`,
+  plays beside you on a second console. It works offline; daily challenges and shared
+  races use the hosted service only if you turn it on
+  ([`docs/ghost-racing.md`](docs/ghost-racing.md)).
 - **Speed and pacing:** 25-300% speed, fast-forward, frame advance, rewind,
   run-ahead, and display-synced, VRR or wall-clock pacing.
 - **Input:** USB gamepads with hot-plug and remapping, turbo, the Four Score,
@@ -447,7 +452,7 @@ detailed in [`docs/architecture.md`](docs/architecture.md) and
 | [Decisions](docs/adr/) | Architecture Decision Records |
 | [Libretro core](docs/libretro/WALKTHROUGH.md) | The RetroArch core and how to set it up |
 | [Accuracy ledger](docs/accuracy-ledger.md) | Every known approximation, with its evidence |
-| [Privacy policy](PRIVACY.md) | What the optional online services (netplay lobby, TURN relay, browser RetroAchievements proxy) receive and keep; also [on the web](https://doublegate.github.io/RustyNES/privacy/) |
+| [Privacy policy](PRIVACY.md) | What the optional online services (netplay lobby, TURN relay, online challenges, browser RetroAchievements proxy) receive and keep; also [on the web](https://doublegate.github.io/RustyNES/privacy/) |
 
 ---
 
@@ -479,7 +484,9 @@ The plan is [`to-dos/ROADMAP.md`](to-dos/ROADMAP.md), with one plan file per
 release in [`to-dos/plans/`](to-dos/plans/README.md), indexed by the
 [v3.1-to-v4.0 line plan](to-dos/plans/v3.1-to-v4.0-line-plan.md). In outline:
 
-- **v3.8.0:** the residuals, and the rest of the console on the MiSTer core.
+- **v3.8.0** (in development): 43 more mapper families, ghost racing, homebrew and TAS
+  tools, sound and Vs. System corrections, and the rest of the console on the MiSTer
+  core.
 - **v3.9.0:** the MiSTer RTL feature freeze and its release-candidate pair.
 - **The hardware release** (the last v3.9.x): the MiSTer core on a SuperStation
   One and the mobile apps on real devices, with the fixes each produces

@@ -170,8 +170,8 @@ cycle-accurate core later replaced.
   again. The desktop version said so only on its console. "Saving is off: load the
   game again" now stays on the bar for as long as it is true.
 - **The About pages were out of date.** The desktop's manual, the command-line help
-  and the Android app named 172 mapper families or AccuracyCoin 141/141; they
-  now say 265 and 147/147. The libretro core's start-up line gave the licence as
+  and the Android app named 172 or "101+" mapper families, or AccuracyCoin 141/141;
+  they now say 265 and 147/147. The libretro core's start-up line gave the licence as
   "version 3 or later", where the whole is version 3 only.
 - **Games with four screens show all four.** A few cartridges and every Vs. System
   cabinet carry extra memory for two more screens, and since v1.0.0 the emulator
@@ -207,9 +207,9 @@ cycle-accurate core later replaced.
   the cartridge's other half on a reset.
 - **Mapper 205**'s fourth block used the third one's CHR-ROM.
 - **Mapper 52** locks its outer bank register when asked, clears it on a reset,
-  and has work RAM where the header declares some, saved only with a battery. Save states of such images with
-  work RAM from v3.7.6 or earlier are refused, because they do not hold it; other
-  mapper 52 states load.
+  and has work RAM where the header declares some, saved only with a battery. Save
+  states of such images with work RAM from v3.7.6 or earlier are refused, because they
+  do not hold it; other mapper 52 states load.
 - **VRC4** boards with more than 256 KiB of CHR-ROM get the chip's ninth bank bit.
   Save states of such images from v3.7.6 or earlier are refused; every other VRC4
   image's load.
@@ -255,9 +255,10 @@ cycle-accurate core later replaced.
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table
   says, 11 dB above a 2A03 pulse (19 dB louder than the mix it had), in cartridges
-  and in NSF files. Saved games were never affected. Older save states
-  that this version can read load and play with sound. While a game keeps that RAM switched off, it
-  can no longer be written, and reads find nothing there.
+  and in NSF files. Saved games were never affected. An older save state that this
+  version reads for other reasons loads and plays with sound; one it refuses stays
+  refused. While a game keeps that RAM switched off, it can no longer be written, and
+  reads find nothing there.
 - **The VRC7 sound chip follows its documentation in three smaller ways:** register
   numbers that do not exist are ignored, the mute bit clears the chip's registers,
   and the test register no longer destroys the envelopes.

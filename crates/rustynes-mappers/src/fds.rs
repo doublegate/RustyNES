@@ -1340,7 +1340,8 @@ impl FdsAudio {
     /// Current channel output sample as `i16`, scaled for the bus's external
     /// mix (`f32::from(sample) / 65536.0`).
     ///
-    /// Output = `wave_sample (0..=63) * volume_gain (clamped to 32) * master`.
+    /// Output = `(wave_sample - 32) * volume_gain * master`: the 6-bit sample
+    /// centred on its middle, the gain clamped to 32.
     /// The level is [`FDS_MIX_SCALE_NUM`] / [`FDS_MIX_SCALE_DEN`].
     #[cfg(feature = "mapper-audio")]
     pub(crate) fn output(&self) -> i16 {
