@@ -8640,9 +8640,11 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
-        // Whatever the tick left behind if not `Connecting`: it may have cleared
-        // the RAM.
-        if connecting && !matches!(phase, crate::wasm_netplay::BrowserNetplayPhase::Connecting) {
+        let cleared_ram = driver.has_cleared_ram();
+        // Asked of the driver, not read off the phase: a connection that failed
+        // before the RAM was cleared leaves the player's save alone, and saving
+        // has to go on.
+        if connecting && cleared_ram {
             emu.release_battery_for_session();
             // Not "was a save bound": after a movie, or a session before this one
             // on the same console, none is, and the player's is as far away.
@@ -14700,6 +14702,8 @@ mod tests {
             &[
                 "!emu.web_save_is_stored()",
                 "driver.tick(nes, local)",
+                "driver.has_cleared_ram()",
+                "if connecting && cleared_ram {",
                 "emu.release_battery_for_session()",
                 "self.netplay_holds_save |= ",
             ],
