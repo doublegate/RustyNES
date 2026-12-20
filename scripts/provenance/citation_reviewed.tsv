@@ -2,7 +2,8 @@
 # Findings of citation_scan.py already triaged (T-PROV-SCAN-EXTEND, v3.8.0): file, emulator, class, reason.
 # The classes are defined in citation_scan.py. This is triage from our own comments, made without
 # opening any emulator's source and offered for human review; it clears nothing. Every `open` line is
-# a question for the maintainer, listed in docs/originality-and-provenance.md section 9.
+# a question for the maintainer, listed in docs/originality-and-provenance.md section 9; the 36 of
+# v3.8.0 were decided on 2026-12-19 (ADR 0055) and left this list when their files were credited.
 # The key is the file and the emulator, so a second citation of the same emulator in a listed file
 # passes unseen.
 crates/rustynes-apu/src/blip_kernel.rs	unnamed	statement	blip_buf, a library, with its licence as the record has it (corrected 2026-12-19, ADR 0054)
@@ -11,40 +12,41 @@ crates/rustynes-apu/src/opll.rs	Nestopia	comparison	the VRC7 patch table checked
 crates/rustynes-apu/src/snapshot.rs	TriCNES	record	prose about code attributed where it lives: apu.rs and frame_counter.rs
 crates/rustynes-apu/tests/opll_spectral.rs	unnamed	statement	emu2413 (MIT), a library; opll.rs is attributed
 crates/rustynes-core/src/bk2_interop.rs	FCEUX	record	mirrors our own movie_interop.rs; .fm2 is a public format (section 9, not listed)
-crates/rustynes-core/src/legacy_movie.rs	BizHawk	comparison	cites Mc2Import.cs for why .mc2 is refused; nothing is implemented from it
-crates/rustynes-core/src/vs_db.rs	MAME	open	DIP defaults and PPU types first compiled from vsnes.cpp; 19 values have no other source; no header, section 1 row or NOTICE entry
-crates/rustynes-core/src/vs_dualsystem.rs	MAME	open	cites vsnes.cpp beside Mesen2; the header names Mesen2 only
+crates/rustynes-core/src/lib.rs	Mesen	comparison	a survey of what emulators do; nothing is implemented from it
+crates/rustynes-core/src/movie_interop.rs	FCEUX	comparison	a constant of the public .fm2 format
 crates/rustynes-cpu/src/bus.rs	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
 crates/rustynes-cpu/src/cpu.rs	TetaNES	comparison	names the counterpart of our master clock, as the analogies classified in #737
-crates/rustynes-cpu/src/cpu.rs	TriCNES	open	the second branch poll is cited to Emulator.cs at a commit; the header names Mesen2 only
-crates/rustynes-frontend/src/config.rs	GeraNES	comparison	a settings group compared with another program's window
-crates/rustynes-frontend/src/config.rs	Mesen	comparison	a settings group compared with another program's window
-crates/rustynes-frontend/src/debugger/replay_panel.rs	GeraNES	open	"modelled on" ReplayWindowUI; the same question as ui_shell.rs
-crates/rustynes-frontend/src/debugger/tastudio_panel.rs	BizHawk	comparison	the piano-roll layout as a user sees it; the state manager is asked about under greenzone.rs
-crates/rustynes-frontend/src/debugger/tastudio_panel.rs	FCEUX	comparison	the piano-roll layout as a user sees it; the state manager is asked about under greenzone.rs
+crates/rustynes-frontend/src/app.rs	Mesen	record	prose about code attributed where it lives: hdpack.rs
+crates/rustynes-frontend/src/debugger/cpu_panel.rs	FCEUX	comparison	where a label is printed in a listing, a convention ca65 shares
+crates/rustynes-frontend/src/debugger/settings_panel.rs	Mesen	comparison	a settings group compared with another program's window
+crates/rustynes-frontend/src/debugger/tastudio_panel.rs	BizHawk	comparison	the piano-roll layout as a user sees it; the state manager is attributed in greenzone.rs
+crates/rustynes-frontend/src/debugger/tastudio_panel.rs	FCEUX	comparison	the piano-roll layout as a user sees it; the state manager is attributed in greenzone.rs
 crates/rustynes-frontend/src/eq.rs	Mesen	record	decided by the maintainer in the file on 2026-11-08 (section 9, not listed)
-crates/rustynes-frontend/src/tastudio/greenzone.rs	BizHawk	open	"mirrors" PagedStateManager; same v1.7.0 research report as zwinder.rs, which is attributed
-crates/rustynes-frontend/src/tastudio/greenzone.rs	FCEUX	open	"mirrors" the TASEditor greenzone; see the BizHawk line
-crates/rustynes-frontend/src/ui_shell.rs	GeraNES	open	quotes GeraNES identifiers for the menu-gating rules
-crates/rustynes-gamedb/src/game_database.txt	TetaNES	open	a vendored table; NOTICE and section 1 do not name it, and REUSE.toml labels it ours
-crates/rustynes-gamedb/src/lib.rs	TetaNES	open	reads that table; see its line
+crates/rustynes-frontend/src/per_game.rs	Mesen	comparison	a feature named: settings kept per game
+crates/rustynes-frontend/src/symbols.rs	Mesen	comparison	the syntax of a public label-file format
+crates/rustynes-hdpack/src/hd_audio.rs	Mesen	comparison	what a register bit of the public HD-pack format does
 crates/rustynes-libretro/src/abi_tests.rs	unnamed	statement	RetroArch's save.c, a frontend
+crates/rustynes-mappers/src/datach_barcode.rs	FCEUX	statement	says the page's link to FCEUX was not followed
 crates/rustynes-mappers/src/m024_vrc6.rs	Mesen	comparison	history of a mix weight v2.2.7 replaced
 crates/rustynes-mappers/src/m069_sunsoft_fme7.rs	TetaNES	comparison	a DAC table checked against two emulators; its Mesen2 derivation is attributed
-crates/rustynes-mappers/src/m099_vs_system.rs	MAME	open	balonfgt region layout; the header names Mesen2 only
 crates/rustynes-mappers/src/m176_bmc_fk23c.rs	FCEUX	record	a comment block left from before the Coolboy board moved to m268_bmc_coolboy.rs, which is attributed
 crates/rustynes-mappers/src/m224_kt008.rs	FCEUX	statement	says no emulator source was read
 crates/rustynes-mappers/src/m224_kt008.rs	Mesen	statement	says no emulator source was read
-crates/rustynes-mappers/src/mapper.rs	MAME	open	quotes one line of the vsnes.cpp memory map; no header
+crates/rustynes-mappers/src/multicart_discrete.rs	BizHawk	comparison	which of two conventions on the wiki page the code uses
 crates/rustynes-mappers/src/tier.rs	GeraNES	record	the sentences the GeraNES and Mesen2 credits of ADR 0054 rest on
 crates/rustynes-mappers/src/tier.rs	Mesen	record	the sentences the GeraNES and Mesen2 credits of ADR 0054 rest on
-crates/rustynes-ppu/src/ppu.rs	higan/ares	open	the palette backdrop override "mirrors" the ares output stage; the header does not name ares
 crates/rustynes-test-harness/src/bin/trace_frame_counter_irq.rs	Mesen	comparison	a trace label that follows the oracle's parity convention
+crates/rustynes-test-harness/src/bin/validate_sub_test_rom.rs	Mesen	comparison	a command-line option of the oracle
+crates/rustynes-test-harness/src/nestest.rs	Nintendulator	comparison	the format of the public nestest log
 crates/rustynes-test-harness/tests/dma_timing_pin.rs	Mesen	record	prose about code attributed where it lives: apu.rs and rustynes-core/src/bus.rs
 crates/rustynes-test-harness/tests/dma_timing_pin.rs	TriCNES	record	prose about code attributed where it lives: apu.rs and rustynes-core/src/bus.rs
+crates/rustynes-test-harness/tests/extra_scanlines.rs	Mesen	record	prose about code attributed where it lives: ppu.rs
 crates/rustynes-test-harness/tests/irq_trace_fixture.rs	Mesen	comparison	an environment variable of our own oracle script
+crates/rustynes-test-harness/tests/mmc3_r1r2_phase_probe.rs	higan/ares	comparison	asks where another filter's output could differ; nothing is implemented from it
+crates/rustynes-test-harness/tests/ppu_state_trace_fixture.rs	Mesen	comparison	an event of the oracle's Lua interface
 crates/rustynes-test-harness/tests/vs_dualsystem.rs	MAME	record	describes vs_dualsystem.rs; its MAME question is listed there
 crates/rustynes-test-harness/tests/vs_dualsystem.rs	Mesen	record	describes vs_dualsystem.rs; its MAME question is listed there
+docs/STATUS.md	FCEUX	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	GeraNES	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	MAME	record	the status log: release notes and feature lists about code attributed where it lives
 docs/STATUS.md	Mesen	record	the status log: release notes and feature lists about code attributed where it lives
@@ -54,23 +56,21 @@ docs/STATUS.md	TriCNES	record	the status log: release notes and feature lists ab
 docs/STATUS.md	puNES	record	the status log: release notes and feature lists about code attributed where it lives
 docs/accuracy-ledger.md	Mesen	record	prose about code attributed where it lives: length.rs
 docs/accuracy-ledger.md	TetaNES	record	prose about code attributed where it lives: length.rs
-docs/adr/0002-irq-timing-coordination.md	Mesen	open	introduces an excerpt of NesCpu::MemoryRead; not in the record
-docs/adr/0002-irq-timing-coordination.md	unnamed	record	the excerpt the Mesen line asks about
 docs/adr/0006-vrc7-audio-landed.md	Mesen	record	prose about code attributed where it lives: opll.rs (emu2413, which Mesen2 vendors)
 docs/adr/0006-vrc7-audio-landed.md	unnamed	record	prose about code attributed where it lives: opll.rs (emu2413)
 docs/adr/0007-dmc-get-put-scheduler.md	Mesen	record	prose about code attributed where it lives: apu.rs and rustynes-core/src/bus.rs
 docs/adr/0008-tas-movie-format.md	FCEUX	comparison	public format specification or feature named in a reference list
-docs/adr/0008-tas-movie-format.md	Mesen	open	says the StartPoint enum follows a Mesen2 type ("structural reference only"); movie.rs is not in the record
 docs/adr/0008-tas-movie-format.md	TetaNES	comparison	public format specification or feature named in a reference list
+docs/adr/0010-lua-scripting-engine.md	FCEUX	comparison	a design that the decision rejects
+docs/adr/0013-composable-shader-stack.md	GeraNES	record	"inspired by ShaderPass"; its code is attributed in shader_pass.rs
 docs/adr/0014-hd-pack-conditions-and-backgrounds.md	Mesen	record	prose about code attributed where it lives: hdpack.rs
-docs/adr/0016-host-mediated-script-ipc.md	BizHawk	open	says the script IPC is "modelled on" CommLuaLibrary.cs; its code is not in the record
 docs/adr/0018-hd-pack-real-mesen-format.md	Mesen	record	prose about code attributed where it lives: hdpack.rs
 docs/adr/0029-one-clock-every-cycle-timebase.md	Mesen	record	prose about code attributed where it lives: rustynes-cpu/src/bus.rs
 docs/adr/0030-accuracycoin-ale-read-hybrid-addresses-octal-latch.md	Mesen	record	prose about code attributed where it lives: ppu.rs
 docs/adr/0030-accuracycoin-ale-read-hybrid-addresses-octal-latch.md	TriCNES	record	prose about code attributed where it lives: ppu.rs
 docs/adr/0030-accuracycoin-ale-read-hybrid-addresses-octal-latch.md	higan/ares	comparison	named beside Mesen2 in a survey of how emulators behave
 docs/adr/0030-accuracycoin-ale-read-hybrid-addresses-octal-latch.md	unnamed	record	prose about code attributed where it lives: ppu.rs
-docs/adr/0031-game-db-must-not-override-mapper-controlled-state.md	TetaNES	record	names the vendored game database, asked about under game_database.txt
+docs/adr/0031-game-db-must-not-override-mapper-controlled-state.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
 docs/adr/0033-cpu-2a03-revision-dma-frontier.md	Mesen	record	prose about code attributed where it lives: apu.rs and rustynes-core/src/bus.rs
 docs/adr/0033-cpu-2a03-revision-dma-frontier.md	TriCNES	record	prose about code attributed where it lives: apu.rs and rustynes-core/src/bus.rs
 docs/adr/0033-cpu-2a03-revision-dma-frontier.md	higan/ares	comparison	named beside Mesen2 in a survey of how emulators behave
@@ -85,7 +85,11 @@ docs/adr/0049-a-debug-adapter-over-the-headless-core.md	Mesen	record	prose about
 docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md	GeraNES	record	the decision itself
 docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md	Mesen	record	the decision itself
 docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md	puNES	record	the decision itself
-docs/agents/architecture-primer.md	TetaNES	record	names the vendored game database, asked about under game_database.txt
+docs/adr/0055-what-our-text-names-is-credited.md	FCEUX	record	the decision that credits the code where it lives
+docs/adr/0055-what-our-text-names-is-credited.md	GeraNES	record	the decision that credits the code where it lives
+docs/adr/0055-what-our-text-names-is-credited.md	MAME	record	the decision that credits the code where it lives
+docs/adr/0055-what-our-text-names-is-credited.md	Mesen	record	the decision that credits the code where it lives
+docs/agents/architecture-primer.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
 docs/agents/mister-cosim.md	NES_MiSTer	statement	file names of the MiSTer framework; nothing from the core
 docs/apu-2a03.md	BizHawk	comparison	loudness compared across emulators
 docs/apu-2a03.md	FCEUX	comparison	loudness compared across emulators
@@ -94,7 +98,10 @@ docs/apu-2a03.md	Nestopia	comparison	loudness compared across emulators
 docs/apu-2a03.md	TetaNES	record	prose about code attributed where it lives: length.rs
 docs/apu-2a03.md	higan/ares	comparison	loudness compared across emulators
 docs/apu-2a03.md	puNES	comparison	loudness compared across emulators
+docs/apu-2a03.md	rustico	comparison	loudness levels compared across emulators
+docs/architecture.md	Mesen	record	describes the two-half cycle, attributed in rustynes-cpu/src/bus.rs
 docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	FCEUX	statement	a trace format of our own named after the emulator that reads it
+docs/archive/legacy-v0.8-docs/features/DEBUGGER_DESIGN.md	Mesen	comparison	a feature list of the v0.8 engine, which this code does not contain
 docs/audits/core-audit-report.md	FCEUX	record	an audit report: its method statement and its licence section
 docs/audits/core-audit-report.md	Mesen	record	an audit report: its method statement and its licence section
 docs/audits/core-audit-report.md	Nestopia	record	an audit report: its method statement and its licence section
@@ -118,43 +125,67 @@ docs/audits/v2.9.0-rtl-reaudit.md	unnamed	statement	our sibling core's test benc
 docs/audits/v2.9.2-full-audit-report.md	NES_MiSTer	statement	a method statement: no emulator source opened
 docs/audits/v2.9.9-core-reaudit.md	Mesen	record	the audit behind the v2.9.9 attributions
 docs/audits/v2.9.9-core-reaudit.md	TriCNES	record	the audit behind the v2.9.9 attributions
+docs/audits/v3.2.0-round2-audit-report.md	NES_MiSTer	statement	says that no HDL was accessed
 docs/audits/v3.2.0-round2-audit-report.md	Nestopia	statement	a method statement: no emulator source opened
 docs/audits/v3.2.0-round2-audit-report.md	TriCNES	statement	a method statement: no emulator source opened
 docs/audits/v3.2.0-round2-audit-report.md	higan/ares	statement	a method statement: no emulator source opened
 docs/cartridge-format.md	FCEUX	record	prose about code attributed where it lives: header_editor.rs
-docs/compatibility.md	FCEUX	record	prose about code attributed where it lives: vs_db.rs, still open in section 9
-docs/compatibility.md	MAME	record	prose about code attributed where it lives: vs_db.rs, still open in section 9
-docs/compatibility.md	TetaNES	record	names the vendored game database, asked about under game_database.txt
+docs/compatibility.md	FCEUX	record	prose about code attributed where it lives: vs_db.rs
+docs/compatibility.md	MAME	record	prose about code attributed where it lives: vs_db.rs
+docs/compatibility.md	Mesen	record	why one corruption model was not used; the TriCNES port beside it is attributed in ppu.rs
+docs/compatibility.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
 docs/compatibility.md	TriCNES	record	prose about code attributed where it lives: ppu.rs
+docs/cpu-6502.md	Mesen	comparison	names the counterpart of a documented dummy read
 docs/dev/ARCHITECTURE-DECISIONS.md	Mesen	record	an early planning document that calls the project a port; the ports are in section 1
 docs/dev/ARCHITECTURE-DECISIONS.md	puNES	record	an early planning document that calls the project a port; the ports are in section 1
+docs/digests/analysis/SYNTHESIS-2026-12.md	Mesen	record	quotes a comment of mapper 185, whose history is in section 3
 docs/digests/analysis/SYNTHESIS-2026-12.md	TriCNES	statement	the list of what was not read
 docs/digests/analysis/findings-group-00-2026-07-08-to-08-27.md	Mesen	statement	says not to derive from it
 docs/digests/analysis/findings-group-00-2026-07-08-to-08-27.md	TriCNES	statement	says not to derive from it
-docs/frontend.md	GeraNES	record	describes the replay window, asked about under replay_panel.rs
-docs/frontend.md	TetaNES	record	names the vendored game database, asked about under game_database.txt
+docs/digests/analysis/findings-group-02-2026-10-22-to-12-10.md	MAME	statement	lists the links that were not followed
+docs/digests/analysis/findings-group-02-2026-10-22-to-12-10.md	Mesen	statement	lists the links that were not followed
+docs/digests/analysis/findings-group-02-2026-10-22-to-12-10.md	higan/ares	statement	lists the links that were not followed
+docs/epsm.md	Mesen	comparison	a level that differs from Yamaha's figure, which the code follows
+docs/expansion-audio.md	Mesen	comparison	a level that was recalibrated away from
+docs/frontend.md	BizHawk	record	describes the state manager, attributed in zwinder.rs
+docs/frontend.md	GeraNES	record	describes the replay window, attributed in replay_panel.rs
+docs/frontend.md	Mesen	comparison	a feature named: settings kept per game
+docs/frontend.md	TetaNES	record	names the vendored game database, attributed in game_database.txt
+docs/hd-pack-zelda-troubleshooting.md	Mesen	record	describes the HD-pack code, attributed in hdpack.rs
 docs/history/AGENTS-archive.md	Mesen	record	the old AGENTS.md text on which regions are derived
 docs/history/AGENTS-archive.md	TriCNES	record	the old AGENTS.md text on which regions are derived
 docs/libretro/advanced_features.md	unnamed	statement	RetroArch's save.c, a frontend
+docs/mappers.md	FCEUX	statement	says the page's link to FCEUX was not followed
 docs/mappers.md	GeraNES	record	the sentences the GeraNES and Mesen2 credits of ADR 0054 rest on
 docs/mappers.md	Mesen	record	the sentences the GeraNES and Mesen2 credits of ADR 0054 rest on
 docs/mappers.md	unnamed	statement	RetroArch's save.c, a frontend
+docs/netplay-webrtc.md	GeraNES	record	describes the diagnostics, attributed in netplay_panel.rs and diagnostics.rs
+docs/performance.md	Mesen	comparison	a renderer design that was not used
 docs/performance.md	TetaNES	comparison	profiling notes compared
 docs/ppu-2c02.md	Mesen	record	prose about code attributed where it lives: ppu.rs
 docs/ppu-2c02.md	TriCNES	record	prose about code attributed where it lives: ppu.rs
 docs/ppu-trace-tooling.md	Mesen	statement	a patch to the oracle's own tree, kept outside this repository
 docs/ppu-trace-tooling.md	unnamed	statement	a patch to the oracle's own tree, kept outside this repository
 docs/provenance-failure-postmortem.md	FCEUX	record	the account of the original failure
+docs/provenance-failure-postmortem.md	GeraNES	record	quotes the citations v2.3.0 reworded; the files are credited (ADR 0055)
 docs/provenance-failure-postmortem.md	Mesen	record	the account of the original failure
 docs/provenance-failure-postmortem.md	higan/ares	record	the account of the original failure
 docs/provenance-failure-postmortem.md	puNES	record	the account of the original failure
-docs/release-notes/v2.7.0.md	MAME	record	prose about code attributed where it lives: vs_db.rs, still open in section 9
+docs/release-notes/v2.0.0.md	Mesen	comparison	names the timebase family, as the analogies classified in #737
+docs/release-notes/v2.0.0.md	TetaNES	comparison	names the timebase family, as the analogies classified in #737
+docs/release-notes/v2.0.0.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
+docs/release-notes/v2.7.0.md	MAME	record	prose about code attributed where it lives: vs_db.rs
 docs/scheduler.md	TriCNES	record	prose about code attributed where it lives: rustynes-core/src/bus.rs
-docs/scripting.md	BizHawk	record	describes the script IPC, asked about under ADR 0016
+docs/scripting.md	BizHawk	record	describes the script IPC, attributed in rustynes-script
+docs/scripting.md	FCEUX	comparison	a way to write a script, named for readers who know it
 docs/tooling/oracle-tooling-setup.md	TriCNES	statement	how to build the oracle outside this repository
 docs/tooling/oracle-tooling-setup.md	unnamed	statement	how to build the oracle outside this repository
+docs/user-guide/README.md	FCEUX	comparison	tells a user of another emulator what will be familiar
+docs/user-guide/README.md	Mesen	comparison	tells a user of another emulator what will be familiar
+docs/user-guide/README.md	Nestopia	comparison	tells a user of another emulator what will be familiar
+scripts/accuracycoin-build/build_sub_test_rom.py	Mesen	comparison	a command-line option of the oracle
+scripts/epsm/g3_compare.py	Mesen	comparison	how two recordings of an emulator's output are lined up
 scripts/mesen2_apu_reg_activation_trace.lua	Mesen	comparison	our oracle script labels rows with the parity convention; classified in section 9 for its controller sibling
 scripts/mesen2_dmc_dma_trace.lua	Mesen	comparison	our oracle script labels rows with the parity convention; classified in section 9 for its controller sibling
 scripts/mesen2_frame_counter_irq_trace.lua	Mesen	comparison	our oracle script labels rows with the parity convention; classified in section 9 for its controller sibling
 scripts/mesen2_irq_trace.lua	Mesen	comparison	says which state the Lua API does not expose
-scripts/pgo/run.sh	Mesen	open	"adapted from" buildPGO.sh / PGOHelper; only pgo_trainer.rs is in section 1

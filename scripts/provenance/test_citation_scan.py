@@ -12,6 +12,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -311,6 +312,82 @@ class Scan(unittest.TestCase):
         self.assertLessEqual(
             {(f"crates/x/src/table.{e}", "TetaNES") for e in ("txt", "tsv")}, self.found()
         )
+
+    def test_every_wording_that_says_whose_design_it_is(self) -> None:
+        # A new gap is a new row: (found, the comment).
+        cases = (
+            # As `nsf.rs` puts it, which the first patterns all missed.
+            ({"Mesen", "FCEUX", "rustico"}, "follows the Mesen2 / FCEUX / rustico approach: a"),
+            ({"GeraNES"}, "Following `GeraNES`, the window has two rows."),
+            ({"puNES"}, "The order of the writes followed puNES."),
+            ({"GeraNES"}, "a panel in the style of the `GeraNES` emulator's"),
+            ({"BizHawk"}, "a search in the spirit of `BizHawk`'s own"),
+            ({"Mesen"}, "decays to a fixed value (à la Mesen2's option)"),
+            ({"GeraNES"}, "GeraNES-inspired muted palette"),
+            ({"Mesen"}, "Clean-room analogue of Mesen2's `RecordMovieFrom`."),
+            ({"puNES"}, "extends the drive model, after `puNES`, in cycles"),
+            ({"MAME"}, "Named after the MAME driver."),
+            ({"BizHawk"}, "makes it programmable (the `BizHawk` `TAStudioLuaLibrary` model)"),
+            ({"FCEUX", "BizHawk"}, "a frame at a time (the FCEUX / BizHawk model)"),
+            ({"Mesen"}, 'its own settings, the Mesen2 "per-game config" idea'),
+            ({"GeraNES"}, "Read = blue, write = red (`GeraNES` convention)."),
+            ({"BizHawk"}, "the `BizHawk` atomic-edit pattern"),
+            ({"GeraNES"}, "Reference: `GeraNESApp.EventViewerWindowUI.inl`"),
+            # As `netplay_panel.rs` and `diagnostics.rs` put it: no `::`, and not "mirrors".
+            ({"GeraNES"}, "the session's topology, mirroring `GeraNES`'s `DesyncMonitor`."),
+            ({"GeraNES"}, "a `GeraNES`-style `DesyncMonitor` view"),
+            ({"GeraNES"}, "a mirror of GeraNES' replay window"),
+            ({"BizHawk"}, "A timeline (`BizHawk` `TasBranch`)."),
+            ({"Mesen"}, "a Mesen2-`CallstackManager`-class engine"),
+            ({"Mesen"}, "0 = Horizontal (Mesen2 TaitoX1005)"),
+            ({"Mesen"}, "Mesen2's `HistoryViewer` runs a second emulator"),
+            # At the start of a sentence, in a list, and in the other spelling.
+            ({"GeraNES"}, "Mirroring GeraNES's menu gating."),
+            ({"Mesen"}, "Copy of Mesen2's table."),
+            ({"puNES"}, "After `puNES`, in cycles."),
+            ({"GeraNES"}, "The GeraNES Convention for colours"),
+            ({"Mesen", "FCEUX"}, "mirroring Mesen2 / FCEUX"),
+            ({"BizHawk"}, "modeled on BizHawk's own"),
+            ({"Mesen", "FCEUX", "puNES"}, "mirroring Mesen2, FCEUX, and puNES"),
+            ({"Mesen", "FCEUX"}, "mirroring Mesen2's and `FCEUX`'s"),
+            # An acronym or an underscore in the name.
+            ({"BizHawk"}, "see BizHawk `TAStudioLuaLibrary`"),
+            ({"Mesen"}, "(Mesen2 `NSFMapper`)"),
+            ({"TriCNES"}, "TriCNES's `APU_ChannelTimer_DMC`"),
+            ({"Mesen"}, "(Mesen2 `MMC3_250`)"),
+            ({"GeraNES"}, "`GeraNES` `Mapper089` has it"),
+            ({"GeraNES"}, "GeraNES's **DesyncMonitor** view"),
+            ({"Mesen"}, "`Mesen2` `My.Mapper.cpp`"),
+            # Not about whose design it is.
+            (set(), "Mesen2 models the latch, and so does the console."),
+            (set(), "After 150 ms Mesen2 declares the peer stalled."),
+            (set(), "a follow-up compares it with Mesen2"),
+            (set(), "The model is ours. Mesen2 was not asked."),
+            (set(), "FCEUX agrees. The design is in the wiki."),
+            (set(), "header mirroring (Mesen2/puNES)"),
+            (set(), "Vertical mirroring. Mesen2 agrees."),
+            (set(), "Mesen2 AccuracyCoin results, puNES iNES 233, the MAME RustyNES run"),
+            (set(), "`Mesen2` / `TetaNES` `Nes` agree"),
+            (set(), "`Mesen2` PPUs, FCEUX ROMs and the MAME 2C02 agree"),
+            (set(), "FCEUX reads cpu.p.c and self.reg.h"),
+        )
+        for n, (_, words) in enumerate(cases):
+            self.put(f"crates/x/src/d{n}.rs", f"// {words}\n")
+        found = self.found()
+        for n, (want, words) in enumerate(cases):
+            self.assertEqual({e for f, e in found if f == f"crates/x/src/d{n}.rs"}, want, words)
+
+    def test_a_long_word_does_not_stall_the_scan(self) -> None:
+        # CodeQL on #792: a nested quantifier made this take 2 to the power of the length.
+        for text in (
+            "Mesen2 A0" + "A" * 4000 + "$_",
+            "Mesen2 A0" + "A" * 4000 + "_",
+            "Mesen2" + " " * 4000,
+            "/" * 4000 + "a",
+        ):
+            start = time.monotonic()
+            cs.signals(text)
+            self.assertLess(time.monotonic() - start, 1.0)
 
     def test_a_type_named_only_in_a_comment_is_not_ours(self) -> None:
         self.put("crates/x/src/a.rs", "// like struct FooBar\n\n// Mesen2 `FooBar::DoIt`\n")

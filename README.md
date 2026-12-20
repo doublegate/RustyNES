@@ -540,11 +540,13 @@ RustyNES is distributed under the **[GNU GPL, version 3](LICENSE)**
 (`GPL-3.0-only`).
 
 It is a **derivative work** of GPL-licensed NES emulators: it incorporates code
-derived from **Mesen2** (GPL-3.0-or-later), for 25 mapper files from **GeraNES**
-(GPL-3.0-only), and, for a few subsystems, from
-**puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). The GeraNES-derived
-files are why the whole is version 3 without the "or later" it had from v2.2.9 to
-v3.7.6 ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md)).
+derived from **Mesen2** (GPL-3.0-or-later), for 47 files from **GeraNES**
+(GPL-3.0-only), 22 of them on uncertainty, and, for a few subsystems, from
+**puNES**, **FCEUX** and **Nestopia UE** (GPL-2.0-or-later). As we read the
+licences, two things hold the whole at version 3, without the "or later" it had from
+v2.2.9 to v3.7.6: the files credited to GeraNES, and the Game Genie tables from
+**libretro-database**, whose licence, CC BY-SA 4.0, is compatible with GPL version 3 only ([ADR 0054](docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md),
+[ADR 0055](docs/adr/0055-what-our-text-names-is-credited.md)).
 Every other file keeps its own terms: most of the project's own are
 GPL-3.0-or-later, some add another licence or have a different one. To reuse a
 single file, read its header or its entry in [`REUSE.toml`](REUSE.toml).

@@ -2761,8 +2761,8 @@ bundled catalogs, de-duplicated by code (`codes_for_crcs`):
 
 - `genie_database.tsv` — the small curated starter set;
 - `genie_database_full.tsv` — the **bulk catalog** (~10.8k codes across ~520
-  USA/World games), ingested from the openly-licensed libretro-database Game
-  Genie files and keyed by the **full-file** No-Intro CRC (multiple CRCs per game
+  USA/World games), ingested from libretro-database's Game Genie files
+  (CC BY-SA 4.0, credited in `NOTICE`) and keyed by the **full-file** No-Intro CRC (multiple CRCs per game
   cover the dump revisions); and
 - `genie_database_headerless.tsv` — the **header-excluded re-key**: the same
   ~10.8k bulk codes re-keyed to `rom_crc32` (via the NES 2.0 database's content

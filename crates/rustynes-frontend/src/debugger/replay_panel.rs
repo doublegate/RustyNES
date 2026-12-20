@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the replay window, which the module doc calls "modelled on" its `ReplayWindowUI`. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Replay / TAS window (v1.5.0 "Lens" Workstream C2).
 //!
 //! A dedicated Tools window for the `.rnm` TAS-movie machinery, modelled on

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the session timeline, described below from what Mesen2's `HistoryViewer` does (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Scrubbable full-session timeline over the rewind ring, with
 //! export-last-N-seconds-as-`.rnm` (v1.7.0 "Forge" Workstream D1).
 //!

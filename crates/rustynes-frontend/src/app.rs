@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the replay-interaction lockout (`replayInteractionLocked`, `replayRecordingActive`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! winit `ApplicationHandler` that drives the emulator + render + audio.
 //!
 //! # Frame pacing (v2.8.0 Phase 2 — the display-sync matrix)
@@ -5967,6 +5972,10 @@ impl App {
     /// Behaviour-parity note: the `GeraNES` reference emulator applies an
     /// equivalent replay-interaction lockout (observed as a black-box oracle; no
     /// code derived from it).
+    ///
+    /// Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "Mirrors `GeraNES`
+    /// `replayInteractionLocked` / `replayRecordingActive`." Those are names from its source, so
+    /// "observed as a black-box oracle; no code derived from it" is not established.
     fn replay_interaction_locked(&self) -> bool {
         let (recording, playing) = self.movie_session();
         recording || playing

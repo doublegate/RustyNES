@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the shader-stack editor and its preset bank (`ShaderWindowUI.inl`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 #![allow(
     clippy::cast_lossless,
     clippy::cast_possible_truncation,
@@ -1168,6 +1173,10 @@ fn paint_palette_preview(ui: &mut egui::Ui, base: &[[u8; 3]; 64]) {
 /// v1.2.0 C2 — the composable shader-stack editor + preset bank UI (a
 /// shader-parameter UI in the style of the `GeraNES` reference emulator's,
 /// independently built on egui).
+///
+/// Restored 2026-12-19 (v3.8.0): until v2.3.0 (`be4fbef0`) this read "the composable shader-stack editor + preset
+/// bank UI (mirrors `GeraNES`' `ShaderWindowUI.inl`)". "Independently built" came with v2.3.0
+/// and is not established.
 ///
 /// Lives inside a collapsing header so it does not clutter the Graphics tab.
 /// Every mutation flags `state.apply.shader_stack` so the app rebuilds the live

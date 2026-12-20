@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the expression language, "`ExpressionEvaluator`-style" (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 // The tokenizer's scan cursor (`c`) and the test fixtures (`a`/`b`/`x`/`y`,
 // matching the 6502 register names this module evaluates) are intentionally
 // single-character; the field-reassign pattern is the clearest way to build the

@@ -654,9 +654,108 @@ fn the_text_of_a_header() {
     }
 }
 
-/// ADR 0054 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
+/// What keeps `RustyNES` as a whole at GPL version 3, without "or later", as we read the
+/// licences: whose work it is, and the licence it is here under. Removing an entry means
+/// that nothing of it is left in `crates/`; adding one means telling every document below.
+const HOLDS_THE_WHOLE_AT_V3: &[(&str, &str)] = &[
+    ("GeraNES", "GPL-3.0-only"),
+    ("libretro-database", "CC-BY-SA-4.0"),
+];
+
+/// Where that is explained. Each must have a paragraph with the phrase "hold(s) the whole
+/// at version 3" that names every entry.
+const SAY_WHAT_HOLDS_THE_WHOLE: &[&str] = &[
+    "NOTICE",
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/originality-and-provenance.md",
+    "docs/adr/0054-the-geranes-ports-and-gpl-version-3-only.md",
+    "docs/adr/0055-what-our-text-names-is-credited.md",
+    "to-dos/ROADMAP.md",
+];
+
+#[test]
+fn what_holds_the_whole_at_version_3_is_one_list() {
+    let root = workspace_root();
+    // `REUSE.toml` against the list, both ways.
+    let mut found = BTreeSet::new();
+    for a in reuse_annotations(&root) {
+        let licence = a.licence.as_deref().unwrap_or("");
+        let ours = a.paths.iter().any(|p| p.starts_with("crates/"));
+        if !ours || !(binds_to_v3_only(licence) || licence.contains("CC-BY-SA")) {
+            continue;
+        }
+        let entry = HOLDS_THE_WHOLE_AT_V3
+            .iter()
+            .find(|(who, l)| *l == licence && a.holders.iter().any(|h| h.contains(who)));
+        let (who, _) = entry.unwrap_or_else(|| {
+            panic!(
+                "{:?} ({licence}, {:?}) also keeps the whole at version 3; add it to the list",
+                a.paths, a.holders
+            )
+        });
+        found.insert(*who);
+    }
+    let listed: BTreeSet<&str> = HOLDS_THE_WHOLE_AT_V3.iter().map(|(who, _)| *who).collect();
+    assert_eq!(found, listed, "REUSE.toml and the list");
+    // The documents against the list.
+    for doc in SAY_WHAT_HOLDS_THE_WHOLE {
+        let text = fs::read_to_string(root.join(doc)).expect("read a document");
+        let said: Vec<String> = text
+            .split("\n\n")
+            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|p| {
+                p.contains("hold the whole at version 3")
+                    || p.contains("holds the whole at version 3")
+            })
+            .collect();
+        assert!(!said.is_empty(), "{doc} does not say what holds the whole");
+        for p in &said {
+            for who in &listed {
+                assert!(p.contains(who), "{doc} leaves out {who}: {p}");
+            }
+        }
+    }
+}
+
+/// A vendored data table carries its own licence and holder, and not the project's
+/// default beside them: whoever takes the table alone has it on those terms (ADR 0055,
+/// review of #792). `override` is what keeps the catch-all out whatever the file says.
+#[test]
+fn vendored_tables_carry_only_their_own_licence() {
+    let annotations = reuse_annotations(&workspace_root());
+    let libretro = ["The libretro-database contributors", "2026 DoubleGate"].as_slice();
+    for (file, licence, holders) in [
+        (
+            "crates/rustynes-frontend/src/genie_database_full.tsv",
+            "CC-BY-SA-4.0",
+            libretro,
+        ),
+        (
+            "crates/rustynes-frontend/src/genie_database_headerless.tsv",
+            "CC-BY-SA-4.0",
+            libretro,
+        ),
+        (
+            "crates/rustynes-gamedb/src/game_database.txt",
+            "MIT",
+            ["2021 Luke Petherbridge (TetaNES)"].as_slice(),
+        ),
+    ] {
+        let a = annotations
+            .iter()
+            .rev()
+            .find(|a| a.paths.iter().any(|p| reuse_glob_matches(p, file)))
+            .expect("an annotation");
+        assert_eq!(a.precedence.as_deref(), Some("override"), "{file}");
+        assert_eq!(a.licence.as_deref(), Some(licence), "{file}");
+        assert_eq!(a.holders, holders, "{file}");
+    }
+}
+
+/// ADR 0054 and ADR 0055 (2026-12-19): `GeraNES` is GPL-3.0-only, so a file whose header
 /// credits it is GPL-3.0-only as a whole, in its SPDX line and in `REUSE.toml`,
-/// and no other file says so. The 25 files are counted, because one that lost
+/// and no other file says so. The 47 files are counted, because one that lost
 /// both its credit and its licence would otherwise pass.
 #[test]
 fn every_geranes_derived_file_is_gpl_3_only() {
@@ -692,12 +791,13 @@ fn every_geranes_derived_file_is_gpl_3_only() {
     }
     assert!(
         problems.is_empty(),
-        "ADR 0054:\n  {}",
+        "ADR 0054, ADR 0055:\n  {}",
         problems.join("\n  ")
     );
     assert_eq!(
-        credited, 25,
-        "ADR 0054 credits GeraNES in 25 files; a rewrite the maintainer accepted lowers this"
+        credited, 47,
+        "ADR 0054 credits GeraNES in 25 files and ADR 0055 in 22 more; a rewrite the maintainer \
+         accepted lowers this"
     );
 }
 
@@ -956,7 +1056,7 @@ fn no_crate_over_the_mappers_claims_or_later() {
         crates[at].v3_only_files.push(file);
         placed += 1;
     }
-    assert_eq!(placed, 25, "the files ADR 0054 names");
+    assert_eq!(placed, 47, "the files ADR 0054 and ADR 0055 name");
     let whole = workspace["workspace"]["package"]["license"].as_str();
     assert_eq!(whole, Some("GPL-3.0-only"), "the whole is version 3 only");
     let bad = claims_too_much(&crates);

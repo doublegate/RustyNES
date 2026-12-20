@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Provenance: attributed on uncertainty to Mesen2 (GPL-3.0-or-later): the recipe, "adapted from Mesen2's `buildPGO.sh`/`PGOHelper`" (maintainer's decision, 2026-12-19, ADR 0055).
+# See docs/originality-and-provenance.md (Section 1) and NOTICE.
+
 # v2.8.0 Phase 4 — profile-guided-optimization recipe for the shipping
 # `rustynes` binary, adapted from Mesen2's `buildPGO.sh`/`PGOHelper`
 # (instrument -> train on a ROM sweep at maximum speed -> merge -> rebuild).

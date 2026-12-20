@@ -17,6 +17,7 @@
 # - `precedence = "override"` ignores the file's own text. It is used only on
 #   frozen archive files and NOTICE / licence texts, whose prose quotes other
 #   parties' copyright lines that are not notices of the file itself.
+#   Also on the vendored data tables, which carry their own licence alone.
 #
 # Provenance and evidence: NOTICE, tests/roms/LICENSES.md,
 # docs/originality-and-provenance.md, and the per-class comments below.
@@ -165,11 +166,11 @@ SPDX-FileComment = "Adapted from the Contributor Covenant 2.0 (https://www.contr
 #    file. Code derived from a GPL-2.0-or-later or GPL-3.0-or-later upstream
 #    (Mesen2, puNES, FCEUX, Nestopia UE, CRT-Royale) is carried under
 #    GPL-3.0-or-later, which those licences permit, so the expression stays
-#    `GPL-3.0-or-later`. GeraNES is GPL-3.0-only, and so is every file with
-#    a board from it (ADR 0054). Code derived from an upstream under any other
+#    `GPL-3.0-or-later`. GeraNES is GPL-3.0-only, and so is every file
+#    credited to it (ADR 0054, ADR 0055). Code derived from an upstream under any other
 #    licence keeps that licence's terms next to the GPL, so the expression is
 #    `GPL-3.0-or-later AND <upstream>`: ISC (ares), MIT (TriCNES, emu2413,
-#    Lua, TetaNES, BizHawk) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
+#    Lua, TetaNES, BizHawk, rustico) and LGPL-2.1-or-later (blip_buf; the LGPL's option to convert to
 #    the GPL has never been exercised by any recorded act, so it is not
 #    assumed). The upstream licence is also named, in parentheses, in the
 #    SPDX-FileComment; the test
@@ -181,9 +182,7 @@ SPDX-FileComment = "Adapted from the Contributor Covenant 2.0 (https://www.contr
 path = [
   "crates/rustynes-apu/src/frame_counter.rs",
   "crates/rustynes-core/src/input_device.rs",
-  "crates/rustynes-core/src/vs_dualsystem.rs",
   "crates/rustynes-cpu/src/bus.rs",
-  "crates/rustynes-cpu/src/cpu.rs",
   "crates/rustynes-dap/src/debuginfo/cc65.rs",
   "crates/rustynes-frontend/src/debugger/source_map.rs",
   "crates/rustynes-hdpack/src/hdpack.rs",
@@ -192,7 +191,6 @@ path = [
   "crates/rustynes-mappers/src/m019_namco163.rs",
   "crates/rustynes-mappers/src/m035_jy_asic.rs",
   "crates/rustynes-mappers/src/m085_vrc7.rs",
-  "crates/rustynes-mappers/src/m099_vs_system.rs",
   "crates/rustynes-mappers/src/m176_bmc_fk23c.rs",
   "crates/rustynes-mappers/src/m513_sachen_9602.rs",
   "crates/rustynes-mappers/src/mmc3_clones.rs",
@@ -207,8 +205,8 @@ SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later), as the
 
 # The mapper files ported from GeraNES, which is GPL-3.0-only (ADR 0054,
 # 2026-12-19). A file that mixes such a board with others is GPL-3.0-only as a
-# whole. The holder is the account GeraNES is published under: its own copyright
-# line was not read, because no GeraNES file was opened for this.
+# whole. Holder from GeraNES's top-level LICENSE (read 2026-12-19 through the
+# GitHub API; until then the account name "gracioni" stood here).
 [[annotations]]
 path = [
   "crates/rustynes-mappers/src/homebrew_boards.rs",
@@ -226,7 +224,7 @@ path = [
   "crates/rustynes-mappers/src/multicart_discrete.rs",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2026 Geraldo Racioni Neto (GeraNES)", "Sour et al. (Mesen2 / MesenCE)"]
 SPDX-License-Identifier = "GPL-3.0-only"
 SPDX-FileComment = "Contains mappers ported from GeraNES (GPL-3.0-only) and Mesen2 (GPL-3.0-or-later), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
 
@@ -238,7 +236,7 @@ path = [
   "crates/rustynes-mappers/src/m179_hengedianzi.rs",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2026 Geraldo Racioni Neto (GeraNES)"]
 SPDX-License-Identifier = "GPL-3.0-only"
 SPDX-FileComment = "Contains a mapper ported from GeraNES (GPL-3.0-only), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
 
@@ -254,9 +252,183 @@ path = [
   "crates/rustynes-mappers/src/waixing.rs",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "gracioni (GeraNES)", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2026 Geraldo Racioni Neto (GeraNES)", "Sour et al. (Mesen2 / MesenCE)", "FHorse (puNES)"]
 SPDX-License-Identifier = "GPL-3.0-only"
 SPDX-FileComment = "Contains mappers ported from GeraNES (GPL-3.0-only), Mesen2 (GPL-3.0-or-later) and puNES (GPL-2.0-or-later), as the Provenance header states. GPL-3.0-only as a whole (ADR 0054)."
+
+# Decided on 2026-12-19 (ADR 0055): our own comments or plans name a source, and
+# whether the code follows it is not recorded, unless the comment says derived.
+# Holders: GeraNES, rustico and MAME from their LICENSE / COPYING / README, read
+# that day through the GitHub API. No source file was opened.
+[[annotations]]
+path = [
+  "crates/rustynes-frontend/src/app.rs",
+  "crates/rustynes-frontend/src/config.rs",
+  "crates/rustynes-frontend/src/debugger/mapper_panel.rs",
+  "crates/rustynes-frontend/src/debugger/netplay_panel.rs",
+  "crates/rustynes-netplay/src/diagnostics.rs",
+  "crates/rustynes-frontend/src/debugger/event_panel.rs",
+  "crates/rustynes-frontend/src/debugger/hd_pixel_panel.rs",
+  "crates/rustynes-frontend/src/debugger/input_miniatures_panel.rs",
+  "crates/rustynes-frontend/src/debugger/replay_panel.rs",
+  "crates/rustynes-frontend/src/debugger/settings_panel.rs",
+  "crates/rustynes-frontend/src/icons.rs",
+  "crates/rustynes-frontend/src/shader_pass.rs",
+  "crates/rustynes-frontend/src/ui_shell.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2026 Geraldo Racioni Neto (GeraNES)"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-FileComment = "A feature of this file is attributed on uncertainty to GeraNES (GPL-3.0-only), as the Provenance header states. GPL-3.0-only as a whole (ADR 0055)."
+
+[[annotations]]
+path = [
+  "crates/rustynes-mappers/src/m038_bitcorp38.rs",
+  "crates/rustynes-mappers/src/m041_caltron41.rs",
+  "crates/rustynes-mappers/src/m079_ave_nina03_06.rs",
+  "crates/rustynes-mappers/src/m089_sunsoft2.rs",
+  "crates/rustynes-mappers/src/m093_sunsoft3r.rs",
+  "crates/rustynes-mappers/src/m113_ave_nina006.rs",
+  "crates/rustynes-mappers/src/m232_camerica_bf9096.rs",
+  "crates/rustynes-mappers/src/m240_cne_multicart.rs",
+  "crates/rustynes-mappers/src/m241_bxrom241.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2026 Geraldo Racioni Neto (GeraNES)"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-FileComment = "Attributed on uncertainty to GeraNES (GPL-3.0-only), against whose source the mapper was checked, as the Provenance header states. GPL-3.0-only as a whole (ADR 0055)."
+
+[[annotations]]
+path = [
+  "crates/rustynes-mappers/src/bmc_simple.rs",
+  "crates/rustynes-mappers/src/m136_sachen_3011.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Derived from Mesen2 (GPL-3.0-or-later), as the file's Provenance header states (recorded 2026-12-19)."
+
+[[annotations]]
+path = [
+  "crates/rustynes-test-harness/tests/fast_dotloop_diff.rs",
+  "crates/rustynes-mappers/src/m042_fds_conv_bio_miracle.rs",
+  "crates/rustynes-mappers/src/m050_fds_conv_smb2j.rs",
+  "crates/rustynes-core/src/movie.rs",
+  "crates/rustynes-frontend/src/debugger/access_counter.rs",
+  "crates/rustynes-frontend/src/debugger/callstack.rs",
+  "crates/rustynes-frontend/src/debugger/expr.rs",
+  "crates/rustynes-frontend/src/history_viewer.rs",
+  "crates/rustynes-mappers/src/m080_taito_x1_005.rs",
+  "scripts/pgo/run.sh",
+  "docs/adr/0002-irq-timing-coordination.md",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Attributed on uncertainty to Mesen2 (GPL-3.0-or-later), as the file's Provenance header states; ADR 0002 carries a short excerpt of NesCpu.cpp, marked there."
+
+[[annotations]]
+path = "crates/rustynes-mappers/src/nsf.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "The FCEUX team", "2024 zeta0134 (rustico)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "The NSF driver's design is attributed on uncertainty to Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and rustico (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = [
+  "crates/rustynes-core/src/vs_dualsystem.rs",
+  "crates/rustynes-mappers/src/m099_vs_system.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "1997-2026 MAMEdev and contributors (MAME)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later); the memory map is attributed on uncertainty to MAME (GPL-2.0-or-later as a whole), as the file's Provenance header states."
+
+[[annotations]]
+path = [
+  "crates/rustynes-core/src/vs_db.rs",
+  "crates/rustynes-mappers/src/mapper.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "1997-2026 MAMEdev and contributors (MAME)"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileComment = "Attributed on uncertainty to MAME (GPL-2.0-or-later as a whole), as the file's Provenance header states."
+
+[[annotations]]
+path = "crates/rustynes-cpu/src/cpu.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later); a branch's second interrupt poll is attributed on uncertainty to TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-apu/src/dmc.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2025 Chris Siebert (TriCNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "The byte timer's re-enable phase is attributed on uncertainty to TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = [
+  "crates/rustynes-core/src/legacy_movie.rs",
+  "crates/rustynes-frontend/src/tastudio/mod.rs",
+  "crates/rustynes-frontend/src/basic_bot.rs",
+  "crates/rustynes-frontend/src/input_macros.rs",
+  "crates/rustynes-script/src/tastudio.rs",
+  "crates/rustynes-script/src/types.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "BizHawk team"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "Attributed on uncertainty to BizHawk (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-frontend/src/tastudio/greenzone.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "BizHawk team", "The FCEUX team"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "The greenzone's design is attributed on uncertainty to BizHawk (MIT) and FCEUX (GPL-2.0-or-later), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = [
+  "crates/rustynes-script/src/lib.rs",
+  "crates/rustynes-script/src/mlua_backend.rs",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "The FCEUX team", "BizHawk team"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "The Lua API is attributed on uncertainty to Mesen2 (GPL-3.0-or-later), FCEUX (GPL-2.0-or-later) and BizHawk (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+[[annotations]]
+path = "crates/rustynes-gamedb/src/lib.rs"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "2021 Luke Petherbridge (TetaNES)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
+SPDX-FileComment = "Reads the correction table vendored from TetaNES (MIT OR Apache-2.0, taken under MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+
+# The vendored tables carry their own licence and nothing else, so that someone who
+# takes one alone sees only its terms (`vendored_tables_carry_only_their_own_licence`).
+[[annotations]]
+path = "crates/rustynes-gamedb/src/game_database.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2021 Luke Petherbridge (TetaNES)"
+SPDX-License-Identifier = "MIT"
+SPDX-FileComment = "Vendored from TetaNES (MIT OR Apache-2.0, taken under MIT), as its header says, with corrections by RustyNES under the same licence; the MIT notice is reproduced in NOTICE."
+
+# libretro-database's LICENSE is CC BY-SA 4.0 since 2024-08-25 (48ebfeef), before
+# these tables were made (2026-07-11); read 2026-12-19. Its README says the cheats
+# are "collected from any available source on the web", so who first wrote each
+# entry is not established. The CRC32 keys come from No-Intro's DAT and, in the
+# headerless table, from nes20db.xml, which states no licence.
+[[annotations]]
+path = [
+  "crates/rustynes-frontend/src/genie_database_full.tsv",
+  "crates/rustynes-frontend/src/genie_database_headerless.tsv",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["The libretro-database contributors", "2026 DoubleGate"]
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+SPDX-FileComment = "Game Genie codes and effect names from the cheat files of libretro-database (CC-BY-SA-4.0), re-keyed and categorised by RustyNES. CC BY-SA 4.0 allows adapted material under GPL version 3, which is how the whole carries them."
 
 # The Bisqwit NTSC filter: its coefficient tables were ported verbatim from
 # Bisqwit's C by way of Mesen2's BisqwitNtscFilter, so both are holders. A
@@ -274,9 +446,9 @@ SPDX-FileComment = "Bisqwit composite-NTSC filter; coefficient tables ported ver
 [[annotations]]
 path = "crates/rustynes-ppu/src/ppu.rs"
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
-SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
-SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)", "2004-2025 ares team, Near et al (ares)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND MIT AND ISC"
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT); the palette backdrop override is attributed on uncertainty to ares (ISC), as the file's Provenance header states; the notices are reproduced in NOTICE."
 
 # TetaNES (lukexor/tetanes) ships LICENSE-MIT and LICENSE-APACHE at its top
 # level (read 2026-12-12, MD-5 top-level metadata); RustyNES takes the
@@ -325,9 +497,9 @@ SPDX-FileComment = "Attributed on uncertainty to FCEUX's iNesHeaderEditor.cpp (G
 [[annotations]]
 path = "crates/rustynes-core/src/bus.rs"
 precedence = "aggregate"
-SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)"]
+SPDX-FileCopyrightText = ["2025-2026 DoubleGate", "Sour et al. (Mesen2 / MesenCE)", "2025 Chris Siebert (TriCNES)", "1997-2026 MAMEdev and contributors (MAME)"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND MIT"
-SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
+SPDX-FileComment = "Contains code derived from Mesen2 (GPL-3.0-or-later) and models ported from TriCNES (MIT); the Vs. shared-RAM model is attributed on uncertainty to MAME (GPL-2.0-or-later as a whole), as the file's Provenance header states; the MIT notice is reproduced in NOTICE."
 
 # Attributed on uncertainty at the maintainer's direction (2026-12-13, v3.7.4,
 # T-PROV-RESAMPLER). ares's licence is ISC, confirmed again from its top-level

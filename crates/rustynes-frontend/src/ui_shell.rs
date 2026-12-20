@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Provenance: attributed on uncertainty to GeraNES (GPL-3.0-only): the menu-gating rules (`MenuUI.inl`, `netplayRomChangeRestricted`, `replayInteractionLocked`, `replayRecordingActive`, `isNetplaySpeedRestricted`); until v2.3.0 (`be4fbef0`) the comments below named its source files and identifiers, and that wording is restored beside the present one. This is why the file is GPL-3.0-only (maintainer's decision, 2026-12-19, ADR 0055). See docs/originality-and-provenance.md (Section 1)
+// and NOTICE for the derivation record.
+
 //! Always-on desktop UX shell (v1.0.0).
 //!
 //! This module owns the persistent egui chrome that frames the NES image
@@ -585,6 +590,10 @@ impl UiShell {
         // from the live frame state, mirroring the `GeraNES` reference
         // emulator's menu-gating behavior:
         //
+        // (Restored 2026-12-19 (v3.8.0): until v2.3.0, `be4fbef0`, this comment read "mirroring GeraNES
+        // `MenuUI.inl`", "Open ROM / Open Recent (GeraNES `netplayRomChangeRestricted`)" and
+        // "(GeraNES `replayInteractionLocked` / `replayRecordingActive`)".)
+        //
         // - `rom_change_restricted`: while a netplay session is active the
         //   loaded ROM must not change under the rollback session — disables
         //   Open ROM / Open Recent (the `GeraNES` reference emulator restricts
@@ -755,6 +764,8 @@ impl UiShell {
                         // movie is recording (rewrites the recording) OR playing
                         // back (desyncs playback). Mirrors the `GeraNES`
                         // reference emulator's replay recording/interaction lockout.
+                        // (Restored 2026-12-19 (v3.8.0): until v2.3.0 "Mirrors GeraNES
+                        // `replayRecordingActive` / `replayInteractionLocked`.")
                         if accel_enabled(
                             ui,
                             load_interactive,
@@ -1803,7 +1814,8 @@ impl UiShell {
                     // (H1) Opening the Netplay panel is locked while a replay
                     // (TAS movie) owns the session. Mirrors the `GeraNES`
                     // reference emulator's Netplay gating (no replay-interaction
-                    // lockout active).
+                    // lockout active). (Restored 2026-12-19 (v3.8.0): until v2.3.0 "Mirrors GeraNES
+                    // Netplay gating (`!replayInteractionLocked`).")
                     #[cfg(not(target_arch = "wasm32"))]
                     if ui
                         .add_enabled(
