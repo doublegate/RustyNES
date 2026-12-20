@@ -194,7 +194,9 @@ cycle-accurate core later replaced.
 - **Every Vs. System game has the cabinet's 2 KiB of extra memory.** It was there
   only for some games, and on the main Vs. board only while a register bit was set.
   A game marked as having a battery saves these 2 KiB. Older save states and battery
-  files load; of a longer file, the first 2 KiB are used.
+  files load.
+- **The two halves of a Vs. DualSystem take turns with the memory they share,** as
+  the cabinet makes them. Both could reach it at any time. The games play the same.
 - **Mapper 85 (VRC7) games play their FM music.** It was silent in every release
   since v1.0.0: the register bit that keeps the cartridge's RAM writable was read
   as the one that mutes the sound. The chip is now as loud as NESdev's level table

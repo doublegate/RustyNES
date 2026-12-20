@@ -746,11 +746,8 @@ pub trait Mapper: Send {
     /// since the last drain, in order — by APPENDING into `dst` (never
     /// clearing it first). The wrapper replays them into the partner's
     /// copy ([`Self::apply_vs_dual_wram_write`]), which is what makes the
-    /// RAM behave as ONE simultaneously-shared memory (MAME's model;
-    /// nesdev also documents a `$4016`-bit-1 access mux, but MAME — where
-    /// the four `DualSystem` games verifiably run — shares the RAM
-    /// unconditionally, and Balloon Fight's boot handshake requires the
-    /// partner to see writes made while the mux would deny it access).
+    /// RAM behave as ONE memory. Which console may reach it, and when, is the
+    /// bus's to say (v3.8.0): the board sees only the accesses that get through.
     ///
     /// Implementations MUST drain their internal log via `Vec::drain`
     /// (or equivalent) rather than replacing it, so the log's own

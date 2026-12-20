@@ -520,6 +520,30 @@ mod tests {
         );
     }
 
+    /// A Vs. System gives an MMC1 image 2 KiB where v3.7.6 gave it 8 (v3.8.0). The
+    /// player's 8 KiB file still loads, and is written back at its size with what
+    /// the game can no longer reach as it was.
+    #[test]
+    fn a_v3_7_6_vs_mmc1_save_loads_and_keeps_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = rom(true);
+        (bytes[6], bytes[7]) = (0x12, 0x01); // MMC1, battery; Vs. System
+        let mut nes = Nes::from_rom(&bytes).unwrap();
+        assert!(nes.is_vs_system());
+        let path = sav_path(dir.path(), nes.rom_sha256());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let v376: Vec<u8> = (0..0x2000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &v376).unwrap();
+        let mut save = BatterySave::attach(&mut nes, dir.path()).unwrap().unwrap();
+        assert!(!save.flush(&mut nes, true).unwrap(), "nothing changed yet");
+        nes.run_frame();
+        nes.run_frame();
+        assert!(save.flush(&mut nes, true).unwrap());
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!(written[0], 0xA5, "the program ran");
+        assert_eq!(written[2..], v376[2..]);
+    }
+
     /// Both EEPROMs reach the `.sav` and come back in the next session:
     /// the 384-byte image, the cartridge X24C01's cells after the 24C02's.
     /// (That the bus reads and writes those cells is pinned in the mapper's

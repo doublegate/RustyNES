@@ -499,6 +499,8 @@ pub struct SystemBus {
     /// wrapper, so marking every write dirty (not just changed ones) is
     /// correct, if conservatively named.
     vs_4016_bit1_dirty: bool,
+    /// v3.8.0 — the cycle of that write.
+    vs_4016_cycle: u64,
     /// Optional non-standard input-device overlay per port (`$4016`/`$4017`).
     /// When a port has `Some(device)`, [`Self::read_port`] returns that
     /// device's byte instead of the standard controller / Four Score serial
@@ -550,10 +552,9 @@ pub struct SystemBus {
     four_screen_on: bool,
     /// Where four screens come from on this machine, found at power-on.
     four_screen_source: FourScreenSource,
-    /// v3.8.0 — the 2 KiB of RAM at `$6000-$7FFF` of a Vs. System's CPU board.
-    /// `Some` on every Vs. image but mapper 99's, whose board model has it (and
-    /// shares it between the CPUs of a `DualSystem`). See [`Self::fit_vs_ram`].
-    vs_ram: Option<Box<VsRam>>,
+    /// v3.8.0 — who answers `$6000-$7FFF` on a Vs. System. See
+    /// [`Self::fit_vs_ram`].
+    vs_ram: VsRamSite,
     /// v1.1.0 beta.2 (T-110-C3) — event-viewer log (this frame's CPU-write
     /// events). Output-only; populated only while `event_logging`, cleared per
     /// frame. Gated on `debug-hooks` so the default hot path is untouched.
@@ -1097,6 +1098,7 @@ impl SystemBus {
             vs_external_irq: false,
             vs_4016_bit1: false,
             vs_4016_bit1_dirty: false,
+            vs_4016_cycle: 0,
             expansion_device: [None, None],
             // v2.3.6: ON by default. See `set_zapper_temporal_light` — the frame
             // model made a Duck Hunt hit impossible.
@@ -1108,7 +1110,7 @@ impl SystemBus {
             four_screen_ram: Box::new([0; 0x0800]),
             four_screen_on: false,
             four_screen_source: FourScreenSource::None,
-            vs_ram: None,
+            vs_ram: VsRamSite::Elsewhere,
             #[cfg(feature = "debug-hooks")]
             events: alloc::vec::Vec::new(),
             #[cfg(feature = "debug-hooks")]
@@ -2004,7 +2006,9 @@ impl SystemBus {
                 self.mapper.apu_window_peek(addr).unwrap_or(self.open_bus)
             }
             0x4000..=0x4014 | 0x4018..=0x401F => self.open_bus,
-            0x6000..=0x7FFF if let Some(ram) = &self.vs_ram => ram[usize::from(addr) % VS_RAM_LEN],
+            0x6000..=0x7FFF if self.vs_ram.is_fitted() => {
+                self.vs_ram_read(addr).unwrap_or(self.open_bus)
+            }
             0x4020..=0xFFFF => {
                 // Mirror the production read path so the debugger hex viewer
                 // shows the byte the CPU would see: compose the same
@@ -2674,7 +2678,13 @@ impl SystemBus {
                     0xFF
                 }
             }
-            0x6000..=0x7FFF if self.vs_ram.is_some() => 0,
+            0x6000..=0x7FFF if self.vs_ram.is_fitted() => {
+                if self.vs_ram_answers() {
+                    0
+                } else {
+                    0xFF
+                }
+            }
             _ if (addr < 0x8000 || self.prg_may_unmap) && self.mapper.cpu_read_unmapped(addr) => {
                 0xFF
             }
@@ -2985,10 +2995,22 @@ impl SystemBus {
         }
     }
 
+    /// v3.8.0 — the cycle of the last `$4016` write.
+    #[must_use]
+    pub const fn vs_4016_cycle(&self) -> u64 {
+        self.vs_4016_cycle
+    }
+
     /// v2.0.0 beta.5 (Vs. `DualSystem`): provision the mapper-99 shared 2 KiB
     /// WRAM window (`$6000-$7FFF`). Wrapper-only; no-op on other boards.
     pub fn enable_vs_dual_wram(&mut self) {
         self.mapper.enable_vs_dual_wram();
+        if self.cart.mapper_id == 99 {
+            self.vs_ram = VsRamSite::Shared(VsRamOwner {
+                is_sub: self.vs_is_sub,
+                out1: [(0, false); 3],
+            });
+        }
     }
 
     /// v2.0.0 beta.5 (Vs. `DualSystem`): mark the mapper as the SUB
@@ -3730,7 +3752,7 @@ impl SystemBus {
             save_state::write_section(out, save_state::tag::NT4, RAM_SECTION_VERSION, ram);
         }
         // v3.8.0: and a Vs. System's own RAM.
-        if let Some(ram) = &self.vs_ram {
+        if let VsRamSite::Bus(ram) = &self.vs_ram {
             save_state::write_section(
                 out,
                 save_state::tag::VSR,
@@ -4066,7 +4088,7 @@ impl SystemBus {
             // readable registers don't double-fire.)
             0x4000..=0x401F => false,
             // The Vs. System's own RAM.
-            0x6000..=0x7FFF if self.vs_ram.is_some() => true,
+            0x6000..=0x7FFF if self.vs_ram.is_fitted() => self.vs_ram_answers(),
             // Cartridge space: mapper-dependent.
             _ => !self.mapper.cpu_read_unmapped(src_addr),
         };
@@ -4541,7 +4563,9 @@ impl SystemBus {
                 let base = (self.open_bus & 0xE0) | self.read_port(1);
                 self.vs_overlay_4017(base)
             }
-            0x6000..=0x7FFF if let Some(ram) = &self.vs_ram => ram[usize::from(addr) % VS_RAM_LEN],
+            0x6000..=0x7FFF if self.vs_ram.is_fitted() => {
+                self.vs_ram_read(addr).unwrap_or(self.open_bus)
+            }
             0x4020..=0xFFFF => {
                 // `$8000-$FFFF` asks only a board that can leave it undriven
                 // (`prg_may_unmap`, v3.2.0): PRG-ROM fetches are the hottest
@@ -4713,6 +4737,55 @@ type FourScreenRam = [u8; 0x0800];
 /// The RAM at `$6000-$7FFF` of a Vs. System, mirrored across the window.
 const VS_RAM_LEN: usize = 0x0800;
 type VsRam = [u8; VS_RAM_LEN];
+
+/// Who answers `$6000-$7FFF`, as far as the Vs. System is concerned.
+enum VsRamSite {
+    /// The cartridge: not a Vs. System, or a mapper 99 `UniSystem`, whose board
+    /// model has the RAM.
+    Elsewhere,
+    /// The first 2 KiB of the RAM the board model has anyway (the MMC1's 8 KiB).
+    /// Kept there, so the save file and the save state keep their layout.
+    Board,
+    /// The bus, for a board without RAM.
+    Bus(Box<VsRam>),
+    /// Both CPUs of a `DualSystem`, one at a time. The RAM is in the board model.
+    Shared(VsRamOwner),
+}
+
+impl VsRamSite {
+    const fn is_fitted(&self) -> bool {
+        !matches!(self, Self::Elsewhere)
+    }
+}
+
+/// Which CPU of a `DualSystem` has the 2 KiB, seen from one of them.
+///
+/// nesdev "Vs. System", `$4016` write, bit 1: "On the primary CPU only, controls
+/// which CPU can access 2 KiB of shared RAM mapped in the $6000-$7FFF region. When
+/// 1: the primary CPU has access and the secondary CPU sees open bus. When 0: the
+/// secondary CPU has access and the primary CPU sees open bus. The secondary CPU
+/// has no direct control over access."
+///
+/// The two consoles run in turns, the sub up to a few cycles behind, so the last
+/// levels are kept with the cycle each was written in: an access is judged by the
+/// level at its own cycle. A write takes effect in the cycle after it. Three
+/// levels are enough: when main has made its third write, the sub is past the
+/// first. Of an instruction that writes twice (`INC $4016`) only the second level
+/// is kept.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct VsRamOwner {
+    is_sub: bool,
+    /// `(cycle, level)`, the newest first.
+    out1: [(u64, bool); 3],
+}
+
+impl VsRamOwner {
+    fn has_access(&self, cycle: u64) -> bool {
+        let [.., (_, oldest)] = self.out1;
+        let level = self.out1.iter().find(|&&(at, _)| at < cycle);
+        level.map_or(oldest, |&(_, level)| level) != self.is_sub
+    }
+}
 
 /// Where a machine's four screens come from, when no override says otherwise.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4900,35 +4973,82 @@ impl SystemBus {
     /// an MMC1, `UxROM` or Namco 108 daughterboard has it too, and none of those
     /// boards adds RAM of its own. Both kinds of `UniSystem` are served by always
     /// having it: a game that ignores it does not look (`BestEffort`, since no
-    /// image says which kind it is for). RAM a board model carries for itself,
-    /// as the MMC1's does, is out of reach behind it.
+    /// image says which kind it is for). Where a board model has RAM for itself, as
+    /// the MMC1's does, its first 2 KiB are used and the rest is out of reach.
     ///
     /// "There's a holder for two AA batteries to provide battery backup for this
     /// RAM only": under a header with the battery bit, it is the save.
     fn fit_vs_ram(&mut self) {
-        let fitted = self.is_vs_system() && self.cart.mapper_id != 99;
-        self.vs_ram = fitted.then(|| Box::new([0; VS_RAM_LEN]));
+        self.vs_ram = if !self.is_vs_system() || self.cart.mapper_id == 99 {
+            VsRamSite::Elsewhere
+        } else if self.mapper.sram().len() >= VS_RAM_LEN {
+            VsRamSite::Board
+        } else {
+            VsRamSite::Bus(Box::new([0; VS_RAM_LEN]))
+        };
+    }
+
+    /// Whether the RAM answers this CPU now. Only where it is fitted.
+    fn vs_ram_answers(&self) -> bool {
+        match &self.vs_ram {
+            VsRamSite::Shared(owner) => owner.has_access(self.cycle),
+            _ => true,
+        }
+    }
+
+    /// The RAM's byte at `addr`, `None` for open bus.
+    fn vs_ram_read(&mut self, addr: u16) -> Option<u8> {
+        let at = usize::from(addr) % VS_RAM_LEN;
+        match &self.vs_ram {
+            VsRamSite::Bus(ram) => Some(ram[at]),
+            VsRamSite::Board => Some(self.mapper.sram()[at]),
+            _ => self.vs_ram_answers().then(|| self.mapper.cpu_peek(addr)),
+        }
+    }
+
+    fn vs_ram_write(&mut self, addr: u16, value: u8) {
+        let at = usize::from(addr) % VS_RAM_LEN;
+        if !self.vs_ram_answers() {
+            return;
+        }
+        match &mut self.vs_ram {
+            VsRamSite::Bus(ram) => ram[at] = value,
+            VsRamSite::Board => self.mapper.sram_mut()[at] = value,
+            _ => self.mapper.cpu_write(addr, value),
+        }
+    }
+
+    /// The main CPU of a `DualSystem` wrote `level` to `$4016` bit 1 in `cycle`.
+    /// For both buses; wrapper-only.
+    pub const fn note_vs_out1(&mut self, cycle: u64, level: bool) {
+        if let VsRamSite::Shared(owner) = &mut self.vs_ram {
+            owner.out1 = [(cycle, level), owner.out1[0], owner.out1[1]];
+        }
+    }
+
+    /// The levels [`Self::note_vs_out1`] keeps, for the cabinet's save state.
+    pub(crate) const fn vs_out1(&self) -> Option<[(u64, bool); 3]> {
+        match &self.vs_ram {
+            VsRamSite::Shared(owner) => Some(owner.out1),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn set_vs_out1(&mut self, out1: [(u64, bool); 3]) {
+        if let VsRamSite::Shared(owner) = &mut self.vs_ram {
+            owner.out1 = out1;
+        }
     }
 
     /// Take the `VSR ` section of a save state, once the mapper's is in.
     ///
-    /// A state from v3.7.6 or earlier has none. If its board had RAM at `$6000`,
-    /// what the game kept in the first 2 KiB of it moves over; otherwise the
-    /// window was open bus, and the RAM starts at zero. The section on any other
-    /// machine is refused, as `NT4 ` is.
+    /// A state from v3.7.6 or earlier has none: the window was open bus, and the RAM
+    /// starts at zero. The section on any other machine is refused, as `NT4 ` is.
     fn adopt_vs_ram(&mut self, section: Option<&VsRam>) -> Result<(), SnapshotError> {
         match (&mut self.vs_ram, section) {
-            (Some(ram), Some(saved)) => **ram = *saved,
-            (Some(ram), None) => {
-                **ram = self
-                    .mapper
-                    .sram()
-                    .first_chunk()
-                    .copied()
-                    .unwrap_or([0; VS_RAM_LEN]);
-            }
-            (None, None) => {}
-            (None, Some(_)) => {
+            (VsRamSite::Bus(ram), saved) => **ram = saved.copied().unwrap_or([0; VS_RAM_LEN]),
+            (_, None) => {}
+            (_, Some(_)) => {
                 return Err(SnapshotError::SectionInvalid {
                     tag: save_state::tag_string(save_state::tag::VSR),
                     reason: "made on a Vs. System, which this is not here".into(),
@@ -4938,72 +5058,68 @@ impl SystemBus {
         Ok(())
     }
 
-    /// [`crate::Nes::sram`]: the Vs. System's RAM where there is one, else the
+    /// [`crate::Nes::sram`]: the Vs. System's RAM where the bus has it, else the
     /// board's. Likewise the rest of this group.
     pub(crate) fn sram(&self) -> &[u8] {
-        self.vs_ram
-            .as_deref()
-            .map_or_else(|| self.mapper.sram(), VsRam::as_slice)
+        match &self.vs_ram {
+            VsRamSite::Bus(ram) => ram.as_slice(),
+            _ => self.mapper.sram(),
+        }
     }
 
     pub(crate) fn sram_mut(&mut self) -> &mut [u8] {
         match &mut self.vs_ram {
-            Some(ram) => ram.as_mut_slice(),
-            None => self.mapper.sram_mut(),
+            VsRamSite::Bus(ram) => ram.as_mut_slice(),
+            _ => self.mapper.sram_mut(),
         }
     }
 
     pub(crate) fn sram_cpu_window(&self) -> (u16, usize) {
         match &self.vs_ram {
-            Some(_) => (0x6000, VS_RAM_LEN),
-            None => self.mapper.sram_cpu_window(),
+            VsRamSite::Bus(_) | VsRamSite::Board => (0x6000, VS_RAM_LEN),
+            _ => self.mapper.sram_cpu_window(),
         }
     }
 
     pub(crate) fn save_data(&self) -> &[u8] {
-        self.vs_ram
-            .as_deref()
-            .map_or_else(|| self.mapper.save_data(), VsRam::as_slice)
+        match &self.vs_ram {
+            VsRamSite::Bus(ram) => ram.as_slice(),
+            _ => self.mapper.save_data(),
+        }
     }
 
     pub(crate) fn save_data_mut(&mut self) -> &mut [u8] {
         match &mut self.vs_ram {
-            Some(ram) => ram.as_mut_slice(),
-            None => self.mapper.save_data_mut(),
+            VsRamSite::Bus(ram) => ram.as_mut_slice(),
+            _ => self.mapper.save_data_mut(),
         }
     }
 
-    /// A Vs. System also takes the save v3.7.6 wrote, of the board's own RAM.
     pub(crate) fn accepts_save_len(&self, len: usize) -> bool {
-        self.mapper.accepts_save_len(len) && (self.vs_ram.is_none() || len >= VS_RAM_LEN)
-            || (self.vs_ram.is_some() && len == VS_RAM_LEN)
+        match &self.vs_ram {
+            VsRamSite::Bus(_) => len == VS_RAM_LEN,
+            _ => self.mapper.accepts_save_len(len),
+        }
     }
 
-    /// Of an older, longer save a Vs. System takes the first 2 KiB, `$6000-$67FF`.
     pub(crate) fn load_save_data(&mut self, bytes: &[u8]) -> bool {
-        if !self.accepts_save_len(bytes.len()) {
-            return false;
-        }
         match &mut self.vs_ram {
-            Some(ram) => {
-                ram.copy_from_slice(&bytes[..VS_RAM_LEN]);
-                true
-            }
-            None => self.mapper.load_save_data(bytes),
+            VsRamSite::Bus(ram) => bytes.try_into().map(|saved| **ram = saved).is_ok(),
+            _ => self.mapper.load_save_data(bytes),
         }
     }
 
     pub(crate) fn clear_save_data(&mut self) {
         match &mut self.vs_ram {
-            Some(ram) => ram.fill(0),
-            None => self.mapper.clear_save_data(),
+            VsRamSite::Bus(ram) => ram.fill(0),
+            _ => self.mapper.clear_save_data(),
         }
     }
 
     pub(crate) fn is_save_data_dirty(&self) -> Option<bool> {
         match &self.vs_ram {
-            Some(_) => None,
-            None => self.mapper.is_save_data_dirty(),
+            VsRamSite::Bus(_) => None,
+            _ => self.mapper.is_save_data_dirty(),
         }
     }
 
@@ -5404,6 +5520,7 @@ impl Bus for SystemBus {
                 // reads).
                 self.vs_4016_bit1 = (value & 0x02) != 0;
                 self.vs_4016_bit1_dirty = true;
+                self.vs_4016_cycle = self.cycle;
                 // EPSM universal access (v3.7.5 D5): OUT1 edges carry chip
                 // writes. Written from the nesdev wiki (docs/epsm.md
                 // "Universal access"), not from the controller model above.
@@ -5418,13 +5535,8 @@ impl Bus for SystemBus {
                 }
             }
             0x4018..=0x401B => {}
-            0x4020..=0xFFFF => {
-                // The board is on the same bus, so it sees the write too.
-                if let (0x6000..=0x7FFF, Some(ram)) = (addr, &mut self.vs_ram) {
-                    ram[usize::from(addr) % VS_RAM_LEN] = value;
-                }
-                self.mapper.cpu_write(addr, value);
-            }
+            0x6000..=0x7FFF if self.vs_ram.is_fitted() => self.vs_ram_write(addr, value),
+            0x4020..=0xFFFF => self.mapper.cpu_write(addr, value),
         }
         #[cfg(feature = "irq-timing-trace")]
         {
@@ -7432,7 +7544,7 @@ mod partial_drive_tests {
 /// v3.8.0 — the Vs. System's own 2 KiB at `$6000-$7FFF`.
 #[cfg(test)]
 mod vs_ram_tests {
-    use super::{RAM_SECTION_VERSION, VS_RAM_LEN, save_state};
+    use super::{RAM_SECTION_VERSION, VS_RAM_LEN, VsRamOwner, save_state};
     use crate::Nes;
     use crate::save_state::SnapshotError;
     use alloc::vec::Vec;
@@ -7500,7 +7612,13 @@ mod vs_ram_tests {
                     }
                 }
             }
-            assert_eq!(nes.sram().len(), VS_RAM_LEN, "mapper {mapper}");
+            // The MMC1, NROM and MMC3 models have 8 KiB of their own.
+            let len = if matches!(mapper, 0 | 1 | 4) {
+                0x2000
+            } else {
+                VS_RAM_LEN
+            };
+            assert_eq!(nes.sram().len(), len, "mapper {mapper}");
             assert_eq!(nes.sram_cpu_window(), (0x6000, VS_RAM_LEN));
             assert_eq!(nes.sram()[0x123], 0xB4);
         }
@@ -7576,25 +7694,45 @@ mod vs_ram_tests {
         assert_eq!(nes.bus_mut().cpu_read(0x6123), 0);
     }
 
-    /// An MMC1 had 8 KiB there until v3.8.0. What the game kept in the first 2
-    /// moves over, from a save state and from a battery file.
+    /// The MMC1's model has 8 KiB. The first 2 are the cabinet's; the save file and
+    /// the save state keep their size, so v3.7.6's load, and what they hold above
+    /// the 2 KiB is written back as it was.
     #[test]
-    fn an_older_mmc1_state_and_save_bring_their_ram() {
+    fn an_mmc1_keeps_its_state_and_save_layout() {
         let mut nes = console(1, true, true);
-        nes.bus_mut().mapper.sram_mut()[0x123] = 0x5A;
-        nes.bus_mut().mapper.sram_mut()[0x923] = 0x66;
-        let (old, _) = without_section(&nes.snapshot());
-        nes.restore(&old).unwrap();
-        assert_eq!(nes.bus_mut().cpu_read(0x6123), 0x5A);
-
-        let mut file = alloc::vec![0u8; 0x2000];
-        (file[0x7FF], file[0x800]) = (0x21, 0x43);
+        let file: Vec<u8> = (0..0x2000u32).map(|i| (i % 251) as u8).collect();
+        assert!(!nes.accepts_save_len(VS_RAM_LEN));
         assert!(nes.accepts_save_len(0x2000) && nes.load_save_data(&file));
-        assert_eq!(nes.save_data().len(), VS_RAM_LEN);
-        assert_eq!(nes.bus_mut().cpu_read(0x7FFF), 0x21);
-        assert_eq!(nes.bus_mut().cpu_read(0x6800), 0);
-        assert!(!nes.accepts_save_len(0x1000) && !nes.load_save_data(&file[..0x1000]));
-        assert!(nes.accepts_save_len(VS_RAM_LEN));
+        assert_eq!(nes.bus_mut().cpu_read(0x7FFF), file[0x7FF]);
+        assert_eq!(nes.bus_mut().cpu_read(0x6800), file[0]);
+        nes.bus_mut().cpu_write(0x7801, 0x5A);
+        assert_eq!(nes.save_data()[1], 0x5A);
+        assert_eq!(nes.save_data()[2..], file[2..]);
+
+        let state = nes.snapshot();
+        assert!(!state.windows(4).any(|w| w == save_state::tag::VSR));
+        nes.bus_mut().cpu_write(0x6001, 0);
+        nes.restore(&state).unwrap();
+        assert_eq!(nes.bus_mut().cpu_read(0x6001), 0x5A);
+        assert_eq!(nes.save_data()[2..], file[2..]);
+    }
+
+    /// Which CPU of a `DualSystem` an access in a given cycle reaches: the level as
+    /// it was before that cycle.
+    #[test]
+    fn a_dual_system_access_is_judged_at_its_own_cycle() {
+        let main = VsRamOwner {
+            is_sub: false,
+            out1: [(30, true), (20, false), (10, true)],
+        };
+        let sub = VsRamOwner {
+            is_sub: true,
+            ..main
+        };
+        for (cycle, level) in [(11, true), (20, true), (21, false), (30, false), (31, true)] {
+            assert_eq!(main.has_access(cycle), level, "main, {cycle}");
+            assert_eq!(sub.has_access(cycle), !level, "sub, {cycle}");
+        }
     }
 
     #[test]

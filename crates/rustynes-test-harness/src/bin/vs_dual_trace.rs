@@ -80,6 +80,9 @@ fn main() {
         if let Some(level) = main.bus_mut().take_vs_mainsub_edge() {
             println!("  MAIN bit1={}", u8::from(level));
             sub.bus_mut().set_vs_external_irq(!level);
+            let cycle = main.bus().vs_4016_cycle();
+            main.bus_mut().note_vs_out1(cycle, level);
+            sub.bus_mut().note_vs_out1(cycle, level);
         }
         if let Some(level) = sub.bus_mut().take_vs_mainsub_edge() {
             println!("  SUB  bit1={}", u8::from(level));
