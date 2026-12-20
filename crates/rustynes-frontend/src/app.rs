@@ -1370,9 +1370,10 @@ pub struct App {
     /// path, exactly as the native `netplay` field does natively.
     #[cfg(target_arch = "wasm32")]
     browser_netplay: Option<crate::wasm_netplay::BrowserNetplay>,
-    /// v3.8.0 — the browser netplay session took the console from a cartridge
-    /// whose save was being kept, so leaving it loads the game again
-    /// (`Self::leave_browser_netplay`).
+    /// v3.8.0 — a browser netplay session has run on this console and its
+    /// cartridge has a save, so the RAM is the session's and nothing saves. Only
+    /// installing a console (`Self::install_nes_wasm`) or closing the game clears
+    /// it: not a second session, and not a Leave whose reload does not arrive.
     #[cfg(target_arch = "wasm32")]
     netplay_holds_save: bool,
     /// v2.7.0 — the wasm netplay lobby UI state (signaling URL / room / players
@@ -2118,6 +2119,11 @@ impl App {
     /// no-ROM state (the inverse of the install in [`Self::load_rom_from_path`]).
     /// The menu gates this behind a loaded ROM + no active netplay session.
     fn close_rom(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.leave_browser_netplay();
+            self.netplay_holds_save = false;
+        }
         {
             let mut guard = self.emu.lock();
             let emu = &mut *guard;
@@ -5157,6 +5163,11 @@ impl App {
     /// by [`AppEvent::MovieLoaded`] from the browser file picker.
     #[cfg(target_arch = "wasm32")]
     fn start_movie_from_bytes(&self, bytes: &[u8]) {
+        // A dropped file does not pass the F7 handler's refusal.
+        if self.netplay_is_active() {
+            crate::wasm_io::log("leave netplay before playing a movie");
+            return;
+        }
         let movie = match rustynes_core::Movie::deserialize(bytes) {
             Ok(m) => m,
             Err(e) => {
@@ -8677,8 +8688,9 @@ impl App {
         // v3.8.0 — as on the desktop (`Self::produce_one_frame_netplay`): the
         // tick that completes the handshake clears the save RAM, so it waits
         // for the browser to have stored the game's save, and lets the record
-        // go after it. `Self::web_battery_tick` writes that save within a
-        // second, and writes it again if the browser refuses it.
+        // go after it. Connect writes that save; `Self::web_battery_tick`, which
+        // counts these ticks though no frame runs, writes it again within a second
+        // if the browser refuses it.
         let connecting = self.browser_netplay.as_ref().is_some_and(|d| {
             matches!(
                 d.phase(),
@@ -8719,18 +8731,23 @@ impl App {
         // Surface the latest status into the lobby UI.
         let phase = driver.phase();
         let message = driver.message();
-        if connecting && matches!(phase, crate::wasm_netplay::BrowserNetplayPhase::InGame) {
-            self.netplay_holds_save = emu.release_battery_for_session();
+        // Whatever the tick left behind if not `Connecting`: it may have cleared
+        // the RAM.
+        if connecting && !matches!(phase, crate::wasm_netplay::BrowserNetplayPhase::Connecting) {
+            emu.release_battery_for_session();
+            // Not "was a save bound": after a movie, or a session before this one
+            // on the same console, none is, and the player's is as far away.
+            self.netplay_holds_save |= emu
+                .nes
+                .as_ref()
+                .is_some_and(crate::battery_policy::persists);
         }
         self.wasm_lobby.set_status(phase, message);
     }
 
-    /// v3.8.0 — end the browser netplay session, if there is one. Returns
-    /// whether it had taken the console from a cartridge whose save is kept:
-    /// what is in the console then is the session's, and nothing saves until the
-    /// game is loaded again.
+    /// v3.8.0 — end the browser netplay session, if there is one.
     #[cfg(target_arch = "wasm32")]
-    fn leave_browser_netplay(&mut self) -> bool {
+    fn leave_browser_netplay(&mut self) {
         if let Some(mut driver) = self.browser_netplay.take() {
             driver.leave();
         }
@@ -8738,7 +8755,6 @@ impl App {
             crate::wasm_netplay::BrowserNetplayPhase::Idle,
             String::new(),
         );
-        core::mem::take(&mut self.netplay_holds_save)
     }
 
     /// v2.7.0 — act on a browser-netplay lobby request (connect / leave). A
@@ -8749,15 +8765,21 @@ impl App {
         use crate::wasm_lobby::LobbyRequest;
         match req {
             LobbyRequest::Leave => {
-                if self.leave_browser_netplay()
-                    && let Some(proxy) = self.proxy.as_ref()
-                {
+                self.leave_browser_netplay();
+                if self.netplay_holds_save {
+                    // The status bar says that saving is off until the save is
+                    // back, which `Self::install_nes_wasm` says when it is; if
+                    // the reload below does not arrive, that stays there.
                     // The picker's own path: a new console, its save read back
                     // from the browser, and nothing of the session left in the
                     // work RAM, the save RAM or the rewind buffer.
-                    let _ = proxy.send_event(AppEvent::RomLoaded(self.rom_bytes.clone()));
-                    self.ui
-                        .set_status(StatusMessage::info("Netplay ended: your own save is back"));
+                    if let Some(proxy) = self.proxy.as_ref()
+                        && proxy
+                            .send_event(AppEvent::RomLoaded(self.rom_bytes.clone()))
+                            .is_err()
+                    {
+                        crate::wasm_io::log("rustynes: the game was not loaded again");
+                    }
                 }
             }
             LobbyRequest::Connect {
@@ -8771,10 +8793,25 @@ impl App {
                     crate::wasm_io::log(&format!("rustynes: netplay refused: {why}"));
                     return;
                 }
+                // As on the desktop: a session clears the console a movie runs on.
+                let movie = {
+                    let emu = self.emu.lock();
+                    emu.movie.is_playing() || emu.movie.is_recording()
+                };
+                if movie {
+                    self.ui.set_status(StatusMessage::error(
+                        "Netplay refused: stop the movie first",
+                    ));
+                    return;
+                }
                 let Some(identity) = self.emu.lock().netplay_identity() else {
                     crate::wasm_io::log("rustynes: browser netplay needs a loaded ROM first");
                     return;
                 };
+                // Never two: one replaced without this kept its connections open.
+                self.leave_browser_netplay();
+                // The session waits for this write to be stored.
+                self.emu.lock().flush_battery_now();
                 let mut driver = crate::wasm_netplay::BrowserNetplay::new(identity);
                 driver.set_num_players(num_players);
                 let ice = self.config.netplay.stun_servers.clone();
@@ -10883,6 +10920,7 @@ impl App {
         // running, it would drive the new game past the gate below, before that
         // game's own save is in its RAM.
         self.leave_browser_netplay();
+        let after_netplay = core::mem::take(&mut self.netplay_holds_save);
         let sample_rate = crate::wasm_audio::sample_rate().unwrap_or(44_100);
         let cabinet = self.cabinet_for_image(&nes, &self.rom_bytes, sample_rate);
         self.dual_mode = cabinet.is_some();
@@ -10922,6 +10960,9 @@ impl App {
                 if let Some(notice) = notice {
                     crate::wasm_io::log(&notice);
                     crate::wasm_idb::push_battery_notice(notice);
+                } else if after_netplay && emu.lock().web_battery.is_armed() {
+                    let text = "Netplay ended: your own save is back";
+                    crate::wasm_idb::push_state_notice(true, text.into());
                 }
             });
         }
@@ -14802,6 +14843,7 @@ mod tests {
                 "!emu.web_save_is_stored()",
                 "driver.tick(nes, local)",
                 "emu.release_battery_for_session()",
+                "self.netplay_holds_save |= ",
             ],
         );
         ordered(
@@ -14814,12 +14856,29 @@ mod tests {
         );
         ordered(
             "install_nes_wasm",
-            &["self.leave_browser_netplay()", "emu.set_nes(nes)"],
+            &[
+                "self.leave_browser_netplay()",
+                "take(&mut self.netplay_holds_save)",
+                "emu.set_nes(nes)",
+                "web_battery.is_armed()",
+                "your own save is back",
+            ],
         );
         ordered(
             "handle_lobby_request",
-            &["self.leave_browser_netplay()", "AppEvent::RomLoaded("],
+            &[
+                "self.leave_browser_netplay()",
+                "if self.netplay_holds_save {",
+                "AppEvent::RomLoaded(",
+                "emu.movie.is_playing() || emu.movie.is_recording()",
+                "self.leave_browser_netplay()",
+                "self.browser_netplay = Some(driver)",
+            ],
         );
+        // Set by a session, cleared where a console comes or goes, and nowhere else.
+        assert_eq!(app.matches("self.netplay_holds_save = false").count(), 1);
+        assert!(body("close_rom").contains("self.netplay_holds_save = false"));
+        assert_eq!(app.matches("&mut self.netplay_holds_save").count(), 1);
     }
 
     /// The browser Netplay lobby is reached from the MENU, and a ROM load

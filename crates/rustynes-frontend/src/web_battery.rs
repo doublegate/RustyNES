@@ -221,15 +221,16 @@ impl WebBattery {
 
     /// Whether the browser holds `nes`'s save as it is now: no write is on its
     /// way and the last one that succeeded has these bytes. True as well when
-    /// nothing is bound, or the record has not been read yet, since no progress
-    /// is then waiting.
+    /// nothing is bound. False while the record is being read, so that a session
+    /// does not begin on a cartridge whose save is about to arrive.
     #[must_use]
     pub fn is_stored(&self, nes: &Nes) -> bool {
         match &self.state {
             State::Armed {
                 policy, in_flight, ..
             } => in_flight.is_none() && policy.baseline() == nes.save_data(),
-            State::Off | State::Pending { .. } => true,
+            State::Off => true,
+            State::Pending { .. } => false,
         }
     }
 
