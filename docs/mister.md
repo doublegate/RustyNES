@@ -91,7 +91,10 @@ summary:
 | `releases/` file | `RustyNES_YYYYMMDD.rbf` | `RustyNES_Lite_YYYYMMDD.rbf` |
 | GitHub release asset | `RustyNES_MiSTer-<tag>.rbf` | `RustyNES_MiSTer-<tag>-lite.rbf` |
 
-**The FDS is off-die only.** Both builds keep the core name `RustyNES`, so they
+**The FDS is off-die only.** Do not save in a Disk System game on v3.7.0 to
+v3.7.5: the save fails and damages the game's `.sav` (the v3.7.6 release notes
+say how to recover). The correction is built, not yet released
+(`T-MISTER-FDS-SAVE`). Both builds keep the core name `RustyNES`, so they
 share `games/RustyNES/` and its saves; a save state is refused by a build whose
 chain layout or memory map differs (each state carries a fingerprint). The
 `releases/` name is the only form both MiSTer parsers accept, which is why the
@@ -109,7 +112,7 @@ aborted after the resource summary and still exited 0): no errors, no negative
 slack on any of the four timing corners, an unchanged warning set, and a
 datecode that agrees with HEAD. `BUILD_DATE` is a constant in the design, so a
 compile on a new day is a new placement; the fitter seed is pinned per release
-and each build is compiled twice from a clean database and required to be
+(per build from v3.8.0 on) and each build is compiled twice from a clean database and required to be
 byte-identical (`scripts/double-compile.sh`). The pinned seed, the margins and
 each file's md5 are in that release's notes, here (`.github/release-notes/`) and
 in the sibling's `README.md` and `CHANGELOG.md`.

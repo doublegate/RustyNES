@@ -580,8 +580,12 @@ forum threads 26313, 18668 and 10233 (prose only).
      `$4024` again, and then sets D4. Storing that byte puts it where the CRC
      belongs. With cause 1 fixed and this rule left, the read-back would fail with
      error 27 instead of $24. The register sends the CRC from the first transfer with D4 set. The
-     sibling's `fdswrite544` sets D4 without waiting for the last byte to load,
-     so on hardware that byte is lost; ledger 3.141 needs revisiting.
+     sibling's `fdswrite544` set D4 without waiting for the last byte to load,
+     so on hardware that byte is lost. The sibling has since reversed its
+     ledger 3.141 and made the stimulus wait, as the BIOS does. Its core stored
+     the same byte, so its disk saves never worked either (v3.7.0 to v3.7.5)
+     and damaged the `.sav`; that is corrected there (ledger 3.143), built and
+     not yet released (`T-MISTER-FDS-SAVE`).
 
   After the fix the disk image differs from the dump (checksum prefix
   `b988dd65`) in one byte, the count (9 to 8); the game asks for side B and,

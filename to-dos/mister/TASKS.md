@@ -551,12 +551,37 @@ change and no new bitstreams.
 - [x] **Early `VERIFY=1`** against oracle `f38abda0` (every emulator change of
       v3.7.5 that could reach a non-EPSM stem): 305 stems / 1,414 artifacts,
       all identical.
-- [ ] **Re-pin** to the oracle's v3.7.5 release commit, `VERIFY=1` again, and
+- [x] **Re-pin** to the oracle's v3.7.5 release commit, `VERIFY=1` again, and
       release with v3.7.4's seed-11 pair under v3.7.5 names. The sibling's
-      README, CHANGELOG and release notes say it has no EPSM.
+      README, CHANGELOG and release notes say it has no EPSM. Done in sibling
+      #92 (2026-12-18): 305 stems / 1,414 artifacts, all identical.
 - [ ] **`T-MISTER-EPSM`**: the YMF288 in the FPGA. Unscheduled: the fitter
-      margin is thin (`T-MISTER-FITTER-PRESSURE`) and the comparable VRC7 FM
-      is itself deferred.
+      margin was thin (`T-MISTER-FITTER-PRESSURE`) and the comparable VRC7 FM
+      was itself deferred; both have changed for v3.8.0 (below).
+
+## v3.8.0 — in development
+
+The plan is the oracle's `to-dos/plans/v3.8.0-plan.md`, and each ticket's row in
+`to-dos/ROADMAP.md` has the evidence. "Built" means on a sibling branch with its
+gates passing: not merged, not released, and run on no hardware.
+
+- [x] **E1**, room in the FPGA (sibling #93, merged): the nametable RAM in
+      M10K, a Fitter seed pin per build, and a seed study that closes both
+      builds at six of eight seeds (`T-MISTER-VRAM-M10K`,
+      `T-MISTER-FITTER-PRESSURE`).
+- [~] **Disk System saves** (sibling PR #94): built (`T-MISTER-FDS-SAVE`,
+      `T-MISTER-FDS-RAW-STREAM`).
+- [~] **Four-screen cartridges** on mappers 4, 119 and 206: built
+      (`T-MISTER-FOUR-SCREEN`).
+- [~] **The VRC7's FM sound** (off-die): built (`T-MISTER-VRC7-OPLL`).
+- [~] **FB-15, the Vs. UniSystem**: built (`T-MISTER-VS`).
+- [~] **FB-14, NSF playback**: built (`T-MISTER-NSF`).
+- [~] **FB-17, the band-limited output option**: built
+      (`T-MISTER-BAND-LIMITED`).
+- [~] **What Reset leaves the PPU**: built. The CPU and APU half is
+      `T-MISTER-WARM-RESET-CPU`, open.
+- [ ] **Integration**: one branch, the pin moved to the released oracle, the
+      goldens, both ladders, the seed sweep and the bitstream pair.
 
 ## v3.7.4 "Mosaic" — waves 4 and 5 (released 2026-12-14)
 
@@ -618,8 +643,9 @@ sibling's `CHANGELOG.md` `[3.7.4]` has the detail.
 - [ ] **`T-MISTER-APU-MUTANT-MISSES`**: the six `apu_mutations.json` rows
       retired as stimulus-blind by sibling #88; each returns with a stimulus
       that reaches its distinguishing case.
-- [ ] **`T-MISTER-FITTER-PRESSURE`**: two of twelve seeds close both builds at
-      261213, and two off-die misses are on the console clock (`emu|pll`).
+- [x] **`T-MISTER-FITTER-PRESSURE`** (met by sibling #93 for v3.8.0): two of
+      twelve seeds closed both builds at
+      261213, and two off-die misses were on the console clock (`emu|pll`).
       Antigravity's idea on sibling #89, for the next RTL change: latch a 1-bit
       `m180_oversize` flag at load instead of comparing `prg_16k_banks > 8`
       combinationally ahead of the slot mux. Not measured; sibling #89 found
