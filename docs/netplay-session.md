@@ -15,6 +15,14 @@ its emulation epoch is 14 (`EMULATION_EPOCH` in
 WebRTC, the lobby and the hosted service's limits are in
 [`netplay-webrtc.md`](netplay-webrtc.md).
 
+![Blueprint drawing in two panels. Panel A: Peer A and Peer B, each with local input, RollbackSession and emulator core, send each other their inputs every frame; a frame timeline shows confirmed frames, a misprediction at frame m, predicted frames up to the present, the rollback to the snapshot of frame m and the re-run to the present. Panel B: the host's EdgePublisher sends a Sync of 89 bytes, then ConfirmedInputs (tag 10) in batches of 8 frames, to the relay at /spectate/(match), one Durable Object per match, which fans the log out to up to 200 EdgeSpectator viewers that run their own core from power-on.](images/netplay-session/rollback-spectate.svg)
+
+*Rollback between peers, and edge spectating. Drawn by agy from a fact sheet
+of values checked in `crates/rustynes-netplay`, `rustynes-core` and
+`services/hosted/src/spectate.ts`
+([`images/netplay-session/src/`](images/netplay-session/src/HOW-MADE.md) has
+the sheet and how it was made). Sections 1 and 5 below are the spec.*
+
 Netplay is on the frontend side of the determinism contract: nothing here
 changes a frame, a sample or a bus cycle. The emulator only ever runs frames on
 inputs; the session decides which inputs and when to re-run.
