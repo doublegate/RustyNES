@@ -552,6 +552,31 @@ fn the_first_write_of_an_rmw_gives_the_ram_away() {
     }
 }
 
+/// Reset leaves main's port as it was, so main still has the RAM until it writes
+/// `$4016` again, and the cabinet boots. The hosts reset the two consoles in turn.
+#[test]
+fn a_reset_leaves_the_ram_with_its_owner_and_boots_again() {
+    let mut dual = run_handshake();
+    let ram = vec![0u8; 0x800].into_boxed_slice();
+    for nes in <[_; 2]>::from(dual.split_mut()) {
+        nes.bus_mut().set_vs_dual_wram(ram.clone());
+        nes.reset();
+    }
+    let owner =
+        <[_; 2]>::from(dual.split_mut()).map(|nes| nes.bus_mut().debug_peek_cpu(0x6000) == 0);
+    assert_eq!(
+        owner,
+        [true, false],
+        "0 is the RAM, the sub sees its open bus"
+    );
+    for _ in 0..5 {
+        dual.run_frame();
+    }
+    let (main, sub) = dual.split_mut();
+    assert_eq!(markers(main), [0x11, 0x22, 0x33, 0x44, 0x00]);
+    assert_eq!(markers(sub), [0x11, 0x22, 0x33, 0x44, 0x00]);
+}
+
 /// The owner is main's port level, which every cabinet state has carried, so a
 /// state from v3.7.6 loads with the right one. v3.8.0 adds the last levels with
 /// their cycles.
@@ -583,6 +608,11 @@ fn a_state_without_the_owner_takes_it_from_the_port() {
         let before = other.snapshot();
         for len in at + 1..state.len() {
             assert!(other.restore(&state[..len]).is_err(), "{} bytes", len - at);
+        }
+        for (from, garbage) in [(at, &b"OUT\0\0\0"[..]), (at, b"\0\0\x01"), (at, b"OUT2")] {
+            let mut bad = state[..from].to_vec();
+            bad.extend(garbage);
+            assert!(other.restore(&bad).is_err(), "{garbage:?}");
         }
         assert!(other.snapshot() == before);
         for state in [&state, &old, &padded] {

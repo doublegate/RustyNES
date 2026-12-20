@@ -165,7 +165,7 @@ impl VsSystem {
     /// OUT2. iNES counts PRG in 16 KiB, so the image is padded to 48. No other
     /// size has it; a 64 KiB image's fifth bank is the `DualSystem` sub CPU's.
     fn alternate_prg(&self) -> bool {
-        self.chr_bank != 0 && matches!(self.prg_rom.len() / CHR_BANK_8K, 5 | 6)
+        self.chr_bank != 0 && matches!(self.prg_rom.len(), 0xA000 | 0xC000)
     }
 
     /// Where a pattern-table address lands in CHR, or `None` when the select bit

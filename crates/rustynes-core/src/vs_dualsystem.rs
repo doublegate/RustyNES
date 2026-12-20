@@ -487,17 +487,23 @@ impl VsDualSystem {
     }
 
     /// Read [`Self::write_out1`]'s tail. `Ok(None)` for a state from before v3.8.0,
-    /// which a host may have padded with zeros; `Err` for a tail that is cut short.
+    /// which a host may have padded with zeros; `Err` for a tail that is cut short or
+    /// is something else.
     fn read_out1(tail: &[u8]) -> Result<Option<VsOut1>, SnapshotError> {
-        let cut_short = || SnapshotError::SectionInvalid {
+        let invalid = |reason: &str| SnapshotError::SectionInvalid {
             tag: "OUT1".into(),
-            reason: "the state ends inside it".into(),
+            reason: reason.into(),
         };
         let Some(body) = tail.strip_prefix(OUT1_TAG) else {
-            let cut = !tail.is_empty() && OUT1_TAG.starts_with(tail);
-            return if cut { Err(cut_short()) } else { Ok(None) };
+            return if tail.iter().all(|&b| b == 0) {
+                Ok(None)
+            } else {
+                Err(invalid("the state ends in something else, or inside it"))
+            };
         };
-        let body: &[u8; 45] = body.first_chunk().ok_or_else(cut_short)?;
+        let body: &[u8; 45] = body
+            .first_chunk()
+            .ok_or_else(|| invalid("the state ends inside it"))?;
         let mut out1 = VsOut1::default();
         for (entry, bytes) in out1.iter_mut().zip(body.as_chunks::<9>().0) {
             let [cycle @ .., level] = *bytes;

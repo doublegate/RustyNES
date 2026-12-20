@@ -1380,6 +1380,8 @@ impl SystemBus {
         self.vs_external_irq = false;
         self.vs_4016_bit1 = false;
         self.vs_4016_bit1_dirty = false;
+        self.vs_4016_cycle = 0;
+        self.vs_4016_first = None;
         // Non-standard input devices are unplugged on power-cycle (they are
         // re-attached explicitly by the frontend, like the controllers above).
         self.expansion_device = [None, None];
@@ -1478,6 +1480,11 @@ impl SystemBus {
                 self.mapper.set_mmc5_revision(self.mmc5_revision);
             }
             self.rom_bytes = Some(bytes);
+        } else if let VsRamSite::Bus(ram) = &mut self.vs_ram
+            && !self.cart.has_battery
+        {
+            // A bus built around a board has no ROM to build another from.
+            ram.fill(0);
         }
         self.fit_four_screens();
     }
@@ -5002,7 +5009,9 @@ impl SystemBus {
     fn fit_vs_ram(&mut self) {
         self.vs_ram = if !self.is_vs_system() || self.cart.mapper_id == 99 {
             VsRamSite::Elsewhere
-        } else if self.mapper.sram().len() >= VS_RAM_LEN {
+        } else if self.mapper.sram_mut().len() >= VS_RAM_LEN
+            && self.mapper.sram().len() >= VS_RAM_LEN
+        {
             VsRamSite::Board
         } else {
             VsRamSite::Bus(Box::new([0; VS_RAM_LEN]))

@@ -2462,7 +2462,9 @@ impl Ppu {
         // The colour phase is this count modulo 3. The count itself runs on: the
         // OAM-decay ages are read against it. The decay clock restarts on the
         // same phase: the shift a restore left belongs to the old one.
-        self.dot_counter = self.dot_counter.next_multiple_of(3);
+        self.dot_counter = self
+            .dot_counter
+            .wrapping_add((3 - self.dot_counter % 3) % 3);
         self.oam_decay_phase_shift = 0;
 
         // Work that would otherwise land some dots from now.
