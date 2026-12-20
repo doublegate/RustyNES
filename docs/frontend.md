@@ -180,6 +180,9 @@ not the winit thread:
   emu thread owns the pacer, run-ahead, and the `Send` audio producer; it
   holds the lock only for the brief latch+produce region of each frame, then
   pings the winit loop with `AppEvent::EmuFrame`.
+  The mutex is not fair, so between two turns the emulation thread lets a thread that
+  waits for it go first (`EmuHandle::let_waiters_in`, v3.8.0): where no pacing sleep
+  comes between two frames, the window could otherwise wait for thousands of them.
 - The winit thread services window events, builds + submits egui, and
   presents — it takes the emu lock only briefly (input commands, the
   framebuffer copy for the debugger-hidden present path, the per-frame RA

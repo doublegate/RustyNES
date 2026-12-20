@@ -731,6 +731,7 @@ fn run_loop(
         if control.stop.load(Ordering::Acquire) {
             return;
         }
+        emu.let_waiters_in();
         // Idle: no ROM yet, netplay owns the core on the winit thread, or the
         // user paused emulation from the UX shell.
         //
@@ -1182,6 +1183,48 @@ fn elevate_thread_priority() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window gets the lock after the frame it finds running, not after the
+    /// thousands that fast-forward can run without a pause.
+    #[test]
+    fn a_waiting_window_gets_the_lock_before_the_next_frames() {
+        let emu = EmuHandle::new(crate::race::waiting());
+        let (stop, turns) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU64::new(0)),
+        );
+        let thread = {
+            let (emu, stop, turns) = (emu.clone(), stop.clone(), turns.clone());
+            std::thread::spawn(move || {
+                let (control, input) = (EmuControl::new(), SharedInput::default());
+                let present = crate::present_buffer::PresentBuffer::new();
+                let start = Instant::now();
+                // As `run_loop` does; and an end, so that a failure is not a hang.
+                while !stop.load(Ordering::Acquire) && start.elapsed().as_secs() < 30 {
+                    emu.let_waiters_in();
+                    drive_fast_forward(&emu, &input, &control, &present);
+                    turns.fetch_add(1, Ordering::AcqRel);
+                }
+            })
+        };
+        let mut waited: Vec<u64> = (0..60)
+            .map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(3));
+                let before = turns.load(Ordering::Acquire);
+                drop(emu.lock());
+                turns.load(Ordering::Acquire) - before
+            })
+            .collect();
+        stop.store(true, Ordering::Release);
+        thread.join().expect("ran");
+        waited.sort_unstable();
+        // One turn is the one it found. The machine may hold up this thread now and
+        // then, so a few may be more.
+        assert!(
+            waited[50] <= 2 && waited[59] < 50,
+            "turns waited: {waited:?}"
+        );
+    }
 
     /// A wakeup says what its own turn did, though the core has gone on since.
     #[test]

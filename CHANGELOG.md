@@ -165,6 +165,10 @@ cycle-accurate core later replaced.
     the usual 16,666 microseconds. Faster tunes ran at 60 steps a second. There is no
     need any more to turn run-ahead off for music files. Save states from v3.7.6 and
     earlier still load, except those of a PAL tune.
+- **The window answers during fast-forward.** While the emulator ran without a pause
+  between two frames, in fast-forward or on a computer too slow for full speed, the
+  window could wait for seconds before it drew or took a menu choice. Measured, up to
+  20 seconds on v3.7.6. It now waits for the frame it finds running.
 - **The browser version is up to date on the first visit.** It kept itself for
   offline use and showed that copy first, so a visit after a release still ran the
   old version. It now asks the server first and uses its copy only when that takes
