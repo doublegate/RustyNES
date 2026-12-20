@@ -2736,6 +2736,11 @@ moves a frame, a sample or a bus cycle, so the emulation epoch stays 10.
   IRQ and needs no NMI, and were not affected. Found by the NSF ripper's
   playback gate (`T-AUDIO-STEMS`); pinned by
   `nsf_standard_rate_calls_play_every_frame`.
+  *(Corrected 2026-12-20, by running the releases: a tune whose `init` ends before
+  the warm-up does, about a frame, never played from v1.1.0 to v3.5.x, so the fault
+  is older than v2.9.8. One with a longer `init` did play, in v2.9.8 and v3.5.1 too.
+  And with run-ahead on, a header that says 16,666 microseconds, the usual value,
+  stood still from v2.1.2 to v3.7.6.)*
 
 ### Documentation
 
