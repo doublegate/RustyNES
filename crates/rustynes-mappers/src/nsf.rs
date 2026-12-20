@@ -1812,6 +1812,11 @@ mod tests {
             old[0] = if chips == 0 { 1 } else { 2 };
             old.extend((chips != 0).then_some(chips));
             m.load_state(&old).expect("an old state loads");
+            // And today's, of that player and of a fresh one.
+            for from in [m.save_state(), NsfMapper::new(&nsf).save_state()] {
+                m.load_state(&from).expect("its own state loads");
+                assert_eq!(m.save_state(), from, "${load_addr:04X}");
+            }
         }
     }
 
