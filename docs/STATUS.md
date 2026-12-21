@@ -2030,7 +2030,7 @@ memory; earlier releases' figures are in the sibling's `CHANGELOG.md`.
 > Waixing / multicart / FFE batch), **v3.7.2 to 217**, with mappers 319
 > (HP-898F / KD-7/9-E), 224 (the Jncota KT-008 / AA6023 oversize MMC3), 216
 > (Bonza / Magic Jewelry II), 222 (CTC-31 / *Dragon Ninja*) and 59, 196, 108,
-> 558 and 199, all nine BestEffort, and **v3.7.4 to 222**, the current count,
+> 558 and 199, all nine BestEffort, and **v3.7.4 to 222**, the count through v3.7.6,
 > with 552 (Taito X1-017 in wired PRG order), 183 (*Shui Guan
 > Pipe*), 487 (AVE NINA-08), 595 (NES-4MROM-512) and 682 (Broke Studio's
 > Rainbow), all five BestEffort, and **v3.8.0 "Slipstream" to 265**, with

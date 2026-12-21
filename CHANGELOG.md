@@ -420,7 +420,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 - #796 (the NSF player)
 - #797 (ghost racing leaves the player's files alone and ends a crashed run)
 - #799 (the window answers between frames in fast-forward; online jobs end for good)
-- This release's own pull request
+- #800 (this release: the version, the notes, the documentation and figure pass)
 
 ## [3.7.6] - 2026-12-19 - "Readback" (a bug-fix release: Famicom Disk System games can save to their disk, the default sound has its bass back, fixes across scripting, debugging and HD packs, and emulation epoch 13)
 
