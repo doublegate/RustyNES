@@ -8,10 +8,10 @@ Run from the repository root:
 
 Every number comes from a file in the tree, never from this script:
 
-* release-timeline.svg: every `## [X.Y.Z] - YYYY-MM-DD` heading in CHANGELOG.md
+* release-timeline-{light,dark}.svg: every `## [X.Y.Z] - YYYY-MM-DD` heading in CHANGELOG.md
   from v1.0.0 on (the release date and codename are the heading's).
   The planned releases are drawn without dates, because no plan gives one.
-* ticket-slots.svg: every ticket row (`| `T-...` |`) of to-dos/ROADMAP.md from
+* ticket-slots-{light,dark}.svg: every ticket row (`| `T-...` |`) of to-dos/ROADMAP.md from
   its Status section on (the summary table above it repeats tickets),
   grouped by the release its last column (the slot) names first, and split by
   whether that cell or the row says the ticket is done/closed/fixed/refuted.
@@ -39,7 +39,8 @@ import matplotlib  # noqa: E402
 matplotlib.use("svg")
 import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.lines import Line2D
+from matplotlib.offsetbox import AnnotationBbox, TextArea, VPacker  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
 
@@ -101,11 +102,15 @@ def ticket_slots() -> list[tuple[str, str, bool]]:
     return rows
 
 
-def save_svg(fig, path: Path) -> None:
-    """Save without trailing whitespace, so the repository's hooks leave it alone."""
-    fig.savefig(path, bbox_inches="tight", metadata={"Date": None})
-    text = path.read_text(encoding="utf-8")
-    path.write_text("\n".join(line.rstrip() for line in text.splitlines()) + "\n", encoding="utf-8")
+def save_svg(fig, stem: Path) -> None:
+    """Save <stem>-light.svg and its dark twin <stem>-dark.svg (docs/images/STYLE.md),
+    without trailing whitespace, so the repository's hooks leave them alone."""
+    palette.save_light_dark(fig, stem, bbox_inches="tight")
+    for path in (Path(f"{stem}-light.svg"), Path(f"{stem}-dark.svg")):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            "\n".join(line.rstrip() for line in text.splitlines()) + "\n", encoding="utf-8"
+        )
 
 
 def write_csv(path: Path, header: list[str], rows: list[tuple]) -> None:
@@ -168,11 +173,11 @@ def timeline(rel) -> None:
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
     ax.set_xlabel("Release Date (CHANGELOG Heading)")
-    ax.set_ylabel("Release line (major.minor); the number is the releases in it")
+    ax.set_ylabel("Release Line (major.minor); the number is the releases in it")
     ax.grid(axis="x", color=palette.RAMP["gray"][50], lw=0.8)
     ax.set_axisbelow(True)
     ax.set_title(
-        f"RustyNES releases v1.0.0 to {rel[-1][0]}: {len(rel)} versions with a CHANGELOG.md heading",
+        f"RustyNES Releases v1.0.0 to {rel[-1][0]}: {len(rel)} Versions with a CHANGELOG.md Heading",
         loc="left",
         fontsize=10.5,
         color=palette.INK,
@@ -183,25 +188,44 @@ def timeline(rel) -> None:
         [ypos[(cur[1], cur[2])]],
         s=70,
         facecolors="none",
-        edgecolors=palette.RAMP["gold"][500],
+        edgecolors=palette.RAMP["orange"][500],  # the current release: orange (STYLE.md)
         linewidths=1.8,
         zorder=4,
     )
-    ax.annotate(
-        f'{cur[0]} "{cur[5]}" (current, {cur[4].isoformat()})',
-        (cur[4], ypos[(cur[1], cur[2])]),
-        xytext=(dt.date(2026, 12, 8), ypos[(cur[1], cur[2])]),
-        textcoords="data",
-        ha="right",
-        va="center",
-        fontsize=8,
-        fontweight="bold",
-        color=palette.RAMP["gold"][700],
-        arrowprops={"arrowstyle": "-", "color": palette.RAMP["gold"][700], "lw": 0.8},
-        bbox={"boxstyle": "round,pad=0.25", "fc": palette.PAPER, "ec": palette.RAMP["gold"][200]},
+    # The release entry (STYLE.md): version bold, "Codename" bold and quoted,
+    # the date in italics right under it, one blank line, then the note.
+    fp = {"fontsize": 8, "color": palette.INK, "family": "DejaVu Sans"}
+    entry = VPacker(
+        children=[
+            TextArea(cur[0], textprops={**fp, "fontweight": "bold"}),
+            TextArea(f'"{cur[5]}"', textprops={**fp, "fontweight": "bold"}),
+            TextArea(cur[4].isoformat(), textprops={**fp, "fontstyle": "italic"}),
+            TextArea(" ", textprops=fp),
+            TextArea("Current Release", textprops=fp),
+        ],
+        align="right",
+        pad=0,
+        sep=1.5,
+    )
+    ax.add_artist(
+        AnnotationBbox(
+            entry,
+            (cur[4], ypos[(cur[1], cur[2])]),
+            xybox=(float(mdates.date2num(dt.date(2026, 12, 16))), ypos[(cur[1], cur[2])] - 3.4),
+            xycoords="data",
+            boxcoords="data",
+            box_alignment=(1.0, 0.5),
+            bboxprops={
+                "boxstyle": "round,pad=0.35",
+                "fc": palette.PAPER,
+                "ec": palette.RAMP["orange"][500],
+            },
+            arrowprops={"arrowstyle": "-", "color": palette.RAMP["orange"][500], "lw": 0.8},
+            zorder=5,
+        )
     )
     handles = [
-        Line2D([], [], marker="o", ls="", color=major_color[m], label=f"v{m}.x release")
+        Line2D([], [], marker="o", ls="", color=major_color[m], label=f"v{m}.x Release")
         for m in (1, 2, 3)
     ]
     ax.legend(
@@ -250,7 +274,7 @@ def timeline(rel) -> None:
         )
     axp.set_title("Planned, Undated\n(to-dos/plans/)", fontsize=8.5, color=palette.INK)
     axp.axis("off")
-    save_svg(fig, OUT / "release-timeline.svg")
+    save_svg(fig, OUT / "release-timeline")
     plt.close(fig)
 
 
@@ -299,10 +323,10 @@ def slots(rows) -> None:
     ax.set_xticks(list(xs))
     ax.set_xticklabels(list(order), rotation=60, ha="right", fontsize=7)
     ax.set_ylabel("Tickets")
-    ax.set_xlabel("Slot named first in the ticket's last column in to-dos/ROADMAP.md")
+    ax.set_xlabel("Slot Named First in the Ticket's Last Column in to-dos/ROADMAP.md")
     ax.set_ylim(0, max(a + b for a, b in order.values()) * 1.18)
     ax.set_title(
-        f"to-dos/ROADMAP.md: {len(rows)} ticket rows by release slot (label: done/total)",
+        f"to-dos/ROADMAP.md: {len(rows)} Ticket Rows by Release Slot (Label: Done/Total)",
         loc="left",
         fontsize=10.5,
     )
@@ -315,7 +339,7 @@ def slots(rows) -> None:
     )
     ax.grid(axis="y", color=palette.RAMP["gray"][50], lw=0.8)
     ax.set_axisbelow(True)
-    save_svg(fig, OUT / "ticket-slots.svg")
+    save_svg(fig, OUT / "ticket-slots")
     plt.close(fig)
 
 

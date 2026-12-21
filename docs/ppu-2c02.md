@@ -119,7 +119,7 @@ Per `ref-docs/research-report.md` §Frame and scanline structure:
 | 241..=260 (NTSC) / 241..=310 (PAL) | 0..=340 | Vertical blank (VBL flag set at scanline 241 dot 1; /NMI asserted at dot 3 — see below) |
 | 261 (NTSC) / 311 (PAL) | 0..=340 | Pre-render |
 
-![Two panels. A: one NTSC frame drawn to scale along the scanline axis: visible lines 0-239, post-render line 240, vertical blank 241-260 with the VBL flag set at line 241 dot 1, and the pre-render line 261. B: one rendered line along the dot axis in four lanes: pixels out on dots 1-256; PPU bus fetches of 32 tiles on dots 1-256, eight sprite slots on 257-320, the next line's first two tiles on 321-336 and two nametable reads on 337-340; secondary OAM cleared on 1-64, sprite evaluation on 65-256 and OAMADDR held at 0 on 257-320; the v register's coarse X increment every 8 dots, the Y increment at 256, the horizontal copy from t at 257 and, on the pre-render line, the vertical copy on 280-304](images/ppu-2c02/frame-timing.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ppu-2c02/frame-timing-dark.svg"><img src="images/ppu-2c02/frame-timing-light.svg" alt="Two panels. A: one NTSC frame drawn to scale along the scanline axis: visible lines 0-239, post-render line 240, vertical blank 241-260 with the VBL flag set at line 241 dot 1, and the pre-render line 261. B: one rendered line along the dot axis in four lanes: pixels out on dots 1-256; PPU bus fetches of 32 tiles on dots 1-256, eight sprite slots on 257-320, the next line&#x27;s first two tiles on 321-336 and two nametable reads on 337-340; secondary OAM cleared on 1-64, sprite evaluation on 65-256 and OAMADDR held at 0 on 257-320; the v register&#x27;s coarse X increment every 8 dots, the Y increment at 256, the horizontal copy from t at 257 and, on the pre-render line, the vertical copy on 280-304"></picture>
 
 *The frame and one line, from the tables in this section and "Per-dot fetch
 sequencing" and "Sprite evaluation" below. Drawn by `images/ppu-2c02/plots.py`.*
@@ -762,7 +762,7 @@ configuration field, `every_config_field_survives_a_power_cycle`.
 
 Per `ref-docs/research-report.md` §Internal scroll registers:
 
-![The 15-bit v and t registers: fine Y in bits 14-12, nametable in bits 11-10, coarse Y in bits 9-5 and coarse X in bits 4-0; beside them x, fine X in 3 bits, and w, the write toggle; below, what each $2005 and $2006 write does to t, x, v and w](images/ppu-2c02/loopy-registers.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ppu-2c02/loopy-registers-dark.svg"><img src="images/ppu-2c02/loopy-registers-light.svg" alt="The 15-bit v and t registers: fine Y in bits 14-12, nametable in bits 11-10, coarse Y in bits 9-5 and coarse X in bits 4-0; beside them x, fine X in 3 bits, and w, the write toggle; below, what each $2005 and $2006 write does to t, x, v and w"></picture>
 
 *The layout of `v` and `t`, and the four writes, from `Ppu::cpu_write_register`
 (`crates/rustynes-ppu/src/ppu.rs`). Drawn by `images/ppu-2c02/plots.py`.*

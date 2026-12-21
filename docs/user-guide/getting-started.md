@@ -129,7 +129,7 @@ From here you can:
 If something doesn't work — silent audio, a black screen, wrong colors —
 jump to [Troubleshooting](./troubleshooting.md).
 
-![Illustration of a play session in six steps: open a game with File, Open ROM or F12, or by dragging a ROM onto the window; play with the keyboard or a gamepad; save a state with F1 and load it with F4; hold F5 to rewind and Tab to fast-forward; race yourself from Tools, Ghost Race; and the status-bar note "Saving is off: load the game again" after a movie, TAStudio or a race.](../images/user-guide/play-session.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="../images/user-guide/play-session-dark.svg"><img src="../images/user-guide/play-session-light.svg" alt="Illustration of a play session in six steps: open a game with File, Open ROM or F12, or by dragging a ROM onto the window; play with the keyboard or a gamepad; save a state with F1 and load it with F4; hold F5 to rewind and Tab to fast-forward; race yourself from Tools, Ghost Race; and the status-bar note &quot;Saving is off: load the game again&quot; after a movie, TAStudio or a race."></picture>
 
 ## What's next
 

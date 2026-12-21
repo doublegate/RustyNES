@@ -194,7 +194,7 @@ Per `ref-docs/research-report.md` §Frame counter:
 - Writing `$4017` resets the counter with a 3- or 4-CPU-cycle delay (depending on whether the write happened on an even or odd CPU cycle); if mode 1 selected, immediately clocks the half-frame and quarter-frame events.
 - **The write's clock and the sequencer's step can be one pulse (v2.9.5).** A mode-1 write whose reset matures on the CPU cycle after the sequencer fired a quarter- or half-frame step does not clock that unit again. The triggers are emitted on APU-cycle boundaries, and both land in the same one. `FrameCounter::prev_tick_step` derives "the previous tick fired a step" from the sequencer position, so no state is added. The spec is blargg's `tests/roms/extra/apu/apu_test_{1..10}`: 1, 2, 5 and 6 require one decrement at deltas 29830/29831 (4-step) and 37282/37283 (5-step), and 3, 4, 7 and 8 require two, one cycle later (`apu_frame_clock_coincidence.rs`). Only the half-frame side is observed by those ROMs; the quarter-frame side follows the same mechanism.
 
-![Two timelines in CPU cycles after the sequencer resets. 4-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 29,829, the frame IRQ flag at 29,828 to 29,830, wrapping to 0 at 29,830. 5-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 37,281, no IRQ, wrapping to 0 at 37,282](images/apu-2a03/frame-counter.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/apu-2a03/frame-counter-dark.svg"><img src="images/apu-2a03/frame-counter-light.svg" alt="Two timelines in CPU cycles after the sequencer resets. 4-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 29,829, the frame IRQ flag at 29,828 to 29,830, wrapping to 0 at 29,830. 5-step: quarter frames at 7,457 and 22,371, quarter and half frames at 14,913 and 37,281, no IRQ, wrapping to 0 at 37,282"></picture>
 
 *The NTSC and Dendy step positions `crates/rustynes-apu/src/frame_counter.rs`
 clocks. Drawn by `images/apu-2a03/plots.py`.*
@@ -387,7 +387,7 @@ After mixing, apply: 90 Hz first-order high-pass, 14 kHz first-order low-pass.
 The whole path, as `Apu::tick_with_external` and `blip.rs` run it:
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"wrappingWidth": 420}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
 flowchart TB
     P["Pulse 1 + Pulse 2<br/>(0-15 Each)"]
     T["3 x triangle + 2 x noise + DMC<br/>(DMC 0-127)"]
@@ -405,17 +405,18 @@ flowchart TB
     SUM --> BLEP --> FILT --> OUT
     EPSM --> OUT
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  class P,T,SUM,OUT apu
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class P,T,PT,TT,SUM,BLEP,FILT,OUT apu
   class EXT,EPSM cartridge
 ```
 
@@ -621,7 +622,7 @@ EXP6 / EXP9 mix.
 
 ### Expansion-audio levels (v2.1.6 "Expansion Audio")
 
-![Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page's default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2](images/expansion-audio/levels.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/expansion-audio/levels-dark.svg"><img src="images/expansion-audio/levels-light.svg" alt="Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page&#x27;s default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2"></picture>
 
 *The "Page / Here" table at the end of this section, as a chart. Drawn by
 `images/expansion-audio/plots.py`.*

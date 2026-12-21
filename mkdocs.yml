@@ -38,6 +38,9 @@ docs_dir: docs
 # See the module docstring.
 hooks:
   - scripts/mkdocs_repo_links.py
+  # A figure's <picture> pair (light and dark, for GitHub) becomes Material's
+  # #only-light / #only-dark images, so it follows the palette toggle.
+  - scripts/mkdocs_theme_images.py
 
 # GitHub project Pages serve this repo under /RustyNES/, and this handbook is
 # mounted at /RustyNES/docs/. The site_url above carries that subpath, so

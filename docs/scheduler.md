@@ -57,31 +57,36 @@ two dividers, cached on the bus (`cpu_div_cached` and `ppu_div_cached`): master
 clocks per CPU cycle and master clocks per PPU dot.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
 flowchart TB
   subgraph Dendy["Dendy: 26.601712 MHz"]
+    direction LR
     MD["Master Clock"] -- "/ 15" --> CD["CPU 1.773447 MHz"]
     MD -- "/ 5" --> PD["PPU 5.320342 MHz<br/>3 dots per CPU cycle"]
   end
   subgraph PAL["PAL: 26.601712 MHz"]
+    direction LR
     MP["Master Clock"] -- "/ 16" --> CP["CPU 1.662607 MHz"]
     MP -- "/ 5" --> PP["PPU 5.320342 MHz<br/>3.2 dots per CPU cycle"]
   end
   subgraph NTSC["NTSC: 21.477272 MHz"]
+    direction LR
     MN["Master Clock"] -- "/ 12" --> CN["CPU 1.789773 MHz"]
     MN -- "/ 4" --> PN["PPU 5.369318 MHz<br/>3 dots per CPU cycle"]
   end
+  NTSC ~~~ PAL ~~~ Dendy
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
   class MD,MP,MN bus
   class CD,CP,CN cpu
   class PD,PP,PN ppu
@@ -152,7 +157,7 @@ sequenceDiagram
   end
 ```
 
-![Timing diagram, NTSC and PAL side by side: one read cycle and one write cycle each, the master-clock ticks, the CPU cycle and its access point (NTSC read at 5 and write at 7 of 12 master clocks; PAL read at 7 and write at 9 of 16), the PPU dots (every 4 master clocks on NTSC, every 5 on PAL) and the two catch-up targets one master clock before each half's end](images/scheduler/cycle-timing.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/scheduler/cycle-timing-dark.svg"><img src="images/scheduler/cycle-timing-light.svg" alt="Timing diagram, NTSC and PAL side by side: one read cycle and one write cycle each, the master-clock ticks, the CPU cycle and its access point (NTSC read at 5 and write at 7 of 12 master clocks; PAL read at 7 and write at 9 of 16), the PPU dots (every 4 master clocks on NTSC, every 5 on PAL) and the two catch-up targets one master clock before each half&#x27;s end"></picture>
 
 **One counter.** `SystemBus::cycle` is the only CPU-cycle counter.
 `Cpu::cycles` is assigned from it in `start_cycle` (`bus.cycle_count()`), and the
@@ -225,16 +230,17 @@ stateDiagram-v2
   Get --> DmcSteal: a DMC fetch lands
   DmcSteal --> Get: OAM resumes
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
   class DmcSteal apu
 ```
 
@@ -254,16 +260,17 @@ stateDiagram-v2
   [*] --> Reload: stop 1 cycle before, option on
   Reload --> Halt: a whole reload DMA
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
 ```
 
 The committed oracle floor for this engine (the five `dmc_dma_during_read4`
@@ -335,24 +342,25 @@ on line 241); PAL and Dendy have 312 (pre-render line 311; vblank on line 241 on
 PAL and 291 on Dendy) (`PpuRegion::prerender_line`).
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-flowchart LR
-  PR["Pre-Render Line<br/>(261 NTSC, 311 PAL/Dendy)"] --> V["Visible Lines<br/>0 to 239"]
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+  PR["Pre-Render Line (261 NTSC, 311 PAL/Dendy)"] --> V["Visible Lines 0 to 239"]
   V --> PO["Post-Render Line 240"]
-  PO --> VB["Vblank set: line 241<br/>(291 on Dendy), dot 1;<br/>NMI if enabled"]
+  PO --> VB["Vblank set: line 241 (291 on Dendy), dot 1;<br/>NMI if enabled"]
   VB --> PR
   PR -. "NTSC, 2C02, rendering on, odd frame:<br/>dot 339 jumps to the next frame" .-> V
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
 ```
 
 - **The NTSC odd-frame skip.** On an NTSC 2C02 with rendering on, every odd frame
@@ -367,7 +375,7 @@ flowchart LR
   fourth and sixth, as on the console; until v3.8.0 they were the first, third
   and fifth.
 
-![Bar chart of a frame's length in master clocks per region and parity: NTSC even 357,368 and odd (rendering on) 357,364; PAL 531,960; Dendy 531,960; with the CPU cycles per frame for each](images/scheduler/frame-length.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/scheduler/frame-length-dark.svg"><img src="images/scheduler/frame-length-light.svg" alt="Bar chart of a frame&#x27;s length in master clocks per region and parity: NTSC even 357,368 and odd (rendering on) 357,364; PAL 531,960; Dendy 531,960; with the CPU cycles per frame for each"></picture>
 
 ## Power-on and reset
 

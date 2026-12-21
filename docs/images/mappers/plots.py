@@ -6,10 +6,10 @@
 Run from this directory: python3 plots.py
 Needs matplotlib. Nothing is measured here.
 
-- tiers.svg: the lengths of `CORE_IDS`, `CURATED_IDS` and `BEST_EFFORT_IDS` in
+- tiers-light.svg / tiers-dark.svg: the lengths of `CORE_IDS`, `CURATED_IDS` and `BEST_EFFORT_IDS` in
   `crates/rustynes-mappers/src/tier.rs` at v3.8.0 (51, 130 and 84; the
   "Current split" paragraph of docs/mappers.md says the same).
-- nametables.svg: which page each of the four logical nametables reaches,
+- nametables-light.svg / nametables-dark.svg: which page each of the four logical nametables reaches,
   from `Mirroring::physical_bank` in `crates/rustynes-mappers/src/cartridge.rs`
   and, for four screens, `SystemBus::four_screen_ram` in
   `crates/rustynes-core/src/bus.rs` ($2800-$2FFF).
@@ -59,20 +59,22 @@ AMBER = R["yellow"][500]  # four-screen RAM on the cartridge
 PALE_GREEN = R["yellow"][300]  # Curated
 
 TIERS = [
-    ("Core", 51, ACCENT, INK),
-    ("Curated", 130, PALE_GREEN, INK),
-    ("BestEffort", 84, MUTED, INK),
+    # Text on a fill stays dark in the dark version too (INK_ON_TINT).
+    ("Core", 51, ACCENT, P.INK_ON_TINT),
+    ("Curated", 130, PALE_GREEN, P.INK_ON_TINT),
+    ("BestEffort", 84, MUTED, P.INK_ON_TINT),
 ]
 
 
-def save(fig, name):
-    fig.savefig(name, metadata={"Date": None})
+def save(fig, stem):
+    P.save_light_dark(fig, stem)
     plt.close(fig)
     # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
-    with open(name, encoding="utf-8") as f:
-        lines = [line.rstrip() for line in f]
-    with open(name, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    for name in (f"{stem}-light.svg", f"{stem}-dark.svg"):
+        with open(name, encoding="utf-8") as f:
+            lines = [line.rstrip() for line in f]
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
 
 def tiers():
@@ -112,24 +114,24 @@ def tiers():
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
     ax.set_xticks([0, 51, 181, 265])
-    ax.set_xlabel(f"mapper families at v3.8.0 ({total} in all)")
+    ax.set_xlabel(f"Mapper Families at v3.8.0 ({total} in All)")
     fig.subplots_adjust(left=0.03, right=0.97, top=0.97, bottom=0.27)
-    save(fig, "tiers.svg")
+    save(fig, "tiers")
 
 
 # Logical tables $2000, $2400, $2800, $2C00 -> the page each one shows.
 ARRANGEMENTS = [
     ("Horizontal", ["A", "A", "B", "B"]),
     ("Vertical", ["A", "B", "A", "B"]),
-    ("Single-screen A", ["A", "A", "A", "A"]),
-    ("Single-screen B", ["B", "B", "B", "B"]),
-    ("Four screens (v3.8.0)", ["A", "B", "C", "D"]),
+    ("Single-Screen A", ["A", "A", "A", "A"]),
+    ("Single-Screen B", ["B", "B", "B", "B"]),
+    ("Four Screens (v3.8.0)", ["A", "B", "C", "D"]),
 ]
 PAGE_STYLE = {
     "A": (R["blue"][500], "white", "CIRAM\npage A"),
-    "B": (BLUE, INK, "CIRAM\npage B"),
-    "C": (AMBER, INK, "four-screen\nRAM, 1st KiB"),
-    "D": (R["yellow"][200], INK, "four-screen\nRAM, 2nd KiB"),
+    "B": (BLUE, P.INK_ON_TINT, "CIRAM\npage B"),
+    "C": (AMBER, P.INK_ON_TINT, "four-screen\nRAM, 1st KiB"),
+    "D": (R["yellow"][200], P.INK_ON_TINT, "four-screen\nRAM, 2nd KiB"),
 }
 ADDR = ["$2000", "$2400", "$2800", "$2C00"]
 
@@ -174,7 +176,7 @@ def nametables():
         color=INK,
     )
     fig.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.1, wspace=0.12)
-    save(fig, "nametables.svg")
+    save(fig, "nametables")
 
 
 if __name__ == "__main__":

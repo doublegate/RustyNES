@@ -89,7 +89,7 @@ def timing():
             x0 = i * div
             pre, _ = split(div, write)
             kind = "write" if write else "read"
-            ax.add_patch(Rectangle((x0, y_cpu), div, 0.5, fill=False, ec=BLUE, lw=1.2))
+            ax.add_patch(Rectangle((x0, y_cpu), div, 0.5, fc=R["red"][50], ec=BLUE, lw=1.2))
             ax.text(
                 x0 + div / 2,
                 y_cpu + 0.25,
@@ -97,7 +97,7 @@ def timing():
                 ha="center",
                 va="center",
                 fontsize=8,
-                color=BLUE,
+                color=R["red"][700],  # red text on the red-50 tint
             )
             ax.plot([x0 + pre] * 2, [y_acc, y_acc + 0.45], color=ACCENT, lw=2)
             ax.text(
@@ -145,16 +145,16 @@ def timing():
         ax.set_yticks([])
         ax.spines["left"].set_visible(False)
         ax.set_xticks(range(0, end + 1, 2 if div == 12 else 4))
-        ax.set_xlabel("master clocks from the start of the read cycle")
+        ax.set_xlabel("Master Clocks from the Start of the Read Cycle")
         ratio = div / pdiv
         ax.set_title(
-            f"{name}: CPU / {div}, PPU / {pdiv}  ({ratio:g} dots per CPU cycle)",
+            f"{name}: CPU / {div}, PPU / {pdiv}  ({ratio:g} Dots per CPU Cycle)",
             color=INK,
             fontsize=9,
         )
     fig.tight_layout(w_pad=6)
     fig.subplots_adjust(left=0.11, wspace=0.32)
-    fig.savefig("cycle-timing.svg", metadata={"Date": None})
+    P.save_light_dark(fig, "cycle-timing")
     plt.close(fig)
 
 
@@ -170,8 +170,11 @@ def frame_length():
     names = [r[0] for r in rows]
     mcs = [r[1] for r in rows]
     ax.barh(
-        names, mcs, color=[R["lavender"][700]] * 2 + [R["lavender"][300]] * 2, height=0.55
-    )  # timing: the bus
+        names,
+        mcs,
+        color=[R["lavender"][500]] * 2 + [R["lavender"][300]] * 2,  # timing: the bus
+        height=0.55,
+    )
     for i, (_, mc, div) in enumerate(rows):
         cpu = mc / div
         cpu_txt = f"{cpu:,.2f}".rstrip("0").rstrip(".")
@@ -179,12 +182,12 @@ def frame_length():
             mc + 6000, i, f"{mc:,} mc = {cpu_txt} CPU cycles", va="center", fontsize=8, color=INK
         )
     ax.invert_yaxis()
-    ax.set_xlim(0, 760_000)
+    ax.set_xlim(0, 830_000)
     ax.set_xlabel("Master Clocks per Frame")
     ax.set_title("A Frame's Length per Region and Parity", color=INK)
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v):,}"))
     fig.tight_layout()
-    fig.savefig("frame-length.svg", metadata={"Date": None})
+    P.save_light_dark(fig, "frame-length")
     plt.close(fig)
 
 

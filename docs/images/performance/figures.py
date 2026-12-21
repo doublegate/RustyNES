@@ -51,9 +51,11 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["gold"][500]  # the current release (STYLE.md, "Status marks")
-MUTED = R["gray"][300]
-BLUE = R["blue"][500]
+# Release comparisons (STYLE.md, "Plots"): the earlier release orange-200, the
+# current one orange-500, each with a thin INK edge.
+CURRENT = R["orange"][500]
+PREVIOUS = R["orange"][200]
+EDGE = {"edgecolor": INK, "linewidth": 0.6}
 
 
 def rows(name):
@@ -61,9 +63,10 @@ def rows(name):
         return list(csv.DictReader(line for line in f if not line.startswith("#")))
 
 
-def save(fig, name):
-    fig.tight_layout()
-    fig.savefig(name, metadata={"Date": None})
+def save(fig, stem, tight=True):
+    if tight:
+        fig.tight_layout()
+    P.save_light_dark(fig, stem)
     plt.close(fig)
 
 
@@ -81,8 +84,8 @@ def breakdown():
     ax.invert_yaxis()
     ax.set_xlim(0, 60)
     ax.set_xlabel("Share of a Frame (%), by Source File")
-    ax.set_title("Where a frame goes (v2.3.1, nestest, 1500 frames)", color=INK)
-    save(fig, "frame-breakdown.svg")
+    ax.set_title("Where a Frame Goes (v2.3.1, nestest, 1500 frames)", color=INK)
+    save(fig, "frame-breakdown")
 
 
 def counters():
@@ -94,8 +97,8 @@ def counters():
     fig, ax = plt.subplots(figsize=(7.2, 3.0))
     y = range(len(names))
     h = 0.38
-    ax.barh([i - h / 2 for i in y], old, height=h, color=MUTED, label="v3.7.6")
-    ax.barh([i + h / 2 for i in y], new, height=h, color=ACCENT, label="v3.8.0")
+    ax.barh([i - h / 2 for i in y], old, height=h, color=PREVIOUS, label="v3.7.6", **EDGE)
+    ax.barh([i + h / 2 for i in y], new, height=h, color=CURRENT, label="v3.8.0", **EDGE)
     for i, (n, c) in enumerate(zip(new, chg)):
         ax.text(n + 0.4, i + h / 2, f"+{c:.2f}%", va="center", fontsize=8, color=INK)
     ax.set_yticks(list(y), names)
@@ -104,7 +107,7 @@ def counters():
     ax.set_xlabel("User-Mode Instructions per Frame (Millions)")
     ax.set_title("v3.8.0 Against v3.7.6: Instructions per Frame", color=INK)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=2, frameon=False, fontsize=8)
-    save(fig, "counters-v380.svg")
+    save(fig, "counters-v380")
 
 
 def lock_waits():
@@ -113,8 +116,9 @@ def lock_waits():
     lo = [float(r["low_seconds"]) for r in data]
     hi = [float(r["high_seconds"]) for r in data]
     fig, ax = plt.subplots(figsize=(7.2, 2.9))
-    colors = [MUTED] * (len(data) - 1) + [ACCENT]
-    ax.barh(names, hi, color=colors, height=0.55, log=True)
+    # Before the change orange-200; the hand-over (the change) orange-500.
+    colors = [PREVIOUS] * (len(data) - 1) + [CURRENT]
+    ax.barh(names, hi, color=colors, height=0.55, log=True, **EDGE)
     for i, (a, b) in enumerate(zip(lo, hi)):
         if b < 0.1:
             txt = f"{a * 1000:.2f} to {b * 1000:.1f} ms"
@@ -127,8 +131,11 @@ def lock_waits():
     ax.set_xlim(0.001, 200)
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g} s"))
     ax.set_xlabel("Longest Wait for One Emulator Lock (Log Scale)")
-    ax.set_title("The Window's Wait for the Emulator Lock (#799)", color=INK)
-    save(fig, "lock-waits-799.svg")
+    # Centred over the whole figure: the case names on the left are long.
+    fig.suptitle(
+        "The Window's Wait for the Emulator Lock (#799)", color=INK, fontweight="bold", fontsize=10
+    )
+    save(fig, "lock-waits-799")
 
 
 def mapper_sweep():
@@ -142,10 +149,11 @@ def mapper_sweep():
         pts.append((100 * (new / old - 1), r["picture"], r["workload"]))
     pts.sort()
     fig, ax = plt.subplots(figsize=(7.2, 3.3))
-    line = R["yellow"][700]  # yellow 500 is under 3:1 on PAPER (STYLE.md, LIGHT_LINE)
-    for pic, marker, face, label in (
-        ("same", "o", R["yellow"][500], "Same Final Picture in Both"),
-        ("differs", "D", P.PAPER, "Different Final Picture"),
+    # The v3.8.0 change, point by point: orange-500 with an INK edge; a board
+    # whose final picture differs is a hollow diamond with an orange-500 edge.
+    for pic, marker, face, line, label in (
+        ("same", "o", CURRENT, INK, "Same Final Picture in Both"),
+        ("differs", "D", P.PAPER, CURRENT, "Different Final Picture"),
     ):
         xs = [i for i, p in enumerate(pts) if p[1] == pic]
         ax.scatter(
@@ -155,13 +163,22 @@ def mapper_sweep():
             marker=marker,
             facecolor=face,
             edgecolor=line,
-            linewidth=0.7,
+            linewidth=0.5 if pic == "same" else 1.0,
             zorder=3,
             label=f"{label} ({len(xs)})",
         )
     med = sorted(p[0] for p in pts)[len(pts) // 2]
     ax.axhline(med, color=R["gray"][500], linewidth=0.8, linestyle="--", zorder=1)
-    ax.text(2, med + 0.06, f"median +{med:.2f}%", fontsize=8, color=P.INK_SOFT)
+    ax.text(
+        2,
+        med + 0.07,
+        f"median +{med:.2f}%",
+        fontsize=8,
+        color=P.INK_SOFT,
+        va="bottom",
+        bbox={"boxstyle": "square,pad=0.15", "facecolor": P.PAPER, "edgecolor": "none"},
+        zorder=2,
+    )
     ax.axhline(0, color=P.INK_SOFT, linewidth=0.6, zorder=1)
     lo, hi = pts[0], pts[-1]
     ax.annotate(
@@ -171,6 +188,13 @@ def mapper_sweep():
         fontsize=8,
         color=INK,
         va="center",
+        arrowprops={
+            "arrowstyle": "-",
+            "color": R["gray"][500],
+            "lw": 0.7,
+            "shrinkA": 2,
+            "shrinkB": 4,
+        },
     )
     ax.annotate(
         f"MMC1 (mapper 1) {hi[0]:+.2f}%",
@@ -179,6 +203,13 @@ def mapper_sweep():
         fontsize=8,
         color=INK,
         va="center",
+        arrowprops={
+            "arrowstyle": "-",
+            "color": R["gray"][500],
+            "lw": 0.7,
+            "shrinkA": 2,
+            "shrinkB": 4,
+        },
     )
     ax.set_xlim(-4, len(pts) + 3)
     ax.set_ylim(-0.9, 1.5)
@@ -190,7 +221,7 @@ def mapper_sweep():
     ax.set_ylabel("Change in Instructions per Frame")
     ax.set_title("v3.8.0 Against v3.7.6, One Dump per Mapper Key")
     ax.legend(loc="upper left", frameon=False, fontsize=8)
-    save(fig, "mapper-sweep-v380.svg")
+    save(fig, "mapper-sweep-v380")
 
 
 def cycles_runs():
@@ -208,11 +239,16 @@ def cycles_runs():
         return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
     fig, ax = plt.subplots(figsize=(7.2, 4.4))
-    old_c, new_c = R["gray"][300], R["gold"][500]
+    old_c, new_c = PREVIOUS, CURRENT
+    change = R["purple"][500]  # the instruction change: a reference, not a release
     ticks, labels = [], []
     y = 0
+    row = 0
     for w in work:
         for old_b, new_b, kind in pairs:
+            if row % 2 == 0:  # faint bands, so each row's dots read as one row
+                ax.axhspan(y - 0.5, y + 0.5, color=R["gray"][50], lw=0, zorder=0)
+            row += 1
             ref = median(runs(w, old_b, "cycles"))
             o = [100 * (c / ref - 1) for c in runs(w, old_b, "cycles")]
             n = [100 * (c / ref - 1) for c in runs(w, new_b, "cycles")]
@@ -224,7 +260,7 @@ def cycles_runs():
                 [y + 0.17] * len(o),
                 s=14,
                 color=old_c,
-                edgecolor=R["gray"][500],
+                edgecolor=CURRENT,
                 linewidth=0.5,
                 zorder=3,
             )
@@ -233,14 +269,12 @@ def cycles_runs():
                 [y - 0.17] * len(n),
                 s=14,
                 color=new_c,
-                edgecolor=R["gold"][700],
+                edgecolor=INK,
                 linewidth=0.5,
                 zorder=3,
             )
-            ax.plot(
-                [median(n)] * 2, [y - 0.36, y + 0.02], color=R["gold"][700], linewidth=1.6, zorder=4
-            )
-            ax.plot([ins] * 2, [y - 0.36, y + 0.36], color=INK, linewidth=1.2, zorder=5)
+            ax.plot([median(n)] * 2, [y - 0.36, y + 0.02], color=INK, linewidth=2.0, zorder=4)
+            ax.plot([ins] * 2, [y - 0.36, y + 0.36], color=change, linewidth=1.5, zorder=5)
             ticks.append(y)
             labels.append(f"{w}, {kind}")
             y += 1
@@ -262,7 +296,7 @@ def cycles_runs():
             marker="o",
             linestyle="",
             color=old_c,
-            markeredgecolor=R["gray"][500],
+            markeredgecolor=CURRENT,
             label="v3.7.6 Runs",
         ),
         Line2D(
@@ -271,11 +305,11 @@ def cycles_runs():
             marker="o",
             linestyle="",
             color=new_c,
-            markeredgecolor=R["gold"][700],
+            markeredgecolor=INK,
             label="v3.8.0 Runs",
         ),
-        Line2D([], [], color=R["gold"][700], linewidth=1.6, label="v3.8.0 Median"),
-        Line2D([], [], color=INK, linewidth=1.2, label="Instruction Change (Load-Free)"),
+        Line2D([], [], color=INK, linewidth=2.0, label="v3.8.0 Median"),
+        Line2D([], [], color=change, linewidth=1.5, label="Instruction Change (Load-Free)"),
     ]
     ax.legend(
         handles=handles,
@@ -285,7 +319,7 @@ def cycles_runs():
         frameon=False,
         fontsize=8,
     )
-    save(fig, "cycles-runs-v380.svg")
+    save(fig, "cycles-runs-v380")
 
 
 if __name__ == "__main__":

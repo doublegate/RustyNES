@@ -41,33 +41,30 @@ private), with **RustyNES as its verification oracle**. This document specifies
 the boundary between the two - the one part that lives in this repository.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-flowchart LR
-  PIN["tb/ORACLE_COMMIT and<br/>tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
-  EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu<br/>.ext_audio .index_fb .ram")]
-  MUT["Mutation Tables<br/>(tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/<br/>(SystemVerilog)"]
-  RTL --> SIM["Verilator Testbench<br/>(tb/)"]
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 420, "curve": "basis"}}}%%
+flowchart TB
+  PIN["tb/ORACLE_COMMIT and tb/golden-recipes.tsv"] -->|"fetch-goldens.sh:<br/>clone the pin, export each row"| EXP["nes_golden_export<br/>(crates/rustynes-cosim)"]
+  EXP -->|"writes"| G[("goldens/<br/>.ckpt .obs .fetch .apu .ext_audio .index_fb .ram")]
+  MUT["Mutation Tables (tb/mutate*.sh)"] -->|"one edit at a time;<br/>the ladder must fail it"| RTL["rtl/ (SystemVerilog)"]
+  RTL --> SIM["Verilator Testbench (tb/)"]
   G -->|"expected"| LAD{"The Ladder<br/>tb/regress.sh"}
   SIM -->|"the DUT's traces"| LAD
-  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["The Release's<br/>Ladder Figures"]
-  LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle<br/>or the documentation?"]
-  classDef oracle fill:#e8f1ec,stroke:#3b7a57,color:#1f2a22
-  classDef sib fill:#e9eef6,stroke:#4a6fa5,color:#1f2633
-  class EXP oracle
-  class PIN,G,MUT,RTL,SIM,LAD,RES,LED sib
+  LAD -->|"every stem: pass, fail<br/>or expected failure"| RES["The Release's Ladder Figures"]
+  LAD -.->|"a disagreement"| LED["ledger: the DUT, the oracle or the documentation?"]
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
   class EXP,RTL mister
-  class G apu
+  style G fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
 ```
 
 *The co-simulation loop. Green is the one part in this repository, the golden
@@ -228,11 +225,7 @@ framework has switched the file by then, so it is not built
 (`T-MISTER-KI1-WRITEBACK-FINISH`, closed by the maintainer on 2026-12-20). This
 comes from reading MiSTer's framework, not from a board.
 
-![Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the
-off-die and the on-die (Lite) build, comparing v3.7.5 with v3.8.0. ALMs fall
-from 33,536 to 29,245 off the die and from 30,126 to 24,730 on it, against a
-device total of 41,910; M10K rises from 184 to 197 and from 470 to 476, of 553;
-DSP rises from 47 to 52 and from 35 to 37.](images/mister/builds.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/builds-dark.svg"><img src="images/mister/builds-light.svg" alt="Two groups of bars per resource, ALMs, M10K blocks and DSP blocks, for the off-die and the on-die (Lite) build, comparing v3.7.5 with v3.8.0. ALMs fall from 33,536 to 29,245 off the die and from 30,126 to 24,730 on it, against a device total of 41,910; M10K rises from 184 to 197 and from 470 to 476, of 553; DSP rises from 47 to 52 and from 35 to 37."></picture>
 
 *The two builds' fitter resources, v3.7.5 against v3.8.0. Sources: the
 sibling's `README.md` (v3.7.4's table; v3.7.5 reused those bitstreams), its
@@ -240,12 +233,7 @@ sibling's `README.md` (v3.7.4's table; v3.7.5 reused those bitstreams), its
 `docs/rtl-subset-policy.md`. Drawn by
 [`images/mister/plots.py`](images/mister/plots.py).*
 
-![A scatter of worst setup slack against worst hold slack for each fitter seed
-tried. A shaded corner marks the release bar, at least +0.20 ns setup and
-+0.10 ns hold. Of the v3.8.0 sweep, on-die seeds 1, 11 and 2 fall outside it
-and seed 3 (+0.400, +0.108) is inside and pinned; off-die seed 8 (+0.240,
-+0.101) is inside and pinned. Hollow markers show an earlier eight-seed study of
-an older RTL, most of whose seeds miss one of the two bars.](images/mister/seed-sweep.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mister/seed-sweep-dark.svg"><img src="images/mister/seed-sweep-light.svg" alt="A scatter of worst setup slack against worst hold slack for each fitter seed tried. A shaded corner marks the release bar, at least +0.20 ns setup and +0.10 ns hold. Of the v3.8.0 sweep, on-die seeds 1, 11 and 2 fall outside it and seed 3 (+0.400, +0.108) is inside and pinned; off-die seed 8 (+0.240, +0.101) is inside and pinned. Hollow markers show an earlier eight-seed study of an older RTL, most of whose seeds miss one of the two bars."></picture>
 
 *Why one seed per build: a compile on a new day is a new placement, and the
 margins move by tenths of a nanosecond from seed to seed. The sweep stopped each

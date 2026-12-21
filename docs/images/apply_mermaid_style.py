@@ -9,12 +9,16 @@ Usage: python3 apply_mermaid_style.py FILE.md [FILE.md ...]      (rewrites in pl
 For each ```mermaid block (docs/images/STYLE.md, "Mermaid"):
 
 1. The first line becomes the one init directive: theme "base" with the
-   palette's themeVariables; options the diagram already set (such as
-   "flowchart": {"wrappingWidth": 420}) are kept beside them.
-2. Flowcharts and state diagrams get the ten subject classDef lines, copied
-   identically into every diagram, and one ``class`` line per subject naming
-   the nodes, subgraphs or states whose label names that subject (the same
-   keywords and crate overrides recolor_blueprint.py uses for the blueprints).
+   palette's themeVariables and the flowchart spacing of FLOWCHART; options
+   the diagram already set (such as "flowchart": {"wrappingWidth": 420}) win.
+2. Flowcharts and state diagrams get the eleven classDef lines (the ten
+   subjects and ``release``), copied identically into every diagram, and one
+   ``class`` line per subject naming the nodes or states whose label names
+   that subject (the same keywords and crate overrides recolor_blueprint.py
+   uses for the blueprints, plus NODE_OVERRIDES). A subgraph that names a
+   subject gets a ``style`` line instead: the subject's 50 tint and 500
+   border, never the box fill as a large area (ART-DIRECTION 2.8).
+   NODE_STYLES adds per-node styles (goldens stores, an open hardware rung).
 3. A sequence diagram's message text would sit on the page itself, so its
    body is wrapped in ``rect rgb(...)`` in PAPER ... ``end`` (PAPER).
 
@@ -65,7 +69,7 @@ THEME_VARIABLES = {
     "textColor": P.INK,
     "edgeLabelBackground": P.PAPER,
     "clusterBkg": P.PAPER,
-    "clusterBorder": P.LIGHT_LINE["gray"],
+    "clusterBorder": R["gray"][700],
     "titleColor": P.INK,
     "noteBkgColor": R["yellow"][50],
     "noteBorderColor": P.LIGHT_LINE["yellow"],
@@ -93,17 +97,54 @@ THEME_VARIABLES = {
 }
 
 
-def classdefs() -> list[str]:
-    """The ten subject classes: a 200 tint, the subject's line color, its 700 shade for text."""
-    out = []
-    for subj, ramp in P.SUBJECT.items():
-        extra = ",stroke-dasharray:6 3" if subj == "refused" else ""
-        fill = R[ramp][50] if subj in ("refused", "neutral") else R[ramp][200]
-        out.append(
-            f"classDef {subj} fill:{fill},stroke:{P.LIGHT_LINE[ramp]},"
-            f"stroke-width:1.5px,color:{R[ramp][700] if subj not in ('refused', 'neutral') else P.INK}{extra}"
+# The node classes (ART-DIRECTION 2.8): the blueprints' subject box fill
+# (palette BOX), a border that reads on PAPER, and the title color of the box.
+# Yellow, gold and orange take an INK_SOFT border (their 500 is under 3:1 on
+# PAPER and their 700 reads brown); lavender and maroon take their 700.
+CLASS_ORDER = (*P.SUBJECT, "release")
+CLASS_RAMP = {**P.SUBJECT, "release": "orange"}
+SOFT_BORDER = {"yellow", "gold", "orange"}
+
+
+def class_style(subj: str) -> str:
+    ramp = CLASS_RAMP[subj]
+    if subj == "refused":
+        return (
+            f"fill:{R[ramp][50]},stroke:{R[ramp][700]},stroke-width:1.5px,"
+            f"color:{P.INK},stroke-dasharray:6 3"
         )
-    return out
+    if subj == "neutral":
+        return f"fill:{R[ramp][50]},stroke:{R[ramp][700]},stroke-width:1.5px,color:{P.INK}"
+    if ramp in SOFT_BORDER:
+        stroke = P.INK_SOFT
+    elif ramp in ("lavender", "maroon"):
+        stroke = R[ramp][700]
+    else:
+        stroke = R[ramp][500]
+    return f"fill:{P.BOX[ramp]},stroke:{stroke},stroke-width:1.5px,color:{P.box_title(ramp)}"
+
+
+def classdefs() -> list[str]:
+    """The eleven classes: ten subjects and the current release, identical in every diagram."""
+    return [f"classDef {subj} {class_style(subj)}" for subj in CLASS_ORDER]
+
+
+def subgraph_style(subj: str) -> str:
+    """A subject subgraph: the 50 tint with the 500 border (never the box fill as an area)."""
+    ramp = CLASS_RAMP[subj]
+    if subj == "neutral":
+        return f"fill:{P.PAPER},stroke:{R[ramp][700]}"
+    return f"fill:{R[ramp][50]},stroke:{R[ramp][500]},color:{P.INK}"
+
+
+# Flowchart spacing (2.8); a diagram's own "flowchart" options win.
+FLOWCHART = {
+    "nodeSpacing": 40,
+    "rankSpacing": 48,
+    "padding": 12,
+    "wrappingWidth": 220,
+    "curve": "basis",
+}
 
 
 MARK = "%% style:"  # Mermaid comments must stand on their own line
@@ -117,12 +158,68 @@ NODE_RE = re.compile(
 SUBGRAPH_RE = re.compile(r"^\s*subgraph\s+([A-Za-z_]\w*)\s*(?:\[\s*\"?(.*?)\"?\s*\])?\s*$")
 OVERRIDES = {**RB.OVERRIDES["*"]}
 # Per-diagram decisions the keywords get wrong: {(file name, node id): subject or None}.
+# "file.md#n" scopes a decision to the file's n-th diagram (counted from 0).
 NODE_OVERRIDES: dict[tuple[str, str], str | None] = {
     ("apu-2a03.md", "SUM"): "apu",  # the mixer's sum: the APU's, not the CPU's
     ("mappers.md", "CPUIRQ"): "cpu",  # the CPU takes the IRQ
     ("performance.md", "REJ"): None,  # a decision, not a refusal
     ("menus.md", "V3"): None,  # menu entries are not subjects
     ("menus.md", "T3"): None,
+    # ART-DIRECTION 4.5: every node with a subject takes a class.
+    ("README.md", "CORE"): "bus",  # rustynes-core
+    ("ci-and-release.md", "F"): "release",  # step 6 is the release itself
+    **{("apu-2a03.md", n): "apu" for n in ("P", "T", "PT", "TT", "SUM", "BLEP", "FILT", "OUT")},
+    ("apu-2a03.md", "EPSM"): "cartridge",  # the EPSM board's audio, like the cartridge's
+    ("architecture.md", "NES"): "bus",  # Nes owns the CPU and the bus
+    ("cpu-6502.md", "D"): "bus",  # the DMA runs on the bus
+    ("modern-features.md#2", "RA"): "service",
+    ("netplay-webrtc.md", "R"): "service",
+    ("netplay-webrtc.md", "H"): "service",
+    # Three hazard causes, one look (neutral) in both diagrams.
+    **{("modern-features.md#5", n): "neutral" for n in ("V1", "V2", "V3")},
+    **{("hazards.md", n): "neutral" for n in ("RAM", "OB", "AL")},
+    **{("hazards.md", n): None for n in ("O2", "A1", "A2")},  # probes, not chips
+    # Goldens stores: drawn maroon-50 by NODE_STYLES, not as a subject box.
+    ("mister.md", "G"): None,
+    ("modern-features.md#8", "G"): None,
+    ("modern-features.md#9", "REL"): "release",
+    # frontend.md: the video path is the frontend's (purple), the audio path the APU's.
+    **{
+        ("frontend.md#0", n): "frontend"
+        for n in ("EV", "SI", "LATCH", "PACE", "COPY", "SH", "PRES", "IN", "VID")
+    },
+    **{("frontend.md#0", n): "apu" for n in ("RING", "CB", "AUD")},
+    ("frontend.md#0", "RUN"): "bus",
+    **{("frontend.md#1", n): "apu" for n in ("APU", "DR", "RS", "Q", "CB")},
+    # The verification ladder (2.8): rung colors in both repositories.
+    ("IMPLEMENTATION_PLAN.md", "R0"): "neutral",
+    ("IMPLEMENTATION_PLAN.md", "R1"): "cpu",
+    ("IMPLEMENTATION_PLAN.md", "R2"): "cpu",
+    ("IMPLEMENTATION_PLAN.md", "R3"): "ppu",
+    ("IMPLEMENTATION_PLAN.md", "R4"): "apu",
+    ("IMPLEMENTATION_PLAN.md", "R5"): "cartridge",
+    ("IMPLEMENTATION_PLAN.md", "R6"): "mister",
+    ("IMPLEMENTATION_PLAN.md", "R7"): "cartridge",
+    # ROADMAP.md: the classes its nodes name with ":::".
+    ("ROADMAP.md", "A"): "release",
+    ("ROADMAP.md", "B"): "mister",
+    ("ROADMAP.md", "C"): "mister",
+    ("ROADMAP.md", "D"): "frontend",
+    ("ROADMAP.md", "E"): "neutral",
+    ("ROADMAP.md", "F"): "bus",
+    ("ROADMAP.md", "G"): "frontend",
+    ("ROADMAP.md", "H"): "service",
+}
+
+
+# Per-node styles that no class covers: {(file name, node id): CSS}. A goldens
+# store is MiSTer data, drawn maroon-50 (ART-DIRECTION 4.5), not a subject box.
+GOLDENS = f"fill:{R['maroon'][50]},stroke:{R['maroon'][500]},stroke-width:1.5px,color:{P.INK}"
+NODE_STYLES: dict[tuple[str, str], str] = {
+    ("mister.md", "G"): GOLDENS,
+    ("modern-features.md#8", "G"): GOLDENS,
+    # An open hardware rung: MiSTer, a heavier border, never dashed (2.8).
+    ("IMPLEMENTATION_PLAN.md", "R6"): "stroke-width:2.5px",
 }
 
 
@@ -195,7 +292,16 @@ def _title_line(ln: str) -> str:
     return "".join(out)
 
 
-def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str, list[str]]]:
+def _scoped(table: dict, fname: str, bidx: int, ident: str, default=None):
+    for key in ((f"{fname}#{bidx}", ident), (fname, ident)):
+        if key in table:
+            return table[key]
+    return default
+
+
+def style_block(
+    lines: list[str], fname: str = "", bidx: int = 0
+) -> tuple[list[str], dict[str, list[str]]]:
     # Undo a previous run: our marked lines and the sequence rect indentation.
     body: list[str] = []
     inner = False
@@ -221,6 +327,11 @@ def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str,
         old = json.loads(INIT_RE.match(body[0]).group(1))  # type: ignore[union-attr]
         extra = {k: v for k, v in old.items() if k not in ("theme", "themeVariables")}
         body = body[1:]
+    kind0 = next(
+        (ln.split()[0] for ln in body if ln.strip() and not ln.strip().startswith("%%")), ""
+    )
+    if kind0 in ("flowchart", "graph"):
+        extra = {**extra, "flowchart": {**FLOWCHART, **extra.get("flowchart", {})}}
     init = {"theme": "base", "themeVariables": THEME_VARIABLES, **extra}
     head = "%%{init: " + json.dumps(init, separators=(", ", ": ")) + "}%%"
     kind = next(
@@ -228,12 +339,18 @@ def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str,
     )
     found: dict[str, list[str]] = {}
     seen: set[str] = set()
+    subgraphs: dict[str, str] = {}
 
-    def add(subj: str | None, ident: str) -> None:
-        subj = NODE_OVERRIDES.get((fname, ident), subj)
+    def add(subj: str | None, ident: str, sub: bool = False) -> None:
+        subj = _scoped(NODE_OVERRIDES, fname, bidx, ident, subj)
+        if subj == "current":
+            subj = "release"  # the current release: orange (coordinator, 2026-12-20)
         if subj and ident not in seen:
             seen.add(ident)
-            found.setdefault(subj, []).append(ident)
+            if sub:
+                subgraphs[ident] = subj
+            else:
+                found.setdefault(subj, []).append(ident)
 
     if kind in ("flowchart", "graph"):
         body = [body[0]] + [_title_line(ln) for ln in body[1:]] if body else body
@@ -241,7 +358,7 @@ def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str,
         for ln in body[1:]:
             m = SUBGRAPH_RE.match(ln)
             if m:
-                add(_classify(m.group(2) or m.group(1)), m.group(1))
+                add(_classify(m.group(2) or m.group(1)), m.group(1), sub=True)
                 continue
             for m in NODE_RE.finditer(ln):
                 add(_classify(m.group(2)), m.group(1))
@@ -253,6 +370,12 @@ def style_block(lines: list[str], fname: str = "") -> tuple[list[str], dict[str,
     if kind in ("flowchart", "graph") or kind.startswith("stateDiagram"):
         out += [f"  {CLASSES}"] + [f"  {c}" for c in classdefs()]
         out += [f"  class {','.join(ids)} {subj}" for subj, ids in found.items()]
+        out += [f"  style {ident} {subgraph_style(subj)}" for ident, subj in subgraphs.items()]
+        out += [
+            f"  style {ident} {css}"
+            for (fn, ident), css in NODE_STYLES.items()
+            if fn in (fname, f"{fname}#{bidx}")
+        ]
     elif kind == "sequenceDiagram":
         i = 2
         while i < len(out) and re.match(r"\s*(participant|actor|autonumber)\b", out[i]):
@@ -275,6 +398,7 @@ def process(path: Path, write: bool) -> list[str]:
     out: list[str] = []
     notes: list[str] = []
     i = 0
+    bidx = 0
     while i < len(lines):
         out.append(lines[i])
         if lines[i].strip() == "```mermaid":
@@ -295,7 +419,8 @@ def process(path: Path, write: bool) -> list[str]:
                 new = [_title_line(x) if kind in ("flowchart", "graph") else x for x in block]
                 found: dict[str, list[str]] = {}
             else:
-                new, found = style_block(lines[i + 1 : j], path.name)
+                new, found = style_block(lines[i + 1 : j], path.name, bidx)
+            bidx += 1
             out += new
             notes.append(f"{path}:{i + 1}: {dict(found) or '-'}")
             i = j

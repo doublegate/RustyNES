@@ -46,7 +46,7 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["blue"][300]  # flowing_palette: a PPU palette test ROM (SFC X blue)
+ACCENT = R["blue"][500]  # flowing_palette: a PPU palette test ROM (SFC X blue)
 MUTED = R["red"][500]  # nestest: the CPU test ROM (SFC A red)
 
 # docs/benchmarks.md section 8, "Phase 4", cumulative full_frame (ms per frame).
@@ -82,7 +82,6 @@ def landings() -> None:
         color=ACCENT,
         edgecolor=INK,
         linewidth=0.6,
-        hatch="//",
         label="nes_run_frame_flowing_palette",
     )
     for bars in (bars_n, bars_f):
@@ -103,7 +102,7 @@ def landings() -> None:
     ax.set_ylim(0, 4.6)
     ax.tick_params(colors=INK)
     ax.set_title(
-        "full_frame after each landing of the 2026-06-12 performance pass (cumulative)",
+        "full_frame After Each Landing of the 2026-06-12 Performance Pass (Cumulative)",
         color=INK,
         fontsize=9.5,
     )
@@ -116,14 +115,15 @@ def landings() -> None:
         color=INK,
     )
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    fig.savefig("phase4-landings.svg", metadata={"Date": None})
+    P.save_light_dark(fig, "phase4-landings")
     plt.close(fig)
     # The repository's trailing-whitespace hook rewrites matplotlib's output;
-    # strip it here so a re-run reproduces the committed file byte for byte.
-    with open("phase4-landings.svg", encoding="utf-8") as f:
-        lines = [line.rstrip() for line in f]
-    with open("phase4-landings.svg", "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    # strip it here so a re-run reproduces the committed files byte for byte.
+    for name in ("phase4-landings-light.svg", "phase4-landings-dark.svg"):
+        with open(name, encoding="utf-8") as f:
+            lines = [line.rstrip() for line in f]
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

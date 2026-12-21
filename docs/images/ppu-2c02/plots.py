@@ -47,21 +47,27 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["blue"][500]  # pixel output: the PPU
+# All PPU, all blue (STYLE.md): long spans take the 200 tint with dark text,
+# short strong marks (vblank, the sprite slots) the 500 with white text. No 700 fills.
+ACCENT = R["blue"][500]  # short strong spans: vblank, the sprite fetch slots
+AREA = R["blue"][200]  # long spans: visible lines, pixels out, background fetches
+EVAL = R["blue"][300]  # sprite evaluation and its OAMADDR reset
 MUTED = R["gray"][300]
-BLUE = R["blue"][700]  # fetches
-AMBER = R["blue"][300]  # sprite work
+BLUE = R["blue"][500]  # coarse X increments (thin marks)
+TEXT_BLUE = R["blue"][700]  # blue text on the paper
 PALE = R["gray"][50]
+ON_TINT = P.INK_ON_TINT  # text on a tint keeps dark in the dark version
 
 
-def save(fig, name):
-    fig.savefig(name, metadata={"Date": None})
+def save(fig, stem):
+    P.save_light_dark(fig, stem)
     plt.close(fig)
     # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
-    with open(name, encoding="utf-8") as f:
-        lines = [line.rstrip() for line in f]
-    with open(name, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    for name in (f"{stem}-light.svg", f"{stem}-dark.svg"):
+        with open(name, encoding="utf-8") as f:
+            lines = [line.rstrip() for line in f]
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
 
 def bar(ax, y, x0, x1, color, label, h=0.62, text_color="white", fs=7.5):
@@ -92,10 +98,10 @@ def frame_timing():
     top.set_xlim(-2, 264)
     top.set_yticks([])
     top.spines["left"].set_visible(False)
-    bar(top, 0, 0, 239, ACCENT, "visible lines 0-239: pixels out", h=0.8)
+    bar(top, 0, 0, 239, AREA, "visible lines 0-239: pixels out", h=0.8, text_color=ON_TINT)
     bar(top, 0, 240, 240, MUTED, "", h=0.8)
-    bar(top, 0, 241, 260, BLUE, "vblank", h=0.8, fs=7)
-    bar(top, 0, 261, 261, AMBER, "", h=0.8)
+    bar(top, 0, 241, 260, ACCENT, "vblank", h=0.8, fs=7)
+    bar(top, 0, 261, 261, EVAL, "", h=0.8)
     for x, txt, tx, ty in [
         (240, "240: post-render (idle)", 212, 0.95),
         (261, "261: pre-render", 266, 0.95),
@@ -115,10 +121,10 @@ def frame_timing():
     top.set_xticks([0, 60, 120, 180, 240, 261])
     top.set_xlabel("Scanline (NTSC: 262 lines of 341 dots; PAL and Dendy: 312)")
     top.set_title(
-        "A. One NTSC frame. The pre-render line drops dot 340 on every second frame"
-        " with rendering on",
+        "A. One NTSC Frame: The Pre-Render Line Drops Dot 340 on Every Second Frame"
+        " with Rendering On",
         color=INK,
-        fontsize=9,
+        fontsize=8.4,
         loc="left",
     )
 
@@ -136,24 +142,48 @@ def frame_timing():
     bot.tick_params(axis="y", length=0)
     bot.spines["left"].set_visible(False)
 
-    bar(bot, 3, 1, 256, ACCENT, "dots 1-256: one pixel per dot (not on pre-render)")
+    bar(
+        bot,
+        3,
+        1,
+        256,
+        AREA,
+        "dots 1-256: one pixel per dot (not on pre-render)",
+        text_color=ON_TINT,
+    )
 
     bar(bot, 2, 0, 0, MUTED, "")
-    bar(bot, 2, 1, 256, BLUE, "32 tiles x (NT, AT, pattern lo, pattern hi), 2 dots each")
-    bar(bot, 2, 257, 320, AMBER, "8 sprite slots", text_color=INK)
-    bar(bot, 2, 321, 336, BLUE, "")
+    bar(
+        bot,
+        2,
+        1,
+        256,
+        AREA,
+        "32 tiles x (NT, AT, pattern lo, pattern hi), 2 dots each",
+        text_color=ON_TINT,
+    )
+    bar(bot, 2, 257, 320, ACCENT, "8 sprite slots")
+    bar(bot, 2, 321, 336, AREA, "")
     bar(bot, 2, 337, 340, MUTED, "", fs=6)
 
-    bar(bot, 1, 1, 64, MUTED, "clear OAM2", text_color=INK, fs=7)
-    bar(bot, 1, 65, 256, ACCENT, "evaluate the next line's sprites (OAMADDR seeds at 65)")
-    bar(bot, 1, 257, 320, AMBER, "OAMADDR = 0", text_color=INK, fs=7)
+    bar(bot, 1, 1, 64, MUTED, "clear OAM2", text_color=ON_TINT, fs=7)
+    bar(
+        bot,
+        1,
+        65,
+        256,
+        EVAL,
+        "evaluate the next line's sprites (OAMADDR seeds at 65)",
+        text_color=ON_TINT,
+    )
+    bar(bot, 1, 257, 320, EVAL, "OAMADDR = 0", text_color=ON_TINT, fs=7)
 
     # v updates: coarse X every 8 dots of the fetch windows, fine/coarse Y at
     # 256, horizontal bits from t at 257, vertical bits 280-304 (pre-render).
     for d in list(range(8, 257, 8)) + [328, 336]:
         bot.plot([d, d], [-0.28, 0.28], color=BLUE, lw=0.9)
     bot.plot([256, 256], [-0.38, 0.38], color=INK, lw=1.6)
-    bot.plot([257, 257], [-0.38, 0.38], color=AMBER, lw=1.6)
+    bot.plot([257, 257], [-0.38, 0.38], color=R["blue"][300], lw=1.6)
     bar(bot, 0, 280, 304, PALE, "", h=0.5)
     bot.text(
         292,
@@ -162,11 +192,11 @@ def frame_timing():
         ha="center",
         va="center",
         fontsize=6,
-        color=INK,
+        color=INK,  # on the gray-50 band, which turns dark in the dark version
     )
 
     note_y = -0.62
-    bot.text(128, note_y, "coarse X +1 every 8 dots", ha="center", fontsize=7, color=BLUE)
+    bot.text(128, note_y, "coarse X +1 every 8 dots", ha="center", fontsize=7, color=TEXT_BLUE)
     bot.text(250, note_y, "Y +1 at 256;  hori(v)=hori(t) at 257", ha="left", fontsize=7, color=INK)
     bot.text(
         342,
@@ -182,13 +212,13 @@ def frame_timing():
     bot.tick_params(axis="x", labelsize=7)
     bot.set_xlabel("Dot (PPU Clock) Within the Line")
     bot.set_title(
-        "B. One rendered line: what the PPU does on each dot",
+        "B. One Rendered Line: What the PPU Does on Each Dot",
         color=INK,
         fontsize=9,
         loc="left",
     )
     fig.subplots_adjust(left=0.15, right=0.98, top=0.93, bottom=0.10)
-    save(fig, "frame-timing.svg")
+    save(fig, "frame-timing")
 
 
 def loopy_registers():
@@ -199,9 +229,9 @@ def loopy_registers():
     ax.axis("off")
 
     fields = [  # (high bit, low bit, name, colour) for v and t
-        (14, 12, "fine Y", AMBER),
-        (11, 10, "nametable", BLUE),
-        (9, 5, "coarse Y", R["blue"][200]),
+        (14, 12, "fine Y", EVAL),
+        (11, 10, "nametable", ACCENT),
+        (9, 5, "coarse Y", AREA),
         (4, 0, "coarse X", ACCENT),
     ]
 
@@ -218,7 +248,7 @@ def loopy_registers():
             name,
             ha="center",
             va="center",
-            color=INK if colour in (R["blue"][200], AMBER) else "white",
+            color=ON_TINT if colour in (AREA, EVAL) else "white",
             fontsize=8,
         )
     for b in range(15):
@@ -231,7 +261,7 @@ def loopy_registers():
     ax.add_patch(Rectangle((0, -1.15), 3, 0.7, facecolor=ACCENT, edgecolor=P.PAPER))
     ax.text(1.5, -0.8, "x: fine X (3 bits)", ha="center", va="center", color="white", fontsize=7.5)
     ax.add_patch(Rectangle((3.4, -1.15), 1, 0.7, facecolor=MUTED, edgecolor=P.PAPER))
-    ax.text(3.9, -0.8, "w", ha="center", va="center", color=INK, fontsize=8)
+    ax.text(3.9, -0.8, "w", ha="center", va="center", color=ON_TINT, fontsize=8)
     ax.text(
         4.6,
         -0.8,
@@ -260,7 +290,7 @@ def loopy_registers():
             family="DejaVu Sans Mono",
         )
     fig.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.02)
-    save(fig, "loopy-registers.svg")
+    save(fig, "loopy-registers")
 
 
 if __name__ == "__main__":

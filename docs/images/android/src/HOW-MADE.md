@@ -1,8 +1,9 @@
 # How the figures in this directory were made
 
-## `mobile-bridge.svg`
+## `mobile-bridge-light.svg` and `mobile-bridge-dark.svg`
 
-Graphviz: `dot -Tsvg mobile-bridge.dot -o mobile-bridge.svg` (run here). The
+Graphviz: `python3 ../../render_graphs.py` (`dot -Tsvg mobile-bridge.dot`, then the palette's
+dark mapping for the dark twin). The
 crate edges are the normal dependencies `cargo metadata --no-deps` reported at
 v3.8.0 for `rustynes-android`, `rustynes-ios`, `rustynes-mobile` and the crates
 under them; the header of `mobile-bridge.dot` says what the non-crate edges are.
@@ -22,4 +23,4 @@ rendered at full size (1600 x 1000) and at 900 px and checked for crossed or
 touching text; none needed a change. One simplification against the crate
 graph: the drawing omits `rustynes-hdpack -> rustynes-ppu` and `rustynes-core
 -> rustynes-ppu` (the fact sheet names the chip crates in the core's box
-instead); `mobile-bridge.svg` has every edge.
+instead); `mobile-bridge-light.svg` has every edge.

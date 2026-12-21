@@ -8,14 +8,28 @@ its 8-tap FIR at the 12 * f_sc composite rate. Writes a deterministic SVG and
 prints a small table, so the plot and the documented figures can be
 regenerated and checked against the Rust unit tests.
 
-Usage: python3 scripts/video/board_stage_response.py [out.svg]
-Default output: docs/images/board-composite-response.svg
+Usage: python3 scripts/video/board_stage_response.py [out-light.svg]
+Default output: docs/images/board-composite-response-light.svg, and its dark
+twin (-dark.svg) beside it, mapped by docs/images/palette.py's write_dark().
 """
 
 import cmath
+import importlib.util
 import math
 import sys
 from pathlib import Path
+
+
+def _palette():
+    """docs/images/palette.py: the palette and its dark-theme mapping (docs/images/STYLE.md)."""
+    spec = importlib.util.spec_from_file_location(
+        "palette", Path(__file__).resolve().parents[2] / "docs" / "images" / "palette.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 F_SC = 315.0e6 / 88.0
 FS = 12.0 * F_SC
@@ -32,7 +46,8 @@ H = [t / sum(_raw) for t in _raw]
 
 # Colors from docs/images/palette.py (docs/images/STYLE.md): PAPER background,
 # INK text, gray structure; the video output is the PPU's, so both curves are
-# blue (500 solid, 700 dashed); the marker is vermilion 700.
+# blue (500 solid, 700 dashed); the f_sc and -3 dB markers are reference lines,
+# gray 700 dashed with INK_SOFT labels.
 
 
 def analog(f):
@@ -50,7 +65,9 @@ def db(z):
 
 def main():
     out = (
-        Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs/images/board-composite-response.svg")
+        Path(sys.argv[1])
+        if len(sys.argv) > 1
+        else Path("docs/images/board-composite-response-light.svg")
     )
     fmax = 8.0e6
     n = 161
@@ -90,7 +107,7 @@ def main():
     s.append(f'<rect width="{w}" height="{h}" fill="#F8F9FB"/>')
     s.append(
         f'<text x="{left}" y="22" font-size="14" font-weight="bold">'
-        "VC-1 board composite output stage: 110+5 ohm, 560 pF, 75 ohm load</text>"
+        "VC-1 Board Composite Output Stage: 110+5 ohm, 560 pF, 75 ohm Load</text>"
     )
     for y0, hh in ((top, mag_h), (ptop, ph_h)):
         s.append(
@@ -112,9 +129,9 @@ def main():
         px = x(f0)
         s.append(
             f'<line x1="{px:.2f}" y1="{top}" x2="{px:.2f}" y2="{ptop + ph_h}" '
-            'stroke="#8C3E1A" stroke-dasharray="4 3"/>'
+            'stroke="#58575E" stroke-dasharray="4 3"/>'
         )
-        s.append(f'<text x="{px + 4:.2f}" y="{top + 14}" fill="#8C3E1A">{label}</text>')
+        s.append(f'<text x="{px + 4:.2f}" y="{top + 14}" fill="#55545E">{label}</text>')
     s.append(
         f'<path d="{path([(x(f), ym(db(analog(f)))) for f in freqs])}" '
         'fill="none" stroke="#2D5FC4" stroke-width="2"/>'
@@ -144,6 +161,11 @@ def main():
     s.append("</svg>")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(s) + "\n", encoding="utf-8")
+    dark = out.with_name(out.name.replace("-light", "-dark"))
+    if dark != out:
+        unknown = _palette().write_dark(out, dark)
+        if unknown:
+            raise SystemExit(f"{out}: colors outside the palette: {sorted(unknown)}")
 
     print(f"tau = {TAU * 1e9:.3f} ns, -3 dB corner = {FC / 1e6:.3f} MHz, pole a = {A:.4f}")
     print("taps = " + ", ".join(f"{t:.6f}" for t in H))
@@ -154,7 +176,7 @@ def main():
             f"{f / 1e6:.3f} | {db(za):.2f} | {db(zf):.2f} | "
             f"{math.degrees(cmath.phase(za)):.1f} | {math.degrees(cmath.phase(zf)):.1f}"
         )
-    print(f"wrote {out}")
+    print(f"wrote {out} and {dark}")
 
 
 if __name__ == "__main__":

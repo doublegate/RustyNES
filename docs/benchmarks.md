@@ -311,7 +311,7 @@ byte-identity-gated; the full `--features test-roms` suite + AccuracyCoin
 | + `emit_pixel` RGBA LUT + single 4-byte store | 3.731 ms (−5.5%) | 2.316 ms (−12.5%) |
 | + `lto = "fat"` release profile | **3.315 ms (−16.0%)** | **1.958 ms (−26.0%)** |
 
-![Grouped bar chart of the table above, in ms per frame: nes_run_frame_nestest 3.988 at the Phase 0 baseline, 3.792 with mapper capability flags, 3.731 with the emit_pixel RGBA LUT, 3.315 with fat LTO; nes_run_frame_flowing_palette 2.659, 2.379, 2.316, 1.958](images/benchmarks/phase4-landings.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/benchmarks/phase4-landings-dark.svg"><img src="images/benchmarks/phase4-landings-light.svg" alt="Grouped bar chart of the table above, in ms per frame: nes_run_frame_nestest 3.988 at the Phase 0 baseline, 3.792 with mapper capability flags, 3.731 with the emit_pixel RGBA LUT, 3.315 with fat LTO; nes_run_frame_flowing_palette 2.659, 2.379, 2.316, 1.958"></picture>
 
 *The table above, drawn by `images/benchmarks/plots.py` from these rows (no new
 measurement).*

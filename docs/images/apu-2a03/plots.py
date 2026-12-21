@@ -48,10 +48,11 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["green"][500]  # quarter frame: the APU
+ACCENT = R["green"][500]  # half frame: the APU
 MUTED = R["gray"][300]
-BLUE = R["green"][700]  # half frame: the APU, a darker step
-AMBER = P.LIGHT_LINE["lavender"]  # the frame IRQ: a bus signal
+QUARTER = R["green"][300]  # quarter frame: the APU, a lighter step...
+QUARTER_EDGE = R["green"][700]  # ...with a dark edge
+IRQ = R["lavender"][500]  # the frame IRQ: a bus signal (not a failure)
 
 # (CPU cycle, quarter frame, half frame, frame IRQ flag set)
 FOUR_STEP = [
@@ -71,14 +72,15 @@ FIVE_STEP = [
 WRAP = {0: 29830, 1: 37282}
 
 
-def save(fig, name):
-    fig.savefig(name, metadata={"Date": None})
+def save(fig, stem):
+    P.save_light_dark(fig, stem)
     plt.close(fig)
     # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
-    with open(name, encoding="utf-8") as f:
-        lines = [line.rstrip() for line in f]
-    with open(name, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    for name in (f"{stem}-light.svg", f"{stem}-dark.svg"):
+        with open(name, encoding="utf-8") as f:
+            lines = [line.rstrip() for line in f]
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
 
 def frame_counter():
@@ -96,9 +98,9 @@ def frame_counter():
             if h:
                 ax.plot([cyc], [y], marker="s", ms=10, color=ACCENT, zorder=3)
             elif q:
-                ax.plot([cyc], [y], marker="o", ms=7, color=BLUE, zorder=3)
+                ax.plot([cyc], [y], marker="o", ms=7, color=QUARTER, mec=QUARTER_EDGE, zorder=3)
             if irq:
-                ax.plot([cyc], [y - 0.28], marker="^", ms=6, color=AMBER, zorder=3)
+                ax.plot([cyc], [y - 0.28], marker="^", ms=6, color=IRQ, zorder=3)
         for cyc, *_ in steps:
             if cyc in (29828, 29830):
                 continue
@@ -117,7 +119,8 @@ def frame_counter():
             [],
             marker="o",
             ls="",
-            color=BLUE,
+            color=QUARTER,
+            mec=QUARTER_EDGE,
             ms=7,
             label="Quarter Frame: Envelopes, Triangle Linear Counter",
         ),
@@ -135,7 +138,7 @@ def frame_counter():
             [],
             marker="^",
             ls="",
-            color=AMBER,
+            color=IRQ,
             ms=6,
             label="Frame IRQ Flag Set (unless $4017 bit 6 inhibits it)".replace("$", "\\$"),
         ),
@@ -148,8 +151,9 @@ def frame_counter():
         frameon=False,
         fontsize=7.5,
     )
-    fig.subplots_adjust(left=0.2, right=0.98, top=0.95, bottom=0.36)
-    save(fig, "frame-counter.svg")
+    ax.set_title("APU Frame Counter Sequence", color=INK, pad=4)
+    fig.subplots_adjust(left=0.2, right=0.98, top=0.9, bottom=0.36)
+    save(fig, "frame-counter")
 
 
 if __name__ == "__main__":

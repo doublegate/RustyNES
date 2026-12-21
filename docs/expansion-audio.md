@@ -60,7 +60,7 @@ the 4-bit, 3 dB/step approximation, matching nestopia / rustico; the fixed
 4-bit tone volume and the absolute 5B level are unchanged. See
 [`accuracy-ledger.md`](accuracy-ledger.md) § Expansion-audio levels.
 
-![Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page's default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2](images/expansion-audio/levels.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/expansion-audio/levels-dark.svg"><img src="images/expansion-audio/levels-light.svg" alt="Grouped bars in decibels against the 2A03 square for VRC6, MMC5, Sunsoft 5B at volume 12, FDS, VRC7, Namco 163 in 1-channel mode and the APU triangle; each device has a left bar for the NESdev NSFe page&#x27;s default and a right bar for the level RustyNES v3.8.0 asserts. They agree at 0, 0, -1.3, +7 and +11 dB; Namco 163 is +15.6 dB here against +11 or +19 by game on the page, and the triangle +0.5 against -0.2"></picture>
 
 *Each chip's level at v3.8.0 against `nesdev_wiki/NSFe.xhtml` ("mixe"), from the
 table in `docs/apu-2a03.md`, "Expansion-audio levels". VRC6, MMC5 and Namco 163 are

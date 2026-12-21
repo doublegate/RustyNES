@@ -42,7 +42,7 @@ instruction counts are the load-free figure, and the per-crate criterion
 benches, the other platforms and the #799 hand-over were not re-run for the
 release ([what that section does not show](#v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet)).
 
-![Grouped bar chart of user-mode instructions per frame, v3.7.6 against v3.8.0: nestest 49.38 to 49.53 million (+0.31%), flowing_palette 37.35 to 37.46 (+0.30%), nestest_fast 41.56 to 41.89 (+0.78%), flowing_palette_fast 37.27 to 37.40 (+0.34%), the EPSM notes ROM 48.38 to 48.55 (+0.34%)](images/performance/counters-v380.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/counters-v380-dark.svg"><img src="images/performance/counters-v380-light.svg" alt="Grouped bar chart of user-mode instructions per frame, v3.7.6 against v3.8.0: nestest 49.38 to 49.53 million (+0.31%), flowing_palette 37.35 to 37.46 (+0.30%), nestest_fast 41.56 to 41.89 (+0.78%), flowing_palette_fast 37.27 to 37.40 (+0.34%), the EPSM notes ROM 48.38 to 48.55 (+0.34%)"></picture>
 
 **What the targets mean now.** The [Targets](#targets) table is the design-phase
 wish list. The ≤ 2 ms frame was never met and is not pursued at the cost of
@@ -61,33 +61,37 @@ relative same-runner check (10%), described under
   ([v2.3.1](#v231--where-a-frame-actually-goes-and-why-the-symbol-profile-lies)).
 - A rejected change is a result: its section and its number stay in this file.
 
-![Horizontal bar chart of where a frame went at v2.3.1 on nestest: PPU 52.1%, APU 18.7%, CPU 10.1%, bus and scheduler coupling 9.9%, standard library inlined at emulator call sites 6.7%, mappers 2.5%](images/performance/frame-breakdown.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/frame-breakdown-dark.svg"><img src="images/performance/frame-breakdown-light.svg" alt="Horizontal bar chart of where a frame went at v2.3.1 on nestest: PPU 52.1%, APU 18.7%, CPU 10.1%, bus and scheduler coupling 9.9%, standard library inlined at emulator call sites 6.7%, mappers 2.5%"></picture>
 
 ## How to measure
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
 flowchart TB
-  Q["A question: is X slow, or would Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh, Perf, Counters"]
-  P --> C["Make One Change"]
-  C --> B{"Byte-identical?"}
+  subgraph STEPS[" "]
+    direction LR
+    Q["A question: is X slow,<br/>or would Y be faster?"] --> P["Profile First:<br/>frame_breakdown.sh, Perf, Counters"]
+    P --> C["Make One Change"]
+  end
+  STEPS --> B{"Byte-identical?"}
   B -- no --> R1["Not an optimization"]
   B -- yes --> A1["ab_check.sh against the reference,<br/>with its self-control"]
   A1 --> A2["ab_check.sh again, independently"]
-  A2 --> D{"Both runs: a gain beyond the control?"}
-  D -- yes --> ADOPT["Adopt; record the section and the number here"]
-  D -- no --> REJ["Reject; record the section and the number here"]
+  A2 --> D{"Both runs:<br/>a gain beyond<br/>the control?"}
+  D -- yes --> ADOPT["Adopt; record the section<br/>and the number here"]
+  D -- no --> REJ["Reject; record the section<br/>and the number here"]
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
 ```
 
 - Instruction counts (`perf stat -e instructions:u`) do not depend on host load
@@ -286,6 +290,8 @@ configuration, and the one that measures the same routine on both sides of
 this change -- and the absolute ceiling (`scripts/bench_regression_check.sh`)
 covers all four.
 
+<a id="headline--full_frame-end-to-end-nesrun_frame-the-whole-scheduler"></a>
+
 ### Headline — `full_frame` (end-to-end `Nes::run_frame`, the whole scheduler)
 
 | Workload | Legacy (integer-lockstep) | R1 (default, master clock) | Δ |
@@ -379,6 +385,8 @@ Top 5 hot functions get a focused optimization pass. Specifically watch:
 - Mapper trait dispatch — if it appears in top 3, switch from `Box<dyn Mapper>` to a `MapperEnum` with all implemented mappers as variants.
 - Cycle-counting overflow checks — `opt-level = 2` in dev keeps them; release strips them. Verify no UB introduced.
 
+<a id="benchmarks-criterion--landed-in-v090"></a>
+
 ### Benchmarks (criterion) — landed in v0.9.0
 
 - `crates/rustynes-cpu/benches/cpu_throughput.rs` — NOP `Cpu::step` x1000 latency.
@@ -403,6 +411,8 @@ release), not per-PR-push.
    builds and benches the **base commit and HEAD back to back on the same
    runner**, in one job sharing one target dir, and fails if HEAD is more than
    `BENCH_MAX_REGRESSION_PCT` (default 10%) slower.
+
+<a id="v231--where-a-frame-actually-goes-and-why-the-symbol-profile-lies"></a>
 
 ### v2.3.1 — where a frame actually goes (and why the symbol profile lies)
 
@@ -553,6 +563,8 @@ of frame cost; a profile must contradict that first (ADR 0001).
   the per-cycle dispatch population ADR-0001's `cpu_read` benches never
   measured, without monomorphizing anything.
 
+<a id="v201-legacy-flag-cleanup-pr--measure-first-full_frame-re-check-no-change-adopted"></a>
+
 ### v2.0.1 legacy-flag-cleanup PR — measure-first `full_frame` re-check: no change adopted
 
 Re-measured `cargo bench -p rustynes-core` (`full_frame`, the end-to-end
@@ -581,6 +593,8 @@ v1.7.0 H7) that exhausted the neutral-win candidates. This PR is a flag-cleanup,
 not a perf pass; the number is recorded as the honest current baseline and to
 prove the removal is neutral, not to justify a speculative change that would risk
 byte-identity for a marginal gain.
+
+<a id="v218-performance-a2--software-palette-index---rgba-blitter-decision-keep-scalar-u32-default"></a>
 
 ### v2.1.8 "Performance" (A2) — software palette-index -> RGBA blitter (decision: keep scalar-`u32` default)
 
@@ -636,6 +650,8 @@ counterpart to the "measure, don't assume" discipline the fat-LTO A/B below
 applies to the release profile: there the measurement *cleared* the bar and the
 choice was retained; here it *did not*, and the SIMD path is provided-but-not-adopted.
 
+<a id="v218-performance-a4--release-wasm-sizestartup"></a>
+
 ### v2.1.8 "Performance" (A4) — release wasm size/startup
 
 The release wasm build now runs `wasm-opt -O4` (Binaryen's aggressive speed
@@ -663,6 +679,8 @@ optional features are already out of the wasm bundle by construction —
 the lightweight `wasm-canvas` embed is the existing feature-flag split; single-
 cdylib dynamic-`import()` splitting is not supported by the pinned trunk
 toolchain (documented in `docs/frontend.md`).
+
+<a id="v215--fat-lto-vs-thin-lto-release-profile-ab-decision-retain-fat"></a>
 
 ### v2.1.5 — fat-LTO vs thin-LTO release-profile A/B (decision: retain fat)
 
@@ -831,6 +849,8 @@ resolve differences below about 1%. They are not worth chasing, given that
 run-ahead is what multiplies frame cost in practice (see the frame-cost note
 above).
 
+<a id="v218-performance-a1--specialized-visible-scanline-fast-dot-path"></a>
+
 ### v2.1.8 "Performance" A1 — specialized visible-scanline fast dot path
 
 **Profile first (mandatory).** A `perf record` of a representative mixed
@@ -967,6 +987,8 @@ for a byte-identical escape hatch is not justified.
 had zero callers outside the core and its tests, so no shipped configuration of
 any frontend could enable it.
 
+<a id="v233-f5--run-ahead-blows-the-frame-budget-at-the-shipped-default-decision-finding-fix-deferred"></a>
+
 ### v2.3.3 F5 — run-ahead blows the frame budget at the shipped default (decision: FINDING, fix deferred)
 
 The p99 gate F2 added was supposed to catch frontend stutter. Measuring it on
@@ -1039,6 +1061,8 @@ performance item currently known, and it now has a number attached.
 `produced_dropped` at 60, both of which fail every run-ahead-enabled capture
 above and pass every clean one.
 
+<a id="v233-f0--sizing-the-frontend-items-before-building-any-of-them"></a>
+
 ### v2.3.3 F0 — sizing the frontend items before building any of them
 
 The v2.3.3 "Grain" frontend campaign was scoped from code reading: three full
@@ -1079,6 +1103,8 @@ remains defensible as allocation hygiene (~1,500 allocations/second discarded),
 and item 2 (skipping the GPU upload when no new frame arrived) remains defensible
 as not doing obviously-pointless work — but neither is a performance claim, and
 neither should be described as one.
+
+<a id="v275--the-core-audits-performance-proposals-decision-one-adopted-the-rest-rejected"></a>
 
 ### v2.7.5 — the core audit's performance proposals (decision: one ADOPTED, the rest REJECTED)
 
@@ -1254,6 +1280,8 @@ borrowed bytes only. Working around it with a raw framebuffer pointer across the
 FFI would be new `unsafe` that nothing here can verify. It waits for that
 UniFFI release.
 
+<a id="v297--the-cost-of-reporting-the-hardware-a12-stream-an-accuracy-fix-measured-and-accepted"></a>
+
 ### v2.9.7 — the cost of reporting the hardware A12 stream (an accuracy fix, measured and accepted)
 
 v2.9.7 made `Ppu::read_vram` report every read's A12 level, so A12 changes
@@ -1280,6 +1308,8 @@ does not reappear in run 2, and one of its own controls drifted -1.3%. A
 speed-up from making the PPU report more has no mechanism either. The shipped
 `_fast` nestest path is the one that pays. It stays well inside the frame
 budget (about 4.0 ms against 16.6 ms).
+
+<a id="v298--removing-the-nmi-edge-detector-measured"></a>
 
 ### v2.9.8 — removing the /NMI edge detector, measured
 
@@ -1311,6 +1341,8 @@ both runs.
   row §3.1 C of the v2.9.1 table below) and with ADR 0042's "−4.1 to −4.7% on palette frames".
 - **Output is unchanged:** AccuracyCoin 144/144, nestest 0-diff, and no golden
   or snapshot moved.
+
+<a id="v298-campaign--the-leads-the-broken-tool-measured-re-measured"></a>
 
 ### v2.9.8 campaign — the leads the broken tool measured, re-measured
 
@@ -1408,6 +1440,8 @@ hardware-option and power-cycle plumbing, and the Header and identity changes
 are the candidates. No release-wide speed-up is claimed beyond the one
 established path.
 
+<a id="v320-apu--an-imported-47-regression-bisected-the-imports-apu-changes-adopted-without-it"></a>
+
 ### v3.2.0 APU — an imported 47% regression, bisected; the import's APU changes adopted without it
 
 An AI-made remediation branch (`codex_sec`, imported in v3.2.0) reshaped the
@@ -1446,6 +1480,8 @@ on both active workloads and drift below the effect: `active_frame` -1.9% / -2.7
 the two kept changes earns which part was not separated. Byte identity: the
 APU suite (174 tests) passes; the full suite is re-run at the cut (3,659 passed, 0
 failed). Logs: gitignored `salvaged/evidence/v3.2.0-perf/ab-apu-*.log`.
+
+<a id="v320-import--the-rest-of-the-branchs-speed-ups-measured-against-the-tree-it-joined"></a>
 
 ### v3.2.0 import — the rest of the branch's speed-ups, measured against the tree it joined
 
@@ -1497,6 +1533,8 @@ frame was not measured. Recorded as `T-PERF-MAPPER-READ-DRIFT` rather than
 reverted, because there is no change on the measured path to revert.
 
 Logs: gitignored `salvaged/evidence/v3.2.0-perf/queue/logs/`.
+
+<a id="v330--the-mapper-read-drift-is-code-placement-t-perf-mapper-read-drift-closed"></a>
 
 ### v3.3.0 — the mapper-read drift is code placement (`T-PERF-MAPPER-READ-DRIFT` closed)
 
@@ -1563,6 +1601,8 @@ well before attributing a change to code.
 
 Logs: gitignored `salvaged/evidence/v3.3.0-perf/drift/`.
 
+<a id="v330--the-round-2-cpu-and-bus-candidates-core-r2-03-core-r2-05-rejected"></a>
+
 ### v3.3.0 — the Round 2 CPU and bus candidates (CORE-R2-03, CORE-R2-05: rejected)
 
 The Round 2 audit left two byte-identical speed-ups untriaged (ledger:
@@ -1609,6 +1649,8 @@ cleanup that removes the latches belongs with a state-format change, not with
 a speed-up.
 
 Logs: gitignored `salvaged/evidence/v3.3.0-perf/candidates/`.
+
+<a id="v299-campaign--the-leads-measured-one-adopted"></a>
 
 ### v2.9.9 campaign — the leads, measured (one adopted)
 
@@ -1690,6 +1732,8 @@ workload pays most. The commit adds a module and accessors but nothing to the
 frame loop, which leaves code layout or inlining as the working explanation,
 untested. No change is adopted; the lead is closed as measured. Logs:
 `salvaged/perf-v3.0.1-palette-ab/` (gitignored).
+
+<a id="v340--the-egui-036---037-move-no-pacing-or-frame-time-change-resolvable-on-a-contended-host"></a>
 
 ### v3.4.0 — the egui 0.36 -> 0.37 move: no pacing or frame-time change resolvable on a contended host
 
@@ -1967,6 +2011,8 @@ redraws, but its correctness depends on every input to the shell being in the
 "unchanged" test, including config edits made by hotkeys outside egui. A missed
 one shows a stale menu with no error, which is a worse failure than the cost.
 
+<a id="v380-release-tree--the-counters-repeat-the-release-cut-cycles-and-ab_checksh-give-no-verdict-the-host-never-got-quiet"></a>
+
 ### v3.8.0 release tree — the counters repeat the release cut; cycles and `ab_check.sh` give no verdict (the host never got quiet)
 
 Measured on 2026-12-20 and 21 (23:48 to 01:49 UTC) on `release/v3.8.0` at
@@ -2033,7 +2079,7 @@ the one fall is mapper 107 (-0.61%), whose picture also differs. 14 of the 167
 end on a different picture, 153 on the same one. This is the release cut's sweep
 again: 170 workloads, -0.61% to +1.20%.
 
-![Dot plot of the change in user-mode instructions per frame, v3.8.0 against v3.7.6, for 167 board workloads sorted by change: from -0.61% (mapper 107, whose final picture differs) to +1.20% (MMC1, mapper 1), median +0.73%; 153 end on the same final picture in both versions and 14 on a different one, spread across the range](images/performance/mapper-sweep-v380.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/mapper-sweep-v380-dark.svg"><img src="images/performance/mapper-sweep-v380-light.svg" alt="Dot plot of the change in user-mode instructions per frame, v3.8.0 against v3.7.6, for 167 board workloads sorted by change: from -0.61% (mapper 107, whose final picture differs) to +1.20% (MMC1, mapper 1), median +0.73%; 153 end on the same final picture in both versions and 14 on a different one, spread across the range"></picture>
 
 *Drawn by [`figures.py`](images/performance/figures.py) from
 [`mapper-sweep-v380.csv`](images/performance/mapper-sweep-v380.csv); each dump
@@ -2054,7 +2100,7 @@ which v3.7.6 and v3.8.0 both ship for Linux x86-64), rotating order,
 | `nestest_fast` | +0.78% | +1.86% | +0.62% | 6.7% to 18.6% | 4.5 to 8.0 |
 | `flowing_palette_fast` | +0.33% | -3.02% | +0.06% | 6.5% to 7.8% | 4.3 to 8.1 |
 
-![Strip plot of user-mode cycles for 2,000 frames, ten runs per build, for nestest, flowing_palette, nestest_fast and flowing_palette_fast, each plain and aligned: every run is placed against the v3.7.6 median of its pair; the v3.7.6 runs and the v3.8.0 runs each spread over several percent (one v3.8.0 flowing_palette aligned run at +13.9%), the v3.8.0 medians sit between -3.0% and +1.9%, and the load-free instruction change sits at +0.3% to +0.8%](images/performance/cycles-runs-v380.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/cycles-runs-v380-dark.svg"><img src="images/performance/cycles-runs-v380-light.svg" alt="Strip plot of user-mode cycles for 2,000 frames, ten runs per build, for nestest, flowing_palette, nestest_fast and flowing_palette_fast, each plain and aligned: every run is placed against the v3.7.6 median of its pair; the v3.7.6 runs and the v3.8.0 runs each spread over several percent (one v3.8.0 flowing_palette aligned run at +13.9%), the v3.8.0 medians sit between -3.0% and +1.9%, and the load-free instruction change sits at +0.3% to +0.8%"></picture>
 
 *Drawn by [`figures.py`](images/performance/figures.py) from
 [`cycles-runs-v380.csv`](images/performance/cycles-runs-v380.csv), one row per
@@ -2121,6 +2167,8 @@ scripts, logs and per-step CSVs are kept outside the tree with the maintainer's
 other release evidence; the two CSVs the figures are drawn from are beside them
 in `images/performance/`.
 
+<a id="v380-release-cut--counters-against-v376-and-ab_checksh-four-times-no-verdict-nothing-slower-than-about-2-reproduces"></a>
+
 ### v3.8.0 release cut — counters against v3.7.6, and `ab_check.sh` four times (no verdict; nothing slower than about 2% reproduces)
 
 Measured on 2026-12-20, `main` at `8d3e82cb` (counters) and `a0e4f951` (the
@@ -2183,6 +2231,8 @@ way. Nothing slower than about 2% reproduces, which is what the counters
 predict. Accepted for the release, far inside CI's 10% bench gate. The shipped
 `x86-64` build was not timed.
 
+<a id="v380--the-window-waits-for-the-emulator-lock-no-longer-799-decision-adopted"></a>
+
 ### v3.8.0 — the window waits for the emulator lock no longer (#799, decision: ADOPTED)
 
 From the commit of #799 (`1bb43fc2`, 2026-12-20). std's mutex is not fair: a
@@ -2209,7 +2259,9 @@ after. The test counts the turns that pass while a thread waits; without the
 hand-over they ran into the thousands. (The chart's millisecond bar is one to
 four of those 3.87 ms turns, worked out here, not measured.)
 
-![Horizontal bar chart on a log scale of the longest wait for one emulator lock: 20.1 s in v3.7.6 in fast-forward, 24.8 s before the change in fast-forward, 7.6 s for a race in fast-forward, 1.0 to 1.6 s on a machine that is behind, and 3.87 to 15.5 ms (one to four turns) with the hand-over](images/performance/lock-waits-799.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/performance/lock-waits-799-dark.svg"><img src="images/performance/lock-waits-799-light.svg" alt="Horizontal bar chart on a log scale of the longest wait for one emulator lock: 20.1 s in v3.7.6 in fast-forward, 24.8 s before the change in fast-forward, 7.6 s for a race in fast-forward, 1.0 to 1.6 s on a machine that is behind, and 3.87 to 15.5 ms (one to four turns) with the hand-over"></picture>
+
+<a id="v375-release-code-alignment--64-byte-functions-and-32-byte-jump-targets-in-the-linux-x86-64-release-binary-decision-adopted-release-workflow-only"></a>
 
 ### v3.7.5 release code alignment — 64-byte functions and 32-byte jump targets in the Linux x86-64 release binary (decision: ADOPTED, release workflow only)
 
@@ -2387,6 +2439,8 @@ entry, including a user's `-C link-arg=-fuse-ld=mold`, so an A/B set up through
 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` reached rustc next to
 `-Cprofile-generate`, and again next to `-Cprofile-use`.
 
+<a id="v375-d5--the-epsms-per-cycle-hook-and-what-code-placement-does-to-flowing_palette"></a>
+
 ### v3.7.5 D5 — the EPSM's per-cycle hook, and what code placement does to `flowing_palette`
 
 The EPSM bus wiring (`T-EPSM-YM2608-RUST`, #761) adds work that a ROM without
@@ -2478,6 +2532,8 @@ the +2.7% to +6.0% swings in the first table, measured at `native` through a
 config that also links with mold, did not recur. Those swings stay
 unexplained; reproducing them needs that exact native+mold build.
 
+<a id="v375-d1--the-epsms-fm-unit-no-added-work-for-ordinary-games"></a>
+
 ### v3.7.5 D1 — the EPSM's FM unit: no added work for ordinary games
 
 Commit `10376dfc` against `3941493f`, one driver built twice with the release
@@ -2502,6 +2558,8 @@ Attaching the EPSM, with the FM unit running, costs about 0.85 ms a frame (3.16
 against 2.32 ms for the same test ROM with and without the EPSM header, means
 of three runs, not a quiet host).
 
+<a id="v375-d6--mixing-the-epsm-where-the-check-goes"></a>
+
 ### v3.7.5 D6 — mixing the EPSM: where the check goes
 
 Against `a48c7f19`, same driver and method as D1. Asking "is there an EPSM?" in
@@ -2511,6 +2569,8 @@ set there instead: 0.01% more (7.3443 against 7.3435 G on `flowing_palette`,
 8.3382 against 8.3375 G on `nestest`), the one check per host sample that
 remains. Cycles were 1 to 4% lower in these short runs, which is within what
 code placement moves them.
+
+<a id="v375-release-cut--the-whole-release-against-v374-gate-g6"></a>
 
 ### v3.7.5 release cut — the whole release against v3.7.4 (gate G6)
 
@@ -2564,6 +2624,8 @@ ROM with and without its EPSM header, 1,600 frames, the aligned build, three
 runs: 3.38 ms a frame against 2.20, so **about 1.2 ms a frame**, and 43% more
 instructions. A frame lasts 16.6 ms.
 
+<a id="v374-release-cut--ab_checksh-against-v373-twice-one-reproduced-2-3-regression-on-flowing_palette-general-path-accepted"></a>
+
 ### v3.7.4 release cut — `ab_check.sh` against v3.7.3, twice (one reproduced ~2-3% regression on `flowing_palette`, general path; accepted)
 
 The gate wave 3D deferred (below) and the plan's "Gates on the cut tree" row:
@@ -2607,6 +2669,8 @@ the whole v3.7.4 release against v3.7.3, measured on 2026-12-14.
   cost of this release's accuracy work, not a release blocker**. The
   signs are mixed across workloads, so by the script's own rule nothing here
   is an adoptable gain either.
+
+<a id="v374-wave-3d--the-pal-oam-refresh-hook-the-c4-nmi-poll-and-the-open-bus-option-instruction-counts-ab_checksh-deferred-to-the-cut"></a>
 
 ### v3.7.4 wave 3D — the PAL OAM refresh hook, the C4 NMI poll and the open-bus option (instruction counts; `ab_check.sh` deferred to the cut)
 
@@ -2663,6 +2727,8 @@ the cut tree"). **Run at the cut (2026-12-14):** twice against v3.7.3; see "v3.7
 release cut" above, which found one reproduced ~2-3% regression on the
 general-path `flowing_palette` frame, accepted.
 
+<a id="v298--pacing-coverage-60-hz-fifo-and-run-ahead-the-configurations-v293-left-unmeasured"></a>
+
 ### v2.9.8 — pacing coverage: 60 Hz, Fifo, and run-ahead (the configurations v2.9.3 left unmeasured)
 
 **Finding: presents are even in every configuration measured; run-ahead
@@ -2710,6 +2776,8 @@ header does not claim.
 
 **What it does not show.** One host, one ROM, one compositor (KDE Wayland), a
 background load of about one core, and two captures per configuration.
+
+<a id="v293--frame-pacing-after-the-wgpu-29---30-move-570-presents-are-now-even"></a>
 
 ### v2.9.3 — frame pacing after the wgpu 29 -> 30 move (#570): presents are now even
 
@@ -2760,6 +2828,8 @@ CSVs are kept outside the repository, in the maintainer's git-ignored
 `salvaged/evidence/v2.9.3/pacing/` (`1-OLD.csv` .. `4-NEW.csv`);
 `python3 scripts/perf/perf_log_check.py <csv>` re-derives the checker rows
 and prints `present_discarded=0` for each.
+
+<a id="v291--the-vs-dualsystem-serialize-adopted-and-ab_checksh-compared-the-reference-with-itself"></a>
 
 ### v2.9.1 — the Vs. `DualSystem` serialize, adopted; and `ab_check.sh` compared the reference with itself
 
@@ -2826,6 +2896,8 @@ clears that drift by an order of magnitude in both runs; restore moves by
 exactly its control both times, so the pooled backup buffer (one ~250 KB
 allocation per restore) is not where a cabinet restore's time goes. Two full
 console restores are. It was reverted.
+
+<a id="v291--the-code-mode-rejections-re-measured-with-the-fixed-tool"></a>
 
 ### v2.9.1 — the code-mode rejections, re-measured with the fixed tool
 
@@ -2950,6 +3022,8 @@ and v2.3.6's D1 and D3, survive only as prose too loose to rebuild the exact
 candidate (D1's guard reads every DMC field its skipped blocks branch on; D3's cache has a setter).
 Their rejections were code-mode `ab_check.sh` runs and stand as UNVERIFIED.
 
+<a id="v290--the-vs-dualsystem-serialize-libretro-re-audit-nl-09-decision-not-changed-measured-handed-to-the-core"></a>
+
 ### v2.9.0 — the Vs. `DualSystem` serialize (libretro re-audit NL-09; decision: NOT CHANGED, measured, handed to the core)
 
 The re-audit found that a cabinet's `retro_serialize` builds its state with
@@ -2995,6 +3069,8 @@ the rule can judge it. It affects the four `DualSystem` titles only.
 **The documentation half of NL-09** was true and is corrected:
 `docs/libretro/architecture.md` said the buffers are "sized once so the frame
 loop does not allocate", while the cabinet serialize allocates on every call.
+
+<a id="v281--the-libretro-audits-three-performance-proposals-decision-all-rejected-one-premise-refuted"></a>
 
 ### v2.8.1 — the libretro audit's three performance proposals (decision: all REJECTED; one premise refuted)
 
@@ -3051,6 +3127,8 @@ instead of two `push`es per sample: byte-identical (audio hash
 scale (`sample_to_i16`, full scale at `1.0` instead of `0.5`, because expansion
 audio clipped), which costs nothing measurable.
 
+<a id="v280--the-libretro-core-built-with-panic--unwind-decision-adopted-the-cost-is-01-of-instructions"></a>
+
 ### v2.8.0 — the libretro core built with `panic = "unwind"` (decision: ADOPTED; the cost is ~0.1% of instructions)
 
 The libretro core must unwind for its panic containment to exist (libretro
@@ -3091,6 +3169,8 @@ the core's). This
 is a correctness change, not an optimisation, so the adoption rule for
 optimisations does not apply; a tenth of a percent is the recorded price of
 RetroArch surviving a panic. Desktop, web and mobile builds are unchanged.
+
+<a id="v276--the-six-v275-deletions-measured-one-at-a-time-decision-all-rejected-as-performance-imp-06-kept-as-an-assertion"></a>
 
 ### v2.7.6 — the six v2.7.5 deletions measured one at a time (decision: all REJECTED as performance; IMP-06 kept as an assertion)
 
@@ -3217,6 +3297,8 @@ What the per-item look found beyond the timing:
   was wrong: §3.5b's check is not paid at all when a pulse is silent, which is
   why the bench never reached it; see above.)
 
+<a id="v231-g7g8g9g10--inline-hints-typed-indices-capability-gate-adapter-hoist-decision-all-rejected"></a>
+
 ### v2.3.1 G7/G8/G9/G10 — inline hints, typed indices, capability gate, adapter hoist (decision: all REJECTED)
 
 The last four campaign items. With G1–G6 the score is **ten measured, ten
@@ -3315,6 +3397,8 @@ The remaining levers are structural, not micro-architectural: v2.3.3's frontend
 copy chain (three full 720 KiB memcpys per displayed frame) and snapshot slimming
 (~250 KB per run-ahead frame) are whole-buffer costs, not instruction-level ones.
 
+<a id="v231-g4g5g6--three-obvious-waste-items-all-ceiling-zero-decision-rejected"></a>
+
 ### v2.3.1 G4/G5/G6 — three "obvious waste" items, all ceiling-zero (decision: REJECTED)
 
 Measured by **ceiling probe**: rather than engineer each optimization and then
@@ -3372,6 +3456,8 @@ MMC3 IRQ timing whenever a `$2000`/`$2005`/`$2006` write lands between the two
 dots. The plan item read two identical-looking expressions and inferred
 redundancy; they are identical only in the common case and are *meant* to be able
 to differ.
+
+<a id="v233-f1--dropped-frames-traced-to-presentation-not-emulation-decision-root-cause-found-snapshot-slimming-rejected-on-frame-time-grounds"></a>
 
 ### v2.3.3 F1 — dropped frames traced to presentation, not emulation (decision: root cause found; snapshot slimming REJECTED on frame-time grounds)
 
@@ -3475,6 +3561,8 @@ display-sync carries.
 **Adopted from this investigation:** the `cost`/`wait` metric split, and the
 pacing rework it made legible — see **v2.3.3 F2** below.
 
+<a id="v233-f3--the-judder-is-a-produce-interval-tail-and-rewind-causes-it-root-cause-found"></a>
+
 ### v2.3.3 F3 — the judder is a produce-interval tail, and rewind causes it (root cause found)
 
 F1 and F2 fixed the pacing, and the gates went green — exact console rate,
@@ -3560,6 +3648,8 @@ without the `.rns` epoch handling a save-state change would have required.
 caught this does not exist. `produced_mean` passes, `produced_dropped` passes,
 `cost_p95` passes. What fails is `produced_p95` against the frame period, which
 nothing watches. A mean is not a cadence.
+
+<a id="v233-f2--display-synchronised-pacing-generalised-decision-adopted"></a>
 
 ### v2.3.3 F2 — display-synchronised pacing, generalised (decision: ADOPTED)
 
@@ -3680,6 +3770,8 @@ which is the emulator's own responsibility, independent of display and
 `run_ahead`. Verified to fail the 3.3%-slow build from change 3 above (exit 1)
 and pass every healthy capture.
 
+<a id="v233-f4--sourcing-the-refresh-from-the-compositor-decision-redraw-interval-measurement-rejected-and-removed-wp_presentation-adopted"></a>
+
 ### v2.3.3 F4 — sourcing the refresh from the compositor (decision: redraw-interval measurement REJECTED and removed; `wp_presentation` ADOPTED)
 
 F2 shipped, and on `flowing_palette` and Super Mario Bros it held. On **Bad
@@ -3773,6 +3865,8 @@ Two things are worth separating from that open question:
   of sixteen captures was −0.16%. Also confounded by the ordering above, and
   also worth re-measuring properly.
 
+<a id="v233-f6--refresh-counted-produce-phase--run-ahead-hysteresis-decision-partial-the-reported-symptom-is-not-fixed"></a>
+
 ### v2.3.3 F6 — refresh-counted produce phase + run-ahead hysteresis (decision: PARTIAL; the reported symptom is NOT fixed)
 
 Two defects found while chasing F4's open `produced` p95 question. Both are
@@ -3826,6 +3920,8 @@ suspect is that `presented_mean` measures 8.55-11.05 ms rather than a clean
 8.334 ms, i.e. redraws are not arriving on the refresh grid in the first place,
 which no amount of produce-side scheduling can correct.
 
+<a id="v233-f7--the-display-sync-occlusion-watchdog-was-unreachable-decision-fixed"></a>
+
 ### v2.3.3 F7 — the display-sync occlusion watchdog was unreachable (decision: FIXED)
 
 `about_to_wait` early-returns with `ControlFlow::Wait` whenever
@@ -3851,6 +3947,8 @@ the emulation thread's own pacer do the work.
 
 Found while investigating F6's residual, not by any test — no suite covers
 "compositor stops sending frame callbacks".
+
+<a id="v233-f8--splitting-render-work-from-vblank-wait-decision-adopted-instrument-only"></a>
 
 ### v2.3.3 F8 — splitting render WORK from vblank WAIT (decision: ADOPTED, instrument only)
 
@@ -3934,6 +4032,8 @@ sufficient: the instrument itself needs a check, and the cheapest one available
 here — do the percentiles increase? — was sitting in the published table the
 whole time.
 
+<a id="v233-f9--re-arm-the-redraw-before-the-present-decision-rejected-reverted"></a>
+
 ### v2.3.3 F9 — re-arm the redraw before the present (decision: REJECTED, reverted)
 
 Hypothesis: render work is ~0.1 ms yet 5% of presents block ~16 ms, and a loop
@@ -3975,6 +4075,8 @@ SMB), an undriven redraw loop (it is driven, from the present success path),
 16 ms render stalls (vblank wait), marginal produce-phase decisions (~10%, not
 the cause), and redraw ordering (zero effect). The one approach that produced a
 result was instrumenting first and theorising second.
+
+<a id="v233-f10--two-named-suspects-both-refuted-a-ragged-present-cadence-found-instead-decision-measurement-no-fix-proposed"></a>
 
 ### v2.3.3 F10 — two named suspects, both refuted; a ragged present cadence found instead (decision: MEASUREMENT; no fix proposed)
 
@@ -4140,6 +4242,8 @@ Recording them would give the true per-frame scanout cadence directly from the
 compositor, in the one unit that answers the question. That is the obvious next
 step and it is a small one.
 
+<a id="v233-f11--the-display-misses-46-of-refreshes-decision-measured-in-the-right-unit-at-last"></a>
+
 ### v2.3.3 F11 — the display misses 4.6% of refreshes (decision: MEASURED, in the right unit at last)
 
 F10's raggedness was measured in queue-submission time and disqualified. This
@@ -4190,6 +4294,8 @@ in the compositor's own clock, is that the display misses 4.6% of its refreshes
 under display-sync, at a rate that independently agrees with the ~4/second
 figure F10 arrived at through the wrong unit. F10's number was right by
 accident; this one is right by measurement.
+
+<a id="v233-f12--the-mechanism-found-winit-thread-lock-contention-decision-root-cause-identified-fix-deferred-to-its-own-change"></a>
 
 ### v2.3.3 F12 — the mechanism, found: winit-thread lock contention (decision: ROOT CAUSE IDENTIFIED; fix deferred to its own change)
 
@@ -4281,6 +4387,8 @@ It is deferred to its own change rather than added here because it touches
 debugger internals this campaign has not read, it belongs with its own A/B
 measurement, and the instrument that would judge it is the one being landed.
 `rlock` and the scanouts-per-frame histogram are now the two numbers to move.
+
+<a id="v233-f13--the-redraw-path-lock-acquisition-removed-decision-adopted-on-its-own-merits-the-shudder-outcome-is-unresolved"></a>
 
 ### v2.3.3 F13 — the redraw-path lock acquisition, removed (decision: ADOPTED on its own merits; the shudder outcome is UNRESOLVED)
 
@@ -4455,6 +4563,8 @@ here rather than quietly edited away, because the mistake is instructive: the
 comparison was confounded by run ORDER, not by the change, and the fix was to
 control the order rather than to gather more data in the same broken shape.
 
+<a id="v233-f14--the-display-metric-was-measuring-the-producer-f12-and-f13-corrected"></a>
+
 ### v2.3.3 F14 — the display metric was measuring the producer (F12 and F13 corrected)
 
 F12 and F13 both quantified "frames shown for the wrong duration" with the same
@@ -4597,6 +4707,8 @@ The next instrument should therefore ask **what differs between sessions**, not
 push further on the A/B, which is underpowered against a source of variance this
 large.
 
+<a id="v233-f16--a-silent-wall-clock-fallback-and-a-counter-nobody-read"></a>
+
 ### v2.3.3 F16 — a silent wall-clock fallback, and a counter nobody read
 
 Found while trying to VERIFY F15's instrument, which is the only reason it was
@@ -4700,6 +4812,8 @@ carries an unverifiable assumption: that the window was actually on screen. The
 sixteen scanout-bearing captures almost certainly were — they *have* `presented`
 reports, which an occluded window cannot produce — but that is an inference, not
 a check.
+
+<a id="v233-f17--the-between-session-spread-is-emulation-budget-margin"></a>
 
 ### v2.3.3 F17 — the between-session spread is emulation budget margin
 
@@ -4806,6 +4920,8 @@ approaching the frame period as the leading indicator it evidently is. The
 existing perf gate already tracks `cost_p95`; what it lacked was the comparison
 against 16.639 ms that turns it into a margin.
 
+<a id="v233-f19--slim-restore-for-run-ahead-decision-rejected-not-implemented"></a>
+
 ### v2.3.3 F19 — slim restore for run-ahead (decision: REJECTED, not implemented)
 
 The proposal: run-ahead, netplay rollback and TAS seek all re-simulate frames
@@ -4870,6 +4986,8 @@ settled that 95% of run-ahead's cost is `run_frame` itself.
 
 The `nes_restore_quiet_slim_*` probe stays in the bench as the evidence.
 
+<a id="v233-f15--the-trigger-is-late-not-the-emulator"></a>
+
 ### v2.3.3 F15 — the trigger is late, not the emulator
 
 The produce interval's standard deviation tracks missed presents at **r = 0.937**
@@ -4927,6 +5045,8 @@ detect. Its plumbing was pinned by tests (zero-payload guard, first-tick
 suppression, take-clears) that were themselves mutation-checked — but plumbing
 tests cannot verify an instrument, only that it lies in none of the ways
 anticipated. The numbers above are the verification.
+
+<a id="v233-f18--run-aheads-cost-is-the-frames-and-depth-3-throttles-itself"></a>
 
 ### v2.3.3 F18 — run-ahead's cost is the frames, and depth 3 throttles itself
 
@@ -4992,6 +5112,8 @@ cross-thread hop stays at 44-48 µs throughout. F15's conclusion — the emulato
 not late, it is asked late — is a four-condition replication, not a single
 capture.
 
+<a id="v233-f21--the-run-ahead-throttle-lower-and-one-step-at-a-time-adopted"></a>
+
 ### v2.3.3 F21 — the run-ahead throttle: lower, and one step at a time (ADOPTED)
 
 F18 measured `run_ahead = 2` at 77.4% of the frame budget with **10.7%** of
@@ -5055,6 +5177,8 @@ The thresholds are measured on ONE host. 0.75 is a separator between two observe
 points, not a derived constant, and a machine with a faster core will sit
 differently against it — which is the argument for keeping the guard adaptive
 rather than encoding a depth limit.
+
+<a id="v233-f27--the-throttle-was-pacing-itself-against-a-fifth-of-a-window-adopted"></a>
 
 ### v2.3.3 F27 — the throttle was pacing itself against a fifth of a window (ADOPTED)
 
@@ -5133,6 +5257,8 @@ per step to converge. The counter is pre-seeded to one full window so the *first
 decision is gated only by the ring having enough samples — there is nothing stale
 to wait out at power-on.
 
+<a id="v233-f28--the-engage-arm-computes-instead-of-waiting-adopted-one-arm-rejected"></a>
+
 ### v2.3.3 F28 — the engage arm computes instead of waiting (ADOPTED; one arm REJECTED)
 
 **Decision: ADOPTED** for the predictive cascade; **REJECTED** for ring-reset.
@@ -5198,6 +5324,8 @@ left, and the host had been building and capturing continuously for hours. The
 no-regression claim therefore rests on the code path not executing, which is
 checkable, and not on that measurement, which is not.
 
+<a id="v231-g3--sink-dead-per-dot-derivations-to-their-use-site-decision-rejected-reverted"></a>
+
 ### v2.3.1 G3 — sink dead per-dot derivations to their use site (decision: REJECTED, reverted)
 
 The campaign's highest-ranked *code* item, and the same transformation shape as
@@ -5252,6 +5380,8 @@ of that win. Recorded as a hypothesis, not a conclusion: it was not re-measured
 in isolation.
 
 Both sites keep a comment marking the attempt so it is not re-tried.
+
+<a id="v231-g2--ppu-field-layout-decision-rejected--and-it-exposed-a-harness-bug"></a>
 
 ### v2.3.1 G2 — `Ppu` field layout (decision: REJECTED — and it exposed a harness bug)
 
@@ -5310,6 +5440,8 @@ also the physically sensible answer: `Ppu` is ~2,856 bytes and stays L1-resident
 across a frame, so field layout has little left to buy. Layout is not where this
 emulator's remaining time is.
 
+<a id="v231-g1--idle-line-fast-path-re-measured-decision-rejected-again-stays-default-off"></a>
+
 ### v2.3.1 G1 — idle-line fast path, re-measured (decision: REJECTED again, stays default-OFF)
 
 The v2.3.x campaign predicted the default-OFF `ppu-idle-line-fast` path
@@ -5352,6 +5484,8 @@ provides and would have refused every verdict in this campaign.
 its 3×CV rule for the job it was built for. Two different questions, two
 different statistics; conflating them is what produced the wrong first read.
 
+<a id="v230-p1--per-dot-sprite-eval--oam-bus-call-cost-decision-adopted"></a>
+
 ### v2.3.0 P1 — per-dot sprite-eval / OAM-bus call cost (decision: ADOPTED)
 
 The v2.3.0 frontend-stutter investigation re-profiled the core on a quiet machine
@@ -5389,6 +5523,8 @@ AccuracyCoin **141/141** (the exact-count gate), nestest golden **0-diff**, and
 Note what this does *not* change: the core is still ~3.8 ms, not the aspirational
 ≤ 2 ms (see §Targets). The remaining bulk is work the accuracy model requires, and
 the levers below were already measured and rejected.
+
+<a id="v223-p4--every-cycle-bus-cost-cpu_clock-decision-no-change-adopted"></a>
 
 ### v2.2.3 P4 — every-cycle bus cost `cpu_clock` (decision: no change adopted)
 
@@ -5450,6 +5586,8 @@ optimization.
 **Below the 3% bar. No change adopted, nothing reverted** (the probes were
 throwaway). `cpu_clock` stays 22.43% because that 22.43% is the APU doing the
 work the accuracy model requires.
+
+<a id="v223-p3--emit_pixel-bounds-check-elision-decision-rejected-reverted"></a>
 
 ### v2.2.3 P3 — `emit_pixel` bounds-check elision (decision: REJECTED, reverted)
 
@@ -5516,6 +5654,8 @@ making the framebuffer per-pixel (`[[u8; 4]]`) so the RGBA write and the
 index write share one index and one check — is the untried option, but it
 changes a public type consumed by the frontend, libretro, mobile and the tests,
 so it is a deliberate API decision rather than a micro-optimization.
+
+<a id="v223-p2--specialized-idle-line-dot-path-decision-implemented-gated-off"></a>
 
 ### v2.2.3 P2 — specialized idle-line dot path (decision: implemented, gated OFF)
 
@@ -5589,6 +5729,8 @@ default build is unchanged.
 > the *classification* (treating line 241 as idle makes all four differential
 > tests fail, including the new torture case).
 
+<a id="v140-workstream-f--measure-first-micro-opt-pass-core"></a>
+
 ### v1.4.0 Workstream F — measure-first micro-opt pass (core)
 
 All changes are zero-behavior / zero-synthesis: bit-identical framebuffer +
@@ -5641,6 +5783,8 @@ jump table regardless of source order); the F3 bus controller-strobe gate +
 `mapper_caps.cpu_cycle_hook` (both already gated behind active flags); the F3
 DMA get/put enum unification (a larger refactor with no clear neutral win).
 
+<a id="v170-forge-workstream-h7--tier-1-perf-measure-first-no-change-adopted"></a>
+
 ### v1.7.0 "Forge" Workstream H7 — tier-1 perf (measure-first): no change adopted
 
 H7 named two candidate micro-opts from `to-dos/archive/plans/research/v1.7.0-detail-performance.md`
@@ -5680,6 +5824,8 @@ governor, turbo on) carries a large run-to-run variance — even pinned (`taskse
 bar, so a sub-4% win is not Criterion-stably provable on this hardware. The PGO/BOLT gate
 (`pgo.yml`) remains the project's authoritative >3%-Criterion + byte-identical promotion
 path; H7 leaves it unexercised because there was no candidate to promote.
+
+<a id="v150-lens-workstream-h--frontend-pacing--audio-sync-pass"></a>
 
 ### v1.5.0 "Lens" Workstream H — frontend pacing & audio-sync pass
 
@@ -5952,6 +6098,8 @@ gh workflow run PGO.yml -f frames=7200 -f run_bolt=true
 git tag v2.2.3 && git push origin v2.2.3
 ```
 
+<a id="v235-c0--the-apu-had-no-throughput-instrument-built"></a>
+
 ### v2.3.5 C0 — the APU had no throughput instrument (BUILT)
 
 v2.3.1's per-source-file attribution recovered the **APU at 18.7% of frame time**
@@ -5990,6 +6138,8 @@ lesson F14 recorded when the display metric measured the producer.)*
 *(The third row is not a clean measurement: the bench varies the external sample
 inside the timed loop, so it includes that arithmetic. It is reported for shape,
 not for adoption arithmetic.)*
+
+<a id="v235-c1--the-default-configuration-apu-mix-decision-adopted-with-an-unexplained-magnitude"></a>
 
 ### v2.3.5 C1 — the default-configuration APU mix (decision: ADOPTED, with an unexplained magnitude)
 
@@ -6066,6 +6216,8 @@ Prediction recorded and wrong, for the record: this campaign expected the
 shorter, rendering-heavy `flowing_palette` frame to show the *larger* relative
 win, since the APU should be a bigger fraction of it. It showed essentially none.
 
+<a id="workstream-d-the-apu-at-187-of-frame-time--closed-v236"></a>
+
 ### Workstream D (the APU at 18.7% of frame time) — CLOSED, v2.3.6
 
 **Status: closed. Do not reopen as a per-cycle-gating campaign.** The 18.7%
@@ -6114,6 +6266,8 @@ are left unmeasured deliberately, not overlooked.
 - A measurement instrument with better than the ±1-2% resolution this host
   provides, which is the floor that made three of these calls "not demonstrated"
   rather than "demonstrably zero".
+
+<a id="v236-d1--d6--dmc-idle-fast-path-and-length-reload-early-out-decision-rejected-reverted"></a>
 
 ### v2.3.6 D1 + D6 — DMC-idle fast path and length-reload early-out (decision: REJECTED, reverted)
 
@@ -6215,6 +6369,8 @@ a 6-arm match) and **D4** (`Pulse::muted()` caching) remain unmeasured; note D4
 would add derived state to `Pulse`, incurring the same `snapshot_schema_audit`
 registration and recompute-on-restore obligations that counted against D3.
 
+<a id="v236-d3--caching-the-c1-fast-path-gain-predicate-decision-rejected-reverted"></a>
+
 ### v2.3.6 D3 — caching the C1 fast-path gain predicate (decision: REJECTED, reverted)
 
 **The change.** v2.3.5's C1 fast path tests
@@ -6265,6 +6421,8 @@ D2, D4, D5, D6. **Superseded** — D1 and D6 were subsequently measured and
 rejected, and D5 declined on inspection; see the §D1 + D6 section above for the
 numbers and for why a null was the expected result under fat LTO. D2 and D4
 remain unmeasured.
+
+<a id="v237-c2--the-cost-a-default-off-feature-charged-the-default-path-three-findings-all-rejected-then-fixed"></a>
 
 ### v2.3.7 C2 — the cost a default-OFF feature charged the default path (three findings, all REJECTED-then-fixed)
 

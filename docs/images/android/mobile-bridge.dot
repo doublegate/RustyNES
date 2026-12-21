@@ -9,24 +9,24 @@
 // header). The dotted edge is not a dependency: rustynes-mobile compiles two
 // source files of rustynes-frontend through `#[path]` modules (lib.rs).
 // An arrow points from a part to the part it uses.
-// Render: dot -Tsvg mobile-bridge.dot -o mobile-bridge.svg
+// Render (light and dark versions): python3 ../render_graphs.py
 digraph mobile_bridge {
   graph [rankdir=TB, fontname="DejaVu Sans", fontsize=12, fontcolor="#24242B", nodesep=0.25, ranksep=0.65,
-         label="RustyNES v3.8.0 on phones: an arrow points to what a part uses", labelloc=t,
+         label=<<B>RustyNES v3.8.0 on Phones: An Arrow Points to What a Part Uses</B>>, labelloc=t,
          bgcolor="#F8F9FB", pad=0.2];
   node  [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=10,
          fillcolor="#EFEFF1", color="#58575E", fontcolor="#24242B"];
   edge  [color="#8E8D98", arrowsize=0.6, fontname="DejaVu Sans", fontsize=9, fontcolor="#55545E"];
 
   subgraph cluster_apps {
-    label="Apps (not crates)"; style="rounded,dashed"; color="#4F3C93"; fontcolor="#4F3C93";
+    label="Apps (Not Crates)"; style="rounded"; color="#4F3C93"; fontcolor="#31255B";
     compose [label="android/\nJetpack Compose app (Kotlin)", fillcolor="#E6E4F0", color="#4F3C93"];
     swiftui [label="ios/\nSwiftUI app (Swift)", fillcolor="#E6E4F0", color="#4F3C93"];
   }
 
   subgraph cluster_shims {
-    label=""; style="rounded,dashed"; color="#4F3C93";
-    t_shims [shape=plaintext, style="", label="platform crates:\nthe glue the bindings cannot carry", fontcolor="#4F3C93", fontsize=11];
+    label=""; style="rounded"; color="#4F3C93";
+    t_shims [shape=plaintext, style="", label="platform crates:\nthe glue the bindings cannot carry", fontcolor="#31255B", fontsize=11];
     {rank=same; t_shims; android; ios}
     android [label="rustynes-android\nwgpu SurfaceView renderer (JNI)", fillcolor="#E6E4F0", color="#4F3C93"];
     ios [label="rustynes-ios\nwgpu to Metal, CoreAudio (C ABI)", fillcolor="#E6E4F0", color="#4F3C93"];
@@ -36,22 +36,22 @@ digraph mobile_bridge {
   mobile [label="rustynes-mobile\nthe shared bridge: NesController\n(#[uniffi::export])", fillcolor="#E6E4F0", color="#4F3C93", penwidth=1.6];
 
   subgraph cluster_services {
-    label=""; style="rounded,dashed"; color="#58575E";
+    label=""; style="rounded"; color="#58575E";
     t_services [shape=plaintext, style="", label="Crates the\nBridge Drives", fontcolor="#55545E", fontsize=11];
     {rank=same; t_services; gamedb; netplay; script; ra; hdpack}
     gamedb [label="rustynes-gamedb\nload-time corrections"];
-    netplay [label="rustynes-netplay\nrollback netplay", fillcolor="#FBF4E4", color="#7B6123"];
+    netplay [label="rustynes-netplay\nrollback netplay", fillcolor="#FBF4E4", color="#55545E"];
     script [label="rustynes-script\nLua"];
-    ra [label="rustynes-ra\nRetroAchievements", fillcolor="#FBF4E4", color="#7B6123"];
+    ra [label="rustynes-ra\nRetroAchievements", fillcolor="#FBF4E4", color="#55545E"];
     hdpack [label="rustynes-hdpack\nHD packs", fillcolor="#E2E9F7", color="#2D5FC4"];
   }
-  cheevos [label="rustynes-cheevos\nrcheevos (C)", fillcolor="#FBF4E4", color="#7B6123"];
+  cheevos [label="rustynes-cheevos\nrcheevos (C)", fillcolor="#FBF4E4", color="#55545E"];
 
   subgraph cluster_chips {
-    label=""; style="rounded,dashed"; color="#24242B";
+    label=""; style="rounded"; color="#24242B";
     t_chips [shape=plaintext, style="", label="no_std\nchip stack", fontcolor="#24242B", fontsize=11];
     {rank=same; t_chips; core}
-    core [label="rustynes-core\n(also uses cpu, apu, mappers)", fillcolor="#F1EFF9", color="#615985", penwidth=1.6];
+    core [label="rustynes-core\n(also uses cpu, apu, mappers)", fillcolor="#F1EFF9", color="#5C547E", penwidth=1.6];
     ppu [label="rustynes-ppu", fillcolor="#E2E9F7", color="#2D5FC4"];
   }
 

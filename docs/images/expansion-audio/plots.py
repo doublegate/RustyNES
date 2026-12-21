@@ -53,7 +53,9 @@ INK = P.INK
 ACCENT = R["green"][500]  # ours: expansion audio is mixed with the APU
 MUTED = R["gray"][300]
 ACCENT_TEXT = R["green"][700]  # green labels on paper need the darker step for 4.5:1
-BLUE = R["yellow"][300]  # the documented level: expansion chips are on the cartridge
+# The documented level is context (STYLE.md, "Plots"): gray-300 with a gray-500 edge.
+DOC = R["gray"][300]
+DOC_EDGE = R["gray"][500]
 
 # (device, page dB or (low, high) when the page gives two, RustyNES dB)
 LEVELS = [
@@ -67,15 +69,16 @@ LEVELS = [
 ]
 
 
-def save(fig, name):
+def save(fig, stem):
     fig.tight_layout()
-    fig.savefig(name, metadata={"Date": None})
+    P.save_light_dark(fig, stem)
     plt.close(fig)
     # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
-    with open(name, encoding="utf-8") as f:
-        lines = [line.rstrip() for line in f]
-    with open(name, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    for name in (f"{stem}-light.svg", f"{stem}-dark.svg"):
+        with open(name, encoding="utf-8") as f:
+            lines = [line.rstrip() for line in f]
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
 
 def levels():
@@ -85,8 +88,9 @@ def levels():
     for i, (name, page, here) in enumerate(LEVELS):
         if isinstance(page, tuple):
             lo, hi = page
-            ax.bar(i - w / 2, hi, w, color=P.PAPER, edgecolor=BLUE, hatch="///", lw=1)
-            ax.bar(i - w / 2, lo, w, color=BLUE)
+            # The page's range: hatched gray above the lower figure.
+            ax.bar(i - w / 2, hi, w, color=P.PAPER, edgecolor=DOC_EDGE, hatch="///", lw=1)
+            ax.bar(i - w / 2, lo, w, color=DOC, edgecolor=DOC_EDGE, lw=0.6)
             ax.text(
                 i - w / 2,
                 hi + 0.6,
@@ -97,7 +101,7 @@ def levels():
                 color=P.INK_SOFT,
             )
         else:
-            ax.bar(i - w / 2, page, w, color=BLUE)
+            ax.bar(i - w / 2, page, w, color=DOC, edgecolor=DOC_EDGE, lw=0.6)
             ax.text(
                 i - w / 2,
                 page + (0.4 if page >= 0 else -0.4),
@@ -122,12 +126,19 @@ def levels():
     ax.set_ylabel("dB Against the 2A03 Square\n(one channel, full volume)")
     ax.set_ylim(-4, 24)
     handles = [
-        Rectangle((0, 0), 1, 1, color=BLUE, label="Left Bar: NESdev NSFe Page, Default"),
+        Rectangle(
+            (0, 0),
+            1,
+            1,
+            facecolor=DOC,
+            edgecolor=DOC_EDGE,
+            label="Left Bar: NESdev NSFe Page, Default",
+        ),
         Rectangle((0, 0), 1, 1, color=ACCENT, label="Right Bar: RustyNES v3.8.0, Asserted"),
     ]
     ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=8)
     ax.set_title("Expansion-Chip Loudness: The Documented Level and Ours", color=INK, fontsize=9)
-    save(fig, "levels.svg")
+    save(fig, "levels")
 
 
 if __name__ == "__main__":

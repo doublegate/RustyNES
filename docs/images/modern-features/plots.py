@@ -47,6 +47,7 @@ INK = P.INK
 ACCENT = R["yellow"][500]  # mapper families: the cartridge (SFC B yellow)
 MUTED = R["gray"][300]
 NEUTRAL = R["purple"][500]  # AccuracyCoin covers the whole emulator: SNES purple
+CURRENT = R["orange"][500]  # the current release's point (STYLE.md, "Plots")
 
 # Mapper families by release: docs/STATUS.md, "Engine-lineage note".
 MAPPERS = [
@@ -87,10 +88,15 @@ RACE = [("Plain play", 4.4), ("Race with a ghost", 9.2)]
 FRAME_BUDGET_MS = 16.6
 
 
-def save(fig, name):
+def save(fig, stem):
     fig.tight_layout()
-    fig.savefig(name, metadata={"Date": None})
+    P.save_light_dark(fig, stem)
     plt.close(fig)
+
+
+def mark_current(ax, x, y):
+    """The current release's point: orange-500, a size up, with an INK edge."""
+    ax.plot([x], [y], "o", color=CURRENT, ms=7.5, mec=INK, mew=1.0, zorder=5)
 
 
 def mapper_families():
@@ -98,7 +104,8 @@ def mapper_families():
     labels = [v for v, _ in MAPPERS]
     counts = [c for _, c in MAPPERS]
     ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2.6)
-    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=5, mec=P.INK_SOFT, mew=0.8)
+    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=5, mec=R["yellow"][700], mew=0.8)
+    mark_current(ax, len(counts) - 1, counts[-1])
     for i, c in enumerate(counts):
         ax.annotate(
             str(c),
@@ -113,7 +120,7 @@ def mapper_families():
     ax.set_ylabel("Mapper Families")
     ax.set_ylim(0, 300)
     ax.set_title("Mapper Families Supported, by Release", color=INK)
-    save(fig, "mapper-families.svg")
+    save(fig, "mapper-families")
 
 
 def accuracycoin():
@@ -122,6 +129,7 @@ def accuracycoin():
     counts = [c for _, c in ACCURACYCOIN]
     ax.step(range(len(counts)), counts, where="post", color=NEUTRAL, lw=2)
     ax.plot(range(len(counts)), counts, "o", color=NEUTRAL, ms=4)
+    mark_current(ax, len(counts) - 1, counts[-1])
     for i, c in enumerate(counts):
         star = "*" if labels[i] in MASKED else ""
         ax.annotate(
@@ -136,7 +144,7 @@ def accuracycoin():
     ax.set_xticks(range(len(labels)), labels)
     ax.set_ylim(130, 152)
     ax.set_ylabel("Scored Tests\n(All Reported Passing)")
-    ax.set_title("AccuracyCoin: scored tests passing as the catalog grew", color=INK)
+    ax.set_title("AccuracyCoin: Scored Tests Passing as the Catalog Grew", color=INK)
     ax.text(
         0.99,
         0.04,
@@ -147,7 +155,7 @@ def accuracycoin():
         fontsize=7,
         color=P.INK_SOFT,
     )
-    save(fig, "accuracycoin-catalog.svg")
+    save(fig, "accuracycoin-catalog")
 
 
 def race_cost():
@@ -155,7 +163,7 @@ def race_cost():
     names = [n for n, _ in RACE]
     ms = [m for _, m in RACE]
     ax.barh(names, ms, color=[MUTED, R["purple"][500]], height=0.5)  # the race: a frontend feature
-    ax.axvline(FRAME_BUDGET_MS, color=INK, ls="--", lw=1)
+    ax.axvline(FRAME_BUDGET_MS, color=R["gray"][700], ls="--", lw=1)  # a reference line
     ax.text(
         FRAME_BUDGET_MS - 0.2,
         0.5,
@@ -169,8 +177,8 @@ def race_cost():
         ax.text(m + 0.2, i, f"{m} ms", va="center", fontsize=8, color=INK)
     ax.set_xlim(0, 18)
     ax.set_xlabel("Processor Time per Frame (ms)")
-    ax.set_title("A ghost is a second console: processor time per frame", color=INK, pad=8)
-    save(fig, "race-frame-cost.svg")
+    ax.set_title("A Ghost Is a Second Console: Processor Time per Frame", color=INK, pad=8)
+    save(fig, "race-frame-cost")
 
 
 if __name__ == "__main__":

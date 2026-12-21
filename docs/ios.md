@@ -63,7 +63,7 @@ code change. The authoritative per-release status lives in `docs/STATUS.md`.
 The crate graph behind that picture, shared with Android (an arrow points to
 what a part uses; drawn for [`android.md`](android.md), where its caption is):
 
-![Crate graph of the mobile apps at v3.8.0: the SwiftUI app uses rustynes-mobile through UniFFI-generated Swift and rustynes-ios through the rustynes_ios.h C header; the Compose app uses rustynes-mobile and rustynes-android; both platform crates depend on rustynes-mobile and rustynes-gfx-shaders; rustynes-mobile depends on rustynes-core, rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra and rustynes-hdpack](images/android/mobile-bridge.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/android/mobile-bridge-dark.svg"><img src="images/android/mobile-bridge-light.svg" alt="Crate graph of the mobile apps at v3.8.0: the SwiftUI app uses rustynes-mobile through UniFFI-generated Swift and rustynes-ios through the rustynes_ios.h C header; the Compose app uses rustynes-mobile and rustynes-android; both platform crates depend on rustynes-mobile and rustynes-gfx-shaders; rustynes-mobile depends on rustynes-core, rustynes-gamedb, rustynes-netplay, rustynes-script, rustynes-ra and rustynes-hdpack"></picture>
 
 ## `rustynes-ios` crate (`crates/rustynes-ios/`)
 

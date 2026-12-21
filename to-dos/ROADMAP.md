@@ -12,37 +12,37 @@ v4.x lines. **Not established:** no hardware has run any MiSTer bitstream
 section further down is the release-by-release record.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}}}%%
-flowchart LR
-    A["<b>v3.8.0</b><br/><b>Slipstream</b><br/>current<br/>2026-12-20"]:::current
-    B["MiSTer core<br/>v3.8.0:<br/>Phase F4c built,<br/>release next"]:::mister
-    C["v3.9.0<br/>RTL freeze,<br/>parity measure,<br/>the RC pair"]:::mister
-    D["v3.9.x<br/>distribution,<br/>signed<br/>leaderboards,<br/>v4.0 prep"]:::frontend
-    E["Hardware<br/>release<br/>(last v3.9.x):<br/>board session,<br/>device runs"]:::neutral
-    F["<b>v4.0.0</b><br/>enums<br/>non_exhaustive,<br/>MiSTer parity"]:::bus
-    G["v4.1-v4.5<br/>power-user<br/>line (D33)"]:::frontend
-    H["v4.6-v4.9<br/>agents and<br/>scale (D34)"]:::service
+%%{init: {"theme": "base", "themeVariables": {"background": "#F8F9FB", "primaryColor": "#EFEFF1", "primaryBorderColor": "#58575E", "primaryTextColor": "#24242B", "secondaryColor": "#F1EFF9", "secondaryBorderColor": "#5C547E", "tertiaryColor": "#FDF4DF", "tertiaryBorderColor": "#7E5D0F", "lineColor": "#8E8D98", "textColor": "#24242B", "edgeLabelBackground": "#F8F9FB", "clusterBkg": "#F8F9FB", "clusterBorder": "#58575E", "titleColor": "#24242B", "noteBkgColor": "#FDF4DF", "noteBorderColor": "#7E5D0F", "noteTextColor": "#24242B", "actorBkg": "#E6E4F0", "actorBorder": "#4F3C93", "actorTextColor": "#24242B", "actorLineColor": "#8E8D98", "signalColor": "#8E8D98", "signalTextColor": "#24242B", "labelBoxBkgColor": "#F1EFF9", "labelBoxBorderColor": "#5C547E", "labelTextColor": "#24242B", "loopTextColor": "#24242B", "activationBkgColor": "#F1EFF9", "activationBorderColor": "#5C547E", "labelBackgroundColor": "#F8F9FB", "stateLabelColor": "#24242B", "compositeBackground": "#F8F9FB", "compositeTitleBackground": "#EFEFF1", "altBackground": "#EFEFF1", "stateBkg": "#EFEFF1", "transitionColor": "#8E8D98", "transitionLabelColor": "#24242B"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 48, "padding": 12, "wrappingWidth": 220, "curve": "basis"}}}%%
+flowchart TB
+    A["<b>v3.8.0</b> <b>Slipstream</b><br/>current, 2026-12-20"]:::release
+    B["MiSTer core v3.8.0:<br/>Phase F4c built, release next"]:::mister
+    C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]:::mister
+    D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]:::frontend
+    E["Hardware release (last v3.9.x):<br/>board session, device runs"]:::neutral
+    F["<b>v4.0.0</b>: enums non_exhaustive,<br/>MiSTer parity"]:::bus
+    G["v4.1-v4.5:<br/>power-user line (D33)"]:::frontend
+    H["v4.6-v4.9:<br/>agents and scale (D34)"]:::service
     A --> B --> C --> E --> F
     A --> D --> E
     F --> G --> H
-    classDef mister fill:#EFE0E2,stroke:#8E1F2F,stroke-width:1.5px,color:#24242B
-    classDef frontend fill:#E6E4F0,stroke:#4F3C93,stroke-width:1.5px,color:#24242B
-    classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-    classDef bus fill:#F1EFF9,stroke:#615985,stroke-width:1.5px,color:#24242B
-    classDef service fill:#F7F1E2,stroke:#7A5F1D,stroke-width:1.5px,color:#24242B
-    classDef current fill:#F7F1E2,stroke:#C59A2E,stroke-width:2.5px,color:#24242B,font-weight:bold
   %% style: subject classes (docs/images/STYLE.md)
-  classDef cpu fill:#EEA4AE,stroke:#D7263D,stroke-width:1.5px,color:#851826
-  classDef ppu fill:#A7BCE6,stroke:#2D5FC4,stroke-width:1.5px,color:#1C3B7A
-  classDef apu fill:#9ECDB3,stroke:#17874A,stroke-width:1.5px,color:#0E542E
-  classDef cartridge fill:#FADFA0,stroke:#7E5D0F,stroke-width:1.5px,color:#7E5D0F
-  classDef bus fill:#D5D0EE,stroke:#5C547E,stroke-width:1.5px,color:#5C547E
-  classDef frontend fill:#B5ADD2,stroke:#4F3C93,stroke-width:1.5px,color:#31255B
-  classDef service fill:#F3DFAF,stroke:#785F22,stroke-width:1.5px,color:#785F22
-  classDef mister fill:#D0A1A8,stroke:#8E1F2F,stroke-width:1.5px,color:#58131D
+  classDef cpu fill:#E98592,stroke:#D7263D,stroke-width:1.5px,color:#471922
+  classDef ppu fill:#89A5DE,stroke:#2D5FC4,stroke-width:1.5px,color:#1A2845
+  classDef apu fill:#7DBC9A,stroke:#17874A,stroke-width:1.5px,color:#153226
+  classDef cartridge fill:#F6C960,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef bus fill:#BAB1E2,stroke:#5C547E,stroke-width:1.5px,color:#37344A
+  classDef frontend fill:#A092D3,stroke:#4F3C93,stroke-width:1.5px,color:#231E39
+  classDef service fill:#EFD495,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  classDef mister fill:#A3334A,stroke:#58131D,stroke-width:1.5px,color:#FFFFFF
   classDef refused fill:#FDEAE2,stroke:#8C3E1A,stroke-width:1.5px,color:#24242B,stroke-dasharray:6 3
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
-  class B,C,F mister
+  classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
+  class A release
+  class B,C mister
+  class D,G frontend
+  class E neutral
+  class F bus
+  class H service
 ```
 
 *What comes after v3.8.0, from [`plans/README.md`](plans/README.md) and the
@@ -73,13 +73,13 @@ The full open list is every row below whose slot is not marked done, and
 [`images/src/FACTS.md`](images/src/FACTS.md) (how it was made:
 [`images/README.md`](images/README.md)).*
 
-![Release timeline: each RustyNES version from v1.0.0 to v3.8.0 as a dot on its CHANGELOG date, one row per major.minor line with the count of versions in it; v1.x in blue, v2.x in green, v3.x in red; v3.8.0 "Slipstream" ringed in gold as current; a side panel lists the planned, undated steps v3.9.x, the hardware release, v4.0.0, v4.1-v4.5 and v4.6-v4.9.](images/release-timeline.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/release-timeline-dark.svg"><img src="images/release-timeline-light.svg" alt="Release timeline: each RustyNES version from v1.0.0 to v3.8.0 as a dot on its CHANGELOG date, one row per major.minor line with the count of versions in it; v1.x in blue, v2.x in green, v3.x in red; v3.8.0 &quot;Slipstream&quot; ringed in gold as current; a side panel lists the planned, undated steps v3.9.x, the hardware release, v4.0.0, v4.1-v4.5 and v4.6-v4.9."></picture>
 
 *Every version with a heading in `CHANGELOG.md`, by date. Made by
 [`images/make_roadmap_figures.py`](images/make_roadmap_figures.py); the data is
 [`images/release-timeline.csv`](images/release-timeline.csv).*
 
-![Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 16 of 30, and 39 rows are unscheduled, 6 of them closed.](images/ticket-slots.svg)
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/ticket-slots-dark.svg"><img src="images/ticket-slots-light.svg" alt="Stacked bars of the ticket rows in this file by the release slot each names first, from v3.0 to v4.9, the hardware release and unscheduled: solid green for rows that say done, fixed or closed, hatched gray for open, built or planned rows; each bar is labelled done over total. v3.7 has 97 of 105 done, v3.8 16 of 30, and 39 rows are unscheduled, 6 of them closed."></picture>
 
 *The 259 ticket rows in this file's tables, by slot, counted by the same
 script ([`images/ticket-slots.csv`](images/ticket-slots.csv)). A row counts as

@@ -14,6 +14,7 @@ import matplotlib
 
 matplotlib.use("svg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 
 plt.rcParams.update(
     {
@@ -46,9 +47,14 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["maroon"][500]  # on-die: the MiSTer core
-MUTED = R["gray"][300]
-SECOND = R["maroon"][300]  # off-die
+# Release comparisons take the orange ramp (STYLE.md, "Plots"): the earlier
+# release orange-200, the current one orange-500, with thin INK edges. The
+# earlier seed study is context: hollow gray-500.
+CURRENT = R["orange"][500]
+PREVIOUS = R["orange"][200]
+REGION = R["orange"][50]  # where both halves of the release bar are met
+MUTED = R["gray"][500]
+RULE = R["gray"][700]  # reference lines: gray-700 dashed
 
 # The release's bar: at least +0.20 ns setup and +0.10 ns hold on every clock,
 # worst of the four timing corners. Sibling RustyNES.qsf, v3.8.0 seed table
@@ -66,18 +72,6 @@ RELEASE_SWEEP = [
     ("off-die", 8, 0.240, 0.101),
 ]
 PINNED = {("on-die", 3), ("off-die", 8)}
-# Where each label sits, so none covers a study point.
-# The two pinned labels sit in clear space, in data coordinates, joined to their
-# point by a leader line that stops short of both the marker and the text.
-PINNED_LABEL_AT = {
-    ("on-die", 3): (0.60, 0.118),
-    ("off-die", 8): (0.58, 0.093),
-}
-LABEL_AT = {
-    ("on-die", 1): ((7, 5), "left"),
-    ("on-die", 11): ((-8, -3), "right"),
-}
-
 # The earlier eight-seed study of RTL 3be4462 (v3.8.0 entry item E1, superseded),
 # seeds 1-8 in order, same source.
 STUDY_ON = [
@@ -114,103 +108,143 @@ RESOURCES = {
 }
 
 
-def save(fig, name):
+def save(fig, stem):
     fig.tight_layout()
-    fig.savefig(name, metadata={"Date": None})
+    P.save_light_dark(fig, stem)
     plt.close(fig)
 
 
+# Where each sweep label sits, so none covers a point (offset points, alignment);
+# the pinned seed's label sits in clear space (data coordinates).
+PANEL_LABEL_AT = {"on-die": (0.27, 0.131), "off-die": (0.32, 0.131)}
+
+
 def seed_sweep():
-    fig, ax = plt.subplots(figsize=(7.2, 3.6))
-    ax.fill_between([SETUP_BAR, 0.9], HOLD_BAR, 0.125, color=ACCENT, alpha=0.08, lw=0)
-    ax.axvline(SETUP_BAR, color=MUTED, lw=1, ls="--")
-    ax.axhline(HOLD_BAR, color=MUTED, lw=1, ls="--")
-    ax.axvline(0.0, color=INK, lw=0.6)
-    ax.scatter(
-        [s for s, _ in STUDY_ON],
-        [h for _, h in STUDY_ON],
-        marker="o",
-        facecolors="none",
-        edgecolors=MUTED,
-        s=28,
-        label="Earlier Study, On-Die (RTL 3be4462)",
-    )
-    ax.scatter(
-        [s for s, _ in STUDY_OFF],
-        [h for _, h in STUDY_OFF],
-        marker="s",
-        facecolors="none",
-        edgecolors=MUTED,
-        s=26,
-        label="Earlier Study, Off-Die",
-    )
-    for build, seed, setup, hold in RELEASE_SWEEP:
-        marker = "o" if build == "on-die" else "s"
-        color = ACCENT if build == "on-die" else SECOND
-        pinned = (build, seed) in PINNED
+    # Two panels, one per build, as the sibling's own seed-sweep figure draws them.
+    fig, axes = plt.subplots(1, 2, figsize=(9.0, 4.6), sharey=True)
+    panels = [
+        (axes[0], "On-Die Build (RustyNES_Lite)", STUDY_ON, "on-die"),
+        (axes[1], "Off-Die Build (RustyNES)", STUDY_OFF, "off-die"),
+    ]
+    for ax, title, study, build in panels:
+        ax.fill_between([SETUP_BAR, 0.75], HOLD_BAR, 0.14, color=REGION, lw=0, zorder=0)
+        ax.axhline(0, color=P.INK_SOFT, lw=0.6)
+        ax.axvline(0, color=P.INK_SOFT, lw=0.6)
+        ax.axvline(SETUP_BAR, color=RULE, lw=0.8, ls="--")
+        ax.axhline(HOLD_BAR, color=RULE, lw=0.8, ls="--")
         ax.scatter(
-            [setup],
-            [hold],
-            marker=marker,
-            color=color,
-            s=70 if pinned else 36,
-            edgecolors=INK if pinned else color,
-            linewidths=1.4 if pinned else 0.5,
+            [s for s, _ in study],
+            [h for _, h in study],
+            s=30,
+            facecolors=P.PAPER,
+            edgecolors=MUTED,
+            linewidths=1.2,
             zorder=3,
         )
-        text = f"{build} seed {seed}" + (" (pinned)" if pinned else "")
-        if pinned:
-            ax.annotate(
-                text,
-                (setup, hold),
-                textcoords="data",
-                xytext=PINNED_LABEL_AT[(build, seed)],
-                ha="left",
-                va="center",
-                arrowprops={
-                    "arrowstyle": "-",
-                    "color": MUTED,
-                    "lw": 0.8,
-                    "shrinkA": 4,
-                    "shrinkB": 7,
-                },
-                fontsize=8,
-                color=INK,
-                fontweight="bold",
+        for b, seed, setup, hold in RELEASE_SWEEP:
+            if b != build:
+                continue
+            pinned = (b, seed) in PINNED
+            ax.scatter(
+                [setup],
+                [hold],
+                s=82 if pinned else 40,
+                color=CURRENT,
+                edgecolors=INK,
+                linewidths=1.5 if pinned else 0.6,
+                zorder=4,
             )
-            continue
-        offset, align = LABEL_AT.get((build, seed), ((7, -3), "left"))
-        ax.annotate(
-            text,
-            (setup, hold),
-            textcoords="offset points",
-            xytext=offset,
-            ha=align,
-            fontsize=8,
-            color=INK,
-            fontweight="bold" if pinned else "normal",
-        )
-    # Legend proxies for the release sweep.
-    ax.scatter([], [], marker="o", color=ACCENT, s=36, label="v3.8.0 Sweep, On-Die")
-    ax.scatter([], [], marker="s", color=SECOND, s=36, label="v3.8.0 Sweep, Off-Die")
-    ax.text(
-        0.215, 0.040, "release bar: setup +0.20 ns, hold +0.10 ns", fontsize=7, color=P.INK_SOFT
+            if pinned:
+                ax.annotate(
+                    f"Seed {seed} (Pinned)",
+                    (setup, hold),
+                    xytext=PANEL_LABEL_AT[build],
+                    textcoords="data",
+                    fontsize=9,
+                    color=INK,
+                    fontweight="bold",
+                    arrowprops={
+                        "arrowstyle": "-",
+                        "color": MUTED,
+                        "lw": 0.8,
+                        "shrinkA": 2,
+                        "shrinkB": 6,
+                    },
+                )
+            else:
+                left = setup < 0  # left of the zero line, so the label cannot cross it
+                ax.annotate(
+                    f"Seed {seed}",
+                    (setup, hold),
+                    xytext=(-8 if left else 7, 4),
+                    textcoords="offset points",
+                    fontsize=9,
+                    color=P.INK_SOFT,
+                    ha="right" if left else "left",
+                )
+        ax.set_title(title, fontsize=10)
+        ax.set_xlim(-0.40, 0.75)
+        ax.set_ylim(0.0, 0.14)
+        ax.set_xlabel("Worst Setup Slack, Four Corners (ns)")
+    axes[0].set_ylabel("Worst Hold Slack (ns)")
+    handles = [
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            mfc=P.PAPER,
+            mec=MUTED,
+            mew=1.2,
+            label="Earlier Study, RTL 3be4462, Seeds 1-8",
+        ),
+        Line2D(
+            [],
+            [],
+            ls="",
+            marker="o",
+            mfc=CURRENT,
+            mec=INK,
+            mew=0.6,
+            label="v3.8.0 Release Sweep, RTL 29cb60f",
+        ),
+        Line2D([], [], ls="", marker="o", ms=9, mfc=CURRENT, mec=INK, mew=1.5, label="Pinned Seed"),
+        Line2D(
+            [],
+            [],
+            ls="--",
+            color=RULE,
+            lw=0.8,
+            label="Release Bar: Setup +0.20 ns, Hold +0.10 ns (Shaded: Both Met)",
+        ),
+    ]
+    fig.legend(
+        handles=handles,
+        loc="lower center",
+        ncol=2,
+        frameon=False,
+        fontsize=8,
+        bbox_to_anchor=(0.5, -0.01),
     )
-    ax.set_xlim(-0.4, 0.9)
-    ax.set_ylim(0.035, 0.125)
-    ax.set_xlabel("Worst Setup Slack, Four Corners (ns)")
-    ax.set_ylabel("Worst Hold Slack (ns)")
-    ax.set_title("MiSTer core fitter seeds: timing slack per seed", color=INK)
-    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 0.14), fontsize=7, frameon=False)
-    save(fig, "seed-sweep.svg")
+    fig.suptitle(
+        "MiSTer Core Fitter Seeds: Worst Slack over Every Clock and Corner",
+        fontsize=10.5,
+        fontweight="bold",
+        color=INK,
+    )
+    fig.tight_layout(rect=(0, 0.12, 1, 0.95))
+    P.save_light_dark(fig, "seed-sweep")
+    plt.close(fig)
 
 
 def builds():
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.9))
-    metrics = [("ALMs", 0), ("M10K blocks", 1), ("DSP blocks", 2)]
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.0))
+    metrics = [("ALMs", 0), ("M10K Blocks", 1), ("DSP Blocks", 2)]
     builds_ = list(RESOURCES)
     width = 0.36
     for ax, (name, idx) in zip(axes, metrics):
+        key = {"M10K Blocks": "M10K blocks"}.get(name, name)
+        top = DEVICE[key] * 1.16 if key in DEVICE else 64
         for j, release in enumerate(("v3.7.5", "v3.8.0")):
             values = [RESOURCES[b][release][idx] for b in builds_]
             xs = [i + (j - 0.5) * width for i in range(len(builds_))]
@@ -218,45 +252,46 @@ def builds():
                 xs,
                 values,
                 width,
-                color=MUTED if release == "v3.7.5" else ACCENT,
+                color=PREVIOUS if release == "v3.7.5" else CURRENT,
+                edgecolor=INK,
+                linewidth=0.6,
                 label=release,
             )
             for x, v in zip(xs, values):
-                # Inside the bar, upright to the bar, so neighbouring values
-                # cannot run into each other whatever the font's width.
+                # Above the bar, level, in INK.
                 ax.annotate(
                     f"{v:,}",
                     (x, v),
                     textcoords="offset points",
-                    xytext=(0, -3),
+                    xytext=(0, 2),
                     ha="center",
-                    va="top",
-                    rotation=90,
-                    fontsize=7,
-                    color="white" if release == "v3.8.0" else INK,
+                    va="bottom",
+                    fontsize=6.3,
+                    color=INK,
                 )
-        if name in DEVICE:
-            ax.axhline(DEVICE[name], color=INK, lw=0.8, ls=":")
+        if key in DEVICE:
+            ax.axhline(DEVICE[key], color=P.INK_SOFT, lw=0.8, ls=":")
             ax.text(
-                1.5,
-                DEVICE[name] * 1.015,
-                f"device: {DEVICE[name]:,}",
+                1.55,
+                DEVICE[key] * 1.025,
+                f"device: {DEVICE[key]:,}",
                 ha="right",
                 va="bottom",
                 fontsize=6.5,
-                color=INK,
+                color=P.INK_SOFT,
             )
-            ax.set_ylim(0, DEVICE[name] * 1.12)
-        else:
-            ax.set_ylim(0, 62)
-        ax.set_xticks(range(len(builds_)), ["off-die", "on-die\n(Lite)"])
+        ax.set_ylim(0, top)
+        ax.set_xticks(range(len(builds_)), ["Off-Die", "On-Die\n(Lite)"])
         ax.set_title(name, color=INK, fontsize=9)
     handles, labels = axes[0].get_legend_handles_labels()
     fig.suptitle(
-        "MiSTer Core: The Two Builds' Fitter Resources", color=INK, fontsize=10, x=0.02, ha="left"
+        "MiSTer Core: The Two Builds' Fitter Resources",
+        color=INK,
+        fontsize=10,
+        fontweight="bold",
     )
     fig.legend(handles, labels, loc="upper right", ncol=2, fontsize=7.5, frameon=False)
-    save(fig, "builds.svg")
+    save(fig, "builds")
 
 
 if __name__ == "__main__":
