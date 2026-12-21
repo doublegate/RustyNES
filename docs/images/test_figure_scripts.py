@@ -108,6 +108,18 @@ class SaveLightDark(unittest.TestCase):
             P.save_light_dark(None, "relative-stem")
 
 
+class SaveRefusesOffPalette(unittest.TestCase):
+    def test_no_dark_twin_is_left_behind(self) -> None:
+        class Fig:  # stands in for a matplotlib figure: savefig writes an SVG
+            def savefig(self, path, **_kw) -> None:  # noqa: ANN001
+                Path(path).write_text('<svg><rect fill="#123456"/></svg>', encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                P.save_light_dark(Fig(), Path(d) / "fig")
+            self.assertFalse((Path(d) / "fig-dark.svg").exists())
+
+
 class DarkGround(unittest.TestCase):
     def test_the_dark_ground_is_the_maintainers(self) -> None:
         self.assertEqual(P.DARK_PAPER, "#262C36")

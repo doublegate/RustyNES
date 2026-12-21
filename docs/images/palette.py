@@ -347,7 +347,7 @@ def _fc_files() -> tuple[str, ...]:
             ["fc-list", "--format", "%{file}\\n"],
             capture_output=True,
             text=True,
-            errors="replace",  # a font path need not be UTF-8
+            errors="surrogateescape",  # a font path need not be UTF-8; keep its bytes
             check=False,
         ).stdout
     except OSError:  # an fc-list that cannot run: fall back to the folders
@@ -621,9 +621,12 @@ def save_light_dark(fig, stem, **kwargs) -> None:  # noqa: ANN001
     # strip it here, so a re-run reproduces the committed pair byte for byte.
     text = light.read_text(encoding="utf-8")
     light.write_text("\n".join(line.rstrip() for line in text.split("\n")), encoding="utf-8")
-    unknown = write_dark(light)
+    # Checked before the dark twin is written, so a refused figure leaves no
+    # half-mapped -dark.svg behind.
+    _, unknown = to_dark(light.read_text(encoding="utf-8"))
     if unknown:
         raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
+    write_dark(light)
 
 
 def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:
