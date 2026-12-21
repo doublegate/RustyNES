@@ -72,6 +72,11 @@ const fn nul_terminated<const N: usize>(text: &[u8]) -> [u8; N] {
 /// from the `cdylib`; `#[used]` keeps it in the object file; [`startup_line`]
 /// references it from live code for static links.
 // The exported C name is the contract, so it stays lower case.
+// SAFETY: `no_mangle` is unsafe because two exported items with one name
+// are undefined behaviour at link time. `rustynes_license_text` is prefixed with the
+// crate's name, is defined only here, and no other workspace crate linked
+// into the core exports it; the value is an immutable byte array, so a C
+// reader through the symbol can only read it.
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
 #[used]
@@ -81,6 +86,11 @@ pub static rustynes_license_text: [u8; LICENSE.len() + 1] = nul_terminated(LICEN
 /// `extern const char rustynes_notice_text[];`, as for
 /// [`rustynes_license_text`].
 // The exported C name is the contract, so it stays lower case.
+// SAFETY: `no_mangle` is unsafe because two exported items with one name
+// are undefined behaviour at link time. `rustynes_notice_text` is prefixed with the
+// crate's name, is defined only here, and no other workspace crate linked
+// into the core exports it; the value is an immutable byte array, so a C
+// reader through the symbol can only read it.
 #[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
 #[used]

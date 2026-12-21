@@ -37,9 +37,13 @@
 //! System defaults: `Esc` quit, `F1` save state, `F4` load state, `F5`
 //! rewind (held), `F2` reset, `F3` power-cycle, `F6` TAS movie record
 //! toggle, `F7` TAS movie play toggle, `F8` TAS movie branch, `F9` cycle
-//! FDS disk side, `F12` open ROM, `` ` `` toggle debugger overlay.
-//! Rebinding is via the in-app egui modal (open the debugger overlay with
-//! `` ` ``).
+//! FDS disk side, `F12` open ROM, `` ` `` switch the status-bar
+//! `RetroAchievements` read-out between its short and long form. Until v1.7.0
+//! the backtick toggled a debugger overlay; that overlay was retired, the chip
+//! inspectors open from the Debug menu, and the key kept its
+//! `SysAction::ToggleDebug` / `system.debug_overlay` names so existing
+//! `config.toml` files still load. Rebinding is in Settings -> Input (each
+//! row's "rebind" button captures the next key; Esc cancels).
 //!
 //! Gamepad bindings (v1.6.0) are config-driven too — `[input.gamepad1]` /
 //! `[input.gamepad2]` map a `gilrs::Button` name per NES button. Default
@@ -71,7 +75,9 @@ pub enum SysAction {
     Reset,
     /// Power cycle (cold boot).
     PowerCycle,
-    /// Toggle the egui debug overlay (default `~`).
+    /// Switch the status-bar `RetroAchievements` read-out between its short and
+    /// long form (default `~`, i.e. `Backquote`). The name is historical: the
+    /// key toggled the debugger overlay until v1.7.0 retired it.
     ToggleDebug,
     /// Open the `rfd` file dialog to load a different ROM (default `F12`).
     OpenRom,
@@ -1576,7 +1582,9 @@ mod tests {
 
     #[test]
     fn debug_overlay_key_returns_toggle_action() {
-        // Sprint 5-3: `~` toggles the debugger.
+        // `~` maps to `ToggleDebug`, which since v1.7.0 switches the
+        // status-bar RetroAchievements read-out (it toggled the debugger
+        // overlay in Sprint 5-3, before that overlay was retired).
         let mut s = InputState::with_defaults();
         let (k, e) = down(KeyCode::Backquote);
         assert_eq!(s.handle_key(k, e), Some(SysAction::ToggleDebug));

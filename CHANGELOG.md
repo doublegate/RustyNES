@@ -83,6 +83,21 @@ Each release section opens with a theme in its heading, and the longest ones wit
   pre-commit. Still held: wgpu / naga 31, because egui-wgpu 0.38.1 still requires
   wgpu 30 (`docs/agents/dependencies.md`).
 
+- **Closed pull requests' build caches are deleted once a day** instead of when
+  each PR closes (`T-CI-CACHE-CLEANUP-POLICY`). The old trigger had stopped
+  starting on this repository around 2026-12-07, so the caches had reached the
+  10 GB cap and were pushing out `main`'s.
+- **The frame-time gate benches both commits once more before it fails**
+  (`T-CI-FRAMETIME-RETRY`). A single slow run on `main` had failed it with no
+  code change; a pass on the rerun is reported as a warning.
+- **The personal-path audit reads what was committed as well as what is on
+  disk** (`T-CI-PERSONAL-PATH-PARITY`), so a path that was committed and then
+  edited away locally fails locally as it fails on CI.
+- **`ppu_trace_diff` compares the OAM copy buffer and the `$2007` read buffer**,
+  which its comparator had skipped since the trace format added them, and
+  `scripts/mesen2_ppu_trace.lua` writes the trace format the tool reads
+  (`T-PPU-TRACE-LUA-V4`; checked for its byte layout, not yet run in Mesen2).
+
 ### Fixed
 
 - **Two shell checks could misreport under `pipefail`** (found by shellcheck
@@ -101,6 +116,13 @@ Each release section opens with a theme in its heading, and the longest ones wit
   and `.coderabbit.yaml` say so. Found by the review of the MiSTer core's
   dependency-sweep change, which had copied this file.
 
+- **Mapper 558: a save state from a newer layout is refused as a newer
+  version**, not as a wrong length (`T-BESTEFFORT-217-BOARDS`).
+- `.gitignore` covers challenge files (`*.rnchallenge`) saved at the top of a
+  checkout (`T-GITIGNORE-RNCHALLENGE`).
+- The input module's documentation says what the backtick key does since v1.7.0:
+  it switches the RetroAchievements read-out, not the debugger
+  (`T-FRONTEND-INPUT-DOC`).
 ## [3.8.0] - 2026-12-20 - "Slipstream" (race a recorded run as a ghost, same-seed and daily challenges, 43 more mapper families for 265, the VRC7's FM sound, four-screen cartridges, the web version keeps your save, GPL version 3 only, and emulation epoch 14)
 
 **In brief.** A feature release. Ghost racing comes first: a recorded run plays beside yours on a second console, with personal bests, same-seed challenges as files, and daily challenges and shared races through the hosted service. 43 mapper families arrive (265 in all), four-screen boards get their other two nametables, the VRC7 plays its FM sound and the 5B and the Disk System sit at NESdev's levels, the NSF player follows its format page, and the power-on frame, Reset and the Vs. System follow theirs. The browser keeps the player's save and shows the current version, the window answers during fast-forward, homebrew authors get `rustynes hazards` and `rustynes test-rom`, TAStudio branches become a tree, and the whole is licensed GPL-3.0-only. The emulation epoch rises to 14.
