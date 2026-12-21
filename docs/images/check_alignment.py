@@ -487,7 +487,13 @@ def occluded(r: Rect, rects: list[Rect]) -> bool:
 
 def content_box(r: Rect) -> Rect:
     """The box, or the part right of an accent stripe drawn inside its left
-    edge (a 4 px rule beside a note): text insets count from the stripe."""
+    edge (a 4 px rule beside a note): text insets count from the stripe. A
+    box with a header band counts from below the band, so its own first line
+    is not pulled up into the header (a stacked panel's caption)."""
+    hdr = [c for c in r.children if is_header(c)]
+    if hdr:
+        b = max(c.y + c.h for c in hdr)
+        r = Rect(r.x, b, r.w, r.y + r.h - b, r.idx, r.ident, r.parent, r.children)
     for m in MARKS:
         if (
             m.x1 - m.x0 <= 6
@@ -684,9 +690,14 @@ def top_pad(u: Unit) -> float:
     for m in MARKS:
         if m in u.marks:
             continue  # the unit's own bullet, beside its line
-        if b.holds(m.x0, m.y0, m.x1, m.y1, 0.5) and m.x0 < b.x + INSET + 6 and m.y0 < b.y + pad + 4:
-            if m.x1 - m.x0 <= 10 and m.y1 - m.y0 <= 10:
-                pad = max(pad, min(m.y1 - b.y + 3, room))
+        if (
+            b.holds(m.x0, m.y0, m.x1, m.y1, 0.5)
+            and m.x0 < b.x + INSET + 6
+            and m.y0 < b.y + pad + 4
+            and m.x1 - m.x0 <= 10
+            and m.y1 - m.y0 <= 10
+        ):
+            pad = max(pad, min(m.y1 - b.y + 3, room))
     return pad
 
 

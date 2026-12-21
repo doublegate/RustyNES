@@ -1251,10 +1251,8 @@ def process(path: Path, write: bool, key: bool = True) -> list[str]:
             has_head = any(c.parent is holder and c.header for c in boxes)
             forced_text = R[SUBJ[holder.subject]][700] if is_title and not has_head else P.INK
             q = set_style(q, {"fill": forced_text})
-        elif light and re.match(r"<text\b", p):
-            forced_text = (
-                P.INK if holder.idx in white_leaf else P.blue_text(blue_step[holder.idx])  # type: ignore[union-attr]
-            )
+        elif light and holder is not None and re.match(r"<text\b", p):
+            forced_text = P.INK if holder.idx in white_leaf else P.blue_text(blue_step[holder.idx])
             q = set_style(q, {"fill": forced_text})
         elif i in title_texts:
             pass  # the drawing's title and title block keep white and soft text

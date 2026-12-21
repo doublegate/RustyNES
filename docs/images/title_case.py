@@ -29,7 +29,7 @@ MINOR = {
 HYPH_MINOR = {"a", "an", "the", "and", "or", "nor", "but", "of", "to", "by", "per", "vs"}
 # Lowercase words that are names or units, kept as written.
 KEEP = {
-    "wgpu", "egui", "cpal", "winit", "nestest", "mlua", "piccolo", "rcheevos", "uniffi",
+    "wgpu", "egui", "cpal", "winit", "nestest", "blargg", "mlua", "piccolo", "rcheevos", "uniffi",
     "ns", "ms", "us", "mc", "px", "dp", "hz", "khz", "mhz", "db", "kib", "mib", "x", "w", "v",
     "t", "m", "n", "i", "e", "x1", "x2", "x3", "x4", "no_std", "std", "alloc", "gdb", "lldb", "dap-reader",
     "dap-session", "gdb-reader", "mcp-realtime", "nes", "llvm-mos", "libretro", "cc65",

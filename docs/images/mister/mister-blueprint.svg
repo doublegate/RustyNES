@@ -398,7 +398,7 @@
     <text x="100" y="894.74" text-anchor="middle" font-size="13" font-weight="700" class="mono" style="fill:#24242B">1</text>
     <line x1="142" y1="890" x2="158" y2="890" stroke="#FFFFFF" stroke-width="1.3" style="stroke:#E36777"/>
     <rect x="158" y="873" width="676" height="34" class="rung-box" style="fill:#E98592;fill-opacity:1;stroke:#D7263D;stroke-width:1.5"/>
-    <text x="174" y="894.19" class="body-txt" style="fill:#471922"><tspan font-weight="700" style="fill:#471922">6502 Functional:</tspan> nestest, Blargg instr_test-v5 (closed; independent oracle)</text>
+    <text x="174" y="894.19" class="body-txt" style="fill:#471922"><tspan font-weight="700" style="fill:#471922">6502 Functional:</tspan> nestest, blargg instr_test-v5 (closed; independent oracle)</text>
 
     <!-- Rung 0 (bottom) -->
     <line x1="66" y1="932" x2="84" y2="932" stroke="#FFFFFF" stroke-width="2.5"/>

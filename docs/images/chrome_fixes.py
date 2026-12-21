@@ -244,7 +244,15 @@ def clear_area(svg: str, r: tuple[float, float, float, float]) -> tuple[str, int
             ok = _inside(x, y, r) and _inside(x + w, y + h, r) and "url(#" not in head
         elif head.startswith("<line"):
             pts = [_attr(head, k) for k in ("x1", "y1", "x2", "y2")]
-            ok = None not in pts and _inside(pts[0], pts[1], r) and _inside(pts[2], pts[3], r)  # type: ignore[arg-type]
+            x1, y1, x2, y2 = pts
+            ok = (
+                x1 is not None
+                and y1 is not None
+                and x2 is not None
+                and y2 is not None
+                and _inside(x1, y1, r)
+                and _inside(x2, y2, r)
+            )
         else:
             x, y = _attr(head, "cx"), _attr(head, "cy")
             ok = x is not None and y is not None and _inside(x, y, r)
@@ -978,13 +986,13 @@ def match_markers(svg: str) -> tuple[str, int]:
         clone = m.group(0).replace(f'id="{base}"', f'id="{new_id}"', 1)
         head, rest = clone.split(">", 1)
 
-        def recolor(t: re.Match[str]) -> str:
+        def recolor(t: re.Match[str], color: str = color) -> str:
             g = t.group(0)
             if not re.search(rf"(?:fill|stroke)[=:]\s*\"?(?:{_HEX})", g) and 'fill="none"' not in g:
                 end = -2 if g.endswith("/>") else -1
                 return g[:end].rstrip() + f' fill="{color}"' + g[end:]
-            g = re.sub(rf'(fill[=:]\s*"?)({_HEX})', lambda a: a.group(1) + color, g)
-            return re.sub(rf'(stroke[=:]\s*"?)({_HEX})', lambda a: a.group(1) + color, g)
+            g = re.sub(rf'(fill[=:]\s*"?)({_HEX})', lambda a, c=color: a.group(1) + c, g)
+            return re.sub(rf'(stroke[=:]\s*"?)({_HEX})', lambda a, c=color: a.group(1) + c, g)
 
         rest = re.sub(r"<(?:path|polygon|polyline|circle|rect|line)\b[^>]*>", recolor, rest)
         svg = svg[: m.end()] + "\n    " + head + ">" + rest + svg[m.end() :]
