@@ -1,0 +1,451 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/frontend/ios-layout.png (v3.8.0). A wireframe drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (ios-layout-facts.txt), which lists every label as the code has it, with its source; labels were checked against it and corrected by hand where needed. The game area is an empty placeholder. Render: rsvg-convert -w 1600 -h 1000 ios-layout.svg -o ../ios-layout.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <title>RustyNES iOS App (SwiftUI) — UI Blueprint Wireframe</title>
+  <desc>Blueprint-style wireframe of the RustyNES iOS SwiftUI user interface, showing the Library screen, Game screen in portrait and landscape with the MultiTouchControlPad, expanded Pill menu, Settings sheet, TAStudio sheet, Netplay sheet, and Save States sheet.</desc>
+
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.08"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.16"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#e8eef6"/>
+    </marker>
+  </defs>
+
+  <style>
+    text {
+      font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+      fill: #e8eef6;
+    }
+    .title { font-size: 20px; font-weight: 700; letter-spacing: 0.6px; }
+    .subtitle { font-size: 14px; font-weight: 400; opacity: 0.9; }
+    .panel-title { font-size: 15px; font-weight: 700; }
+    .sec-head { font-size: 13px; font-weight: 700; }
+    .lbl { font-size: 13px; font-weight: 400; }
+    .lbl-muted { font-size: 13px; font-weight: 400; opacity: 0.85; }
+    .lbl-bold { font-size: 13px; font-weight: 700; }
+    .frame { fill: #0f2f57; stroke: #e8eef6; stroke-width: 1.5; }
+    .phone { fill: #0f2f57; stroke: #e8eef6; stroke-width: 2; }
+    .box { fill: none; stroke: #e8eef6; stroke-width: 1; }
+    .box-fill { fill: #0f2f57; stroke: #e8eef6; stroke-width: 1.2; }
+    .box-dash { fill: none; stroke: #e8eef6; stroke-width: 1; stroke-dasharray: 4 3; }
+    .div { stroke: #e8eef6; stroke-width: 0.8; stroke-opacity: 0.55; }
+    .div-soft { stroke: #e8eef6; stroke-width: 0.6; stroke-opacity: 0.3; }
+    .btn { fill: none; stroke: #e8eef6; stroke-width: 1.1; }
+    .btn-prom { fill: #e8eef6; fill-opacity: 0.14; stroke: #e8eef6; stroke-width: 1.4; }
+  </style>
+
+  <!-- Background & Blueprint Grid -->
+  <rect x="0" y="0" width="1600" height="1000" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="1000" fill="url(#grid-major)"/>
+
+  <!-- Outer Blueprint Border -->
+  <rect x="16" y="16" width="1568" height="968" fill="none" stroke="#e8eef6" stroke-width="1.6"/>
+
+  <!-- Title Block -->
+  <rect x="16" y="16" width="1568" height="58" fill="#0f2f57" stroke="#e8eef6" stroke-width="1.6"/>
+  <text x="34" y="52" class="title">RustyNES — iOS app (SwiftUI)</text>
+  <line x1="1082" y1="16" x2="1082" y2="74" stroke="#e8eef6" stroke-width="1.2"/>
+  <text x="1100" y="42" class="sec-head">UI WIREFRAME</text>
+  <text x="1100" y="62" class="lbl-muted">Portrait / landscape · MultiTouchControlPad · Sheets</text>
+
+  <!-- ===================================================================== -->
+  <!-- TOP-LEFT: LIBRARY SCREEN (PORTRAIT PHONE)                             -->
+  <!-- ===================================================================== -->
+  <g id="library-screen">
+    <rect x="32" y="90" width="284" height="548" rx="26" ry="26" class="phone"/>
+    <text x="174" y="114" text-anchor="middle" class="panel-title">Library screen</text>
+    <line x1="32" y1="126" x2="316" y2="126" class="div"/>
+
+    <!-- Navigation bar -->
+    <rect x="44" y="134" width="66" height="28" rx="6" class="btn"/>
+    <text x="77" y="153" text-anchor="middle" class="lbl">Settings</text>
+    <text x="174" y="153" text-anchor="middle" class="panel-title">RustyNES</text>
+    <rect x="268" y="134" width="36" height="28" rx="6" class="btn"/>
+    <text x="286" y="153" text-anchor="middle" class="panel-title">+</text>
+    <line x1="44" y1="170" x2="304" y2="170" class="div-soft"/>
+
+    <!-- Adaptive Grid: 2 Tiles -->
+    <rect x="40" y="180" width="130" height="148" rx="8" class="box"/>
+    <rect x="50" y="190" width="110" height="78" rx="4" class="box-dash"/>
+    <!-- Star placeholder top-right (Favorite) -->
+    <polygon points="148,196 150,201 156,201 151,204 153,209 148,206 143,209 145,204 140,201 146,201" fill="none" stroke="#e8eef6" stroke-width="1"/>
+    <text x="105" y="290" text-anchor="middle" class="lbl-bold">Favorite</text>
+    <text x="105" y="314" text-anchor="middle" class="lbl-muted">Mapper &lt;n&gt; - NTSC</text>
+
+    <rect x="178" y="180" width="130" height="148" rx="8" class="box"/>
+    <rect x="188" y="190" width="110" height="78" rx="4" class="box-dash"/>
+    <text x="243" y="290" text-anchor="middle" class="lbl-muted">Mapper &lt;n&gt;</text>
+    <text x="243" y="314" text-anchor="middle" class="lbl-muted">PAL / Dendy</text>
+
+    <!-- Tile Long-Press Context Menu -->
+    <rect x="44" y="340" width="260" height="106" rx="8" class="box"/>
+    <text x="56" y="362" class="sec-head">Context menu</text>
+    <line x1="44" y1="370" x2="304" y2="370" class="div-soft"/>
+    <text x="56" y="390" class="lbl">Favorite / Unfavorite</text>
+    <text x="56" y="412" class="lbl">Find box art</text>
+    <text x="56" y="434" class="lbl">Remove</text>
+
+    <!-- Empty State -->
+    <rect x="44" y="458" width="260" height="164" rx="8" class="box-dash"/>
+    <text x="174" y="484" text-anchor="middle" class="sec-head">No games yet</text>
+    <text x="174" y="512" text-anchor="middle" class="lbl-muted">Import a .nes ROM you own</text>
+    <text x="174" y="534" text-anchor="middle" class="lbl-muted">from Files to start playing.</text>
+    <rect x="94" y="562" width="160" height="36" rx="8" class="btn-prom"/>
+    <text x="174" y="585" text-anchor="middle" class="lbl-bold">Import ROM</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- TOP-CENTER: GAME SCREEN — PORTRAIT (PHONE)                            -->
+  <!-- ===================================================================== -->
+  <g id="game-screen-portrait">
+    <rect x="336" y="90" width="360" height="548" rx="26" ry="26" class="phone"/>
+    <text x="516" y="114" text-anchor="middle" class="panel-title">Game screen (Portrait)</text>
+    <line x1="336" y1="126" x2="696" y2="126" class="div"/>
+
+    <!-- Top bar (when menuVisible) -->
+    <rect x="350" y="134" width="332" height="34" rx="6" class="box"/>
+    <path d="M 368 145 L 361 151 L 368 157" fill="none" stroke="#e8eef6" stroke-width="1.5"/>
+    <text x="382" y="156" class="panel-title">RustyNES</text>
+    <!-- Right toolbar icon placeholders: Reset, Save states, Mute -->
+    <rect x="572" y="140" width="28" height="22" rx="4" class="btn"/>
+    <path d="M 591 151 A 5 5 0 1 1 586 146" fill="none" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="608" y="140" width="28" height="22" rx="4" class="btn"/>
+    <rect x="615" y="146" width="14" height="10" fill="none" stroke="#e8eef6" stroke-width="1.1"/>
+    <rect x="644" y="140" width="28" height="22" rx="4" class="btn"/>
+    <polygon points="651,149 655,149 660,145 660,157 655,153 651,153" fill="none" stroke="#e8eef6" stroke-width="1.1"/>
+
+    <!-- Overlays: Controller count chip (top-right) & RetroAchievements toast -->
+    <rect x="480" y="176" width="202" height="28" rx="14" class="box"/>
+    <text x="581" y="195" text-anchor="middle" class="lbl">&lt;n&gt; controllers connected</text>
+
+    <rect x="350" y="212" width="176" height="28" rx="14" class="box-dash"/>
+    <text x="438" y="231" text-anchor="middle" class="lbl">RetroAchievements</text>
+
+    <!-- Game Picture Placeholder Box (EMPTY, labelled ONLY "game picture") -->
+    <rect x="350" y="250" width="290" height="178" class="box"/>
+    <text x="495" y="344" text-anchor="middle" class="panel-title">game picture</text>
+
+    <!-- Trailing Pill Menu Capsule -->
+    <rect x="652" y="220" width="30" height="208" rx="15" class="box-fill"/>
+    <rect x="660" y="234" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="260" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="286" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="312" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="338" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="364" width="14" height="14" rx="3" class="box"/>
+    <rect x="660" y="390" width="14" height="14" rx="3" class="box"/>
+
+    <!-- Netplay status chip (bottom-left above pad) -->
+    <rect x="350" y="438" width="154" height="28" rx="14" class="box"/>
+    <text x="427" y="457" text-anchor="middle" class="lbl">Netplay  &lt;ping&gt;ms</text>
+
+    <!-- MultiTouchControlPad (bottom-anchored, 123:53 aspect: 332 x 143) -->
+    <rect x="350" y="478" width="332" height="143" rx="10" class="box-fill"/>
+
+    <!-- MENU pill top-right -->
+    <rect x="590" y="486" width="82" height="26" rx="13" class="btn-prom"/>
+    <text x="631" y="504" text-anchor="middle" class="lbl-bold">M E N U</text>
+
+    <!-- D-pad cross (left) -->
+    <path d="M 391 524 H 419 V 546 H 441 V 574 H 419 V 596 H 391 V 574 H 369 V 546 H 391 Z" fill="none" stroke="#e8eef6" stroke-width="1.3"/>
+
+    <!-- Center stripe: RustyNES, SELECT, START -->
+    <rect x="454" y="508" width="126" height="98" rx="6" class="box-dash"/>
+    <text x="517" y="528" text-anchor="middle" class="lbl-bold">RustyNES</text>
+    <text x="486" y="558" text-anchor="middle" class="lbl">SELECT</text>
+    <text x="548" y="558" text-anchor="middle" class="lbl">START</text>
+    <rect x="462" y="570" width="48" height="18" rx="9" class="btn"/>
+    <rect x="524" y="570" width="48" height="18" rx="9" class="btn"/>
+
+    <!-- B and A buttons (right) -->
+    <circle cx="612" cy="554" r="18" class="btn"/>
+    <circle cx="656" cy="554" r="18" class="btn"/>
+    <text x="612" y="596" text-anchor="middle" class="lbl-bold">B</text>
+    <text x="656" y="596" text-anchor="middle" class="lbl-bold">A</text>
+  </g>
+
+  <!-- Connector arrow from Portrait Pill Menu to Expanded Pill Menu Panel -->
+  <line x1="696" y1="324" x2="714" y2="324" stroke="#e8eef6" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+  <!-- ===================================================================== -->
+  <!-- TOP-RIGHT-CENTER: PILL MENU (LIST PANEL)                              -->
+  <!-- ===================================================================== -->
+  <g id="pill-menu-panel">
+    <rect x="716" y="90" width="346" height="548" rx="8" class="frame"/>
+    <text x="732" y="114" class="panel-title">Pill menu — "Game menu"</text>
+    <line x1="716" y1="126" x2="1062" y2="126" class="div"/>
+
+    <text x="732" y="148" class="lbl">1.  Library</text>
+    <text x="732" y="170" class="lbl">2.  Save states</text>
+    <text x="732" y="192" class="lbl">3.  TAS / Movies</text>
+    <text x="732" y="214" class="lbl">4.  Netplay</text>
+    <text x="732" y="236" class="lbl">5.  Achievements</text>
+    <text x="732" y="258" class="lbl">6.  Lua console</text>
+    <text x="732" y="280" class="lbl">7.  Cheats</text>
+    <text x="732" y="302" class="lbl">8.  TAStudio</text>
+    <text x="732" y="324" class="lbl">9.  Debugger (FOSS / TestFlight)</text>
+    <text x="732" y="346" class="lbl">10. Record screen / Stop recording</text>
+    <text x="732" y="368" class="lbl">11. Settings</text>
+    <text x="732" y="390" class="lbl">12. Reset</text>
+    <text x="732" y="412" class="lbl">13. Power cycle</text>
+
+    <line x1="732" y1="428" x2="1046" y2="428" class="div"/>
+    <text x="732" y="450" class="sec-head">Conditional</text>
+    <text x="732" y="474" class="lbl">14. Flip disk (FDS)</text>
+    <text x="732" y="496" class="lbl">15. Next track (NSF)</text>
+    <text x="732" y="518" class="lbl">16. Swap screen (Vs. dual system)</text>
+    <text x="732" y="540" class="lbl">17. Insert coin (Vs. System)</text>
+
+    <line x1="732" y1="558" x2="1046" y2="558" class="div-soft"/>
+    <text x="732" y="582" class="lbl-muted">Top bar: Close game, Reset, Save states,</text>
+    <text x="732" y="604" class="lbl-muted">Mute / Unmute · Toggled by "M E N U" pill</text>
+    <text x="732" y="626" class="lbl-muted">Netplay chip: Desync / Re-syncing / Netplay</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM-LEFT: GAME SCREEN — LANDSCAPE (PHONE)                          -->
+  <!-- ===================================================================== -->
+  <g id="game-screen-landscape">
+    <rect x="32" y="656" width="380" height="284" rx="24" ry="24" class="phone"/>
+
+    <!-- Top bar inside landscape frame -->
+    <rect x="46" y="668" width="352" height="30" rx="6" class="box"/>
+    <path d="M 62 677 L 55 683 L 62 689" fill="none" stroke="#e8eef6" stroke-width="1.4"/>
+    <text x="74" y="688" class="lbl-bold">RustyNES — Game screen (Landscape)</text>
+
+    <!-- Game picture placeholder box (pillarboxed, EMPTY, labelled ONLY "game picture") -->
+    <rect x="96" y="706" width="252" height="148" class="box"/>
+    <text x="222" y="746" text-anchor="middle" class="panel-title">game picture</text>
+
+    <!-- Trailing Pill menu capsule (above pad in ZStack) -->
+    <rect x="366" y="708" width="24" height="60" rx="12" class="box-fill"/>
+    <rect x="372" y="718" width="12" height="12" rx="2" class="box"/>
+    <rect x="372" y="742" width="12" height="12" rx="2" class="box"/>
+
+    <!-- MultiTouchControlPad (bottom-anchored, 123:53 aspect: 352 x 152, overlays lower picture) -->
+    <rect x="46" y="776" width="352" height="152" rx="10" class="box-fill"/>
+
+    <!-- MENU pill top-right -->
+    <rect x="304" y="784" width="82" height="26" rx="13" class="btn-prom"/>
+    <text x="345" y="802" text-anchor="middle" class="lbl-bold">M E N U</text>
+
+    <!-- D-pad cross (left) -->
+    <path d="M 88 824 H 116 V 846 H 138 V 874 H 116 V 896 H 88 V 874 H 66 V 846 H 88 Z" fill="none" stroke="#e8eef6" stroke-width="1.3"/>
+
+    <!-- Center stripe -->
+    <rect x="156" y="810" width="132" height="102" rx="6" class="box-dash"/>
+    <text x="222" y="830" text-anchor="middle" class="lbl-bold">RustyNES</text>
+    <text x="190" y="860" text-anchor="middle" class="lbl">SELECT</text>
+    <text x="254" y="860" text-anchor="middle" class="lbl">START</text>
+    <rect x="166" y="872" width="48" height="18" rx="9" class="btn"/>
+    <rect x="230" y="872" width="48" height="18" rx="9" class="btn"/>
+
+    <!-- B and A buttons (right) -->
+    <circle cx="324" cy="856" r="18" class="btn"/>
+    <circle cx="368" cy="856" r="18" class="btn"/>
+    <text x="324" y="898" text-anchor="middle" class="lbl-bold">B</text>
+    <text x="368" y="898" text-anchor="middle" class="lbl-bold">A</text>
+
+    <!-- Caption below landscape frame -->
+    <text x="222" y="962" text-anchor="middle" class="lbl-muted">MultiTouchControlPad (123:53) overlays lower picture</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM-CENTER: TASTUDIO SHEET                                         -->
+  <!-- ===================================================================== -->
+  <g id="tastudio-sheet">
+    <rect x="432" y="656" width="320" height="312" rx="8" class="frame"/>
+    <text x="592" y="680" text-anchor="middle" class="panel-title">TAStudio</text>
+    <text x="738" y="680" text-anchor="end" class="lbl">Done</text>
+    <line x1="432" y1="690" x2="752" y2="690" class="div"/>
+
+    <!-- Control bar row 1 -->
+    <rect x="444" y="700" width="72" height="28" rx="6" class="btn"/>
+    <text x="480" y="719" text-anchor="middle" class="lbl">Add 30</text>
+    <rect x="524" y="700" width="60" height="28" rx="6" class="btn"/>
+    <text x="554" y="719" text-anchor="middle" class="lbl">Clear</text>
+    <text x="738" y="719" text-anchor="end" class="lbl-muted">&lt;n&gt; frames</text>
+
+    <!-- Control bar row 2 -->
+    <rect x="444" y="736" width="58" height="28" rx="6" class="btn-prom"/>
+    <text x="473" y="755" text-anchor="middle" class="lbl-bold">Play</text>
+    <rect x="510" y="736" width="58" height="28" rx="6" class="btn"/>
+    <text x="539" y="755" text-anchor="middle" class="lbl">Stop</text>
+    <rect x="646" y="736" width="94" height="28" rx="6" class="btn"/>
+    <text x="693" y="755" text-anchor="middle" class="lbl">Save .rnm</text>
+
+    <!-- Caption -->
+    <text x="444" y="783" class="lbl-muted">Saving restarts the game to record</text>
+    <text x="444" y="801" class="lbl-muted">from power-on.</text>
+    <line x1="432" y1="812" x2="752" y2="812" class="div"/>
+
+    <!-- Piano Roll Grid -->
+    <rect x="444" y="822" width="296" height="112" class="box"/>
+    <!-- Horizontal rows (header + 3 frames, 28px each) -->
+    <line x1="444" y1="850" x2="740" y2="850" class="div"/>
+    <line x1="444" y1="878" x2="740" y2="878" class="div-soft"/>
+    <line x1="444" y1="906" x2="740" y2="906" class="div-soft"/>
+    <!-- Vertical columns: Frame (56px) + 8 x 30px -->
+    <line x1="500" y1="822" x2="500" y2="934" class="div"/>
+    <line x1="530" y1="822" x2="530" y2="934" class="div-soft"/>
+    <line x1="560" y1="822" x2="560" y2="934" class="div-soft"/>
+    <line x1="590" y1="822" x2="590" y2="934" class="div-soft"/>
+    <line x1="620" y1="822" x2="620" y2="934" class="div-soft"/>
+    <line x1="650" y1="822" x2="650" y2="934" class="div-soft"/>
+    <line x1="680" y1="822" x2="680" y2="934" class="div-soft"/>
+    <line x1="710" y1="822" x2="710" y2="934" class="div-soft"/>
+
+    <!-- Column headers -->
+    <text x="472" y="841" text-anchor="middle" class="sec-head">Frame</text>
+    <text x="515" y="841" text-anchor="middle" class="sec-head">A</text>
+    <text x="545" y="841" text-anchor="middle" class="sec-head">B</text>
+    <text x="575" y="841" text-anchor="middle" class="sec-head">Se</text>
+    <text x="605" y="841" text-anchor="middle" class="sec-head">St</text>
+    <text x="635" y="841" text-anchor="middle" class="sec-head">↑</text>
+    <text x="665" y="841" text-anchor="middle" class="sec-head">↓</text>
+    <text x="695" y="841" text-anchor="middle" class="sec-head">←</text>
+    <text x="725" y="841" text-anchor="middle" class="sec-head">→</text>
+
+    <!-- Sample rows -->
+    <text x="472" y="869" text-anchor="middle" class="lbl">0</text>
+    <text x="515" y="869" text-anchor="middle" class="lbl-bold">A</text>
+    <text x="725" y="869" text-anchor="middle" class="lbl-bold">→</text>
+
+    <text x="472" y="897" text-anchor="middle" class="lbl">1</text>
+    <text x="725" y="897" text-anchor="middle" class="lbl-bold">→</text>
+
+    <text x="472" y="925" text-anchor="middle" class="lbl">2</text>
+
+    <text x="444" y="958" class="lbl-muted">30 empty frames · P1 only</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM-RIGHT-CENTER: NETPLAY + SAVE STATES + NAVIGATION SHELL         -->
+  <!-- ===================================================================== -->
+  <g id="other-sheets">
+    <!-- Netplay Sheet -->
+    <rect x="772" y="656" width="290" height="176" rx="8" class="frame"/>
+    <text x="917" y="680" text-anchor="middle" class="panel-title">Netplay</text>
+    <text x="1048" y="680" text-anchor="end" class="lbl">Done</text>
+    <line x1="772" y1="690" x2="1062" y2="690" class="div"/>
+
+    <!-- Segmented Mode Picker -->
+    <rect x="784" y="698" width="266" height="28" rx="6" class="box"/>
+    <line x1="917" y1="698" x2="917" y2="726" class="div"/>
+    <text x="850" y="717" text-anchor="middle" class="lbl-bold">Same Wi-Fi</text>
+    <text x="984" y="717" text-anchor="middle" class="lbl">Room code</text>
+
+    <text x="784" y="748" class="lbl">Host: Host a session / Host a room</text>
+    <text x="784" y="770" class="lbl">Join: Join session / Join room</text>
+    <text x="784" y="792" class="lbl">Session: Share room code · Leave session</text>
+    <text x="784" y="814" class="lbl-muted">Connected via relay (TURN)</text>
+
+    <!-- Save States & Navigation Shell -->
+    <rect x="772" y="844" width="290" height="124" rx="8" class="frame"/>
+    <text x="784" y="868" class="panel-title">Save States</text>
+    <text x="1048" y="868" text-anchor="end" class="lbl">Done</text>
+    <line x1="772" y1="878" x2="1062" y2="878" class="div"/>
+
+    <text x="784" y="900" class="lbl">Slot 1 .. Slot 4:  Save · Load · delete</text>
+    <line x1="784" y1="912" x2="1050" y2="912" class="div-soft"/>
+    <text x="784" y="934" class="lbl-muted">LibraryScreen / GameView / OnboardingView</text>
+    <text x="784" y="956" class="lbl-muted">.zip .nes .fds .nsf .nsfe · FDS BIOS</text>
+  </g>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT COLUMN: SETTINGS SHEET (TREE / LIST PANEL)                      -->
+  <!-- ===================================================================== -->
+  <g id="settings-sheet">
+    <rect x="1082" y="90" width="486" height="878" rx="8" class="frame"/>
+    <text x="1325" y="116" text-anchor="middle" class="panel-title">Settings</text>
+    <text x="1552" y="116" text-anchor="end" class="lbl">Done</text>
+    <line x1="1082" y1="128" x2="1568" y2="128" class="div"/>
+
+    <!-- 1. Video -->
+    <text x="1098" y="152" class="sec-head">1. Video</text>
+    <text x="1114" y="174" class="lbl">Filter: None | Scanlines | CRT | NTSC | Bisqwit NTSC</text>
+    <text x="1114" y="196" class="lbl-muted">Sliders: Scanline intensity, Aperture mask, Saturation,</text>
+    <text x="1114" y="218" class="lbl-muted">Sharpness, Tint, Phase</text>
+    <line x1="1098" y1="229" x2="1552" y2="229" class="div-soft"/>
+
+    <!-- 2. Palette -->
+    <text x="1098" y="250" class="sec-head">2. Palette</text>
+    <text x="1114" y="272" class="lbl">Default (built-in) · [imported palettes] · Import .pal</text>
+    <line x1="1098" y1="283" x2="1552" y2="283" class="div-soft"/>
+
+    <!-- 3. Audio & 4. Audio depth -->
+    <text x="1098" y="304" class="sec-head">3. Audio</text>
+    <text x="1174" y="304" class="lbl">Mute [toggle]</text>
+    <text x="1098" y="328" class="sec-head">4. Audio depth</text>
+    <text x="1206" y="328" class="lbl">Enable audio depth [toggle]</text>
+    <text x="1114" y="350" class="lbl-muted">Pan, Reverb mix, Reverb room, Crossfeed · Reset to flat</text>
+    <line x1="1098" y1="361" x2="1552" y2="361" class="div-soft"/>
+
+    <!-- 5. Equalizer -->
+    <text x="1098" y="382" class="sec-head">5. Equalizer</text>
+    <text x="1192" y="382" class="lbl">Show the 20-band EQ [toggle] · Flat (off)</text>
+    <line x1="1098" y1="393" x2="1552" y2="393" class="div-soft"/>
+
+    <!-- 6. Picture & 7. Controls -->
+    <text x="1098" y="414" class="sec-head">6. Picture</text>
+    <text x="1180" y="414" class="lbl">Per-game picture corrections [toggle]</text>
+    <text x="1098" y="438" class="sec-head">7. Controls</text>
+    <text x="1186" y="438" class="lbl">Haptic feedback · Cancel opposite directions</text>
+    <line x1="1098" y1="449" x2="1552" y2="449" class="div-soft"/>
+
+    <!-- 8. Controllers -->
+    <text x="1098" y="470" class="sec-head">8. Controllers</text>
+    <text x="1114" y="492" class="lbl">Player: P1..P4 · Button mapping -&gt; Buttons, Reset to defaults</text>
+    <text x="1114" y="514" class="lbl-muted">No controllers connected. Pair an MFi / Xbox / PlayStation</text>
+    <text x="1114" y="536" class="lbl-muted">controller in Settings.</text>
+    <line x1="1098" y1="547" x2="1552" y2="547" class="div-soft"/>
+
+    <!-- 9. RetroAchievements -->
+    <text x="1098" y="568" class="sec-head">9. RetroAchievements</text>
+    <text x="1256" y="568" class="lbl">Signed in / On / Off</text>
+    <line x1="1098" y1="579" x2="1552" y2="579" class="div-soft"/>
+
+    <!-- 10. Netplay -->
+    <text x="1098" y="600" class="sec-head">10. Netplay</text>
+    <text x="1188" y="600" class="lbl">Configured / Setup needed</text>
+    <text x="1114" y="622" class="lbl-muted">Signaling relay (optional) · STUN servers (optional)</text>
+    <text x="1114" y="644" class="lbl-muted">TURN relay (optional): TURN username, TURN secret</text>
+    <line x1="1098" y1="655" x2="1552" y2="655" class="div-soft"/>
+
+    <!-- 11. Save-state sync -->
+    <text x="1098" y="676" class="sec-head">11. Save-state sync</text>
+    <text x="1114" y="698" class="lbl">Sync save states via iCloud · iCloud account: Available / Unavailable</text>
+    <line x1="1098" y1="709" x2="1552" y2="709" class="div-soft"/>
+
+    <!-- 12. Game Center & 13. Screen recording & 14. Developer -->
+    <text x="1098" y="730" class="sec-head">12. Game Center</text>
+    <text x="1220" y="730" class="lbl">Enable Game Center [toggle]</text>
+    <text x="1098" y="754" class="sec-head">13. Screen recording</text>
+    <text x="1244" y="754" class="lbl">Record screen [toggle]</text>
+    <text x="1098" y="778" class="sec-head">14. Developer</text>
+    <text x="1202" y="778" class="lbl">Lua console</text>
+    <line x1="1098" y1="789" x2="1552" y2="789" class="div-soft"/>
+
+    <!-- 15. Per-game settings -->
+    <text x="1098" y="810" class="sec-head">15. Per-game settings</text>
+    <text x="1256" y="810" class="lbl">This game: Custom / Global defaults</text>
+    <text x="1114" y="832" class="lbl-muted">Custom settings for this game · Video · Palette</text>
+    <text x="1114" y="854" class="lbl-muted">HD-pack (Import HD-pack (.zip)) · Reset to global defaults</text>
+    <line x1="1098" y1="865" x2="1552" y2="865" class="div-soft"/>
+
+    <!-- 16. Diagnostics & 17. About -->
+    <text x="1098" y="886" class="sec-head">16. Diagnostics</text>
+    <text x="1214" y="886" class="lbl">Crash reporting [toggle] · Crash logs</text>
+    <line x1="1098" y1="899" x2="1552" y2="899" class="div-soft"/>
+    <text x="1098" y="924" class="sec-head">17. About</text>
+    <text x="1552" y="924" text-anchor="end" class="lbl-muted">Alert: "RustyNES" / "OK"</text>
+    <text x="1098" y="950" class="lbl-muted">ExternalDisplayCard covers picture on external display</text>
+  </g>
+</svg>

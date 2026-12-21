@@ -306,6 +306,13 @@ notes INK_SOFT.
 
 ## Blueprints, illustrations and wireframes
 
+**Rebuilding them.** Each one's agy original (as drawn, before the palette pass) is kept as
+`src/<name>-agy.svg` and listed with its built SVG in `docs/images/blueprints.txt`.
+`docs/images/build_blueprints.sh` copies every original over its built SVG, runs
+`recolor_blueprint.py`, `chrome_fixes.py`, `wireframe_fixes.py` and `align_text.py`, and re-renders
+the PNG at its committed size; a clean `git status` afterwards means every figure was reproduced byte
+for byte. Change a figure by changing its original or a script, never by editing the built SVG alone.
+
 The agy blueprints, concept illustrations and wireframes **keep the blueprint blue** (`#0F2F57`, with
 its lighter blue grid). One file then reads the same in GitHub's light and dark modes: an opaque blue
 card, as the plots are opaque white cards, so no light/dark variants are needed. The palette sits on

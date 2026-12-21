@@ -1,0 +1,446 @@
+<!-- SPDX-FileCopyrightText: 2026 DoubleGate -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Source of docs/images/architecture/bus-blueprint.png (v3.8.0). Drawn as SVG by the agy CLI (print mode, 2026-12-20) from the fact sheet beside it (bus-blueprint-facts.txt), written from the code and cargo metadata; every label checked against it. Render: rsvg-convert -w 1600 -h 900 bus-blueprint.svg -o ../bus-blueprint.png -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <title>THE SYSTEM BUS</title>
+  <desc>v3.8.0 "Slipstream" - the bus owns everything mutable; the CPU borrows it</desc>
+
+  <defs>
+    <style>
+      text {
+        font-family: 'DejaVu Sans Condensed', 'Arial Narrow', sans-serif;
+        fill: #e8eef6;
+      }
+      .title { font-size: 28px; font-weight: 700; letter-spacing: 2px; }
+      .subtitle { font-size: 15px; font-weight: 400; fill: #d4e2f4; }
+      .panel-hdr { font-size: 14px; font-weight: 700; letter-spacing: 0.6px; }
+      .section-lbl { font-size: 13px; font-weight: 400; fill: #c6d8ee; }
+      .chip-title { font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+      .chip-name { font-size: 15px; font-weight: 700; }
+      .chip-sub { font-size: 13px; font-weight: 400; fill: #d4e2f4; }
+      .bus-title { font-size: 16px; font-weight: 700; letter-spacing: 3px; }
+      .reg-title { font-size: 14px; font-weight: 700; }
+      .tbl-addr { font-size: 14px; font-weight: 700; }
+      .tbl-val { font-size: 14px; font-weight: 400; }
+      .sig-lbl { font-size: 13px; font-weight: 700; }
+      .sig-text { font-size: 14px; font-weight: 400; }
+      .hook-lbl { font-size: 14px; font-weight: 700; }
+      .hook-val { font-size: 14px; font-weight: 400; }
+    </style>
+
+    <!-- Blueprint engineering grid -->
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e8eef6" stroke-width="0.5" stroke-opacity="0.06"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e8eef6" stroke-width="0.9" stroke-opacity="0.13"/>
+    </pattern>
+
+    <!-- Arrowhead markers -->
+    <marker id="arrow-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 Z" fill="#e8eef6"/>
+    </marker>
+    <marker id="arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 10 1.5 L 1 5 L 10 8.5 Z" fill="#e8eef6"/>
+    </marker>
+  </defs>
+
+  <!-- Background & Grid -->
+  <rect x="0" y="0" width="1600" height="900" fill="#0f2f57"/>
+  <rect x="0" y="0" width="1600" height="900" fill="url(#grid-major)"/>
+
+  <!-- Sheet Double Border -->
+  <rect x="16" y="16" width="1568" height="868" fill="none" stroke="#e8eef6" stroke-width="1.6"/>
+  <rect x="22" y="22" width="1556" height="856" fill="none" stroke="#e8eef6" stroke-width="0.7" stroke-opacity="0.65"/>
+
+  <!-- Corner Registration Marks -->
+  <g stroke="#e8eef6" stroke-width="1.2">
+    <path d="M 16 40 L 22 40 M 40 16 L 40 22"/>
+    <path d="M 1578 40 L 1584 40 M 1560 16 L 1560 22"/>
+    <path d="M 16 860 L 22 860 M 40 878 L 40 884"/>
+    <path d="M 1578 860 L 1584 860 M 1560 878 L 1560 884"/>
+  </g>
+
+  <!-- ==================== TITLE BLOCK ==================== -->
+  <g id="title-block">
+    <rect x="22" y="22" width="1556" height="78" fill="#0b2444" fill-opacity="0.55" stroke="#e8eef6" stroke-width="1.1"/>
+    <line x1="1110" y1="22" x2="1110" y2="100" stroke="#e8eef6" stroke-width="1"/>
+    <text x="44" y="58" class="title">THE SYSTEM BUS</text>
+    <text x="44" y="84" class="subtitle">v3.8.0 "Slipstream" - the bus owns everything mutable; the CPU borrows it</text>
+
+    <text x="1132" y="52" class="panel-hdr">Ownership</text>
+    <text x="1132" y="79" class="tbl-val">Nes owns the Cpu and the SystemBus</text>
+  </g>
+
+  <!-- ==================== TOP PANEL: OWNERSHIP & HARDWARE BUS ==================== -->
+  <g id="panel-ownership">
+    <rect x="36" y="112" width="1528" height="436" fill="#0c284b" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
+    <!-- Header Bar -->
+    <rect x="36" y="112" width="1528" height="32" fill="#133a6b" fill-opacity="0.7" stroke="#e8eef6" stroke-width="1"/>
+    <text x="52" y="133" class="panel-hdr">Ownership</text>
+    <text x="1548" y="133" class="tbl-val" text-anchor="end">Nes owns the Cpu and the SystemBus</text>
+
+    <!-- CPU CHIP (borrowing SystemBus) -->
+    <g id="chip-cpu">
+      <!-- Left pins -->
+      <g stroke="#e8eef6" stroke-width="1.4">
+        <line x1="54" y1="238" x2="64" y2="238"/>
+        <line x1="54" y1="256" x2="64" y2="256"/>
+        <line x1="54" y1="274" x2="64" y2="274"/>
+        <line x1="54" y1="292" x2="64" y2="292"/>
+        <line x1="54" y1="310" x2="64" y2="310"/>
+        <line x1="54" y1="328" x2="64" y2="328"/>
+        <line x1="54" y1="346" x2="64" y2="346"/>
+      </g>
+      <!-- Right pins -->
+      <g stroke="#e8eef6" stroke-width="1.4">
+        <line x1="304" y1="238" x2="314" y2="238"/>
+        <line x1="304" y1="256" x2="314" y2="256"/>
+        <line x1="304" y1="274" x2="314" y2="274"/>
+        <line x1="304" y1="292" x2="314" y2="292"/>
+        <line x1="304" y1="310" x2="314" y2="310"/>
+        <line x1="304" y1="328" x2="314" y2="328"/>
+        <line x1="304" y1="346" x2="314" y2="346"/>
+      </g>
+      <!-- Top pins -->
+      <g stroke="#e8eef6" stroke-width="1.4">
+        <line x1="94" y1="208" x2="94" y2="218"/>
+        <line x1="124" y1="208" x2="124" y2="218"/>
+        <line x1="154" y1="208" x2="154" y2="218"/>
+        <line x1="214" y1="208" x2="214" y2="218"/>
+        <line x1="244" y1="208" x2="244" y2="218"/>
+        <line x1="274" y1="208" x2="274" y2="218"/>
+      </g>
+      <!-- Bottom pins -->
+      <g stroke="#e8eef6" stroke-width="1.4">
+        <line x1="94" y1="366" x2="94" y2="376"/>
+        <line x1="122" y1="366" x2="122" y2="376"/>
+        <line x1="150" y1="366" x2="150" y2="376"/>
+        <line x1="184" y1="366" x2="184" y2="376"/>
+        <line x1="218" y1="366" x2="218" y2="376"/>
+        <line x1="246" y1="366" x2="246" y2="376"/>
+        <line x1="274" y1="366" x2="274" y2="376"/>
+      </g>
+
+      <!-- Chip body -->
+      <rect x="64" y="218" width="240" height="148" fill="#133a6b" stroke="#e8eef6" stroke-width="1.8"/>
+      <rect x="70" y="224" width="228" height="136" fill="none" stroke="#e8eef6" stroke-width="0.7" stroke-opacity="0.55"/>
+      <!-- Pin-1 orientation notch -->
+      <path d="M 174 218 A 10 10 0 0 0 194 218" fill="#0c284b" stroke="#e8eef6" stroke-width="1.2"/>
+
+      <text x="184" y="260" class="chip-title" text-anchor="middle">Cpu</text>
+      <text x="184" y="294" class="chip-sub" text-anchor="middle">The Cpu borrows the SystemBus</text>
+      <text x="184" y="315" class="chip-sub" text-anchor="middle">for each instruction</text>
+      <text x="184" y="340" class="reg-title" text-anchor="middle">(Cpu::step(&amp;mut bus))</text>
+    </g>
+
+    <!-- Wide Borrow Conduit: Cpu <-> SystemBus -->
+    <g id="cpu-bus-bridge">
+      <rect x="314" y="281" width="153" height="22" fill="#153c6e" stroke="none"/>
+      <line x1="316" y1="281" x2="465" y2="281" stroke="#e8eef6" stroke-width="1.4"/>
+      <line x1="316" y1="303" x2="465" y2="303" stroke="#e8eef6" stroke-width="1.4"/>
+      <line x1="322" y1="292" x2="459" y2="292" stroke="#e8eef6" stroke-width="1.2" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)"/>
+    </g>
+
+    <!-- SYSTEMBUS ENCLOSURE -->
+    <g id="systembus-enclosure">
+      <rect x="440" y="156" width="1108" height="380" fill="#10325d" fill-opacity="0.5" stroke="#e8eef6" stroke-width="1.1" stroke-dasharray="7 4"/>
+      <text x="458" y="177" class="panel-hdr">SystemBus</text>
+      <text x="1518" y="177" class="section-lbl" text-anchor="end">SystemBus also holds:</text>
+
+      <!-- HELD INTERNAL STATE (3 blocks above wide bus trunk) -->
+      <g id="bus-holds">
+        <!-- cycle counter -->
+        <rect x="467" y="192" width="332" height="54" fill="#133a6b" stroke="#e8eef6" stroke-width="1.2"/>
+        <text x="633" y="215" class="reg-title" text-anchor="middle">the cycle counter</text>
+        <text x="633" y="235" class="chip-sub" text-anchor="middle">(SystemBus::cycle)</text>
+        <line x1="633" y1="246" x2="633" y2="272" stroke="#e8eef6" stroke-width="1.3"/>
+        <circle cx="633" cy="272" r="2.8" fill="#e8eef6"/>
+
+        <!-- open-bus latch -->
+        <rect x="826" y="192" width="332" height="54" fill="#133a6b" stroke="#e8eef6" stroke-width="1.2"/>
+        <text x="992" y="224" class="reg-title" text-anchor="middle">the open-bus latch</text>
+        <line x1="992" y1="246" x2="992" y2="272" stroke="#e8eef6" stroke-width="1.3"/>
+        <circle cx="992" cy="272" r="2.8" fill="#e8eef6"/>
+
+        <!-- DMA engine -->
+        <rect x="1185" y="192" width="332" height="54" fill="#133a6b" stroke="#e8eef6" stroke-width="1.2"/>
+        <text x="1351" y="224" class="reg-title" text-anchor="middle">the DMA engine</text>
+        <line x1="1351" y1="246" x2="1351" y2="272" stroke="#e8eef6" stroke-width="1.3"/>
+        <circle cx="1351" cy="272" r="2.8" fill="#e8eef6"/>
+      </g>
+
+      <!-- WIDE HORIZONTAL BUS TRUNK -->
+      <g id="bus-trunk">
+        <rect x="467" y="272" width="1050" height="40" fill="#17447c" stroke="#e8eef6" stroke-width="1.6"/>
+        <line x1="467" y1="276" x2="1517" y2="276" stroke="#e8eef6" stroke-width="0.7" stroke-opacity="0.6"/>
+        <line x1="467" y1="308" x2="1517" y2="308" stroke="#e8eef6" stroke-width="0.7" stroke-opacity="0.6"/>
+        <text x="992" y="298" class="bus-title" text-anchor="middle">SystemBus</text>
+      </g>
+
+      <!-- Section label cleanly between tap 1 (562) and tap 2 (777) -->
+      <text x="669" y="340" class="section-lbl" text-anchor="middle">SystemBus owns:</text>
+
+      <!-- OWNED PARTS (5 hardware chips hanging off the bus) -->
+      <g id="bus-owns">
+        <!-- 1. PPU (2C02) -->
+        <g id="chip-ppu">
+          <line x1="562" y1="312" x2="562" y2="356" stroke="#e8eef6" stroke-width="1.5"/>
+          <circle cx="562" cy="312" r="2.8" fill="#e8eef6"/>
+          <!-- Top pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="502" y1="356" x2="502" y2="366"/>
+            <line x1="532" y1="356" x2="532" y2="366"/>
+            <line x1="562" y1="356" x2="562" y2="366"/>
+            <line x1="592" y1="356" x2="592" y2="366"/>
+            <line x1="622" y1="356" x2="622" y2="366"/>
+          </g>
+          <!-- Bottom pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="502" y1="454" x2="502" y2="464"/>
+            <line x1="532" y1="454" x2="532" y2="464"/>
+            <line x1="562" y1="454" x2="562" y2="464"/>
+            <line x1="592" y1="454" x2="592" y2="464"/>
+            <line x1="622" y1="454" x2="622" y2="464"/>
+          </g>
+          <rect x="467" y="366" width="190" height="88" fill="#133a6b" stroke="#e8eef6" stroke-width="1.5"/>
+          <rect x="472" y="371" width="180" height="78" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.5"/>
+          <path d="M 467 402 A 8 8 0 0 1 467 418" fill="#10325d" stroke="#e8eef6" stroke-width="1"/>
+          <text x="562" y="405" class="chip-name" text-anchor="middle">the PPU</text>
+          <text x="562" y="427" class="chip-sub" text-anchor="middle">(2C02)</text>
+        </g>
+
+        <!-- 2. APU (2A03 audio) -->
+        <g id="chip-apu">
+          <line x1="777" y1="312" x2="777" y2="356" stroke="#e8eef6" stroke-width="1.5"/>
+          <circle cx="777" cy="312" r="2.8" fill="#e8eef6"/>
+          <!-- Top pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="717" y1="356" x2="717" y2="366"/>
+            <line x1="747" y1="356" x2="747" y2="366"/>
+            <line x1="777" y1="356" x2="777" y2="366"/>
+            <line x1="807" y1="356" x2="807" y2="366"/>
+            <line x1="837" y1="356" x2="837" y2="366"/>
+          </g>
+          <!-- Bottom pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="717" y1="454" x2="717" y2="464"/>
+            <line x1="747" y1="454" x2="747" y2="464"/>
+            <line x1="777" y1="454" x2="777" y2="464"/>
+            <line x1="807" y1="454" x2="807" y2="464"/>
+            <line x1="837" y1="454" x2="837" y2="464"/>
+          </g>
+          <rect x="682" y="366" width="190" height="88" fill="#133a6b" stroke="#e8eef6" stroke-width="1.5"/>
+          <rect x="687" y="371" width="180" height="78" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.5"/>
+          <path d="M 682 402 A 8 8 0 0 1 682 418" fill="#10325d" stroke="#e8eef6" stroke-width="1"/>
+          <text x="777" y="405" class="chip-name" text-anchor="middle">the APU</text>
+          <text x="777" y="427" class="chip-sub" text-anchor="middle">(2A03 audio)</text>
+        </g>
+
+        <!-- 3. mapper (cartridge) -->
+        <g id="chip-mapper">
+          <line x1="992" y1="312" x2="992" y2="356" stroke="#e8eef6" stroke-width="1.5"/>
+          <circle cx="992" cy="312" r="2.8" fill="#e8eef6"/>
+          <!-- Top pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="932" y1="356" x2="932" y2="366"/>
+            <line x1="962" y1="356" x2="962" y2="366"/>
+            <line x1="992" y1="356" x2="992" y2="366"/>
+            <line x1="1022" y1="356" x2="1022" y2="366"/>
+            <line x1="1052" y1="356" x2="1052" y2="366"/>
+          </g>
+          <!-- Bottom pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="932" y1="454" x2="932" y2="464"/>
+            <line x1="962" y1="454" x2="962" y2="464"/>
+            <line x1="992" y1="454" x2="992" y2="464"/>
+            <line x1="1022" y1="454" x2="1022" y2="464"/>
+            <line x1="1052" y1="454" x2="1052" y2="464"/>
+          </g>
+          <rect x="897" y="366" width="190" height="88" fill="#133a6b" stroke="#e8eef6" stroke-width="1.5"/>
+          <rect x="902" y="371" width="180" height="78" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.5"/>
+          <path d="M 897 402 A 8 8 0 0 1 897 418" fill="#10325d" stroke="#e8eef6" stroke-width="1"/>
+          <text x="992" y="405" class="chip-name" text-anchor="middle">the mapper</text>
+          <text x="992" y="427" class="chip-sub" text-anchor="middle">(cartridge)</text>
+        </g>
+
+        <!-- 4. 2 KiB work RAM -->
+        <g id="chip-ram">
+          <line x1="1207" y1="312" x2="1207" y2="356" stroke="#e8eef6" stroke-width="1.5"/>
+          <circle cx="1207" cy="312" r="2.8" fill="#e8eef6"/>
+          <!-- Top pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="1147" y1="356" x2="1147" y2="366"/>
+            <line x1="1177" y1="356" x2="1177" y2="366"/>
+            <line x1="1207" y1="356" x2="1207" y2="366"/>
+            <line x1="1237" y1="356" x2="1237" y2="366"/>
+            <line x1="1267" y1="356" x2="1267" y2="366"/>
+          </g>
+          <!-- Bottom pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="1147" y1="454" x2="1147" y2="464"/>
+            <line x1="1177" y1="454" x2="1177" y2="464"/>
+            <line x1="1207" y1="454" x2="1207" y2="464"/>
+            <line x1="1237" y1="454" x2="1237" y2="464"/>
+            <line x1="1267" y1="454" x2="1267" y2="464"/>
+          </g>
+          <rect x="1112" y="366" width="190" height="88" fill="#133a6b" stroke="#e8eef6" stroke-width="1.5"/>
+          <rect x="1117" y="371" width="180" height="78" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.5"/>
+          <path d="M 1112 402 A 8 8 0 0 1 1112 418" fill="#10325d" stroke="#e8eef6" stroke-width="1"/>
+          <text x="1207" y="415" class="chip-name" text-anchor="middle">2 KiB work RAM</text>
+        </g>
+
+        <!-- 5. controllers -->
+        <g id="chip-controllers">
+          <line x1="1422" y1="312" x2="1422" y2="356" stroke="#e8eef6" stroke-width="1.5"/>
+          <circle cx="1422" cy="312" r="2.8" fill="#e8eef6"/>
+          <!-- Top pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="1362" y1="356" x2="1362" y2="366"/>
+            <line x1="1392" y1="356" x2="1392" y2="366"/>
+            <line x1="1422" y1="356" x2="1422" y2="366"/>
+            <line x1="1452" y1="356" x2="1452" y2="366"/>
+            <line x1="1482" y1="356" x2="1482" y2="366"/>
+          </g>
+          <!-- Bottom pins -->
+          <g stroke="#e8eef6" stroke-width="1.3">
+            <line x1="1362" y1="454" x2="1362" y2="464"/>
+            <line x1="1392" y1="454" x2="1392" y2="464"/>
+            <line x1="1422" y1="454" x2="1422" y2="464"/>
+            <line x1="1452" y1="454" x2="1452" y2="464"/>
+            <line x1="1482" y1="454" x2="1482" y2="464"/>
+          </g>
+          <rect x="1327" y="366" width="190" height="88" fill="#133a6b" stroke="#e8eef6" stroke-width="1.5"/>
+          <rect x="1332" y="371" width="180" height="78" fill="none" stroke="#e8eef6" stroke-width="0.6" stroke-opacity="0.5"/>
+          <path d="M 1327 402 A 8 8 0 0 1 1327 418" fill="#10325d" stroke="#e8eef6" stroke-width="1"/>
+          <text x="1422" y="415" class="chip-name" text-anchor="middle">the controllers</text>
+        </g>
+      </g>
+    </g>
+
+    <!-- SIGNAL TRACES TO CPU (/NMI and IRQ) -->
+    <g id="signal-traces" fill="none" stroke="#e8eef6" stroke-width="1.3">
+      <!-- /NMI from PPU to Cpu -->
+      <polyline points="562,464 562,490 150,490 150,378" marker-end="url(#arrow-end)"/>
+      <!-- IRQ from APU and mapper to Cpu -->
+      <polyline points="992,464 992,514 218,514 218,378" marker-end="url(#arrow-end)"/>
+      <line x1="777" y1="464" x2="777" y2="514"/>
+      <circle cx="777" cy="514" r="3" fill="#e8eef6" stroke="none"/>
+    </g>
+    <!-- Signal trace labels (8px clear of trace lines) -->
+    <text x="375" y="481" class="sig-lbl" text-anchor="middle">/NMI</text>
+    <text x="375" y="532" class="sig-lbl" text-anchor="middle">IRQ</text>
+  </g>
+
+  <!-- ==================== BOTTOM LEFT PANEL: CPU ADDRESS DECODE ==================== -->
+  <g id="panel-address-decode">
+    <rect x="36" y="562" width="846" height="304" fill="#0c284b" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="36" y="562" width="846" height="32" fill="#133a6b" fill-opacity="0.7" stroke="#e8eef6" stroke-width="1"/>
+    <text x="52" y="583" class="panel-hdr">CPU address decode</text>
+
+    <!-- Table Frame -->
+    <rect x="52" y="606" width="814" height="246" fill="none" stroke="#e8eef6" stroke-width="1"/>
+    <!-- Alternating Row Fills -->
+    <rect x="52" y="606" width="814" height="41" fill="#e8eef6" fill-opacity="0.05"/>
+    <rect x="52" y="688" width="814" height="41" fill="#e8eef6" fill-opacity="0.05"/>
+    <rect x="52" y="770" width="814" height="41" fill="#e8eef6" fill-opacity="0.05"/>
+
+    <!-- Horizontal Row Dividers -->
+    <g stroke="#e8eef6" stroke-width="0.75" stroke-opacity="0.55">
+      <line x1="52" y1="647" x2="866" y2="647"/>
+      <line x1="52" y1="688" x2="866" y2="688"/>
+      <line x1="52" y1="729" x2="866" y2="729"/>
+      <line x1="52" y1="770" x2="866" y2="770"/>
+      <line x1="52" y1="811" x2="866" y2="811"/>
+    </g>
+    <!-- Column Divider -->
+    <line x1="360" y1="606" x2="360" y2="852" stroke="#e8eef6" stroke-width="1"/>
+
+    <!-- Row 1 -->
+    <text x="68" y="632" class="tbl-addr">$0000-$1FFF</text>
+    <text x="376" y="632" class="tbl-val">2 KiB work RAM, mirrored</text>
+
+    <!-- Row 2 -->
+    <text x="68" y="673" class="tbl-addr">$2000-$3FFF</text>
+    <text x="376" y="673" class="tbl-val">PPU registers, mirrored every 8 bytes</text>
+
+    <!-- Row 3 -->
+    <text x="68" y="714" class="tbl-addr">$4000-$4013, $4015, $4017 (write)</text>
+    <text x="376" y="714" class="tbl-val">APU</text>
+
+    <!-- Row 4 -->
+    <text x="68" y="755" class="tbl-addr">$4014</text>
+    <text x="376" y="755" class="tbl-val">OAM DMA (the DMA engine)</text>
+
+    <!-- Row 5 -->
+    <text x="68" y="796" class="tbl-addr">$4016, $4017 (read)</text>
+    <text x="376" y="796" class="tbl-val">controllers</text>
+
+    <!-- Row 6 -->
+    <text x="68" y="837" class="tbl-addr">$4020-$FFFF</text>
+    <text x="376" y="837" class="tbl-val">the cartridge (mapper registers, PRG-RAM, PRG-ROM)</text>
+  </g>
+
+  <!-- ==================== BOTTOM RIGHT TOP PANEL: PPU BUS ==================== -->
+  <g id="panel-ppubus">
+    <rect x="898" y="562" width="666" height="170" fill="#0c284b" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="898" y="562" width="666" height="32" fill="#133a6b" fill-opacity="0.7" stroke="#e8eef6" stroke-width="1"/>
+    <text x="914" y="583" class="panel-hdr">The PPU's own bus (PpuBus)</text>
+
+    <!-- Mini Bus Path: PPU (2C02), PpuBus, through the mapper, CHR (pattern tables) and nametables -->
+    <rect x="916" y="610" width="110" height="48" fill="#133a6b" stroke="#e8eef6" stroke-width="1.3"/>
+    <text x="971" y="639" class="reg-title" text-anchor="middle">PPU (2C02)</text>
+
+    <!-- PpuBus link -->
+    <text x="1065" y="620" class="sig-lbl" text-anchor="middle">PpuBus</text>
+    <line x1="1026" y1="630" x2="1104" y2="630" stroke="#e8eef6" stroke-width="1.1"/>
+    <line x1="1026" y1="638" x2="1104" y2="638" stroke="#e8eef6" stroke-width="1.1"/>
+    <line x1="1032" y1="634" x2="1098" y2="634" stroke="#e8eef6" stroke-width="1.1" marker-end="url(#arrow-end)"/>
+
+    <!-- through the mapper -->
+    <rect x="1104" y="610" width="128" height="48" fill="#133a6b" stroke="#e8eef6" stroke-width="1.3"/>
+    <text x="1168" y="630" class="chip-sub" text-anchor="middle">through</text>
+    <text x="1168" y="648" class="reg-title" text-anchor="middle">the mapper</text>
+
+    <!-- Arrow to CHR & nametables -->
+    <line x1="1232" y1="634" x2="1266" y2="634" stroke="#e8eef6" stroke-width="1.3" marker-end="url(#arrow-end)"/>
+
+    <!-- CHR (pattern tables) and nametables -->
+    <rect x="1268" y="610" width="278" height="48" fill="#133a6b" stroke="#e8eef6" stroke-width="1.3"/>
+    <text x="1407" y="630" class="reg-title" text-anchor="middle">CHR (pattern tables)</text>
+    <text x="1407" y="648" class="chip-sub" text-anchor="middle">and nametables</text>
+
+    <!-- Mapper hooks bar -->
+    <rect x="916" y="674" width="630" height="44" fill="#10325d" fill-opacity="0.7" stroke="#e8eef6" stroke-width="1"/>
+    <text x="934" y="701" class="hook-lbl">mapper hooks:</text>
+
+    <rect x="1064" y="682" width="84" height="28" fill="#133a6b" stroke="#e8eef6" stroke-width="1"/>
+    <text x="1106" y="701" class="hook-val" text-anchor="middle">A12</text>
+
+    <rect x="1166" y="682" width="144" height="28" fill="#133a6b" stroke="#e8eef6" stroke-width="1"/>
+    <text x="1238" y="701" class="hook-val" text-anchor="middle">scanline start</text>
+
+    <rect x="1328" y="682" width="102" height="28" fill="#133a6b" stroke="#e8eef6" stroke-width="1"/>
+    <text x="1379" y="701" class="hook-val" text-anchor="middle">vblank</text>
+  </g>
+
+  <!-- ==================== BOTTOM RIGHT LOWER PANEL: SIGNALS TO CPU ==================== -->
+  <g id="panel-signals">
+    <rect x="898" y="746" width="666" height="120" fill="#0c284b" fill-opacity="0.45" stroke="#e8eef6" stroke-width="1.2"/>
+    <rect x="898" y="746" width="666" height="32" fill="#133a6b" fill-opacity="0.7" stroke="#e8eef6" stroke-width="1"/>
+    <text x="914" y="767" class="panel-hdr">Signals to the CPU (levels, sampled at the end of each cycle)</text>
+
+    <!-- /NMI row -->
+    <rect x="916" y="790" width="76" height="28" fill="#133a6b" stroke="#e8eef6" stroke-width="1.1"/>
+    <text x="954" y="809" class="sig-lbl" text-anchor="middle">/NMI</text>
+    <line x1="992" y1="804" x2="1032" y2="804" stroke="#e8eef6" stroke-width="1.3" marker-end="url(#arrow-end)"/>
+    <text x="1046" y="809" class="sig-text">/NMI from the PPU</text>
+
+    <!-- IRQ row -->
+    <rect x="916" y="826" width="76" height="28" fill="#133a6b" stroke="#e8eef6" stroke-width="1.1"/>
+    <text x="954" y="845" class="sig-lbl" text-anchor="middle">IRQ</text>
+    <line x1="992" y1="840" x2="1032" y2="840" stroke="#e8eef6" stroke-width="1.3" marker-end="url(#arrow-end)"/>
+    <text x="1046" y="845" class="sig-text">IRQ from the APU and the mapper</text>
+  </g>
+</svg>

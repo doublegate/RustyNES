@@ -1,0 +1,32 @@
+# Blueprints, concept drawings and wireframes rebuilt by build_blueprints.sh.
+# Each line: <agy original (pre-recolor)> <built SVG>. The PNG beside the built
+# SVG's src/ folder (same name) is re-rendered at its committed size.
+docs/images/android/src/shared-core-agy.svg docs/images/android/shared-core.svg
+docs/images/apu-2a03/src/apu-blueprint-agy.svg docs/images/apu-2a03/src/apu-blueprint.svg
+docs/images/architecture/src/architecture-blueprint-agy.svg docs/images/architecture/src/architecture-blueprint.svg
+docs/images/architecture/src/bus-blueprint-agy.svg docs/images/architecture/src/bus-blueprint.svg
+docs/images/architecture/src/datapaths-blueprint-agy.svg docs/images/architecture/src/datapaths-blueprint.svg
+docs/images/architecture/src/layers-blueprint-agy.svg docs/images/architecture/src/layers-blueprint.svg
+docs/images/cpu-6502/src/cpu-blueprint-agy.svg docs/images/cpu-6502/src/cpu-blueprint.svg
+docs/images/divergence-lens/src/divergence-lens-concept-agy.svg docs/images/divergence-lens/divergence-lens-concept.svg
+docs/images/frontend/src/android-layout-agy.svg docs/images/frontend/src/android-layout.svg
+docs/images/frontend/src/desktop-layout-agy.svg docs/images/frontend/src/desktop-layout.svg
+docs/images/frontend/src/frontend-blueprint-agy.svg docs/images/frontend/src/frontend-blueprint.svg
+docs/images/frontend/src/ios-layout-agy.svg docs/images/frontend/src/ios-layout.svg
+docs/images/frontend/src/libretro-layout-agy.svg docs/images/frontend/src/libretro-layout.svg
+docs/images/frontend/src/mister-layout-agy.svg docs/images/frontend/src/mister-layout.svg
+docs/images/frontend/src/web-layout-agy.svg docs/images/frontend/src/web-layout.svg
+docs/images/hazards/src/hazard-finder-concept-agy.svg docs/images/hazards/hazard-finder-concept.svg
+docs/images/mappers/src/mapper-blueprint-agy.svg docs/images/mappers/src/mapper-blueprint.svg
+docs/images/mister/src/mister-blueprint-agy.svg docs/images/mister/mister-blueprint.svg
+docs/images/modern-features/src/cosim-blueprint-agy.svg docs/images/modern-features/src/cosim-blueprint.svg
+docs/images/modern-features/src/ghost-blueprint-agy.svg docs/images/modern-features/src/ghost-blueprint.svg
+docs/images/modern-features/src/hosted-blueprint-agy.svg docs/images/modern-features/src/hosted-blueprint.svg
+docs/images/performance/src/performance-blueprint-agy.svg docs/images/performance/src/performance-blueprint.svg
+docs/images/ppu-2c02/src/ppu-blueprint-agy.svg docs/images/ppu-2c02/src/ppu-blueprint.svg
+docs/images/scheduler/src/scheduler-blueprint-agy.svg docs/images/scheduler/src/scheduler-blueprint.svg
+docs/images/tool-paths/src/tool-paths-blueprint-agy.svg docs/images/tool-paths/tool-paths-blueprint.svg
+images/src/RustyNES_Arch-Blueprint_1-v2-agy.svg images/src/RustyNES_Arch-Blueprint_1-v2.svg
+images/src/RustyNES_Arch-Blueprint_2-v2-agy.svg images/src/RustyNES_Arch-Blueprint_2-v2.svg
+docs/images/netplay-session/src/rollback-spectate-agy.svg docs/images/netplay-session/rollback-spectate.svg
+to-dos/images/src/release-lines-blueprint-agy.svg to-dos/images/src/release-lines-blueprint.svg
