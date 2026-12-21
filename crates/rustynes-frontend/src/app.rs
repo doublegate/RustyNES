@@ -11971,6 +11971,28 @@ impl ApplicationHandler<AppEvent> for App {
                 // present — the Ok arm — so a skipped/early-returned redraw is
                 // not counted as a presented frame.)
                 let redraw_signal = Instant::now();
+                // v3.8.1 — on the web, size the surface to the canvas before
+                // drawing. The surface is configured once when `Gfx` arrives
+                // (from `inner_size()`, 1x1 while the canvas has no layout yet),
+                // and the `Resized` that would correct it does not come: winit
+                // applies the `request_inner_size` CSS size itself, so its
+                // resize observer sees no change to report. The canvas then
+                // stayed 1x1 (wgpu sets its drawing buffer from the surface
+                // configuration), and every frame was drawn into one pixel and
+                // stretched over 768x720, a flat grey with no picture (seen in
+                // Chrome, 2026-12-21: one `configure`, `canvas.width = 1`, no
+                // second). A comparison per redraw is two integer compares;
+                // `resize` runs only when the sizes differ.
+                #[cfg(target_arch = "wasm32")]
+                if let Some(gfx) = self.gfx.as_mut() {
+                    let size = gfx.window.inner_size();
+                    if size.width > 0
+                        && size.height > 0
+                        && (size.width, size.height) != (gfx.config.width, gfx.config.height)
+                    {
+                        gfx.resize(size.width, size.height);
+                    }
+                }
                 // v2.3.3 — CPU time at the same instant, so the `rwork` span can
                 // be split into computation vs time spent off-CPU.
                 #[cfg(not(target_arch = "wasm32"))]

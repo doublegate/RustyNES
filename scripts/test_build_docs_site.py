@@ -1,0 +1,307 @@
+# SPDX-FileCopyrightText: 2026 DoubleGate
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for the handbook build's pre-build step (T-DOCS-ZENSICAL, v3.8.1).
+
+``scripts/build_docs_site.py`` replaced two MkDocs hooks when the site moved to
+Zensical, which runs no hooks. These tests pin what the hooks did, so the move
+cannot quietly change it: which links point at GitHub, which files count as
+excluded, and that the build never writes into the repository's ``docs/``.
+
+Needs ``pathspec`` and ``pyyaml`` (both installed with Zensical): run with
+``python3 -B scripts/test_build_docs_site.py`` in the docs-site environment
+(web.yml does, before the build).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+LINKS = _load("site_repo_links", HERE / "site_repo_links.py")
+BUILD = _load("build_docs_site", HERE / "build_docs_site.py")
+REPO = "https://github.com/doublegate/RustyNES"
+BLOB = f"{REPO}/blob/main"
+
+
+def _tree(root: Path, files: list[str]) -> None:
+    for f in files:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_text("# x\n", encoding="utf-8")
+
+
+class RepoLinks(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.docs = Path(self.tmp.name) / "docs"
+        _tree(self.docs, ["a.md", "adr/0001-x.md", "libretro/b.md", "images/fig/HOW-MADE.md"])
+        self.excluded = BUILD.exclusion_check(self.docs, "adr/\nimages/**/*.md\n")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def rw(self, md: str, page: str = "a.md") -> str:
+        return LINKS.rewrite(md, page, REPO, self.excluded)
+
+    def test_outside_docs_goes_to_github_with_fragment(self) -> None:
+        self.assertEqual(
+            self.rw("[p](../to-dos/plans/x.md#row)"), f"[p]({BLOB}/to-dos/plans/x.md#row)"
+        )
+
+    def test_from_a_subdirectory(self) -> None:
+        self.assertEqual(
+            self.rw("[c](../../crates/x/src/lib.rs)", "libretro/b.md"),
+            f"[c]({BLOB}/crates/x/src/lib.rs)",
+        )
+
+    def test_excluded_docs_file_goes_to_github(self) -> None:
+        self.assertEqual(self.rw("[adr](adr/0001-x.md)"), f"[adr]({BLOB}/docs/adr/0001-x.md)")
+        self.assertEqual(
+            self.rw("[n](images/fig/HOW-MADE.md)"), f"[n]({BLOB}/docs/images/fig/HOW-MADE.md)"
+        )
+
+    def test_published_missing_and_absolute_links_are_left_for_the_build(self) -> None:
+        for md in (
+            "[b](libretro/b.md)",  # published: the build validates it
+            "[gone](no-such.md)",  # missing: the strict build reports it
+            "[w](https://example.com/x)",
+            "[s](#section)",
+            "[m](mailto:x@example.com)",
+            "[r](/root.md)",
+            "[up](../../../escapes.md)",  # leaves the repository
+        ):
+            self.assertEqual(self.rw(md), md, md)
+
+    def test_another_docs_dir_name(self) -> None:
+        out = LINKS.rewrite("[p](../x.md)", "a.md", REPO, self.excluded, "handbook")
+        self.assertEqual(out, f"[p]({BLOB}/x.md)")
+        self.assertEqual(
+            LINKS.rewrite("[adr](adr/0001-x.md)", "a.md", REPO, self.excluded, "handbook"),
+            f"[adr]({BLOB}/handbook/adr/0001-x.md)",
+        )
+
+    def test_links_shown_as_code_are_left_alone(self) -> None:
+        md = (
+            "See `[p](../to-dos/x.md)` and:\n"
+            "```markdown\n[p](../to-dos/x.md)\n```\n"
+            "but [p](../to-dos/x.md) is a link."
+        )
+        out = self.rw(md)
+        self.assertEqual(out.count(f"{BLOB}/to-dos/x.md"), 1)
+        self.assertTrue(out.endswith(f"but [p]({BLOB}/to-dos/x.md) is a link."))
+        self.assertIn("`[p](../to-dos/x.md)`", out)
+        self.assertIn("```markdown\n[p](../to-dos/x.md)\n```", out)
+
+    def test_missing_target_outside_docs_is_left_for_the_build(self) -> None:
+        root = Path(self.tmp.name)
+        (root / "crates").mkdir()
+        (root / "crates" / "lib.rs").write_text("", encoding="utf-8")
+        ok = LINKS.rewrite("[c](../crates/lib.rs)", "a.md", REPO, self.excluded, "docs", root)
+        self.assertEqual(ok, f"[c]({BLOB}/crates/lib.rs)")
+        for md in ("[g](../crates/gone.rs)", "[api](../api/)", "[demo](../)"):
+            self.assertEqual(LINKS.rewrite(md, "a.md", REPO, self.excluded, "docs", root), md)
+
+    def test_docs_dir_spelled_with_a_slash_or_dot(self) -> None:
+        for name in ("docs/", "./docs"):
+            self.assertEqual(
+                LINKS.rewrite("[b](libretro/b.md)", "a.md", REPO, self.excluded, name),
+                "[b](libretro/b.md)",
+                name,
+            )
+
+    def test_no_repo_url_changes_nothing(self) -> None:
+        self.assertEqual(LINKS.rewrite("[p](../x.md)", "a.md", "", self.excluded), "[p](../x.md)")
+
+
+class Exclusion(unittest.TestCase):
+    def test_gitignore_semantics_and_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            docs = Path(t)
+            _tree(
+                docs,
+                [
+                    "a.md",
+                    ".hidden.md",
+                    ".dotdir/a.md",
+                    "templates/t.md",
+                    "x/templates/t.md",
+                    "x/adr/y.md",
+                ],
+            )
+            ex = BUILD.exclusion_check(docs, "adr/\n")
+            self.assertIs(ex("a.md"), False)
+            self.assertIs(ex(".hidden.md"), True)  # dotfiles, by default
+            self.assertIs(ex(".dotdir/a.md"), True)  # and files in dot directories
+            self.assertIs(ex("templates/t.md"), True)  # top-level templates/ only
+            self.assertIs(ex("x/templates/t.md"), False)
+            self.assertIs(ex("x/adr/y.md"), True)  # a bare `dir/` matches at any depth
+            self.assertIsNone(ex("missing.md"))
+
+
+class Stage(unittest.TestCase):
+    def test_rewrites_the_copy_only(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            docs = root / "docs"
+            _tree(docs, ["adr/0001.md"])
+            _tree(root, ["to-dos/x.md"])  # the link's target, outside docs/
+            page = (
+                "[p](../to-dos/x.md)\n"
+                '<picture><source media="(prefers-color-scheme: dark)" srcset="f-dark.svg">'
+                '<img src="f-light.svg" alt="F"></picture>\n'
+            )
+            (docs / "index.md").write_text(page, encoding="utf-8")
+            (root / "mkdocs.yml").write_text(
+                f"site_name: t\nrepo_url: {REPO}\nexclude_docs: |\n  adr/\n"
+                "markdown_extensions:\n  - pymdownx.emoji:\n"
+                "      emoji_index: !!python/name:zensical.extensions.emoji.twemoji\n",
+                encoding="utf-8",
+            )
+            config, pages, changed = BUILD.stage(root / "mkdocs.yml", root / "stage")
+            self.assertEqual((pages, changed), (1, 1))  # the ADR is excluded, not counted
+            self.assertEqual((docs / "index.md").read_text(encoding="utf-8"), page)
+            out = (root / "stage" / "docs" / "index.md").read_text(encoding="utf-8")
+            self.assertIn(f"[p]({BLOB}/to-dos/x.md)", out)
+            self.assertIn("![F](f-light.svg#only-light)![F](f-dark.svg#only-dark)", out)
+            self.assertEqual(config.read_text(), (root / "mkdocs.yml").read_text())
+
+    def test_refuses_a_config_that_sets_site_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "docs").mkdir()
+            (root / "mkdocs.yml").write_text("site_name: t\nsite_dir: out\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                BUILD.stage(root / "mkdocs.yml", root / "stage")
+
+    def test_refuses_a_stage_that_is_or_holds_the_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root / "docs", ["index.md"])
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            for bad in (root, root / "docs", root / "docs" / "stage"):
+                with self.assertRaises(SystemExit, msg=str(bad)):
+                    BUILD.stage(root / "mkdocs.yml", bad)
+            self.assertTrue((root / "docs" / "index.md").is_file())  # nothing removed
+
+    def test_refuses_docs_dir_dot(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "mkdocs.yml").write_text("site_name: t\ndocs_dir: .\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                BUILD.stage(root / "mkdocs.yml", root / "stage")
+
+    def test_refuses_to_replace_the_repository_docs_stage_or_tracked_files(self) -> None:
+        stage = BUILD.ROOT / ".cache" / "docs-site"
+        for bad in (
+            BUILD.ROOT,
+            BUILD.ROOT / "docs",
+            BUILD.ROOT / "docs" / "x",
+            BUILD.ROOT.parent,
+            stage,
+            stage / "site",
+            BUILD.ROOT / ".cache",
+            BUILD.ROOT / "scripts",  # git tracks files there
+            BUILD.ROOT / ".git",  # git lists nothing there, but it is the repository
+        ):
+            with self.assertRaises(SystemExit, msg=str(bad)):
+                BUILD._safe_output(bad, stage)
+        self.assertEqual(
+            BUILD._safe_output(BUILD.ROOT / "site", stage), (BUILD.ROOT / "site").resolve()
+        )
+
+
+class ThirdPartyAssets(unittest.TestCase):
+    def test_reports_fetched_assets_not_links(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            site = Path(t)
+            (site / "assets" / "javascripts").mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<a href="https://example.com/">a link</a>'
+                '<link rel="canonical" href="https://example.com/x">'
+                '<img src="assets/x.png">'
+                '<div data-src="https://example.com/lazy.png"></div>',
+                encoding="utf-8",
+            )
+            self.assertEqual(BUILD.third_party_assets(site), [])
+            (site / "p.html").write_text(
+                '<script src="https://cdn.example.com/x.js"></script>'
+                '<link rel="stylesheet" href="//fonts.example.com/css">',
+                encoding="utf-8",
+            )
+            (site / "assets" / "javascripts" / "bundle.1.min.js").write_text(
+                'load("https://unpkg.com/mermaid@12/dist/mermaid.min.js")', encoding="utf-8"
+            )
+            self.assertEqual(
+                BUILD.third_party_assets(site),
+                [
+                    "p.html: cdn.example.com",
+                    "p.html: fonts.example.com",
+                    "assets/javascripts/bundle.1.min.js: Mermaid not self-hosted",
+                ],
+            )
+
+
+class Main(unittest.TestCase):
+    def test_builds_with_a_stub_zensical(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root / "docs", ["index.md"])
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            stub = root / "zensical-stub"
+            # Writes site/index.html beside the staged config, as zensical does.
+            stub.write_text(
+                "#!/bin/sh\nmkdir -p site && echo ok > site/index.html\n", encoding="utf-8"
+            )
+            stub.chmod(0o755)
+            out = root / "out"
+            status = BUILD.main(
+                [
+                    "--config",
+                    str(root / "mkdocs.yml"),
+                    "--stage-dir",
+                    str(root / "stage"),
+                    "--site-dir",
+                    str(out),
+                    "--zensical",
+                    str(stub),
+                ]
+            )
+            self.assertEqual(status, 0)
+            self.assertEqual((out / "index.html").read_text().strip(), "ok")
+
+    def test_a_missing_zensical_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            _tree(root / "docs", ["index.md"])
+            (root / "mkdocs.yml").write_text("site_name: t\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                BUILD.main(
+                    [
+                        "--config",
+                        str(root / "mkdocs.yml"),
+                        "--stage-dir",
+                        str(root / "stage"),
+                        "--site-dir",
+                        str(root / "out"),
+                        "--zensical",
+                        str(root / "no-such-zensical"),
+                    ]
+                )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

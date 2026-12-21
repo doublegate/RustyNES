@@ -111,11 +111,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ts = vec2<f32>(1.0 / 256.0, 1.0 / 240.0);
 
     // Centre + 4-connected neighbours.
-    let c = textureSample(nes_tex, nes_smp, suv).rgb;
-    let n = textureSample(nes_tex, nes_smp, suv + vec2<f32>(0.0, -ts.y)).rgb;
-    let s = textureSample(nes_tex, nes_smp, suv + vec2<f32>(0.0,  ts.y)).rgb;
-    let w = textureSample(nes_tex, nes_smp, suv + vec2<f32>(-ts.x, 0.0)).rgb;
-    let e = textureSample(nes_tex, nes_smp, suv + vec2<f32>( ts.x, 0.0)).rgb;
+    let c = textureSampleLevel(nes_tex, nes_smp, suv, 0.0).rgb;
+    let n = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>(0.0, -ts.y), 0.0).rgb;
+    let s = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>(0.0,  ts.y), 0.0).rgb;
+    let w = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>(-ts.x, 0.0), 0.0).rgb;
+    let e = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>( ts.x, 0.0), 0.0).rgb;
 
     // Sub-pixel position inside the source texel (0..1).
     let f = fract(suv / ts);
@@ -153,11 +153,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let strength = u.params.x;
     let ts = vec2<f32>(1.0 / 256.0, 1.0 / 240.0);
 
-    let c  = textureSample(nes_tex, nes_smp, suv).rgb;
-    let nw = textureSample(nes_tex, nes_smp, suv + vec2<f32>(-ts.x, -ts.y)).rgb;
-    let ne = textureSample(nes_tex, nes_smp, suv + vec2<f32>( ts.x, -ts.y)).rgb;
-    let sw = textureSample(nes_tex, nes_smp, suv + vec2<f32>(-ts.x,  ts.y)).rgb;
-    let se = textureSample(nes_tex, nes_smp, suv + vec2<f32>( ts.x,  ts.y)).rgb;
+    let c  = textureSampleLevel(nes_tex, nes_smp, suv, 0.0).rgb;
+    let nw = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>(-ts.x, -ts.y), 0.0).rgb;
+    let ne = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>( ts.x, -ts.y), 0.0).rgb;
+    let sw = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>(-ts.x,  ts.y), 0.0).rgb;
+    let se = textureSampleLevel(nes_tex, nes_smp, suv + vec2<f32>( ts.x,  ts.y), 0.0).rgb;
 
     let f = fract(suv / ts);
 

@@ -45,9 +45,13 @@ R = P.RAMP
 
 INK = P.INK
 
-ACCENT = R["yellow"][500]  # mapper families: the cartridge (SFC B yellow)
 MUTED = R["gray"][300]
-NEUTRAL = R["purple"][500]  # AccuracyCoin covers the whole emulator: SNES purple
+# A release-progress series (one count per release, ending in the current
+# release's orange point) takes SNES purple, a measure of the whole emulator,
+# even when it counts one subject: the mapper yellow may not sit next to orange
+# (STYLE.md, "Plots"; S5.12, maintainer 2026-12-21). AccuracyCoin covers the
+# whole emulator anyway.
+NEUTRAL = R["purple"][500]
 CURRENT = R["orange"][500]  # the current release's point (STYLE.md, "Plots")
 
 # Mapper families by release: docs/STATUS.md, "Engine-lineage note".
@@ -108,8 +112,8 @@ def mapper_families():
     fig, ax = plt.subplots(figsize=(7.2, 3.0))
     labels = [v for v, _ in MAPPERS]
     counts = [c for _, c in MAPPERS]
-    ax.step(range(len(counts)), counts, where="post", color=ACCENT, lw=2.6)
-    ax.plot(range(len(counts)), counts, "o", color=ACCENT, ms=5, mec=R["yellow"][700], mew=0.8)
+    ax.step(range(len(counts)), counts, where="post", color=NEUTRAL, lw=2.6)
+    ax.plot(range(len(counts)), counts, "o", color=NEUTRAL, ms=5)
     mark_current(ax, len(counts) - 1, counts[-1])
     for i, c in enumerate(counts):
         ax.annotate(

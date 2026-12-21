@@ -250,6 +250,25 @@ cargo build -p rustynes-core --target thumbv7em-none-eabihf --no-default-feature
 - macOS: Xcode command-line tools.
 - Windows: MSVC build tools + Windows 10+ SDK. Vulkan SDK *not* required (wgpu uses D3D12 by default).
 
+## The documentation handbook
+
+This site is built by [Zensical](https://zensical.org/) from `mkdocs.yml` and the repository's
+`docs/` tree (Material for MkDocs until v3.8.1). Build it in a virtual environment with the pinned
+versions, never with a bare `zensical build`:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r scripts/docs-site-requirements.txt
+.venv/bin/python3 scripts/build_docs_site.py --site-dir site   # finds the venv's zensical
+python3 -m http.server -d site 8000   # http://localhost:8000/ (the footer links expect /RustyNES/)
+```
+
+`scripts/build_docs_site.py` copies `docs/` to `.cache/docs-site/`, rewrites links that leave
+`docs/` into GitHub URLs and turns each light/dark `<picture>` into the theme's `#only-light` /
+`#only-dark` images (two steps Zensical, which runs no MkDocs hooks, cannot do itself), then runs
+`zensical build --strict`: a broken link or a missing image fails the build. CI runs the same
+script in `web.yml`.
+
 ## Open questions
 
 - **MSRV bumps.** Plan: bump only when a dependency requires it; document in `CHANGELOG.md`.

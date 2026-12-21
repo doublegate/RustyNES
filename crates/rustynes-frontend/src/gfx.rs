@@ -202,7 +202,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // rows. Default crop (1.0, 0.0) leaves the sample point unchanged.
     // v1.5.0 D2: the same remap on U (crop.zw) for per-side horizontal crop.
     var sample_uv = vec2<f32>(in.uv.x * u.crop.z + u.crop.w, in.uv.y * u.crop.x + u.crop.y);
-    return textureSample(nes_tex, nes_smp, sample_uv);
+    // Level 0 explicitly: textureSample needs uniform control flow, which the
+    // letterbox return above is not, and browsers reject the module for it
+    // (the texture has one mip level, so the result is the same).
+    return textureSampleLevel(nes_tex, nes_smp, sample_uv, 0.0);
 }
 ";
 
@@ -2484,6 +2487,76 @@ mod tests {
         assert!((u[5] - 16.0 / 240.0).abs() < 1e-6, "v-offset {}", u[5]);
         assert!((u[6] - 224.0 / 256.0).abs() < 1e-6, "u-scale {}", u[6]);
         assert!((u[7] - 32.0 / 256.0).abs() < 1e-6, "u-offset {}", u[7]);
+    }
+
+    /// Every built-in fragment shader samples without implicit derivatives
+    /// (v3.8.1). `textureSample` (and the other builtins that take screen-space
+    /// derivatives) may only be called from uniform control flow, and each of
+    /// these shaders returns early for the letterbox bars on a per-pixel
+    /// condition, which is not uniform. naga (the validator the tests above
+    /// and wgpu's native backends run) accepts that; Chrome's WebGPU compiler
+    /// (Tint) rejects the whole module, so on the web demo the picture never
+    /// drew ("'textureSample' must only be called from uniform control flow",
+    /// then an invalid `nes-pipeline` on every frame). Every texture these
+    /// shaders read has one mip level, so `textureSampleLevel(.., 0.0)` reads
+    /// exactly what `textureSample` did. naga's validator cannot catch a
+    /// regression here, so this test walks naga's parsed module instead: no
+    /// `ImageSample` with an implicit level (`Auto`, `Bias`) and no
+    /// `Derivative` anywhere, whatever the spelling or spacing in the source
+    /// (a comment naming `dpdx` is not a call and is not flagged).
+    #[test]
+    fn shaders_take_no_implicit_derivatives() {
+        let mut shaders: Vec<(String, String)> = vec![
+            ("gfx".into(), super::SHADER_SRC.into()),
+            ("ntsc".into(), crate::ntsc::SHADER_SRC.into()),
+            ("hqx".into(), crate::upscale::hqx_shader_src()),
+            ("xbrz".into(), crate::upscale::xbrz_shader_src()),
+            ("crt".into(), crate::crt::SHADER_SRC.into()),
+            ("crt stack".into(), crate::crt::stack_shader_src().into()),
+            (
+                "ntsc lmp88959".into(),
+                crate::ntsc_lmp88959::SHADER_SRC.into(),
+            ),
+            (
+                "ntsc bisqwit".into(),
+                rustynes_gfx_shaders::BISQWIT_WGSL.into(),
+            ),
+        ];
+        for shader in rustynes_gfx_shaders::CrtStackShader::ALL {
+            shaders.push((shader.display_name().into(), shader.wgsl().into()));
+        }
+        for (name, src) in &shaders {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{name} WGSL must parse: {e:?}"));
+            let functions = module
+                .functions
+                .iter()
+                .map(|(_, f)| f)
+                .chain(module.entry_points.iter().map(|ep| &ep.function));
+            for function in functions {
+                for (_, expr) in function.expressions.iter() {
+                    let implicit = match expr {
+                        naga::Expression::ImageSample { level, .. } => {
+                            matches!(level, naga::SampleLevel::Auto | naga::SampleLevel::Bias(_))
+                        }
+                        naga::Expression::Derivative { .. } => true,
+                        _ => false,
+                    };
+                    assert!(
+                        !implicit,
+                        "{name} WGSL takes an implicit derivative (textureSample, \
+                         textureSampleBias, textureSampleCompare, dpdx/dpdy/fwidth) in \
+                         `{}`: browsers reject it in the non-uniform letterbox branch; \
+                         use textureSampleLevel(.., 0.0) or textureLoad",
+                        function.name.as_deref().unwrap_or("?")
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            shaders.len(),
+            8 + rustynes_gfx_shaders::CrtStackShader::ALL.len()
+        );
     }
 
     /// The embedded blit WGSL must parse + validate (the same checks wgpu runs

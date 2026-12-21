@@ -10,8 +10,9 @@ script is the bridge: `web.yml` runs it while assembling the Pages artifact,
 and on pull requests it runs too (to a scratch path) so a policy that does not
 render fails review rather than the deploy.
 
-It uses Python-Markdown, which the same job already installs as a dependency
-of MkDocs, so it adds nothing to the build. Usage:
+It uses Python-Markdown, which the same job already installs with the
+handbook's pinned environment (scripts/docs-site-requirements.txt; it is a
+dependency of Zensical), so it adds nothing to the build. Usage:
 
     python3 scripts/render_privacy.py PRIVACY.md _site/privacy/index.html
 """
