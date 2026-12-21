@@ -89,7 +89,8 @@
 #   BENCH_RETRY               1 (default): a bench over the limit on the first
 #                             A/B makes the gate bench BOTH commits once more and
 #                             decide on that second A/B; 0: decide on the first
-#   BENCH_STUB_CARGO          selftest only: run this instead of `cargo` for the
+#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base bench runs
+#                             in another directory): run this instead of `cargo` for the
 #                             two `cargo bench` calls (bench_relative_check-selftest.sh)
 #
 # ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
@@ -402,11 +403,18 @@ if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
 fi
 
 if (( rc != 0 )); then
+    # Said in a variable, not a substitution inside the heredoc.
+    detail=""
+    if (( retried && missing )); then
+        detail="; on the rerun, criterion estimates were missing"
+    elif (( retried )); then
+        detail=", and the rerun of both commits failed too"
+    fi
     cat <<EOF
 ==> Relative frame-time gate FAILED.
 
 A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
-not runner noise$( (( retried && ! missing )) && echo ', and it held on a second A/B of both commits' )$( (( retried && missing )) && echo '; on the rerun, criterion estimates were missing' ).
+not runner noise${detail}.
 Reproduce locally:
 
     cargo bench -p rustynes-core --bench full_frame -- --save-baseline base

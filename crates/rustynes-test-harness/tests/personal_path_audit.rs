@@ -64,7 +64,9 @@
 //! `HEAD` (what a push carries), and the staged one, from the index (what the
 //! next commit carries, so a path staged and then edited away on disk is still
 //! seen; Antigravity on #808). A finding in any form is reported, labelled with
-//! the form. Submodules are skipped (`--ignore-submodules=all`): a gitlink has
+//! the form. One consequence: while a path that is already committed is being
+//! removed, the audit fails on the `HEAD` form until the fix is committed, as
+//! the pushed commit would until then (it is not a commit hook here). Submodules are skipped (`--ignore-submodules=all`): a gitlink has
 //! no text, and this repository has none. A clean tree reads exactly the files
 //! and the bytes CI reads.
 

@@ -156,6 +156,8 @@ end
 -- as the Rust packer in `crates/rustynes-ppu/src/state_trace.rs`:
 -- to_bytes; if either side drifts the `ppu_trace_diff` tool's
 -- anchor check will catch it on the first record.
+local warned_no_cycle = false
+
 local function build_record(state, secondary_oam_bytes, oam_hash)
     -- Mesen2's `emu.getState()` returns a FLAT table with dotted-
     -- string keys (verified 2026-05-20 against Mesen2 0.42+ via
@@ -322,6 +324,11 @@ local function build_record(state, secondary_oam_bytes, oam_hash)
     -- Schema v4: the CPU cycle, so a record can be located. See the
     -- header note: the key is not verified against Mesen2.
     local cyc = state["cpu.cycleCount"]
+    if type(cyc) ~= "number" and not warned_no_cycle then
+        -- Once per run: a wrong key name would otherwise look like cycle 0.
+        warned_no_cycle = true
+        emu.log("[mesen2_ppu_trace] no numeric \"cpu.cycleCount\" in the state table; cpu_cycle is written as 0")
+    end
     -- A missing, non-numeric or negative value is written as 0: packed
     -- as `<I8`, a negative number would wrap to a huge cycle.
     if type(cyc) ~= "number" or cyc < 0 then cyc = 0 end

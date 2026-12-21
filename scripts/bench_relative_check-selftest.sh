@@ -27,7 +27,8 @@ trap 'rm -rf "${scratch}"' EXIT
 
 # A git hook exports these; inherited, they would point every `git` below,
 # and the script under test, at the calling repository (Antigravity on #808).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES
 # And no caller's own gate settings: every run below sets what it needs.
 unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
     BENCH_MEASUREMENT_TIME
@@ -128,7 +129,7 @@ check() {
 
 # A real regression: 25 % slower on both A/Bs. Fails, after exactly one rerun.
 check planted_slowdown_fails 1 5000000 5000000 4 \
-    "and it held on a second A/B of both commits"
+    "and the rerun of both commits failed too"
 # The 854497d3 shape: +12.5 % on the first A/B, flat on the rerun. Passes, and
 # says so: the log, the annotation and the step summary.
 check one_slow_run_passes_and_is_reported 0 4500000 4000000 4 \

@@ -144,7 +144,7 @@ jobs:
                 echo "cache $id already gone"
                 gone=$((gone + 1))
               else
-                echo "::error::deleting cache $id ($ref) failed: $err"
+                echo "::error::deleting cache $id ($ref) failed: ${err//$'\n'/ }"
                 errors=$((errors + 1))
               fi
             done <<< "$all"
@@ -154,6 +154,7 @@ jobs:
           after=$(usage)
           echo "repository usage after (approximate, may not reflect this run yet): $after" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$errors" -gt 0 ]; then
-            echo "::error::$errors lookup or delete error(s); see above" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::error::$errors lookup or delete error(s); see above"
+            echo "$errors lookup or delete error(s); see the log" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
