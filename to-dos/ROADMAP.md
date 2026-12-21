@@ -1917,6 +1917,7 @@ mirrored here. Tickets carried from earlier releases keep their own rows above.
 | `T-DOCS-MERMAID-BROWSER-CHECK` | Mermaid on the mkdocs site in a networked browser | S5.26 | v3.8.1 |
 | `T-MISTER-DOCS-V380-CONTRADICTIONS` | Two sibling documents that contradict the code | S5.27 | v3.8.1 |
 | `T-DOCS-800-QUALIFIERS` | CodeRabbit's unanswered qualifiers on #800 | S5.28 | v3.8.1 |
+| `T-DOCS-MD060-TABLES` | MD060 (`table-column-style`) was never live: its configured style `leading_and_trailing` is an MD055 value, so the rule could not report (found 2026-12-21; now `"MD060": false` in both repositories). Normalise the tables (3,438 findings in 149 oracle files, 1,662 in 23 sibling files with style `any`, mostly `\|---\|` delimiters), then turn MD060 on with a valid style and show it failing on a planted table | dependency sweep, 2026-12-21 | v3.9.0 |
 
 ## Open questions blocking planning
 

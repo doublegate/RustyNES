@@ -97,7 +97,7 @@ OS_MOD='#\[cfg(_attr)?\s*\([^\]]{0,400}?\b(windows|unix|target_os|target_vendor|
 scanned=0
 for c in "${crates[@]}"; do
   matched "$c/Cargo.toml" || { echo "::error file=$ci::platform filter misses '$c/Cargo.toml' (a crate of the full build)"; fail=1; }
-  if [ -f "$c/build.rs" ] && ! printf '%s\n' "${patterns[@]}" | grep -qxF "$c/**"; then
+  if [ -f "$c/build.rs" ] && ! grep -qxF "$c/**" < <(printf '%s\n' "${patterns[@]}"); then
     echo "::error file=$ci::platform filter must match '$c/**' whole: the crate has a build.rs"
     fail=1
   fi

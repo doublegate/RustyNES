@@ -553,14 +553,14 @@ dependencies {
     // one on the next line. A comment that duplicates a pin drifts from it.
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     // v1.8.8 "Atlas" (Workstream B): per-app language. AppCompat 1.6.0+ supplies the
     // back-compat AppCompatDelegate.setApplicationLocales (delegating to the platform
     // LocaleManager on API 33+, and a manual override on API 24..32). MainActivity must
     // extend AppCompatActivity and the launch theme must derive from an AppCompat theme
     // for the locale APIs to take effect under Compose.
     implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     // collectAsStateWithLifecycle for the controller-connect StateFlow (v1.8.7, #41).
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
@@ -644,7 +644,7 @@ dependencies {
     // Linked but DORMANT: no token is requested until behind the default-off
     // BuildConfig.PLAY_INTEGRITY_ENABLED flag (see Integrity.kt). Verdict decryption
     // needs the maintainer's linked Cloud project + server endpoint.
-    "playImplementation"("com.google.android.play:integrity:1.6.0")
+    "playImplementation"("com.google.android.play:integrity:1.7.0")
     // v1.8.8 "Atlas" (Workstream L): in-app updates (flexible) + in-app review. 2.1.0
     // is the in-app-update floor for targeting Android 14+; review 2.0.2 is current.
     // These need NO Cloud project — they no-op gracefully on a sideloaded (non-Play)
