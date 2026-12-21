@@ -72,7 +72,7 @@ Each release section opens with a theme in its heading, and the longest ones wit
 ### Changed
 
 - **The README banner has a transparent background**, so it sits on GitHub's
-  default dark, dark-dimmed and light pages without a box. Its near-black
+  default dark and dark-dimmed pages without a box. Its near-black
   background (`#000313`), the counters inside the lettering included, is fully
   transparent; the glow edges are partly transparent, each with the smallest
   alpha that reproduces it over the original black (colour to alpha), so on a

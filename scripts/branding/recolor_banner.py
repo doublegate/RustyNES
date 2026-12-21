@@ -45,6 +45,8 @@ transparent = hexcol == "transparent"
 card = hexcol.startswith("card:")
 if card:
     hexcol = hexcol[len("card:") :]
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", hexcol):
+        sys.exit(f"card colour must be #rrggbb, got {hexcol!r}")
 CARD_RADIUS = 36
 if not transparent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", hexcol):
     sys.exit(f"colour must be #rrggbb or transparent, got {hexcol!r}")
@@ -143,14 +145,22 @@ else:
     if card:
         from PIL import ImageDraw
 
-        corner = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(corner).rounded_rectangle([0, 0, w - 1, h - 1], radius=CARD_RADIUS, fill=255)
+        # Drawn at 4x and downsampled, so the corner edge is anti-aliased, not a staircase.
+        ss = 4
+        big = Image.new("L", (w * ss, h * ss), 0)
+        ImageDraw.Draw(big).rounded_rectangle(
+            [0, 0, w * ss - 1, h * ss - 1], radius=CARD_RADIUS * ss, fill=255
+        )
+        corner = big.resize((w, h), Image.Resampling.LANCZOS)
         rgba = Image.fromarray(outimg).convert("RGBA")
         rgba.putalpha(corner)
         rgba.save(out, optimize=True)
     else:
         Image.fromarray(outimg).save(out, optimize=True)
-Image.fromarray((weight * 255).astype(np.uint8)).save(mask_out)
+# The mask: how much each pixel was changed toward the new background (transparent mode:
+# 1 - alpha, so it shows exactly what became see-through).
+changed = (1.0 - alpha) if transparent else weight
+Image.fromarray(np.clip(np.rint(changed * 255), 0, 255).astype(np.uint8)).save(mask_out)
 
 print(f"bg={'#%02x%02x%02x' % tuple(int(v) for v in bg)} target={hexcol}")
 print(
