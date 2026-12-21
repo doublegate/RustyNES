@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Delete a pull request's Actions caches when it closes (v3.7.1,
+# Delete the Actions caches of closed pull requests, on a schedule (v3.8.1,
+# `T-CI-CACHE-CLEANUP-POLICY`; first written in v3.7.1 as
 # `T-CI-CACHE-PR-EVICT`).
 #
 # WHY. The repository's Actions cache is capped at 10 GB and evicts least
@@ -13,31 +14,55 @@
 # evicted, which is the eviction this job makes deliberate rather than
 # incidental.
 #
-# WHY `pull_request_target`. On `pull_request`, a Dependabot or fork PR gets a
-# read-only token, and deleting a cache needs `actions: write`; those PRs
-# create caches too. `pull_request_target` runs this workflow as it is on the
-# base branch with a write token. That is safe here only because the job never
-# checks out or runs the PR's code: it calls the cache API for the closed
-# PR's own ref, and nothing else. Do not add a checkout to this job.
-name: Cache cleanup (closed PR)
+# WHY A SCHEDULE AND NOT `pull_request_target`. Until v3.8.1 this workflow ran
+# on `pull_request_target: closed`, because a Dependabot or fork PR's own
+# `pull_request` run gets a read-only token and deleting a cache needs
+# `actions: write`. From about 2026-12-07 every one of those runs ended in
+# `startup_failure` (GitHub's newer default for public repositories refuses
+# `pull_request_target` runs here; the last success was 2026-11-30), and the
+# caches stood at 10.17 GB against the 10 GB cap. The maintainer chose
+# (2026-12-21) to keep the repository's Actions policy at GitHub's default and
+# move the job to a schedule on `main` instead: a scheduled run uses the
+# default branch's copy of this file, receives a write token, and has no pull
+# request in its context at all, so no PR's code or text can reach it.
+#
+# WHAT IT DOES. List every cache, keep those whose ref is
+# `refs/pull/<n>/merge`, ask the API for each such PR's state, and delete the
+# caches of the PRs that are closed (merged or not). An open PR's caches stay:
+# its next run restores them. The job never checks out the repository and
+# runs no repository code; do not add a checkout to it.
+#
+# The cost of the change: a closed PR's caches now live until the next run
+# (at most a day) instead of minutes.
+name: Cache cleanup (closed PRs)
 
 on:
-  pull_request_target:
-    types: [closed]
+  schedule:
+    # 04:17 UTC daily: off the hour, when GitHub's scheduler is least loaded.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: write
+  pull-requests: read
+
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
 
 jobs:
-  delete-pr-caches:
+  delete-closed-pr-caches:
+    # Keeps an accidental dispatch from another branch from running that
+    # branch's copy. It is not a security boundary: anyone who can push a
+    # branch can also edit this line on it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: delete the caches saved under this PR's merge ref
+      - name: delete the caches saved under closed PRs' merge refs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          REF: refs/pull/${{ github.event.pull_request.number }}/merge
         run: |
           set -euo pipefail
           # The usage totals are GitHub's, refreshed about every five minutes,
@@ -51,30 +76,87 @@ jobs:
           }
           before=$(usage)
           echo "repository usage before (approximate): $before" | tee -a "$GITHUB_STEP_SUMMARY"
-          # Every page: a long-lived PR can hold more than one page's worth.
-          # One line per cache: its id and its size.
-          entries=$(gh api --paginate "repos/$GH_REPO/actions/caches?ref=$REF&per_page=100" \
-            --jq '.actions_caches[] | "\(.id) \(.size_in_bytes)"')
+
+          # Every page of every cache, one line each: id, size, ref. The
+          # listing is taken once, so a cache a PR run saves while this job
+          # runs waits for the next run.
+          all=$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | "\(.id) \(.size_in_bytes // 0) \(.ref)"')
+
+          # The distinct PR numbers that own at least one cache.
+          prs=$(awk 'NF == 3 && $3 ~ /^refs\/pull\/[0-9]+\/merge$/ { split($3, p, "/"); print p[3] }' \
+            <<< "$all" | sort -un)
+
           n=0
           gone=0
           freed=0
-          while read -r id size; do
-            [ -n "$id" ] || continue
-            # A cache can be evicted between the list and the delete; that is
-            # the outcome wanted, so a 404 is not a failure. Anything else (a
-            # 403 from a permission change, a 429, a 5xx) fails the job rather
-            # than reading as a deletion (Antigravity on #658).
-            if err=$(gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" 2>&1); then
-              n=$((n + 1))
-              freed=$((freed + size))
-            elif [[ "$err" == *"HTTP 404"* ]]; then
-              echo "cache $id already gone"
-              gone=$((gone + 1))
-            else
-              echo "::error::deleting cache $id failed: $err"
-              exit 1
+          closed=0
+          open=0
+          errors=0
+          for pr in $prs; do
+            # `state` is `open` or `closed` (a merged PR is `closed`). A 404
+            # means GitHub removed the PR (a deleted spam account, say): no run
+            # can restore its caches either, so it is treated as closed rather
+            # than failing every daily run until LRU eviction. (On a private
+            # repository a token without access also gets 404; this one is
+            # public, and the job holds `pull-requests: read`.) Any other lookup
+            # failure is an error, but the loop goes on, so one bad lookup
+            # cannot keep the other PRs' caches (Antigravity on #808); the step
+            # fails at the end. stdout only: some `gh` versions print hints on
+            # stderr, which must not become part of the state compared below.
+            if ! state=$(gh api "repos/$GH_REPO/pulls/$pr" --jq '.state' 2>"$RUNNER_TEMP/lookup.err"); then
+              if grep -q "HTTP 404" "$RUNNER_TEMP/lookup.err"; then
+                echo "PR #$pr no longer exists (HTTP 404); its caches are deleted as a closed PR's"
+                state=closed
+              else
+                echo "::error::looking up PR #$pr failed: $(tr '\n' ' ' < "$RUNNER_TEMP/lookup.err")"
+                errors=$((errors + 1))
+                continue
+              fi
             fi
-          done <<< "$entries"
-          echo "deleted $n cache(s) under $REF, $freed bytes ($gone already gone)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # Only the two documented states are trusted; anything else (an
+            # empty or unexpected payload) is an error, not an open PR.
+            case "$state" in
+              open)
+                open=$((open + 1))
+                continue
+                ;;
+              closed)
+                closed=$((closed + 1))
+                ;;
+              *)
+                echo "::error::PR #$pr has an unexpected state '${state//$'\n'/ }'"
+                errors=$((errors + 1))
+                continue
+                ;;
+            esac
+            ref="refs/pull/$pr/merge"
+            while read -r id size cref; do
+              [ -n "$id" ] || continue
+              [ "$cref" = "$ref" ] || continue
+              # A cache can be evicted between the list and the delete; that is
+              # the outcome wanted, so a 404 is not a failure. Anything else (a
+              # 403 from a permission change, a 429, a 5xx) fails the job rather
+              # than reading as a deletion (Antigravity on #658), once the
+              # remaining caches have been tried.
+              if err=$(gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" 2>&1); then
+                n=$((n + 1))
+                freed=$((freed + size))
+              elif [[ "$err" == *"HTTP 404"* ]]; then
+                echo "cache $id already gone"
+                gone=$((gone + 1))
+              else
+                echo "::error::deleting cache $id ($ref) failed: ${err//$'\n'/ }"
+                errors=$((errors + 1))
+              fi
+            done <<< "$all"
+          done
+          echo "PRs owning caches: $closed closed, $open open" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "deleted $n cache(s) of closed PRs, $freed bytes ($gone already gone)" | tee -a "$GITHUB_STEP_SUMMARY"
           after=$(usage)
           echo "repository usage after (approximate, may not reflect this run yet): $after" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$errors" -gt 0 ]; then
+            echo "::error::$errors lookup or delete error(s); see above"
+            echo "$errors lookup or delete error(s); see the log" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

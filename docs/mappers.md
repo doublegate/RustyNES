@@ -2069,6 +2069,12 @@ RAM (no RAM), and 245 (below). Other images of those boards load as before.
 - 55245071 (254) loads as mapper 14. It has text in header bytes 9-15, and the
   iNES rule in use since v2.9.8 drops mapper bits 4-7 when bytes 12-15 of an iNES
   1.0 header are not zero. It was refused only while 14 was not implemented.
+  **Decided in v3.8.1** (`T-MAPPERS-B-FOLLOWUPS`): the rule stays, and no
+  per-dump override is added. `nesdev_wiki/INES.xhtml` gives an emulator two
+  choices when the last four bytes are not zero: "mask off the upper 4 bits of
+  the mapper number or simply refuse to load the ROM". A hash override would serve
+  one local dump that CI cannot hold, and the right fix for that file is its
+  header. It stays out of the corpus.
 - f7640b0b (27) has the PRG-ROM of 90850682 and half its CHR-ROM, with the two
   digits of each bank number exchanged: a bad dump.
 - 09a00e46 (168) declares CHR-ROM, which the board does not have.

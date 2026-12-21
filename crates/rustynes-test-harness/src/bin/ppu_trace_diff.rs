@@ -221,6 +221,14 @@ fn diff_record(
     cmp_array!("secondary_oam", secondary_oam);
     cmp_field!("oam_fnv1a64", oam_fnv1a64, "${:016X}");
     cmp_field!("nmi_line", nmi_line, "{}");
+    // Schema 2 and 3 added these two to the record but not to this
+    // comparator, so until v3.8.1 a difference in either was never
+    // reported (`T-PPU-TRACE-LUA-V4`). `cpu_cycle` (schema 4) stays out on
+    // purpose: it locates a record rather than describing PPU state, and two
+    // emulators need not count CPU cycles from the same origin, so a
+    // cross-emulator diff would report it on every record.
+    cmp_field!("oam_bus_copybuffer", oam_bus_copybuffer, "${:02X}");
+    cmp_field!("data_buffer", data_buffer, "${:02X}");
 
     diffs
 }
@@ -273,8 +281,20 @@ fn run(args: &Args) -> Result<bool, String> {
     let a_recs = actual.records();
     let len = r_recs.len().min(a_recs.len());
     if len == 0 {
-        println!("Both traces empty (or one is). Nothing to compare.");
-        return Ok(true);
+        // Two empty traces agree. One empty trace against one with records is
+        // a comparison that did not happen, not a match: a reference script
+        // whose window no frame reached writes a header and nothing else, and
+        // exit 0 would read as equivalence (CodeRabbit on #808).
+        if r_recs.len() == a_recs.len() {
+            println!("Both traces are empty: nothing to compare.");
+            return Ok(true);
+        }
+        println!(
+            "Length mismatch: reference={} actual={}; one trace is empty, so nothing was compared.",
+            r_recs.len(),
+            a_recs.len()
+        );
+        return Ok(false);
     }
     let mut reports = 0usize;
     let mut any_diff = false;
@@ -330,5 +350,75 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::diff_record;
+    use rustynes_core::rustynes_ppu::state_trace::{PpuStateRecord, RECORD_SIZE};
+
+    fn zero_record() -> PpuStateRecord {
+        PpuStateRecord::from_bytes(&[0u8; RECORD_SIZE]).expect("a zeroed record parses")
+    }
+
+    /// Schemas 2 and 3 added `oam_bus_copybuffer` and `data_buffer` to the
+    /// record; until v3.8.1 the comparator never looked at them
+    /// (`T-PPU-TRACE-LUA-V4`). Each is reported by name, and `--skip-fields`
+    /// silences it. `cpu_cycle` is deliberately not compared.
+    #[test]
+    fn the_schema_2_to_4_fields_are_compared_except_cpu_cycle() {
+        let reference = zero_record();
+        let mut actual = zero_record();
+        actual.oam_bus_copybuffer = 0x5A;
+        actual.data_buffer = 0xB7;
+        actual.cpu_cycle = 12_345;
+        let names: Vec<&str> = diff_record(&reference, &actual, &[])
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect();
+        assert_eq!(names, ["oam_bus_copybuffer", "data_buffer"]);
+
+        let skip = ["oam_bus_copybuffer".to_owned(), "data_buffer".to_owned()];
+        assert_eq!(diff_record(&reference, &actual, &skip), Vec::new());
+    }
+
+    /// A trace file with `n` zeroed records, in the binary format.
+    fn trace_file(name: &str, n: usize) -> std::path::PathBuf {
+        use rustynes_core::rustynes_ppu::state_trace::{BINARY_MAGIC, PPU_TRACE_SCHEMA_VERSION};
+        let mut bytes = BINARY_MAGIC.to_vec();
+        bytes.extend_from_slice(&PPU_TRACE_SCHEMA_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        for _ in 0..n {
+            bytes.extend_from_slice(&zero_record().to_bytes());
+        }
+        let path = std::env::temp_dir().join(format!(
+            "rustynes-ppu-trace-diff-{}-{name}.bin",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).expect("write a trace");
+        path
+    }
+
+    /// An empty capture (a header and no record, which a reference script
+    /// writes when no frame reached its window) is not a match for a trace
+    /// that has records: nothing was compared (`CodeRabbit` on #808).
+    #[test]
+    fn an_empty_trace_against_a_full_one_is_not_a_match() {
+        let empty = trace_file("empty", 0);
+        let full = trace_file("full", 3);
+        let args = |reference: &std::path::Path, actual: &std::path::Path| super::Args {
+            reference: reference.to_path_buf(),
+            actual: actual.to_path_buf(),
+            mode: super::Mode::First,
+            max_reports: 20,
+            skip_fields: Vec::new(),
+        };
+        assert_eq!(super::run(&args(&empty, &full)), Ok(false));
+        assert_eq!(super::run(&args(&full, &empty)), Ok(false));
+        assert_eq!(super::run(&args(&full, &full)), Ok(true));
+        assert_eq!(super::run(&args(&empty, &empty)), Ok(true));
+        let _ = std::fs::remove_file(empty);
+        let _ = std::fs::remove_file(full);
     }
 }

@@ -505,8 +505,8 @@ impl Eeprom93c66 {
         // cycle; the CS rise that ends the armed window comes before any
         // EWDS can be shifted in, and the start bit of that EWDS floats the
         // Ready 1 before EWDS decodes.
-        let status_needs_ewen =
-            !(status_armed || data_out == Some(true) && phase == Phase::Idle) || write_enabled;
+        let showing_ready = data_out == Some(true) && phase == Phase::Idle;
+        let status_needs_ewen = !(status_armed || showing_ready) || write_enabled;
         let pins_consistent = status_needs_ewen
             && match phase {
                 Phase::Idle => match (cs, data_out) {

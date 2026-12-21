@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Offline selftest for scripts/bench_relative_check.sh's one rerun
+# (v3.8.1, `T-CI-FRAMETIME-RETRY`). Its gate, from to-dos/ROADMAP.md: "a planted
+# slowdown still fails; one slow first run passes and is reported".
+#
+# HOW. No benchmark runs. The script under test is copied into a scratch git
+# repository with two commits (so `HEAD~1` resolves and its base worktree is
+# real), and `BENCH_STUB_CARGO` points its two `cargo bench` calls at a stub
+# that writes criterion's `estimates.json` for both gated benches. The stub
+# knows which commit it is benching from its working directory (the base runs
+# in the script's throwaway worktree) and which A/B from the baseline name
+# (`relgate_*_retry` is the rerun), and reads the head's mean for each A/B
+# from the environment. It writes no `sample.json`, so every run takes the
+# script's "no sample data" path (not contended) and the verdict rests on the
+# deltas alone. ~2 s; no network, no cargo.
+#
+# Run with `bash`: the executable bit does not survive core.fileMode=false
+# trees.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+script="${here}/bench_relative_check.sh"
+scratch="$(mktemp -d)"
+trap 'rm -rf "${scratch}"' EXIT
+
+# A git hook exports these; inherited, they would point every `git` below,
+# and the script under test, at the calling repository (Antigravity on #808).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES
+# And no caller's own gate settings: every run below sets what it needs.
+unset BENCH_MAX_REGRESSION_PCT BENCH_MAX_NOISE_CV_PCT BENCH_RETRY BENCH_BASE_REF \
+    BENCH_MEASUREMENT_TIME GITHUB_STEP_SUMMARY
+repo="${scratch}/repo"
+mkdir -p "${repo}/scripts"
+cp "${script}" "${repo}/scripts/bench_relative_check.sh"
+git -C "${repo}" init -q
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
+    -c commit.gpgsign=false add -A
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m base
+echo change > "${repo}/file.txt"
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
+    -c commit.gpgsign=false add -A
+git -C "${repo}" -c user.name=selftest -c user.email=selftest@invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m head
+
+stub="${scratch}/cargo-stub"
+cat > "${stub}" <<'STUB'
+#!/usr/bin/env bash
+# Stub for `cargo bench ... --save-baseline NAME`: write each gated bench's
+# mean for this commit and this A/B. Base: 4 ms. Head: STUB_HEAD_FIRST_NS on
+# the first A/B, STUB_HEAD_RETRY_NS on the rerun; the word MISSING writes no
+# estimate at all. STUB_RETRY_NOISY=1 also writes criterion's sample.json and
+# tukey.json for both rerun baselines (the script needs both to judge noise),
+# with a robust CV near 20 %, so it reads the rerun as contended.
+set -euo pipefail
+name=""
+while (( $# )); do
+    if [[ "$1" == "--save-baseline" ]]; then name="$2"; shift; fi
+    shift
+done
+[[ -n "${name}" ]] || { echo "stub: no --save-baseline" >&2; exit 2; }
+echo "${name}" >> "${STUB_LOG}"
+case "${name}" in
+    relgate_base*) ns=4000000 ;;
+    relgate_head_retry) ns="${STUB_HEAD_RETRY_NS}" ;;
+    relgate_head) ns="${STUB_HEAD_FIRST_NS}" ;;
+    *) echo "stub: unexpected baseline ${name}" >&2; exit 2 ;;
+esac
+for id in nes_run_frame_nestest_fast nes_run_frame_flowing_palette_fast; do
+    d="${CARGO_TARGET_DIR}/criterion/${id}/${name}"
+    mkdir -p "${d}"
+    [[ "${ns}" == "MISSING" ]] && continue
+    printf '{"mean":{"point_estimate":%s}}\n' "${ns}" > "${d}/estimates.json"
+    if [[ "${name}" == *_retry && "${STUB_RETRY_NOISY:-0}" == "1" ]]; then
+        # Ten one-iteration samples spread +-30 % around the mean: a robust
+        # CV far above the 3.33 % default, and no sample outside fences that
+        # wide, so only the CV marks the run contended.
+        printf '{"iters":[1,1,1,1,1,1,1,1,1,1],"times":[%s]}\n' \
+            "$(awk -v m="${ns}" 'BEGIN { split("0.7 0.75 0.8 0.9 1.0 1.0 1.1 1.2 1.25 1.3", f, " ");
+                for (i = 1; i <= 10; i++) printf "%s%d", (i > 1 ? "," : ""), m * f[i] }')" \
+            > "${d}/sample.json"
+        printf '[0,1,100000000000,100000000000]\n' > "${d}/tukey.json"
+    fi
+done
+STUB
+# A scratch file in /tmp keeps its mode bits, unlike a tracked one here.
+chmod +x "${stub}"
+
+pass=0
+fail=0
+# check NAME EXPECTED_EXIT FIRST_NS RETRY_NS EXPECTED_RUNS GREP [BENCH_RETRY]
+#       [NOISY] [MUST-NOT-GREP]
+check() {
+    local name="$1" want_rc="$2" first="$3" retry="$4" want_runs="$5" want_text="$6"
+    local retry_knob="${7:-1}" noisy="${8:-0}" absent="${9:-}"
+    local out log rc
+    out="${scratch}/${name}.out"
+    log="${scratch}/${name}.runs"
+    : > "${log}"
+    rm -rf "${scratch}/target"
+    set +e
+    # The limits are pinned, so a caller's own BENCH_* values cannot move a
+    # verdict (Antigravity on #808).
+    env -u BENCH_BASE_REF -u BENCH_MEASUREMENT_TIME \
+        CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" \
+        BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 \
+        STUB_LOG="${log}" STUB_HEAD_FIRST_NS="${first}" STUB_HEAD_RETRY_NS="${retry}" \
+        STUB_RETRY_NOISY="${noisy}" \
+        BENCH_RETRY="${retry_knob}" GITHUB_STEP_SUMMARY="${scratch}/${name}.summary" \
+        bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${out}" 2>&1
+    rc=$?
+    set -e
+    local runs
+    runs="$(wc -l < "${log}" | tr -d ' ')"
+    if [[ "${rc}" == "${want_rc}" && "${runs}" == "${want_runs}" ]] \
+        && grep -qF -- "${want_text}" "${out}" \
+        && { [[ -z "${absent}" ]] || ! grep -qF -- "${absent}" "${out}"; }; then
+        echo "ok   ${name} (exit ${rc}, ${runs} bench runs)"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ${name}: exit ${rc} (want ${want_rc}), ${runs} bench runs (want ${want_runs}), text \"${want_text}\"${absent:+, not \"${absent}\"}"
+        sed 's/^/     | /' "${out}"
+        fail=$((fail + 1))
+    fi
+}
+
+# A real regression: 25 % slower on both A/Bs. Fails, after exactly one rerun.
+check planted_slowdown_fails 1 5000000 5000000 4 \
+    "and the rerun of both commits failed too"
+# The 854497d3 shape: +12.5 % on the first A/B, flat on the rerun. Passes, and
+# says so: the log, the annotation and the step summary.
+check one_slow_run_passes_and_is_reported 0 4500000 4000000 4 \
+    "::warning title=Relative frame-time gate::the first A/B read"
+# No regression: one A/B, no rerun.
+check clean_run_does_not_rerun 0 4040000 4000000 2 \
+    "Relative frame-time gate passed"
+# BENCH_RETRY=0 restores the single-A/B gate: the slow first run fails.
+check retry_off_fails_on_first_run 1 4500000 4000000 2 \
+    "Relative frame-time gate FAILED" 0
+# A missing estimate is a broken harness: it fails at once, with no rerun.
+check missing_estimate_fails_without_rerun 1 MISSING 4000000 2 \
+    "criterion estimates missing" 1 0 "benching both commits once more"
+# A rerun on a noisy host neither passes nor clears the quiet first failure.
+check contended_rerun_keeps_the_first_failure 1 4500000 4500000 4 \
+    "the rerun of both commits was too noisy to overturn it" 1 1 \
+    "the rerun of both commits passed"
+# A rerun whose estimates are missing fails, and says so.
+check missing_on_the_rerun_fails 1 4500000 MISSING 4 \
+    "on the rerun, criterion estimates were missing"
+# Two benches over the limit are listed with a comma between them.
+check failing_benches_are_comma_separated 0 4500000 4000000 4 \
+    "nes_run_frame_nestest_fast +12.50%, nes_run_frame_flowing_palette_fast +12.50%"
+
+# A BENCH_RETRY that is neither 0 nor 1 is refused before anything runs.
+: > "${scratch}/badretry.runs"
+set +e
+CARGO_TARGET_DIR="${scratch}/target" BENCH_STUB_CARGO="${stub}" BENCH_RETRY=yes \
+    STUB_LOG="${scratch}/badretry.runs" STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    bash "${repo}/scripts/bench_relative_check.sh" HEAD~1 > "${scratch}/badretry.out" 2>&1
+badrc=$?
+set -e
+if [[ "${badrc}" == "2" ]] && grep -qF "BENCH_RETRY must be 0 or 1" "${scratch}/badretry.out" \
+    && [[ ! -s "${scratch}/badretry.runs" ]] \
+    && ! grep -qF "Preparing worktree" "${scratch}/badretry.out"; then
+    echo "ok   invalid_retry_value_is_refused (exit 2, no worktree, no bench run)"
+    pass=$((pass + 1))
+else
+    echo "FAIL invalid_retry_value_is_refused: exit ${badrc} (want 2)"
+    fail=$((fail + 1))
+fi
+
+# A relative CARGO_TARGET_DIR is taken from the repository root, so the base
+# bench (run in the throwaway worktree) lands beside the head's.
+set +e
+( cd "${repo}" && CARGO_TARGET_DIR=tgt-rel BENCH_STUB_CARGO="${stub}" \
+    BENCH_MAX_REGRESSION_PCT=10 BENCH_MAX_NOISE_CV_PCT=3.33 \
+    STUB_LOG=/dev/null STUB_HEAD_FIRST_NS=4000000 STUB_HEAD_RETRY_NS=4000000 \
+    bash scripts/bench_relative_check.sh HEAD~1 > "${scratch}/relative.out" 2>&1 )
+relrc=$?
+set -e
+if [[ "${relrc}" == "0" ]] \
+    && [[ -f "${repo}/tgt-rel/criterion/nes_run_frame_nestest_fast/relgate_base/estimates.json" ]]; then
+    echo "ok   relative_target_dir_is_taken_from_the_repository_root"
+    pass=$((pass + 1))
+else
+    echo "FAIL relative_target_dir_is_taken_from_the_repository_root: exit ${relrc}"
+    sed 's/^/     | /' "${scratch}/relative.out"
+    fail=$((fail + 1))
+fi
+
+# The step summary carries the report of a passing rerun.
+if grep -qF "the rerun of both commits passed" \
+    "${scratch}/one_slow_run_passes_and_is_reported.summary" 2>/dev/null; then
+    echo "ok   rerun_pass_reaches_the_step_summary"
+    pass=$((pass + 1))
+else
+    echo "FAIL rerun_pass_reaches_the_step_summary"
+    fail=$((fail + 1))
+fi
+
+echo "bench_relative_check selftest: ${pass} passed, ${fail} failed"
+(( fail == 0 ))

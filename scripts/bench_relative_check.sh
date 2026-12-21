@@ -86,6 +86,27 @@
 #   BENCH_MAX_NOISE_CV_PCT    above this robust CV %, emit NO VERDICT instead of
 #                             pass/fail (default BENCH_MAX_REGRESSION_PCT / 3)
 #   BENCH_MEASUREMENT_TIME    criterion measurement seconds (default 3)
+#   BENCH_RETRY               1 (default): a bench over the limit on the first
+#                             A/B makes the gate bench BOTH commits once more and
+#                             decide on that second A/B; 0: decide on the first
+#   BENCH_STUB_CARGO          selftest only (an ABSOLUTE path: the base bench runs
+#                             in another directory): run this instead of `cargo` for the
+#                             two `cargo bench` calls (bench_relative_check-selftest.sh)
+#
+# ## Why a failing first run is repeated once (v3.8.1, `T-CI-FRAMETIME-RETRY`)
+#
+# On `main` at 854497d3 (2026-12-20, documents and strings only) the gate
+# failed `nestest_fast` at +12.10 % against its 10 % limit, and the rerun of
+# the same commit read -0.47 %: one slow first A/B on a quiet-looking runner,
+# not a regression. A real regression is slow on every A/B, so a bench over
+# the limit now triggers exactly ONE more A/B of both commits (base first,
+# then head, as before), and only that second A/B decides. A pass on the
+# rerun is reported, never silent: a NOTE in the log, a `::warning::`
+# annotation and a line in the step summary, naming the bench and its first
+# delta. The rerun is not a second chance for a noisy host either: only a
+# QUIET rerun can clear a failure. A contended rerun cannot overturn the first
+# A/B, so its verdict stands and the gate fails; a missing estimate fails at
+# once, with no rerun.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -120,6 +141,12 @@ require_number() {
 require_number BENCH_MAX_NOISE_CV_PCT "${MAX_NOISE_CV_PCT}"
 require_number BENCH_MAX_REGRESSION_PCT "${MAX_REGRESSION_PCT}"
 MEASUREMENT_TIME="${BENCH_MEASUREMENT_TIME:-3}"
+# Checked here, before the base commit is resolved or a worktree made.
+RETRY="${BENCH_RETRY:-1}"
+case "${RETRY}" in
+    0|1) ;;
+    *) echo "bench_relative_check: BENCH_RETRY must be 0 or 1, got '${RETRY}'" >&2; exit 2 ;;
+esac
 # The SHIPPED configuration: the `*_fast` pair runs the fast dot path, which is
 # the PPU default and what every user runs. Until 2026-09-23 this named the stock
 # pair, which silently measured the same fast path (the default changed in
@@ -173,20 +200,39 @@ git worktree add --detach "${work_dir}/base" "${base_sha}" >/dev/null
 # same-runner AND lets criterion see the saved baseline from the other
 # checkout (it stores under $CARGO_TARGET_DIR/criterion). It also shares
 # compiled dependencies, so the base build is far cheaper than a cold one.
-export CARGO_TARGET_DIR="${repo_root}/target"
+# A relative value is taken from the repository root: the base bench runs in
+# the throwaway worktree, where a relative path would name another directory
+# and its baseline would read MISSING (Antigravity on #808).
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
+[[ "${CARGO_TARGET_DIR}" == /* ]] || CARGO_TARGET_DIR="${repo_root}/${CARGO_TARGET_DIR}"
+export CARGO_TARGET_DIR
+# The one indirection the selftest needs: `cargo` itself, or its stub.
+cargo_bench() {
+    if [[ -n "${BENCH_STUB_CARGO:-}" ]]; then
+        "${BENCH_STUB_CARGO}" bench "$@"
+    else
+        cargo bench "$@"
+    fi
+}
 
-echo "==> Benching BASE (${base_sha:0:12})"
-(
-    cd "${work_dir}/base"
-    cargo bench -p rustynes-core --bench full_frame -- \
+# Bench both commits, base first, saving the baselines `relgate_base$1` and
+# `relgate_head$1` (`$1` is empty for the first A/B, `_retry` for the rerun).
+bench_both() {
+    local suffix="$1"
+    echo "==> Benching BASE (${base_sha:0:12})${suffix:+ again (rerun)}"
+    (
+        cd "${work_dir}/base"
+        cargo_bench -p rustynes-core --bench full_frame -- \
+            --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
+            --save-baseline "relgate_base${suffix}"
+    )
+
+    echo "==> Benching HEAD (${head_sha:0:12})${suffix:+ again (rerun)}"
+    cargo_bench -p rustynes-core --bench full_frame -- \
         --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
-        --save-baseline relgate_base
-)
-
-echo "==> Benching HEAD (${head_sha:0:12})"
-cargo bench -p rustynes-core --bench full_frame -- \
-    --warm-up-time 1 --measurement-time "${MEASUREMENT_TIME}" \
-    --save-baseline relgate_head
+        --save-baseline "relgate_head${suffix}"
+}
+bench_both ""
 
 # ---- Compare -------------------------------------------------------------
 # Read the two saved baselines directly rather than criterion's `change/`
@@ -235,35 +281,46 @@ print(f"{outliers / len(avgs) * 100:.1f} {cv:.2f}")
 PY
 }
 
-rc=0
-contended=0
-printf '\n%-32s %11s %11s %9s %9s %8s\n' \
-    "bench" "base (ms)" "head (ms)" "delta" "outliers" "noise"
-printf '%-32s %11s %11s %9s %9s %8s\n' \
-    "-----" "---------" "---------" "-----" "--------" "-----"
-for id in "${BENCH_IDS[@]}"; do
-    base_ns="$(mean_ns "${id}" relgate_base)"
-    head_ns="$(mean_ns "${id}" relgate_head)"
-    if [[ "${base_ns}" == "MISSING" || "${head_ns}" == "MISSING" ]]; then
-        echo "FAIL: ${id}: criterion estimates missing (base=${base_ns} head=${head_ns})"
-        rc=1
-        continue
-    fi
+failed=()
+missing=0
+# Compare one A/B (two saved baselines). Sets `rc` (1 = a bench failed),
+# `contended` (1 = either run was too noisy to resolve the effect), `missing`
+# (1 = criterion wrote no estimate for a bench) and `failed` (each bench over
+# the limit with its delta).
+compare_ab() {
+    local base_bl="$1" head_bl="$2"
+    rc=0
+    contended=0
+    missing=0
+    failed=()
+    printf '\n%-32s %11s %11s %9s %9s %8s\n' \
+        "bench" "base (ms)" "head (ms)" "delta" "outliers" "noise"
+    printf '%-32s %11s %11s %9s %9s %8s\n' \
+        "-----" "---------" "---------" "-----" "--------" "-----"
+    for id in "${BENCH_IDS[@]}"; do
+        base_ns="$(mean_ns "${id}" "${base_bl}")"
+        head_ns="$(mean_ns "${id}" "${head_bl}")"
+        if [[ "${base_ns}" == "MISSING" || "${head_ns}" == "MISSING" ]]; then
+            echo "FAIL: ${id}: criterion estimates missing (base=${base_ns} head=${head_ns})"
+            rc=1
+            missing=1
+            continue
+        fi
 
-    base_noise="$(noise_of "${id}" relgate_base)"
-    head_noise="$(noise_of "${id}" relgate_head)"
-    if [[ "${base_noise}" == "MISSING" || "${head_noise}" == "MISSING" ]]; then
-        # Fall back to the pre-v2.3.1 behaviour rather than skipping: without
-        # sample data we cannot show the host was quiet, but we also cannot show
-        # it was noisy, and the delta itself is still a real measurement.
-        out_pct="n/a"
-        noise_pct="n/a"
-        bench_contended=0
-    else
-        read -r base_out base_cv <<<"${base_noise}"
-        read -r head_out head_cv <<<"${head_noise}"
-        read -r out_pct noise_pct bench_contended <<<"$(python3 - \
-            "$base_out" "$head_out" "$base_cv" "$head_cv" "$MAX_NOISE_CV_PCT" <<'PY'
+        base_noise="$(noise_of "${id}" "${base_bl}")"
+        head_noise="$(noise_of "${id}" "${head_bl}")"
+        if [[ "${base_noise}" == "MISSING" || "${head_noise}" == "MISSING" ]]; then
+            # Fall back to the pre-v2.3.1 behaviour rather than skipping: without
+            # sample data we cannot show the host was quiet, but we also cannot show
+            # it was noisy, and the delta itself is still a real measurement.
+            out_pct="n/a"
+            noise_pct="n/a"
+            bench_contended=0
+        else
+            read -r base_out base_cv <<<"${base_noise}"
+            read -r head_out head_cv <<<"${head_noise}"
+            read -r out_pct noise_pct bench_contended <<<"$(python3 - \
+                "$base_out" "$head_out" "$base_cv" "$head_cv" "$MAX_NOISE_CV_PCT" <<'PY'
 import sys
 bo, ho, bc, hc, limit = (float(x) for x in sys.argv[1:6])
 # Worst case of the two runs on each axis: if EITHER commit was measured on a
@@ -271,50 +328,98 @@ bo, ho, bc, hc, limit = (float(x) for x in sys.argv[1:6])
 out, cv = max(bo, ho), max(bc, hc)
 print(f"{out:.1f} {cv:.2f} {1 if cv > limit else 0}")
 PY
-)"
-        (( bench_contended )) && contended=1
-    fi
+    )"
+            (( bench_contended )) && contended=1
+        fi
 
-    read -r base_ms head_ms delta_pct <<<"$(python3 - "$base_ns" "$head_ns" <<'PY'
+        read -r base_ms head_ms delta_pct <<<"$(python3 - "$base_ns" "$head_ns" <<'PY'
 import sys
 b, h = int(sys.argv[1]), int(sys.argv[2])
 print(f"{b/1e6:.3f} {h/1e6:.3f} {(h - b) / b * 100:+.2f}")
 PY
-)"
-    printf '%-32s %11s %11s %8s%% %8s%% %7s%%\n' \
-        "${id}" "${base_ms}" "${head_ms}" "${delta_pct}" "${out_pct}" "${noise_pct}"
+    )"
+        printf '%-32s %11s %11s %8s%% %8s%% %7s%%\n' \
+            "${id}" "${base_ms}" "${head_ms}" "${delta_pct}" "${out_pct}" "${noise_pct}"
 
-    over="$(python3 -c "print('1' if ${delta_pct} > ${MAX_REGRESSION_PCT} else '0')")"
-    [[ "${over}" == "1" ]] || continue
+        over="$(python3 -c "print('1' if ${delta_pct} > ${MAX_REGRESSION_PCT} else '0')")"
+        [[ "${over}" == "1" ]] || continue
 
-    # Over the limit on a QUIET host is a regression. Over the limit on a noisy
-    # one is only a regression if it is too large for that noise to explain —
-    # 3x the measured robust CV. Contention inflates a measurement; it does not
-    # invent a 40% one.
-    if (( bench_contended )); then
-        dwarfs="$(python3 -c "print('1' if ${delta_pct} > 3 * ${noise_pct} else '0')")"
-        if [[ "${dwarfs}" != "1" ]]; then
-            echo "NOTE: ${id} is ${delta_pct}% slower, but the host was contended"
-            echo "      (${out_pct}% outliers, ${noise_pct}% robust CV) and the delta is"
-            echo "      within 3x that noise — not attributable to the code change."
+        # Over the limit on a QUIET host is a regression. Over the limit on a noisy
+        # one is only a regression if it is too large for that noise to explain —
+        # 3x the measured robust CV. Contention inflates a measurement; it does not
+        # invent a 40% one.
+        if (( bench_contended )); then
+            dwarfs="$(python3 -c "print('1' if ${delta_pct} > 3 * ${noise_pct} else '0')")"
+            if [[ "${dwarfs}" != "1" ]]; then
+                echo "NOTE: ${id} is ${delta_pct}% slower, but the host was contended"
+                echo "      (${out_pct}% outliers, ${noise_pct}% robust CV) and the delta is"
+                echo "      within 3x that noise — not attributable to the code change."
+                continue
+            fi
+            echo "FAIL: ${id} regressed ${delta_pct}% — beyond 3x the ${noise_pct}% measured"
+            echo "      noise, so host contention cannot account for it."
+            failed+=("${id} ${delta_pct}%")
+            rc=1
             continue
         fi
-        echo "FAIL: ${id} regressed ${delta_pct}% — beyond 3x the ${noise_pct}% measured"
-        echo "      noise, so host contention cannot account for it."
+        echo "FAIL: ${id} regressed ${delta_pct}% (limit ${MAX_REGRESSION_PCT}%)"
+        failed+=("${id} ${delta_pct}%")
         rc=1
-        continue
+    done
+    echo
+}
+
+compare_ab relgate_base relgate_head
+
+# One rerun of both commits when the first A/B failed (see the header). Only a
+# bench over the limit earns it: a missing estimate is a broken harness, not a
+# slow runner, and fails at once (Antigravity on #808). The `${arr[@]+...}`
+# forms keep `set -u` quiet on an empty array under bash 3.2 (macOS).
+retried=0
+rerun_noisy=0
+if (( rc != 0 && ! missing )) && [[ "${RETRY}" == "1" ]]; then
+    retried=1
+    first_failed=(${failed[@]+"${failed[@]}"})
+    first_list="$(IFS=,; echo "${first_failed[*]+"${first_failed[*]}"}")"
+    first_list="${first_list//,/, }"
+    echo "==> First A/B over the limit (${first_list}); benching both commits once more."
+    echo "    Only the second A/B decides: a real regression is slow on both."
+    bench_both "_retry"
+    compare_ab relgate_base_retry relgate_head_retry
+    # A contended rerun is not a pass, and it does not overturn the first A/B
+    # either: only a quiet rerun can clear a failure, so the first verdict
+    # stands and the gate fails (Antigravity on #808, rounds 1 and 5).
+    if (( rc == 0 && contended )); then
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits was too noisy to decide, so the first A/B stands"
+        echo "FAIL: ${note}."
+        rc=1
+        rerun_noisy=1
+    elif (( rc == 0 )); then
+        note="the first A/B read ${first_list} over the ${MAX_REGRESSION_PCT}% limit; the rerun of both commits passed"
+        echo "NOTE: ${note}."
+        echo "::warning title=Relative frame-time gate::${note} (one slow run, not a regression)"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            echo "Relative frame-time gate: ${note}." >> "${GITHUB_STEP_SUMMARY}"
+        fi
     fi
-    echo "FAIL: ${id} regressed ${delta_pct}% (limit ${MAX_REGRESSION_PCT}%)"
-    rc=1
-done
-echo
+fi
 
 if (( rc != 0 )); then
+    # Said in a variable, not a substitution inside the heredoc.
+    detail=""
+    if (( retried && missing )); then
+        detail="; on the rerun, criterion estimates were missing"
+    elif (( rerun_noisy )); then
+        detail=", and the rerun of both commits was too noisy to overturn it"
+    elif (( retried )); then
+        detail=", and the rerun of both commits failed too"
+    fi
     cat <<EOF
 ==> Relative frame-time gate FAILED.
 
 A regression beyond ${MAX_REGRESSION_PCT}% on a same-runner back-to-back A/B is
-not runner noise. Reproduce locally:
+not runner noise${detail}.
+Reproduce locally:
 
     cargo bench -p rustynes-core --bench full_frame -- --save-baseline base
     git checkout <your-branch>

@@ -235,8 +235,13 @@ baselines in §2.
 *Since then:* the same `bench` job also runs `scripts/bench_relative_check.sh`,
 which benches the base commit and HEAD back to back on one runner and fails
 above 10% slower (runner variance cancels between the two), with no verdict
-when the noise is too wide. `docs/performance.md` describes both gates as
-they stand.
+when the noise is too wide. Since v3.8.1 (`T-CI-FRAMETIME-RETRY`) a bench over
+the limit makes it bench both commits once more, and only that second A/B
+decides; a pass on the rerun is reported as a warning and in the step summary
+(`scripts/bench_relative_check-selftest.sh` pins both outcomes). It was added
+after `main` at 854497d3 read +12.10 % on `nestest_fast` and -0.47 % on a
+rerun of the same commit. `docs/performance.md` describes both gates as they
+stood at v3.8.0.
 
 ---
 

@@ -322,7 +322,10 @@ mod tests {
         let mut m = board();
         m.cpu_write(0x5FFF, 8);
         assert_eq!(m.ppu_read(0x0001), 1, "a mirror");
-        for a in [0x4200u16, 0x5000, 0x6000, 0x7FFF] {
+        // `$6100` is the first address past the limit whose bit 8 is set, so a
+        // limit moved anywhere above `$6000` decodes it (the `$7FFF` entry
+        // alone let a limit of `$7000` pass; `T-MAPPERS-B-FOLLOWUPS`).
+        for a in [0x4200u16, 0x5000, 0x6000, 0x6100, 0x7100, 0x7FFF] {
             m.cpu_write(a, 0);
             assert_eq!(m.ppu_read(0x0001), 1, "{a:#06x} is not decoded");
             assert!(m.cpu_read_unmapped(a));

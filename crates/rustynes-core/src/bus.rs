@@ -4809,6 +4809,13 @@ pub type VsOut1 = [(u64, bool); 5];
 
 impl VsRamOwner {
     /// Whether an access in `cycle` by the sub CPU (`is_sub`) or main gets through.
+    ///
+    /// The level in force is the newest entry written before `cycle`. An access
+    /// older than all five entries has no entry of its own in the window, and is
+    /// given the OLDEST entry's level, although the level in force then was the
+    /// one that write replaced, which is not kept. Only an access that lags main
+    /// by more than five `$4016` writes reaches that case (#785 review,
+    /// `T-VS-RAM-FOLLOWUPS` item 5).
     fn has_access(&self, cycle: u64, is_sub: bool) -> bool {
         let [.., (_, oldest)] = self.out1;
         let level = self.out1.iter().find(|&&(at, _)| at < cycle);

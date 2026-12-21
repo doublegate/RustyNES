@@ -5,7 +5,8 @@
 --
 -- Emits a binary trace file compatible with the
 -- `rustynes_ppu::state_trace::PpuStateTrace` binary format
--- (`crates/rustynes-ppu/src/state_trace.rs` schema v1, RECORD_SIZE = 113).
+-- (`crates/rustynes-ppu/src/state_trace.rs` schema v4, RECORD_SIZE = 123;
+-- brought up from schema v1 / 113 bytes in v3.8.1, `T-PPU-TRACE-LUA-V4`).
 -- The companion `ppu_trace_diff` CLI consumes both this script's
 -- output and the in-tree fixture's output and reports per-field
 -- divergences.
@@ -70,10 +71,10 @@
 --
 -- File header (16 bytes):
 --   0..11   "RUSTYNES_PPU"      (12-byte ASCII magic)
---   12..13  schema version      (uint16 LE; currently 1)
---   14..15  reserved flags      (uint16 LE; zero in schema v1)
+--   12..13  schema version      (uint16 LE; currently 4)
+--   14..15  reserved flags      (uint16 LE; zero)
 --
--- Per-record (113 bytes, little-endian throughout):
+-- Per-record (123 bytes, little-endian throughout):
 --   See `RECORD_FORMAT` below; matches Rust's
 --   PpuStateRecord::to_bytes packer field-for-field. Fields that
 --   Mesen2 cannot supply at endFrame granularity are zero-filled
@@ -83,8 +84,16 @@
 --     * sprite line-up arrays (spr_shift_lo/hi, spr_attr, spr_x)
 --     * BG attribute / latch fields (at_shift_lo/hi, nt_latch,
 --       at_latch, bg_lo_latch, bg_hi_latch)
+--     * the OAM-bus copy buffer and the `$2007` read buffer
+--       (oam_bus_copybuffer, data_buffer; schema v2 and v3)
 --   spr_count, spr_zero, and bg_shift_lo/hi are emitted from the
---   getState() snapshot at endFrame.
+--   getState() snapshot at endFrame. cpu_cycle (schema v4) is read
+--   from the flat key "cpu.cycleCount" when the state table has it,
+--   else zero-filled; that key name has not been checked against a
+--   running Mesen2 (v3.8.1 checked only the byte layout, with a
+--   stubbed `emu` table). `ppu_trace_diff` does not compare `cpu_cycle`
+--   (it locates a record), so a zero there changes no verdict; it only
+--   loses the locator.
 
 local CONFIG = {
     OUT_PATH    = os.getenv("MESEN2_PPU_TRACE_OUT") or "/tmp/mesen2_ppu_trace.bin",
@@ -138,15 +147,17 @@ end
 -- Write 16-byte header to a freshly-opened binary file handle.
 local function write_header(f)
     f:write("RUSTYNES_PPU")               -- magic, 12 bytes
-    f:write(string.pack("<I2", 1))        -- schema version
+    f:write(string.pack("<I2", 4))        -- schema version (PPU_TRACE_SCHEMA_VERSION)
     f:write(string.pack("<I2", 0))        -- reserved flags
 end
 
--- Build a 113-byte record from the current `emu.getState()` plus
+-- Build a 123-byte record from the current `emu.getState()` plus
 -- OAM + secondary OAM reads. The field order is the SAME order
 -- as the Rust packer in `crates/rustynes-ppu/src/state_trace.rs`:
 -- to_bytes; if either side drifts the `ppu_trace_diff` tool's
 -- anchor check will catch it on the first record.
+local warned_no_cycle = false
+
 local function build_record(state, secondary_oam_bytes, oam_hash)
     -- Mesen2's `emu.getState()` returns a FLAT table with dotted-
     -- string keys (verified 2026-05-20 against Mesen2 0.42+ via
@@ -266,7 +277,7 @@ local function build_record(state, secondary_oam_bytes, oam_hash)
     local nmi_val = state["cpu.nmiFlag"]
     local nmi = (nmi_val and nmi_val ~= 0 and nmi_val ~= false) and 1 or 0
 
-    -- Pack 113 bytes in the canonical order.
+    -- Pack 123 bytes in the canonical order.
     local parts = {}
     parts[#parts + 1] = string.pack("<I4", frame & 0xFFFFFFFF)
     parts[#parts + 1] = string.pack("<i2", scanline)
@@ -304,6 +315,25 @@ local function build_record(state, secondary_oam_bytes, oam_hash)
     for i = 1, 32 do parts[#parts + 1] = string.pack("<B", secondary_oam_bytes[i] or 0) end
     parts[#parts + 1] = string.pack("<I8", oam_hash & 0xFFFFFFFFFFFFFFFF)
     parts[#parts + 1] = string.pack("<B", nmi)
+
+    -- Schema v2: the OAM-bus copy buffer; schema v3: the `$2007` read
+    -- buffer. Neither is in the flat state table: zero-fill, and pass
+    -- both to `--skip-fields`.
+    parts[#parts + 1] = string.pack("<B", 0) -- oam_bus_copybuffer
+    parts[#parts + 1] = string.pack("<B", 0) -- data_buffer
+    -- Schema v4: the CPU cycle, so a record can be located. See the
+    -- header note: the key is not verified against Mesen2.
+    local cyc = state["cpu.cycleCount"]
+    -- One check, used for both the notice and the value: a missing,
+    -- non-numeric, negative or non-integer value is written as 0 (packed as
+    -- `<I8`, a negative number would wrap to a huge cycle).
+    local cyc_int = (type(cyc) == "number" and cyc >= 0) and math.tointeger(cyc) or nil
+    if cyc_int == nil and not warned_no_cycle then
+        -- Once per run: a wrong key name would otherwise look like cycle 0.
+        warned_no_cycle = true
+        emu.log("[mesen2_ppu_trace] \"cpu.cycleCount\" is missing or not a non-negative integer; cpu_cycle is written as 0")
+    end
+    parts[#parts + 1] = string.pack("<I8", cyc_int or 0) -- cpu_cycle
 
     return table.concat(parts)
 end

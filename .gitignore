@@ -347,6 +347,9 @@ WARP.md
 /ghost-maps/
 /race.toml
 /challenge-*.toml
+# The challenge export dialog's default name is `challenge.rnchallenge`
+# (`race_ops.rs`); any name the user types keeps the extension.
+/*.rnchallenge
 
 # --- Wiki (separate repository) ---
 # A clone of github.com/doublegate/RustyNES.wiki.git, with its own .git.
