@@ -1839,7 +1839,19 @@ mod tests {
                 _ => None,
             })
             .sum();
-        assert_eq!(first, held);
+        // Everything held must come out, but not necessarily only that:
+        // `drain_results` returns each message's bytes to the budget as it
+        // pops it, so partway through the drain `pending` falls back under
+        // `WS_INBOUND_BUDGET`, the socket thread resumes reading, and a
+        // message it reads then can land in the channel before the drain's
+        // `try_recv` loop runs dry. An exact `first == held` therefore races
+        // (seen on macOS CI: 66 chunks drained against 65 held). Every held
+        // message was counted before it was sent and the thread had been
+        // parked at the budget for the whole sleep, so none can be missing.
+        assert!(
+            first >= held,
+            "{first} bytes drained, fewer than the {held} held"
+        );
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             host.ws_pending.load(Ordering::Acquire) > 0,
