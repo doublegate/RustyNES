@@ -142,6 +142,9 @@ class DarkGround(unittest.TestCase):
         out, unknown = DARK_SVG.convert(light)
         self.assertEqual(unknown, set())
         self.assertIn(f'<circle r="8" fill="{gray700.upper()}"/>', out)
+        # A 700 arrowhead path is a line, not a badge: it turns light.
+        arrow, _ = DARK_SVG.convert(f'<svg><path d="M0 0" fill="{gray700}"/></svg>')
+        self.assertIn(f'fill="{P.DARK_RAMP["gray"][700]}"', arrow)
         self.assertIn(f'<text fill="{P.DARK_RAMP["gray"][700]}">', out)
 
 

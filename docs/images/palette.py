@@ -352,7 +352,7 @@ def _fc_files() -> tuple[str, ...]:
         )
     except OSError:  # an fc-list that cannot run: fall back to the folders
         return ()
-    if out.returncode != 0:  # a failed listing is not cached as the font set
+    if out.returncode != 0:  # a failed listing's partial output is not used
         return ()
     return tuple(out.stdout.splitlines())
 

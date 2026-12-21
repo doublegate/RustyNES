@@ -47,11 +47,13 @@ KEEP = "KEEP700-"  # a placeholder to_dark leaves alone (it is not a hex color)
 def convert(text: str) -> tuple[str, set[str]]:
     def keep_700(m: re.Match[str]) -> str:
         tag = m.group(0)
-        # Shapes only: a <g> or <text> fill colors text, which must turn light.
-        if not re.match(r"<(rect|circle|ellipse|polygon|path|polyline)\b", tag):
+        # Badges only: a <circle> (the step badges are circles). A 700 path or
+        # polygon is a line, arrowhead or icon and turns light like its stroke;
+        # a <g> or <text> fill colors text, which must turn light too.
+        if not re.match(r"<circle\b", tag):
             return tag
         return re.sub(
-            r'fill="#([0-9A-Fa-f]{6})"',
+            r'(?<=\s)fill="#([0-9A-Fa-f]{6})"',
             lambda f: (
                 f'fill="{KEEP}{f.group(1).upper()}"'
                 if "#" + f.group(1).upper() in FILL_700
