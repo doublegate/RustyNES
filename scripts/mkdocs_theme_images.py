@@ -29,8 +29,10 @@ _PICTURE = re.compile(
 )
 
 
-# A fenced code block opens with three or more backticks or tildes (CommonMark).
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# A fenced code block opens with three or more backticks or tildes (CommonMark);
+# a backtick fence's info string holds no backtick (else the line is a code
+# span), and a closing fence is the fence run alone on its line.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 # An inline code span: a run of backticks, then the same run again.
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 
@@ -62,18 +64,25 @@ def on_page_markdown(markdown: str, **kwargs: object) -> str:
     """Rewrite each light/dark <picture> into Material's #only-light / #only-dark pair.
 
     A <picture> shown as code (in a fenced block or an inline code span, as in
-    docs/images/STYLE.md) is left as it is.
+    docs/images/STYLE.md) is left as it is. The <picture> pattern is the
+    one-line form STYLE.md prescribes, as it was before code was skipped, so
+    working line by line loses no match.
     """
     del kwargs  # MkDocs passes page, config and files by keyword; none is needed here
     lines = markdown.split("\n")
     fence: str | None = None
     for i, line in enumerate(lines):
         m = _FENCE.match(line)
-        if fence is None and m:
+        if fence is None and m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = m.group(1)
             continue
         if fence is not None:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not m.group(2).strip()
+            ):
                 fence = None
             continue
         lines[i] = _outside_code_spans(line)

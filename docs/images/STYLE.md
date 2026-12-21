@@ -792,34 +792,39 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | dark: DARK_INK_SOFT on DARK_PAPER (`#9DA7B3` on `#262C36`) | 5.76 | 4.5 | pass |
 | dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#2E333D`) | 10.73 | 4.5 | pass |
 | dark: DARK_INK_SOFT on DARK_PANEL (`#9DA7B3` on `#2E333D`) | 5.20 | 4.5 | pass |
-| dark: red-500 line on DARK_PAPER (`#DF4F62` on `#262C36`) | 3.63 | 3 | pass |
+| dark: red-500 line on DARK_PAPER (`#DA374D` on `#262C36`) | 3.10 | 3 | pass |
 | dark: red-700 text on DARK_PAPER (`#E5707F` on `#262C36`) | 4.65 | 4.5 | pass |
 | dark: DARK_INK on red-50 band (`#E6EDF3` on `#3B2B37`) | 11.20 | 4.5 | pass |
 | dark: INK_ON_TINT on red-200 area (`#25252C` on `#EEA4AE`) | 7.65 | 4.5 | pass |
+| dark: WHITE on red-500 fill (`#FFFFFF` on `#DA374D`) | 4.53 | 4.5 | pass |
 | dark: yellow-500 line on DARK_PAPER (`#F2B21C` on `#262C36`) | 7.46 | 3 | pass |
 | dark: yellow-700 text on DARK_PAPER (`#F2B21C` on `#262C36`) | 7.46 | 4.5 | pass |
 | dark: DARK_INK on yellow-50 band (`#E6EDF3` on `#3E3C33`) | 9.36 | 4.5 | pass |
 | dark: INK_ON_TINT on yellow-200 area (`#25252C` on `#FADFA0`) | 11.69 | 4.5 | pass |
-| dark: blue-500 line on DARK_PAPER (`#5981D0` on `#262C36`) | 3.66 | 3 | pass |
+| dark: blue-500 line on DARK_PAPER (`#4874CC` on `#262C36`) | 3.11 | 3 | pass |
 | dark: blue-700 text on DARK_PAPER (`#7294D7` on `#262C36`) | 4.63 | 4.5 | pass |
 | dark: DARK_INK on blue-50 band (`#E6EDF3` on `#273247`) | 10.88 | 4.5 | pass |
 | dark: INK_ON_TINT on blue-200 area (`#25252C` on `#A7BCE6`) | 7.96 | 4.5 | pass |
-| dark: green-500 line on DARK_PAPER (`#2E935C` on `#262C36`) | 3.64 | 3 | pass |
+| dark: WHITE on blue-500 fill (`#FFFFFF` on `#4874CC`) | 4.52 | 4.5 | pass |
+| dark: green-500 line on DARK_PAPER (`#17874A` on `#262C36`) | 3.08 | 3 | pass |
 | dark: green-700 text on DARK_PAPER (`#4FA475` on `#262C36`) | 4.61 | 4.5 | pass |
 | dark: DARK_INK on green-50 band (`#E6EDF3` on `#243738`) | 10.59 | 4.5 | pass |
 | dark: INK_ON_TINT on green-200 area (`#25252C` on `#9ECDB3`) | 8.58 | 4.5 | pass |
-| dark: purple-500 line on DARK_PAPER (`#877AB6` on `#262C36`) | 3.67 | 3 | pass |
+| dark: WHITE on green-500 fill (`#FFFFFF` on `#17874A`) | 4.56 | 4.5 | pass |
+| dark: purple-500 line on DARK_PAPER (`#7B6DAE` on `#262C36`) | 3.10 | 3 | pass |
 | dark: purple-700 text on DARK_PAPER (`#998EC0` on `#262C36`) | 4.67 | 4.5 | pass |
 | dark: DARK_INK on purple-50 band (`#E6EDF3` on `#2B2E41`) | 11.32 | 4.5 | pass |
 | dark: INK_ON_TINT on purple-200 area (`#25252C` on `#B5ADD2`) | 7.16 | 4.5 | pass |
+| dark: WHITE on purple-500 fill (`#FFFFFF` on `#7B6DAE`) | 4.53 | 4.5 | pass |
 | dark: lavender-500 line on DARK_PAPER (`#9C8FD6` on `#262C36`) | 4.89 | 3 | pass |
 | dark: lavender-700 text on DARK_PAPER (`#9C8FD6` on `#262C36`) | 4.89 | 4.5 | pass |
 | dark: DARK_INK on lavender-50 band (`#E6EDF3` on `#343849`) | 9.83 | 4.5 | pass |
 | dark: INK_ON_TINT on lavender-200 area (`#25252C` on `#D5D0EE`) | 10.21 | 4.5 | pass |
-| dark: maroon-500 line on DARK_PAPER (`#B66D78` on `#262C36`) | 3.64 | 3 | pass |
+| dark: maroon-500 line on DARK_PAPER (`#AE5E69` on `#262C36`) | 3.08 | 3 | pass |
 | dark: maroon-700 text on DARK_PAPER (`#C1848D` on `#262C36`) | 4.65 | 4.5 | pass |
 | dark: DARK_INK on maroon-50 band (`#E6EDF3` on `#322A35`) | 11.71 | 4.5 | pass |
 | dark: INK_ON_TINT on maroon-200 area (`#25252C` on `#D0A1A8`) | 6.77 | 4.5 | pass |
+| dark: WHITE on maroon-500 fill (`#FFFFFF` on `#AE5E69`) | 4.56 | 4.5 | pass |
 | dark: gold-500 line on DARK_PAPER (`#E3B341` on `#262C36`) | 7.21 | 3 | pass |
 | dark: gold-700 text on DARK_PAPER (`#E3B341` on `#262C36`) | 7.21 | 4.5 | pass |
 | dark: DARK_INK on gold-50 band (`#E6EDF3` on `#3D3C37`) | 9.35 | 4.5 | pass |
@@ -879,19 +884,22 @@ stays readable on both (see "Mermaid").
 
 Each light step maps to the same step of the dark ramp below. 50 is a faint band
 of the hue under light text; 200 and 300 are unchanged; 500 is the base, lightened
-only as far as 3.6:1 on `DARK_PAPER`; 700 and 900 (text and dark accents on the
+to 3.1:1 on `DARK_PAPER` but never past 4.5:1 for the WHITE text on a red, blue, green,
+purple or maroon 500 fill (on `#262C36` green and maroon stop at that limit, 3.08:1, still
+over the 3:1 floor; the 3.6:1 used on the darker v3.8.0 ground would have taken that text
+under 4.5:1); 700 and 900 (text and dark accents on the
 light paper) become light shades at 4.6:1 and 7:1. `python3 palette.py` checks
 the dark pairs with the light ones (`--markdown` prints them for the Contrast table).
 
 | Color | 50 | 200 | 300 | 500 | 700 | 900 |
 |---|---|---|---|---|---|---|
-| red | `#3B2B37` | `#EEA4AE` | `#E36777` | `#DF4F62` | `#E5707F` | `#EEA4AE` |
+| red | `#3B2B37` | `#EEA4AE` | `#E36777` | `#DA374D` | `#E5707F` | `#EEA4AE` |
 | yellow | `#3E3C33` | `#FADFA0` | `#F6C960` | `#F2B21C` | `#F2B21C` | `#F2B21C` |
-| blue | `#273247` | `#A7BCE6` | `#6C8FD6` | `#5981D0` | `#7294D7` | `#A3B9E5` |
-| green | `#243738` | `#9ECDB3` | `#5DAB80` | `#2E935C` | `#4FA475` | `#8DC4A6` |
-| purple | `#2B2E41` | `#B5ADD2` | `#8476B3` | `#877AB6` | `#998EC0` | `#BAB3D5` |
+| blue | `#273247` | `#A7BCE6` | `#6C8FD6` | `#4874CC` | `#7294D7` | `#A3B9E5` |
+| green | `#243738` | `#9ECDB3` | `#5DAB80` | `#17874A` | `#4FA475` | `#8DC4A6` |
+| purple | `#2B2E41` | `#B5ADD2` | `#8476B3` | `#7B6DAE` | `#998EC0` | `#BAB3D5` |
 | lavender | `#343849` | `#D5D0EE` | `#BAB1E2` | `#9C8FD6` | `#9C8FD6` | `#BAB1E2` |
-| maroon | `#322A35` | `#D0A1A8` | `#B0626D` | `#B66D78` | `#C1848D` | `#D6AEB4` |
+| maroon | `#322A35` | `#D0A1A8` | `#B0626D` | `#AE5E69` | `#C1848D` | `#D6AEB4` |
 | gold | `#3D3C37` | `#F3DFAF` | `#EBCA7A` | `#E3B341` | `#E3B341` | `#E3B341` |
 | vermilion | `#3E3435` | `#FAC1A7` | `#F6976C` | `#F26B2D` | `#F26B2D` | `#F7A37D` |
 | gray | `#323842` | `#D0CFD4` | `#B0AFB7` | `#8E8D98` | `#94939D` | `#B8B7BE` |

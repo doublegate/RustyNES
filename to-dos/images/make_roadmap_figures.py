@@ -76,7 +76,7 @@ def releases() -> list[tuple[str, int, int, int, dt.date, str]]:
 
 
 DONE = re.compile(
-    r"(?i)\*\*(done|fixed|closed|shipped|refuted|retired|released)\b|\((done|closed)\b|\bdone in v|\*\*done\*\*"
+    r"(?i)\*\*(done|fixed|closed|shipped|refuted|retired|released)\b|\((done|closed)\b|\bdone in (v|#)|\*\*done\*\*"
 )
 VER = re.compile(r"v(\d+)\.(\d+)(?:\.(\d+|x))?")
 
@@ -92,7 +92,9 @@ def ticket_slots() -> list[tuple[str, str, bool]]:
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         slot = cells[-1]
-        v = VER.search(slot)
+        # A slot that starts "unscheduled" stays so, whatever release its
+        # note goes on to name ("unscheduled. **Gate (written v3.8.1):** ...").
+        v = None if slot.lower().startswith("unscheduled") else VER.search(slot)
         if v:
             key = f"v{v.group(1)}.{v.group(2)}"
         elif re.search(r"(?i)hardware", slot):

@@ -570,7 +570,7 @@ the new total and nothing that passed may stop passing. The counts of v2.3.0 and
 v2.6.18 are as reported then: the v3.1.0 re-sync showed that the older ROM's
 *Misaligned OAM behavior* test had passed by mistake ([`STATUS.md`](STATUS.md)).
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/accuracycoin-catalog-dark.svg"><img src="images/modern-features/accuracycoin-catalog-light.svg" alt="Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.3.0, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/modern-features/accuracycoin-catalog-dark.svg"><img src="images/modern-features/accuracycoin-catalog-light.svg" alt="Step chart of scored AccuracyCoin tests reported passing, where the count is recorded: 139 at v1.0.0, 141 at v2.0.3, 144 at v2.6.18, 146 at v3.1.0, 147 at v3.6.2 and 147 at v3.8.0; the 139, 141 and 144 are starred, because the older ROM passed its failing Misaligned OAM behavior test by mistake"></picture>
 
 Mappers carry a tier: **Core** (pinned by test ROMs), **Curated** (checked
 against commercial games) or **BestEffort** (written from the NESdev page, no

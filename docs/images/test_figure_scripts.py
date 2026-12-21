@@ -26,6 +26,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.dont_write_bytecode = True  # before the loads below: no __pycache__ in the tree
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
@@ -40,6 +41,7 @@ def _load(name: str, path: Path):
 
 P = _load("palette", HERE / "palette.py")
 HOOK = _load("mkdocs_theme_images", ROOT / "scripts" / "mkdocs_theme_images.py")
+DARK_SVG = _load("dark_svg", HERE / "dark_svg.py")
 
 PICTURE = (
     '<picture><source media="(prefers-color-scheme: dark)" srcset="x-dark.svg">'
@@ -77,6 +79,13 @@ class WriteDark(unittest.TestCase):
                 P.write_dark(light)
             self.assertIn(P.PAPER, light.read_text(encoding="utf-8"))
 
+    def test_replaces_only_the_last_light(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            light = Path(d) / "a-lightning-light.svg"
+            light.write_text("<svg/>", encoding="utf-8")
+            P.write_dark(light)
+            self.assertTrue((Path(d) / "a-lightning-dark.svg").exists())
+
     def test_refuses_dark_path_equal_to_light(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             light = Path(d) / "fig-light.svg"
@@ -97,6 +106,25 @@ class DarkGround(unittest.TestCase):
         self.assertEqual(P.DARK_PAPER, "#262C36")
         self.assertEqual(P.DARK_MAP[P.PAPER.upper()], "#262C36")
 
+    def test_white_text_keeps_its_contrast_on_a_dark_500(self) -> None:
+        # #810's review: lightening the 500s for #262C36 took WHITE text on
+        # them under 4.5:1. Every hue that carries WHITE on its 500 keeps it.
+        for name in P.BASE:
+            d500 = P.DARK_RAMP[name][500]
+            self.assertGreaterEqual(P.contrast(d500, P.DARK_PAPER), 3.0, name)
+            if P.ON_500[name] == P.WHITE:
+                self.assertGreaterEqual(P.contrast(P.WHITE, d500), 4.5, name)
+
+    def test_a_700_badge_keeps_its_fill_in_the_dark_twin(self) -> None:
+        gray700 = P.RAMP["gray"][700]
+        light = (
+            f'<svg><circle r="8" fill="{gray700}"/><text fill="{gray700}">a 700 text</text></svg>'
+        )
+        out, unknown = DARK_SVG.convert(light)
+        self.assertEqual(unknown, set())
+        self.assertIn(f'<circle r="8" fill="{gray700.upper()}"/>', out)
+        self.assertIn(f'<text fill="{P.DARK_RAMP["gray"][700]}">', out)
+
 
 class TitleCaseCsv(unittest.TestCase):
     def test_csv_without_a_file_name_exits_2(self) -> None:
@@ -110,6 +138,38 @@ class TitleCaseCsv(unittest.TestCase):
 
 
 class FontFile(unittest.TestCase):
+    def setUp(self) -> None:
+        P._fc_files.cache_clear()
+
+    def tearDown(self) -> None:
+        P._fc_files.cache_clear()
+
+    def test_fontconfig_is_asked_once(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            font = Path(d) / "Probe.ttf"
+            font.write_bytes(b"")
+            fake = mock.Mock(stdout=f"{font}\n/elsewhere/Other.ttf\n")
+            env = {k: v for k, v in os.environ.items() if k != "RUSTYNES_FONT_DIR"}
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch("shutil.which", return_value="/usr/bin/fc-list"),
+                mock.patch("subprocess.run", return_value=fake) as run,
+            ):
+                self.assertEqual(P.font_file("Probe.ttf"), str(font))
+                self.assertEqual(P.font_file("Probe.ttf"), str(font))
+            self.assertEqual(run.call_count, 1)
+
+    def test_falls_back_to_the_known_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Probe.ttf").write_bytes(b"")
+            env = {k: v for k, v in os.environ.items() if k != "RUSTYNES_FONT_DIR"}
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch("shutil.which", return_value=None),
+                mock.patch.object(P, "FONT_DIRS", ("/nonexistent-v381", d)),
+            ):
+                self.assertEqual(P.font_file("Probe.ttf"), str(Path(d) / "Probe.ttf"))
+
     def test_env_folder_wins(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "Probe.ttf").write_bytes(b"")
@@ -137,6 +197,14 @@ class MkdocsHook(unittest.TestCase):
             md = f"{fence}html\n{PICTURE.format(alt='a')}\n{fence}\n"
             self.assertEqual(HOOK.on_page_markdown(md), md)
 
+    def test_a_backtick_line_with_a_code_span_is_no_fence(self) -> None:
+        md = "```foo``` is inline\n" + PICTURE.format(alt="c")
+        self.assertTrue(HOOK.on_page_markdown(md).endswith("(x-dark.svg#only-dark)"))
+
+    def test_a_fence_with_an_info_string_does_not_close_one(self) -> None:
+        md = f"````md\n```html\n{PICTURE.format(alt='d')}\n```\n````\n"
+        self.assertEqual(HOOK.on_page_markdown(md), md)
+
     def test_rewrites_after_a_closed_fence(self) -> None:
         md = "```\ncode\n```\n" + PICTURE.format(alt="b")
         self.assertTrue(HOOK.on_page_markdown(md).endswith("(x-dark.svg#only-dark)"))
@@ -148,5 +216,4 @@ class MkdocsHook(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    sys.dont_write_bytecode = True
     unittest.main(verbosity=2)

@@ -27,6 +27,13 @@ list=docs/images/blueprints.txt
 
 want=" $* "
 built_b1=0
+# A named target that is not in the list is an error, not a silent no-op.
+for target in "$@"; do
+  if ! awk -v t="$target" '$1 !~ /^#/ && $2 == t { found = 1 } END { exit !found }' "$list"; then
+    echo "not in $list: $target" >&2
+    exit 2
+  fi
+done
 while read -r orig built; do
   case $orig in '' | '#'*) continue ;; esac
   if [[ $# -gt 0 && $want != *" $built "* ]]; then continue; fi

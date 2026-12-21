@@ -861,12 +861,12 @@ def tool_paths(svg: str) -> str:
         style = re.search(r'\sstyle="([^"]*)"', tag)
         extra = "stroke:#FFFFFF;stroke-dasharray:5 4"
         if style:
-            kept = ";".join(
-                d
+            kept = [
+                d.strip()
                 for d in style.group(1).split(";")
-                if not d.startswith(("stroke:", "stroke-dasharray"))
-            )
-            tag = tag.replace(style.group(0), f' style="{kept};{extra}"')
+                if d.strip() and not d.strip().startswith(("stroke:", "stroke-dasharray"))
+            ]
+            tag = tag.replace(style.group(0), f' style="{";".join([*kept, extra])}"')
         else:
             end = -2 if tag.endswith("/>") else -1
             tag = tag[:end].rstrip() + f' style="{extra}"' + tag[end:]
@@ -879,15 +879,21 @@ def tool_paths(svg: str) -> str:
         svg, 638, 818, fill=STEP2, fill_opacity="1", stroke=WHITE, stroke_width="1.5"
     )
     svg = restyle_rect(svg, 638, 844, fill=STEP3, fill_opacity="1", stroke=WHITE, stroke_width="1")
-    svg = re.sub(r'\s*<rect x="796" y="818" width="18" height="12"[^>]*>', "", svg)
-    svg = re.sub(r'\s*<text x="824" y="829"[^>]*>Owned NES</text>', "", svg)
-    svg = svg.replace(
-        '<line x1="796" y1="850" x2="814" y2="850"', '<line x1="796" y1="824" x2="814" y2="824"'
-    )
-    return svg.replace(
-        '<text x="824" y="855" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
-        '<text x="824" y="829" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
-    )
+    # Each of these must hit exactly once: a changed original stops the build
+    # here instead of leaving the legend half rebuilt.
+    for pat, new in (
+        (r'\s*<rect x="796" y="818" width="18" height="12"[^>]*>', ""),
+        (r'\s*<text x="824" y="829"[^>]*>Owned NES</text>', ""),
+        (r'<line x1="796" y1="850" x2="814" y2="850"', '<line x1="796" y1="824" x2="814" y2="824"'),
+        (
+            r'<text x="824" y="855" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
+            '<text x="824" y="829" font-size="13" fill="#FFFFFF">Lock / Isolation</text>',
+        ),
+    ):
+        svg, n = re.subn(pat, new, svg)
+        if n != 1:
+            raise SystemExit(f"tool-paths: {pat!r} matched {n} times, expected 1")
+    return svg
 
 
 EXTRA = {

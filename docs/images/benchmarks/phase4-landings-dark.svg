@@ -42,7 +42,7 @@ L 100.436404 196.683078
 L 100.436404 46.054097
 L 56.957546 46.054097
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #DF4F62; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #DA374D; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 171.375594 196.683078
@@ -50,7 +50,7 @@ L 214.854453 196.683078
 L 214.854453 53.457126
 L 171.375594 53.457126
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #DF4F62; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #DA374D; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
     <path d="M 285.793642 196.683078
@@ -58,7 +58,7 @@ L 329.272501 196.683078
 L 329.272501 55.76113
 L 285.793642 55.76113
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #DF4F62; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #DA374D; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_6">
     <path d="M 400.21169 196.683078
@@ -66,7 +66,7 @@ L 443.690549 196.683078
 L 443.690549 71.473681
 L 400.21169 71.473681
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #DF4F62; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #DA374D; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
     <path d="M 100.436404 196.683078
@@ -74,7 +74,7 @@ L 143.915263 196.683078
 L 143.915263 96.251167
 L 100.436404 96.251167
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #5981D0; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #4874CC; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_8">
     <path d="M 214.854453 196.683078
@@ -82,7 +82,7 @@ L 258.333311 196.683078
 L 258.333311 106.826923
 L 214.854453 106.826923
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #5981D0; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #4874CC; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_9">
     <path d="M 329.272501 196.683078
@@ -90,7 +90,7 @@ L 372.751359 196.683078
 L 372.751359 109.206468
 L 329.272501 109.206468
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #5981D0; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #4874CC; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_10">
     <path d="M 443.690549 196.683078
@@ -98,7 +98,7 @@ L 487.169407 196.683078
 L 487.169407 122.728327
 L 443.690549 122.728327
 z
-" clip-path="url(#p6b0dfb0485)" style="fill: #5981D0; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p6b0dfb0485)" style="fill: #4874CC; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -254,7 +254,7 @@ L 361.97 37.047187
 L 361.97 31.097187
 L 344.97 31.097187
 z
-" style="fill: #DF4F62; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" style="fill: #DA374D; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
     </g>
     <g id="text_20">
      <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #E6EDF3" x="368.77" y="37.047187" transform="rotate(-0 368.77 37.047187)">nes_run_frame_nestest</text>
@@ -265,7 +265,7 @@ L 361.97 49.797852
 L 361.97 43.847852
 L 344.97 43.847852
 z
-" style="fill: #5981D0; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
+" style="fill: #4874CC; stroke: #E6EDF3; stroke-width: 0.6; stroke-linejoin: miter"/>
     </g>
     <g id="text_21">
      <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: start; fill: #E6EDF3" x="368.77" y="49.797852" transform="rotate(-0 368.77 49.797852)">nes_run_frame_flowing_palette</text>

@@ -147,12 +147,14 @@ BOARD_NAMES = {1: "MMC1", 4: "MMC3", 5: "MMC5", 9: "MMC2", 10: "MMC4", 85: "VRC7
 
 
 def workload_label(workload: str) -> str:
-    """'m1.0' -> 'MMC1 (mapper 1)', 'm107.0' -> 'mapper 107', 'm4.1' -> 'MMC3 (mapper 4.1)'."""
+    """'m1.0' -> 'MMC1 (mapper 1)', 'm107.0' -> 'mapper 107', 'm4.1' -> 'mapper 4.1'."""
     m = re.fullmatch(r"m(\d+)\.(\d+)(.*)", workload)
     if not m:
         return workload
     number = m.group(1) + ("" if m.group(2) == "0" else f".{m.group(2)}") + m.group(3)
-    name = BOARD_NAMES.get(int(m.group(1)))
+    # A board name only for submapper 0: a submapper can be another board
+    # (mapper 4.1 is the MMC6), so it gets the number alone.
+    name = BOARD_NAMES.get(int(m.group(1))) if m.group(2) == "0" else None
     return f"{name} (mapper {number})" if name else f"mapper {number}"
 
 

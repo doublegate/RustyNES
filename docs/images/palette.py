@@ -19,6 +19,7 @@ Markdown tables).
 
 from __future__ import annotations
 
+import functools
 import sys
 
 # ---------------------------------------------------------------------------
@@ -108,12 +109,11 @@ def _shade700(base: str) -> str:
     """Step 700: darken toward black (38 % at least) until WHITE text on it,
     it as text on PAPER, and it as a title on its own 200 tint all clear 4.5:1."""
     light = _mix(base, "#FFFFFF", 0.58)  # step 200
-    t = 0.38
-    while t <= 1.0:
-        c = _mix(base, "#000000", t)
+    # Integer steps, so the search reaches exactly 1.0 (black) with no float drift.
+    for step in range(38, 101):
+        c = _mix(base, "#000000", step / 100)
         if contrast(WHITE, c) >= 4.7 and contrast(c, PAPER) >= 4.7 and contrast(c, light) >= 4.6:
             return c
-        t += 0.01
     # Black itself fails one of the three (a base too light for its own 200 tint
     # to carry it): stop, rather than loop for ever on a color no mix can fix.
     raise ValueError(f"no step 700 for {base}: no shade of it clears 4.6:1 on its 200 tint")
@@ -335,6 +335,22 @@ FONT_DIRS = (
 )
 
 
+@functools.lru_cache(maxsize=1)
+def _fc_files() -> tuple[str, ...]:
+    """Every font file fontconfig knows, listed once per run (a measuring
+    script asks for a font per size and weight)."""
+    import subprocess
+
+    out = subprocess.run(
+        ["fc-list", "--format", "%{file}\\n"],
+        capture_output=True,
+        text=True,
+        errors="replace",  # a font path need not be UTF-8
+        check=False,
+    ).stdout
+    return tuple(out.splitlines())
+
+
 def font_file(name: str) -> str:
     """The path of a font file such as ``DejaVuSansCondensed.ttf``.
 
@@ -343,7 +359,6 @@ def font_file(name: str) -> str:
     """
     import os
     import shutil
-    import subprocess
     from pathlib import Path
 
     tried: list[str] = []
@@ -354,10 +369,7 @@ def font_file(name: str) -> str:
             return str(Path(env) / name)
     if shutil.which("fc-list"):
         tried.append("fc-list")
-        out = subprocess.run(
-            ["fc-list", "--format", "%{file}\\n"], capture_output=True, text=True, check=False
-        ).stdout
-        for line in out.splitlines():
+        for line in _fc_files():
             if Path(line).name == name and Path(line).is_file():
                 return line
     for d in FONT_DIRS:
@@ -451,6 +463,28 @@ def _toward(base: str, other: str, test, t0: float = 0.0, step: float = 0.01) ->
     return other.upper()
 
 
+def _dark500(name: str) -> str:
+    """Step 500 on the dark ground: the base, lightened until it is 3.1:1 on
+    DARK_PAPER (a little over the 3:1 floor, so a thin line stands out).
+
+    A hue whose 500 carries WHITE text (ON_500) is never lightened past 4.5:1
+    for that text. On #262C36 each such hue still clears the 3:1 floor at its
+    WHITE limit (green and maroon stop there at 3.08, the others reach 3.1);
+    the 3.6:1 used on the darker v3.8.0 ground would have cost the text its
+    contrast.
+    """
+    base = BASE[name]
+    c = base.upper()
+    for step in range(0, 101):
+        nxt = _mix(base, "#FFFFFF", step / 100)
+        if ON_500[name] == WHITE and contrast(WHITE, nxt) < 4.5:
+            return c
+        c = nxt
+        if contrast(c, DARK_PAPER) >= 3.1:
+            return c
+    return c
+
+
 def _dark_ramp(name: str) -> dict[int, str]:
     """Each step's role, kept on the dark paper.
 
@@ -458,8 +492,8 @@ def _dark_ramp(name: str) -> dict[int, str]:
     reads on it. 200 and 300 are areas that carry their own text in
     INK_ON_TINT: they stay the same pastel, as any mix of yellow, gold or
     orange toward the dark paper turns tan or brown. 500 is a line or a
-    marker: the base, lightened only as far as 3.6:1 on DARK_PAPER (a little
-    over the 3:1 floor, so a thin line still stands out). 700
+    marker: the base, lightened to 3.1:1 on DARK_PAPER, never past 4.5:1 for
+    the WHITE text a 500 fill carries (_dark500). 700
     and 900 are text and dark accents on the light paper; on the dark paper
     they become light shades at 4.5:1 and 7:1.
     """
@@ -469,7 +503,7 @@ def _dark_ramp(name: str) -> dict[int, str]:
         50: _mix(base, DARK_PAPER, 0.88),  # a hint of the hue: deeper warm tints turn brown
         200: light[200],
         300: light[300],
-        500: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 3.6),
+        500: _dark500(name),
         700: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 4.6),
         900: _toward(base, "#FFFFFF", lambda c: contrast(c, DARK_PAPER) >= 7.0),
     }
@@ -549,12 +583,13 @@ def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
     light = Path(light_path)
     if dark_path is None:
         if "-light" not in light.name:
-            # Without "-light" the replace below is a no-op and the dark text
-            # would overwrite the light figure it was made from.
+            # Without "-light" there is no twin name, and the dark text would
+            # overwrite the light figure it was made from.
             raise ValueError(
                 f"{light}: no '-light' in the name, so no dark twin name; pass dark_path"
             )
-        dark = light.with_name(light.name.replace("-light", "-dark"))
+        head, tail = light.name.rsplit("-light", 1)  # only the last "-light"
+        dark = light.with_name(f"{head}-dark{tail}")
     else:
         dark = Path(dark_path)
     if dark.resolve() == light.resolve():
@@ -602,6 +637,8 @@ def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:
             (f"dark: DARK_INK on {name}-50 band", "DARK_INK", DARK_INK, d[50], 4.5),
             (f"dark: INK_ON_TINT on {name}-200 area", "INK", INK_ON_TINT, d[200], 4.5),
         ]
+        if ON_500[name] == WHITE:
+            pairs.append((f"dark: WHITE on {name}-500 fill", "WHITE", WHITE, d[500], 4.5))
     return pairs
 
 
