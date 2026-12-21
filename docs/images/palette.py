@@ -56,7 +56,7 @@ WHITE = "#FFFFFF"  # primary text and lines on BLUEPRINT
 INK = "#24242B"  # primary text on light backgrounds
 INK_SOFT = "#55545E"  # secondary text on light backgrounds
 LIGHT_SOFT = "#D3D8E0"  # secondary text on BLUEPRINT (a shade of white)
-GITHUB_DARK = "#0D1117"  # GitHub dark page, used only for checks
+GITHUB_DARK = "#262C36"  # the dark page the figures match (2026-12-21), used only for checks
 GITHUB_LIGHT = "#FFFFFF"  # GitHub light page, used only for checks
 
 # What each subject is drawn in. One fixed color per subject in every figure.
@@ -107,13 +107,16 @@ def _ramp(base: str) -> dict[int, str]:
 def _shade700(base: str) -> str:
     """Step 700: darken toward black (38 % at least) until WHITE text on it,
     it as text on PAPER, and it as a title on its own 200 tint all clear 4.5:1."""
+    light = _mix(base, "#FFFFFF", 0.58)  # step 200
     t = 0.38
-    while True:
+    while t <= 1.0:
         c = _mix(base, "#000000", t)
-        light = _mix(base, "#FFFFFF", 0.58)  # step 200
         if contrast(WHITE, c) >= 4.7 and contrast(c, PAPER) >= 4.7 and contrast(c, light) >= 4.6:
             return c
         t += 0.01
+    # Black itself fails one of the three (a base too light for its own 200 tint
+    # to carry it): stop, rather than loop for ever on a color no mix can fix.
+    raise ValueError(f"no step 700 for {base}: no shade of it clears 4.6:1 on its 200 tint")
 
 
 # Text that sits on step 500 (a header bar). Light text on the dark bases,
@@ -318,6 +321,55 @@ FONT_SANS = "'DejaVu Sans', Verdana, 'Bitstream Vera Sans', sans-serif"
 FONT_SANS_CONDENSED = "'DejaVu Sans Condensed', 'Arial Narrow', 'DejaVu Sans', sans-serif"
 FONT_MONO = "'DejaVu Sans Mono', Menlo, Consolas, 'Liberation Mono', monospace"
 
+# Where the DejaVu TrueType files are looked for when a script measures text
+# (chrome_fixes.py, check_alignment.py): $RUSTYNES_FONT_DIR first, then
+# fontconfig (`fc-list`), then the folders the common distributions use.
+FONT_DIRS = (
+    "/usr/share/fonts/TTF",  # Arch, CachyOS
+    "/usr/share/fonts/truetype/dejavu",  # Debian, Ubuntu
+    "/usr/share/fonts/dejavu-sans-fonts",  # Fedora
+    "/usr/share/fonts/dejavu-sans-mono-fonts",  # Fedora
+    "/usr/share/fonts/dejavu",  # Alpine, openSUSE
+    "/opt/homebrew/share/fonts",  # Homebrew (macOS)
+    "/Library/Fonts",  # macOS
+)
+
+
+def font_file(name: str) -> str:
+    """The path of a font file such as ``DejaVuSansCondensed.ttf``.
+
+    Raises FileNotFoundError naming every place looked in, rather than letting
+    a measuring script fall back to a different font and silently move text.
+    """
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    tried: list[str] = []
+    env = os.environ.get("RUSTYNES_FONT_DIR")
+    if env:
+        tried.append(env)
+        if (Path(env) / name).is_file():
+            return str(Path(env) / name)
+    if shutil.which("fc-list"):
+        tried.append("fc-list")
+        out = subprocess.run(
+            ["fc-list", "--format", "%{file}\\n"], capture_output=True, text=True, check=False
+        ).stdout
+        for line in out.splitlines():
+            if Path(line).name == name and Path(line).is_file():
+                return line
+    for d in FONT_DIRS:
+        tried.append(d)
+        if (Path(d) / name).is_file():
+            return str(Path(d) / name)
+    raise FileNotFoundError(
+        f"{name} not found (looked in: {', '.join(tried)}); install the DejaVu fonts "
+        "or set RUSTYNES_FONT_DIR to the folder that holds them"
+    )
+
+
 # ---------------------------------------------------------------------------
 # matplotlib
 # ---------------------------------------------------------------------------
@@ -376,11 +428,16 @@ def apply_matplotlib_style(hashsalt: str) -> None:
 # each palette color to its dark-theme counterpart. One drawing, two themes,
 # so the two cannot drift apart.
 # ---------------------------------------------------------------------------
-DARK_PAPER = "#0D1117"  # GitHub's dark page
-DARK_PANEL = "#161B22"  # a lifted panel (legend, table cell, card)
+# The dark ground is #262C36 (maintainer, 2026-12-21), so a dark figure blends
+# into the GitHub dark page around it, where v3.8.0's figures sat on GitHub's
+# darkest page color. The panel and the grid keep the lift they had then: the
+# panel 1.09:1 against the ground, the grid 1.55:1, each found by mixing the
+# ground toward white until it reaches that ratio.
+DARK_PAPER = "#262C36"  # the figure ground
+DARK_PANEL = "#2E333D"  # a lifted panel (legend, table cell, card)
 DARK_INK = "#E6EDF3"  # primary text on DARK_PAPER
 DARK_INK_SOFT = "#9DA7B3"  # secondary text on DARK_PAPER
-DARK_GRID = "#30363D"  # grid lines and quiet rules
+DARK_GRID = "#444A52"  # grid lines and quiet rules
 
 
 def _toward(base: str, other: str, test, t0: float = 0.0, step: float = 0.01) -> str:
@@ -490,7 +547,18 @@ def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
     from pathlib import Path
 
     light = Path(light_path)
-    dark = Path(dark_path) if dark_path else light.with_name(light.name.replace("-light", "-dark"))
+    if dark_path is None:
+        if "-light" not in light.name:
+            # Without "-light" the replace below is a no-op and the dark text
+            # would overwrite the light figure it was made from.
+            raise ValueError(
+                f"{light}: no '-light' in the name, so no dark twin name; pass dark_path"
+            )
+        dark = light.with_name(light.name.replace("-light", "-dark"))
+    else:
+        dark = Path(dark_path)
+    if dark.resolve() == light.resolve():
+        raise ValueError(f"{light}: the dark twin would overwrite the light figure")
     text, unknown = to_dark(light.read_text(encoding="utf-8"))
     dark.write_text(text, encoding="utf-8")
     return unknown
@@ -499,14 +567,21 @@ def write_dark(light_path, dark_path=None) -> set[str]:  # noqa: ANN001
 def save_light_dark(fig, stem, **kwargs) -> None:  # noqa: ANN001
     """Save a matplotlib figure as ``<stem>-light.svg`` and its dark twin ``<stem>-dark.svg``.
 
-    Exits with an error naming any color that is not in the palette, since
-    such a color would not change between the two versions.
+    ``stem`` must be an absolute path (each script passes ``HERE / "<name>"``,
+    ``HERE`` being its own folder), so a figure lands beside its script whatever
+    the working directory. Exits with an error naming any color that is not in
+    the palette, since such a color would not change between the two versions.
     """
     from pathlib import Path
 
-    stem = str(stem)
+    if not Path(stem).is_absolute():
+        raise ValueError(f"save_light_dark: {stem!r} is relative; pass the script's folder / name")
     light = Path(f"{stem}-light.svg")
     fig.savefig(light, metadata={"Date": None}, **kwargs)
+    # The repository's trailing-whitespace hook rewrites matplotlib's output;
+    # strip it here, so a re-run reproduces the committed pair byte for byte.
+    text = light.read_text(encoding="utf-8")
+    light.write_text("\n".join(line.rstrip() for line in text.split("\n")), encoding="utf-8")
     unknown = write_dark(light)
     if unknown:
         raise SystemExit(f"{light}: colors outside the palette: {sorted(unknown)}")
@@ -517,6 +592,7 @@ def dark_checked_pairs() -> list[tuple[str, str, str, str, float]]:
         ("dark: DARK_INK on DARK_PAPER", "DARK_INK", DARK_INK, DARK_PAPER, 4.5),
         ("dark: DARK_INK_SOFT on DARK_PAPER", "DARK_INK_SOFT", DARK_INK_SOFT, DARK_PAPER, 4.5),
         ("dark: DARK_INK on DARK_PANEL", "DARK_INK", DARK_INK, DARK_PANEL, 4.5),
+        ("dark: DARK_INK_SOFT on DARK_PANEL", "DARK_INK_SOFT", DARK_INK_SOFT, DARK_PANEL, 4.5),
     ]
     for name in BASE:
         d = DARK_RAMP[name]

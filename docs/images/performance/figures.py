@@ -45,6 +45,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -59,14 +60,14 @@ EDGE = {"edgecolor": INK, "linewidth": 0.6}
 
 
 def rows(name):
-    with open(name, newline="") as f:
+    with open(HERE / name, newline="") as f:
         return list(csv.DictReader(line for line in f if not line.startswith("#")))
 
 
 def save(fig, stem, tight=True):
     if tight:
         fig.tight_layout()
-    P.save_light_dark(fig, stem)
+    P.save_light_dark(fig, HERE / stem)
     plt.close(fig)
 
 

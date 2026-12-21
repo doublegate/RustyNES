@@ -47,6 +47,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -154,7 +155,7 @@ def timing():
         )
     fig.tight_layout(w_pad=6)
     fig.subplots_adjust(left=0.11, wspace=0.32)
-    P.save_light_dark(fig, "cycle-timing")
+    P.save_light_dark(fig, HERE / "cycle-timing")
     plt.close(fig)
 
 
@@ -187,7 +188,7 @@ def frame_length():
     ax.set_title("A Frame's Length per Region and Parity", color=INK)
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v):,}"))
     fig.tight_layout()
-    P.save_light_dark(fig, "frame-length")
+    P.save_light_dark(fig, HERE / "frame-length")
     plt.close(fig)
 
 

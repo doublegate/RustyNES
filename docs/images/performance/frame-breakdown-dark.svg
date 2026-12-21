@@ -25,7 +25,7 @@ L 518.4 201.6
 L 518.4 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 502.95375 162.879297
 L 502.95375 23.926312
 L 161.321875 23.926312
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="patch_3">
     <path d="M 161.321875 30.242357
@@ -42,7 +42,7 @@ L 457.97222 30.242357
 L 457.97222 42.760644
 L 161.321875 42.760644
 z
-" clip-path="url(#p89eb61f864)" style="fill: #3A69C8"/>
+" clip-path="url(#p89eb61f864)" style="fill: #5981D0"/>
    </g>
    <g id="patch_4">
     <path d="M 161.321875 53.002879
@@ -50,7 +50,7 @@ L 267.797143 53.002879
 L 267.797143 65.521166
 L 161.321875 65.521166
 z
-" clip-path="url(#p89eb61f864)" style="fill: #17874A"/>
+" clip-path="url(#p89eb61f864)" style="fill: #2E935C"/>
    </g>
    <g id="patch_5">
     <path d="M 161.321875 75.7634
@@ -58,7 +58,7 @@ L 218.829907 75.7634
 L 218.829907 88.281687
 L 161.321875 88.281687
 z
-" clip-path="url(#p89eb61f864)" style="fill: #D7263D"/>
+" clip-path="url(#p89eb61f864)" style="fill: #DF4F62"/>
    </g>
    <g id="patch_6">
     <path d="M 161.321875 98.523922

@@ -44,6 +44,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -71,14 +72,8 @@ LEVELS = [
 
 def save(fig, stem):
     fig.tight_layout()
-    P.save_light_dark(fig, stem)
+    P.save_light_dark(fig, HERE / stem)
     plt.close(fig)
-    # Strip the trailing spaces matplotlib leaves, so the pre-commit hook passes.
-    for name in (f"{stem}-light.svg", f"{stem}-dark.svg"):
-        with open(name, encoding="utf-8") as f:
-            lines = [line.rstrip() for line in f]
-        with open(name, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
 
 
 def levels():

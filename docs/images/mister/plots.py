@@ -41,6 +41,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -110,7 +111,7 @@ RESOURCES = {
 
 def save(fig, stem):
     fig.tight_layout()
-    P.save_light_dark(fig, stem)
+    P.save_light_dark(fig, HERE / stem)
     plt.close(fig)
 
 
@@ -233,7 +234,7 @@ def seed_sweep():
         color=INK,
     )
     fig.tight_layout(rect=(0, 0.12, 1, 0.95))
-    P.save_light_dark(fig, "seed-sweep")
+    P.save_light_dark(fig, HERE / "seed-sweep")
     plt.close(fig)
 
 

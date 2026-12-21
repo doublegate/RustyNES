@@ -38,6 +38,7 @@ def _palette():
     return mod
 
 
+HERE = Path(__file__).resolve().parent  # figures and data sit beside this script
 P = _palette()
 P.apply_matplotlib_style(plt.rcParams["svg.hashsalt"])
 R = P.RAMP
@@ -90,7 +91,7 @@ FRAME_BUDGET_MS = 16.6
 
 def save(fig, stem):
     fig.tight_layout()
-    P.save_light_dark(fig, stem)
+    P.save_light_dark(fig, HERE / stem)
     plt.close(fig)
 
 

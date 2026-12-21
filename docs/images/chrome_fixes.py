@@ -47,7 +47,6 @@ STEP1, STEP2, STEP3 = P.BLUE_RAMP[1], P.BLUE_RAMP[2], P.BLUE_RAMP[3]
 WHITE, INK, SOFT = "#FFFFFF", P.INK, P.LIGHT_SOFT
 COND = P.FONT_SANS_CONDENSED
 MONO = P.FONT_MONO
-FONT_DIR = Path("/usr/share/fonts/TTF")
 
 VERSION = 'v3.8.0 "Slipstream"'
 DATE = "2026-12-20"
@@ -61,7 +60,7 @@ def _font(bold: bool, size: float, mono: bool = False) -> ImageFont.FreeTypeFont
         if mono
         else ("DejaVuSansCondensed-Bold.ttf" if bold else "DejaVuSansCondensed.ttf")
     )
-    return ImageFont.truetype(str(FONT_DIR / name), round(size * 4))
+    return ImageFont.truetype(P.font_file(name), round(size * 4))
 
 
 def text_width(s: str, size: float, bold: bool = False, mono: bool = False, ls: float = 0) -> float:

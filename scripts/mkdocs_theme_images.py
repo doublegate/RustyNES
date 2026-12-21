@@ -29,12 +29,52 @@ _PICTURE = re.compile(
 )
 
 
+# A fenced code block opens with three or more backticks or tildes (CommonMark).
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# An inline code span: a run of backticks, then the same run again.
+_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+
+
+def _alt(raw: str) -> str:
+    """The alt text as Markdown image text: HTML-escaped (so no markup gets in
+    as raw HTML) and with the characters that would end or break ``![...]``
+    escaped."""
+    alt = html.escape(html.unescape(raw), quote=True)
+    return alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
 def _images(m: re.Match[str]) -> str:
-    alt = html.unescape(m.group("alt")).replace("]", "\\]")
+    alt = _alt(m.group("alt"))
     return f"![{alt}]({m.group('light')}#only-light)![{alt}]({m.group('dark')}#only-dark)"
 
 
+def _outside_code_spans(line: str) -> str:
+    out, at = [], 0
+    for span in _CODE_SPAN.finditer(line):
+        out.append(_PICTURE.sub(_images, line[at : span.start()]))
+        out.append(span.group(0))
+        at = span.end()
+    out.append(_PICTURE.sub(_images, line[at:]))
+    return "".join(out)
+
+
 def on_page_markdown(markdown: str, **kwargs: object) -> str:
-    """Rewrite each light/dark <picture> into Material's #only-light / #only-dark pair."""
+    """Rewrite each light/dark <picture> into Material's #only-light / #only-dark pair.
+
+    A <picture> shown as code (in a fenced block or an inline code span, as in
+    docs/images/STYLE.md) is left as it is.
+    """
     del kwargs  # MkDocs passes page, config and files by keyword; none is needed here
-    return _PICTURE.sub(_images, markdown)
+    lines = markdown.split("\n")
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        m = _FENCE.match(line)
+        if fence is None and m:
+            fence = m.group(1)
+            continue
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            continue
+        lines[i] = _outside_code_spans(line)
+    return "\n".join(lines)

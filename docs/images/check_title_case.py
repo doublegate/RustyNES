@@ -145,12 +145,23 @@ def mermaid_rows() -> list[tuple[str, str, str, str]]:
     return rows
 
 
+def csv_arg(argv: list[str]) -> str | None:
+    """The file named after ``--csv``, or None; SystemExit(2) when it names none."""
+    if "--csv" not in argv:
+        return None
+    i = argv.index("--csv")
+    if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
+        print("check_title_case: --csv needs a file name", file=sys.stderr)
+        raise SystemExit(2)
+    return argv[i + 1]
+
+
 def main(argv: list[str]) -> int:
+    out = csv_arg(argv)  # before the scan, so a bad command line fails at once
     rows = svg_rows() + plot_rows() + dot_rows() + mermaid_rows()
     # A drawing the recolor cannot parse is a failure too, never a silent pass.
     fails = [r for r in rows if (r[1] == "title" and r[2] != r[3]) or r[1] == "error"]
-    if "--csv" in argv:
-        out = argv[argv.index("--csv") + 1]
+    if out is not None:
         with open(out, "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["figure", "role", "text", "title case", "status"])

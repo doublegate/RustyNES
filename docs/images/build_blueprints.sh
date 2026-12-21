@@ -26,15 +26,18 @@ cd "$root"
 list=docs/images/blueprints.txt
 
 want=" $* "
-fail=0
+built_b1=0
 while read -r orig built; do
   case $orig in '' | '#'*) continue ;; esac
   if [[ $# -gt 0 && $want != *" $built "* ]]; then continue; fi
   cp "$orig" "$built"
   for step in recolor_blueprint chrome_fixes wireframe_fixes align_text; do
+    # Stop at the first failing step: going on would render a half-processed
+    # SVG over the committed PNG. The SVG is left as the failing step left it,
+    # for inspection; `git diff` shows it.
     if ! python3 "docs/images/$step.py" "$built" >/dev/null; then
-      echo "FAIL $step $built" >&2
-      fail=1
+      echo "FAIL $step $built (stopped; nothing after it was built)" >&2
+      exit 1
     fi
   done
   # The repository's pre-commit hook strips trailing whitespace; do the same,
@@ -71,8 +74,12 @@ with open(sys.argv[1], "rb") as f:
   else
     echo "built $built"
   fi
+  if [[ $built == images/src/RustyNES_Arch-Blueprint_1-v2.svg ]]; then built_b1=1; fi
 done <"$list"
 
 # README blueprint 1 is shown twice; the docs/ copy must stay byte-identical.
-cp images/RustyNES_Arch-Blueprint_1-v2.png docs/images/architecture/RustyNES_Arch-Blueprint_1-v2.png
-exit $fail
+# Copied only when this run rebuilt it.
+if [[ $built_b1 == 1 ]]; then
+  cp images/RustyNES_Arch-Blueprint_1-v2.png docs/images/architecture/RustyNES_Arch-Blueprint_1-v2.png
+  echo "copied images/RustyNES_Arch-Blueprint_1-v2.png -> docs/images/architecture/"
+fi

@@ -25,7 +25,7 @@ L 547.2 136.8
 L 547.2 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 530.784 99.864
 L 530.784 4.104
 L 16.416 4.104
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="patch_3">
     <path d="M 16.416 90.042462
@@ -42,7 +42,7 @@ L 115.407577 90.042462
 L 115.407577 50.756308
 L 16.416 50.756308
 z
-" clip-path="url(#pec49a78f6d)" style="fill: #F2B21C; stroke: #0D1117; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pec49a78f6d)" style="fill: #F2B21C; stroke: #262C36; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 115.407577 90.042462
@@ -50,7 +50,7 @@ L 367.739049 90.042462
 L 367.739049 50.756308
 L 115.407577 50.756308
 z
-" clip-path="url(#pec49a78f6d)" style="fill: #F6C960; stroke: #0D1117; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pec49a78f6d)" style="fill: #F6C960; stroke: #262C36; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
     <path d="M 367.739049 90.042462
@@ -58,7 +58,7 @@ L 530.784 90.042462
 L 530.784 50.756308
 L 367.739049 50.756308
 z
-" clip-path="url(#pec49a78f6d)" style="fill: #FADFA0; stroke: #0D1117; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pec49a78f6d)" style="fill: #FADFA0; stroke: #262C36; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">

@@ -237,6 +237,12 @@ so an SVG that a browser draws with the fallback keeps its layout. Mermaid diagr
 stack ("trebuchet ms", verdana, arial, sans-serif): Mermaid refuses a comma-separated `fontFamily` in
 its init directive and falls back to a serif.
 
+**Where the scripts find the files.** `chrome_fixes.py` and `check_alignment.py` measure text with the
+DejaVu TrueType files, found by `palette.font_file()`: `$RUSTYNES_FONT_DIR` first, then fontconfig
+(`fc-list`), then the folders Arch, Debian, Fedora, Alpine and macOS use. A missing file stops the run
+with the places it looked, rather than measuring with another font (install `fonts-dejavu-core` and
+`fonts-dejavu-extra` on Debian or Ubuntu).
+
 **Not embedded, not outlined.** GitHub shows an SVG with whatever fonts the viewer has. Embedding
 DejaVu Sans would add several hundred kilobytes to each figure (over the 300 KB budget), and outlining
 text into paths would make it unsearchable and unreadable to screen readers. The blueprints and
@@ -525,7 +531,7 @@ The rules (ART-DIRECTION 2.8, applied 2026-12-20):
   decision a diamond, a data store a cylinder, start and end a stadium, a lock or mutex a hexagon.
 
 Light node fills with dark text and mid-gray `#8E8D98` edges read on both GitHub themes (edges are
-3:1 or more on white and on `#0D1117`). The wine `mister` class carries WHITE text. Edge labels and
+3:1 or more on white and on `#262C36`). The wine `mister` class carries WHITE text. Edge labels and
 group titles sit on PAPER boxes, never on the page itself. In a sequence diagram the message text
 would sit on the page, so the body is wrapped in `rect rgb(248, 249, 251)` ... `end` to give it a
 PAPER background. Mermaid ships one version only: the same diagram has to read on both themes.
@@ -752,56 +758,57 @@ Every text/background pair the rules above allow is checked with the WCAG 2.x fo
 | blue: WHITE on BLUEPRINT_PANEL (`#FFFFFF` on `#163D6E`) | 10.90 | 4.5 | pass |
 | blue: LIGHT_SOFT on BLUEPRINT (`#D3D8E0` on `#0F2F57`) | 9.38 | 4.5 | pass |
 | blue: LIGHT_SOFT on BLUEPRINT_PANEL (`#D3D8E0` on `#163D6E`) | 7.61 | 4.5 | pass |
-| page: PAPER figure edge on GitHub dark (`#F8F9FB` on `#0D1117`) | 17.96 | 3 | pass |
+| page: PAPER figure edge on GitHub dark (`#F8F9FB` on `#262C36`) | 13.33 | 3 | pass |
 | page: BLUEPRINT figure edge on GitHub light (`#0F2F57` on `#FFFFFF`) | 13.42 | 3 | pass |
 | mermaid: gray-500 edge on GitHub light (`#8E8D98` on `#FFFFFF`) | 3.27 | 3 | pass |
-| mermaid: gray-500 edge on GitHub dark (`#8E8D98` on `#0D1117`) | 5.78 | 3 | pass |
-| dark: DARK_INK on DARK_PAPER (`#E6EDF3` on `#0D1117`) | 16.02 | 4.5 | pass |
-| dark: DARK_INK_SOFT on DARK_PAPER (`#9DA7B3` on `#0D1117`) | 7.76 | 4.5 | pass |
-| dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#161B22`) | 14.64 | 4.5 | pass |
-| dark: red-500 line on DARK_PAPER (`#D7263D` on `#0D1117`) | 3.82 | 3 | pass |
-| dark: red-700 text on DARK_PAPER (`#DD475A` on `#0D1117`) | 4.62 | 4.5 | pass |
-| dark: DARK_INK on red-50 band (`#E6EDF3` on `#25141C`) | 14.87 | 4.5 | pass |
+| mermaid: gray-500 edge on GitHub dark (`#8E8D98` on `#262C36`) | 4.29 | 3 | pass |
+| dark: DARK_INK on DARK_PAPER (`#E6EDF3` on `#262C36`) | 11.88 | 4.5 | pass |
+| dark: DARK_INK_SOFT on DARK_PAPER (`#9DA7B3` on `#262C36`) | 5.76 | 4.5 | pass |
+| dark: DARK_INK on DARK_PANEL (`#E6EDF3` on `#2E333D`) | 10.73 | 4.5 | pass |
+| dark: DARK_INK_SOFT on DARK_PANEL (`#9DA7B3` on `#2E333D`) | 5.20 | 4.5 | pass |
+| dark: red-500 line on DARK_PAPER (`#DF4F62` on `#262C36`) | 3.63 | 3 | pass |
+| dark: red-700 text on DARK_PAPER (`#E5707F` on `#262C36`) | 4.65 | 4.5 | pass |
+| dark: DARK_INK on red-50 band (`#E6EDF3` on `#3B2B37`) | 11.20 | 4.5 | pass |
 | dark: INK_ON_TINT on red-200 area (`#25252C` on `#EEA4AE`) | 7.65 | 4.5 | pass |
-| dark: yellow-500 line on DARK_PAPER (`#F2B21C` on `#0D1117`) | 10.06 | 3 | pass |
-| dark: yellow-700 text on DARK_PAPER (`#F2B21C` on `#0D1117`) | 10.06 | 4.5 | pass |
-| dark: DARK_INK on yellow-50 band (`#E6EDF3` on `#282418`) | 13.11 | 4.5 | pass |
+| dark: yellow-500 line on DARK_PAPER (`#F2B21C` on `#262C36`) | 7.46 | 3 | pass |
+| dark: yellow-700 text on DARK_PAPER (`#F2B21C` on `#262C36`) | 7.46 | 4.5 | pass |
+| dark: DARK_INK on yellow-50 band (`#E6EDF3` on `#3E3C33`) | 9.36 | 4.5 | pass |
 | dark: INK_ON_TINT on yellow-200 area (`#25252C` on `#FADFA0`) | 11.69 | 4.5 | pass |
-| dark: blue-500 line on DARK_PAPER (`#3A69C8` on `#0D1117`) | 3.64 | 3 | pass |
-| dark: blue-700 text on DARK_PAPER (`#537CCF` on `#0D1117`) | 4.64 | 4.5 | pass |
-| dark: DARK_INK on blue-50 band (`#E6EDF3` on `#111A2C`) | 14.71 | 4.5 | pass |
+| dark: blue-500 line on DARK_PAPER (`#5981D0` on `#262C36`) | 3.66 | 3 | pass |
+| dark: blue-700 text on DARK_PAPER (`#7294D7` on `#262C36`) | 4.63 | 4.5 | pass |
+| dark: DARK_INK on blue-50 band (`#E6EDF3` on `#273247`) | 10.88 | 4.5 | pass |
 | dark: INK_ON_TINT on blue-200 area (`#25252C` on `#A7BCE6`) | 7.96 | 4.5 | pass |
-| dark: green-500 line on DARK_PAPER (`#17874A` on `#0D1117`) | 4.15 | 3 | pass |
-| dark: green-700 text on DARK_PAPER (`#278F57` on `#0D1117`) | 4.64 | 4.5 | pass |
-| dark: DARK_INK on green-50 band (`#E6EDF3` on `#0E1F1D`) | 14.42 | 4.5 | pass |
+| dark: green-500 line on DARK_PAPER (`#2E935C` on `#262C36`) | 3.64 | 3 | pass |
+| dark: green-700 text on DARK_PAPER (`#4FA475` on `#262C36`) | 4.61 | 4.5 | pass |
+| dark: DARK_INK on green-50 band (`#E6EDF3` on `#243738`) | 10.59 | 4.5 | pass |
 | dark: INK_ON_TINT on green-200 area (`#25252C` on `#9ECDB3`) | 8.58 | 4.5 | pass |
-| dark: purple-500 line on DARK_PAPER (`#7263A9` on `#0D1117`) | 3.67 | 3 | pass |
-| dark: purple-700 text on DARK_PAPER (`#8275B2` on `#0D1117`) | 4.63 | 4.5 | pass |
-| dark: DARK_INK on purple-50 band (`#E6EDF3` on `#151626`) | 15.13 | 4.5 | pass |
+| dark: purple-500 line on DARK_PAPER (`#877AB6` on `#262C36`) | 3.67 | 3 | pass |
+| dark: purple-700 text on DARK_PAPER (`#998EC0` on `#262C36`) | 4.67 | 4.5 | pass |
+| dark: DARK_INK on purple-50 band (`#E6EDF3` on `#2B2E41`) | 11.32 | 4.5 | pass |
 | dark: INK_ON_TINT on purple-200 area (`#25252C` on `#B5ADD2`) | 7.16 | 4.5 | pass |
-| dark: lavender-500 line on DARK_PAPER (`#9C8FD6` on `#0D1117`) | 6.59 | 3 | pass |
-| dark: lavender-700 text on DARK_PAPER (`#9C8FD6` on `#0D1117`) | 6.59 | 4.5 | pass |
-| dark: DARK_INK on lavender-50 band (`#E6EDF3` on `#1E202E`) | 13.66 | 4.5 | pass |
+| dark: lavender-500 line on DARK_PAPER (`#9C8FD6` on `#262C36`) | 4.89 | 3 | pass |
+| dark: lavender-700 text on DARK_PAPER (`#9C8FD6` on `#262C36`) | 4.89 | 4.5 | pass |
+| dark: DARK_INK on lavender-50 band (`#E6EDF3` on `#343849`) | 9.83 | 4.5 | pass |
 | dark: INK_ON_TINT on lavender-200 area (`#25252C` on `#D5D0EE`) | 10.21 | 4.5 | pass |
-| dark: maroon-500 line on DARK_PAPER (`#A8535F` on `#0D1117`) | 3.67 | 3 | pass |
-| dark: maroon-700 text on DARK_PAPER (`#B36974` on `#0D1117`) | 4.68 | 4.5 | pass |
-| dark: DARK_INK on maroon-50 band (`#E6EDF3` on `#1C131A`) | 15.35 | 4.5 | pass |
+| dark: maroon-500 line on DARK_PAPER (`#B66D78` on `#262C36`) | 3.64 | 3 | pass |
+| dark: maroon-700 text on DARK_PAPER (`#C1848D` on `#262C36`) | 4.65 | 4.5 | pass |
+| dark: DARK_INK on maroon-50 band (`#E6EDF3` on `#322A35`) | 11.71 | 4.5 | pass |
 | dark: INK_ON_TINT on maroon-200 area (`#25252C` on `#D0A1A8`) | 6.77 | 4.5 | pass |
-| dark: gold-500 line on DARK_PAPER (`#E3B341` on `#0D1117`) | 9.72 | 3 | pass |
-| dark: gold-700 text on DARK_PAPER (`#E3B341` on `#0D1117`) | 9.72 | 4.5 | pass |
-| dark: DARK_INK on gold-50 band (`#E6EDF3` on `#27241C`) | 13.11 | 4.5 | pass |
+| dark: gold-500 line on DARK_PAPER (`#E3B341` on `#262C36`) | 7.21 | 3 | pass |
+| dark: gold-700 text on DARK_PAPER (`#E3B341` on `#262C36`) | 7.21 | 4.5 | pass |
+| dark: DARK_INK on gold-50 band (`#E6EDF3` on `#3D3C37`) | 9.35 | 4.5 | pass |
 | dark: INK_ON_TINT on gold-200 area (`#25252C` on `#F3DFAF`) | 11.59 | 4.5 | pass |
-| dark: vermilion-500 line on DARK_PAPER (`#F26B2D` on `#0D1117`) | 6.23 | 3 | pass |
-| dark: vermilion-700 text on DARK_PAPER (`#F26B2D` on `#0D1117`) | 6.23 | 4.5 | pass |
-| dark: DARK_INK on vermilion-50 band (`#E6EDF3` on `#281C1A`) | 13.98 | 4.5 | pass |
+| dark: vermilion-500 line on DARK_PAPER (`#F26B2D` on `#262C36`) | 4.62 | 3 | pass |
+| dark: vermilion-700 text on DARK_PAPER (`#F26B2D` on `#262C36`) | 4.62 | 4.5 | pass |
+| dark: DARK_INK on vermilion-50 band (`#E6EDF3` on `#3E3435`) | 10.17 | 4.5 | pass |
 | dark: INK_ON_TINT on vermilion-200 area (`#25252C` on `#FAC1A7`) | 9.60 | 4.5 | pass |
-| dark: gray-500 line on DARK_PAPER (`#8E8D98` on `#0D1117`) | 5.78 | 3 | pass |
-| dark: gray-700 text on DARK_PAPER (`#8E8D98` on `#0D1117`) | 5.78 | 4.5 | pass |
-| dark: DARK_INK on gray-50 band (`#E6EDF3` on `#1C2026`) | 13.84 | 4.5 | pass |
+| dark: gray-500 line on DARK_PAPER (`#8E8D98` on `#262C36`) | 4.29 | 3 | pass |
+| dark: gray-700 text on DARK_PAPER (`#94939D` on `#262C36`) | 4.63 | 4.5 | pass |
+| dark: DARK_INK on gray-50 band (`#E6EDF3` on `#323842`) | 9.98 | 4.5 | pass |
 | dark: INK_ON_TINT on gray-200 area (`#25252C` on `#D0CFD4`) | 9.83 | 4.5 | pass |
-| dark: orange-500 line on DARK_PAPER (`#F5891F` on `#0D1117`) | 7.64 | 3 | pass |
-| dark: orange-700 text on DARK_PAPER (`#F5891F` on `#0D1117`) | 7.64 | 4.5 | pass |
-| dark: DARK_INK on orange-50 band (`#E6EDF3` on `#291F18`) | 13.63 | 4.5 | pass |
+| dark: orange-500 line on DARK_PAPER (`#F5891F` on `#262C36`) | 5.67 | 3 | pass |
+| dark: orange-700 text on DARK_PAPER (`#F5891F` on `#262C36`) | 5.67 | 4.5 | pass |
+| dark: DARK_INK on orange-50 band (`#E6EDF3` on `#3F3733`) | 9.84 | 4.5 | pass |
 | dark: INK_ON_TINT on orange-200 area (`#25252C` on `#FBCDA1`) | 10.40 | 4.5 | pass |
 
 ## Light and dark versions
@@ -815,7 +822,11 @@ stays readable on both (see "Mermaid").
 - **Names.** `<name>-light.svg` and `<name>-dark.svg`, side by side.
 - **One drawing, two themes.** The script draws the light figure in the palette;
   `palette.write_dark()` maps each palette color to its dark counterpart
-  (`DARK_MAP`). matplotlib scripts call `palette.save_light_dark(fig, stem)`;
+  (`DARK_MAP`). matplotlib scripts call `palette.save_light_dark(fig, HERE / name)`,
+  `HERE` being the script's own folder (a relative stem is refused, so a figure
+  lands beside its script from any working directory, and the trailing spaces
+  matplotlib writes are stripped there); `write_dark` refuses to overwrite the
+  light file;
   the Graphviz graphs are rendered by `render_graphs.py`; a hand-drawn light
   illustration gets its twin from `dark_svg.py` (which also turns a white shape
   fill into `DARK_PANEL`, while white text on a badge stays white). A color
@@ -833,11 +844,11 @@ stays readable on both (see "Mermaid").
 
 | Dark theme | Hex | Use |
 |---|---|---|
-| `DARK_PAPER` | `#0D1117` | the figure ground (GitHub's dark page) |
-| `DARK_PANEL` | `#161B22` | a lifted panel or card; light gray-50 maps here |
+| `DARK_PAPER` | `#262C36` | the figure ground (maintainer, 2026-12-21: it blends into GitHub's dark page) |
+| `DARK_PANEL` | `#2E333D` | a lifted panel or card, 1.09:1 on the ground; light gray-50 maps here |
 | `DARK_INK` | `#E6EDF3` | text on the dark paper (light INK maps here) |
 | `DARK_INK_SOFT` | `#9DA7B3` | secondary text (light INK_SOFT maps here) |
-| `DARK_GRID` | `#30363D` | grid lines; light gray-200 maps here |
+| `DARK_GRID` | `#444A52` | grid lines, 1.55:1 on the ground; light gray-200 maps here |
 | `INK_ON_TINT` | `#25252C` | text on a tint: unchanged in both versions |
 
 Each light step maps to the same step of the dark ramp below. 50 is a faint band
@@ -848,17 +859,17 @@ the dark pairs with the light ones (`--markdown` prints them for the Contrast ta
 
 | Color | 50 | 200 | 300 | 500 | 700 | 900 |
 |---|---|---|---|---|---|---|
-| red | `#25141C` | `#EEA4AE` | `#E36777` | `#D7263D` | `#DD475A` | `#E77F8D` |
-| yellow | `#282418` | `#FADFA0` | `#F6C960` | `#F2B21C` | `#F2B21C` | `#F2B21C` |
-| blue | `#111A2C` | `#A7BCE6` | `#6C8FD6` | `#3A69C8` | `#537CCF` | `#819FDC` |
-| green | `#0E1F1D` | `#9ECDB3` | `#5DAB80` | `#17874A` | `#278F57` | `#61AD84` |
-| purple | `#151626` | `#B5ADD2` | `#8476B3` | `#7263A9` | `#8275B2` | `#A298C6` |
-| lavender | `#1E202E` | `#D5D0EE` | `#BAB1E2` | `#9C8FD6` | `#9C8FD6` | `#A195D8` |
-| maroon | `#1C131A` | `#D0A1A8` | `#B0626D` | `#A8535F` | `#B36974` | `#C78F97` |
-| gold | `#27241C` | `#F3DFAF` | `#EBCA7A` | `#E3B341` | `#E3B341` | `#E3B341` |
-| vermilion | `#281C1A` | `#FAC1A7` | `#F6976C` | `#F26B2D` | `#F26B2D` | `#F47D46` |
-| gray | `#1C2026` | `#D0CFD4` | `#B0AFB7` | `#8E8D98` | `#8E8D98` | `#9E9DA6` |
-| orange | `#291F18` | `#FBCDA1` | `#F8AC62` | `#F5891F` | `#F5891F` | `#F5891F` |
+| red | `#3B2B37` | `#EEA4AE` | `#E36777` | `#DF4F62` | `#E5707F` | `#EEA4AE` |
+| yellow | `#3E3C33` | `#FADFA0` | `#F6C960` | `#F2B21C` | `#F2B21C` | `#F2B21C` |
+| blue | `#273247` | `#A7BCE6` | `#6C8FD6` | `#5981D0` | `#7294D7` | `#A3B9E5` |
+| green | `#243738` | `#9ECDB3` | `#5DAB80` | `#2E935C` | `#4FA475` | `#8DC4A6` |
+| purple | `#2B2E41` | `#B5ADD2` | `#8476B3` | `#877AB6` | `#998EC0` | `#BAB3D5` |
+| lavender | `#343849` | `#D5D0EE` | `#BAB1E2` | `#9C8FD6` | `#9C8FD6` | `#BAB1E2` |
+| maroon | `#322A35` | `#D0A1A8` | `#B0626D` | `#B66D78` | `#C1848D` | `#D6AEB4` |
+| gold | `#3D3C37` | `#F3DFAF` | `#EBCA7A` | `#E3B341` | `#E3B341` | `#E3B341` |
+| vermilion | `#3E3435` | `#FAC1A7` | `#F6976C` | `#F26B2D` | `#F26B2D` | `#F7A37D` |
+| gray | `#323842` | `#D0CFD4` | `#B0AFB7` | `#8E8D98` | `#94939D` | `#B8B7BE` |
+| orange | `#3F3733` | `#FBCDA1` | `#F8AC62` | `#F5891F` | `#F5891F` | `#F8A657` |
 
 ## Text alignment in boxes
 

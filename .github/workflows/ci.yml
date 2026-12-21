@@ -536,6 +536,10 @@ jobs:
       # the names dumps carry. Stdlib-only, no ROMs, ~0.1 s.
       - name: coverage tool tests
         run: python3 -I scripts/coverage/test_coverage.py
+      # v3.8.1 (`T-FIG-SCRIPT-ROBUSTNESS`): the figure toolchain's guard rails
+      # (palette, title-case checker, MkDocs picture hook). Stdlib-only, ~0.1 s.
+      - name: figure script tests
+        run: python3 -I docs/images/test_figure_scripts.py
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # `rustynes-cosim` is EXCLUDED from the workspace, so `--workspace` above

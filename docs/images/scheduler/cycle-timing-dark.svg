@@ -25,7 +25,7 @@ L 720 259.2
 L 720 0
 L 0 0
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
@@ -34,7 +34,7 @@ L 349.423882 220.479297
 L 349.423882 22.558594
 L 79.2 22.558594
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="patch_3">
     <path d="M 81.41495 91.400577
@@ -42,7 +42,7 @@ L 214.311941 91.400577
 L 214.311941 69.887458
 L 81.41495 69.887458
 z
-" clip-path="url(#p8bae07aaa7)" style="fill: #25141C; stroke: #D7263D; stroke-width: 1.2; stroke-linejoin: miter"/>
+" clip-path="url(#p8bae07aaa7)" style="fill: #3B2B37; stroke: #DF4F62; stroke-width: 1.2; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 214.311941 91.400577
@@ -50,7 +50,7 @@ L 347.208932 91.400577
 L 347.208932 69.887458
 L 214.311941 69.887458
 z
-" clip-path="url(#p8bae07aaa7)" style="fill: #25141C; stroke: #D7263D; stroke-width: 1.2; stroke-linejoin: miter"/>
+" clip-path="url(#p8bae07aaa7)" style="fill: #3B2B37; stroke: #DF4F62; stroke-width: 1.2; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
     <path d="M 81.41495 168.847809
@@ -66,7 +66,7 @@ L 170.012944 168.847809
 L 170.012944 149.486001
 L 125.713947 149.486001
 z
-" clip-path="url(#p8bae07aaa7)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p8bae07aaa7)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
     <path d="M 170.012944 168.847809
@@ -82,7 +82,7 @@ L 258.610938 168.847809
 L 258.610938 149.486001
 L 214.311941 149.486001
 z
-" clip-path="url(#p8bae07aaa7)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p8bae07aaa7)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_9">
     <path d="M 258.610938 168.847809
@@ -98,7 +98,7 @@ L 347.208932 168.847809
 L 347.208932 149.486001
 L 302.909935 149.486001
 z
-" clip-path="url(#p8bae07aaa7)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#p8bae07aaa7)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -454,13 +454,13 @@ L 349.423882 220.479297
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: end; fill: #E6EDF3" x="74.7701" y="43.998839" transform="rotate(-0 74.7701 43.998839)">master clock</text>
    </g>
    <g id="text_16">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #DD475A" x="147.863445" y="82.722455" transform="rotate(-0 147.863445 82.722455)">CPU read cycle (12 mc)</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E5707F" x="147.863445" y="82.722455" transform="rotate(-0 147.863445 82.722455)">CPU read cycle (12 mc)</text>
    </g>
    <g id="text_17">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #9C8FD6" x="136.788696" y="102.157137" transform="rotate(-0 136.788696 102.157137)">read at 5</text>
    </g>
    <g id="text_18">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #DD475A" x="280.760437" y="82.722455" transform="rotate(-0 280.760437 82.722455)">CPU write cycle (12 mc)</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E5707F" x="280.760437" y="82.722455" transform="rotate(-0 280.760437 82.722455)">CPU write cycle (12 mc)</text>
    </g>
    <g id="text_19">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #9C8FD6" x="291.835186" y="102.157137" transform="rotate(-0 291.835186 102.157137)">write at 7</text>
@@ -489,7 +489,7 @@ L 706.119407 220.479297
 L 706.119407 22.558594
 L 435.895524 22.558594
 z
-" style="fill: #0D1117"/>
+" style="fill: #262C36"/>
    </g>
    <g id="patch_13">
     <path d="M 437.563573 91.400577
@@ -497,7 +497,7 @@ L 571.007465 91.400577
 L 571.007465 69.887458
 L 437.563573 69.887458
 z
-" clip-path="url(#pa685d1ef27)" style="fill: #25141C; stroke: #D7263D; stroke-width: 1.2; stroke-linejoin: miter"/>
+" clip-path="url(#pa685d1ef27)" style="fill: #3B2B37; stroke: #DF4F62; stroke-width: 1.2; stroke-linejoin: miter"/>
    </g>
    <g id="patch_14">
     <path d="M 571.007465 91.400577
@@ -505,7 +505,7 @@ L 704.451358 91.400577
 L 704.451358 69.887458
 L 571.007465 69.887458
 z
-" clip-path="url(#pa685d1ef27)" style="fill: #25141C; stroke: #D7263D; stroke-width: 1.2; stroke-linejoin: miter"/>
+" clip-path="url(#pa685d1ef27)" style="fill: #3B2B37; stroke: #DF4F62; stroke-width: 1.2; stroke-linejoin: miter"/>
    </g>
    <g id="patch_15">
     <path d="M 437.563573 168.847809
@@ -521,7 +521,7 @@ L 520.966006 168.847809
 L 520.966006 149.486001
 L 479.264789 149.486001
 z
-" clip-path="url(#pa685d1ef27)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#pa685d1ef27)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_17">
     <path d="M 520.966006 168.847809
@@ -537,7 +537,7 @@ L 604.368439 168.847809
 L 604.368439 149.486001
 L 562.667222 149.486001
 z
-" clip-path="url(#pa685d1ef27)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#pa685d1ef27)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_19">
     <path d="M 604.368439 168.847809
@@ -553,7 +553,7 @@ L 687.770871 168.847809
 L 687.770871 149.486001
 L 646.069655 149.486001
 z
-" clip-path="url(#pa685d1ef27)" style="fill: #111A2C; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
+" clip-path="url(#pa685d1ef27)" style="fill: #273247; stroke: #B0AFB7; stroke-width: 0.6; stroke-linejoin: miter"/>
    </g>
    <g id="patch_21">
     <path d="M 687.770871 168.847809
@@ -913,13 +913,13 @@ L 706.119407 220.479297
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: end; fill: #E6EDF3" x="432.559427" y="43.998839" transform="rotate(-0 432.559427 43.998839)">master clock</text>
    </g>
    <g id="text_36">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #DD475A" x="504.285519" y="82.722455" transform="rotate(-0 504.285519 82.722455)">CPU read cycle (16 mc)</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E5707F" x="504.285519" y="82.722455" transform="rotate(-0 504.285519 82.722455)">CPU read cycle (16 mc)</text>
    </g>
    <g id="text_37">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #9C8FD6" x="495.945276" y="102.157137" transform="rotate(-0 495.945276 102.157137)">read at 7</text>
    </g>
    <g id="text_38">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #DD475A" x="637.729412" y="82.722455" transform="rotate(-0 637.729412 82.722455)">CPU write cycle (16 mc)</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #E5707F" x="637.729412" y="82.722455" transform="rotate(-0 637.729412 82.722455)">CPU write cycle (16 mc)</text>
    </g>
    <g id="text_39">
     <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Verdana', 'Bitstream Vera Sans', sans-serif; text-anchor: middle; fill: #9C8FD6" x="646.069655" y="102.157137" transform="rotate(-0 646.069655 102.157137)">write at 9</text>
