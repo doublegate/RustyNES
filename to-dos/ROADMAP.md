@@ -16,13 +16,14 @@ section further down is the release-by-release record.
 flowchart TB
     A["<b>v3.8.0</b> <b>Slipstream</b><br/>current, 2026-12-20"]:::release
     B["MiSTer core v3.8.0:<br/>Phase F4c built, release next"]:::mister
+    V["v3.8.1: MiSTer FDS<br/>same-cycle races fixed"]:::mister
     C["v3.9.0: RTL freeze,<br/>parity measure, the RC pair"]:::mister
     D["v3.9.x: distribution, signed<br/>leaderboards, v4.0 prep"]:::frontend
     E["Hardware release (last v3.9.x):<br/>board session, device runs"]:::neutral
     F["<b>v4.0.0</b>: enums non_exhaustive,<br/>MiSTer parity"]:::bus
     G["v4.1-v4.5:<br/>power-user line (D33)"]:::frontend
     H["v4.6-v4.9:<br/>agents and scale (D34)"]:::service
-    A --> B --> C --> E --> F
+    A --> B --> V --> C --> E --> F
     A --> D --> E
     F --> G --> H
   %% style: subject classes (docs/images/STYLE.md)
@@ -38,7 +39,7 @@ flowchart TB
   classDef neutral fill:#EFEFF1,stroke:#58575E,stroke-width:1.5px,color:#24242B
   classDef release fill:#F9BD82,stroke:#55545E,stroke-width:1.5px,color:#24242B
   class A release
-  class B,C mister
+  class B,V,C mister
   class D,G frontend
   class E neutral
   class F bus
@@ -55,6 +56,7 @@ line plans; no plan gives dates, so none are drawn.*
 | `T-MISTER-NSF`, `T-MISTER-VS`, `T-MISTER-BAND-LIMITED`, `T-MISTER-VRC7-OPLL`, `T-MISTER-FOUR-SCREEN`, `T-MISTER-FDS-SAVE`, `T-MISTER-FDS-RAW-STREAM` | The MiSTer core's v3.8.0: built on sibling branches, gates passing, to be integrated against the released oracle and released | MiSTer v3.8.0 |
 | `T-MISTER-REGION-P22`, `T-MISTER-SS-MUTANT-FINDS`, `T-MISTER-APU-MUTANT-MISSES` | Stale or blind rows in the sibling's mutation tables; which close is recorded when the stale-row work merges | MiSTer v3.8.0 |
 | `T-FDS-REFUSAL-REPORT`, `T-FDS-WRITE-CORNERS`, `T-DEBUG-REVIEW-774`, `T-CI-FRAMETIME-RETRY` | Review follow-ups slotted "v3.8.0" or "v3.8.0 or later" that did not land in the cut; carried | v3.8.x / v3.9.x |
+| `T-MISTER-FDS-SAME-CYCLE-RACES` | The MiSTer off-die build's Disk System: a `$4025` write on the cycle the motor becomes ready can leave a read returning `$00`; a `$4023.D0` clear on a transfer's own strobe still lets that write through; a read paused at the mark and resumed moves 3 bytes, not 2. Found by review on sibling #94, recorded as known limits of v3.8.0 (maintainer, 2026-12-21); pin each with a failing test first | v3.8.1 |
 | `T-LEADERBOARD-SIGNED` | Re-simulated, signed leaderboards | v3.9.0 |
 | `T-MOBILE-DISTRIBUTION` | Android developer verification, iOS signing, the free store listings | v3.9.x |
 | `T-API-ENUMS` | The remaining public enums `#[non_exhaustive]` (a trial in v3.9.x, the break in v4.0.0) | v3.9.x, v4.0.0 |
@@ -160,6 +162,7 @@ v2.8.0 → v0.9.7; the synthesis itself = **v1.0.0**.
   - v3.0.1 "Mortar" (released 2026-10-07);
   - v3.1.0 "Bellwether" (2026-10-08): options, emphasis, the AccuracyCoin re-sync;
   - v3.2.0 to v3.8.0: oracle themes alongside MiSTer phases F1-F4, the MiSTer features verified in simulation;
+  - v3.8.1: the MiSTer core's Disk System same-cycle races (`T-MISTER-FDS-SAME-CYCLE-RACES`), known limits of v3.8.0;
   - v3.9.0: the MiSTer RTL feature freeze and RC pair, mobile signing set up, and v4.0 preparation;
   - the hardware release, the last v3.9.x: the board session on that pair and the mobile device run, then the store listings; numbered after the session, no later than v4.0.0, with no feature RTL;
   - **v4.0.0**: the remaining public enums `#[non_exhaustive]`, plus MiSTer feature parity.
