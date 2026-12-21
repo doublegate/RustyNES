@@ -1,6 +1,18 @@
 # RustyNES MiSTer core — task board
 
-Legend: `[ ]` open · `[~]` in progress · `[x]` done
+Legend: `[ ]` open · `[~]` in progress (built on a sibling branch, gates
+passing, not released) · `[x]` done
+
+> **Summary (v3.8.0, 2026-12-20).** Rungs 0 to 5 are closed, rung 7's banking
+> half is green, and rung 6 (hardware) is open: **no board has run any
+> bitstream** (ADR 0043). The released core is sibling v3.7.5 "Sideband"; the
+> v3.8.0 work (Phase F4c and the carried fixes) is built and listed under
+> "v3.8.0" below. What is next: the integration for the sibling's v3.8.0
+> release, then the v3.9.0 freeze (M29) and the board session (M16). Sprint
+> order: [`SPRINT_PLAN.md`](SPRINT_PLAN.md).
+
+The verification ladder, rung by rung, is drawn in
+[`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md#the-verification-ladder-at-v380).
 
 ## v2.5.1 — the interrupt sweep (rung 2 completes)
 
@@ -384,6 +396,9 @@ something as blocked, check the blocker applies to the WHOLE item.**
       oracle, with the exception's mutant CAUGHT. No effect on the shipped
       bitstream; the exception follows the documented tick.
 - [ ] The remaining ~185 mapper families (191 in the emulator at v3.0.0, six in the core), as needed
+      *(2026-12-20: 265 families in the emulator at v3.8.0; 36 iNES mapper
+      numbers plus the FDS in the released v3.7.5 core, the sibling README's
+      table. Phases F1-F4 widened the core past the six; parity is M30.)*
       **DEFERRED — out of the approved scope**, which is the top six families
       and is now complete. Not a backlog item; a decision recorded in the
       programme plan.
@@ -543,7 +558,7 @@ something as blocked, check the blocker applies to the WHOLE item.**
       Measured: 13 rows, R1 to R10 with R1a, R9d and R10b, all CAUGHT on
       their expected lines.
 
-## v3.8.0 — in development
+## v3.8.0 — the oracle cut 2026-12-20; the sibling's release follows
 
 The plan is the oracle's `to-dos/plans/v3.8.0-plan.md`, and each ticket's row in
 `to-dos/ROADMAP.md` has the evidence. "Built" means on a sibling branch with its
