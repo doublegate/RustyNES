@@ -58,8 +58,9 @@ rate control and run-ahead live in the frontend.
 **The emulation epoch** ([ADR 0045](adr/0045-a-core-timing-epoch-guards-movies-and-netplay.md))
 is a number that rises in the same change as anything that moves a frame, a
 sample or a bus cycle. Movies (`.rnm` format 10) and netplay (protocol 10) carry
-it and refuse another epoch with the reason. v3.8.0 is epoch 14. Ghost racing is
-the one consumer that does not refuse: it checks instead
+it and refuse another epoch with the reason (in a two-player netplay session only
+the host names it; the joiner ends at its handshake time-out). v3.8.0 is epoch
+14. Ghost racing is the one consumer that does not refuse: it checks instead
 ([ADR 0053](adr/0053-a-ghost-is-checked-not-refused.md)).
 
 ## Ghost racing

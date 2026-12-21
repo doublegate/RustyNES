@@ -70,12 +70,19 @@ Classification:
 | Dump check, audio stems, NSF rip, memory-export interface for autosplitters, AV recording, ROM database editor, Android/iOS apps on one core, libretro core | Common elsewhere (DAT tools, NSF tools, LiveSplit, Mesen/BizHawk) | exists |
 | Hosted service and its privacy design | Not an emulator feature; not compared | not compared |
 
-> **Correction (2026-12-21), added below the table, which is kept as written.**
-> The row "Pure-Rust EPSM (YM2608)" names the wrong chip: RustyNES models the
-> EPSM board's Yamaha **YMF288** (OPN3-L), a variant of the YM2608 (OPNA); only
-> the rhythm drums come from a YM2608 rhythm ROM, which the user supplies
-> ([`docs/epsm.md`](../epsm.md); v3.8.1 plan row S5.20, `T-DOCS-EPSM-CHIP-NAME`).
-> The survey's finding for the row is unchanged.
+> **Corrections (2026-12-21), added below the table, which is kept as written.**
+>
+> - The ghost-racing row says a ghost from an older version "is raced only while
+>   it still plays back exactly". That holds for a recording with a run record,
+>   whose checkpoints are checked; an older recording with no run record has no
+>   checkpoints and is raced only after a notice that nothing can check it
+>   (ADR 0053, `docs/ghost-racing.md`). Raised by review on #800.
+> - The row "Pure-Rust EPSM (YM2608)" names the wrong chip: RustyNES models the
+>   EPSM board's Yamaha **YMF288** (OPN3-L), a variant of the YM2608 (OPNA); only
+>   the rhythm drums come from a YM2608 rhythm ROM, which the user supplies
+>   ([`docs/epsm.md`](../epsm.md); v3.8.1 plan row S5.20, `T-DOCS-EPSM-CHIP-NAME`).
+>
+> The survey's findings for both rows are unchanged.
 
 ## Pages that could not be read
 
